@@ -461,7 +461,7 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
                 "Unit",
             ),
             "nanoseconds",
-            "standalone native effects support stdout, stderr, arguments, the wall clock and explicit file reads",
+            "standalone native effects support stdout, stderr, arguments, the wall clock, explicit file reads and atomic replacement",
         ),
     ] {
         let path = root.join("refused-effect.tes");

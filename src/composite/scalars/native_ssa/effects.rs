@@ -494,7 +494,5 @@ pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Sign
 
 /// The transports exported by the packaged provider launcher.
 pub(crate) fn admitted_standalone(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
-    admitted_helpers(module, |name| {
-        !matches!(name, "nc_effect_two_texts_v1" | "nc_effect_text_bytes_v1")
-    })
+    admitted_helpers(module, |name| name != "nc_effect_two_texts_v1")
 }

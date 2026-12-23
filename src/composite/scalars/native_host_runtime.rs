@@ -455,16 +455,8 @@ impl Provider for LocalProvider {
 
     fn replace(&mut self, key: &OsStr, bytes: &[u8]) -> Result<(), IoError> {
         self.file_key(key)?;
-        if key.as_encoded_bytes().contains(&b'/') {
-            return Err(IoError::Denied);
-        }
-        let directory = self.directory()?;
-        directory.path(key)?;
-        directory
-            .enable_atomic_replacement()
-            .map_err(|_| IoError::Unavailable)?;
-        directory
-            .replace_native_file_atomic(key, bytes)
+        self.directory()?
+            .replace_on_demand(key, bytes)
             .map_err(Into::into)
     }
 }

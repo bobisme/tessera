@@ -1507,7 +1507,7 @@ const CODEC_USAGE: &str = "usage: tessera codec (encode|decode) PATH TYPE [INPUT
 fn execute(
     mut args: Vec<String>,
     native_args: Vec<std::ffi::OsString>,
-    read_flags: Vec<std::ffi::OsString>,
+    file_flags: Vec<std::ffi::OsString>,
     json_failure: bool,
     trace_issue: &mut Option<&'static str>,
 ) -> Result<String, tessera::ExecutionFailure> {
@@ -1784,7 +1784,7 @@ fn execute(
             return Err("--no-data-opt requires plan --explain".into());
         }
     }
-    let mut grants = LaunchGrants::take(&mut args, native_args, read_flags)?;
+    let mut grants = LaunchGrants::take(&mut args, native_args, file_flags)?;
     let strict_opt = args.extract_if(.., |arg| arg == "--strict-opt").count();
     if strict_opt != 0 {
         if strict_opt != 1
@@ -1901,7 +1901,7 @@ fn execute(
         restricted::USAGE
     );
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain [--no-data-opt] | --primitives]\n       tessera run SCALAR.tes [INPUT|-] [--no-data-opt] [--json]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--fs-root=DIR [--read=NAME]...] [--stdin] [--stdout] [--stderr] [--args] [--env=NAME]... [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json] [-- ARG...]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain [--no-data-opt] | --primitives]\n       tessera run SCALAR.tes [INPUT|-] [--no-data-opt] [--json]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--args] [--env=NAME]... [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json] [-- ARG...]"
     );
     let help = [
         help.as_str(),
@@ -2021,6 +2021,7 @@ struct LaunchGrants {
     stdin: bool,
     fs_root: Option<std::path::PathBuf>,
     reads: std::collections::BTreeSet<std::ffi::OsString>,
+    writes: std::collections::BTreeSet<std::ffi::OsString>,
     stdout: bool,
     stderr: bool,
     args: Option<Vec<std::ffi::OsString>>,
@@ -2050,7 +2051,7 @@ impl LaunchGrants {
     fn take(
         args: &mut Vec<String>,
         native_args: Vec<std::ffi::OsString>,
-        read_flags: Vec<std::ffi::OsString>,
+        file_flags: Vec<std::ffi::OsString>,
     ) -> Result<Self, String> {
         let mut grants = Self::default();
         if matches!(args.first().map(String::as_str), Some("run" | "inspect")) {
@@ -2083,7 +2084,7 @@ impl LaunchGrants {
                     return Err(format!("duplicate flag {key}"));
                 }
             }
-            for flag in read_flags {
+            for flag in file_flags {
                 if let Some(root) = native_flag_value(&flag, "--fs-root=") {
                     if root.is_empty() {
                         return Err("--fs-root=DIR requires a directory path".into());
@@ -2098,10 +2099,22 @@ impl LaunchGrants {
                     if !grants.reads.insert(name.to_owned()) {
                         return Err(format!("duplicate read grant {name:?}"));
                     }
+                } else if let Some(name) = native_flag_value(&flag, "--write=") {
+                    if name.is_empty() {
+                        return Err("--write=NAME requires an exact file name".into());
+                    }
+                    if !grants.writes.insert(name.to_owned()) {
+                        return Err(format!("duplicate write grant {name:?}"));
+                    }
                 }
             }
-            if grants.fs_root.is_none() && !grants.reads.is_empty() {
-                return Err("--read=NAME requires --fs-root=DIR".into());
+            if grants.fs_root.is_none() {
+                if !grants.reads.is_empty() {
+                    return Err("--read=NAME requires --fs-root=DIR".into());
+                }
+                if !grants.writes.is_empty() {
+                    return Err("--write=NAME requires --fs-root=DIR".into());
+                }
             }
             let mut grant_args = false;
             while let Some(flag) = args.last() {
@@ -2174,7 +2187,9 @@ fn launch_ordered(
     inspect: bool,
     requested: LaunchGrants,
 ) -> Result<String, tessera::ExecutionFailure> {
-    use tessera::modules::{DirectoryProvider, EffectBindings, EffectGrants, StreamProvider};
+    use tessera::modules::{
+        Capability, DirectoryProvider, EffectBindings, EffectGrants, StreamProvider,
+    };
 
     if requested.limits.enabled() {
         plan.check_execution_limits(requested.limits)?;
@@ -2192,11 +2207,17 @@ fn launch_ordered(
         provider = provider.with_system_clock();
     }
     if let Some(root) = requested.fs_root {
-        let directory = DirectoryProvider::open_root(&root)
+        let mut directory = DirectoryProvider::open_root(&root)
             .map_err(|error| format!("--fs-root={root:?}: {error}"))?;
-        provider = provider.with_read_directory(directory);
+        if plan.uses(Capability::ReplaceFileAtomic) {
+            directory = directory.with_reserved_staging();
+        }
+        provider = provider.with_directory(directory);
         for name in requested.reads {
             grants = grants.read_native(name);
+        }
+        for name in requested.writes {
+            grants = grants.write_native(name);
         }
     }
     if requested.stdout {
@@ -2726,16 +2747,17 @@ fn main() -> ExitCode {
         .peek()
         .is_some_and(|cmd| cmd == "run" || cmd == "inspect");
     let mut args = Vec::new();
-    let mut read_flags = Vec::new();
+    let mut file_flags = Vec::new();
     for argument in raw.by_ref() {
         if application_args && argument == "--" {
             break;
         }
         if application_args
             && (native_flag_value(&argument, "--fs-root=").is_some()
-                || native_flag_value(&argument, "--read=").is_some())
+                || native_flag_value(&argument, "--read=").is_some()
+                || native_flag_value(&argument, "--write=").is_some())
         {
-            read_flags.push(argument);
+            file_flags.push(argument);
             continue;
         }
         let Ok(argument) = argument.into_string() else {
@@ -2800,7 +2822,7 @@ fn main() -> ExitCode {
         _ => match execute(
             args,
             native_args,
-            read_flags,
+            file_flags,
             json_failure,
             &mut trace_issue,
         ) {

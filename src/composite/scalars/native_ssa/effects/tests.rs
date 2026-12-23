@@ -1057,7 +1057,7 @@ fn helpers_and_transports_agree_on_results() {
     assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
 }
 
-/// The provider section of `ordered-values-v4`, written out by hand so that a
+/// The provider section of `ordered-values-v5`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -1073,9 +1073,12 @@ fn provider_payload_layout_is_frozen() {
         text(bytes, "\"}");
     }
     let mut payload = vec![wire::STDOUT | wire::ARGS | wire::CLOCK]; // Package ceilings.
-    payload.extend(1u32.to_le_bytes()); // One package with one read key.
+    payload.extend(1u32.to_le_bytes()); // One package with one key to read
     payload.extend(1u32.to_le_bytes());
     text(&mut payload, "data");
+    payload.extend(2u32.to_le_bytes()); // and two to write.
+    text(&mut payload, "state");
+    text(&mut payload, "log");
     for _ in 0..64 {
         text(&mut payload, ""); // Preflight message and JSON per grant mask.
     }
@@ -1107,17 +1110,32 @@ fn provider_payload_layout_is_frozen() {
     template(&mut payload, "text");
     payload.push(29); // A path made from text at failure site zero.
     payload.extend([0; 8]);
-    let decoded = wire::Provider::decode(&payload, 6, 2).unwrap();
-    assert_eq!(decoded.packages, [[b"data"]]);
-    let effects = ["fs.read", "fs.readFile", "cli.args", "time.wall"];
+    payload.push(30); // A replacement at failure site zero, by a Path.
+    payload.extend([0; 8]);
+    payload.push(1);
+    template(&mut payload, "replace");
+    let decoded = wire::Provider::decode(&payload, 7, 2).unwrap();
+    let [package] = &decoded.packages[..] else {
+        panic!("one package");
+    };
+    assert_eq!(package.reads, [b"data"]);
+    assert_eq!(package.writes, [&b"state"[..], b"log"]);
+    let effects = [
+        "fs.read",
+        "fs.readFile",
+        "fs.replace_atomic",
+        "cli.args",
+        "time.wall",
+    ];
     assert_eq!(decoded.effects(), effects);
     let sites: Vec<_> = decoded.sites.iter().flatten().collect();
     assert_eq!((sites[0].op, sites[0].last_use), (wire::Op::StreamFile, 2));
     assert_eq!((sites[1].op, sites[1].failure), (wire::Op::Args, 1));
     assert_eq!(sites[3].op, wire::Op::TryReadText);
     assert_eq!(sites[4].op, wire::Op::PathFromText);
+    assert_eq!(sites[5].op, wire::Op::ReplaceFileAtomic);
     let paths: Vec<_> = sites.iter().map(|site| site.path).collect();
-    assert_eq!(paths, [true, false, false, false, false]);
+    assert_eq!(paths, [true, false, false, false, false, true]);
     let wire::EntryError::Io(entry_error) = decoded.entry_error else {
         panic!("missing entry template");
     };
@@ -1129,18 +1147,18 @@ fn provider_payload_layout_is_frozen() {
         )
     );
     // Truncation, trailing bytes and unknown failure sites are refused.
-    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 6, 2).is_none());
-    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 6, 2).is_none());
-    assert!(wire::Provider::decode(&payload, 6, 1).is_none());
+    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 7, 2).is_none());
+    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 7, 2).is_none());
+    assert!(wire::Provider::decode(&payload, 7, 1).is_none());
     // A name is a String or a Path.
     let mut other = payload.clone();
     other[path] = 2;
-    assert!(wire::Provider::decode(&other, 6, 2).is_none());
+    assert!(wire::Provider::decode(&other, 7, 2).is_none());
     // Files have exact keys, not a ceiling here.
     for ceiling in [wire::FILES, 32] {
         let mut other = payload.clone();
         other[0] |= ceiling;
-        assert!(wire::Provider::decode(&other, 6, 2).is_none());
+        assert!(wire::Provider::decode(&other, 7, 2).is_none());
     }
 
     let mut bytes = outer::PROVIDER_MAGIC.to_vec();

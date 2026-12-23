@@ -1467,7 +1467,9 @@ pub struct StreamProvider<W> {
     stdin: Option<Box<dyn Read + Send>>,
     stdout: Option<W>,
     stderr: Option<Box<dyn Write>>,
-    read_directory: Option<super::DirectoryProvider>,
+    directory: Option<super::DirectoryProvider>,
+    /// Whether the directory also takes writes, renames and replacements.
+    writable: bool,
     args: Option<Vec<OsString>>,
     environment: bool,
     clock: Option<SystemClock>,
@@ -1481,7 +1483,8 @@ impl<W: Write> StreamProvider<W> {
             stdin: None,
             stdout,
             stderr: None,
-            read_directory: None,
+            directory: None,
+            writable: false,
             args: None,
             environment: false,
             clock: None,
@@ -1503,8 +1506,27 @@ impl<W: Write> StreamProvider<W> {
     /// Bind read operations to an authorized directory. This does not enable
     /// file writes or renames.
     pub fn with_read_directory(mut self, directory: super::DirectoryProvider) -> Self {
-        self.read_directory = Some(directory);
+        self.directory = Some(directory);
+        self.writable = false;
         self
+    }
+
+    /// Bind reads, writes, renames and atomic replacement to an authorized
+    /// directory. Each name still needs its own read or write grant.
+    pub fn with_directory(mut self, directory: super::DirectoryProvider) -> Self {
+        self.directory = Some(directory);
+        self.writable = true;
+        self
+    }
+
+    fn writable_directory(
+        &mut self,
+        capability: Capability,
+    ) -> Result<&mut super::DirectoryProvider, ProviderError> {
+        self.directory
+            .as_mut()
+            .filter(|_| self.writable)
+            .ok_or_else(|| missing(capability).into())
     }
 
     /// Bind the application's arguments, excluding the executable name.
@@ -1547,11 +1569,11 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
                 self.clock.is_some()
             }
-            Capability::ReadText | Capability::ReadFile => self.read_directory.is_some(),
-            Capability::WriteText
-            | Capability::Rename
-            | Capability::ReplaceFileAtomic
-            | Capability::NetResolve
+            Capability::ReadText | Capability::ReadFile => self.directory.is_some(),
+            Capability::WriteText | Capability::Rename | Capability::ReplaceFileAtomic => {
+                self.directory.is_some() && self.writable
+            }
+            Capability::NetResolve
             | Capability::NetConnect
             | Capability::NetListen
             | Capability::NetStream
@@ -1594,14 +1616,14 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
     }
 
     fn read_native_text(&mut self, path: &OsStr) -> Result<String, ProviderError> {
-        self.read_directory
+        self.directory
             .as_mut()
             .ok_or_else(|| missing(Capability::ReadText))?
             .read_native_text(path)
     }
 
     fn supports_bounded_read(&self) -> bool {
-        self.read_directory
+        self.directory
             .as_ref()
             .is_some_and(EffectProvider::supports_bounded_read)
     }
@@ -1611,17 +1633,48 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
         path: &OsStr,
         request: ReadRequest,
     ) -> Result<ReadOutput, ProviderError> {
-        self.read_directory
+        self.directory
             .as_mut()
             .ok_or_else(|| missing(Capability::ReadText))?
             .read_bounded(path, request)
     }
 
     fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
-        self.read_directory
+        self.directory
             .as_mut()
             .ok_or_else(|| missing(Capability::ReadFile))?
             .open_read(path)
+    }
+
+    fn write_text(&mut self, path: &str, text: &str) -> Result<(), ProviderError> {
+        self.write_native_text(OsStr::new(path), text)
+    }
+
+    fn write_native_text(&mut self, path: &OsStr, text: &str) -> Result<(), ProviderError> {
+        self.writable_directory(Capability::WriteText)?
+            .write_native_text(path, text)
+    }
+
+    fn rename(&mut self, source: &str, destination: &str) -> Result<(), ProviderError> {
+        self.rename_native(OsStr::new(source), OsStr::new(destination))
+    }
+
+    fn rename_native(&mut self, source: &OsStr, destination: &OsStr) -> Result<(), ProviderError> {
+        self.writable_directory(Capability::Rename)?
+            .rename_native(source, destination)
+    }
+
+    fn replace_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), ProviderError> {
+        self.replace_native_file_atomic(OsStr::new(path), bytes)
+    }
+
+    fn replace_native_file_atomic(
+        &mut self,
+        path: &OsStr,
+        bytes: &[u8],
+    ) -> Result<(), ProviderError> {
+        self.writable_directory(Capability::ReplaceFileAtomic)?
+            .replace_on_demand(path, bytes)
     }
 
     fn print_error(&mut self, text: &str) -> Result<(), ProviderError> {

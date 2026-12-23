@@ -220,12 +220,12 @@ impl OrderedPlan<'_> {
         self.linked
     }
 
-    /// Exact file keys each reachable package manifest lets it read.
-    pub(crate) fn read_ceilings(&self) -> impl ExactSizeIterator<Item = &BTreeSet<OsString>> {
-        self.linked
-            .package_grants
-            .iter()
-            .map(|grants| grants.native_ceiling().0)
+    /// Exact file keys each reachable package manifest lets it read, and write.
+    pub(crate) fn file_ceilings(&self) -> impl ExactSizeIterator<Item = [&BTreeSet<OsString>; 2]> {
+        self.linked.package_grants.iter().map(|grants| {
+            let (reads, writes, ..) = grants.native_ceiling();
+            [reads, writes]
+        })
     }
 
     pub(crate) fn run_machine<const TRACE: bool>(
@@ -287,12 +287,17 @@ impl OrderedPlan<'_> {
         self.scalar.lints()
     }
 
-    /// Check all possible operations before reading launcher input or dispatching.
     /// Whether the entry has parameters to read from the launcher's input.
     pub fn takes_input(&self) -> bool {
         self.scalar.takes_input()
     }
 
+    /// Whether any operation of the program needs this capability.
+    pub fn uses(&self, capability: super::Capability) -> bool {
+        self.scalar.uses(capability)
+    }
+
+    /// Check all possible operations before reading launcher input or dispatching.
     pub fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         self.scalar
             .preflight(bindings, &self.linked.package_grants)

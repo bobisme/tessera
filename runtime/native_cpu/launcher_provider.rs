@@ -1,12 +1,12 @@
 //! Standalone ordered invocation for the versioned effect shims: explicit
-//! stream, argument, clock and file grants, scoped reads and one-shot file
-//! streams.
+//! stream, argument, clock and file grants, scoped reads, one-shot file
+//! streams and atomic replacement.
 //! Every provider call of the entry and of its tasks passes `Invocation::call`,
 //! which checks the task's stack and rights before the grants.
 use super::bytes_v1;
 use super::effects_wire::{
     ARGUMENTS, BYTES, CHUNKS, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, OWN_TEXT, RIGHTS, STEP,
-    TAKE, TEXT, TEXT_WORD, returns_value,
+    TAKE, TEXT, TEXT_BYTES, TEXT_WORD, returns_value,
 };
 use super::io_errors::{LIMIT, Words, full, place};
 use super::modules::{
@@ -16,7 +16,7 @@ use super::{
     Failure, Options, Rejection, flat,
     flat::Host,
     flat_wire::{self, FAILURE_WORDS, Kind},
-    provider_wire::{self as wire, Diagnostic, EntryError, Op, Provider, Site},
+    provider_wire::{self as wire, Diagnostic, EntryError, Keys, Op, Provider, Site},
     rows_v1::{self, Block, Cell},
     stdio::{self, WriteError},
 };
@@ -52,6 +52,7 @@ pub(super) struct Grants<'a> {
     pub(super) flags: u8,
     root: Option<&'a OsStr>,
     reads: BTreeSet<&'a OsStr>,
+    writes: BTreeSet<&'a OsStr>,
     /// The words after `--`, once `--args` grants them.
     pub(super) args: Option<Vec<&'a OsStr>>,
 }
@@ -70,7 +71,9 @@ impl<'a> Grants<'a> {
     pub(super) fn split(args: &[&'a CStr]) -> (Vec<&'a CStr>, Vec<&'a CStr>) {
         args.iter().partition(|arg| {
             let arg = arg.to_bytes();
-            arg.starts_with(b"--fs-root=") || arg.starts_with(b"--read=")
+            [&b"--fs-root="[..], b"--read=", b"--write="]
+                .iter()
+                .any(|flag| arg.starts_with(flag))
         })
     }
 
@@ -99,10 +102,27 @@ impl<'a> Grants<'a> {
                         "duplicate read grant {name:?}"
                     )));
                 }
+            } else if let Some(name) = flag.strip_prefix(b"--write=") {
+                let name = OsStr::from_bytes(name);
+                if name.is_empty() {
+                    return Err(Failure::diagnostic(
+                        "--write=NAME requires an exact file name",
+                    ));
+                }
+                if !self.writes.insert(name) {
+                    return Err(Failure::diagnostic(format!(
+                        "duplicate write grant {name:?}"
+                    )));
+                }
             }
         }
-        if self.root.is_none() && !self.reads.is_empty() {
-            return Err(Failure::diagnostic("--read=NAME requires --fs-root=DIR"));
+        if self.root.is_none() {
+            if !self.reads.is_empty() {
+                return Err(Failure::diagnostic("--read=NAME requires --fs-root=DIR"));
+            }
+            if !self.writes.is_empty() {
+                return Err(Failure::diagnostic("--write=NAME requires --fs-root=DIR"));
+            }
         }
         Ok(())
     }
@@ -342,17 +362,35 @@ struct Bindings {
     flags: u8,
     root: Option<DirectoryProvider>,
     reads: BTreeSet<Box<OsStr>>,
+    writes: BTreeSet<Box<OsStr>>,
     args: Option<Vec<Box<OsStr>>>,
+}
+
+#[derive(Clone, Copy)]
+enum Access {
+    Read,
+    Write,
 }
 
 impl Bindings {
     fn directory(
         &mut self,
-        packages: &[Vec<&[u8]>],
+        packages: &[Keys<'_>],
         path: &OsStr,
+        access: Access,
     ) -> Result<&mut DirectoryProvider, IoError> {
-        let granted = self.reads.contains(path)
-            && packages.iter().all(|keys| keys.contains(&path.as_bytes()));
+        let operator = match access {
+            Access::Read => &self.reads,
+            Access::Write => &self.writes,
+        };
+        let granted = operator.contains(path)
+            && packages.iter().all(|package| {
+                let keys = match access {
+                    Access::Read => &package.reads,
+                    Access::Write => &package.writes,
+                };
+                keys.contains(&path.as_bytes())
+            });
         if !granted {
             return Err(IoError::Denied);
         }
@@ -361,10 +399,10 @@ impl Bindings {
 
     fn open(
         &mut self,
-        packages: &[Vec<&[u8]>],
+        packages: &[Keys<'_>],
         path: &OsStr,
     ) -> Result<Box<dyn ScopedFile>, IoError> {
-        self.directory(packages, path)?
+        self.directory(packages, path, Access::Read)?
             .open_read(path)
             .map_err(modeled)
     }
@@ -373,18 +411,31 @@ impl Bindings {
     /// is returned.
     fn read(
         &mut self,
-        packages: &[Vec<&[u8]>],
+        packages: &[Keys<'_>],
         path: &OsStr,
         limit: i64,
         request: fn(usize) -> ReadRequest,
     ) -> Result<Vec<u8>, IoError> {
-        let directory = self.directory(packages, path)?;
+        let directory = self.directory(packages, path, Access::Read)?;
         let limit = usize::try_from(limit).map_err(|_| IoError::InvalidLimit)?;
         let output = directory.read_bounded(path, request(limit));
         Ok(match output.map_err(modeled)? {
             ReadOutput::Bytes(bytes) => bytes,
             ReadOutput::Text(text) => text.into_bytes(),
         })
+    }
+
+    /// Replace a whole file. The provider checks the name before it touches
+    /// the file system, and the next call finds either the old or the new file.
+    fn replace(
+        &mut self,
+        packages: &[Keys<'_>],
+        path: &OsStr,
+        bytes: &[u8],
+    ) -> Result<(), IoError> {
+        self.directory(packages, path, Access::Write)?
+            .replace_on_demand(path, bytes)
+            .map_err(modeled)
     }
 
     /// The program's words in their text form, as one owner of rows.
@@ -527,6 +578,12 @@ impl Invocation {
                     .map_err(|error| Failure::diagnostic(format!("--fs-root={root:?}: {error}")))
             })
             .transpose()?;
+        let mut sites = metadata.sites.iter().flatten();
+        let root = if sites.any(|site| site.op == Op::ReplaceFileAtomic) {
+            root.map(DirectoryProvider::with_reserved_staging)
+        } else {
+            root
+        };
         let bound = grants.flags
             | if root.is_some() { wire::FILES } else { 0 }
             | if grants.args.is_some() { wire::ARGS } else { 0 };
@@ -549,6 +606,7 @@ impl Invocation {
                 flags: grants.flags,
                 root,
                 reads: grants.reads.iter().map(|&key| key.into()).collect(),
+                writes: grants.writes.iter().map(|&key| key.into()).collect(),
                 args: args.map(|args| args.iter().map(|&word| word.into()).collect()),
             },
             scopes: Vec::new(),
@@ -815,6 +873,12 @@ impl Invocation {
                     .map(Success::Value)
                     .ok_or_else(invalid)
             }
+            (Op::ReplaceFileAtomic, TEXT_BYTES) => {
+                let path = unsafe { file_name(current, args) }?;
+                let bytes = unsafe { read_bytes(args.add(2)) }.ok_or_else(invalid)?;
+                host.replace(packages, &path, bytes).map_err(host_error)?;
+                Ok(Success::Word(0))
+            }
             (Op::Args, ARGUMENTS) => host
                 .arguments(metadata.allowed)
                 .map(Success::Value)
@@ -934,7 +998,7 @@ fn stream(values: &mut [Value], id: u64) -> Result<&mut Option<Stream>, Exit> {
 /// pull and is finalized before this returns, whether or not a pull failed.
 fn take(
     host: &mut Bindings,
-    packages: &[Vec<&[u8]>],
+    packages: &[Keys<'_>],
     sites: &Sites,
     stream: &Stream,
     bound: usize,
@@ -1007,16 +1071,19 @@ fn invalid() -> Exit {
 }
 
 unsafe fn read_text<'a>(words: *const u64) -> Option<&'a str> {
+    std::str::from_utf8(unsafe { read_bytes(words) }?).ok()
+}
+
+unsafe fn read_bytes<'a>(words: *const u64) -> Option<&'a [u8]> {
     let [address, len] = unsafe { words.cast::<[u64; 2]>().read() };
     if len == 0 {
-        return Some("");
+        return Some(&[]);
     }
     if address == 0 || len > isize::MAX as u64 || address.checked_add(len).is_none() {
         return None;
     }
     // Verified storage loans are live across this synchronous call.
-    let bytes = unsafe { slice::from_raw_parts(address as *const u8, len as usize) };
-    std::str::from_utf8(bytes).ok()
+    Some(unsafe { slice::from_raw_parts(address as *const u8, len as usize) })
 }
 
 fn task_op(invocation: &Invocation, index: usize) -> Option<Op> {

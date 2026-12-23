@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,8 @@ BACKENDS = ("rust", "cranelift", "llvm")
 PACKAGED = BACKENDS[1:]
 TEST_RESULT = re.compile(r"test result: ok\. 1 passed; 0 failed; 0 ignored")
 SUCCESS = ("success", "deployment-test")
+# Effects of a row that may replace files. Each engine gets files of its own.
+WRITES = (["io.stdout", "fs.replace_atomic"], ["fs.read", "fs.replace_atomic"])
 STAGING = "native-array-staging allocations={} reuses=0 retained_bytes={}\n"
 
 
@@ -58,15 +61,16 @@ def provider_grants(row):
         args = args[:args.index("--args")]
         if len(args) == 1:
             return False
-    elif effects not in (["io.stdout", "fs.read"], ["io.stdout", "fs.readFile"]):
+    elif effects not in (["io.stdout", "fs.read"], ["io.stdout", "fs.readFile"], *WRITES):
         return False
     if len(args) == 1:
         return row["expected"] == "missing_provider"
-    root, *reads = args[1:]
+    root, *names = args[1:]
     path = root.removeprefix("--fs-root=")
     return (root != path and path.startswith("tests/fixtures/") and ".." not in path
             and (ROOT / path).is_dir()
-            and all(re.fullmatch(r"--read=.+", read) for read in reads))
+            and all(re.fullmatch(r"--read=.+", name)
+                    or effects in WRITES and re.fullmatch(r"--write=.+", name) for name in names))
 
 
 def inventory():
@@ -98,6 +102,9 @@ def inventory():
         if "native_effects" in row and (row["native_effects"] is not True
                                         or not provider_grants(row)):
             raise ValueError(f"expected explicit stdout, clock and file grants for provider row {name}")
+        if ("files" in row) != (row.get("host_effects") in WRITES
+                                and row["expected"] != "missing_provider"):
+            raise ValueError(f"expected the files that remain, exactly for a row that writes, in {name}")
         if "host_effects" in row and "native_effects" not in row:
             raise ValueError(f"host effects without a provider in {name}")
         if "native_tasks" in row and (row["native_tasks"] is not True
@@ -198,6 +205,8 @@ def differences(reference, actual, *, effects=False):
             kinds.append("diagnostic-metadata")
     elif reference["stderr"] != actual["stderr"]:
         kinds.append("stderr")
+    if reference.get("files") != actual.get("files"):
+        kinds.append("files")
     return kinds
 
 
@@ -211,6 +220,8 @@ def expectation_differences(row, result):
         kinds.append("exit-status")
     if result["stdout"] != row.get("stdout", ""):
         kinds.append("effect-output" if "--stdout" in row.get("run_args", []) else "stdout")
+    if "files" in row and result["files"] != row["files"]:
+        kinds.append("files")
     if not success:
         failure = diagnostic(result)
         if failure.get("class") != row["expected"]:
@@ -224,6 +235,21 @@ def expectation_differences(row, result):
             if indices != [str(row["logical_index"])]:
                 kinds.append("logical-index")
     return kinds
+
+
+def run_row(row, stage, engine, command, options):
+    """Run one engine. If the row may write, give it a new copy of the files and
+    record what is left in it."""
+    if "files" not in row:
+        return run([*command, *options], row["input"])
+    at = next(at for at, option in enumerate(options) if option.startswith("--fs-root="))
+    root = stage / "files" / f"{row['id']}-{engine}"
+    shutil.copytree(ROOT / options[at].removeprefix("--fs-root="), root)
+    result = run([*command, *options[:at], f"--fs-root={root}", *options[at + 1:]], row["input"])
+    # Latin-1 shows every byte, also of a file that is not text.
+    left = {str(path.relative_to(root)): path.read_bytes().decode("latin-1")
+            for path in sorted(root.rglob("*")) if path.is_file()}
+    return {**result, "files": left}
 
 
 def executable_identity(path):
@@ -364,7 +390,7 @@ def case_evidence(row, tessera, stage, package, suite_env):
     oracle = None
     if "control" not in row:
         entry = ["--only", row["only"]] if "only" in row else []
-        oracle = run([tessera, "run", source, "-", *entry, *options], row["input"])
+        oracle = run_row(row, stage, "run", [tessera, "run", source, "-", *entry], options)
         expected_delta = expectation_differences(row, oracle)
         cells["interpreter"] = {
             "kind": "oracle-mismatch" if expected_delta else "oracle",
@@ -382,7 +408,7 @@ def case_evidence(row, tessera, stage, package, suite_env):
         cell = cells[backend]
         if cell["kind"] != "built":
             continue
-        result = run([destination, *options], row["input"])
+        result = run_row(row, stage, backend, [destination], options)
         cell["run"] = result
         expected_delta = expectation_differences(row, result)
         cell["differences_from_expectation"] = expected_delta
@@ -508,7 +534,9 @@ def main():
     suite_env = {**os.environ, "CARGO_TARGET_DIR": str(target.parent / "native-coverage-suites")}
     executables = {"cli": executable_identity(tessera), "distribution": executable_identity(distribution)}
     revision, source_status = source_identity()
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as temp:
+    # Under the target directory: /tmp is often in memory, where no file can be
+    # replaced durably.
+    with tempfile.TemporaryDirectory(dir=target) as temp:
         stage = Path(temp)
         package, staged = stage_runtime(distribution, stage)
         observed = {name: case_evidence(cases[name], tessera, stage, package, suite_env)

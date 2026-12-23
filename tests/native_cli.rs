@@ -33,6 +33,8 @@ mod nested;
 mod programs;
 #[path = "native_cli/provider.rs"]
 mod provider;
+#[path = "native_cli/replacements.rs"]
+mod replacements;
 #[path = "native_cli/returned_errors.rs"]
 mod returned_errors;
 #[path = "native_cli/snapshots.rs"]
@@ -509,6 +511,12 @@ on_each_backend! {
     text_names,
     text_tasks,
     text_refused,
+    replacement_names,
+    replacement_unsupported,
+    replacement_devices,
+    replacement_tasks,
+    replacement_readers,
+    replacement_store,
     task_pipes,
     task_reserve,
     task_exhausted_output,
@@ -945,6 +953,36 @@ fn text_tasks(packaged: &Packaged, backend: &str, path: &Path) {
 fn text_refused(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     texts::refused(packaged.root(), build);
+}
+
+fn replacement_names(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    replacements::names(build);
+}
+
+fn replacement_unsupported(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    replacements::unsupported(build);
+}
+
+fn replacement_devices(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    replacements::devices(backend == "cranelift", build);
+}
+
+fn replacement_tasks(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    replacements::tasks(build);
+}
+
+fn replacement_readers(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    replacements::readers(build);
+}
+
+fn replacement_store(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    replacements::store(build);
 }
 
 fn task_pipes(packaged: &Packaged, backend: &str, path: &Path) {

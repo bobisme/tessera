@@ -89,6 +89,8 @@ pub struct DirectoryProvider {
     pub(super) root: File,
     #[cfg(target_os = "linux")]
     pub(super) atomic_enabled: bool,
+    #[cfg(target_os = "linux")]
+    staging_reserved: bool,
     #[cfg(not(target_os = "linux"))]
     never: std::convert::Infallible,
 }
@@ -122,6 +124,7 @@ impl DirectoryProvider {
         Ok(Self {
             root,
             atomic_enabled: false,
+            staging_reserved: false,
         })
     }
 
@@ -131,6 +134,19 @@ impl DirectoryProvider {
             io::ErrorKind::Unsupported,
             "directory-scoped filesystem effects are not supported on this host",
         ))
+    }
+
+    /// Refuse the names of staging entries from the start. Use this for a
+    /// program that may replace files, so that what it can read does not
+    /// depend on whether a replacement has happened yet.
+    pub fn with_reserved_staging(mut self) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            self.staging_reserved = true;
+            self
+        }
+        #[cfg(not(target_os = "linux"))]
+        match self.never {}
     }
 
     /// Opt in to durable replacement on a supported local Linux filesystem.
@@ -153,6 +169,31 @@ impl DirectoryProvider {
             atomic::enable(self)?;
         }
         Ok(())
+    }
+
+    /// Replace a direct child of the root. Check its name, then set up atomic
+    /// replacement unless an earlier call did.
+    pub(crate) fn replace_on_demand(
+        &mut self,
+        name: &OsStr,
+        bytes: &[u8],
+    ) -> Result<(), super::ProviderError> {
+        #[cfg(target_os = "linux")]
+        {
+            use super::{EffectProvider, IoError};
+            if name.as_encoded_bytes().contains(&b'/') {
+                return Err(IoError::Denied.into());
+            }
+            self.path(name)?;
+            self.enable_atomic_replacement()
+                .map_err(|_| IoError::Unavailable)?;
+            self.replace_native_file_atomic(name, bytes)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (name, bytes);
+            match self.never {}
+        }
     }
 
     /// Replace a direct child of the root, with detailed phase diagnostics.
@@ -290,7 +331,7 @@ pub(super) mod linux {
             if name
                 .split(|byte| *byte == b'/')
                 .any(|part| matches!(part, b"" | b"." | b".."))
-                || (self.atomic_enabled && atomic::reserved(name))
+                || ((self.atomic_enabled || self.staging_reserved) && atomic::reserved(name))
             {
                 return Err(IoError::Denied);
             }

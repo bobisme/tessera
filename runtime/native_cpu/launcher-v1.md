@@ -537,7 +537,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v4` and carries
+`--native-effects`. The distribution advertises `ordered-values-v5` and carries
 the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
@@ -584,6 +584,18 @@ File authority follows `tessera run`, including its flag diagnostics:
   from the start of the file. The buffer of the read becomes the `String`
   without a copy; a read that fails keeps nothing of it.
 - A key is a `String` or a `Path`.
+- `--write=NAME` grants `replaceFileAtomic` for one exact key, which must also
+  appear in every reachable package's `writes`. It does not grant reading, and
+  a read grant does not grant writing.
+- `replaceFileAtomic` checks the grant, then the name, then whether the file
+  system can do it, and creates nothing before that. It compiles the same
+  source as the interpreter and stock programs (`directory_provider/atomic.rs`):
+  a staging file, an fsync of it, a rename, and an fsync of the root. The
+  contents are borrowed from the program, not copied. In a program that
+  contains this operation, a name that starts with `.7317-` is `Denied` for
+  every operation from the start.
+- A replacement is one provider call. No other task runs during it and a
+  cancellation cannot stop it halfway; one that was made is not taken back.
 
 Arguments also follow `tessera run`. `--args` grants the words after the first
 `--`; words without the grant are an error. `cli.args` returns them in order,
@@ -639,8 +651,8 @@ source line.
 This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`,
 `streamFile`, `takeUpTo` and `cancelStream`, `cli.args` and `cli.decode`,
-`path.fromText` and `path.fromNative`, `wallNow`, `fromUnixNanoseconds` and
-`unixNanoseconds`. File writes, `openFile`, stream transforms, other functions of
+`path.fromText` and `path.fromNative`, `replaceFileAtomic`, `wallNow`,
+`fromUnixNanoseconds` and `unixNanoseconds`. `writeText`, `rename`, `openFile`, stream transforms, other functions of
 `std.path`, other host capabilities, fusion, snapshots and execution limits are
 refused. An entry that uses tasks
 admits fewer of these; see above. When the entry returns an error set

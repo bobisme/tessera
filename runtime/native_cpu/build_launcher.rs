@@ -31,7 +31,7 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_rows_join_v1,-u,nc_rows_from_runes_v1,-u,nc_json_look_v1,-u,nc_json_token_v1,-u,nc_json_quote_v1,-u,nc_bytes_decode_lossy_v1,-u,nc_bytes_find_v1",
 ];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &[
-    "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1",
+    "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1,-u,nc_effect_text_bytes_v1",
     "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_chunks_v1,-u,nc_effect_own_text_v1,-u,nc_effect_decode_v1,-u,nc_effect_error_text_v1",
     "-Wl,-u,nc_task_give_v1,-u,nc_task_take_v1,-u,nc_task_rights_v1",
 ];

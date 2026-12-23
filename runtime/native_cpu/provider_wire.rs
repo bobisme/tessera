@@ -3,7 +3,7 @@
 use super::wire::Cursor;
 use std::fmt;
 
-/// Launcher bindings. Package ceilings cover exact read keys separately, and
+/// Launcher bindings. Package ceilings cover exact file keys separately, and
 /// the others here.
 pub(crate) const STDOUT: u8 = 1;
 pub(crate) const STDERR: u8 = 2;
@@ -14,8 +14,9 @@ pub(crate) const BINDINGS: usize = 32;
 
 /// A provider launcher that takes general values at the entry and owns byte
 /// and argument storage. Each operation on a named file says whether the name
-/// is a Path. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v4";
+/// is a Path. Package ceilings list the keys to write after the keys to read.
+/// No earlier provider payload is decoded.
+pub(crate) const FEATURE: &str = "ordered-values-v5";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -116,6 +117,7 @@ pub(crate) enum Op {
     ReadText,
     TryReadText,
     PathFromText,
+    ReplaceFileAtomic,
 }
 
 /// The class of a static check of a task operation.
@@ -266,6 +268,7 @@ impl Op {
             ReadText,
             TryReadText,
             PathFromText,
+            ReplaceFileAtomic,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -294,6 +297,7 @@ impl Op {
                 | Self::Args
                 | Self::Decode
                 | Self::PathFromText
+                | Self::ReplaceFileAtomic
         )
     }
 
@@ -307,6 +311,7 @@ impl Op {
                 | Self::ReadText
                 | Self::TryReadText
                 | Self::StreamFile
+                | Self::ReplaceFileAtomic
         )
     }
 
@@ -321,7 +326,8 @@ impl Op {
             | Self::TryReadBytes
             | Self::ReadText
             | Self::TryReadText
-            | Self::StreamFile => FILES,
+            | Self::StreamFile
+            | Self::ReplaceFileAtomic => FILES,
             Self::Args => ARGS,
             Self::WallNow => CLOCK,
             _ => 0,
@@ -335,6 +341,7 @@ impl Op {
             Self::PrintError => "io.stderr",
             Self::WithFile | Self::ReadUpTo | Self::StreamFile => "fs.readFile",
             Self::ReadBytes | Self::TryReadBytes | Self::ReadText | Self::TryReadText => "fs.read",
+            Self::ReplaceFileAtomic => "fs.replace_atomic",
             Self::Args => "cli.args",
             Self::WallNow => "time.wall",
             _ => return None,
@@ -352,6 +359,7 @@ impl Op {
             | Self::TryReadBytes
             | Self::ReadText
             | Self::TryReadText
+            | Self::ReplaceFileAtomic
             | Self::Args
             | Self::Decode
             | Self::WallNow => &[""],
@@ -400,10 +408,16 @@ pub(crate) enum EntryError<'a> {
     Wrapped,
 }
 
+/// The exact file keys that one package may read and write.
+pub(crate) struct Keys<'a> {
+    pub(crate) reads: Vec<&'a [u8]>,
+    pub(crate) writes: Vec<&'a [u8]>,
+}
+
 pub(crate) struct Provider<'a> {
     pub(crate) allowed: u8,
-    /// Exact read keys of every reachable package ceiling.
-    pub(crate) packages: Vec<Vec<&'a [u8]>>,
+    /// The file keys of every reachable package ceiling.
+    pub(crate) packages: Vec<Keys<'a>>,
     pub(crate) preflight: Vec<Diagnostic<'a>>,
     pub(crate) entry_error: EntryError<'a>,
     pub(crate) sites: Vec<Option<Site<'a>>>,
@@ -433,6 +447,7 @@ impl<'a> Provider<'a> {
             "io.stderr",
             "fs.read",
             "fs.readFile",
+            "fs.replace_atomic",
             "cli.args",
             "time.wall",
         ]
@@ -452,12 +467,18 @@ impl<'a> Provider<'a> {
         }
         let mut packages = Vec::new();
         for _ in 0..cursor.number()? {
-            let mut keys = Vec::new();
-            for _ in 0..cursor.number()? {
-                let len = cursor.number()?;
-                keys.push(cursor.take(len)?);
-            }
-            packages.push(keys);
+            let mut keys = || {
+                let mut keys = Vec::new();
+                for _ in 0..cursor.number()? {
+                    let len = cursor.number()?;
+                    keys.push(cursor.take(len)?);
+                }
+                Some(keys)
+            };
+            packages.push(Keys {
+                reads: keys()?,
+                writes: keys()?,
+            });
         }
         let mut preflight = Vec::new();
         for _ in 0..BINDINGS {

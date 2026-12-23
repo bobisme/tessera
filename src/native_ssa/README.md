@@ -190,14 +190,14 @@ A refused charge stops execution before the step or pull and retains the
 step's declaration and call spans. This meters provider source steps;
 it does not expose an `ExecutionLimits` work/memory configuration.
 
-The packaged LLVM/Cranelift path admits ordered stdout, stderr, file reads and
-command-line arguments with `--native-effects`. It makes no metering calls. This selects the verified `native-provider-v1`
+The packaged LLVM/Cranelift path admits ordered stdout, stderr, file reads,
+atomic replacement and command-line arguments with `--native-effects`. It makes no metering calls. This selects the verified `native-provider-v1`
 component; the executable still needs explicit `--stdout`, `--stderr`,
-`--fs-root=DIR`, `--read=NAME` and `--args` bindings. Compiler metadata captures
+`--fs-root=DIR`, `--read=NAME`, `--write=NAME` and `--args` bindings. Compiler metadata captures
 production preflight diagnostics, the stream ceiling and each reachable
-package's exact read keys. Typed sites bind the synchronous v1 imports to one
+package's exact read and write keys. Typed sites bind the synchronous v1 imports to one
 operation, its lexical file scope and its checked failure site. The launcher
-compiles the production line-write, rooted-open and bounded-read sources.
+compiles the production line-write, rooted-open, bounded-read and replacement sources.
 Checked failures release live scopes inside out and leave earlier writes
 committed.
 
@@ -211,7 +211,7 @@ still refuses scalar contracts.
 
 See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-streams-file-reads-and-arguments)
 for the supported signature and runtime profile, and for the effects that tasks
-may use. File writes, `openFile`, stream transforms and other capabilities are refused before publishing
+may use. `writeText`, `rename`, `openFile`, stream transforms and other capabilities are refused before publishing
 an executable or dump.
 
 ## Captured environments and bounded calls

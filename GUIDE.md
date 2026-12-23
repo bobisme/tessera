@@ -4143,8 +4143,9 @@ the file. A stream callback cannot capture a cursor borrowed from `withFile`.
 On `run` or `inspect`, choose a root with `--fs-root=DIR` and grant each
 file separately with `--read=NAME`. Names are exact native paths relative
 to the root. The root alone allows no reads. Without a root there is no
-filesystem provider; these options enable whole-file, scoped and stream
-reads, but never writes or renames. The file-to-text example reads at most 64 KiB.
+filesystem provider. A read grant allows whole-file, scoped and stream
+reads, but never a write; [writes have their own grant](#bind-write-access-on-the-cli).
+The file-to-text example reads at most 64 KiB.
 
 ```sh
 tessera run examples/std-file-to-text.tes --args --stdout \
@@ -4571,6 +4572,30 @@ its subtree or replace a symlink itself; it never follows a symlink at
 either endpoint. Grant rename endpoints only when those entry changes
 are intended.
 
+### Bind write access on the CLI
+
+`--write=NAME` on `run` or `inspect` means that the program may write
+`NAME`, by any operation: `replaceFileAtomic`, `writeText` or
+`tryWriteText`. `rename` and `tryRename` need a write grant for both names.
+Like `--read=NAME`, it is one exact name under `--fs-root=DIR`. The root
+alone allows no writes, a write grant does not allow reading, and `inspect`
+writes just as `run` does.
+
+```sh
+mkdir demo-store
+printf '%s\n' '{"x":"1"}' > demo-store/store.json
+printf '%s\n' '["put","store.json","x","2"]' |
+  tessera run examples/persistent-store.tes \
+  --fs-root=demo-store --read=store.json --write=store.json
+# ⟨result: Ok(Saved())⟩
+```
+
+Without `--write=store.json` this returns `Replace(Denied)` and leaves the
+file alone. Without `--fs-root` it stops with `missing_provider` before it
+does anything. `replaceFileAtomic` needs one of the file systems named below;
+on others it returns `Unavailable`. Native builds take the same flag, but
+refuse `writeText` and `rename` at build time.
+
 ### Write all bytes or replace a file durably
 
 The `writeAll` operation is available to Rust hosts as
@@ -4596,15 +4621,18 @@ model fail preflight for this operation.
 
 Replacement writes an exclusive temporary file in the same directory,
 flushes, syncs and closes it, then renames it over the destination and
-syncs the directory. It installs a new file (initial permissions `0600`
-subject to umask) and does not copy the old file's metadata. A destination
+syncs the directory. The result is a new file with mode `0600` less the
+umask, even if the old one was readable by others. Its owner, group, ACLs
+and extended attributes are not carried over either. A destination
 symlink is replaced as an entry. A failure before rename leaves the
 destination unchanged and attempts to remove any temporary. Running out
 of space or quota before rename returns `DiskFull`. An error
 `CommitDurabilityUnknown` means a post-rename directory sync failed or
 the rename reported an ambiguous I/O error. Reopen the destination to
 learn what is visible now; this does not establish what would survive
-power loss. The trusted Rust API `DirectoryProvider::replace_file` reports
+power loss. A process killed before the rename leaves its temporary file
+behind, and nothing removes it later. Its name is `.7317-` and 32 hex
+digits; you can delete such files when no writer is running. The trusted Rust API `DirectoryProvider::replace_file` reports
 the primary phase and any secondary close or cleanup error.
 An open `withFile` cursor still reads its original file after replacement;
 a new open sees the replacement. When a callback propagates
@@ -4621,11 +4649,12 @@ encodes the complete next map, and returns `Saved` only after
 values and documents outside the standard JSON limits are rejected.
 Use an existing store file; initialize a new one with `{}`.
 
-Use the example launcher to bind a supported directory and exact file
-grants. In a fresh directory on a supported local Linux filesystem:
+Use [`tessera run --write=NAME`](#bind-write-access-on-the-cli) or the
+example launcher to bind a supported directory and exact file grants. With
+the launcher, in a fresh directory on a supported local Linux filesystem:
 
 ```sh
-mkdir demo-store
+mkdir -p demo-store
 printf '%s\n' '{"x":"1"}' > demo-store/store.json
 cargo run --example persistent_store -- demo-store store.json put x 2
 cargo run --example persistent_store -- demo-store store.json get x

@@ -224,7 +224,8 @@ This prints `committed`, reports the first overflow with its source and call
 spans, and exits unsuccessfully. The later print does not run. The inventory
 lists the required host effects. The CLI conformance test also runs the
 fixture's `bindings`, `arguments`, and `pipeline` entries. File reads need
-`--fs-root=DIR` and `--read=NAME`, and command-line arguments need
+`--fs-root=DIR` and `--read=NAME`, `replaceFileAtomic` needs `--write=NAME`,
+and command-line arguments need
 `--args -- WORD...`, as with `tessera run`. See the
 [provider profile](../../runtime/native_cpu/launcher-v1.md#ordered-streams-file-reads-and-arguments)
 for other admitted operations and explicit refusals.

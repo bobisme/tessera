@@ -1,9 +1,9 @@
 //! Host interface of the production filesystem provider.
 //!
-//! The confined open, path rules, OS error mapping and bounded reads are the
-//! same source files the interpreter compiles and stock Rust embeds. This
+//! The confined open, path rules, OS error mapping, bounded reads and atomic
+//! replacement are the same source files the interpreter compiles and stock Rust embeds. This
 //! module supplies only the names those files import from `crate::modules`.
-#![allow(dead_code)] // The provider's write operations are not dispatched here.
+#![allow(dead_code)] // The provider's plain writes and renames are not dispatched here.
 
 pub(crate) use crate::provider_wire::IoError;
 use std::ffi::OsStr;

@@ -1,0 +1,91 @@
+use std.cli as cli
+use std.fs as fs
+use std.io (printOrFail)
+use std.path as path
+use std.seq (range)
+use std.task as task
+
+shown(r) : Result Bytes IOError → String ←
+  match r
+    Ok(bytes) → decodeUtf8Lossy(bytes)
+    Err(e) → f"err {e}"
+
+pub one(name, text) : String × String → Result Unit IOError ←
+  _ ← printOrFail("before")
+  fs.replaceFileAtomic(name, encodeUtf8(text))
+
+## Both kinds of name, and what a read finds between two replacements.
+pub kinds(name, text) : String × String → (Result Unit IOError, String, Result Unit IOError, String) ←
+  first ← fs.replaceFileAtomic(name, encodeUtf8(text))
+  found ← shown(fs.tryReadBytes(name, 100))
+  second ← fs.replaceFileAtomic(path.fromText(name), encodeUtf8(f"{text}{text}"))
+  (first, found, second, shown(fs.tryReadBytes(name, 100)))
+
+pub words(text) : String → Result (Seq (Result Unit IOError)) IOError ←
+  given ← cli.args()?
+  Ok(map(word ↦ fs.replaceFileAtomic(path.fromNative(word), encodeUtf8(text)), given))
+
+## An open file keeps its old contents.
+pub open(name, text) : String × String → Result (Bytes, Bytes) IOError ← fs.withFile(name, ReadOnly, file ↦ around(name, text, file))
+
+around(name, text, file) ←
+  first ← fs.readUpTo(1, file)?
+  _ ← fs.replaceFileAtomic(name, encodeUtf8(text))?
+  rest ← fs.readUpTo(100, file)?
+  Ok((first, rest))
+
+## Reads a name, and replaces it only if asked to.
+pub maybe(name, write) : String × Bool → Result Bytes IOError ←
+  _ ← if write then fs.replaceFileAtomic(name, encodeUtf8("new"))? else ()
+  fs.tryReadBytes(name, 100)
+
+pub right(name, text) : String × String → (Option (Result Unit IOError), Option (Result Unit IOError)) ← task.scope(rights(name, text))
+
+rights(name, text, unit) ←
+  other ← task.spawn(replace(name, text), ["fs.write", "fs.read"])
+  own ← task.spawn(replace(name, f"{text}!"), ["fs.replace_atomic"])
+  (task.join(other), task.join(own))
+
+replace(name, text, unit) ← fs.replaceFileAtomic(name, encodeUtf8(text))
+
+pub many(name, text) : String × String → (Seq (Result Unit IOError), String) ←
+  done ← task.mapConcurrent(2, i ↦ fs.replaceFileAtomic(name, encodeUtf8(f"{text}{i}")), [1, 2, 3], ["fs.replace_atomic"])
+  (done, shown(fs.tryReadBytes(name, 100)))
+
+## The task is cancelled after `turns` of its two messages: before the first
+## replacement, or between the two.
+pub cancelled(name, turns) : String × Int → (Option Int, String) ← task.scope(cancelling(name, turns))
+
+cancelling(name, turns, unit) ←
+  c ← task.channel(1, 0)
+  child ← task.spawn(work(name, turns, c.sender), ["fs.replace_atomic"])
+  _ ← task.receive(c.receiver)
+  _ ← task.cancel(child)
+  (task.join(child), "ended")
+
+work(name, turns, sender, unit) ←
+  _ ← if turns = 0 then () else discard(fs.replaceFileAtomic(name, encodeUtf8("first")))
+  _ ← discard(task.send(sender, 0))
+  _ ← discard(task.send(sender, 0))
+  _ ← discard(task.send(sender, 0))
+  _ ← discard(fs.replaceFileAtomic(name, encodeUtf8("second")))
+  1
+
+## A failing peer does not take back what was replaced.
+pub peer(name) : String → (Int, Int) ← task.both(unit ↦ twice(name), unit ↦ quotient(1, length(name) - length(name)), ["fs.replace_atomic"])
+
+twice(name) ←
+  _ ← discard(fs.replaceFileAtomic(name, encodeUtf8("first")))
+  _ ← task.yield()
+  _ ← discard(fs.replaceFileAtomic(name, encodeUtf8("second")))
+  1
+
+## Large contents, `n` times, for a reader beside it.
+pub again(name, n) : String × Int → Int ← length(filter(kept ↦ kept, map(i ↦ done(fs.replaceFileAtomic(name, encodeUtf8(repeated(f"{i - 2 * quotient(i, 2)}")))), range(0, n))))
+
+done(r) : Result Unit IOError → Bool ←
+  match r
+    Ok(_) → true
+    Err(_) → false
+
+repeated(text) : String → String ← fold((all, _) ↦ f"{all}{all}", text, range(0, 18))

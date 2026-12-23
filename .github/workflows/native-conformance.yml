@@ -22,7 +22,7 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential binutils zstd
+          sudo apt-get install --no-install-recommends -y build-essential binutils strace zstd
       # The key covers the pinned LLVM release and the helper's source. A miss
       # downloads 1.2 GB; a hit needs neither the download nor clang.
       - name: Find the LLVM helper

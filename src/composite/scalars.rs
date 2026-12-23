@@ -4227,6 +4227,12 @@ impl Plan {
         })
     }
 
+    pub(crate) fn uses(&self, capability: Capability) -> bool {
+        self.steps
+            .iter()
+            .any(|step| Self::required_capabilities(step).any(|used| used == capability))
+    }
+
     pub(crate) fn preflight(
         &self,
         bindings: &EffectBindings<'_>,

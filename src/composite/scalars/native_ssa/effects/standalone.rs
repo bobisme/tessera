@@ -15,7 +15,7 @@ use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, the wall clock and explicit file reads";
+const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, the wall clock, explicit file reads and atomic replacement";
 const REPEATED: &str = "a packaged file stream must be made at most once, outside loops";
 
 /// Every modeled error the packaged provider can return, in both spellings.
@@ -53,7 +53,9 @@ impl EffectProvider for Bound {
             Capability::Stderr => wire::STDERR,
             Capability::Arguments => wire::ARGS,
             Capability::WallClock => wire::CLOCK,
-            Capability::ReadText | Capability::ReadFile => wire::FILES,
+            Capability::ReadText | Capability::ReadFile | Capability::ReplaceFileAtomic => {
+                wire::FILES
+            }
             _ => return false,
         };
         self.0 & binding != 0
@@ -77,6 +79,7 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::TryReadBytes if named => wire::Op::TryReadBytes,
             HostOp::ReadText if named => wire::Op::ReadText,
             HostOp::TryReadText if named => wire::Op::TryReadText,
+            HostOp::ReplaceFileAtomic if named => wire::Op::ReplaceFileAtomic,
             HostOp::Process(ProcessOp::Args) => wire::Op::Args,
             HostOp::Process(ProcessOp::Decode) => wire::Op::Decode,
             HostOp::Process(ProcessOp::PathFromText) => wire::Op::PathFromText,
@@ -218,13 +221,13 @@ impl OrderedPlan<'_> {
             })
         })?;
         payload.push(allowed);
-        let ceilings = self.read_ceilings();
+        let ceilings = self.file_ceilings();
         append_count(&mut payload, ceilings.len())?;
-        for keys in ceilings {
+        for keys in ceilings.flatten() {
             append_count(&mut payload, keys.len())?;
             for key in keys {
                 let key = key.to_str().ok_or_else(|| {
-                    unsupported("entry", "a package read ceiling needs Unicode file keys")
+                    unsupported("entry", "a package file ceiling needs Unicode file keys")
                 })?;
                 append_text(&mut payload, key)?;
             }

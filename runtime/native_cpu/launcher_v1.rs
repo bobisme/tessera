@@ -294,7 +294,7 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
         }
         if arg.starts_with("--") || options.input.replace(arg).is_some() {
             return Err(Failure::diagnostic(if cfg!(feature = "ordered-provider") {
-                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]...] [--stdout] [--stderr] [--clock-wall] [--args] [--json] [-- WORD...]"
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdout] [--stderr] [--clock-wall] [--args] [--json] [-- WORD...]"
             } else {
                 "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]"
             }));
