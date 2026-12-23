@@ -194,9 +194,6 @@ fn native_refusals_say_what_to_write() {
     packaged.refuses(
         &program,
         ("", "[[1,2],[3,4]]"),
-        (
-            "add",
-            "elementwise arithmetic between Int and Real needs `map(toReal, xs)` first",
-        ),
+        ("add", "write `stack(map(toReal, xs))` on the left"),
     );
 }

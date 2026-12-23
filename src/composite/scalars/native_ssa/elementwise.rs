@@ -69,12 +69,12 @@ pub(super) fn operation(
         if let Some(cell) = scalar_type(kind) {
             let promote = cell == Type::I64 && ty != Type::I64;
             if cell != ty && !(promote && (ty == Type::F32 || plan.exact_real_promotion(slot))) {
-                return Err(CONVERT);
+                return Err(convert(plan, [step.src, rhs]));
             }
             return Ok(Operand::Scalar { slot, promote });
         }
         if scalar_type(kind.cell()) != Some(ty) {
-            return Err(CONVERT);
+            return Err(convert(plan, [step.src, rhs]));
         }
         let cell = layouts
             .cell(kind)
@@ -149,7 +149,27 @@ pub(super) fn operation(
     }))
 }
 
-const CONVERT: &str = "elementwise arithmetic between Int and Real needs `map(toReal, xs)` first";
+/// Say how to write each operand that is not converted. Only an Int that is
+/// always exact is, so that no conversion needs a warning.
+fn convert(plan: &Plan, operands: [usize; 2]) -> Cow<'static, str> {
+    let sides = operands.into_iter().zip(["left", "right"]);
+    let repairs: Vec<_> = sides
+        .filter(|&(slot, _)| plan.slots[slot].cell().integer() && !plan.exact_real_promotion(slot))
+        .map(|(slot, side)| {
+            let repair = match plan.slots[slot] {
+                Kind::Seq(_) => "map(toReal, xs)",
+                Kind::Dense(..) => "stack(map(toReal, xs))",
+                _ => "toReal(x)",
+            };
+            format!("`{repair}` on the {side}")
+        })
+        .collect();
+    format!(
+        "elementwise arithmetic converts an Int to Real only if it is one number that is known to be at most 2^53 in size; write {}",
+        repairs.join(" and ")
+    )
+    .into()
+}
 
 /// `run` has no such failure, so the message must not look like one of the
 /// program.

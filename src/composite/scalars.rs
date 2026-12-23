@@ -36,6 +36,7 @@ mod data_plan;
 mod durable;
 mod equality;
 mod error_sets;
+mod exact;
 mod expectations;
 mod flow;
 mod folding;

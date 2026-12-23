@@ -1,6 +1,6 @@
 //! Lower from typed scalar slots, never from Tessera source text.
 use super::{
-    Binary, Block, Kind, Plan, Scalar, ScalarOp, Step, Unary, repetition::Repetition,
+    Binary, Block, Kind, Plan, Scalar, ScalarOp, Step, Unary, exact, repetition::Repetition,
     symbolic::NamedExtent,
 };
 use crate::composite::arrays::ArrayCall;
@@ -1561,13 +1561,7 @@ impl Plan {
     }
 
     fn exact_real_promotion(&self, slot: usize) -> bool {
-        const LIMIT: i64 = 1 << 53;
-        if let Kind::Int(Some((min, max))) = self.slots[slot] {
-            return min >= -LIMIT && max <= LIMIT;
-        }
-        slot.checked_sub(1).is_some_and(|i| {
-            matches!(self.steps[i].op, ScalarOp::Constant(Scalar::Int(value), _) if (-LIMIT..=LIMIT).contains(&value))
-        })
+        exact::converts_exactly(slot, &self.steps, &self.slots)
     }
 }
 
