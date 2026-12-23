@@ -372,13 +372,50 @@ impl Kind {
     }
 
     /// The kind where two values meet, reading an array as a sequence if the
-    /// other value is one.
+    /// other value is one. It fixes a length only if both kinds do, because
+    /// nothing compares the values here (bn-143g0).
     fn joined(&self, other: &Self) -> Option<Self> {
         self.common(other)
-            .or_else(|| self.takes(other).then(|| self.clone()))
-            .or_else(|| other.takes(self).then(|| other.clone()))
+            .or_else(|| self.takes(other).then(|| self.proved_by(other)))
+            .or_else(|| other.takes(self).then(|| other.proved_by(self)))
             .or_else(|| self.completed(other))
             .or_else(|| other.completed(self))
+    }
+
+    /// This kind, which takes `actual`, without the lengths that `actual` does
+    /// not fix. `takes` lets an unknown length stand for any other.
+    fn proved_by(&self, actual: &Self) -> Self {
+        match (self, actual) {
+            (Self::Dense(cell, dims), Self::Dense(_, known)) => {
+                let dims = dims.iter().zip(known.iter());
+                let dims = dims.map(|(dim, known)| dim.filter(|_| dim == known));
+                Self::Dense(cell.clone(), dims.collect())
+            }
+            (Self::Seq(item), Self::Dense(..)) => actual
+                .element()
+                .map_or_else(|| self.clone(), |row| Self::seq(item.proved_by(&row))),
+            (Self::Seq(a), Self::Seq(b)) => Self::seq(a.proved_by(b)),
+            (Self::Option(a), Self::Option(b)) => Self::Option(a.proved_by(b).into()),
+            (Self::Transition(a), Self::Transition(b)) => Self::Transition(a.proved_by(b).into()),
+            (Self::Map(k, v), Self::Map(_, b)) => Self::Map(k.clone(), v.proved_by(b).into()),
+            (Self::Result(a, b), Self::Result(c, d)) => {
+                Self::result(a.proved_by(c), b.proved_by(d))
+            }
+            (Self::Stream(a, b), Self::Stream(c, d)) => {
+                Self::Stream(a.proved_by(c).into(), b.proved_by(d).into())
+            }
+            (Self::Tuple(a), Self::Tuple(b)) => {
+                let items = a.iter().zip(b.iter());
+                Self::Tuple(items.map(|(a, b)| a.proved_by(b)).collect())
+            }
+            (Self::Record(a), Self::Record(b)) => {
+                let fields = a.iter().zip(b.iter());
+                let fields = fields.map(|((name, a), (_, b))| (name.clone(), a.proved_by(b)));
+                Self::Record(fields.collect())
+            }
+            // Other kinds fix no length, or take only themselves.
+            _ => self.clone(),
+        }
     }
 
     /// This kind with what `actual` says about the parts that are not known,

@@ -673,98 +673,188 @@ main(k, xs) : Seq (Vec Int 2) × Seq (Vec Int _) → {ty} ← task.scope(run(k, 
     });
 }
 
-/// The type of a step can fix a length that no value in it proves, and that
-/// nothing compares. Every program here gave a wrong result with exit code 0
-/// before it was refused (bn-138nh). The interpreter compares each of them.
+/// Where values meet, a length that only one of them proves is forgotten, and
+/// compared where a later type fixes it (bn-143g0). Before, the type kept it, so
+/// the interpreter and stock builds passed the wrong length on.
 #[test]
-fn lengths_that_only_a_type_claims_are_refused() {
-    const WHY: &str = "its type fixes a length that nothing compares (bn-138nh); pass the vector whose length is fixed through any(v) : Vec Int _ → Vec Int _ ← v, and the length is compared where a later type fixes it";
+fn joined_values_keep_only_lengths_that_all_prove() {
     const ONE: &str = "[[[1]],[0,0],[7]]";
+    const TWO: &str = "[[[1,2]],[0,0],[7]]";
+    const NONE: &str = "[[],[0,0],[7]]";
+    const SHAPE: &str = "shape [1] does not match expected [2]";
+    const IF: &str = "if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))";
+    const FIRST: &str = "two(p) : Option (Seq Int, Vec Int 2) → Int ← match p\n    Some(q) → length(q.1)\n    None → 0\n";
     let main = |ty: &str, body: &str| {
-        format!(
-            "use std.seq (append)\nuse std.collections as c\nmain(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → {ty} ← {body}\n"
-        )
+        format!("main(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → {ty} ← {body}\n")
     };
     let pair = "Option (Seq Int, Vec Int 2)";
-    let shape = "shape [1] does not match expected [2]";
-    let cases = [
+    let ascribed = Some(("type ascription", SHAPE));
+    let mut cases = vec![
+        // The result compares it.
+        ("if", main(pair, IF), result(SHAPE)),
+        // Either side may be the one that proves it.
         (
-            "if",
-            "if",
-            ONE,
-            main(pair, "if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))"),
+            "if-first",
+            main(
+                pair,
+                "if length(xs) = 1 then Some((z, xs[0])) else Some((q, z))",
+            ),
+            result(SHAPE),
         ),
         (
             "match",
-            "match",
-            ONE,
             main(
                 pair,
                 "\n  match length(xs)\n    0 → Some((q, z))\n    _ → Some((z, xs[0]))",
             ),
+            result(SHAPE),
+        ),
+        // A parameter does.
+        (
+            "argument",
+            FIRST.to_owned() + &main("Int", &format!("two({IF})")),
+            ascribed,
         ),
         (
-            // A tuple takes its type from the map or fallback beside it.
-            "insert",
-            "literal",
-            "[[[1]],[]]",
-            "main(xs, m) : Seq (Vec Int _) × Map Int (Seq Int, Vec Int 2) → Int ← length(mapInsert(1, ([1], xs[0]), m))\n".into(),
+            "argument-sum",
+            FIRST.replace("length", "sum") + &main("Int", &format!("two({IF})")),
+            ascribed,
         ),
         (
-            "fallback",
-            "literal",
-            "[[[1]],null]",
-            "main(xs, p) : Seq (Vec Int _) × Option (Seq Int, Vec Int 2) → (Seq Int, Vec Int 2) ← getOr(p, ([1], xs[0]))\n".into(),
+            "argument-nested",
+            FIRST.to_owned()
+                + &main(
+                    "Int",
+                    "\n  r ← if length(xs) = 0 then Some((q, z)) else (if length(xs) = 1 then Some((z, xs[0])) else None())\n  two(r)",
+                ),
+            ascribed,
         ),
+        // So does a constructor.
         (
-            "sibling",
-            "literal",
-            ONE,
-            main("Int", "length([(q, z), ([1], xs[0])])"),
+            "constructor",
+            "type Box ← Box(Option (Seq Int, Vec Int 2))\n".to_owned()
+                + &main(
+                    "Int",
+                    &format!(
+                        "\n  match Box({IF})\n    Box(Some(p)) → length(p.1)\n    Box(None) → 0"
+                    ),
+                ),
+            ascribed,
         ),
+    ];
+    // An item that is appended, where nothing or a later type fixes the length.
+    for (name, ty, body, failure) in [
         (
-            // The interpreter compares the new item of an append, whose list has
-            // another item that proves the type.
             "append-item",
-            "if",
-            ONE,
-            main("Int", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  length(append([Some((q, z))], [p]))"),
+            "Int",
+            "length(append([Some((q, z))], [p]))",
+            None,
         ),
         (
             "append-first",
-            "if",
-            ONE,
-            main("Int", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  length(append([p], [Some((q, z))]))"),
+            "Int",
+            "length(append([p], [Some((q, z))]))",
+            None,
         ),
         (
             "append-result",
-            "if",
-            ONE,
-            main("Seq (Option (Seq Int, Vec Int 2))", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  append([Some((q, z))], [p])"),
+            "Seq (Option (Seq Int, Vec Int 2))",
+            "append([Some((q, z))], [p])",
+            Some(("literal", SHAPE)),
         ),
         (
             "append-grown",
-            "if",
-            ONE,
-            main("Int", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  length(fold((all, _) ↦ append(all, [p]), [Some((q, z))], q))"),
+            "Int",
+            "length(fold((all, _) ↦ append(all, [p]), [Some((q, z))], q))",
+            Some(("fold", SHAPE)),
         ),
         (
             "append-entries",
-            "if",
-            ONE,
-            main("Int", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  length(c.mapFromEntries(append([(1, Some((q, z)))], [(2, p)])))"),
+            "Int",
+            "length(c.mapFromEntries(append([(1, Some((q, z)))], [(2, p)])))",
+            None,
+        ),
+    ] {
+        let body = main(ty, &format!("\n  p ← {IF}\n  {body}"));
+        let uses = "use std.seq (append)\nuse std.collections as c\n";
+        cases.push((name, format!("{uses}{body}"), failure));
+    }
+    let packaged = Packaged::new();
+    each(&cases, |(name, source, failure)| {
+        let inputs: &[Input] = &[(ONE, *failure), (TWO, None), (NONE, None)];
+        check(&packaged, name, source, inputs, None);
+    });
+}
+
+/// A tuple takes only the `Seq` from the map value or fallback beside it.
+#[test]
+fn a_fallback_proves_its_own_lengths() {
+    let shape = "shape [1] does not match expected [2]";
+    let fallback = "getOr(p, ([1], xs[0]))";
+    let main = "main(xs, p) : Seq (Vec Int _) × Option (Seq Int, Vec Int 2) → ";
+    let cases = [
+        (
+            "insert",
+            "main(xs, p) : Seq (Vec Int _) × Map Int (Seq Int, Vec Int 2) → Int ← length(mapInsert(1, ([1], xs[0]), p))\n".into(),
+            "[]",
+            Some(("mapInsert", shape)),
+        ),
+        (
+            "fallback",
+            format!("{main}(Seq Int, Vec Int 2) ← {fallback}\n"),
+            "null",
+            result(shape),
+        ),
+        (
+            "fallback-argument",
+            format!("two(p) : (Seq Int, Vec Int 2) → Int ← length(p.1)\n{main}Int ← two({fallback})\n"),
+            "null",
+            Some(("type ascription", shape)),
         ),
     ];
     let packaged = Packaged::new();
-    each(&cases, |(name, operation, input, source)| {
-        let program = packaged.program(name, source);
-        let mut reference = Command::new(env!("CARGO_BIN_EXE_tessera"));
-        let run = call(reference.arg("run").arg(&program.source).arg("-"), input);
-        assert!(!run.status.success(), "{name}: {run:?}");
-        assert!(text(&run.stderr).contains(shape), "{name}: {run:?}");
-        let good = input.replace("[1]", "[1,2]");
-        packaged.refuses(&program, ("", &good), (operation, WHY));
+    each(&cases, |(name, source, empty, failure)| {
+        for (item, failure) in [("[1]", *failure), ("[1,2]", None)] {
+            let input = format!("[[{item}],{empty}]");
+            let label = format!("{name}-{}", item.len());
+            let program = packaged.program(&label, source);
+            let runs = packaged.compare(&program, &[("", &input)]);
+            let found = (!runs[0].status.success()).then(|| diagnostic(&runs[0]));
+            let found = found.as_ref().map(|failure| {
+                let message = failure["message"].as_str().unwrap();
+                (failure["operation"].as_str().unwrap(), message)
+            });
+            assert_eq!(found.map(|(op, _)| op), failure.map(|(op, _)| op), "{name}");
+            assert!(found.is_none_or(|(_, message)| message.ends_with(shape)));
+        }
     });
+}
+
+/// The failure of a joined argument is that of the same argument on its own.
+#[test]
+fn a_joined_argument_fails_like_a_direct_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |argument: &str| {
+        let source = dir.path().join("main.tes");
+        let text = format!(
+            "two(p) : Option (Seq Int, Vec Int 2) → Int ← match p\n    Some(q) → length(q.1)\n    None → 0\nmain(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → Int ← two({argument})\n"
+        );
+        std::fs::write(&source, text).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        command.args(["run", "--json"]).arg(source).arg("-");
+        let mut failure = diagnostic(&call(&mut command, "[[[1]],[0,0],[7]]"));
+        for span in ["declaration", "call"] {
+            // Its end follows the argument.
+            failure[span].as_object_mut().map(|span| span.remove("end"));
+        }
+        failure
+    };
+    let direct = run("Some((q, xs[0]))");
+    assert_eq!(direct["operation"], "type ascription", "{direct}");
+    assert_eq!(
+        run("if length(xs) = 0 then Some((z, z)) else Some((q, xs[0]))"),
+        direct
+    );
 }
 
 /// Appending keeps no length that only one of the parts has.

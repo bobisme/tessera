@@ -400,3 +400,61 @@ fn retained_ranked_calls_refuse_dynamic_shapes_and_dense_intermediates_before_ex
         );
     }
 }
+
+/// Type inference no longer gives a step a length that its operands do not
+/// prove (bn-143g0), so no program reaches this refusal. Put such a type back.
+#[test]
+fn a_type_that_claims_a_length_is_refused() {
+    use super::{Kind, Plan, extents};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("entry.tes");
+    let pair =
+        "main(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → Option (Seq Int, Vec Int 2) ←";
+    for (operation, source) in [
+        (
+            "if",
+            format!("{pair} if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n"),
+        ),
+        (
+            "match",
+            format!("{pair}\n  match length(xs)\n    0 → Some((q, z))\n    _ → Some((z, xs[0]))\n"),
+        ),
+        (
+            "literal",
+            "main(xs, p) : Seq (Vec Int _) × Option (Seq Int, Vec Int 2) → (Seq Int, Vec Int 2) ← getOr(p, ([1], xs[0]))\n".into(),
+        ),
+        (
+            "getOr",
+            "main(xs, p) : Seq (Vec Int _) × Option (Seq Int, Vec Int 2) → (Seq Int, Vec Int 2) ← getOr(p, ([1], xs[0]))\n".into(),
+        ),
+    ] {
+        fs::write(&path, source).unwrap();
+        let linked = Project::load(&path).unwrap().link().unwrap();
+        let mut plan = linked.function_plan().unwrap();
+        let claims = |plan: &Plan| {
+            (0..plan.steps.len())
+                .filter(|&index| extents::overclaims(plan, index))
+                .count()
+        };
+        assert_eq!(claims(&plan), 0, "{operation}");
+        plan.lower_native_values(&linked).unwrap();
+
+        // The declared type, which the result is compared with.
+        let declared: Kind = plan.output_kinds[0].clone();
+        let step = plan
+            .steps
+            .iter()
+            .enumerate()
+            .rposition(|(index, step)| {
+                step.op.name() == operation && declared.accepts(&plan.slots[index + 1])
+            })
+            .unwrap();
+        assert_ne!(plan.slots[step + 1], declared, "{operation}");
+        plan.slots[step + 1] = declared;
+        assert_eq!(claims(&plan), 1, "{operation}");
+        let failure = plan.lower_native_values(&linked).unwrap_err();
+        assert_eq!(failure.operation.as_deref(), Some(operation), "{failure:?}");
+        assert!(failure.message.contains(extents::UNCOMPARED), "{failure:?}");
+    }
+}

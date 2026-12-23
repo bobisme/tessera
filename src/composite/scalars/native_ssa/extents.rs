@@ -222,12 +222,14 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
 /// Whether the type of a step fixes an extent that neither the types of the
 /// values it returns prove nor the step compares.
 ///
-/// Type inference lets an unknown extent stand where a type fixes one. Where
-/// branches meet, or where a tuple takes its type from a sibling, the type of
-/// the step can then promise a length that nobody compared (bn-138nh). The
-/// interpreter compares the value later, but [`demands`] takes the types of the
-/// slots as proof. So every step has to be honest: if the slots it reads are,
-/// its own slot is too.
+/// [`demands`] takes the types of the slots as proof, so every step has to be
+/// honest: if the slots it reads are, its own slot is too. Where branches meet,
+/// or where a tuple took its type from a sibling, that was not so (bn-138nh).
+///
+/// This is a safeguard. Type inference now keeps only lengths that every side
+/// proves (bn-143g0), and no known program is refused here. A unit test puts
+/// such a type back. If a program is refused, look for the step whose type
+/// claims too much: the interpreter and stock builds trust that type too.
 pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
     let step = &plan.steps[index];
     let result = &plan.slots[index + 1];

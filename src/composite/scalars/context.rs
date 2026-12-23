@@ -70,6 +70,8 @@ fn product_parts<'a>(layout: &Layout<usize>, kind: &'a Kind) -> Option<Vec<(usiz
     Some(parts)
 }
 
+/// Give the value built at `id` type `kind`, but only the lengths that the value
+/// itself proves. Nothing compares them here (bn-143g0).
 fn adopt(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &mut [Kind]) {
     let Some(step) = id.checked_sub(1).and_then(|i| steps.get(i)) else {
         return;
@@ -97,7 +99,7 @@ fn adopt(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &mut 
         }
         _ => return,
     }
-    slots[id] = kind.clone();
+    slots[id] = kind.proved_by(&slots[id]);
 }
 
 pub(super) fn branch_results(op: &ScalarOp) -> Vec<usize> {

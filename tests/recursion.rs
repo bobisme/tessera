@@ -424,3 +424,41 @@ fn a_recursive_call_costs_two_steps_more() {
     });
     assert_eq!(recursive, ordinary + 2);
 }
+
+/// The recursive call has the declared length, and a branch beside it does not.
+#[test]
+fn a_branch_does_not_lend_its_length_to_the_others() {
+    let source = "f(xs, z) : Seq (Vec Int _) × Vec Int 2 → Option (Seq Int, Vec Int 2) ← match xs
+  [] → Some(([1], z))
+  [x] → Some((z, x))
+  [_, ..rest] → f(rest, z)
+main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Int ← match f(xs, z)
+  Some(p) → length(p.1)
+  None → 0
+";
+    for (input, line) in [("[[[1]],[0,0]]", 5), ("[[[1,2],[1]],[0,0]]", 4)] {
+        let failure = diagnostic(source, input).unwrap_err();
+        assert_eq!(failure["message"], "shape [1] does not match expected [2]");
+        assert_eq!(failure["declaration"]["line"], line, "{failure}");
+    }
+    for input in ["[[],[0,0]]", "[[[1],[1,2]],[0,0]]"] {
+        assert_eq!(diagnostic(source, input), Ok("⟨result: 2⟩".into()));
+    }
+
+    // Branches that prove two lengths prove none.
+    let branches = |declared: &str| {
+        format!(
+            "f(xs, y, z) : Seq Int × Vec Int 2 × Vec Int 3 → Vec Int {declared} ← match xs
+  [] → y
+  [_] → z
+  [_, ..rest] → f(rest, y, z)
+main(xs, y, z) : Seq Int × Vec Int 2 × Vec Int 3 → Int ← length(f(xs, y, z))
+"
+        )
+    };
+    let input = "[[5,5],[0,0],[1,2,3]]";
+    assert_eq!(diagnostic(&branches("_"), input), Ok("⟨result: 3⟩".into()));
+    let failure = diagnostic(&branches("2"), input).unwrap_err();
+    assert_eq!(failure["message"], "shape [3] does not match expected [2]");
+    assert_eq!(failure["declaration"]["line"], 4, "{failure}");
+}
