@@ -206,3 +206,44 @@ pub removeAt(index, items) ←
 
 ## `count` copies of an item. None for a count below one.
 pub repeat(count: Int, item: Type item) → Seq (Type item) ← map(_ ↦ item, range(0, count))
+
+## The items without those at the end that pass.
+pub dropLastWhile(predicate, items) ←
+  slice(0, length(items) - countWhile(predicate, reverse(items)), map(item ↦ item, items))
+
+## Sort with a comparison: `compare(a, b)` is negative if `a` comes first, zero
+## if the two may stay as they are, and positive if `b` comes first. Items that
+## compare as zero keep their order. `sortBy` is shorter if the items have a key.
+pub sortWith(compare, items) ←
+  size ← length(items)
+  iterate(((sorted, width)) ↦ (mergeRuns(compare, width, sorted), width × 2), doublings(size), (map(item ↦ item, items), 1)).0
+
+# How often 1 must be doubled to reach `size`.
+doublings(size: Int) → Int ←
+  iterate(((reached, count)) ↦ if reached < size then (reached × 2, count + 1) else (reached, count), 63, (1, 0)).1
+
+mergeRuns(compare, width, items) ←
+  size ← length(items)
+  runs ← quotient(size + 2 × width - 1, 2 × width)
+  concat(map(run ↦ mergeAt(compare, run × 2 × width, width, items), range(0, runs)))
+
+mergeAt(compare, start, width, items) ←
+  middle ← within(start + width, items)
+  mergeTwo(compare, slice(start, middle, items), slice(middle, within(start + 2 × width, items), items))
+
+# The place of an item is its own offset and the number of items of the other run before it.
+mergeTwo(compare, left, right) ←
+  leftPlaces ← mapIndexed((index, item) ↦ index + countSorted(other ↦ compare(other, item) < 0, right), left)
+  rightPlaces ← mapIndexed((index, item) ↦ index + countSorted(other ↦ compare(other, item) ≤ 0, left), right)
+  sortBy(append(leftPlaces, rightPlaces), append(left, right))
+
+# How many items pass, if all that pass come first.
+countSorted(predicate, items) ←
+  iterate(((low, high)) ↦ halved(predicate, items, low, high), doublings(length(items)) + 1, (0, length(items))).0
+
+halved(predicate, items, low, high) ←
+  middle ← quotient(low + high, 2)
+  match ()
+    _ if low = high → (low, high)
+    _ if predicate(items[middle]) → (middle + 1, high)
+    _ → (low, middle)

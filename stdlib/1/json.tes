@@ -467,7 +467,7 @@ membersOf(value) : Json → Int ←
 # is over the limit. A nested container only has its key yet, and -1 values.
 type Part ← (String, Int)
 
-field(limits, name, value) : Limits × String × Json → Part ←
+memberPart(limits, name, value) : Limits × String × Json → Part ←
   key ← jsonQuote(limits.tokenBytes, name).0
   match key = ""
     true → ("", 1)
@@ -498,7 +498,7 @@ startOutline(value) : Json → Outline ← ⟨next: [value] ∥ levels: [] ∥ c
 partsOf(limits, value) : Limits × Json → Seq Part ←
   match value
     List(items) → map(item ↦ part(limits, "", item), items)
-    Object(items) → map(entry ↦ field(limits, entry.0, entry.1), mapEntries(items))
+    Object(items) → map(entry ↦ memberPart(limits, entry.0, entry.1), mapEntries(items))
     _ → []
 
 nestedIn(value) : Json → Seq Json ←
@@ -686,3 +686,15 @@ walkNext(texts, ups, before, state) : Seq Piece × Seq Int × Walk × Walk → W
     _ if up < 0 → ⟨state ∥ code: 12⟩
     _ if state.node + 1 < texts[up].end → ⟨state ∥ node: state.node + 1 ∥ leaving: false⟩
     _ → ⟨state ∥ node: up ∥ depth: state.depth - 1 ∥ leaving: true⟩
+
+## The value of an object's key, or None if there is none or `value` is not an object.
+pub field(name: String, value: Json) → Option Json ←
+  match value
+    Object(entries) if containsKey(name, entries) → Some(mapGet(name, entries))
+    _ → None()
+
+## The item at a zero-based offset, or None if there is none or `value` is not an array.
+pub element(index: Int, value: Json) → Option Json ←
+  match value
+    List(items) → seq.get(index, items)
+    _ → None()

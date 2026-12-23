@@ -15,3 +15,10 @@ pub max(a, b) ← if b > a then b else a
 
 ## The value nearest to `x` from `low` to `high`. If they are reversed, `high`.
 pub clamp(x, low, high) ← min(max(x, low), high)
+
+## -1 if `a` is smaller, 0 if the two are equal, 1 if `a` is larger. For all
+## values that `<` accepts, and as the comparison of `seq.sortWith`.
+pub compare(a, b) ← match ()
+  _ if a < b → -1
+  _ if a > b → 1
+  _ → 0

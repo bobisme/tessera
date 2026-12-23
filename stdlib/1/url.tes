@@ -1,4 +1,5 @@
 use super.bytes as bytes
+use super.net as net
 use super.seq as seq
 use super.text as text
 
@@ -68,6 +69,38 @@ encodeByte(byte: Byte) → Seq Rune ←
   code ← toInt(byte)
   plain ← 48 ≤ code ≤ 57 or 65 ≤ code ≤ 90 or 97 ≤ code ≤ 122 or code = 45 or code = 46 or code = 95 or code = 126
   if plain then toRunes(decodeUtf8Lossy(bytes.fromSeq([byte]))) else ['%',"0123456789ABCDEF"[quotient(code,16)],"0123456789ABCDEF"[code-quotient(code,16)×16]]
+
+## Like `encode`, but keep every character that a path may hold as it is, such
+## as "/", ":", "@" and "+". "%" is replaced, so do not encode a path twice.
+pub encodePath(path: String) → String ←
+  fromRunes(seq.flatMap(rune ↦ if rune = '/' or isPathRune(rune) then toRunes(fromRunes([rune])) else toRunes(encode(fromRunes([rune]))), toRunes(path)))
+
+isPathRune(rune: Rune) → Bool ← isAsciiLetter(rune) or seq.contains(rune, toRunes("0123456789-._~!$&'()*+,;=:@"))
+
+## The parts of an address, or None if RFC 3986 does not allow it: a character
+## that must be encoded, a "%" without two hexadecimal digits, a host in
+## brackets that is not an IPv6 address, or a port that is not a number. An
+## address without a scheme or host is allowed, so test those parts yourself.
+pub parseValid(address: String) → Option Url ←
+  url ← parse(address)
+  user ← getOr(url.user, "")
+  place ← isHost(getOr(url.host, "")) and seq.all(text.isDigit, toRunes(getOr(url.port, "")))
+  ending ← allows("/?", getOr(url.query, "")) and allows("/?", getOr(url.fragment, ""))
+  if place and ending and allows("", user) and not(text.contains(user, "@")) and allows("/", url.path) then Some(url) else None()
+
+isHost(host: String) → Bool ←
+  inside ← text.removeSuffix(text.removePrefix(host, "["), "]")
+  if host = f"[{inside}]" then net.isIPv6(inside) else allows("", host) and not(text.contains(host, ":")) and not(text.contains(host, "@"))
+
+allows(more: String, part: String) → Bool ←
+  runes ← toRunes(part)
+  extra ← toRunes(more)
+  seq.all(at ↦ isPathRune(runes[at]) or seq.contains(runes[at], extra) or isEscape(runes, at), seq.range(0, length(runes)))
+
+isEscape(runes: Seq Rune, at: Int) → Bool ←
+  runes[at] = '%' and at + 2 < length(runes) and isHexDigit(runes[at + 1]) and isHexDigit(runes[at + 2])
+
+isHexDigit(rune: Rune) → Bool ← text.isDigit(rune) or 'a' ≤ rune ≤ 'f' or 'A' ≤ rune ≤ 'F'
 
 ## The text that "%20" and the like stand for. None if a "%" is not followed by
 ## two hexadecimal digits, or if the bytes are not UTF-8.

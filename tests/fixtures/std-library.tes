@@ -1,6 +1,8 @@
 use std.bits as bits
 use std.bytes as bytes
 use std.collections as c
+use std.date as date
+use std.json as json
 use std.math as math
 use std.net as net
 use std.option as option
@@ -210,3 +212,78 @@ test "url text"
   assert url.decode("") = Some("")
   assert url.parseQuery("a=1&b=x+y&&c") = [("a", "1"), ("b", "x y"), ("c", "")]
   assert url.buildQuery([("a b", "&"), ("c", "")]) = "a%20b=%26&c="
+
+test "sortWith"
+  assert seq.sortWith((a, b) ↦ b - a, [3, 1, 2, 5, 4]) = [5, 4, 3, 2, 1]
+  assert seq.sortWith((a, b) ↦ math.compare(b.0, a.0), [("a", 1), ("b", 1), ("a", 2), ("c", 3), ("b", 2)]) = [("c", 3), ("b", 1), ("b", 2), ("a", 1), ("a", 2)]
+  assert seq.sortWith((a, b) ↦ a - b, seq.range(0, 0)) = [] and seq.sortWith((a, b) ↦ a - b, [7]) = [7]
+  mixed ← map(n ↦ math.modulo(n × 7919, 1009), seq.range(0, 1000))
+  assert seq.sortWith((a, b) ↦ a - b, mixed) = sort(mixed)
+  assert seq.dropLastWhile(n ↦ n = 0, [0, 1, 0, 0]) = [0, 1] and seq.dropLastWhile(n ↦ n = 0, [0, 0]) = []
+
+test "trimWhere and json"
+  dash ← rune ↦ rune = '-'
+  assert text.trimWhere(dash, "--a-b-") = "a-b" and text.trimWhere(dash, "--") = "" and text.trimWhere(dash, "") = ""
+  table ← json.Object(c.mapFromEntries([("b", json.Text("x"))]))
+  assert json.field("b", table) = Some(json.Text("x")) and json.field("a", table) = None() and json.field("a", json.Null) = None()
+  assert json.element(1, json.List([json.Null, table])) = Some(table) and json.element(2, json.List([table])) = None()
+
+test "angles and remainders"
+  assertNear(math.toRadians(180.0), math.pi(), 0.0, 0.000000000000001)
+  assertNear(math.toDegrees(math.pi()), 180.0, 0.0, 0.000000000000001)
+  assert math.remainderReal(-90.0, 360.0) = -90.0 and math.moduloReal(-90.0, 360.0) = 270.0 and math.moduloReal(725.5, 360.0) = 5.5
+  expectFailure(Arithmetic, () ↦ math.remainderReal(1.0, 0.0))
+
+test "valid addresses"
+  assert url.encodePath("/a b/é+c:d@e%") = "/a%20b/%C3%A9+c:d@e%25"
+  good ← address ↦ url.parseValid(address) ≠ None()
+  assert good("https://me:pw@example.org:8080/a/b?x=1/2&y=?#top") and good("http://[::1]:80/") and good("/a%20b") and good("")
+
+test "addresses that are not valid"
+  good ← address ↦ url.parseValid(address) ≠ None()
+  assert not(good("http://a b/")) and not(good("http://h/%zz")) and not(good("http://h/%a")) and not(good("http://[::g]/")) and not(good("http://h:8x/"))
+
+test "more addresses that are not valid"
+  good ← address ↦ url.parseValid(address) ≠ None()
+  assert not(good("http://a@b@c/")) and not(good("http://h/é")) and not(good("http://h/[")) and not(good("http://a:b:c/"))
+
+test "base64"
+  samples ← ["", "f", "fo", "foo", "foob", "fooba", "foobar"]
+  assert map(sample ↦ bytes.toBase64(encodeUtf8(sample)), samples) = ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"]
+  assert seq.all(sample ↦ bytes.fromBase64(bytes.toBase64(encodeUtf8(sample))) = Some(encodeUtf8(sample)), samples)
+  every ← bytes.fromSeq(map(code ↦ toByte(code), seq.range(0, 256)))
+  assert bytes.fromBase64(bytes.toBase64(every)) = Some(every)
+  odd ← bytes.fromSeq([255, 254, 253, 251])
+  assert bytes.toBase64(odd) = "//79+w==" and bytes.toBase64Url(odd) = "__79-w"
+  assert bytes.fromBase64Url("__79-w") = Some(odd) and bytes.fromBase64Url("__79-w==") = Some(odd) and bytes.fromBase64Url("__79-w=") = None()
+  assert seq.all(wrong ↦ bytes.fromBase64(wrong) = None(), ["Zg", "Zh==", "Z===", "Zg= =", "=", "Z", "Zg==Zg=="])
+
+test "parts that are not UTF-8"
+  pack ← values ↦ bytes.fromSeq(map(value ↦ toByte(value), values))
+  assert bytes.decodeUtf8Parts(pack([65, 255, 66, 67])) = [Ok("A"), Err(pack([255])), Ok("BC")]
+  assert bytes.decodeUtf8Parts(pack([226, 130, 65, 195, 169])) = [Err(pack([226, 130])), Ok("Aé")]
+  assert bytes.decodeUtf8Parts(pack([237, 160, 128])) = [Err(pack([237])), Err(pack([160])), Err(pack([128]))]
+  assert bytes.decodeUtf8Parts(pack([240, 159, 152, 128, 240, 159, 152])) = [Ok("😀"), Err(pack([240, 159, 152]))]
+  assert length(bytes.decodeUtf8Parts(encodeUtf8(""))) = 0
+
+test "dates"
+  day ← (y, m, d) ↦ getOr(date.make(y, m, d), date.fromDays(0))
+  assert date.toDays(day(1970, 1, 1)) = 0 and date.toDays(day(2000, 3, 1)) = 11017 and date.toDays(day(1969, 12, 31)) = -1 and date.toDays(day(0, 3, 1)) = -719468
+  assert seq.all(n ↦ date.toDays(date.fromDays(n)) = n, map(k ↦ k × 997 - 1000000, seq.range(0, 2000)))
+  assert date.make(2023, 2, 29) = None() and date.make(2024, 2, 29) ≠ None() and date.make(2024, 13, 1) = None() and date.make(1900, 2, 29) = None()
+  assert date.addDays(1, day(2023, 12, 31)) = day(2024, 1, 1) and date.addMonths(1, day(2024, 1, 31)) = day(2024, 2, 29) and date.addMonths(-13, day(2024, 1, 31)) = day(2022, 12, 31)
+  assert date.weekday(day(2026, 12, 23)) = 3 and date.dayOfYear(day(2024, 12, 31)) = 366 and date.weekday(day(1969, 12, 28)) = 7
+  assert date.formatDate(day(33, 4, 3)) = "0033-04-03" and date.formatDate(day(-400, 1, 1)) = "-0400-01-01"
+  assert date.parseDate("2024-02-29") = Some(day(2024, 2, 29))
+  assert seq.all(wrong ↦ date.parseDate(wrong) = None(), ["2024-2-29", "2023-02-29", "+024-02-09", "2024-02", ""])
+
+test "date and time"
+  again ← written ↦ match date.parseDateTime(written)
+    Some(found) → date.formatDateTime(found)
+    None → ""
+  texts ← ["2026-12-23T09:05:00Z", "1969-12-31T23:59:59.5-08:00", "2026-12-23T10:05:00.000000001+05:30"]
+  assert map(again, texts) = texts
+  assert seq.all(wrong ↦ again(wrong) = "", ["2026-12-23T09:05:00", "2026-12-23T24:00:00Z", "2026-12-23T09:05:60Z", "2026-12-23T09:05:00.Z", "2026-12-23T09:05:00+1:00", "2026-02-30T09:05:00Z", "2026-12-23x09:05:00Z", ""])
+  ahead ← date.fromUnixSeconds(0, 90)
+  assert ahead.hour = 1 and ahead.minute = 30 and date.toUnixSeconds(ahead) = 0
+  assert date.formatDateTime(date.withOffset(0, date.fromUnixSeconds(-1, 60))) = "1969-12-31T23:59:59Z"

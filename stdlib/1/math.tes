@@ -1,4 +1,4 @@
 pub use self.numeric (root as sqrt, square)
 pub use self.whole (floor, ceiling, truncate, round, remainder, modulo, gcd, powerInt)
-pub use self.order (magnitude as abs, signOf as sign, min, max, clamp)
-pub use self.real (exponential as exp, ln, log2, log10, power, sin, cos, tan, asin, acos, atan, atan2, hyperbolicTangent as tanh, pi)
+pub use self.order (magnitude as abs, signOf as sign, min, max, clamp, compare)
+pub use self.real (exponential as exp, ln, log2, log10, power, sin, cos, tan, asin, acos, atan, atan2, hyperbolicTangent as tanh, pi, toRadians, toDegrees, remainderReal, moduloReal)

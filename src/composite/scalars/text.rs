@@ -656,6 +656,10 @@ fn tagged(value: &serde_json::Value) -> Option<(&str, &serde_json::Value)> {
 fn real_call(name: &str, first: f64, second: f64) -> Result<f64, String> {
     let (value, shown) = match name {
         "power" => (first.powf(second), format!("power({first}, {second})")),
+        "remainder" => (
+            first % second,
+            format!("the remainder of {first} and {second}"),
+        ),
         "atan2" => (first.atan2(second), format!("atan2({first}, {second})")),
         _ => {
             let value = match name {

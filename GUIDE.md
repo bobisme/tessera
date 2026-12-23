@@ -3169,6 +3169,8 @@ failure.
 | `count(test, xs)` | How many items pass. |
 | `indexOf(value, xs)` / `findIndex(test, xs)` | The offset of the first equal or passing item, or `None`. |
 | `dropLast(count, xs)` / `takeLast(count, xs)` | All but the last items, or only those. |
+| `dropLastWhile(test, xs)` | The items without those at the end that pass. |
+| `sortWith(compare, xs)` | Sorts with a comparison: `compare(a, b)` is negative if `a` comes first and zero for a tie, which keeps its order. For descending text: `seq.sortWith((a, b) ↦ math.compare(b, a), names)`. The interpreter takes seconds for 10,000 items; `sortBy(key, xs)` is much faster if the items have a key. |
 | `update(index, mapper, xs)` / `removeAt(index, xs)` | A new sequence with one item changed or left out, or `None` for an invalid offset. |
 | `enumerate(xs)` / `unzip(pairs)` | Pairs of offset and item; a pair of sequences from pairs. |
 | `repeat(count, item)` | `count` copies of an item. |
@@ -4252,6 +4254,7 @@ normalization data.
 | `lower(text)` | Apply full default Unicode lowercase mapping in context, without locale tailoring or normalization. |
 | `upper(text)` | The same for uppercase. `"ß"` becomes `"SS"`. |
 | `trimStart(text)` / `trimEnd(text)` / `isBlank(text)` | Trim one side only; whether nothing but white space is left. |
+| `trimWhere(test, text)` | Remove the runes that pass from both ends. |
 | `trim(text)` | Remove leading and trailing Unicode `White_Space`. Interior whitespace, the BOM and zero-width space are preserved. |
 | `find(text, needle)` | Return the first exact match as `Some` with a source-relative, half-open `ByteSpan`, or `None`. The empty needle matches at `0..0`. |
 | `startsWith(text, prefix)` / `endsWith(text, suffix)` / `contains(text, needle)` | Whether the text begins with, ends with or contains the other exactly. |
@@ -4320,13 +4323,28 @@ after `use std.math as math`.
 
 `std.math` also has `exp`, `ln`, `log2`, `log10`, `power`, `sin`, `cos`, `tan`,
 `asin`, `acos`, `atan`, `atan2`, `tanh` and `pi()` on single Reals. A Real is always
-finite, so `ln(0.0)` and `power(-1.0, 0.5)` fail. Native builds refuse them for
-now, and the last digit can differ between systems.
+finite, so `ln(0.0)` and `power(-1.0, 0.5)` fail. `remainderReal(a, b)` and
+`moduloReal(a, b)` are the remainders for Reals; `moduloReal(-90.0, 360.0)` is 270.
+`toRadians` and `toDegrees` convert angles. Native builds refuse all of these except
+`pi`, `toRadians` and `toDegrees` for now, and the last digit can differ between
+systems. `compare(a, b)` is -1, 0 or 1.
 
 `std.url` splits an address with `parse(text)` into `scheme`, `user`, `host`,
 `port`, `path`, `query` and `fragment`, and `build` writes it again. `encode` and
 `decode` handle `%20` and the like. `parseQuery("a=1&b=x+y")` gives
-`[("a", "1"), ("b", "x y")]`, and `buildQuery` is its inverse.
+`[("a", "1"), ("b", "x y")]`, and `buildQuery` is its inverse. `parse` accepts every
+text; `parseValid` returns `None` if RFC 3986 does not allow the address.
+`encodePath` is `encode` for a whole path: it keeps `/` and the like.
+
+`std.date` has calendar dates. `date.make(2024, 2, 30)` is `None`, because there is no
+such day. `addDays`, `addMonths`, `weekday` and `dayOfYear` take a date, and `toDays`
+counts from 1970-01-01, so subtract two of them for the days between. `parseDate` and
+`formatDate` use `2026-12-23`. A `DateTime` adds the time and the minutes ahead of
+UTC: `parseDateTime` reads `2026-12-23T10:05:00+01:00`, `withOffset(0, moment)` gives
+the same moment in UTC, and `toUnixSeconds` and `fromUnixSeconds` convert. There are
+no named time zones.
+
+`json.field(name, value)` and `json.element(index, value)` look into a decoded value.
 
 `std.bits` has `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`
 and `countOnes` for whole numbers as 64 bits in two's complement. `shiftLeft`
@@ -4334,7 +4352,9 @@ fails if the result does not fit; mask with `bitAnd` first to drop high bits.
 `shiftRight` keeps the sign. `std.bytes` writes whole numbers with
 `writeU16BE(n)` and the like, one for each function that reads them, and fails
 if the number does not fit. `bytes.toHex` and `bytes.fromHex` convert to and from
-hexadecimal text.
+hexadecimal text, and `toBase64`, `fromBase64`, `toBase64Url` and `fromBase64Url` to
+and from Base64. `bytes.decodeUtf8Parts` splits bytes into `Ok(text)` and
+`Err(malformedBytes)`, so a program can keep or escape what is not UTF-8.
 
 `std.path` also handles paths that are plain text, the same on every system and
 without looking at files: `joinText(["/a/b", "../c"])` is `"/a/c"`. See also

@@ -128,6 +128,12 @@ pub span(predicate: (Rune → Bool), text: String) → (String, String) ←
   count ← foldWhile((n, rune) ↦ if predicate(rune) then Continue(n + 1) else Stop(n), 0, runes)
   (slice(0, count, text), slice(count, length(text), text))
 
+## Remove the runes that pass from both ends:
+## `trimWhere(rune ↦ rune = '-', "--a-b-")` is "a-b".
+pub trimWhere(predicate: (Rune → Bool), text: String) → String ←
+  rest ← span(predicate, text).1
+  slice(0, length(seq.dropLastWhile(predicate, toRunes(rest))), rest)
+
 ## The pieces between matches of `separator`, including empty ones.
 ## An empty separator matches at both ends and between runes; `split` refuses it.
 pub splitOn(text: String, separator: String) → Seq String ← unicodeSplitLiteral(separator, text)

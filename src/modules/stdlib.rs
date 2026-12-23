@@ -30,7 +30,7 @@ pub(super) fn package() -> Package {
 
 /// Every module with its source and the number of variant types it declares,
 /// private ones included. `the_module_table_matches_the_sources` checks it.
-const SOURCES: [(&str, &str, usize); 46] = [
+const SOURCES: [(&str, &str, usize); 47] = [
     ("array.tes", include_str!("../../stdlib/1/array.tes"), 0),
     (
         "array/reductions.tes",
@@ -47,6 +47,7 @@ const SOURCES: [(&str, &str, usize); 46] = [
     ),
     ("crypto.tes", include_str!("../../stdlib/1/crypto.tes"), 0),
     ("csv.tes", include_str!("../../stdlib/1/csv.tes"), 2),
+    ("date.tes", include_str!("../../stdlib/1/date.tes"), 0),
     ("env.tes", include_str!("../../stdlib/1/env.tes"), 0),
     ("error.tes", include_str!("../../stdlib/1/error.tes"), 0),
     ("option.tes", include_str!("../../stdlib/1/option.tes"), 0),

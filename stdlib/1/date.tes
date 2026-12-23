@@ -1,0 +1,146 @@
+use super.math (modulo, remainder)
+use super.seq as seq
+use super.text as text
+
+## A day in the Gregorian calendar, which is also used for the time before 1582.
+## Year 0 is the year before year 1. `make` tests that the day exists.
+pub type Date ← ⟨year: Int ∥ month: Int ∥ day: Int⟩
+
+## A moment as a clock shows it, `offset` minutes ahead of UTC.
+pub type DateTime ← ⟨date: Date ∥ hour: Int ∥ minute: Int ∥ second: Int ∥ nanosecond: Int ∥ offset: Int⟩
+
+## The date, or None if there is no such day.
+pub make(year: Int, month: Int, day: Int) → Option Date ←
+  if 1 ≤ month ≤ 12 and 1 ≤ day and day ≤ daysInMonth(year, month) then Some(⟨year: year ∥ month: month ∥ day: day⟩) else None()
+
+## Whether February has 29 days.
+pub isLeapYear(year: Int) → Bool ←
+  remainder(year, 4) = 0 and (remainder(year, 100) ≠ 0 or remainder(year, 400) = 0)
+
+## How many days a month has. Months count from 1. Month 13 is the first of the
+## next year, and month 0 the last of the year before.
+pub daysInMonth(year: Int, month: Int) → Int ←
+  whole ← monthsLater(year, month, 0)
+  match whole.month
+    2 → if isLeapYear(whole.year) then 29 else 28
+    4 → 30
+    6 → 30
+    9 → 30
+    11 → 30
+    _ → 31
+
+monthsLater(year: Int, month: Int, count: Int) → Date ←
+  months ← month - 1 + count
+  ⟨year: year + floorDivide(months, 12) ∥ month: modulo(months, 12) + 1 ∥ day: 1⟩
+
+floorDivide(a: Int, b: Int) → Int ← quotient(a - modulo(a, b), b)
+
+## Days since 1970-01-01, negative before it. Subtract two of them to get the
+## days between two dates.
+pub toDays(date: Date) → Int ←
+  # Years from March, so that a leap day comes last.
+  year ← if date.month ≤ 2 then date.year - 1 else date.year
+  month ← modulo(date.month - 3, 12)
+  year × 365 + floorDivide(year, 4) - floorDivide(year, 100) + floorDivide(year, 400) + quotient(153 × month + 2, 5) + date.day - 719469
+
+## The date so many days after 1970-01-01.
+pub fromDays(days: Int) → Date ←
+  shifted ← days + 719468
+  era ← floorDivide(shifted, 146097)
+  inEra ← shifted - era × 146097
+  yearOfEra ← quotient(inEra - quotient(inEra, 1460) + quotient(inEra, 36524) - quotient(inEra, 146096), 365)
+  inYear ← inEra - (365 × yearOfEra + quotient(yearOfEra, 4) - quotient(yearOfEra, 100))
+  fromMarch ← quotient(5 × inYear + 2, 153)
+  month ← if fromMarch < 10 then fromMarch + 3 else fromMarch - 9
+  year ← yearOfEra + era × 400
+  ⟨year: if month ≤ 2 then year + 1 else year ∥ month: month ∥ day: inYear - quotient(153 × fromMarch + 2, 5) + 1⟩
+
+## The date `count` days later, or earlier if negative.
+pub addDays(count: Int, date: Date) → Date ← fromDays(toDays(date) + count)
+
+## The date `count` months later. A day that the month does not have becomes its
+## last one: one month after January 31 is February 28 or 29.
+pub addMonths(count: Int, date: Date) → Date ←
+  whole ← monthsLater(date.year, date.month, count)
+  last ← daysInMonth(whole.year, whole.month)
+  ⟨whole ∥ day: if date.day > last then last else date.day⟩
+
+## 1 for Monday to 7 for Sunday.
+pub weekday(date: Date) → Int ← modulo(toDays(date) + 3, 7) + 1
+
+## 1 for January 1.
+pub dayOfYear(date: Date) → Int ← toDays(date) - toDays(⟨year: date.year ∥ month: 1 ∥ day: 1⟩) + 1
+
+## "2026-12-23". Years after 9999 get more digits, and years before 0 a "-".
+pub formatDate(date: Date) → String ←
+  year ← if date.year < 0 then f"-{padded(0 - date.year, 4)}" else padded(date.year, 4)
+  f"{year}-{padded(date.month, 2)}-{padded(date.day, 2)}"
+
+padded(value: Int, width: Int) → String ← text.padStart(f"{value}", width, '0')
+
+## Read "2026-12-23", with exactly four, two and two digits, or None.
+pub parseDate(written: String) → Option Date ←
+  match text.splitOn(written, "-")
+    [year, month, day] → madeFrom(digits(year, 4), digits(month, 2), digits(day, 2))
+    _ → None()
+
+madeFrom(year: Option Int, month: Option Int, day: Option Int) → Option Date ←
+  match (year, month, day)
+    (Some(y), Some(m), Some(d)) → make(y, m, d)
+    _ → None()
+
+digits(part: String, width: Int) → Option Int ←
+  match text.parseInt(part)
+    Ok(value) if length(part) = width and seq.all(text.isDigit, toRunes(part)) → Some(value)
+    _ → None()
+
+## Whole seconds since 1970-01-01T00:00:00Z, without leap seconds. The
+## nanoseconds are dropped.
+pub toUnixSeconds(moment: DateTime) → Int ←
+  toDays(moment.date) × 86400 + moment.hour × 3600 + (moment.minute - moment.offset) × 60 + moment.second
+
+## What a clock `offset` minutes ahead of UTC shows at this time.
+pub fromUnixSeconds(seconds: Int, offset: Int) → DateTime ←
+  local ← seconds + offset × 60
+  time ← modulo(local, 86400)
+  ⟨date: fromDays(floorDivide(local, 86400)) ∥ hour: quotient(time, 3600) ∥ minute: remainder(quotient(time, 60), 60) ∥ second: remainder(time, 60) ∥ nanosecond: 0 ∥ offset: offset⟩
+
+## The same moment on a clock `offset` minutes ahead of UTC. Use 0 for UTC.
+pub withOffset(offset: Int, moment: DateTime) → DateTime ←
+  ⟨fromUnixSeconds(toUnixSeconds(moment), offset) ∥ nanosecond: moment.nanosecond⟩
+
+## "2026-12-23T09:05:00Z" or "2026-12-23T10:05:00.5+01:00", as in RFC 3339.
+pub formatDateTime(moment: DateTime) → String ←
+  part ← if moment.nanosecond = 0 then "" else f".{fromRunes(seq.dropLastWhile(rune ↦ rune = '0', toRunes(padded(moment.nanosecond, 9))))}"
+  f"{formatDate(moment.date)}T{padded(moment.hour, 2)}:{padded(moment.minute, 2)}:{padded(moment.second, 2)}{part}{formatZone(moment.offset)}"
+
+formatZone(offset: Int) → String ←
+  ahead ← if offset < 0 then 0 - offset else offset
+  sign ← if offset < 0 then "-" else "+"
+  if offset = 0 then "Z" else f"{sign}{padded(quotient(ahead, 60), 2)}:{padded(remainder(ahead, 60), 2)}"
+
+## Read what `formatDateTime` writes, or None. The offset is needed; a space may
+## stand for the "T". A leap second, as in "23:59:60", is refused.
+pub parseDateTime(written: String) → Option DateTime ←
+  if length(written) < 20 then None() else readDateTime(written)
+
+readDateTime(written: String) → Option DateTime ←
+  tail ← slice(19, length(written), written)
+  (part, zone) ← if text.startsWith(tail, ".") then text.span(text.isDigit, slice(1, length(tail), tail)) else ("0", tail)
+  clock ← map(piece ↦ digits(piece, 2), text.splitOn(slice(11, 19, written), ":"))
+  separated ← seq.contains(written[10], ['T', 't', ' '])
+  match (parseDate(slice(0, 10, written)), clock, readFraction(part), readZone(zone))
+    (Some(date), [Some(hour), Some(minute), Some(second)], Some(nanosecond), Some(offset)) if separated and hour < 24 and minute < 60 and second < 60 →
+      Some(⟨date: date ∥ hour: hour ∥ minute: minute ∥ second: second ∥ nanosecond: nanosecond ∥ offset: offset⟩)
+    _ → None()
+
+readFraction(part: String) → Option Int ←
+  if 1 ≤ length(part) ≤ 9 then digits(f"{part}{text.repeat("0", 9 - length(part))}", 9) else None()
+
+readZone(zone: String) → Option Int ←
+  sign ← slice(0, if zone = "" then 0 else 1, zone)
+  match map(piece ↦ digits(piece, 2), text.splitOn(slice(length(sign), length(zone), zone), ":"))
+    _ if zone = "Z" or zone = "z" → Some(0)
+    [Some(hour), Some(minute)] if (sign = "+" or sign = "-") and hour < 24 and minute < 60 →
+      Some(if sign = "-" then 0 - (hour × 60 + minute) else hour × 60 + minute)
+    _ → None()

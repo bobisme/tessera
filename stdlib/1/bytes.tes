@@ -163,6 +163,124 @@ hexValue(id: Int) → Int ← if id > 15 then id - 6 else id
 
 upTo(count: Int, ids: Seq Int) → Seq Int ← scan((index, _) ↦ index + 1, -1, slice(0, count, ids))
 
+## Base64 with "+", "/" and "=" at the end, as in RFC 4648.
+pub toBase64(input: Bytes) → String ← f"{writeBase64("+/", input)}{base64End(length(input))}"
+
+## Base64 for addresses and file names: "-" and "_", without "=" at the end.
+pub toBase64Url(input: Bytes) → String ← writeBase64("-_", input)
+
+## The bytes that `toBase64` made this text from, or None if it made no such text.
+pub fromBase64(text: String) → Option Bytes ←
+  match readBase64("+/", withoutEnd(text))
+    Some(found) if toBase64(found) = text → Some(found)
+    _ → None()
+
+## The bytes that `toBase64Url` made this text from, or None. The "=" that
+## others write at the end may be there.
+pub fromBase64Url(text: String) → Option Bytes ←
+  match readBase64("-_", withoutEnd(text))
+    Some(found) if toBase64Url(found) = text or f"{toBase64Url(found)}{base64End(length(found))}" = text → Some(found)
+    _ → None()
+
+base64Digits(last: String) → String ← f"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789{last}"
+
+base64End(size: Int) → String ←
+  match size - quotient(size, 3) × 3
+    1 → "=="
+    2 → "="
+    _ → ""
+
+withoutEnd(text: String) → String ←
+  size ← length(text)
+  match ()
+    _ if size ≥ 2 and slice(size - 2, size, text) = "==" → slice(0, size - 2, text)
+    _ if size ≥ 1 and slice(size - 1, size, text) = "=" → slice(0, size - 1, text)
+    _ → text
+
+# The digit at `place` takes six bits, which start in one byte and can end in the next.
+writeBase64(last: String, input: Bytes) → String ←
+  codes ← map(byte ↦ toInt(byte), byteUnpack(input))
+  digits ← toRunes(base64Digits(last))
+  fromRunes(map(place ↦ digits[digitAt(codes, place)], offsets(quotient(length(codes) × 4 + 2, 3))))
+
+digitAt(codes: Seq Int, place: Int) → Int ←
+  group ← quotient(place, 4)
+  at ← 3 × group + place - 4 × group
+  before ← if at > 3 × group then codes[at - 1] else 0
+  code ← if at < 3 × group + 3 and at < length(codes) then codes[at] else 0
+  match place - 4 × group
+    0 → quotient(code, 4)
+    1 → lastBits(before, 4) × 16 + quotient(code, 16)
+    2 → lastBits(before, 16) × 4 + quotient(code, 64)
+    _ → lastBits(before, 64)
+
+lastBits(code: Int, size: Int) → Int ← code - quotient(code, size) × size
+
+readBase64(last: String, text: String) → Option Bytes ←
+  match runeIds(base64Digits(last), text)
+    Ok(ids) if lastBits(length(ids), 4) ≠ 1 → Some(bytePack(map(place ↦ joinedByte(ids, place), offsets(quotient(length(ids) × 3, 4)))))
+    _ → None()
+
+joinedByte(ids: Seq Int, place: Int) → Byte ←
+  group ← quotient(place, 3)
+  at ← place + group
+  code ← match place - group × 3
+    0 → ids[at] × 4 + quotient(ids[at + 1], 16)
+    1 → lastBits(ids[at], 16) × 16 + quotient(ids[at + 1], 4)
+    _ → lastBits(ids[at], 4) × 64 + ids[at + 1]
+  toByte(code)
+
+## Split bytes into the text that they hold and the parts that are not UTF-8, in
+## order: `Ok` holds text, and `Err` one malformed part of one to three bytes.
+## `decodeUtf8Lossy` writes one replacement character for each such part.
+pub decodeUtf8Parts(input: Bytes) → Seq (Result String Bytes) ←
+  codes ← map(byte ↦ toInt(byte), byteUnpack(input))
+  places ← offsets(length(codes))
+  marks ← scan((state, at) ↦ nextMark(codes, state, at), ⟨left: 0 ∥ good: false ∥ part: 0⟩, places)
+  heads ← filter(at ↦ at = 0 or marks[at].part ≠ marks[at - 1].part, places)
+  ends ← map(index ↦ if index + 1 < length(heads) then heads[index + 1] else length(codes), offsets(length(heads)))
+  map(index ↦ readPart(marks[heads[index]].good, slice(heads[index], ends[index], input)), offsets(length(heads)))
+
+# `left` counts the bytes of the current character that are still to come.
+type Mark ← ⟨left: Int ∥ good: Bool ∥ part: Int⟩
+
+readPart(good: Bool, piece: Bytes) → Result String Bytes ← if good then Ok(decodeUtf8Lossy(piece)) else Err(piece)
+
+nextMark(codes: Seq Int, state: Mark, at: Int) → Mark ←
+  if state.left > 0 then ⟨state ∥ left: state.left - 1⟩ else startMark(state, characterAt(codes, at))
+
+startMark(state: Mark, found: (Int, Bool)) → Mark ←
+  (size, good) ← found
+  ⟨left: size - 1 ∥ good: good ∥ part: if good and state.good then state.part else state.part + 1⟩
+
+# The size of the character that starts here and true, or the size of a
+# malformed part and false. The second byte has its own limits after some first ones.
+characterAt(codes: Seq Int, at: Int) → (Int, Bool) ←
+  first ← codes[at]
+  (size, low, high) ← match ()
+    _ if first < 128 → (1, 0, 0)
+    _ if first < 194 or first > 244 → (0, 0, 0)
+    _ if first < 224 → (2, 128, 191)
+    _ if first = 224 → (3, 160, 191)
+    _ if first = 237 → (3, 128, 159)
+    _ if first < 240 → (3, 128, 191)
+    _ if first = 240 → (4, 144, 191)
+    _ if first = 244 → (4, 128, 143)
+    _ → (4, 128, 191)
+  found ← foldWhile((known, offset) ↦ if offset < size and follows(codes, at + offset, if offset = 1 then low else 128, if offset = 1 then high else 191) then Continue(known + 1) else Stop(known), 1, [1, 2, 3])
+  (found, found = size)
+
+follows(codes: Seq Int, at: Int, low: Int, high: Int) → Bool ←
+  at < length(codes) and low ≤ codes[at] ≤ high
+
+# 0, 1, 2 and so on, `count` of them.
+offsets(count: Int) → Seq Int ←
+  slice(0, count, iterate(known ↦ doubled(known, count), 63, [0]))
+
+doubled(known: Seq Int, count: Int) → Seq Int ←
+  size ← length(known)
+  if size ≥ count then known else concatSeq([known, map(offset ↦ offset + size, known)])
+
 # The private kernels keep the bytes of every chunk so far in StoredFragments.
 type Fragments ← NoFragments | StoredFragments(Bytes)
 pub opaque type Builder ← ByteBuilder(BuilderData)

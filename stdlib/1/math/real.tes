@@ -43,3 +43,19 @@ pub atan2(y: Real, x: Real) → Real ← realCall("atan2", y, x)
 
 ## The ratio of a circle's circumference to its diameter.
 pub pi() → Real ← 3.141592653589793
+
+## An angle in degrees as radians.
+pub toRadians(degrees: Real) → Real ← degrees × pi() ÷ 180
+
+## An angle in radians as degrees.
+pub toDegrees(radians: Real) → Real ← radians × 180 ÷ pi()
+
+## What is left of `a` after taking `b` away a whole number of times, exactly.
+## It has the sign of `a`, like `%` in Rust, C and Java. Fails if `b` is zero.
+pub remainderReal(a: Real, b: Real) → Real ← realCall("remainder", a, b)
+
+## The remainder with the sign of `b`, like `%` in Python: `moduloReal(-90.0, 360.0)`
+## is 270. If `a` is tiny and negative, the result can round up to `b` itself.
+pub moduloReal(a: Real, b: Real) → Real ←
+  left ← remainderReal(a, b)
+  if left ≠ 0 and (left < 0) ≠ (b < 0) then left + b else left
