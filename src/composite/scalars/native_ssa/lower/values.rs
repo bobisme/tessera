@@ -3,6 +3,7 @@
 use super::{Builder, Lowering, guard, one, sequences::guard_pair};
 use crate::composite::scalars::native_ssa::{
     aggregate::{Case, Emit, Shape},
+    effects::VALUES,
     rows::Field,
     sequence::{Cell, Map},
     values::{Advance, Operation, Part, Repeat, Same},
@@ -101,14 +102,17 @@ impl<'a> Lowering<'a> {
                             let texts = [left, right];
                             self.same_text(builder, block, callee, texts, invalid, metadata)?
                         }
-                        Same::Error(callee, failure) => self.same_error(
-                            builder,
-                            block,
-                            callee,
-                            failure,
-                            [left, right],
-                            metadata,
-                        )?,
+                        // The low halves are equal (`io_errors.rs`).
+                        Same::Error => {
+                            let apart = Op::WrapSub(left, right);
+                            let apart = one(builder, *block, apart, metadata)?;
+                            let half = int(builder, *block, VALUES as i64, metadata)?;
+                            let low = Op::WrapMul(apart, half);
+                            let low = one(builder, *block, low, metadata)?;
+                            let zero = int(builder, *block, 0, metadata)?;
+                            let same = Op::Compare(Compare::Eq, low, zero);
+                            one(builder, *block, same, metadata)?
+                        }
                         Same::Word => {
                             let same = Op::Compare(Compare::Eq, left, right);
                             one(builder, *block, same, metadata)?

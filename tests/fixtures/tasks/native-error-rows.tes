@@ -1,0 +1,108 @@
+use std.task as task
+use std.io (printOrFail, tryPrint)
+use std.fs as fs
+use std.collections as c
+use std.seq as seq
+
+pub type ReadError ← Read(Int, IOError)
+pub type LimitError ← Limit(Int)
+pub type Problem ← ErrorSet (ReadError, LimitError)
+
+pub type Entry ← ⟨name: String ∥ found: Result Int IOError⟩
+
+## Three places that fail. 0 is not granted, 1 is a bad limit, 2 is absent and
+## 3 succeeds.
+sized(k) : Int → Result Int IOError ←
+  bytes ← fs.tryReadBytes((if k = 0 then "other" else if k = 2 then "absent" else "data"), (if k = 1 then -1 else 9))?
+  Ok(length(bytes))
+
+again(k) : Int → Result Int IOError ←
+  bytes ← fs.tryReadBytes((if k = 0 then "other" else if k = 2 then "absent" else "data"), (if k = 1 then -1 else 9))?
+  Ok(length(bytes))
+
+## The error alone, in rows of their own.
+failure(r) : Result Int IOError → Option IOError ←
+  match r
+    Ok(_) → None
+    Err(e) → Some(e)
+
+## Results as they are printed.
+pub listed(k) : Int → Seq (Result Int IOError) ← map(i ↦ sized(i), [k, 0, 1, 2, 3, k])
+
+pub shapes(k) : Int → (Seq (Option IOError), Seq (Int, Seq (Result Int IOError)), Map Int (Result Int IOError), Seq Entry) ←
+  rows ← listed(k)
+  (map(failure, rows), [(k, rows), (1, slice(1, 3, rows))], c.mapInsert(1, sized(2), c.mapInsert(2, sized(3), c.mapInsert(1, again(0), c.mapFromEntries([(9, sized(k))])))), map(i ↦ ⟨name: f"é{i}" ∥ found: again(i)⟩, [0, k, 3]))
+
+## Equal errors from two places, and errors that differ.
+pub equal(k) : Int → Seq Bool ←
+  a ← map(sized, [0, 1, 2, 3])
+  b ← map(again, [0, 1, 2, 3])
+  g ← map(again, [0, k, 2, 3])
+  d ← map(i ↦ (i, [again(i)]), [0, 1])
+  e ← map(i ↦ (i, [sized(i)]), [0, 1])
+  f ← map(i ↦ (i, [sized(k)]), [0, 1])
+  [a = b, a = g, a ≠ g, map(failure, a) = map(failure, b), map(failure, a) = map(failure, g), [a, g] = [b, g], [a] = [g], d = e, d = f, c.mapFromEntries([(1, sized(0)), (2, sized(k))]) = c.mapFromEntries([(2, again(1)), (1, again(0))]), [Some(sized(k))] = [None], [None, Some(again(3))] = [None, Some(sized(3))]]
+
+## Growth, updates and order carry the errors along.
+pub moved(k) : Int → Seq (Int, Result Int IOError) ←
+  all ← fold((rows, i) ↦ seq.append(rows, [(i - 10 * quotient(i, 10), sized(i - 4 * quotient(i, 4)))]), [(k, again(k))], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
+  sortBy(row ↦ row.0, slice(k, length(all), all))
+
+## The second place of two that give an equal error ends the entry.
+pub main(k) : Int → Result Int Problem ←
+  rows ← [sized(0), again(0), sized(2), again(3)]
+  same ← rows[0] = rows[1]
+  _ ← printOrFail(f"{same} {length(rows)}")
+  n ← mapErr(e ↦ Read(k, e), rows[k])?
+  Ok(n)
+
+## Each item is an error or a length. Its task yields, so tasks interleave.
+item(k, x) : Int × Int → Result Int IOError ←
+  _ ← task.yield()
+  n ← (if x = k then again(x) else sized(x))?
+  _ ← task.yield()
+  Ok(n + quotient(10, 5 - x))
+
+## Item 5 fails the program.
+pub grouped(k) : Int → Seq (Result Int IOError) ←
+  _ ← printOrFail("grouped")
+  task.mapConcurrent(2, x ↦ item(k, x), [0, 1, 2, 3, 0, k], ["fs.read"])
+
+## Without the right every item is denied.
+pub bare(k) : Int → Seq (Result Int IOError) ← task.mapConcurrent(3, x ↦ item(k, x), [0, 1, k], [])
+
+rows(sender, unit) ←
+  own ← task.mapConcurrent(2, x ↦ item(9, x), [0, 1, 2, 3], ["fs.read"])
+  _ ← discard(task.send(sender, own))
+  _ ← discard(task.send(sender, slice(1, 3, own)))
+  _ ← printOrFail("sent both")
+  own
+
+waiting(k, unit) ←
+  c ← task.channel(1, [sized(3)])
+  t ← task.spawn(rows(c.sender), ["fs.read", "io.stdout"])
+  _ ← fold((n, i) ↦ yielded(n), 0, [1, 2, 3, 4, 5, 6, 7])
+  _ ← (if k = 0 then task.cancel(t) else ())
+  first ← (if k = 1 then None else task.receive(c.receiver))
+  _ ← (if k = 2 then task.cancel(t) else ())
+  _ ← (if k = 3 then task.closeReceive(c.receiver) else ())
+  second ← (if k = 4 then task.receive(c.receiver) else None)
+  _ ← (if k = 1 then task.cancel(t) else ())
+  (first, second, task.join(t))
+
+yielded(n) ←
+  _ ← task.yield()
+  n
+
+## A group whose task is cancelled before, at and after its first message.
+pub cancelled(k) : Int → (Option (Seq (Result Int IOError)), Option (Seq (Result Int IOError)), Option (Seq (Result Int IOError))) ← task.scope(waiting(k))
+
+paired(k, unit) : Int × () → (Seq (Option IOError), Map Int (Result Int IOError)) ←
+  found ← task.mapConcurrent(2, x ↦ item(9, x), [k, 0, 3], ["fs.read"])
+  (map(failure, found), c.mapFromEntries([(k, found[0]), (7, found[1])]))
+
+## Collections of errors as the results of two tasks, and as captures.
+pub both(k) : Int → (Bool, Seq (Option IOError), Map Int (Result Int IOError)) ←
+  a ← task.both(paired(k), paired(2), ["fs.read"])
+  b ← task.scope(unit ↦ getOr(task.join(task.spawn(unit ↦ (a.0, a.1), [])), a))
+  (b = a, b.0.0, b.1.1)

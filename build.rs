@@ -46,6 +46,7 @@ fn main() {
         "runtime/native_cpu/tokens_v1.rs",
         "runtime/native_cpu/effects_v1.rs",
         "runtime/native_cpu/effects_wire.rs",
+        "runtime/native_cpu/io_errors.rs",
         "runtime/native_cpu/stdio_v1.rs",
         "runtime/native_cpu/utf8_v1.rs",
         "runtime/native_cpu/unicode_v1.rs",

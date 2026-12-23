@@ -979,6 +979,8 @@ pub mod descriptor {
         F32,
         F64,
         Span,
+        /// The word of an I/O failure (`io_errors.rs`).
+        Error,
         /// Whether the rows are a table, and their layout.
         Rows(bool, Child),
     }
@@ -993,12 +995,13 @@ pub mod descriptor {
                 Self::Span => 6,
                 Self::Rows(false, _) => 7,
                 Self::Rows(true, _) => 8,
+                Self::Error => 9,
             }
         }
 
         fn words(self) -> usize {
             match self {
-                Self::Word | Self::F32 | Self::F64 => 1,
+                Self::Word | Self::F32 | Self::F64 | Self::Error => 1,
                 _ => 2,
             }
         }

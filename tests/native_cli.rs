@@ -499,6 +499,7 @@ on_each_backend! {
     task_error_shapes,
     task_error_lifetimes,
     task_error_reports,
+    task_error_rows,
     task_error_refusals,
     task_pipes,
     task_reserve,
@@ -881,6 +882,11 @@ fn task_error_lifetimes(packaged: &Packaged, backend: &str, path: &Path) {
 fn task_error_reports(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     task_errors::reports(packaged.root(), build);
+}
+
+fn task_error_rows(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_errors::rows(packaged.root(), build);
 }
 
 fn task_error_refusals(packaged: &Packaged, backend: &str, path: &Path) {

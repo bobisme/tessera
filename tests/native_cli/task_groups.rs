@@ -282,9 +282,9 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             VALUES,
         ),
         (
-            "size(name) : String → Result Int IOError ←\n  bytes ← fs.tryReadBytes(name, 1)?\n  Ok(length(bytes))\nmain(names) : Seq String → Seq (Result Int IOError) ← task.mapConcurrent(2, size, names, [\"fs.read\"])",
+            "read(name) : String → Result Bytes IOError ← fs.tryReadBytes(name, 1)\nmain(names) : Seq String → Seq (Result Bytes IOError) ← task.mapConcurrent(2, read, names, [\"fs.read\"])",
             "",
-            "native collections cannot hold Bytes, IOError or streams",
+            "native collections cannot hold Bytes or streams",
         ),
     ] {
         let path = root.join("refused-group.tes");

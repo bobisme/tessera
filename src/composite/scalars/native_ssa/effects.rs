@@ -9,13 +9,16 @@ use crate::native_ssa::{Effect, Verified, storage::StorageVerified};
 
 #[path = "../../../../runtime/native_cpu/bytes_layout.rs"]
 mod bytes_layout;
+#[path = "../../../../runtime/native_cpu/io_errors.rs"]
+mod io_errors;
 mod runtime;
 mod standalone;
 #[allow(dead_code)] // The in-process host has no native arguments.
 #[path = "../../../../runtime/native_cpu/effects_wire.rs"]
 mod wire;
 
-pub(super) use wire::{SAME as SAME_ERROR, STEP as METER_STEP};
+pub(super) use io_errors::VALUES;
+pub(super) use wire::STEP as METER_STEP;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod tests;
 
@@ -349,28 +352,8 @@ impl<'a> EffectPlan<'a> {
     }
 }
 
-/// The call that compares two interned errors, and the site of an invalid one.
-pub(super) fn compare_errors(
-    origin: &Origin,
-    operation: &str,
-    module: &mut Module,
-    contracts: &mut Contracts,
-) -> Result<(FunctionId, SiteId), ExecutionFailure> {
-    on_errors(Helper::Control, origin, operation, module, contracts)
-}
-
 /// The call that returns the text of an interned error.
 pub(super) fn error_text(
-    origin: &Origin,
-    operation: &str,
-    module: &mut Module,
-    contracts: &mut Contracts,
-) -> Result<(FunctionId, SiteId), ExecutionFailure> {
-    on_errors(Helper::ErrorText, origin, operation, module, contracts)
-}
-
-fn on_errors(
-    helper: Helper,
     origin: &Origin,
     operation: &str,
     module: &mut Module,
@@ -379,7 +362,7 @@ fn on_errors(
     let message = Some("invalid native I/O error");
     let class = crate::FailureClass::HostAbort;
     Ok((
-        helper.declare(module, contracts)?,
+        Helper::ErrorText.declare(module, contracts)?,
         sequence::site(module, origin, class, operation, message)?,
     ))
 }

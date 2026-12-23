@@ -11,7 +11,7 @@ use crate::shared::Arc;
 use std::{cmp::Ordering, ffi::OsStr, fmt};
 
 /// Expected operation errors. No OS diagnostics or target data escape here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IoError {
     Denied,
     NotFound,

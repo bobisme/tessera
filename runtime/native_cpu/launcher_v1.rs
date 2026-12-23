@@ -18,6 +18,8 @@ mod flat;
 mod flat_wire;
 // The shared filesystem sources import their host interface by this path.
 #[cfg(feature = "ordered-provider")]
+mod io_errors;
+#[cfg(feature = "ordered-provider")]
 #[path = "launcher_files.rs"]
 mod modules;
 #[cfg(feature = "ordered-provider")]

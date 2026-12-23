@@ -85,6 +85,8 @@ pub(super) const F64: u64 = 5;
 pub(super) const SPAN: u64 = 6;
 pub(super) const SEQUENCE: u64 = 7;
 pub(super) const INDEXED: u64 = 8;
+/// The word of an I/O failure, whose low half stands for the error alone.
+pub(super) const ERROR: u64 = 9;
 /// Bias of the child offsets in a descriptor, which are signed.
 const BIAS: u64 = 1 << 20;
 
@@ -670,6 +672,8 @@ impl<'a> Rows<'a> {
                 let [a, b] = cells.map(f64::from_bits);
                 a == b
             }
+            // Where a failure happened is no part of its value.
+            ERROR => cells[0] as u32 == cells[1] as u32,
             SPAN => {
                 let span = |[address, count]: [u64; 2]| unsafe { words(address, count) };
                 span(self.handle(row, lane.at)) == span(other.handle(at, lane.at))

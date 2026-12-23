@@ -3,7 +3,7 @@ use crate::composite::scalars::{
     ScalarOp,
     native_ssa::{
         aggregate::{Case, Emit, Shape},
-        effects::{Action, METER_STEP, SAME_ERROR},
+        effects::{Action, METER_STEP},
     },
     patterns::SumCase,
 };
@@ -268,28 +268,6 @@ impl Lowering<'_> {
         aborted(builder, block, text[0], failure, metadata)?;
         self.own_text(text[2]);
         Ok(text[2])
-    }
-
-    /// Whether two interned I/O failures hold the same error.
-    pub(super) fn same_error(
-        &self,
-        builder: &mut Builder<'_>,
-        block: &mut BlockId,
-        control: FunctionId,
-        failure: SiteId,
-        errors: [ValueId; 2],
-        metadata: &Metadata,
-    ) -> Result<ValueId, Error> {
-        let zero = integer(builder, *block, 0, metadata)?;
-        let same = integer(builder, *block, SAME_ERROR as usize, metadata)?;
-        let args = vec![self.context(), zero, same, errors[0], errors[1]];
-        let [_, same] = call(builder, block, Op::Call(control, args), failure, metadata)?;
-        one(
-            builder,
-            *block,
-            Op::Compare(Compare::Ne, same, zero),
-            metadata,
-        )
     }
 }
 

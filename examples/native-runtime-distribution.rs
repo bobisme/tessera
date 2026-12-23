@@ -171,6 +171,7 @@ fn build_in(
         runtime_dir.join("../../src/composite/scalars/json/quote.rs"),
         source.with_file_name("effects_v1.rs"),
         source.with_file_name("effects_wire.rs"),
+        source.with_file_name("io_errors.rs"),
         source.with_file_name("stdio_v1.rs"),
         runtime_dir.join("../../src/array_view.rs"),
         runtime_dir.join("../../src/vector_input.rs"),

@@ -139,59 +139,91 @@ pub(super) fn reports(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     success(&outputs[4]);
 }
 
-/// An error may cross on its own, but no collection holds one. Here a task
-/// captures the fields that are also an item of a sequence. The one use is
-/// admitted and the other refused, whichever comes first.
+/// Collections that hold errors: printed, compared, changed, and as the results
+/// of groups, of which some are cancelled or fail.
+pub(super) fn rows(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
+    const SOURCE: &str = "tests/fixtures/tasks/native-error-rows.tes";
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE);
+    let files = Files::new(root);
+    let run = |entry: &str| {
+        let app = built(root, &source, entry, &build);
+        files.outputs(&app, &source, entry, &[0, 1, 2, 3, 4, 5])
+    };
+    let listed = "[Err(Denied), Err(Denied), Err(InvalidLimit), Err(NotFound), Ok(6), Err(Denied)]";
+    assert_eq!(text(&run("listed")[0]), format!("⟨result: {listed}⟩\n"));
+    for entry in ["shapes", "moved", "bare", "both"] {
+        success(&run(entry)[0]);
+    }
+    // The same errors from other places, and then one that differs.
+    let equal = run("equal");
+    assert_eq!(
+        text(&equal[1]),
+        "⟨result: [true, true, false, true, true, true, true, true, false, true, false, true]⟩\n"
+    );
+    assert_eq!(
+        text(&equal[0]),
+        "⟨result: [true, false, true, true, false, true, false, true, false, false, false, true]⟩\n"
+    );
+
+    let grouped = run("grouped");
+    assert_eq!(
+        text(&grouped[1]),
+        "grouped\n⟨result: [Err(Denied), Err(InvalidLimit), Err(NotFound), Ok(11), Err(Denied), Err(InvalidLimit)]⟩\n"
+    );
+    assert_eq!(failure(&grouped[5])["class"], "arithmetic");
+    let cancelled = run("cancelled");
+    assert_eq!(text(&cancelled[1]), "⟨result: (None, None, None)⟩\n");
+    assert!(text(&cancelled[4]).contains("Some([Err(InvalidLimit), Err(NotFound)])"));
+
+    // Two errors that are equal still name the read that made each.
+    let program = fs::read_to_string(&source).unwrap();
+    let reads: Vec<_> = (program.lines().zip(1..))
+        .filter(|(line, _)| line.contains("tryReadBytes("))
+        .map(|(_, at)| at)
+        .collect();
+    let outputs = run("main");
+    for (output, read) in outputs.iter().zip([reads[0], reads[1], reads[0]]) {
+        assert!(text(output).starts_with("true 4\n"));
+        assert_eq!(failure(output)["related"][0]["line"], read);
+    }
+    success(&outputs[3]);
+}
+
+/// Bytes stay outside collections and tasks. The same row is refused with the
+/// reason of its use, whichever use comes first.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    const COLLECTION: &str = "native collections cannot hold Bytes, IOError or streams";
+    const COLLECTION: &str = "native collections cannot hold Bytes or streams";
     const CROSSING: &str = "Bytes and streams cannot pass between native tasks";
     const HEAD: &str = r#"use std.task as task
 use std.fs as fs
 
-pair(k) : Int → Result (Int, IOError) Int ←
-  match fs.tryReadBytes("a", k)
-    Ok(_) → Err(k)
-    Err(e) → Ok((k, e))
+type Read ← (Int, Result Bytes IOError)
+
+pair(k) : Int → Read ← (k, fs.tryReadBytes("a", k))
 
 cross(n, e, unit) ← task.join(task.spawn(unit ↦ (n, e), []))
 
-listed(p) : (Int, IOError) → Seq (Int, IOError) ← [p]
+listed(p) : Read → Seq Read ← [p]
 
 "#;
-    let crossing = "  a ← task.scope(cross(k, p.1))\n";
+    let crossing = "  a ← None = task.scope(cross(k, p.1))\n";
     let listing = "  same ← listed(p) = listed((k, p.1))\n";
     let both = |first: &str, second: &str| {
-        format!(
-            "{HEAD}main(k) : Int → Result (Option (Int, IOError), Bool) Int ←\n  p ← pair(k)?\n{first}{second}  Ok((a, same))\n"
-        )
+        format!("{HEAD}main(k) : Int → Bool ←\n  p ← pair(k)\n{first}{second}  a and same\n")
     };
     let entry = |body: &str, result: &str| {
-        format!(
-            "{HEAD}{body}\nmain(k) : Int → Result ({result}) Int ←\n  p ← pair(k)?\n  Ok(task.scope(run(p)))\n"
-        )
+        format!("{HEAD}{body}\nmain(k) : Int → {result} ←\n  p ← pair(k)\n  task.scope(run(p))\n")
     };
     let app = root.join("refused-error");
-    let refusal = |text: &str| {
-        let source = root.join("refused-error.tes");
-        fs::write(&source, text).unwrap();
-        let output = build(&source, &app)
-            .args(["--native-effects", "--json"])
-            .output()
-            .unwrap();
-        assert!(!app.exists(), "{text}");
-        let failure = failure(&output);
-        assert_eq!(failure["class"], "unsupported_target", "{failure}");
-        assert!(failure["declaration"]["line"].is_u64(), "{failure}");
-        failure["message"].as_str().unwrap().to_owned()
-    };
-    for (text, why) in [
-        (both(crossing, listing), COLLECTION),
+    let source = root.join("refused-error.tes");
+    for (program, why) in [
+        (both(crossing, listing), CROSSING),
         (both(listing, crossing), COLLECTION),
         // A collection inside a message is a collection.
         (
             entry(
                 "run(p, unit) ← task.join(task.spawn(unit ↦ listed(p), []))\n",
-                "Option (Seq (Int, IOError))",
+                "Option (Seq Read)",
             ),
             COLLECTION,
         ),
@@ -199,28 +231,28 @@ listed(p) : (Int, IOError) → Seq (Int, IOError) ← [p]
         (
             entry(
                 "one(p, x, unit) ← p\n\nrun(p, unit) ←\n  tickets ← map(x ↦ task.spawn(one(p, x), []), [1, 2])\n  map(h ↦ task.join(h), tickets)\n",
-                "Seq (Option (Int, IOError))",
+                "Seq (Option Read)",
             ),
             COLLECTION,
         ),
         (
             entry(
-                "run(p, unit) ← task.join(task.spawn(unit ↦ (p, encodeUtf8(\"x\")), []))\n",
-                "Option ((Int, IOError), Bytes)",
+                "run(p, unit) ← task.join(task.spawn(unit ↦ p, []))\n",
+                "Option Read",
             ),
             CROSSING,
         ),
     ] {
-        let message = refusal(&text);
-        assert!(message.contains(why), "{message}\n{text}");
+        fs::write(&source, &program).unwrap();
+        let output = build(&source, &app)
+            .args(["--native-effects", "--json"])
+            .output()
+            .unwrap();
+        assert!(!app.exists(), "{program}");
+        let failure = failure(&output);
+        assert_eq!(failure["class"], "unsupported_target", "{failure}");
+        assert!(failure["declaration"]["line"].is_u64(), "{failure}");
+        let message = failure["message"].as_str().unwrap();
+        assert!(message.contains(why), "{message}\n{program}");
     }
-    // Without the comparison of collections it builds.
-    let text = both(crossing, "  same ← true\n");
-    let source = root.join("admitted-error.tes");
-    fs::write(&source, text).unwrap();
-    let output = build(&source, &app)
-        .arg("--native-effects")
-        .output()
-        .unwrap();
-    success(&output);
 }

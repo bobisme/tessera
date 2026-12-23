@@ -14,7 +14,7 @@ pub(crate) const BINDINGS: usize = 32;
 
 /// A provider launcher that takes general values at the entry and owns byte
 /// and argument storage. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v2";
+pub(crate) const FEATURE: &str = "ordered-values-v3";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -25,7 +25,7 @@ pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
 /// The production `IOError` cases reachable from the packaged provider and
 /// the shared filesystem sources. The compiler checks each case's spelling.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum IoError {
     Denied,
     NotFound,

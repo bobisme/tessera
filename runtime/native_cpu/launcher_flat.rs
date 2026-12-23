@@ -1035,11 +1035,7 @@ impl Leaf {
 
 /// Take ownership of every span before formatting any field, so dropping the
 /// leaves releases each one once even if a later field is malformed.
-fn structured(
-    output: &Output<'_>,
-    result: &[u64],
-    show: &dyn Fn(Kind, u64) -> Option<String>,
-) -> Option<String> {
+fn structured(output: &Output<'_>, result: &[u64], show: Show<'_>) -> Option<String> {
     let mut kinds = Vec::new();
     for value in output.values() {
         value.lanes(&mut |kind| kinds.push(kind));
@@ -1095,19 +1091,23 @@ fn structured(
         for (i, (name, value)) in fields.iter().enumerate() {
             let separator = if i == 0 { "" } else { ", " };
             write!(out, "{separator}{name}: ").unwrap();
-            render(value, &mut leaves, &mut Vec::new(), &mut out)?;
+            render(value, &mut leaves, show, &mut Vec::new(), &mut out)?;
         }
     } else {
         out.push_str("result: ");
         render(
             output.values().next()?,
             &mut leaves,
+            show,
             &mut Vec::new(),
             &mut out,
         )?;
     }
     Some(out)
 }
+
+/// The text of a value that only the host can read.
+type Show<'s> = &'s dyn Fn(Kind, u64) -> Option<String>;
 
 /// The variants around a layout, from the outermost one.
 type Scope<'a> = Vec<&'a Layout<'a>>;
@@ -1164,6 +1164,7 @@ fn next<'a>(leaves: &mut &'a [Leaf]) -> Option<&'a Leaf> {
 fn render<'a>(
     layout: &'a Layout<'a>,
     leaves: &mut &[Leaf],
+    show: Show<'_>,
     scope: &mut Scope<'a>,
     out: &mut String,
 ) -> Option<()> {
@@ -1181,11 +1182,11 @@ fn render<'a>(
             out.push_str(&next(leaves)?.format(Kind::Sequence)?)
         }
         Layout::Typed(_, layout) | Layout::Array(_, layout) => {
-            render(layout, leaves, scope, out)?;
+            render(layout, leaves, show, scope, out)?;
         }
         Layout::Tuple(items) => {
             out.push('(');
-            render_list(items, leaves, scope, out)?;
+            render_list(items, leaves, show, scope, out)?;
             out.push_str(if items.len() == 1 { ",)" } else { ")" });
         }
         Layout::Record(fields) => {
@@ -1193,7 +1194,7 @@ fn render<'a>(
             for (i, (name, field)) in fields.iter().enumerate() {
                 let separator = if i == 0 { "" } else { " ∥ " };
                 write!(out, "{separator}{name}: ").unwrap();
-                render(field, leaves, scope, out)?;
+                render(field, leaves, show, scope, out)?;
             }
             out.push('⟩');
         }
@@ -1204,7 +1205,7 @@ fn render<'a>(
             }
             1 => {
                 out.push_str("Some(");
-                render(item, leaves, scope, out)?;
+                render(item, leaves, show, scope, out)?;
                 out.push(')');
             }
             _ => return None,
@@ -1217,7 +1218,7 @@ fn render<'a>(
             for (i, (case, name)) in cases.iter().zip(["Ok(", "Err("]).enumerate() {
                 if i == selected {
                     out.push_str(name);
-                    render(case, leaves, scope, out)?;
+                    render(case, leaves, show, scope, out)?;
                     out.push(')');
                 } else {
                     absent(case, leaves, scope)?;
@@ -1237,11 +1238,11 @@ fn render<'a>(
                     }
                 } else if case.opaque {
                     // Read the hidden fields, but publish only the type.
-                    render_list(&case.fields, leaves, scope, &mut String::new())?;
+                    render_list(&case.fields, leaves, show, scope, &mut String::new())?;
                     write!(out, "<opaque {}>", case.name).unwrap();
                 } else {
                     write!(out, "{}(", case.name).unwrap();
-                    render_list(&case.fields, leaves, scope, out)?;
+                    render_list(&case.fields, leaves, show, scope, out)?;
                     out.push(')');
                 }
             }
@@ -1251,7 +1252,7 @@ fn render<'a>(
             // The variant sees only the variants around it.
             let (at, layout) = recursive(*up, scope)?;
             let inner = scope.split_off(at);
-            render(layout, leaves, scope, out)?;
+            render(layout, leaves, show, scope, out)?;
             scope.extend(inner);
         }
         Layout::Collection(container, item) => {
@@ -1274,11 +1275,14 @@ fn render<'a>(
                         rows_v1::STRING => Leaf::Text(words),
                         rows_v1::SPAN => Leaf::Span(words),
                         rows_v1::SEQUENCE | rows_v1::INDEXED => Leaf::Rows(words),
+                        rows_v1::ERROR if words[0] != 0 => {
+                            Leaf::Shown(show(Kind::IoError, words[0]))
+                        }
                         _ => Leaf::Word(words[0]),
                     })
                     .collect();
                 let mut lanes = lanes.as_slice();
-                render(item, &mut lanes, scope, out)?;
+                render(item, &mut lanes, show, scope, out)?;
                 if !lanes.is_empty() {
                     return None;
                 }
@@ -1292,6 +1296,7 @@ fn render<'a>(
 fn render_list<'a>(
     layouts: &'a [Layout<'a>],
     leaves: &mut &[Leaf],
+    show: Show<'_>,
     scope: &mut Scope<'a>,
     out: &mut String,
 ) -> Option<()> {
@@ -1299,7 +1304,7 @@ fn render_list<'a>(
         if i != 0 {
             out.push_str(", ");
         }
-        render(layout, leaves, scope, out)?;
+        render(layout, leaves, show, scope, out)?;
     }
     Some(())
 }

@@ -72,8 +72,7 @@ machine code and a data object; the launcher and the task runtime are prebuilt.
 `native-provider-v1` runs an entry that uses `task.scope`, `spawn`, `join`,
 `cancel`, `yield`, channels, `mapConcurrent` and `both`, with any arguments an
 entry may have. Captured values, items, messages and results may be of any type
-that a native collection can hold. They may also contain an `IOError` outside a
-collection, except in the results of `mapConcurrent`, which are a collection.
+that a native collection can hold, which includes `IOError`.
 `Bytes` and streams cannot pass between tasks. Deadlines are refused, and so is
 a callback that calls itself.
 
@@ -503,7 +502,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v2` and carries
+`--native-effects`. The distribution advertises `ordered-values-v3` and carries
 the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
@@ -573,6 +572,10 @@ order around the effects. The provider adds two kinds of value:
 
 - `IOError` is a word that names an interned failure. A failure is its error
   and the places that reported it, so a loop that fails often interns no more.
+  The low half of the word stands for the error alone (`io_errors.rs`), and
+  equality reads only that, so a collection can hold and compare errors. The
+  failures live until the invocation ends. A run that makes more of them than a
+  half can count stops with `resource_limit`.
 - A file stream, and the `Seq Bytes` that `takeUpTo` returns, are handles into
   the invocation.
 

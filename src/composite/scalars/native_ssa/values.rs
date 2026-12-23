@@ -110,8 +110,8 @@ pub(super) enum Same {
     Text(FunctionId, SiteId),
     /// Sequences in order, or tables by key.
     Buffer(FunctionId),
-    /// The errors of two I/O failures; the site reports an invalid one.
-    Error(FunctionId, SiteId),
+    /// The errors of two I/O failures, which may differ in their places.
+    Error,
 }
 
 #[derive(Clone, Copy)]
@@ -333,11 +333,7 @@ pub(super) fn operation<'a>(
                         _ if lane == Lane::Handle => {
                             return Err(refuse("streams and Seq Bytes values are not compared"));
                         }
-                        _ if lane == Lane::Error => {
-                            let (callee, failure) =
-                                effects::compare_errors(origin, name, module, contracts)?;
-                            Same::Error(callee, failure)
-                        }
+                        _ if lane == Lane::Error => Same::Error,
                         Type::BYTES => Same::Buffer(
                             crate::native_ssa::bytes::Helper::Same
                                 .declare(module, contracts)

@@ -5,9 +5,10 @@
 //! which checks the task's stack and rights before the grants.
 use super::bytes_v1;
 use super::effects_wire::{
-    ARGUMENTS, BYTES, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, RIGHTS, SAME, STEP, TAKE, TEXT,
+    ARGUMENTS, BYTES, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, RIGHTS, STEP, TAKE, TEXT,
     TEXT_WORD,
 };
+use super::io_errors::{LIMIT, Words, full, place};
 use super::modules::{
     DirectoryProvider, EffectProvider, IoError, ProviderError, ReadOutput, ReadRequest, ScopedFile,
 };
@@ -21,13 +22,14 @@ use super::{
 };
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     ffi::{CStr, OsStr, c_int, c_void},
     fmt::Write as _,
     io,
     mem::ManuallyDrop,
     os::unix::ffi::OsStrExt,
     path::Path,
+    rc::Rc,
     slice,
 };
 
@@ -244,7 +246,7 @@ impl Report {
 type Sites = [Option<Site<'static>>];
 
 /// One I/O phase of a typed step.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Place {
     site: usize,
     phase: usize,
@@ -252,7 +254,7 @@ struct Place {
 
 /// A modeled failure as its error and the phases that reported it. A program
 /// reaches few distinct ones, so a loop that fails often interns no more.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct IoFailure {
     error: IoError,
     at: Place,
@@ -278,6 +280,48 @@ impl IoFailure {
             .map(|&(at, error)| Report::io(sites, at, error))
             .collect();
         report
+    }
+}
+
+/// Every failure that the program has made, until the invocation ends.
+struct Errors {
+    list: Vec<Rc<IoFailure>>,
+    known: HashMap<Rc<IoFailure>, u64>,
+    words: Words<IoError>,
+}
+
+impl Errors {
+    fn new() -> Self {
+        Self {
+            list: Vec::new(),
+            known: HashMap::new(),
+            words: Words::new(LIMIT),
+        }
+    }
+
+    /// The word of a failure, or the report of one too many.
+    fn word(&mut self, failure: IoFailure, sites: &Sites) -> Result<u64, Report> {
+        if let Some(&word) = self.known.get(&failure) {
+            return Ok(word);
+        }
+        let Some(word) = self.words.add(failure.error) else {
+            let mut report = Report::io(sites, failure.at, failure.error);
+            report.message = full(LIMIT);
+            let message = report.message.clone();
+            report.edit(|fields| {
+                fields.insert("class".into(), "resource_limit".into());
+                fields.insert("message".into(), message.into());
+            });
+            return Err(report);
+        };
+        let failure = Rc::new(failure);
+        self.list.push(failure.clone());
+        self.known.insert(failure, word);
+        Ok(word)
+    }
+
+    fn get(&self, word: u64) -> Option<&IoFailure> {
+        self.list.get(place(word)?).map(Rc::as_ref)
     }
 }
 
@@ -421,7 +465,7 @@ pub(super) struct Invocation {
     metadata: Provider<'static>,
     host: Bindings,
     scopes: Vec<Scope>,
-    errors: Vec<IoFailure>,
+    errors: Errors,
     values: Vec<Value>,
     /// Unfreed handles, each with the last step that can use it.
     live: Vec<(usize, usize)>,
@@ -483,7 +527,7 @@ impl Invocation {
                 args: args.map(|args| args.iter().map(|&word| word.into()).collect()),
             },
             scopes: Vec::new(),
-            errors: Vec::new(),
+            errors: Errors::new(),
             values: Vec::new(),
             live: Vec::new(),
             failure: None,
@@ -585,7 +629,7 @@ impl Host for Invocation {
 
 impl Invocation {
     fn failure(&self, word: u64) -> Option<&IoFailure> {
-        self.errors.get(handle(word, self.errors.len())?)
+        self.errors.get(word)
     }
 
     /// A checked failure leaves its lexical scopes open. Release them inside
@@ -627,18 +671,9 @@ impl Invocation {
     unsafe fn dispatch(&mut self, transport: u64, args: *const u64) -> [u64; 4] {
         let index = unsafe { args.read() } as usize;
         let args = unsafe { args.add(1) };
-        if transport == CONTROL {
-            let [phase, left, right] = unsafe { args.cast::<[u64; 3]>().read() };
-            match phase {
-                // The production process provider has no custom step hook.
-                STEP => return [0; 4],
-                SAME => {
-                    // Two absent errors are the inert lanes of two values.
-                    let error = |word| self.failure(word).map(|failure| failure.error);
-                    return [0, u64::from(error(left) == error(right)), 0, 0];
-                }
-                _ => {}
-            }
+        // The production process provider has no custom step hook.
+        if transport == CONTROL && unsafe { args.read() } == STEP {
+            return [0; 4];
         }
         if transport == ERROR_TEXT {
             let error = self.failure(unsafe { args.read() });
@@ -652,14 +687,10 @@ impl Invocation {
             Ok(Success::Word(word)) => [0, word, 0, 0],
             Ok(Success::Value([address, len])) => [0, 0, address, len],
             Ok(Success::Both((word, [address, len]))) => [0, word, address, len],
-            Err(Exit::Modeled(failure)) => {
-                let known = self.errors.iter().position(|error| *error == failure);
-                let id = known.unwrap_or_else(|| {
-                    self.errors.push(failure);
-                    self.errors.len() - 1
-                });
-                [1, id as u64 + 1, 0, 0]
-            }
+            Err(Exit::Modeled(failure)) => match self.errors.word(failure, &self.metadata.sites) {
+                Ok(word) => [1, word, 0, 0],
+                Err(report) => self.stop(index, Stop::Failed(report)),
+            },
             Err(Exit::Abort(report)) => self.stop(index, Stop::Failed(report)),
         }
     }
@@ -790,8 +821,8 @@ impl Invocation {
                     0 => Ok(Success::Word(0)),
                     1 => {
                         // The callback's error moves into the scope's result.
-                        let error = handle(error, errors.len()).ok_or_else(invalid)?;
-                        Err(Exit::Modeled(errors[error].clone()))
+                        let error = errors.get(error).ok_or_else(invalid)?;
+                        Err(Exit::Modeled(error.clone()))
                     }
                     _ => return Err(invalid()),
                 };

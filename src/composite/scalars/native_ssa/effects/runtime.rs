@@ -1,6 +1,6 @@
 use super::*;
 use crate::composite::scalars::{
-    Exit, host_value, resources,
+    Exit, IoError, host_value, resources,
     streams::{Stream, StreamOp},
 };
 use crate::modules::ScopedFile;
@@ -11,7 +11,11 @@ use std::{
     sync::Arc,
 };
 
-use super::{bytes_layout, wire as bridge};
+use super::{
+    bytes_layout,
+    io_errors::{LIMIT, Words, full, place},
+    wire as bridge,
+};
 
 type Entry = unsafe extern "C" fn(*const u64, *mut u64, *mut u64) -> u32;
 
@@ -47,6 +51,7 @@ impl Invocation<'_> {
                 provider,
                 scopes: vec![],
                 errors: vec![],
+                words: Words::new(limit()),
                 values: vec![],
                 failure: None,
             };
@@ -173,6 +178,7 @@ struct Run<'plan, 'run, 'grants> {
     provider: &'run mut EffectBindings<'grants>,
     scopes: Vec<Scope>,
     errors: Vec<Arc<Scalar>>,
+    words: Words<IoError>,
     values: Vec<Scalar>,
     failure: Option<(usize, ExecutionFailure)>,
 }
@@ -197,15 +203,6 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
         run.dispatch(transport, index, args.add(1))
     }))
     .unwrap_or_else(|_| Err(protocol("effect provider panicked").into()));
-    if transport == bridge::CONTROL && unsafe { args.add(1).read() } == bridge::SAME {
-        let [left, right] = unsafe { args.add(2).cast::<[u64; 2]>().read() };
-        let same = match [left, right].map(|id| io_error(&run.errors, id)) {
-            [Ok(left), Ok(right)] => left == right,
-            _ => left == right,
-        };
-        unsafe { out.cast::<[u64; 2]>().write([0, same.into()]) };
-        return;
-    }
     if transport == bridge::BYTES {
         // The empty owner of a failed call.
         unsafe { out.add(2).cast::<[u64; 2]>().write([0, 0]) };
@@ -218,10 +215,13 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
         value => run.payload(index, value),
     };
     let words = match outcome {
-        Ok(Scalar::Result(Err(error))) => {
-            run.errors.push(error);
-            [1, run.errors.len() as u64]
-        }
+        Ok(Scalar::Result(Err(error))) => match run.word(error) {
+            Ok(word) => [1, word],
+            Err(failure) => {
+                run.failure = Some((index, failure));
+                [2, 0]
+            }
+        },
         Ok(Scalar::Result(Ok(value))) => payload(run, value.as_ref()),
         Ok(value) => payload(run, &value),
         Err(Exit::Failure(failure)) => {
@@ -236,7 +236,37 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
     unsafe { out.cast::<[u64; 2]>().write(words) };
 }
 
+/// The most failures that a run keeps. A test lowers it.
+fn limit() -> u64 {
+    #[cfg(test)]
+    return LOWERED.get();
+    #[cfg(not(test))]
+    LIMIT
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LOWERED: std::cell::Cell<u64> = const { std::cell::Cell::new(LIMIT) };
+}
+
 impl Run<'_, '_, '_> {
+    /// Keep a failure and return its word.
+    fn word(&mut self, error: Arc<Scalar>) -> Result<u64, ExecutionFailure> {
+        let Scalar::IoError(failure) = &*error else {
+            return Err(protocol("expected a native I/O error"));
+        };
+        let Some(word) = self.words.add(failure.error) else {
+            let class = FailureClass::ResourceLimit;
+            return Err(ExecutionFailure::new(
+                class,
+                "native effects",
+                full(limit()),
+            ));
+        };
+        self.errors.push(error);
+        Ok(word)
+    }
+
     fn remember(&mut self, value: Scalar) -> u64 {
         self.values.push(value);
         self.values.len() as u64
@@ -459,8 +489,8 @@ unsafe fn read_text<'a>(words: *const u64) -> Result<&'a str, ExecutionFailure> 
 }
 
 fn io_error(errors: &[Arc<Scalar>], id: u64) -> Result<Arc<Scalar>, ExecutionFailure> {
-    id.checked_sub(1)
-        .and_then(|id| errors.get(id as usize))
+    place(id)
+        .and_then(|at| errors.get(at))
         .cloned()
         .ok_or_else(|| protocol("invalid native I/O error reference"))
 }

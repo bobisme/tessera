@@ -25,10 +25,8 @@ pub(crate) const TAKE: u64 = 10;
 /// The rights of the next task in; two status words out.
 pub(crate) const RIGHTS: u64 = 11;
 
-/// Phases of [`CONTROL`] that no operation owns: a source step, and whether
-/// two I/O failures hold the same error.
+/// The phase of [`CONTROL`] that no operation owns: a source step.
 pub(crate) const STEP: u64 = 2;
-pub(crate) const SAME: u64 = 3;
 
 #[repr(C)]
 pub(crate) struct Context {

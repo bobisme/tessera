@@ -446,6 +446,45 @@ fn source(text: &str) -> (tempfile::TempDir, Linked) {
     (dir, linked)
 }
 
+/// Failures of two places are equal, and a run that has no word for one more
+/// stops with the reason. Nothing wraps around to the word of another.
+#[test]
+fn native_effects_stop_when_failures_run_out_of_words() {
+    let objects = Objects::new();
+    let (_dir, linked) = source(
+        "use std.fs (tryReadBytes)
+use std.seq (range)
+failed(k) : Int → Result Bytes IOError ← if k = 0 then tryReadBytes(\"data\", 1) else tryReadBytes(\"data\", 2)
+main(n) : Int → Int ←
+  first ← failed(0)
+  fold((total, k) ↦ (if failed(k) = first then total + 1 else total), 0, range(1, n + 1))
+",
+    );
+    let grants = EffectGrants::default().read("data");
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    plan.with_native_effects(|verified, id, native| {
+        objects.run(verified.ssa(), id, |entry, backend| {
+            let run = |input: &str| {
+                let invoke = |bindings: &mut EffectBindings<'_>| unsafe {
+                    native.run_entry(input, bindings, entry)
+                };
+                observe(&grants, Faults::default(), invoke).0
+            };
+            assert_eq!(run("4").unwrap().0, "⟨result: 4⟩", "{backend}");
+            super::runtime::LOWERED.set(3);
+            let fits = run("2");
+            let full = run("3");
+            super::runtime::LOWERED.set(super::io_errors::LIMIT);
+            assert_eq!(fits.unwrap().0, "⟨result: 2⟩", "{backend}");
+            let full = full.unwrap_err();
+            assert_eq!(full.class, FailureClass::ResourceLimit, "{backend}");
+            let why = "a run keeps at most 3 I/O failures";
+            assert_eq!(full.message, why, "{backend}");
+        });
+    })
+    .unwrap();
+}
+
 #[test]
 fn native_effects_scope_partial_reads_early_returns_and_release() {
     let objects = Objects::new();
@@ -973,7 +1012,7 @@ main(n) : Int → Result Int IOError ←
     .unwrap();
 }
 
-/// The provider section of `ordered-values-v2`, written out by hand so that a
+/// The provider section of `ordered-values-v3`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {

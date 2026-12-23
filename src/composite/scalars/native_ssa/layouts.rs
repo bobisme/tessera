@@ -26,13 +26,13 @@ pub(super) struct Item {
     pub(super) shape: Shape,
 }
 
-/// What the rows are for. The same kind can be admitted for one use and refused
-/// for the other, so a layout found for one never answers for the other.
+/// What the rows are for. A refusal names it, so a layout found for one never
+/// answers for the other.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Use {
     /// The elements of a collection, which programs compare.
     Collection,
-    /// One row that carries values between tasks. Nothing compares it.
+    /// One row that carries values between tasks.
     Crossing,
 }
 
@@ -219,19 +219,16 @@ impl<'a> Layouts<'a> {
 }
 
 /// Rows hold and compare plain storage. Bytes have no lane there and a handle
-/// is used once. Equality of an I/O error ignores part of its word, so only a
-/// row that is never compared holds one. The word names a failure that the
-/// invocation keeps to its end, so any task can read it.
+/// is used once. The word of an I/O error names a failure that the invocation
+/// keeps to its end, so any row can hold it and any task can read it.
 fn storable(of: Use, shape: Shape) -> Result<Shape, &'static str> {
     let mut plain = true;
     shape.lanes(&mut |ty, lane| {
-        plain &= ty != Type::BYTES
-            && lane != Lane::Handle
-            && (lane != Lane::Error || of == Use::Crossing);
+        plain &= ty != Type::BYTES && lane != Lane::Handle;
     });
     match of {
         _ if plain => Ok(shape),
-        Use::Collection => Err("native collections cannot hold Bytes, IOError or streams"),
+        Use::Collection => Err("native collections cannot hold Bytes or streams"),
         Use::Crossing => Err("Bytes and streams cannot pass between native tasks"),
     }
 }
@@ -251,6 +248,7 @@ fn lane(
             };
             Stored::Rows(table, child)
         }
+        (_, Lane::Error) => Stored::Error,
         (Type::TEXT, _) => Stored::Text,
         (Type::F32, _) => Stored::F32,
         (Type::F64, _) => Stored::F64,
