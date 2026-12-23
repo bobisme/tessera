@@ -1,0 +1,56 @@
+use std.regex as regex
+use std.text as text
+use std.url as url
+
+## The https address of the web page of a repository, from a git URL such as
+## `git://github.com/acme-inc/my-project.git`. None if the URL cannot be read.
+## The scheme can be `git://`, `https://` or `ssh`.
+pub toWebRepoUri(gitRepoUri: String) → Option String ←
+  match regex.find(gitRepoUri, gitRepoUriPattern())
+    Some(found) →
+      path ← regex.group(found, 2)
+      toUri("https", regex.group(found, 1), if text.startsWith(path, "/") then path else f"/{path}")
+    None → None
+
+gitRepoUriPattern() → String ←
+  "^(?:(?:https://|git://)(?:.+:.+@)?|(?:ssh)?.*?@)(.*?(?:github|gitlab).*?)(?:/|:[0-9]*?/|:)(.*?)(?:\\.git)?$"
+
+# As java.net.URI does: escape what a path cannot hold, and refuse a bad host.
+toUri(scheme: String, host: String, path: String) → Option String ←
+  uri ← f"{scheme}://{host}{quotePath(path)}"
+  if regex.matches(uri, serverUriPattern()) then Some(uri) else None
+
+# ASCII outside the set, and any control character or space.
+quotePath(path: String) → String ←
+  regex.replaceWith(path, "[\\x00-\\x7F&&[^-A-Za-z0-9_.!~*'():@&=+$,;/]]|[\\x{80}-\\x{9F}]|\\p{Z}", found ↦ url.encode(found.text))
+
+# The addresses that java.net.URI accepts without a port.
+serverUriPattern() → String ←
+  escaped ← "%[0-9A-Fa-f][0-9A-Fa-f]"
+  user ← f"(?:[-A-Za-z0-9_.!~*'();:&=+$,]|{escaped})*@"
+  label ← "[A-Za-z0-9](?:[-A-Za-z0-9]*[A-Za-z0-9])?"
+  last ← "[A-Za-z](?:[-A-Za-z0-9]*[A-Za-z0-9])?"
+  byte ← "0*(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])"
+  host ← f"(?:(?:{label}[.])*{last}[.]?|{byte}[.]{byte}[.]{byte}[.]{byte})"
+  legal ← f"[-A-Za-z0-9_.!~*'():@&=+$,;/]|[^\\x00-\\x{{9F}}\\p{{Z}}]|{escaped}"
+  f"^[a-z]+://(?:{user})?{host}(?:/(?:{legal})*)?(?:[?](?:{legal}|[?])*)?(?:#(?:{legal}|[?])*)?$"
+
+test toWebRepoUri
+  "https://github.com/acme-inc/my-project" ⇒ Some("https://github.com/acme-inc/my-project")
+  "https://github.com:443/acme-inc/my-project" ⇒ Some("https://github.com/acme-inc/my-project")
+  "https://user:secret@github.com/acme-inc/my-project" ⇒ Some("https://github.com/acme-inc/my-project")
+  "ssh://git@github.com/acme-inc/my-project.git" ⇒ Some("https://github.com/acme-inc/my-project")
+  "ssh://git@github.com:22/acme-inc/my-project.git" ⇒ Some("https://github.com/acme-inc/my-project")
+  "git://github.com/acme-inc/my-project.git" ⇒ Some("https://github.com/acme-inc/my-project")
+  "git@github.com/acme-inc/my-project.git" ⇒ Some("https://github.com/acme-inc/my-project")
+  "https://gitlab.com/acme-inc/my-project" ⇒ Some("https://gitlab.com/acme-inc/my-project")
+  "https://gitlab.com:443/acme-inc/my-project" ⇒ Some("https://gitlab.com/acme-inc/my-project")
+  "https://user:secret@gitlab.com/acme-inc/my-project" ⇒ Some("https://gitlab.com/acme-inc/my-project")
+  "ssh://git@gitlab.com/acme-inc/my-project.git" ⇒ Some("https://gitlab.com/acme-inc/my-project")
+  "ssh://git@gitlab.com:22/acme-inc/my-project.git" ⇒ Some("https://gitlab.com/acme-inc/my-project")
+  "git://gitlab.com/acme-inc/my-project.git" ⇒ Some("https://gitlab.com/acme-inc/my-project")
+  "git@gitlab.com/acme-inc/my-project.git" ⇒ Some("https://gitlab.com/acme-inc/my-project")
+  "https://github.acme.com/acme-inc/my-project" ⇒ Some("https://github.acme.com/acme-inc/my-project")
+  "git@github.acme.com/acme-inc/my-project.git" ⇒ Some("https://github.acme.com/acme-inc/my-project")
+  "https://gitlab.acme.com/acme-inc/my-project" ⇒ Some("https://gitlab.acme.com/acme-inc/my-project")
+  "git@gitlab.acme.com/acme-inc/my-project.git" ⇒ Some("https://gitlab.acme.com/acme-inc/my-project")

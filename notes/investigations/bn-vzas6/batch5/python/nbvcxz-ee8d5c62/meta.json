@@ -1,0 +1,14 @@
+{
+  "id": "ee8d5c62",
+  "project": "nbvcxz",
+  "url": "https://github.com/GoSimpleLLC/nbvcxz",
+  "function": "ConfigurationBuilder.getDefaultMaxLength",
+  "summary": "Returns the default limit on password length for the estimation, 256.",
+  "cases": 3,
+  "differences": [
+    "A module function instead of a static method of ConfigurationBuilder.",
+    "The upstream tests run the whole password estimator, which is outside the scope, so the 3 cases are examples based on the documentation and on the long password in the upstream tests."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

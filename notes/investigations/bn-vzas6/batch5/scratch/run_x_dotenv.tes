@@ -1,0 +1,53 @@
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+pub type DotenvEntry ← ⟨key: String ∥ value: String⟩
+
+## Read the entries of a .env file from its lines. Blank lines and comments are
+## skipped, and so are malformed lines unless `throwIfMalformed` is set.
+pub parse(lines: Seq String, throwIfMalformed: Bool) → Result (Seq DotenvEntry) String ←
+  kept ← filter(line ↦ not(line = "" or isComment(line)), map(trim, lines))
+  tryFold((entries, line) ↦ addLine(throwIfMalformed, entries, line), [], kept)
+
+addLine(throwIfMalformed: Bool, entries: Seq DotenvEntry, line: String) → Result (Seq DotenvEntry) String ←
+  match parseLine(line)
+    Some(entry) → Ok(seq.append(entries, [⟨entry∥value:normalizeValue(entry.value)⟩]))
+    None if throwIfMalformed → Err(f"Malformed entry {line}")
+    None → Ok(entries)
+
+isComment(line: String) → Bool ← text.startsWith(line, "#") or text.startsWith(line, "////")
+
+# A key, `=`, and a value that can be in single or double quotes. A comment can
+# follow. Outside quotes, a value ends at the first `#`.
+parseLine(line: String) → Option DotenvEntry ←
+  match regex.find(line, "^(?-u:\\s*([\\w.\\-]+)\\s*=\\s*)('[^']*'|\"[^\"]*\"|[^#]*)(?-u:\\s*)(#.*)?$")
+    Some(found) → Some(⟨key: regex.group(found, 1) ∥ value: regex.group(found, 2)⟩)
+    None → None()
+
+# As in the original, the end comes from the untrimmed value, so this fails for
+# a lone quote and for some values with quotes inside and a comment after them.
+normalizeValue(value: String) → String ←
+  trimmed ← trim(value)
+  quoted ← text.startsWith(trimmed, "\"") and text.endsWith(trimmed, "\"")
+  if quoted then slice(1, length(value) - 1, trimmed) else trimmed
+
+# Java's `trim` removes every character up to the space, including controls.
+trim(value: String) → String ← regex.replace(value, "^[\\x00-\\x20]+|[\\x00-\\x20]+$", "")
+
+envFile() → Seq String ← ["## Good test EVs","MY_TEST_EV1=my test ev 1","MY_TEST_EV2=my test ev 2","WITHOUT_VALUE=","MULTI_LINE=hello\\nworld","TRAILING_COMMENT=value # comment","QUOTED_VALUE=\"iH4>hb_d0#_GN8d]6\" # comment \"test\"","","## Malformed EV!","MY_TEST_EV3","","QUOTED_EV1=\"jdbc:hive2://[domain]:10000/default;principal=hive/_HOST@[REALM]\"","","## Test ENV that is expected to be overriden by HOME in host env","HOME=dotenv_test_home"]
+
+test "dotenvMalformed"
+  assert parse(envFile(), true) = Err("Malformed entry MY_TEST_EV3")
+
+test "dotenvIgnoreMalformed"
+  assert parse(envFile(), false) = Ok([⟨key:"MY_TEST_EV1"∥value:"my test ev 1"⟩,⟨key:"MY_TEST_EV2"∥value:"my test ev 2"⟩,⟨key:"WITHOUT_VALUE"∥value:""⟩,⟨key:"MULTI_LINE"∥value:"hello\\nworld"⟩,⟨key:"TRAILING_COMMENT"∥value:"value"⟩,⟨key:"QUOTED_VALUE"∥value:"iH4>hb_d0#_GN8d]6"⟩,⟨key:"QUOTED_EV1"∥value:"jdbc:hive2://[domain]:10000/default;principal=hive/_HOST@[REALM]"⟩,⟨key:"HOME"∥value:"dotenv_test_home"⟩])
+
+
+show(x: String) → String ←
+  match parse([x], true)
+    Ok(es) → text.joinWith("|", map(e ↦ f"{e.key}~{e.value}", es))
+    Err(e) → e
+
+
+mainX(xs: Seq String, want: Seq String) → Seq (Int, String, String) ← filter(((_, a, b)) ↦ a ≠ b, map(((i, x)) ↦ (i, show(x), want[i]), seq.enumerate(xs)))

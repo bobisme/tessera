@@ -1,0 +1,28 @@
+{
+  "id": "4d35aecb",
+  "project": "solarpositioning",
+  "url": "https://github.com/klausbrunner/solarpositioning",
+  "function": "DeltaT.estimate",
+  "summary": "Estimates the difference between Terrestrial Time and Universal Time, in seconds, for a date.",
+  "cases": 22,
+  "differences": [
+    "Takes a datetime.date for the years 1 to 9999, or a YearMonth for any year. Java takes one LocalDate.",
+    "The polynomials are summed by math.sumprod, so results can differ by rounding. The largest difference from the original formulas over every month from -3000 to 2999 was 7.3e-12 seconds.",
+    "Raises ValueError where Java throws IllegalArgumentException."
+  ],
+  "workarounds": [
+    {
+      "wanted": "def estimate(for_date: date) -> float\nestimate(date(-400, 1, 1))",
+      "wrote": "@dataclass(frozen=True)\nclass YearMonth: ...  # with a check of the month\ndef estimate(for_date: date | YearMonth) -> float",
+      "why": "ValueError: year must be in 1..9999, not -400. The upstream tests use the years -400, -300 and -200, and the standard library has no date type that holds them.",
+      "cost": "large"
+    },
+    {
+      "wanted": "math.polynomial(coefficients, x)",
+      "wrote": "def _polynomial(coefficients, x):\n    return sumprod(coefficients, [x**power for power in range(len(coefficients))])",
+      "why": "The standard library has no function that evaluates a polynomial.",
+      "cost": "large"
+    }
+  ],
+  "attempts": []
+}

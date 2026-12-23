@@ -1,0 +1,3 @@
+pub type TreeNode ← TreeNode(⟨left: Option TreeNode ∥ val: Int ∥ right: Option TreeNode⟩)
+v(p: TreeNode) → Int ← p.val
+main(n: Int) → Int ← v(TreeNode(⟨left: None() ∥ val: n ∥ right: None()⟩))

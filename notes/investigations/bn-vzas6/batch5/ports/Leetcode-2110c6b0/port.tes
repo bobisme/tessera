@@ -1,0 +1,28 @@
+pub type TreeNode ← TreeNode(⟨left: Option TreeNode ∥ val: Int ∥ right: Option TreeNode⟩)
+
+## The lowest node of a binary search tree that has both `p` and `q` below it,
+## or is one of them.
+pub lowestCommonAncestor(root: Option TreeNode, p: TreeNode, q: TreeNode) → Option TreeNode ←
+  match root
+    Some(TreeNode(node)) if node.val > valueOf(p) and node.val > valueOf(q) → lowestCommonAncestor(node.left, p, q)
+    Some(TreeNode(node)) if node.val < valueOf(p) and node.val < valueOf(q) → lowestCommonAncestor(node.right, p, q)
+    _ → root
+
+valueOf(tree: TreeNode) → Int ←
+  match tree
+    TreeNode(node) → node.val
+
+leaf(val: Int) → TreeNode ← TreeNode(⟨left: None() ∥ val: val ∥ right: None()⟩)
+
+branch(left: TreeNode, val: Int, right: TreeNode) → TreeNode ←
+  TreeNode(⟨left: Some(left) ∥ val: val ∥ right: Some(right)⟩)
+
+two() → TreeNode ← branch(leaf(0), 2, branch(leaf(3), 4, leaf(5)))
+eight() → TreeNode ← branch(leaf(7), 8, leaf(9))
+six() → TreeNode ← branch(two(), 6, eight())
+zero() → TreeNode ← branch(leaf(-1000000000), 0, leaf(1000000000))
+
+test lowestCommonAncestor
+  "test1": Some(six()), two(), eight() ⇒ Some(six())
+  "test2": Some(six()), two(), leaf(4) ⇒ Some(two())
+  "test3": Some(zero()), leaf(-1000000000), leaf(1000000000) ⇒ Some(zero())

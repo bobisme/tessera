@@ -1,0 +1,14 @@
+https://10.0.0.1/gitlab/x
+https://github@10.0.0.1/x
+https://git.acme.com/gitlab/x y.git
+https://[::1]/github/x
+https://123/github/x
+https://github..com/a
+https://github_x.com/a
+https://a.b/github%2/x
+https://a.b/github%20/x
+git@github.com:a/ü b%.git
+https://github.com/a?b#c
+https://git.acme.com/ü/gitlab/x
+https://x?github.com/a
+https://github.com/a[1]

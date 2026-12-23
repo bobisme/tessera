@@ -1,0 +1,10 @@
+# The fix is about object identity: "lkj" + "i" == "lk" + "ji" is true when
+# strings are interned and false when they are not, and == compares objects.
+# A Tessera String has no identity, so the flag cannot change any result.
+pub plus(lhs: String, rhs: String, internStrings: Bool) → String ← if internStrings then f"{lhs}{rhs}" else f"{lhs}{rhs}"
+
+test "intern strings on"
+  assert plus("lkj", "i", true) = plus("lk", "ji", true)
+
+test "intern strings off"
+  assert plus("lkj", "i", false) ≠ plus("lk", "ji", false)

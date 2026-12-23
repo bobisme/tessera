@@ -1,0 +1,3 @@
+f(s: String) → Int ← length(s)
+test f
+  """[{"id":"2"}]""" ⇒ 12

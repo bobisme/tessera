@@ -1,0 +1,3 @@
+lt(a: Bool, b: Bool) → Bool ← a < b
+test lt
+  (false, true) ⇒ true

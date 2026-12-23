@@ -1,0 +1,35 @@
+{
+  "id": "word-wrap-e59eedf0",
+  "project": "davidmoten/word-wrap",
+  "url": "https://github.com/davidmoten/word-wrap/blob/e59eedf0bac7d5ca7ee0062f3816c7ac5c3de4e0/src/main/java/org/davidmoten/text/utils/WordWrap.java",
+  "function": "WordWrap.Builder.includeExtraWordChars",
+  "summary": "Adds characters to the set that a word wrapper treats like letters, without changing the shared default set.",
+  "cases": 2,
+  "differences": [
+    "The two upstream tests (testIncludeWordChars, testStatelessness) compare wrapped text. wrap and its helpers are over the size limit, so the cases here check the resulting set of characters instead. Wrapping itself is not tested.",
+    "The builder has no stringWidth field, because a record cannot hold a function.",
+    "The builder holds the text, not a Reader and whether to close it.",
+    "Characters are Unicode scalars. In the original they are UTF-16 units, so a character above U+FFFF adds its two surrogates.",
+    "The original changes the builder, and also a set that the caller passed to extraWordChars. The port returns a new builder."
+  ],
+  "workarounds": [
+    {
+      "wanted": "type Builder ← ⟨maxWidth: Real ∥ stringWidth: (String → Real) ∥ ...⟩",
+      "wrote": "type Builder ← ⟨maxWidth: Real ∥ ...⟩, without stringWidth",
+      "why": "unsupported or unknown scalar type 'String → Real'. A record cannot hold a function, so an option that is a function would have to be passed separately to every function that needs it. The cost is small only because this function does not use the option.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "test: port.tes:8: helper 'from': unsupported or unknown scalar type 'String → Real'",
+      "cause": "A record type with a field that is a function.",
+      "helped": true
+    },
+    {
+      "error": "check, on the same file: port.tes:from: line 9: lambda expects 1 arguments, got 0; missing arguments",
+      "cause": "The same field. The lambda is correct; check does not mention that a record cannot hold it.",
+      "helped": false
+    }
+  ]
+}

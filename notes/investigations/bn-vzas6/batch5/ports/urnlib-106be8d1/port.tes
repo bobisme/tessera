@@ -1,0 +1,24 @@
+use std.text as text
+
+type Rqf ← ⟨resolutionParameters: Map String String ∥ queryParameters: Map String String ∥ fragment: String⟩
+
+## The optional parts of a URN (RFC 8141, section 2.3), as in "?+a=1&b=2?=c=3#part".
+## A part that is empty is left out with its mark.
+toString(rqf: Rqf) → String ←
+  resolution ← marked("?+", parameters(rqf.resolutionParameters))
+  query ← marked("?=", parameters(rqf.queryParameters))
+  f"{resolution}{query}{marked("#", rqf.fragment)}"
+
+marked(mark: String, part: String) → String ← if part = "" then "" else f"{mark}{part}"
+
+parameters(table: Map String String) → String ←
+  text.joinWith("&", map(((key, value)) ↦ f"{key}={value}", mapEntries(table)))
+
+test "ToString_With_Parameters_And_Fragment"
+  resolutionParameters ← mapFromEntries([("resolutionParameter1","foo1"),("resolutionParameter0","foo0")])
+  queryParameters ← mapFromEntries([("queryParameter0","bar0"),("queryParameters1","bar1")])
+  urn ← ⟨resolutionParameters: resolutionParameters ∥ queryParameters: queryParameters ∥ fragment: "fragment0"⟩
+  assert toString(urn) = "?+resolutionParameter1=foo1&resolutionParameter0=foo0?=queryParameter0=bar0&queryParameters1=bar1#fragment0"
+
+test "ToString_Without_Parameter_And_Fragment"
+  assert toString(⟨resolutionParameters: mapFromEntries([]) ∥ queryParameters: mapFromEntries([]) ∥ fragment: ""⟩) = ""

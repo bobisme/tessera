@@ -1,0 +1,36 @@
+use std.text as text
+use std.seq as seq
+
+## For each price, how many days in a row up to that day had a lower price,
+## counting the day itself.
+pub calculateSpans(prices: Seq Int) → Seq Int
+  spec
+    requires length(prices) > 0
+  ←
+    (spans, _) ← fold((state, entry) ↦ addDay(prices, state, entry), ([], []), seq.enumerate(prices))
+    spans
+
+# `higher` has the earlier days that can still end a span, the last first.
+# A price in it is never lower than the one before it.
+addDay(prices: Seq Int, state: (Seq Int, Seq Int), entry: (Int, Int)) → (Seq Int, Seq Int) ←
+  (spans, higher) ← state
+  (day, price) ← entry
+  left ← seq.dropWhile(earlier ↦ prices[earlier] < price, higher)
+  span ← match left
+    [previous,..] → day - previous
+    [] → day + 1
+  (seq.append(spans, [span]), seq.append([day], left))
+
+test calculateSpans
+  "testCalculateSpans1": [100,80,60,70,60,75,85] ⇒ [1,1,1,2,1,4,6]
+  "testCalculateSpans2": [100,60,70,65,80,85,200] ⇒ [1,1,2,1,4,5,7]
+  "testCalculateSpans3": [100] ⇒ [1]
+  "testCalculateSpans4": [100,90,80,70,60,50,40] ⇒ [1,1,1,1,1,1,1]
+  "testCalculateSpans5": [100,110,120,130,140,150,160] ⇒ [1,2,3,4,5,6,7]
+  "testCalculateSpans6": [10,10,10,10] ⇒ [1,1,1,1]
+
+
+show(x: Seq Int) → String ← text.joinWith(",", map(n ↦ f"{n}", calculateSpans(x)))
+
+
+mainX(xs: Seq (Seq Int), want: Seq String) → Seq (Int, String, String) ← filter(((_, a, b)) ↦ a ≠ b, map(((i, x)) ↦ (i, show(x), want[i]), seq.enumerate(xs)))

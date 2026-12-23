@@ -1,0 +1,18 @@
+{
+  "id": "2110c6b0",
+  "project": "Leetcode",
+  "url": "https://github.com/fishercoder1534/Leetcode",
+  "function": "_235.Solution1.lowestCommonAncestor",
+  "summary": "Finds the lowest common ancestor of two nodes in a binary search tree by walking down from the root.",
+  "cases": 3,
+  "differences": [
+    "A module function with a loop instead of a recursive method, so a deep tree cannot overflow the stack.",
+    "Values are unbounded integers instead of 32-bit ones; the function only compares them.",
+    "TreeNode has structural equality like the original but no hash, and its constructor takes (val, left, right).",
+    "construct_binary_tree raises ValueError for an empty list or a missing root, where Java throws IndexOutOfBoundsException or NullPointerException.",
+    "A null p or q raises AttributeError instead of NullPointerException.",
+    "The tests do not print the trees."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

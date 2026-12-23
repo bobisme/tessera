@@ -1,0 +1,20 @@
+{
+  "id": "cabd70d0",
+  "project": "cbor-java",
+  "url": "https://github.com/c-rack/cbor-java",
+  "function": "SpecialType.ofByte",
+  "summary": "Classifies the low five bits of a CBOR initial byte as a kind of special item.",
+  "cases": 3,
+  "differences": [
+    "Python integers have no 32-bit limit, so any integer is accepted.",
+    "CborException is unchecked: nothing makes a caller handle it, as throws does in Java."
+  ],
+  "workarounds": [],
+  "attempts": [
+    {
+      "error": "Type \"Literal[SpecialType.SIMPLE_VALUE]\" is not assignable to return type \"Self@SpecialType\"",
+      "cause": "My mistake: I gave of_byte the return type Self, but it returns members of this one enum. This came from the type checker pyright; Python itself ran the file and the tests passed.",
+      "helped": true
+    }
+  ]
+}

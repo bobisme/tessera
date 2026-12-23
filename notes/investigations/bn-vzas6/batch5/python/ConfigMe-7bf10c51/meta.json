@@ -1,0 +1,41 @@
+{
+  "id": "7bf10c51",
+  "project": "ConfigMe",
+  "url": "https://github.com/AuthMe/ConfigMe",
+  "function": "PropertyListBuilder.add (with create)",
+  "summary": "Collects properties into a tree by dotted path, rejecting duplicate and malformed paths, and lists them grouped by path in insertion order.",
+  "cases": 12,
+  "differences": [
+    "Property is a small dataclass with a path and default value, standing in for the upstream interface and StringProperty.",
+    "getRootEntries, getMapBeforeLastElement and throwExceptionForMalformedPath were protected methods; here they are a private attribute, part of add, and a module function.",
+    "Kept on purpose: adding a path with an empty element before the last, such as '.security', fails but leaves an empty entry behind, so a later create() with two properties also fails.",
+    "The 12 cases are 7 test methods; the 6 malformed paths are subtests of one method."
+  ],
+  "workarounds": [
+    {
+      "wanted": "def add(self, prop: Property[object])",
+      "wrote": "def add(self, prop: Property[Any])",
+      "why": "There is no wildcard like Property<?>. PEP 695 infers variance, but a frozen dataclass still comes out invariant in pyright: 'Type parameter \"T@Property\" is invariant, but \"str\" is not the same as \"object\"'. The same class is accepted when checked as Python 3.12 and refused as 3.13, the version that added the generated __replace__ method, which takes T.",
+      "cost": "small"
+    },
+    {
+      "wanted": "@parameterized(\".\", \"..\", ...) def test(self, path)",
+      "wrote": "for path in (...): with self.subTest(path=path): self.properties = PropertyListBuilder(); ...",
+      "why": "unittest has no parameterized tests; setUp runs once per method, not once per subTest",
+      "cost": "small"
+    },
+    {
+      "wanted": "with self.assertRaises(ConfigMeException, message=\"...\"):",
+      "wrote": "with self.assertRaises(ConfigMeException) as caught: ...; self.assertEqual(str(caught.exception), \"...\")",
+      "why": "unittest can only match the message as a regular expression (assertRaisesRegex), and that is a search, not an exact comparison",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "pyright (not Python itself): Argument of type \"Property[str]\" cannot be assigned to parameter \"prop\" of type \"Property[object]\" ... Type parameter \"T@Property\" is invariant, but \"str\" is not the same as \"object\"",
+      "cause": "Expected a frozen generic dataclass to be covariant. The message says that it is invariant but not which member makes it so.",
+      "helped": true
+    }
+  ]
+}

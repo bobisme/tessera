@@ -1,0 +1,76 @@
+use std.seq as seq
+use std.text as text
+
+## A number as written. `startPosition` is the column of its first character, from 1.
+type Token ← ⟨startPosition: Int ∥ value: String⟩
+type ParseException ← ⟨token: Token ∥ message: String⟩
+
+## Read the number that starts at a column of the expression.
+parseNumberLiteral(expression: String, column: Int) → Result Token ParseException ←
+  rest ← slice(column - 1, length(expression), expression)
+  if text.startsWith(rest, "0x") or text.startsWith(rest, "0X") then Ok(parseHexNumberLiteral(rest, column))
+  else parseDecimalNumberLiteral(expression, column)
+
+parseHexNumberLiteral(rest: String, column: Int) → Token ←
+  (digits, _) ← text.span(isHexChar, slice(2, length(rest), rest))
+  ⟨startPosition: column ∥ value: f"{slice(0, 2, rest)}{digits}"⟩
+
+parseDecimalNumberLiteral(expression: String, column: Int) → Result Token ParseException ←
+  start ← column - 1
+  runes ← toRunes(expression)
+  size ← seq.countWhile(at ↦ isNumberChar(seq.get(at - 1, runes), runes[at]), seq.range(start, length(runes)))
+  value ← slice(start, start + size, expression)
+  token ← ⟨startPosition: column ∥ value: value⟩
+  if isIllegalScientific(toRunes(value)) then Err(⟨token: token ∥ message: "Illegal scientific format"⟩) else Ok(token)
+
+## Whether a number can go on with `current`, given the character before it.
+isNumberChar(previous: Option Rune, current: Rune) → Bool ← match previous
+  Some('e' | 'E') if current ≠ '.' → text.isDigit(current) or current = '+' or current = '-'
+  Some('.') → text.isDigit(current) or isExponentMark(current)
+  _ → text.isDigit(current) or current = '.' or isExponentMark(current)
+
+## A number with an exponent must end with a digit.
+isIllegalScientific(value: Seq Rune) → Bool ←
+  seq.any(isExponentMark, value) and not(text.isDigit(value[length(value)-1]))
+
+isExponentMark(rune: Rune) → Bool ← rune = 'e' or rune = 'E'
+
+isHexChar(rune: Rune) → Bool ← match rune
+  '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' → true
+  _ → false
+
+# The upstream tests run the whole tokenizer, which first skips blanks.
+firstNumber(expression: String) → Result Token ParseException ←
+  parseNumberLiteral(expression, 1 + seq.countWhile(text.isSpace, toRunes(expression)))
+
+number(startPosition: Int, value: String) → Result Token ParseException ← Ok(⟨startPosition: startPosition ∥ value: value⟩)
+
+illegal(value: String) → Result Token ParseException ←
+  Err(⟨token: ⟨startPosition: 1 ∥ value: value⟩ ∥ message: "Illegal scientific format"⟩)
+
+test firstNumber
+  "testSingleDigit": "7" ⇒ number(1, "7")
+  "testMultipleDigit": "888" ⇒ number(1, "888")
+  "testBlanks": "\t 123 \r\n" ⇒ number(3, "123")
+  "testDecimal": "123.834" ⇒ number(1, "123.834")
+  "testDecimalStart": ".9" ⇒ number(1, ".9")
+  "testDecimalEnd": "123." ⇒ number(1, "123.")
+  "testHexNumberSimple": "0x0" ⇒ number(1, "0x0")
+  "testHexNumberLong 1": "0x3ABCDEF0" ⇒ number(1, "0x3ABCDEF0")
+  "testHexNumberLong 2": " \t0x3abcdefAbcdef09873EE " ⇒ number(3, "0x3abcdefAbcdef09873EE")
+  "testHexNumberBlank": " \t0x3abcdefAbcdef09873EE " ⇒ number(3, "0x3abcdefAbcdef09873EE")
+  "testSciOK 1": "2e1" ⇒ number(1, "2e1")
+  "testSciOK 2": "2E1" ⇒ number(1, "2E1")
+  "testSciOK 3": "2e-1" ⇒ number(1, "2e-1")
+  "testSciOK 4": "2E-1" ⇒ number(1, "2E-1")
+  "testSciOK 5": "2e+1" ⇒ number(1, "2e+1")
+  "testSciOK 6": "2E+1" ⇒ number(1, "2E+1")
+  "testScientificLiteralsParseException 1": "2e" ⇒ illegal("2e")
+  "testScientificLiteralsParseException 2": "2E" ⇒ illegal("2E")
+  "testScientificLiteralsParseException 3": "2e+" ⇒ illegal("2e+")
+  "testScientificLiteralsParseException 4": "2E+" ⇒ illegal("2E+")
+  "testScientificLiteralsParseException 5": "2e-" ⇒ illegal("2e-")
+  "testScientificLiteralsParseException 6": "2E-" ⇒ illegal("2E-")
+  "testScientificLiteralsParseException 7": "2e." ⇒ illegal("2e.")
+  "testScientificLiteralsParseException 8": "2E." ⇒ illegal("2E.")
+  "testScientificLiteralsParseException 9": "2ex" ⇒ illegal("2e")

@@ -1,0 +1,17 @@
+{
+  "id": "7fe616c5",
+  "project": "adr-j",
+  "url": "https://github.com/adoble/adr-j/commit/7fe616c55a5b9d8c17f0e69a5aaf8daca9d78abd",
+  "function": "highestIndex (CommandNew.java), with wellFormedADR and toInt",
+  "summary": "Finds the highest four-digit index among the file names of an ADR directory, ignoring names that do not have the form dddd-*.",
+  "cases": 4,
+  "differences": [
+    "highestIndex takes the file names as a parameter. The original lists the directory itself and throws ADRException if that fails.",
+    "Only the ASCII digits 0 to 9 count. Character.isDigit and Integer.parseInt also accept digits of other scripts.",
+    "The upstream tests run the whole `new` command on a mock file system. The cases here give the names that the directory has at the end of a step and expect the highest index, which the tests check only indirectly."
+  ],
+  "workarounds": [],
+  "attempts": [
+    {"error": "warning: declaration 'toInt' shadows an edition 1 prelude name", "cause": "The brief asks to keep the name toInt, which is also a built-in. This is only a warning; the name was kept.", "helped": true}
+  ]
+}

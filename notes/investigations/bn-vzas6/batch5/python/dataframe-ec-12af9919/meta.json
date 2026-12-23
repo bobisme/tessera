@@ -1,0 +1,15 @@
+{
+  "id": "12af9919",
+  "project": "dataframe-ec",
+  "url": "https://github.com/vmzakharov/dataframe-ec/commit/12af99192d241ff9e4dcf78e92cef31117b7d05a",
+  "function": "StringValue.asStringLiteral",
+  "summary": "Writes a string value as a literal, in single quotes if it contains a double quote and in double quotes otherwise.",
+  "cases": 3,
+  "differences": [
+    "None is not rejected by the constructor; the type hint excludes it.",
+    "The upstream tests go through the expression parser, the pretty printer or a data frame; here they check the literals of the same strings directly. The two tests that only evaluate 'in' are left out.",
+    "Same as the original, not a difference: a value with both kinds of quote gives a literal that cannot be read back."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

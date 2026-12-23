@@ -1,0 +1,36 @@
+{
+  "id": "106be8d1",
+  "project": "urnlib",
+  "url": "https://github.com/slub/urnlib/commit/106be8d1b8047f93a715edc03fdc1b17c3aacc4b",
+  "function": "RQF_RFC8141.initialToString (toString)",
+  "summary": "Writes the resolution, query and fragment components of a URN as text, with '&' between parameters.",
+  "cases": 9,
+  "differences": [
+    "Parameters come out in insertion order; the original uses the order of the given map, for HashMap an arbitrary one. The test gives the resolution parameters in the order that the original expects in its result.",
+    "The maps are copied; the original keeps a read-only view, so a later change by the caller shows in its getters but not in its text.",
+    "The text is made on each call, not once in the constructor.",
+    "The hash comes from the components regardless of order. The original hashes the text, so two equal objects with maps in different order can have different hashes.",
+    "IllegalArgumentException is ValueError. The messages, which name the wrong parameter, are kept."
+  ],
+  "workarounds": [
+    {
+      "wanted": "resolution_parameters: frozendict[str, str], with the __hash__ that dataclass generates",
+      "wrote": "MappingProxyType(dict(...)) in __post_init__ and a __hash__ over frozenset(items()) for both maps",
+      "why": "Python 3.14 has no immutable, hashable mapping; the generated __hash__ would raise TypeError: unhashable type: 'dict'",
+      "cost": "large"
+    },
+    {
+      "wanted": "self.resolution_parameters = read_only",
+      "wrote": "object.__setattr__(self, \"resolution_parameters\", read_only)",
+      "why": "A frozen dataclass forbids assignment also in its own __post_init__, and dataclasses.field has no converter.",
+      "cost": "small"
+    },
+    {
+      "wanted": "NULL: ClassVar[RQF_RFC8141] = RQF_RFC8141({}, {}, \"\") inside the class",
+      "wrote": "NULL: ClassVar[RQF_RFC8141] in the class and RQF_RFC8141.NULL = RQF_RFC8141({}, {}, \"\") after it",
+      "why": "The name of a class does not exist while its body runs.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

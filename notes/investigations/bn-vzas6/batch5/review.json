@@ -1,0 +1,1467 @@
+{
+  "skips": [
+    {
+      "id": "event-ruler-68481127",
+      "author": "a",
+      "label": "library",
+      "why": "The change reads tokens and positions from a Jackson parser."
+    },
+    {
+      "id": "chesslib-cf68677e",
+      "author": "a",
+      "label": "size",
+      "why": "loadNextGame with addProperty is over 150 lines."
+    },
+    {
+      "id": "cucumber-reporting-f11e9867",
+      "author": "a",
+      "label": "effects",
+      "why": "It writes to a shared Velocity context."
+    },
+    {
+      "id": "reasonml-idea-plugin-f665f0fc",
+      "author": "a",
+      "label": "library",
+      "why": "It drives the PSI builder of IntelliJ."
+    },
+    {
+      "id": "reasonml-idea-plugin-69749af0",
+      "author": "a",
+      "label": "library",
+      "why": "It drives the PSI builder of IntelliJ."
+    },
+    {
+      "id": "reasonml-idea-plugin-11d991db",
+      "author": "a",
+      "label": "library",
+      "why": "It needs the PSI elements of IntelliJ."
+    },
+    {
+      "id": "Simple-DSL-81182e58",
+      "author": "a",
+      "label": "size",
+      "why": "consume has about 65 lines and needs about 90 lines of helpers."
+    },
+    {
+      "id": "assertj-vavr-f4d7f276",
+      "author": "b",
+      "label": "library",
+      "why": "It only stores comparison objects of AssertJ."
+    },
+    {
+      "id": "aws-java-nio-spi-for-s3-8ae86f85",
+      "author": "b",
+      "label": "size",
+      "why": "toUri needs about 170 lines of path code."
+    },
+    {
+      "id": "whatsapp-business-java-api-362caf5e",
+      "author": "b",
+      "label": "library",
+      "why": "The fix is a Jackson annotation."
+    },
+    {
+      "id": "whatsapp-business-java-api-fd321cb6",
+      "author": "b",
+      "label": "library",
+      "why": "The fix is a constructor that only Jackson calls."
+    },
+    {
+      "id": "cloudsimplus-61c8b942",
+      "author": "b",
+      "label": "effects",
+      "why": "The constructor reads mutable static defaults and sets up a mutable host."
+    },
+    {
+      "id": "openapi-to-plantuml-77334086",
+      "author": "b",
+      "label": "size",
+      "why": "toPlantUml with toPlantUmlInner alone is well over 80 lines."
+    },
+    {
+      "id": "jwarc-e00ce46c",
+      "author": "b",
+      "label": "size",
+      "why": "encode with its helpers is about 140 lines and reads JSON tokens."
+    },
+    {
+      "id": "jwarc-62dffb16",
+      "author": "b",
+      "label": "size",
+      "why": "A generated state machine of several hundred lines."
+    },
+    {
+      "id": "jwarc-6c7083b7",
+      "author": "b",
+      "label": "size",
+      "why": "The same generated parser."
+    },
+    {
+      "id": "ByteSkript-1dce2997",
+      "author": "b",
+      "label": "effects",
+      "why": "It prints while compiling."
+    },
+    {
+      "id": "ari-proxy-610e9b67",
+      "author": "b",
+      "label": "effects",
+      "why": "It sends a message to an actor. Judged from the patch only."
+    },
+    {
+      "id": "salespoint-85a764f8",
+      "author": "b",
+      "label": "effects",
+      "why": "It uses a database and the clock."
+    },
+    {
+      "id": "lsp4intellij-8b03edde",
+      "author": "c",
+      "label": "effects",
+      "why": "File.toURI reads the current directory and the file system."
+    },
+    {
+      "id": "rcv-688920f2",
+      "author": "c",
+      "label": "effects",
+      "why": "Every changed function writes files or changes their permissions."
+    },
+    {
+      "id": "rcv-c80e6272",
+      "author": "c",
+      "label": "size",
+      "why": "generateSummarySpreadsheet is about 180 lines."
+    },
+    {
+      "id": "rcv-076f75e2",
+      "author": "c",
+      "label": "size",
+      "why": "identifyWinners is about 100 lines and needs the tiebreak class."
+    },
+    {
+      "id": "crawler-commons-2c2cb3bf",
+      "author": "c",
+      "label": "size",
+      "why": "parseContent is about 150 lines without its handlers."
+    },
+    {
+      "id": "beanshell-7a60a06b",
+      "author": "d",
+      "label": "size",
+      "why": "The changed methods need the namespaces and the interpreter."
+    },
+    {
+      "id": "beanshell-f345606a",
+      "author": "d",
+      "label": "language",
+      "why": "The fix decides whether two equal strings are the same object. A Tessera value has no identity, so no port can show it; attempt.tes fails for that reason."
+    },
+    {
+      "id": "crowdin-api-client-java-f0f22b2b",
+      "author": "d",
+      "label": "library",
+      "why": "The fix is a date format given to Jackson."
+    },
+    {
+      "id": "jaxb-xew-plugin-f4893513",
+      "author": "d",
+      "label": "library",
+      "why": "It changes the code model of XJC in place."
+    },
+    {
+      "id": "jansi-58260c6c",
+      "author": "d",
+      "label": "size",
+      "why": "AnsiRenderer alone has 152 lines of code."
+    }
+  ],
+  "ports": [
+    {
+      "id": "ConfigMe-7bf10c51",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "2,000 random lists of paths give the same result as the Python port. Listed: entries after an error.",
+      "workarounds": [
+        {
+          "wanted": "match parts with only [last] and [name, ..rest]",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "The arm for [] is demanded although splitOn never gives an empty sequence; `requires length(xs) > 0` does not lift the demand.",
+          "evidence": "review/scratch/specne.tes"
+        }
+      ]
+    },
+    {
+      "id": "ConfigMe-aa91a6b3",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "Setting a path with no lines twice reports the error and keeps the new lines.",
+      "workarounds": []
+    },
+    {
+      "id": "EvalEx-7c39c547",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "2,000 random texts and columns give the same result as the Python port.",
+      "workarounds": [
+        {
+          "wanted": "takeWhile whose test sees the previous rune",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "No such function, and a pattern cannot look behind, so there is no shorter way.",
+          "evidence": "review/scratch/t/look.tes"
+        }
+      ]
+    },
+    {
+      "id": "JSONata4Java-1485a41c",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "750 lists with uniform fields and 750 pairs with missing or mixed fields give the same order as the Python port.",
+      "workarounds": [
+        {
+          "wanted": "sortBy with a comparison function",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "sortBy takes only a key. A fold of sortBy over the fields, with two reverses for a descending one, sorts complete objects correctly, but gives another order when a field is missing: the original then goes on to the next field.",
+          "evidence": "review/scratch/obm.tes"
+        },
+        {
+          "wanted": "compareValues(x, y) for two Bool",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "Bool has no order.",
+          "evidence": "review/scratch/t/boolord.tes"
+        },
+        {
+          "wanted": "a JSON literal without escapes in a table row",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "An opening \"\"\" must be on its own line, and there are no raw strings.",
+          "evidence": "review/scratch/t/tb.tes"
+        },
+        {
+          "wanted": "compare(x, y), giving -1, 0 or 1",
+          "recorded": false,
+          "author_cost": null,
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "No three-way comparison exists, so the port adds the function compareValues.",
+          "evidence": "review/scratch/missing.py"
+        },
+        {
+          "wanted": "json.field(name, node)",
+          "recorded": false,
+          "author_cost": null,
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "std.json does not export a way to read one field of a Json value, so the port adds the function get.",
+          "evidence": "review/scratch/missing.py"
+        }
+      ]
+    },
+    {
+      "id": "Leetcode-2110c6b0",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "An empty tree and a search that leaves the tree both give None, as in Python.",
+      "workarounds": [
+        {
+          "wanted": "p.val",
+          "recorded": false,
+          "author_cost": null,
+          "verdict": "avoidable",
+          "kind": "language",
+          "cost": "large",
+          "java_only": false,
+          "why": "A recursive record needs a constructor around it, and then p.val is refused, so the port adds valueOf. Matching on (root, p, q) reads all three values without a helper.",
+          "evidence": "review/scratch/lca.tes"
+        }
+      ]
+    },
+    {
+      "id": "Simple-DSL-7d81cd9e",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "Leading, inner and trailing empty parts, an empty text and U+00A0 follow the original. Letters whose case pairs differ, and an empty separator, are listed.",
+      "workarounds": [
+        {
+          "wanted": "text.split(value, separator) without empty parts at the end",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": true,
+          "why": "The author recorded only the missing dropLastWhile, but the port adds the function split. Only Java's split drops trailing empty parts and keeps a whole empty text.",
+          "evidence": "review/scratch/tdiff.py"
+        },
+        {
+          "wanted": "text.trimWhere(rune ↦ rune ≤ ' ', value)",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": true,
+          "why": "std.text.trim removes Unicode white space and no function takes a chosen set. Only Java's trim removes exactly U+0000 to U+0020; a new program would call text.trim.",
+          "evidence": "review/scratch/missing.py"
+        },
+        {
+          "wanted": "text.equalIgnoringCase(one, value)",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "No comparison ignores case.",
+          "evidence": "review/scratch/missing.py"
+        }
+      ]
+    },
+    {
+      "id": "adr-j-7fe616c5",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "Names such as 0009, 00012-x and 123-4x are ignored and 9998-a-b counts, as in the original.",
+      "workarounds": [
+        {
+          "wanted": "parseInt of text that is known to be digits",
+          "recorded": false,
+          "author_cost": null,
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "parseInt returns a Result, so getOr(..., 0) adds a fallback that is never used.",
+          "evidence": "review/scratch/tdiff.py"
+        }
+      ]
+    },
+    {
+      "id": "aws-java-nio-spi-for-s3-ea1044d5",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "Another bucket name gives the same path '/'.",
+      "workarounds": []
+    },
+    {
+      "id": "aws-secretsmanager-jdbc-d25e52d6",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "Without port and name the URL ends in '/', as in the original.",
+      "workarounds": []
+    },
+    {
+      "id": "cbor-java-cabd70d0",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "All 256 bytes agree with the Python port.",
+      "workarounds": []
+    },
+    {
+      "id": "common-custom-user-data-gradle-plugin-982c7798",
+      "language": "tessera",
+      "faithful": false,
+      "notes": "Not listed: 'git@a:b@github.com/x/y' gives Some(\"https://a:b@github.com/x/y\"). The original passes 'a:b@github.com' as host to new URI(scheme, host, path, null). By its documentation, that class puts a host with ':' in brackets and then refuses it, so the original gives an empty Optional.",
+      "workarounds": [
+        {
+          "wanted": "url.build with escaping and validation",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "url.build neither escapes nor refuses a host such as 'my github.com', and url.parse does not validate.",
+          "evidence": "review/scratch/t/urlt.tes"
+        },
+        {
+          "wanted": "url.encodePath(path)",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": true,
+          "why": "To escape exactly what java.net.URI does needs the class of characters. A new program can join url.encode of the parts between slashes in one line.",
+          "evidence": "review/scratch/missing.py"
+        },
+        {
+          "wanted": "a raw string for the pattern",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "There are no raw strings, so every backslash of a pattern is doubled.",
+          "evidence": "review/scratch/t/raw.tes"
+        }
+      ]
+    },
+    {
+      "id": "dataframe-ec-12af9919",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "Empty text, both kinds of quote and a line feed agree with Python.",
+      "workarounds": []
+    },
+    {
+      "id": "dotenv-java-bbfbcfa6",
+      "language": "tessera",
+      "faithful": false,
+      "notes": "Not listed: 'a=b # c<U+2028>d' gives an entry. In Java '.' does not match U+2028, U+2029 or U+0085, so the line is malformed. The Python port has the same difference and lists it. 2,500 other random lines agree with Python.",
+      "workarounds": [
+        {
+          "wanted": "text.trimWhere(rune ↦ rune ≤ ' ', value)",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": true,
+          "why": "std.text.trim removes Unicode white space and no function takes a chosen set. Only Java's trim removes exactly U+0000 to U+0020; a new program would call text.trim.",
+          "evidence": "review/scratch/missing.py"
+        },
+        {
+          "wanted": "a raw string for the pattern",
+          "recorded": false,
+          "author_cost": null,
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "There are no raw strings, so every backslash of a pattern is doubled.",
+          "evidence": "review/scratch/t/raw.tes"
+        }
+      ]
+    },
+    {
+      "id": "ensembler-60ec3bf0",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "Joining twice, and joining after accepting, agree with Python.",
+      "workarounds": []
+    },
+    {
+      "id": "frigga-126b52a5",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "3,000 random tags, 238 of them valid, agree with Python.",
+      "workarounds": []
+    },
+    {
+      "id": "graphql-java-annotations-183752ce",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "' true', -0.0, a tiny number and -1 agree with Python.",
+      "workarounds": []
+    },
+    {
+      "id": "java-solutions-8d81307e",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "1,000 random lists agree with Python.",
+      "workarounds": [
+        {
+          "wanted": "tuple patterns as parameters of a named function",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "avoidable",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "A named function refuses them, but a local lambda in the fold accepts ((spans, higher), (day, price)) and is as clear.",
+          "evidence": "review/scratch/spans.tes"
+        }
+      ]
+    },
+    {
+      "id": "jwarc-d47a479c",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "1,500 random runs of escapes agree with a model of the original, and 40 inputs with a reference Base64.",
+      "workarounds": [
+        {
+          "wanted": "bytes.toBase64(input)",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "There is no Base64.",
+          "evidence": "review/scratch/missing.py"
+        },
+        {
+          "wanted": "the length of a malformed part",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": true,
+          "why": "The error has only an offset. The length matters only because the original writes wrong bytes before the text that precedes them; in the right order, one byte at a time gives the same text for 50,000 random inputs.",
+          "evidence": "review/scratch/simple.py"
+        },
+        {
+          "wanted": "Err(Utf8Error(at)) as a pattern",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "Refused: expected a pattern, got 'Utf8Error'.",
+          "evidence": "review/scratch/t/utf.tes"
+        },
+        {
+          "wanted": "bytes.toHex([byte])",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "Refused: expected Bytes, got Vec Byte 1.",
+          "evidence": "review/scratch/t/hex.tes"
+        },
+        {
+          "wanted": "decodeParts calling itself with a shorter slice",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "large",
+          "java_only": false,
+          "why": "The recursion is refused. The replacement adds the type Parts and the function decodePart, which is large by the definition.",
+          "evidence": "review/scratch/t/rec.tes"
+        },
+        {
+          "wanted": "map(base64Group, seq.chunks(3, input))",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "chunks returns a Result also for a positive literal; getOr is shorter than the match but still a fallback that never runs.",
+          "evidence": "review/scratch/t/chunks.tes"
+        }
+      ]
+    },
+    {
+      "id": "markedj-2dce74e1",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "3,000 random texts agree with a model of the original.",
+      "workarounds": [
+        {
+          "wanted": "(?!\\s*$)",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "avoidable",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "Look-ahead is refused, but 'not only white space follows' equals '\\s*\\S follows', so one pattern with two groups does it without isRestBlank. With Java's rule for '$' the pattern is longer and still gives no difference in 3,000 texts.",
+          "evidence": "review/scratch/br_exact.tes"
+        },
+        {
+          "wanted": "a raw string for the pattern",
+          "recorded": false,
+          "author_cost": null,
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "There are no raw strings, so every backslash of a pattern is doubled.",
+          "evidence": "review/scratch/t/raw.tes"
+        }
+      ]
+    },
+    {
+      "id": "nbvcxz-ee8d5c62",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "A constant without parameters, so there is no other input.",
+      "workarounds": []
+    },
+    {
+      "id": "solarpositioning-4d35aecb",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "715 months from -1999 to 2999 agree with Python within 1e-8.",
+      "workarounds": [
+        {
+          "wanted": "forDate: time.Date",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "std.time has no calendar date.",
+          "evidence": "review/scratch/missing.py"
+        },
+        {
+          "wanted": "assertNear in a table row",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "avoidable",
+          "kind": "tool",
+          "cost": "large",
+          "java_only": false,
+          "why": "A table row cannot use assertNear, but a test block can hold one line per case, assertNear(getOr(estimate(-400, 1), 0.0), 17190, 2000, 0.0), and shows the number when it fails.",
+          "evidence": "review/scratch/near5.tes"
+        },
+        {
+          "wanted": "math.polynomial(x, coefficients)",
+          "recorded": false,
+          "author_cost": null,
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "Missing, so the port adds a function. The Python author recorded the same.",
+          "evidence": "review/scratch/missing.py"
+        }
+      ]
+    },
+    {
+      "id": "solarpositioning-79c00443",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "500 random times and places agree with Python within 1e-7 degrees. The failure where Java gives NaN is listed.",
+      "workarounds": [
+        {
+          "wanted": "date: time.ZonedDateTime",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "std.time has no calendar fields, so the port adds a type.",
+          "evidence": "review/scratch/missing.py"
+        },
+        {
+          "wanted": "math.toRadians and math.toDegrees",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "Both are missing, so the port adds two functions.",
+          "evidence": "review/scratch/missing.py"
+        },
+        {
+          "wanted": "math.remainder(angle, 360.0)",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "Only for Int. It could be written in place in one line, but the port adds a function.",
+          "evidence": "review/scratch/missing.py"
+        },
+        {
+          "wanted": "assertNear in a table row",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "tool",
+          "cost": "large",
+          "java_only": false,
+          "why": "Each of 22 rows checks two angles of one Result. A helper that calls assertNear is refused ('has no implementation'), so the choice is a Bool helper or three lines per row.",
+          "evidence": "review/scratch/near4.tes"
+        }
+      ]
+    },
+    {
+      "id": "urnlib-106be8d1",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "An empty value and the fragment '#' agree with Python.",
+      "workarounds": []
+    },
+    {
+      "id": "word-wrap-e59eedf0",
+      "language": "tessera",
+      "faithful": true,
+      "notes": "Adding a repeated character and one already present agrees with Python. Wrapping is left out, which is listed.",
+      "workarounds": [
+        {
+          "wanted": "a record field that is a function",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "Refused in records and in variants.",
+          "evidence": "review/scratch/t/fnfield.tes"
+        }
+      ]
+    },
+    {
+      "id": "ConfigMe-7bf10c51",
+      "language": "python",
+      "faithful": true,
+      "notes": "2,000 random lists of paths give the same result as the Tessera port.",
+      "workarounds": [
+        {
+          "wanted": "prop: Property[object]",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "not-a-workaround",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "Any is the ordinary way to accept every type argument, and Python runs both forms.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "parameterized tests",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "tool",
+          "cost": "small",
+          "java_only": false,
+          "why": "unittest has only subTest, which does not call setUp.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "assertRaises with an exact message",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "avoidable",
+          "kind": "tool",
+          "cost": "small",
+          "java_only": false,
+          "why": "assertRaisesRegex with re.escape between \\A and \\Z is exact and takes one line.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "ConfigMe-aa91a6b3",
+      "language": "python",
+      "faithful": true,
+      "notes": "Setting a path with no lines twice reports the error and keeps the new lines.",
+      "workarounds": [
+        {
+          "wanted": "a mutable default value",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "not-a-workaround",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "None as default is the ordinary form.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "dict.put that returns the old value",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "No dict method replaces a value and returns the old one.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "IllegalStateError",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "not-a-workaround",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "RuntimeError or an own class is the ordinary form.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "EvalEx-7c39c547",
+      "language": "python",
+      "faithful": true,
+      "notes": "2,000 random texts and columns give the same result as the Tessera port.",
+      "workarounds": []
+    },
+    {
+      "id": "JSONata4Java-1485a41c",
+      "language": "python",
+      "faithful": true,
+      "notes": "1,500 random lists give the same order as the Tessera port.",
+      "workarounds": [
+        {
+          "wanted": "cmp(left_key, right_key)",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "There is no cmp.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "float(value) for a huge int",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": true,
+          "why": "It raises OverflowError. Python compares int and float exactly, so only the copy of Java's doubleValue needs the helper.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "a total order on floats",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": true,
+          "why": "Only Double.compare puts -0.0 before 0.0.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "return 'text', value",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": true,
+          "why": "Only Java orders text by UTF-16 units.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "Leetcode-2110c6b0",
+      "language": "python",
+      "faithful": true,
+      "notes": "An empty tree and a search that leaves the tree both give None.",
+      "workarounds": []
+    },
+    {
+      "id": "Simple-DSL-7d81cd9e",
+      "language": "python",
+      "faithful": true,
+      "notes": "Leading, inner and trailing empty parts, an empty text and an empty separator follow the original; letters whose case pairs differ are listed.",
+      "workarounds": [
+        {
+          "wanted": "value.split(separator)",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": true,
+          "why": "Only Java drops trailing empty parts and splits at an empty separator.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "single_value.strip()",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": true,
+          "why": "str.strip() removes U+00A0 and keeps U+0001. Only Java's trim needs exactly U+0000 to U+0020; a new program would call strip().",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "equals_ignore_case",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "No comparison ignores case. Labelled like text.lower in Tessera.",
+          "evidence": "review/scratch/pydiff.py"
+        },
+        {
+          "wanted": "a list without quotes in an f-string",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "not-a-workaround",
+          "kind": "library",
+          "cost": "small",
+          "java_only": true,
+          "why": "', '.join is the ordinary form. The Tessera port does the same and did not record it.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "adr-j-7fe616c5",
+      "language": "python",
+      "faithful": true,
+      "notes": "The same names are accepted as in the original.",
+      "workarounds": [
+        {
+          "wanted": "rf\"(\\d{MAX_ID_LENGTH})-\"",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "not-a-workaround",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "Doubled braces are the ordinary escape in an f-string, and r\"...%d...\" % n avoids them.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "aws-java-nio-spi-for-s3-ea1044d5",
+      "language": "python",
+      "faithful": true,
+      "notes": "Another bucket name gives the same path '/'.",
+      "workarounds": [
+        {
+          "wanted": "first.strip()",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": true,
+          "why": "str.strip() removes U+00A0 and keeps U+0001. Only Java's trim needs exactly U+0000 to U+0020; a new program would call strip().",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "aws-secretsmanager-jdbc-d25e52d6",
+      "language": "python",
+      "faithful": true,
+      "notes": "Nine combinations of missing, empty and given parts follow the original.",
+      "workarounds": []
+    },
+    {
+      "id": "cbor-java-cabd70d0",
+      "language": "python",
+      "faithful": true,
+      "notes": "All 256 bytes agree with the Tessera port.",
+      "workarounds": []
+    },
+    {
+      "id": "common-custom-user-data-gradle-plugin-982c7798",
+      "language": "python",
+      "faithful": true,
+      "notes": "'git@a:b@github.com/x/y' gives None, as the original should. The hosts it refuses beyond the original are listed.",
+      "workarounds": [
+        {
+          "wanted": "urlunsplit that refuses a bad host",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "It builds 'https://my github.com/a b%'.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "quote(path) that keeps letters outside ASCII",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": true,
+          "why": "quote with safe characters escapes ü, which is valid too. Only java.net.URI keeps it.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "dataframe-ec-12af9919",
+      "language": "python",
+      "faithful": true,
+      "notes": "Empty text, both kinds of quote and a line feed follow the original.",
+      "workarounds": []
+    },
+    {
+      "id": "dotenv-java-bbfbcfa6",
+      "language": "python",
+      "faithful": true,
+      "notes": "2,500 random lines agree with Tessera. The line separators in a comment are listed.",
+      "workarounds": [
+        {
+          "wanted": "line.strip()",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": true,
+          "why": "str.strip() removes U+00A0 and keeps U+0001. Only Java's trim needs exactly U+0000 to U+0020; a new program would call strip().",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "a slice that fails outside the text",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": true,
+          "why": "Slices never fail. The check only copies an exception that comes from a mistake in the original.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "ensembler-60ec3bf0",
+      "language": "python",
+      "faithful": true,
+      "notes": "Joining twice, and joining after accepting, follow the original.",
+      "workarounds": [
+        {
+          "wanted": "parameterized tests",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "tool",
+          "cost": "small",
+          "java_only": false,
+          "why": "unittest has only subTest, which does not call setUp.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "frigga-126b52a5",
+      "language": "python",
+      "faithful": true,
+      "notes": "3,000 random tags, 238 of them valid, agree with Tessera.",
+      "workarounds": []
+    },
+    {
+      "id": "graphql-java-annotations-183752ce",
+      "language": "python",
+      "faithful": true,
+      "notes": "' true', -0.0, the smallest float and -1 follow the original.",
+      "workarounds": [
+        {
+          "wanted": "math.isfinite(value)",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": true,
+          "why": "It fails for a huge int. value != 0 needs no conversion; only the copy of the original's failure for NaN does.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "java-solutions-8d81307e",
+      "language": "python",
+      "faithful": true,
+      "notes": "1,000 random lists agree with Tessera.",
+      "workarounds": []
+    },
+    {
+      "id": "jwarc-d47a479c",
+      "language": "python",
+      "faithful": false,
+      "notes": "Not listed: '%41%ED%A0%80' gives '%edA%a0%80'. Java's decoder reports an encoded surrogate as one malformed part of three bytes, so the original gives '%ed%a0%80A'. Python's decoder reports it byte by byte.",
+      "workarounds": [
+        {
+          "wanted": "unquote_plus(text, errors=\"percentescape\")",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": true,
+          "why": "No built-in handler keeps %xx, and a function is needed for the order of the original, which writes wrong bytes before the text that precedes them. In the right order, one codecs.register_error with a lambda is enough: no difference in 50,000 random inputs.",
+          "evidence": "review/scratch/simple.py"
+        }
+      ]
+    },
+    {
+      "id": "markedj-2dce74e1",
+      "language": "python",
+      "faithful": true,
+      "notes": "100,000 random texts agree with a model of the original.",
+      "workarounds": [
+        {
+          "wanted": "(?!\\s*$)",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": true,
+          "why": "Only Java's $ matches before U+0085, U+2028 and U+2029.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "nbvcxz-ee8d5c62",
+      "language": "python",
+      "faithful": true,
+      "notes": "A constant without parameters, so there is no other input.",
+      "workarounds": []
+    },
+    {
+      "id": "solarpositioning-4d35aecb",
+      "language": "python",
+      "faithful": true,
+      "notes": "715 months from -1999 to 2999 agree with Tessera within 1e-8.",
+      "workarounds": [
+        {
+          "wanted": "date(-400, 1, 1)",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "date begins at year 1, so the port adds a type.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "math.polynomial(coefficients, x)",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "Missing, so the port adds a function.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "solarpositioning-79c00443",
+      "language": "python",
+      "faithful": true,
+      "notes": "500 random times and places agree with Tessera within 1e-7 degrees.",
+      "workarounds": [
+        {
+          "wanted": "asin and sqrt that give NaN",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": true,
+          "why": "They raise ValueError. Only the copy of Java's NaN needs the helper; a new program would write min(1.0, s).",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "date: AwareDatetime",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "small",
+          "java_only": false,
+          "why": "One type covers datetimes with and without a zone.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "urnlib-106be8d1",
+      "language": "python",
+      "faithful": true,
+      "notes": "An empty value and the fragment '#' follow the original.",
+      "workarounds": [
+        {
+          "wanted": "a frozen, hashable dict",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "There is none, so the port adds __hash__ and copies in __post_init__.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "assignment in __post_init__ of a frozen dataclass",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "It is refused; object.__setattr__ is the only way.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "NULL = RQF_RFC8141(...) inside the class",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "The class has no name yet in its own body.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    },
+    {
+      "id": "word-wrap-e59eedf0",
+      "language": "python",
+      "faithful": true,
+      "notes": "100,000 random texts and settings agree with a model of the original.",
+      "workarounds": [
+        {
+          "wanted": "def from(text)",
+          "recorded": true,
+          "author_cost": "small",
+          "verdict": "genuine",
+          "kind": "language",
+          "cost": "small",
+          "java_only": false,
+          "why": "from is a keyword.",
+          "evidence": "review/scratch/pychecks.py"
+        },
+        {
+          "wanted": "strip and isspace that keep no-break spaces",
+          "recorded": true,
+          "author_cost": "large",
+          "verdict": "genuine",
+          "kind": "library",
+          "cost": "large",
+          "java_only": false,
+          "why": "They count U+00A0 as white space, where a wrapper must not break. The list of characters takes 6 lines.",
+          "evidence": "review/scratch/pychecks.py"
+        }
+      ]
+    }
+  ],
+  "pairs": [
+    {
+      "id": "ConfigMe-7bf10c51",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "ConfigMe-aa91a6b3",
+      "same_scope": false,
+      "larger": "python",
+      "why": "Python also ports the constructor that takes a map, and getAllComments.",
+      "workarounds_from_extra_scope": [
+        "a mutable default value"
+      ]
+    },
+    {
+      "id": "EvalEx-7c39c547",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "JSONata4Java-1485a41c",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "Leetcode-2110c6b0",
+      "same_scope": false,
+      "larger": "python",
+      "why": "Python also ports the builder of trees that the tests use.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "Simple-DSL-7d81cd9e",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "adr-j-7fe616c5",
+      "same_scope": false,
+      "larger": "python",
+      "why": "Python reads the directory; Tessera takes the names.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "aws-java-nio-spi-for-s3-ea1044d5",
+      "same_scope": false,
+      "larger": "python",
+      "why": "Python also ports how a path is built and trimmed; Tessera writes '/' directly.",
+      "workarounds_from_extra_scope": [
+        "first.strip()"
+      ]
+    },
+    {
+      "id": "aws-secretsmanager-jdbc-d25e52d6",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "cbor-java-cabd70d0",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "common-custom-user-data-gradle-plugin-982c7798",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "dataframe-ec-12af9919",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "dotenv-java-bbfbcfa6",
+      "same_scope": false,
+      "larger": "python",
+      "why": "Python also ports the reader and the option for a missing file. Both workarounds are in the shared part.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "ensembler-60ec3bf0",
+      "same_scope": false,
+      "larger": "python",
+      "why": "Python also ports accepting, declining, the member limit and the state.",
+      "workarounds_from_extra_scope": [
+        "parameterized tests"
+      ]
+    },
+    {
+      "id": "frigga-126b52a5",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "graphql-java-annotations-183752ce",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "java-solutions-8d81307e",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "jwarc-d47a479c",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "markedj-2dce74e1",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "nbvcxz-ee8d5c62",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "solarpositioning-4d35aecb",
+      "same_scope": true,
+      "larger": null,
+      "why": "Both cover the function and the helpers it needs.",
+      "workarounds_from_extra_scope": []
+    },
+    {
+      "id": "solarpositioning-79c00443",
+      "same_scope": false,
+      "larger": "python",
+      "why": "Python converts from any time zone and makes pressure and temperature optional; Tessera takes UTC fields.",
+      "workarounds_from_extra_scope": [
+        "date: AwareDatetime"
+      ]
+    },
+    {
+      "id": "urnlib-106be8d1",
+      "same_scope": false,
+      "larger": "python",
+      "why": "Python ports the whole class: checks, copies, hash and NULL. Tessera ports only the text.",
+      "workarounds_from_extra_scope": [
+        "a frozen, hashable dict",
+        "assignment in __post_init__ of a frozen dataclass",
+        "NULL = RQF_RFC8141(...) inside the class"
+      ]
+    },
+    {
+      "id": "word-wrap-e59eedf0",
+      "same_scope": false,
+      "larger": "python",
+      "why": "Python ports the whole wrapping algorithm; Tessera only the builder and its set of characters.",
+      "workarounds_from_extra_scope": [
+        "strip and isspace that keep no-break spaces"
+      ]
+    }
+  ]
+}

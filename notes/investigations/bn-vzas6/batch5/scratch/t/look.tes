@@ -1,0 +1,3 @@
+use std.regex as regex
+test "u"
+  assert regex.matches("  \nx", "^ {2}\\n(?!\\s*$)")

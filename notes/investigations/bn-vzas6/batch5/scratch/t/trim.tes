@@ -1,0 +1,3 @@
+use std.text as text
+test "u"
+  assert text.trimWhere(r ↦ r ≤ ' ', " a ") = "a"

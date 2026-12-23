@@ -1,0 +1,14 @@
+{
+  "id": "126b52a5",
+  "project": "frigga",
+  "url": "https://github.com/Netflix/frigga",
+  "function": "AppVersion.parseName",
+  "summary": "Splits an appversion tag into package name, version, commit, build number and build job.",
+  "cases": 25,
+  "differences": [
+    "AppVersion is an immutable dataclass with a public constructor. compareTo and getChangelist are left out, because parseName does not use them.",
+    "The text of repr differs from that of toString."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

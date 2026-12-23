@@ -1,0 +1,62 @@
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+## A parameter of a DSL method. With `allowedValues`, a value must be one of
+## them in any case.
+pub type DslArg ← ⟨name: String ∥ allowMultipleValues: Bool ∥ multipleValueSeparator: String ∥ allowedValues: Option (Seq String)⟩
+
+## Add a value given for a parameter to those it already has. If the parameter
+## allows several, the text can hold more than one, between separators.
+pub addValue(arg: DslArg, value: String, values: Seq String) → Result (Seq String) String ←
+  given ← if arg.allowMultipleValues then map(trim, split(value, arg.multipleValueSeparator)) else [value]
+  tryFold((all, one) ↦ addSingleValue(arg, one, all), values, given)
+
+addSingleValue(arg: DslArg, value: String, values: Seq String) → Result (Seq String) String ←
+  if not(arg.allowMultipleValues) and length(values) = 1 then Err(f"Multiple {arg.name} parameters are not allowed")
+  else
+    valid ← checkValidValue(arg, value)?
+    Ok(seq.append(values, [valid]))
+
+# The value as the parameter spells it.
+checkValidValue(arg: DslArg, value: String) → Result String String ←
+  match arg.allowedValues
+    None → Ok(value)
+    Some(allowed) → match seq.find(one ↦ text.lower(one) = text.lower(value), allowed)
+      Some(found) → Ok(found)
+      None → Err(f"{arg.name} parameter value '{value}' must be one of: [{text.joinWith(", ", allowed)}]")
+
+# As Java's `split`: without the empty pieces at the end, but a text without
+# any separator is one piece even if it is empty.
+split(value: String, separator: String) → Seq String ←
+  match text.splitOn(value, separator)
+    [whole] → [whole]
+    pieces → reverse(seq.dropWhile(piece ↦ piece = "", reverse(pieces)))
+
+# Java's `trim` removes every character up to the space, including controls.
+trim(value: String) → String ← regex.replace(value, "^[\\x00-\\x20]+|[\\x00-\\x20]+$", "")
+
+# The values of a parameter after all of these are given for it.
+collect(arg: DslArg, given: Seq String) → Result (Seq String) String ←
+  tryFold((values, value) ↦ addValue(arg, value, values), [], given)
+
+single(name: String) → DslArg ← ⟨name: name ∥ allowMultipleValues: false ∥ multipleValueSeparator: "," ∥ allowedValues: None()⟩
+
+multiple(name: String, separator: String) → DslArg ← ⟨single(name) ∥ allowMultipleValues: true ∥ multipleValueSeparator: separator⟩
+
+test collect
+  "shouldBeAbleToExtractMultipleRequiredArgsWhenAllParamsAreNamed": multiple("b", ","), ["2","3"] ⇒ Ok(["2","3"])
+  "UsingTheDefaultSeparator": multiple("b", ","), ["2, 3"] ⇒ Ok(["2","3"])
+  "UsingTheACustomSeparator": multiple("b", ";"), ["2,00;3,00"] ⇒ Ok(["2,00","3,00"])
+  "AndIgnoreRegex, b": multiple("b", "."), ["2,00.3,00"] ⇒ Ok(["2,00","3,00"])
+  "AndIgnoreRegex, c": multiple("c", "[a-z]"), ["4[a-z]5"] ⇒ Ok(["4","5"])
+  "shouldBeAbleToSpecifyMultipleValuesForParamInGroupUsingACustomSeparator": multiple("value", ";"), ["1;2"] ⇒ Ok(["1","2"])
+  "shouldMatchAllowedValuesCaseInsensitively": ⟨multiple("myValue", ",") ∥ allowedValues: Some(["abc","def"])⟩, ["abc","DeF"] ⇒ Ok(["abc","def"])
+  "shouldMatchAllowedValuesSpecifiedViaABoolean": ⟨single("thisWorks") ∥ allowedValues: Some(["true","false"])⟩, ["true"] ⇒ Ok(["true"])
+  "shouldThrowAnExceptionIfValuesDoesNotMatchAllowedValuesSpecifiedViaABoolean": ⟨single("thisWorks") ∥ allowedValues: Some(["true","false"])⟩, ["NO"] ⇒ Err("thisWorks parameter value 'NO' must be one of: [true, false]")
+  "shouldMatchAllowedValuesSpecifiedViaAnEnum": ⟨single("pet") ∥ allowedValues: Some(["COW","SHEEP","GOAT","DRAGON"])⟩, ["DRAGON"] ⇒ Ok(["DRAGON"])
+  "shouldThrowAnExceptionIfTwoValuesProvidedWhenMultipleValuesAreNotAllowed": single("foo"), ["value1","value2"] ⇒ Err("Multiple foo parameters are not allowed")
+  "shouldThrowAnExceptionIfInvalidParameterValueIsSpecified": ⟨single("myValue") ∥ allowedValues: Some(["A","B"])⟩, ["1"] ⇒ Err("myValue parameter value '1' must be one of: [A, B]")
+
+
+mainX(xs: Seq String) → Seq (Result (Seq String) String) ← map(x ↦ addValue(multiple("n", ","), x, []), xs)

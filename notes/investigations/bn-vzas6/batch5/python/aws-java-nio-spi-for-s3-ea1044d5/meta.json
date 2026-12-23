@@ -1,0 +1,23 @@
+{
+  "id": "ea1044d5",
+  "project": "aws-java-nio-spi-for-s3",
+  "url": "https://github.com/awslabs/aws-java-nio-spi-for-s3/commit/ea1044d51bb4f61af05b6651539a719b7a03c529",
+  "function": "S3FileSystem.getRootDirectories",
+  "summary": "Returns an iterable with the single root path '/' of an S3 bucket.",
+  "cases": 1,
+  "differences": [
+    "Returns a tuple with one path; the original returns an immutable Set with one path. Both can be iterated repeatedly.",
+    "S3FileSystem has no provider, logger or open channels, and S3Path has only the construction and its text, because the function uses no more.",
+    "Two S3Path values are equal if the file system object and the text are the same; the original compares bucket and normalized real path.",
+    "None as file system or path is not checked and gives no ValueError; the type hints exclude it. None among the further parts is skipped as in the original."
+  ],
+  "workarounds": [
+    {
+      "wanted": "first.strip()",
+      "wrote": "TRIMMED = \"\".join(map(chr, range(ord(\" \") + 1))); first.strip(TRIMMED)",
+      "why": "str.strip() removes all Unicode whitespace, Java's trim removes U+0000 to U+0020. strip takes only a list of characters, not a range or a predicate.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

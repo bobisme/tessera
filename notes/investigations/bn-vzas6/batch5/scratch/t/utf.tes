@@ -1,0 +1,5 @@
+at(input: Bytes) → Int ← match decodeUtf8(input)
+  Ok(_) → -1
+  Err(Utf8Error(at)) → at
+test at
+  [0x41,0xff] ⇒ 1

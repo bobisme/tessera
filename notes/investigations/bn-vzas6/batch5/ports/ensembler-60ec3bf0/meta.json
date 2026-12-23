@@ -1,0 +1,15 @@
+{
+  "id": "ensembler-60ec3bf0",
+  "project": "jitterted/ensembler",
+  "url": "https://github.com/jitterted/ensembler/blob/60ec3bf0273b63c210e1b7b6802c4f5f3c33710d/src/main/java/com/jitterted/mobreg/domain/Ensemble.java",
+  "function": "Ensemble.joinAsSpectator",
+  "summary": "Makes a member a spectator of an ensemble and removes them from those who accepted or declined.",
+  "cases": 3,
+  "differences": [
+    "The port returns a new ensemble instead of changing it.",
+    "An ensemble has only its three sets of members. The name, start time, links and state are left out, because joinAsSpectator does not read them.",
+    "The tests start from an ensemble with the member already in a set, instead of calling acceptedBy and declinedBy."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

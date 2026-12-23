@@ -1,0 +1,27 @@
+{
+  "id": "1485a41c",
+  "project": "JSONata4Java",
+  "url": "https://github.com/IBM/JSONata4Java/commit/1485a41ccf50f6f35a3a260a13df184990a347bb",
+  "function": "OrderByOperator.orderBy",
+  "summary": "Sorts a list of JSON objects by several fields, each ascending or descending, comparing text, numbers and Booleans.",
+  "cases": 5,
+  "differences": [
+    "Text is ordered by Unicode scalars. Java's compareTo orders UTF-16 units, which differs only when a character above U+FFFF meets one from U+E000 to U+FFFF.",
+    "0 and -0.0 are equal here. Double.compare puts -0.0 first.",
+    "A number too large for a Real counts as 0 here. In the original it can be infinite.",
+    "Missing or mixed fields make the comparison inconsistent, and then the result depends on the sorting method. The port inserts from the end, which can differ from Java's TimSort for such lists.",
+    "The port sorts by insertion, so a long list takes quadratic time.",
+    "The fields and their order are parameters. The original reads them from an ANTLR parse tree; the tests here give what the expression in each upstream test means. testUnordered does not call the function and was left out."
+  ],
+  "workarounds": [
+    {"wanted": "sortBy((a, b) ↦ compare(sortFields, a, b), input)", "wrote": "fold((sorted, item) ↦ insert(sortFields, sorted, item), [], input), with a function `insert` of 3 lines", "why": "expected a callback accepting 1 arguments; to take one tuple apart, write `((a, b)) ↦ …`. sortBy takes only a key, the fields and directions are known only at run time, and there is no key that sorts text in descending order.", "cost": "large"},
+    {"wanted": "compareValues(x, y) for two Bool", "wrote": "compareValues(if x then 1 else 0, if y then 1 else 0)", "why": "ordering needs numbers, runes, strings or comparable tuples of the same kind, got Bool and Bool; use explicit sort keys for records and variants", "cost": "small"},
+    {"wanted": "\"\"\"[{\"id\":\"2\"}]\"\"\" or another literal without escapes, in a table row", "wrote": "\"[{\\\"id\\\":\\\"2\\\"}]\"", "why": "opening \"\"\" must be on its own line (edition 1)", "cost": "small"}
+  ],
+  "attempts": [
+    {"error": "10:24: public declaration 'orderBy' exposes private type path 'json.Json'", "cause": "A public signature used a type of an imported module that was not re-exported. Fixed with `pub use std.json (Json)`, known from tstat.", "helped": false},
+    {"error": "line 32: ordering needs numbers, runes, strings or comparable tuples of the same kind, got Bool and Bool; use explicit sort keys for records and variants", "cause": "Bool has no order.", "helped": true},
+    {"error": "expected a callback accepting 1 arguments; to take one tuple apart, write `((a, b)) ↦ …`", "cause": "Scratch program that gave sortBy a comparison of two items. It takes only a key; the hint suggests a tuple, which is not the problem.", "helped": false},
+    {"error": "1:29: opening \"\"\" must be on its own line (edition 1)", "cause": "Scratch program that tried a text block on one line, to avoid escapes in the tests.", "helped": true}
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "bbfbcfa6",
+  "project": "dotenv-java",
+  "url": "https://github.com/cdimascio/dotenv-java",
+  "function": "DotenvParser.parse, with parseLine, normalizeValue and isComment",
+  "summary": "Parse the lines of a .env file into keys and values, with quoted values, comments and an optional error for malformed lines.",
+  "cases": 11,
+  "differences": [
+    "The reader is a function that returns the lines.",
+    "Raises IndexError where Java throws StringIndexOutOfBoundsException, with a similar message: for a value that is one double quote, and for some quoted values followed by two or more spaces and a comment.",
+    "A comment that contains U+0085, U+2028 or U+2029 is accepted. In Java '.' does not match those, so the line is malformed.",
+    "The message of a DotenvException caused by an I/O error has the text of the error without its class name.",
+    "The upstream tests load files through Dotenv. Here they parse the same text from a string and do not look at the environment of the host. Tests about directories, system properties, iteration and read-only sets are left out, except one for each distinct file."
+  ],
+  "workarounds": [
+    {
+      "wanted": "line.strip()",
+      "wrote": "line.strip(_TRIMMED), with _TRIMMED = \"\".join(map(chr, range(0x21)))",
+      "why": "str.strip removes all Unicode white space, such as U+00A0, and keeps control characters such as U+0001. There is no ASCII form for str.",
+      "cost": "small"
+    },
+    {
+      "wanted": "return trimmed[1:len(value) - 1], with an error if the range is not inside the text",
+      "wrote": "end = len(value) - 1; if not 1 <= end <= len(trimmed): raise IndexError(...); return trimmed[1:end]",
+      "why": "Slices never fail: '\"'[1:0] is '' and an end past the text is cut off. There is no checked slice.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

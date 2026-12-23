@@ -1,0 +1,98 @@
+use std.collections as collections
+use std.seq as seq
+use std.text as text
+
+## A property, reduced to its path: nothing else matters for the order.
+pub type Property ← ⟨path: String⟩
+
+## Properties by the parts of their paths, in the order they were added.
+pub type Entry ← Leaf(Property) | Group(Map String Entry)
+
+pub emptyList() → Map String Entry ← mapFromEntries([])
+
+## Add a property under the parts of its path, which are separated by dots.
+pub add(entries: Map String Entry, property: Property) → Result (Map String Entry) String ←
+  insert(entries, text.splitOn(property.path, "."), property)
+
+insert(entries: Map String Entry, parts: Seq String, property: Property) → Result (Map String Entry) String ←
+  match parts
+    [] → Ok(entries)
+    [last] →
+      checkFree(entries, last, property.path)?
+      checkPart(last, property.path)?
+      Ok(mapInsert(last, Leaf(property), entries))
+    [name,..rest] →
+      children ← childrenOf(entries, name)?
+      checkPart(name, property.path)?
+      Ok(mapInsert(name, Group(insert(children, rest, property)?), entries))
+
+childrenOf(entries: Map String Entry, name: String) → Result (Map String Entry) String ←
+  match collections.mapLookup(name, entries)
+    None → Ok(emptyList())
+    Some(Group(children)) → Ok(children)
+    Some(Leaf(_)) → Err(f"Unexpected entry found at path '{name}'")
+
+checkFree(entries: Map String Entry, name: String, path: String) → Result Unit String ←
+  if containsKey(name, entries) then Err(f"Path at '{path}' already exists") else Ok(())
+
+# Only the empty path, that of the root property, may have an empty part.
+checkPart(part: String, path: String) → Result Unit String ←
+  if part = "" and path ≠ "" then Err(malformed(path)) else Ok(())
+
+malformed(path: String) → String ←
+  f"The path at '{path}' is malformed: dots may not be at the beginning or end of a path, and dots may not appear multiple times successively."
+
+## The properties in the order they were added, but grouped by parent path.
+pub create(entries: Map String Entry) → Result (Seq Property) String ←
+  found ← collect(entries)
+  if length(found) > 1 and containsKey("", entries) then Err(rootConflict()) else Ok(found)
+
+rootConflict() → String ←
+  "A property at the root path (\"\") cannot be defined alongside other properties as the paths would conflict"
+
+collect(entries: Map String Entry) → Seq Property ← seq.flatMap(properties, collections.valuesOf(entries))
+
+properties(entry: Entry) → Seq Property ←
+  match entry
+    Leaf(property) → [property]
+    Group(children) → collect(children)
+
+addPath(entries: Map String Entry, path: String) → Result (Map String Entry) String ← add(entries, ⟨path: path⟩)
+
+addPaths(paths: Seq String) → Result (Map String Entry) String ← tryFold(addPath, emptyList(), paths)
+
+createdPaths(paths: Seq String) → Result (Seq String) String ←
+  found ← create(addPaths(paths)?)?
+  Ok(map(property ↦ property.path, found))
+
+test createdPaths
+  "should keep entries by insertion and group": ["japan.toyota","indonesia.jakarta.koja","japan.tokyo.sumida","china.shanghai","egypt.cairo","china.shenzhen","china.tianjin","indonesia.jakarta.tugu","egypt.luxor","japan.nagoya","japan.tokyo.taito"] ⇒ Ok(["japan.toyota","japan.tokyo.sumida","japan.tokyo.taito","japan.nagoya","indonesia.jakarta.koja","indonesia.jakarta.tugu","china.shanghai","china.shenzhen","china.tianjin","egypt.cairo","egypt.luxor"])
+  "should throw for same property added": ["test.version","test.name","test.version"] ⇒ Err("Path at 'test.version' already exists")
+  "should throw for property having illegal child": ["test.version","test.version.major"] ⇒ Err("Unexpected entry found at path 'version'")
+  "should support root property": [""] ⇒ Ok([""])
+  "should throw for root path and other property": ["","enabled"] ⇒ Err(rootConflict())
+
+test addPaths
+  "one dot": ["."] ⇒ Err(malformed("."))
+  "two dots": [".."] ⇒ Err(malformed(".."))
+  "dot at the start": [".security"] ⇒ Err(malformed(".security"))
+  "dot at the end": ["security."] ⇒ Err(malformed("security."))
+  "two dots inside": ["alf..beta"] ⇒ Err(malformed("alf..beta"))
+  "two dots deep inside": ["security.hash..version.minor"] ⇒ Err(malformed("security.hash..version.minor"))
+
+test "the message for a malformed path"
+  assert malformed(".") = "The path at '.' is malformed: dots may not be at the beginning or end of a path, and dots may not appear multiple times successively."
+
+# A refused property leaves the list as it was, so the others can still be read.
+test "the properties added before an error are kept"
+  assert createdPaths(["test.version","test.name"]) = Ok(["test.version","test.name"])
+  assert createdPaths(["test.version"]) = Ok(["test.version"])
+
+
+show(x: (Seq String)) → String ←
+  match createdPaths(x)
+    Ok(p) → f"ok {text.joinWith(",", p)}"
+    Err(e) → f"err {e}"
+
+
+mainX(xs: Seq (Seq String), want: Seq String) → Seq (Int, String, String) ← filter(((_, a, b)) ↦ a ≠ b, map(((i, x)) ↦ (i, show(x), want[i]), seq.enumerate(xs)))

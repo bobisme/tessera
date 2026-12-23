@@ -1,0 +1,31 @@
+use std.collections as collections
+use std.json as json
+use std.seq as seq
+pub type OrderByOrder ← ASC | DESC
+pub type OrderByField ← ⟨name: String ∥ order: OrderByOrder⟩
+
+orderBy(input: Seq json.Json, sortFields: Seq OrderByField) → Seq json.Json ←
+  fold(sortOn, input, reverse(sortFields))
+
+sortOn(items: Seq json.Json, field: OrderByField) → Seq json.Json ← match field.order
+  ASC → sortBy(node ↦ key(field.name, node), items)
+  DESC → reverse(sortBy(node ↦ key(field.name, node), reverse(items)))
+
+key(name: String, node: json.Json) → (Int, Real, String) ← match get(name, node)
+  Some(json.Text(x)) → (1, 0.0, x)
+  Some(json.Number(x)) → (2, getOr(json.decimalReal(x), 0.0), "")
+  Some(json.Boolean(x)) → (3, if x then 1.0 else 0.0, "")
+  _ → (0, 0.0, "")
+
+get(name: String, node: json.Json) → Option json.Json ← match node
+  json.Object(fields) → collections.mapLookup(name, fields)
+  _ → None()
+
+sortText(input: String, sortFields: Seq OrderByField) → String ←
+  match json.decodeText(input, json.defaults())
+    Ok(json.List(items)) → getOr(json.encode(json.List(orderBy(items, sortFields)), json.defaults()), "")
+    _ → "not a list"
+
+test sortText
+  "[{\"id\":\"1\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"2\"}]", [⟨name:"id"∥order:DESC⟩,⟨name:"content"∥order:ASC⟩] ⇒ "[{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"2\"},{\"id\":\"1\",\"content\":\"1\"}]"
+  "[{\"c\":2},{\"id\":1,\"c\":1}]", [⟨name:"id"∥order:ASC⟩,⟨name:"c"∥order:ASC⟩] ⇒ "[{\"id\":1,\"c\":1},{\"c\":2}]"

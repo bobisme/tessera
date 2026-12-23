@@ -1,0 +1,68 @@
+use std.text as text
+use std.collections as collections
+use std.json as json
+pub use std.json (Json)
+use std.seq as seq
+
+pub type OrderByOrder ← ASC | DESC
+pub type OrderByField ← ⟨name: String ∥ order: OrderByOrder⟩
+
+## Sort JSON objects by one field after another. Values that are missing or have
+## different types count as equal. Equal objects keep their order.
+pub orderBy(input: Seq Json, sortFields: Seq OrderByField) → Seq Json ←
+  fold((sorted, item) ↦ insert(sortFields, sorted, item), [], input)
+
+# Put an item before the larger ones at the end.
+insert(sortFields: Seq OrderByField, sorted: Seq json.Json, item: json.Json) → Seq json.Json ←
+  at ← length(sorted) - seq.countWhile(other ↦ compare(sortFields, other, item) > 0, reverse(sorted))
+  seq.concat([slice(0,at,sorted),[item],slice(at,length(sorted),sorted)])
+
+# Negative, zero or positive, by the first field that differs.
+compare(sortFields: Seq OrderByField, a: json.Json, b: json.Json) → Int ←
+  getOr(seq.find(order ↦ order ≠ 0, map(field ↦ compareField(field, a, b), sortFields)), 0)
+
+compareField(field: OrderByField, a: json.Json, b: json.Json) → Int ←
+  ascending ← match (get(field.name, a), get(field.name, b))
+    (Some(json.Text(x)), Some(json.Text(y))) → compareValues(x, y)
+    (Some(json.Number(x)), Some(json.Number(y))) → compareValues(number(x), number(y))
+    (Some(json.Boolean(x)), Some(json.Boolean(y))) → compareValues(if x then 1 else 0, if y then 1 else 0)
+    _ → 0
+  if field.order = DESC then - ascending else ascending
+
+compareValues(x: Type a, y: Type a) → Int ← match ()
+  _ if x < y → -1
+  _ if x > y → 1
+  _ → 0
+
+number(token: json.DecimalToken) → Real ← getOr(json.decimalReal(token), 0.0)
+
+get(name: String, node: json.Json) → Option json.Json ← match node
+  json.Object(fields) → collections.mapLookup(name, fields)
+  _ → None()
+
+# The compact text of a sorted JSON list.
+sortText(input: String, sortFields: Seq OrderByField) → String ←
+  match json.decodeText(input, json.defaults())
+    Ok(json.List(items)) → getOr(json.encode(json.List(orderBy(items, sortFields)), json.defaults()), "")
+    _ → "not a list"
+
+test sortText
+  "testOrdered": "[{\"id\":\"2\",\"content\":\"2\"},{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"1\",\"content\":\"1\"}]", [⟨name:"id"∥order:ASC⟩,⟨name:"content"∥order:ASC⟩] ⇒ "[{\"id\":\"1\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"2\"}]"
+  "testOrderedAscending": "[{\"id\":\"2\",\"content\":\"2\"},{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"1\",\"content\":\"1\"}]", [⟨name:"id"∥order:ASC⟩,⟨name:"content"∥order:ASC⟩] ⇒ "[{\"id\":\"1\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"2\"}]"
+  "testOrderedDescending": "[{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"2\"},{\"id\":\"1\",\"content\":\"1\"}]", [⟨name:"id"∥order:DESC⟩,⟨name:"content"∥order:DESC⟩] ⇒ "[{\"id\":\"2\",\"content\":\"2\"},{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"1\",\"content\":\"1\"}]"
+  "testOrderedMixed": "[{\"id\":\"1\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"2\"}]", [⟨name:"id"∥order:DESC⟩,⟨name:"content"∥order:ASC⟩] ⇒ "[{\"id\":\"2\",\"content\":\"1\"},{\"id\":\"2\",\"content\":\"2\"},{\"id\":\"1\",\"content\":\"1\"}]"
+  "testOrderedNumeric": "[{\"id\":2,\"content\":\"2\"},{\"id\":2,\"content\":\"1\"},{\"id\":1,\"content\":\"1\"}]", [⟨name:"id"∥order:ASC⟩,⟨name:"content"∥order:ASC⟩] ⇒ "[{\"id\":1,\"content\":\"1\"},{\"id\":2,\"content\":\"1\"},{\"id\":2,\"content\":\"2\"}]"
+
+
+kOf(j: json.Json) → String ← match get("k", j)
+  Some(json.Number(n)) → json.decimalSpelling(n)
+  _ → "?"
+
+show(x: (String, Seq (String, String))) → String ←
+  fields ← map(((n, o)) ↦ ⟨name: n ∥ order: if o = "ASC" then ASC else DESC⟩, x.1)
+  match json.decodeText(x.0, json.defaults())
+    Ok(json.List(items)) → text.joinWith(",", map(kOf, orderBy(items, fields)))
+    _ → "bad"
+
+
+mainX(xs: Seq (String, Seq (String, String)), want: Seq String) → Seq (Int, String, String) ← filter(((_, a, b)) ↦ a ≠ b, map(((i, x)) ↦ (i, show(x), want[i]), seq.enumerate(xs)))

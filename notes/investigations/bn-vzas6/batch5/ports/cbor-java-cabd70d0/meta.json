@@ -1,0 +1,11 @@
+{
+  "id": "cbor-java-cabd70d0",
+  "project": "cbor-java",
+  "url": "https://github.com/c-rack/cbor-java",
+  "function": "SpecialType.ofByte",
+  "summary": "Finds the kind of a CBOR special item from the low five bits of its first byte.",
+  "cases": 3,
+  "differences": ["CborException is an Err with the same message; the upstream tests check only that it is thrown.", "The byte is a 64-bit Int instead of a 32-bit int.", "The cases are written in PascalCase instead of SCREAMING_SNAKE_CASE."],
+  "workarounds": [],
+  "attempts": []
+}

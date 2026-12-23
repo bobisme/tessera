@@ -1,0 +1,5 @@
+type B ← ⟨width: (String → Int) ∥ n: Int⟩
+mk() → B ← ⟨width: s ↦ length(s) ∥ n: 1⟩
+main(n: Int) → Int ← n
+test "f"
+  assert mk().n = 1

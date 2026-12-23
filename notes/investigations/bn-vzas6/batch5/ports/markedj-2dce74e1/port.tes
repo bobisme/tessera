@@ -1,0 +1,21 @@
+use std.regex as regex
+
+## The start of an inline text that is a hard line break: two or more spaces or
+## a backslash, then a newline, unless only white space follows. Gives the
+## matched text and what stood before the newline, or nothing.
+br(src: String) → Seq String ←
+  match regex.find(src, "^( {2,}|\\\\)\\n")
+    Some(found) if not(isRestBlank(slice(length(found.text), length(src), src))) → [found.text,regex.group(found,1)]
+    _ → []
+
+# `(?!\s*$)` in the original. There, `\s` is ASCII only, and `$` also matches
+# before one last line separator.
+isRestBlank(rest: String) → Bool ← regex.matches(rest, "^(?-u:\\s*)[\\x{85}\\x{2028}\\x{2029}]?$")
+
+# Upstream tests `br` only through the whole converter. The first two cases are
+# what it is given there.
+test br
+  "testHardLineBreakWithSpaces": "  \nLine 2" ⇒ ["  \n","  "]
+  "testHardLineBreakWithBackslash": "\\\nLine 2" ⇒ ["\\\n","\\"]
+  "one space is not enough": " \nLine 2" ⇒ []
+  "nothing follows": "  \n \n" ⇒ []

@@ -1,0 +1,6 @@
+use std.test (assertNear)
+f(x: Int) → Result Real String ← if x > 0 then Ok(x ÷ 3) else Err("no")
+
+test "near"
+  assertNear(getOr(f(1), 0.0), 0.3333, 0.001, 0.0)
+  assertNear(getOr(f(2), 0.0), 0.6667, 0.001, 0.0)

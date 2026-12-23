@@ -1,0 +1,42 @@
+{
+  "id": "7d81cd9e",
+  "project": "Simple-DSL",
+  "url": "https://github.com/LMAX-Exchange/Simple-DSL",
+  "function": "DslParamsParser.SimpleArgumentProcessor.addValue, with addSingleValue, checkCanAddValue and checkValidValue",
+  "summary": "Check an argument's value, or each of its separated values, against the argument's specification and append it to a list.",
+  "cases": 21,
+  "differences": [
+    "DslArg is a small dataclass. A separator that is not None means multiple values are allowed; Java keeps a separate flag, which it always sets together with the separator.",
+    "Raises ValueError instead of IllegalArgumentException, with the same message.",
+    "Allowed values are compared with casefold, which differs from equalsIgnoreCase for a few characters: 'straße' matches 'STRASSE' only here, and 'ı' (dotless) and 'İ' match 'i' only in Java.",
+    "With an empty separator, a character above U+FFFF is one part. The Java result was not determined.",
+    "The upstream tests call the whole parser. Here a test helper passes named arguments to add_value, without groups, defaults or positional arguments. Tests that depend on those, or that repeat a case already present, are left out, and assertions about groups check only the values of the last group."
+  ],
+  "workarounds": [
+    {
+      "wanted": "for single_value in value.split(separator)",
+      "wrote": "def _split(value, separator): keep a value without the separator whole, use list(value) for an empty separator, then pop trailing empty parts in a loop",
+      "why": "str.split keeps trailing empty parts and has no option to drop them. An empty separator gives ValueError: empty separator.",
+      "cost": "large"
+    },
+    {
+      "wanted": "single_value.strip()",
+      "wrote": "single_value.strip(_TRIMMED), with _TRIMMED = \"\".join(map(chr, range(0x21)))",
+      "why": "str.strip removes all Unicode white space, such as U+00A0, and keeps control characters such as U+0001. There is no ASCII form for str.",
+      "cost": "small"
+    },
+    {
+      "wanted": "allowed_value.equals_ignore_case(value)",
+      "wrote": "allowed_value.casefold() == value.casefold()",
+      "why": "str has no comparison that ignores case.",
+      "cost": "small"
+    },
+    {
+      "wanted": "f\"must be one of: {arg.allowed_values}\"",
+      "wrote": "allowed = \", \".join(arg.allowed_values); f\"must be one of: [{allowed}]\"",
+      "why": "Formatting a list uses the repr of its items, so the text gets quotes: ['A', 'B'].",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

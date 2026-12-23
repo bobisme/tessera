@@ -1,0 +1,6 @@
+## The longest password that is examined whole, in characters. It should match
+## the limit of your hash algorithm, which is 72 for most kinds of bcrypt.
+pub getDefaultMaxLength() → Int ← 256
+
+test "the default value for max length is 256"
+  assert getDefaultMaxLength() = 256

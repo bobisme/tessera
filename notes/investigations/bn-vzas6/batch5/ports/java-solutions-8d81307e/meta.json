@@ -1,0 +1,20 @@
+{
+  "id": "8d81307e",
+  "project": "java-solutions",
+  "url": "https://github.com/nikoo28/java-solutions/commit/8d81307ea1651f3dffe2d9d620378c08f04463ee",
+  "function": "OnlineStockSpan.calculateSpans",
+  "summary": "Counts for each stock price how many days in a row up to that day had a lower price, counting the day itself.",
+  "cases": 6,
+  "differences": [
+    "An empty list breaks a precondition. The original throws ArrayIndexOutOfBoundsException.",
+    "Prices are 64-bit.",
+    "The original takes linear time. The port copies the list of earlier days at each step, so a long run of falling prices takes quadratic time."
+  ],
+  "workarounds": [
+    {"wanted": "addDay(prices: Seq Int, (spans, higher): (Seq Int, Seq Int), (day, price): (Int, Int)) → (Seq Int, Seq Int) ←", "wrote": "addDay(prices: Seq Int, state: (Seq Int, Seq Int), entry: (Int, Int)) → (Seq Int, Seq Int) ←, then `(spans, higher) ← state` and `(day, price) ← entry`", "why": "expected an identifier (edition 1). A lambda can take a tuple parameter apart, but a named function cannot.", "cost": "small"}
+  ],
+  "attempts": [
+    {"error": "9:3: expected an indented body below '←' (edition 1)", "cause": "The body was as deep as the `←` that follows a spec on its own line; it must be deeper than that line. The message does not say than what.", "helped": true},
+    {"error": "1:6: expected an identifier (edition 1)", "cause": "Scratch program with a tuple pattern as a parameter of a named function. The message does not say that only lambdas allow it.", "helped": false}
+  ]
+}

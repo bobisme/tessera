@@ -1,0 +1,33 @@
+{
+  "id": "79c00443",
+  "project": "solarpositioning",
+  "url": "https://github.com/klausbrunner/solarpositioning",
+  "function": "Grena3.calculateSolarPosition",
+  "summary": "Computes the azimuth and zenith angle of the sun for a time and place.",
+  "cases": 25,
+  "differences": [
+    "Pressure and temperature default to None, where Java has an overload that passes Double.MIN_VALUE. Either one alone may be given, and then there is no refraction correction.",
+    "A datetime without a time zone raises ValueError. Java's ZonedDateTime always has a zone.",
+    "Only the years 1 to 9999 are possible. A time that falls outside them in UTC raises OverflowError.",
+    "An infinite delta_t raises ValueError, where Java answers NaN.",
+    "Results can differ by rounding. The largest difference from the original formulas on 200,000 random inputs was 8.6e-14 degrees.",
+    "Two results that hold NaN are not equal, and 0.0 equals -0.0. Java's equals says the opposite of both.",
+    "The text of repr differs from that of toString.",
+    "Of the reference data file, the tests hold the first 20 rows in the valid period, to stay at 25 cases."
+  ],
+  "workarounds": [
+    {
+      "wanted": "elevation = asin(s) - 4.26e-5 * sqrt(1 - s**2)",
+      "wrote": "def _corrected_for_parallax(sin_elevation):\n    if abs(sin_elevation) > 1:\n        return nan\n    return asin(sin_elevation) - 4.26e-5 * sqrt(1 - sin_elevation**2)",
+      "why": "ValueError: expected a number in range from -1 up to 1, got 1.0000000000000002. math.asin and math.sqrt raise where Java answers NaN, and no variant follows IEEE 754. It is a real case: with the sun overhead, rounding gave a sine above 1 in 11% of random trials.",
+      "cost": "large"
+    },
+    {
+      "wanted": "date: AwareDatetime",
+      "wrote": "if date.utcoffset() is None:\n    raise ValueError(\"date has no time zone\")",
+      "why": "One type covers datetimes with and without a zone, and astimezone silently reads one without a zone as local time of the machine.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

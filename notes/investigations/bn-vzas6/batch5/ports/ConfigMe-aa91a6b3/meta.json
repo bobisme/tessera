@@ -1,0 +1,16 @@
+{
+  "id": "ConfigMe-aa91a6b3",
+  "project": "AuthMe/ConfigMe",
+  "url": "https://github.com/AuthMe/ConfigMe/blob/aa91a6b315ec1ca94780459cc9d697218aea24cb/src/main/java/ch/jalu/configme/configurationdata/CommentsConfiguration.java",
+  "function": "CommentsConfiguration.setComment",
+  "summary": "Sets the comment lines of a path, and reports an error if the path already had some, although the new lines replace them.",
+  "cases": 3,
+  "differences": [
+    "The original stores the new lines and then throws. The port returns a record with the new comments and the outcome, because a Result holds either a value or an error.",
+    "Paths keep the order in which they were added. The original uses a HashMap, whose order is not defined.",
+    "commentLines is a sequence, not a variable number of arguments.",
+    "The upstream test shouldReturnReadOnlyMap is left out: it checks the names of Java classes, and every Tessera map is immutable."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

@@ -1,0 +1,24 @@
+{
+  "id": "7fe616c5",
+  "project": "adr-j",
+  "url": "https://github.com/adoble/adr-j",
+  "function": "highestIndex (CommandNew.java), with wellFormedADR and toInt",
+  "summary": "Find the highest four-digit index among the files in a directory whose names have the form dddd-*, or 0 if there are none.",
+  "cases": 3,
+  "differences": [
+    "Takes the directory as a parameter instead of working it out from the environment and the properties file.",
+    "One regular expression replaces wellFormedADR and toInt.",
+    "Accepts decimal digits above U+FFFF, such as mathematical digits, which Java sees as pairs of surrogates and rejects. Both accept other Unicode decimal digits.",
+    "An error while the directory is being read also becomes ADRException. In Java, Files.list can throw UncheckedIOException then, which highestIndex does not catch.",
+    "The upstream tests run the whole `adr new` command. Here a test helper creates the next file from highest_index, and checks its name. testWithoutTitle does not reach the function and is left out."
+  ],
+  "workarounds": [
+    {
+      "wanted": "rf\"(\\d{MAX_ID_LENGTH})-\"",
+      "wrote": "rf\"(\\d{{{MAX_ID_LENGTH}}})-\"",
+      "why": "Braces mean both a repeat count in a regular expression and a value in an f-string. The wanted form is accepted without a warning and gives \\d4.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

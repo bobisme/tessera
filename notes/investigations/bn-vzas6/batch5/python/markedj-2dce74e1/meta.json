@@ -1,0 +1,22 @@
+{
+  "id": "2dce74e1",
+  "project": "markedj",
+  "url": "https://github.com/gitbucket/markedj/commit/2dce74e1208340c7738970613f435185d71f640e",
+  "function": "Grammer.INLINE_BR with FindFirstRule.exec",
+  "summary": "Recognizes a Markdown hard line break, two spaces or a backslash before a newline, and returns the match and its groups.",
+  "cases": 2,
+  "differences": [
+    "FindFirstRule.exec is a function that takes the compiled pattern, not a class with one method.",
+    "The original returns an empty list if the regex engine overflows the stack; there is no such case here.",
+    "The upstream tests render a whole document; here they check what the rule returns for the text after 'Line 1'."
+  ],
+  "workarounds": [
+    {
+      "wanted": "(?!\\s*$)",
+      "wrote": "(?!\\s*[\\x85\\u2028\\u2029]?\\z) with re.ASCII",
+      "why": "Python's $ matches at the end or before a final \\n only; Java's also before a final U+0085, U+2028 or U+2029. There is no flag for Unicode line ends.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

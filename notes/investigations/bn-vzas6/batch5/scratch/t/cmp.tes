@@ -1,0 +1,4 @@
+cmp(a: Int, b: Int) → Int ← a - b
+main(xs: Seq Int) → Seq Int ← sortBy((a, b) ↦ cmp(b, a), xs)
+test main
+  [1,2] ⇒ [2,1]

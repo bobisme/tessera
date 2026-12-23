@@ -1,0 +1,22 @@
+{
+  "id": "183752ce",
+  "project": "graphql-java-annotations",
+  "url": "https://github.com/Enigmatis/graphql-java-annotations",
+  "function": "DirectivesBuilder.castToBoolean",
+  "summary": "Convert a boolean, the text true or false in any case, or a number to a boolean, and anything else to None.",
+  "cases": 4,
+  "differences": [
+    "Numbers are int, float and Decimal. Java accepts every subclass of Number.",
+    "isNumberIsh and assertShouldNeverHappen belong to graphql-java, whose source is not in this repository. Their behavior and the message of AssertException are from memory.",
+    "The upstream tests run GraphQL queries. Here they call the function and a test helper that does what the tests' UpperWiring does. Tests that expect a missing directive or argument to fail do not depend on the function and are left out."
+  ],
+  "workarounds": [
+    {
+      "wanted": "if not math.isfinite(value): raise ...; return value != 0",
+      "wrote": "number = Decimal(value); if not number.is_finite(): raise ...; return number != 0",
+      "why": "math.isfinite converts to float first: math.isfinite(10**400) gives OverflowError: int too large to convert to float, and math.isfinite(Decimal('1E+400')) is False.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

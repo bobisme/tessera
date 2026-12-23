@@ -1,0 +1,69 @@
+{
+  "id": "jwarc-d47a479c",
+  "project": "jwarc",
+  "url": "https://github.com/iipc/jwarc",
+  "function": "CdxRequestEncoder.encodeFormBody",
+  "summary": "Writes a form-encoded request body as the parameters of a CDX index key, or as Base64 if it is not UTF-8.",
+  "cases": 6,
+  "differences": [
+    "Takes the whole body as Bytes and returns the text; the original reads a marked stream and appends to a StringBuilder.",
+    "Character.digit also accepts digits of other scripts and full-width letters after a '%'; the port accepts only 0-9, a-f and A-F.",
+    "The upstream cases call `encode`. The port tests leave out its '__wb_method=POST' prefix and apply its cut-off in the test of the large case.",
+    "Three more cases (percentPlusDecode) are not upstream. They were worked out from the original code, which writes undecodable bytes before the text that precedes them."
+  ],
+  "workarounds": [
+    {
+      "wanted": "bytes.toBase64(input)",
+      "wrote": "base64 and base64Group: chunks of 3, fold to 24 bits, four table lookups, padEnd with '='",
+      "why": "The standard library has no Base64 (only toHex and fromHex).",
+      "cost": "large"
+    },
+    {
+      "wanted": "Err(Utf8Error(at, size)) → the size of the malformed part, or a function that splits Bytes into decoded and malformed parts",
+      "wrote": "malformedLength(wrong: Bytes) → Int, with the UTF-8 ranges for second bytes",
+      "why": "The error holds only the byte offset where the malformed sequence starts, not its length. decodeUtf8Lossy knows the length but does not tell.",
+      "cost": "large"
+    },
+    {
+      "wanted": "Err(Utf8Error(at)) → ...",
+      "wrote": "decoded ← decodeUtf8(parts.rest); match decoded; Err(_) → at ← utf8ErrorOffset(decoded)",
+      "why": "expected a pattern, got 'Utf8Error'",
+      "cost": "small"
+    },
+    {
+      "wanted": "bytes.toHex([byte])",
+      "wrote": "bytes.toHex(bytes.fromSeq([byte]))",
+      "why": "expected Bytes, got Vec Byte 1. A list of number literals is taken as Bytes, but a list holding a Byte variable is not.",
+      "cost": "small"
+    },
+    {
+      "wanted": "a loop until the bytes are used up: decodeParts(rest) calling itself with a shorter slice",
+      "wrote": "getOr(loopFuel(decodePart, length(coded) + 1, seed), \"\")",
+      "why": "Not tried: TYPES.md allows recursion only on a payload, a field, an item or the rest of a list pattern, and a slice of Bytes is none of these. loopFuel needs a count and a fallback that is never used, and the state needs its own type.",
+      "cost": "small"
+    },
+    {
+      "wanted": "map(base64Group, seq.chunks(3, input))",
+      "wrote": "match seq.chunks(3, bytes.toSeq(input)) with an arm Err(_) → \"\" that cannot be reached",
+      "why": "chunks returns a Result even when the width is a positive literal.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:line 42: expected a pattern, got 'Utf8Error'",
+      "cause": "Matched Err(Utf8Error(at)), the form in which TYPES.md writes the value. It is not a constructor that a pattern can name.",
+      "helped": false
+    },
+    {
+      "error": "(wrong result) \"&a%20b%ffA%e2B%98%23%zz%C3%A9~\" instead of \"&a%20b%ffA%e2%98B%23%zz%C3%A9~\" for a+b%41%FF%42%E2%98#%zz%C3%A9~",
+      "cause": "My mistake: I stepped over one malformed byte at a time. The original steps over the whole malformed part, which matters because it writes that part before the text. Found by tracing the original by hand; no upstream test covers it.",
+      "helped": false
+    },
+    {
+      "error": "port.tes:line 46: expected Bytes, got Vec Byte 1",
+      "cause": "Passed [byte] where Bytes were needed. The message names both types but not bytes.fromSeq; I knew that from TYPES.md.",
+      "helped": true
+    }
+  ]
+}

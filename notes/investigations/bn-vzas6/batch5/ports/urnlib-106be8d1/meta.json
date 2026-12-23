@@ -1,0 +1,15 @@
+{
+  "id": "urnlib-106be8d1",
+  "project": "urnlib",
+  "url": "https://github.com/slub/urnlib",
+  "function": "RQF_RFC8141.initialToString (toString)",
+  "summary": "Writes the resolution parameters, query parameters and fragment of a URN as text.",
+  "cases": 2,
+  "differences": [
+    "Parameters appear in insertion order. The original follows the order of the map it is given, and the upstream test expects the order of a Java HashMap, so the test here inserts them in that order.",
+    "The original constructor rejects null arguments; the types rule them out here.",
+    "Upstream tests of the constructor and of equality are left out, because they do not concern this function."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

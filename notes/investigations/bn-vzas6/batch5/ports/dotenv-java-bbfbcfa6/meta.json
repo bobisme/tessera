@@ -1,0 +1,18 @@
+{
+  "id": "bbfbcfa6",
+  "project": "dotenv-java",
+  "url": "https://github.com/cdimascio/dotenv-java/commit/bbfbcfa63e3ab0bb76fbacb51833daec9f6c4fa9",
+  "function": "DotenvParser.parse, with parseLine, normalizeValue and isComment (the fix changed the regular expression they use)",
+  "summary": "Reads the keys and values from the lines of a .env file, with quoted values and trailing comments.",
+  "cases": 2,
+  "differences": [
+    "parse takes the lines as a parameter. The original gets them from a reader and has throwIfMissing for a missing file.",
+    "A malformed line gives Err with the message of the original's DotenvException.",
+    "Where the original throws StringIndexOutOfBoundsException in normalizeValue (a value that is a lone double quote, or one with inner quotes and two or more spaces before a comment), the port stops with a checked slice failure.",
+    "The other upstream tests read other files or merge host environment variables, which is not part of this function, so they were left out."
+  ],
+  "workarounds": [
+    {"wanted": "text.trimWhere(rune ↦ rune ≤ ' ', value)", "wrote": "trim(value: String) → String ← regex.replace(value, \"^[\\\\x00-\\\\x20]+|[\\\\x00-\\\\x20]+$\", \"\")", "why": "std.text can trim only Unicode White_Space, not a chosen set of characters", "cost": "large"}
+  ],
+  "attempts": []
+}

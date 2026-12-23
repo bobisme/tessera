@@ -1,0 +1,17 @@
+{
+  "id": "7c39c547",
+  "project": "EvalEx",
+  "url": "https://github.com/ezylang/EvalEx/commit/7c39c5478a3934ae862aa5d86718d7414ecb3a3c",
+  "function": "Tokenizer.parseNumberLiteral",
+  "summary": "Reads a decimal, scientific or hexadecimal number literal from an expression and rejects an incomplete exponent.",
+  "cases": 20,
+  "differences": [
+    "Takes the text and a 0-based index and returns only the token; the original advances the tokenizer's own position. The caller adds the length of the token.",
+    "The tests call the function at the first non-blank character instead of running the whole tokenizer. The two upstream cases 'e.1' and 'E.1' need the expression evaluator; 'e.1' at index 1 was checked separately.",
+    "A digit outside the Basic Multilingual Plane counts as a digit here; the original sees two surrogates and stops.",
+    "The start column counts code points, the original counts UTF-16 units.",
+    "Same as the original, not a difference: for 'a..1' at index 2 the token is empty. By reading, the original tokenizer would then loop forever."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

@@ -1,0 +1,23 @@
+{
+  "id": "7d81cd9e",
+  "project": "Simple-DSL",
+  "url": "https://github.com/LMAX-Exchange/Simple-DSL/commit/7d81cd9e2951eb4c90243f62d92b4f365a16fbc1",
+  "function": "DslParamsParser.SimpleArgumentProcessor.addValue, with addSingleValue, checkCanAddValue and checkValidValue",
+  "summary": "Adds a given value to those of a DSL parameter, splitting it at a separator if several are allowed and checking it against the allowed values.",
+  "cases": 12,
+  "differences": [
+    "addValue returns the new list of values. The original adds to a list that the caller shares.",
+    "An IllegalArgumentException is an Err with the same message. After one, the original keeps the values added before it.",
+    "An empty separator differs: Java splits \"abc\" into a, b, c, and the port gives an empty value before them. For an empty value the port gives no value and Java one empty one.",
+    "Case is ignored by comparing Unicode lowercase text. equalsIgnoreCase compares single characters in upper and lower case, which differs for a few letters such as ſ and a final Σ.",
+    "The upstream tests parse whole argument lists. The cases here give the values of one parameter to a helper that calls addValue for each. Names of some rows are shortened."
+  ],
+  "workarounds": [
+    {"wanted": "seq.dropLastWhile(piece ↦ piece = \"\", pieces)", "wrote": "reverse(seq.dropWhile(piece ↦ piece = \"\", reverse(pieces)))", "why": "no export 'dropLastWhile' in tessera-std:/0.1.0/1/seq.tes", "cost": "small"},
+    {"wanted": "text.trimWhere(rune ↦ rune ≤ ' ', value)", "wrote": "trim(value: String) → String ← regex.replace(value, \"^[\\\\x00-\\\\x20]+|[\\\\x00-\\\\x20]+$\", \"\")", "why": "std.text can trim only Unicode White_Space, not a chosen set of characters", "cost": "large"},
+    {"wanted": "text.equalIgnoringCase(one, value)", "wrote": "text.lower(one) = text.lower(value)", "why": "std.text has no comparison that ignores case", "cost": "small"}
+  ],
+  "attempts": [
+    {"error": "2:45: no export 'dropLastWhile' in tessera-std:/0.1.0/1/seq.tes", "cause": "Scratch program to confirm that the function is missing.", "helped": true}
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "id": "ConfigMe-7bf10c51",
+  "project": "AuthMe/ConfigMe",
+  "url": "https://github.com/AuthMe/ConfigMe/blob/7bf10c51347958ead6d2d8d11e6077dbc35c980e/src/main/java/ch/jalu/configme/configurationdata/PropertyListBuilder.java",
+  "function": "PropertyListBuilder.add (with create, which its tests use)",
+  "summary": "Adds a property to nested groups by the parts of its dotted path, refusing duplicate, conflicting and malformed paths.",
+  "cases": 11,
+  "differences": [
+    "The builder is a value: add returns the new entries or an error, instead of changing the builder or throwing.",
+    "After an error the entries are unchanged. The original has by then created the groups on the way to the malformed part, so a later add of 'a' after a refused 'a..b' fails there and succeeds here.",
+    "A property has only its path. The original has a value type and a default that this code does not read.",
+    "The error 'Value of unknown type found at' does not exist: the type of an entry admits only a property or a group. Its upstream test (shouldThrowForUnknownInternalEntry) is left out for the same reason."
+  ],
+  "workarounds": [
+    {
+      "wanted": "match parts\n  [last] → ...\n  [name, ..rest] → ...",
+      "wrote": "[] → Ok(entries) as an additional first arm",
+      "why": "Not refused, but forced by coverage: text.splitOn returns at least one piece, and its type Seq String does not say so. The arm can never run.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

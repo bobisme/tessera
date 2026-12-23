@@ -1,0 +1,62 @@
+use std.seq as seq
+## Estimate Delta T, the difference in seconds between Terrestrial Time and
+## Universal Time, for a month from 1 to 12. This is based on Espenak and Meeus,
+## "Five Millennium Canon of Solar Eclipses: -1999 to +3000"
+## (NASA/TP-2006-214141), and updated by Espenak in 2014.
+pub estimate(year: Int, month: Int) → Result Real String ←
+  y ← decimalYear(year, month)
+  match ()
+    _ if y < -500 → Ok(polynomial((y - 1820) ÷ 100, [-20,0,32]))
+    _ if y < 500 → Ok(polynomial(y ÷ 100, [10583.6,-1014.41,33.78311,-5.952053,-0.1798452,0.022174192,0.0090316521]))
+    _ if y < 1600 → Ok(polynomial((y - 1000) ÷ 100, [1574.2,-556.01,71.23472,0.319781,-0.8503463,-0.005050998,0.0083572073]))
+    _ if y < 1700 → Ok(polynomial(y - 1600, [120,-0.9808,-0.01532,1÷7129]))
+    _ if y < 1800 → Ok(polynomial(y - 1700, [8.83,0.1603,-0.0059285,0.00013336,-1÷1174000]))
+    _ if y < 1860 → Ok(polynomial(y - 1800, [13.72,-0.332447,0.0068612,0.0041116,-0.00037436,0.0000121272,-0.0000001699,0.000000000875]))
+    _ if y < 1900 → Ok(polynomial(y - 1860, [7.62,0.5737,-0.251754,0.01680668,-0.0004473624,1÷233174]))
+    _ if y < 1920 → Ok(polynomial(y - 1900, [-2.79,1.494119,-0.0598939,0.0061966,-0.000197]))
+    _ if y < 1941 → Ok(polynomial(y - 1920, [21.20,0.84493,-0.076100,0.0020936]))
+    _ if y < 1961 → Ok(polynomial(y - 1950, [29.07,0.407,-1÷233,1÷2547]))
+    _ if y < 1986 → Ok(polynomial(y - 1975, [45.45,1.067,-1÷260,-1÷718]))
+    _ if y < 2005 → Ok(polynomial(y - 2000, [63.86,0.3345,-0.060374,0.0017275,0.000651814,0.00002373599]))
+    _ if y < 2015 → Ok(polynomial(y - 2005, [64.69,0.2930]))
+    _ if y ≤ 3000 → Ok(polynomial(y - 2015, [67.62,0.3645,0.0039755]))
+    _ → Err("no estimates possible for this time")
+
+decimalYear(year: Int, month: Int) → Real ← year + (month - 0.5) ÷ 12
+
+# The coefficients start with the constant term.
+polynomial(x: Real, coefficients: Seq Real) → Real ←
+  fold((total, coefficient) ↦ total × x + coefficient, 0.0, reverse(coefficients))
+
+# Whether the estimate for January is within `tolerance` of the expected value.
+near(expected: Real, year: Int, tolerance: Real) → Bool ←
+  match estimate(year, 1)
+    Ok(found) → expected - tolerance ≤ found ≤ expected + tolerance
+    Err(_) → false
+
+test near
+  "-400": (17190, -400, 2000) ⇒ true
+  "-300": (14080, -300, 5) ⇒ true
+  "-200": (12790, -200, 5) ⇒ true
+  "300": (7680, 300, 1) ⇒ true
+  "700": (3810, 700, 3) ⇒ true
+  "1500": (200, 1500, 2) ⇒ true
+  "1657": (44, 1657, 4) ⇒ true
+  "1750": (13.7, 1750, 2) ⇒ true
+  "1850": (7, 1850, 1) ⇒ true
+  "1870": (1.04, 1870, 1) ⇒ true
+  "1900": (-3, 1900, 1) ⇒ true
+  "1910": (10.38, 1910, 1) ⇒ true
+  "1930": (24.02, 1930, 1) ⇒ true
+  "1950": (29, 1950, 1) ⇒ true
+  "1975": (45.4761, 1975, 1) ⇒ true
+  "1990": (56.8553, 1990, 1) ⇒ true
+  "2000": (63.8285, 2000, 1) ⇒ true
+  "2005": (64.6876, 2005, 1) ⇒ true
+  "2010": (66.0699, 2010, 1) ⇒ true
+  "2015": (67.6439, 2015, 1) ⇒ true
+  "2020": (69.3612, 2020, 1) ⇒ true
+  "2022": (69.2945, 2022, 2) ⇒ true
+
+
+mainX(xs: Seq (Int, Int), want: Seq Real) → Seq (Int, Real, Real) ← filter(((_, a, b)) ↦ not(b - 0.00000001 ≤ a ≤ b + 0.00000001), map(((i, x)) ↦ (i, getOr(estimate(x.0, x.1), 0.0), want[i]), seq.enumerate(xs)))

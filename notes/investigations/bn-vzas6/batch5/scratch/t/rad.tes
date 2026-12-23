@@ -1,0 +1,4 @@
+use std.math (toRadians)
+main(x: Real) → Real ← toRadians(x)
+test "x"
+  assert main(0.0) = 0.0

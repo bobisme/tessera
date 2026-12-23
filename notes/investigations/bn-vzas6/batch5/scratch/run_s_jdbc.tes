@@ -1,0 +1,15 @@
+## The JDBC URL of a PostgreSQL database. A port or database name that is
+## missing or empty is left out; the slash before the name always stays.
+pub constructUrlFromEndpointPortDatabase(endpoint: String, port: Option String, dbname: Option String) → String ←
+  portPart ← match port
+    None | Some("") → ""
+    Some(number) → f":{number}"
+  f"jdbc:postgresql://{endpoint}{portPart}/{getOr(dbname, "")}"
+
+test constructUrlFromEndpointPortDatabase
+  "constructUrl": ("test-endpoint", Some("1234"), Some("dev")) ⇒ "jdbc:postgresql://test-endpoint:1234/dev"
+  "constructUrlNullPort": ("test-endpoint", None(), Some("dev")) ⇒ "jdbc:postgresql://test-endpoint/dev"
+  "constructUrlNullDatabase": ("test-endpoint", Some("1234"), None()) ⇒ "jdbc:postgresql://test-endpoint:1234/"
+
+
+mainX(xs: Seq (String, Option String, Option String)) → Seq String ← map(((e, p, d)) ↦ constructUrlFromEndpointPortDatabase(e, p, d), xs)

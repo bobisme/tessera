@@ -1,0 +1,7 @@
+use std.url as url
+use std.text as text
+b(h: String, p: String) → String ← url.build(⟨scheme: Some("https") ∥ user: None ∥ host: Some(h) ∥ port: None ∥ path: p ∥ query: None ∥ fragment: None⟩)
+enc(p: String) → String ← text.joinWith("/", map(url.encode, text.splitOn(p, "/")))
+test "u"
+  assert b("my github.com", "/a b%") = "https://my github.com/a b%"
+  assert enc("/a b/ü%") = "/a%20b/%C3%BC%25"

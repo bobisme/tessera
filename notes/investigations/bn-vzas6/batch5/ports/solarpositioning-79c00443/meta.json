@@ -1,0 +1,24 @@
+{
+  "id": "solarpositioning-79c00443",
+  "project": "solarpositioning",
+  "url": "https://github.com/klausbrunner/solarpositioning",
+  "function": "Grena3.calculateSolarPosition",
+  "summary": "Computes the azimuth and zenith angle of the sun for a time and a place.",
+  "cases": 24,
+  "differences": [
+    "The time is a record of UTC fields. The original takes a ZonedDateTime and converts it to UTC; the tests here convert by hand.",
+    "IllegalArgumentException is an Err with the same message.",
+    "The overload without pressure and temperature is left out; pass a pressure of 0.",
+    "Angles are not reduced before taking sines, so results differ in the last digits: 1.5e-9 degrees or less in two inputs compared with the original formulas.",
+    "Where rounding takes a sine above 1, the original returns NaN and this fails."
+  ],
+  "workarounds": [
+    {"wanted": "date: time.ZonedDateTime, with time.toUtc(date).month", "wrote": "type UtcTime ← ⟨year: Int ∥ month: Int ∥ ...⟩, filled in by the caller", "why": "std.time has a Timestamp but no calendar fields and no conversion from a date", "cost": "large"},
+    {"wanted": "math.toRadians(latitude), math.toDegrees(z)", "wrote": "toRadians and toDegrees as local functions", "why": "no export 'toRadians' in std.math", "cost": "large"},
+    {"wanted": "math.remainder(angle, 360.0)", "wrote": "remainder(a: Real, b: Real) → Real ← a - b × truncate(a ÷ b)", "why": "std.math.remainder takes only Int: 'expected Int, got Real'", "cost": "large"},
+    {"wanted": "assertNear(calculateSolarPosition(...)?.azimuth, 291.23, 0.01, 0.0) in a table row", "wrote": "helpers near and within that return Bool, with '⇒ true' in each row", "why": "A table compares only for equality, and a test cannot use ?: 'postfix ? needs an enclosing Result return, got Unit'. A failed row therefore does not show the number.", "cost": "large"}
+  ],
+  "attempts": [
+    {"error": "import 'sqrt' from tessera-std:/0.1.0/1/math/numeric.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'", "cause": "I imported sqrt from std.math although it is built in.", "helped": true}
+  ]
+}

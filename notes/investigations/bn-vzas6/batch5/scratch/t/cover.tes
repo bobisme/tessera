@@ -1,0 +1,6 @@
+use std.text as text
+f(s: String) → String ← match text.splitOn(s, ".")
+  [last] → last
+  [name, ..rest] → name
+test f
+  "a.b" ⇒ "a"

@@ -1,0 +1,25 @@
+{
+  "id": "60ec3bf0",
+  "project": "ensembler",
+  "url": "https://github.com/jitterted/ensembler",
+  "function": "Ensemble.joinAsSpectator",
+  "summary": "Makes a member a spectator of an ensemble and removes them from those who accepted or declined.",
+  "cases": 13,
+  "differences": [
+    "Only the membership part of Ensemble is ported: links, conference details, renaming, duration and status are left out.",
+    "accepted_members and declined_members are frozenset properties instead of streams of an immutable copy.",
+    "spectators is a plain attribute; as in Java, callers get the live set, but here they can also replace it.",
+    "An ensemble without an id shows as 'None' instead of 'null' in error messages.",
+    "MemberId has the default dataclass repr instead of 'MemberId=123'.",
+    "The 13 cases are 9 test methods; the parameterized ones are subtests."
+  ],
+  "workarounds": [
+    {
+      "wanted": "@parameterized(2, 3, 4, 5) def test(self, count)",
+      "wrote": "for count in (2, 3, 4, 5): with self.subTest(count=count): self.setUp(); ...",
+      "why": "unittest has no parameterized tests; setUp runs once per method, not once per subTest",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

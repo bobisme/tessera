@@ -1,0 +1,31 @@
+pub type MemberId ← MemberId(Int)
+
+## The answers of the members. Each member is in at most one of these sets.
+pub type Ensemble ← ⟨membersWhoAccepted: Set MemberId ∥ membersWhoDeclined: Set MemberId ∥ membersAsSpectators: Set MemberId⟩
+
+pub newEnsemble() → Ensemble ←
+  ⟨membersWhoAccepted: setFromItems([]) ∥ membersWhoDeclined: setFromItems([]) ∥ membersAsSpectators: setFromItems([])⟩
+
+## Make a member a spectator, whatever they answered before.
+pub joinAsSpectator(ensemble: Ensemble, memberId: MemberId) → Ensemble ←
+  ⟨
+    membersWhoAccepted: setRemove(memberId, ensemble.membersWhoAccepted) ∥
+    membersWhoDeclined: setRemove(memberId, ensemble.membersWhoDeclined) ∥
+    membersAsSpectators: setInsert(memberId, ensemble.membersAsSpectators)
+  ⟩
+
+test "the ensemble remembers the member who joins as a spectator"
+  ensemble ← joinAsSpectator(newEnsemble(), MemberId(123))
+  assert ensemble.membersAsSpectators = setFromItems([MemberId(123)])
+
+test "an accepted member who joins as a spectator is removed from accepted"
+  accepted ← ⟨newEnsemble() ∥ membersWhoAccepted: setFromItems([MemberId(123)])⟩
+  ensemble ← joinAsSpectator(accepted, MemberId(123))
+  assert ensemble.membersWhoAccepted = setFromItems([])
+  assert ensemble.membersAsSpectators = setFromItems([MemberId(123)])
+
+test "a declined member who joins as a spectator is removed from declined"
+  declined ← ⟨newEnsemble() ∥ membersWhoDeclined: setFromItems([MemberId(123)])⟩
+  ensemble ← joinAsSpectator(declined, MemberId(123))
+  assert ensemble.membersWhoDeclined = setFromItems([])
+  assert ensemble.membersAsSpectators = setFromItems([MemberId(123)])

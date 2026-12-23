@@ -1,0 +1,11 @@
+{
+  "id": "aws-secretsmanager-jdbc-d25e52d6",
+  "project": "aws-secretsmanager-jdbc",
+  "url": "https://github.com/aws/aws-secretsmanager-jdbc",
+  "function": "AWSSecretsManagerPostgreSQLDriver.constructUrlFromEndpointPortDatabase",
+  "summary": "Builds the JDBC URL of a PostgreSQL database from a host and an optional port and database name.",
+  "cases": 3,
+  "differences": ["A missing port or database name is None instead of null.", "The endpoint cannot be null; the original writes the text \"null\" for it."],
+  "workarounds": [],
+  "attempts": []
+}

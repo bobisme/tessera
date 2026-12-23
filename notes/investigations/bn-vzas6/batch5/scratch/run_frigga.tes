@@ -1,0 +1,54 @@
+use std.option (mapSome)
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+## The parts of the appversion tag of an AMI.
+pub type AppVersion ← ⟨packageName: String ∥ version: String ∥ buildJobName: Option String ∥ buildNumber: Option String ∥ commit: Option String⟩
+
+## Split an appversion tag into its parts, or None if it is not one. These are valid:
+## subscriberha-1.0.0-586499
+## subscriberha-1.0.0-586499.h150
+## subscriberha-1.0.0-586499.h150/WE-WAPP-subscriberha/150
+pub parseName(amiName: String) → Option AppVersion ←
+  match mapSome(found ↦ found.groups, regex.find(amiName, appVersionPattern()))
+    Some([Some(packageName),Some(version),Some(first),second,buildJobName,_]) →
+      # Older tags put the commit before the build, which starts with 'h' for Hudson.
+      (build, commit) ← if text.startsWith(first, "h") then (Some(first), second) else (second, Some(first))
+      Some(⟨packageName: packageName ∥ version: version ∥ buildJobName: buildJobName ∥ buildNumber: mapSome(seq.drop(1), build) ∥ commit: commit⟩)
+    _ → None
+
+appVersionPattern() → String ←
+  name ← "[-a-zA-Z0-9._~^]+"
+  word ← "[a-zA-Z0-9_]+"
+  f"^({name})-([0-9.a-zA-Z~]+)-({word})(?:[.]({word}))?(?:~{name})?(?:/({name})/([0-9]+))?$"
+
+test parseName
+  "appName-0.1-9b3bc237.h150" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1" ∥ buildJobName: None() ∥ buildNumber: Some("150") ∥ commit: Some("9b3bc237")⟩)
+  "appName-0.1-9b3bc237.h150" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1" ∥ buildJobName: None() ∥ buildNumber: Some("150") ∥ commit: Some("9b3bc237")⟩)
+  "appName-0.1-h150.9b3bc237~focal" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1" ∥ buildJobName: None() ∥ buildNumber: Some("150") ∥ commit: Some("9b3bc237")⟩)
+  "appName-0.1-h150.9b3bc237~focal/mybuild/150" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1" ∥ buildJobName: Some("mybuild") ∥ buildNumber: Some("150") ∥ commit: Some("9b3bc237")⟩)
+  "appName-0.1b34-9b3bc237.h150" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1b34" ∥ buildJobName: None() ∥ buildNumber: Some("150") ∥ commit: Some("9b3bc237")⟩)
+  "appName-0.1-1630379" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1" ∥ buildJobName: None() ∥ buildNumber: None() ∥ commit: Some("1630379")⟩)
+  "appName-0.1-1" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1" ∥ buildJobName: None() ∥ buildNumber: None() ∥ commit: Some("1")⟩)
+  "appName-0.1-abcd6789" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1" ∥ buildJobName: None() ∥ buildNumber: None() ∥ commit: Some("abcd6789")⟩)
+  "appName-0.1~rc.1-1630379" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1~rc.1" ∥ buildJobName: None() ∥ buildNumber: None() ∥ commit: Some("1630379")⟩)
+  "appName-0.1~dev.1-9b3bc237.h150" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1~dev.1" ∥ buildJobName: None() ∥ buildNumber: Some("150") ∥ commit: Some("9b3bc237")⟩)
+  "appName-0.1~dev.1-h150.9b3bc237~focal" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1~dev.1" ∥ buildJobName: None() ∥ buildNumber: Some("150") ∥ commit: Some("9b3bc237")⟩)
+  "appName-0.1~dev.3.uncommitted-h0.54f3416" ⇒ Some(⟨packageName: "appName" ∥ version: "0.1~dev.3.uncommitted" ∥ buildJobName: None() ∥ buildNumber: Some("0") ∥ commit: Some("54f3416")⟩)
+  "testApp-1.3.0-h196/mybuild/196" ⇒ Some(⟨packageName: "testApp" ∥ version: "1.3.0" ∥ buildJobName: Some("mybuild") ∥ buildNumber: Some("196") ∥ commit: None()⟩)
+  "testApp-1.3.0-h196.9b3bc237/mybuild/196" ⇒ Some(⟨packageName: "testApp" ∥ version: "1.3.0" ∥ buildJobName: Some("mybuild") ∥ buildNumber: Some("196") ∥ commit: Some("9b3bc237")⟩)
+  "testApp-1.3.0~dev.5.uncommitted-h196.9b3bc237/mybuild/196" ⇒ Some(⟨packageName: "testApp" ∥ version: "1.3.0~dev.5.uncommitted" ∥ buildJobName: Some("mybuild") ∥ buildNumber: Some("196") ∥ commit: Some("9b3bc237")⟩)
+  "sub-1.0.0-586499" ⇒ Some(⟨packageName: "sub" ∥ version: "1.0.0" ∥ buildJobName: None() ∥ buildNumber: None() ∥ commit: Some("586499")⟩)
+  "sub-1.0.0-586499.h150" ⇒ Some(⟨packageName: "sub" ∥ version: "1.0.0" ∥ buildJobName: None() ∥ buildNumber: Some("150") ∥ commit: Some("586499")⟩)
+  "sub-1.0.0-586499.h150/WE-WAPP-sub/150" ⇒ Some(⟨packageName: "sub" ∥ version: "1.0.0" ∥ buildJobName: Some("WE-WAPP-sub") ∥ buildNumber: Some("150") ∥ commit: Some("586499")⟩)
+  "sub-1.0.0b4-586499.h150/WE-WAPP-sub/150" ⇒ Some(⟨packageName: "sub" ∥ version: "1.0.0b4" ∥ buildJobName: Some("WE-WAPP-sub") ∥ buildNumber: Some("150") ∥ commit: Some("586499")⟩)
+  "sub-1.0.0b3-586499.h150" ⇒ Some(⟨packageName: "sub" ∥ version: "1.0.0b3" ∥ buildJobName: None() ∥ buildNumber: Some("150") ∥ commit: Some("586499")⟩)
+  "sub-1.0.0B3-586499.h150" ⇒ Some(⟨packageName: "sub" ∥ version: "1.0.0B3" ∥ buildJobName: None() ∥ buildNumber: Some("150") ∥ commit: Some("586499")⟩)
+  "sub-1.2~rc.2-h78.67ee1291/WE-WAPP-sub.nxt/78" ⇒ Some(⟨packageName: "sub" ∥ version: "1.2~rc.2" ∥ buildJobName: Some("WE-WAPP-sub.nxt") ∥ buildNumber: Some("78") ∥ commit: Some("67ee1291")⟩)
+  "sub-1.2-h78.67ee1291/WE-WAPP-sub.nxt/78" ⇒ Some(⟨packageName: "sub" ∥ version: "1.2" ∥ buildJobName: Some("WE-WAPP-sub.nxt") ∥ buildNumber: Some("78") ∥ commit: Some("67ee1291")⟩)
+  "my-app-0.0.1~snapshot.202009092025-h108.2258259" ⇒ Some(⟨packageName: "my-app" ∥ version: "0.0.1~snapshot.202009092025" ∥ buildJobName: None() ∥ buildNumber: Some("108") ∥ commit: Some("2258259")⟩)
+  "my-app-0.0.1~snapshot.202009092025-h108.2258259/MY-J-JOB/108" ⇒ Some(⟨packageName: "my-app" ∥ version: "0.0.1~snapshot.202009092025" ∥ buildJobName: Some("MY-J-JOB") ∥ buildNumber: Some("108") ∥ commit: Some("2258259")⟩)
+
+
+mainX(xs: Seq String) → Seq (Option AppVersion) ← map(parseName, xs)

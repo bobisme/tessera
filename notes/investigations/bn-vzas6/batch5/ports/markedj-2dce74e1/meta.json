@@ -1,0 +1,28 @@
+{
+  "id": "markedj-2dce74e1",
+  "project": "markedj",
+  "url": "https://github.com/gitbucket/markedj",
+  "function": "Grammer.INLINE_BR with FindFirstRule.exec",
+  "summary": "Recognizes a Markdown hard line break at the start of a text and returns the matched text and its group.",
+  "cases": 4,
+  "differences": [
+    "The fix changed the pattern of one rule, not a method. The port is that rule applied by FindFirstRule.exec, as one function `br`.",
+    "Upstream tests the rule only through the whole Markdown converter. The first two cases are what the rule receives in those tests; the other two are my own.",
+    "The original returns an empty list if the regular expression engine overflows the stack. That cannot happen here."
+  ],
+  "workarounds": [
+    {
+      "wanted": "regex.find(src, \"^( {2,}|\\\\\\\\)\\\\n(?!\\\\s*$)\")",
+      "wrote": "regex.find(src, \"^( {2,}|\\\\\\\\)\\\\n\") with a guard not(isRestBlank(slice(length(found.text), length(src), src)))",
+      "why": "look-around, including look-ahead and look-behind, is not supported",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "invalid regular expression \"^( {2,}|\\\\\\\\)\\\\n(?!\\\\s*$)\": look-around, including look-ahead and look-behind, is not supported",
+      "cause": "Tried the original pattern first, although GUIDE.md says that lookahead is missing. `check` passed the file: a pattern written as a literal is checked only when it is used.",
+      "helped": true
+    }
+  ]
+}

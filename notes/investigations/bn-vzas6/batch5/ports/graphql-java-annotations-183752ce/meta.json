@@ -1,0 +1,16 @@
+{
+  "id": "183752ce",
+  "project": "graphql-java-annotations",
+  "url": "https://github.com/Enigmatis/graphql-java-annotations/commit/183752ce8b9ab64dfd43b0679336b28faf7c03b9",
+  "function": "DirectivesBuilder.castToBoolean",
+  "summary": "Turns the value of a directive argument (Boolean, text or number) into a Boolean, or nothing if it has no such meaning.",
+  "cases": 8,
+  "differences": [
+    "The parameter is a variant with five cases instead of any Java object. BigInteger and BigDecimal values outside Int and Real have no case.",
+    "null as a result is None.",
+    "The original fails with an assertion for NaN and infinite numbers. A Tessera Real cannot hold them.",
+    "Upstream tests reach the function only through a whole GraphQL schema. The first four cases use the argument text of those tests; the other four are ordinary examples written for this port."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

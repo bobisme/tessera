@@ -1,0 +1,4 @@
+use std.math as math
+main(x: Real) → Real ← x % 360.0
+test "x"
+  assert main(370.0) = 10.0

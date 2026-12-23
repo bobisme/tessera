@@ -1,0 +1,25 @@
+{
+  "id": "d47a479c",
+  "project": "jwarc",
+  "url": "https://github.com/iipc/jwarc/commit/d47a479c9025ee8fa9fe7e494b33df5b48d802c7",
+  "function": "CdxRequestEncoder.encodeFormBody",
+  "summary": "Turns the body of a form request into the query part of a CDX key, or into Base64 if it is not UTF-8.",
+  "cases": 5,
+  "differences": [
+    "Returns the text; the original appends it to a StringBuilder.",
+    "The binary form takes the first 4096 of the bytes already read; the original resets the stream and reads again. The result is the same, but the stream ends at another position.",
+    "Expects a stream whose read(n) returns fewer than n bytes only at the end, such as BufferedReader or BytesIO; the original loops, so it also accepts streams with short reads.",
+    "Percent escapes accept only ASCII hex digits; Java's Character.digit also accepts other Unicode digits and full-width letters.",
+    "Of the 12 upstream cases, the 5 with a form body are ported; the others test the JSON and binary encoders.",
+    "Same as the original, not a difference: in a run of escapes, malformed bytes come out before the valid text that precedes them ('%41%FF' gives '%ffA'). This looks like a bug upstream."
+  ],
+  "workarounds": [
+    {
+      "wanted": "unquote_plus(text, errors=\"percentescape\")",
+      "wrote": "re.sub over runs of escapes, with a function decode_utf8_or_escape that loops over UnicodeDecodeError.start and .end",
+      "why": "No built-in error handler of bytes.decode keeps malformed bytes as %xx; the nearest, 'backslashreplace', gives \\xff. codecs.register_error could add one, also as a function and in global state, and it could not reproduce the output order of the original.",
+      "cost": "large"
+    }
+  ],
+  "attempts": []
+}

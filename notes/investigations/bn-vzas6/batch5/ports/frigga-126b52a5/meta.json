@@ -1,0 +1,11 @@
+{
+  "id": "frigga-126b52a5",
+  "project": "frigga",
+  "url": "https://github.com/Netflix/frigga",
+  "function": "AppVersion.parseName",
+  "summary": "Splits the appversion tag of a machine image into package, version, build and commit.",
+  "cases": 25,
+  "differences": ["The tag cannot be null; the original returns null for null.", "The result is an Option of a record with Option fields instead of an object with null fields."],
+  "workarounds": [],
+  "attempts": []
+}

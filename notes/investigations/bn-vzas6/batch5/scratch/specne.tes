@@ -1,0 +1,10 @@
+f(xs: Seq Int) → Int
+  spec
+    requires length(xs) > 0
+  ←
+    match xs
+      [last] → last
+      [name,..rest] → name
+
+test f
+  [1,2] ⇒ 1

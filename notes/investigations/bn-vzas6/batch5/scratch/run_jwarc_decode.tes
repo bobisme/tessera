@@ -1,0 +1,100 @@
+use std.bits (bitAnd, shiftRight)
+use std.bytes as bytes
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+use std.url as url
+
+queryStringLimit() → Int ← 4096
+
+## The parameters that stand for a form body in a CDX index key, after a "&".
+## Only the start of the body counts: three times the limit, in case all of it is
+## percent-encoded. A body that is not UTF-8 is written as binary data.
+encodeFormBody(body: Bytes) → String ←
+  match decodeUtf8(seq.take(3 × queryStringLimit(), body))
+    Ok(decoded) → f"&{percentEncodeNonPercent(percentPlusDecode(decoded))}"
+    Err(_) → encodeBinaryBody(body)
+
+encodeBinaryBody(body: Bytes) → String ← f"&__wb_post_data={base64(seq.take(queryStringLimit(), body))}"
+
+## Encode "#", white space, control characters and everything outside ASCII. A "%"
+## stays as it is.
+percentEncodeNonPercent(value: String) → String ← regex.replaceWith(value, "[^!-~]|#", found ↦ url.encode(found.text))
+
+## Decode "+" and "%20" and the like. An incomplete "%" stays as it is.
+percentPlusDecode(value: String) → String ←
+  regex.replaceWith(text.replaceAll(value, "+", " "), "(?:%[0-9A-Fa-f]{2})+", found ↦ decodeEscapes(found.text))
+
+decodeEscapes(escapes: String) → String ←
+  match bytes.fromHex(text.replaceAll(escapes, "%", ""))
+    Some(coded) → decodeParts(coded)
+    None → escapes
+
+type Parts ← ⟨rest: Bytes ∥ done: String⟩
+
+## Decode UTF-8, and write bytes that do not form a character as "%e2%98".
+decodeParts(coded: Bytes) → String ←
+  getOr(loopFuel(decodePart, length(coded) + 1, ⟨rest: coded ∥ done: ""⟩), "")
+
+# The original writes wrong bytes before the characters that precede them, not after.
+decodePart(parts: Parts) → Transition Parts String ←
+  decoded ← decodeUtf8(parts.rest)
+  match decoded
+    Ok(last) → Stop(f"{parts.done}{last}")
+    Err(_) →
+      at ← utf8ErrorOffset(decoded)
+      end ← at + malformedLength(slice(at, length(parts.rest), parts.rest))
+      wrong ← text.joinWith("", map(byte ↦ f"%{bytes.toHex(bytes.fromSeq([byte]))}", bytes.toSeq(slice(at, end, parts.rest))))
+      before ← decodeUtf8Lossy(slice(0, at, parts.rest))
+      Continue(⟨rest: slice(end, length(parts.rest), parts.rest) ∥ done: f"{parts.done}{wrong}{before}"⟩)
+
+## How many bytes Java's decoder skips at the start of `wrong`: a first byte with
+## those after it that could have continued the character. A surrogate counts as three.
+malformedLength(wrong: Bytes) → Int ←
+  next ← map(toInt, bytes.toSeq(seq.take(2, seq.drop(1, wrong))))
+  (low, high) ← match toInt(wrong[0])
+    0xe0 → (0xa0, 0xbf)
+    0xf0 → (0x90, 0xbf)
+    0xf4 → (0x80, 0x8f)
+    0xe1 .. 0xef | 0xf1 .. 0xf3 → (0x80, 0xbf)
+    _ → (1, 0)
+  match next
+    [second,third] if low ≤ second ≤ high and 0x80 ≤ third ≤ 0xbf → 3
+    [second,..] if low ≤ second ≤ high → 2
+    _ → 1
+
+base64(input: Bytes) → String ←
+  match seq.chunks(3, bytes.toSeq(input))
+    Ok(groups) → text.joinWith("", map(base64Group, groups))
+    Err(_) → ""
+
+# One to three bytes give two to four digits, filled up with "=".
+base64Group(group: Seq Byte) → String ←
+  bits ← fold((total, byte) ↦ total × 256 + toInt(byte), 0, seq.append(group, seq.repeat(3 - length(group), toByte(0))))
+  alphabet ← "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  digits ← map(shift ↦ alphabet[bitAnd(shiftRight(bits,shift),63)], [18,12,6,0])
+  text.padEnd(fromRunes(seq.take(length(group) + 1, digits)), 4, '=')
+
+test encodeBinaryBody
+  "case 0": encodeUtf8("foo=bar&dir=%2Fbaz") ⇒ "&__wb_post_data=Zm9vPWJhciZkaXI9JTJGYmF6"
+
+test encodeFormBody
+  "case 1": encodeUtf8("foo=bar&dir=%2Fbaz") ⇒ "&foo=bar&dir=/baz"
+  "case 2": [0xff] ⇒ "&__wb_post_data=/w=="
+  "case 3": encodeUtf8("snowman=☃") ⇒ "&snowman=%E2%98%83"
+  "case 10": encodeUtf8("x=%2") ⇒ "&x=%2"
+
+# Not upstream: worked out from the original code.
+test percentPlusDecode
+  "wrong bytes come before the text": "%41%FF%42%E2%98" ⇒ "%ffA%e2%98B"
+  "a surrogate, then text": "%43%ED%A0%80%44" ⇒ "%ed%a0%80CD"
+  "too short, then text": "x%F0%90%80y" ⇒ "x%f0%90%80y"
+
+test "large case"
+  body ← text.joinWith("", map(i ↦ f"a=%2F%2F%2F%2F%2F%2F%2F%2F{i}&", seq.range(0, 4000)))
+  expected ← text.joinWith("", map(i ↦ f"a=////////{i}&", seq.range(0, 4000)))
+  # `encode` cuts the result off here, and puts "__wb_method=POST" before it.
+  assert slice(0, 4097, encodeFormBody(encodeUtf8(body))) = f"&{slice(0, 4096, expected)}"
+
+
+mainX(xs: Seq String, want: Seq String) → Seq (Int, String, String) ← filter(((_, a, b)) ↦ a ≠ b, map(((i, x)) ↦ (i, percentPlusDecode(x), want[i]), seq.enumerate(xs)))

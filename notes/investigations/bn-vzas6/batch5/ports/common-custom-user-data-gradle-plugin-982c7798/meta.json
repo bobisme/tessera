@@ -1,0 +1,19 @@
+{
+  "id": "common-custom-user-data-gradle-plugin-982c7798",
+  "project": "common-custom-user-data-gradle-plugin",
+  "url": "https://github.com/gradle/common-custom-user-data-gradle-plugin",
+  "function": "Utils.toWebRepoUri",
+  "summary": "Turns a git, ssh or https address of a GitHub or GitLab repository into the https address of its web page.",
+  "cases": 18,
+  "differences": [
+    "The result is the text of the address, not a java.net.URI.",
+    "The rules of java.net.URI are rewritten as a pattern, from knowledge of that class and not from its source. A host that is a single label of digits is refused; the original may accept it. An IPv6 host is refused.",
+    "A dot in a Rust pattern matches every character but a line feed; in Java it also excludes \\r, U+0085, U+2028 and U+2029."
+  ],
+  "workarounds": [
+    {"wanted": "url.build(⟨scheme: Some(\"https\") ∥ host: Some(host) ∥ path: path ∥ ...⟩), with escaping and validation", "wrote": "toUri and serverUriPattern, a pattern of 8 lines for a valid address", "why": "std.url.build escapes nothing, and std.url.parse documents that it does not test whether the address is valid", "cost": "large"},
+    {"wanted": "url.encodePath(path)", "wrote": "quotePath, regex.replaceWith with a class of characters and url.encode on each match", "why": "std.url.encode also escapes '/' and has no way to keep other characters", "cost": "large"},
+    {"wanted": "r\"(.*?)(?:\\.git)?$\"", "wrote": "\"(.*?)(?:\\\\.git)?$\"", "why": "There are no raw strings: 'unknown escape; use \\\\, \\\", \\', \\n, \\r, \\t or \\u{…} (edition 1)'", "cost": "small"}
+  ],
+  "attempts": []
+}

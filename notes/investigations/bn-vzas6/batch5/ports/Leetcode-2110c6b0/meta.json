@@ -1,0 +1,16 @@
+{
+  "id": "Leetcode-2110c6b0",
+  "project": "fishercoder1534/Leetcode",
+  "url": "https://github.com/fishercoder1534/Leetcode/blob/2110c6b023b7c5623b2603dae9979201f2b2c3ac/src/main/java/com/fishercoder/solutions/_235.java",
+  "function": "_235.Solution1.lowestCommonAncestor",
+  "summary": "Finds the lowest node of a binary search tree that has two given nodes below it or is one of them.",
+  "cases": 3,
+  "differences": [
+    "p and q cannot be missing. In the original a null p or q fails with a NullPointerException, unless the root is null or is the same object as the other one.",
+    "The original first tests whether p or q is the root object itself. That test is left out: then neither comparison of values holds, and the root is returned anyway.",
+    "Values are 64 bits, not 32. They are only compared.",
+    "The trees in the tests are written as nodes, not built from a list of levels."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

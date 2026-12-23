@@ -1,0 +1,6 @@
+- `JSONata4Java-1485a41c`: `OrderByOperator.orderBy`
+- `Simple-DSL-7d81cd9e`: `DslParamsParser.SimpleArgumentProcessor.addValue, with addSingleValue, checkCanAddValue and checkValidValue`
+- `adr-j-7fe616c5`: `highestIndex (CommandNew.java), with wellFormedADR and toInt`
+- `dotenv-java-bbfbcfa6`: `DotenvParser.parse, with parseLine, normalizeValue and isComment (the fix changed the regular expression they use)`
+- `graphql-java-annotations-183752ce`: `DirectivesBuilder.castToBoolean`
+- `java-solutions-8d81307e`: `OnlineStockSpan.calculateSpans`

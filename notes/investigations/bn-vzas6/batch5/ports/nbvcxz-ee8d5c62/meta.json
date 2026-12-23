@@ -1,0 +1,13 @@
+{
+  "id": "nbvcxz-ee8d5c62",
+  "project": "GoSimpleLLC/nbvcxz",
+  "url": "https://github.com/GoSimpleLLC/nbvcxz/blob/ee8d5c62f4fbba1b975a1e8675abb5dff3ef4cb6/src/main/java/me/gosimple/nbvcxz/resources/ConfigurationBuilder.java",
+  "function": "ConfigurationBuilder.getDefaultMaxLength",
+  "summary": "Returns the default limit on the length of a password, 256; it is a constant, so this port says almost nothing about the language.",
+  "cases": 1,
+  "differences": [
+    "The one case is mine, from the documentation. No upstream test calls this function directly, and a function without parameters has only one example, not three."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

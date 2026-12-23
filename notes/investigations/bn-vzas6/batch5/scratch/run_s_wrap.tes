@@ -1,0 +1,28 @@
+use std.collections as collections
+
+## How to wrap a text. A line may be at most `maxWidth` wide.
+pub type Builder ← ⟨text: String ∥ maxWidth: Real ∥ extraWordChars: Set Rune ∥ newLine: String ∥ insertHyphens: Bool ∥ breakWords: Bool⟩
+
+## Wrap `text` at 80 characters.
+pub from(text: String) → Builder ←
+  ⟨text: text ∥ maxWidth: 80.0 ∥ extraWordChars: toSet("\"'‘’“”?./!,;:_") ∥ newLine: "\n" ∥ insertHyphens: true ∥ breakWords: true⟩
+
+toSet(chars: String) → Set Rune ← setFromItems(toRunes(chars))
+
+## Treat these characters like letters when looking for the ends of words, in
+## addition to those that already are.
+pub includeExtraWordChars(builder: Builder, includeWordChars: String) → Builder ←
+  ⟨builder ∥ extraWordChars: collections.setUnion(builder.extraWordChars, toSet(includeWordChars))⟩
+
+# Upstream looks at the wrapped text; these look at the set that decides it.
+test "include word chars"
+  builder ← ⟨from("abc") ∥ extraWordChars: toSet("")⟩
+  assert includeExtraWordChars(builder, "abc").extraWordChars = setFromItems(['a','b','c'])
+
+test "statelessness"
+  assert not(containsKey('-', from("hello super-cool").extraWordChars))
+  assert containsKey('-', includeExtraWordChars(from("hello super-cool"), "-").extraWordChars)
+  assert not(containsKey('-', from("hello super-cool").extraWordChars))
+
+
+mainX(s: String) → Set Rune ← collections.setDifference(includeExtraWordChars(from("x"), s).extraWordChars, from("").extraWordChars)

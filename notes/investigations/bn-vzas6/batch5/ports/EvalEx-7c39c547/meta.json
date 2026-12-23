@@ -1,0 +1,24 @@
+{
+  "id": "EvalEx-7c39c547",
+  "project": "EvalEx",
+  "url": "https://github.com/ezylang/EvalEx",
+  "function": "Tokenizer.parseNumberLiteral",
+  "summary": "Reads the decimal, scientific or hexadecimal number that starts at a column of an expression.",
+  "cases": 25,
+  "differences": [
+    "Takes the expression and a column; the original reads and moves the position of the tokenizer. The next column follows from the start and the length of the token.",
+    "Token has no type field, because this function only makes NUMBER_LITERAL tokens.",
+    "Character.isDigit accepts digits of every script; the port accepts 0 to 9.",
+    "Columns count Unicode scalars, not UTF-16 units.",
+    "The upstream tests run the whole tokenizer. The tests here use a small helper that skips blanks, and compare the first token. The last of the 26 upstream cases (\"2Ex\") is beyond the limit of 25."
+  ],
+  "workarounds": [
+    {
+      "wanted": "a takeWhile or text.span whose test also sees the previous rune",
+      "wrote": "seq.countWhile(at ↦ isNumberChar(seq.get(at - 1, runes), runes[at]), seq.range(start, length(runes)))",
+      "why": "text.span and seq.takeWhile pass only the current item, so I counted over offsets.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

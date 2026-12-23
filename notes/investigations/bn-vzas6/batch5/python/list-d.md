@@ -1,0 +1,6 @@
+- `aws-secretsmanager-jdbc-d25e52d6`: `AWSSecretsManagerPostgreSQLDriver.constructUrlFromEndpointPortDatabase`
+- `cbor-java-cabd70d0`: `SpecialType.ofByte`
+- `common-custom-user-data-gradle-plugin-982c7798`: `Utils.toWebRepoUri`
+- `frigga-126b52a5`: `AppVersion.parseName`
+- `solarpositioning-4d35aecb`: `DeltaT.estimate`
+- `solarpositioning-79c00443`: `Grena3.calculateSolarPosition`

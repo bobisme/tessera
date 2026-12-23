@@ -1,0 +1,31 @@
+{
+  "id": "e59eedf0",
+  "project": "word-wrap",
+  "url": "https://github.com/davidmoten/word-wrap",
+  "function": "WordWrap.Builder.includeExtraWordChars",
+  "summary": "Adds characters that count as part of a word when wrapping text, without changing the default set shared by all builders.",
+  "cases": 25,
+  "differences": [
+    "Reads a string and returns a string only: readers, files, writers, line consumers and wrapToList are left out.",
+    "The set of extra characters is immutable, so the fix's copy on write is not needed. A set given to extra_word_chars is copied; Java keeps it, and include and exclude change the caller's set.",
+    "Works on code points instead of UTF-16 units: a letter outside the BMP counts as one letter of width 1, where Java sees two characters that are not letters.",
+    "The string width function gets a str, and may be called one more time for a long word.",
+    "Which characters are letters depends on the Unicode version of Python or Java.",
+    "Only 2 upstream tests call the function. The 25 cases are the first 19 wrapping tests in file order and the 6 tests of extra word characters."
+  ],
+  "workarounds": [
+    {
+      "wanted": "def from(text: str) -> Builder",
+      "wrote": "def from_text(text: str) -> Builder",
+      "why": "from is a keyword. A separate probe gives only 'SyntaxError: invalid syntax', which does not say so.",
+      "cost": "small"
+    },
+    {
+      "wanted": "s.rstrip(), s.lstrip() and s.isspace(), without the no-break spaces",
+      "wrote": "WHITESPACE = \"\\t\\n\\v\\f\\r\\x1c...\\u3000\"; s.rstrip(WHITESPACE); not s.strip(WHITESPACE)",
+      "why": "str methods treat U+00A0, U+2007, U+202F and U+0085 as whitespace, and the library has no set of whitespace where a line may break. string.whitespace is ASCII only.",
+      "cost": "large"
+    }
+  ],
+  "attempts": []
+}

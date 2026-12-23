@@ -1,0 +1,34 @@
+use std.collections as collections
+
+## Comment lines by the path that they belong to.
+pub type Comments ← Map String (Seq String)
+
+## Set the lines for a path. If it already has some, they are replaced and the
+## outcome is an error. An entry "\n" is an empty line without a comment marker.
+pub setComment(comments: Comments, path: String, commentLines: Seq String) → ⟨comments: Comments ∥ outcome: Result Unit String⟩ ←
+  outcome ← if containsKey(path, comments) then Err(f"Comment lines already exists for the path '{path}'") else Ok(())
+  ⟨comments: mapInsert(path, commentLines, comments) ∥ outcome: outcome⟩
+
+test "should throw for existing path"
+  conf ← setComment(mapFromEntries([]), "config.me", ["Old","Comments","1","2","3"])
+  again ← setComment(conf.comments, "config.me", ["New Comment"])
+  assert conf.outcome = Ok(())
+  assert again.outcome = Err("Comment lines already exists for the path 'config.me'")
+  assert again.comments = mapFromEntries([("config.me",["New Comment"])])
+
+test "should override existing comment"
+  first ← setComment(mapFromEntries([]), "com.acme", ["Acme comment test"])
+  second ← setComment(first.comments, "other.path", ["Some other","path I am","adding"])
+  third ← setComment(second.comments, "com.acme", ["Acme new comment","1, 2, 3"])
+  assert third.outcome = Err("Comment lines already exists for the path 'com.acme'")
+  assert third.comments = mapFromEntries([("com.acme",["Acme new comment","1, 2, 3"]),("other.path",["Some other","path I am","adding"])])
+
+test "should preserve comments from input map"
+  original ← mapFromEntries([("one",["one","1"]),("two",["two","2"])])
+  conf ← setComment(original, "three", ["three","3"])
+  assert conf.outcome = Ok(())
+  assert collections.keysOf(conf.comments) = ["one","two","three"]
+  assert mapGet("two", conf.comments) = ["two","2"]
+
+
+mainX(n: Int) → ⟨comments: Comments ∥ outcome: Result Unit String⟩ ← setComment(setComment(mapFromEntries([]), "a", []).comments, "a", ["x"])

@@ -1,0 +1,4 @@
+use std.seq as seq
+main(xs: Seq Int) → Seq (Seq Int) ← getOr(seq.chunks(3, xs), [])
+test main
+  [1,2,3,4] ⇒ [[1,2,3],[4]]

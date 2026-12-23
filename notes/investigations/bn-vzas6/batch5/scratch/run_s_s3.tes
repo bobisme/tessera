@@ -1,0 +1,12 @@
+type S3Path ← ⟨bucketName: String ∥ path: String⟩
+
+## The root directories of the file system of a bucket. There is always one.
+getRootDirectories(bucketName: String) → Seq S3Path ← [⟨bucketName:bucketName∥path:"/"⟩]
+
+test "getRootDirectories"
+  rootDirectories ← getRootDirectories("mybucket")
+  assert length(rootDirectories) = 1
+  assert rootDirectories[0].path = "/"
+
+
+mainX(s: String) → Seq S3Path ← getRootDirectories(s)

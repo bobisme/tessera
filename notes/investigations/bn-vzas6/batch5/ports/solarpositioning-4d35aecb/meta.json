@@ -1,0 +1,18 @@
+{
+  "id": "solarpositioning-4d35aecb",
+  "project": "solarpositioning",
+  "url": "https://github.com/klausbrunner/solarpositioning",
+  "function": "DeltaT.estimate",
+  "summary": "Estimates the difference between Terrestrial Time and Universal Time for a month, with one polynomial per era.",
+  "cases": 22,
+  "differences": [
+    "It takes a year and a month instead of a LocalDate, whose day the original ignores. An invalid month is not refused.",
+    "IllegalArgumentException is an Err with the same message.",
+    "Polynomials are evaluated from the highest power down instead of with pow, so the last digit can differ."
+  ],
+  "workarounds": [
+    {"wanted": "forDate: time.Date", "wrote": "year: Int, month: Int", "why": "std.time has no calendar date", "cost": "small"},
+    {"wanted": "assertNear(estimate(-400, 1)?, 17190, 2000, 0) in a table row", "wrote": "a helper near that returns Bool, with '⇒ true' in each row", "why": "A table compares only for equality, and a test cannot use ?: 'postfix ? needs an enclosing Result return, got Unit'. A failed row therefore does not show the number.", "cost": "large"}
+  ],
+  "attempts": []
+}

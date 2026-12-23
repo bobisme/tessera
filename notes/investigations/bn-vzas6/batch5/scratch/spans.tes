@@ -1,0 +1,18 @@
+use std.seq as seq
+
+pub calculateSpans(prices: Seq Int) → Seq Int
+  spec
+    requires length(prices) > 0
+  ←
+    addDay ← ((spans, higher), (day, price)) ↦
+      left ← seq.dropWhile(earlier ↦ prices[earlier] < price, higher)
+      span ← match left
+        [previous,..] → day - previous
+        [] → day + 1
+      (seq.append(spans, [span]), seq.append([day], left))
+    (spans, _) ← fold(addDay, ([], []), seq.enumerate(prices))
+    spans
+
+test calculateSpans
+  [100,80,60,70,60,75,85] ⇒ [1,1,1,2,1,4,6]
+  [100,60,70,65,80,85,200] ⇒ [1,1,2,1,4,5,7]

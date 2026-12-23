@@ -1,0 +1,40 @@
+use std.seq as seq
+use std.bits (bitAnd)
+
+pub type SpecialType ←
+  | SimpleValue
+  | SimpleValueNextByte
+  | Ieee754HalfPrecisionFloat
+  | Ieee754SinglePrecisionFloat
+  | Ieee754DoublePrecisionFloat
+  | Break
+
+## The kind of a CBOR item of major type 7, from the low five bits of its first byte.
+pub ofByte(b: Int) → Result SpecialType String ← match bitAnd(b, 31)
+  24 → Ok(SimpleValueNextByte)
+  25 → Ok(Ieee754HalfPrecisionFloat)
+  26 → Ok(Ieee754SinglePrecisionFloat)
+  27 → Ok(Ieee754DoublePrecisionFloat)
+  28 .. 30 → Err(f"Not implemented special type {b}")
+  31 → Ok(Break)
+  _ → Ok(SimpleValue)
+
+test ofByte
+  "shouldDetectUnallocated28": 28 ⇒ Err("Not implemented special type 28")
+  "shouldDetectUnallocated29": 29 ⇒ Err("Not implemented special type 29")
+  "shouldDetectUnallocated30": 30 ⇒ Err("Not implemented special type 30")
+
+
+show(x: Int) → String ←
+  match ofByte(x)
+    Ok(k) → match k
+      SimpleValue → "simplevalue"
+      SimpleValueNextByte → "simplevaluenextbyte"
+      Ieee754HalfPrecisionFloat → "ieee754halfprecisionfloat"
+      Ieee754SinglePrecisionFloat → "ieee754singleprecisionfloat"
+      Ieee754DoublePrecisionFloat → "ieee754doubleprecisionfloat"
+      Break → "break"
+    Err(e) → e
+
+
+mainX(xs: Seq (Int), want: Seq String) → Seq (Int, String, String) ← filter(((_, a, b)) ↦ a ≠ b, map(((i, x)) ↦ (i, show(x), want[i]), seq.enumerate(xs)))

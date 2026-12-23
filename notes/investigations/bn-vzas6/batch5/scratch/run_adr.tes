@@ -1,0 +1,25 @@
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+## The highest index of the ADRs among the file names of the ADR directory, or
+## 0 if there are none.
+pub highestIndex(names: Seq String) → Int ←
+  getOr(seq.max(map(toInt, filter(wellFormedADR, names))), 0)
+
+## Whether a file name has the form `dddd-*`, where `d` is a digit.
+wellFormedADR(name: String) → Bool ← regex.matches(name, "^[0-9]{4}-")
+
+# The name must be well formed.
+toInt(name: String) → Int ← getOr(text.parseInt(slice(0, 4, name)), 0)
+
+initialized() → Seq String ← ["0001-record-architecture-decisions.md"]
+
+test highestIndex
+  "testSimpleCommand": initialized() ⇒ 1
+  "testManyADRs": seq.append(initialized(), ["0002-another-test-architecture-decision.md","0003-yet-another-test-architecture-decision.md","0004-and-still-the-adrs-come.md","0005-to-be-superseded.md","0006-some-functional-name.md","0007-something-to-link-to.md","0008-a-very-important-decision.md"]) ⇒ 8
+  "testOtherFilesInADRDirectory, first": seq.append(initialized(), ["0002-test-architecture-decision-1.md","0003-test-architecture-decision-2.md","other_doc.md"]) ⇒ 3
+  "testOtherFilesInADRDirectory, second": seq.append(initialized(), ["0002-test-architecture-decision-1.md","0003-test-architecture-decision-2.md","other_doc.md","0004-new-decision.md","images"]) ⇒ 4
+
+
+mainX(xs: Seq String) → Int ← highestIndex(xs)

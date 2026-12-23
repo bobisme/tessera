@@ -1,0 +1,12 @@
+pub type TreeNode ← TreeNode(⟨left: Option TreeNode ∥ val: Int ∥ right: Option TreeNode⟩)
+
+pub lca(root: Option TreeNode, p: TreeNode, q: TreeNode) → Option TreeNode ←
+  match (root, p, q)
+    (Some(TreeNode(node)), TreeNode(a), TreeNode(b)) if node.val > a.val and node.val > b.val → lca(node.left, p, q)
+    (Some(TreeNode(node)), TreeNode(a), TreeNode(b)) if node.val < a.val and node.val < b.val → lca(node.right, p, q)
+    _ → root
+
+leaf(v: Int) → TreeNode ← TreeNode(⟨left: None() ∥ val: v ∥ right: None()⟩)
+test lca
+  Some(TreeNode(⟨left: Some(leaf(1)) ∥ val: 2 ∥ right: Some(leaf(3))⟩)), leaf(1), leaf(1) ⇒ Some(leaf(1))
+  Some(TreeNode(⟨left: Some(leaf(1)) ∥ val: 2 ∥ right: Some(leaf(3))⟩)), leaf(1), leaf(3) ⇒ Some(TreeNode(⟨left: Some(leaf(1)) ∥ val: 2 ∥ right: Some(leaf(3))⟩))

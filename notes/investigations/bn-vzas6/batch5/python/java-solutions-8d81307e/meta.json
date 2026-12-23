@@ -1,0 +1,13 @@
+{
+  "id": "8d81307e",
+  "project": "java-solutions",
+  "url": "https://github.com/nikoo28/java-solutions",
+  "function": "OnlineStockSpan.calculateSpans",
+  "summary": "For each day's price, count the days since the last price that was at least as high.",
+  "cases": 6,
+  "differences": [
+    "Empty input raises IndexError with the message 'prices is empty'. Java throws ArrayIndexOutOfBoundsException."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

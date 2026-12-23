@@ -1,0 +1,41 @@
+{
+  "id": "1485a41c",
+  "project": "JSONata4Java",
+  "url": "https://github.com/IBM/JSONata4Java",
+  "function": "OrderByOperator.orderBy",
+  "summary": "Sort JSON objects by a list of fields, each ascending or descending, comparing text with text, numbers with numbers and booleans with booleans.",
+  "cases": 5,
+  "differences": [
+    "Works on the values json.loads returns, and returns a list instead of an ArrayNode.",
+    "The comparator is not transitive when a field has mixed or missing types. Java can then throw 'Comparison method violates its general contract!' for lists of 32 or more; Python never does, and may choose another order.",
+    "NaN, which strict JSON cannot contain, is not ordered above all other numbers as Double.compare does.",
+    "The upstream tests evaluate a JSONata expression. Here they give order_by the fields that the expression names. testUnordered does not reach orderBy and is left out."
+  ],
+  "workarounds": [
+    {
+      "wanted": "result = cmp(left_key, right_key)",
+      "wrote": "if left_key != right_key: ascending = -1 if left_key < right_key else 1",
+      "why": "NameError: name 'cmp' is not defined. cmp_to_key exists, but there is no three-way comparison to use in the function it takes.",
+      "cost": "small"
+    },
+    {
+      "wanted": "float(value)",
+      "wrote": "def _to_double(value): try: return float(value) except OverflowError: return math.inf if value > 0 else -math.inf",
+      "why": "OverflowError: int too large to convert to float. No conversion rounds a large int to infinity as IEEE 754 and Java do.",
+      "cost": "large"
+    },
+    {
+      "wanted": "a total order on floats, such as math.total_order(a, b)",
+      "wrote": "return \"number\", number, math.copysign(1.0, number)",
+      "why": "-0.0 < 0.0 is False, and the library has no total order for float (only Decimal.compare_total).",
+      "cost": "small"
+    },
+    {
+      "wanted": "return \"text\", value",
+      "wrote": "return \"text\", value.encode(\"utf-16-be\", \"surrogatepass\")",
+      "why": "Python orders text by code point and Java by UTF-16 code unit. They differ for characters above U+FFFF.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

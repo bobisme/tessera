@@ -1,0 +1,7 @@
+use std.test (assertNear)
+f(x: Int) → Result (Real, Real) String ← if x > 0 then Ok((x ÷ 3, 1.0)) else Err("no")
+
+check(x: Int, expected: Real) → Unit ← assertNear(getOr(f(x), (0.0, 0.0)).0, expected, 0.001, 0.0)
+
+test "a helper that asserts"
+  check(1, 0.3333)

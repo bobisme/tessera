@@ -1,0 +1,18 @@
+use std.text as text
+
+## Quote a value for a script. There is no escape for quotes, so a value that
+## contains double quotes is put between single ones.
+asStringLiteral(value: String) → String ←
+  if text.contains(value, "\"") then f"'{value}'" else f"\"{value}\""
+
+test asStringLiteral
+  "foo" ⇒ "\"foo\""
+  "qux" ⇒ "\"qux\""
+  "ba\"r" ⇒ "'ba\"r'"
+  "baz" ⇒ "\"baz\""
+  "wal'do" ⇒ "\"wal'do\""
+
+test "nestedQuotes"
+  values ← map(asStringLiteral, ["qux","ba\"r","baz","wal'do"])
+  result ← f"({asStringLiteral("foo")} in ({text.joinWith(", ", values)}))"
+  assert result = "(\"foo\" in (\"qux\", 'ba\"r', \"baz\", \"wal'do\"))"

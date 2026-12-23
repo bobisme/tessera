@@ -1,0 +1,6 @@
+type B ← B((String → Int), Int)
+mk() → B ← B(s ↦ length(s), 1)
+use2(b: B) → Int ← match b
+  B(f, n) → f("abc") + n
+test "f"
+  assert use2(mk()) = 4

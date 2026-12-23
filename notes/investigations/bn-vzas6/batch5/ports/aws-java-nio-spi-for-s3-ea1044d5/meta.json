@@ -1,0 +1,15 @@
+{
+  "id": "aws-java-nio-spi-for-s3-ea1044d5",
+  "project": "aws-java-nio-spi-for-s3",
+  "url": "https://github.com/awslabs/aws-java-nio-spi-for-s3",
+  "function": "S3FileSystem.getRootDirectories",
+  "summary": "Returns the single root path of the file system of a bucket.",
+  "cases": 1,
+  "differences": [
+    "A path is a record of the bucket name and the text of the path; the original holds a reference to the file system object, with its S3 client.",
+    "The original builds the path with S3Path.getPath, which trims and normalizes. For the constant \"/\" the result is \"/\", so the port writes it directly.",
+    "Returns a Seq instead of an immutable Set."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

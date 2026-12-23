@@ -1,0 +1,13 @@
+use std.regex as regex
+
+br(src: String) → Seq String ←
+  match regex.find(src, "^(( {2,}|\\\\)\\n)\\s*\\S")
+    Some(found) → [regex.group(found, 1), regex.group(found, 2)]
+    None → []
+
+test br
+  "  \nLine 2" ⇒ ["  \n","  "]
+  "\\\nLine 2" ⇒ ["\\\n","\\"]
+  " \nLine 2" ⇒ []
+  "  \n \n" ⇒ []
+  "   \n  x" ⇒ ["   \n","   "]

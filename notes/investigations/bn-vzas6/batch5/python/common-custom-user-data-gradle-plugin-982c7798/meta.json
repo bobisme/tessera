@@ -1,0 +1,28 @@
+{
+  "id": "982c7798",
+  "project": "common-custom-user-data-gradle-plugin",
+  "url": "https://github.com/gradle/common-custom-user-data-gradle-plugin",
+  "function": "Utils.toWebRepoUri",
+  "summary": "Turns the URI of a GitHub or GitLab remote into the https URL of its web page.",
+  "cases": 18,
+  "differences": [
+    "Returns the URL as str, or None, where Java returns Optional<URI>. The str is not normalized, so two URLs whose hosts differ only in case are not equal.",
+    "The host check covers less than java.net.URI. These give None where Java gives a URI: an IPv4 address after a user name (https://github@10.0.0.1/x), a percent escape in the user name, '?' or '#' before the path (https://x?github.com/a), and a non-ASCII character in the part of the path before the repository (https://git.acme.com/ü/gitlab/x).",
+    "The regex dot of Python matches \\r, U+0085, U+2028 and U+2029, and that of Java does not. https://github.com/x followed by \\r gives https://github.com/x%0D where Java gives an empty Optional."
+  ],
+  "workarounds": [
+    {
+      "wanted": "try: return urlunsplit((\"https\", host, path, \"\", \"\"))\nexcept ValueError: return None",
+      "wrote": "_HOST = re.compile(...)  # 8 lines\nif not _HOST.fullmatch(host): return None",
+      "why": "No function in urllib.parse checks a host name or a URL as a whole. urlunsplit((\"https\", \"my github.com\", \"/a b%\", \"\", \"\")) returns \"https://my github.com/a b%\".",
+      "cost": "large"
+    },
+    {
+      "wanted": "quote(path)  # escaping only what a URI path may not hold",
+      "wrote": "_ILLEGAL_IN_PATH = re.compile(r\"[^!$&-;=@A-Z_a-z~\\x80-\\U0010ffff]|[\\x80-\\x9f]|\\s\")\n_ILLEGAL_IN_PATH.sub(lambda char: quote(char[0]), path)",
+      "why": "quote has no way to leave non-ASCII letters alone: safe accepts only ASCII characters. Its default also escapes : @ & = + $ , ; ! * ' ( ) which are legal in a path.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

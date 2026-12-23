@@ -1,0 +1,14 @@
+{
+  "id": "dataframe-ec-12af9919",
+  "project": "dataframe-ec",
+  "url": "https://github.com/vmzakharov/dataframe-ec",
+  "function": "StringValue.asStringLiteral",
+  "summary": "Quotes a text value for a script, with single quotes if it contains a double quote.",
+  "cases": 6,
+  "differences": [
+    "Takes the text itself; the original is a method of a value object.",
+    "Upstream tests this only through its parser and printer. The cases here are the literals of the upstream test nestedQuotes, one by one and then together with the text around them. The two other upstream tests evaluate scripts and do not reach this function."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

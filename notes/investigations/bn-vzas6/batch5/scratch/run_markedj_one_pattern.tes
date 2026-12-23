@@ -1,0 +1,13 @@
+use std.seq as seq
+use std.text as text
+use std.regex as regex
+
+# The rule of the port in one pattern: "not only white space follows" is the
+# same as "white space, then something else follows", so no lookahead is needed.
+br(src: String) → Seq String ←
+  match regex.find(src, "^(( {2,}|\\\\)\\n)(?-u:\\s*)(?:[^\\t-\\r \\x{85}\\x{2028}\\x{2029}]|[\\x{85}\\x{2028}\\x{2029}](?s:.))")
+    Some(found) → [regex.group(found, 1), regex.group(found, 2)]
+    None → []
+
+
+mainX(xs: Seq String, want: Seq String) → Seq (Int, String, String) ← filter(((_, a, b)) ↦ a ≠ b, map(((i, x)) ↦ (i, text.joinWith("|", br(x)), want[i]), seq.enumerate(xs)))

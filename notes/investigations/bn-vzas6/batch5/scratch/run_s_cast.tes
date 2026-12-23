@@ -1,0 +1,29 @@
+use std.text as text
+
+## The value of a directive argument, as its annotation gives it.
+pub type ArgumentValue ← BooleanValue(Bool) | StringValue(String) | IntValue(Int) | RealValue(Real) | OtherValue
+
+## Read a directive argument as a Boolean. Text can be "true" or "false" in
+## either case, and a number is true unless it is zero. None for anything else.
+pub castToBoolean(input: ArgumentValue) → Option Bool ← match input
+  BooleanValue(value) → Some(value)
+  StringValue(value) → match text.lower(value)
+    "true" → Some(true)
+    "false" → Some(false)
+    _ → None()
+  IntValue(value) → Some(value ≠ 0)
+  RealValue(value) → Some(value ≠ 0.0)
+  OtherValue → None()
+
+test castToBoolean
+  "queryName_directivesProvidedToRegistry_wiringIsActivated": StringValue("true") ⇒ Some(true)
+  "queryNameWithFalse_directivesProvidedToRegistry_wiringIsActivated": StringValue("false") ⇒ Some(false)
+  "queryNameWithNoArgs_directivesProvidedToRegistry_wiringIsActivated": StringValue("true") ⇒ Some(true)
+  "queryName_chainedDirectives_wiringIsActivatedInCorrectOrder": StringValue("true") ⇒ Some(true)
+  "text in capitals": StringValue("TRUE") ⇒ Some(true)
+  "other text": StringValue("yes") ⇒ None()
+  "a Boolean": BooleanValue(false) ⇒ Some(false)
+  "zero": RealValue(0.0) ⇒ Some(false)
+
+
+mainX(n: Int) → Seq (Option Bool) ← map(castToBoolean, [StringValue("TRUE"), StringValue(" true"), StringValue("False"), StringValue(""), RealValue(0.0), RealValue(-0.0), RealValue(0.000001), IntValue(-1), OtherValue])

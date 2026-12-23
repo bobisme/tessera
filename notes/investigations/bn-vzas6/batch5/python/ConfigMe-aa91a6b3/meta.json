@@ -1,0 +1,35 @@
+{
+  "id": "aa91a6b3",
+  "project": "ConfigMe",
+  "url": "https://github.com/AuthMe/ConfigMe",
+  "function": "CommentsConfiguration.setComment",
+  "summary": "Stores the comment lines for a path, and raises after replacing them if the path already had some.",
+  "cases": 4,
+  "differences": [
+    "Raises RuntimeError where Java throws IllegalStateException.",
+    "Lines are a tuple instead of an unmodifiable view of the argument array.",
+    "A path that was mapped to null in a map given to the constructor counts as existing here; the type hints do not allow it.",
+    "Writing to the result of get_all_comments raises TypeError instead of UnsupportedOperationException."
+  ],
+  "workarounds": [
+    {
+      "wanted": "def __init__(self, comments: MutableMapping[...] = {})",
+      "wrote": "comments: ... | None = None, then self._comments = {} if comments is None else comments",
+      "why": "A default value is evaluated once and would be shared by every instance; Python accepts it without a warning",
+      "cost": "small"
+    },
+    {
+      "wanted": "if self._comments.put(path, comment_lines) is not None: raise ...",
+      "wrote": "replaced = path in self._comments; self._comments[path] = comment_lines; if replaced: raise ...",
+      "why": "dict has no operation that stores a value and returns the old one",
+      "cost": "small"
+    },
+    {
+      "wanted": "raise IllegalStateError(...)",
+      "wrote": "raise RuntimeError(...)",
+      "why": "No built-in exception means that an object is in the wrong state for the call",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

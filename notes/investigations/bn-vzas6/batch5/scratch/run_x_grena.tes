@@ -1,0 +1,106 @@
+use std.seq as seq
+use std.math (asin, atan2, cos, pi, sin, tan, truncate)
+
+## A date and time in UTC.
+pub type UtcTime ← ⟨year: Int ∥ month: Int ∥ day: Int ∥ hour: Int ∥ minute: Int ∥ second: Int⟩
+
+## Both angles are in degrees. The azimuth is measured eastward from north.
+pub type AzimuthZenithAngle ← ⟨azimuth: Real ∥ zenithAngle: Real⟩
+
+## The position of the sun in the sky for a time and a place. This is algorithm
+## no. 3 of Grena, "Five new algorithms for the computation of sun position from
+## 2010 to 2110", Solar Energy 86 (2012) pp. 1323-1337, whose largest error in
+## those years is 0.01 degrees.
+##
+## `latitude` and `longitude` are in degrees, negative in the south and west.
+## `deltaT` is the difference in seconds between terrestrial and universal time.
+## `pressure` in millibars and `temperature` in degrees Celsius are yearly
+## averages that correct the zenith angle for refraction. There is no correction
+## if they are out of range, such as a pressure of 0.
+pub calculateSolarPosition(date: UtcTime, latitude: Real, longitude: Real, deltaT: Real, pressure: Real, temperature: Real) → Result AzimuthZenithAngle String ←
+  if not(-90 ≤ latitude ≤ 90 and - 180 ≤ longitude ≤ 180) then Err("latitude/longitude out of range")
+  else
+    t ← calcT(date)
+    tE ← t + 1.1574e-5 × deltaT
+    omegaAtE ← 0.0172019715 × tE
+    lambda ← -1.388803 + 1.720279216e-2 × tE + 3.3366e-2 × sin(omegaAtE - 0.06172) + 3.53e-4 × sin(2.0 × omegaAtE - 0.1163)
+    epsilon ← 4.089567e-1 - 6.19e-9 × tE
+    sEpsilon ← sin(epsilon)
+    alpha ← atan2(sin(lambda) × otherLeg(sEpsilon), cos(lambda))
+    sDelta ← sin(lambda) × sEpsilon
+    cDelta ← otherLeg(sDelta)
+    hourAngle ← 1.7528311 + 6.300388099 × t + toRadians(longitude) - alpha
+    sPhi ← sin(toRadians(latitude))
+    cPhi ← otherLeg(sPhi)
+    sEpsilon0 ← sPhi × sDelta + cPhi × cDelta × cos(hourAngle)
+    eP ← asin(sEpsilon0) - 4.26e-5 × otherLeg(sEpsilon0)
+    gamma ← atan2(sin(hourAngle), cos(hourAngle) × sPhi - sDelta × cPhi ÷ cDelta)
+    z ← pi() ÷ 2 - eP - refraction(eP, pressure, temperature)
+    Ok(⟨azimuth: remainder(toDegrees(gamma + pi()), 360) ∥ zenithAngle: toDegrees(z)⟩)
+
+# The cosine for a sine, or the other way round, if it is not negative.
+otherLeg(x: Real) → Real ← sqrt(1 - x × x)
+
+refraction(eP: Real, pressure: Real, temperature: Real) → Real ←
+  if eP > 0 and 0 < pressure < 3000 and - 273 < temperature < 273 then 0.08422 × (pressure ÷ 1000) ÷ ((273 + temperature) × tan(eP + 0.003138 ÷ (eP + 0.08919))) else 0.0
+
+# Days since the start of 2060, the time scale of the algorithm.
+calcT(utc: UtcTime) → Real ←
+  # January and February count as months 13 and 14 of the year before.
+  (y, m) ← if utc.month ≤ 2 then (utc.year - 1, utc.month + 12) else (utc.year, utc.month)
+  h ← utc.hour + utc.minute ÷ 60 + utc.second ÷ 3600
+  days ← truncate(365.25 × (y - 2000)) + truncate(30.6001 × (m + 1)) - truncate(0.01 × y) + utc.day
+  days + 0.0416667 × h - 21958
+
+toRadians(degrees: Real) → Real ← degrees × pi() ÷ 180
+
+toDegrees(radians: Real) → Real ← radians × 180 ÷ pi()
+
+# For numbers that are not negative; `remainder` in std.math takes only Ints.
+remainder(a: Real, b: Real) → Real ← a - b × truncate(a ÷ b)
+
+# Whether both angles are within their tolerances of the expected ones.
+near(date: UtcTime, latitude: Real, longitude: Real, deltaT: Real, pressure: Real, temperature: Real, expected: (Real, Real), tolerances: (Real, Real)) → Bool ←
+  match calculateSolarPosition(date, latitude, longitude, deltaT, pressure, temperature)
+    Ok(found) → within(found.azimuth, expected.0, tolerances.0) and within(found.zenithAngle, expected.1, tolerances.1)
+    Err(_) → false
+
+within(actual: Real, expected: Real, tolerance: Real) → Bool ← expected - tolerance ≤ actual ≤ expected + tolerance
+
+test near
+  "testCSampleComparison": (⟨year: 2012 ∥ month: 1 ∥ day: 1 ∥ hour: 11 ∥ minute: 0 ∥ second: 0⟩, toDegrees(0.73117), toDegrees(0.21787), 65, 1000, 20, (toDegrees(-0.0591845 + pi()), toDegrees(1.13381)), (0.0001, 0.0001)) ⇒ true
+  "testSpaComparison": (⟨year: 2015 ∥ month: 6 ∥ day: 28 ∥ hour: 17 ∥ minute: 45 ∥ second: 12⟩, 52.509663, 13.376481, 68, 1000, 20, (291.232854, 76.799924), (0.01, 0.01)) ⇒ true
+  "testSouthernSolstice -41": (⟨year: 2012 ∥ month: 12 ∥ day: 22 ∥ hour: 12 ∥ minute: 0 ∥ second: 0⟩, -41, 0, 0, 1000, 20, (359.08592, 17.5658), (0.015, 0.01)) ⇒ true
+  "testSouthernSolstice -3": (⟨year: 2012 ∥ month: 12 ∥ day: 22 ∥ hour: 12 ∥ minute: 0 ∥ second: 0⟩, -3, 0, 0, 1000, 20, (180.790356, 20.4285), (0.015, 0.01)) ⇒ true
+  "testSillyRefractionParameters": (⟨year: 2003 ∥ month: 10 ∥ day: 17 ∥ hour: 19 ∥ minute: 30 ∥ second: 30⟩, 39.742476, -105.1786, 67, -2, 1000, (194.34024, 50.1279), (0.01, 0.01)) ⇒ true
+  "2010-03-15T00:30:00Z": (⟨year: 2010 ∥ month: 3 ∥ day: 15 ∥ hour: 0 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (0.047502, 34.572436), (0.03, 0.01)) ⇒ true
+  "2010-03-15T03:30:00Z": (⟨year: 2010 ∥ month: 3 ∥ day: 15 ∥ hour: 3 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (299.087594, 53.909325), (0.03, 0.01)) ⇒ true
+  "2010-03-15T06:30:00Z": (⟨year: 2010 ∥ month: 3 ∥ day: 15 ∥ hour: 6 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (268.277401, 88.368814), (0.03, 0.01)) ⇒ true
+  "2010-03-15T09:30:00Z": (⟨year: 2010 ∥ month: 3 ∥ day: 15 ∥ hour: 9 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (237.329270, 122.919913), (0.03, 0.01)) ⇒ true
+  "2010-03-15T12:30:00Z": (⟨year: 2010 ∥ month: 3 ∥ day: 15 ∥ hour: 12 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (179.987515, 141.100523), (0.03, 0.01)) ⇒ true
+  "2010-03-15T15:30:00Z": (⟨year: 2010 ∥ month: 3 ∥ day: 15 ∥ hour: 15 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (122.577523, 122.982258), (0.03, 0.01)) ⇒ true
+  "2010-03-15T18:30:00Z": (⟨year: 2010 ∥ month: 3 ∥ day: 15 ∥ hour: 18 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (91.554972, 88.465367), (0.03, 0.01)) ⇒ true
+  "2010-03-15T21:30:00Z": (⟨year: 2010 ∥ month: 3 ∥ day: 15 ∥ hour: 21 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (60.642514, 54.110066), (0.03, 0.01)) ⇒ true
+  "2010-06-15T00:30:00Z": (⟨year: 2010 ∥ month: 6 ∥ day: 15 ∥ hour: 0 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (357.723597, 60.142480), (0.03, 0.01)) ⇒ true
+  "2010-06-15T03:30:00Z": (⟨year: 2010 ∥ month: 6 ∥ day: 15 ∥ hour: 3 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (315.749511, 74.707383), (0.03, 0.01)) ⇒ true
+  "2010-06-15T06:30:00Z": (⟨year: 2010 ∥ month: 6 ∥ day: 15 ∥ hour: 6 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (287.881224, 105.346747), (0.03, 0.01)) ⇒ true
+  "2010-06-15T09:30:00Z": (⟨year: 2010 ∥ month: 6 ∥ day: 15 ∥ hour: 9 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (262.084542, 140.891298), (0.03, 0.01)) ⇒ true
+  "2010-06-15T12:30:00Z": (⟨year: 2010 ∥ month: 6 ∥ day: 15 ∥ hour: 12 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (171.709584, 166.352971), (0.03, 0.01)) ⇒ true
+  "2010-06-15T15:30:00Z": (⟨year: 2010 ∥ month: 6 ∥ day: 15 ∥ hour: 15 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (94.915064, 137.519745), (0.03, 0.01)) ⇒ true
+  "2010-06-15T18:30:00Z": (⟨year: 2010 ∥ month: 6 ∥ day: 15 ∥ hour: 18 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (69.825681, 102.145945), (0.03, 0.01)) ⇒ true
+  "2010-06-15T21:30:00Z": (⟨year: 2010 ∥ month: 6 ∥ day: 15 ∥ hour: 21 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (40.949751, 72.439564), (0.03, 0.01)) ⇒ true
+  "2010-09-15T00:30:00Z": (⟨year: 2010 ∥ month: 9 ∥ day: 15 ∥ hour: 0 ∥ minute: 30 ∥ second: 0⟩, -36.840556, 174.740000, 0, 1000, 10, (354.747454, 40.093360), (0.03, 0.01)) ⇒ true
+
+test "testSillyRefractionParameters without refraction"
+  time ← ⟨year: 2003 ∥ month: 10 ∥ day: 17 ∥ hour: 19 ∥ minute: 30 ∥ second: 30⟩
+  assert calculateSolarPosition(time, 39.742476, -105.1786, 67, -2, 1000) = calculateSolarPosition(time, 39.742476, -105.1786, 67, 0, 0)
+
+test "testSillyLatLon"
+  time ← ⟨year: 2003 ∥ month: 10 ∥ day: 17 ∥ hour: 19 ∥ minute: 30 ∥ second: 30⟩
+  assert calculateSolarPosition(time, 139.742476, -105.1786, 67, -2, 1000) = Err("latitude/longitude out of range")
+  assert calculateSolarPosition(time, 39.742476, -205.1786, 67, -2, 1000) = Err("latitude/longitude out of range")
+
+
+bad(a: AzimuthZenithAngle, w: (Real, Real)) → Bool ← not(w.0 - 0.0000001 ≤ a.azimuth ≤ w.0 + 0.0000001 and w.1 - 0.0000001 ≤ a.zenithAngle ≤ w.1 + 0.0000001)
+
+mainX(xs: Seq (UtcTime, Real, Real, Real, Real, Real), want: Seq (Real, Real)) → Seq (Int, AzimuthZenithAngle, (Real, Real)) ← filter(((_, a, b)) ↦ bad(a, b), map(((i, x)) ↦ (i, getOr(calculateSolarPosition(x.0, x.1, x.2, x.3, x.4, x.5), ⟨azimuth: 0.0 ∥ zenithAngle: 0.0⟩), want[i]), seq.enumerate(xs)))
