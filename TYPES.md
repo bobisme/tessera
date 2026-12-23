@@ -697,6 +697,9 @@ entry products are unsupported.
 
 A checked call can stand on a line of its own when only its failure matters.
 The function returns early if it is an `Err`; otherwise its value is dropped.
+An expression of type `Unit` can stand alone too, such as `printOrFail("done")`.
+So can an `if` or `match` whose arms are all one or the other. Any other value
+must be used: `1 + positive(n)?` on a line of its own is an error.
 
 ```tessera
 positive(n: Int) → Result Unit String ← if n > 0 then Ok(()) else Err("too small")

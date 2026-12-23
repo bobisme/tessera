@@ -168,6 +168,7 @@ impl<'a> Parser<'a> {
             owner: self.match_owner(),
         };
         let arm_indent = self.token_columns[self.pos].start;
+        let mut parts = vec![];
         while !self.current().0.is_empty()
             && arm_indent > indent
             && self.token_columns[self.pos].start == arm_indent
@@ -253,6 +254,7 @@ impl<'a> Parser<'a> {
                 given_guard: given,
                 generated,
             });
+            parts.extend(self.dropped_parts(body.result, span.line));
             branch.blocks.extend([guard, body]);
         }
         if branch.arms.is_empty() {
@@ -262,7 +264,8 @@ impl<'a> Parser<'a> {
         if let Some(last) = branch.arms.last_mut() {
             last.guarded = last.given_guard;
         }
-        self.scalar(subject, ScalarOp::Match(branch), span)
+        let value = self.scalar(subject, ScalarOp::Match(branch), span)?;
+        Ok(self.set_droppable(value, parts))
     }
 
     fn match_owner(&self) -> Option<std::path::PathBuf> {

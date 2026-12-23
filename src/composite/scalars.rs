@@ -2361,6 +2361,7 @@ impl Plan {
             mut graph,
             ops,
             bindings,
+            dropped,
             durable_names,
             destructured,
             calls,
@@ -2853,6 +2854,11 @@ impl Plan {
             }));
         }
         polymorphism::check(calls, &slots)?;
+        for part in dropped {
+            if !matches!(slots[part.slot], Kind::Unit | Kind::Bottom) {
+                return Err(crate::parser::unused_value(part.line));
+            }
+        }
         let mut array_reads = BTreeSet::new();
         for (i, step) in steps.iter_mut().enumerate() {
             if matches!(step.op, ScalarOp::Ascribe(..)) && !slots[i + 1].accepts(&slots[step.src]) {

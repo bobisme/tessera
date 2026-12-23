@@ -213,6 +213,10 @@ struct Parser<'a> {
     scalar_propagates: bool,
     scalar_scoped: bool,
     scalar_bindings: Vec<ScalarBinding>,
+    dropped: Vec<Dropped>,
+    /// Where the last checked call, `if`, `match` or block ended, its value,
+    /// and the parts of it that must be Unit if the value is dropped.
+    droppable: Option<(usize, usize, Vec<Dropped>)>,
     durable_names: BTreeMap<usize, String>,
     /// The parts a pattern names, at the step that reads the first of them.
     destructured: BTreeMap<usize, Vec<String>>,
@@ -250,10 +254,24 @@ pub(crate) struct ScalarBinding {
     pub name: String,
 }
 
+/// A value that a statement drops, which must be Unit.
+#[derive(Clone, Copy)]
+pub(crate) struct Dropped {
+    pub slot: usize,
+    pub line: usize,
+}
+
+pub(crate) fn unused_value(line: usize) -> String {
+    format!(
+        "line {line}: the value of this line is not used; bind it with '←', or end a call that returns a Result with '?'"
+    )
+}
+
 pub(crate) struct ScalarLowering {
     pub graph: Graph,
     pub ops: Vec<ScalarOp>,
     pub bindings: Vec<ScalarBinding>,
+    pub dropped: Vec<Dropped>,
     pub durable_names: BTreeMap<usize, String>,
     pub destructured: BTreeMap<usize, Vec<String>>,
     pub calls: Vec<polymorphism::Call>,
@@ -365,6 +383,7 @@ pub(crate) fn lower_scalars<'a>(
         graph: parser.graph,
         ops: parser.scalar_ops,
         bindings: parser.scalar_bindings,
+        dropped: parser.dropped,
         durable_names: parser.durable_names,
         destructured: parser.destructured,
         calls: parser.scalar_calls,
@@ -581,6 +600,8 @@ fn tokens(
         scalar_propagates: false,
         scalar_scoped: false,
         scalar_bindings: vec![],
+        dropped: vec![],
+        droppable: None,
         durable_names: BTreeMap::new(),
         destructured: BTreeMap::new(),
         durable_products: HashSet::new(),
@@ -1835,11 +1856,9 @@ impl<'a> Parser<'a> {
 
     fn propagate(&mut self, value: Operand, postfix: usize) -> Result<Operand, String> {
         self.scalar_propagates = true;
-        self.scalar(
-            value,
-            ScalarOp::Sum(Sum::Propagate),
-            self.token_span(postfix),
-        )
+        let propagate = ScalarOp::Sum(Sum::Propagate);
+        let value = self.scalar(value, propagate, self.token_span(postfix))?;
+        Ok(self.set_droppable(value, vec![]))
     }
 
     fn lazy_block(
@@ -2351,18 +2370,20 @@ impl<'a> Parser<'a> {
         self.expect("then")?;
         let blocks = self.starts_statement(start, self.if_blocks);
         let outer = std::mem::replace(&mut self.if_blocks, blocks);
+        let line = self.current().1;
         let yes = self.if_arm()?;
+        let mut parts = self.dropped_parts(yes.result, line);
         self.expect("else")?;
+        let line = self.current().1;
         let no = self.if_arm()?;
+        parts.extend(self.dropped_parts(no.result, line));
         self.if_blocks = outer;
-        self.scalar(
-            condition,
-            ScalarOp::Select {
-                arms: [yes, no],
-                lazy: true,
-            },
-            self.token_span(start),
-        )
+        let select = ScalarOp::Select {
+            arms: [yes, no],
+            lazy: true,
+        };
+        let value = self.scalar(condition, select, self.token_span(start))?;
+        Ok(self.set_droppable(value, parts))
     }
 
     /// Parse the arm after `then` or `else`: an expression, or an indented
@@ -2666,8 +2687,17 @@ impl<'a> Parser<'a> {
                     self.resource_safe_product(Product::Tuple(values), line)
                 }
             } else {
+                let parts = match (first, &self.droppable) {
+                    (Operand::Slot(slot), Some(last)) if (last.0, last.1) == (self.pos, slot) => {
+                        Some(last.2.clone())
+                    }
+                    _ => None,
+                };
                 self.expect(")")?;
-                Ok(first)
+                Ok(match parts {
+                    Some(parts) => self.set_droppable(first, parts),
+                    None => first,
+                })
             }
         }
     }
@@ -4349,25 +4379,57 @@ impl<'a> Parser<'a> {
             let value = self.pipeline()?;
             let (next, line) = self.current();
             let Some(column) = column.filter(|_| self.starts_later_line()) else {
-                return Ok(value);
+                return Ok(self.last_value(value, start));
             };
             let found = self.token_columns[self.pos].start;
             // A bracket or `else` around the block can stand in its column.
             if found <= outer || !starts_statement(next) || !aligned && found != column {
-                return Ok(value);
+                return Ok(self.last_value(value, start));
             }
             if found != column {
                 return Err(misplaced(line));
             }
-            // It is worth running a loop for its effects, and a checked call
-            // for the failure it can return.
-            if self.tokens[start].0 != "for" && self.tokens[self.pos - 1].0 != "?" {
-                return Err(format!(
-                    "line {}: the value of this line is not used; bind it with '←', or end a call that returns a Result with '?'",
-                    self.tokens[start].1
-                ));
-            }
+            self.drop_value(value, self.tokens[start].1)?;
         }
+    }
+
+    /// Drop the value of a statement. Type checking then finds out whether the
+    /// parts that no checked call produced are Unit.
+    fn drop_value(&mut self, value: Operand, line: usize) -> Result<(), String> {
+        match value {
+            Operand::Slot(slot) if self.scalars.is_some() => {
+                let parts = self.dropped_parts(slot, line);
+                self.dropped.extend(parts);
+                Ok(())
+            }
+            _ => Err(unused_value(line)),
+        }
+    }
+
+    /// The parts of the expression that ends here which must be Unit if its
+    /// value is dropped: none of a checked call, those of each arm of an `if`
+    /// or a `match`, and else the value itself.
+    fn dropped_parts(&self, slot: usize, line: usize) -> Vec<Dropped> {
+        match &self.droppable {
+            Some((end, value, parts)) if (*end, *value) == (self.pos, slot) => parts.clone(),
+            _ => vec![Dropped { slot, line }],
+        }
+    }
+
+    fn set_droppable(&mut self, value: Operand, parts: Vec<Dropped>) -> Operand {
+        if let Operand::Slot(slot) = value {
+            self.droppable = Some((self.pos, slot, parts));
+        }
+        value
+    }
+
+    /// The last expression of a block, with the line that a dropped value has.
+    fn last_value(&mut self, value: Operand, start: usize) -> Operand {
+        let Operand::Slot(slot) = value else {
+            return value;
+        };
+        let parts = self.dropped_parts(slot, self.tokens[start].1);
+        self.set_droppable(value, parts)
     }
 
     /// Whether the next token is on a line below the last one parsed.

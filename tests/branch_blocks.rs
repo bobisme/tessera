@@ -124,6 +124,16 @@ const STATEMENTS: &[(&str, &str)] = &[
     ),
     ("checked", "small(k * 2)?\nn# ← 1"),
     ("checked-pipeline", "k + 1\n  → small?\nn# ← 2"),
+    ("checked-parens", "(small(k * 2)?)\nn# ← 1"),
+    ("unit", "unit(k)\nn# ← 1"),
+    (
+        "if-checked",
+        "if k > 4 then small(k * 2)?\nelse if k > 2 then\n  c ← k + 1\n  small(c)?\nelse small(k)?\nn# ← 1",
+    ),
+    (
+        "match-unit",
+        "match k\n  2 → unit(k)\n  5 →\n    small(k * 3)?\n    ()\n  _ → ()\nn# ← 1",
+    ),
     ("checked-binding", "n# ← small(k + 2)?"),
     (
         "loop",
@@ -139,8 +149,10 @@ const STATEMENTS: &[(&str, &str)] = &[
     ),
 ];
 
-const HELPER: &str =
-    "small(n) : Int → Result Int String ← if n < 12 then Ok(n + 1) else Err(f\"{n} is large\")\n";
+const HELPER: &str = concat!(
+    "small(n) : Int → Result Int String ← if n < 12 then Ok(n + 1) else Err(f\"{n} is large\")\n",
+    "unit(n) : Int → Unit ← ()\n",
+);
 
 fn indented(text: &str, columns: usize) -> String {
     let pad = " ".repeat(columns);
@@ -560,6 +572,123 @@ fn every_statement_means_the_same_in_every_place() {
     }
 }
 
+/// Statements before a last line, and the line of the one whose value is not
+/// used. A value can be dropped if it is Unit, or the whole value of a checked
+/// call, in each arm that gives it (bn-3bdjy).
+const DROPPED: &[(&str, Option<usize>)] = &[
+    ("small(k)?", None),
+    ("((small(k)?))", None),
+    ("(small(k))?", None),
+    ("k + 1\n  → small?", None),
+    ("Ok(small(k)?)?", None),
+    ("()", None),
+    ("unit(k)", None),
+    ("unit(small(k)?)", None),
+    ("for x in [k]\n  unit(x)", None),
+    ("if k = 2 then small(k)? else small(1)?", None),
+    ("(if k = 2 then small(k)? else small(1)?)", None),
+    ("if k = 2 then unit(small(k)?) else ()", None),
+    (
+        "if k = 2 then small(k)?\nelse if k = 3 then small(1)?\nelse\n  a ← 1\n  small(a)?",
+        None,
+    ),
+    (
+        "match k\n  2 → small(k)?\n  _ →\n    unit(k)\n    small(1)?",
+        None,
+    ),
+    ("1 + small(k)?", Some(1)),
+    ("-small(k)?", Some(1)),
+    ("1 < small(k)?", Some(1)),
+    ("small(k)? → small", Some(1)),
+    ("k + 1\n  → small", Some(1)),
+    ("small(k)", Some(1)),
+    ("[small(k)?]", Some(1)),
+    ("f\"{small(k)?}\"", Some(1)),
+    ("(1, small(k)?)", Some(1)),
+    ("(unit(k), unit(k))", Some(1)),
+    ("⟨a: small(k)?⟩", Some(1)),
+    ("x ↦ small(x)?", Some(1)),
+    ("(x ↦ small(x)?)", Some(1)),
+    ("small", Some(1)),
+    // A name is not the call that gave its value.
+    ("a ← small(k)?\na", Some(2)),
+    ("if k = 2 then 0 else small(k)?", Some(1)),
+    ("if k = 2 then small(k)? else 0", Some(1)),
+    ("1 + (if k = 2 then small(k)? else small(1)?)", Some(1)),
+    (
+        "if k = 2 then small(k)?\nelse if k = 3 then 1\nelse small(1)?",
+        Some(2),
+    ),
+    (
+        "if k = 2 then\n  small(k)?\nelse\n  a ← small(k)?\n  a",
+        Some(5),
+    ),
+    ("match k\n  2 → small(k)?\n  _ → 7", Some(3)),
+    (
+        "match k\n  2 →\n    small(k)?\n    k + 1\n  _ → small(1)?",
+        Some(4),
+    ),
+];
+
+#[test]
+fn only_a_checked_or_unit_value_can_be_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(dir.join("input"), "2").unwrap();
+    for &(place, before, column, after) in PLACES {
+        for (statement, unused) in DROPPED {
+            let head = format!("{HELPER}main(k) : Int → Result Int String ←\n{before}");
+            let block = indented(&format!("{statement}\nOk(k)"), column);
+            let source = format!("{head}{block}{after}");
+            fs::write(dir.join("main.tes"), &source).unwrap();
+            let (ran, text) = tessera(dir, &["run", "main.tes", "input"]);
+            let Some(line) = unused else {
+                assert_eq!(text, "⟨result: Ok(2)⟩", "{place}\n{source}");
+                continue;
+            };
+            assert!(!ran, "{place}: {text}\n{source}");
+            let line = line + head.lines().count();
+            assert_eq!(
+                found(&text),
+                (Found::Unused, line),
+                "{place}: {text}\n{source}"
+            );
+        }
+    }
+}
+
+/// A simulation runs a program under the same rule. The lines of its own
+/// sections are directives, so none of them can drop a value.
+#[test]
+fn a_simulation_follows_the_rule_for_dropped_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let simulate = |body: &str, before: &str, after: &str| {
+        let source = format!(
+            "use std.io (printOrFail)\ng(n) : Int → Result Int IOError ← Ok(n)\nmain(k) : Int → Result Int IOError ←\n{body}\n  Ok(k)\n\nsim \"arms\"\n  setup\n    sim.model(\"process/1\")\n    sim.grantStdout()\n  run\n{before}    outcome ← main(2)\n  expect\n    sim.output(outcome) = \"⟨result: Ok(2)⟩\"\n    sim.stdout() = \"arm\\n\"\n{after}"
+        );
+        fs::write(dir.join("main.tes"), source).unwrap();
+        tessera(dir, &["sim", "main.tes"])
+    };
+    let good = "  if k = 2 then printOrFail(\"arm\") else ()\n  if k = 2 then g(k)? else g(1)?";
+    let (ran, text) = simulate(good, "", "");
+    assert!(ran, "{text}");
+    for bad in ["1 + g(k)?", "if k = 2 then 0 else g(k)?"] {
+        let (ran, text) = simulate(&format!("  printOrFail(\"arm\")\n  {bad}"), "", "");
+        assert!(!ran, "{text}");
+        assert_eq!(found(&text), (Found::Unused, 5), "{text}");
+    }
+    for line in ["g(2)?", "1 + g(2)?", "if true then 0 else g(2)?", "()"] {
+        let line = format!("    {line}\n");
+        for (at, (ran, text)) in [
+            ("main.tes:13: ", simulate(good, &line, "")),
+            ("main.tes:17: ", simulate(good, "", &line)),
+        ] {
+            assert!(!ran && text.contains(at), "{at}{line}{text}");
+        }
+    }
+}
+
 /// What a run found, and the line that an error names.
 fn found(text: &str) -> (Found, usize) {
     let messages = [
@@ -719,11 +848,11 @@ fn every_statement_in_a_lambda_matches_in_every_build() {
 #[test]
 fn a_checked_effect_can_start_an_arm_in_every_build() {
     let packaged = packaged::Packaged::new();
-    let source = "use std.io (tryPrint)\nmain(k) : Int → Result Int IOError ←\n  if k = 0 then Ok(0)\n  else if k = 1 then\n    tryPrint(\"one\")?\n    Ok(k)\n  else\n    tryPrint(\"first\")?\n    n ← k + 1\n    tryPrint(f\"later {n}\")?\n    Ok(n)\n";
+    let source = "use std.io (printOrFail, tryPrint)\nmain(k) : Int → Result Int IOError ←\n  if k = 0 then Ok(0)\n  else if k = 1 then\n    tryPrint(\"one\")?\n    if k = 2 then printOrFail(\"never\") else printOrFail(\"arm\")\n    Ok(k)\n  else\n    tryPrint(\"first\")?\n    n ← k + 1\n    tryPrint(f\"later {n}\")?\n    Ok(n)\n";
     let mut program = packaged.program("effects", source);
     program.effects = true;
     let runs = packaged.compare(&program, &[("", "0"), ("", "1"), ("", "2")]);
-    for (run, printed) in runs.iter().zip(["", "one\n", "first\nlater 3\n"]) {
+    for (run, printed) in runs.iter().zip(["", "one\narm\n", "first\nlater 3\n"]) {
         let text = packaged::text(&run.stdout);
         assert!(run.status.success() && text.starts_with(printed), "{run:?}");
     }
