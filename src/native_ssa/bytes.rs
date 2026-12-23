@@ -23,7 +23,7 @@ pub(crate) fn same_storage(a: &Type, b: &Type) -> bool {
 /// bytes.
 pub(crate) const ENCODE: &str = "nc_bytes_encode_v1";
 
-/// The helper that reads one byte. Cranelift builds do so without a call.
+/// The helper that reads one byte. Both backends do so without a call.
 pub(crate) const GET: &str = "nc_bytes_get_v1";
 
 #[derive(Clone, Copy)]

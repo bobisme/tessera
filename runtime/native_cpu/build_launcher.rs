@@ -14,7 +14,7 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1,-u,nc_utf8_extend_v1",
     "-Wl,-u,nc_unicode_lower_v1",
     "-Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1",
-    "-Wl,-u,nc_seq_i64_get_v1,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1,-u,nc_table_i64_pair_v1",
+    "-Wl,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1,-u,nc_table_i64_pair_v1",
     "-Wl,-u,nc_utf8_compare_v1,-u,nc_rows_alloc_v1,-u,nc_rows_copy_v1,-u,nc_rows_release_v1,-u,nc_rows_text_v1,-u,nc_rows_word_v1",
     "-Wl,-u,nc_rows_set_text_v1,-u,nc_rows_grow_v1,-u,nc_rows_set_word_v1,-u,nc_rows_table_v1,-u,nc_rows_change_v1,-u,nc_rows_find_v1,-u,nc_rows_equal_v1",
     "-Wl,-u,nc_rows_frequencies_v1,-u,nc_rows_rune_frequencies_v1,-u,nc_rows_runes_v1,-u,nc_rows_words_v1,-u,nc_rows_slice_v1",

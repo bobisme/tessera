@@ -571,24 +571,23 @@ fn ranked_inputs_with_bounds_match() {
     packaged.compare(&program, &cases);
 }
 
-/// bn-lh11r, and the way round that the message names.
+/// Also out of bounds, and with a negative index.
 #[test]
-fn indexing_bool_items_is_refused() {
+fn bool_items_are_indexed() {
     let packaged = Packaged::new();
     let main =
         |body: &str| format!("main(a, b, k) : Seq Bool × Vec Bool _ × Int → Bool ← {body}\n");
-    let message = "native builds cannot index Bool items yet; map them to Int first";
+    let inputs = [
+        "[[true,false],[false,true],0]",
+        "[[true,false],[false,true],1]",
+        "[[true,false],[false,true],2]",
+        "[[true,false],[false,true],-1]",
+        "[[],[],0]",
+    ];
     for (name, body) in [("seq", "a[k]"), ("vec", "b[k]")] {
         let program = packaged.program(name, &main(body));
-        packaged.refuses(&program, ("", "[[true],[false],0]"), ("index", message));
+        packaged.compare(&program, &inputs.map(|input| ("", input)));
     }
-    let program = packaged.program("mapped", &main("map(x ↦ if x then 1 else 0, b)[k] = 1"));
-    let inputs = [
-        "[[],[true,false],0]",
-        "[[],[true,false],1]",
-        "[[],[true,false],2]",
-    ];
-    packaged.compare(&program, &inputs.map(|input| ("", input)));
 }
 
 /// An array may have 16,777,216 items (bn-ptqn1). They are counted after they

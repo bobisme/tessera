@@ -116,9 +116,10 @@ pub(super) fn is_nested(kind: &Kind) -> bool {
 #[derive(Clone, Copy)]
 pub(super) enum Operation<'a> {
     Length,
+    /// `truth` marks Bool items, which are stored as words.
     Index {
-        get: FunctionId,
         offset: usize,
+        truth: bool,
         failure: SiteId,
     },
     Loop(Loop<'a>),
@@ -162,7 +163,11 @@ impl Operation<'_> {
     pub(super) fn reads_span(self) -> bool {
         matches!(
             self,
-            Self::Loop(_) | Self::Slice { .. } | Self::Filter { .. } | Self::Flatten(_)
+            Self::Index { .. }
+                | Self::Loop(_)
+                | Self::Slice { .. }
+                | Self::Filter { .. }
+                | Self::Flatten(_)
         )
     }
 }
@@ -449,22 +454,15 @@ pub(super) fn operation<'a>(
         ScalarOp::Text(TextOp::Length, _) if cell != Cell::Pair => {
             return Ok(Some(Operation::Length));
         }
-        ScalarOp::Text(TextOp::Index, [Some(offset), None]) if cell == Cell::Int => {
-            let get = declare(Helper::Get, module, contracts)?;
+        ScalarOp::Text(TextOp::Index, [Some(offset), None])
+            if matches!(cell, Cell::Int | Cell::Bool) =>
+        {
             let failure = site(module, origin, FailureClass::Bounds, step.op.name(), None)?;
             return Ok(Some(Operation::Index {
-                get,
                 offset: *offset,
+                truth: cell == Cell::Bool,
                 failure,
             }));
-        }
-        // bn-lh11r
-        ScalarOp::Text(TextOp::Index, _) if cell == Cell::Bool => {
-            return Err(refuse(
-                step,
-                origin,
-                "native builds cannot index Bool items yet; map them to Int first",
-            ));
         }
         ScalarOp::Map {
             item,

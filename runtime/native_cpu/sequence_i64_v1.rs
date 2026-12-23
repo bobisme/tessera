@@ -1,32 +1,13 @@
 //! Private ABI for admitted `Seq Int` spans and their independent owners.
 //!
 //! Inputs are initialized i64 spans (address, element count) and disjoint
-//! word arrays. An empty span need not have a valid address. `get` borrows
-//! storage and returns `(value, present)`, with zero for a missing value.
-//! Allocation and copy return `(address, count, refused)`; release consumes
+//! word arrays. An empty span need not have a valid address. Generated code
+//! reads and writes items itself. Allocation and copy return `(address, count, refused)`; release consumes
 //! such an owner exactly once. Every helper returns transport status zero.
 //!
 //! The word before an owner's first item is its capacity in items, so that
 //! `extend` can append in place. A loan may have no such word.
 use std::{alloc, ptr, slice};
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nc_seq_i64_get_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
-    let [address, len, index] = unsafe { args.cast::<[u64; 3]>().read() };
-    // The typed caller has already admitted address, alignment and extent.
-    // Avoid constructing a slice from a null pointer for the empty sequence.
-    let items: &[i64] = if len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(address as *const i64, len as usize) }
-    };
-    let value = usize::try_from(index as i64)
-        .ok()
-        .and_then(|i| items.get(i));
-    let result = value.map_or([0, 0], |&value| [value as u64, 1]);
-    unsafe { ptr::copy_nonoverlapping(result.as_ptr(), out, 2) };
-    0
-}
 
 /// `(first, second, present)` of pair `index` in a span of interleaved pairs.
 /// It keeps its first name, so packages without `flat-text` still serve it.

@@ -2,7 +2,7 @@
 //! `LaneAccess` lists the helpers that they replace, and
 //! `runtime/native_cpu/rows_v1.rs` describes the storage.
 use super::super::{
-    bytes::ENCODE,
+    bytes::{ENCODE, GET},
     rows::{LaneAccess, NESTED_HEADER, ROOT_HEADER, releases_buffer},
 };
 use std::fmt::Write;
@@ -37,6 +37,31 @@ pub(super) fn declare(ir: &mut String, symbol: &str) {
   store i64 %found, ptr %out, align 8
   %out.1 = getelementptr i64, ptr %out, i64 1
   store i64 %count, ptr %out.1, align 8
+  ret i32 0
+}
+",
+        );
+        return;
+    }
+    if symbol == GET {
+        define(ir, symbol);
+        ir.push_str(
+            "  %bytes = load ptr, ptr %args, align 8
+  %at.ptr = getelementptr i64, ptr %args, i64 2
+  %at = load i64, ptr %at.ptr, align 8
+  %held = icmp ult i64 %at, %count
+  %flag = zext i1 %held to i64
+  %flag.ptr = getelementptr i64, ptr %out, i64 1
+  store i64 %flag, ptr %flag.ptr, align 8
+  br i1 %held, label %inside, label %outside
+inside:
+  %byte.ptr = getelementptr i8, ptr %bytes, i64 %at
+  %byte = load i8, ptr %byte.ptr, align 1
+  %word = zext i8 %byte to i64
+  store i64 %word, ptr %out, align 8
+  ret i32 0
+outside:
+  store i64 0, ptr %out, align 8
   ret i32 0
 }
 ",

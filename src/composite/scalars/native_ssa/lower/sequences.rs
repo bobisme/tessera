@@ -22,25 +22,28 @@ impl Lowering<'_> {
         match op {
             Operation::Length => one(builder, *block, Op::Len(self.value(source_slot)), metadata),
             Operation::Index {
-                get,
                 offset,
+                truth,
                 failure,
             } => {
                 let offset = self.value(offset);
-                let result = builder.emit(
-                    *block,
-                    Op::Call(get, vec![self.value(source_slot), offset]),
-                    metadata.clone(),
-                )?;
-                let absent = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
-                let bad = one(
-                    builder,
-                    *block,
-                    Op::Compare(Compare::Eq, result[1], absent),
-                    metadata,
-                )?;
-                guard_with_lane(builder, block, bad, failure, Some(offset), metadata)?;
-                Ok(result[0])
+                let items = self.value(source_slot);
+                // The storage verifier takes these checks as its proof.
+                let zero = constant(builder, *block, 0, metadata)?;
+                let count = one(builder, *block, Op::Len(items), metadata)?;
+                for (compare, bound) in [(Compare::Lt, zero), (Compare::Ge, count)] {
+                    let bad = Op::Compare(compare, offset, bound);
+                    let bad = one(builder, *block, bad, metadata)?;
+                    guard_with_lane(builder, block, bad, failure, Some(offset), metadata)?;
+                }
+                let load = Op::Load(items, offset);
+                let item = builder.emit(*block, load, metadata.clone())?[0];
+                if !truth {
+                    return Ok(item);
+                }
+                let zero = constant(builder, *block, 0, metadata)?;
+                let truth = Op::Compare(Compare::Ne, item, zero);
+                one(builder, *block, truth, metadata)
             }
             Operation::Loop(spec) => self.sequence_loop(builder, block, index, source_slot, spec),
             Operation::Literal {
