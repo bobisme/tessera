@@ -117,6 +117,13 @@ with a comma in it:
 | wide | 952 | 1,162 | 1,155 | 1.2 |
 | groups | 1,105 | 2,372 | 2,383 | 2.2 |
 
+These are from before the change was merged with native JSON. The merged build
+(`3ce72b82`) runs the same number of instructions but takes about 300 more
+cycles per row: plain 1,066 (3.4 times Rust), quoted 1,913 (4.9), simple 1,519
+(4.4) and comma 1,508 (4.2). The processor restarts about six times per row
+where a loop copies its state between stack slots. Whether that happens varies
+from build to build.
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text
