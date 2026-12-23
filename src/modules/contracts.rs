@@ -228,10 +228,15 @@ impl Definition {
                         || !post
                         || (!self.signature.is_empty() && !fields.contains(text))
                     {
-                        return Err(format!(
-                            "line {}: unknown result field '{text}'",
-                            clause.line + 1
-                        ));
+                        let owner = word(i.saturating_sub(2)).unwrap_or_default();
+                        let line = clause.line + 1;
+                        return Err(if i >= 2 && names.contains_key(owner) {
+                            format!(
+                                "line {line}: a contract cannot read a field of '{owner}' yet; call a function that reads it, as in 'requires isValid({owner})'"
+                            )
+                        } else {
+                            format!("line {line}: unknown result field '{text}'")
+                        });
                     }
                     ContractBinding::Field
                 } else if indices.contains(text) {

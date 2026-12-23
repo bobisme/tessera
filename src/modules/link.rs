@@ -1440,6 +1440,14 @@ impl Project {
                     && def.integer_vector()?.is_none())
                     || def.spec.is_some())
             {
+                if target != &start && def.spec.is_none() {
+                    let caller = start.definition.as_deref().unwrap_or("the entry");
+                    return Err(format!(
+                        "{}: '{caller}' needs a signature here, because it uses '{}', which has one",
+                        start.module.display(),
+                        def.name.text
+                    ));
+                }
                 return Err(format!(
                     "{}: execution of module signatures and contracts is not supported yet",
                     loc()

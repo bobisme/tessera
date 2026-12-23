@@ -2371,7 +2371,7 @@ impl<'a> Parser<'a> {
         let keyword = self.pos - 1;
         let (word, line) = self.tokens[keyword];
         if self.current().0.is_empty() || self.current().1 == line {
-            return self.lazy_block(Self::pipeline);
+            return self.lazy_block(Self::arm_value);
         }
         let span = self.token_span(self.pos);
         let opener = self.row_start(keyword);
@@ -2395,7 +2395,7 @@ impl<'a> Parser<'a> {
         }
         if !statement && !(deeper && self.if_blocks && self.several_statements(outer)) {
             // One expression, which can continue on lines left of its start.
-            let arm = self.lazy_block(Self::pipeline)?;
+            let arm = self.lazy_block(Self::arm_value)?;
             let (next, row) = self.current();
             let found = self.token_columns[self.pos].start;
             // The body of a `for` follows an `if` in its header.
@@ -2434,6 +2434,15 @@ impl<'a> Parser<'a> {
             ));
         }
         Ok(arm)
+    }
+
+    /// The arms of an `if` meet in one value, so build a record or tuple.
+    fn arm_value(&mut self) -> Result<Operand, String> {
+        let span = self.token_span(self.pos);
+        match self.pipeline()? {
+            value @ Operand::Product(_) => self.scalar_value(value, &span),
+            value => Ok(value),
+        }
     }
 
     /// Whether the `if` at `at` starts a statement or an arm, so that its own

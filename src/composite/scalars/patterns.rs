@@ -298,6 +298,21 @@ impl Pattern {
                     .ok_or_else(|| format!("pattern {} cannot match {ty}", case.name()))?;
                 (items.iter().collect(), kind.into_iter().cloned().collect())
             }
+            // The parser refuses fields that the record does not have.
+            (Self::Record(fields), Kind::Record(kinds)) => {
+                let missing: Vec<_> = kinds
+                    .iter()
+                    .map(|(key, _)| key.as_str())
+                    .filter(|key| !fields.iter().any(|(name, _)| name == key))
+                    .collect();
+                return Err(match missing.first() {
+                    Some(first) => format!(
+                        "a record pattern names every field; '{}' is missing, which `{first}: _` would ignore",
+                        missing.join("', '")
+                    ),
+                    None => format!("a record pattern names the fields in the order of {ty}"),
+                });
+            }
             _ => return Err(format!("pattern does not match subject type {ty}")),
         };
         if patterns.len() != kinds.len() {

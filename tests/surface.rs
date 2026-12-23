@@ -411,3 +411,103 @@ main(n: Int) → Bool ←
 "#;
     assert_eq!(run(dir, long, "20000"), (true, "⟨result: true⟩".into()));
 }
+
+#[test]
+fn an_arm_of_an_inline_if_can_be_a_record_or_tuple() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    for (source, five, one) in [
+        (
+            r#"type P ← ⟨a: Int ∥ b: Int⟩
+
+pick(n: Int) → P ← if n > 3 then ⟨a: n ∥ b: 1⟩ else ⟨a: 0 ∥ b: 2⟩
+
+main(n: Int) → Int ← pick(n).a
+"#,
+            "5",
+            "0",
+        ),
+        (
+            r#"main(n: Int) → Int ←
+  p ← ⟨a: n ∥ b: 1⟩
+  q ← if n > 3 then p else ⟨p ∥ a: 0⟩
+  t ← if n > 3 then (n, 1) else (0, 2)
+  q.a + t.0
+"#,
+            "10",
+            "0",
+        ),
+    ] {
+        assert_eq!(run(dir, source, "1"), (true, format!("⟨result: {one}⟩")));
+        let expected = format!("⟨result: {five}⟩");
+        assert_eq!(run(dir, source, "5"), (true, expected.clone()));
+        let (ok, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+        assert!(ok, "{text}");
+        let input = fs::File::open(dir.join("input")).unwrap();
+        let native = Command::new(dir.join("program")).stdin(input).output();
+        let native = String::from_utf8(native.unwrap().stdout).unwrap();
+        assert_eq!(native.trim(), expected);
+        fs::remove_file(dir.join("program")).unwrap();
+    }
+    let mixed = "main(n: Int) → Int ←\n  p ← if n > 3 then (n, 1) else n\n  p.0\n";
+    assert!(!run(dir, mixed, "5").0);
+}
+
+#[test]
+fn errors_name_what_to_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    for (source, why) in [
+        (
+            r#"main(n: Int) → Int ←
+  p ← ⟨a: n ∥ b: 1 ∥ c: 2⟩
+  match p
+    ⟨a: x ∥ b: 1⟩ → x
+    _ → 0
+"#,
+            "'c' is missing, which `c: _` would ignore",
+        ),
+        (
+            r#"main(n: Int) → Int ←
+  p ← ⟨a: n ∥ b: 1 ∥ c: 2⟩
+  match p
+    ⟨b: 1 ∥ a: x ∥ c: _⟩ → x
+    _ → 0
+"#,
+            "names the fields in the order of ⟨a: Int",
+        ),
+        (
+            r#"adder(k: Int) → (Int → Int) ← x ↦ x + k
+
+main(n: Int) → Int ← map(adder(n), [1])[0]
+"#,
+            "main.tes:1:1: a function with a signature cannot return a function yet",
+        ),
+        (
+            r#"type R ← ⟨n: Int⟩
+
+f(row: R) → Int
+  spec
+    requires row.n > 0
+  ← row.n
+
+main(n: Int) → Int ← f(⟨n: n⟩)
+"#,
+            "line 5: a contract cannot read a field of 'row' yet",
+        ),
+        (
+            r#"use std.text as text
+
+starts(x) ← text.startsWith(x, "__")
+
+test "s"
+  assert starts("__a")
+"#,
+            "main.tes: 'starts' needs a signature here, because it uses 'startsWith'",
+        ),
+    ] {
+        fs::write(dir.join("main.tes"), source).unwrap();
+        let (ok, text) = tessera(dir, &["check", "main.tes", "--no-lean"]);
+        assert!(!ok && text.contains(why), "{text}");
+    }
+}

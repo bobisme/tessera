@@ -576,6 +576,20 @@ fn definition(
     if typed && !signature.iter().any(|part| part.text.starts_with('→')) {
         return Err(arrow_line.error("expected '→' and a result type after typed parameters"));
     }
+    if let Some(result) = signature.last()
+        && let Some(result) = result.text.strip_prefix('→')
+        && crate::products::split(result, '→').count() == 1
+        && let Some(inner) = result
+            .trim()
+            .strip_prefix('(')
+            .and_then(|inner| inner.strip_suffix(')'))
+        && crate::products::split(inner, '→').count() > 1
+    {
+        return Err(site.error(&format!(
+            "a function with a signature cannot return a function yet; give '{}' the inner parameter too and pass it some of its arguments, or leave out the signature",
+            name.text
+        )));
+    }
     let arrow = arrow_line
         .token("←")
         .ok_or_else(|| arrow_line.error("expected '←' before body"))?;
