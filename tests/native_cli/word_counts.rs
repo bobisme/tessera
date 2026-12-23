@@ -343,8 +343,11 @@ pub(super) fn devices(root: &Path, stock: bool, build: impl Fn(&Path, &Path) -> 
     let both = ["read 2", "read -1", "close -1"];
     let failed_close = ["read 2", "read 2", "read 1", "read 0", "read 0", "close -1"];
     let read = "read:error=EIO:when=2";
-    let close = "close:error=EIO:when=1";
     let fine = [9, 9, 9];
+    // Before Linux 7.2 a handle on the file is closed before the first read.
+    let (.., calls) = traced(&app.programs[0], &[], fine);
+    let handle = calls.iter().find(|call| !call.starts_with("open")) == Some(&"close 0".into());
+    let close = ["close:error=EIO:when=1", "close:error=EIO:when=2"][usize::from(handle)];
     for (rules, limits, expected, operation, secondary) in [
         (&[][..], fine, &all[..], "", 0),
         // A word over the limit does not end the reads; the size limit does.
@@ -380,6 +383,8 @@ pub(super) fn devices(root: &Path, stock: bool, build: impl Fn(&Path, &Path) -> 
             .iter()
             .filter(|call| !call.starts_with("open"))
             .collect();
+        let (first, calls) = calls.split_at(usize::from(handle));
+        assert!(first.iter().all(|call| *call == "close 0"), "{first:?}");
         assert_eq!(calls, expected, "{rules:?} {limits:?}");
         assert_eq!(status.success(), operation.is_empty());
         if let Some(report) = report {

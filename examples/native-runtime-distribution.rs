@@ -162,6 +162,7 @@ fn build_in(
         runtime_dir.join("../../src/modules/bounded_read.rs"),
         runtime_dir.join("../../src/modules/directory_provider.rs"),
         runtime_dir.join("../../src/modules/directory_provider/atomic.rs"),
+        runtime_dir.join("../../src/modules/directory_provider/linux.rs"),
         runtime_dir.join("../../src/modules/file_write.rs"),
         runtime_dir.join("../../src/modules/wall_clock.rs"),
         source.with_file_name("provider_wire.rs"),

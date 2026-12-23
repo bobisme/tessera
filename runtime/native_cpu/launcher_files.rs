@@ -69,6 +69,8 @@ pub(crate) use file_write::write_all;
 mod bounded_read;
 #[path = "../../src/modules/directory_provider/atomic.rs"]
 mod directory_atomic;
+#[path = "../../src/modules/directory_provider/linux.rs"]
+mod directory_linux;
 #[path = "../../src/modules/directory_provider.rs"]
 mod directory_provider;
 #[path = "../../src/modules/file_write.rs"]

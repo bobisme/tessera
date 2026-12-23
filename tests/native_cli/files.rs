@@ -157,6 +157,17 @@ fn failing_closes(fixture: &Fixture<'_>, command: &[&OsStr], input: &str) -> (Ou
     (output, log.matches("(INJECTED)").count())
 }
 
+/// How often each opened file is closed: before Linux 7.2, which refuses the
+/// flag of the first `openat2`, a file has a handle as well.
+fn closes_of_a_file(fixture: &Fixture<'_>, command: &[&OsStr], input: &str) -> usize {
+    let trace = fixture.files.with_extension("trace");
+    let mut strace = Command::new("/usr/bin/strace");
+    strace.args(["-f", "-qq", "-e", "trace=openat2", "-o"]);
+    call(strace.arg(&trace).args(command), fixture.tools, input);
+    let log = fs::read_to_string(&trace).expect("the close test requires strace");
+    1 + usize::from(log.contains(" = -1 EINVAL"))
+}
+
 fn failure(output: &Output) -> Value {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     serde_json::from_slice(&output.stderr).unwrap()
@@ -394,7 +405,12 @@ pub(super) fn verify(
             .concat();
             let (actual, closed) = failing_closes(&fixture, &native, mode);
             let (expected, expected_closed) = failing_closes(&fixture, &interpreted, mode);
-            assert_eq!((closed, expected_closed), (3, 3), "{backend}: {mode}");
+            let closes = 3 * closes_of_a_file(&fixture, &native, mode);
+            assert_eq!(
+                (closed, expected_closed),
+                (closes, closes),
+                "{backend}: {mode}"
+            );
             assert_eq!(
                 (actual.status, &actual.stdout, &actual.stderr),
                 (expected.status, &expected.stdout, &expected.stderr),

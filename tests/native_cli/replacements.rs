@@ -477,8 +477,14 @@ pub(super) fn devices(stock: bool, build: impl Fn(&Path, &Path) -> Command) {
         .collect();
     // The check of the root, the set-up, and the replacement: the file is
     // durable before it gets its name, and the name before this returns.
+    let older = calls[0].contains("EINVAL");
+    let check: &[_] = if older {
+        // Before Linux 7.2 the check opens the root twice more.
+        &["openat2 root", "openat2 root", "close root", "close root"]
+    } else {
+        &["openat2 root"]
+    };
     let order = [
-        "openat2 root",
         "fsync root",
         "openat2 root",
         "write file",
@@ -488,15 +494,23 @@ pub(super) fn devices(stock: bool, build: impl Fn(&Path, &Path) -> Command) {
         "fsync root",
         "close root",
     ];
-    assert_eq!(names, order, "{calls:#?}");
+    assert_eq!(names, [check, &order].concat(), "{calls:#?}");
+    // The open of the staging file, as a condition on the count of its kind.
+    let opens = calls.iter().filter(|call| call.starts_with("openat2"));
+    let staging = 1 + opens
+        .clone()
+        .position(|call| call.contains("\".7317-RANDOM\""))
+        .unwrap();
+    let staged_open = |fault: &str| format!("openat2:{fault}:when={staging}");
+    let [full, denied, killed] = ["error=ENOSPC", "error=EACCES", "signal=KILL"].map(staged_open);
 
     let new = Some("new".to_owned());
     let old = Some("old".to_owned());
     // The first `write` is the program's own output.
     for (rule, message, file) in [
         ("fsync:error=EIO:when=1", "Unavailable", &old),
-        ("openat2:error=ENOSPC:when=2", "DiskFull", &old),
-        ("openat2:error=EACCES:when=2", "Denied", &old),
+        (full.as_str(), "DiskFull", &old),
+        (denied.as_str(), "Denied", &old),
         ("write:error=EDQUOT:when=2", "DiskFull", &old),
         ("write:error=EIO:when=2", "Unavailable", &old),
         ("write:retval=0:when=2", "NoProgress", &old),
@@ -523,7 +537,7 @@ pub(super) fn devices(stock: bool, build: impl Fn(&Path, &Path) -> Command) {
 
     // A kill leaves the old or the new file, and perhaps a staging file.
     for (rule, file, staging) in [
-        ("openat2:signal=KILL:when=2", &old, None),
+        (killed.as_str(), &old, None),
         ("write:signal=KILL:when=2", &old, Some("")),
         ("fsync:signal=KILL:when=2", &old, Some("new")),
         ("renameat:signal=KILL:when=1", &old, Some("new")),

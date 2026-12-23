@@ -29,6 +29,10 @@ mod llvm_helper;
 mod moves;
 #[path = "native_cli/nested.rs"]
 mod nested;
+#[path = "support/older_kernel.rs"]
+mod older_kernel;
+#[path = "native_cli/older_kernels.rs"]
+mod older_kernels;
 #[path = "native_cli/programs.rs"]
 mod programs;
 #[path = "native_cli/provider.rs"]
@@ -540,6 +544,7 @@ on_each_backend! {
     task_group_refusals,
     ordered_provider,
     file_effects,
+    older_kernels,
     effect_kinds,
     effect_mains,
     effect_values,
@@ -1117,6 +1122,11 @@ fn file_effects(packaged: &Packaged, backend: &str, path: &Path) {
     files::verify(packaged.root(), backend, path, |source, dest| {
         packaged.build(backend, source, dest, path)
     });
+}
+
+fn older_kernels(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    older_kernels::verify(build);
 }
 
 fn effect_kinds(packaged: &Packaged, backend: &str, path: &Path) {

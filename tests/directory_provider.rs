@@ -71,21 +71,32 @@ fn directory_provider_rejects_a_regular_file_handle() {
 }
 
 #[cfg(target_os = "linux")]
+#[path = "support/older_kernel.rs"]
+mod older_kernel;
+
+#[cfg(target_os = "linux")]
 mod linux {
-    use super::*;
+    use super::{older_kernel::OlderKernel, *};
     use rustix::fs::{CWD, FileType, Mode, RenameFlags, mknodat, renameat_with};
-    use std::{os::unix::fs::symlink, sync::Barrier, thread};
+    use std::{
+        io::Write,
+        os::unix::{
+            fs::{PermissionsExt, symlink},
+            net::UnixListener,
+        },
+        process::{Command, Stdio},
+        sync::{
+            Barrier,
+            atomic::{AtomicBool, Ordering::SeqCst},
+        },
+        thread,
+        time::Duration,
+    };
     use tessera::modules::{EffectProvider, IoError, ProviderError};
 
-    fn provider(root: &Path) -> Option<DirectoryProvider> {
-        match DirectoryProvider::new(File::open(root).unwrap()) {
-            Ok(provider) => Some(provider),
-            Err(error) if error.kind() == ErrorKind::Unsupported => {
-                eprintln!("directory provider unavailable: {error}");
-                None
-            }
-            Err(error) => panic!("unexpected provider setup error: {error}"),
-        }
+    /// Linux 5.6 and procfs are enough, so a refusal fails the test.
+    fn provider(root: &Path) -> DirectoryProvider {
+        DirectoryProvider::new(File::open(root).unwrap()).unwrap()
     }
 
     fn assert_denied<T>(result: Result<T, ProviderError>) {
@@ -100,9 +111,7 @@ mod linux {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
         use tessera::modules::{ReadOutput, ReadRequest};
         let fixture = tempfile::tempdir().unwrap();
-        let Some(mut provider) = provider(fixture.path()) else {
-            return;
-        };
+        let mut provider = provider(fixture.path());
         let native = OsStr::from_bytes(b"file\xff");
         fs::write(fixture.path().join(native), b"text").unwrap();
         fs::write(fixture.path().join("file�"), b"\xff").unwrap();
@@ -131,9 +140,7 @@ mod linux {
         let root = fixture.path().join("root");
         fs::create_dir_all(root.join("nested")).unwrap();
         fs::write(root.join("nested/data"), "old").unwrap();
-        let Some(mut provider) = provider(&root) else {
-            return;
-        };
+        let mut provider = provider(&root);
         let original = fixture.path().join("original");
         fs::rename(&root, &original).unwrap();
         fs::create_dir_all(root.join("nested")).unwrap();
@@ -186,9 +193,7 @@ main(path) : String → String
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().join("root");
         fs::create_dir(&root).unwrap();
-        let Some(mut provider) = provider(&root) else {
-            return;
-        };
+        let mut provider = provider(&root);
         let outside = fixture.path().join("outside");
         fs::create_dir(&outside).unwrap();
         fs::write(outside.join("data"), "outside").unwrap();
@@ -234,9 +239,7 @@ main(path) : String → String
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().join("root");
         fs::create_dir_all(root.join("nested")).unwrap();
-        let Some(mut provider) = provider(&root) else {
-            return;
-        };
+        let mut provider = provider(&root);
         let outside = fixture.path().join("outside");
         fs::create_dir(&outside).unwrap();
         fs::write(outside.join("data"), "outside").unwrap();
@@ -260,8 +263,10 @@ main(path) : String → String
                     Ok(text) => assert_eq!(text, "inside"),
                     result => assert_denied(result),
                 }
-                if let Err(error) = provider.write_text("nested/data", "inside") {
-                    assert_denied::<()>(Err(error));
+                // Unavailable if the name changed at every try, before Linux 7.2.
+                match provider.write_text("nested/data", "inside") {
+                    Ok(()) | Err(ProviderError::Modeled(IoError::Unavailable)) => {}
+                    result => assert_denied(result),
                 }
             }
         });
@@ -274,9 +279,7 @@ main(path) : String → String
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().join("root");
         fs::create_dir_all(root.join("nested")).unwrap();
-        let Some(mut provider) = provider(&root) else {
-            return;
-        };
+        let mut provider = provider(&root);
         fs::write(root.join("source"), "new").unwrap();
         let outside = fixture.path().join("outside");
         fs::write(&outside, "outside").unwrap();
@@ -301,5 +304,318 @@ main(path) : String → String
         provider.rename("source", "destination").unwrap();
         assert_eq!(fs::read_link(root.join("destination")).unwrap(), outside);
         assert_denied(provider.read_text("destination"));
+    }
+
+    /// Every other test here, on the way for kernels before 7.2.
+    #[test]
+    fn older_kernels_pass_the_same_tests() {
+        let fixture = tempfile::tempdir().unwrap();
+        let older = OlderKernel::new(fixture.path());
+        // An open that waits for the other end of a FIFO must fail, not hang.
+        let output = older
+            .command("timeout")
+            .arg("60")
+            .arg(std::env::current_exe().unwrap())
+            .args(["linux::", "--skip", "older_kernels"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{text}");
+        assert!(text.contains(" 9 passed; 0 failed"), "{text}");
+    }
+
+    /// Move or exchange the directory of a file just before each lookup.
+    #[test]
+    fn older_kernels_never_write_below_a_moved_directory() {
+        let fixture = tempfile::tempdir().unwrap();
+        let older = OlderKernel::new(fixture.path());
+        let source = fixture.path().join("write.tes");
+        fs::write(
+            &source,
+            "use std.fs (writeText)\nmain(name) : String → Unit ← writeText(name, \"new\")\n",
+        )
+        .unwrap();
+        // The calls of openat2 before the first lookup of the name are the
+        // two checks of the root.
+        let run = |call: usize, inside: &str, outside: Option<&str>| {
+            let base = tempfile::tempdir_in(fixture.path()).unwrap();
+            let [root, other] = ["root", "other"].map(|name| base.path().join(name));
+            fs::create_dir_all(root.join("sub")).unwrap();
+            if !inside.is_empty() {
+                fs::write(root.join("sub/file"), inside).unwrap();
+            }
+            if let Some(text) = outside {
+                fs::create_dir(&other).unwrap();
+                fs::write(other.join("file"), text).unwrap();
+            }
+            let log = base.path().join("log");
+            let mut command = older.moving(call, &root.join("sub"), &other, "/usr/bin/strace");
+            command
+                .args(["-f", "-qq", "-e", "trace=openat2", "-o"])
+                .arg(&log);
+            command
+                .arg(env!("CARGO_BIN_EXE_tessera"))
+                .arg("run")
+                .arg(&source);
+            command.arg(format!("--fs-root={}", root.display()));
+            command.arg("--write=sub/file").stdin(Stdio::piped());
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            let mut child = command.spawn().unwrap();
+            let mut input = child.stdin.take().unwrap();
+            input.write_all(b"[\"sub/file\"]").unwrap();
+            drop(input);
+            let output = child.wait_with_output().unwrap();
+            let log = fs::read_to_string(&log).expect("this test requires strace");
+            let calls = log.matches("openat2(").count();
+            let read = |path: &Path| fs::read_to_string(path.join("file")).unwrap_or_default();
+            let error = String::from_utf8(output.stderr).unwrap();
+            (calls, error, read(&root.join("sub")), read(&other))
+        };
+        // Moved away: refused, and nothing is written to where it is now.
+        for (inside, lookups) in [("old", 3), ("", 4)] {
+            for call in 3..3 + lookups {
+                let (_, error, _, moved) = run(call, inside, None);
+                assert!(error.contains("writeText: NotFound"), "{call}: {error}");
+                assert_eq!(moved, inside, "moved before call {call}");
+            }
+            // The program has no later lookup.
+            let (calls, error, written, moved) = run(3 + lookups, inside, None);
+            assert_eq!((calls, error.as_str()), (2 + lookups, ""));
+            assert_eq!((written.as_str(), moved.as_str()), ("new", ""));
+        }
+        // Exchanged before the last lookup: the file is not the one that the
+        // directory was asked about, so it starts again.
+        let (calls, error, written, moved) = run(5, "old", Some("other"));
+        assert_eq!((calls, error.as_str()), (2 + 3 + 3, ""));
+        assert_eq!((written.as_str(), moved.as_str()), ("new", "old"));
+    }
+
+    /// Another program creates the file after the lookups and before the create.
+    #[test]
+    fn older_kernels_open_a_file_that_appears_before_its_creation() {
+        let fixture = tempfile::tempdir().unwrap();
+        let older = OlderKernel::new(fixture.path());
+        let source = fixture.path().join("write.tes");
+        fs::write(
+            &source,
+            "use std.fs (writeText)\nmain() : () → Unit ← writeText(\"file\", \"new\")\n",
+        )
+        .unwrap();
+        let root = fixture.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let staged = fixture.path().join("staged");
+        fs::write(&staged, "from another program").unwrap();
+        // Two checks of the root and three lookups come before the create.
+        let output = older
+            .moving(
+                6,
+                &staged,
+                &root.join("file"),
+                env!("CARGO_BIN_EXE_tessera"),
+            )
+            .arg("run")
+            .arg(&source)
+            .arg(format!("--fs-root={}", root.display()))
+            .arg("--write=file")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(!staged.exists());
+        assert_eq!(fs::read_to_string(root.join("file")).unwrap(), "new");
+    }
+
+    /// Ends the other thread of a race, also when the test fails.
+    struct Set<'a>(&'a AtomicBool);
+
+    impl Drop for Set<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, SeqCst);
+        }
+    }
+
+    fn fifo(path: &Path) {
+        mknodat(CWD, path, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    }
+
+    #[test]
+    fn each_kind_of_file_has_the_same_result_on_every_kernel() {
+        use IoError::{Denied, NotFound, Unavailable};
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        for directory in ["sub", "shut", "fixed"] {
+            fs::create_dir(root.join(directory)).unwrap();
+            fs::write(root.join(directory).join("file"), "old").unwrap();
+        }
+        for (name, mode) in [
+            ("file", 0o600),
+            ("no-access", 0),
+            ("read-only", 0o400),
+            ("write-only", 0o200),
+        ] {
+            fs::write(root.join(name), "old").unwrap();
+            fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        for (name, mode) in [("shut", 0), ("fixed", 0o500)] {
+            fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        symlink("nowhere", root.join("dangling")).unwrap();
+        symlink("sub", root.join("sub-link")).unwrap();
+        let _socket = UnixListener::bind(root.join("socket")).unwrap();
+        fs::copy("/usr/bin/sleep", root.join("running")).unwrap();
+        let mut running = Command::new(root.join("running"))
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let long = "x".repeat(300);
+
+        let mut files = provider(root);
+        for (name, read, write) in [
+            ("file", None, None),
+            ("sub/file", None, None),
+            ("fixed/file", None, None),
+            ("no-access", Some(Denied), Some(Denied)),
+            ("read-only", None, Some(Denied)),
+            ("write-only", Some(Denied), None),
+            ("shut/file", Some(Denied), Some(Denied)),
+            ("absent", Some(NotFound), None),
+            ("sub/absent", Some(NotFound), None),
+            ("fixed/absent", Some(NotFound), Some(Denied)),
+            ("none/absent", Some(NotFound), Some(NotFound)),
+            ("file/absent", Some(Denied), Some(Denied)),
+            ("sub", Some(Denied), Some(Denied)),
+            ("shut", Some(Denied), Some(Denied)),
+            ("socket", Some(Denied), Some(Denied)),
+            ("dangling", Some(Denied), Some(Denied)),
+            ("sub-link/file", Some(Denied), Some(Denied)),
+            ("sub-link/absent", Some(Denied), Some(Denied)),
+            // ETXTBSY and ENAMETOOLONG.
+            ("running", Some(IoError::InvalidUtf8(24)), Some(Unavailable)),
+            (long.as_str(), Some(Unavailable), Some(Unavailable)),
+        ] {
+            let error = |result: Result<(), ProviderError>| match result {
+                Ok(()) => None,
+                Err(ProviderError::Modeled(error)) => Some(error),
+                Err(error) => panic!("{name}: {error:?}"),
+            };
+            let found = error(files.read_text(name).map(|text| assert_eq!(text, "old")));
+            if name == "running" {
+                assert!(found.is_some());
+            } else {
+                assert_eq!(found, read, "read {name}");
+            }
+            assert_eq!(error(files.write_text(name, "new")), write, "write {name}");
+        }
+        assert!(!root.join("nowhere").exists());
+        running.kill().unwrap();
+        running.wait().unwrap();
+        // So that the directory of the test can be removed.
+        for name in ["shut", "fixed"] {
+            fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+
+        // Devices, and other mounts.
+        let mut devices = provider(Path::new("/dev"));
+        for name in ["null", "zero", "tty", "shm"] {
+            assert_denied(devices.read_text(name));
+            assert_denied(devices.write_text(name, ""));
+        }
+        assert_denied(provider(Path::new("/")).read_text("proc/version"));
+    }
+
+    #[test]
+    fn a_swapped_name_never_opens_another_kind_of_file() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        for name in ["name", "other", "outside"] {
+            fs::write(root.join(name), name).unwrap();
+        }
+        fifo(&root.join("fifo"));
+        fs::create_dir(root.join("directory")).unwrap();
+        symlink("outside", root.join("link")).unwrap();
+        let mut provider = provider(root);
+        let done = AtomicBool::new(false);
+        let (mut names, mut others, mut refused) = (0, 0, 0);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let name = root.join("name");
+                while !done.load(SeqCst) {
+                    for other in ["other", "fifo", "directory", "link"] {
+                        for _ in 0..2 {
+                            let other = root.join(other);
+                            renameat_with(CWD, &name, CWD, other, RenameFlags::EXCHANGE).unwrap();
+                        }
+                    }
+                }
+            });
+            let _end = Set(&done);
+            // An opened FIFO would block here. Go on until each result was seen.
+            let mut rounds = 0;
+            while rounds < 20_000 || names == 0 || others == 0 || refused == 0 {
+                rounds += 1;
+                assert!(rounds < 20_000_000, "{names} {others} {refused}");
+                match provider.read_text("name") {
+                    Ok(text) if text == "name" => names += 1,
+                    Ok(text) if text == "other" => others += 1,
+                    Ok(text) => panic!("{text}"),
+                    result => {
+                        assert_denied(result);
+                        refused += 1;
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_name_that_comes_and_goes_is_created_or_opened() {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("name");
+        let mut provider = provider(fixture.path());
+        let done = AtomicBool::new(false);
+        let mut written = 0;
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(SeqCst) {
+                    File::create_new(&path).ok();
+                    fs::remove_file(&path).ok();
+                }
+            });
+            let _end = Set(&done);
+            for _ in 0..20_000 {
+                match provider.write_text("name", "text") {
+                    Ok(()) => written += 1,
+                    // Removed between the open and the check of its links.
+                    Err(ProviderError::Modeled(IoError::Denied)) => {}
+                    // Gone and back at every try. How often depends on the machine:
+                    // in a virtual one both loops can fall into step.
+                    Err(ProviderError::Modeled(IoError::Unavailable)) => {}
+                    Err(error) => panic!("{error:?}"),
+                }
+            }
+        });
+        assert!(written > 0);
+    }
+
+    #[test]
+    fn a_refused_fifo_leaves_its_writer_waiting() {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("fifo");
+        fifo(&path);
+        let mut provider = provider(fixture.path());
+        let woken = AtomicBool::new(false);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                File::options().write(true).open(&path).unwrap();
+                woken.store(true, SeqCst);
+            });
+            thread::sleep(Duration::from_millis(100));
+            assert_denied(provider.read_text("fifo"));
+            assert_denied(provider.write_text("fifo", "text"));
+            thread::sleep(Duration::from_millis(100));
+            let early = woken.load(SeqCst);
+            File::open(&path).unwrap();
+            assert!(!early, "the writer was woken");
+        });
     }
 }

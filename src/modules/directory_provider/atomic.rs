@@ -1,4 +1,7 @@
-use super::directory_provider::{DirectoryProvider, ReplaceError, ReplaceStage, linux};
+use super::{
+    directory_linux as linux,
+    directory_provider::{DirectoryProvider, ReplaceError, ReplaceStage},
+};
 use crate::modules::write_all;
 use std::{
     ffi::{CStr, CString, OsStr},
@@ -20,15 +23,7 @@ pub(super) fn reserved(name: &[u8]) -> bool {
 pub(super) fn enable(provider: &mut DirectoryProvider) -> io::Result<()> {
     // Linux local ext-family filesystems (including ext4), XFS and Btrfs.
     // Remote, stacked, in-memory and unknown filesystems are not supported.
-    let fd = provider.root.as_raw_fd();
-    // SAFETY: statfs is a C record of numeric fields. Zeroing also initializes
-    // any bytes outside the fields returned by fstatfs in the standalone ABI.
-    let mut stat = unsafe { std::mem::zeroed::<libc::statfs>() };
-    // SAFETY: the writable statfs record and borrowed fd live across the call.
-    if unsafe { libc::fstatfs(fd, &mut stat) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let filesystem = stat.f_type as u32;
+    let filesystem = linux::filesystem(&provider.root)?;
     if !matches!(filesystem, 0xef53 | 0x58465342 | 0x9123683e) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -112,12 +107,8 @@ fn replace_entry(
 ) -> Result<(), ReplaceError> {
     use ReplaceStage::{Close, CreateTemporary, Flush, Rename, SyncFile, Write};
     check(Step::BeforeRename(CreateTemporary)).map_err(|error| before(CreateTemporary, error))?;
-    let mut file = linux::open_regular(
-        root,
-        temporary,
-        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-    )
-    .map_err(|error| before(CreateTemporary, error))?;
+    let mut file =
+        linux::create_new(root, temporary).map_err(|error| before(CreateTemporary, error))?;
     let mut run = |stage, operation: &mut dyn FnMut() -> io::Result<()>| {
         check(Step::BeforeRename(stage))
             .and_then(|()| operation())
@@ -175,7 +166,7 @@ fn replace_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::{IoError, ProviderError};
+    use crate::modules::{IoError, ProviderError, directory_provider::rules::modeled_replace};
     use ReplaceStage::{Close, CreateTemporary, Flush, Rename, SyncFile, Write};
     use Step::{BeforeRename, Cleanup, SyncDirectory};
     use std::{fs, path::Path, process::Command};
@@ -272,7 +263,7 @@ mod tests {
         assert_eq!(close.to_string(), "close");
         assert_eq!(cleanup.to_string(), "cleanup");
         assert!(matches!(
-            linux::modeled_replace(error),
+            modeled_replace(error),
             ProviderError::Modeled(IoError::DiskFull)
         ));
         assert_eq!(restarted_read(directory.path()), b"old");
@@ -357,7 +348,7 @@ mod tests {
             })
             .unwrap_err();
             assert!(
-                matches!(linux::modeled_replace(error), ProviderError::Modeled(error) if error == expected)
+                matches!(modeled_replace(error), ProviderError::Modeled(error) if error == expected)
             );
             assert_eq!(restarted_read(directory.path()), visible);
             assert!(!directory.path().join(".7317-test").exists());

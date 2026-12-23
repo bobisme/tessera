@@ -46,6 +46,10 @@ jobs:
         run: |
           cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
             -j4 --test native_cli llvm
+      - name: Open files on this kernel, and as on kernels before 7.2
+        run: |
+          cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
+            -j4 --test directory_provider
       - name: Run the four-way gate
         shell: bash
         run: |

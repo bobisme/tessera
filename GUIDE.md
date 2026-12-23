@@ -1735,7 +1735,8 @@ validates the existing JSON, so an invalid document can fail before the
 replacement is attempted. Add `--json` before `--` for machine-readable
 failures.
 
-The directory provider requires Linux `openat2` with regular-only opens.
+The directory provider requires Linux 5.6, and procfs at `/proc` before
+Linux 7.2.
 Atomic replacement additionally requires a case-sensitive directory on
 ext-family, XFS, or Btrfs and storage that honors sync. The provider stages
 the new contents, syncs the file, renames, and syncs the directory before
@@ -4569,9 +4570,11 @@ EOF
 Construct `DirectoryProvider::new(root)` with a `std::fs::File` handle
 the launcher has already authorized as the root directory, then use it
 with `EffectBindings::new`. Check the constructor result before launch:
-the provider requires Linux with kernel support for constrained,
-regular-only `openat2` and has no fallback. The handle continues to refer
-to the same directory if the launcher path is renamed or replaced.
+the provider requires Linux 5.6 with `openat2`. Before Linux 7.2, which
+can refuse special files itself, it also requires procfs at `/proc`. The
+constructor chooses the way once and refuses if neither works. The handle
+continues to refer to the same directory if the launcher path is renamed or
+replaced.
 
 File operations accept exact relative names such as `settings/theme`,
 with no empty, `.` or `..` components. Resolution through the final open
@@ -4581,7 +4584,10 @@ one hard link at the time of the handle check. Use a trusted filesystem
 where users outside the launcher's trust boundary cannot create hard
 links to the files while they are in use. Reads use the byte limits below.
 `writeText` may create a file or truncate one and may leave
-partial contents on an I/O failure.
+partial contents on an I/O failure. In a sticky directory that others can
+write to, such as `/tmp`, Linux refuses `writeText` on the file of another
+user (`fs.protected_regular`). Before Linux 7.2 the provider applies the
+strictest form of that rule itself, also where the setting is off.
 
 `rename` and `tryRename` have the `fs.write` effect. Both names need
 separate exact write grants from every policy. The directory provider

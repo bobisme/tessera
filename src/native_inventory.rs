@@ -62,7 +62,7 @@ pub(crate) fn report(
             "binding": "--fs-root=DIR",
             "access": access,
             "grants": format!("exact keys: {}", grants.join(" and ")),
-            "kernel": "openat2 with regular-only opens",
+            "kernel": "Linux 5.6, with procfs at /proc before 7.2",
             "atomic_replacement_filesystems": filesystems,
         })]
     } else {

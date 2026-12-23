@@ -40,6 +40,9 @@ pub(crate) mod bounded_read;
 #[cfg(target_os = "linux")]
 #[path = "directory_provider/atomic.rs"]
 mod directory_atomic;
+#[cfg(target_os = "linux")]
+#[path = "directory_provider/linux.rs"]
+mod directory_linux;
 mod directory_provider;
 pub(crate) mod http;
 macro_rules! network_provider_contract {

@@ -205,6 +205,8 @@ pub(super) fn include_host(artifact: &mut CpuArtifact, plan: &Plan, simulation: 
             include_str!("../../modules/directory_provider.rs"),
             "\n}\nmod directory_atomic {\n",
             include_str!("../../modules/directory_provider/atomic.rs"),
+            "\n}\nmod directory_linux {\n",
+            include_str!("../../modules/directory_provider/linux.rs"),
             "\n}\n",
         ));
     }
@@ -236,10 +238,11 @@ fn emit_libc(code: &mut String) {
             $(writeln!(code, "const {}: {} = {};", stringify!($name), stringify!($ty), libc::$name).unwrap();)*
         };
     }
-    constants!(c_int; O_DIRECTORY, O_CLOEXEC, O_RDONLY, O_WRONLY, O_CREAT, O_EXCL,
-        ENOENT, EACCES, EPERM, EXDEV, ELOOP, EAGAIN, EISDIR, ENOTDIR, EBUSY, EIO);
+    constants!(c_int; O_DIRECTORY, O_CLOEXEC, O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_PATH,
+        ENOENT, EACCES, EPERM, EXDEV, ELOOP, EAGAIN, EISDIR, ENOTDIR, EBUSY, EIO, EEXIST,
+        EINVAL, ENOSYS);
     constants!(u64; RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, RESOLVE_NO_XDEV);
-    constants!(c_long; SYS_openat2, SYS_getrandom);
+    constants!(c_long; SYS_openat2, SYS_getrandom, PROC_SUPER_MAGIC);
     constants!(c_ulong; FS_IOC_GETFLAGS);
     assert_eq!(offset_of!(libc::statfs, f_type), 0);
     writeln!(
@@ -259,6 +262,8 @@ fn emit_libc(code: &mut String) {
         unsafe extern "C" {
             fn syscall(number: c_long, ...) -> c_long;
             fn close(fd: c_int) -> c_int;
+            fn geteuid() -> u32;
+            fn openat(fd: c_int, name: *const std::ffi::c_char, flags: c_int, ...) -> c_int;
             fn fstatfs(fd: c_int, stat: *mut statfs) -> c_int;
             fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
             fn renameat(from_fd: c_int, from: *const std::ffi::c_char,

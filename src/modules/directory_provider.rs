@@ -2,7 +2,7 @@
 use std::{ffi::OsStr, fs::File, io};
 
 #[cfg(target_os = "linux")]
-use super::directory_atomic as atomic;
+use super::{directory_atomic as atomic, directory_linux as system};
 
 /// Stage at which a replacement failed before installing the new file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,11 +82,13 @@ impl std::error::Error for ReplaceError {
 /// [`super::EffectBindings`] to enforce the run's exact-key grants.
 ///
 /// The directory handle defines the scope even if its original name moves.
-/// This provider requires Linux kernel support for constrained, regular-only
-/// opens. A failed support check cannot produce a provider.
+/// This provider requires Linux 5.6, and procfs at `/proc` before Linux 7.2. A
+/// failed support check cannot produce a provider.
 pub struct DirectoryProvider {
     #[cfg(target_os = "linux")]
     pub(super) root: File,
+    #[cfg(target_os = "linux")]
+    opener: system::Opener,
     #[cfg(target_os = "linux")]
     pub(super) atomic_enabled: bool,
     #[cfg(target_os = "linux")]
@@ -120,8 +122,14 @@ impl DirectoryProvider {
     /// is responsible for selecting the directory and trusting its filesystem.
     #[cfg(target_os = "linux")]
     pub fn new(root: File) -> io::Result<Self> {
-        linux::check_support(&root)?;
+        if !root.metadata()?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "filesystem provider handle must refer to a directory",
+            ));
+        }
         Ok(Self {
+            opener: system::Opener::new(&root)?,
             root,
             atomic_enabled: false,
             staging_reserved: false,
@@ -219,69 +227,21 @@ impl super::EffectProvider for DirectoryProvider {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) mod linux {
-    use super::{DirectoryProvider, ReplaceError, ReplaceStage, atomic};
+pub(super) mod rules {
+    use super::{
+        DirectoryProvider, ReplaceError, ReplaceStage, atomic,
+        system::{self, Access, OpenError},
+    };
     use crate::modules::{
         Capability, DEFAULT_READ_LIMIT, EffectProvider, IoError, ProviderError, ReadOutput,
         ReadRequest, ScopedFile, bounded_read, write_all,
     };
     use std::{
-        ffi::{CStr, CString, OsStr},
+        ffi::{CString, OsStr},
         fs::File,
         io::{self, Read},
-        os::fd::{AsRawFd, FromRawFd, IntoRawFd},
         os::unix::{ffi::OsStrExt, fs::MetadataExt},
     };
-
-    // Linux UAPI values not yet exposed by rustix/libc. `openat2` rejects
-    // unknown flags; `check_support` also verifies the regular-only behavior.
-    const OPENAT2_REGULAR: u64 = 1 << 32;
-    const ENOTREG: i32 = 134;
-
-    pub(super) fn check_support(root: &File) -> io::Result<()> {
-        if !root.metadata()?.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "filesystem provider handle must refer to a directory",
-            ));
-        }
-        match open_regular(root, c".", libc::O_RDONLY) {
-            Err(error) if error.raw_os_error() == Some(ENOTREG) => Ok(()),
-            _ => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "filesystem provider requires Linux openat2 with regular-only opens",
-            )),
-        }
-    }
-
-    pub(in crate::modules) fn open_regular(
-        root: &File,
-        name: &CStr,
-        flags: i32,
-    ) -> io::Result<File> {
-        // SAFETY: open_how is an all-integer Linux UAPI struct; zero initializes
-        // all fields, including any fields beyond those used here.
-        let mut how: libc::open_how = unsafe { std::mem::zeroed() };
-        how.flags = OPENAT2_REGULAR | (flags | libc::O_CLOEXEC) as u64;
-        how.mode = if flags & libc::O_CREAT != 0 { 0o600 } else { 0 };
-        how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_XDEV;
-        // SAFETY: the handle is borrowed throughout the call, the C string is
-        // NUL-terminated, and the open_how pointer is valid for the given size.
-        let fd = unsafe {
-            libc::syscall(
-                libc::SYS_openat2,
-                root.as_raw_fd(),
-                name.as_ptr(),
-                &how as *const libc::open_how,
-                std::mem::size_of_val(&how),
-            )
-        };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: on success Linux returns a new, owned C-int file descriptor.
-        Ok(unsafe { File::from_raw_fd(fd as i32) })
-    }
 
     fn modeled(error: io::Error) -> IoError {
         match error.kind() {
@@ -301,8 +261,7 @@ pub(super) mod linux {
                 | libc::EAGAIN
                 | libc::EISDIR
                 | libc::ENOTDIR
-                | libc::EBUSY
-                | ENOTREG,
+                | libc::EBUSY,
             ) => IoError::Denied,
             _ => IoError::Unavailable,
         }
@@ -338,12 +297,16 @@ pub(super) mod linux {
             CString::new(name).map_err(|_| IoError::Denied)
         }
 
-        fn open(&self, name: &OsStr, flags: i32) -> Result<File, IoError> {
+        fn open(&self, name: &OsStr, access: Access) -> Result<File, IoError> {
             let name = self.path(name)?;
-            let file = open_regular(&self.root, &name, flags).map_err(modeled)?;
+            let opened = self.opener.open(&self.root, &name, access);
+            let (file, metadata) = opened.map_err(|error| match error {
+                OpenError::NotRegular => IoError::Denied,
+                OpenError::Os(error) => modeled(error),
+            })?;
             // Do not read or truncate named hard-link aliases. The operator
             // controls who may create aliases to files while they are in use.
-            if file.metadata().map_err(modeled)?.nlink() != 1 {
+            if metadata.nlink() != 1 {
                 return Err(IoError::Denied);
             }
             Ok(file)
@@ -375,7 +338,7 @@ pub(super) mod linux {
         }
 
         fn open_read(&mut self, name: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
-            Ok(Box::new(self.open(name, libc::O_RDONLY)?))
+            Ok(Box::new(self.open(name, Access::Read)?))
         }
 
         fn supports_bounded_read(&self) -> bool {
@@ -387,7 +350,7 @@ pub(super) mod linux {
             name: &OsStr,
             request: ReadRequest,
         ) -> Result<ReadOutput, ProviderError> {
-            let mut file = self.open(name, libc::O_RDONLY)?;
+            let mut file = self.open(name, Access::Read)?;
             bounded_read::read(&mut file, request, modeled)
         }
 
@@ -396,9 +359,9 @@ pub(super) mod linux {
         }
 
         fn write_native_text(&mut self, name: &OsStr, text: &str) -> Result<(), ProviderError> {
-            // Do not pass O_TRUNC: validation must precede content changes
-            // and truncation must target the same opened file.
-            let mut file = self.open(name, libc::O_WRONLY | libc::O_CREAT)?;
+            // The open does not truncate: validation must precede content
+            // changes and truncation must target the same opened file.
+            let mut file = self.open(name, Access::WriteOrCreate)?;
             file.set_len(0).map_err(modeled)?;
             write_all(&mut file, text.as_bytes()).map_err(|error| modeled(error.source))?;
             Ok(())
@@ -418,7 +381,8 @@ pub(super) mod linux {
                 // directory to still be beneath the authorized root.
                 return Err(IoError::Denied.into());
             }
-            rename(&self.root, &self.path(source)?, &self.path(destination)?).map_err(modeled)?;
+            system::rename(&self.root, &self.path(source)?, &self.path(destination)?)
+                .map_err(modeled)?;
             Ok(())
         }
 
@@ -443,28 +407,7 @@ pub(super) mod linux {
         }
 
         fn release(self: Box<Self>) -> Result<(), ProviderError> {
-            close(*self).map_err(|error| modeled(error).into())
-        }
-    }
-
-    pub(in crate::modules) fn rename(root: &File, from: &CStr, to: &CStr) -> io::Result<()> {
-        let fd = root.as_raw_fd();
-        // SAFETY: the descriptor is borrowed and both names are NUL-terminated.
-        if unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) } == 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
-        }
-    }
-
-    pub(in crate::modules) fn close(file: File) -> io::Result<()> {
-        let fd = file.into_raw_fd();
-        // SAFETY: ownership was transferred from File. On Linux close consumes
-        // the descriptor even when it reports an error; never retry it.
-        if unsafe { libc::close(fd) } == 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
+            system::close(*self).map_err(|error| modeled(error).into())
         }
     }
 }

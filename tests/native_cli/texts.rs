@@ -315,7 +315,15 @@ pub(super) fn devices(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
         assert_eq!(opens.count(), usize::from(name != "secret"), "{made:?}");
         let closes = made.iter().filter(|call| call.starts_with("close"));
         let opened = !matches!(name, "absent" | "secret");
-        assert_eq!(closes.count(), 1 + usize::from(opened), "{made:?}");
+        // Before Linux 7.2 the check of the root closes two handles, and each
+        // file has a handle of its own as well.
+        let handles = if made.iter().any(|call| call.contains("EINVAL")) {
+            2 + usize::from(opened)
+        } else {
+            0
+        };
+        let expected = 1 + usize::from(opened) + handles;
+        assert_eq!(closes.count(), expected, "{made:?}");
     }
 }
 
