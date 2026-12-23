@@ -7,7 +7,9 @@ use std.option as option
 use std.path as path
 use std.regex as regex
 use std.seq as seq
+use std.test (assertNear)
 use std.text as text
+use std.url as url
 
 test "option"
   assert option.keepIf(x ↦ x > 2, Some(3)) = Some(3)
@@ -169,3 +171,42 @@ test "addresses"
 test "a helper can be given None() itself"
   assert option.orElse(None(), Some(3)) = Some(3)
   assert option.toOption(Ok(3)) = Some(3)
+
+test "real functions"
+  assertNear(math.exp(1.0), 2.718281828459045, 0.0, 0.000000000000001)
+  assert math.ln(1.0) = 0.0
+  assert math.log2(8.0) = 3.0
+  assert math.power(2.0, 0.5) > 1.414 and math.power(2.0, 0.5) < 1.415
+  assert math.power(9.0, 2.0) = 81.0
+  assertNear(math.sin(math.pi() ÷ 2), 1.0, 0.0, 0.000000000000001)
+  assertNear(math.atan2(1.0, 1.0) × 4, math.pi(), 0.0, 0.000000000000001)
+
+test "real functions that have no finite result"
+  expectFailure(Arithmetic, () ↦ math.ln(0.0))
+  expectFailure(Arithmetic, () ↦ math.power(-1.0, 0.5))
+  expectFailure(Arithmetic, () ↦ math.exp(1000.0))
+
+test "values and first match"
+  assert option.values([Some(1), None(), Some(3)]) = [1, 3]
+  assert text.replaceFirst("a-b-c", "-", "+") = "a+b-c"
+  assert text.replaceFirst("abc", "-", "+") = "abc"
+
+test "url"
+  whole ← url.parse("https://me:pw@example.org:8080/a/b?x=1&y=2#top")
+  assert whole.scheme = Some("https") and whole.user = Some("me:pw") and whole.host = Some("example.org")
+  assert whole.port = Some("8080") and whole.path = "/a/b" and whole.query = Some("x=1&y=2") and whole.fragment = Some("top")
+  assert url.build(whole) = "https://me:pw@example.org:8080/a/b?x=1&y=2#top"
+  local ← url.parse("/a:b?q")
+  assert local.scheme = None() and local.host = None() and local.path = "/a:b" and local.query = Some("q")
+  six ← url.parse("http://[::1]/x")
+  assert six.host = Some("[::1]") and six.port = None()
+  assert url.parse("mailto:a@b.c").path = "a@b.c"
+  assert url.build(url.parse("http://h:80")) = "http://h:80"
+
+test "url text"
+  assert url.encode("a b/é~") = "a%20b%2F%C3%A9~"
+  assert url.decode("a%20b%2f%C3%A9~") = Some("a b/é~")
+  assert url.decode("%zz") = None() and url.decode("%") = None() and url.decode("%ff") = None()
+  assert url.decode("") = Some("")
+  assert url.parseQuery("a=1&b=x+y&&c") = [("a", "1"), ("b", "x y"), ("c", "")]
+  assert url.buildQuery([("a b", "&"), ("c", "")]) = "a%20b=%26&c="

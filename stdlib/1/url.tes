@@ -1,0 +1,106 @@
+use super.bytes as bytes
+use super.seq as seq
+use super.text as text
+
+## The parts of an address, as written: nothing is decoded. `port` is the text
+## after the colon. A part that is not there is None; `path` can be empty.
+pub type Url ← ⟨scheme: Option String ∥ user: Option String ∥ host: Option String ∥ port: Option String ∥ path: String ∥ query: Option String ∥ fragment: Option String⟩
+
+## Split an address as RFC 3986 does. Every text has such parts, so this does
+## not test whether the address is valid.
+pub parse(address: String) → Url ←
+  (body, fragment) ← before(address, "#")
+  (main, query) ← before(body, "?")
+  (scheme, rest) ← takeScheme(main)
+  match text.stripPrefix(rest, "//")
+    None → ⟨scheme: scheme ∥ user: None ∥ host: None ∥ port: None ∥ path: rest ∥ query: query ∥ fragment: fragment⟩
+    Some(after) →
+      size ← seq.countWhile(rune ↦ rune ≠ '/', toRunes(after))
+      (user, place) ← takeUser(slice(0, size, after))
+      (host, port) ← takePort(place)
+      ⟨scheme: scheme ∥ user: user ∥ host: Some(host) ∥ port: port ∥ path: slice(size, length(after), after) ∥ query: query ∥ fragment: fragment⟩
+
+before(whole: String, mark: String) → (String, Option String) ←
+  match text.cut(whole, mark)
+    Some((first, rest)) → (first, Some(rest))
+    None → (whole, None)
+
+takeScheme(main: String) → (Option String, String) ←
+  match text.cut(main, ":")
+    Some((scheme, rest)) if isScheme(scheme) → (Some(scheme), rest)
+    _ → (None, main)
+
+isScheme(name: String) → Bool ←
+  runes ← toRunes(name)
+  length(runes) > 0 and isAsciiLetter(runes[0]) and seq.all(rune ↦ isAsciiLetter(rune) or text.isDigit(rune) or rune = '+' or rune = '-' or rune = '.', runes)
+
+isAsciiLetter(rune: Rune) → Bool ← 'a' ≤ rune ≤ 'z' or 'A' ≤ rune ≤ 'Z'
+
+takeUser(authority: String) → (Option String, String) ←
+  match text.cutLast(authority, "@")
+    Some((user, place)) → (Some(user), place)
+    None → (None, authority)
+
+# The colons inside the brackets of an IPv6 address do not start a port.
+takePort(place: String) → (String, Option String) ←
+  match text.cutLast(place, ":")
+    Some((host, port)) if not(text.contains(port, "]")) → (host, Some(port))
+    _ → (place, None)
+
+## Write an address from its parts, the inverse of `parse`.
+pub build(url: Url) → String ←
+  user ← marked("", url.user, "@")
+  authority ← match url.host
+    Some(host) → f"//{user}{host}{marked(":", url.port, "")}"
+    None → ""
+  f"{marked("", url.scheme, ":")}{authority}{url.path}{marked("?", url.query, "")}{marked("#", url.fragment, "")}"
+
+marked(start: String, part: Option String, end: String) → String ←
+  match part
+    Some(value) → f"{start}{value}{end}"
+    None → ""
+
+## Replace every character that is not a letter A to Z, a digit or one of "-._~"
+## by its bytes, as in "%20".
+pub encode(value: String) → String ← fromRunes(seq.concat(map(encodeByte, bytes.toSeq(encodeUtf8(value)))))
+
+encodeByte(byte: Byte) → Seq Rune ←
+  code ← toInt(byte)
+  plain ← 48 ≤ code ≤ 57 or 65 ≤ code ≤ 90 or 97 ≤ code ≤ 122 or code = 45 or code = 46 or code = 95 or code = 126
+  if plain then toRunes(decodeUtf8Lossy(bytes.fromSeq([byte]))) else ['%',"0123456789ABCDEF"[quotient(code,16)],"0123456789ABCDEF"[code-quotient(code,16)×16]]
+
+## The text that "%20" and the like stand for. None if a "%" is not followed by
+## two hexadecimal digits, or if the bytes are not UTF-8.
+pub decode(value: String) → Option String ←
+  pieces ← text.splitOn(value, "%")
+  parts ← map(decodePart, slice(1, length(pieces), pieces))
+  good ← seq.all(part ↦ part ≠ None(), parts)
+  joined ← seq.append(encodeUtf8(pieces[0]), seq.concat(map(part ↦ getOr(part, encodeUtf8("")), parts)))
+  match decodeUtf8(joined)
+    Ok(found) if good → Some(found)
+    _ → None()
+
+decodePart(piece: String) → Option Bytes ←
+  if length(piece) < 2 then None() else decodeHead(bytes.fromHex(slice(0, 2, piece)), slice(2, length(piece), piece))
+
+decodeHead(head: Option Bytes, rest: String) → Option Bytes ←
+  match head
+    Some(byte) → Some(seq.append(byte, encodeUtf8(rest)))
+    None → None()
+
+## The names and values of a query such as "a=1&b=x+y", in order. "+" is a
+## space. A part that cannot be decoded stays as written.
+pub parseQuery(query: String) → Seq (String, String) ←
+  map(readPair, filter(part ↦ part ≠ "", text.splitOn(query, "&")))
+
+readPair(part: String) → (String, String) ←
+  (name, value) ← getOr(text.cut(part, "="), (part, ""))
+  (readField(name), readField(value))
+
+readField(field: String) → String ←
+  spaced ← text.replaceAll(field, "+", " ")
+  getOr(decode(spaced), spaced)
+
+## Write names and values as a query, the inverse of `parseQuery`.
+pub buildQuery(fields: Seq (String, String)) → String ←
+  text.joinWith("&", map(((name, value)) ↦ f"{encode(name)}={encode(value)}", fields))

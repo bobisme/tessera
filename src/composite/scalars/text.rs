@@ -33,6 +33,8 @@ pub(crate) enum TextOp {
     Is,
     /// The bits set in both of two whole numbers.
     IntAnd,
+    /// A function of one or two Reals, given by name.
+    RealCall,
     Words,
     Trim,
     Normalize,
@@ -84,6 +86,7 @@ impl TextOp {
             "unicodeUpper" => Self::Upper,
             "unicodeIs" => Self::Is,
             "intAnd" => Self::IntAnd,
+            "realCall" => Self::RealCall,
             "unicodeWords" => Self::Words,
             "unicodeTrim" => Self::Trim,
             "unicodeNormalize" => Self::Normalize,
@@ -138,6 +141,7 @@ impl TextOp {
             Self::Upper => "unicodeUpper",
             Self::Is => "unicodeIs",
             Self::IntAnd => "intAnd",
+            Self::RealCall => "realCall",
             Self::Words => "unicodeWords",
             Self::Trim => "unicodeTrim",
             Self::Normalize => "unicodeNormalize",
@@ -176,7 +180,7 @@ impl TextOp {
 
     pub(crate) fn arity(self) -> usize {
         match self {
-            Self::Slice | Self::SliceBytes | Self::RegexSpans => 3,
+            Self::Slice | Self::SliceBytes | Self::RegexSpans | Self::RealCall => 3,
             Self::ByteStorage(op) => op.arity(),
             Self::Json(op) => op.arity(),
             Self::Schema(op) => op.arity(),
@@ -266,6 +270,7 @@ impl TextOp {
                 extras.eq([&String])
             }
             Self::RegexSpans => extras.eq([&Kind::INT, &String]),
+            Self::RealCall => extras.eq([&String, &Real]),
             Self::BadSegmentOffset => extras
                 .next()
                 .is_some_and(super::repetition::integer_offsets),
@@ -305,6 +310,7 @@ impl TextOp {
             (Self::Graphemes | Self::Words | Self::SplitLiteral, String) => Kind::seq(String),
             (Self::Lower | Self::Upper | Self::Trim | Self::Normalize, String) => String,
             (Self::Is, Rune) => Bool,
+            (Self::RealCall, Real) => Real,
             (Self::IntAnd, value) if value.integer() => Kind::INT,
             (Self::ScalarOffsets | Self::GraphemeOffsets, String) => Kind::seq(Kind::INT),
             (Self::SliceBytes, String) => Option(String.into()),
@@ -390,6 +396,12 @@ impl TextOp {
                     "space" => CodePointSetData::new::<WhiteSpace>().contains(*rune),
                     _ => return Err("unknown Unicode property".into()),
                 })
+            }
+            (Self::RealCall, &Real(second)) => {
+                let (Some(String(name)), Some(Real(first))) = (extra.next(), extra.next()) else {
+                    unreachable!("checked operands");
+                };
+                Real(real_call(&name, first, second)?)
             }
             (Self::IntAnd, Int(b)) => {
                 let Some(Int(a)) = extra.next() else {
@@ -638,4 +650,34 @@ fn tagged(value: &serde_json::Value) -> Option<(&str, &serde_json::Value)> {
         .iter()
         .next()
         .map(|(tag, value)| (tag.as_str(), value))
+}
+
+/// A Real is always finite, so a result that is not is a failure.
+fn real_call(name: &str, first: f64, second: f64) -> Result<f64, String> {
+    let (value, shown) = match name {
+        "power" => (first.powf(second), format!("power({first}, {second})")),
+        "atan2" => (first.atan2(second), format!("atan2({first}, {second})")),
+        _ => {
+            let value = match name {
+                "exp" => second.exp(),
+                "ln" => second.ln(),
+                "log2" => second.log2(),
+                "log10" => second.log10(),
+                "sin" => second.sin(),
+                "cos" => second.cos(),
+                "tan" => second.tan(),
+                "asin" => second.asin(),
+                "acos" => second.acos(),
+                "atan" => second.atan(),
+                "tanh" => second.tanh(),
+                _ => return Err("unknown function of a Real".into()),
+            };
+            (value, format!("{name}({second})"))
+        }
+    };
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(format!("{shown} is not a finite number"))
+    }
 }

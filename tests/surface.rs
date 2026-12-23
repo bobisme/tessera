@@ -493,18 +493,6 @@ main(n: Int) → Int ← map(adder(n), [1])[0]
             "main.tes:1:1: a function with a signature cannot return a function yet",
         ),
         (
-            r#"type R ← ⟨n: Int⟩
-
-f(row: R) → Int
-  spec
-    requires row.n > 0
-  ← row.n
-
-main(n: Int) → Int ← f(⟨n: n⟩)
-"#,
-            "line 5: a contract cannot read a field of 'row' yet",
-        ),
-        (
             r#"use std.text as text
 
 starts(x) ← text.startsWith(x, "__")
@@ -733,4 +721,46 @@ main(n: Int) → (Int, Int) ← (tagged(0x49, [1, 2]) + tagged(0, []), length(ma
         let (ok, text) = run(dir, &source, "5");
         assert!(!ok && text.contains(why), "{text}");
     }
+}
+
+#[test]
+fn a_contract_can_read_the_fields_of_a_parameter() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = r#"type Inner ← ⟨size: Int⟩
+type R ← ⟨n: Int ∥ name: Option String ∥ inner: Inner⟩
+
+f(row: R) → R
+  spec
+    requires row.n > 0 and row.name ≠ None()
+    requires row.inner.size < 10
+    ensures result.n = row.n + 1
+  ← ⟨row ∥ n: row.n + 1⟩
+
+sizeOf(row: R) → Int
+  spec
+    requires length(getOr(row.name, "")) > 1
+  ← row.inner.size
+
+make(n: Int) → R ← ⟨n: n ∥ name: Some("ab") ∥ inner: ⟨size: 3⟩⟩
+
+test "holds"
+  assert f(make(1)).n = 2
+  assert sizeOf(make(1)) = 3
+
+test "fails"
+  expectFailure(Precondition, () ↦ f(make(0)))
+
+main(n: Int) → Int ← f(make(n)).n + sizeOf(make(n))
+"#;
+    assert_eq!(run(dir, source, "5"), (true, "⟨result: 9⟩".into()));
+    let (ok, text) = run(dir, source, "0");
+    assert!(!ok && text.contains("precondition was false"), "{text}");
+    let (ok, text) = tessera(dir, &["test", "main.tes"]);
+    assert!(ok, "{text}");
+    let (ok, text) = tessera(dir, &["check", "main.tes", "--no-lean"]);
+    assert!(ok && text.contains("f: no counterexample"), "{text}");
+    let wrong = source.replace("requires row.n > 0", "requires row.m > 0");
+    let (ok, text) = run(dir, &wrong, "5");
+    assert!(!ok && text.contains("has no product field m"), "{text}");
 }

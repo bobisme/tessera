@@ -222,6 +222,19 @@ impl Definition {
                 }) {
                     continue;
                 }
+                if word(i - 1) == Some(".") && self.has_scalar_contract() {
+                    // The type checker looks up the fields of a parameter.
+                    let mut owner = i;
+                    while owner >= 2 && word(owner - 1) == Some(".") {
+                        owner -= 2;
+                    }
+                    let root = word(owner).unwrap_or_default();
+                    if (post && root == "result")
+                        || matches!(names.get(root), Some(ContractBinding::Parameter(_)))
+                    {
+                        continue;
+                    }
+                }
                 let binding = if word(i - 1) == Some(".") {
                     if i < 2
                         || word(i - 2) != Some("result")

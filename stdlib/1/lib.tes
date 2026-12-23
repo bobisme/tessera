@@ -34,4 +34,5 @@ pub use self.task
 pub use self.test
 pub use self.text
 pub use self.time
+pub use self.url
 pub use self.workflow

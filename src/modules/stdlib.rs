@@ -25,7 +25,7 @@ pub(super) fn package() -> Package {
 
 /// Every module with its source and the number of variant types it declares,
 /// private ones included. `the_module_table_matches_the_sources` checks it.
-const SOURCES: [(&str, &str, usize); 44] = [
+const SOURCES: [(&str, &str, usize); 46] = [
     ("array.tes", include_str!("../../stdlib/1/array.tes"), 0),
     (
         "array/reductions.tes",
@@ -64,6 +64,11 @@ const SOURCES: [(&str, &str, usize); 44] = [
         0,
     ),
     (
+        "math/real.tes",
+        include_str!("../../stdlib/1/math/real.tes"),
+        0,
+    ),
+    (
         "math/whole.tes",
         include_str!("../../stdlib/1/math/whole.tes"),
         0,
@@ -96,6 +101,7 @@ const SOURCES: [(&str, &str, usize); 44] = [
     ("test.tes", include_str!("../../stdlib/1/test.tes"), 0),
     ("text.tes", include_str!("../../stdlib/1/text.tes"), 6),
     ("time.tes", include_str!("../../stdlib/1/time.tes"), 0),
+    ("url.tes", include_str!("../../stdlib/1/url.tes"), 0),
     (
         "valueOps.tes",
         include_str!("../../stdlib/1/valueOps.tes"),
@@ -191,6 +197,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
                 | "realFromDecimal"
         ),
         Some("bits.tes") => name == "intAnd",
+        Some("math/real.tes") => name == "realCall",
         Some("bytes.tes") => {
             name == "concatSeq" || crate::composite::scalars::ByteOp::named(name).is_some()
         }
@@ -199,7 +206,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
         }
         Some("schema.tes") => crate::composite::scalars::SchemaOp::named(name).is_some(),
         Some("random.tes") => crate::composite::scalars::RandomOp::named(name).is_some(),
-        Some("seq.tes") => name == "concatSeq",
+        Some("seq.tes" | "option.tes") => name == "concatSeq",
         Some("regex.tes") => matches!(
             name,
             "regexSpans" | "unicodeSliceBytes" | "unicodeJoinLiteral"

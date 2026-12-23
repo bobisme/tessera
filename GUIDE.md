@@ -1142,6 +1142,7 @@ read failure from a write failure.
 | `okOr(option, error)` | A `Result`, so that `okOr(row.name, MissingName)?` returns early for `None`. |
 | `toOption(result)` | `Some` for `Ok`, and `None` for any `Err`. |
 | `keepIf(test, option)` | The option if its value passes, otherwise `None`. |
+| `values(options)` | The values of those that have one. |
 | `firstSome(options)` | The first `Some` in a sequence. |
 | `isSome(option)` | Whether there is a value. |
 
@@ -4200,6 +4201,7 @@ normalization data.
 | `span(test, text)` | The longest start whose runes all pass, and the rest. |
 | `splitOn(text, separator)` | The `Seq String` of pieces between exact matches, including empty ones. An empty separator matches at both ends and between runes. |
 | `joinWith(separator, pieces)` | All pieces in order, with the separator between them. |
+| `replaceFirst(text, needle, replacement)` | Replaces the first match only. |
 | `replaceAll(text, needle, replacement)` | Replaces every match, found as in `splitOn`. |
 | `split(text, separator)` | As `splitOn`, for a separator that may be empty. Split at left-to-right, nonoverlapping exact matches. Keep leading, adjacent and trailing empty pieces. No match yields a single piece, even for empty input. An empty separator returns `Err(EmptyNeedle)`. |
 | `replace(capacity, text, needle, replacement)` | As `replaceAll`, but returns an error if the result would exceed `capacity` UTF-8 bytes. Replace all matches using the same rules as `split`. Do not search inserted text. Empty replacement deletes matches. The empty needle is rejected before checking capacity. |
@@ -4253,6 +4255,16 @@ number. `remainder(a, b)` has the sign of `a`, like `%` in Rust, C and Java;
 `powerInt(base, exponent)` work on whole numbers. `abs`, `sign` and
 `seq.take` share a name with a built-in array operation, so write `math.abs(x)`
 after `use std.math as math`.
+
+`std.math` also has `exp`, `ln`, `log2`, `log10`, `power`, `sin`, `cos`, `tan`,
+`asin`, `acos`, `atan`, `atan2`, `tanh` and `pi()` on single Reals. A Real is always
+finite, so `ln(0.0)` and `power(-1.0, 0.5)` fail. Native builds refuse them for
+now, and the last digit can differ between systems.
+
+`std.url` splits an address with `parse(text)` into `scheme`, `user`, `host`,
+`port`, `path`, `query` and `fragment`, and `build` writes it again. `encode` and
+`decode` handle `%20` and the like. `parseQuery("a=1&b=x+y")` gives
+`[("a", "1"), ("b", "x y")]`, and `buildQuery` is its inverse.
 
 `std.bits` has `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`
 and `countOnes` for whole numbers as 64 bits in two's complement. `shiftLeft`

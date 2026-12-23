@@ -1,0 +1,45 @@
+# Results are those of the platform's math library, so the last digit can differ
+# between systems. A result that is not finite fails.
+
+## e to the power `x`.
+pub exponential(x: Real) → Real ← realCall("exp", 0.0, x)
+
+## The natural logarithm. Fails unless `x` is positive.
+pub ln(x: Real) → Real ← realCall("ln", 0.0, x)
+
+## The logarithm in base 2. Fails unless `x` is positive.
+pub log2(x: Real) → Real ← realCall("log2", 0.0, x)
+
+## The logarithm in base 10. Fails unless `x` is positive.
+pub log10(x: Real) → Real ← realCall("log10", 0.0, x)
+
+## The sine of an angle in radians.
+pub sin(x: Real) → Real ← realCall("sin", 0.0, x)
+
+## The cosine of an angle in radians.
+pub cos(x: Real) → Real ← realCall("cos", 0.0, x)
+
+## The tangent of an angle in radians.
+pub tan(x: Real) → Real ← realCall("tan", 0.0, x)
+
+## The angle from -π/2 to π/2 with this sine. Fails outside -1..1.
+pub asin(x: Real) → Real ← realCall("asin", 0.0, x)
+
+## The angle from 0 to π with this cosine. Fails outside -1..1.
+pub acos(x: Real) → Real ← realCall("acos", 0.0, x)
+
+## The angle from -π/2 to π/2 with this tangent.
+pub atan(x: Real) → Real ← realCall("atan", 0.0, x)
+
+## The hyperbolic tangent.
+pub hyperbolicTangent(x: Real) → Real ← realCall("tanh", 0.0, x)
+
+## `base` to the power `exponent`. Fails for a negative base with a fractional
+## exponent, and for a result that is too large. `powerInt` is exact.
+pub power(base: Real, exponent: Real) → Real ← realCall("power", base, exponent)
+
+## The angle of the point `(x, y)` from the positive x axis, from -π to π.
+pub atan2(y: Real, x: Real) → Real ← realCall("atan2", y, x)
+
+## The ratio of a circle's circumference to its diameter.
+pub pi() → Real ← 3.141592653589793

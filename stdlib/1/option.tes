@@ -35,3 +35,10 @@ pub firstSome(options) ← fold(orElse, None(), options)
 pub isSome(option) ← match option
   Some(_) → true
   None → false
+
+## The values of the options that have one, in order.
+pub values(options) ← concatSeq(map(valueList, options))
+
+valueList(option) ← match option
+  Some(value) → [value]
+  None → []

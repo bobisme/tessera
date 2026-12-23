@@ -115,7 +115,7 @@ pub cutLast(text: String, separator: String) → Option (String, String) ←
     Err(_) → Some((text, ""))
     Ok([_]) → None()
     Ok(pieces) →
-      tail ← length(encodeUtf8(pieces[length(pieces) - 1]))
+      tail ← length(encodeUtf8(pieces[length(pieces)-1]))
       Some(around(text, size - tail - length(encodeUtf8(separator)), size - tail))
 
 # Both offsets are at the ends of a match, so they are scalar boundaries.
@@ -155,6 +155,12 @@ pub joinWith(separator: String, pieces: Seq String) → String ←
 ## An empty needle matches at both ends and between runes. For untrusted sizes, `replace` takes a limit.
 pub replaceAll(text: String, needle: String, replacement: String) → String ←
   joinWith(replacement, splitOn(text, needle))
+
+## `text` with only the first match of `needle` replaced.
+pub replaceFirst(text: String, needle: String, replacement: String) → String ←
+  match cut(text, needle)
+    Some((before, after)) → f"{before}{replacement}{after}"
+    None → text
 
 ## Split at exact, left-to-right nonoverlapping matches. Keep all empty pieces.
 pub split(text, separator) : String × String → Result (Seq String) Error ←
@@ -275,7 +281,7 @@ pub toUtf16(text: String) → Seq Int ← seq.flatMap(utf16Units, map(codePoint,
 
 utf16Units(code: Int) → Seq Int ←
   above ← code - 65536
-  if above < 0 then [code] else [55296 + quotient(above, 1024), 56320 + remainder(above, 1024)]
+  if above < 0 then [code] else [55296+quotient(above,1024),56320+remainder(above,1024)]
 
 ## The Unicode number of a scalar: `codePoint('a')` is 97.
 pub codePoint(rune) : Rune → Int ←
@@ -364,7 +370,7 @@ pub formatIntBase(value: Int, base: Int) → String ←
   if value < 0 then f"-{body}" else body
 
 nextDigit(rest: Int, runes: Seq Rune, base: Int, symbols: String) → (Int, Seq Rune) ←
-  if rest = 0 then (rest, runes) else (quotient(rest, base), seq.append(runes, [symbols[0 - remainder(rest, base)]]))
+  if rest = 0 then (rest, runes) else (quotient(rest, base), seq.append(runes, [symbols[0-remainder(rest,base)]]))
 
 ## Read `[+-]?([0-9]+(.[0-9]*)?|.[0-9]+)([eE][+-]?[0-9]+)?` as the nearest Real,
 ## ties to even. The whole text must match. A value that rounds past the largest Real
