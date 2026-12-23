@@ -565,3 +565,80 @@ fn f32_statistics_agree_on_every_backend() {
         assert_eq!(outcomes[1].status.success(), name == "items", "{name}");
     }
 }
+
+/// `filter` on arrays and sequences of Int and Bool, which share one storage
+/// (bn-3hwf7).
+#[test]
+fn filters_match() {
+    const ITEMS: [&str; 5] = [
+        "[[],[],\"é\"]",
+        "[[3,2,1],[true,false,true],\"é\"]",
+        "[[3,2,1],[false,false,false],\"é\"]",
+        "[[3,2,1],[true,true],\"é\"]",
+        "[[-9223372036854775808,0],[true,true,false],\"é\"]",
+    ];
+    // The map divides by zero at the last item, before the lengths are compared.
+    const DIVIDED: [&str; 3] = [
+        "[[1,2,3],[true,false,true],\"\"]",
+        "[[1,2,0],[true,false,true],\"\"]",
+        "[[1,2,0],[true],\"\"]",
+    ];
+    const BOOLS: [&str; 3] = [
+        "[[true,false,false],[true,false,true],\"\"]",
+        "[[true,false,false],[false,true],\"\"]",
+        "[[],[],\"\"]",
+    ];
+    const BYTES: [&str; 3] = [
+        "[[0,255,7],[true,true,false],\"\"]",
+        "[[0,255,7],[true],\"\"]",
+        "[[],[],\"\"]",
+    ];
+    // The kept count against a number, a name of another argument, and nothing.
+    const KEPT: [&str; 4] = [
+        "[[3,2,1],[7,8],[true,false,true]]",
+        "[[3,2,1],[7,8],[true,true,true]]",
+        "[[3,2,1],[7],[false,true,false]]",
+        "[[3,2,1],[7,8],[true]]",
+    ];
+    let cases = [
+        ("ints", "main(v, m, s) : Vec Int _ × Seq Bool × String → (Vec Int _, String) ← (filter(m, v), s)", &ITEMS[..]),
+        ("mask-array", "main(v, m, s) : Vec Int _ × Vec Bool _ × String → (Vec Int _, String) ← (filter(m, v), s)", &ITEMS),
+        ("ints-only", "main(v, m, s) : Vec Int _ × Seq Bool × String → Vec Int _ ← filter(m, v)", &ITEMS),
+        ("divided", "main(v, m, s) : Vec Int _ × Seq Bool × String → (Vec Int _, Vec Int _, String) ← (filter(map(x ↦ 6 / x > 2, v), v), filter(m, v), s)", &DIVIDED),
+        ("bools", "main(v, m, s) : Vec Bool _ × Seq Bool × String → (Vec Bool _, String) ← (filter(m, v), s)", &BOOLS),
+        ("bool-items", "main(v, m, s) : Seq Bool × Seq Bool × String → (Seq Bool, String) ← (filter(m, v), s)", &BOOLS),
+        ("number", "main(v, k, m) : Vec Int 3 × Seq Int × Seq Bool → (Vec Int 2, Seq Int) ← (filter(m, v), k)", &KEPT),
+        ("name", "main(v, k, m) : Vec Int n × Vec Int k × Seq Bool → (Vec Int k, String) ← (filter(m, v), \"\")", &KEPT),
+        // Native builds do not take arrays of Ints with bounds as arguments
+        // yet (bn-2uma1), so the program makes them.
+        (
+            "bytes",
+            "main(b, m, s) : Seq Byte × Seq Bool × String → (Vec Byte _, String) ← (filter(m, stack(b)), s)",
+            &BYTES,
+        ),
+        (
+            "wider",
+            "keep(v, m) : Vec Byte _ × Seq Bool → Vec Int[0..999] _ ← filter(m, v)
+main(b, m, s) : Seq Byte × Seq Bool × String → (Vec Int[0..999] _, Vec Int _, String) ←
+  (keep(stack(b), m), filter(m, stack(b)), s)",
+            &BYTES,
+        ),
+        // The result is read, compared, shared and filtered again.
+        ("used", "main(v, k, m) : Vec Int _ × Seq Int × Seq Bool → (Vec Int _, Int, Bool, Vec Int _, String) ←
+  kept ← filter(m, v)
+  again ← filter(map(x ↦ x > 1, kept), kept)
+  (kept, sum(kept) + length(again), kept = again, again, \"\")", &KEPT),
+        // One owner per turn, from an arm that borrows or an arm that owns.
+        ("loop", "pick(v, m, x) : Vec Int _ × Seq Bool × Int → Vec Int _ ← if x > 2 then v else filter(m, v)
+main(v, k, m) : Vec Int _ × Seq Int × Seq Bool → (Int, Seq (Vec Int _), String) ←
+  (fold((s, x) ↦ s + sum(pick(v, m, x)), 0, v), map(x ↦ pick(v, m, x), v), \"\")", &KEPT),
+    ];
+    let packaged = Packaged::new();
+    each(&cases, |&(name, source, inputs)| {
+        let program = packaged.program(name, source);
+        let inputs: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
+        let runs = packaged.compare(&program, &inputs);
+        let failed = runs.iter().filter(|run| !run.status.success()).count();
+        assert!(failed > 0 && failed < runs.len(), "{name}: {runs:?}");
+    });
+}

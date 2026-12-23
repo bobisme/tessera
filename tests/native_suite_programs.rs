@@ -364,6 +364,18 @@ const COLLECTIONS: &[Case] = &[
         &[("", "[[[2],[]]]"), ("", "[[[\"private\"]]]"), ("", "[[]]")],
     ),
     (
+        "vector-filters",
+        "f(xs, nums) : Seq String × Vec Int 3 → ⟨a: Seq String ∥ b: Vec Int _ ∥ c: Vec Int _⟩ ←
+  ⟨a: xs → filter([false, true]) ∥ b: filter([true, false, true], nums) ∥ c: filter([false, false, false], nums)⟩
+",
+        &[("", r#"[["a","b"], [1,2,3]]"#)],
+    ),
+    (
+        "vector-filter-extent",
+        "f(xs) : Vec Int 3 → Vec Int 2 ← xs → filter([true, true, false])\n",
+        &[("", "[[1,2,3]]")],
+    ),
+    (
         "text-filter",
         "f(xs) : Seq String → Seq String ← xs → filter([false, true])\n",
         &[("", "[[\"a\",\"b\"]]"), ("", "[[\"a\"]]")],
@@ -504,23 +516,13 @@ const ENTRIES: &[(&str, &[Input])] = &[
     ),
 ];
 
-/// `filter` on the words of an array is bn-3hwf7.
-const REFUSED: &[Refusal] = &[
-    (
-        "vector-filters",
-        "f(xs, nums) : Seq String × Vec Int 3 → ⟨a: Seq String ∥ b: Vec Int _ ∥ c: Vec Int _⟩ ←
-  ⟨a: xs → filter([false, true]) ∥ b: filter([true, false, true], nums) ∥ c: filter([false, false, false], nums)⟩
-",
-        ("", r#"[["a","b"], [1,2,3]]"#),
-        ("filter", OUTSIDE),
-    ),
-    (
-        "vector-filter-extent",
-        "f(xs) : Vec Int 3 → Vec Int 2 ← xs → filter([true, true, false])\n",
-        ("", "[[1,2,3]]"),
-        ("filter", OUTSIDE),
-    ),
-];
+/// `filter` on pairs of Int is bn-2jge.
+const REFUSED: &[Refusal] = &[(
+    "pair-filter",
+    "f(xs) : Seq (Int, Int) → Seq (Int, Int) ← xs → filter([true, false])\n",
+    ("", "[[[1,2],[3,4]]]"),
+    ("filter", OUTSIDE),
+)];
 const OUTSIDE: &str = "operation is outside the native scalar subset";
 
 fn verify(programs: &[Case]) {

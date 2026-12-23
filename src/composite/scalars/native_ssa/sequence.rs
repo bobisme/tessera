@@ -418,8 +418,9 @@ pub(super) fn operation<'a>(
             }));
         }
         ScalarOp::Text(TextOp::Filter, [Some(mask), None])
-            if is_sequence(result)
-                && is_sequence(&plan.slots[step.src])
+            if [result, &plan.slots[step.src]]
+                .iter()
+                .all(|kind| is_flat(kind) || is_mask(kind))
                 && is_mask(&plan.slots[*mask]) =>
         {
             return Ok(Some(Operation::Filter {
