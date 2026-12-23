@@ -1,7 +1,7 @@
 //! Private word ABI that joins strings and runes, and that reads and quotes the tokens of
 //! `std.json` with the sources that the interpreter compiles.
 use super::{
-    bytes_v1::{own_text, take_text, view},
+    bytes_v1::{own_text, room, take, take_text, view},
     rows_v1::Rows,
 };
 
@@ -23,6 +23,32 @@ pub unsafe extern "C" fn nc_rows_join_v1(args: *const u64, out: *mut u64, _: *mu
     let [address, count, separator, bytes] = unsafe { args.cast::<[u64; 4]>().read() };
     let (pieces, separator) = unsafe { (Rows::read(address, count), text([separator, bytes])) };
     unsafe { publish_text(pieces.join(separator), out) }
+}
+
+/// `(address, bytes, refused)`: the Bytes of a sequence, one after the other,
+/// in one allocation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_join_bytes_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
+    let joined = join(unsafe { Rows::read(address, count) }.chunks());
+    let [address, bytes] = joined.unwrap_or_default();
+    let refused = joined.is_none().into();
+    unsafe { out.cast::<[u64; 3]>().write([address, bytes, refused]) };
+    0
+}
+
+/// An owner of all chunks. `None` when the allocator refuses.
+fn join<'a>(chunks: impl Iterator<Item = &'a [u8]> + Clone) -> Option<[u64; 2]> {
+    let size = chunks
+        .clone()
+        .try_fold(0_usize, |size, chunk| size.checked_add(chunk.len()))?;
+    let mut joined = room(size)?;
+    chunks.for_each(|chunk| joined.extend_from_slice(chunk));
+    take(joined)
 }
 
 /// `(address, bytes, refused)`: the text made of a sequence of runes.

@@ -1,5 +1,8 @@
-//! Emit `sort` and `sortBy`.
-use super::{Builder, Lowering, one, sequences::guard_pair};
+//! Emit `sort`, `sortBy` and `reverse`.
+use super::{
+    Builder, Lowering, one,
+    sequences::{Extent, guard_pair, in_bounds},
+};
 use crate::composite::scalars::native_ssa::{
     rows::Field,
     sequence::{BUFFER, Cell},
@@ -55,6 +58,42 @@ impl Lowering<'_> {
                 }
                 let order = Op::Call(order, keys);
                 args.push(self.build(builder, block, order, BUFFER, spec.refused, metadata)?[0]);
+                pick
+            }
+            By::Backwards {
+                allocate,
+                pick,
+                invalid,
+            } => {
+                let count = self.item_count(builder, *block, source, spec.items, metadata)?;
+                let made =
+                    self.allocate(builder, block, allocate, spec.refused, count, metadata)?;
+                self.counted_loop(
+                    builder,
+                    block,
+                    Extent::Owner(made),
+                    vec![],
+                    invalid,
+                    metadata,
+                    |this, builder, work, lane, _| {
+                        let left = one(builder, *work, Op::WrapSub(count, lane), metadata)?;
+                        let unit = int(builder, *work, 1)?;
+                        let mut item = one(builder, *work, Op::WrapSub(left, unit), metadata)?;
+                        if pick.is_none() {
+                            let input = this.value(source);
+                            in_bounds(builder, work, input, item, invalid, metadata)?;
+                            item = one(builder, *work, Op::Load(input, item), metadata)?;
+                        }
+                        let output = this.collection_owners[made].1;
+                        one(builder, *work, Op::Store(output, lane, item), metadata)?;
+                        Ok(vec![])
+                    },
+                )?;
+                let made = self.collection_owners[made].1;
+                let Some(pick) = pick else {
+                    return Ok(vec![made]);
+                };
+                args.push(made);
                 pick
             }
         };

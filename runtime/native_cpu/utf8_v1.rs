@@ -129,8 +129,9 @@ pub(super) fn count_separators(text: &[u8], separator: &[u8]) -> usize {
     count
 }
 
-/// Call `found` with the offset of each match of a nonempty separator, from
-/// left to right and without overlaps.
+/// Call `found` with the offset of each match of a separator, from left to
+/// right and without overlaps. An empty one matches between characters and at
+/// both ends.
 #[inline]
 pub(super) fn each_separator(text: &[u8], separator: &[u8], mut found: impl FnMut(usize)) {
     /// The longest separator that is compared at each match of its first byte.
@@ -138,7 +139,7 @@ pub(super) fn each_separator(text: &[u8], separator: &[u8], mut found: impl FnMu
     const SHORT: usize = 8;
     if let &[byte] = separator {
         each_byte(text, byte, found);
-    } else if separator.len() <= SHORT {
+    } else if (1..=SHORT).contains(&separator.len()) {
         let mut next = 0;
         each_byte(text, separator[0], |at| {
             if at >= next && text[at..].starts_with(separator) {

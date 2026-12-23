@@ -52,6 +52,8 @@ pub(crate) enum Helper {
     Concat,
     /// Strings with a separator between two.
     Join,
+    /// The Bytes of a sequence, one after the other.
+    JoinBytes,
     FormatInt,
     FormatBool,
     FormatRune,
@@ -92,7 +94,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 60] = [
+    const ALL: [Self; 61] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -120,6 +122,7 @@ impl Helper {
         Self::Offsets,
         Self::Concat,
         Self::Join,
+        Self::JoinBytes,
         Self::FormatInt,
         Self::FormatBool,
         Self::FormatRune,
@@ -264,6 +267,12 @@ impl Helper {
                 "nc_rows_join_v1",
                 &[LOAN, TEXT],
                 &[(Type::TEXT, OWNED_TEXT), FLAG],
+                BUILD,
+            ),
+            Self::JoinBytes => (
+                "nc_rows_join_bytes_v1",
+                &[LOAN],
+                &[(Type::BYTES, super::bytes::OWNED), FLAG],
                 BUILD,
             ),
             Self::FormatInt => (
@@ -547,6 +556,11 @@ pub(crate) fn uses_join(module: Verified<'_>) -> bool {
         .functions
         .iter()
         .any(|f| f.body.is_none() && f.name == name)
+}
+
+/// Whether the program joins a sequence of Bytes.
+pub(crate) fn uses_join_bytes(module: Verified<'_>) -> bool {
+    calls(module, &[Helper::JoinBytes.spec().0])
 }
 
 /// Whether the program makes text from runes.

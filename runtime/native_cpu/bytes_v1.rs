@@ -70,7 +70,7 @@ pub(super) fn take_text(bytes: Vec<u8>) -> [u64; 2] {
 }
 
 /// An empty vector with the allocation of an owner of `len` bytes.
-fn room(len: usize) -> Option<Vec<u8>> {
+pub(super) fn room(len: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     if len != 0 {
         bytes.try_reserve_exact(layout(len)?.size()).ok()?;

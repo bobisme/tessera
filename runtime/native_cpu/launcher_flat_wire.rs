@@ -39,6 +39,8 @@ pub const TEXT_EXTEND_FEATURE: &str = "text-extend";
 pub const ROWS_GROW_FEATURE: &str = "rows-grow";
 /// Text made of a sequence of runes.
 pub const FROM_RUNES_FEATURE: &str = "from-runes";
+/// The helper that joins the Bytes of a sequence.
+pub const JOIN_BYTES_FEATURE: &str = "bytes-join";
 /// Timestamp on either side of an entry.
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 /// Named extents of arguments, which the launcher compares and reports.

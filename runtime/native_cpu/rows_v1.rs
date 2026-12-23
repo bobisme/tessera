@@ -486,6 +486,12 @@ impl<'a> Rows<'a> {
         Some(joined)
     }
 
+    /// The Bytes field of every row.
+    #[allow(dead_code)] // Test fixtures may leave out the only caller.
+    pub(super) fn chunks(self) -> impl Iterator<Item = &'a [u8]> + Clone {
+        (0..self.len).map(move |row| self.bytes(row, 0))
+    }
+
     /// The Rune field of every row as UTF-8. `None` when the allocator refuses.
     #[allow(dead_code)] // Test fixtures may leave out the only caller.
     pub(super) fn runes(self) -> Option<Vec<u8>> {
@@ -2594,7 +2600,7 @@ pub unsafe extern "C" fn nc_rows_sorted_v1(args: *const u64, out: *mut u64, _: *
     0
 }
 
-/// The exact, left-to-right pieces between a nonempty separator.
+/// The exact, left-to-right pieces between matches of a separator.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_split_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes, separator, separator_bytes] = unsafe { args.cast::<[u64; 4]>().read() };

@@ -346,6 +346,7 @@ fn views(plan: &Plan, index: usize, slot: usize) -> bool {
                 | TextOp::Slice
                 | TextOp::Sort
                 | TextOp::SortBy
+                | TextOp::Reverse
                 | TextOp::Distinct
                 | TextOp::Reduce(_)
         ),

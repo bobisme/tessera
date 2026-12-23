@@ -252,16 +252,52 @@ impl<'a> Lowering<'a> {
             }
             Operation::CountPieces {
                 callee,
+                length,
                 separator,
                 invalid,
             } => {
-                let call = Op::Call(callee, vec![source, self.value(separator)]);
+                let separator = self.value(separator);
+                let call = Op::Call(callee, vec![source, separator]);
                 let result = builder.emit(*block, call, metadata.clone())?;
                 let zero = int(builder, *block, 0, metadata)?;
                 let bad = Op::Compare(Compare::Ne, result[1], zero);
                 let bad = one(builder, *block, bad, metadata)?;
-                guard(builder, block, bad, invalid, metadata)?;
-                Ok(vec![result[0]])
+                if let Some((Op::Text(text), _)) = builder.definition(separator)
+                    && !text.is_empty()
+                {
+                    guard(builder, block, bad, invalid, metadata)?;
+                    return Ok(vec![result[0]]);
+                }
+                // The helper counts nothing for an empty separator, which
+                // matches between characters and at both ends.
+                let mut empty = builder.block(&[], metadata.clone())?;
+                let join = builder.block(&[Type::I64], metadata.clone())?;
+                let edges = [Edge::new(empty, []), Edge::new(join, [result[0]])];
+                let [yes, no] = edges;
+                builder.terminate(*block, Terminator::Branch(bad, yes, no), metadata.clone())?;
+                let bytes = one(builder, empty, Op::Len(separator), metadata)?;
+                let bad = one(
+                    builder,
+                    empty,
+                    Op::Compare(Compare::Ne, bytes, zero),
+                    metadata,
+                )?;
+                guard(builder, &mut empty, bad, invalid, metadata)?;
+                let call = Op::Call(length, vec![source]);
+                let count = builder.emit(empty, call, metadata.clone())?;
+                let bad = one(
+                    builder,
+                    empty,
+                    Op::Compare(Compare::Ne, count[1], zero),
+                    metadata,
+                )?;
+                guard(builder, &mut empty, bad, invalid, metadata)?;
+                let two = int(builder, empty, 2, metadata)?;
+                let count = one(builder, empty, Op::WrapAdd(count[0], two), metadata)?;
+                let jump = Terminator::Jump(Edge::new(join, [count]));
+                builder.terminate(empty, jump, metadata.clone())?;
+                *block = join;
+                Ok(builder.params(join)?.to_vec())
             }
             Operation::Compare {
                 callee,

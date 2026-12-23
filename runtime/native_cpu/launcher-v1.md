@@ -330,6 +330,10 @@ in words, from its last two arguments.
 The `from-runes` feature adds `nc_rows_from_runes_v1`, which returns the text
 made of a sequence of runes as an independent owner.
 
+The `bytes-join` feature adds `nc_rows_join_bytes_v1`, which returns the Bytes
+of a sequence, one after the other, as an independent owner with one
+allocation.
+
 The `timestamp-values` feature adds tag 19 for `Timestamp`, one word that holds
 signed nanoseconds since 1970, in arguments and results.
 

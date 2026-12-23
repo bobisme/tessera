@@ -241,6 +241,14 @@ main(s) : String → Result Bytes bytes.Error ←
         ("counted", unused, "", ""),
     ];
     bytes::older_package(root, backend, tools, "from-runes", &programs);
+
+    let joined = "use std.seq as seq\nmain(s) : Seq Bytes → Bytes ← seq.concat(s)\n";
+    let unused = "main(s) : Seq Bytes → Int ← length(s)\n";
+    let programs = [
+        ("joined", joined, "", "does not advertise joined Bytes"),
+        ("counted", unused, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "bytes-join", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

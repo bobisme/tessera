@@ -292,6 +292,8 @@ pub(super) enum Operation<'a> {
     /// is then an alias of it.
     CountPieces {
         callee: FunctionId,
+        /// Counts the characters, for an empty separator.
+        length: FunctionId,
         separator: usize,
         invalid: SiteId,
     },
@@ -391,6 +393,9 @@ pub(super) fn operation<'a>(
         return match layouts.cell(result) {
             Some(Cell::Row(_)) => build(Helper::Flatten, Type::ROWS, module, contracts),
             Some(_) => build(Helper::FlattenSpan, sequence::BUFFER, module, contracts),
+            None if *result == Kind::Bytes => {
+                build(Helper::JoinBytes, Type::BYTES, module, contracts)
+            }
             None => Ok(None),
         };
     }
@@ -462,6 +467,9 @@ pub(super) fn operation<'a>(
             {
                 Some(Operation::CountPieces {
                     callee: TextHelper::SplitCount
+                        .declare(module, contracts)
+                        .map_err(invalid_ssa)?,
+                    length: TextHelper::Length
                         .declare(module, contracts)
                         .map_err(invalid_ssa)?,
                     separator,

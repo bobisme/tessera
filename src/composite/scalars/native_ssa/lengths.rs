@@ -204,7 +204,9 @@ impl Walk<'_> {
         let first = |place: &Place| (*place == (vec![], 0)).then(|| place.clone());
         Ok(match &step.op {
             ScalarOp::Argument(argument) => self.input(*argument),
-            ScalarOp::Ascribe(..) | ScalarOp::ToSeq => self.from(step.src, same, result),
+            ScalarOp::Ascribe(..) | ScalarOp::ToSeq | ScalarOp::Text(TextOp::Reverse, _) => {
+                self.from(step.src, same, result)
+            }
             ScalarOp::Product(layout, _) => {
                 let mut kept = Kept::new();
                 self.product(layout, &mut Vec::new(), &mut kept);

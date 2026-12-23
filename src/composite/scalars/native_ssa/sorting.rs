@@ -1,7 +1,8 @@
-//! Admit `sort` and `sortBy`: the order of the keys, then the items in it.
+//! Admit `sort` and `sortBy`: the order of the keys, then the items in it. For
+//! `reverse` the order is known.
 use super::{
     rows,
-    sequence::{Cell, REFUSED},
+    sequence::{Cell, INVALID_CURSOR, REFUSED},
     *,
 };
 use crate::{FailureClass, composite::scalars::TextOp, native_ssa::rows::Helper};
@@ -26,6 +27,14 @@ pub(super) enum By {
         order: FunctionId,
         pick: FunctionId,
     },
+    /// From the last item to the first.
+    Backwards {
+        /// Allocates one word for each item.
+        allocate: FunctionId,
+        /// Copies the items in an order. One word is copied without a call.
+        pick: Option<FunctionId>,
+        invalid: SiteId,
+    },
 }
 
 pub(super) fn operation(
@@ -37,7 +46,7 @@ pub(super) fn operation(
     contracts: &mut Contracts,
 ) -> Result<Option<Sort>, ExecutionFailure> {
     let keys = match step.op {
-        ScalarOp::Text(TextOp::Sort, _) => None,
+        ScalarOp::Text(TextOp::Sort | TextOp::Reverse, _) => None,
         ScalarOp::Text(TextOp::SortBy, [Some(keys), None]) => Some(keys),
         _ => return Ok(None),
     };
@@ -46,7 +55,26 @@ pub(super) fn operation(
     };
     let name = step.op.name();
     let either = |cell: Cell, words, rows| if cell.is_words() { words } else { rows };
-    let by = if let Some(slot) = keys {
+    let by = if matches!(step.op, ScalarOp::Text(TextOp::Reverse, _)) {
+        let pick = match items {
+            Cell::Pair => Some(Helper::PickSpan),
+            items if items.is_words() => None,
+            _ => Some(Helper::Pick),
+        };
+        By::Backwards {
+            allocate: sequence::declare(sequence::Helper::Allocate, module, contracts)?,
+            pick: pick
+                .map(|pick| rows::declare(pick, module, contracts))
+                .transpose()?,
+            invalid: sequence::site(
+                module,
+                origin,
+                FailureClass::Diagnostic,
+                name,
+                Some(INVALID_CURSOR),
+            )?,
+        }
+    } else if let Some(slot) = keys {
         let Some(cell) = layouts.cell(&plan.slots[slot]) else {
             return Ok(None);
         };
