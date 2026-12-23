@@ -91,6 +91,17 @@ machine:
 | wide | 0.063 s | 0.139 s | 0.110 s | 1.7 |
 | groups | 0.218 s | 0.472 s | 0.441 s | 2.0 |
 
+A small text arena in the allocation of its rows, and `split` with one copy of
+the line (`bn-1gsm`), same day, 400,000 rows. The machine was too busy for
+stable times, so these are user cycles per row, the least of 40 interleaved
+runs:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 311 | 851 | 775 | 2.5 |
+| quoted | 385 | 1,671 | 1,663 | 4.3 |
+| wide | 1,274 | 2,184 | 1,589 | 1.2 |
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text

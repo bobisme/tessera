@@ -5,7 +5,9 @@
 //! `(0, 0)` and owns nothing. A block is one owner of two allocations: the
 //! header words `[schema, arena, arena length, arena capacity, row capacity,
 //! wasted arena bytes]` followed by the rows, and the arena that only the
-//! header reaches. A row holds the lanes of its element in order. A String
+//! header reaches. A block made with few bytes of text or nested rows keeps
+//! its arena behind its index instead, in the same allocation, until the arena
+//! has to grow; [`ROOM`] has its size. A row holds the lanes of its element in order. A String
 //! lane is a byte offset and a byte length in the arena; a nested collection
 //! is a byte offset and a count; anything else is one word. Offsets start at
 //! the arena, so rows hold no pointers and a growing arena moves no cell.
@@ -63,6 +65,12 @@ const TABLE: u64 = 1 << 62;
 const NESTED: u64 = 1 << 63;
 /// Schema bit of a root block that may hold collections apart.
 const HOLDS: u64 = 1 << 61;
+/// Schema bits of a root block: the words of the allocation that follow the
+/// index, where its first arena lies. Descriptors have 47-bit addresses.
+const ROOM: u64 = 0xfff << ROOM_AT;
+const ROOM_AT: u32 = 48;
+/// The largest arena that a new block keeps in its own allocation, in bytes.
+const INSIDE: usize = 2048;
 /// Bit of the first word of a lane whose collection has its own allocation.
 const APART: u64 = 1 << 63;
 /// A nested collection below this many bytes moves into the arena.
@@ -99,7 +107,7 @@ fn kinds(schema: u64) -> [u64; 2] {
 }
 
 fn entry(schema: u64) -> Option<u64> {
-    let entry = schema & !(TABLE | NESTED | HOLDS);
+    let entry = schema & !(TABLE | NESTED | HOLDS | ROOM);
     (entry >= 16).then_some(entry)
 }
 
@@ -221,11 +229,17 @@ fn extents(schema: u64, capacity: usize) -> Option<[usize; 2]> {
     Some([capacity.checked_mul(row_width(schema))?, index])
 }
 
-/// Layout of the header, rows and index of a block.
+/// Layout of the header, rows, index and room of a block.
 fn block_layout(schema: u64, capacity: usize) -> Option<alloc::Layout> {
     let [rows, index] = extents(schema, capacity)?;
+    let room = (schema & ROOM) >> ROOM_AT;
     let words = rows.checked_add(index)?.checked_add(HEADER)?;
-    alloc::Layout::array::<u64>(words).ok()
+    alloc::Layout::array::<u64>(words.checked_add(room as usize)?).ok()
+}
+
+/// Whether the arena of a block lies in this allocation of the block.
+fn inside(block: u64, arena: u64, layout: alloc::Layout) -> bool {
+    arena.wrapping_sub(block) < layout.size() as u64
 }
 
 /// Resize an arena, whose nested collections need word alignment. An arena of
@@ -362,7 +376,7 @@ impl<'a> Rows<'a> {
         }
         let [_, arena, used, _, capacity, _] = unsafe { block.cast::<[u64; HEADER]>().read() };
         Self {
-            schema: schema & !HOLDS,
+            schema: schema & !(HOLDS | ROOM),
             holds: schema & HOLDS != 0,
             len,
             capacity: capacity as usize,
@@ -551,6 +565,21 @@ impl<'a> Rows<'a> {
             return rows.map(|cells| unsafe { texts.bytes(cells) }).sum();
         }
         (0..self.len).map(|row| self.row_bytes(row)).sum()
+    }
+
+    /// Arena bytes that a copy of these rows may need. `texts` are the lanes
+    /// of rows without nested collections.
+    fn picked_bytes(
+        self,
+        mut picks: impl Iterator<Item = usize>,
+        texts: Option<&Texts>,
+    ) -> Option<usize> {
+        match texts {
+            Some(texts) => self.flat_rows(picks).try_fold(0usize, |bytes, cells| {
+                bytes.checked_add(unsafe { texts.bytes(cells) })
+            }),
+            None => picks.try_fold(0usize, |bytes, row| bytes.checked_add(self.row_bytes(row))),
+        }
     }
 
     /// The first word of each of these rows.
@@ -820,25 +849,46 @@ impl Block {
     }
 
     fn with_capacity(schema: u64, count: usize, capacity: usize) -> Option<Self> {
+        Self::with_room(schema, count, capacity, 0)
+    }
+
+    /// Zeroed rows and an arena of at least `bytes` bytes.
+    #[inline]
+    fn with_room(schema: u64, count: usize, capacity: usize, bytes: usize) -> Option<Self> {
         if count == 0 {
             return Some(Self([0, 0]));
         }
-        let layout = block_layout(schema, capacity)?;
-        let block = if denied() {
-            ptr::null_mut()
-        } else {
-            unsafe { alloc::alloc_zeroed(layout) }.cast::<u64>()
-        };
+        let block = Self::zeroed(schema, capacity, if bytes <= INSIDE { bytes } else { 0 });
         if block.is_null() {
             return None;
+        }
+        let mut block = Self([block as u64, count as u64]);
+        (bytes <= INSIDE || block.reserve(bytes)).then_some(block)
+    }
+
+    /// The allocation of [`Self::with_room`], or null.
+    fn zeroed(schema: u64, capacity: usize, bytes: usize) -> *mut u64 {
+        let room = bytes.div_ceil(8);
+        let schema = schema | (room as u64) << ROOM_AT;
+        let Some(layout) = block_layout(schema, capacity).filter(|_| !denied()) else {
+            return ptr::null_mut();
+        };
+        let block = unsafe { alloc::alloc_zeroed(layout) }.cast::<u64>();
+        if block.is_null() {
+            return block;
         }
         #[cfg(test)]
         accounting::acquire(layout.size());
         unsafe {
             block.write(schema);
             block.add(4).write(capacity as u64);
+            if room != 0 {
+                let arena = block.cast::<u8>().add(layout.size() - room * 8);
+                block.add(1).write(arena as u64);
+                block.add(3).write(room as u64 * 8);
+            }
         }
-        Some(Self([block as u64, count as u64]))
+        block
     }
 
     /// Take a published handle, unless its words cannot describe one with
@@ -858,7 +908,7 @@ impl Block {
         }
         let [found, arena, used, bytes, capacity, _] =
             unsafe { (address as *const [u64; HEADER]).read() };
-        let plain = found & !(TABLE | HOLDS);
+        let plain = found & !(TABLE | HOLDS | ROOM);
         let known = if schema == 0 {
             plain & NESTED == 0 && entry(plain).is_some()
         } else {
@@ -907,7 +957,7 @@ impl Block {
     /// Extend the arena, keeping its bytes. A full arena doubles. A refusal
     /// changes nothing.
     fn reserve(&mut self, extra: usize) -> bool {
-        let [_, arena, used, bytes, ..] = *self.header();
+        let [_, _, used, bytes, ..] = *self.header();
         let [used, bytes] = [used, bytes].map(|n| n as usize);
         if extra <= bytes - used {
             return true;
@@ -917,13 +967,36 @@ impl Block {
         };
         // A live allocation has at most isize::MAX bytes.
         let grown = need.max(bytes * 2);
-        let Some(arena) = (unsafe { resize_arena(arena as *mut u8, bytes, grown) }) else {
+        let Some(arena) = self.move_arena(grown) else {
             return false;
         };
         let header = self.header();
         header[1] = arena as u64;
         header[3] = grown as u64;
         true
+    }
+
+    /// The words of the allocation, and whether the arena lies in it.
+    fn allocation(&mut self) -> (alloc::Layout, bool) {
+        let [schema, arena, _, _, capacity, _] = *self.header();
+        let layout = block_layout(schema & !HOLDS, capacity as usize);
+        let layout = layout.expect("runtime-owned extent");
+        (layout, inside(self.0[0], arena, layout))
+    }
+
+    /// Give the arena an allocation of `bytes` bytes, which are more than now.
+    #[cold]
+    fn move_arena(&mut self, bytes: usize) -> Option<*mut u8> {
+        let [schema, old, used, now, ..] = *self.header();
+        let old = old as *mut u8;
+        if schema & ROOM == 0 || !self.allocation().1 {
+            return unsafe { resize_arena(old, now as usize, bytes) };
+        }
+        let new = unsafe { resize_arena(ptr::null_mut(), 0, bytes) }?;
+        unsafe { ptr::copy_nonoverlapping(old, new, used as usize) };
+        #[cfg(test)]
+        accounting::copied(used as usize);
+        Some(new)
     }
 
     /// Write into arena space that [`Self::reserve`] provided.
@@ -951,15 +1024,30 @@ impl Block {
             return true;
         }
         let capacity = count.max(rows.capacity.saturating_mul(2));
-        let Some(grown) = Self::with_capacity(schema, rows.len, capacity) else {
+        let (old, inside) = self.allocation();
+        let [_, arena, used, bytes, _, waste] = *self.header();
+        // An arena in the old allocation moves too, with room for more rows.
+        let room = if inside { bytes as usize * 2 } else { 0 };
+        let Some(grown) = Self::with_room(schema, rows.len, capacity, room) else {
             return false;
         };
         let mut grown = ManuallyDrop::new(grown);
-        let old = block_layout(rows.schema, rows.capacity).expect("runtime-owned extent");
         let words = rows.len * row_width(schema);
-        let [_, arena, used, bytes, _, waste] = *self.header();
-        let holds = if rows.holds { HOLDS } else { 0 };
-        *grown.header() = [schema | holds, arena, used, bytes, capacity as u64, waste];
+        let header = grown.header();
+        if rows.holds {
+            header[0] |= HOLDS;
+        }
+        if inside {
+            let from = arena as *const u8;
+            unsafe { ptr::copy_nonoverlapping(from, header[1] as *mut u8, used as usize) };
+            #[cfg(test)]
+            accounting::copied(used as usize);
+        } else {
+            header[1] = arena;
+            header[3] = bytes;
+        }
+        header[2] = used;
+        header[5] = waste;
         unsafe {
             ptr::copy_nonoverlapping(rows.cells, grown.cells(), words);
             alloc::dealloc(self.0[0] as *mut u8, old);
@@ -1009,7 +1097,9 @@ impl Block {
                 }
             }
         }
-        unsafe { resize_arena(old as *mut u8, capacity as usize, 0) };
+        if !self.allocation().1 {
+            unsafe { resize_arena(old as *mut u8, capacity as usize, 0) };
+        }
         let header = self.header();
         header[1] = base as u64;
         header[2] = arena.used as u64;
@@ -1187,12 +1277,12 @@ impl Block {
         count: usize,
         rows: impl Iterator<Item = Row<'a>> + Clone,
     ) -> Option<Self> {
-        let mut block = Self::allocate(schema, count)?;
         let bytes = rows
             .clone()
             .try_fold(0usize, |n, [a, b]| n.checked_add(a.bytes() + b.bytes()))?;
-        if count == 0 || bytes != 0 && !block.reserve(bytes) {
-            return (count == 0).then_some(block);
+        let mut block = Self::with_room(schema, count, count, bytes)?;
+        if count == 0 {
+            return Some(block);
         }
         let width = row_width(schema);
         let lanes = [0, 1].map(|index| lane(schema, index));
@@ -1228,11 +1318,11 @@ impl Block {
         picks: impl Iterator<Item = usize> + Clone,
     ) -> Option<Self> {
         let count = picks.clone().count();
-        let mut block = Self::allocate(schema, count)?;
+        let texts = Texts::of(source.schema);
+        let bytes = source.picked_bytes(picks.clone(), texts.as_ref())?;
+        let mut block = Self::with_room(schema, count, count, bytes)?;
         if count != 0 {
-            if !block.append(0, source, picks) {
-                return None;
-            }
+            block.append_reserved(0, source, picks, texts.as_ref());
             block.fill_index(0);
         }
         Some(block)
@@ -1245,14 +1335,26 @@ impl Block {
         source: Rows<'_>,
         picks: impl Iterator<Item = usize> + Clone,
     ) -> bool {
-        if let Some(texts) = Texts::of(source.schema) {
-            return self.append_flat(first, source, picks, &texts);
-        }
-        let bytes = picks.clone().try_fold(0usize, |bytes, row| {
-            bytes.checked_add(source.row_bytes(row))
-        });
+        let texts = Texts::of(source.schema);
+        let bytes = source.picked_bytes(picks.clone(), texts.as_ref());
         if !bytes.is_some_and(|bytes| self.reserve(bytes)) {
             return false;
+        }
+        self.append_reserved(first, source, picks, texts.as_ref());
+        true
+    }
+
+    /// [`Self::append`] after its arena bytes were reserved.
+    fn append_reserved(
+        &mut self,
+        first: usize,
+        source: Rows<'_>,
+        picks: impl Iterator<Item = usize>,
+        texts: Option<&Texts>,
+    ) {
+        if let Some(texts) = texts {
+            let cells = unsafe { self.cells().add(first * row_width(source.schema)) };
+            return self.write(|arena| unsafe { arena.flat(cells, source, picks, texts) });
         }
         let schema = self.view().schema;
         let cells = self.cells();
@@ -1264,38 +1366,18 @@ impl Block {
                 }
             }
         });
-        true
-    }
-
-    /// [`Self::append`] for rows without nested collections.
-    fn append_flat(
-        &mut self,
-        first: usize,
-        source: Rows<'_>,
-        picks: impl Iterator<Item = usize> + Clone,
-        texts: &Texts,
-    ) -> bool {
-        let bytes = source
-            .flat_rows(picks.clone())
-            .try_fold(0usize, |bytes, cells| {
-                bytes.checked_add(unsafe { texts.bytes(cells) })
-            });
-        if !bytes.is_some_and(|bytes| self.reserve(bytes)) {
-            return false;
-        }
-        let cells = unsafe { self.cells().add(first * row_width(source.schema)) };
-        self.write(|arena| unsafe { arena.flat(cells, source, picks, texts) });
-        true
     }
 
     /// Copy a whole collection, with room for `spare` more rows.
     fn copy(rows: Rows<'_>, spare: usize) -> Option<Self> {
         let capacity = rows.len.checked_add(spare)?;
-        let mut block = Self::with_capacity(rows.schema, rows.len, capacity)?;
+        let whole = !rows.nested && !rows.holds;
+        let bytes = if whole { rows.used } else { 0 };
+        let mut block = Self::with_room(rows.schema, rows.len, capacity, bytes)?;
         if rows.len == 0 {
             return Some(block);
         }
-        if rows.nested || rows.holds {
+        if !whole {
             if spare != 0 && !block.reserve(rows.payload().checked_mul(2)?) {
                 return None;
             }
@@ -1304,9 +1386,6 @@ impl Block {
             }
             block.fill_index(0);
             return Some(block);
-        }
-        if !block.reserve(rows.used) {
-            return None;
         }
         let words = rows.len * row_width(rows.schema);
         #[cfg(test)]
@@ -1425,7 +1504,9 @@ impl Block {
         };
         if len == 0 && added != 0 {
             // A sequence that grows once usually grows again.
-            let grown = Self::with_capacity(schema, added, added.max(4));
+            let texts = lanes(schema).any(|lane| lane.kind == STRING);
+            let room = if texts { 64 } else { 0 };
+            let grown = Self::with_room(schema, added, added.max(4), room);
             return grown.map(|grown| *self = grown).is_some();
         }
         if !self.reserve_rows(count, false) {
@@ -1650,8 +1731,10 @@ pub unsafe extern "C" fn nc_rows_release_v1(args: *const u64, _: *mut u64, _: *m
             }
         }
         let schema = schema & !HOLDS;
-        unsafe { resize_arena(arena as *mut u8, bytes as usize, 0) };
         let layout = block_layout(schema, capacity as usize).expect("runtime-owned extent");
+        if !inside(address, arena, layout) {
+            unsafe { resize_arena(arena as *mut u8, bytes as usize, 0) };
+        }
         unsafe { alloc::dealloc(block.cast(), layout) };
         #[cfg(test)]
         accounting::release(layout.size());
@@ -2139,36 +2222,42 @@ pub unsafe extern "C" fn nc_rows_split_v1(args: *const u64, out: *mut u64, _: *m
     let [address, bytes, separator, separator_bytes] = unsafe { args.cast::<[u64; 4]>().read() };
     let (text, separator) = unsafe { (text(address, bytes), text(separator, separator_bytes)) };
     let block = if let &[byte] = separator.as_bytes() {
-        let found = text.bytes().filter(|&other| other == byte).count();
-        let pieces = text.as_bytes().split(|&other| other == byte);
-        strings(found + 1, text.len() - found, pieces)
+        let found = utf8_v1::count_byte(text.as_bytes(), byte);
+        pieces(text, found, 1, |cut| {
+            utf8_v1::each_byte(text.as_bytes(), byte, cut);
+        })
     } else {
         let found = text.matches(separator).count();
-        let pieces = text.split(separator).map(str::as_bytes);
-        strings(found + 1, text.len() - found * separator.len(), pieces)
+        pieces(text, found, separator.len(), |cut| {
+            text.match_indices(separator).for_each(|(at, _)| cut(at));
+        })
     };
     unsafe { publish(block, out) }
 }
 
-/// A sequence of `count` strings, which hold `bytes` bytes in all.
-fn strings<'a>(
-    count: usize,
-    bytes: usize,
-    pieces: impl Iterator<Item = &'a [u8]>,
+/// The strings between `found` separators of `width` bytes, whose offsets
+/// `each` passes on in order. The arena is one copy of the whole text, so the
+/// separators in it are waste.
+fn pieces(
+    text: &str,
+    found: usize,
+    width: usize,
+    each: impl FnOnce(&mut dyn FnMut(usize)),
 ) -> Option<Block> {
-    let mut block = Block::allocate(STRING, count)?;
-    if !block.reserve(bytes) {
-        return None;
-    }
+    let mut block = Block::with_room(STRING, found + 1, found + 1, text.len())?;
+    block.write(|arena| unsafe { arena.bytes(text.as_ptr(), text.len()) });
+    block.header()[5] = (found * width) as u64;
     let cells = block.cells().cast::<[u64; 2]>();
-    block.write(|arena| {
-        for (at, piece) in pieces.enumerate() {
-            unsafe {
-                let start = arena.bytes(piece.as_ptr(), piece.len());
-                cells.add(at).write([start, piece.len() as u64]);
-            }
-        }
-    });
+    let (mut row, mut start) = (0, 0);
+    let mut write = |end: usize| {
+        // A cell for each separator that was counted, and one more.
+        assert!(row <= found);
+        unsafe { cells.add(row).write([start as u64, (end - start) as u64]) };
+        row += 1;
+        start = end + width;
+    };
+    each(&mut write);
+    write(text.len());
     Some(block)
 }
 

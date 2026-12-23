@@ -51,20 +51,75 @@ pub unsafe extern "C" fn nc_utf8_split_count_v1(
     _: *mut u64,
 ) -> u32 {
     let [address, bytes, delimiter, delimiter_bytes] = unsafe { args.cast::<[u64; 4]>().read() };
-    let result = unsafe { text(address, bytes).zip(text(delimiter, delimiter_bytes)) }.map_or(
-        [0, INVALID_UTF8],
-        |(s, sep)| {
-            if sep.is_empty() {
-                [0, RANGE]
-            } else if let &[byte] = sep.as_bytes() {
-                let found = s.bytes().filter(|&other| other == byte).count();
-                [found as u64 + 1, VALID]
-            } else {
-                [s.split(sep).count() as u64, VALID]
-            }
-        },
-    );
+    let result = match unsafe { text(delimiter, delimiter_bytes) } {
+        None => [0, INVALID_UTF8],
+        Some("") => [0, RANGE],
+        // An ASCII byte is never part of another character.
+        Some(sep) if sep.len() == 1 => unsafe { span(address, bytes) }
+            .map_or([0, INVALID_UTF8], |s| {
+                [count_byte(s, sep.as_bytes()[0]) as u64 + 1, VALID]
+            }),
+        Some(sep) => unsafe { text(address, bytes) }
+            .map_or([0, INVALID_UTF8], |s| [s.split(sep).count() as u64, VALID]),
+    };
     unsafe { write(out, result) }
+}
+
+/// The one to seven bytes in `rest`, which end `text`, and then zeros. They
+/// are read in few loads, because a word that is stored byte by byte cannot be
+/// loaded until all of its stores are done.
+#[inline]
+fn last_word(text: &[u8], rest: &[u8]) -> [u8; 8] {
+    let count = rest.len();
+    let word = if let Some(&last) = text.last_chunk::<8>() {
+        u64::from_le_bytes(last) >> (64 - count * 8)
+    } else if let (Some(&a), Some(&b)) = (rest.first_chunk::<4>(), rest.last_chunk::<4>()) {
+        let [a, b] = [a, b].map(|half| u64::from(u32::from_le_bytes(half)));
+        a | b << (count * 8 - 32)
+    } else {
+        let byte = |at: usize| u64::from(rest[at]) << (at * 8);
+        byte(0) | byte(count / 2) | byte(count - 1)
+    };
+    word.to_le_bytes()
+}
+
+/// Call `found` with a mask of each eight bytes that hold `byte`, and the
+/// offset of the first of them. The mask has the high bit of each such byte.
+#[inline]
+fn masks(text: &[u8], byte: u8, mut found: impl FnMut(u64, usize)) {
+    const LOW: u64 = u64::from_ne_bytes([0x7f; 8]);
+    let same = |word: [u8; 8]| {
+        let word = u64::from_le_bytes(word) ^ u64::from_ne_bytes([byte; 8]);
+        !(((word & LOW) + LOW) | word) & !LOW
+    };
+    let (words, rest) = text.as_chunks::<8>();
+    for (at, &word) in words.iter().enumerate() {
+        found(same(word), at * 8);
+    }
+    if !rest.is_empty() {
+        let word = last_word(text, rest);
+        found(same(word) & ((1 << (rest.len() * 8)) - 1), words.len() * 8);
+    }
+}
+
+pub(super) fn count_byte(text: &[u8], byte: u8) -> usize {
+    let mut count = 0;
+    masks(text, byte, |mask, _| {
+        // Add up eight bytes that are each zero or one.
+        let ones = (mask >> 7).wrapping_mul(u64::from_ne_bytes([1; 8]));
+        count += (ones >> 56) as usize;
+    });
+    count
+}
+
+/// Call `found` with the offset of each `byte`, in order.
+pub(super) fn each_byte(text: &[u8], byte: u8, mut found: impl FnMut(usize)) {
+    masks(text, byte, |mut mask, at| {
+        while mask != 0 {
+            found(at + mask.trailing_zeros() as usize / 8);
+            mask &= mask - 1;
+        }
+    });
 }
 
 /// Three-way comparison of the UTF-8 bytes, the interpreter's String order.
