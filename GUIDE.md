@@ -1056,7 +1056,10 @@ Start each definition in column one and indent local bindings. The last definiti
 
 Direct calls evaluate arguments left to right. Pipelines evaluate the flowing
 value first, then the arguments written at the stage, and pass the flowing value
-as the **last** argument: `xs → take(3)` calls `take(3, xs)`.
+as the **last** argument: `xs → take(3)` calls `take(3, xs)`. Write `_` to put it
+somewhere else: `line → text.removePrefix(_, "- ")`. If the first and the last
+parameter of a function are both `String`, the `_` is required, because a
+mix-up would have no type error.
 Fewer arguments bind a prefix when the result is used as a function:
 `firstThree ← take 3` can be used as `firstThree(xs)` or `xs → firstThree`.
 Captured expressions are evaluated at binding time and reused. A pipeline still

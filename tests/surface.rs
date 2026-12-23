@@ -618,3 +618,45 @@ main(n: Int) → Int ← f(1, Item(n))
         assert!(ok, "{text}");
     }
 }
+
+#[test]
+fn a_stage_can_say_where_its_value_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = r#"use std.text as text
+use std.regex as regex
+
+take2(n: Int, s: String) → String ← f"{n}{s}"
+
+test "holes"
+  assert "abc" → text.startsWith(_, "ab")
+  assert not("ab" → text.startsWith("b", _))
+  assert ("a1b22" → regex.replace(_, "[0-9]+", "") → text.upper) = "AB"
+  assert (3 → take2(_, "x")) = "3x"
+  assert ("x" → take2(3)) = "3x"
+  assert ([1, 2] → fold((a, b) ↦ a + b, 0, _)) = 3
+  assert ("a" → text.replaceAll("banana", _, "o")) = "bonono"
+"#;
+    fs::write(dir.join("main.tes"), source).unwrap();
+    let (ok, text) = tessera(dir, &["test", "main.tes"]);
+    assert!(ok, "{text}");
+    for (body, why) in [
+        (
+            r#""abc" → text.startsWith("ab")"#,
+            "say where the value goes",
+        ),
+        (
+            r#"map(text.startsWith("ab"), ["abc"])[0]"#,
+            "write a function as x ↦ f(x, a)",
+        ),
+        (
+            r#"text.startsWith("ab", _)"#,
+            "'_' stands for the value of a pipeline",
+        ),
+        (r#""ab" → text.startsWith(_, _)"#, "once in a stage"),
+    ] {
+        let source = format!("use std.text as text\n\nmain(n: Int) → Bool ← {body}\n");
+        let (ok, text) = run(dir, &source, "5");
+        assert!(!ok && text.contains(why), "{text}");
+    }
+}

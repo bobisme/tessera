@@ -1185,7 +1185,8 @@ impl<'a> Parser<'a> {
         let effects = self.scalar_effects;
         let name = Self::callee_name(callee);
         let arity = self.callee_arity(callee);
-        let reserve = usize::from(flowing.is_some());
+        let mut flowing = flowing;
+        let given = actuals.len();
         let explicit = self.on_callee_line() && self.eat("(");
         let optional_limit = explicit
             && self
@@ -1196,16 +1197,31 @@ impl<'a> Parser<'a> {
         if explicit {
             while !self.eat(")") {
                 let at = self.pos;
+                // A lambda can also start with `_`.
+                let hole = self.current().0 == "_"
+                    && matches!(self.tokens.get(at + 1), Some((")" | ",", _)));
+                let reserve = usize::from(flowing.is_some() && !hole);
                 if actuals.len() + reserve >= max_arity {
                     return self.extra_argument(name, max_arity, start, self.token_span(at));
                 }
-                actuals.push(self.actual(name, actuals.len(), true)?);
+                if hole {
+                    self.pos += 1;
+                    // `x → f(_, a)` says which argument the value is.
+                    actuals.push(flowing.take().ok_or_else(|| {
+                        format!(
+                            "line {}: '_' stands for the value of a pipeline, once in a stage, as in x → f(_, 2)",
+                            self.token_span(at).line
+                        )
+                    })?);
+                } else {
+                    actuals.push(self.actual(name, actuals.len(), true)?);
+                }
                 if !self.eat(",") {
                     self.expect(")")?;
                     break;
                 }
             }
-        } else if actuals.len() + reserve < arity && self.starts_argument() {
+        } else if actuals.len() + usize::from(flowing.is_some()) < arity && self.starts_argument() {
             actuals.push(self.actual(name, actuals.len(), false)?);
         } else if arity - actuals.len() == 1
             && flowing.is_none()
@@ -1232,9 +1248,15 @@ impl<'a> Parser<'a> {
                     input.1.line,
                 ));
             }
+            if given < actuals.len() {
+                self.unambiguous(callee, input.1.line)?;
+            }
             actuals.push(input);
         }
         let site = self.expression_span(start);
+        if given < actuals.len() && actuals.len() < arity {
+            self.unambiguous(callee, site.line)?;
+        }
         let result = if (arity..=max_arity).contains(&actuals.len()) && (arity != 0 || explicit) {
             self.invoke_callee(callee, actuals, site, start, restriction)?
         } else if explicit && actuals.is_empty() {
@@ -1249,6 +1271,25 @@ impl<'a> Parser<'a> {
         } else {
             Ok(result)
         }
+    }
+
+    /// A function such as `startsWith(text, prefix)` takes the text first, but
+    /// a stage and a partial application leave the last argument open. If both
+    /// are text, a mix-up has no type error, so ask for the place.
+    fn unambiguous(&self, callee: Callee<'a>, line: usize) -> Result<(), String> {
+        let Callee::Named(name) = callee else {
+            return Ok(());
+        };
+        let helper = self.linked_types.and_then(|types| types.helpers.get(name));
+        let Some([first, .., last]) = helper.map(|helper| &helper.arguments[..]) else {
+            return Ok(());
+        };
+        if &*first.text != "String" || &*last.text != "String" {
+            return Ok(());
+        }
+        Err(format!(
+            "line {line}: the open argument would be the last one, but the first is text too; say where the value goes with x → f(_, a) or x → f(a, _), or write a function as x ↦ f(x, a)"
+        ))
     }
 
     fn invoke_callee(
