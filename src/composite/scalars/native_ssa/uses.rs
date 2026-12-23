@@ -357,7 +357,12 @@ impl Walk<'_> {
                     self.read_whole(step.src, inner, Some(index));
                 }
                 self.region(block.steps.clone(), inner);
-                self.read_all(block.result, inner);
+                // The bindings of an arm without a guard have no result.
+                let bindings = matches!(&step.op, ScalarOp::Match(branch)
+                    if at.is_multiple_of(2) && !branch.arms[at / 2].guarded);
+                if !bindings {
+                    self.read_all(block.result, inner);
+                }
                 let end = self.tick(inner);
                 self.uses.end.insert((index, at), end);
             }
@@ -388,6 +393,7 @@ fn views(plan: &Plan, index: usize, slot: usize) -> bool {
                 | TextOp::Length
                 | TextOp::Index
                 | TextOp::Slice
+                | TextOp::SliceBytes
                 | TextOp::Sort
                 | TextOp::SortBy
                 | TextOp::Reverse

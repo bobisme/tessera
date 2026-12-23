@@ -981,6 +981,29 @@ main(n) : Int → Int ← fold((sum, k) ↦ sum + turn({value}, k), 0, seq.range
     }
 }
 
+/// A part of a text is lent, although a later match reads the value that holds
+/// the text.
+#[test]
+fn conditionals_lend_parts_of_a_text() {
+    linear(
+        "type Held ← Whole(String) | Nothing
+part(held, at) : Held × Int → String ←
+  match held
+    Whole(all) →
+      match text.sliceBytes(all, at, at + 100)
+        Ok(found) → found
+        Err(_) → \"\"
+    Nothing → \"\"
+main(n) : Int → Int ←
+  held ← if n > 0 then Whole(iterate(s ↦ f\"{s}ab\", 100, \"\")) else Nothing()
+  iterate(sum ↦ sum + length(part(held, quotient(sum, 200) - quotient(sum, 20000) × 100)) + length(part(held, 7)), n, 0)
+",
+        // Only building the text copies anything.
+        1,
+        |n| 200 * n,
+    );
+}
+
 /// A text that a loop appends to grows in place, wherever it is kept.
 #[test]
 fn texts_grow_in_place() {

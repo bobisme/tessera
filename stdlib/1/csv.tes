@@ -17,6 +17,15 @@ pub type Code ← MissingHeader | UnfinishedQuote | UnfinishedCharacter | Invali
 
 pub opaque type Reader ← CsvReader(State)
 
+## Rows that follow each other, to read a column at a time.
+pub opaque type Block ← SingleRow(Row) | RegularRows(Regular)
+
+# Rows without errors in `text`, whose first byte has this offset in the input.
+# `cuts` are the commas and newlines that end a field, and `lines` are the
+# newlines alone. The first row, with this number, starts after `lines[0]`,
+# which is `cuts[before]`. `doubled` says whether a field contains a quote.
+type Regular ← ⟨number: Int ∥ byteOffset: Int ∥ header: Seq String ∥ text: String ∥ cuts: Seq Int ∥ lines: Seq Int ∥ before: Int ∥ doubled: Bool⟩
+
 # `pending` holds the `held` bytes read so far of an unfinished row. `open` says
 # whether they end inside quotes, and `wrapped` whether they include a newline.
 type State ← ⟨limits: Limits ∥ required: Seq String ∥ decoder: bytes.Utf8Decoder ∥ received: Int ∥ header: Seq String ∥ row: Int ∥ start: Int ∥ pending: bytes.Builder ∥ held: Int ∥ open: Bool ∥ wrapped: Bool⟩
@@ -38,20 +47,26 @@ noNames() → Seq String ← []
 ## the new value and the reader for the next chunk. Chunks can end anywhere.
 pub feed(step: (Type a × Row → Result (Type a) Error), value: Type a, reader: Reader, chunk: Bytes) → Result ⟨value: Type a ∥ reader: Reader⟩ Error ←
   match reader
-    CsvReader(state) → feedState(step, value, state, chunk)
+    CsvReader(state) → feedState((before, text) ↦ readText(step, value, before, text), state, chunk)
 
-feedState(step, value, state, chunk) ←
+## Like `feed`, but call `step(value, block)` for many rows at a time, which is
+## faster. The rows and errors are the same, but not how rows form blocks.
+pub feedBlocks(step: (Type a × Block → Result (Type a) Error), value: Type a, reader: Reader, chunk: Bytes) → Result ⟨value: Type a ∥ reader: Reader⟩ Error ←
+  match reader
+    CsvReader(state) → feedState((before, text) ↦ readBlocks(step, value, before, text), state, chunk)
+
+feedState(read, state, chunk) ←
   room ← state.limits.total - state.received
   part ← if length(chunk) > room then slice(0, room, chunk) else chunk
-  fed ← feedPart(step, value, state, part)?
+  fed ← feedPart(read, state, part)?
   if length(chunk) > room then Err(problem(fed.state, state.limits.total, InputTooLong)) else Ok(⟨value: fed.value ∥ reader: CsvReader(fed.state)⟩)
 
-feedPart(step, value, state, part) ←
+feedPart(read, state, part) ←
   decoded ← decode(state, part)
-  read ← readText(step, value, decoded.state, decoded.text)?
+  done ← read(decoded.state, decoded.text)?
   match decoded.invalid
-    Some(at) → Err(problem(read.state, at, InvalidUtf8))
-    None → Ok(read)
+    Some(at) → Err(problem(done.state, at, InvalidUtf8))
+    None → Ok(done)
 
 type Text ← ⟨text: String ∥ state: State ∥ invalid: Option Int⟩
 
@@ -78,6 +93,84 @@ readText(step, value, state, added) ←
   held ← hold(read.state, parts[last])?
   Ok(⟨value: read.value ∥ state: held⟩)
 
+# Bytes of a text where fields end, where rows end, and where the quotes are.
+type Places ← ⟨cuts: Seq Int ∥ lines: Seq Int ∥ marks: Seq Int⟩
+
+# The first row may have begun in an earlier chunk or be the header, and the end
+# may be an unfinished row. Read both as rows, and all rows between them at once.
+readBlocks(step, value, state, text) ←
+  places ← findPlaces(text, state.open)
+  count ← length(places.lines)
+  first ← if count = 0 then size(text) else places.lines[0] + 1
+  last ← if count = 0 then size(text) else places.lines[count - 1] + 1
+  tryFold((read, index) ↦ readPart(step, read.value, read.state, text, places, [0,first,last,size(text)], index), ⟨value: value ∥ state: state⟩, [0,1,2])
+
+# One call reads single rows, because each adds to the size of a native build.
+readPart(step, value, state, text, places, ends, index) ←
+  match if index = 1 then regular(state, text, places, ends[2] - ends[1]) else None()
+    Some(rows) → readRegular(step, value, state, rows)
+    None → readText((before, row) ↦ step(before, SingleRow(row)), value, state, part(ends[index], ends[index + 1], text))
+
+readRegular(step, value, state, rows) ←
+  stepped ← step(value, RegularRows(rows))?
+  count ← length(rows.lines) - 1
+  Ok(⟨value: stepped ∥ state: ⟨state ∥ row: state.row + count ∥ start: rows.byteOffset + rows.lines[count] + 1⟩⟩)
+
+# Each end is beside a comma, a newline or a quote, or at an end of the text.
+part(from: Int, to: Int, text: String) → String ←
+  match unicodeSliceBytes(from, to, text)
+    Some(found) → found
+    None → ""  # Unreachable: both are between characters.
+
+# Commas and newlines inside quotes belong to their field. Most bytes are of no
+# interest, so tell the others apart in passes of their own.
+findPlaces(text: String, open: Bool) → Places ←
+  data ← encodeUtf8(text)
+  begin ← if open then 1 else 0
+  codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))
+  inside ← scan((within, code) ↦ if code = 34 then 1 - within else within, begin, codes)
+  all ← scan((at, _) ↦ at + 1, -1, codes)
+  found ← filter(at ↦ codes[at] = 34 or ((codes[at] = 44 or codes[at] = 10) and inside[at] = 0), all)
+  marks ← filter(at ↦ toInt(data[at]) = 34, found)
+  cuts ← if length(marks) = 0 then found else filter(at ↦ toInt(data[at]) ≠ 34, found)
+  ⟨cuts: cuts ∥ lines: filter(at ↦ toInt(data[at]) = 10, cuts) ∥ marks: marks⟩
+
+# The rows after the first line, if there are any. None if one may have an error
+# or be too long. Together they have `total` bytes.
+regular(state: State, text: String, places: Places, total: Int) → Option Regular ←
+  if total > 0 and total ≤ state.limits.field and total ≤ state.limits.row then regularRows(state, text, places) else None()
+
+regularRows(state: State, text: String, places: Places) → Option Regular ←
+  before ← foldWhile((at, cut) ↦ if cut < places.lines[0] then Continue(at + 1) else Stop(at), 0, places.cuts)
+  read ← readQuotes(encodeUtf8(text), places)
+  if read.open = 0 and sameWidth(places, before, length(state.header)) then Some(⟨number: state.row ∥ byteOffset: state.start - places.lines[0] - 1 ∥ header: state.header ∥ text: text ∥ cuts: places.cuts ∥ lines: places.lines ∥ before: before ∥ doubled: read.doubled⟩) else None()
+
+# Every line ends at the last of `width` cuts, so the others are commas.
+sameWidth(places: Places, before: Int, width: Int) → Bool ←
+  0 ≤ fold((at, line) ↦ if at ≥ 0 and at < length(places.cuts) and places.cuts[at] = line then at + width else -1, before, places.lines)
+
+# `open` is 1 inside quotes and 0 outside, or 2 after an error.
+type Quotes ← ⟨open: Int ∥ doubled: Bool⟩
+
+# Quotes open and close in turn. One that opens is at the start of a field and
+# one that closes at the end, unless the two are a doubled quote.
+readQuotes(data: Bytes, places: Places) → Quotes ←
+  first ← places.lines[0]
+  last ← places.lines[length(places.lines) - 1]
+  fold((read, at) ↦ if at < first or at > last then read else nextQuote(data, read, at), ⟨open: 0 ∥ doubled: false⟩, places.marks)
+
+nextQuote(data: Bytes, read: Quotes, at: Int) → Quotes ←
+  after ← toInt(data[at + 1])
+  match read.open
+    0 if opens(toInt(data[at - 1])) → ⟨open: 1 ∥ doubled: read.doubled⟩
+    1 if closes(data, at, after) → ⟨open: 0 ∥ doubled: read.doubled or after = 34⟩
+    _ → ⟨open: 2 ∥ doubled: false⟩
+
+opens(before: Int) → Bool ← before = 44 or before = 10 or before = 34
+
+closes(data: Bytes, at: Int, after: Int) → Bool ←
+  after = 44 or after = 10 or after = 34 or (after = 13 and toInt(data[at + 2]) = 10)
+
 ## End the input. The last row does not need a newline. Returns the final value.
 pub finish(step: (Type a × Row → Result (Type a) Error), value: Type a, reader: Reader) → Result (Type a) Error ←
   match reader
@@ -95,6 +188,10 @@ finishState(step, value, state) ←
       read ← (if state.held > 0 then readLine(step, value, state, "") else Ok(⟨value: value ∥ state: state⟩))?
       if length(read.state.header) = 0 then Err(problem(read.state, state.received, MissingHeader)) else Ok(read.value)
 
+## Like `finish`, for rows read with `feedBlocks`.
+pub finishBlocks(step: (Type a × Block → Result (Type a) Error), value: Type a, reader: Reader) → Result (Type a) Error ←
+  finish((before, row) ↦ step(before, SingleRow(row)), value, reader)
+
 ## Read a complete file held in memory.
 pub read(step: (Type a × Row → Result (Type a) Error), value: Type a, limits: Limits, required: Seq String, input: Bytes) → Result (Type a) Error ←
   reader ← start(limits, required)?
@@ -106,6 +203,54 @@ pub get(row: Row, name: String) → Result String Error ←
   match position(row.header, name)
     Some(index) → Ok(row.fields[index])
     None → Err(⟨row: row.number ∥ column: Some(name) ∥ byteOffset: row.byteOffset ∥ code: MissingColumn⟩)
+
+## The fields of `block` in the named column, one for each row.
+pub column(block: Block, name: String) → Result (Seq String) Error ←
+  match block
+    SingleRow(row) → oneField(row, name)
+    RegularRows(rows) →
+      match position(rows.header, name)
+        Some(index) → Ok(regularColumn(rows, index))
+        None → Err(⟨row: rows.number ∥ column: Some(name) ∥ byteOffset: rows.byteOffset + rows.lines[0] + 1 ∥ code: MissingColumn⟩)
+
+oneField(row: Row, name: String) → Result (Seq String) Error ←
+  field ← get(row, name)?
+  Ok([field])
+
+## The row at `index` of a column of `block`, such as to `reject` its field.
+pub rowAt(block: Block, index: Int) → Row ←
+  match block
+    SingleRow(row) → [row][index]
+    RegularRows(rows) → regularRow(rows, index)
+
+regularRow(rows: Regular, index: Int) → Row ←
+  width ← length(rows.header)
+  first ← rows.before + index × width + 1
+  ⟨number: rows.number + index ∥ byteOffset: rows.byteOffset + rows.lines[index] + 1 ∥ header: rows.header ∥ fields: fieldsAt(rows, map(at ↦ first + at, seq.range(0, width)))⟩
+
+regularColumn(rows: Regular, index: Int) → Seq String ←
+  width ← length(rows.header)
+  begin ← rows.before + 1 + index - width
+  cuts ← scan((at, _) ↦ at + width, begin, slice(1, length(rows.lines), rows.lines))
+  fieldsAt(rows, cuts)
+
+# The fields that end at these cuts. Few blocks have doubled quotes, so remove
+# them in a pass of its own.
+fieldsAt(rows: Regular, cuts: Seq Int) → Seq String ←
+  fields ← map(at ↦ fieldAt(rows, at), cuts)
+  if rows.doubled then map(undoubled, fields) else fields
+
+# A field without its outer quotes. Only the last of a row ends in a return.
+fieldAt(rows: Regular, at: Int) → String ←
+  data ← encodeUtf8(rows.text)
+  from ← rows.cuts[at - 1] + 1
+  cut ← rows.cuts[at]
+  to ← if cut > from and toInt(data[cut]) = 10 and toInt(data[cut - 1]) = 13 then cut - 1 else cut
+  outer ← if from < to and toInt(data[from]) = 34 then 1 else 0
+  part(from + outer, to - outer, rows.text)
+
+undoubled(body: String) → String ←
+  if quotes(body) = 0 then body else joinQuotes(pieces(body, "\"\""))
 
 ## An error for a field that was read correctly but has an unusable value.
 pub reject(row: Row, name: String, reason: String) → Error ←

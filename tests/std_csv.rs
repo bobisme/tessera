@@ -179,6 +179,13 @@ fn errors_name_the_row_column_and_byte() {
             &[],
             (1, Some("a"), 2, "InvalidField(\"rejected\")"),
         ),
+        // Not the first row of its block.
+        (
+            b"a,b\n1,2\n3,4\nreject,5\n6,7\n",
+            &ROOMY,
+            &[],
+            (3, Some("a"), 12, "InvalidField(\"rejected\")"),
+        ),
     ];
     for (input, limits, required, (row, column, byte, code)) in cases {
         let column = column.map_or("None".into(), |name| format!("Some({name:?})"));

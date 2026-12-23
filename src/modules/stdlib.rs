@@ -46,7 +46,7 @@ const SOURCES: [(&str, &str, usize); 47] = [
         0,
     ),
     ("crypto.tes", include_str!("../../stdlib/1/crypto.tes"), 0),
-    ("csv.tes", include_str!("../../stdlib/1/csv.tes"), 2),
+    ("csv.tes", include_str!("../../stdlib/1/csv.tes"), 3),
     ("date.tes", include_str!("../../stdlib/1/date.tes"), 0),
     ("env.tes", include_str!("../../stdlib/1/env.tes"), 0),
     ("error.tes", include_str!("../../stdlib/1/error.tes"), 0),

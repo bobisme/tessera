@@ -7,47 +7,37 @@ use std.text as text
 pub type Measurement ← ⟨group: String ∥ value: Real⟩
 
 ## Measurements read so far, and the reader for the rest of the file.
-pub type Reading ← ⟨by: String ∥ value: String ∥ rows: Rows ∥ reader: CsvReader⟩
-
-# Workaround for bn-2aer: appending copies the whole sequence, so fill short blocks
-# and join them once at the end.
-pub type Rows ← ⟨blocks: Seq (Seq Measurement) ∥ last: Seq Measurement⟩
+pub type Reading ← ⟨by: String ∥ value: String ∥ blocks: Seq (Seq Measurement) ∥ reader: CsvReader⟩
 
 ## Begin reading a table grouped by column `by` with numbers in column `value`.
 pub start(by: String, value: String) → Result Reading CsvError ←
   reader ← csv.start(csv.defaults(), [by,value])?
-  Ok(⟨by: by ∥ value: value ∥ rows: noRows() ∥ reader: reader⟩)
-
-noRows() → Rows ← ⟨blocks: [] ∥ last: []⟩
+  Ok(⟨by: by ∥ value: value ∥ blocks: [] ∥ reader: reader⟩)
 
 ## Read the next bytes of the file.
 pub feed(reading: Reading, chunk: Bytes) → Result Reading CsvError ←
-  fed ← csv.feed((rows, row) ↦ addRow(reading.by, reading.value, rows, row), reading.rows, reading.reader, chunk)?
-  Ok(⟨reading ∥ rows: fed.value ∥ reader: fed.reader⟩)
+  fed ← csv.feedBlocks((blocks, block) ↦ addBlock(reading.by, reading.value, blocks, block), reading.blocks, reading.reader, chunk)?
+  Ok(⟨reading ∥ blocks: fed.value ∥ reader: fed.reader⟩)
 
 ## End the file and return its measurements in order.
 pub finish(reading: Reading) → Result (Seq Measurement) CsvError ←
-  rows ← csv.finish((rows, row) ↦ addRow(reading.by, reading.value, rows, row), reading.rows, reading.reader)?
-  Ok(concatBlocks(rows))
+  blocks ← csv.finishBlocks((blocks, block) ↦ addBlock(reading.by, reading.value, blocks, block), reading.blocks, reading.reader)?
+  Ok(seq.concat(blocks))
 
-concatBlocks(rows: Rows) → Seq Measurement ← seq.concat(seq.append(rows.blocks, block(rows.last)))
+addBlock(by: String, value: String, blocks: Seq (Seq Measurement), block: csv.Block) → Result (Seq (Seq Measurement)) CsvError ←
+  groups ← csv.column(block, by)?
+  fields ← csv.column(block, value)?
+  rows ← tryFold((rows, field) ↦ addRow(block, value, groups, rows, field), noRows(), fields)?
+  Ok(seq.append(blocks, one(rows)))
 
-block(items: Seq Measurement) → Seq (Seq Measurement) ← [items]
+noRows() → Seq Measurement ← []
 
-addRow(by: String, value: String, rows: Rows, row: csv.Row) → Result Rows CsvError ←
-  group ← csv.get(row, by)?
-  field ← csv.get(row, value)?
-  number ← mapErr(ignored ↦ csv.reject(row, value, f"expected a number, found '{field}'"), text.parseReal(field))?
-  Ok(push(rows, ⟨group: group ∥ value: number⟩))
+addRow(block: csv.Block, value: String, groups: Seq String, rows: Seq Measurement, field: String) → Result (Seq Measurement) CsvError ←
+  index ← length(rows)
+  number ← mapErr(ignored ↦ csv.reject(csv.rowAt(block, index), value, f"expected a number, found '{field}'"), text.parseReal(field))?
+  Ok(seq.append(rows, [⟨group: groups[index] ∥ value: number⟩]))
 
-one(item: Measurement) → Seq Measurement ← [item]
-
-push(rows: Rows, item: Measurement) → Rows ←
-  last ← seq.append(rows.last, one(item))
-  # A match, because an inline if cannot return a record literal (bn-2t61).
-  match length(last) < 256
-    true → ⟨rows ∥ last: last⟩
-    false → ⟨blocks: seq.append(rows.blocks, block(last)) ∥ last: []⟩
+one(rows: Seq Measurement) → Seq (Seq Measurement) ← [rows]
 
 readAll(table: Bytes) → Result (Seq Measurement) CsvError ←
   reading ← feed(start("bench", "ms")?, table)?
