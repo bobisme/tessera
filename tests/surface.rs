@@ -459,6 +459,15 @@ fn errors_name_what_to_change() {
     let dir = dir.path();
     for (source, why) in [
         (
+            r#"use std.text as text
+
+rooted(p: String, root: String = "") → Bool ← text.startsWith(p, root)
+
+main(x: Int) → Bool ← rooted("a", "b")
+"#,
+            "main.tes:3:32: a parameter cannot have a default value",
+        ),
+        (
             r#"main(n: Int) → Int ←
   p ← ⟨a: n ∥ b: 1 ∥ c: 2⟩
   match p
@@ -509,5 +518,103 @@ test "s"
         fs::write(dir.join("main.tes"), source).unwrap();
         let (ok, text) = tessera(dir, &["check", "main.tes", "--no-lean"]);
         assert!(!ok && text.contains(why), "{text}");
+    }
+}
+
+#[test]
+fn joined_bytes_can_be_bound_to_a_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"use std.seq as seq
+
+main(x: Int) → Bytes ←
+  chunk ← seq.concat([encodeUtf8("O"), encodeUtf8("b")])
+  seq.append(chunk, chunk)
+"#
+    .replace("→ Bytes", "→ String")
+    .replace(
+        "seq.append(chunk, chunk)",
+        "decodeUtf8Lossy(seq.append(chunk, chunk))",
+    );
+    let found = run(dir.path(), &source, "5");
+    assert_eq!(found, (true, "⟨result: \"ObOb\"⟩".into()));
+    let mixed = source.replace("encodeUtf8(\"b\")", "[\"b\"]");
+    assert!(!run(dir.path(), &mixed, "5").0);
+}
+
+#[test]
+fn a_test_can_hold_a_value_of_several_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = r#"type Fan ← One | Many(Int)
+
+fans(n: Int) → Seq Fan ← [One, Many(n)]
+
+test "one line"
+  assert fans(2) = [One, Many(2)]
+
+test "literal"
+  wanted ← [
+    One,
+    Many(2)
+  ]
+  assert fans(2) = wanted
+
+test "call"
+  assert fans(2) = [
+    One,
+    Many(length(fans(1)))
+  ]
+
+main(n: Int) → Int ← length(fans(n))
+"#;
+    let more = r#"
+test "with a comment"
+  assert fans(3) = [
+    One,  # first
+    Many(3)
+  ]
+
+test "text keeps its lines"
+  wanted ←
+    """
+    a
+      b
+    """
+  assert length(wanted) = length("a\n  b\n")
+
+property "requires"
+  for n : Int
+    requires not([
+      One
+    ] = fans(n))
+    assert length(fans(n)) = 2
+"#;
+    fs::write(dir.join("main.tes"), format!("{source}{more}")).unwrap();
+    let (ok, text) = tessera(dir, &["test", "main.tes"]);
+    assert!(ok && text.contains("unit: 6 passed"), "{text}");
+    // A failure names the right line.
+    let wrong = source.replace("Many(length(fans(1)))", "Many(1 + fans(1))");
+    fs::write(dir.join("main.tes"), wrong).unwrap();
+    let (ok, text) = tessera(dir, &["test", "main.tes"]);
+    assert!(!ok && text.contains("main.tes:line 18"), "{text}");
+}
+
+#[test]
+fn declaration_words_can_name_a_part_of_a_pattern() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"type M ← Item(Int) | Other
+
+f(s: Int, m: M) → Int ← match m
+  Other → s
+  Item(property) → s + property
+
+main(n: Int) → Int ← f(1, Item(n))
+"#;
+    for word in ["property", "type", "test"] {
+        let source = source.replace("property", word);
+        let found = run(dir.path(), &source, "5");
+        assert_eq!(found, (true, "⟨result: 6⟩".into()), "{word}");
+        let (ok, text) = tessera(dir.path(), &["check", "main.tes", "--no-lean"]);
+        assert!(ok, "{text}");
     }
 }

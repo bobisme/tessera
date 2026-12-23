@@ -326,13 +326,7 @@ impl TestEntry<'_> {
         for part in body.iter().take_while(|part| {
             part.start > indent || part.text.split_whitespace().next() == Some("requires")
         }) {
-            out.push_indented_body(
-                &self.case.file,
-                part,
-                part.start,
-                &self.case.references,
-                name,
-            );
+            push_statement(out, &self.case.file, part, &self.case.references, name);
         }
         out.push(
             &self.case.file,
@@ -351,9 +345,11 @@ fn test_definition(test: &TestDeclaration) -> Definition {
     let signature = if test.generators.is_empty() {
         vec![at(": () → Unit")]
     } else {
-        let types = test.generators.iter().enumerate().flat_map(|(i, g)| {
-            [at(if i == 0 { ":" } else { "×" }), g.ty.clone()]
-        });
+        let types = test
+            .generators
+            .iter()
+            .enumerate()
+            .flat_map(|(i, g)| [at(if i == 0 { ":" } else { "×" }), g.ty.clone()]);
         types.chain([at("→ Unit")]).collect()
     };
     Definition {
@@ -426,11 +422,42 @@ fn push_case<'a>(
         for part in &test.body[start..] {
             if integration {
                 // Keep relative indentation, so match arms stay below their match.
-                linked.push_indented_body(file, part, part.start, &case.references, name_for);
+                push_statement(linked, file, part, &case.references, name_for);
             } else {
                 push_fragment(linked, file, part, &case.references, name_for, None);
             }
         }
+    }
+}
+
+/// Push a statement, which can continue on more lines inside brackets, one
+/// line at a time: names are resolved by their place in a line.
+fn push_statement<'a>(
+    linked: &mut Linked,
+    file: &Path,
+    part: &Fragment,
+    refs: &[Reference],
+    name_for: impl Fn(&Target) -> &'a str + Copy,
+) {
+    // A line break inside a text literal belongs to the text.
+    let literals: Vec<_> = source::scan(&part.text)
+        .tokens
+        .into_iter()
+        .filter(|token| token.kind == source::Kind::Text)
+        .map(|token| token.span)
+        .collect();
+    let breaks = part.text.match_indices('\n').map(|(at, _)| at);
+    let breaks = breaks.filter(|at| !literals.iter().any(|span| span.contains(at)));
+    let mut start = 0;
+    for end in breaks.chain([part.text.len()]).collect::<Vec<_>>() {
+        let row = &part.text[start..end];
+        let text = row.trim();
+        if !text.is_empty() {
+            let first = start + (row.len() - row.trim_start().len());
+            let line = part.part(first..first + text.len());
+            linked.push_indented_body(file, &line, line.start, refs, name_for);
+        }
+        start = end + 1;
     }
 }
 

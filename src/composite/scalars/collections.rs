@@ -145,9 +145,13 @@ pub(super) fn literal_kind(
     hint: Option<&Kind>,
 ) -> Result<Kind, String> {
     let len = elements.len();
-    // `Seq Never` as a hint asks for a sequence of whatever the items are.
+    // `Seq Never` as a hint asks for a sequence of whatever the items are, and
+    // `Seq (Seq Never)` for sequences to join, which can be Bytes.
     if let Some(Kind::Seq(el)) = hint
-        && **el == Kind::Bottom
+        && (**el == Kind::Bottom
+            || matches!(el.as_ref(), Kind::Seq(inner) if **inner == Kind::Bottom)
+                && !elements.is_empty()
+                && elements.iter().all(|&id| slots[id] == Kind::Bytes))
         && let Some((&first, rest)) = elements.split_first()
     {
         let element = rest.iter().try_fold(slots[first].clone(), |kind, &id| {

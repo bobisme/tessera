@@ -711,7 +711,10 @@ impl<'a> Parser<'a> {
         if self.eat("true") || self.eat("false") {
             return Ok(Node::Leaf(Pattern::Bool(name == "true")));
         }
-        if name.starts_with(char::is_uppercase) || crate::names::keywords().any(|word| word == name)
+        if name.starts_with(char::is_uppercase)
+            || crate::names::keywords().any(|word| word == name)
+                // These mean something only where a declaration starts.
+                && !matches!(name, "test" | "property" | "type" | "input")
         {
             return Err(format!("line {line}: expected a pattern, got '{name}'"));
         }

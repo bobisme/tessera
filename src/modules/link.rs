@@ -1440,7 +1440,10 @@ impl Project {
                     && def.integer_vector()?.is_none())
                     || def.spec.is_some())
             {
-                if target != &start && def.spec.is_none() {
+                let unsigned = self
+                    .definition(&start)
+                    .is_some_and(|caller| caller.signature.is_empty());
+                if unsigned && target != &start && def.spec.is_none() {
                     let caller = start.definition.as_deref().unwrap_or("the entry");
                     return Err(format!(
                         "{}: '{caller}' needs a signature here, because it uses '{}', which has one",

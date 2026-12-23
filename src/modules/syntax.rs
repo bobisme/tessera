@@ -111,7 +111,8 @@ fn separate_signature(line: &str) -> Option<(&str, &str)> {
 }
 
 /// Zero-based line and half-open UTF-8 byte columns in the original file.
-/// Only the body of a type can cover several lines. Its text then keeps the
+/// The body of a type and a statement of a test can cover several lines. The
+/// text then keeps the
 /// line breaks and indentation, and `end` is the end of its first line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fragment {
@@ -413,6 +414,13 @@ impl Line<'_> {
                     return Err(at_type.error(&format!(
                         "put parentheses around a parameter type that contains '{c}'"
                     )));
+                }
+                '=' if depth == 0 => {
+                    let mut at_value = *self;
+                    at_value.take(at);
+                    return Err(at_value.error(
+                        "a parameter cannot have a default value; pass it in every call, or add a function that does",
+                    ));
                 }
                 '←' => break,
                 _ => {}
