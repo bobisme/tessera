@@ -44,7 +44,7 @@ These operations have a native reverse rule, for F32 and Real unless noted:
 - `+`, `-`, `*` and `/`, with broadcasting
 - `sum`, `sumAxis`, `abs`, `sqrt`, `einsum`, and matrix product
 - `flatten`, `reshape`, `compact`, `transpose`, `swapAxes` and `sliceAxis`
-- `exp`, `softmax`, `layerNorm` and `attention`, for Real
+- `layerNorm`; `exp`, `softmax` and `attention`, for Real
 
 Values, signed zeros, the first failure and its source span match the
 interpreter. Each adjoint starts at +0 and takes one checked addition per
@@ -69,7 +69,7 @@ printed, so the tape needs no copies. Three checks protect it:
 
 A build is refused, before anything is written, if the reverse pass reaches
 an `embedding`. Programs that use `sign`, `causalSoftmax`,
-`crossEntropy`, or F32 `exp`, `softmax`, `layerNorm` or `attention` are refused
+`crossEntropy`, or F32 `exp`, `softmax` or `attention` are refused
 with or without `grad`, because the forward operation has no native lowering.
 
 Noncanonical raw input strides, directly retained noncontiguous views,

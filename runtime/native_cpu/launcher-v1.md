@@ -476,7 +476,7 @@ Limits of the pure launcher:
   is admitted and calls the C library `exp` that the interpreter's
   `f64::exp` binds, so its executable links `libm`; F32 `exp`
   and `sign` refuse. `sqrt` is admitted for Real and F32. `einsum` is admitted for every element type;
-  `softmax`, `layerNorm` and `attention` for Real only. `grad` is admitted
+  `layerNorm` for Real and F32; `softmax` and `attention` for Real only. `grad` is admitted
   through every operation in the [reverse profile](../../notes/language/native-cpu-views.md#reverse-passes).
   F32 `embedding` gathers weight rows for a vector
   of F32 token IDs. The result extent is bounded first; then every ID is

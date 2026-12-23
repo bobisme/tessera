@@ -260,6 +260,61 @@ impl LoopBuilder<'_, '_> {
         .map(drop)
     }
 
+    /// A count as a cell of the kernel's floating type.
+    pub(super) fn cells(&mut self, element: Scalar, count: ValueId) -> Result<ValueId, Error> {
+        self.one(match element {
+            Scalar::F32 => Op::I64ToF32(count),
+            _ => Op::I64ToF64(count),
+        })
+    }
+
+    /// The reference `layer32` over `count >= 1` binary32 cells, returning the
+    /// reciprocal standard deviation. The reference checks only the sum of
+    /// squares, which every non-finite step before it makes non-finite too, so
+    /// each step can fail at `site`. Nothing after it can overflow.
+    pub(super) fn layer_lane32(
+        &mut self,
+        count: ValueId,
+        (out, base, step): (ValueId, ValueId, ValueId),
+        site: SiteId,
+        read: impl Fn(&mut Self, ValueId) -> Result<ValueId, Error>,
+    ) -> Result<ValueId, Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let origin = self.int(0)?;
+        let zero = self.number(Scalar::F32, 0.)?;
+        let first = read(self, origin)?;
+        let sum = self.total(count, Type::F32, zero, |b, i, sum| {
+            let x = read(b, i)?;
+            let x = b.calc(Math::Sub, x, first, site)?;
+            let at = b.offset(base, i, step)?;
+            b.put(out, at, x)?;
+            b.calc(Math::Add, sum, x, site)
+        })?;
+        let cells = self.cells(Scalar::F32, count)?;
+        let mean = self.calc(Math::Div, sum, cells, bounds)?;
+        let squares = self.total(count, Type::F32, zero, |b, i, sum| {
+            let at = b.offset(base, i, step)?;
+            let x = b.get(out, at)?;
+            let x = b.calc(Math::Sub, x, mean, site)?;
+            b.put(out, at, x)?;
+            let square = b.calc(Math::Mul, x, x, site)?;
+            b.calc(Math::Add, sum, square, site)
+        })?;
+        let variance = self.calc(Math::Div, squares, cells, bounds)?;
+        let least = self.number(Scalar::F32, 1e-5)?;
+        let padded = self.calc(Math::Add, variance, least, bounds)?;
+        let deviation = self.flagged(Op::CheckedSqrt(padded), bounds)?;
+        let one = self.number(Scalar::F32, 1.)?;
+        let inverse = self.calc(Math::Div, one, deviation, bounds)?;
+        self.fold(count, None, |b, i, _| {
+            let at = b.offset(base, i, step)?;
+            let x = b.get(out, at)?;
+            let x = b.calc(Math::Mul, x, inverse, bounds)?;
+            b.put(out, at, x).map(|()| None)
+        })?;
+        Ok(inverse)
+    }
+
     /// The reference `layer_norm` over `count >= 1` binary64 cells, returning
     /// the reciprocal standard deviation that the reverse pass needs.
     pub(super) fn layer_lane(

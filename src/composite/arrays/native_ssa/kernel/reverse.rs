@@ -592,10 +592,12 @@ impl LoopBuilder<'_, '_> {
         let (count, step) = (extents[axis], strides[axis]);
         let origin = self.int(0)?;
         let unit = self.int(1)?;
-        let zero = self.number(Scalar::F64, 0.)?;
+        let element = frame.element;
+        let ty = Type::Scalar(element);
+        let zero = self.number(element, 0.)?;
         self.each(&lanes(&extents, &strides, axis), &[origin], |b, at| {
             let base = at[0];
-            let dot = b.total(count, Type::F64, zero, |b, i, dot| {
+            let dot = b.total(count, ty, zero, |b, i, dot| {
                 let at = b.offset(base, i, step)?;
                 let z = b.read(output, at)?;
                 let v = b.get(g, at)?;
@@ -603,7 +605,7 @@ impl LoopBuilder<'_, '_> {
                 b.calc(Math::Add, dot, term, site)
             })?;
             let statistics = if layer {
-                let sum = b.total(count, Type::F64, zero, |b, i, sum| {
+                let sum = b.total(count, ty, zero, |b, i, sum| {
                     let at = b.offset(base, i, step)?;
                     let v = b.get(g, at)?;
                     b.calc(Math::Add, sum, v, site)
@@ -611,11 +613,19 @@ impl LoopBuilder<'_, '_> {
                 let row = frame.value(Arg::Scratch(scratch));
                 b.exact_len(row, count)?;
                 let input = frame.primal(x);
-                let inverse = b.layer_lane(count, (row, origin, unit), |b, i| {
+                let read = |b: &mut Self, i| {
                     let at = b.offset(base, i, step)?;
                     b.read(input, at)
-                })?;
-                let cells = b.one(Op::I64ToF64(count))?;
+                };
+                let lane = (row, origin, unit);
+                let inverse = if element == Scalar::F32 {
+                    // The forward pass has already accepted this row.
+                    let accepted = b.sites.bounds.unwrap();
+                    b.layer_lane32(count, lane, accepted, read)?
+                } else {
+                    b.layer_lane(count, lane, read)?
+                };
+                let cells = b.cells(element, count)?;
                 let mean = b.calc(Math::Div, sum, cells, site)?;
                 let slope = b.calc(Math::Div, dot, cells, site)?;
                 Some((inverse, mean, slope))

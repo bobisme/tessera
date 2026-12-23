@@ -547,13 +547,14 @@ uses lane 0. As with arithmetic stages, a failure publishes nothing and
 stops any later stage. Fusion treats `exp` as a region barrier. `sqrt` works
 the same way at either width.
 
-`einsum`, Real `softmax`, `layerNorm` and `attention`, and reverse passes use
+`einsum`, `layerNorm`, Real `softmax` and `attention`, and reverse passes use
 one kernel form: read-only operands, private zeroed buffers, then `i64`
 extents. The kernel derives its strides from the extents and checks every
 buffer length against them. `checked.sqrt` is the correctly rounded square
 root at either width, `checked.hypot` calls the C library function that `f64::hypot`
-binds, and `sign.bit` separates the two signed zeros; `layerNorm` needs all
-three. Fusion treats each of these stages as a region barrier.
+binds, and `sign.bit` separates the two signed zeros; Real `layerNorm`
+needs all three. F32 `layerNorm` follows the interpreter's own binary32
+formula and needs only the root. Fusion treats each of these stages as a region barrier.
 
 Integer vectors use the same kernel form for everything except `positive`,
 `sum`, `length`, `take` and integer arithmetic. Each kernel uses the

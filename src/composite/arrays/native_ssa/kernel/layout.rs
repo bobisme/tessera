@@ -387,7 +387,11 @@ impl LoopBuilder<'_, '_> {
                 let at = b.offset(base, i, step)?;
                 b.read(input, at)
             };
-            if layer {
+            if layer && frame.element == Scalar::F32 {
+                let statistics = b.sites.arithmetic.unwrap();
+                b.layer_lane32(count, (output, base, step), statistics, read)
+                    .map(drop)
+            } else if layer {
                 b.layer_lane(count, (output, base, step), read).map(drop)
             } else {
                 b.softmax_lane(count, (output, base, step), read)

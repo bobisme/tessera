@@ -151,10 +151,11 @@ impl NativeArray<'_> {
     ) -> Result<bool, ExecutionFailure> {
         let step = &plan.steps[index];
         let ranks: Vec<_> = plan.slots.iter().map(Vec::len).collect();
-        if matches!(step.op, Normalize(..) | Attention(..)) && self.element != ssa::Scalar::F64 {
+        let single = self.element != ssa::Scalar::F64;
+        if single && matches!(step.op, Normalize(_, false) | Attention(..)) {
             return Err(self.refuse(
                 index,
-                "only Real normalization is supported; F32 uses different binary32 formulas",
+                "only Real softmax is supported; F32 needs a binary32 exponential",
             ));
         }
         let mut labels = vec![];
@@ -203,7 +204,11 @@ impl NativeArray<'_> {
                     "normalization needs a nonempty axis",
                 )],
                 vec![axes(step.src, &ranks)],
-                [""; 2],
+                if single {
+                    ["non-finite layerNorm statistics", ""]
+                } else {
+                    [""; 2]
+                },
             ),
             &Attention(key, value) => {
                 let h = ranks[step.src] - 2;

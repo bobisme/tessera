@@ -677,6 +677,46 @@ fn abs_and_its_reverse_match_the_oracle_at_zero_and_the_integer_minimum() {
 }
 
 #[test]
+fn f32_layer_norm_matches_the_oracle_at_its_limits() {
+    let encode = |x: f32| Constant::F32(x.to_bits());
+    let forward = "f : Matrix F32 m n → Matrix F32 m n\nf(x) ← x → layerNorm 1\n";
+    // A constant row, even at the largest magnitude, becomes zeros.
+    let rows = [0.1, 0.1, 0.1, f32::MAX, f32::MAX, f32::MAX];
+    let (got, _) = ranked(forward, &rows, "m=2,n=3", encode);
+    assert_eq!(got, Ok((Value::Dense(vec![encode(0.0); 6]), vec![2, 3])));
+    let statistics = |rows: &[f32], dims: &str, fails: bool| {
+        let (got, lanes) = ranked(forward, rows, dims, encode);
+        assert_eq!(got.is_err(), fails, "{rows:?}");
+        if let Err(failure) = got {
+            assert!(failure.message.contains("non-finite layerNorm statistics"));
+            assert_eq!(lanes, [None]);
+        }
+    };
+    // The difference, the sum, the square and the sum of squares overflow.
+    statistics(&[1.0, 2.0, f32::MAX, -f32::MAX], "m=2,n=2", true);
+    statistics(&[0.0, 3e38, 3e38], "m=1,n=3", true);
+    statistics(&[0.0, 4e19], "m=1,n=2", true);
+    statistics(&[1.8e19, -1.8e19], "m=1,n=2", true);
+    statistics(&[1.2e19, -1.2e19], "m=1,n=2", false);
+    // An empty axis fails even without rows.
+    for dims in ["m=2,n=0", "m=0,n=0"] {
+        let (got, _) = ranked(forward, &[], dims, encode);
+        assert_eq!(got.unwrap_err().class, FailureClass::Bounds);
+    }
+    assert!(ranked(forward, &[], "m=0,n=3", encode).0.is_ok());
+
+    let reverse = "f : Matrix F32 m n × Matrix F32 m n → Matrix F32 m n\n\
+                   f(x,z) ← grad(sum ((x → layerNorm 1) × z),x)\n";
+    // The norm of a constant row is zero, so only the factor reaches the
+    // gradient, multiplied by 1 / sqrt(1e-5).
+    let flat = [2.0, 2.0, 1e36, -1e36];
+    assert!(ranked(reverse, &flat, "m=1,n=2", encode).0.is_ok());
+    let steep = [2.0, 2.0, 2e36, -2e36];
+    let (got, _) = ranked(reverse, &steep, "m=1,n=2", encode);
+    assert!(got.unwrap_err().message.contains("non-finite gradient"));
+}
+
+#[test]
 fn compact_copies_the_logical_elements() {
     let source =
         "f : Matrix Int m n → Matrix Int _ _\nf(x) ← x → transpose → sliceAxis 0 1 3 → compact\n";

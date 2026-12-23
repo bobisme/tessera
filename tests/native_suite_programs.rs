@@ -53,6 +53,40 @@ fn examples_with_roots_match() {
     );
 }
 
+/// The normalized feed-forward step of the decoder examples, whose other
+/// operations have no native lowering yet (bn-27gf4).
+#[test]
+fn f32_layer_norm_matches_in_a_training_step() {
+    let packaged = Packaged::new();
+    let source = "use std.nn (layerNormRowsF32)
+step(x, up, down) : Matrix F32 t d × Matrix F32 d f × Matrix F32 f d → ⟨y: Matrix F32 t d ∥ dx: Matrix F32 t d ∥ dup: Matrix F32 d f ∥ ddown: Matrix F32 f d⟩ ←
+  z ← layerNormRowsF32(x) @ up
+  activated ← (z × 0.5) × (1.0 + (z / ((1.0 + z²) → sqrt)))
+  y ← (x + (activated @ down)) → layerNorm 1
+  loss ← sum ((y - x)²)
+  ⟨y: y ∥ dx: grad(loss, x) ∥ dup: grad(loss, up) ∥ ddown: grad(loss, down)⟩
+";
+    let cells = |count: usize, scale: f32| {
+        let cells = (0..count).map(|i| (((i * 7 % 23) as f32 / 9. - 1.2) * scale).to_string());
+        cells.collect::<Vec<_>>().join(" ")
+    };
+    let [small, wide, steep] = [cells(6 + 24, 1.), cells(80 + 512, 0.3), cells(6 + 24, 1e19)];
+    let cases = [
+        ("t=2,d=3,f=4", small.as_str()),
+        ("t=5,d=16,f=16", &wide),
+        ("t=2,d=3,f=4", &steep),
+        ("t=0,d=1,f=1", "1 2"),
+        ("t=1,d=0,f=2", ""),
+    ];
+    let program = Program {
+        only: Some("step"),
+        ..packaged.program("norms", source)
+    };
+    let results = packaged.compare(&program, &cases);
+    assert!(results[0].status.success(), "{:?}", results[0]);
+    assert!(!results[2].status.success(), "{:?}", results[2]);
+}
+
 /// The stock suite's programs, generator and seeds. `TESSERA_DIFF_SEED`
 /// replays another draw.
 #[test]

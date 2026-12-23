@@ -24,6 +24,7 @@ const REVERSE: &[(&str, char)] = &[
     ("(x → softmax 1) × z", 'x'),
     ("(x → softmax 0)²", 'x'),
     ("(x → layerNorm 1) × x", 'x'),
+    ("(x → layerNorm 1) × z + x × z", 'x'),
     ("(x → layerNorm 0) × z", 'x'),
     ("einsum[ij,jk→ik](x,y)²", 'y'),
     ("einsum[ij,ij→j](x,x)²", 'x'),
@@ -78,8 +79,9 @@ fn reverse_kernels_match_the_oracle_on_values_and_failures() {
     let mut backward = 0;
     for &case in REVERSE {
         let real = source(case, "Real");
-        // Binary32 normalization and `exp` stay outside the native subset.
-        let single = (!["softmax", "layerNorm", "attention", "exp"]
+        // Binary32 exponentials stay outside the native subset, and the
+        // language has no F32 `layerNorm` over another axis.
+        let single = (!["softmax", "layerNorm 0", "attention", "exp"]
             .iter()
             .any(|name| case.0.contains(name)))
         .then(|| source(case, "F32"));
