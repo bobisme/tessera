@@ -1560,29 +1560,13 @@ impl Block {
 
     /// The table from each key to the sequence of its values, in order.
     fn group(schema: u64, entries: Rows<'_>) -> Option<Self> {
-        /// The first row of a group, its size, and its next cell.
-        struct Group(usize, usize, *mut u64);
         let mut members: Vec<usize> = Vec::new();
-        let mut groups: Vec<Group> = Vec::new();
-        let mut index: Vec<u64> = Vec::new();
-        let slots = slots(entries.len)?;
         members.try_reserve_exact(entries.len).ok()?;
-        groups.try_reserve_exact(entries.len).ok()?;
-        index.try_reserve_exact(slots).ok()?;
-        index.resize(slots, 0);
+        let mut groups = Groups::default();
         for row in 0..entries.len {
-            let key = entries.key(row);
-            let group = match probe(&index, hash(key), |at| entries.key(groups[at].0) == key) {
-                Ok(at) => at,
-                Err(slot) => {
-                    groups.push(Group(row, 0, ptr::null_mut()));
-                    index[slot] = groups.len() as u64;
-                    groups.len() - 1
-                }
-            };
-            groups[group].1 += 1;
-            members.push(group);
+            members.push(groups.of(entries.key(row), row)?);
         }
+        let mut groups = groups.all;
         let mut block = Self::allocate(schema | TABLE, groups.len())?;
         if groups.is_empty() {
             return Some(block);
@@ -1590,6 +1574,10 @@ impl Block {
         let [key, values] = [lane(schema, 0)?, lane(schema, 1)?];
         let skip = cell_width(key.kind);
         let width = row_width(entries.schema) - skip;
+        // Values without storage of their own are copied as they are.
+        let words = values.kind == SPAN
+            || lanes(values.child)
+                .all(|lane| !matches!(lane.kind, STRING | SPAN | SEQUENCE | INDEXED));
         let framing = groups.len().checked_mul(NESTED_HEADER * 8 + 7)?;
         let rows = entries.len.checked_mul(width * 8)?;
         let bytes = framing.checked_add(rows)?.checked_add(entries.payload())?;
@@ -1599,9 +1587,10 @@ impl Block {
         let cells = block.cells();
         let stride = row_width(schema);
         block.write(|arena| unsafe {
-            for (at, Group(first, count, next)) in groups.iter_mut().enumerate() {
+            for (at, group) in groups.iter_mut().enumerate() {
+                let count = &group.count;
                 let cell = cells.add(at * stride);
-                arena.lane(cell, key, entries, *first, 0);
+                arena.lane(cell, key, entries, group.first, 0);
                 let (rows, start, items) = if values.kind == SPAN {
                     let (rows, start) = arena.open(*count * width);
                     (rows, start, *count * width)
@@ -1609,14 +1598,15 @@ impl Block {
                     let (rows, start) = arena.nested(values.child, *count);
                     (rows, start, *count)
                 };
-                *next = rows;
+                group.next = rows;
                 let value = cell.add(values.at).cast::<[u64; 2]>();
                 value.write([start, items as u64]);
             }
             for (row, &group) in members.iter().enumerate() {
-                let cell = groups[group].2;
-                groups[group].2 = cell.add(width);
-                if values.kind == SPAN {
+                let next = &mut groups[group].next;
+                let cell = *next;
+                *next = cell.add(width);
+                if words {
                     for at in 0..width {
                         cell.add(at).write(entries.word(row, skip + at));
                     }
@@ -1657,6 +1647,84 @@ impl Block {
             at += part.len;
         }
         Some(block)
+    }
+}
+
+/// One group of rows with equal keys.
+struct Group<'a> {
+    key: Cell<'a>,
+    hash: u64,
+    first: usize,
+    count: usize,
+    /// Where its next value goes.
+    next: *mut u64,
+}
+
+/// Groups in the order of their first rows. The index grows with them, because
+/// there are often far fewer groups than rows.
+#[derive(Default)]
+struct Groups<'a> {
+    all: Vec<Group<'a>>,
+    /// The upper half of a hash and the number of its group from one, or zero.
+    /// Most other keys differ in that half, so their groups are not read.
+    index: Vec<u64>,
+}
+
+const HALF: u64 = 0xffff_ffff;
+
+impl<'a> Groups<'a> {
+    /// Count a row in the group of its key.
+    fn of(&mut self, key: Cell<'a>, row: usize) -> Option<usize> {
+        if self.all.len() * 2 >= self.index.len() {
+            self.grow()?;
+        }
+        let hash = hash(key);
+        let mask = self.index.len() - 1;
+        let mut slot = hash as usize & mask;
+        loop {
+            let entry = self.index[slot];
+            if entry == 0 {
+                break;
+            }
+            let at = (entry & HALF) as usize - 1;
+            if entry & !HALF == hash & !HALF && self.all[at].key == key {
+                self.all[at].count += 1;
+                return Some(at);
+            }
+            slot = (slot + 1) & mask;
+        }
+        let at = self.all.len();
+        self.all.try_reserve(1).ok()?;
+        self.all.push(Group {
+            key,
+            hash,
+            first: row,
+            count: 1,
+            next: ptr::null_mut(),
+        });
+        self.index[slot] = hash & !HALF | (at as u64 + 1);
+        Some(at)
+    }
+
+    #[cold]
+    fn grow(&mut self) -> Option<()> {
+        let slots = (self.index.len() * 4).max(64);
+        // The number of a group has half a word.
+        if slots as u64 > HALF {
+            return None;
+        }
+        let mut index = Vec::new();
+        index.try_reserve_exact(slots).ok()?;
+        index.resize(slots, 0);
+        for (at, group) in self.all.iter().enumerate() {
+            let mut slot = group.hash as usize & (slots - 1);
+            while index[slot] != 0 {
+                slot = (slot + 1) & (slots - 1);
+            }
+            index[slot] = group.hash & !HALF | (at as u64 + 1);
+        }
+        self.index = index;
+        Some(())
     }
 }
 
@@ -2038,9 +2106,15 @@ fn sortable(kind: u64, word: u64) -> u64 {
 /// Equal rows keep their order.
 fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
     let lanes: Vec<_> = lanes(keys.schema).collect();
-    if let &[Lane { kind, at, .. }] = &lanes[..]
-        && kind != STRING
+    if let &[
+        Lane {
+            kind: STRING, at, ..
+        },
+    ] = &lanes[..]
     {
+        return order_texts(keys, at);
+    }
+    if let &[Lane { kind, at, .. }] = &lanes[..] {
         let mut pairs: Vec<(u64, u64)> = Vec::new();
         pairs.try_reserve_exact(keys.len).ok()?;
         let key = |row| (sortable(kind, keys.word(row, at)), row as u64);
@@ -2083,6 +2157,39 @@ fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
     order.try_reserve_exact(keys.len).ok()?;
     order.extend(0..keys.len as u64);
     order.sort_unstable_by(|&a, &b| compare(a as usize, b as usize).then(a.cmp(&b)));
+    Some(order)
+}
+
+/// [`order`] for one String lane. Texts are far apart in memory, so most
+/// comparisons use eight bytes that are kept beside the row number: those
+/// after the part that all texts share.
+fn order_texts(keys: Rows<'_>, at: usize) -> Option<Vec<u64>> {
+    let text = |row: usize| keys.text(row, at).as_bytes();
+    let mut shared = if keys.len == 0 { 0 } else { text(0).len() };
+    for row in 1..keys.len {
+        if shared == 0 {
+            break;
+        }
+        let same = text(0)[..shared].iter().zip(text(row));
+        shared = same.take_while(|(a, b)| a == b).count();
+    }
+    let mut pairs: Vec<(u64, u64)> = Vec::new();
+    pairs.try_reserve_exact(keys.len).ok()?;
+    pairs.extend((0..keys.len).map(|row| {
+        let rest = &text(row)[shared..];
+        let mut bytes = [0; 8];
+        let count = rest.len().min(8);
+        bytes[..count].copy_from_slice(&rest[..count]);
+        (u64::from_be_bytes(bytes), row as u64)
+    }));
+    // Texts of different lengths can have equal bytes here, as zeros fill up.
+    pairs.sort_unstable_by(|a, b| {
+        let texts = || text(a.1 as usize).cmp(text(b.1 as usize));
+        a.0.cmp(&b.0).then_with(texts).then(a.1.cmp(&b.1))
+    });
+    let mut order = Vec::new();
+    order.try_reserve_exact(keys.len).ok()?;
+    order.extend(pairs.iter().map(|&(_, row)| row));
     Some(order)
 }
 

@@ -143,6 +143,15 @@ versions, in a later and quieter run:
 | plain | 792 | 795 | 0 | 0 |
 | quoted | 1,727 | 1,644 | 2 | 0 |
 
+Grouping with an index that grows with the number of groups, and sorting texts by
+eight bytes after their shared prefix (`bn-1gsm`). User cycles per row, the least
+of 15 interleaved runs:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 313 | 728 | 714 | 2.3 |
+| groups | 1,095 | 2,443 | 2,107 | 1.9 |
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text
