@@ -40,6 +40,11 @@ pub fn limited(program: &Path) -> Command {
     command
 }
 
+/// Cranelift, and LLVM when its helper is there.
+pub fn backends() -> Vec<&'static str> {
+    distribution::llvm_helper::backends()
+}
+
 pub fn diagnostic(output: &Output) -> Value {
     serde_json::from_slice(&output.stderr)
         .unwrap_or_else(|error| panic!("no JSON diagnostic: {error}\n{output:?}"))

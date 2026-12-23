@@ -120,6 +120,10 @@ def inventory():
                 raise ValueError(f"{case} is not a public case for suite mapping {name}")
             if "native_gap" in cases[case] and not entry.get("missing"):
                 raise ValueError(f"suite mapping {name} hides the native gap {case}")
+        if "intended" in entry:
+            refused = {case for case in entry.get("cases", []) if "control" in cases[case]}
+            if entry["intended"].keys() != refused or not all(entry["intended"].values()):
+                raise ValueError(f"expected a reason for each refusal in suite mapping {name}")
         for release in entry.get("release_tests", []):
             source = ROOT / "tests" / f"{release['suite']}.rs"
             if (not isinstance(release.get("features"), list) or not source.is_file()
@@ -258,7 +262,9 @@ def build_backend(tessera, row, source, backend, destination, package):
                   *(["--native-tasks"] if tasks else []),
                   *(["--target", row["target"]] if "target" in row else []),
                   *(["--require-first-failure"] if "require_first_failure" in row else []),
-                  "--dependency-inventory", "--json", "-o", destination], timeout=600)
+                  # Refused for every other target, which would hide the reason.
+                  *([] if "target" in row else ["--dependency-inventory"]),
+                  "--json", "-o", destination], timeout=600)
     published = os.path.lexists(destination)
     cell = {"build": result, "published": published}
     if "error" in result:
@@ -454,6 +460,7 @@ def suite_evidence(row, mapping, cases, suite_env):
         release["kind"] == "release-test-pass" for release in releases)
     return {"kind": "mapped" if passed else "blocked", "rust": rust, **packaged,
             **({"release_tests": releases} if releases else {}),
+            **({"intended": mapping["intended"]} if "intended" in mapping else {}),
             "missing": mapping.get("missing") or ("No mapping recorded." if not mapped else None)}
 
 

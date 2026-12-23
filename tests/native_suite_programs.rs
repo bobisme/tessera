@@ -16,8 +16,8 @@ mod differential;
 #[path = "support/packaged.rs"]
 mod packaged;
 
-use packaged::{Packaged, Program, diagnostic, each};
-use std::path::Path;
+use packaged::{Packaged, Program, call, diagnostic, each};
+use std::{fs, path::Path, process::Command};
 
 /// The stock suite's programs, generator and seeds. `TESSERA_DIFF_SEED`
 /// replays another draw.
@@ -57,6 +57,119 @@ fn generated_array_cases_match_in_packaged_builds() {
             }
         }
     });
+}
+
+/// The profiles that `unsupported-cpu-profiles` in native_cpu_coverage.json
+/// refuses, built with `--native-effects` instead.
+#[test]
+fn native_effects_lifts_only_the_refusal_of_print_error() {
+    const SOURCE: &str = "tests/fixtures/native-coverage/print-error.tes";
+    let packaged = Packaged::new();
+    let program = |source: &str, only| Program {
+        name: "profile",
+        source: Path::new(env!("CARGO_MANIFEST_DIR")).join(source),
+        only,
+        stock: false,
+        fusion: false,
+        effects: true,
+        flags: &[],
+    };
+    // Standard error holds what the program prints, and then a diagnostic.
+    let runs = |executable: &Path, arguments: &[&str]| {
+        let mut outcomes = Vec::new();
+        for flags in [&["--stderr"][..], &["--stderr", "--json"], &["--json"], &[]] {
+            for input in ["[\"é\\nb\"]", "[\"\"]", "[\"a\\u0000b\"]", "[1]", "[", ""] {
+                let mut command = Command::new(executable);
+                command.args(arguments).args(flags);
+                let result = call(&mut command, input);
+                outcomes.push((flags.to_vec(), input, result));
+            }
+        }
+        outcomes
+    };
+    // Only standard output can show that a failed write is an Err and no abort.
+    let full = |executable: &Path, arguments: &[&str]| {
+        let full = fs::File::options().write(true).open("/dev/full").unwrap();
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo '[\"a\"]' | \"$0\" \"$@\""]);
+        command.arg(executable).args(arguments).arg("--stderr");
+        command.stderr(full).output().unwrap()
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let handled = Program {
+        name: "handled",
+        source: scratch.path().join("handled.tes"),
+        ..program(SOURCE, None)
+    };
+    fs::write(
+        &handled.source,
+        "use std.io (printError)
+main(text) : String → Int ←
+  match printError(text)
+    Ok(_) → 1
+    Err(_) → 2
+",
+    )
+    .unwrap();
+    let source = program(SOURCE, None).source;
+    let expected = runs(
+        Path::new(env!("CARGO_BIN_EXE_tessera")),
+        &["run", source.to_str().unwrap(), "-"],
+    );
+    let (_, _, first) = &expected[0];
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(first.stdout, "⟨result: Ok(())⟩\n".as_bytes());
+    assert_eq!(first.stderr, "é\nb\n".as_bytes());
+    let unwritten = full(
+        Path::new(env!("CARGO_BIN_EXE_tessera")),
+        &["run", handled.source.to_str().unwrap(), "-"],
+    );
+    assert_eq!(unwritten.stdout, "⟨result: 2⟩\n".as_bytes());
+    assert!(expected.iter().any(|(flags, _, result)| {
+        flags == &["--json"] && diagnostic(result)["class"] == "missing_provider"
+    }));
+    for backend in packaged::backends() {
+        let (built, binary) = packaged.build(&program(SOURCE, None), backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        assert_eq!(runs(&binary, &[]), expected, "{backend}");
+        fs::remove_file(&binary).unwrap();
+        let (built, binary) = packaged.build(&handled, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        assert_eq!(full(&binary, &[]), unwritten, "{backend}");
+
+        for (source, only, class, operation, message) in [
+            (
+                "examples/loop-progress.tes",
+                Some("retries"),
+                "unsupported_target",
+                "entry",
+                "--native-effects requires an ordered host entry",
+            ),
+            (
+                "tests/fixtures/scoped_origins/aligned.tes",
+                None,
+                "unsupported_target",
+                "origin.mint",
+                "unsupported native aggregate leaf",
+            ),
+            (
+                "tests/fixtures/scoped_origins/restore_id.tes",
+                None,
+                "missing_provider",
+                "tenant.restore",
+                "no provider bound for tenant.restore",
+            ),
+        ] {
+            let (built, binary) = packaged.build(&program(source, only), backend);
+            assert_eq!(built.status.code(), Some(1), "{backend} {source}");
+            assert!(built.stdout.is_empty() && !binary.exists());
+            let failure = diagnostic(&built);
+            assert_eq!(failure["class"], class, "{backend}: {failure}");
+            assert_eq!(failure["operation"], operation, "{backend}: {failure}");
+            let actual = failure["message"].as_str().unwrap();
+            assert!(actual.contains(message), "{backend}: {failure}");
+        }
+    }
 }
 
 type Case = (&'static str, &'static str, &'static [Input]);
