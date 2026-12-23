@@ -18,7 +18,7 @@ mod standalone;
 mod wire;
 
 pub(super) use io_errors::VALUES;
-pub(super) use wire::STEP as METER_STEP;
+pub(super) use wire::{COUNTED, STEP as METER_STEP, WORD_TOO_LONG};
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod tests;
 
@@ -47,6 +47,13 @@ pub(super) enum Action {
         /// A last argument that the program left out.
         implied: Option<usize>,
         modeled: bool,
+        failure: SiteId,
+    },
+    /// Consume a stream of bytes. The payload says whether the owner holds the
+    /// word counts, or which limit a word exceeded.
+    Count {
+        function: FunctionId,
+        limits: usize,
         failure: SiteId,
     },
     /// A call without arguments whose payload is a word.
@@ -93,6 +100,7 @@ pub(super) enum Helper {
     Arguments,
     OwnText,
     Chunks,
+    Counts,
     Decode,
     ErrorText,
     /// Hand over the captured values of a task, or a message.
@@ -103,7 +111,7 @@ pub(super) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -113,6 +121,7 @@ impl Helper {
         Self::Arguments,
         Self::OwnText,
         Self::Chunks,
+        Self::Counts,
         Self::Decode,
         Self::ErrorText,
         Self::Give,
@@ -137,6 +146,11 @@ impl Helper {
             Self::Chunks => (
                 "nc_effect_chunks_v1",
                 &[WORD; 2],
+                Some((Type::ROWS, rows::OWNED)),
+            ),
+            Self::Counts => (
+                "nc_effect_counts_v1",
+                &[WORD; 4],
                 Some((Type::ROWS, rows::OWNED)),
             ),
             Self::OwnText => (
@@ -381,6 +395,16 @@ impl<'a> EffectPlan<'a> {
                 modeled: true,
                 failure: site(module)?,
             },
+            // Only the runtime of a package can index the table.
+            ScalarOp::Stream(StreamOp::WordFrequencies(limits))
+                if file_stream(input) && !self.metered =>
+            {
+                Action::Count {
+                    function: Helper::Counts.declare(module, contracts)?,
+                    limits,
+                    failure: site(module)?,
+                }
+            }
             ScalarOp::Stream(StreamOp::Cancel) if file_stream(input) => Action::Control {
                 control: Helper::Control.declare(module, contracts)?,
                 failure: site(module)?,

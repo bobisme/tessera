@@ -137,6 +137,7 @@ fn take_bound(step: &Step, bound: i64) -> Result<usize, Exit> {
 }
 
 pub(super) const CONSUMED_STREAM: &str = "stream was already consumed";
+pub(super) const WORD_LIMITS: &str = "word frequency limits must be nonnegative and in range";
 
 struct Producer {
     source: Source,
@@ -347,7 +348,9 @@ impl Kind {
             | Self::Option(el)
             | Self::Branded(_, _, el)
             | Self::Secret(el) => el.has_stream(),
-            Self::Map(a, b) | Self::Result(a, b) | Self::Transition(a, b) => a.has_stream() || b.has_stream(),
+            Self::Map(a, b) | Self::Result(a, b) | Self::Transition(a, b) => {
+                a.has_stream() || b.has_stream()
+            }
             Self::Tuple(items) => items.iter().any(Self::has_stream),
             Self::Record(fields) => fields.iter().any(|(_, kind)| kind.has_stream()),
             _ => false,
@@ -709,11 +712,7 @@ impl Plan {
                 else {
                     unreachable!("checked word frequency limit fields");
                 };
-                let limit = |value| {
-                    usize::try_from(value).map_err(|_| {
-                        failure("word frequency limits must be nonnegative and in range".into())
-                    })
-                };
+                let limit = |value| usize::try_from(value).map_err(|_| failure(WORD_LIMITS.into()));
                 let mut counter =
                     words::WordCounter::new(limit(*bytes)?, limit(*word)?, limit(*keys)?);
                 return self.consume_stream::<RECORD>(step, take()?, run, record, |pull| {

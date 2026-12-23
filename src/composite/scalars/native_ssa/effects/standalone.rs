@@ -6,7 +6,7 @@ use crate::FailureClass;
 use crate::composite::scalars::{
     IoFailure, Scalar, host_value, native_effects, origins,
     resources::{at, modeled},
-    streams::CONSUMED_STREAM,
+    streams::{CONSUMED_STREAM, WORD_LIMITS},
 };
 use crate::modules::{
     Capability, ChannelOp, EffectGrants, EffectProvider, IoError, TIME_OVERFLOW, TaskOp,
@@ -98,6 +98,9 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
         }
         ScalarOp::Stream(StreamOp::Cancel) if file_stream(&source.slots[step.src]) => {
             wire::Op::CancelStream
+        }
+        ScalarOp::Stream(StreamOp::WordFrequencies(_)) if file_stream(&source.slots[step.src]) => {
+            wire::Op::CountWords
         }
         // The transform that owns this callback input is refused below.
         ScalarOp::Stream(StreamOp::Item | StreamOp::State) => return Ok(None),
@@ -349,6 +352,7 @@ impl OrderedPlan<'_> {
                         "takeUpTo needs a nonnegative bound in range",
                         CONSUMED_STREAM,
                     ],
+                    wire::Op::CountWords => &[WORD_LIMITS, CONSUMED_STREAM],
                     wire::Op::CancelStream => &[CONSUMED_STREAM],
                     wire::Op::WallNow => &[TIME_OVERFLOW],
                     _ => &[],

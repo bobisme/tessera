@@ -182,7 +182,8 @@ Effects lower inside the general value profile, so variants, `Result`,
 `Option`, `String` and flat collections cross them. The entry takes one hidden
 word, the invocation context. A native string is a text lane in an injective
 form; an I/O error is a word that names an interned failure; and a stream is a
-handle into the invocation.
+handle into the invocation. Only a packaged build can count the words of a
+stream (`countUtf8Words`), because only its runtime can index the table.
 
 The entry calls the production provider's `before_step` hook before each
 executed typed step and each stream pull, including the pull that sees EOF.
@@ -197,7 +198,7 @@ component; the executable still needs explicit `--stdout`, `--stderr`,
 production preflight diagnostics, the stream ceiling and each reachable
 package's exact read and write keys. Typed sites bind the synchronous v1 imports to one
 operation, its lexical file scope and its checked failure site. The launcher
-compiles the production line-write, rooted-open, bounded-read and replacement sources.
+compiles the production line-write, rooted-open, bounded-read, replacement and word-count sources.
 Checked failures release live scopes inside out and leave earlier writes
 committed.
 

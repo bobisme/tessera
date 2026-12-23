@@ -3,7 +3,7 @@ use crate::composite::scalars::{
     ScalarOp,
     native_ssa::{
         aggregate::{Case, Emit, Shape},
-        effects::{Action, METER_STEP},
+        effects::{Action, COUNTED, METER_STEP, WORD_TOO_LONG},
     },
     patterns::SumCase,
 };
@@ -112,6 +112,40 @@ impl Lowering<'_> {
                 } else {
                     vec![value]
                 })
+            }
+            Action::Count {
+                function,
+                limits,
+                failure,
+            } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let mut words = vec![context, site, self.value(source)];
+                words.extend(self.values(limits));
+                let call = Op::Call(function, words);
+                let [status, payload, counts] = builder
+                    .emit(*block, call, metadata.clone())?
+                    .try_into()
+                    .expect("word count transport signature");
+                aborted(builder, block, status, failure, metadata)?;
+                self.collection_owners.push((Type::ROWS, counts));
+                // Lanes of Result (Result (Map String Int) Bool) IOError. The
+                // tag of the inner Result stays zero in an outer Err.
+                let mut emit = Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                };
+                let zero = emit.one(Op::Const(Constant::I64(0)))?;
+                let one = emit.one(Op::Const(Constant::I64(1)))?;
+                let no = emit.one(Op::Const(Constant::Bool(false)))?;
+                let ok = emit.tag_test(status, 0)?;
+                let counted = emit.tag_test(payload, COUNTED as usize)?;
+                let limited = emit.one(Op::Select(counted, zero, one))?;
+                let limited = emit.one(Op::Select(ok, limited, zero))?;
+                let long = emit.tag_test(payload, WORD_TOO_LONG as usize)?;
+                let long = emit.one(Op::Select(ok, long, no))?;
+                let error = emit.one(Op::Select(ok, zero, payload))?;
+                Ok(vec![status, limited, counts, long, error])
             }
             Action::Ask { control, failure } => {
                 let site = integer(builder, *block, index, metadata)?;

@@ -541,7 +541,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v5` and carries
+`--native-effects`. The distribution advertises `ordered-values-v6` and carries
 the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
@@ -580,8 +580,16 @@ File authority follows `tessera run`, including its flag diagnostics:
 - `withFile` joins and releases its handle once: after the callback, on its
   `Err`, and when a checked failure unwinds. Nested scopes close inside out.
   A cleanup failure never replaces an earlier failure.
-- `streamFile` opens on the first pull and closes before `takeUpTo` returns.
-  Canceling or taking zero chunks opens nothing.
+- `streamFile` opens on the first pull and closes before `takeUpTo` or
+  `countUtf8Words` returns. Canceling or taking zero chunks opens nothing.
+- `countUtf8Words` checks its limits before it opens the file. It compiles the
+  same source as the interpreter and stock programs (`streams/words.rs`, with
+  the names that file imports in `launcher_words.rs`), and copies the counts
+  once into the rows of the `Map`. It keeps one chunk, one word and the counts,
+  never the whole file. Malformed text or a file over the size limit is an
+  `IOError`, also after a word exceeded its own limit. The counter adds case
+  tables to every executable with host effects, also to one that counts no
+  words: about 55 KB with mold and 27 KB with the builtin linker (`bn-2khyj`).
 - `readText` and `tryReadText` check the grant, then the limit (8 MiB if none is
   given), then open. They decode while they read, so the first malformed byte
   or the limit fails, whichever comes first in the file. `InvalidUtf8` counts
@@ -654,7 +662,7 @@ source line.
 
 This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`,
-`streamFile`, `takeUpTo` and `cancelStream`, `cli.args` and `cli.decode`,
+`streamFile`, `takeUpTo`, `countUtf8Words` and `cancelStream`, `cli.args` and `cli.decode`,
 `path.fromText` and `path.fromNative`, `replaceFileAtomic`, `wallNow`,
 `fromUnixNanoseconds` and `unixNanoseconds`. `writeText`, `rename`, `openFile`, stream transforms, other functions of
 `std.path`, other host capabilities, fusion, snapshots and execution limits are

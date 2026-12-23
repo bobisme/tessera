@@ -40,6 +40,7 @@ fn main() {
         "runtime/native_cpu/launcher_reuse.rs",
         "runtime/native_cpu/launcher_provider.rs",
         "runtime/native_cpu/launcher_files.rs",
+        "runtime/native_cpu/launcher_words.rs",
         "runtime/native_cpu/provider_wire.rs",
         "runtime/native_cpu/bytes_layout.rs",
         "runtime/native_cpu/byte_search.rs",

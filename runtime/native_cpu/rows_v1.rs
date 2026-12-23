@@ -76,7 +76,7 @@ const INSIDE: usize = 2048;
 const APART: u64 = 1 << 63;
 /// A nested collection below this many bytes moves into the arena.
 const SMALL: usize = 512;
-const INT: u64 = 1;
+pub(super) const INT: u64 = 1;
 pub(super) const RUNE: u64 = 2;
 pub(super) const STRING: u64 = 3;
 pub(super) const F32: u64 = 4;

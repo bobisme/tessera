@@ -16,7 +16,7 @@ pub(crate) const BINDINGS: usize = 32;
 /// and argument storage. Each operation on a named file says whether the name
 /// is a Path. Package ceilings list the keys to write after the keys to read.
 /// No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v5";
+pub(crate) const FEATURE: &str = "ordered-values-v6";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -118,6 +118,7 @@ pub(crate) enum Op {
     TryReadText,
     PathFromText,
     ReplaceFileAtomic,
+    CountWords,
 }
 
 /// The class of a static check of a task operation.
@@ -269,6 +270,7 @@ impl Op {
             TryReadText,
             PathFromText,
             ReplaceFileAtomic,
+            CountWords,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -362,7 +364,8 @@ impl Op {
             | Self::ReplaceFileAtomic
             | Self::Args
             | Self::Decode
-            | Self::WallNow => &[""],
+            | Self::WallNow
+            | Self::CountWords => &[""],
             Self::WithFile => &["acquire", "join", "release"],
             Self::StreamFile => &["acquire", "read", "join", "release"],
             _ => &[],
@@ -373,7 +376,8 @@ impl Op {
     pub(crate) fn checks(self) -> usize {
         match self {
             Self::ReadUpTo | Self::StreamFile | Self::CancelStream | Self::WallNow => 1,
-            Self::TakeUpTo => 2, // the bound, then the consumed stream
+            // The bound or the limits, then the consumed stream.
+            Self::TakeUpTo | Self::CountWords => 2,
             _ => self.task_checks().len(),
         }
     }

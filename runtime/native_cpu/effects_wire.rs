@@ -28,6 +28,14 @@ pub(crate) const RIGHTS: u64 = 11;
 pub(crate) const CHUNKS: u64 = 12;
 /// A text and a word in; two status words and an owner of a text out.
 pub(crate) const OWN_TEXT: u64 = 13;
+/// A stream and three limits in; two status words and an owner of rows out.
+/// The second word of a success says what the rows are: the counts, or
+/// nothing because of one of the limits.
+pub(crate) const COUNTS: u64 = 14;
+/// The second word of [`COUNTS`].
+pub(crate) const COUNTED: u64 = 0;
+pub(crate) const TOO_MANY_KEYS: u64 = 1;
+pub(crate) const WORD_TOO_LONG: u64 = 2;
 
 /// Whether a transport returns a value, an owner or a view, after its two
 /// status words. A host writes the two words of the value whatever the status
@@ -35,7 +43,7 @@ pub(crate) const OWN_TEXT: u64 = 13;
 pub(crate) fn returns_value(transport: u64) -> bool {
     match transport {
         TEXT | TWO_TEXTS | CONTROL | TEXT_WORD | TEXT_BYTES | RIGHTS => false,
-        BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE | CHUNKS | OWN_TEXT => true,
+        BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE | CHUNKS | OWN_TEXT | COUNTS => true,
         _ => unreachable!("undeclared effect transport {transport}"),
     }
 }

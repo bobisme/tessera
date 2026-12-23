@@ -723,8 +723,10 @@ main(limit) : Int → Result Bytes IOError ←
 
 #[test]
 fn native_effects_refuse_unsupported_operations_before_consumer() {
-    let (_dir, linked) = source(
-        r#"
+    for (operation, text) in [
+        (
+            "tryReadText",
+            r#"
 use std.fs (tryReadText)
 main(n) : Int → Int ←
   if n = 0 then 1 else
@@ -732,13 +734,30 @@ main(n) : Int → Int ←
       Ok(_) → 2
       Err(_) → 3
 "#,
-    );
-    let plan = linked.ordered_plan().unwrap().unwrap();
-    let error = plan
-        .with_native_effects(|_, _, _| panic!("unsupported provider operation reached emitter"))
-        .unwrap_err();
-    assert_eq!(error.class, FailureClass::UnsupportedTarget);
-    assert_eq!(error.operation.as_deref(), Some("tryReadText"));
+        ),
+        // Only the runtime of a package can index the table of the counts.
+        (
+            "unicodeWordFrequencies",
+            r#"
+use std.fs (streamFile)
+use std.text (countUtf8Words)
+main(n) : Int → Int ←
+  match countUtf8Words((n, n, n), streamFile(4, "data"))
+    Ok(_) → 2
+    Err(_) → 3
+"#,
+        ),
+    ] {
+        let (_dir, linked) = source(text);
+        let plan = linked.ordered_plan().unwrap().unwrap();
+        let error = plan
+            .with_native_effects(|_, _, _| panic!("{operation} reached emitter"))
+            .unwrap_err();
+        assert_eq!(error.class, FailureClass::UnsupportedTarget);
+        assert_eq!(error.operation.as_deref(), Some(operation));
+        // The packaged launcher admits both.
+        plan.with_standalone_provider(|_, _| ()).unwrap();
+    }
 }
 
 #[test]
@@ -1035,6 +1054,7 @@ fn helpers_and_transports_agree_on_results() {
             Helper::Arguments => shims::nc_effect_args_v1,
             Helper::OwnText => shims::nc_effect_own_text_v1,
             Helper::Chunks => shims::nc_effect_chunks_v1,
+            Helper::Counts => shims::nc_effect_counts_v1,
             Helper::Decode => shims::nc_effect_decode_v1,
             Helper::ErrorText => shims::nc_effect_error_text_v1,
             Helper::Give => shims::nc_task_give_v1,
@@ -1057,7 +1077,7 @@ fn helpers_and_transports_agree_on_results() {
     assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
 }
 
-/// The provider section of `ordered-values-v5`, written out by hand so that a
+/// The provider section of `ordered-values-v6`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -1114,7 +1134,15 @@ fn provider_payload_layout_is_frozen() {
     payload.extend([0; 8]);
     payload.push(1);
     template(&mut payload, "replace");
-    let decoded = wire::Provider::decode(&payload, 7, 2).unwrap();
+    payload.push(31); // A word count at failure site one.
+    payload.extend(1u32.to_le_bytes());
+    payload.extend(0u32.to_le_bytes());
+    template(&mut payload, "words");
+    for check in ["bad limits", "consumed"] {
+        text(&mut payload, check);
+        text(&mut payload, "{}");
+    }
+    let decoded = wire::Provider::decode(&payload, 8, 2).unwrap();
     let [package] = &decoded.packages[..] else {
         panic!("one package");
     };
@@ -1135,7 +1163,10 @@ fn provider_payload_layout_is_frozen() {
     assert_eq!(sites[4].op, wire::Op::PathFromText);
     assert_eq!(sites[5].op, wire::Op::ReplaceFileAtomic);
     let paths: Vec<_> = sites.iter().map(|site| site.path).collect();
-    assert_eq!(paths, [true, false, false, false, false, true]);
+    assert_eq!(paths, [true, false, false, false, false, true, false]);
+    assert_eq!(sites[6].op, wire::Op::CountWords);
+    let checks: Vec<_> = sites[6].checks.iter().map(|check| check.0).collect();
+    assert_eq!(checks, ["bad limits", "consumed"]);
     let wire::EntryError::Io(entry_error) = decoded.entry_error else {
         panic!("missing entry template");
     };
@@ -1147,18 +1178,18 @@ fn provider_payload_layout_is_frozen() {
         )
     );
     // Truncation, trailing bytes and unknown failure sites are refused.
-    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 7, 2).is_none());
-    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 7, 2).is_none());
-    assert!(wire::Provider::decode(&payload, 7, 1).is_none());
+    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 8, 2).is_none());
+    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 8, 2).is_none());
+    assert!(wire::Provider::decode(&payload, 8, 1).is_none());
     // A name is a String or a Path.
     let mut other = payload.clone();
     other[path] = 2;
-    assert!(wire::Provider::decode(&other, 7, 2).is_none());
+    assert!(wire::Provider::decode(&other, 8, 2).is_none());
     // Files have exact keys, not a ceiling here.
     for ceiling in [wire::FILES, 32] {
         let mut other = payload.clone();
         other[0] |= ceiling;
-        assert!(wire::Provider::decode(&other, 7, 2).is_none());
+        assert!(wire::Provider::decode(&other, 8, 2).is_none());
     }
 
     let mut bytes = outer::PROVIDER_MAGIC.to_vec();

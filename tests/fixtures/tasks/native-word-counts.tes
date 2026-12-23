@@ -1,0 +1,53 @@
+use std.fs (streamFile)
+use std.io (printOrFail)
+use std.path as path
+use std.task as task
+use std.text as text
+use std.text (countUtf8Words, WordLimitError)
+
+named(limit) : WordLimitError → String ←
+  match limit
+    text.WordTooLong → "too long"
+    text.TooManyKeys → "too many"
+
+pub entries(name, size, limits) : String × Int × (Int, Int, Int) → Result (Result (Seq (String, Int)) String) IOError ←
+  chunks ← streamFile(size, name)
+  _ ← printOrFail("before")
+  counts ← countUtf8Words(limits, chunks)?
+  Ok(counts → mapErr(named) → table)
+
+table(counts) : Result (Map String Int) String → Result (Seq (String, Int)) String ←
+  match counts
+    Ok(found) → Ok(mapEntries(found))
+    Err(limit) → Err(limit)
+
+## The counts, or a table in their place, pass a join, a loop and a failure.
+pub kept(name, keys, divisor) : String × Int × Int → Result (Int, Seq (String, Int)) IOError ←
+  counts ← countUtf8Words((100, 9, keys), streamFile(2, path.fromText(name)))?
+  found ← merged(counts)
+  total ← fold((all, i) ↦ all + i * length(mapEntries(found)), 0, [1, 2, 3])
+  Ok((quotient(total, divisor), mapEntries(found)))
+
+merged(counts) : Result (Map String Int) WordLimitError → Map String Int ←
+  match counts
+    Ok(found) → found
+    Err(limit) → frequencies([named(limit), "none"])
+
+pub looped(n) : Int → Result Int IOError ← tryFold(step, 0, [1, n])
+
+step(total, k) : Int × Int → Result Int IOError ←
+  counts ← countUtf8Words((100, 9, k), streamFile(3, "data"))?
+  Ok(total + length(mapEntries(merged(counts))))
+
+pub tasked(name) : String → Option (Result Int IOError) ← task.scope(unit ↦ task.join(task.spawn(child(name), ["fs.readFile"])))
+
+child(name, unit) ←
+  counts ← countUtf8Words((100, 9, 9), streamFile(3, name))?
+  Ok(length(mapEntries(merged(counts))))
+
+## The counts are a `Map` like any other. A lookup of a missing word fails.
+pub used(name, key) : String × String → Result (Int, Int, Int, Bool) IOError ←
+  counts ← countUtf8Words((100, 9, 99), streamFile(2, name))?
+  found ← merged(counts)
+  more ← mapInsert(key, 7, found)
+  Ok((length(mapEntries(more)), mapGet(key, more), mapGet(key, found), found = frequencies(["b", "c", "b", "a"])))

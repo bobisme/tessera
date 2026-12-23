@@ -43,6 +43,9 @@ mod warnings_v1;
 #[path = "launcher_wire.rs"]
 mod wire;
 #[cfg(feature = "ordered-provider")]
+#[path = "launcher_words.rs"]
+mod words;
+#[cfg(feature = "ordered-provider")]
 use effects::wire as effects_wire;
 #[cfg(feature = "ordered-provider")]
 #[path = "provider_wire.rs"]

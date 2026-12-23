@@ -5,8 +5,9 @@
 //! which checks the task's stack and rights before the grants.
 use super::bytes_v1;
 use super::effects_wire::{
-    ARGUMENTS, BYTES, CHUNKS, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, OWN_TEXT, RIGHTS, STEP,
-    TAKE, TEXT, TEXT_BYTES, TEXT_WORD, returns_value,
+    ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTED, COUNTS, Context, DECODE, ERROR_TEXT, GIVE,
+    OWN_TEXT, RIGHTS, STEP, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TOO_MANY_KEYS, WORD_TOO_LONG,
+    returns_value,
 };
 use super::io_errors::{LIMIT, Words, full, place};
 use super::modules::{
@@ -19,6 +20,7 @@ use super::{
     provider_wire::{self as wire, Diagnostic, EntryError, Keys, Op, Provider, Site},
     rows_v1::{self, Block, Cell},
     stdio::{self, WriteError},
+    words::{Counter, Counts},
 };
 use std::{
     borrow::Cow,
@@ -972,6 +974,30 @@ impl Invocation {
                 let chunks = take(host, packages, sites, &stream, bound)?;
                 Ok(Success::Value(ManuallyDrop::new(chunks).handle()))
             }
+            (Op::CountWords, COUNTS) => {
+                let [id, limits @ ..] = unsafe { args.cast::<[u64; 4]>().read() };
+                let cell = stream(values, id)?;
+                let mut sizes = [0; 3];
+                for (size, limit) in sizes.iter_mut().zip(limits) {
+                    *size = usize::try_from(limit as i64).map_err(|_| check(current, 0))?;
+                }
+                // The compiler refuses a source that uses a stream twice, so this
+                // guards only against a malformed module.
+                let stream = cell.take().ok_or_else(|| check(current, 1))?;
+                let invalid = |error| IoFailure::at(index, 0, error);
+                let counts = consume(host, packages, sites, &stream, |pull| {
+                    let mut counter = Counter::new(sizes);
+                    while let Some(chunk) = pull()? {
+                        counter.push(&chunk).map_err(invalid)?;
+                    }
+                    Ok(counter.finish().map_err(invalid)?)
+                })?;
+                Ok(Success::Both(match counts {
+                    Counts::Table(rows) => (COUNTED, ManuallyDrop::new(rows).handle()),
+                    Counts::TooManyKeys => (TOO_MANY_KEYS, [0; 2]),
+                    Counts::WordTooLong => (WORD_TOO_LONG, [0; 2]),
+                }))
+            }
             _ => Err(invalid()),
         }
     }
@@ -994,8 +1020,7 @@ fn stream(values: &mut [Value], id: u64) -> Result<&mut Option<Stream>, Exit> {
     }
 }
 
-/// Pull at most `bound` chunks into a `Seq Bytes`. The file opens on the first
-/// pull and is finalized before this returns, whether or not a pull failed.
+/// Pull at most `bound` chunks into a `Seq Bytes`.
 fn take(
     host: &mut Bindings,
     packages: &[Keys<'_>],
@@ -1003,30 +1028,50 @@ fn take(
     stream: &Stream,
     bound: usize,
 ) -> Result<Block, Exit> {
-    let mut chunks = Block::allocate(0, 0).expect("an empty block needs no memory");
-    if bound == 0 {
-        return Ok(chunks);
-    }
-    let mut file = host
-        .open(packages, &stream.path)
-        .map_err(|error| IoFailure::at(stream.site, 0, error))?;
-    let mut outcome = Ok(());
-    while chunks.rows().len() < bound {
-        match file.read_up_to(stream.count) {
-            Ok(chunk) if chunk.is_empty() => break,
-            Ok(chunk) => {
-                if !chunks.push_bytes(&chunk) {
-                    // The interpreter's copy also ends the process.
-                    std::alloc::handle_alloc_error(std::alloc::Layout::for_value(&*chunk));
-                }
-            }
-            Err(error) => {
-                outcome = Err(IoFailure::at(stream.site, 1, modeled(error)).into());
-                break;
+    consume(host, packages, sites, stream, |pull| {
+        let mut chunks = Block::allocate(0, 0).expect("an empty block needs no memory");
+        while chunks.rows().len() < bound {
+            let Some(chunk) = pull()? else { break };
+            if !chunks.push_bytes(&chunk) {
+                // The interpreter's copy also ends the process.
+                std::alloc::handle_alloc_error(std::alloc::Layout::for_value(&*chunk));
             }
         }
+        Ok(chunks)
+    })
+}
+
+/// The next chunk of a stream, or `None` at its end.
+type Pull<'a> = dyn FnMut() -> Result<Option<Vec<u8>>, Exit> + 'a;
+
+/// Give the chunks of a stream to `body`, which does not pull again after the
+/// end or a failure. The file opens on the first pull and is finalized before
+/// this returns, whether or not something failed.
+fn consume<T>(
+    host: &mut Bindings,
+    packages: &[Keys<'_>],
+    sites: &Sites,
+    stream: &Stream,
+    body: impl FnOnce(&mut Pull<'_>) -> Result<T, Exit>,
+) -> Result<T, Exit> {
+    let failed = |phase, error| IoFailure::at(stream.site, phase, error);
+    let mut open = None;
+    let outcome = body(&mut || {
+        let file = match &mut open {
+            Some(file) => file,
+            None => open.insert(
+                host.open(packages, &stream.path)
+                    .map_err(|error| failed(0, error))?,
+            ),
+        };
+        let chunk = file.read_up_to(stream.count);
+        let chunk = chunk.map_err(|error| failed(1, modeled(error)))?;
+        Ok((!chunk.is_empty()).then_some(chunk))
+    });
+    match open {
+        Some(file) => finish_file(file, sites, stream.site, 2, outcome),
+        None => outcome,
     }
-    finish_file(file, sites, stream.site, 2, outcome).map(|()| chunks)
 }
 
 /// Join, then release exactly once; `phase` is the join of `site`, and its

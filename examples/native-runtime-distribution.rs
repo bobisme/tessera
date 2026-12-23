@@ -157,6 +157,8 @@ fn build_in(
         source.with_file_name("launcher_reuse.rs"),
         source.with_file_name("launcher_provider.rs"),
         source.with_file_name("launcher_files.rs"),
+        source.with_file_name("launcher_words.rs"),
+        runtime_dir.join("../../src/composite/scalars/streams/words.rs"),
         runtime_dir.join("../../src/modules/bounded_read.rs"),
         runtime_dir.join("../../src/modules/directory_provider.rs"),
         runtime_dir.join("../../src/modules/directory_provider/atomic.rs"),

@@ -53,6 +53,8 @@ mod texts;
 mod time;
 #[path = "native_cli/values.rs"]
 mod values;
+#[path = "native_cli/word_counts.rs"]
+mod word_counts;
 
 use std::{
     collections::BTreeMap,
@@ -517,6 +519,11 @@ on_each_backend! {
     replacement_tasks,
     replacement_readers,
     replacement_store,
+    word_count_limits,
+    word_count_grants,
+    word_count_example,
+    word_count_characters,
+    word_count_devices,
     task_pipes,
     task_reserve,
     task_exhausted_output,
@@ -983,6 +990,31 @@ fn replacement_readers(packaged: &Packaged, backend: &str, path: &Path) {
 fn replacement_store(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     replacements::store(build);
+}
+
+fn word_count_limits(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    word_counts::limits(packaged.root(), backend == "cranelift", build);
+}
+
+fn word_count_grants(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    word_counts::grants(packaged.root(), backend == "cranelift", build);
+}
+
+fn word_count_example(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    word_counts::example(packaged.root(), backend == "cranelift", build);
+}
+
+fn word_count_characters(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    word_counts::characters(packaged.root(), build);
+}
+
+fn word_count_devices(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    word_counts::devices(packaged.root(), backend == "cranelift", build);
 }
 
 fn task_pipes(packaged: &Packaged, backend: &str, path: &Path) {
