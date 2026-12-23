@@ -868,6 +868,11 @@ impl Parser<'_> {
         }
         let start = self.pos;
         let mut end = self.end;
+        match self.long_lambda(lines, index, indent, depth) {
+            Ok(Some(node)) => return node,
+            Ok(None) => {}
+            Err(problem) => return self.recover(problem, start, end),
+        }
         let mut pipe_indent = None;
         while let Some(&line) = lines.get(*index) {
             let first = self.first(line);
@@ -1281,15 +1286,49 @@ impl Parser<'_> {
         Ok(self.take(kind))
     }
 
+    fn lambda_start(&mut self) -> Result<(NodeId, NodeId), Problem> {
+        let parameters = if self.peek() == "(" {
+            self.delimited(NodeKind::Parameters, |p| p.lambda_parameter())?
+        } else {
+            self.lambda_parameter()?
+        };
+        Ok((parameters, self.expect("↦")?))
+    }
+
+    /// A lambda that ends its line can have a body of several lines: a suite
+    /// below the arrow, or a `match` after it.
+    fn long_lambda(
+        &mut self,
+        lines: &[Line],
+        index: &mut usize,
+        indent: usize,
+        depth: usize,
+    ) -> Result<Option<NodeId>, Problem> {
+        if !self.lambda_head() {
+            return Ok(None);
+        }
+        let arrow = (self.pos..self.end).find(|&at| self.word(at) == "↦");
+        let after = arrow.expect("lambda head") + 1;
+        let next = lines.get(*index).filter(|next| next.indent > indent);
+        let Some(next) = next.filter(|_| after == self.end || self.word(after) == "match") else {
+            return Ok(None);
+        };
+        self.check_depth(depth)?;
+        let (parameters, arrow) = self.lambda_start()?;
+        let body = if self.pos == self.end {
+            self.suite(lines, index, next.indent, depth + 1)
+        } else {
+            self.match_expression(lines, index, indent, depth + 1)?
+        };
+        Ok(Some(
+            self.branch(NodeKind::Lambda, vec![parameters, arrow, body]),
+        ))
+    }
+
     fn expr(&mut self, minimum: u8, depth: usize) -> Parsed {
         self.check_depth(depth)?;
         let mut lhs = if self.lambda_head() {
-            let parameters = if self.peek() == "(" {
-                self.delimited(NodeKind::Parameters, |p| p.lambda_parameter())?
-            } else {
-                self.lambda_parameter()?
-            };
-            let arrow = self.expect("↦")?;
+            let (parameters, arrow) = self.lambda_start()?;
             let body = self.expr(0, depth + 1)?;
             self.branch(NodeKind::Lambda, vec![parameters, arrow, body])
         } else if self.peek() == "-" {

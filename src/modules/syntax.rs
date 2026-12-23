@@ -211,6 +211,24 @@ pub struct Definition {
     pub(super) constructor_of: Option<String>,
 }
 
+impl Module {
+    /// The line of a lambda inside brackets that seems to continue to `site`.
+    pub(super) fn long_argument(&self, site: &Fragment) -> Option<usize> {
+        let body = |d: &&Definition| d.body.iter().any(|line| line.line == site.line);
+        let lines = &self.definitions.iter().find(body)?.body;
+        let at = lines.iter().position(|line| line.line == site.line)?;
+        // The nearest line that encloses this one.
+        let head = lines[..at].iter().rfind(|l| l.start < lines[at].start)?;
+        let (before, after) = head.text.rsplit_once('↦')?;
+        let after = after.split('#').next()?.trim();
+        let named = crate::source::scan(before)
+            .tokens
+            .iter()
+            .any(|token| before[token.span.clone()] == site.text);
+        (named && (after.is_empty() || after.starts_with("match "))).then_some(head.line + 1)
+    }
+}
+
 impl Definition {
     pub fn is_hole(&self) -> bool {
         self.body.len() == 1 && self.body[0].text == "?"

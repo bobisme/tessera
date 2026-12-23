@@ -796,6 +796,12 @@ impl Project {
             let name = &site.text;
             let hint = stdlib::exporter(name)
                 .map(|module| format!("; import it with 'use {module} ({name})'"))
+                .or_else(|| {
+                    let lambda = resolved.module.long_argument(&site)?;
+                    Some(format!(
+                        "; the lambda on line {lambda} is inside brackets and must fit on that line, so bind it to a name first, as in 'step ← x ↦ match x'"
+                    ))
+                })
                 .unwrap_or_default();
             return Err(error(&site, false, format!("unknown name '{name}'{hint}")));
         };

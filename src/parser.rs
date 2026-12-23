@@ -137,6 +137,8 @@ struct LambdaCode<'a> {
     bound: Vec<&'a str>,
     free: Vec<&'a str>,
     body: std::ops::Range<usize>,
+    /// Whether the body is a block of lines below the arrow.
+    suite: bool,
 }
 
 #[derive(Clone)]
@@ -509,6 +511,7 @@ fn tokens(
                         bound,
                         free,
                         body: start..end,
+                        suite: tree.nodes[body].kind == crate::syntax_tree::NodeKind::Suite,
                     },
                 )
             })
@@ -823,7 +826,10 @@ impl<'a> Parser<'a> {
 
     fn callee_arity(&self, callee: Callee<'a>) -> usize {
         match callee {
-            Callee::Named(name) => self.arity(name).expect("resolved callee"),
+            Callee::Named(name) => self.arity(name).unwrap_or_else(|| {
+                let linked = self.linked_types.expect("resolved callee");
+                linked.constructors[name].payload.len()
+            }),
             Callee::Lambda(index) => self.lambda_code[&self.lambdas[index].code].parameters.len(),
             Callee::Declared(index) => self.declared[index].ty.arguments.len(),
         }
@@ -917,6 +923,7 @@ impl<'a> Parser<'a> {
         let before = self.graph.nodes.len();
         let code = &self.lambda_code[&lambda.code];
         let body = code.body.clone();
+        let suite = code.suite;
         let parameters = code.parameters.clone();
         let mut tuples = vec![];
         for ((param, declaration, start), (arg, _)) in parameters.iter().zip(args) {
@@ -959,7 +966,11 @@ impl<'a> Parser<'a> {
             self.bind_pattern(pattern, arg, declaration)?;
         }
         self.pos = body.start;
-        let result = self.pipeline()?;
+        let result = if suite {
+            self.body_expression(None)?
+        } else {
+            self.pipeline()?
+        };
         if self.pos != body.end {
             return Err(format!(
                 "line {}: unexpected token in lambda body",
@@ -1441,7 +1452,7 @@ impl<'a> Parser<'a> {
 
     fn constructor_call(
         &mut self,
-        name: &str,
+        name: &'a str,
         flowing: Option<Operand>,
         span: SourceSpan,
     ) -> Result<Operand, String> {
@@ -1450,6 +1461,12 @@ impl<'a> Parser<'a> {
         let explicit = arity
             .checked_sub(usize::from(flowing.is_some()))
             .ok_or_else(|| format!("line {}: {} takes no arguments", span.line, ctor.case))?;
+        let ends =
+            !self.on_callee_line() || matches!(self.current().0, "" | "," | ")" | "]" | "⟩" | "∥");
+        if ends && explicit != 0 && flowing.is_none() {
+            // Without arguments it is a function, as in `apply(Moment, n)`.
+            return Ok(self.function(Callee::Named(name), vec![], span));
+        }
         let mut args = Vec::with_capacity(arity);
         if self.eat("(") {
             for i in 0..explicit {
@@ -3137,6 +3154,10 @@ impl<'a> Parser<'a> {
         }
         if self.defs.contains_key(name) {
             return self.expand(name, args, site);
+        }
+        if self.is_constructor(name) {
+            let ctor = self.linked_types.unwrap().constructors[name].clone();
+            return self.construct(ctor, args.into_iter().map(|arg| arg.0).collect(), site);
         }
         if self.arrays.is_some() && matches!(name, "map" | "mapRows") {
             return self.map_array(name, args, site, start);

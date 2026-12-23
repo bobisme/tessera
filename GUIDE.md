@@ -1067,7 +1067,8 @@ Write `x ↦ expression`, `(x, y) ↦ expression`, or `() ↦ expression` for
 a lexical lambda. A helper such as `scaleBy(k) ← x ↦ x × k` returns a
 function that can be called locally, passed as a callback (including to
 an imported helper), or used as a pipeline stage. Write `_` for an argument
-the body does not use, as in `fold((n, _) ↦ n + 1, 0, xs)`. For example:
+the body does not use, as in `fold((n, _) ↦ n + 1, 0, xs)`. A lambda bound to a
+name can have a `match` or several indented lines as its body. For example:
 
 ```tessera
 scaleBy(k) ← x ↦ x × k

@@ -629,6 +629,20 @@ or destructuring. The value can be any expression of that shape, such as the
 result of `fold` or of a helper, and the pattern must name every part in
 order. A lambda parameter can take a tuple apart too: `((name, n)) ↦ n + 1`
 has one parameter, a pair, and `(total, (x, y)) ↦ total + x * y` has two.
+
+A lambda that is bound to a name can have a longer body: a `match`, or bindings
+and a last expression below the arrow. One inside brackets must fit on its line.
+
+```tessera
+main(xs: Seq Int) → Int ←
+  step ← (total, item) ↦
+    next ← total + item
+    match (item > 0, total > 10)
+      (true, false) → next
+      _ → total
+  fold(step, 0, xs)
+```
+
 Products can be nested, passed to helpers, and returned from helpers. `pub type` exports a transparent alias; import or re-export it
 with `use` and inspect its expansion with `tessera exports PATH --expanded`.
 Aliases currently take no type or dimension arguments.
@@ -767,7 +781,8 @@ programs. It does not measure the overhead of annotations.
 ## Nominal variants
 
 Use `type` with named cases to define a distinct type. Constructors accept their
-payloads in order; a case with no payload can also be called with `()`.
+payloads in order; a case with no payload can also be called with `()`. A
+constructor without its arguments is a function, as in `map(UserId, ids)`.
 
 ```tessera
 type UserId ← UserId(Int)

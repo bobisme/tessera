@@ -159,3 +159,97 @@ main(n: Int) → Result Int String ←
         "{text}"
     );
 }
+
+fn run(dir: &Path, source: &str, input: &str) -> (bool, String) {
+    fs::write(dir.join("main.tes"), source).unwrap();
+    fs::write(dir.join("input"), input).unwrap();
+    tessera(dir, &["run", "main.tes", "input"])
+}
+
+#[test]
+fn a_constructor_is_a_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"type Item ← Moment(Int) | Pair(Int, Int)
+
+days(unit: Rune, make: (Int → Item)) → Item ← make(if unit = 'M' then 30 else 1)
+
+both(make: (Int × Int → Item), n: Int) → Item ← make(n, n)
+
+apply(f, x) ← f(x)
+
+main(n: Int) → Seq Item ← [days('M', Moment), apply(Moment, n), n → Moment]
+"#;
+    let found = run(dir.path(), source, "5");
+    let expected = "⟨result: [Moment(30), Moment(5), Moment(5)]⟩";
+    assert_eq!(found, (true, expected.into()));
+    let (built, text) = tessera(dir.path(), &["build", "main.tes", "-o", "program"]);
+    assert!(built, "{text}");
+
+    let source = source.replace("days('M', Moment)", "days('M', Pair)");
+    let (ok, text) = run(dir.path(), &source, "5");
+    assert!(
+        !ok && text.contains("got a function of 2 arguments"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_named_lambda_can_have_a_long_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let matched = r#"main(n: Int) → Int ←
+  better ← (wins, old) ↦ match old
+    Some(b) → wins + b
+    None → wins
+  better(n, Some(2))
+"#;
+    assert_eq!(run(dir, matched, "5"), (true, "⟨result: 7⟩".into()));
+    let early = r#"limit(n: Int) → Result Int String ← if n < 10 then Ok(n) else Err("large")
+
+main(n: Int) → Result Int String ←
+  step ← k ↦
+    limit(k)?
+    double ← x ↦ match x > 3
+      true → x * 2
+      false → x
+    Ok(double(k))
+  step(n)
+"#;
+    assert_eq!(run(dir, early, "5"), (true, "⟨result: Ok(10)⟩".into()));
+    let (_, text) = run(dir, early, "12");
+    assert!(text.contains("large"), "{text}");
+
+    let several = r#"type Item ← Moment(Int) | Pair(Int, Int)
+
+main(n: Int) → Int ←
+  make ← Moment
+  better ← (wins, old) ↦
+    next ← wins + 1
+    match old
+      Some(b) → next + b
+      None → next
+  total ← match make(n)
+    Moment(k) → k
+    Pair(a, _) → a
+  better(total, Some(2)) + fold(better, 0, [Some(1), None])
+"#;
+    assert_eq!(run(dir, several, "5"), (true, "⟨result: 11⟩".into()));
+    let (built, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    assert!(built, "{text}");
+    assert!(tessera(dir, &["fmt", "main.tes"]).0);
+    let (ok, text) = tessera(dir, &["rename", "main.tes", "wins", "score"]);
+    assert!(ok && text.contains("in 2 places"), "{text}");
+    let renamed = fs::read_to_string(dir.join("main.tes")).unwrap();
+    assert_eq!(run(dir, &renamed, "5"), (true, "⟨result: 11⟩".into()));
+
+    let nested = r#"main(n: Int) → Int ←
+  fold((wins, old) ↦ match old
+    Some(b) → wins + b
+    None → wins, n, [Some(1), None])
+"#;
+    let (ok, text) = run(dir, nested, "5");
+    assert!(
+        !ok && text.contains("the lambda on line 2 is inside brackets"),
+        "{text}"
+    );
+}
