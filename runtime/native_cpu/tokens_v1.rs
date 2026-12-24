@@ -2,7 +2,7 @@
 //! `std.json` with the sources that the interpreter compiles.
 use super::{
     bytes_v1::{own_text, room, take, take_text, view},
-    rows_v1::Rows,
+    rows_v1::{self, Rows},
 };
 
 include!("../../src/composite/scalars/json/lexical.rs");
@@ -23,6 +23,15 @@ pub unsafe extern "C" fn nc_rows_join_v1(args: *const u64, out: *mut u64, _: *mu
     let [address, count, separator, bytes] = unsafe { args.cast::<[u64; 4]>().read() };
     let (pieces, separator) = unsafe { (Rows::read(address, count), text([separator, bytes])) };
     unsafe { publish_text(pieces.join(separator, room), out) }
+}
+
+/// `(address, bytes, refused)`: a text with every match of the second replaced
+/// by the third. The same as joining the pieces of a split.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_replace_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [source, needle, with] = unsafe { args.cast::<[[u64; 2]; 3]>().read() };
+    let [source, needle, with] = [source, needle, with].map(|loan| unsafe { text(loan) });
+    unsafe { publish_text(rows_v1::replace(source, needle, with, room), out) }
 }
 
 /// `(address, bytes, refused)`: the Bytes of a sequence, one after the other,

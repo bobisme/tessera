@@ -616,6 +616,7 @@ impl Plan {
                         &origin,
                         with_values,
                         &layouts,
+                        joined.replaced.get(&index).copied(),
                         &mut module,
                         &mut contracts,
                     )?

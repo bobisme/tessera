@@ -219,6 +219,16 @@ impl<'a> Lowering<'a> {
                             .append(builder, block, owner, rest, helpers, *refused, metadata);
                     }
                 }
+                // Copy each text once, not into a list of pieces first.
+                if let Some(extend) = *extend
+                    && parts.iter().all(Part::is_text)
+                {
+                    let empty = one(builder, *block, Op::EmptyOwner(Type::TEXT), metadata)?;
+                    let owner = self.collection_owners.len();
+                    self.collection_owners.push((Type::TEXT, empty));
+                    let helpers = [extend, *concat];
+                    return self.append(builder, block, owner, parts, helpers, *refused, metadata);
+                }
                 self.interpolate(builder, block, parts, *concat, *refused, metadata)
             }
             Operation::Concat(spec) => self.concat(builder, block, index, spec, metadata),

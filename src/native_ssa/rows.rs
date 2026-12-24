@@ -87,6 +87,8 @@ pub(crate) enum Helper {
     OrderSpan,
     Pick,
     PickSpan,
+    /// `Pick` for rows that nothing reads again.
+    Reorder,
     /// A sequence in the order of its own items.
     Sort,
     SortSpan,
@@ -95,10 +97,12 @@ pub(crate) enum Helper {
     SwapSpan,
     Bytes,
     SetBytes,
+    /// Join the pieces of a split.
+    Replace,
 }
 
 impl Helper {
-    const ALL: [Self; 63] = [
+    const ALL: [Self; 65] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -126,6 +130,7 @@ impl Helper {
         Self::Offsets,
         Self::Concat,
         Self::Join,
+        Self::Replace,
         Self::JoinBytes,
         Self::ToBytes,
         Self::FromBytes,
@@ -156,6 +161,7 @@ impl Helper {
         Self::OrderSpan,
         Self::Pick,
         Self::PickSpan,
+        Self::Reorder,
         Self::Sort,
         Self::SortSpan,
         Self::Swap,
@@ -272,6 +278,12 @@ impl Helper {
             Self::Join => (
                 "nc_rows_join_v1",
                 &[LOAN, TEXT],
+                &[(Type::TEXT, OWNED_TEXT), FLAG],
+                BUILD,
+            ),
+            Self::Replace => (
+                "nc_rows_replace_v1",
+                &[TEXT, TEXT, TEXT],
                 &[(Type::TEXT, OWNED_TEXT), FLAG],
                 BUILD,
             ),
@@ -410,6 +422,7 @@ impl Helper {
             Self::Order => ("nc_rows_order_v1", &[LOAN], &[WORDS, FLAG], BUILD),
             Self::OrderSpan => ("nc_rows_order_span_v1", &[SPAN, INT], &[WORDS, FLAG], BUILD),
             Self::Pick => ("nc_rows_pick_v1", &[LOAN, SPAN], &[OWNER, FLAG], BUILD),
+            Self::Reorder => ("nc_rows_reorder_v1", &[TAKEN, SPAN], &[OWNER, FLAG], WRITE),
             Self::Sort => ("nc_rows_sort_v1", &[LOAN], &[OWNER, FLAG], BUILD),
             Self::SortSpan => ("nc_rows_sort_span_v1", &[SPAN, INT], &[WORDS, FLAG], BUILD),
             Self::PickSpan => (
@@ -569,11 +582,7 @@ pub(crate) fn uses_values(module: Verified<'_>) -> bool {
 
 /// Whether the program joins a sequence of strings.
 pub(crate) fn uses_join(module: Verified<'_>) -> bool {
-    let (name, ..) = Helper::Join.spec();
-    module
-        .functions
-        .iter()
-        .any(|f| f.body.is_none() && f.name == name)
+    calls(module, &[Helper::Join, Helper::Replace].map(|h| h.spec().0))
 }
 
 /// Whether the program joins a sequence of Bytes.

@@ -303,7 +303,8 @@ arena, but no helper may read it as text, because it need not be UTF-8. It has
 equality and no order, and it is not a table key. `nc_effect_chunks_v1`, which
 returns the `Seq Bytes` of `takeUpTo`, belongs to the same feature.
 
-The `text-tokens` feature adds `nc_rows_join_v1`, which joins strings, and
+The `text-tokens` feature adds `nc_rows_join_v1`, which joins strings,
+`nc_rows_replace_v1`, which joins the pieces of a split without storing them, and
 `nc_json_look_v1`, `nc_json_token_v1` and `nc_json_quote_v1`, which compile the
 lexer and quoting that the interpreter uses for `std.json`. The `utf8-lossy`
 feature adds `nc_bytes_decode_lossy_v1`. Each text they return is an

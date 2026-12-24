@@ -1,6 +1,6 @@
 //! Emit `sort`, `sortBy` and `reverse`.
 use super::{
-    Builder, Lowering, one,
+    Builder, Lowering, guard, one,
     sequences::{Extent, guard_pair, in_bounds},
 };
 use crate::composite::scalars::native_ssa::{
@@ -97,6 +97,15 @@ impl Lowering<'_> {
                 pick
             }
         };
+        if let (Some(reorder), &[rows, order]) = (spec.reorder, &args[..])
+            && let Some(owner) = self.takes(builder, rows, &[order], self.after(index))
+        {
+            let call = Op::Call(reorder, args);
+            let moved = builder.emit(*block, call, metadata.clone())?;
+            guard(builder, block, moved[1], spec.refused, metadata)?;
+            self.collection_owners[owner].1 = moved[0];
+            return Ok(vec![moved[0]]);
+        }
         if let Some(width) = width {
             args.push(int(builder, *block, width)?);
         }

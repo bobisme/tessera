@@ -159,7 +159,7 @@ pub joinWith(separator: String, pieces: Seq String) → String ←
 ## `text` with every match of `needle` replaced. Does not search inserted text.
 ## An empty needle matches at both ends and between runes. For untrusted sizes, `replace` takes a limit.
 pub replaceAll(text: String, needle: String, replacement: String) → String ←
-  joinWith(replacement, splitOn(text, needle))
+  unicodeJoinLiteral(replacement, splitOn(text, needle))
 
 ## `text` with only the first match of `needle` replaced.
 pub replaceFirst(text: String, needle: String, replacement: String) → String ←

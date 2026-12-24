@@ -86,6 +86,19 @@ impl<'a> Lowering<'a> {
             }
             return Ok(vec![self.collection_owners[owner].1]);
         }
+        // Its source is a split that was not built.
+        if let Operation::Replace {
+            callee,
+            split,
+            separator,
+            refused,
+        } = op
+        {
+            let [text, needle] = split;
+            let args = [text, needle, separator].map(|slot| self.value(slot));
+            let call = Op::Call(callee, args.to_vec());
+            return self.build(builder, block, call, Type::TEXT, refused, metadata);
+        }
         let source = self.value(self.plan.steps[index].src);
         match op {
             Operation::Alias => Ok(vec![source]),
@@ -106,7 +119,9 @@ impl<'a> Lowering<'a> {
                 }
                 self.read_row(builder, block, source, row, at, invalid, metadata)
             }
-            Operation::Literal { .. } => unreachable!("handled above"),
+            Operation::Literal { .. } | Operation::Replace { .. } => {
+                unreachable!("handled above")
+            }
             Operation::Build {
                 callee,
                 schema,

@@ -11,6 +11,8 @@ use crate::{FailureClass, composite::scalars::TextOp, native_ssa::rows::Helper};
 pub(super) struct Sort {
     pub(super) items: Cell,
     pub(super) by: By,
+    /// Moves rows into an order if nothing reads them again.
+    pub(super) reorder: Option<FunctionId>,
     pub(super) refused: SiteId,
 }
 
@@ -98,9 +100,16 @@ pub(super) fn operation(
         let sort = either(items, Helper::SortSpan, Helper::Sort);
         By::Items(rows::declare(sort, module, contracts)?)
     };
+    let reorder = match by {
+        By::Keys { .. } | By::Backwards { .. } if !items.is_words() && items != Cell::Pair => {
+            Some(rows::declare(Helper::Reorder, module, contracts)?)
+        }
+        _ => None,
+    };
     Ok(Some(Sort {
         items,
         by,
+        reorder,
         refused: sequence::site(module, origin, FailureClass::HostAbort, name, Some(REFUSED))?,
     }))
 }

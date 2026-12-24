@@ -208,8 +208,9 @@ main(s) : String → Result Bytes bytes.Error ←
     bytes::older_package(root, backend, tools, "bytes-extend", &programs);
 
     let appended = "main(s) : String → String ← f\"{s}!\"\n";
-    // A text that starts with something else is always built anew.
-    let unused = "main(s) : String → String ← f\"!{s}\"\n";
+    // A text that starts with something else and has a number in it is formatted
+    // into pieces first.
+    let unused = "main(s) : String → String ← f\"!{length(s)}\"\n";
     let programs = [
         (
             "appended",

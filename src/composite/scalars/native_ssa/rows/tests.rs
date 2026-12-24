@@ -43,6 +43,33 @@ const WORDS: [&str; 9] = [
     "\"\\\n\u{1}",
 ];
 
+#[test]
+fn replacing_joins_the_pieces_between_matches() {
+    let mut texts: Vec<_> = WORDS.map(String::from).into();
+    for (a, b) in WORDS.iter().flat_map(|a| WORDS.map(|b| (a, b))) {
+        texts.push(format!("{a}{b}{a}{a}{b}"));
+    }
+    texts.extend(["aaaaa", "x,,y,,,z", "\"\"\"\"\""].map(String::from));
+    for text in &texts {
+        for needle in WORDS
+            .into_iter()
+            .chain(["aa", ",,", "\"\"", "longer than eight"])
+        {
+            for with in ["", "a", "\"", "😀😀"] {
+                let found =
+                    rows_v1::replace(text, needle, with, |size| Some(Vec::with_capacity(size)));
+                let found = String::from_utf8(found.unwrap()).unwrap();
+                assert_eq!(
+                    found,
+                    text.replace(needle, with),
+                    "{text:?} {needle:?} {with:?}"
+                );
+            }
+        }
+    }
+    assert!(rows_v1::replace("a", "a", "b", |_| None).is_none());
+}
+
 /// Small deterministic draws; every case is replayable from its number.
 fn draw(state: &mut u64, below: usize) -> usize {
     *state = state
@@ -1110,6 +1137,40 @@ fn bytes_lanes_follow_a_vector() {
     for (row, piece) in pieces.iter().enumerate() {
         assert_eq!(chunks.cell(row, 0), Some(Cell::Bytes(piece)));
     }
+}
+
+/// Rows and tables that nothing reads again are sorted in place, with texts and
+/// collections in them, and in small blocks that hold their own arena.
+#[test]
+fn sorted_rows_keep_what_they_hold() {
+    let texts = |n: usize| -> Vec<String> {
+        (0..n)
+            .map(|i| WORDS[i * 5 % 9].repeat(i % 4) + &(i * 7 % 23).to_string())
+            .collect()
+    };
+    compare_in(
+        true,
+        &[HEAD, "main(xs) : Seq String → ⟨g: Seq String ∥ r: Seq String ∥ t: Seq (String, String) ∥ m: Seq (String, Int)⟩ ←
+  numbered ← map(i ↦ (xs[i], i), seq.range(0, length(xs)))
+  groups ← c.mapEntries(c.multimapFromEntries(numbered))
+  sorted ← sortBy(map(entry ↦ entry.0, groups), groups)
+  others ← c.mapEntries(c.multimapFromEntries(numbered))
+  turned ← reverse(sortBy(map(entry ↦ length(entry.1), others), others))
+  pairs ← map(x ↦ (x, f\"{x}{x}\"), xs)
+  counted ← c.mapEntries(c.frequencies(xs))
+  ⟨g: map(show, sorted) ∥ r: map(show, turned) ∥ t: sortBy(map(pair ↦ 0 - length(pair.1), pairs), pairs) ∥ m: sortBy(map(entry ↦ entry.1, counted), counted)⟩
+show(entry: (String, Seq Int)) → String ← fold((text, x) ↦ f\"{text},{x}\", entry.0, entry.1)
+"].concat(),
+        &["Seq String"],
+        &[
+            ("⟨g: ", "Seq String"),
+            (", r: ", "Seq String"),
+            (", t: ", "Seq (String, String)"),
+            (", m: ", "Seq (String, Int)"),
+        ],
+        "⟩",
+        &[0, 1, 2, 300, 40, 5].map(|n| json!([texts(n)])),
+    );
 }
 
 /// Even keys that all share one hash are told apart, and an absent one stops.

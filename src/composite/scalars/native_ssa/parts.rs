@@ -23,6 +23,9 @@ pub(in super::super) struct Parts<'a> {
 #[derive(Default)]
 pub(super) struct Joined<'a> {
     pub(super) parts: BTreeMap<usize, Parts<'a>>,
+    /// The text and the separator of each split that only a join reads. The
+    /// step of the join makes its text from them, and the pieces are not built.
+    pub(super) replaced: BTreeMap<usize, [usize; 2]>,
     pub(super) unused: BTreeSet<usize>,
 }
 
@@ -31,6 +34,10 @@ impl<'a> Joined<'a> {
     pub(super) fn new(plan: &'a Plan, readers: &Readers, rows: impl Fn(&Kind) -> bool) -> Self {
         let mut joined = Self::default();
         for index in 0..plan.steps.len() {
+            if let Some((split, unused)) = split_for(plan, readers, index) {
+                joined.unused.extend(unused);
+                joined.replaced.insert(index, split);
+            }
             let Some(mut parts) = Parts::of(plan, readers, index) else {
                 continue;
             };
@@ -42,7 +49,7 @@ impl<'a> Joined<'a> {
         joined
     }
 
-    /// The slots that each concatenation reads besides its parts.
+    /// The slots that each concatenation or join reads besides its operands.
     pub(super) fn items(&self) -> BTreeMap<usize, Vec<usize>> {
         let items = |parts: &Parts<'_>| {
             let items = parts.items.iter().flatten();
@@ -51,6 +58,11 @@ impl<'a> Joined<'a> {
         self.parts
             .iter()
             .map(|(&at, parts)| (at, items(parts)))
+            .chain(
+                self.replaced
+                    .iter()
+                    .map(|(&at, split)| (at, split.to_vec())),
+            )
             .collect()
     }
 }
@@ -231,6 +243,32 @@ impl Choice<'_> {
 fn concatenated(plan: &Plan, readers: &Readers, slot: usize) -> bool {
     let is = |step: &Step| matches!(step.op, ScalarOp::Text(TextOp::ConcatSeq, _));
     readers.only(slot, |index| is(&plan.steps[index]))
+}
+
+/// The text and separator of the split whose pieces this step alone reads, to
+/// join them, and the steps that need no storage then. The pieces may be
+/// ascribed a type.
+fn split_for(plan: &Plan, readers: &Readers, index: usize) -> Option<([usize; 2], Vec<usize>)> {
+    let ScalarOp::Text(TextOp::JoinLiteral, _) = plan.steps[index].op else {
+        return None;
+    };
+    let (mut reader, mut unused) = (index, Vec::new());
+    loop {
+        let slot = plan.steps[reader].src;
+        let step = slot.checked_sub(1)?;
+        if plan.slots[slot].has_shape() || !readers.only(slot, |other| other == reader) {
+            return None;
+        }
+        unused.push(step);
+        match plan.steps[step].op {
+            ScalarOp::Ascribe(_, None) => reader = step,
+            ScalarOp::Text(TextOp::SplitLiteral, [Some(separator), None]) => {
+                let text = plan.steps[step].src;
+                return (plan.slots[text] == Kind::String).then_some(([text, separator], unused));
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// Whether a slot holds the pieces of a split, perhaps ascribed a type, that

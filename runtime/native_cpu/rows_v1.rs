@@ -1163,10 +1163,47 @@ impl Block {
             return true;
         }
         let capacity = count.max(rows.capacity.saturating_mul(2));
+        self.rebuild(schema, capacity, 2, |from, to, words| unsafe {
+            ptr::copy_nonoverlapping(from, to, words);
+        })
+    }
+
+    /// Put the rows in this order, which names each of them once, and make a
+    /// table a sequence. What the rows hold stays where it is.
+    fn reorder(&mut self, order: &[i64]) -> bool {
+        let rows = self.view();
+        assert_eq!(order.len(), rows.len);
+        if rows.len == 0 {
+            return true;
+        }
+        let width = row_width(rows.schema);
+        self.rebuild(rows.schema & !TABLE, rows.len, 1, |from, to, _| {
+            for (at, &row) in order.iter().enumerate() {
+                assert!((row as usize) < order.len());
+                // SAFETY: both rows are inside blocks of this many.
+                unsafe {
+                    let (from, to) = (from.add(row as usize * width), to.add(at * width));
+                    (0..width).for_each(|word| to.add(word).write(from.add(word).read()));
+                }
+            }
+        })
+    }
+
+    /// Move into an allocation for `capacity` rows and `growth` times the
+    /// arena, if that is in the old one. `copy` places that many words of rows.
+    /// A refusal changes nothing.
+    fn rebuild(
+        &mut self,
+        schema: u64,
+        capacity: usize,
+        growth: usize,
+        copy: impl FnOnce(*const u64, *mut u64, usize),
+    ) -> bool {
+        let rows = self.view();
         let (old, inside) = self.allocation();
         let [_, arena, used, bytes, _, waste] = *self.header();
-        // An arena in the old allocation moves too, with room for more rows.
-        let room = if inside { bytes as usize * 2 } else { 0 };
+        // An arena in the old allocation moves too.
+        let room = if inside { bytes as usize * growth } else { 0 };
         let Some(grown) = Self::with_room(schema, rows.len, capacity, room) else {
             return false;
         };
@@ -1188,7 +1225,7 @@ impl Block {
         header[2] = used;
         header[5] = waste;
         unsafe {
-            ptr::copy_nonoverlapping(rows.cells, grown.cells(), words);
+            copy(rows.cells, grown.cells(), words);
             alloc::dealloc(self.0[0] as *mut u8, old);
         }
         #[cfg(test)]
@@ -1601,6 +1638,19 @@ impl Block {
         };
     }
 
+    /// [`Self::fill_index`] of a new table, from the hashes of its keys.
+    fn index_new(&mut self, hashes: impl Iterator<Item = u64>) {
+        let rows = self.view();
+        let [words, slots] = extents(rows.schema, rows.capacity).expect("runtime-owned extent");
+        // SAFETY: the index follows the cells.
+        let index = unsafe { slice::from_raw_parts_mut(self.cells().add(words), slots) };
+        for (row, hash) in hashes.enumerate() {
+            if let Err(slot) = probe(index, hash, |_| false) {
+                index[slot] = row as u64 + 1;
+            }
+        }
+    }
+
     /// The row of `key` in this table, appended with a zeroed value if it is
     /// new. `None` leaves the table as it was.
     fn place(&mut self, schema: u64, key: Cell<'_>) -> Option<usize> {
@@ -1760,7 +1810,8 @@ impl Block {
         }
         let [key, values] = [lane(schema, 0)?, lane(schema, 1)?];
         let skip = cell_width(key.kind);
-        let width = row_width(entries.schema) - skip;
+        let from = row_width(entries.schema);
+        let width = from - skip;
         // Values without storage of their own are copied as they are.
         let words =
             values.kind == SPAN || lanes(values.child).all(|lane| cell_width(lane.kind) == 1);
@@ -1793,8 +1844,9 @@ impl Block {
                 let cell = *next;
                 *next = cell.add(width);
                 if words {
+                    let values = entries.cells.add(row * from + skip);
                     for at in 0..width {
-                        cell.add(at).write(entries.word(row, skip + at));
+                        cell.add(at).write(values.add(at).read());
                     }
                 } else {
                     for lane in lanes(values.child) {
@@ -1803,7 +1855,7 @@ impl Block {
                 }
             }
         });
-        block.fill_index(0);
+        block.index_new(groups.iter().map(|group| group.hash));
         Some(block)
     }
 
@@ -2496,6 +2548,21 @@ pub unsafe extern "C" fn nc_rows_pick_v1(args: *const u64, out: *mut u64, _: *mu
     }
 }
 
+/// Take rows and put them in that order: `(address, count, refused)`. A
+/// refusal returns them as they were.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_reorder_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, order, picks] = unsafe { args.cast::<[u64; 4]>().read() };
+    let mut block = ManuallyDrop::new(Block([address, count]));
+    let moved = block.reorder(unsafe { words(order, picks) });
+    let [address, count] = block.0;
+    unsafe {
+        out.cast::<[u64; 3]>()
+            .write([address, count, (!moved).into()])
+    };
+    0
+}
+
 /// The rows of a sequence in ascending order.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_sort_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
@@ -2646,6 +2713,43 @@ pub unsafe extern "C" fn nc_rows_split_v1(args: *const u64, out: *mut u64, _: *m
         utf8_v1::each_separator(text.as_bytes(), separator.as_bytes(), cut);
     });
     unsafe { publish(block, out) }
+}
+
+/// The pieces of `text` between matches of `needle`, joined with `with`.
+#[allow(dead_code)] // Test fixtures may leave out the only caller.
+pub(super) fn replace(
+    text: &str,
+    needle: &str,
+    with: &str,
+    room: impl FnOnce(usize) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let found = utf8_v1::count_separators(text.as_bytes(), needle.as_bytes());
+    let kept = text.len() - found * needle.len();
+    let size = found.checked_mul(with.len())?.checked_add(kept)?;
+    let mut joined = room(size)?;
+    let mut arena = Arena {
+        base: joined.as_mut_ptr(),
+        used: 0,
+    };
+    let mut start = 0;
+    let mut write = |end: usize, with: &str| {
+        for piece in [&text.as_bytes()[start..end], with.as_bytes()] {
+            // What `size` has room for, even if the two searches differed.
+            assert!(piece.len() <= size - arena.used);
+            // SAFETY: just checked.
+            unsafe { arena.bytes(piece.as_ptr(), piece.len()) };
+        }
+        start = end + needle.len();
+    };
+    utf8_v1::each_separator(text.as_bytes(), needle.as_bytes(), |at| write(at, with));
+    let rest = &text.as_bytes()[start..];
+    assert_eq!(rest.len(), size - arena.used);
+    // SAFETY: just checked.
+    unsafe {
+        arena.bytes(rest.as_ptr(), rest.len());
+        joined.set_len(size);
+    }
+    Some(joined)
 }
 
 /// The strings between `found` separators of `width` bytes, whose offsets

@@ -62,7 +62,7 @@ pub(super) enum Operation<'a> {
         parts: Vec<Part<'a>>,
         concat: FunctionId,
         /// Appends to the first part in place if it is a String that nothing
-        /// reads again.
+        /// reads again, or to an empty text if every part is a text already.
         extend: Option<FunctionId>,
         refused: SiteId,
     },
@@ -123,6 +123,13 @@ pub(super) enum Part<'a> {
     Format(FunctionId, usize),
     /// The text of an I/O failure; the site reports an invalid one.
     Error(FunctionId, SiteId, usize),
+}
+
+impl Part<'_> {
+    /// Whether it needs no formatting.
+    pub(super) fn is_text(&self) -> bool {
+        matches!(self, Self::Literal(_) | Self::Text(_))
+    }
 }
 
 /// What an ordered loop does with the result of its body.
@@ -457,9 +464,10 @@ pub(super) fn operation<'a>(
                 }
             }
             let parts = shown;
-            let extend = matches!(parts[..], [Part::Text(_), _, ..])
-                .then(|| text(TextHelper::Extend, module, contracts))
-                .transpose()?;
+            let extend = (matches!(parts[..], [Part::Text(_), _, ..])
+                || parts.iter().all(Part::is_text))
+            .then(|| text(TextHelper::Extend, module, contracts))
+            .transpose()?;
             Operation::Interpolate {
                 parts,
                 extend,

@@ -295,6 +295,13 @@ pub(super) enum Operation<'a> {
         separator: usize,
         refused: SiteId,
     },
+    /// Join the pieces of a split that nothing else reads.
+    Replace {
+        callee: FunctionId,
+        split: [usize; 2],
+        separator: usize,
+        refused: SiteId,
+    },
     /// The number of pieces of a split whose only reader is `length`, which
     /// is then an alias of it.
     CountPieces {
@@ -350,6 +357,8 @@ pub(super) fn operation<'a>(
     origin: &Origin,
     values: bool,
     layouts: &Layouts<'_>,
+    // The text and separator whose pieces this step joins.
+    split: Option<[usize; 2]>,
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation<'a>>, ExecutionFailure> {
@@ -490,6 +499,14 @@ pub(super) fn operation<'a>(
             (TextOp::SplitLiteral, [Some(separator), None]) if values && *input == Kind::String => {
                 Some(Operation::Split {
                     callee: declare(Helper::Split, module, contracts)?,
+                    separator,
+                    refused: refused(module)?,
+                })
+            }
+            (TextOp::JoinLiteral, [Some(separator), None]) if values && let Some(split) = split => {
+                Some(Operation::Replace {
+                    callee: declare(Helper::Replace, module, contracts)?,
+                    split,
                     separator,
                     refused: refused(module)?,
                 })

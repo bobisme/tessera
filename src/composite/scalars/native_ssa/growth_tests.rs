@@ -981,6 +981,98 @@ main(n) : Int → Int ← fold((sum, k) ↦ sum + turn({value}, k), 0, seq.range
     }
 }
 
+/// Rows that nothing reads again are sorted and reversed without a copy of
+/// what they hold.
+#[test]
+fn sorting_moves_rows_that_nothing_reads_again() {
+    let program = |body: &str| {
+        format!(
+            "type Row ← ⟨name: String ∥ key: Int⟩
+rows(n, long) : Int × String → Seq Row ← map(i ↦ ⟨name: f\"{{long}}{{i}}\" ∥ key: 0 - i⟩, seq.range(0, n))
+main(n) : Int → Int ←
+  all ← rows(n, iterate(s ↦ f\"{{s}}0123456789\", 100, \"\"))
+  {body}
+"
+        )
+    };
+    let copied = |body: &str, result: i64| {
+        let sizes = [100, 1_000];
+        let runs = traffic(&program(body), &sizes);
+        assert_eq!(runs[1].result, result, "{body}");
+        (runs[1].copied - runs[0].copied) / 900
+    };
+    let built = copied("all[1].key + length(all[7].name)", 1_000);
+    for (sorted, key) in [
+        ("sortBy(map(row ↦ row.key, all), all)", -998),
+        ("reverse(all)", -998),
+    ] {
+        let once = copied(
+            &format!("sorted ← {sorted}\n  sorted[1].key + length(sorted[7].name)"),
+            key + 1_003,
+        );
+        assert!(once < built + 200, "{sorted}: {built}, then {once}");
+        // The rows are read again, so the sorted ones are a copy.
+        let kept = copied(
+            &format!("sorted ← {sorted}\n  sorted[1].key + length(all[7].name)"),
+            key + 1_001,
+        );
+        assert!(kept > built + 1_000, "{sorted}: {built}, then {kept}");
+    }
+}
+
+/// Texts are joined with one copy of each, also when the first is only lent.
+#[test]
+fn joining_texts_copies_each_once() {
+    let program = |joined: &str| {
+        format!(
+            "part(all, at) : String × Int → String ←
+  match text.sliceBytes(all, at, at + 100)
+    Ok(found) → found
+    Err(_) → \"\"
+main(n) : Int → Int ←
+  all ← iterate(s ↦ f\"{{s}}ab\", 100, \"\")
+  iterate(sum ↦ turn(all, sum), n, 0)
+turn(all, sum) : String × Int → Int ←
+  at ← quotient(sum, 1000000000000)
+  sum + length({joined})
+"
+        )
+    };
+    for (joined, length) in [
+        ("f\"{part(all, at)}!\"", 101),
+        ("f\"{part(all, at)}{part(all, at + 1)}\"", 200),
+        ("f\"<{part(all, at)}>\"", 102),
+    ] {
+        let sizes = [100, 1_000];
+        let runs = traffic(&program(joined), &sizes);
+        for (&n, run) in sizes.iter().zip(&runs) {
+            assert_eq!(run.result, length * n, "{joined}");
+        }
+        let copied = (runs[1].copied - runs[0].copied) / 900;
+        // The fixture counts the text before an extension as moved.
+        assert!(copied <= 3 * length as usize, "{joined}: {runs:?}");
+        let allocated = (runs[1].allocated - runs[0].allocated) / 900;
+        assert!(allocated <= 3 * length as usize, "{joined}: {runs:?}");
+    }
+}
+
+/// Joining the pieces of a split makes the new text alone. A list of 1,000
+/// pieces would allocate 16 bytes for each.
+#[test]
+fn replacing_text_does_not_build_the_pieces() {
+    let replace = "main(n) : Int → Int ←
+  source ← iterate(s ↦ f\"{s}ab\", 1000, \"\")
+  iterate(sum ↦ sum + length(text.replaceAll(source, if sum < 0 then \"b\" else \"a\", \"c\")), n, 0)
+";
+    let sizes = [100, 1_000];
+    let runs = traffic(replace, &sizes);
+    for (&n, run) in sizes.iter().zip(&runs) {
+        assert_eq!(run.result, 2_000 * n);
+    }
+    let each = (runs[1].allocated - runs[0].allocated) / 900;
+    assert!((2_000..4_000).contains(&each), "{runs:?}");
+}
+
 /// A part of a text is lent, although a later match reads the value that holds
 /// the text.
 #[test]
