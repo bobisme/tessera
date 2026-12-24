@@ -84,7 +84,7 @@ syntax match tesGlyph /[∏↑⍖⍏⊕⧻]/
 " Operators. `?` after an expression propagates an Err.
 syntax match tesPipe /→/
 syntax match tesOperator /[×÷*\/@+=≠²≥≤∈<>|-]/
-syntax match tesOperator /\.\./
+syntax match tesOperator /\.\.[<=]\?/
 syntax match tesOperator /⇒/
 syntax match tesPropagate /\k\@<=?\|)\@<=?/
 

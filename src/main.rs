@@ -2658,7 +2658,7 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
         && *f == "-"
     {
         let text = io::read_to_string(io::stdin()).map_err(|e| format!("-: {e}"))?;
-        let formatted = tessera::format::format(&text).map_err(|e| format!("-: {e}"))?;
+        let formatted = tessera::format::format_file(&text).map_err(|e| format!("-: {e}"))?;
         if check {
             return Ok(if formatted == text {
                 ExitCode::SUCCESS
@@ -2676,7 +2676,7 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
     let mut differs = false;
     for path in files {
         let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        let formatted = tessera::format::format(&text).map_err(|e| format!("{path}: {e}"))?;
+        let formatted = tessera::format::format_file(&text).map_err(|e| format!("{path}: {e}"))?;
         if formatted == text {
             continue;
         }

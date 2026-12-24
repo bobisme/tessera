@@ -220,7 +220,7 @@ contexts:
       scope: punctuation.section.record.tessera
     - match: '(?<=[\p{L}\p{N}_)\]])\?'
       scope: keyword.operator.propagate.tessera
-    - match: '\.\.|[×÷*/@+=≠²≥≤∈<>|-]'
+    - match: '\.\.[<=]?|[×÷*/@+=≠²≥≤∈<>|-]'
       scope: keyword.operator.tessera
 
   names:

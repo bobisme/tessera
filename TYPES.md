@@ -271,6 +271,9 @@ update replaces, or an operation on sequences such as `seq.append`. So
 `seq.append(rows, [row])` and `if done then Stop([x]) else Continue(xs)` need no
 annotation. The table applies when none of these decides.
 
+`a..<b` and `a..=b` are a `Seq Int`, and a list with `..xs` in it is a `Seq`.
+See [ranges and lists](GUIDE.md#write-ranges-and-build-lists).
+
 The state of a loop can start with a literal too. If a step changes the length
 of a list in it, the literal is a `Seq`; otherwise it is a `Vec` that keeps its
 length. `[]` and `None()` in a starting state take their type from the step:
@@ -959,7 +962,7 @@ binders in one pattern are errors. Arm results must have a common type.
 
 Patterns include nominal constructors, `true` and `false`, `()`, tuples,
 ordered records, integer literals and inclusive integer ranges such as
-`0..255`. They also include text such as `"--by"`, runes such as `'_'`,
+`0..255`. In patterns and types `..` includes the end. They also include text such as `"--by"`, runes such as `'_'`,
 inclusive rune ranges such as `'a'..'z'`, and lists:
 
 ```tessera

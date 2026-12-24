@@ -70,8 +70,8 @@ with the expected column. A `requires` outside `spec` is invalid.
 
 Tightest first: field/index/call, postfix `²` and propagation `?`, unary
 application to one atom with postfixes, prefix minus, multiplication
-(`×`, `*`, `@`, `÷`, `/`), addition/subtraction, comparisons, short-circuit
-Boolean operators, pipeline. Binary arithmetic and pipelines associate
+(`×`, `*`, `@`, `÷`, `/`), addition/subtraction, ranges (`a..<b`, `a..=b`),
+comparisons, short-circuit Boolean operators, pipeline. Binary arithmetic and pipelines associate
 left. Comparison chains evaluate each operand once, stopping on false.
 `sum xs² + b → sqrt` means `sqrt(sum(xs²) + b)`. Write nested calls
 with parentheses. Lambda bodies extend to the enclosing delimiter.

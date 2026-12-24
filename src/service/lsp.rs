@@ -1117,7 +1117,7 @@ impl Server {
             }
             "textDocument/formatting" if !notification => {
                 let doc = self.document(text(item, "uri")?)?;
-                let Ok(formatted) = tessera::format::format(&doc.source) else {
+                let Ok(formatted) = tessera::format::format_file(&doc.source) else {
                     return Ok(json!([]));
                 };
                 if formatted == doc.source {

@@ -227,3 +227,26 @@ fn if_arms_are_expressions_or_suites() {
         );
     }
 }
+
+#[test]
+fn ranges_and_spreads_are_nodes() {
+    let tree = clean("f(xs, n) ←\n  0..<n + 1 → g\n    → h");
+    let shape_of = |tree: &Tree<'_>| shape(tree, tree.root);
+    let text = shape_of(&tree);
+    assert!(text.contains("(Range 0 ..< (Add n + 1))"), "{text}");
+    let tree = clean("f(xs, n) ← [1, ..xs, ..-1..=n]");
+    let text = shape_of(&tree);
+    assert!(text.contains("(Spread .. xs)"), "{text}");
+    assert!(
+        text.contains("(Spread .. (Range (Negate - 1) ..= n))"),
+        "{text}"
+    );
+    // An operator at the end or the start of a line joins two lines.
+    let one = shape_of(&clean("f(n) ←\n  x ← 0..<n + 1\n  x"));
+    for lines in [
+        "f(n) ←\n  x ← 0..<n +\n    1\n  x",
+        "f(n) ←\n  x ← 0\n    ..<n\n    + 1\n  x",
+    ] {
+        assert_eq!(shape_of(&clean(lines)), one);
+    }
+}

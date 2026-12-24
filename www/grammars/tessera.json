@@ -23,7 +23,7 @@
       "match": "\\b(?:sum|product|length|reverse|positive|sort|frequencies|take|keysByCount|selectRank|einsum|grad|attention|softmax|layerNorm|map|fold|scan|readText|expectFailure|count)\\b"
     },
     { "name": "support.function.glyph.tessera", "match": "[∑∏↑⍖⍏⊕⧻]" },
-    { "name": "keyword.operator.tessera", "match": "←|→|↦|⇒|\\.\\.|[×÷*/+=≠²≥≤∧∨∈<>|@?-]" },
+    { "name": "keyword.operator.tessera", "match": "←|→|↦|⇒|\\.\\.[<=]?|[×÷*/+=≠²≥≤∧∨∈<>|@?-]" },
     { "name": "punctuation.tessera", "match": "[⟨⟩∥(){}\\[\\],:.]" }
   ]
 }

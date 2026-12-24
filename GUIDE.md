@@ -3134,11 +3134,30 @@ steps or effects can reveal its value. Wrapping a `Secret` state in
 `Continue` or `Stop` preserves its classification; `foldWhile` cannot
 branch on a classified transition.
 
+### Write ranges and build lists
+
+`a..<b` is the `Seq Int` from `a` up to but not including `b`, and `a..=b`
+includes `b`. Both are empty if the end lies before the start. The ends can be
+any `Int` expressions: `1..=n + 1` ends at `n + 1`, and
+`0..<n → map(i ↦ i × 2)` maps the whole range. Plain `a..b` is an error in an
+expression, because languages disagree on whether it includes `b`.
+
+In a list, `..xs` inserts the items of a sequence, any number of times and at
+any place:
+
+```tessera
+main(xs: Seq Int) → Seq Int ← [0, ..xs, ..1..=3, 9]
+```
+
+For `[5]` this gives `[0, 5, 1, 2, 3, 9]`. Neither form needs an import. They
+have the same results, cost and failures as `range` and `append` in `std.seq`,
+which also work as function values.
+
 ### Transform sequences and ordered collections
 
 `reverse(xs)` and `sort(xs)` are built in and accept a `Seq` or a `Vec`. A list
 literal becomes a `Seq` where the other branch of an `if` or `match` is one, so
-`seq.append(xs, [1])` works.
+`seq.append(xs, [1])` and `[..xs, 1]` work.
 
 Import `std.seq` for strict sequence transforms. Indexes start at zero.
 Callbacks run in the documented order and stop at the first checked
@@ -3175,9 +3194,9 @@ failure.
 | `update(index, mapper, xs)` / `removeAt(index, xs)` | A new sequence with one item changed or left out, or `None` for an invalid offset. |
 | `enumerate(xs)` / `unzip(pairs)` | Pairs of offset and item; a pair of sequences from pairs. |
 | `repeat(count, item)` | `count` copies of an item. |
-| `range(start, end)` | The Ints from `start` up to but not including `end`. |
+| `range(start, end)` | The Ints from `start` up to but not including `end`, like `start..<end`. |
 | `concat(parts)` | Joins `Seq (Seq T)` or `Seq Bytes` in outer then inner order, dropping empty parts. |
-| `append(left, right)` | Joins two sequences, left before right. |
+| `append(left, right)` | Joins two sequences, left before right, like `[..left, ..right]`. |
 
 Both width helpers return `Err(width)` for zero or negative widths,
 including on empty input. With a valid width both give `Ok([])` on empty
@@ -6129,7 +6148,9 @@ tessera fmt --check src.tes                  # list files that differ, exit 1
 tessera fmt - < src.tes                      # stdin to stdout
 ```
 
-The formatter changes whitespace only. It puts single spaces around `←`, `→` and binary operators and after commas. Brackets, indexing, `einsum` subscripts, `∑i,j` index lists, `↑3`, `⊕⧻`, `²` and field access stay tight. Local bindings get two spaces of indentation, plus two more for each bracket still open from an earlier line. A record that spans lines is written `⟨ a: …` through `… ⟩`; a one-line record stays tight. Whether a name and its opening parenthesis are separated (`sum (x²)` or `abs(x)`) is kept as written. Trailing comments on consecutive lines align, and runs of blank lines collapse to one.
+If a function or a test uses a name that it neither defines nor imports, and exactly one module of the standard library exports it, the formatter adds the name to a `use` line: to the line for that module if there is one, otherwise to a new line after the other imports. A name that several modules export, such as `append`, is left to you. `--check` lists such a file as different. `run`, `check` and `test` still refuse it.
+
+Otherwise the formatter changes whitespace only. It puts single spaces around `←`, `→` and binary operators and after commas. Ranges, brackets, indexing, `einsum` subscripts, `∑i,j` index lists, `↑3`, `⊕⧻`, `²` and field access stay tight. Local bindings get two spaces of indentation, plus two more for each bracket still open from an earlier line. A record that spans lines is written `⟨ a: …` through `… ⟩`; a one-line record stays tight. Whether a name and its opening parenthesis are separated (`sum (x²)` or `abs(x)`) is kept as written. Trailing comments on consecutive lines align, and runs of blank lines collapse to one.
 
 Contract clauses are only trimmed, with runs of blanks collapsed, because several contract readers compare words. The formatter checks that tokens stay on their original code lines, the syntax tree and documentation attachments are equivalent, and a second pass produces identical bytes. For older executable forms outside the shared tree's grammar, it checks the result with the legacy readers as well. If it cannot verify a rewrite, `tessera fmt` reports an error and leaves that file unchanged; editor formatting returns no edits.
 

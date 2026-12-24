@@ -31,6 +31,8 @@ pub enum NodeKind {
     Group,
     Tuple,
     List,
+    /// `..xs` in a list, which inserts the items of `xs`.
+    Spread,
     Record,
     RecordUpdate,
     Field,
@@ -43,6 +45,8 @@ pub enum NodeKind {
     Negate,
     Multiply,
     Add,
+    /// `a..<b` or `a..=b`.
+    Range,
     Compare,
     And,
     Or,
@@ -230,7 +234,17 @@ pub fn parse(text: &str) -> Tree<'_> {
     parse_scanned(text, source::scan(text))
 }
 
+/// Parse a definition whose body can have the statements of a test, such as
+/// `assert x`, and the clauses of a contract.
+pub(crate) fn parse_clauses(text: &str) -> Tree<'_> {
+    parse_with(text, source::scan(text), true)
+}
+
 pub(crate) fn parse_scanned(text: &str, scan: source::Scan) -> Tree<'_> {
+    parse_with(text, scan, false)
+}
+
+fn parse_with(text: &str, scan: source::Scan, clauses: bool) -> Tree<'_> {
     let (trivia, tokens): (Vec<_>, Vec<_>) = scan
         .tokens
         .into_iter()
@@ -250,6 +264,7 @@ pub(crate) fn parse_scanned(text: &str, scan: source::Scan) -> Tree<'_> {
         tokens: compound_symbols(text, tokens),
         pos: 0,
         end: 0,
+        clauses,
     };
     parser.file();
     parser.attach_docs();
@@ -301,7 +316,15 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
     end: usize,
+    /// Allow `assert`, `requires` and `ensures` before a statement.
+    clauses: bool,
 }
+
+/// Why `a..b` is not an expression. Languages disagree on whether it has `b`.
+pub(crate) const PLAIN_RANGE: &str = "'..' does not say whether the end is included; write a..<b to leave it out or a..=b to include it";
+/// Why `..xs` is not an expression of its own.
+pub(crate) const LONE_SPREAD: &str =
+    "'..' inserts the items of a sequence only inside a list, as in [..xs, x]";
 
 type Parsed = Result<NodeId, Problem>;
 
@@ -850,6 +873,9 @@ impl Parser<'_> {
                 statements.push(self.recover(problem, line.start, line.end));
                 continue;
             }
+            if self.clauses && matches!(self.peek(), "assert" | "requires" | "ensures") {
+                self.pos += 1;
+            }
             let statement = match self.peek() {
                 "requires" | "ensures" => {
                     let problem = self.error("contract clauses must be inside a 'spec' block");
@@ -916,8 +942,8 @@ impl Parser<'_> {
         let reported = self.tree.problems.len();
         let conditional = self.peek() == "if";
         if !conditional {
-            self.continue_lines(lines, index, |line, first| {
-                first == "→" && line.indent > indent
+            self.continue_lines(lines, index, |line, last, first| {
+                joins(line, last, first, indent)
                     || matches!(first, "then" | "else") && line.indent >= keyword
             });
         }
@@ -974,12 +1000,13 @@ impl Parser<'_> {
         &mut self,
         lines: &[Line],
         index: &mut usize,
-        continues: impl Fn(Line, &str) -> bool,
+        continues: impl Fn(Line, &str, &str) -> bool,
     ) {
         let mut pipe_indent = None;
         while let Some(&line) = lines.get(*index) {
             let first = self.first(line);
-            if !continues(line, first) {
+            let last = line.start.checked_sub(1).map_or("", |i| self.word(i));
+            if !continues(line, last, first) {
                 break;
             }
             if first == "→" {
@@ -1056,8 +1083,8 @@ impl Parser<'_> {
     }
 
     fn pipeline_lines(&mut self, lines: &[Line], index: &mut usize, indent: usize) {
-        self.continue_lines(lines, index, |line, first| {
-            first == "→" && line.indent > indent
+        self.continue_lines(lines, index, |line, last, first| {
+            joins(line, last, first, indent)
         });
     }
 
@@ -1426,6 +1453,8 @@ impl Parser<'_> {
             NodeKind::Wildcard
         } else if matches!(self.peek(), "requires" | "ensures") {
             return Err(self.error("contract clauses must be inside a 'spec' block"));
+        } else if self.peek() == ".." {
+            return Err(self.error(LONE_SPREAD));
         } else if self.peek() == "?" {
             return Err(self.error("'?' is a whole body hole or postfix propagation"));
         } else {
@@ -1487,7 +1516,7 @@ impl Parser<'_> {
             self.branch(NodeKind::Lambda, vec![parameters, arrow, body])
         } else if self.peek() == "-" {
             let minus = self.leaf();
-            let operand = self.expr(7, depth + 1)?;
+            let operand = self.expr(8, depth + 1)?;
             self.branch(NodeKind::Negate, vec![minus, operand])
         } else {
             let callee = self.postfixed(depth)?;
@@ -1510,8 +1539,24 @@ impl Parser<'_> {
                 }
             }
             lhs = self.branch(kind, operands);
+            if kind == NodeKind::Range && matches!(self.peek(), "..<" | "..=") {
+                return Err(self.error("a range has one start and one end"));
+            }
+        }
+        if self.peek() == ".." {
+            return Err(self.error(PLAIN_RANGE));
         }
         Ok(lhs)
+    }
+
+    /// An item of a list, or `..xs` for all the items of `xs`.
+    fn list_item(&mut self, depth: usize) -> Parsed {
+        if self.peek() != ".." {
+            return self.expr(0, depth);
+        }
+        let dots = self.leaf();
+        let items = self.expr(0, depth)?;
+        Ok(self.branch(NodeKind::Spread, vec![dots, items]))
     }
 
     /// `_` takes an argument that the body does not use, and `(a, b)` takes a
@@ -1592,7 +1637,7 @@ impl Parser<'_> {
             }
             "then" | "else" => return Err(self.error("expected an expression")),
             "(" => self.parenthesized(|p| p.expr(0, depth + 1))?,
-            "[" => self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?,
+            "[" => self.delimited(NodeKind::List, |p| p.list_item(depth + 1))?,
             "⟨" => {
                 let record = self.record_expression(depth)?;
                 if glyph(self.peek()) {
@@ -1666,6 +1711,13 @@ fn glyph(word: &str) -> bool {
     matches!(word, "∏" | "↑" | "⍖" | "⍏" | "⊕")
 }
 
+/// Whether a line continues the expression that ends with the token `last`: it
+/// starts with an operator, or an operator ends the line above.
+fn joins(line: Line, last: &str, first: &str, indent: usize) -> bool {
+    line.indent > indent && (first == "." || infix(first).is_some())
+        || line.indent >= indent && last != "→" && infix(last).is_some()
+}
+
 pub(crate) fn infix(word: &str) -> Option<(u8, NodeKind)> {
     Some(match word {
         "→" => (1, NodeKind::Pipeline),
@@ -1674,8 +1726,9 @@ pub(crate) fn infix(word: &str) -> Option<(u8, NodeKind)> {
         "=" | "==" | "≠" | "!=" | "<" | ">" | "≤" | ">=" | "≥" | "<=" | "∈" => {
             (4, NodeKind::Compare)
         }
-        "+" | "-" => (5, NodeKind::Add),
-        "×" | "*" | "@" | "÷" | "/" => (6, NodeKind::Multiply),
+        "..<" | "..=" => (5, NodeKind::Range),
+        "+" | "-" => (6, NodeKind::Add),
+        "×" | "*" | "@" | "÷" | "/" => (7, NodeKind::Multiply),
         _ => return None,
     })
 }

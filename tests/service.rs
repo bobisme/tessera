@@ -1566,6 +1566,27 @@ fn editor_navigates_and_renames_names() {
 }
 
 #[test]
+fn editor_formatting_adds_missing_imports() {
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let uri = "file:///imports.tes";
+    let source = "main(n: Int) → Seq Int ← range(0, n)\n";
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    c.read();
+    let edits = c.call(
+        "textDocument/formatting",
+        json!({"textDocument":{"uri":uri}}),
+    );
+    let text = edits[0]["newText"].as_str().unwrap();
+    assert!(text.starts_with("use std.seq (range)\n\n"), "{edits}");
+    c.finish();
+}
+
+#[test]
 fn editor_recovers_ranges_after_an_incomplete_expression() {
     let mut c = Client::start("lsp", false);
     c.call("initialize", json!({"capabilities":{}}));

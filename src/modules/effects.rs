@@ -1052,7 +1052,12 @@ impl Analysis<'_> {
                     self.primitive("negate", &at, None);
                 }
                 for &child in children {
-                    if syntax.nodes[child].kind == Token {
+                    if let Some((target, site)) = syntax.sites.get(&syntax.nodes[child].span.start)
+                        && syntax.nodes[child].kind == Token
+                    {
+                        // A range or `..xs` calls the standard library.
+                        self.include(target, &[], site, None);
+                    } else if syntax.nodes[child].kind == Token {
                         self.primitive(syntax.text(child), &self.fragment(child), None);
                     } else {
                         self.expression(child, locals, None);

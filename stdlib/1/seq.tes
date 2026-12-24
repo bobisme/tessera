@@ -6,6 +6,9 @@ pub concat(parts) ← concatSeq(parts)
 ## Append the right sequence to the left.
 pub append(left, right) ← concat(two(left, right))
 
+# What [..items] means. Lists with more parts use append.
+copied(items) ← concat(singleton(items))
+
 ## Use a zero-based offset. Negative and out-of-range offsets return None.
 pub get(index, items) ←
   if index < 0 or index ≥ length(items) then None() else Some(items[index])
@@ -148,6 +151,11 @@ pub dropWhile(predicate, items) ← slice(countWhile(predicate, items), length(i
 ## The whole numbers from `start` up to but not including `end`.
 pub range(start: Int, end: Int) → Seq Int ←
   map(offset ↦ start + offset, offsets(if end > start then end - start else 0))
+
+# What start..=end means. Adding one to `end` instead would overflow at the
+# largest Int.
+rangeThrough(start: Int, end: Int) → Seq Int ←
+  map(offset ↦ start + offset, offsets(if end ≥ start then end - start + 1 else 0))
 
 # Doubling copies each offset about twice; adding them one by one would copy
 # the whole list each time. 63 steps are enough for any length.

@@ -482,6 +482,8 @@ impl Check<'_> {
                 None => V::Unknown,
             },
             NodeKind::Tuple => V::Tuple(self.all(source, source.expressions(id), env)?),
+            // The items of the sequence, which join those around it.
+            NodeKind::Spread => inside(&self.expression(source, children[1], env)?),
             NodeKind::List => {
                 let items = self.all(source, source.expressions(id), env)?;
                 let same = |items: &[V]| items.len() < 2 || !items.iter().any(|v| self.reaches(v));

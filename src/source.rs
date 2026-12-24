@@ -87,7 +87,7 @@ pub struct Scan {
 }
 
 /// Symbols made of more than one character, tried before single characters.
-const COMPOUND: &[&str] = &[".."];
+const COMPOUND: &[&str] = &["..<", "..=", ".."];
 
 /// Unicode Bidi_Control scalars must be escaped, even inside literals.
 fn bidi(c: char) -> bool {

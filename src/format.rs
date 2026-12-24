@@ -1,10 +1,12 @@
 //! Canonical layout for Tessera source.
 //!
-//! The formatter changes whitespace only. It never adds, removes or reorders
+//! [`format`] changes whitespace only. It never adds, removes or reorders
 //! a token, never moves a token to another line, and never changes whether a
 //! line containing `←` starts in column one (that decides whether the line is
 //! a definition or a local binding). It checks all of this on its own output
 //! and refuses to return text that differs from the input in any other way.
+//!
+//! [`format_file`] also adds missing imports from the standard library first.
 //!
 //! Program lines get canonical spacing and indentation. Contract clauses
 //! (`requires …`, `ensures …`) are read by several word-oriented parsers, so
@@ -186,7 +188,16 @@ fn delimiter_depth(mut depth: usize, tokens: &[(&str, bool)]) -> usize {
     depth
 }
 
-/// Format a whole file, returning an error if the rewrite cannot be verified.
+/// Format a file as `tessera fmt` and an editor do: add the imports it needs
+/// from the standard library, then lay it out.
+pub fn format_file(source: &str) -> Result<String, String> {
+    match crate::modules::imports::add_missing(source) {
+        Some(imported) => format(&imported),
+        None => format(source),
+    }
+}
+
+/// Lay out a whole file, returning an error if the rewrite cannot be verified.
 pub fn format(source: &str) -> Result<String, String> {
     let scanned = crate::source::scan(source);
     crate::source::check(&scanned)?;
@@ -450,6 +461,11 @@ fn space(
         {
             false
         } else if unary_prev {
+            false
+        } else if matches!(t, "..<" | "..=") || matches!(a, "..<" | "..=") {
+            false
+        } else if a == ".." && (k == 1 || matches!(tokens[k - 2].0, "[" | "," | "(")) {
+            // `..xs` in a list. A rune range has an operand before its dots.
             false
         } else if a == "⊕" && t == "⧻" {
             false

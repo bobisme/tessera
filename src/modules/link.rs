@@ -2,7 +2,8 @@
 //! Replace only resolved references, never parameters, fields or comments.
 use super::variants::LinkedTypes;
 use super::{
-    Definition, EffectBindings, EffectGrants, Fragment, HostOp, Project, Reference, Target, stdlib,
+    Definition, EffectBindings, EffectGrants, Fragment, HostOp, Project, Reference, Target, forms,
+    stdlib,
 };
 use crate::composite::evaluator::{Evaluator, Refusal};
 use crate::composite::scalars::{self, TypeNames, recursion::Function};
@@ -625,18 +626,11 @@ impl Linked {
         let mut text = " ".repeat(indent);
         let mut cursor = 0;
         let mut rewritten = vec![];
-        let mut relevant: Vec<_> = refs
-            .iter()
-            .filter(|r| {
-                r.site.line == part.line && r.site.start >= part.start && r.site.end <= part.end
-            })
-            .collect();
-        relevant.sort_by_key(|r| r.site.start);
-        for r in relevant {
-            let original = r.site.start..r.site.end;
+        for edit in forms::edits(refs, part, name_for) {
+            let original = edit.start..edit.end;
             text.push_str(&part.text[cursor..original.start - part.start]);
             let start = text.len();
-            text.push_str(name_for(&r.target));
+            text.push_str(&edit.text);
             rewritten.push((start..text.len(), original.clone()));
             cursor = original.end - part.start;
         }

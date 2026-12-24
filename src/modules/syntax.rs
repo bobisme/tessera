@@ -17,6 +17,10 @@ pub fn has_interface(text: &str) -> bool {
     if text.lines().any(|line| separate_signature(line).is_some()) {
         return true;
     }
+    // Only the linker turns ranges and `[..xs]` into calls.
+    if super::forms::used(text) {
+        return true;
+    }
     if scan
         .tokens
         .chunk_by(|a, b| a.line == b.line)

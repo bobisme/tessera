@@ -443,16 +443,20 @@ impl Project {
             row,
         };
         if matches!(test.id, TestDeclarationId::Table(_)) {
-            let mut target = self.doc_references(&consumer, std::slice::from_ref(&test.header))?;
+            let mut target =
+                self.doc_references(&consumer, std::slice::from_ref(&test.header), false)?;
             // Usage rows describe a public member of this consumer interface.
             let Some(reference) = target.pop().filter(|r| r.site.end == test.header.end) else {
                 return Err((test.header.line + 1, Diagnostic::Structure));
             };
             for row in &test.rows {
                 let mut references =
-                    self.doc_references(&consumer, std::slice::from_ref(&row.arguments))?;
-                references
-                    .extend(self.doc_references(&consumer, std::slice::from_ref(&row.expected))?);
+                    self.doc_references(&consumer, std::slice::from_ref(&row.arguments), true)?;
+                references.extend(self.doc_references(
+                    &consumer,
+                    std::slice::from_ref(&row.expected),
+                    true,
+                )?);
                 cases.push(TestCase {
                     id: case_id(Some(row.id.clone())),
                     file: file.to_owned(),
@@ -467,7 +471,7 @@ impl Project {
                 file: file.to_owned(),
                 site: test.header.clone(),
                 target: None,
-                references: self.doc_references(&consumer, &test.body)?,
+                references: self.doc_references(&consumer, &test.body, false)?,
             });
         }
         consumer.module.tests = tests;
@@ -484,11 +488,17 @@ impl Project {
     }
 
     fn doc_references(
-        &self,
+        &mut self,
         consumer: &super::resolve::Resolved,
         fragments: &[Fragment],
+        arguments: bool,
     ) -> Result<Vec<super::Reference>, (usize, Diagnostic)> {
-        let mut references = Vec::new();
+        let mut references = super::forms::of_parts(fragments, arguments)
+            .map_err(|(at, _)| (at.line + 1, Diagnostic::Syntax))?;
+        if !references.is_empty() {
+            self.load_forms(Path::new(CONSUMER), &mut vec![])
+                .map_err(|_| (0, Diagnostic::Import))?;
+        }
         for path in crate::names::test_references(fragments) {
             let reference = self.value_reference(consumer, &path).map_err(|error| {
                 (

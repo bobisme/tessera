@@ -8,7 +8,7 @@ const TOKENS = [
   ["number", /\b(?:true|false|asc|desc|upper|lower|Some|None|Ok|Err)\b/y],
   ["builtin", /\b(?:sum|product|length|reverse|positive|sort|frequencies|take|keysByCount|selectRank|windowSum|lagDiff|scanSum|rowSum|abs|sign|sqrt|count|map|fold)\b|[∑∏↑⍖⍏⊕⧻]/y],
   ["string", /\b\p{Lu}[\p{L}\p{N}_]*/uy],
-  ["operator", /[←→↦⇒×÷*/+=≠²≥≤∈<>|?-]/y],
+  ["operator", /\.\.[<=]?|[←→↦⇒×÷*/+=≠²≥≤∈<>|?-]/y],
   ["", /[\p{L}_][\p{L}\p{N}_]*|\s+|[^]/uy],
 ];
 

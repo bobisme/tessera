@@ -1,6 +1,6 @@
 use super::{
     Fragment, Import, Module, PRELUDE, Selection, TestCase, TestCaseId, TestDeclarationId,
-    Workspace, native, package::source_file, stdlib, syntax::parse_production,
+    Workspace, forms, native, package::source_file, stdlib, syntax::parse_production,
 };
 use serde::Serialize;
 use std::{
@@ -95,6 +95,10 @@ fn shadowing(symbols: &[crate::names::Symbol]) -> Vec<Warning> {
 pub struct Reference {
     pub site: Fragment,
     pub target: Target,
+    /// How to write a range or a list with `..xs` as a call of the target.
+    /// Otherwise the name of the target replaces the site.
+    #[serde(skip)]
+    pub(super) edits: Vec<super::forms::Edit>,
 }
 
 pub(super) struct ReferenceError {
@@ -632,11 +636,12 @@ impl Project {
                     }
                     let target = reference.map(|r| r.target);
                     for row in &test.rows {
-                        let mut refs =
-                            project.test_references(&file, std::slice::from_ref(&row.arguments))?;
-                        refs.extend(
-                            project.test_references(&file, std::slice::from_ref(&row.expected))?,
-                        );
+                        let mut refs = vec![];
+                        for part in [&row.arguments, &row.expected] {
+                            let part = std::slice::from_ref(part);
+                            refs.extend(project.test_references(&file, part)?);
+                            refs.extend(project.test_forms(&file, part, true)?);
+                        }
                         cases.push(TestCase {
                             id: case_id(Some(row.id.clone())),
                             file: file.clone(),
@@ -651,12 +656,14 @@ impl Project {
                     } else {
                         &mut cases
                     };
+                    let mut references = project.test_references(&file, &test.body)?;
+                    references.extend(project.test_forms(&file, &test.body, false)?);
                     list.push(TestCase {
                         id: case_id(None),
                         file: file.clone(),
                         site: test.header.clone(),
                         target: None,
-                        references: project.test_references(&file, &test.body)?,
+                        references,
                     });
                 }
             }
@@ -777,6 +784,42 @@ impl Project {
             .map_err(Into::into)
     }
 
+    /// The ranges and lists with `..xs` in a test, with their definitions loaded.
+    fn test_forms(
+        &mut self,
+        file: &Path,
+        parts: &[Fragment],
+        arguments: bool,
+    ) -> Result<Vec<Reference>, String> {
+        let forms = forms::of_parts(parts, arguments)
+            .map_err(|(at, why)| format!("{}: {why}", location(file, &at)))?;
+        if !forms.is_empty() {
+            self.load_forms(file, &mut vec![])?;
+        }
+        Ok(forms)
+    }
+
+    /// Load the definitions that ranges and lists with `..xs` call.
+    pub(super) fn load_forms(
+        &mut self,
+        file: &Path,
+        stack: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
+        let std = stdlib::root();
+        if file == forms::module() {
+            return Ok(());
+        }
+        self.workspace
+            .packages
+            .entry(std.to_owned())
+            .or_insert_with(stdlib::package);
+        // As for an import, any use of the library counts as a use of it all.
+        if !file.starts_with(std) {
+            self.visit(std, &std.join("lib.tes"), false, stack)?;
+        }
+        self.visit(std, &forms::module(), false, stack)
+    }
+
     pub(super) fn resolve_reference(
         &self,
         resolved: &Resolved,
@@ -828,6 +871,7 @@ impl Project {
         Ok(Some(Reference {
             site,
             target: target.clone(),
+            edits: vec![],
         }))
     }
 
@@ -958,6 +1002,16 @@ impl Project {
                 resolved.bind(&site, public, binding)?;
             }
         }
+        let refused = |(at, why)| format!("{}: {why}", location(file, &at));
+        let mut forms = forms::of_tree(&names.tree).map_err(refused)?;
+        let clauses = resolved.module.definitions.iter().flat_map(|d| &d.clauses);
+        for clause in clauses {
+            let clause = std::slice::from_ref(clause);
+            forms.extend(forms::of_parts(clause, false).map_err(refused)?);
+        }
+        if !forms.is_empty() {
+            self.load_forms(file, stack)?;
+        }
         for def in &resolved.module.definitions {
             let calls = self.predicate_calls(&resolved, def)?;
             let refs = def
@@ -1032,6 +1086,10 @@ impl Project {
                     refs.push(reference);
                 }
             }
+            let parts = def.body.iter().chain(&def.clauses);
+            refs.extend(forms.extract_if(.., |form| {
+                parts.clone().any(|part| part.line == form.site.line)
+            }));
             resolved.references.insert(def.name.text.clone(), refs);
         }
         if let Err(cycle) = resolved.dependency_order() {
