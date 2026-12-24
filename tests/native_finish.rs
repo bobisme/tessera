@@ -183,6 +183,204 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
 
 const ENTROPY: &str = "main(x, t) : Matrix F32 m n × Vec F32 m → Vec F32 m ← crossEntropy(x, t)\n";
 
+/// The forms of the launcher, each with a function that only it calls.
+const FORMS: [(&str, &str); 3] = [
+    ("tessera_launcher_form_scalar_v1", "10run_scalar"),
+    ("tessera_launcher_form_arrays_v1", "6arrays3run"),
+    ("tessera_launcher_form_flat_v1", "4flat7integer"),
+];
+
+/// Functions and constants of a finished file by name.
+fn addresses(program: &[u8]) -> Vec<(String, u64)> {
+    use object::{Object, ObjectSymbol};
+    let file = object::File::parse(program).unwrap();
+    let defined = file.symbols().filter(|symbol| symbol.is_definition());
+    let named = defined.map(|s| (s.name().unwrap_or_default().to_owned(), s.address()));
+    named.collect()
+}
+
+fn address(names: &[(String, u64)], name: &str) -> u64 {
+    let found = names.iter().find(|(other, _)| other == name);
+    found.unwrap_or_else(|| panic!("no {name}")).1
+}
+
+/// The place in the file of the constant that names a form, and its address.
+fn parts(program: &[u8]) -> (usize, u64) {
+    use object::{Object, ObjectSegment};
+    let at = address(&addresses(program), "tessera_launcher_parts_v1");
+    let file = object::File::parse(program).unwrap();
+    let mut segments = file.segments();
+    let segment = segments.find(|s| (s.address()..s.address() + s.size()).contains(&at));
+    let segment = segment.unwrap();
+    let place = segment.file_range().0 + at - segment.address();
+    (place as usize, at)
+}
+
+fn execute(program: &Path, args: &[&str], input: &str) -> Output {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A program that refuses to start does not read its input.
+    child.stdin.take().unwrap().write_all(input.as_bytes()).ok();
+    child.wait_with_output().unwrap()
+}
+
+/// Every kind of program and launcher: the finished file names the form that
+/// it needs, and a real linker leaves the other two out (bn-2ze29).
+#[test]
+fn programs_carry_only_the_form_that_they_name() {
+    let package = Package::new();
+    let text = "main(xs) : Seq String → Seq String ← map(x ↦ f\"{x}.\", xs)\n";
+    let print = "use std.io (printOrFail as print)\nmain(n) : Int → Int ←\n  _ ← print(f\"n is {n}\")\n  n\n";
+    let contract = "f(n) : Int → Int\n  spec\n    requires n > 0\n    ensures result > 2\n  ← n + 1\nmain(n) : Int → Int ← f(n)\n";
+    let array = "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n";
+    // Array entries with a contract have no native build.
+    let items = "f(xs) : Seq Int → Int\n  spec\n    requires length(xs) > 0\n  ← xs[0]\nmain(xs) : Seq Int → Int ← f(xs)\n";
+    let keys = "use std.random (Key, derive, uniformInt)\nmain(k) : Key → Int ← uniformInt(derive(k, \"a\"), 0, 100)\n";
+    let pair = Path::new(ROOT).join("tests/fixtures/tasks/concurrent-pair.tes");
+    let pair = fs::read_to_string(pair).unwrap();
+    let key = r#"[{"generator":"philox4x32-10/1","seed":7,"path":[]}]"#;
+    let [scalar, arrays, flat] = [0, 1, 2];
+    let (snapshots, fusion) = ("--native-snapshots", "--native-fusion");
+    let (effects, tasks) = ("--native-effects", "--native-tasks");
+    let mut linkers = vec!["system", "builtin"];
+    linkers.extend(mold().then_some("mold"));
+    for (name, source, flag, input, form) in [
+        ("scalar", FALLIBLE, "", "7", scalar),
+        ("snapshots", FALLIBLE, snapshots, "7", scalar),
+        ("contract", contract, "", "4", scalar),
+        ("contract fusion", contract, fusion, "4", scalar),
+        ("contract items", items, "", "[[4]]", flat),
+        ("arrays", array, "", "[[1,0]]", arrays),
+        ("fusion", array, fusion, "[[1,0]]", arrays),
+        ("texts", text, "", r#"[["a","é"]]"#, flat),
+        ("keys", keys, "", key, flat),
+        ("effects", print, effects, "4", flat),
+        ("tasks", &pair, tasks, "[[4,-3]]", flat),
+    ] {
+        let flags: Vec<_> = Some(flag)
+            .filter(|flag| !flag.is_empty())
+            .into_iter()
+            .collect();
+        let args: &[&str] = if flag == effects {
+            &["--stdout", "-"]
+        } else {
+            &["-"]
+        };
+        // In thousands of bytes, about a tenth above today's files.
+        let limit = match flag {
+            "--native-effects" | "--native-tasks" => 1250,
+            _ => [680, 890, 1000][form],
+        };
+        let source = package.source("program.tes", source);
+        for backend in distribution::llvm_helper::backends() {
+            let mut outputs = Vec::new();
+            for linker in &linkers {
+                let label = format!("{name} {backend} {linker}");
+                let program = package.path(&label.replace(' ', "-"));
+                let mut build = package.build(&source, &program, linker, backend);
+                success(&build.args(&flags).output().unwrap());
+                let run = execute(&program, args, input);
+                success(&run);
+                outputs.push(run.stdout);
+
+                let data = read(&program);
+                let names = addresses(&data);
+                let (place, at) = parts(&data);
+                let distance = i32::from_le_bytes(data[place..place + 4].try_into().unwrap());
+                let target = at.wrapping_add_signed(distance.into());
+                assert_eq!(target, address(&names, FORMS[form].0), "{label}");
+                if *linker == "builtin" {
+                    continue; // An image has all three.
+                }
+                for (index, (symbol, function)) in FORMS.into_iter().enumerate() {
+                    let has = |end: &str| names.iter().any(|(name, _)| name.contains(end));
+                    let expected = index == form;
+                    assert_eq!(has(symbol), expected, "{label}: {symbol}");
+                    assert_eq!(has(function), expected, "{label}: {function}");
+                }
+                assert!(data.len() < limit * 1000, "{label}: {} bytes", data.len());
+            }
+            assert!(outputs.windows(2).all(|w| w[0] == w[1]), "{name} {backend}");
+        }
+    }
+}
+
+/// A program that names no form, another one, or some other function says so
+/// and does not run it. A package without named forms is refused.
+#[test]
+fn a_form_that_does_not_fit_the_metadata_never_runs() {
+    let package = Package::new();
+    let array = "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n";
+    let text = "main(xs) : Seq String → Seq String ← map(x ↦ f\"{x}.\", xs)\n";
+    let mut linkers = vec!["system", "builtin"];
+    linkers.extend(mold().then_some("mold"));
+    for (own, (source, input)) in [(FALLIBLE, "7"), (array, "[[1,0]]"), (text, r#"[["a"]]"#)]
+        .into_iter()
+        .enumerate()
+    {
+        let source = package.source("program.tes", source);
+        for linker in &linkers {
+            let label = format!("{own}-{linker}");
+            let program = package.path(&label);
+            let build = package
+                .build(&source, &program, linker, "cranelift")
+                .output();
+            success(&build.unwrap());
+            success(&execute(&program, &["-"], input));
+            let data = read(&program);
+            let names = addresses(&data);
+            let (place, at) = parts(&data);
+            let form = address(&names, FORMS[own].0);
+            let mut targets = vec![at, form + 8, form - 1];
+            targets.push(address(&names, "main"));
+            targets.push(address(&names, "tessera_fn_0"));
+            if *linker == "builtin" {
+                let others = FORMS.iter().enumerate().filter(|&(index, _)| index != own);
+                targets.extend(others.map(|(_, form)| address(&names, form.0)));
+            }
+            for (index, target) in targets.into_iter().enumerate() {
+                let distance = (target.wrapping_sub(at) as i64) as i32;
+                let mut wrong = data.clone();
+                wrong[place..place + 4].copy_from_slice(&distance.to_le_bytes());
+                let program = package.path(&format!("{label}-{index}"));
+                fs::write(&program, wrong).unwrap();
+                fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+                let run = execute(&program, &["--json", "-"], input);
+                assert_eq!(run.status.code(), Some(1), "{label} {index}: {run:?}");
+                assert!(run.stdout.is_empty(), "{label} {index}: {run:?}");
+                let error: serde_json::Value = serde_json::from_slice(&run.stderr).unwrap();
+                assert_eq!(error["class"], "host_abort");
+                assert_eq!(
+                    error["message"],
+                    "the program does not name the launcher form that its metadata needs"
+                );
+            }
+        }
+    }
+    for name in ["runtime/runtime-manifest.json", "requirement.json"] {
+        let text = fs::read_to_string(package.path(name)).unwrap();
+        fs::write(package.path(name), text.replace("launcher-parts-v1", "zz")).unwrap();
+    }
+    let (source, output) = (package.path("program.tes"), package.path("refused"));
+    for linker in linkers {
+        let build = package
+            .build(&source, &output, linker, "cranelift")
+            .output();
+        let build = build.unwrap();
+        let error = String::from_utf8_lossy(&build.stderr);
+        assert!(!build.status.success() && !output.exists());
+        assert!(
+            error.contains("does not advertise launchers whose form a program names"),
+            "{error}"
+        );
+    }
+}
+
 /// The F32 functions of libm that a program binds, with their versions.
 fn math_imports(program: &Path) -> Vec<String> {
     let output = Command::new("nm").arg("-D").arg(program).output().unwrap();

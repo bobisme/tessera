@@ -445,6 +445,9 @@ cc kernel.o metadata.o launcher-v1.o -o application
 Append `-lm` when `kernel.o` imports `exp`, `expf`, `logf` or `hypot`. `--linker builtin` does
 the same from an image, without `cc`; see
 [the runtime package](../../notes/language/native-runtime-package.md#launcher-images).
+Pass `-Wl,--gc-sections` to leave out the
+[launcher forms](../../notes/language/native-runtime-package.md#launcher-forms)
+that the metadata object does not name.
 Use one generated module and exactly one metadata object per executable.
 The unchanged scalar `TSLAUN01` table and tail-jump shim still work with
 this launcher. `TSLAUNT1` adds a UTF-8 tag and an optional diagnostic for

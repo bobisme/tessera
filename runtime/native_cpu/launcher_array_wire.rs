@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 use super::wire::{Bounds, Cursor, Kind};
 
-pub const MAGIC: &[u8; 8] = b"TSLAUN02";
+pub use super::wire::ARRAY_MAGIC as MAGIC;
 /// Advertised by a launcher that decodes [`Action::Each`] and [`Action::Stack`].
 pub const MAPS_FEATURE: &str = "array-maps";
 /// Advertised by a launcher that knows [`ViewFactor::Entry`].

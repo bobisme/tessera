@@ -66,9 +66,10 @@ use std::{
 use wire::{Kind, MAX_METADATA_BYTES, Metadata};
 
 unsafe extern "C" {
-    // These three symbols come from the compiler-produced metadata object.
+    // These symbols come from the compiler-produced metadata object.
     static tessera_launcher_metadata_v1: u8;
     static tessera_launcher_metadata_size_v1: u64;
+    static tessera_launcher_parts_v1: i32;
     fn tessera_launcher_entry_v1(args: *const u64, results: *mut u64, failure: *mut u64) -> u32;
 }
 
@@ -378,18 +379,91 @@ fn metadata() -> Result<&'static [u8], Failure<'static>> {
     Ok(unsafe { slice::from_raw_parts(&raw const tessera_launcher_metadata_v1, len) })
 }
 
-fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
-    let bytes = metadata()?;
-    let invalid = || Failure::internal("invalid native launcher metadata");
-    if bytes.starts_with(array_wire::MAGIC) {
-        if options.snapshot.is_some() {
-            return Err(snapshot_unavailable().into());
+type Outcome = Result<String, Rejection<'static>>;
+
+/// What a form gets, and where it leaves its result.
+struct Call<'a> {
+    metadata: &'static [u8],
+    options: Options<'a>,
+    outcome: Option<Outcome>,
+}
+
+/// Each form is its tag and a jump. The tag is code, not data, so that a
+/// linker keeps or drops it together with the form.
+macro_rules! forms {
+    ($($name:ident $form:ident $run:path;)*) => {$(
+        #[unsafe(naked)]
+        #[unsafe(no_mangle)]
+        extern "C" fn $name(call: &mut Call<'_>) {
+            extern "C" fn start(call: &mut Call<'_>) {
+                let options = std::mem::take(&mut call.options);
+                call.outcome = Some($run(call.metadata, options));
+            }
+            std::arch::naked_asm!(
+                ".quad {tag}",
+                "jmp {start}",
+                tag = const wire::Form::$form.tag(),
+                start = sym start,
+            )
         }
-        return arrays::run(
-            array_wire::Array::decode(bytes).ok_or_else(invalid)?,
-            options,
-        );
+    )*};
+}
+forms! {
+    tessera_launcher_form_scalar_v1 Scalar scalar_form;
+    tessera_launcher_form_arrays_v1 Arrays arrays_form;
+    tessera_launcher_form_flat_v1 Flat flat_form;
+}
+
+type Start = extern "C" fn(&mut Call<'_>);
+
+/// The code of the form that the program names, if it is the one that its
+/// metadata needs. No other code of a launcher may refer to a form.
+fn named(form: wire::Form) -> Option<Start> {
+    let parts = &raw const tessera_launcher_parts_v1;
+    // SAFETY: the linker fills in the distance to a function of this program.
+    // The tag is only at the start of a form, and its code follows it.
+    unsafe {
+        let distance = parts.read();
+        let start = parts.cast::<u8>().wrapping_offset(distance as isize);
+        if distance == 0 || start.cast::<u64>().read_unaligned() != form.tag() {
+            return None;
+        }
+        let code = start.wrapping_add(size_of::<u64>());
+        Some(std::mem::transmute::<*const u8, Start>(code))
     }
+}
+
+fn invalid() -> Failure<'static> {
+    Failure::internal("invalid native launcher metadata")
+}
+
+fn run(options: Options<'_>) -> Outcome {
+    let metadata = metadata()?;
+    let form = wire::Form::of(metadata).ok_or_else(invalid)?;
+    let start = named(form).ok_or_else(|| {
+        Failure::internal("the program does not name the launcher form that its metadata needs")
+    })?;
+    let mut call = Call {
+        metadata,
+        options,
+        outcome: None,
+    };
+    start(&mut call);
+    call.outcome
+        .unwrap_or_else(|| Err(Failure::internal("a launcher form left no result").into()))
+}
+
+fn arrays_form(bytes: &'static [u8], options: Options<'_>) -> Outcome {
+    if options.snapshot.is_some() {
+        return Err(snapshot_unavailable().into());
+    }
+    arrays::run(
+        array_wire::Array::decode(bytes).ok_or_else(invalid)?,
+        options,
+    )
+}
+
+fn flat_form(bytes: &'static [u8], options: Options<'_>) -> Outcome {
     let flat = |bytes| flat_wire::Metadata::decode(bytes).ok_or_else(invalid);
     #[cfg(feature = "ordered-provider")]
     if let Some((slots, provider, bytes)) = wire::split_provider(bytes) {
@@ -398,13 +472,14 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         let mut invocation = provider::Invocation::prepare(provider, slots, sites, &options)?;
         return flat::run(metadata, options, Some(&mut *invocation));
     }
-    if bytes.starts_with(flat_wire::MAGIC) {
-        let metadata = flat(bytes)?;
-        if metadata.needs_host() != [false; 2] {
-            return Err(invalid().into());
-        }
-        return flat::run(metadata, options, None);
+    let metadata = flat(bytes)?;
+    if metadata.needs_host() != [false; 2] {
+        return Err(invalid().into());
     }
+    flat::run(metadata, options, None)
+}
+
+fn scalar_form(bytes: &'static [u8], options: Options<'_>) -> Outcome {
     let metadata = Metadata::decode(bytes).ok_or_else(invalid)?;
     let snapshot = options
         .snapshot

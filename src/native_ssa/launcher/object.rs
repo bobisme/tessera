@@ -1,5 +1,6 @@
 //! Write the metadata object that connects a kernel to its launcher. The
 //! object holds the launcher's table and one shim, and no program code.
+use super::wire::{Form, PARTS};
 use object::{
     Architecture, BinaryFormat, Endianness, SectionFlags, SectionKind, SymbolFlags, SymbolKind,
     SymbolScope, elf,
@@ -60,11 +61,21 @@ impl Writer {
 
     fn relocate(&mut self, section: SectionId, offset: usize, symbol: SymbolId) {
         // A jump is relative to the end of its four-byte operand.
-        let r_type = elf::R_X86_64_PLT32;
+        self.distance(section, offset, symbol, elf::R_X86_64_PLT32, -4);
+    }
+
+    fn distance(
+        &mut self,
+        section: SectionId,
+        offset: usize,
+        symbol: SymbolId,
+        r_type: u32,
+        addend: i64,
+    ) {
         let relocation = Relocation {
             offset: offset as u64,
             symbol,
-            addend: -4,
+            addend,
             flags: object::RelocationFlags::Elf { r_type },
         };
         self.0
@@ -74,12 +85,14 @@ impl Writer {
 }
 
 /// `bodies` are the functions of spawned tasks, which the first argument word
-/// of a second symbol selects.
+/// of a second symbol selects. The metadata also decides which form of the
+/// launcher the program names.
 pub(crate) fn write(
     shim: Shim,
     bodies: Option<&[usize]>,
     metadata: &[u8],
 ) -> Result<Vec<u8>, String> {
+    let form = Form::of(metadata).ok_or("the launcher metadata is of no known kind")?;
     let object = Object::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
     let mut out = Writer(object);
     let section =
@@ -136,6 +149,10 @@ pub(crate) fn write(
         at,
         8,
     );
+    let at = out.0.append_section_data(rodata, &[0; 4], 4);
+    out.define(PARTS, SymbolKind::Data, rodata, at, 4);
+    let target = out.undefined(form.symbol());
+    out.distance(rodata, at as usize, target, elf::R_X86_64_PC32, 0);
     let at = out.0.append_section_data(rodata, metadata, 1);
     out.define(
         "tessera_launcher_metadata_v1",

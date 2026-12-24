@@ -14,6 +14,7 @@
 //!
 //! Only what Tessera's own emitters write is accepted. Everything else, such
 //! as writable data or constructors, is an error, never a different program.
+use crate::native_ssa::launcher::wire::{self, Form};
 use object::{
     LittleEndian as LE,
     elf::{
@@ -49,6 +50,8 @@ const IMPORTS: [&[u8]; 9] = [
 ];
 /// The imports from libm, which other programs do not load.
 pub(super) const MATH_IMPORTS: [&[u8]; 4] = [b"exp", b"expf", b"logf", b"hypot"];
+/// The forms of a launcher, one of which a program names.
+const FORM: &[u8] = b"tessera_launcher_form_";
 /// Functions of the program that an image can call.
 const OPENINGS: [&[u8]; 2] = [b"tessera_launcher_entry_v1", b"tessera_task_entry_v1"];
 /// `jmp rel32` before its target is known.
@@ -558,7 +561,7 @@ fn relative(target: u64, addend: i64, place: u64) -> Result<[u8; 4]> {
 
 /// A function of the runtime or the C library that a program may call.
 fn supplied(image: &Image<'_>, name: &[u8]) -> Result<u64> {
-    let found = if name.starts_with(b"nc_") {
+    let found = if name.starts_with(b"nc_") || name.starts_with(FORM) {
         image.defined.get(name)
     } else if IMPORTS.contains(&name) {
         image.defined.get(&*[PREFIX, name].concat())
@@ -938,6 +941,9 @@ pub fn check_image(data: &[u8]) -> Result<()> {
     if !segment(elf::PT_GNU_RELRO) || !flags.any(|entry| entry.d_val(LE) & wanted == wanted) {
         return Err(bad_image("it is not bound and protected at start"));
     }
+    for form in Form::ALL {
+        supplied(&image, form.symbol().as_bytes()).map_err(bad_image)?;
+    }
     let [kernel, metadata] = sample()?;
     let finished = finish(data, &[&kernel, &metadata])?;
     super::executable::inspect(&finished).map(|_| ())
@@ -965,6 +971,6 @@ fn sample() -> Result<[Vec<u8>; 2]> {
         flags: SymbolFlags::None,
     });
     let kernel = kernel.write().map_err(|e| e.to_string())?;
-    let metadata = write(Shim::Entry(0), Some(&[]), &[])?;
+    let metadata = write(Shim::Entry(0), Some(&[]), wire::MAGIC)?;
     Ok([kernel, metadata])
 }

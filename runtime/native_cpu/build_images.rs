@@ -58,6 +58,7 @@ const STACK: &str = ".section .note.GNU-stack,\"\",@progbits\n";
 const CONSTANTS: &[&str] = &[
     "tessera_launcher_metadata_v1",
     "tessera_launcher_metadata_size_v1",
+    "tessera_launcher_parts_v1",
 ];
 
 pub(crate) struct Image<'a> {
@@ -114,7 +115,7 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
         .arg("-o")
         .arg(&library))?;
 
-    // Programs call the runtime by name, so its functions all stay.
+    // Programs name the runtime's functions and a form, so those all stay.
     let listed = run(Command::new("nm")
         .args(["--defined-only", "--extern-only", "--format=posix"])
         .args(image.objects))?;
@@ -122,7 +123,7 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
     let mut roots: BTreeSet<_> = listed
         .lines()
         .filter_map(|line| line.split(' ').next())
-        .filter(|name| name.starts_with("nc_"))
+        .filter(|name| name.starts_with("nc_") || name.starts_with("tessera_launcher_form_"))
         .map(str::to_owned)
         .collect();
     roots.extend(

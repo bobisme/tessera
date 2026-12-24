@@ -6,7 +6,57 @@ pub const TEXT_MAGIC: &[u8; 8] = b"TSLAUNT1";
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"TSLAUNS1";
 /// The payloads of `provider_wire` and then of `launcher_flat_wire`.
 pub const PROVIDER_MAGIC: &[u8; 8] = b"TSLAUNE2";
+pub const ARRAY_MAGIC: &[u8; 8] = b"TSLAUN02";
+pub const FLAT_MAGIC: &[u8; 8] = b"TSLAUNF1";
 pub const MAX_METADATA_BYTES: usize = 4 * 1024 * 1024;
+/// Advertised by launchers that run only the form that a program names.
+pub const PARTS_FEATURE: &str = "launcher-parts-v1";
+/// What a program names of its launcher: the signed 32-bit distance from this
+/// constant to the form that its metadata needs, or 0. Nothing else in a
+/// launcher refers to a form, so a linker leaves the others out.
+pub const PARTS: &str = "tessera_launcher_parts_v1";
+
+/// The part of a launcher that decodes one kind of metadata and runs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    Scalar,
+    Arrays,
+    /// Texts, records and collections, and everything with a provider.
+    Flat,
+}
+
+impl Form {
+    pub const ALL: [Self; 3] = [Self::Scalar, Self::Arrays, Self::Flat];
+
+    /// The form that metadata needs. The compiler names it and the launcher
+    /// checks it, both with this function.
+    pub fn of(metadata: &[u8]) -> Option<Self> {
+        Some(match metadata.first_chunk()? {
+            MAGIC | TEXT_MAGIC | SNAPSHOT_MAGIC => Self::Scalar,
+            ARRAY_MAGIC => Self::Arrays,
+            FLAT_MAGIC | PROVIDER_MAGIC => Self::Flat,
+            _ => return None,
+        })
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Scalar => "tessera_launcher_form_scalar_v1",
+            Self::Arrays => "tessera_launcher_form_arrays_v1",
+            Self::Flat => "tessera_launcher_form_flat_v1",
+        }
+    }
+
+    /// The eight bytes before a form's code. They tell a launcher that the
+    /// place it was given is this form.
+    pub const fn tag(self) -> u64 {
+        u64::from_le_bytes(*match self {
+            Self::Scalar => b"TSFORMS1",
+            Self::Arrays => b"TSFORMA1",
+            Self::Flat => b"TSFORMF1",
+        })
+    }
+}
 /// Advertised by a launcher that compares the items of an array argument with
 /// the bounds of their type: a ranked input of `TSLAUN02`, and an array of a
 /// flat layout.

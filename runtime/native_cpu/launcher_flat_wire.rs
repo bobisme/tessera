@@ -4,7 +4,7 @@
 use super::wire::{self, Cursor};
 use std::borrow::Cow;
 
-pub const MAGIC: &[u8; 8] = b"TSLAUNF1";
+pub use super::wire::FLAT_MAGIC as MAGIC;
 pub const FEATURE: &str = "flat-collections";
 /// Structured layouts and two-lane diagnostics, which launchers that
 /// advertise only [`FEATURE`] cannot decode.

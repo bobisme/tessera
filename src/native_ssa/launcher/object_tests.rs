@@ -1,5 +1,6 @@
 //! The written object against the same object from the system assembler.
-use super::{Shim, write};
+use super::{Form, Shim, write};
+use crate::native_ssa::launcher::wire;
 use object::{
     LittleEndian as LE, elf,
     read::elf::{FileHeader, Rela, SectionHeader, Sym},
@@ -67,6 +68,12 @@ fn assembly(shim: Shim, bodies: Option<&[usize]>, metadata: &[u8]) -> String {
     const RODATA: &str = ".section .rodata\n.balign 8";
     let size = format!(".quad {}", metadata.len());
     object(RODATA, "tessera_launcher_metadata_size_v1", size);
+    let form = Form::of(metadata).unwrap().symbol();
+    object(
+        ".section .rodata\n.balign 4",
+        "tessera_launcher_parts_v1",
+        format!(".long {form}-."),
+    );
     let bytes = metadata.iter().map(|byte| format!(".byte {byte}\n"));
     object(
         ".section .rodata",
@@ -189,7 +196,8 @@ fn written_objects_equal_assembled_objects() {
     ];
     for (at, shim) in shims.into_iter().enumerate() {
         for size in [0, 1, 7 + at, 256] {
-            let metadata = &bytes[at..at + size];
+            let kinds = [wire::MAGIC, wire::ARRAY_MAGIC, wire::PROVIDER_MAGIC];
+            let metadata = &[kinds[at % 3], &bytes[at..at + size]].concat();
             let all = [None, Some(&[][..]), Some(&[1007]), Some(&many)];
             let bodies = all[(at + size) % all.len()];
             let expected = describe(&assemble(dir.path(), shim, bodies, metadata));
@@ -198,6 +206,8 @@ fn written_objects_equal_assembled_objects() {
         }
     }
     let shim = Shim::Entry(3);
+    let bytes = [wire::FLAT_MAGIC, &bytes[..]].concat();
+    assert!(write(shim, None, &bytes[1..]).is_err());
     let expected = describe(&assemble(dir.path(), shim, None, &bytes));
     assert_eq!(describe(&write(shim, None, &bytes).unwrap()), expected);
 }
@@ -214,7 +224,11 @@ extern const uint8_t tessera_launcher_metadata_v1[];
 extern int tessera_launcher_entry_v1(const uint64_t *);
 int tessera_fn_0(const uint64_t *a) { return *a + 1; }
 int tessera_fn_1(const uint64_t *a) { return *a + 10; }
+extern const int32_t tessera_launcher_parts_v1;
+int tessera_launcher_form_scalar_v1(void) { return 77; }
 int main(void) {
+    const char *form = (const char *)&tessera_launcher_parts_v1 + tessera_launcher_parts_v1;
+    if (((int (*)(void))form)() != 77) return 9;
 #ifdef SELECT
     uint64_t a[][2] = {{0, 3}, {1, 3}, {2, 3}, {-1, 3}}; int n = 0, want[] = {4, 13, 2, 2};
     for (int i = 0; i < 4; i++) n |= tessera_launcher_entry_v1(a[i]) != want[i];
@@ -224,7 +238,7 @@ int main(void) {
     uint64_t b[][2] = {{0, 3}, {1, 3}, {2, 3}}; int want[] = {13, 4, 2};
     for (int i = 0; i < 3; i++) n |= tessera_task_entry_v1(b[i]) != want[i];
 #endif
-    return n | tessera_launcher_metadata_size_v1 != 5 | tessera_launcher_metadata_v1[4] != 9;
+    return n | tessera_launcher_metadata_size_v1 != 9 | tessera_launcher_metadata_v1[8] != 9;
 }
 ";
     fs::write(root.join("kernel.c"), kernel).unwrap();
@@ -241,7 +255,7 @@ int main(void) {
             define,
             "kernel.c",
         ]));
-        let metadata = [1, 2, 3, 4, 9];
+        let metadata = [&wire::MAGIC[..], &[9]].concat();
         for linker in &linkers {
             let link = |object: Vec<u8>| {
                 fs::write(root.join("metadata.o"), object).unwrap();

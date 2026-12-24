@@ -48,6 +48,28 @@ digest, and the requirement pins the same digest. A tool is not a component:
 nothing links it, and `verify` does not read it. Only `--backend llvm` does,
 once per build, just before it runs the program.
 
+### Launcher forms
+
+A launcher has three forms: one for scalar entries, one for arrays, and one for
+texts, records, collections and everything with a provider. The feature
+`launcher-parts-v1` means that a program names the one it needs, and every
+build requires it.
+
+- The compiler writes the constant `tessera_launcher_parts_v1` next to the
+  metadata: the signed 32-bit distance from the constant to the form.
+  `Form::of` in `runtime/native_cpu/launcher_wire.rs` finds the form from the
+  metadata, for the compiler and for the launcher.
+- Nothing else in a launcher refers to a form. So `--linker mold` and `system`
+  leave the other two out, which makes a program 350 to 570 KB smaller. An
+  image for `--linker builtin` still has all three.
+- Each form begins with a tag of eight bytes. The launcher compares it with the
+  form that the metadata needs before it runs any of it. A distance of 0,
+  another form or another function gives the error "the program does not name
+  the launcher form that its metadata needs".
+
+A new form or a call from shared launcher code into a form needs a row in
+`programs_carry_only_the_form_that_they_name` (`tests/native_finish.rs`).
+
 ### Launcher images
 
 The feature `launcher-images-v1` means that the package has `launcher-v1.image`
