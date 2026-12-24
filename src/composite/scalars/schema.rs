@@ -45,7 +45,9 @@ impl SchemaOp {
         } else {
             // Workaround until bn-qlek5: the codecs cannot check 0..255.
             if has_u8(input) {
-                return Err("std.schema does not support U8 fields yet; use Int for the field".into());
+                return Err(
+                    "std.schema does not support U8 fields yet; use Int for the field".into(),
+                );
             }
             let row = revision_kind(input).ok_or("expected a record codec revision descriptor")?;
             let arg = args.next().expect("checked schema primitive arity");
@@ -78,7 +80,7 @@ fn has_u8(kind: &Kind) -> bool {
     }
 }
 
-fn revision_kind(input: &Kind) -> Option<Kind> {
+pub(super) fn revision_kind(input: &Kind) -> Option<Kind> {
     let Kind::Tuple(parts) = input else {
         return None;
     };
@@ -86,6 +88,24 @@ fn revision_kind(input: &Kind) -> Option<Kind> {
         return None;
     };
     wire_kind(row)
+}
+
+/// Native builds compare the layouts of two revisions while they compile.
+impl Layout for Kind {
+    type Name = std::string::String;
+
+    fn shape(&self) -> Shape<'_, Self> {
+        match self {
+            Self::Int(_) | Self::I64 => Shape::Int,
+            Self::Real => Shape::Real,
+            Self::Bool => Shape::Bool,
+            Self::String => Shape::String,
+            Self::Unit => Shape::Unit,
+            Self::Tuple(items) => Shape::Tuple(items),
+            Self::Record(fields) => Shape::Record(fields),
+            _ => unreachable!("checked schema field type"),
+        }
+    }
 }
 
 fn wire_kind(kind: &Kind) -> Option<Kind> {

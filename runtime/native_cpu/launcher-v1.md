@@ -385,6 +385,28 @@ name the layout of the result. `nc_rows_match_left_i64_v1`,
 `nc_rows_match_right_i64_v1` and `nc_rows_match_i64_v1` take spans of
 interleaved Int keys and values on the left, on the right or on both sides.
 
+The `schema-codecs` feature adds the codecs of `std.schema`. They compile
+`src/composite/scalars/schema/codec.rs` and the document reader of `std.json`,
+as the interpreter does, so every limit and message exists once. A layout is
+text, as for `value-text`.
+
+- `nc_schema_read_v1` takes a document, a layout, a revision, what to do (0
+  `ingest`, 1 `parse`, 2 `wireVersion`), and the descriptor and entry of the
+  result. It returns a block whose only row is a whole Result: the tag, the
+  lanes of the record or the version, and the text of the error. Lanes of the
+  other case are zero.
+- `nc_schema_print_v1` takes a block whose only row is the record, a layout and
+  a revision. It returns the lanes of a Result: the owner of the document, the
+  owner of the error, and the tag. The owner that does not apply is empty.
+- The reader also says whether the allocator refused its block. That, and a
+  refused block for the record that is printed, gives `HostAbort` at the codec.
+  Other memory has no such answer: if the JSON reader or the document that is
+  written gets none, the process aborts, as `run` does. The limits of 8 MiB and
+  65,536 values bound what they ask for.
+- The reader is recursive, up to the 127 levels that a document may have. The
+  deepest one takes about 25 KB more stack than a flat one in the packaged
+  launcher, so it fits in the stack of a task.
+
 The `flat-moves` feature adds `nc_rows_swap_v1` and `nc_rows_swap_span_v1`,
 which exchange an owned collection with the one in a lane of a block. They
 take both owners and return both, also when they refuse. A lane may afterwards

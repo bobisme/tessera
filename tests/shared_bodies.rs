@@ -504,6 +504,54 @@ main(n) : Int → Int ← sure(n) + sure(n + 1)
     compare("contracts", &contracts, false, 3, &cases);
 }
 
+/// The blocks that a codec reads into and prints from belong to the body, also
+/// when it returns early, fails after a codec or runs in two tasks.
+#[test]
+fn codecs_in_shared_bodies_match() {
+    let trip = format!(
+        "use std.schema
+use std.task as task
+pub type Row ← ⟨x: Int ∥ s: String⟩
+  codec 1
+trip(text, k) : String × Int → Result (Int, Row, String) String ←
+  row ← schema.ingest(Row(), text)?
+  wire ← schema.print(Row(), ⟨row ∥ s: f\"{{row.s}}, copy {{k}}\"⟩)?
+  again ← schema.parse(Row(), wire)?
+  Ok(({}, row, again.s))
+",
+        work("again.x")
+    );
+    let main = "main(a, b) : String × String → (Result (Int, Row, String) String, Result (Int, Row, String) String, Result (Int, Row, String) String) ←";
+    let row = |x: i64| format!("{{\"x\":{x},\"s\":\"a text on the heap\"}}");
+    let input = |a: &str, b: &str| serde_json::json!([a, b]).to_string();
+    let (small, large) = (row(3), row(9000000000000000000));
+    let inputs = [
+        input(&small, &row(-4)),
+        input("{", &small),
+        input(&small, "[]"),
+        input(&large, &small),
+        input(&small, &large),
+    ];
+    let lines: [&[u64]; 5] = [&[], &[], &[], &[9, 11], &[9, 12]];
+    let cases: Vec<_> = inputs.iter().map(String::as_str).zip(lines).collect();
+    let plain = format!(
+        "{trip}{main}
+  (trip(a, 1),
+   trip(b, 2), trip(\"none\", 3))
+"
+    );
+    compare("codecs", &plain, false, 2, &cases);
+    let tasks = format!(
+        "{trip}{main}
+  both ← task.both(unit ↦ trip(a, 1),
+    unit ↦ trip(b, 2), [])
+  (both.0, both.1, trip(\"none\", 3))
+"
+    );
+    // The entry, two tasks and the body.
+    compare("codec-tasks", &tasks, true, 4, &cases);
+}
+
 /// Programs from fixed seeds. The heap checker finds a block that is freed
 /// twice or read after its release.
 #[test]

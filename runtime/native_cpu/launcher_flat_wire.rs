@@ -52,6 +52,8 @@ pub const PACK_FEATURE: &str = "bytes-pack";
 pub const SHOW_FEATURE: &str = "value-text";
 /// The helpers that join rows by key.
 pub const MATCH_FEATURE: &str = "rows-match";
+/// The codecs of `std.schema`.
+pub const SCHEMA_FEATURE: &str = "schema-codecs";
 /// Timestamp on either side of an entry.
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 /// Duration on either side of an entry, and Instant in results.

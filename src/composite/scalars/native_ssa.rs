@@ -18,6 +18,7 @@ mod aggregate;
 mod aggregate_calls;
 mod aggregate_publish;
 mod byte_values;
+mod codecs;
 mod comparisons;
 mod concurrency;
 pub(crate) mod effects;
@@ -38,6 +39,14 @@ mod sorting;
 mod tables;
 pub(crate) use sequence::Dynamic;
 pub(in crate::composite) use sequence::failure as sequence_failure;
+#[cfg(all(
+    test,
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+mod codecs_tests;
 #[cfg(all(
     test,
     feature = "native-cranelift",

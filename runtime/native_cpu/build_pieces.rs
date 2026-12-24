@@ -22,6 +22,10 @@ use std::{collections::BTreeMap, fmt::Write};
 /// Functions that programs use together. A program that calls one of a group
 /// keeps what all of them need. A new function needs a place here.
 pub(crate) const GROUPS: &[(&str, &[&str])] = &[
+    (
+        "schema codecs",
+        &["nc_schema_read_v1", "nc_schema_print_v1"],
+    ),
     ("scalar form", &["tessera_launcher_form_scalar_v1"]),
     ("array form", &["tessera_launcher_form_arrays_v1"]),
     ("flat form", &["tessera_launcher_form_flat_v1"]),

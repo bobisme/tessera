@@ -30,7 +30,12 @@ mod random_v1;
 #[path = "launcher_reuse.rs"]
 mod reuse;
 mod rows_v1;
+mod schema_v1;
 mod sequence_i64_v1;
+/// The reference count of the shared JSON sources. No call keeps a value.
+mod shared {
+    pub(crate) use std::rc::Rc as Arc;
+}
 // The provider build retains the snapshot ABI symbols but refuses capture.
 #[cfg_attr(feature = "ordered-provider", allow(dead_code))]
 #[path = "launcher_snapshot.rs"]

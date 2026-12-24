@@ -66,7 +66,8 @@ def provider_grants(row):
         args = args[:args.index("--args")]
         if len(args) == 1:
             return False
-    elif effects not in (["fs.read"], ["io.stdout", "fs.read"], ["io.stdout", "fs.readFile"], *WRITES):
+    elif effects not in (["fs.read"], ["fs.read", "fs.readFile"], ["io.stdout", "fs.read"],
+                         ["io.stdout", "fs.readFile"], *WRITES):
         return False
     if len(args) == 1:
         return row["expected"] == "missing_provider"

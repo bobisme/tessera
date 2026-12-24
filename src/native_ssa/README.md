@@ -558,6 +558,17 @@ both sides. A refused allocation is the ResourceLimit of the interpreter, and
 not the HostAbort of other operations. Keys are Int, I64, Rune or String, as
 for tables.
 
+The codecs of `std.schema` (`codecs.rs`) call `nc_schema_read_v1` and
+`nc_schema_print_v1`, which need `schema-codecs`. A reader returns a block whose
+only row is the whole Result, and the program reads its lanes from there, so no
+helper needs a number of results that depends on the record. A printer gets a
+copy of the record in a block. The layout of the record is a constant of the
+program, from its type without the bounds of an Int; the revision is a value, so
+"invalid codec revision" stays a failure at run time. `schema.compare` compares
+the layouts while the program is compiled. A Result with more than 256 lanes,
+such as one of a record with 255 Int fields, is refused by the name of the
+codec.
+
 Sorting is stable. It computes the order of the keys as an Int span, then
 picks items by it, so one pair of helpers serves every item layout.
 

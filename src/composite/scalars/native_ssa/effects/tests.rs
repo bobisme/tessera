@@ -61,6 +61,9 @@ fn command(command: &mut Command) {
     );
 }
 
+/// The shared JSON sources name their reference count so.
+const SHARED: &str = "#![allow(dead_code)]\nmod shared { pub(crate) use std::rc::Rc as Arc; }\n";
+
 struct Objects {
     dir: tempfile::TempDir,
 }
@@ -78,7 +81,7 @@ impl Objects {
             "rows_v1",
             "tokens_v1",
         ];
-        let fixture: String = std::iter::once("#![allow(dead_code)]\n".into())
+        let fixture: String = std::iter::once(SHARED.into())
             .chain(modules.map(|name| {
                 let path = runtime.join(format!("{name}.rs"));
                 format!("#[path = {path:?}]\npub mod {name};\n")

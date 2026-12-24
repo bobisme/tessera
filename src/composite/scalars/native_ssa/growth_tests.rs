@@ -60,10 +60,21 @@ fn fixture<T>(
     sizes: &[i64],
     inspect: impl Fn(native_ssa::Verified<'_>) -> T,
 ) -> (String, T) {
+    fixture_with("", &format!("{HEAD}{body}"), main, sizes, inspect)
+}
+
+/// The same for a whole program and with more modules of the runtime.
+pub(super) fn fixture_with<T>(
+    modules: &str,
+    body: &str,
+    main: &str,
+    sizes: &[i64],
+    inspect: impl Fn(native_ssa::Verified<'_>) -> T,
+) -> (String, T) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let entry = root.join("entry.tes");
-    fs::write(&entry, format!("{HEAD}{body}")).unwrap();
+    fs::write(&entry, body).unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
     let consume = |checked: StorageVerified<'_>, entry: FunctionId| {
         let module = checked.ssa();
@@ -81,7 +92,9 @@ fn fixture<T>(
     let (entry, found) = linked
         .with_native_values(consume)
         .unwrap_or_else(|failure| panic!("{body}\n{failure:?}"));
-    let mut fixture = String::from("#![allow(dead_code)]\n");
+    // The shared JSON sources name their reference count so.
+    let mut fixture =
+        String::from("#![allow(dead_code)]\nmod shared { pub(crate) use std::rc::Rc as Arc; }\n");
     for name in [
         "sequence_i64_v1",
         "utf8_v1",
@@ -94,6 +107,7 @@ fn fixture<T>(
             .join(format!("{name}.rs"));
         writeln!(fixture, "#[path={path:?}] mod {name};").unwrap();
     }
+    fixture.push_str(modules);
     writeln!(
         fixture,
         r#"unsafe extern "C" {{ fn tessera_fn_{0}(a: *const u64, r: *mut u64, f: *mut u64) -> u32; }}

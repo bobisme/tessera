@@ -2598,7 +2598,7 @@ fn distinct<'a>(
 }
 
 /// `(address, count, refused)`.
-unsafe fn publish(block: Option<Block>, out: *mut u64) -> u32 {
+pub(super) unsafe fn publish(block: Option<Block>, out: *mut u64) -> u32 {
     let words = match block {
         Some(block) => {
             let [address, count] = ManuallyDrop::new(block).0;
@@ -3547,7 +3547,7 @@ format_cells! {
 }
 
 /// The schema at `entry` of a descriptor, or a small one without a descriptor.
-fn schema(descriptor: u64, bytes: u64, entry: u64) -> u64 {
+pub(super) fn schema(descriptor: u64, bytes: u64, entry: u64) -> u64 {
     if bytes == 0 {
         entry
     } else {

@@ -598,7 +598,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// The first `width` lanes of a row, which borrow from it.
-    fn row(
+    pub(super) fn row(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,

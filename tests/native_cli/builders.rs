@@ -290,6 +290,22 @@ main(s) : String → Result Bytes bytes.Error ←
         ("scoped", unused.as_str(), "", ""),
     ];
     bytes::older_package(root, backend, tools, "rows-match", &programs);
+
+    let uses = "use std.schema\npub type Row ← ⟨x: Int⟩\n  codec 1\nmain(s) : String → ";
+    let bodies = [
+        "Result Row String ← schema.ingest(Row(), s)\n",
+        "Result String String ← schema.print(Row(), ⟨x: length(s)⟩)\n",
+        // Layouts are compared while the program is compiled.
+        "(Bool, String) ← (schema.compare(Row(), Row()).sameLayout, s)\n",
+    ]
+    .map(|body| format!("{uses}{body}"));
+    let refused = "does not advertise the codecs of std.schema";
+    let programs = [
+        ("read", bodies[0].as_str(), "", refused),
+        ("printed", bodies[1].as_str(), "", refused),
+        ("compared", bodies[2].as_str(), "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "schema-codecs", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

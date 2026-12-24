@@ -36,6 +36,7 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_random_derive_text_v1",
     "-Wl,-u,nc_random_int_v1",
     "-Wl,-u,nc_rows_show_v1",
+    "-Wl,-u,nc_schema_read_v1,-u,nc_schema_print_v1",
 ];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1,-u,nc_effect_text_bytes_v1",

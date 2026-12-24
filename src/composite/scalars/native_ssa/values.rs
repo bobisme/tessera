@@ -10,7 +10,6 @@ use super::{
 use crate::{
     FailureClass,
     composite::scalars::{TextOp, origins},
-    native_ssa::launcher::flat::Value,
     native_ssa::rows::Helper as RowsHelper,
     native_ssa::text::Helper as TextHelper,
 };
@@ -90,6 +89,7 @@ pub(super) enum Operation<'a> {
     Bytes(byte_values::Operation),
     Sort(sorting::Sort),
     Elementwise(elementwise::Elementwise),
+    Codec(codecs::Operation),
     Order(comparisons::Order),
     Mask(comparisons::Mask),
     Zip(Zip),
@@ -303,12 +303,7 @@ fn show(
     } else {
         (rows::declare(RowsHelper::Show, module, contracts)?, None)
     };
-    let layout = layout.encode_text();
-    // The runtime refuses a layout with too many parts.
-    let bytes = Value::text_bytes(&layout);
-    if bytes.is_none_or(|bytes| Value::read(&bytes).is_none()) {
-        return Err(unshown());
-    }
+    let layout = codecs::constant(&layout).ok_or_else(unshown)?;
     Ok(Show {
         slot,
         row,
@@ -571,6 +566,12 @@ pub(super) fn operation<'a>(
                 overflow: site(module, step.op.failure_class(), message.as_deref())?,
                 invalid: invalid(module)?,
             }
+        }
+        ScalarOp::Text(TextOp::Schema(_), _) => {
+            return Ok(
+                codecs::operation(plan, step, index, origin, layouts, module, contracts)?
+                    .map(Operation::Codec),
+            );
         }
         ScalarOp::Text(TextOp::Trim, _) if *input == Kind::String => Operation::Trim {
             callee: text(TextHelper::Trim, module, contracts)?,

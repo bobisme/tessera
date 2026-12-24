@@ -108,10 +108,14 @@ pub(crate) enum Helper {
     SetReplaced,
     /// The text of the value in a row of its own, for a constant layout.
     Show,
+    /// A Result with a record that a document holds, or with its version.
+    SchemaRead,
+    /// The lanes of a Result with the document of a record.
+    SchemaPrint,
 }
 
 impl Helper {
-    const ALL: [Self; 71] = [
+    const ALL: [Self; 73] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -183,6 +187,8 @@ impl Helper {
         Self::Bytes,
         Self::SetBytes,
         Self::Show,
+        Self::SchemaRead,
+        Self::SchemaPrint,
     ];
 
     /// Helpers with a `LaneAccess` end with the words of a row and the first
@@ -511,6 +517,18 @@ impl Helper {
                 &[(Type::TEXT, OWNED_TEXT), FLAG],
                 BUILD,
             ),
+            Self::SchemaRead => (
+                "nc_schema_read_v1",
+                &[TEXT, TEXT, INT, INT, TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::SchemaPrint => (
+                "nc_schema_print_v1",
+                &[LOAN, TEXT, INT],
+                &[(Type::TEXT, OWNED_TEXT), (Type::TEXT, OWNED_TEXT), NUMBER],
+                BUILD,
+            ),
             Self::Sorted => (
                 "nc_rows_sorted_v1",
                 &[LOAN],
@@ -665,6 +683,14 @@ pub(crate) fn uses_match(module: Verified<'_>) -> bool {
         Helper::MatchInts,
     ];
     calls(module, &all.map(|helper| helper.spec().0))
+}
+
+/// Whether the program reads or prints with a codec of `std.schema`.
+pub(crate) fn uses_schema(module: Verified<'_>) -> bool {
+    calls(
+        module,
+        &[Helper::SchemaRead, Helper::SchemaPrint].map(|h| h.spec().0),
+    )
 }
 
 /// Whether the program formats a value with a layout.

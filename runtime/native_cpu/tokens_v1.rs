@@ -8,11 +8,14 @@ use super::{
 include!("../../src/composite/scalars/json/lexical.rs");
 #[path = "../../src/composite/scalars/json/decode.rs"]
 mod decode;
+#[path = "../../src/composite/scalars/json/native_input.rs"]
+#[allow(dead_code, unused_macros)] // Only the codecs of a schema read whole documents.
+pub(super) mod native_input;
 #[path = "../../src/composite/scalars/json/quote.rs"]
-mod quote;
+pub(super) mod quote;
 
 /// Borrow a text, whose bytes were checked where they entered the program.
-unsafe fn text<'a>(loan: [u64; 2]) -> &'a str {
+pub(super) unsafe fn text<'a>(loan: [u64; 2]) -> &'a str {
     unsafe { std::str::from_utf8_unchecked(view(loan)) }
 }
 

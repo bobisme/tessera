@@ -127,6 +127,14 @@ it needs. A pure program is about 730 KB instead of 1,470.
 - Each gap needs a program header. An image reserves 16 with notes; if a
   program has more gaps, the smallest ones stay in the file.
 
+A group costs something in programs that do not use it: names and unwinding
+tables of its functions, section headers, and pages that two pieces now share.
+The codecs of `std.schema` added 8.0 KB on average to 821 programs without them
+(median 9.5, most 17.5) with `builtin`. With mold, five programs changed by less
+than 0.5 KB. The place in `GROUPS` matters too, since it decides which pieces are
+neighbours: with the codecs at the end the average was 10.0 KB, so they come
+first. Measure this for a new group. `bn-2nk61` is about the unwinding tables.
+
 To make something optional that `main` calls, name it in the program as the
 launcher forms are, and give it a group.
 

@@ -1496,7 +1496,7 @@ fn row_leaves(rows: Rows<'_>, row: usize, show: Show<'_>) -> Vec<Leaf> {
 
 /// The layout that a constant of the program describes, decoded once. A program
 /// has few of them, and they stay until it ends.
-fn known_layout(text: &str) -> Option<&'static Layout<'static>> {
+pub(super) fn known_layout(text: &str) -> Option<&'static Layout<'static>> {
     type Known = (*const str, &'static str, &'static Layout<'static>);
     thread_local! {
         static KNOWN: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
