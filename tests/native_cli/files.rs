@@ -512,7 +512,7 @@ pub(super) fn verify(
     let original = fs::read(&requirement).unwrap();
     let mut older: Value = serde_json::from_slice(&original).unwrap();
     let features = older["identity"]["features"].as_array_mut().unwrap();
-    features.retain(|feature| feature != "ordered-values-v7");
+    features.retain(|feature| feature != "ordered-values-v8");
     features.extend([json!("ordered-stdio"), json!("ordered-files-v1")]);
     features.sort_by_key(Value::to_string);
     let old = root.join("old-runtime");

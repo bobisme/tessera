@@ -261,8 +261,7 @@ pub(super) fn crowded(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
 /// written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     const FILES: &str = "a packaged program that opens a task scope or group cannot use withFile";
-    const CLOCK: &str =
-        "a packaged program that opens a task scope or group cannot read a clock or sleep";
+    const TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield";
     let app = root.join("refused-group");
     for (body, operation, why) in [
         (
@@ -271,9 +270,9 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             FILES,
         ),
         (
-            "main() : () → (Int, Int) ←\n  now ← time.wallNow()\n  task.both(unit ↦ 1, unit ↦ 2, [])",
-            "wallNow",
-            CLOCK,
+            "main() : () → Option (Int, Int) ←\n  task.bothUntil(unit ↦ 1, unit ↦ 2, [], time.monotonicNow())",
+            "bothUntil",
+            TASKS,
         ),
     ] {
         let path = root.join("refused-group.tes");

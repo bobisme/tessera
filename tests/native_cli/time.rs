@@ -378,8 +378,6 @@ body(file) ←
 
 /// Clock programs that packaged builds refuse, and what they report.
 pub fn verify_clock_refusals(root: &Path, backend: &str, build: &dyn Fn(&Path, &Path) -> Command) {
-    const TASKS: &str =
-        "a packaged program that opens a task scope or group cannot read a clock or sleep";
     const OTHER: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement";
     let refused = root.join(format!("{backend}-clock-refused"));
     let source = root.join("clock-refused.tes");
@@ -400,73 +398,6 @@ pub fn verify_clock_refusals(root: &Path, backend: &str, build: &dyn Fn(&Path, &
         assert!(!refused.exists());
     };
     let effects = &["--native-effects"][..];
-    refuse(
-        "use std.task as task
-use std.time (wallNow, unixNanoseconds)
-now(unit) : Unit → Int ← unixNanoseconds(wallNow())
-run(unit) : Unit → Option Int ← task.join(task.spawn(now, [\"time.wall\"]))
-main() : () → Option Int ← task.scope(run)
-",
-        effects,
-        "wallNow",
-        TASKS,
-    );
-    // Also where only the entry reads the clock.
-    refuse(
-        "use std.task as task
-use std.time (wallNow, unixNanoseconds)
-one(unit) : Unit → Int ← 1
-run(unit) : Unit → Option Int ← task.join(task.spawn(one, []))
-main() : () → (Option Int, Int) ←
-  t ← unixNanoseconds(wallNow())
-  (task.scope(run), t)
-",
-        effects,
-        "wallNow",
-        TASKS,
-    );
-    // A sleep must let the other tasks run (bn-2lze). Until it does, a child, the
-    // owner of a scope, a group and the entry around them are all refused.
-    let tasks = |child: &str, owner: &str, entry: &str| {
-        format!(
-            "use std.task as task
-use std.time (after, monotonicNow, nanoseconds, reached, sleep, sleepUntil)
-child(unit) : Unit → Int ←
-  _ ← {child}
-  1
-run(unit) : Unit → Option Int ←
-  ticket ← task.spawn(child, [\"time.timer\", \"time.monotonic\"])
-  _ ← {owner}
-  task.join(ticket)
-main() : () → Option Int ←
-  _ ← {entry}
-  task.scope(run)
-"
-        )
-    };
-    for (call, operation) in [
-        ("sleep(nanoseconds(1))", "sleep"),
-        ("reached(monotonicNow(), monotonicNow())", "monotonicNow"),
-    ] {
-        for place in 0..3 {
-            let mut at = ["task.yield()"; 3];
-            at[place] = call;
-            refuse(&tasks(at[0], at[1], at[2]), effects, operation, TASKS);
-        }
-    }
-    refuse(
-        "use std.task as task
-use std.time (sleepUntil)
-wait(at, unit) : Instant × Unit → Unit ← sleepUntil(at)
-main() : () → Int ←
-  _ ← task.both(unit ↦ 1, unit ↦ 2, [])
-  3
-other(at) : Instant → Seq Unit ← task.mapConcurrent(2, x ↦ wait(at, ()), [1], [\"time.timer\"])
-",
-        &["--native-effects", "--only", "other"],
-        "sleepUntil",
-        TASKS,
-    );
     refuse(
         "use std.time (formatTimestamp, wallNow)
 main() : () → String ← formatTimestamp(wallNow(), \"UTC\", \"fixed-offset-v1\")

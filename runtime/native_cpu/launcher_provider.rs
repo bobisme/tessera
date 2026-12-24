@@ -730,6 +730,53 @@ impl Invocation {
         primary
     }
 
+    fn clock_failed(&self, index: usize, fault: monotonic_clock::Fault) -> Report {
+        let site = self.metadata.sites.get(index).and_then(Option::as_ref);
+        let faults = site.map(|site| match &site.clock[..] {
+            [] => &site.checks[..],
+            faults => faults,
+        });
+        let found = faults.and_then(|faults| faults.get(fault as usize));
+        found.map_or_else(Report::protocol, |&fault| Report::check(fault))
+    }
+
+    /// Read the clock for the step that waits.
+    pub(super) fn now(&mut self, index: usize) -> Result<i64, Report> {
+        let now = self.host.clock.now();
+        now.map_err(|fault| self.clock_failed(index, fault))
+    }
+
+    /// Block the process until this time.
+    pub(super) fn wait_until(&mut self, index: usize, time: i64) -> Result<(), Report> {
+        let waited = self.host.clock.sleep_until(time, sleep);
+        waited.map_err(|fault| self.clock_failed(index, fault))
+    }
+
+    /// Check a sleep of a task or of the owner of a scope, and return when it
+    /// ends. As in `tessera run`, the clock is read for both kinds of sleep.
+    pub(super) fn sleep_end(&mut self, index: usize, time: i64) -> Result<i64, Report> {
+        let site = self.metadata.sites.get(index).and_then(Option::as_ref);
+        let site = site.ok_or_else(Report::protocol)?;
+        let granted = self.host.granted(self.metadata.allowed, wire::TIMER);
+        if !self.tasks.allows("time.timer", &self.metadata.capabilities) || granted.is_err() {
+            let at = Place {
+                site: index,
+                phase: 0,
+            };
+            return Err(Report::io(&self.metadata.sites, at, IoError::Denied));
+        }
+        let delay = site.op == Op::Sleep;
+        if delay && time < 0 {
+            return Err(Report::check(site.checks[0]));
+        }
+        let now = self.now(index)?;
+        if !delay {
+            return Ok(time);
+        }
+        let end = now.checked_add(time);
+        end.ok_or_else(|| self.clock_failed(index, monotonic_clock::Fault::Overflow))
+    }
+
     /// Why a body failed: what a call recorded, or the site's own diagnostic.
     fn stopped(&mut self, failure: [u64; FAILURE_WORDS]) -> Stop {
         match self.failure.take() {
@@ -914,15 +961,9 @@ impl Invocation {
                         std::thread::sleep(Duration::from_nanos(delay));
                         0
                     }
-                    Op::SleepUntil => {
-                        let wait = |left| {
-                            std::thread::sleep(left);
-                            true
-                        };
-                        (host.clock.sleep_until(time, wait))
-                            .map(|()| 0)
-                            .map_err(|fault| check(current, fault as usize))?
-                    }
+                    Op::SleepUntil => (host.clock.sleep_until(time, sleep))
+                        .map(|()| 0)
+                        .map_err(|fault| check(current, fault as usize))?,
                     _ => (host.clock.now()).map_err(|fault| check(current, fault as usize))?,
                 };
                 Ok(Success::Word(word as u64))
@@ -1171,9 +1212,17 @@ unsafe fn read_bytes<'a>(words: *const u64) -> Option<&'a [u8]> {
     Some(unsafe { slice::from_raw_parts(address as *const u8, len as usize) })
 }
 
+/// Sleep to the end of a wait for the clock.
+fn sleep(left: Duration) -> bool {
+    std::thread::sleep(left);
+    true
+}
+
+/// The operation, if other tasks may run during it.
 fn task_op(invocation: &Invocation, index: usize) -> Option<Op> {
-    let site = invocation.metadata.sites.get(index)?.as_ref()?;
-    (!site.op.task_checks().is_empty()).then_some(site.op)
+    let op = invocation.metadata.sites.get(index)?.as_ref()?.op;
+    let task = !op.task_checks().is_empty() || op.sleeps() && invocation.tasks.active();
+    task.then_some(op)
 }
 
 /// A task operation may switch stacks and run other calls, so it holds no

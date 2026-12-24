@@ -2,7 +2,8 @@
  * advances by one nanosecond with each reading. The monotonic clock starts at
  * FAKE_MONOTONIC="SECONDS NANOS STEP". It advances when the program sleeps,
  * which takes no real time, and by STEP, which can be negative, after each
- * reading. A clock without its variable is the real one.
+ * reading. A reading of the wall clock moves it by FAKE_WORK nanoseconds, which
+ * stands for work. A clock without its variable is the real one.
  *
  * Each event appends to the file FAKE_LOG: "r" for a reading of the wall
  * clock, "m" for one of the monotonic clock, "s" and the nanoseconds for a
@@ -77,6 +78,8 @@ int clock_gettime(clockid_t id, struct timespec *t)
     t->tv_sec = strtoll(text, &end, 10);
     t->tv_nsec = strtol(end, NULL, 10);
     advance(t, 0, calls++);
+    if (faked() && getenv("FAKE_WORK"))
+        advance(&monotonic, 0, strtoll(getenv("FAKE_WORK"), NULL, 10));
     return 0;
 }
 

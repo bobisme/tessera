@@ -1082,7 +1082,7 @@ fn helpers_and_transports_agree_on_results() {
     assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
 }
 
-/// The provider section of `ordered-values-v7`, written out by hand so that a
+/// The provider section of `ordered-values-v8`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -1263,6 +1263,61 @@ fn provider_payload_layout_is_frozen() {
         outer::split_provider(&bytes),
         Some((3, &payload[..], &b"flat"[..]))
     );
+}
+
+/// If tasks can sleep, the failures of the clock follow for each step that waits.
+#[test]
+fn the_payload_has_clock_failures_only_for_sleeping_tasks() {
+    use crate::native_ssa::launcher::provider_wire as wire;
+    fn text(bytes: &mut Vec<u8>, text: &str) {
+        bytes.extend((text.len() as u32).to_le_bytes());
+        bytes.extend(text.as_bytes());
+    }
+    let checks = |bytes: &mut Vec<u8>, name: &str, count: usize| {
+        for check in 0..count {
+            text(bytes, &format!("{name} {check}"));
+            text(bytes, "{}");
+        }
+    };
+    // A scope, and a step that sleeps or reads the clock.
+    let payload = |tag: u8, own: usize, needed: u8| {
+        let mut bytes = vec![wire::CLOCKS];
+        bytes.extend(0u32.to_le_bytes());
+        bytes.push(needed);
+        checks(&mut bytes, "preflight", 2);
+        bytes.push(0);
+        bytes.push(14);
+        bytes.extend([0; 8]);
+        checks(&mut bytes, "scope", 2);
+        bytes.push(tag);
+        bytes.extend([0; 8]);
+        text(&mut bytes, "clock: ");
+        text(&mut bytes, "");
+        text(&mut bytes, "{\"message\":\"");
+        text(&mut bytes, "\"}");
+        checks(&mut bytes, "own", own);
+        bytes
+    };
+    let clocks = |bytes: &[u8]| {
+        let decoded = wire::Provider::decode(bytes, 3, 1)?;
+        let sites = decoded.sites.iter().flatten();
+        let names = |site: &wire::Site<'_>| site.clock.iter().map(|fault| fault.0.into()).collect();
+        Some(sites.map(names).collect::<Vec<Vec<String>>>())
+    };
+    let none: Vec<String> = Vec::new();
+
+    let mut sleep = payload(33, 1, wire::TIMER);
+    assert_eq!(clocks(&sleep), None);
+    checks(&mut sleep, "in scope", 2);
+    checks(&mut sleep, "in sleep", 2);
+    let of = |name: &str| [0, 1].map(|fault| format!("{name} {fault}")).to_vec();
+    assert_eq!(clocks(&sleep), Some(vec![of("in scope"), of("in sleep")]));
+    // `sleepUntil` has its own, and a reading waits for nothing.
+    let mut until = payload(34, 2, wire::TIMER);
+    checks(&mut until, "in scope", 2);
+    assert_eq!(clocks(&until), Some(vec![of("in scope"), none.clone()]));
+    let now = payload(32, 2, wire::MONOTONIC);
+    assert_eq!(clocks(&now), Some(vec![none.clone(), none]));
 }
 
 /// The packaged launcher frees streams in step order, so a module that could

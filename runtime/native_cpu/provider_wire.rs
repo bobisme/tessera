@@ -45,8 +45,9 @@ pub(crate) fn launch(needed: u8, grants: u8) -> usize {
 /// and argument storage. Each operation on a named file says whether the name
 /// is a Path. Package ceilings list the keys to write after the keys to read.
 /// The preflight table has a row for each set of providers that the program
-/// needs. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v7";
+/// needs. If tasks can sleep, every step that waits carries the failures of the
+/// clock. No earlier provider payload is decoded.
+pub(crate) const FEATURE: &str = "ordered-values-v8";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -320,9 +321,8 @@ impl Op {
 
     /// Whether this is one provider call that leaves nothing open. Only these
     /// may appear in a program with tasks: a task cannot wait while it holds a
-    /// file, and stream handles have one last use in the whole program. A
-    /// reading of a clock is one such call, but no program with tasks may make
-    /// it yet. A sleep must let other tasks run, so it is not.
+    /// file, and stream handles have one last use in the whole program. A sleep
+    /// lets other tasks run, so it is not one; see [`Self::sleeps`].
     pub(crate) fn single_call(self) -> bool {
         matches!(
             self,
@@ -337,7 +337,35 @@ impl Op {
                 | Self::Decode
                 | Self::PathFromText
                 | Self::ReplaceFileAtomic
+                | Self::WallNow
+                | Self::MonotonicNow
         )
+    }
+
+    pub(crate) fn sleeps(self) -> bool {
+        matches!(self, Self::Sleep | Self::SleepUntil)
+    }
+
+    /// Whether this step can wait for the timer of a task, and has no place
+    /// among its own checks for a failure of the clock.
+    pub(crate) fn needs_clock_faults(self) -> bool {
+        matches!(
+            self,
+            Self::Scope
+                | Self::Join
+                | Self::Yield
+                | Self::Send
+                | Self::Receive
+                | Self::MapConcurrent
+                | Self::Both
+                | Self::Sleep
+        )
+    }
+
+    /// Whether some task, or the owner of a scope, can sleep in a program with
+    /// these operations.
+    pub(crate) fn tasks_sleep(all: impl Iterator<Item = Self> + Clone) -> bool {
+        all.clone().any(Self::sleeps) && all.clone().any(|op| !op.task_checks().is_empty())
     }
 
     /// Whether the first argument names a file.
@@ -449,6 +477,10 @@ pub(crate) struct Site<'a> {
     pub(crate) checks: Vec<Diagnostic<'a>>,
     /// [`Op::NO_ROOM`], if a spawned task may run this provider call.
     pub(crate) no_room: Option<Diagnostic<'a>>,
+    /// Failures of the clock while this step waits, in the order of
+    /// `monotonic_clock::Fault`, if [`Op::tasks_sleep`]. A `sleepUntil` has
+    /// them in `checks`.
+    pub(crate) clock: Vec<Diagnostic<'a>>,
 }
 
 /// How the launcher reports an error that the entry returns.
@@ -590,6 +622,7 @@ impl<'a> Provider<'a> {
                 io,
                 checks,
                 no_room: None,
+                clock: Vec::new(),
             }));
         }
         let present = sites.iter().flatten();
@@ -609,6 +642,15 @@ impl<'a> Provider<'a> {
             let sites = sites.iter_mut().flatten();
             for site in sites.filter(|site| site.op.single_call()) {
                 site.no_room = Some(diagnostic(&mut cursor).filter(|check| !check.0.is_empty())?);
+            }
+        }
+        if Op::tasks_sleep(sites.iter().flatten().map(|site| site.op)) {
+            let sites = sites.iter_mut().flatten();
+            for site in sites.filter(|site| site.op.needs_clock_faults()) {
+                for _ in 0..2 {
+                    let fault = diagnostic(&mut cursor).filter(|fault| !fault.0.is_empty())?;
+                    site.clock.push(fault);
+                }
             }
         }
         cursor.0.is_empty().then_some(Self {

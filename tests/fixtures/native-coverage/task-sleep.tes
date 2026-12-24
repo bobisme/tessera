@@ -1,0 +1,24 @@
+use std.io (printOrFail)
+use std.task as task
+use std.time (after, milliseconds, monotonicNow, reached, sleep)
+
+# The order does not depend on how late a sleep ends. The owner's ends first and
+# goes on first, and the other child starts to sleep when the first is done.
+nap(ms, name, unit) ←
+  _ ← sleep(milliseconds(ms))
+  _ ← printOrFail(name)
+  ms
+
+both(n, unit) ← nap(n, "one", ()) + nap(1, "two", ())
+
+run(n, unit) ←
+  start ← monotonicNow()
+  child ← task.spawn(both(n), ["io.stdout", "time.timer"])
+  never ← task.spawn(nap(n, "never"), ["io.stdout", "time.timer"])
+  _ ← task.yield()
+  _ ← task.cancel(never)
+  _ ← nap(0, "owner", ())
+  slept ← task.join(child)
+  (slept, task.join(never), reached(monotonicNow(), after(start, milliseconds(n + 1))))
+
+main(n) : Int → (Option Int, Option Int, Bool) ← task.scope(run(n))

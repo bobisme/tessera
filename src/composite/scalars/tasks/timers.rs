@@ -238,7 +238,12 @@ impl Plan {
         let Some(scope) = owned else {
             return Err(Exit::Sleeping(timer));
         };
-        self.drive_until::<RECORD>(scope, timer, false, run, record)?;
+        let waited = self.drive_until::<RECORD>(scope, timer, false, run, record);
+        // The clock can fail in this wait.
+        waited.map_err(|exit| match exit {
+            Exit::Failure(failure) => resources::at(step, step.op.name(), failure).into(),
+            exit => exit,
+        })?;
         Ok(Scalar::Unit)
     }
 

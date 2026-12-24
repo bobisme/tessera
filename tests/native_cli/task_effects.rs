@@ -454,15 +454,6 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             "recursive call",
             "native SSA does not support scalar operation 'recursive call'",
         ),
-        (
-            program(
-                "use std.time as time",
-                "run(unit) ← time.sleep(time.nanoseconds(1))",
-                "Unit",
-            ),
-            "sleep",
-            "a packaged program that opens a task scope or group cannot read a clock or sleep",
-        ),
     ] {
         let path = root.join("refused-effect.tes");
         fs::write(&path, &text).unwrap();

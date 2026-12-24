@@ -1,10 +1,14 @@
 //! `tessera run` and a stock Rust build must cancel tasks at the same points.
 //! Both engines run here on a clock that moves only when a program waits or
 //! does marked work, so every deadline, tie and timer order is exact.
+//! `shipped` does the same with packaged builds, as far as they go.
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
 #[path = "support/engines.rs"]
 mod engines;
+#[cfg(feature = "native-cranelift")]
+#[path = "support/shipped.rs"]
+mod shipped;
 
 use engines::{Engines, STOPPED, grants};
 use std::{fmt::Write as _, fs};
@@ -84,6 +88,9 @@ struct Generator {
     source: String,
     functions: usize,
     brackets: bool,
+    /// Whether to use the operations with a deadline. Without them the program
+    /// has the same shape, and waits as long as it takes.
+    timed: bool,
 }
 
 impl Generator {
@@ -159,7 +166,11 @@ impl Generator {
             16 => {
                 let (left, right) = (self.task(depth - 1), self.task(depth - 1));
                 let limit = self.below(9);
-                format!("pairOr(task.bothUntil({left}, {right}, {RIGHTS}, soon({limit})))")
+                if self.timed {
+                    format!("pairOr(task.bothUntil({left}, {right}, {RIGHTS}, soon({limit})))")
+                } else {
+                    format!("added(task.both({left}, {right}, {RIGHTS}))")
+                }
             }
             18.. => {
                 let (body, release) = (self.task(depth - 1), self.release(depth - 1));
@@ -169,7 +180,7 @@ impl Generator {
                 let item = self.task(depth - 1);
                 let (width, limit) = (1 + self.below(3), self.below(9));
                 let call = format!("{width}, n ↦ n + {item}(()), [1, 2, 3], {RIGHTS}");
-                if self.below(2) == 0 {
+                if self.below(2) == 0 || !self.timed {
                     format!("total(task.mapConcurrent({call}))")
                 } else {
                     format!("totalOr(task.mapConcurrentUntil({call}, soon({limit})))")
@@ -260,7 +271,11 @@ impl Generator {
                         _ => {
                             open.remove(index);
                             let limit = self.below(9);
-                            format!("timed(task.joinUntil(c{child}, soon({limit})))")
+                            if self.timed {
+                                format!("timed(task.joinUntil(c{child}, soon({limit})))")
+                            } else {
+                                format!("got(task.join(c{child}))")
+                            }
                         }
                     }
                 }
@@ -283,7 +298,11 @@ impl Generator {
                 }
                 7 if channel => {
                     let limit = self.below(9);
-                    format!("timed(task.receiveUntil(fifo.receiver, soon({limit})))")
+                    if self.timed {
+                        format!("timed(task.receiveUntil(fifo.receiver, soon({limit})))")
+                    } else {
+                        "got(task.receive(fifo.receiver))".into()
+                    }
                 }
                 _ => match self.common(depth, &mut body) {
                     Some(value) => value,
@@ -298,7 +317,7 @@ impl Generator {
             0 | 1 if channel => {
                 writeln!(body, "  _ ← task.closeReceive(fifo.receiver)").unwrap();
             }
-            2 if channel => {
+            2 if channel && self.timed => {
                 let limit = self.below(9);
                 let drain = format!("task.drainUntil(fifo.receiver, soon({limit}))");
                 writeln!(body, "  v{values} ← total({drain}.value)").unwrap();
@@ -320,12 +339,13 @@ impl Generator {
     }
 }
 
-fn program(seed: u64, brackets: bool) -> String {
+fn program(seed: u64, brackets: bool, timed: bool) -> String {
     let mut generator = Generator {
         state: seed,
         source: PRELUDE.to_owned() + if brackets { ENDED } else { "" },
         functions: 0,
         brackets,
+        timed,
     };
     let cases = if brackets { BRACKET_CASES } else { CASES };
     let names = (0..cases)
@@ -366,7 +386,7 @@ fn compare_random_programs(brackets: bool) {
         .map_or(if brackets { BRACKET_SEED } else { DEFAULT_SEED }, |seed| {
             seed.parse().unwrap()
         });
-    let engines = Engines::build(&program(seed, brackets));
+    let engines = Engines::build(&program(seed, brackets, true));
     let plan = engines.plan();
     let (mut finished, mut failed, mut cancelled) = (0, 0, 0);
     let mut endings = [" ok ", " failed\n", " cancelled\n"].map(|ending| (ending, 0));

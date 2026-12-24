@@ -78,8 +78,9 @@ Deadlines are refused, and so is a callback that calls itself.
 `--native-tasks` promises a program without effects, whose entry opens a scope
 or a group. With `--native-effects`,
 the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,
-`printError`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`, `cli.args`
-and `cli.decode`, if the package has the feature `task-effects-v1`. `withFile` and file streams are
+`printError`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`, `cli.args`,
+`cli.decode`, `wallNow`, `monotonicNow`, `sleep` and `sleepUntil`, if the package
+has the feature `task-effects-v1`. `withFile` and file streams are
 refused in an entry that opens a scope or a group.
 
 - Each task has its own stack and one task runs at a time, in the order that
@@ -103,7 +104,8 @@ refused in an entry that opens a scope or a group.
   without its right gives `Denied`, as one without a grant does. The rights
   belong to the task, so they hold again after a scope that it opened ends.
 - An effect runs to its end before another task runs. A task that waits for a
-  full pipe stops the others too.
+  full pipe stops the others too. A sleep in a task or in the owner of a scope
+  lets the others run.
 - A task that has less than 64 KiB of its stack left cannot start an effect. It
   fails with `resource_limit`, which releases everything and can be reported as
   usual. The deepest effect, a read of a 4000-byte path, takes 14 KB of stack
@@ -133,6 +135,25 @@ lines of this table, and `tests/tasks.rs` states their order.
 | `reach` | A spawned task yields beside a group | As for `spawned`, so the one task can be an item of that group |
 | `groups` | An item calls a group | As for `aside`: all the groups take turns |
 | `mixed` | Two spawned tasks call groups | As for `aside` |
+
+**Sleeping tasks.** `src/task/scope.rs` keeps them, for the interpreter, stock
+builds and this runtime. The programs in `tests/support/shipped.rs` state the
+order.
+
+- Every wait first looks at the clock, if any task sleeps. Each task whose time
+  has come, in any open scope, goes behind the tasks of its scope that are ready.
+  Several at once keep the order in which they were spawned, not that of their
+  times.
+- A wait blocks the process only if no task that it could run is ready and one of
+  them sleeps, until the next time at which any task wakes. If none of them
+  sleeps, it fails as a deadlock, whatever sleeps outside.
+- `yield` wakes tasks, but never blocks.
+- The owner of a scope that sleeps runs its tasks meanwhile. When its time has
+  come it goes on before any of them, also one that is ready.
+- Inside a scope or a task, a sleep ends at a time. If that is out of range, the
+  sleep fails, although the same sleep elsewhere would begin. A clock that fails
+  during a wait is reported at the step that waits.
+- A signal ends the process at once, also while it waits (`bn-2fj2g`).
 
 Checked child failures preserve the source location and logical task path.
 The explicit machine backends refuse task source without `--native-tasks` or
@@ -590,7 +611,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v7` and carries
+`--native-effects`. The distribution advertises `ordered-values-v8` and carries
 the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
@@ -681,11 +702,11 @@ input. If the package does not grant `wall_clock`, the call itself is `Denied`.
 `sleepUntil`. Both come from `src/modules/monotonic_clock.rs`, which the
 interpreter and stock programs also use. An `Instant` is the nanoseconds since
 the first reading, so a sleep until an instant reads the clock too, without its
-grant. A sleep blocks the process, and never ends early.
+grant. Without tasks a sleep blocks the process. It never ends early.
 
 - One provider serves all clocks, so any of the three flags binds every one. A
   call without its own flag is then `Denied`, before its argument is checked.
-- A program that opens a task scope or group cannot read a clock or sleep.
+- With tasks, a sleep lets other tasks run; see above.
 - `formatTimestamp` is refused.
 
 The payload holds what preflight reports for every set of providers that the

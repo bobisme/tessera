@@ -201,6 +201,28 @@ go(n) : Int → (Option Int, Option Int) ← task.scope(run(n))"#,
         true,
     ),
     (
+        "timers",
+        "use std.task as task
+use std.time (asNanoseconds, monotonicNow, nanoseconds, since, sleep, sleepUntil, unixNanoseconds, wallNow)
+nap(n, unit) ←
+  a ← C[n]
+  start ← monotonicNow()
+  _ ← sleep(nanoseconds(3))
+  b ← C[n + 1]
+  _ ← sleepUntil(start)
+  _ ← wallNow()
+  if asNanoseconds(since(monotonicNow(), start)) ≥ 3 then a + b else 0
+run(n, unit) ←
+  rights ← [\"time.timer\", \"time.monotonic\", \"time.wall\"]
+  a ← task.spawn(nap(n), rights)
+  _ ← sleep(nanoseconds(2))
+  both ← task.both(nap(n + 1), unit ↦ C[n], rights)
+  (task.join(a), both)
+go(n) : Int → (Option Int, (Int, Int)) ← task.scope(run(n))",
+        "(Option Int, (Int, Int))",
+        true,
+    ),
+    (
         "callback",
         "go(n) : Int → Seq Int ← map(x ↦ C[x] + C[x + n], [n, 1, 2])",
         "Seq Int",
@@ -408,6 +430,7 @@ fn table(entries: Range<usize>, helpers: Range<usize>) {
         format!("--fs-root={}", files.path().display()),
         "--read=data".into(),
     ];
+    let clocks = ["--clock-wall", "--clock-monotonic", "--timer"].map(String::from);
     let mut cells = vec![];
     for entry in entries {
         for helper in helpers.clone() {
@@ -427,6 +450,8 @@ fn table(entries: Range<usize>, helpers: Range<usize>) {
         program.effects = construct.3;
         if construct.1.contains("std.fs") {
             program.grants = &grants;
+        } else if construct.1.contains("std.time") {
+            program.grants = &clocks;
         }
         if refused {
             for backend in packaged::backends() {

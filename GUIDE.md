@@ -6152,8 +6152,7 @@ provider does not bind clocks.
 The interpreter runs every time operation. Stock Rust builds do too, in a
 program that has effects. Packaged native builds with `--native-effects` run
 every time operation except `formatTimestamp`, with the same flags as
-`tessera run`. A packaged program that opens a task scope or group cannot read
-a clock or sleep yet.
+`tessera run`.
 
 ## Bind scoped TCP and HTTP
 

@@ -19,6 +19,9 @@ use crate::native_ssa::launcher::{
 const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement";
 const REPEATED: &str = "a packaged file stream must be made at most once, outside loops";
 
+/// In the order of `monotonic_clock::Fault`.
+const CLOCK_FAULTS: [&str; 2] = [TIME_OVERFLOW, CLOCK_REGRESSED];
+
 /// Every modeled error the packaged provider can return, in both spellings.
 const ERRORS: [(IoError, wire::IoError); 12] = [
     (IoError::Denied, wire::IoError::Denied),
@@ -40,9 +43,6 @@ const ERRORS: [(IoError, wire::IoError); 12] = [
 
 const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, mapConcurrent, both and channels of values";
 const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope or group cannot use withFile or file streams; read a file with readBytes";
-
-const CLOCK_WITH_TASKS: &str =
-    "a packaged program that opens a task scope or group cannot read a clock or sleep";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
 struct Bound(u8);
@@ -196,11 +196,6 @@ impl OrderedPlan<'_> {
                 UNSUPPORTED_TASKS
             } else if file && source.opens_task_scope() {
                 FILES_WITH_TASKS
-            } else if matches!(step.op, ScalarOp::Host(HostOp::Time(_), _))
-                && step.op.effect().is_some()
-                && source.opens_task_scope()
-            {
-                CLOCK_WITH_TASKS
             } else {
                 REFUSAL
             };
@@ -215,7 +210,8 @@ impl OrderedPlan<'_> {
             .map(|step| operation(source, step).map_err(|()| refuse(step)))
             .collect::<Result<Vec<_>, _>>()?;
         let concurrent = |op: &Option<wire::Op>| op.is_some_and(|op| !op.task_checks().is_empty());
-        let beside_tasks = |op: &wire::Op| op.single_call() || !op.task_checks().is_empty();
+        let beside_tasks =
+            |op: &wire::Op| op.single_call() || op.sleeps() || !op.task_checks().is_empty();
         if operations.iter().any(concurrent)
             && let Some((step, _)) = (source.steps.iter().zip(&operations))
                 .find(|(_, op)| op.is_some_and(|op| !beside_tasks(&op)))
@@ -285,6 +281,21 @@ impl OrderedPlan<'_> {
             })?;
         }
 
+        // A check on the clock or on the argument of a step. As in `tessera
+        // run`, one of the clock names the step only if that step is about time.
+        let check = |payload: &mut Vec<u8>, step: &Step, message: &str| {
+            let (class, operation) = match message {
+                TIME_OVERFLOW => (FailureClass::Arithmetic, step.op.name()),
+                CLOCK_REGRESSED => (FailureClass::HostAbort, Capability::MonotonicClock.name()),
+                _ => (FailureClass::Precondition, step.op.name()),
+            };
+            let failure = ExecutionFailure::new(class, operation, message);
+            let mut failure = at(step, step.op.name(), failure);
+            if message == TIME_OVERFLOW && !matches!(step.op, ScalarOp::Host(..)) {
+                failure.operation = None;
+            }
+            append_diagnostic(payload, Some(&linked.execution_failure(failure)))
+        };
         let last_uses = last_uses(source, &operations);
         self.lower_effects(false, |verified, entry| {
             let module = verified.ssa();
@@ -372,24 +383,13 @@ impl OrderedPlan<'_> {
                     wire::Op::CountWords => &[WORD_LIMITS, CONSUMED_STREAM],
                     wire::Op::CancelStream => &[CONSUMED_STREAM],
                     wire::Op::WallNow => &[TIME_OVERFLOW],
-                    wire::Op::MonotonicNow | wire::Op::SleepUntil => {
-                        &[TIME_OVERFLOW, CLOCK_REGRESSED]
-                    }
+                    wire::Op::MonotonicNow | wire::Op::SleepUntil => &CLOCK_FAULTS,
                     wire::Op::Sleep => &[NEGATIVE_SLEEP],
                     _ => &[],
                 };
                 debug_assert_eq!(checks.len(), op.checks());
                 for message in checks {
-                    let (class, operation) = match *message {
-                        TIME_OVERFLOW => (FailureClass::Arithmetic, step.op.name()),
-                        CLOCK_REGRESSED => {
-                            (FailureClass::HostAbort, Capability::MonotonicClock.name())
-                        }
-                        _ => (FailureClass::Precondition, step.op.name()),
-                    };
-                    let failure = ExecutionFailure::new(class, operation, *message);
-                    let failure = linked.execution_failure(at(step, step.op.name(), failure));
-                    append_diagnostic(&mut payload, Some(&failure))?;
+                    check(&mut payload, step, message)?;
                 }
             }
             if (operations.iter().flatten()).any(|op| op.starts_tasks()) {
@@ -404,6 +404,15 @@ impl OrderedPlan<'_> {
                         let failure = ExecutionFailure::new(class, name, wire::Op::NO_ROOM);
                         let failure = linked.execution_failure(at(step, name, failure));
                         append_diagnostic(&mut payload, Some(&failure))?;
+                    }
+                }
+            }
+            if wire::Op::tasks_sleep(operations.iter().flatten().copied()) {
+                for (step, op) in source.steps.iter().zip(&operations) {
+                    if op.is_some_and(wire::Op::needs_clock_faults) {
+                        for message in CLOCK_FAULTS {
+                            check(&mut payload, step, message)?;
+                        }
                     }
                 }
             }

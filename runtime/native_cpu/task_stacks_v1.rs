@@ -31,7 +31,7 @@ use std::{
 #[path = "../../src/task/fifo.rs"]
 #[allow(dead_code)]
 mod fifo;
-#[allow(dead_code)] // Also serves the interpreter's timers.
+#[allow(dead_code)] // Also serves simulations.
 mod scope {
     use super::Fault as ExecutionFailure;
     use std::{
@@ -51,9 +51,10 @@ mod scope {
         /// The job of a child that is suspended and not cancelled.
         pub(super) fn suspended(&self, slot: usize) -> Option<&J> {
             match &self.children[slot].state {
-                State::Ready(job) | State::Waiting(job, _) | State::JoiningGroup(job, _) => {
-                    Some(job)
-                }
+                State::Ready(job)
+                | State::Waiting(job, _)
+                | State::Sleeping(job, _)
+                | State::JoiningGroup(job, _) => Some(job),
                 _ => None,
             }
         }
@@ -260,8 +261,20 @@ struct Started {
 enum Park {
     Channel(Wait),
     Yield,
+    /// Until this timer is due.
+    Sleep(u64),
     /// Until a task of this group ends.
     Group(u64),
+}
+
+/// What a wait does when no task below it is ready.
+#[derive(Clone, Copy, PartialEq)]
+enum Idle {
+    Return,
+    /// Wait for the clock if a task below sleeps.
+    NextTimer,
+    /// Wait until the limit, even if no task sleeps.
+    Limit,
 }
 
 /// The tasks of one `mapConcurrent` or `both`. They live in a scope of their
@@ -335,6 +348,9 @@ pub(super) struct Tasks {
     parents: BTreeMap<u64, Ticket>,
     next_channel: u64,
     channels: BTreeMap<u64, Channel>,
+    next_timer: u64,
+    /// When each sleeping task goes on.
+    timers: BTreeMap<u64, i64>,
     /// Receivers captured by the next task.
     receivers: BTreeSet<u64>,
     /// Rights of the next task.
@@ -346,6 +362,11 @@ pub(super) struct Tasks {
 impl Tasks {
     pub(super) fn idle(&self) -> bool {
         self.actor.owned.is_empty() && self.actor.group.is_none()
+    }
+
+    /// Whether a task runs, or the entry owns a scope.
+    pub(super) fn active(&self) -> bool {
+        self.current().is_some()
     }
 
     /// Whether the running task was given this capability.
@@ -412,10 +433,9 @@ impl Tasks {
         }
     }
 
-    /// Take the next task that a wait in `root` may run. The groups below it
-    /// whose owners step aside take turns with it, from the first scope after
-    /// the one that ran last. Scopes are numbered from the outermost.
-    fn next(&mut self, root: u64) -> Option<(u64, (usize, Path, Job))> {
+    /// The scopes whose tasks a wait in `root` may run: itself, and the groups
+    /// below it whose owners step aside. Scopes are numbered from the outermost.
+    fn below(&self, root: u64) -> Vec<u64> {
         let mut scopes = vec![root];
         for (&id, group) in self.groups.range(root..) {
             let below = |owner: &Ticket| scopes.binary_search(&owner.0).is_ok();
@@ -430,6 +450,13 @@ impl Tasks {
             );
             scopes.push(id);
         }
+        scopes
+    }
+
+    /// Take the next task that a wait in `root` may run. Scopes take turns,
+    /// from the first one after the one that ran last.
+    fn next(&mut self, root: u64) -> Option<(u64, (usize, Path, Job))> {
+        let mut scopes = self.below(root);
         let after = self
             .last
             .map_or(0, |last| scopes.partition_point(|&id| id <= last));
@@ -504,6 +531,29 @@ impl Tasks {
             .get_mut(&scope)
             .expect("an open scope")
             .wake(ready);
+    }
+
+    /// Wake every task whose timer is due, except later than `limit`: by their
+    /// position in each scope, and behind those that are ready. Return the next
+    /// time to look, up to the limit.
+    fn wake_due(&mut self, now: i64, limit: Option<i64>) -> Option<i64> {
+        let mut next = limit;
+        let mut due = Vec::new();
+        self.timers.retain(|&timer, &mut end| {
+            if limit.is_some_and(|limit| end > limit) {
+                return true;
+            }
+            if end <= now {
+                due.push(timer);
+                return false;
+            }
+            next = Some(next.map_or(end, |next| next.min(end)));
+            true
+        });
+        for scope in self.scopes.values_mut() {
+            scope.wake_timers(&due);
+        }
+        next
     }
 
     /// Nothing can receive what a finished receiver left in its channels.
@@ -589,11 +639,40 @@ impl Runtime {
         scope.ok_or_else(|| self.check(site, Op::NOT_OWNED))
     }
 
+    /// Wake the tasks whose timers are due. If none below this wait is ready
+    /// then, wait for the clock as `idle` says, but not past `until`.
+    fn admit(self, root: u64, idle: Idle, until: Option<i64>, site: usize) -> Result<(), Stop> {
+        // SAFETY: neither call switches.
+        let now = || unsafe { (*self.0).now(site) }.map_err(Stop::Failed);
+        let wait = |time| unsafe { (*self.0).wait_until(site, time) }.map_err(Stop::Failed);
+        loop {
+            // A program that never sleeps never reads the clock here.
+            if idle != Idle::Limit && self.with(|tasks| tasks.timers.is_empty()) {
+                return Ok(());
+            }
+            let now = now()?;
+            let next = self.with(|tasks| {
+                let scopes = tasks.below(root);
+                let waits = match idle {
+                    Idle::Return => false,
+                    Idle::NextTimer => scopes.iter().any(|id| tasks.scopes[id].sleeping()),
+                    Idle::Limit => true,
+                };
+                let next = tasks.wake_due(now, until);
+                let ready = scopes.iter().any(|id| tasks.scopes[id].has_runnable());
+                next.filter(|&next| waits && !ready && next > now)
+            });
+            let Some(next) = next else { return Ok(()) };
+            wait(next)?;
+        }
+    }
+
     /// Run the next ready task that a wait in this scope may run, until it
-    /// waits or ends.
-    fn turn(self, root: u64) -> bool {
+    /// waits or ends. See [`Self::admit`] for a scope without one.
+    fn turn(self, root: u64, idle: Idle, until: Option<i64>, site: usize) -> Result<bool, Stop> {
+        self.admit(root, idle, until, site)?;
         let Some((id, (slot, path, job))) = self.with(|tasks| tasks.next(root)) else {
-            return false;
+            return Ok(false);
         };
         let Job {
             site,
@@ -618,7 +697,7 @@ impl Runtime {
                 }
                 Err(report) => {
                     self.finish(Ticket(id, slot), Err(report));
-                    return true;
+                    return Ok(true);
                 }
             },
         };
@@ -646,13 +725,43 @@ impl Runtime {
                     match left.park.expect("a suspended task names what it waits for") {
                         Park::Channel(wait) => scope.park(slot, job, wait),
                         Park::Yield => scope.yield_ready(slot, job),
+                        Park::Sleep(timer) => scope.sleep(slot, job, timer),
                         Park::Group(group) => scope.park_group(slot, job, group),
                     }
                 });
             }
             Ok(outcome) => self.finish(Ticket(id, slot), outcome),
         }
-        true
+        Ok(true)
+    }
+
+    /// Sleep in a task or in the owner of a scope. The owner runs its children
+    /// meanwhile, and goes on before any that is ready when its time comes.
+    fn sleep(self, site: usize, time: i64) -> Result<(), Stop> {
+        // SAFETY: neither call switches.
+        let end = unsafe { (*self.0).sleep_end(site, time) }.map_err(Stop::Failed)?;
+        let Some(scope) = self.with(|tasks| tasks.owned()) else {
+            let timer = self.with(|tasks| {
+                let timer = tasks.next_timer;
+                tasks.next_timer += 1;
+                tasks.timers.insert(timer, end);
+                timer
+            });
+            self.suspend(Park::Sleep(timer));
+            return self.with(|tasks| tasks.check_cancelled());
+        };
+        loop {
+            // A child can work past the end of this wait.
+            self.admit(scope, Idle::Return, Some(end), site)?;
+            if unsafe { (*self.0).now(site) }.map_err(Stop::Failed)? >= end {
+                return Ok(());
+            }
+            if self.turn(scope, Idle::Return, Some(end), site)? {
+                self.with(|tasks| tasks.check_cancelled())?;
+            } else {
+                self.admit(scope, Idle::Limit, Some(end), site)?;
+            }
+        }
     }
 
     fn finish(self, ticket: Ticket, outcome: Ended) {
@@ -793,12 +902,15 @@ impl Runtime {
             // next turn, which would run its tasks.
             failures = self.drain(id);
         }
-        while self.turn(id) {}
-        if self.with(|tasks| tasks.scope(id).waiting()) {
-            let deadlock = self.report(site, Op::DEADLOCK);
-            self.with(|tasks| tasks.scope(id).owner_failed(Fault::Report(deadlock)));
+        while self.with(|tasks| tasks.scope(id).unfinished()) {
+            let stop = match self.turn(id, Idle::NextTimer, None, site) {
+                Ok(true) => continue,
+                Ok(false) => self.check(site, Op::DEADLOCK),
+                Err(stop) => stop,
+            };
+            self.with(|tasks| tasks.stop(id, stop));
+            failures.extend(self.drain(id));
         }
-        failures.extend(self.drain(id));
         let (scope, channels) = self.with(|tasks| {
             tasks.parents.remove(&id);
             let mut closed = Vec::new();
@@ -869,7 +981,7 @@ impl Runtime {
             }
             if self.with(|tasks| tasks.groups[&id].owner.is_some()) {
                 self.suspend(Park::Group(id));
-            } else if !self.turn(id) {
+            } else if !self.turn(id, Idle::NextTimer, None, site)? {
                 return Err(self.check(site, Op::DEADLOCK));
             }
             self.with(|tasks| tasks.check_cancelled())?;
@@ -891,7 +1003,12 @@ impl Runtime {
     /// already failed. Nothing else reports that failure, so return it.
     fn drain(self, id: u64) -> Vec<Report> {
         let mut failures = Vec::new();
-        let jobs = self.with(|tasks| tasks.scope(id).take_cancelled_jobs());
+        let jobs = self.with(|tasks| {
+            for timer in tasks.scope(id).take_cancelled_timers() {
+                tasks.timers.remove(&timer);
+            }
+            tasks.scope(id).take_cancelled_jobs()
+        });
         for (slot, path, job) in jobs {
             let ticket = Ticket(id, slot);
             if let Progress::Suspended(started) = job.state {
@@ -929,7 +1046,7 @@ impl Runtime {
             }
             if !owner {
                 self.suspend(Park::Channel(wait));
-            } else if !self.turn(scope) {
+            } else if !self.turn(scope, Idle::NextTimer, None, site)? {
                 return Err(self.check(site, Op::DEADLOCK));
             }
             self.with(|tasks| tasks.check_cancelled())?;
@@ -1036,9 +1153,13 @@ impl Runtime {
                     if self.with(|tasks| tasks.active) >= MAX_ACTIVE {
                         return Err(self.check(site, Op::TOO_MANY_ACTIVE));
                     }
-                    self.turn(id);
+                    self.turn(id, Idle::Return, None, site)?;
                     self.with(|tasks| tasks.check_cancelled())?;
                 }
+                0
+            }
+            (Op::Sleep | Op::SleepUntil, 0) => {
+                self.sleep(site, word as i64)?;
                 0
             }
             (Op::Channel, 0) => {
@@ -1166,7 +1287,7 @@ impl Runtime {
                     if let Some(value) = joined.map_err(self.fault(site))? {
                         break value;
                     }
-                    if !self.turn(id) {
+                    if !self.turn(id, Idle::NextTimer, None, site)? {
                         return Err(self.check(site, Op::DEADLOCK));
                     }
                     self.with(|tasks| tasks.check_cancelled())?;
