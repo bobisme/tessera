@@ -5,7 +5,7 @@ group: "run"
 order: 3
 limits:
   - "Deadlines do not preempt tight CPU loops or blocking file and socket syscalls."
-  - "Full concurrency runs in the interpreter; native builds support a subset."
+  - "Full concurrency runs in the interpreter and stock Rust builds. Packaged `--native-tasks` builds support monotonic clock, durations, sleep, and task deadlines, but refuse `task.bracket`, `task.serve`, and `task.requestStop()`."
 docs:
   - { label: "Run pure callbacks in parallel", href: "/docs/reference/guide/run-pure-callbacks-in-parallel/" }
   - { label: "Task pairs, concurrent maps and deadlines", href: "/docs/reference/guide/inspect-possible-effects/#run-a-task-pair-or-bounded-concurrent-map" }
@@ -29,3 +29,20 @@ Here, `perBox` divides by zero while order 7 is suspended before sending its ema
 <Example id="cancel" />
 
 Stock was reserved and the card charged, while the email—placed after the sleep—was cancelled. If the email must always accompany a charge, moving it before the suspension point guarantees they cannot split.
+
+## Cleanup and clean shutdown
+
+`task.bracket(resource, body, release)` runs `release` even when `body` is cancelled or receives `Ctrl-C`, `SIGTERM`, or `SIGHUP`. For long-running loops such as pollers and servers, `task.serve(next, work, shutdown)` and `clock.every(interval, work, shutdown)` end the wait in `next`, let in-flight `work` finish, and invoke `shutdown(reason)` on any stop signal or `task.requestStop()`:
+
+```tessera
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+poll(unit) : Unit → Unit ← print("poll")
+
+main() : () → Unit ←
+  clock.every(clock.milliseconds(10000), poll, reason ↦ print("stopped"))
+```
+
+A second `Ctrl-C` cancels `work` and releases brackets immediately; a third terminates the process.

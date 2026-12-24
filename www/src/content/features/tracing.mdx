@@ -13,9 +13,11 @@ docs:
 
 ## Checked failures by default
 
-Insufficient elements, out-of-bounds slices, and 64-bit integer overflows halt immediately with a source location—Tessera never silently truncates or wraps:
+Insufficient elements, out-of-bounds slices, and integer overflows halt immediately with a source location—Tessera never silently truncates or wraps:
 
 <Example id="short-input" />
+
+At check time, `run`, `check`, and `build` report up to 20 independent errors in a single pass (matching `tessera lsp`); with `--json`, additional errors appear under `others` and closing hints under `notes`.
 
 ## Finding failing inputs statically
 

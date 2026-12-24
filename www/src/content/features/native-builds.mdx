@@ -20,9 +20,11 @@ echo '61 58 64 57 60' | ./podium
 # ⟨result: [57, 58, 60]⟩
 ```
 
-Compiled binaries execute the optimized plan while preserving the same checked failures as the interpreter.
+Compiled binaries execute the optimized plan while preserving the same checked failures as the interpreter, and print compiler warnings to stderr on exit just like `tessera run`.
 
 Full applications compile as well: [tstat](https://github.com/bobisme/tessera/tree/main/examples/packages/tstat) is a standalone CSV summary and diff CLI written in Tessera. It currently trails an untuned Rust baseline; see the [benchmarks](/benchmarks/#application) for exact numbers.
+
+Stock Rust builds support `task.bracket`, `task.serve`, and `clock.every`. Packaged native builds cover monotonic clock, durations, sleep, task deadlines, streaming word counts, SHA-256, random keys, `Bytes` literals and packing, bounded array inputs (`U8`), segment loops, key joins, recursive types, and tuple/array comparisons—while the builtin linker strips unused runtime components.
 
 ## NVIDIA GPU targets
 

@@ -12,13 +12,17 @@ Any agent with shell access can drive the standard `tessera` CLI. Most subcomman
 Add instructions like these to your agent's system prompt or `AGENTS.md`:
 
 ```txt wrap
+- Read WRITING.md for the short, tested guide to writing Tessera programs.
 - Write the spec before the implementation. Run `tessera spec FILE` until it reports "Complete".
 - After every edit, run `tessera check FILE --no-lean` and `tessera test FILE`.
+- Run text-in/text-out programs with `tessera run FILE --text` and check JSON I/O cases with `tessera test FILE --examples cases.json`.
 - Before replacing a working version, run `tessera check NEW --against OLD --no-lean`.
 - When an output looks wrong, run `tessera inspect FILE INPUT` to trace intermediate values.
 - Look up primitive signatures and failure modes with `tessera primitives NAME`.
-- Run `tessera fmt FILE` before finishing.
+- Run `tessera fmt FILE` before finishing (it also adds missing unambiguous `std.*` imports).
 ```
+
+`run`, `check`, and `build` report up to 20 independent errors in a single pass—matching the diagnostics in `tessera lsp`. With `--json`, the primary error is in `message`, remaining errors in `others`, and closing hints in `notes`.
 
 ## Stateful JSON-RPC sessions
 

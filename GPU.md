@@ -489,7 +489,7 @@ encoding and both batch paths; the model tests compare attention and
 gradients against four independent sequences.
 
 For other batch and context sizes, use the standalone
-[symbolic batch graph](ARRAYS.md#real-arrays-and-contractions). Build it
+[symbolic batch graph](ARRAYS.md#f64-arrays-and-contractions). Build it
 with `--target cuda-tree` and supply the matching input tensors and
 `--dims` directly. The `batched.py` driver above supplies the fixed
 four-by-64 layout. To compare the symbolic CUDA executable against CPU

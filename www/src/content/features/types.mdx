@@ -14,6 +14,17 @@ docs:
 
 Records, tuples, nominal variants, and exhaustive `match` expressions model structured domain data alongside numeric arrays.
 
+## Explicit numeric types and local annotations
+
+Alongside `Int` (checked 64-bit) and `F32`, Tessera provides fixed-width `I64`, checked byte `U8` (0..255, replacing `Byte` and `UInt8`), and `F64` (replacing `Real`). Operations do not silently mix numeric widths—literals and lengths adapt where they always fit, and other conversions require `toInt`, `toI64`, `toU8`, or `toF64`:
+
+```tessera
+digit(b) : U8 → Int ← toInt(b) - 48
+total(x, n, xs) : I64 × Int × Seq I64 → I64 ← x + 1 + length(xs) + toI64(n)
+```
+
+Local bindings, lambda parameters, and local functions can also carry type annotations, which simultaneously verify values and resolve empty containers such as `start : Map String Int ← mapFromEntries([])`. Named function parameters can destructure tuples directly: `dist((x, y): (Int, Int)) → Int ← x × x + y × y`.
+
 ## Exhaustive matching
 
 <Example id="variants" />

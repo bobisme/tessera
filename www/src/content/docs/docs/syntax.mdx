@@ -17,7 +17,7 @@ variance(xs) ←
   sum ((xs - mean)²) ÷ length xs
 ```
 
-A name without parameters is a constant if its body is a value. `limit ← 100` or `limit : Int ← 100` is used as `limit`. With empty parentheses, `now() ← …` is a function, called as `now()`. `double ← x ↦ x × 2` and `inc ← add(1)` are functions too, called as `double(3)`.
+A name without parameters is a constant if its body is a value. `limit ← 100` or `limit : Int ← 100` is used as `limit`. With empty parentheses, `now() ← …` is a function, called as `now()`. `double ← x ↦ x × 2`, `inc ← add(1)`, and `doubleAll ← map(double)` are functions too, called as `double(3)`.
 
 `#` starts a line comment; `##` attaches a doc comment to the definition below it.
 
@@ -28,6 +28,18 @@ multiply(a: Matrix Int m k, b: Matrix Int k n) → Matrix Int m n ← a @ b
 ```
 
 You will also see signature-style annotations after the parameter list (`multiply(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n`), which are equivalent.
+
+Local values, lambda parameters, and local functions can also carry types. Give a lambda a type on every parameter or on none:
+
+```tessera
+main(xs: Seq Int, limit: Int) → Int ←
+  small(x: Int) → Bool ← x < limit
+  start : Option Int ← None()
+  best ← fold((b: Option Int, x: Int) ↦ if small(x) then Some(x) else b, start, xs)
+  best → getOr(0)
+```
+
+Built-in numeric types are `Int` (checked 64-bit), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`.
 
 ## Pipelines and function calls
 
@@ -51,6 +63,18 @@ A parameter of a lambda or a function can take a tuple apart:
 
 ```tessera
 dist((x, y): (Int, Int)) → Int ← x × x + y × y
+```
+
+## Ranges and list spreads
+
+`a..<b` builds the `Seq Int` from `a` up to (excluding) `b`, and `a..=b` includes `b` (or `Seq I64` if an end is `I64`). Both are empty when `b` precedes `a`. Plain `a..b` is only valid in inclusive patterns and integer range types.
+
+In `tessera run`, a range that is only walked (`fold`, `foldWhile`, `length`, indexing, `slice`, `contains`) allocates no list. Materializing a range via `map`, `scan`, `sort`, or printing fails with `resource_limit` above 67,108,864 items (3 GB).
+
+Spread sequences into list literals with `..xs` at any position:
+
+```tessera
+main(xs: Seq Int) → Seq Int ← [0, ..xs, ..1..=3, 9]
 ```
 
 ## String interpolation
@@ -86,6 +110,9 @@ Access fields with dot notation, such as `report.most`.
 | `∑` `∏` | sum and product |
 | `⍖` `⍏` | rank keys by frequency, descending or ascending |
 | `↑3` | take first three elements |
+| `..<` `..=` | half-open and inclusive integer ranges |
+| `..xs` | spread a sequence inside a list literal, or match remaining items |
+| `r"…"` `f"…"` | raw string and interpolated string |
 | `?` | typed synthesis hole, or `Result`/`Option` error propagation |
 
 See [Operations](/docs/primitives/) for every primitive's type, glyph, and failure conditions.
@@ -130,4 +157,4 @@ use std.stats (mean, variance as spread)
 use std.task as task
 ```
 
-Definitions are private to their module by default; `pub` exports them.
+Definitions are private to their module by default; `pub` exports them. `tessera fmt` automatically adds missing imports when a name is exported by exactly one standard library module.
