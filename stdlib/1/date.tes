@@ -116,8 +116,8 @@ pub formatDateTime(moment: DateTime) → String ←
 
 formatZone(offset: Int) → String ←
   ahead ← if offset < 0 then 0 - offset else offset
-  sign ← if offset < 0 then "-" else "+"
-  if offset = 0 then "Z" else f"{sign}{padded(quotient(ahead, 60), 2)}:{padded(remainder(ahead, 60), 2)}"
+  direction ← if offset < 0 then "-" else "+"
+  if offset = 0 then "Z" else f"{direction}{padded(quotient(ahead, 60), 2)}:{padded(remainder(ahead, 60), 2)}"
 
 ## Read what `formatDateTime` writes, or None. The offset is needed; a space may
 ## stand for the "T". A leap second, as in "23:59:60", is refused.
@@ -138,9 +138,9 @@ readFraction(part: String) → Option Int ←
   if 1 ≤ length(part) ≤ 9 then digits(f"{part}{text.repeat("0", 9 - length(part))}", 9) else None()
 
 readZone(zone: String) → Option Int ←
-  sign ← slice(0, if zone = "" then 0 else 1, zone)
-  match map(piece ↦ digits(piece, 2), text.splitOn(slice(length(sign), length(zone), zone), ":"))
+  direction ← slice(0, if zone = "" then 0 else 1, zone)
+  match map(piece ↦ digits(piece, 2), text.splitOn(slice(length(direction), length(zone), zone), ":"))
     _ if zone = "Z" or zone = "z" → Some(0)
-    [Some(hour), Some(minute)] if (sign = "+" or sign = "-") and hour < 24 and minute < 60 →
-      Some(if sign = "-" then 0 - (hour × 60 + minute) else hour × 60 + minute)
+    [Some(hour), Some(minute)] if (direction = "+" or direction = "-") and hour < 24 and minute < 60 →
+      Some(if direction = "-" then 0 - (hour × 60 + minute) else hour × 60 + minute)
     _ → None()

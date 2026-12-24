@@ -54,3 +54,30 @@ main(n: Int) → (String, Seq (Int, Int), String, Bool, Int, String, Bool, Int) 
     let native = String::from_utf8(native.unwrap().stdout).unwrap();
     assert_eq!(native.trim(), expected);
 }
+
+#[test]
+fn modules_print_no_warnings() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib/1");
+    let public = fs::read_to_string(library.join("lib.tes")).unwrap();
+    let mut uses = String::new();
+    for entry in fs::read_dir(&library).unwrap() {
+        let file = entry.unwrap().file_name().into_string().unwrap();
+        if let Some(name) = file.strip_suffix(".tes")
+            && public
+                .lines()
+                .any(|line| line == format!("pub use self.{name}"))
+        {
+            uses += &format!("use std.{name} as {name}Module\n");
+        }
+    }
+    assert!(uses.contains("std.date "), "{uses}");
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("input"), "5").unwrap();
+    fs::write(
+        dir.path().join("main.tes"),
+        format!("{uses}\nmain(n: Int) → Int ← n\n"),
+    )
+    .unwrap();
+    let run = tessera(dir.path(), &["run", "main.tes", "input"]);
+    assert_eq!(run, (true, "⟨result: 5⟩".into()));
+}
