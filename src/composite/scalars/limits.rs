@@ -267,6 +267,7 @@ fn supported_kind(kind: &Kind) -> bool {
         Kind::Record(fields) => fields.iter().all(|(_, kind)| supported_kind(kind)),
         Kind::Applied(_, args) => args.iter().all(supported_kind),
         Kind::Int(_)
+        | Kind::I64
         | Kind::Real
         | Kind::F32
         | Kind::Bool

@@ -178,7 +178,7 @@ pub(super) fn operation(
 fn convert(plan: &Plan, operands: [usize; 2]) -> Cow<'static, str> {
     let sides = operands.into_iter().zip(["left", "right"]);
     let repairs: Vec<_> = sides
-        .filter(|&(slot, _)| plan.slots[slot].cell().integer() && !plan.exact_real_promotion(slot))
+        .filter(|&(slot, _)| plan.slots[slot].cell().whole() && !plan.exact_real_promotion(slot))
         .map(|(slot, side)| {
             let repair = match plan.slots[slot] {
                 Kind::Seq(_) => "map(toF64, xs)",

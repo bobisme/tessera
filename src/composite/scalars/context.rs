@@ -35,6 +35,12 @@ fn adoptable(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &
     let part = |id: usize, kind: &Kind| adoptable(id, kind, readers, steps, slots);
     readers[id] == 1
         && match (&step.op, kind) {
+            // Its Ints with known bounds have the type I64 already.
+            (ScalarOp::Collection(_), Kind::Seq(item))
+                if **item == Kind::I64 && slots[id].element() == Some(Kind::I64) =>
+            {
+                true
+            }
             (ScalarOp::Collection(items), Kind::Seq(item)) => {
                 items.iter().all(|&id| part(id, item))
             }
@@ -51,7 +57,7 @@ fn adoptable(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &
         }
 }
 
-fn product_parts<'a>(layout: &Layout<usize>, kind: &'a Kind) -> Option<Vec<(usize, &'a Kind)>> {
+pub(super) fn product_parts<'a>(layout: &Layout<usize>, kind: &'a Kind) -> Option<Vec<(usize, &'a Kind)>> {
     let mut parts = Vec::new();
     match (layout, kind) {
         (Layout::Leaf(id), kind) => parts.push((*id, kind)),
@@ -375,6 +381,20 @@ impl Loops {
         None
     }
 
+    /// Steps from `start` on are checked again because a loop now works on an
+    /// I64, so the starting states among them are literals again.
+    pub(super) fn restart(&mut self, start: usize) {
+        for each in &mut self.loops {
+            if each.seed > start {
+                each.loosened = None;
+                each.widened = 0;
+            }
+        }
+        if matches!(self.deferred, Some((step, _)) if step >= start) {
+            self.deferred = None;
+        }
+    }
+
     /// Put a problem aside while the state's type is incomplete.
     pub(super) fn defer(
         &mut self,
@@ -419,7 +439,8 @@ impl Loops {
         if !seed.has_unresolved_component() || seed.accepts(next) {
             return Ok(None);
         }
-        let Some(wider) = seed.completed(next) else {
+        let plain = || seed.completed(&sized::lowered(next, seed)?);
+        let Some(wider) = seed.completed(next).or_else(plain) else {
             return Ok(None);
         };
         if each.widened == MAX_WIDENINGS {

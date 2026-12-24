@@ -4,7 +4,7 @@ pub(super) use super::table_storage::Key;
 impl Kind {
     pub(super) fn hashable(&self) -> bool {
         match self {
-            Self::Int(_) | Self::Bool | Self::Rune | Self::String | Self::Bytes => true,
+            Self::Int(_) | Self::I64 | Self::Bool | Self::Rune | Self::String | Self::Bytes => true,
             Self::Tuple(items) => items.iter().all(Self::hashable),
             Self::Record(fields) => fields.iter().all(|(_, kind)| kind.hashable()),
             Self::Seq(item) => item.hashable(),

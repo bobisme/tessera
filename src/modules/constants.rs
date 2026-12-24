@@ -314,7 +314,7 @@ impl Evaluator<'_> {
             } else {
                 vec!["Int"; params.len()].join("×")
             };
-            let signature = signature.trim_start_matches(':');
+            let signature = signature.trim_start_matches(':').replace("I64", "Int");
             if signature != format!("{expected}→Int") && !(def.constant && signature == "Int") {
                 return Err(format!(
                     "{at}: constant helper must have Int inputs and result"

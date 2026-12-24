@@ -14,18 +14,18 @@ pub(super) mod tests;
 pub(super) use crate::native_ssa::sequence::{BUFFER, Helper, OWNED};
 
 pub(super) fn is_sequence(kind: &Kind) -> bool {
-    matches!(kind, Kind::Seq(item) if **item == Kind::INT)
+    matches!(kind, Kind::Seq(item) if item.unbounded())
 }
 
 /// Rank-one Int arrays share the Seq Int storage; the span carries the extent.
 pub(super) fn is_flat(kind: &Kind) -> bool {
     is_sequence(kind)
-        || matches!(kind, Kind::Dense(cell, shape) if matches!(**cell, Kind::Int(_)) && shape.len() == 1)
+        || matches!(kind, Kind::Dense(cell, shape) if cell.whole() && shape.len() == 1)
 }
 
 /// A rank-one Int array of any extent. Its span carries the length.
 pub(super) fn is_vector(kind: &Kind) -> bool {
-    matches!(kind, Kind::Dense(cell, shape) if **cell == Kind::INT && shape.len() == 1)
+    matches!(kind, Kind::Dense(cell, shape) if cell.unbounded() && shape.len() == 1)
 }
 
 /// A Bool per word, zero or one. It never crosses the entry boundary.
@@ -89,11 +89,11 @@ impl Cell {
     /// decides for rows.
     pub(super) fn accepts(self, kind: &Kind) -> bool {
         match self {
-            Self::Int => kind.integer(),
+            Self::Int => kind.whole(),
             Self::Bool => *kind == Kind::Bool,
             Self::Row(_) => false,
             Self::Pair => {
-                matches!(kind, Kind::Tuple(items) if items.len() == 2 && items.iter().all(Kind::integer))
+                matches!(kind, Kind::Tuple(items) if items.len() == 2 && items.iter().all(Kind::whole))
             }
         }
     }
@@ -368,7 +368,7 @@ pub(super) fn operation<'a>(
     let result = &plan.slots[index + 1];
     match &step.op {
         ScalarOp::Collection(items) if is_flat(result) => {
-            if items.iter().any(|&item| !plan.slots[item].integer()) {
+            if items.iter().any(|&item| !plan.slots[item].whole()) {
                 return Err(refuse(
                     step,
                     origin,
@@ -504,10 +504,10 @@ pub(super) fn operation<'a>(
         || if output.is_some() {
             layouts.fills(result, returned)
         } else {
-            returned.integer()
+            returned.whole()
         })
         && state.is_none_or(|(state, seed)| {
-            text_state || plan.slots[seed].integer() && plan.slots[state] == Kind::INT
+            text_state || plan.slots[seed].whole() && plan.slots[state].unbounded()
         })
         && (with_rows || !spans_inside(plan, body.steps.clone()));
     if captures_outer || !scalar_body {
@@ -695,7 +695,7 @@ fn static_region(plan: &Plan, range: std::ops::Range<usize>) -> Option<usize> {
     let index = range.end - 1;
     let literal = |at: usize| match &plan.steps[at].op {
         ScalarOp::Collection(items)
-            if items.len() <= MAX_PART && items.iter().all(|&item| plan.slots[item].integer()) =>
+            if items.len() <= MAX_PART && items.iter().all(|&item| plan.slots[item].whole()) =>
         {
             Some(items.len())
         }
@@ -719,7 +719,7 @@ fn static_region(plan: &Plan, range: std::ops::Range<usize>) -> Option<usize> {
             let extent = literal(at)?;
             (at >= range.start
                 && private
-                && plan.slots[body.result].integer()
+                && plan.slots[body.result].whole()
                 && !spans_inside(plan, range.start..at)
                 && !spans_inside(plan, at + 1..index))
             .then_some(extent)

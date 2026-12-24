@@ -61,7 +61,7 @@ impl Definition {
         let ["Vec", element, dim] = parts.as_slice() else {
             return Ok(None);
         };
-        if *element != "Int" && crate::types::interval(element).is_none() {
+        if !matches!(*element, "Int" | "I64") && crate::types::interval(element).is_none() {
             return Ok(None);
         }
         let symbolic = super::identifier(dim) && *dim != "_";
@@ -447,14 +447,14 @@ impl Definition {
             .ok_or("Unsupported specification signature.")?;
         let result = result.split_whitespace().collect::<Vec<_>>();
         let extra = match result.as_slice() {
-            ["Vec", "Int", "_"] => None,
-            ["Vec", "Int", "n"] => Some("ensures result length = input".into()),
-            ["Vec", "Int", n] if n.parse::<usize>().is_ok() => {
+            ["Vec", "Int" | "I64", "_"] => None,
+            ["Vec", "Int" | "I64", "n"] => Some("ensures result length = input".into()),
+            ["Vec", "Int" | "I64", n] if n.parse::<usize>().is_ok() => {
                 Some(format!("ensures result length = {n}"))
             }
-            [kind @ ("Int" | "F64")] => {
+            [kind @ ("Int" | "I64" | "F64")] => {
                 let graph = declared(&header)?;
-                let expected = if *kind == "Int" { Ty::Int } else { Ty::Real };
+                let expected = if *kind != "F64" { Ty::Int } else { Ty::Real };
                 if !matches!(graph.outputs.as_slice(), [(name, id)] if name == "result" && graph.ty(*id) == expected)
                 {
                     return Err("Unsupported scalar specification signature.".into());

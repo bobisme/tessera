@@ -3,6 +3,7 @@ use super::{
     TestDeclarationId, Workspace, errors::Errors, forms, native, package::source_file, stdlib,
     syntax::parse_production,
 };
+use crate::source;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -70,6 +71,28 @@ impl Warning {
 
 pub fn prelude_warnings(text: &str) -> Vec<Warning> {
     shadowing(&crate::names::symbols(text))
+}
+
+/// The first use of a planned type that the program does not declare, with its
+/// line and byte column. A program may use these names for types of its own.
+fn planned_type(text: &str, declared: impl Fn(&str) -> bool) -> Option<(usize, usize, &str)> {
+    if !source::PLANNED.iter().any(|name| text.contains(name)) {
+        return None;
+    }
+    let tokens = source::scan(text).tokens;
+    let word = |i: usize| tokens.get(i).map(|token| &text[token.span.clone()]);
+    let found = (0..tokens.len()).find(|&i: &usize| {
+        let name = word(i).unwrap();
+        tokens[i].kind == source::Kind::Name
+            && source::PLANNED.contains(&name)
+            && !matches!(i.checked_sub(1).and_then(word), Some("." | "Type" | "Nominal"))
+            && !matches!(word(i + 1), Some("(" | ":" | "."))
+            && !declared(name)
+    })?;
+    let span = tokens[found].span.clone();
+    let line_start = text[..span.start].rfind('\n').map_or(0, |at| at + 1);
+    let line = text[..span.start].matches('\n').count();
+    Some((line, span.start - line_start, &text[span]))
 }
 
 fn shadowing(symbols: &[crate::names::Symbol]) -> Vec<Warning> {
@@ -885,6 +908,10 @@ impl Project {
                 .map(|module| format!("; import it with 'use {module} ({name})'"))
                 .or_else(|| super::renames::hint(name))
                 .or_else(|| {
+                    let ty = name.strip_prefix("tryTo").or_else(|| name.strip_prefix("to"))?;
+                    source::PLANNED.contains(&ty).then(|| format!("; {}", source::planned(ty)))
+                })
+                .or_else(|| {
                     let lambda = resolved.module.long_argument(&site)?;
                     Some(format!(
                         "; the lambda on line {lambda} is inside brackets and must fit on that line, so bind it to a name first, as in 'step ← x ↦ match x'"
@@ -1072,6 +1099,17 @@ impl Project {
                     errors.push(error);
                 }
             }
+        }
+        if let Some((line, start, name)) = planned_type(&production, |name| {
+            resolved.bindings.contains_key(name) || names.symbols.iter().any(|s| s.name == name)
+        }) {
+            let site = Fragment {
+                text: name.into(),
+                line,
+                start,
+                end: start + name.len(),
+            };
+            errors.push(format!("{}: {}", location(file, &site), source::planned(name)));
         }
         let mut found = |found: Result<Vec<Reference>, (Fragment, String)>| match found {
             Ok(forms) => forms,

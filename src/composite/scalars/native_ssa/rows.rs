@@ -45,7 +45,7 @@ impl Row {
 }
 
 fn fills(field: Field, kind: &Kind) -> bool {
-    self::field(kind) == Some(field) || field == Field::Int && kind.integer()
+    self::field(kind) == Some(field) || field == Field::Int && kind.whole()
 }
 
 pub(super) fn field(kind: &Kind) -> Option<Field> {
@@ -53,7 +53,7 @@ pub(super) fn field(kind: &Kind) -> Option<Field> {
         Kind::Rune => Some(Field::Rune),
         // The other two are stored in a text form; see `launcher_provider.rs`.
         Kind::String | Kind::NativeString | Kind::Path => Some(Field::String),
-        kind if *kind == Kind::INT => Some(Field::Int),
+        kind if kind.unbounded() => Some(Field::Int),
         _ => None,
     }
 }

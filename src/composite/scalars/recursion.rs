@@ -71,6 +71,9 @@ struct Body {
 pub(crate) struct Callee {
     pub name: String,
     pub result: String,
+    /// The linked name, if there is a second version for I64 and the type check
+    /// has to choose.
+    pub either: Option<String>,
     function: Weak<Function>,
 }
 
@@ -108,6 +111,7 @@ impl Function {
         Callee {
             name: self.name.clone(),
             result: self.result.clone(),
+            either: None,
             function: Arc::downgrade(self),
         }
     }
@@ -218,6 +222,8 @@ impl Callee {
         let Self {
             name,
             result,
+            // Chosen before anything is compared.
+            either: _,
             function,
         } = self;
         (name, result, function.as_ptr().cast())

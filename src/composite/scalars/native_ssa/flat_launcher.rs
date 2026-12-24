@@ -93,7 +93,7 @@ impl Layouts<'_> {
                     Kind::Int(Some(_)) if self.argument => child(item)?,
                     element => {
                         let element = match element {
-                            Kind::Int(_) => Kind::INT,
+                            Kind::Int(_) | Kind::I64 => Kind::INT,
                             element => element.clone(),
                         };
                         let plain = Self {
@@ -313,7 +313,7 @@ impl Plan {
                         .collect::<Result<_, ExecutionFailure>>()?,
                 );
             }
-            (Layout::Leaf(Kind::Option(payload)), _) if **payload == Kind::INT => {
+            (Layout::Leaf(Kind::Option(payload)), _) if payload.unbounded() => {
                 Output::Single(WireKind::OptionalInt)
             }
             (Layout::Leaf(result), _) => match layouts.value(result, 0)? {

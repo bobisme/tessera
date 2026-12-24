@@ -122,7 +122,7 @@ impl<'a> RankedAdapter<'a> {
         };
         if !matches!(
             (element, call.result),
-            (Scalar::I64, Kind::Int(None)) | (Scalar::F32, Kind::F32) | (Scalar::F64, Kind::Real)
+            (Scalar::I64, Kind::Int(None) | Kind::I64) | (Scalar::F32, Kind::F32) | (Scalar::F64, Kind::Real)
         ) || !plan.slots[result].is_empty()
         {
             return Err(refuse(

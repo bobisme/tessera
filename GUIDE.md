@@ -2724,7 +2724,7 @@ Filter, join and aggregate result callbacks each receive a fresh origin. Input
 masks cannot be applied to those results, even at equal lengths. Joins
 take scoped `(key, value)` rows; use `project` to construct them from
 records. Key domains must agree (integer ranges may widen). Hashable keys
-are `Int`, `Bool`, `Rune`, `String`, `Bytes`, and tuples, records, sequences
+are `Int`, `I64`, `Bool`, `Rune`, `String`, `Bytes`, and tuples, records, sequences
 and variants of hashable parts. Floating-point and `Option` keys are rejected; decide
 explicitly how to handle absent keys before the join. Payloads may be
 optional: `Some(None)` from a left join means a matching right row whose
@@ -2833,7 +2833,7 @@ and declaration spans; `exports` and `reference` show the version and layout.
 array. The payload for each record is an array of `[field name, value]`
 pairs in declaration order. Logical input and decoded output use JSON
 objects for records. Tuples use JSON arrays; `Unit` uses `null`. Supported
-leaves are `Int` (signed 64-bit), finite `F64`, `Bool`, and `String`.
+leaves are `Int` and `I64` (both signed 64-bit), finite `F64`, `Bool`, and `String`.
 Encoding rejects duplicate, missing and extra fields. Decoding requires
 the exact version, field names, order, and value types.
 
@@ -3215,8 +3215,9 @@ branch on a classified transition.
 ### Write ranges and build lists
 
 `a..<b` is the `Seq Int` from `a` up to but not including `b`, and `a..=b`
-includes `b`. Both are empty if the end lies before the start. The ends can be
-any `Int` expressions: `1..=n + 1` ends at `n + 1`, and
+includes `b`. If an end is an `I64`, the result is a `Seq I64`. Both are empty
+if the end lies before the start. The ends can be any `Int` or `I64`
+expressions: `1..=n + 1` ends at `n + 1`, and
 `0..<n → map(i ↦ i × 2)` maps the whole range. Plain `a..b` is an error in an
 expression, because languages disagree on whether it includes `b`.
 

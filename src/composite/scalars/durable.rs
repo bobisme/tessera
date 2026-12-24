@@ -370,6 +370,7 @@ fn codec(kind: &Kind, depth: usize) -> Result<Codec, Refusal> {
         Kind::Unit => Codec::Unit,
         Kind::Bool => Codec::Bool,
         Kind::Int(bounds) => Codec::Int { bounds: *bounds },
+        Kind::I64 => Codec::I64,
         Kind::Real => Codec::Real,
         Kind::Rune => Codec::Rune,
         Kind::String => Codec::String,

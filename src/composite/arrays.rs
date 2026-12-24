@@ -91,6 +91,8 @@ impl ArrayOp {
 struct Input {
     real: bool,
     single: bool,
+    /// Whether whole numbers are I64 instead of Int.
+    sized: bool,
     shape: Shape,
     range: Option<(i64, i64)>,
 }
@@ -102,15 +104,23 @@ impl Input {
     fn label_shape(&self, shape: &Shape) -> String {
         label(shape).replacen(
             "Int",
-            if self.single {
-                "F32"
-            } else if self.real {
-                "F64"
-            } else {
-                "Int"
-            },
+            self.element(),
             1,
         )
+    }
+
+    fn element(&self) -> &'static str {
+        match self {
+            Self { single: true, .. } => "F32",
+            Self { real: true, .. } => "F64",
+            Self { sized: true, .. } => "I64",
+            _ => "Int",
+        }
+    }
+
+    /// Whether both hold numbers of one type.
+    fn same_numbers(&self, other: &Self) -> bool {
+        self.element() == other.element()
     }
 }
 struct Step {
@@ -334,7 +344,7 @@ pub(crate) fn recognized(source: &str) -> bool {
 pub(crate) fn helper_inputs(input: &str) -> bool {
     input
         .split('×')
-        .all(|ty| matches!(ty.trim(), "Int" | "F64" | "F32") || array_inputs(ty))
+        .all(|ty| matches!(ty.trim(), "Int" | "I64" | "F64" | "F32") || array_inputs(ty))
 }
 pub(crate) fn array_inputs(input: &str) -> bool {
     input.split('×').all(|ty| {
@@ -397,9 +407,10 @@ fn axis(s: &str) -> Result<String, String> {
     Ok(products::product(factors.iter().map(String::as_str)))
 }
 fn shape(s: &str, output: bool) -> Result<Input, String> {
-    if matches!(s.trim(), "Int" | "F64" | "F32") {
+    if matches!(s.trim(), "Int" | "I64" | "F64" | "F32") {
         return Ok(Input {
-            real: s.trim() != "Int",
+            sized: s.trim() == "I64",
+            real: matches!(s.trim(), "F64" | "F32"),
             single: s.trim() == "F32",
             shape: vec![],
             range: None,
@@ -413,10 +424,10 @@ fn shape(s: &str, output: bool) -> Result<Input, String> {
         .trim()
         .split_once(char::is_whitespace)
         .ok_or("expected array dimensions")?;
-    let range = if matches!(el, "Int" | "F64" | "F32") {
+    let range = if matches!(el, "Int" | "I64" | "F64" | "F32") {
         None
     } else if output {
-        return Err("array outputs require Int or F64 elements".into());
+        return Err("array outputs require Int, I64 or F64 elements".into());
     } else {
         Some(types::interval(el).ok_or("expected integer element type")?)
     };
@@ -455,6 +466,7 @@ fn shape(s: &str, output: bool) -> Result<Input, String> {
         shape,
         range,
         real: matches!(el, "F64" | "F32"),
+        sized: el == "I64",
         single: el == "F32",
     })
 }
@@ -769,6 +781,9 @@ impl Plan {
         let single = inputs[0].single;
         if inputs.iter().any(|i| i.real != real || i.single != single) {
             return Err("array inputs must share a numeric type and precision".into());
+        }
+        if inputs.iter().any(|input| !input.same_numbers(&inputs[0])) {
+            return Err("array inputs cannot mix Int and I64; give them one type and convert with toI64 or toInt before the call".into());
         }
         let body = source.lines().skip(prefix).collect::<Vec<_>>().join("\n");
         if body
@@ -1091,8 +1106,13 @@ impl Plan {
         let structured = graph.output_layout.is_some();
         if !result_layout.matches(&entry.result, &mut |id, annotation| {
             let actual = &slots[*id];
+            // A length is an Int beside any numbers, and always fits an I64.
+            let length = id
+                .checked_sub(entry.inputs.len())
+                .is_some_and(|step| matches!(steps[step].op, Length));
             annotation.real == real
                 && annotation.single == single
+                && (length || annotation.sized == entry.inputs[0].sized)
                 && annotation.shape.len() == actual.len()
                 && annotation
                     .shape
@@ -1100,13 +1120,7 @@ impl Plan {
                     .zip(actual)
                     .all(|(l, r)| l == "_" || refined.get(l).unwrap_or(l) == r)
         }) {
-            let kind = if single {
-                "F32"
-            } else if real {
-                "F64"
-            } else {
-                "Int"
-            };
+            let kind = entry.inputs[0].element();
             let inferred = result_layout.label(&|id| label(&slots[*id]).replacen("Int", kind, 1));
             return Err(format!(
                 "expected {}, inferred {inferred}",
@@ -1161,13 +1175,7 @@ impl Plan {
     }
     /// The type of every slot, as `describe` prints it.
     pub(crate) fn labels(&self) -> Vec<String> {
-        let ty = if self.inputs[0].single {
-            "F32"
-        } else if self.inputs[0].real {
-            "F64"
-        } else {
-            "Int"
-        };
+        let ty = self.inputs[0].element();
         self.slots
             .iter()
             .map(|d| label(d).replacen("Int", ty, 1))
@@ -1181,6 +1189,7 @@ impl Plan {
                 let ty = types::Input {
                     range: x.range,
                     len: None,
+                    sized: x.sized,
                 }
                 .element();
                 if x.real {
@@ -2426,7 +2435,13 @@ impl Program {
         self.arrays
             .as_ref()
             .filter(|p| p.inputs[0].real)
-            .ok_or("expected F64 array signature".into())
+            .ok_or_else(|| {
+                if self.input.sized || self.arrays.as_ref().is_some_and(|p| p.inputs[0].sized) {
+                    "CUDA programs compute on F32 and F64 arrays, not on I64; use --target cpu".into()
+                } else {
+                    "expected F64 array signature".into()
+                }
+            })
     }
     pub(crate) fn array_types(&self) -> Result<String, String> {
         Ok(self

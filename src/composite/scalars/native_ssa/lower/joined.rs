@@ -143,7 +143,7 @@ impl<'a> Lowering<'a> {
                 Operation::Sequence(sequence::Operation::Loop(spec)) => {
                     let flat = matches!(spec.output, None | Some((Cell::Int | Cell::Bool, ..)));
                     let state = spec.state.is_none_or(|(state, seed)| {
-                        self.plan.slots[state].integer() && !results.contains(&seed)
+                        self.plan.slots[state].whole() && !results.contains(&seed)
                     });
                     if !flat || !state {
                         break;
@@ -370,7 +370,7 @@ impl<'a> Lowering<'a> {
                 )) => {}
                 // The value of a Byte or of an Int with bounds.
                 Operation::Value(values::Operation::Checked(ref extents))
-                    if extents.is_empty() && matches!(plan.op, ScalarOp::Unary(Unary::ToInt)) => {}
+                    if extents.is_empty() && matches!(plan.op, ScalarOp::Unary(Unary::ToInt | Unary::ToI64)) => {}
                 _ if empty || self.renames(index) => {}
                 // Its patterns only compare the subject, and the arms are
                 // among these steps.

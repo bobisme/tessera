@@ -208,8 +208,8 @@ fn atoms(kind: &Kind) -> Option<Samples> {
         Kind::Unit => (vec![Scalar::Unit], true),
         Kind::Bool => (vec![Scalar::Bool(false), Scalar::Bool(true)], true),
         Kind::String => (STRINGS.map(|s| Scalar::String(s.into())).to_vec(), false),
-        Kind::Int(interval) => {
-            let (lo, hi) = interval.unwrap_or((i64::MIN, i64::MAX));
+        Kind::Int(_) | Kind::I64 => {
+            let (lo, hi) = kind.interval().unwrap_or((i64::MIN, i64::MAX));
             let exhaustive = i128::from(hi) - i128::from(lo) < INTS.len() as i128;
             let mut values = vec![];
             for n in INTS
@@ -526,7 +526,7 @@ impl<'a> Search<'a> {
         };
         if !matches!(
             (&self.plan.inputs[index], kind),
-            (Kind::Int(_), Kind::Int(_)) | (Kind::String, Kind::String)
+            (Kind::Int(_), Kind::Int(_)) | (Kind::I64, Kind::I64) | (Kind::String, Kind::String)
         ) {
             return Err("account parameter and field must both be Int or both be String".into());
         }

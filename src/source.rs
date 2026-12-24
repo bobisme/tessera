@@ -117,6 +117,13 @@ pub(crate) fn reserved(name: &str) -> bool {
     name == "Real"
 }
 
+/// Fixed-size integers that are planned but not built (bn-3jfeo).
+pub(crate) const PLANNED: [&str; 7] = ["I8", "I16", "I32", "U8", "U16", "U32", "U64"];
+
+pub(crate) fn planned(name: &str) -> String {
+    format!("{name} is not available yet; use Int or I64")
+}
+
 /// An edition 1 name, excluding the wildcard. Keywords are context-specific.
 pub fn identifier(text: &str) -> bool {
     !text.is_empty() && text != "_" && name_len(text) == text.len() && is_nfc(text)

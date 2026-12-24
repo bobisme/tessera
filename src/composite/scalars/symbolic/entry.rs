@@ -353,6 +353,8 @@ fn resolve(pattern: &Pattern, dimensions: Option<&Dimensions>) -> Result<Layout<
     fn kind(leaf: &Leaf, dimensions: Option<&Dimensions>) -> Result<Kind, String> {
         match leaf {
             Leaf::Concrete(kind) => Ok(kind.clone()),
+            // Only a call has this.
+            Leaf::Whole => Ok(Kind::INT),
             Leaf::Dense(element, axes) => {
                 let shape = axes
                     .iter()

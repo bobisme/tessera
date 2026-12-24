@@ -187,7 +187,7 @@ contexts:
   types:
     - match: '\b(?:Some|None|Ok|Err|Continue|Stop)\b'
       scope: constant.language.tessera
-    - match: '\b(?:Vec|Matrix|Array|Seq|Map|Set|Int|F64|F32|UInt8|Byte|Bool|Unit|Rune|String|Bytes|Option|Result|Stream|Key|Path|Instant|Timestamp|Duration|Secret)\b'
+    - match: '\b(?:Vec|Matrix|Array|Seq|Map|Set|Int|I64|F64|F32|UInt8|Byte|Bool|Unit|Rune|String|Bytes|Option|Result|Stream|Key|Path|Instant|Timestamp|Duration|Secret)\b'
       scope: support.type.tessera
     - match: '\b\p{Lu}[\p{L}\p{N}_]*'
       scope: entity.name.type.tessera

@@ -35,7 +35,7 @@ pub(super) fn is_matrix(kind: &Kind) -> bool {
 /// The sequence that stores the cells. The bounds of an Int take no space.
 pub(super) fn cells(cell: &Kind) -> Kind {
     Kind::seq(match cell {
-        Kind::Int(_) => Kind::INT,
+        Kind::Int(_) | Kind::I64 => Kind::INT,
         cell => cell.clone(),
     })
 }
@@ -301,7 +301,7 @@ pub(super) fn operation<'a>(
                 leaf = item;
             }
             let bounded = match (leaf, layouts.cell(leaf)) {
-                (Kind::Seq(item), Some(Cell::Row(row))) if item.integer() => Some(row),
+                (Kind::Seq(item), Some(Cell::Row(row))) if item.whole() => Some(row),
                 _ => None,
             };
             let store = match shape.len() {

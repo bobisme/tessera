@@ -42,7 +42,7 @@ pub(super) fn word_report(step: &Step, input: &Kind) -> bool {
     matches!(
         step.op,
         ScalarOp::Text(TextOp::Table(TableOp::SerializeSorted), _)
-    ) && matches!(input, Kind::Map(key, item) if **key == Kind::String && item.integer())
+    ) && matches!(input, Kind::Map(key, item) if **key == Kind::String && item.whole())
 }
 
 impl Plan {

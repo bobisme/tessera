@@ -1599,10 +1599,14 @@ impl Project {
                     )
                     .into());
                 }
-                return Err(Refusal::missing(format!(
-                    "{}: execution of module signatures and contracts is not supported yet",
-                    loc()
-                )));
+                // Workaround until bn-9iso2.
+                let sized = def.integer_vector()?.is_some_and(|sig| sig.input.contains("I64"));
+                let why = if sized && def.spec.is_some() {
+                    "a spec about a Vec I64 is not supported yet; use Vec Int here"
+                } else {
+                    "execution of module signatures and contracts is not supported yet"
+                };
+                return Err(Refusal::missing(format!("{}: {why}", loc())));
             }
             if target == &start
                 && def.parameters.as_ref().is_some_and(Vec::is_empty)
@@ -2121,7 +2125,9 @@ fn scalar_helper(
         .flatten()
         .map(|p| p.text.as_str())
         .collect();
-    scalars::symbolic::Helper::parse(args, &parameters, result, origin, names)
+    let mut helper = scalars::symbolic::Helper::parse(args, &parameters, result, origin, names)?;
+    helper.either = stdlib::takes_either_whole(file, &def.name.text);
+    Ok(helper)
 }
 
 fn has_scalar_signature(def: &Definition, requires_scalar: bool) -> bool {

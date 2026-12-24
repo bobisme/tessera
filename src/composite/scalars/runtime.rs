@@ -183,6 +183,9 @@ pub(crate) enum BrandRole {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Int(Option<(i64, i64)>),
+    /// Checked 64-bit numbers. Values are `Scalar::Int`, so only the type
+    /// check keeps them apart from Int.
+    I64,
     Real,
     F32,
     Bool,
@@ -229,12 +232,28 @@ impl Kind {
     pub(super) const INT: Self = Self::Int(None);
     pub(super) const BYTE: Self = Self::Int(Some((0, 255)));
 
+    /// Whether this is an Int. A place that also takes an I64 asks for `whole`.
     pub(super) fn integer(&self) -> bool {
         matches!(self, Self::Int(_))
     }
 
+    /// Whether this is an Int or a sized integer.
+    pub(super) fn whole(&self) -> bool {
+        self.integer() || *self == Self::I64
+    }
+
+    /// The bounds that the type of a whole number declares.
+    pub(super) fn interval(&self) -> Option<(i64, i64)> {
+        if let Self::Int(bounds) = self { *bounds } else { None }
+    }
+
+    /// Whether values are whole numbers with no bounds of their own.
+    pub(super) fn unbounded(&self) -> bool {
+        matches!(self, Self::Int(None) | Self::I64)
+    }
+
     pub(super) fn numeric(&self) -> bool {
-        self.integer() || matches!(self, Self::Real | Self::F32)
+        self.whole() || matches!(self, Self::Real | Self::F32)
     }
 
     /// Whether a value of this kind can hold an array whose shape
@@ -336,6 +355,7 @@ impl Kind {
     pub(super) fn formats(&self) -> bool {
         match self {
             Self::Int(_)
+            | Self::I64
             | Self::Real
             | Self::F32
             | Self::Bool
@@ -424,6 +444,7 @@ impl fmt::Display for Kind {
             &Self::INT => f.write_str("Int"),
             &Self::BYTE => f.write_str("Byte"),
             Self::Int(Some((lo, hi))) => write!(f, "Int[{lo}..{hi}]"),
+            Self::I64 => f.write_str("I64"),
             Self::Real => f.write_str("F64"),
             Self::F32 => f.write_str("F32"),
             Self::Bool => f.write_str("Bool"),
@@ -857,6 +878,7 @@ pub(super) fn input(kind: Kind, word: &str) -> Result<Scalar, String> {
             }
             Ok(Scalar::Int(value))
         }
+        Kind::I64 => word.parse().map(Scalar::Int).map_err(|_| expected()),
         Kind::Real => finite_real(word.parse().map_err(|_| expected())?),
         Kind::F32 => finite_f32(word.parse().map_err(|_| expected())?),
         Kind::Bool => word
@@ -880,6 +902,9 @@ pub(crate) enum Unary {
     /// Ends a benchmark's measured expression.
     Measure,
     ToInt,
+    /// Cannot fail for an Int while Int has 64 bits. Once Int is unbounded
+    /// (bn-1rkna), `apply` has to check the range here.
+    ToI64,
     ToByte,
     /// The scalar with a number. `std.text` checks for surrogates first.
     ToRune,
@@ -902,9 +927,9 @@ impl Unary {
             (Self::Require, Bool(true)) => Ok(Unit),
             (Self::Require, Bool(false)) => Err("requirement was false".into()),
             (Self::Measure, _) => Ok(Unit),
-            (Self::ToInt, Int(x)) => Ok(Int(x)),
-            (Self::ToInt, Real(x)) => float_to_int(x).map(Int),
-            (Self::ToInt, F32(x)) => float_to_int(f64::from(x)).map(Int),
+            (Self::ToInt | Self::ToI64, Int(x)) => Ok(Int(x)),
+            (Self::ToInt | Self::ToI64, Real(x)) => float_to_int(x).map(Int),
+            (Self::ToInt | Self::ToI64, F32(x)) => float_to_int(f64::from(x)).map(Int),
             (Self::ToRune, Int(x)) => u32::try_from(x)
                 .ok()
                 .and_then(char::from_u32)
@@ -1028,7 +1053,7 @@ impl Binary {
                     None => Scalar::Result(Err(String(OVERFLOW.into()).into())),
                 })
             }
-            (Kind::INT, Int(x), Int(y)) => self.checked_int(x, y).map(Int),
+            (Kind::INT | Kind::I64, Int(x), Int(y)) => self.checked_int(x, y).map(Int),
             (Kind::F32, F32(x), F32(y)) => finite_f32(match self {
                 Self::Add => x + y,
                 Self::Sub => x - y,

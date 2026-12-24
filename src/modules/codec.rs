@@ -44,6 +44,7 @@ enum Type {
     },
     Unit,
     Int,
+    I64,
     Bool,
     #[serde(rename = "f64")]
     Real,
@@ -90,6 +91,7 @@ impl Type {
             Self::Tuple { elements } => products::tuple(elements.iter().map(Self::witness)),
             Self::Unit => "()".into(),
             Self::Int => "0".into(),
+            Self::I64 => "toI64(0)".into(),
             Self::Bool => "false".into(),
             Self::Real => "0.0".into(),
             Self::String => "\"\"".into(),
@@ -109,6 +111,7 @@ impl Type {
             Self::Tuple { elements } => products::tuple(elements.iter().map(Self::layout)),
             Self::Unit => "Unit".into(),
             Self::Int => "Int".into(),
+            Self::I64 => "I64".into(),
             Self::Bool => "Bool".into(),
             Self::Real => "F64".into(),
             Self::String => "String".into(),
@@ -293,6 +296,7 @@ impl Project {
         }
         Ok(match text {
             "Int" => Type::Int,
+            "I64" => Type::I64,
             "Bool" => Type::Bool,
             "F64" => Type::Real,
             "String" => Type::String,

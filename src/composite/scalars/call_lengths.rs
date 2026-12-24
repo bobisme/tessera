@@ -7,6 +7,7 @@
 use super::{
     Plan, Refused, ScalarOp, Step,
     lengths::{Lengths, Witness},
+    sized,
     symbolic::{Boundary, Calls},
 };
 use crate::{modules::variants::LinkedTypes, parser::call_note};
@@ -48,7 +49,8 @@ pub(super) fn check(
     for (index, boundary) in checks {
         let step = &plan.steps[*index];
         let at = |why| at_call(step, why);
-        let found = calls.named_lengths(boundary, &plan.slots[step.src]);
+        let actual = sized::seen(&plan.slots[step.src], &plan.slots[index + 1]);
+        let found = calls.named_lengths(boundary, &actual);
         for named in found.map_err(at)? {
             let name = &named.name;
             let refuse = |why| Err(at(boundary.error(why)));

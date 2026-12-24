@@ -411,8 +411,7 @@ impl<'a> Frame<'a> {
             args.into_iter().zip(signature.inputs.iter().zip(names))
         {
             let expected = input.label();
-            if input.real != entry.real
-                || input.single != entry.single
+            if !input.same_numbers(entry)
                 || input.shape.len() != facts.slots[slot].len()
             {
                 return Err(frame.origin.failure(
@@ -513,8 +512,7 @@ impl<'a> Frame<'a> {
     ) -> Result<(), ExecutionFailure> {
         let mut failure = None;
         if result.matches(&self.signature.result, &mut |&slot, output| {
-            if output.real != entry.real
-                || output.single != entry.single
+            if !output.same_numbers(entry)
                 || output.shape.len() != facts.slots[slot].len()
             {
                 return false;

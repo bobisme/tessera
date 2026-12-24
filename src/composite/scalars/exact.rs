@@ -10,7 +10,7 @@ type Range = (i64, i64);
 const EXACT: i64 = 1 << 53;
 
 /// Items are in memory, and a process has 2^47 bytes of it.
-const LENGTH: Range = (0, 1 << 47);
+pub(super) const LENGTH: Range = (0, 1 << 47);
 
 /// How many steps back to look. `x + x` reads each of its steps twice.
 const DEPTH: usize = 8;
@@ -21,8 +21,10 @@ pub(super) fn converts_exactly(slot: usize, steps: &[Step], slots: &[Kind]) -> b
 
 /// Bounds of an Int that hold in every run, if the type or the step gives any.
 fn range(slot: usize, steps: &[Step], slots: &[Kind], depth: usize) -> Option<Range> {
-    let Kind::Int(declared) = slots[slot] else {
-        return None;
+    let declared = match slots[slot] {
+        Kind::Int(declared) => declared,
+        Kind::I64 => None,
+        _ => return None,
     };
     declared.or_else(|| {
         let depth = depth.checked_sub(1)?;
@@ -38,7 +40,7 @@ fn range(slot: usize, steps: &[Step], slots: &[Kind], depth: usize) -> Option<Ra
     })
 }
 
-fn arithmetic(op: Binary, (a, b): Range, (c, d): Range) -> Option<Range> {
+pub(super) fn arithmetic(op: Binary, (a, b): Range, (c, d): Range) -> Option<Range> {
     Some(match op {
         Binary::Add => (a.checked_add(c)?, b.checked_add(d)?),
         Binary::Sub => (a.checked_sub(d)?, b.checked_sub(c)?),

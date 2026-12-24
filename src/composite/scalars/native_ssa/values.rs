@@ -215,7 +215,7 @@ pub(super) fn shares_cells(result: &Kind, source: &Kind) -> bool {
     result.accepts(source)
         || match (result, source) {
             (Kind::Seq(item), Kind::Dense(cell, shape)) => {
-                shape.len() == 1 && (item == cell || item.integer() && cell.integer())
+                shape.len() == 1 && (item == cell || item.whole() && cell.whole())
             }
             (Kind::Option(a), Kind::Option(b)) => shares_cells(a, b),
             (Kind::Result(a, b), Kind::Result(c, d))
@@ -416,7 +416,7 @@ pub(super) fn operation<'a>(
             })
         }
         ScalarOp::Unary(op @ (Unary::ToRange(..) | Unary::ToByte | Unary::ToRune))
-            if input.integer() =>
+            if input.whole() =>
         {
             let bounds = match *op {
                 Unary::ToRange(min, max) => (min, max),
@@ -429,7 +429,7 @@ pub(super) fn operation<'a>(
                 outside: site(module, step.op.failure_class(), Some(&message))?,
             }
         }
-        ScalarOp::Unary(Unary::ToInt) if input.integer() => Operation::Checked(vec![]),
+        ScalarOp::Unary(Unary::ToInt | Unary::ToI64) if input.whole() => Operation::Checked(vec![]),
         &ScalarOp::Binary(op @ (Binary::Equal | Binary::Unequal), rhs)
             if scalar_type(input).is_none() && !matches!(input, Kind::Rune | Kind::String) =>
         {
@@ -534,7 +534,7 @@ pub(super) fn operation<'a>(
                     Kind::Bool => RowsHelper::FormatBool,
                     Kind::F32 => RowsHelper::FormatF32,
                     Kind::Real => RowsHelper::FormatReal,
-                    kind if kind.integer() => RowsHelper::FormatInt,
+                    kind if kind.whole() => RowsHelper::FormatInt,
                     Kind::Timestamp => {
                         around = Some(["Timestamp(", "ns)"]);
                         RowsHelper::FormatInt
@@ -612,7 +612,7 @@ pub(super) fn operation<'a>(
             } else {
                 Advance::State
             };
-            let (items, negative) = if input.integer() {
+            let (items, negative) = if input.whole() {
                 let what = if repeat.kind == Repetition::LoopFuel {
                     "loopFuel budget must be nonnegative"
                 } else {

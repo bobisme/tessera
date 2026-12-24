@@ -615,7 +615,7 @@ fn decode(
     };
     let value = match kind {
         Kind::Unit => Scalar::Unit,
-        Kind::Int(_) => Scalar::Int(word()? as i64),
+        Kind::Int(_) | Kind::I64 => Scalar::Int(word()? as i64),
         Kind::F32 => Scalar::F32(f32::from_bits(word()? as u32)),
         Kind::Real => Scalar::Real(f64::from_bits(word()?)),
         Kind::Bool => match word()? {

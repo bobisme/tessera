@@ -649,7 +649,7 @@ impl Plan {
                 };
                 let narrow_loop = matches!(&step.op, ScalarOp::Repeat(repeat)
                     if matches!(repeat.kind, Repetition::Fold | Repetition::Scan)
-                        && repeat.state.is_some_and(|slot| self.slots[slot] == Kind::INT))
+                        && repeat.state.is_some_and(|slot| self.slots[slot].unbounded()))
                     && !sequence::arguments_inside_step(self, step);
                 let value_op = if rows_op.is_none() && table_op.is_none() && !narrow_loop {
                     general(&mut module, &mut contracts)?
@@ -1514,11 +1514,11 @@ impl Plan {
             }
             ScalarOp::Unary(Unary::Neg) => Operation::Negate(result()?),
             ScalarOp::Unary(Unary::Not) => Operation::Not,
-            ScalarOp::Unary(Unary::ToReal) if source.integer() => Operation::I64ToF64,
+            ScalarOp::Unary(Unary::ToReal) if source.whole() => Operation::I64ToF64,
             ScalarOp::Unary(Unary::ToReal) if *source == Kind::Real => Operation::Alias,
-            ScalarOp::Unary(Unary::ToF32) if source.integer() => Operation::I64ToF32,
+            ScalarOp::Unary(Unary::ToF32) if source.whole() => Operation::I64ToF32,
             ScalarOp::Unary(Unary::ToF32) if *source == Kind::F32 => Operation::Alias,
-            ScalarOp::Unary(Unary::ToInt) if source.integer() => Operation::Alias,
+            ScalarOp::Unary(Unary::ToInt | Unary::ToI64) if source.whole() => Operation::Alias,
             ScalarOp::Host(HostOp::Time(op), args) if aggregates => {
                 let second = Nanoseconds::Slot(args[0].unwrap_or_default());
                 match op {
@@ -1558,7 +1558,7 @@ impl Plan {
             ScalarOp::Host(HostOp::Process(ProcessOp::PathFromNative), _) if aggregates => {
                 Operation::Alias
             }
-            ScalarOp::Unary(Unary::ToInt) if matches!(source, Kind::Real | Kind::F32) => {
+            ScalarOp::Unary(Unary::ToInt | Unary::ToI64) if matches!(source, Kind::Real | Kind::F32) => {
                 Operation::FloatToI64
             }
             ScalarOp::Unary(Unary::Sqrt) if matches!(source, Kind::Real | Kind::F32) => {
@@ -1631,7 +1631,7 @@ impl Plan {
         if comparison(op).is_none()
             && self.slots[index + 1] == Kind::Real
             && [step.src, rhs].into_iter().any(|slot| {
-                self.slots[slot].integer() && !self.exact_real_promotion(slot)
+                self.slots[slot].whole() && !self.exact_real_promotion(slot)
             }))
     }
 
@@ -1696,7 +1696,7 @@ fn plain_type(kind: &Kind) -> Option<Type> {
 
 fn scalar_type(kind: &Kind) -> Option<Type> {
     match kind {
-        Kind::Int(_) => Some(Type::I64),
+        Kind::Int(_) | Kind::I64 => Some(Type::I64),
         Kind::Bool => Some(Type::BOOL),
         Kind::Real => Some(Type::F64),
         Kind::F32 => Some(Type::F32),

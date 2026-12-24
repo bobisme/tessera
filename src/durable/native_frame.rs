@@ -150,7 +150,7 @@ fn thaw(value: &Value, kind: &Kind) -> Option<Scalar> {
     Some(match kind {
         Kind::Unit if value.is_null() => Scalar::Unit,
         Kind::Bool => Scalar::Bool(value.as_bool()?),
-        Kind::Int(_) => Scalar::Int(value.as_i64()?),
+        Kind::Int(_) | Kind::I64 => Scalar::Int(value.as_i64()?),
         Kind::Real => Scalar::Real(value.as_f64()?),
         Kind::Rune => Scalar::Rune(value.as_str()?.chars().next()?),
         Kind::String => Scalar::String(value.as_str()?.into()),

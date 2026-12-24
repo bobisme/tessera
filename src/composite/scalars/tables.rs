@@ -277,6 +277,7 @@ pub(super) fn sorted_json(value: &Scalar) -> Value {
 pub(super) fn json_compatible(kind: &Kind) -> bool {
     match kind {
         Kind::Int(_)
+        | Kind::I64
         | Kind::Real
         | Kind::F32
         | Kind::Bool

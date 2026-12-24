@@ -307,7 +307,7 @@ impl Plan {
         }
         let n = self.integer_literal(constant)?;
         let value = self.unascribed(value);
-        if !self.slots[value].integer() {
+        if !self.slots[value].whole() {
             return None;
         }
         let subject = match self.definition(value) {
@@ -344,7 +344,7 @@ impl Plan {
         let (mut lo, mut hi) = match subject {
             Subject::Integer(slot) => match self.slots[slot] {
                 Kind::Int(Some((lo, hi))) => (lo.into(), hi.into()),
-                Kind::Int(None) => self
+                Kind::Int(None) | Kind::I64 => self
                     .integer_literal(slot)
                     .map_or((i128::from(i64::MIN), max_int), |n| (n, n)),
                 _ => return None,

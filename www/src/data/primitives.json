@@ -393,7 +393,7 @@
  {
   "name": "quotient",
   "glyphs": [],
-  "signature": "(Int, Int) → Int",
+  "signature": "(Int, Int) → Int; (I64, I64) → I64",
   "laws": [
    "Truncate toward zero. Zero divisor and signed minimum divided by -1 fail."
   ],
@@ -408,7 +408,7 @@
  {
   "name": "quotientResult",
   "glyphs": [],
-  "signature": "(Int, Int) → Result Int String",
+  "signature": "(Int, Int) → Result Int String; (I64, I64) → Result I64 String",
   "laws": [
    "Truncate toward zero, returning Err(\"DivisionByZero\") for zero or Err(\"Overflow\") for signed minimum divided by -1."
   ],
@@ -439,6 +439,21 @@
   "signature": "numeric → Int",
   "laws": [
    "Require an integral result within the specified or signed 64-bit range."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "toI64",
+  "glyphs": [],
+  "signature": "numeric → I64",
+  "laws": [
+   "Require an integral result within the signed 64-bit range."
   ],
   "failures": [
    "arithmetic"

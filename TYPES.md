@@ -111,12 +111,12 @@ first form whichever you write.
 | Position | Syntax |
 | --- | --- |
 | Input | `Vec I n` or `Vec I 8`, where `I` is an integer type |
-| Integer | `Int`, `Byte` (also `UInt8`), `Int[-12..12]` (inclusive, no spaces) |
+| Integer | `Int`, `I64`, `Byte` (also `UInt8`), `Int[-12..12]` (inclusive, no spaces) |
 | Output | An integer type, `F64`, `Counts`, `Vec T D`, or an ordered record |
 | Output vector | `T` is an integer type or `F64`. `D` is a fixed length, `n` for the symbolic input length, an inferred length expression or `_` for any length |
 | Record | `⟨name: type ∥ other: type⟩`, in output order |
 
-Integers use checked i64 arithmetic. `Byte` and `UInt8` abbreviate `Int[0..255]`.
+Integers use checked i64 arithmetic. [`I64`](#i64) is a type of its own. `Byte` and `UInt8` abbreviate `Int[0..255]`.
 These refinements restrict the accepted values; storage remains i64.
 `F64` is the only name of the binary64 type. `Real` is reserved for exact real
 numbers in specs, which do not exist yet, so using it as a type is an error.
@@ -160,6 +160,35 @@ an intermediate integer exceeds 2⁵³ in `F64` or 2²⁴ in `F32`.
 For entries using only executable native scalar types, `plan --rust` exports a standalone Rust kernel with
 `kernel(&str)` and `kernel_with_warnings(&str)` taking the same textual
 arguments as the CLI.
+
+### I64
+
+`I64` is a whole number of 64 bits. Its arithmetic stops on overflow, as `Int`
+does today. `Int` will become unbounded later; `I64` will not. Use it where the
+size matters, as in a file format or a hash.
+
+Both sides of an operation have one type. A number written in the program, a
+length and an `Int` with declared bounds take the type `I64` beside one, because
+their values always fit. Any other `Int` needs a conversion:
+
+```tessera
+total(x, n, xs) : I64 × Int × Seq I64 → I64 ← x + 1 + length(xs) + toI64(n)
+```
+
+Without `toI64`, the check says `add cannot mix I64 and Int; write x + toI64(n)
+or toInt(x) + n`. The same rule holds for comparisons, branches, list items, map
+keys and arguments. `toInt(x)` and `toF64(x)` convert back. `map(toI64, xs)`
+converts a sequence. `tryToI64(n)` from `std.math` returns `None()` instead of
+failing.
+
+`sum`, `quotient`, `fold` and `a..<b` keep the type of their operands. Lengths,
+counts and the offsets of `enumerate` stay `Int`. Library functions with an `Int`
+in their signature, such as `std.time.seconds`, need `toInt(x)`. `range`, `modulo`,
+`remainder`, `gcd` and `powerInt` take either type and return the same one. An
+index can have either type. `I64` has no form with bounds. CUDA programs do not accept `I64`.
+
+`I8`, `I16`, `I32`, `U8`, `U16`, `U32` and `U64` are not available yet. A program
+may use these names for types of its own.
 
 ### Text and bytes
 

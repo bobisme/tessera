@@ -221,7 +221,7 @@ impl Walk<'_> {
                 self.from(step.src, first, result)
             }
             ScalarOp::Text(TextOp::Index, [Some(at), None])
-                if is_array(step.src) && self.kind(*at).integer() =>
+                if is_array(step.src) && self.kind(*at).whole() =>
             {
                 self.from(step.src, row, result)
             }

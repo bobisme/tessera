@@ -2179,7 +2179,7 @@ impl<'a> Parser<'a> {
         let (seed, input) = if kind == Repetition::LoopDecreasing {
             let measure = self.scalar_value(args[1].0, &args[1].1)?;
             let state =
-                self.scalar(measure, ScalarOp::Ascribe("Int".into(), None), site.clone())?;
+                self.scalar(measure, ScalarOp::Ascribe(super::composite::scalars::sized::MEASURE.into(), None), site.clone())?;
             (state, measure)
         } else if kind.takes_count() {
             let count = self.scalar_value(args[1].0, &args[1].1)?;
@@ -3637,7 +3637,7 @@ impl<'a> Parser<'a> {
         {
             return self.call_function(name, function.callee(), args, site);
         }
-        if let Some(function) = self.called.and_then(|called| called.get(name)) {
+        if let Some(function) = self.called.and_then(|called| called.functions.get(name)) {
             return self.call_once(name, function, args, site);
         }
         if self.defs.contains_key(name) {
@@ -4022,6 +4022,7 @@ impl<'a> Parser<'a> {
             .cloned();
         let call = self.helper_starts.len();
         self.helper_starts.push(before);
+        let either = typed.as_ref().is_some_and(|helper| self.takes_either(helper));
         let bound = if let Some(helper) = &typed {
             if args.len() != helper.arguments.len() {
                 return Err(format!(
@@ -4037,8 +4038,12 @@ impl<'a> Parser<'a> {
                         return self.declare_function(value, function, call, &span);
                     }
                     let value = self.scalar_value(value, &site)?;
-                    let boundary = ty.boundary(call, Some(index), &helper.origin);
-                    let span = if boundary.is_some() {
+                    let boundary = if either {
+                        Some(helper.either_boundary(call, Some(index)))
+                    } else {
+                        ty.boundary(call, Some(index), &helper.origin)
+                    };
+                    let span = if boundary.is_some() && !either {
                         span
                     } else {
                         site.clone()
@@ -4105,7 +4110,11 @@ impl<'a> Parser<'a> {
         if let Some(helper) = &typed {
             let result_value = self.scalar_value(result, &site)?;
             let ty = &helper.result;
-            let boundary = ty.boundary(call, None, &helper.origin);
+            let boundary = if either {
+                Some(helper.either_boundary(call, None))
+            } else {
+                ty.boundary(call, None, &helper.origin)
+            };
             result = self.scalar(
                 result_value,
                 ScalarOp::Ascribe(ty.text.clone(), boundary),

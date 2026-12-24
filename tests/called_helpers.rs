@@ -244,3 +244,100 @@ fn inspection_looks_for_opaque_values_in_called_helpers() {
         );
     }
 }
+
+/// A call compares its arguments with the signature, as an expanded one does.
+#[test]
+fn called_helpers_keep_i64_apart_from_int() {
+    let sized = |main: &str| {
+        (chain(16, FIRST) + main).replace("(x: Int) → Int ← step", "(x: I64) → I64 ← step")
+    };
+    let first = "step0(x: Int) → Int";
+    let program = |main: &str| sized(main).replace(first, "step0(x: I64) → I64");
+    let ints = chain(16, FIRST) + "main(x: Int) → Int ← step16(x)\n";
+    let expected = run(&ints, "[7]");
+    assert!(expected.0, "{}", expected.1);
+    // A literal and a length take the type I64 at a call too.
+    for main in [
+        "main(x: I64) → I64 ←\n  step16(x)\n",
+        "main(x: Int) → I64 ←\n  step16(toI64(x))\n",
+        "main(x: Int) → I64 ←\n  step16(7)\n",
+        "main(x: Int) → Int ←\n  toInt(step16(length([1, 2, 3, 4, 5, 6, 7])))\n",
+    ] {
+        assert_eq!(run(&program(main), "[7]"), expected, "{main}");
+    }
+    for (main, message) in [
+        ("main(x: Int) → I64 ←\n  step16(x)\n", "write toI64(x)"),
+        ("main(x: I64) → Int ←\n  step16(x)\n", "write toInt("),
+        (
+            "main(x: I64, n: Int) → I64 ←\n  step16(x) + n\n",
+            "add cannot mix I64 and Int",
+        ),
+    ] {
+        let (ok, text) = run(&program(main), "[7, 7]");
+        assert!(!ok && text.contains(message), "{main}{text}");
+    }
+    // The other way around, and inside a body that is compiled on its own.
+    let (ok, text) = run(
+        &(chain(16, FIRST) + "main(x: I64) → Int ←\n  step16(x)\n"),
+        "[7]",
+    );
+    assert!(!ok && text.contains("write toInt(x)"), "{text}");
+    let mixed = program("main(x: I64) → I64 ←\n  step16(x)\n").replace(
+        "step3(x: I64) → I64 ← step2(step2(x) + 3)",
+        "step3(x: I64) → I64 ← step2(step2(x) + toInt(x))",
+    );
+    let (ok, text) = run(&mixed, "[7]");
+    assert!(!ok && text.contains("add cannot mix I64 and Int"), "{text}");
+}
+
+const LIBRARY: &str = "use std.math (gcd, modulo, powerInt)\nuse std.seq (range)\n";
+
+/// Many calls of library functions with Int in their signatures, starting from
+/// the parameter `name`.
+fn flat(name: &str) -> String {
+    let mut source = format!("  {name}0 ← {name}\n");
+    for i in 1..=400 {
+        let last = i - 1;
+        writeln!(
+            source,
+            "  {name}{i} ← modulo({name}{last} + 1, 1000) + length(range(0, 1)) + powerInt(1, {name}{last})"
+        )
+        .unwrap();
+    }
+    source
+}
+
+/// The same functions with both types in one program.
+fn flat_with_both(result: &str) -> (bool, String) {
+    let bodies = flat("x") + &flat("n");
+    let source = format!("{LIBRARY}main(x: I64, n: Int) → (I64, Int) ←\n{bodies}  {result}\n");
+    run(&source, "[7, 7]")
+}
+
+/// A library function that says Int is compiled once for Int and once for I64.
+#[test]
+fn library_functions_are_called_with_int_and_i64() {
+    let expected = (0..400).fold(7, |last, _| (last + 1) % 1000 + 2);
+    for ty in ["Int", "I64"] {
+        let source = format!("{LIBRARY}main(x: {ty}) → {ty} ←\n{}  x400\n", flat("x"));
+        let result = (true, format!("⟨result: {expected}⟩"));
+        assert_eq!(run(&source, "[7]"), result, "{ty}");
+    }
+    let result = (true, format!("⟨result: ({expected}, {expected})⟩"));
+    assert_eq!(flat_with_both("(x400, n400)"), result);
+}
+
+#[test]
+fn called_library_functions_refuse_what_they_refuse_expanded() {
+    for (result, message) in [
+        (
+            "(modulo(x, n), n)",
+            "modulo cannot mix I64 and Int; write modulo(x0, toI64(n0)) or modulo(toInt(x0), n0)",
+        ),
+        ("(x, gcd(x, 2))", "expected Int, inferred I64; write toInt("),
+        ("(x, gcd(2.5, 2))", "expected Int, got F64"),
+    ] {
+        let (ok, text) = flat_with_both(result);
+        assert!(!ok && text.contains(message), "{result}: {text}");
+    }
+}

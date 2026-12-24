@@ -19,6 +19,10 @@ impl std::fmt::Debug for ArrayCall {
 }
 
 impl ArrayCall {
+    pub(crate) fn mentions_sized(&self) -> bool {
+        self.linked.source.contains("I64")
+    }
+
     pub(crate) fn supports(input: &str, result: &str) -> bool {
         super::array_inputs(input)
             && super::calls::Signature::parse(
@@ -68,6 +72,11 @@ impl ArrayCall {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Whether the arrays hold I64 numbers.
+    pub(crate) fn sized(&self) -> bool {
+        self.plan.inputs[0].sized
     }
 
     pub(crate) fn arity(&self) -> usize {
@@ -120,6 +129,7 @@ impl ArrayCall {
         let element = match &self.plan.inputs[0] {
             Input { single: true, .. } => Kind::F32,
             Input { real: true, .. } => Kind::Real,
+            Input { sized: true, .. } => Kind::I64,
             _ => Kind::Int(None),
         };
         let mut dims = Bindings::new();

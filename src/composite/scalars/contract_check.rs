@@ -368,8 +368,8 @@ fn samples(kind: &Kind, literals: &[Scalar]) -> Option<Samples> {
             add(Scalar::Bool(false));
             add(Scalar::Bool(true));
         }
-        Kind::Int(interval) => {
-            let (lo, hi) = interval.unwrap_or((i64::MIN, i64::MAX));
+        Kind::Int(_) | Kind::I64 => {
+            let (lo, hi) = kind.interval().unwrap_or((i64::MIN, i64::MAX));
             exhaustive = i128::from(hi) - i128::from(lo) < MAX_RANGE;
             let literals = literals.iter().filter_map(|value| match value {
                 Scalar::Int(n) => Some(*n),
@@ -554,6 +554,7 @@ impl Plan {
                     Interpolation::Value(id) => matches!(
                         self.slots[*id],
                         Kind::Int(_)
+                            | Kind::I64
                             | Kind::Real
                             | Kind::F32
                             | Kind::Bool

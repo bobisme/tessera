@@ -82,6 +82,7 @@ mod resources;
 mod runtime;
 mod schema;
 mod sha256;
+pub(crate) mod sized;
 pub(crate) use schema::SchemaOp;
 mod sums;
 pub(crate) use sums::Sum;
@@ -164,7 +165,7 @@ impl Kind {
     /// The generated accessor for a kind whose values own no storage.
     fn copy_name(&self) -> Option<&'static str> {
         Some(match self {
-            Self::Int(_) => "int",
+            Self::Int(_) | Self::I64 => "int",
             Self::Real => "real",
             Self::F32 => "f32",
             Self::Bool => "bool",
@@ -279,6 +280,7 @@ impl Kind {
         }
         Some(match text {
             "Int" => Self::INT,
+            "I64" => Self::I64,
             "F64" => Self::Real,
             "F32" => Self::F32,
             "Bool" => Self::Bool,
@@ -770,7 +772,7 @@ pub(crate) fn is_secret_type_name(name: &str) -> bool {
 pub(crate) fn is_key_type_name(name: &str) -> bool {
     matches!(
         name,
-        "Int" | "Byte" | "Bool" | "Rune" | "String" | "Bytes" | "Seq"
+        "Int" | "I64" | "Byte" | "Bool" | "Rune" | "String" | "Bytes" | "Seq"
     )
 }
 
@@ -855,6 +857,7 @@ impl Unary {
         Some(match name {
             "not" => Self::Not,
             "toInt" => Self::ToInt,
+            "toI64" => Self::ToI64,
             "toByte" => Self::ToByte,
             "unicodeRune" => Self::ToRune,
             "toF64" => Self::ToReal,
@@ -872,6 +875,7 @@ impl Unary {
             Self::Require => REQUIRE,
             Self::Measure => "measure",
             Self::ToInt => "toInt",
+            Self::ToI64 => "toI64",
             Self::ToRange(..) => "toInt",
             Self::ToByte => "toByte",
             Self::ToRune => "unicodeRune",
@@ -903,13 +907,14 @@ impl Unary {
             Self::Neg if arg.integer() => Kind::INT,
             Self::Neg => arg,
             Self::ToInt => Kind::INT,
+            Self::ToI64 => Kind::I64,
             Self::ToByte => Kind::BYTE,
             Self::ToRune if arg.integer() => Kind::Rune,
             Self::ToRune => return Err(format!("unicodeRune needs an Int, got {arg}")),
             Self::ToRange(lo, hi) => Kind::Int(Some((lo, hi))),
             Self::ToReal => Kind::Real,
             Self::ToF32 => Kind::F32,
-            Self::Sqrt if arg.integer() => {
+            Self::Sqrt if arg.whole() => {
                 return Err(format!("sqrt needs an F64 or F32, got {arg}; use toF64"));
             }
             Self::Sqrt => arg,
@@ -990,11 +995,12 @@ impl Binary {
             };
         }
         if matches!(self, Self::Quotient | Self::QuotientResult) {
-            return if a.integer() && b.integer() {
+            return if a.whole() && b.whole() {
+                let kind = whole_kind(a, b).ok_or_else(|| sized::mixed(self.name(), a, b))?;
                 Ok(if matches!(self, Self::QuotientResult) {
-                    Kind::result(Kind::INT, Kind::String)
+                    Kind::result(kind, Kind::String)
                 } else {
-                    Kind::INT
+                    kind
                 })
             } else {
                 Err(format!("{} needs integers, got {a} and {b}", self.name()))
@@ -1008,9 +1014,22 @@ impl Binary {
             (Kind::F32, _) | (_, Kind::F32) => Err(format!(
                 "cannot mix typed {a} with {b}; use an explicit numeric conversion"
             )),
-            (Kind::Int(_), Kind::Int(_)) if !matches!(self, Self::Div) => Ok(Kind::INT),
+            _ if a.whole() && b.whole() => {
+                let kind = whole_kind(a, b).ok_or_else(|| sized::mixed(self.name(), a, b))?;
+                Ok(if self == Self::Div { Kind::Real } else { kind })
+            }
             _ => Ok(Kind::Real),
         }
+    }
+}
+
+/// The type of arithmetic on two whole numbers, unless one is an I64 and the
+/// other an Int.
+fn whole_kind(a: &Kind, b: &Kind) -> Option<Kind> {
+    match (a, b) {
+        (Kind::Int(_), Kind::Int(_)) => Some(Kind::INT),
+        (Kind::I64, Kind::I64) => Some(Kind::I64),
+        _ => None,
     }
 }
 
@@ -1419,11 +1438,23 @@ impl ScalarOp {
                     .expect("collection operand")
             }
             Self::ArrayCall(ref call, ref args) => call.kind(args.iter().map(|&id| &slots[id]))?,
-            Self::Recurse(ref callee, _) => Kind::parse_at(&callee.result, names)
-                .ok_or_else(|| format!("unsupported scalar type '{}'", callee.result))?,
+            Self::Recurse(ref callee, ref args) => {
+                let sized = callee.either.is_some() && args.iter().any(|&id| slots[id] == Kind::I64);
+                let result = if sized {
+                    sized::with_i64(&callee.result)
+                } else {
+                    callee.result.clone()
+                };
+                Kind::parse_at(&result, names)
+                    .ok_or_else(|| format!("unsupported scalar type '{result}'"))?
+            }
             Self::Ascribe(ref ty, _) => {
-                let expected = Kind::parse_at(ty, names)
-                    .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?;
+                let expected = match ty.as_str() {
+                    sized::MEASURE if slots[src] == Kind::I64 => Kind::I64,
+                    sized::MEASURE => Kind::INT,
+                    ty => Kind::parse_at(ty, names)
+                        .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?,
+                };
                 expected.check_table_keys()?;
                 if !expected.takes(&slots[src]) {
                     if slots[src].is_secret() {
@@ -1660,13 +1691,14 @@ impl ScalarOp {
             Self::Map { ref body, .. } => Kind::seq(slots[body.result].clone()),
             Self::ParSum => {
                 slots[src].require_public("parSum")?;
-                if !slots[src].linear_element().is_some_and(Kind::integer) {
+                let item = slots[src].linear_element();
+                if !item.is_some_and(Kind::whole) {
                     return Err(format!(
                         "parSum expects an integer sequence or vector, got {}",
                         slots[src]
                     ));
                 }
-                Kind::Int(None)
+                if item == Some(&Kind::I64) { Kind::I64 } else { Kind::INT }
             }
             Self::TryFold { seed, ref body, .. } => {
                 let state = &slots[seed];
@@ -2103,6 +2135,28 @@ fn specialize_f32(
     Ok(())
 }
 
+/// The source text of a slot, if it is a name or a number.
+fn slot_text(
+    graph: &Graph,
+    steps: &[Step],
+    helpers: &BTreeMap<String, symbolic::Helper>,
+    id: usize,
+) -> Option<String> {
+    // The result of a call carries the name of the function, which is not a value.
+    let mut names = graph.names.iter().rev();
+    let name = names.find(|(name, _, slot)| {
+        *slot == id && !helpers.contains_key(name) && !name.starts_with("tesMod")
+    });
+    match (name, id.checked_sub(1).and_then(|step| steps.get(step))) {
+        (Some((name, ..)), _) => Some(name.clone()),
+        (None, Some(step)) => match &step.op {
+            ScalarOp::Constant(Scalar::Int(value), _) => Some(value.to_string()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The kinds of two arithmetic operands. `length(x)` takes F32 from the other
 /// one, as a literal does and as the array evaluator types it.
 fn arithmetic_kinds(op: Binary, ids: [usize; 2], steps: &[Step], slots: &[Kind]) -> [Kind; 2] {
@@ -2311,7 +2365,13 @@ fn collection_contexts(
                     set(body.result, Some(element.as_ref().clone()));
                 }
             }
-            ScalarOp::ParSum => set(step.src, Some(Kind::seq(Kind::INT))),
+            // The items may be Int or I64.
+            ScalarOp::ParSum => {
+                let empty = |step: &Step| matches!(&step.op, ScalarOp::Collection(items) if items.is_empty());
+                let source = step.src.checked_sub(1).map(|source| &steps[source]);
+                let item = if source.is_some_and(empty) { Kind::INT } else { Kind::Bottom };
+                set(step.src, Some(Kind::seq(item)));
+            }
             ScalarOp::TryFold { seed, body, .. } => {
                 if let Some(Kind::Result(ok, error)) = hint {
                     set(*seed, Some(ok.as_ref().clone()));
@@ -2431,11 +2491,17 @@ impl Plan {
         linked: &LinkedTypes,
         entry_body: parser::EntryBody,
         called: &parser::Called,
-        function: Option<&str>,
-    ) -> Result<(Graph, Self, BTreeMap<String, Vec<usize>>), Refused> {
+        function: Option<&(String, called::Version)>,
+    ) -> Result<(Graph, Self, called::FirstCalls), Refused> {
         let parse = |ty: &str| Kind::parse_at(ty, &linked.names);
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
-        let declared = function.map(|name| linked.helpers[name].signature());
+        let declared = function.map(|(name, version)| {
+            let signature = linked.helpers[name].signature();
+            match version {
+                called::Version::Declared => signature,
+                called::Version::Sized => sized::with_i64(&signature),
+            }
+        });
         let sig = declared.as_deref().unwrap_or(sig);
         let (args, ret) = sig
             .split_once('→')
@@ -2504,7 +2570,7 @@ impl Plan {
             linked,
             entry_body,
             called,
-            function,
+            function.map(|(name, _)| name.as_str()),
         )?;
         graph.set_source_spans(source);
         let mut uses = vec![0; graph.nodes.len() + 1];
@@ -2629,6 +2695,7 @@ impl Plan {
         let mut symbolic_calls = symbolic::Calls::default();
         let readers = context::readers(&steps, &graph.outputs);
         let mut loops = context::Loops::new(&steps);
+        let mut sized = called.mentions_sized.then(sized::Sized::default);
         let mut again = None;
         let mut i = 0;
         while i < steps.len() {
@@ -2643,16 +2710,33 @@ impl Plan {
                 }
                 // Forget what the first check of the body inferred.
                 symbolic_calls = symbolic::Calls::default();
-                for step in &steps[..start] {
+                for (at, step) in steps[..start].iter().enumerate() {
                     if let ScalarOp::Ascribe(_, Some(boundary)) = &step.op {
                         // A refused boundary was already reported.
-                        let _ = symbolic_calls.check(boundary, &slots[step.src]);
+                        let actual = sized::seen(&slots[step.src], &slots[at + 1]);
+                        let _ = symbolic_calls.check(boundary, &actual, true);
                     }
                 }
                 i = start;
                 continue;
             }
             loops.report(i, &slots)?;
+            macro_rules! program {
+                () => {
+                    sized::Program {
+                        steps: &steps,
+                        readers: &readers,
+                        hints: &hints,
+                        names: &linked.names,
+                        calls: &symbolic_calls,
+                    }
+                };
+            }
+            let bounded = sized.is_some() && program!().known(steps[i].src, &slots);
+            let viewed = match &mut sized {
+                Some(sized) => sized.prepare(i, program!(), &mut slots),
+                None => vec![],
+            };
             let typed = (|| {
                 for (literal, field) in following.get(&i).into_iter().flatten() {
                     let kind = match field {
@@ -2889,7 +2973,7 @@ impl Plan {
                 let mut kind = match op {
                     _ if counted.is_some() => counted.expect("checked above"),
                     ScalarOp::Ascribe(_, Some(boundary)) => {
-                        symbolic_calls.check(boundary, &slots[src])
+                        symbolic_calls.check(boundary, &slots[src], bounded)
                     }
                     ScalarOp::Construct(ctor, args) if !ctor.parameters.is_empty() => {
                         let context = symbolic_results.get(&(i + 1)).and_then(|(ty, boundary)| {
@@ -2936,9 +3020,25 @@ impl Plan {
                 }
                 Ok::<_, String>(kind)
             })();
+            for (id, kind) in viewed {
+                slots[id] = kind;
+            }
             let kind = match typed {
-                Ok(kind) => kind,
+                Ok(kind) => match &sized {
+                    Some(sized) => sized.state(i, kind),
+                    None => kind,
+                },
                 Err(mut error) => {
+                    if let Some(sized) = &mut sized {
+                        error = sized::explain(error, i, program!(), &slots, &|id| slot_text(&graph, &steps, &linked.helpers, id), |slots| {
+                            steps[i].op.kind(steps[i].src, slots, &inputs, hints[i + 1].as_ref(), &linked.names).is_ok()
+                        });
+                        again = sized.retype(i, program!(), &slots, &mut error);
+                        if let Some(start) = again {
+                            loops.restart(start);
+                            continue;
+                        }
+                    }
                     again = loops.loosen_state(i, &readers, &steps, &mut slots, &mut error);
                     if again.is_some() {
                         continue;
@@ -2948,6 +3048,15 @@ impl Plan {
             };
             slots.push(kind);
             i += 1;
+            if i == steps.len()
+                && let Some(sized) = &mut sized
+            {
+                again = sized.retype_results(graph.outputs.iter().map(|(_, id)| *id), program!(), &slots);
+                if let Some(start) = again {
+                    loops.restart(start);
+                    i -= 1;
+                }
+            }
         }
         if !propagations.is_empty() {
             let returned = Kind::from_layout(&expected, Option::clone)
@@ -2976,6 +3085,16 @@ impl Plan {
                 error = Some(e);
                 return false;
             }
+            if sized.is_some() {
+                let program = sized::Program {
+                    steps: &steps,
+                    readers: &readers,
+                    hints: &hints,
+                    names: &linked.names,
+                    calls: &symbolic_calls,
+                };
+                program.returned(*id, &expected, &mut slots);
+            }
             let actual = &slots[*id];
             if expected.has_stream() || actual.has_stream() {
                 error = Some(format!(
@@ -2994,6 +3113,10 @@ impl Plan {
                     error = Some(format!(
                         "line {line}: expected {key}: {expected}, inferred {key}: {actual}"
                     ));
+                }
+                if let Some(note) = sized::conversion(&expected, actual, slot_text(&graph, &steps, &linked.helpers, *id).as_deref().unwrap_or("…")) {
+                    let error = error.get_or_insert_with(|| format!("line {line}: expected {expected}, inferred {actual}"));
+                    error.push_str(&note);
                 }
                 return false;
             }
@@ -3020,6 +3143,7 @@ impl Plan {
                 _ => None,
             })
             .collect();
+        let first_calls = called::choose(&mut steps, &slots, called, first_calls);
         let mut array_reads = BTreeSet::new();
         for (i, step) in steps.iter_mut().enumerate() {
             if matches!(step.op, ScalarOp::Ascribe(..)) && !slots[i + 1].accepts(&slots[step.src]) {
@@ -4913,7 +5037,7 @@ impl Plan {
                 shape[extent.axis] = extent.name.clone();
             }
             axes.push(shape);
-            whole.push(element.integer());
+            whole.push(element.whole());
         }
         Some((axes, whole))
     }
@@ -5074,7 +5198,7 @@ impl Plan {
         line: usize,
     ) -> (String, bool) {
         let number = match (&self.slots[src], &self.slots[rhs]) {
-            (Kind::Int(_), Kind::Int(_)) => Some("int"),
+            (a, b) if a.whole() && b.whole() => Some("int"),
             (Kind::Real, Kind::Real) => Some("real"),
             _ => None,
         };
@@ -5117,7 +5241,7 @@ impl Plan {
                 format!("Scalar::Bool(Binary::{op:?}.test_order(v{src}.order(&v{rhs})))"),
                 false,
             ),
-            Some("int") if *kind == Kind::INT && (!symbol.is_empty() || op == Binary::Quotient) => {
+            Some("int") if kind.unbounded() && (!symbol.is_empty() || op == Binary::Quotient) => {
                 (
                     format!(
                         "Binary::{op:?}.checked_int(v{src}.as_int(), v{rhs}.as_int()).map(Scalar::Int)"

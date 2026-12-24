@@ -96,7 +96,7 @@ impl Compiler<'_> {
             let register = slot - start - 1;
             return Some((Input::Register(register), *self.degrees.get(register)?));
         }
-        matches!(self.plan.slots[slot], Kind::INT | Kind::Bool).then_some((Input::Capture(slot), 0))
+        matches!(self.plan.slots[slot], Kind::INT | Kind::I64 | Kind::Bool).then_some((Input::Capture(slot), 0))
     }
 
     fn block(&mut self, block: &Block) -> Option<Region> {
@@ -114,7 +114,7 @@ impl Compiler<'_> {
     fn step(&mut self, i: usize) -> Option<(Node, usize)> {
         let step = &self.plan.steps[i];
         let slot = i + 1;
-        if !matches!(self.plan.slots[slot], Kind::INT | Kind::Bool) {
+        if !matches!(self.plan.slots[slot], Kind::INT | Kind::I64 | Kind::Bool) {
             return None;
         }
         Some(match &step.op {
@@ -132,7 +132,7 @@ impl Compiler<'_> {
             }
             ScalarOp::Unary(Unary::Not) => (Node::Not(self.input(step.src)?.0), 0),
             ScalarOp::Binary(op, rhs) => {
-                if self.plan.slots[step.src] != Kind::INT || self.plan.slots[*rhs] != Kind::INT {
+                if !self.plan.slots[step.src].unbounded() || !self.plan.slots[*rhs].unbounded() {
                     return None;
                 }
                 let ((a, left), (b, right)) = (self.input(step.src)?, self.input(*rhs)?);
@@ -204,11 +204,11 @@ pub(super) fn recognize(plan: &Plan) -> BTreeMap<usize, Kernel> {
             let Some(seed) = repeat.seed else { continue };
             if repeat.kind != Repetition::Fold
                 || fold.src > body.steps.start
-                || plan.slots[fold.src].element() != Some(Kind::INT)
+                || !plan.slots[fold.src].element().is_some_and(|item| item.unbounded())
                 || !matches!(plan.slots[fold.src], Kind::Seq(_))
-                || plan.slots[i + 1] != Kind::INT
-                || plan.slots[seed] != Kind::INT
-                || plan.slots[repeat.body.result] != Kind::INT
+                || !plan.slots[i + 1].unbounded()
+                || !plan.slots[seed].unbounded()
+                || !plan.slots[repeat.body.result].unbounded()
             {
                 continue;
             }

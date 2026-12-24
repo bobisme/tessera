@@ -94,7 +94,7 @@ fn normalize_layout(kind: &Kind, depth: usize, remaining: &mut usize) -> Option<
                 .collect::<Option<_>>()?,
         ),
         Kind::Tuple(items) => Kind::Tuple(items.iter().map(child).collect::<Option<_>>()?),
-        Kind::Real | Kind::Unit | Kind::Bool | Kind::String => kind.clone(),
+        Kind::I64 | Kind::Real | Kind::Unit | Kind::Bool | Kind::String => kind.clone(),
         _ => return None,
     })
 }

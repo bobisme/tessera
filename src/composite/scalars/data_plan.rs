@@ -226,7 +226,7 @@ impl Plan {
         repeat: &super::repetition::Repeat,
     ) -> Option<(usize, Binary)> {
         let seed = repeat.seed?;
-        if self.slots[seed] != Kind::INT || self.slots[flat].element()? != Kind::INT {
+        if !self.slots[seed].unbounded() || !self.slots[flat].element()?.unbounded() {
             return None;
         }
         let state = repeat.state?;
@@ -248,7 +248,7 @@ impl Plan {
         let mut kernel = None;
         for (index, step) in (item..).zip(rest) {
             let resolve = |id: usize| alias.get(id.checked_sub(state)?).copied();
-            if self.slots[index + 1] != Kind::INT {
+            if !self.slots[index + 1].unbounded() {
                 return None;
             }
             let original = match step.op {

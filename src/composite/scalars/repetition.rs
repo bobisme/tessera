@@ -88,10 +88,10 @@ impl Repetition {
                 ));
             }
         }
-        if self == Self::Iterate && !input.integer() {
+        if self == Self::Iterate && !input.whole() {
             return Err(format!("iterate needs an Int count, got {input}"));
         }
-        if matches!(self, Self::LoopFuel | Self::LoopDecreasing) && !input.integer() {
+        if matches!(self, Self::LoopFuel | Self::LoopDecreasing) && !input.whole() {
             return Err(format!("{operation} needs an Int, got {input}"));
         }
         if self == Self::For {

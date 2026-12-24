@@ -328,7 +328,7 @@ macro_rules! typed_arguments {
                     )),
                     (Kind::Unit, Value::Null) => Ok(Scalar::Unit),
                     (Kind::Bool, Value::Bool(b)) => Ok(Scalar::Bool(*b)),
-                    (Kind::Int(_) | Kind::Real | Kind::F32, Value::Integer(n)) => {
+                    (Kind::Int(_) | Kind::I64 | Kind::Real | Kind::F32, Value::Integer(n)) => {
                         primitive(n.to_string())
                     }
                     (Kind::Real | Kind::F32, Value::Unsigned(n)) => primitive(n.to_string()),

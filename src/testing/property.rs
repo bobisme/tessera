@@ -27,12 +27,12 @@ impl<'a> Generators<'a> {
             return None;
         };
         let ty: Vec<_> = vector.ty.text.split_whitespace().collect();
-        let ["Vec", "Int", length] = ty.as_slice() else {
+        let ["Vec", element @ ("Int" | "I64"), length] = ty.as_slice() else {
             return None;
         };
         let vector = vector.name.text.as_str();
         let name = index.name.text.as_str();
-        if index.ty.text != "Int"
+        if index.ty.text != *element
             || !source::identifier(length)
             || *length == vector
             || *length == name

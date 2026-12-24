@@ -263,9 +263,9 @@ impl TextOp {
             _ => {}
         }
         let valid = match self {
-            Self::Index | Self::Slice | Self::SliceBytes | Self::Normalize | Self::IntAnd => {
-                extras.all(Kind::integer)
-            }
+            Self::Index | Self::Slice => extras.all(Kind::whole),
+            Self::IntAnd => extras.all(|kind| kind.whole() && kind.integer() == value.integer()),
+            Self::SliceBytes | Self::Normalize => extras.all(Kind::integer),
             Self::GetOr | Self::RuneIds | Self::SplitLiteral | Self::JoinLiteral | Self::Is => {
                 extras.eq([&String])
             }
@@ -311,6 +311,7 @@ impl TextOp {
             (Self::Lower | Self::Upper | Self::Trim | Self::Normalize, String) => String,
             (Self::Is, Rune) => Bool,
             (Self::RealCall, Real) => Real,
+            (Self::IntAnd, I64) => I64,
             (Self::IntAnd, value) if value.integer() => Kind::INT,
             (Self::ScalarOffsets | Self::GraphemeOffsets, String) => Kind::seq(Kind::INT),
             (Self::SliceBytes, String) => Option(String.into()),
@@ -532,6 +533,7 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
             .as_i64()
             .filter(|n| range.is_none_or(|(lo, hi)| (lo..=hi).contains(n)))
             .map(Scalar::Int),
+        Kind::I64 if value.is_i64() => value.as_i64().map(Scalar::Int),
         Kind::String => value.as_str().map(|s| Scalar::String(s.into())),
         Kind::Rune => rune(value).map(Scalar::Rune),
         Kind::Bytes => value.as_array().and_then(|items| {

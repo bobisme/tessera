@@ -7,11 +7,20 @@
 //! depends only on the source, and only programs that were refused change.
 use super::{Actual, MAX_EXPANDED_NODES, MAX_EXPANSIONS, Operand, Parameter, Parser};
 use crate::SourceSpan;
-use crate::composite::scalars::{Repetition, ScalarOp, recursion};
+use crate::composite::scalars::{Repetition, ScalarOp, recursion, symbolic};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// The helpers to call, by linked name.
-pub(crate) type Called = BTreeMap<String, Arc<recursion::Function>>;
+#[derive(Default)]
+pub(crate) struct Called {
+    pub functions: BTreeMap<String, Arc<recursion::Function>>,
+    /// The same for calls with an I64, of helpers that take either type. The
+    /// type check finds out which calls those are.
+    pub sized: BTreeMap<String, Arc<recursion::Function>>,
+    /// Whether the program has an I64 anywhere. If not, signatures mean what
+    /// they say.
+    pub mentions_sized: bool,
+}
 
 /// Why a program was not lowered.
 pub(crate) struct Error {
@@ -101,7 +110,7 @@ impl<'a> Parser<'a> {
                 std::cmp::Reverse((2 * repeated >= most, size))
             });
             // Few calls are best, but a program must not take many attempts.
-            let known = self.called.map_or(0, Called::len);
+            let known = self.called.map_or(0, |called| called.functions.len());
             let names = found.into_iter().map(|(.., name)| name.to_owned());
             call = names.take(known.max(1)).collect();
         }
@@ -137,6 +146,11 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// Whether an I64 may stand for each Int in the signature.
+    pub(super) fn takes_either(&self, helper: &symbolic::Helper) -> bool {
+        helper.either && self.called.is_some_and(|called| called.mentions_sized)
+    }
+
     /// Compare the arguments with the signature, then call the function.
     pub(super) fn call_function(
         &mut self,
@@ -146,12 +160,18 @@ impl<'a> Parser<'a> {
         site: SourceSpan,
     ) -> Result<Operand, String> {
         let helper = &self.linked_types.unwrap().helpers[name];
+        let either = self.takes_either(helper).then(|| {
+            self.helper_starts.push(self.graph.nodes.len());
+            self.helper_starts.len() - 1
+        });
         let operands = args
             .into_iter()
             .zip(&helper.arguments)
-            .map(|((arg, span), ty)| {
+            .enumerate()
+            .map(|(index, ((arg, span), ty))| {
                 let value = self.scalar_value(arg, &span)?;
-                let op = ScalarOp::Ascribe(ty.text.clone(), None);
+                let boundary = either.map(|call| helper.either_boundary(call, Some(index)));
+                let op = ScalarOp::Ascribe(ty.text.clone(), boundary);
                 self.scalar(value, op, span.clone())?.slot(span.line)
             })
             .collect::<Result<_, String>>()?;
@@ -167,6 +187,10 @@ impl<'a> Parser<'a> {
         site: SourceSpan,
     ) -> Result<Operand, String> {
         debug_assert!(!function.recursive);
+        let mut callee = function.callee();
+        if self.takes_either(&self.linked_types.unwrap().helpers[name]) {
+            callee.either = Some(name.into());
+        }
         if !self.first_calls.contains_key(name) {
             let mut lines = vec![site.line];
             lines.extend(self.call_lines());
@@ -174,7 +198,7 @@ impl<'a> Parser<'a> {
         }
         // An expanded call compares its arguments at the place of the call.
         let args = args.into_iter().map(|(arg, _)| (arg, site.clone()));
-        self.call_function(name, function.callee(), args.collect(), site.clone())
+        self.call_function(name, callee, args.collect(), site.clone())
     }
 
     /// Move to the body of a function that is not the last one, with its

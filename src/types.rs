@@ -11,6 +11,8 @@ use std::{collections::BTreeSet, fmt::Write};
 pub(crate) struct Input {
     pub len: Option<usize>,
     pub range: Option<(i64, i64)>,
+    /// Whether the elements are I64 instead of Int.
+    pub sized: bool,
 }
 pub(crate) fn interval(el: &str) -> Option<(i64, i64)> {
     if matches!(el, "Byte" | "UInt8") {
@@ -31,6 +33,7 @@ impl Input {
 
     pub fn element(self) -> String {
         match self.range {
+            None if self.sized => "I64".into(),
             None => "Int".into(),
             Some((0, 255)) => "UInt8".into(),
             Some((lo, hi)) => format!("Int[{lo}..{hi}]"),
@@ -90,6 +93,11 @@ pub(crate) fn signature(source: &str) -> Option<(usize, &str, &str)> {
     Some((i + 1, name.trim(), ty.trim()))
 }
 
+/// Whether the input of a program is a Vec I64.
+pub fn sized_vector(source: &str) -> bool {
+    parse(source).is_ok_and(|(_, input)| input.sized)
+}
+
 pub(crate) fn parse(source: &str) -> Result<(Graph, Input), Refusal> {
     parse_calls(source, None)
 }
@@ -121,10 +129,11 @@ pub(crate) fn parse_calls(
         return Err("expected Vec ELEMENT LENGTH".into());
     };
     let input = Input {
-        range: if *elem == "Int" {
+        sized: *elem == "I64",
+        range: if matches!(*elem, "Int" | "I64") {
             None
         } else {
-            Some(interval(elem).ok_or("expected Int, UInt8 or Int[lo..hi] with lo ≤ hi")?)
+            Some(interval(elem).ok_or("expected Int, I64, UInt8 or Int[lo..hi] with lo ≤ hi")?)
         },
         len: match *dim {
             "n" => None,
@@ -176,15 +185,29 @@ struct Slot {
     ty: Ty,
     size: Option<Dim>,
     range: Option<(i64, i64)>,
+    number: Number,
+}
+/// Which whole numbers a slot holds.
+#[derive(Clone, Copy, PartialEq)]
+enum Number {
+    Int,
+    I64,
+    /// An Int made of lengths, which can stand for an I64.
+    Length,
 }
 impl Slot {
+    fn whole(&self) -> &'static str {
+        if self.number == Number::I64 { "I64" } else { "Int" }
+    }
+
     fn label(&self) -> String {
         match self.ty {
             Ty::Vector | Ty::Reals => format!(
                 "Vec {} {}",
-                if self.ty == Ty::Vector { "Int" } else { "F64" },
+                if self.ty == Ty::Vector { self.whole() } else { "F64" },
                 self.size.as_ref().unwrap()
             ),
+            Ty::Int => self.whole().into(),
             _ => format!("{:?}", self.ty),
         }
     }
@@ -193,10 +216,11 @@ impl Slot {
         match parts.as_slice() {
             ["Vec", el, d] if matches!(self.ty, Ty::Vector | Ty::Reals) => {
                 let elem = match *el {
-                    "Int" => self.ty == Ty::Vector,
+                    "Int" | "I64" => self.ty == Ty::Vector && self.whole() == *el,
                     "F64" => self.ty == Ty::Reals,
                     _ => {
                         self.ty == Ty::Vector
+                            && self.number != Number::I64
                             && self
                                 .range
                                 .zip(interval(el))
@@ -205,7 +229,8 @@ impl Slot {
                 };
                 elem && (*d == "_" || *d == self.size.as_ref().unwrap().to_string())
             }
-            [el] if self.ty == Ty::Int && *el != "Int" => self
+            ["I64"] if self.ty == Ty::Int => self.number != Number::Int,
+            [el] if self.ty == Ty::Int && self.number != Number::I64 && *el != "Int" => self
                 .range
                 .zip(interval(el))
                 .is_some_and(|((a, b), (lo, hi))| a >= lo && b <= hi),
@@ -253,7 +278,13 @@ impl Report {
         if self.accepts_dims(&g.result_layout(), &products::parse_type(expected)?, None) {
             Ok(())
         } else {
-            Err(format!("expected {expected}, inferred {}", self.result(g)))
+            let inferred = self.result(g);
+            let note = match (expected, inferred.as_str()) {
+                ("Int", "I64") => "; write toInt(…) around the result",
+                ("I64", "Int") => "; write toI64(…) around the result",
+                _ => "",
+            };
+            Err(format!("expected {expected}, inferred {inferred}{note}"))
         }
     }
 }
@@ -324,6 +355,7 @@ fn infer(g: &Graph, input: Input) -> Result<Report, String> {
         ty: Ty::Vector,
         size: Some(input.len.map_or_else(|| Dim::Expr("n".into()), Dim::Fixed)),
         range: input.range,
+        number: if input.sized { Number::I64 } else { Number::Int },
     }];
     let mut checks = vec![];
     for (i, node) in g.nodes.iter().enumerate() {
@@ -477,7 +509,15 @@ fn infer(g: &Graph, input: Input) -> Result<Report, String> {
                 size = None;
             }
         }
+        let number = match node.op {
+            Op::Length => Number::Length,
+            Op::Binary(_, b) if slots[b].number != slots[a].number => {
+                if input.sized { Number::I64 } else { Number::Int }
+            }
+            _ => slots[a].number,
+        };
         slots.push(Slot {
+            number,
             ty: node.ty,
             size,
             range,
@@ -540,6 +580,9 @@ pub(crate) fn bindings_of(
                     // Element bounds use the language's own Int[lo..hi], leaving
                     // out a side that is the full i64 range.
                     let label = s.label();
+                    if s.number == Number::I64 {
+                        return label;
+                    }
                     let bounds = match s.range {
                         None | Some((i64::MIN, i64::MAX)) => return label,
                         Some((i64::MIN, h)) => format!("Int[..{h}]"),

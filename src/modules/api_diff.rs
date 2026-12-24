@@ -262,6 +262,7 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
                                         s.as_str(),
                                         "toF32"
                                             | "toF64"
+                                            | "toI64"
                                             | "toInt"
                                             | "quotient"
                                             | "lower"

@@ -1,4 +1,4 @@
-use super::{Kind, Nominal, TypeNames, lengths::Place};
+use super::{Kind, Nominal, TypeNames, lengths::Place, sized};
 use crate::{
     modules::variants::Constructor,
     products::{self, Layout},
@@ -16,9 +16,14 @@ pub(super) use entry::{Entry, NamedExtent, heterogeneous_inputs, without_names};
 type Bindings = Substitution<Kind, usize, Kind, String>;
 type Pattern = Layout<Leaf>;
 
+/// What a call binds for [`Leaf::Whole`]. No symbol can have this name.
+const WHOLE: &str = "Int";
+
 #[derive(Clone, Debug, PartialEq)]
 enum Leaf {
     Concrete(Kind),
+    /// Int, or I64 if a call has one. All of them in a signature agree.
+    Whole,
     Type(String),
     Nominal(String),
     Dense(Box<Leaf>, Vec<Axis>),
@@ -54,6 +59,8 @@ pub(crate) struct Helper {
     pub arguments: Vec<Annotation>,
     pub result: Annotation,
     pub origin: String,
+    /// Whether an I64 may stand for each Int in the signature.
+    pub either: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -65,6 +72,16 @@ pub(crate) struct Boundary {
     /// so its result can still introduce a symbol and does not end the call.
     callback: bool,
     declaration: String,
+    declares_int: bool,
+    /// See [`Helper::either`].
+    either: bool,
+}
+
+impl Boundary {
+    /// Whether the signature itself has an Int without bounds.
+    pub(super) fn declares_int(&self) -> bool {
+        self.declares_int
+    }
 }
 
 /// The calls whose result is not checked yet.
@@ -81,6 +98,9 @@ struct Open {
     bindings: Bindings,
     /// Names that met a length that no type knows.
     unknown: BTreeSet<String>,
+    /// Names that stand for Int because of arguments with known bounds only.
+    /// A later argument can make them an I64.
+    known: BTreeSet<String>,
 }
 
 /// An axis in the type of a value for which the signature has a name.
@@ -95,6 +115,9 @@ pub(super) struct NamedLength {
 #[derive(Default)]
 struct Names {
     unknown: BTreeSet<String>,
+    known: BTreeSet<String>,
+    /// Whether the value being checked is an Int with known bounds.
+    bounded: bool,
     found: Vec<NamedLength>,
     path: Vec<usize>,
     inside: Option<String>,
@@ -150,7 +173,28 @@ impl Helper {
             arguments,
             result,
             origin,
+            either: false,
         })
+    }
+
+    /// The check of a value at a call of a helper that takes Int or I64.
+    pub fn either_boundary(&self, call: usize, argument: Option<usize>) -> Boundary {
+        let ty = argument.map_or(&self.result, |index| &self.arguments[index]);
+        let pattern = match ty.text.as_str() {
+            "Int" => Leaf::Whole,
+            "Seq Int" => Leaf::Collection("Seq".into(), vec![Layout::Leaf(Leaf::Whole)]),
+            text => unreachable!("'{text}' in the signature of {}", self.origin),
+        };
+        Boundary {
+            pattern: Arc::new(Layout::Leaf(pattern)),
+            call,
+            argument,
+            callback: false,
+            declaration: self.origin.clone(),
+            // Its bounds follow from the arguments, not from this value.
+            declares_int: argument.is_none(),
+            either: true,
+        }
     }
 
     /// Whether no type depends on the call: there are no names for types or
@@ -294,6 +338,8 @@ impl Annotation {
             argument,
             callback: false,
             declaration: declaration.into(),
+            declares_int: sized::names_int(&self.text),
+            either: false,
         })
     }
 }
@@ -310,7 +356,18 @@ impl Boundary {
         )
     }
 
+    /// Whether the call takes Int or I64: the name of its function, and which
+    /// argument this is.
+    pub(super) fn either(&self) -> Option<(&str, Option<usize>)> {
+        let name = self.declaration.split('\'').nth(1);
+        self.either.then_some((name?, self.argument))
+    }
+
     pub(super) fn error(&self, why: String) -> String {
+        if self.either {
+            // What a signature without names says.
+            return why;
+        }
         format!("{} ({}): {why}", self.declaration, self.role())
     }
 
@@ -322,6 +379,9 @@ impl Boundary {
             argument,
             callback,
             declaration,
+            // The pattern says these too.
+            declares_int: _,
+            either: _,
         } = self;
         let facts: [(_, &dyn super::regions::Fact); 4] = [
             ("boundary pattern", pattern),
@@ -421,7 +481,9 @@ impl Leaf {
         if !matches!(
             &element,
             Self::Type(_)
-                | Self::Concrete(Kind::Int(_) | Kind::Real | Kind::F32 | Kind::Bool | Kind::Rune)
+                | Self::Concrete(
+                    Kind::Int(_) | Kind::I64 | Kind::Real | Kind::F32 | Kind::Bool | Kind::Rune
+                )
         ) && !matches!((&element, head), (Self::Concrete(Kind::String), "Vec"))
         {
             return Err("a symbolic dense array requires a dense element Type".into());
@@ -474,6 +536,29 @@ impl Leaf {
                 Ok(expected.clone())
             }
             (Self::Concrete(expected), actual) => Err(format!("expected {expected}, got {actual}")),
+            (Self::Whole, actual) => {
+                if !actual.whole() {
+                    return Err(format!("expected Int, got {actual}"));
+                }
+                let inferred = if actual.integer() {
+                    Kind::INT
+                } else {
+                    Kind::I64
+                };
+                // If only a later argument is an I64, `Sized::retype` checks the
+                // call again with an I64 for each of them.
+                match call.bindings.get(WHOLE) {
+                    Some((Term::Type(bound), _)) if *bound != inferred => {
+                        Err(format!("expected {bound}, got {actual}"))
+                    }
+                    Some(_) => Ok(inferred),
+                    None => {
+                        call.bindings
+                            .bind(WHOLE, Term::Type(inferred.clone()), origin.into());
+                        Ok(inferred)
+                    }
+                }
+            }
             (Self::Type(name), actual) => {
                 if actual.has_unresolved_component() && !matches!(actual, Kind::Bottom) {
                     return Err(format!("cannot infer Type '{name}' from {actual}"));
@@ -486,6 +571,7 @@ impl Leaf {
                 } else {
                     actual.clone()
                 };
+                call.sized(name, &inferred, origin);
                 let Term::Type(expected) = call.resolve(name, Term::Type(inferred), origin)? else {
                     unreachable!("kind checked in the signature")
                 };
@@ -599,6 +685,49 @@ impl Leaf {
     }
 }
 
+fn wanted(pattern: &Pattern, bindings: Option<&Bindings>) -> Kind {
+    let leaf = |leaf: &Leaf| Some(leaf.wanted(bindings));
+    Kind::from_layout(pattern, leaf).expect("every leaf has a type")
+}
+
+impl Leaf {
+    fn wanted(&self, bindings: Option<&Bindings>) -> Kind {
+        let part = |pattern: &Pattern| wanted(pattern, bindings);
+        match self {
+            Self::Concrete(kind) => kind.clone(),
+            Self::Whole => match bindings.and_then(|bindings| bindings.get(WHOLE)) {
+                Some((Term::Type(kind), _)) => kind.clone(),
+                _ => Kind::Bottom,
+            },
+            Self::Type(name) => match bindings.and_then(|bindings| bindings.get(name)) {
+                Some((Term::Type(kind), _)) => kind.clone(),
+                _ => Kind::Bottom,
+            },
+            Self::Nominal(_) => Kind::Bottom,
+            Self::Dense(cell, axes) => {
+                Kind::Dense(cell.wanted(bindings).into(), vec![None; axes.len()].into())
+            }
+            Self::Applied(head, args) => {
+                Kind::Applied(head.clone(), args.iter().map(part).collect())
+            }
+            Self::Collection(head, args) => {
+                let first = part(&args[0]).into();
+                let last = || part(args.last().expect("a type")).into();
+                match head.as_str() {
+                    "Seq" => Kind::Seq(first),
+                    "Set" => Kind::Set(first),
+                    "Option" => Kind::Option(first),
+                    "Secret" => Kind::Secret(first),
+                    "Transition" => Kind::Transition(first, last()),
+                    "Map" => Kind::Map(first, last()),
+                    "Result" => Kind::Result(first, last()),
+                    _ => Kind::Stream(first, last()),
+                }
+            }
+        }
+    }
+}
+
 struct Invocation<'a> {
     bindings: &'a mut Bindings,
     input: bool,
@@ -670,6 +799,24 @@ impl Invocation<'_> {
             unreachable!("kind checked in the signature")
         };
         Ok(Some(expected))
+    }
+
+    /// Let `f(1, x)` mean what `f(x, 1)` does if `x` is an I64.
+    fn sized(&mut self, name: &str, actual: &Kind, origin: &str) {
+        let Some(names) = &mut self.names else {
+            return;
+        };
+        let bound = self.bindings.get(name);
+        if actual.integer() {
+            if !names.bounded {
+                names.known.remove(name);
+            } else if bound.is_none() {
+                names.known.insert(name.into());
+            }
+        } else if *actual == Kind::I64 && names.known.remove(name) {
+            self.bindings
+                .replace(name, Term::Type(Kind::I64), origin.into());
+        }
     }
 
     fn resolve(
@@ -761,8 +908,23 @@ impl Calls {
         })
     }
 
-    pub(super) fn check(&mut self, boundary: &Boundary, actual: &Kind) -> Result<Kind, String> {
-        self.check_named(boundary, actual).map(|(kind, _)| kind)
+    /// Check a value that enters or leaves a call. `bounded` says whether it is
+    /// an Int with known bounds, which can stand beside an I64.
+    pub(super) fn check(
+        &mut self,
+        boundary: &Boundary,
+        actual: &Kind,
+        bounded: bool,
+    ) -> Result<Kind, String> {
+        self.check_named(boundary, actual, bounded)
+            .map(|(kind, _)| kind)
+    }
+
+    /// The type that a value needs here, as far as the call knows it. The rest
+    /// is Never.
+    pub(super) fn wanted(&self, boundary: &Boundary) -> Kind {
+        let bindings = self.open.get(&boundary.call).map(|open| &open.bindings);
+        wanted(&boundary.pattern, bindings)
     }
 
     /// The lengths for which the signature has names, after [`Self::check`]
@@ -772,19 +934,28 @@ impl Calls {
         boundary: &Boundary,
         actual: &Kind,
     ) -> Result<Vec<NamedLength>, String> {
-        self.check_named(boundary, actual).map(|(_, found)| found)
+        self.check_named(boundary, actual, true)
+            .map(|(_, found)| found)
     }
 
     fn check_named(
         &mut self,
         boundary: &Boundary,
         actual: &Kind,
+        bounded: bool,
     ) -> Result<(Kind, Vec<NamedLength>), String> {
-        let Open { bindings, unknown } = self.open.entry(boundary.call).or_default();
+        let open = self.open.entry(boundary.call).or_default();
+        let Open {
+            bindings,
+            unknown,
+            known,
+        } = open;
         let mut call = Invocation {
             bindings,
             names: Some(Names {
                 unknown: std::mem::take(unknown),
+                known: std::mem::take(known),
+                bounded,
                 ..Default::default()
             }),
             input: boundary.argument.is_some() || boundary.callback,
@@ -794,6 +965,7 @@ impl Calls {
         let names = call.names.expect("set above");
         self.unknown_lengths |= !names.unknown.is_empty();
         *unknown = names.unknown;
+        *known = names.known;
         if boundary.argument.is_none() && !boundary.callback {
             self.open.remove(&boundary.call);
         }

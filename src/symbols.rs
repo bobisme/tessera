@@ -70,6 +70,11 @@ impl<T, N, I, O> Substitution<T, N, I, O> {
         let previous = self.0.insert(name.into(), (term, origin));
         debug_assert!(previous.is_none(), "a binding must keep its first witness");
     }
+
+    /// Change what a name stands for, for a caller that knows why it may.
+    pub(crate) fn replace(&mut self, name: &str, term: Term<T, N, I>, origin: O) {
+        self.0.insert(name.into(), (term, origin));
+    }
 }
 
 impl<N, O> Extents<N, O> {

@@ -2231,6 +2231,9 @@ fn execute_source(
             (cmd @ ("run" | "inspect"), _) => {
                 integer_input(linked, &mixed, arg.unwrap_or("-"), "", cmd == "inspect")
             }
+            ("certify", _) if tessera::types::sized_vector(source) => {
+                Err("certify does not support Vec I64 yet; use Vec Int here".into())
+            }
             _ => Err("unsupported command for composite graph".into()),
         };
     }

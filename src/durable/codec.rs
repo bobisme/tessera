@@ -47,6 +47,9 @@ pub enum Codec {
     Int {
         bounds: Option<(i64, i64)>,
     },
+    /// Its own tag, so that frames with `int` stay readable once Int is
+    /// unbounded (bn-1rkna).
+    I64,
     // Descriptors made before bn-3w3gm say `real`, for the same binary64 bits.
     #[serde(rename = "f64", alias = "real")]
     Real,
@@ -246,7 +249,7 @@ impl Codec {
             {
                 value.clone()
             }
-            Self::Duration | Self::Timestamp if value.as_i64().is_some() => value.clone(),
+            Self::I64 | Self::Duration | Self::Timestamp if value.as_i64().is_some() => value.clone(),
             Self::Real if decoding => {
                 let bits = value.as_u64().ok_or("expected F64 wire bits")?;
                 serde_json::Number::from_f64(f64::from_bits(bits))

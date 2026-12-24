@@ -10,6 +10,24 @@ pub(super) fn root() -> &'static Path {
     Path::new(ROOT)
 }
 
+/// Functions whose signature says Int and that work on I64 as well. In a call
+/// with an I64, their signature has I64 for each Int. Until a signature can say
+/// this itself (bn-1bol6).
+const EITHER_WHOLE: [(&str, &[&str]); 2] = [
+    (
+        "math/whole.tes",
+        &["remainder", "modulo", "gcd", "powerInt"],
+    ),
+    ("seq.tes", &["range", "rangeThrough", "offsets", "doubled"]),
+];
+
+pub(super) fn takes_either_whole(file: &Path, name: &str) -> bool {
+    file.strip_prefix(root()).is_ok_and(|file| {
+        let mut modules = EITHER_WHOLE.iter();
+        modules.any(|(module, names)| file == Path::new(module) && names.contains(&name))
+    })
+}
+
 /// Whether `file` is part of the standard library.
 pub(crate) fn in_library(file: &Path) -> bool {
     file.starts_with(root())
@@ -327,6 +345,7 @@ pub const PRELUDE: &[&str] = &[
     "F32",
     "F64",
     "IOError",
+    "I64",
     "Int",
     "Instant",
     "Map",
@@ -439,6 +458,7 @@ pub const PRELUDE: &[&str] = &[
     "takeUpTo",
     "toByte",
     "toF32",
+    "toI64",
     "toInt",
     "toF64",
     "toRunes",

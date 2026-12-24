@@ -284,7 +284,7 @@ impl Table {
 }
 
 fn table_key(kind: &Kind) -> Result<&Kind, &'static str> {
-    if matches!(kind, Kind::Rune | Kind::String) || *kind == Kind::INT {
+    if matches!(kind, Kind::Rune | Kind::String) || kind.unbounded() {
         Ok(kind)
     } else {
         Err("native tables need Int, Rune or String keys")
@@ -295,7 +295,7 @@ fn table_key(kind: &Kind) -> Result<&Kind, &'static str> {
 /// Int lane and the extents of an array.
 fn canonical(kind: &Kind) -> Kind {
     match kind {
-        Kind::Int(_) => Kind::INT,
+        Kind::Int(_) | Kind::I64 => Kind::INT,
         Kind::Dense(item, shape) if shape.len() == 1 => Kind::seq(canonical(item)),
         Kind::Dense(item, shape) => {
             Kind::Dense(canonical(item).into(), shape.iter().map(|_| None).collect())
@@ -309,6 +309,6 @@ fn canonical(kind: &Kind) -> Kind {
         ),
         Kind::Option(item) => Kind::Option(canonical(item).into()),
         Kind::Result(ok, error) => Kind::Result(canonical(ok).into(), canonical(error).into()),
-        kind => kind.clone(),
+        kind => kind.plain(),
     }
 }

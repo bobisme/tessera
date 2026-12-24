@@ -182,7 +182,7 @@ impl Plan {
             let ScalarOp::Binary(Binary::Add | Binary::Sub, rhs) = self.steps[i].op else {
                 return false;
             };
-            self.slots[i + 1].integer()
+            self.slots[i + 1].whole()
                 && rhs.checked_sub(1).is_some_and(|rhs| {
                     matches!(self.steps[rhs].op, ScalarOp::Constant(Scalar::Int(0), _))
                 })

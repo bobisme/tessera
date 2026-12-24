@@ -33,6 +33,11 @@ fn documented_examples() {
         snippets.next().unwrap().run(&[255]).unwrap(),
         "⟨result: 256⟩"
     );
+    let total = snippets.next().unwrap();
+    assert_eq!(
+        total.run_scalars("[4,5,[1,2]]", false).unwrap().0,
+        "⟨result: 12⟩"
+    );
     let first_two = snippets.next().unwrap();
     assert_eq!(
         first_two.run_scalars("[[1,2,3]]", false).unwrap().0,

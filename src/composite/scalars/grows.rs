@@ -48,7 +48,7 @@ impl Plan {
 fn plain(kind: &Kind) -> Kind {
     let each = |kinds: &[Kind]| kinds.iter().map(plain).collect();
     match kind {
-        Kind::Int(_) => Kind::INT,
+        Kind::Int(_) | Kind::I64 => Kind::INT,
         Kind::Seq(item) => Kind::Seq(plain(item).into()),
         Kind::Set(item) => Kind::Set(plain(item).into()),
         Kind::Option(item) => Kind::Option(plain(item).into()),
@@ -120,6 +120,7 @@ fn holds_itself(item: &Kind, types: &LinkedTypes) -> bool {
             | Kind::OwnedFile
             | Kind::NetHandle
             | Kind::Int(_)
+            | Kind::I64
             | Kind::Real
             | Kind::F32
             | Kind::Bool
@@ -162,7 +163,7 @@ fn fits(from: &Kind, to: &Kind) -> bool {
         (Kind::Bottom, _) => true,
         (from, Kind::Branded(_, _, to)) => fits(from, to),
         (Kind::Branded(_, _, from), to) => fits(from, to),
-        (Kind::Int(_), Kind::Int(_)) => true,
+        (a, b) if a.whole() && b.whole() => true,
         (Kind::Seq(a) | Kind::Dense(a, _), Kind::Seq(b))
         | (Kind::Set(a), Kind::Set(b))
         | (Kind::Option(a), Kind::Option(b))
