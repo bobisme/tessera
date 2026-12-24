@@ -3,12 +3,9 @@
 //! An image has everything that comes from a C toolchain: startup files and
 //! the interface to the C library. `src/native_link_finish.rs` describes how a
 //! program is connected to it, and `check_image` there checks each one.
-use std::{
-    collections::BTreeSet,
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+#[path = "build_pieces.rs"]
+pub(crate) mod pieces;
+use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 pub(crate) const FLAGS: &[&str] = &[
     "-pie",
@@ -40,20 +37,23 @@ const VERSIONS: &str = ".symver tessera_exp,exp@GLIBC_2.29
 .weak tessera_logf
 .weak tessera_hypot
 ";
-/// Two notes with different alignments get a program header each. The program's
-/// segments replace those, since GNU ld cannot reserve headers.
-const NOTES: &str = ".section .note.tessera.a,\"a\",@note
-.balign 4
-.long 8,4,1
-.asciz \"Tessera\"
-.long 0
-.section .note.tessera.b,\"a\",@note
-.balign 8
-.long 8,8,2
-.asciz \"Tessera\"
-.balign 8
-.quad 0
-";
+/// Neighbouring notes with different alignments get a program header each. GNU
+/// ld cannot reserve headers, so a program's segments replace those: two for
+/// its own code and constants, and one for each gap.
+const NOTES: usize = 16;
+fn notes() -> (String, String) {
+    let (mut text, mut script) = (String::new(), "SECTIONS\n{\n".to_owned());
+    for index in 0..NOTES {
+        let (name, align) = (format!(".note.tessera.{index:02}"), 4 + index % 2 * 4);
+        text += &format!(
+            ".section {name},\"a\",@note\n.balign {align}\n.long 8,{align},1\n\
+             .asciz \"Tessera\"\n.balign {align}\n.zero {align}\n"
+        );
+        // Without a script, notes are sorted by alignment.
+        script += &format!("  {name} : {{ KEEP(*({name})) }}\n");
+    }
+    (text, script + "}\nINSERT BEFORE .rodata;\n")
+}
 const STACK: &str = ".section .note.GNU-stack,\"\",@progbits\n";
 const CONSTANTS: &[&str] = &[
     "tessera_launcher_metadata_v1",
@@ -62,7 +62,9 @@ const CONSTANTS: &[&str] = &[
 ];
 
 pub(crate) struct Image<'a> {
-    pub(crate) objects: &'a [PathBuf],
+    /// The launcher, which is divided into pieces.
+    pub(crate) launcher: &'a Path,
+    pub(crate) core: &'a Path,
     /// Functions of the program that the launcher calls.
     pub(crate) openings: &'a [&'a str],
     pub(crate) output: &'a Path,
@@ -100,7 +102,17 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
         // `jmp rel32`; the program's address is filled in later.
         glue += &function(name, "  .byte 0xe9\n  .long 0");
     }
-    let glue = assemble("glue", glue + NOTES + STACK)?;
+    let (notes, headers) = notes();
+    let whole =
+        fs::read(image.launcher).map_err(|e| format!("read {}: {e}", image.launcher.display()))?;
+    let pieces = pieces::divide(&whole)?;
+    let lines = headers + &pieces.script;
+    let launcher = scratch.join("launcher.o");
+    let script = scratch.join("pieces.ld");
+    for (path, contents) in [(&launcher, &pieces.object[..]), (&script, lines.as_bytes())] {
+        fs::write(path, contents).map_err(|e| format!("stage {}: {e}", path.display()))?;
+    }
+    let objects = [&launcher, image.core];
     // The launcher reads these through imports, which a build redirects.
     let mut stub = String::from(".data\n");
     for name in CONSTANTS {
@@ -118,7 +130,7 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
     // Programs name the runtime's functions and a form, so those all stay.
     let listed = run(Command::new("nm")
         .args(["--defined-only", "--extern-only", "--format=posix"])
-        .args(image.objects))?;
+        .args(objects))?;
     let listed = String::from_utf8(listed).map_err(|e| e.to_string())?;
     let mut roots: BTreeSet<_> = listed
         .lines()
@@ -126,6 +138,18 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
         .filter(|name| name.starts_with("nc_") || name.starts_with("tessera_launcher_form_"))
         .map(str::to_owned)
         .collect();
+    // `src/native_link_finish.rs` reads which groups a program needs.
+    glue += ".section .tessera.functions,\"\",@progbits\n";
+    for line in pieces.functions.lines() {
+        glue += &format!(".ascii \"{line}\\n\"\n");
+    }
+    for name in &roots {
+        if !pieces.functions.contains(&format!("{name} ")) {
+            // A function of the small C object, which every program has.
+            glue += &format!(".ascii \"{name} 00000000\\n\"\n");
+        }
+    }
+    let glue = assemble("glue", glue + &notes + STACK)?;
     roots.extend(
         IMPORTS
             .iter()
@@ -136,10 +160,13 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
         .args(roots.iter().map(|root| format!("-Wl,-u,{root}")))
         .arg("-o")
         .arg(image.output)
-        .args(image.objects)
+        .args(objects)
         .arg(glue)
+        .arg("-T")
+        .arg(script)
         .arg("-Wl,--no-as-needed")
         .arg(library)
         .args(["-lm", "-Wl,--as-needed"]))?;
-    Ok(())
+    let linked = fs::read(image.output).map_err(|e| format!("read the image: {e}"))?;
+    pieces.check(&linked)
 }

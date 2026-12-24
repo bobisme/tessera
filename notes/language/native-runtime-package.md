@@ -60,8 +60,8 @@ build requires it.
   `Form::of` in `runtime/native_cpu/launcher_wire.rs` finds the form from the
   metadata, for the compiler and for the launcher.
 - Nothing else in a launcher refers to a form. So `--linker mold` and `system`
-  leave the other two out, which makes a program 350 to 570 KB smaller. An
-  image for `--linker builtin` still has all three.
+  leave the other two out, which makes a program 350 to 570 KB smaller.
+  `--linker builtin` leaves them out as [pieces](#pieces-of-an-image).
 - Each form begins with a tag of eight bytes. The launcher compares it with the
   form that the metadata needs before it runs any of it. A distance of 0,
   another form or another function gives the error "the program does not name
@@ -81,7 +81,7 @@ warnings needs it, and any other has the same metadata as before.
 
 ### Launcher images
 
-The feature `launcher-images-v1` means that the package has `launcher-v1.image`
+The feature `launcher-images-v2` means that the package has `launcher-v1.image`
 and `provider-launcher-v1.image`, for
 [`--linker builtin`](native-backend-guide.md#choose-the-linker). An image is a
 position-independent executable that lacks only the program. The distribution
@@ -101,8 +101,34 @@ code and constants and connects the two (`src/native_link_finish.rs`).
   data, constructors, weak or indirect functions, and a symbol that the image
   also defines are errors. So a finished program has no writable memory of its
   own, and nothing has to be protected after start.
+- Nothing loaded may change its address. So a program without some of the
+  runtime has gaps, as the next section says.
 - An image contains glibc's and GCC's startup files. Their licenses allow this
   in any program (`bn-5jqo4`).
+
+### Pieces of an image
+
+An image has every function of the runtime, but a program gets only those that
+it needs. A pure program is about 730 KB instead of 1,470.
+
+- `GROUPS` in `runtime/native_cpu/build_pieces.rs` lists the functions that
+  programs call, in groups that are used together. **A new function needs a
+  place there.** Without one, the distribution fails and names it.
+- The distribution finds out which groups can reach each section of the
+  launcher object. Code and constants with the same groups become one *piece*,
+  a section such as `tessera.code.00000005`; the number has a bit for each group.
+  What `main`, the loader or the C library can reach is in no piece.
+- It then checks every relocation of loaded sections with one rule: whoever has
+  a section also has what it refers to. Unwinding tables are the exception:
+  they name every function, but an unwinder looks up only those that run.
+- `--linker builtin` leaves out whole pages of the pieces whose groups the
+  program does not use, and their names and symbols. Addresses stay as they
+  are, so nothing is relocated, and nothing is mapped in the gaps.
+- Each gap needs a program header. An image reserves 16 with notes; if a
+  program has more gaps, the smallest ones stay in the file.
+
+To make something optional that `main` calls, name it in the program as the
+launcher forms are, and give it a group.
 
 The consumer must supply an independently trusted expected identity and its
 available system requirements. A requirement copied blindly from an

@@ -14,6 +14,7 @@ mod distribution;
 mod link_audit;
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::Write,
     os::unix::fs::PermissionsExt,
@@ -230,7 +231,7 @@ fn execute(program: &Path, args: &[&str], input: &str) -> Output {
 }
 
 /// Every kind of program and launcher: the finished file names the form that
-/// it needs, and a real linker leaves the other two out (bn-2ze29).
+/// it needs, and every linker leaves the other two out (bn-2ze29).
 #[test]
 fn programs_carry_only_the_form_that_they_name() {
     let package = Package::new();
@@ -294,15 +295,20 @@ fn programs_carry_only_the_form_that_they_name() {
                 let distance = i32::from_le_bytes(data[place..place + 4].try_into().unwrap());
                 let target = at.wrapping_add_signed(distance.into());
                 assert_eq!(target, address(&names, FORMS[form].0), "{label}");
-                if *linker == "builtin" {
-                    continue; // An image has all three.
-                }
                 for (index, (symbol, function)) in FORMS.into_iter().enumerate() {
                     let has = |end: &str| names.iter().any(|(name, _)| name.contains(end));
                     let expected = index == form;
                     assert_eq!(has(symbol), expected, "{label}: {symbol}");
                     assert_eq!(has(function), expected, "{label}: {function}");
                 }
+                let limit = if *linker == "builtin" {
+                    match flag {
+                        "--native-effects" | "--native-tasks" => 1450,
+                        _ => [800, 1010, 1130][form],
+                    }
+                } else {
+                    limit
+                };
                 assert!(data.len() < limit * 1000, "{label}: {} bytes", data.len());
             }
             assert!(outputs.windows(2).all(|w| w[0] == w[1]), "{name} {backend}");
@@ -339,10 +345,6 @@ fn a_form_that_does_not_fit_the_metadata_never_runs() {
             let mut targets = vec![at, form + 8, form - 1];
             targets.push(address(&names, "main"));
             targets.push(address(&names, "tessera_fn_0"));
-            if *linker == "builtin" {
-                let others = FORMS.iter().enumerate().filter(|&(index, _)| index != own);
-                targets.extend(others.map(|(_, form)| address(&names, form.0)));
-            }
             for (index, target) in targets.into_iter().enumerate() {
                 let distance = (target.wrapping_sub(at) as i64) as i32;
                 let mut wrong = data.clone();
@@ -378,6 +380,208 @@ fn a_form_that_does_not_fit_the_metadata_never_runs() {
             error.contains("does not advertise launchers whose form a program names"),
             "{error}"
         );
+    }
+}
+
+/// The pieces that a finished file has.
+fn pieces_of(program: &[u8]) -> BTreeSet<String> {
+    use object::{Object, ObjectSection};
+    let file = object::File::parse(program).unwrap();
+    let names = file.sections().map(|s| s.name().unwrap().to_owned());
+    names.filter(|name| name.starts_with("tessera.")).collect()
+}
+
+fn owners(piece: &str) -> u32 {
+    u32::from_str_radix(piece.rsplit('.').next().unwrap(), 16).unwrap()
+}
+
+/// Loaded ranges of memory.
+fn loaded(program: &[u8]) -> Vec<std::ops::Range<u64>> {
+    use object::{Object, ObjectSegment};
+    let file = object::File::parse(program).unwrap();
+    let segments = file.segments();
+    segments
+        .map(|s| s.address()..s.address() + s.size())
+        .collect()
+}
+
+/// For each function of the runtime, a program that calls only this one has
+/// everything that the function can reach, and no piece of other groups.
+#[test]
+fn each_function_comes_with_what_it_needs() {
+    use distribution::image_build::pieces;
+    use pieces::GROUPS;
+    use pieces::tests::{faults_are_noticed, reached, wrong_owners_are_noticed};
+    let package = Package::new();
+    let pair = Path::new(ROOT).join("tests/fixtures/tasks/concurrent-pair.tes");
+    let source = package.source("fallible.tes", FALLIBLE);
+    let mut tried = BTreeSet::new();
+    for (source, flags) in [(&source, &[][..]), (&pair, &["--native-tasks"])] {
+        let captured = package.capture(source, flags, "system", "cranelift");
+        let image = package.image(&captured.launcher);
+        let launcher = read(package.path("runtime").join(&captured.launcher));
+        wrong_owners_are_noticed(&launcher);
+        faults_are_noticed(&launcher, &image);
+        let program = [&captured.kernel[..], &captured.metadata];
+        let own = pieces_of(&finish_image(&image, &program).unwrap());
+        let all = pieces_of(&image);
+        assert!(own.len() < all.len(), "{} of {}", own.len(), all.len());
+        for (group, name) in (0..GROUPS.len()).flat_map(|g| GROUPS[g].1.iter().map(move |n| (g, n)))
+        {
+            let Some(needed) = reached(&launcher, name) else {
+                continue; // Only the other launcher has it.
+            };
+            let text = format!("extern int {name}(void); int extra(void) {{ return {name}(); }}");
+            let extra = compile(&package, &text, &[]);
+            let finished = finish_image(&image, &[program[0], program[1], &extra]).unwrap();
+            let found = pieces_of(&finished);
+            assert!(needed.is_subset(&found), "{name}: {needed:?} {found:?}");
+            let expected = all
+                .iter()
+                .filter(|p| own.contains(*p) || owners(p) & 1 << group != 0);
+            assert_eq!(found, expected.cloned().collect(), "{name}");
+            // Its pieces are loaded, whole.
+            let ranges = loaded(&finished);
+            use object::{Object, ObjectSection};
+            let file = object::File::parse(&finished[..]).unwrap();
+            for section in file
+                .sections()
+                .filter(|s| found.contains(s.name().unwrap()))
+            {
+                let (start, end) = (section.address(), section.address() + section.size());
+                let mut at = start;
+                for range in &ranges {
+                    if range.contains(&at) {
+                        at = range.end.min(end);
+                    }
+                }
+                assert_eq!(at, end, "{name}: {:?}", section.name());
+            }
+            tried.insert(name);
+        }
+    }
+    let all: usize = GROUPS.iter().map(|(_, names)| names.len()).sum();
+    assert_eq!(tried.len(), all);
+}
+
+/// Nothing is mapped where a program has a gap, and it has few headers: older
+/// kernels accept at most a page of them.
+#[test]
+fn gaps_are_not_mapped() {
+    let package = Package::new();
+    let source = package.source("fallible.tes", FALLIBLE);
+    let program = package.path("program");
+    let mut build = package.build(&source, &program, "builtin", "cranelift");
+    success(&build.output().unwrap());
+    let ranges = loaded(&read(&program));
+    assert!(ranges.len() * 56 < 4096, "{}", ranges.len());
+    let gaps: Vec<_> = ranges
+        .windows(2)
+        .map(|pair| pair[0].end.next_multiple_of(4096)..pair[1].start / 4096 * 4096)
+        .filter(|gap| gap.start < gap.end)
+        .collect();
+    let size: u64 = gaps.iter().map(|gap| gap.end - gap.start).sum();
+    assert!(size > 500_000, "{size}");
+    let mut child = Command::new(&program)
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // It waits for input once it runs.
+    let maps = format!("/proc/{}/maps", child.id());
+    let path = program.to_str().unwrap();
+    let own = loop {
+        let maps = fs::read_to_string(&maps).unwrap();
+        let wait = fs::read_to_string(format!("/proc/{}/wchan", child.id())).unwrap();
+        if wait.contains("pipe") {
+            break maps;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let range = |line: &str| {
+        let (start, end) = line.split(' ').next().unwrap().split_once('-').unwrap();
+        let number = |text| u64::from_str_radix(text, 16).unwrap();
+        number(start)..number(end)
+    };
+    let base = own.lines().find(|line| line.ends_with(path)).unwrap();
+    let base = range(base).start;
+    for gap in &gaps {
+        for line in own.lines() {
+            let mapped = range(line);
+            let apart = mapped.end <= base + gap.start || base + gap.end <= mapped.start;
+            assert!(apart, "{gap:x?} {line}");
+        }
+    }
+    child.stdin.take().unwrap().write_all(b"7").unwrap();
+    success(&child.wait_with_output().unwrap());
+}
+
+/// A panic in the launcher prints its message and its callers, although much
+/// of the launcher is missing. The program's function is replaced by one that
+/// calls a panicking function of the standard library.
+#[test]
+fn a_panic_prints_its_message() {
+    let package = Package::new();
+    let source = package.source("fallible.tes", FALLIBLE);
+    let mut linkers = vec!["system", "builtin"];
+    linkers.extend(mold().then_some("mold"));
+    for linker in linkers {
+        let program = package.path(linker);
+        let mut build = package.build(&source, &program, linker, "cranelift");
+        success(&build.output().unwrap());
+        let mut data = read(&program);
+        let names = addresses(&data);
+        let start = address(&names, "tessera_fn_0");
+        let panic = names
+            .iter()
+            .find(|(name, _)| name.contains("6option13unwrap_failed"));
+        let mut code = Vec::new();
+        code.extend([0x48, 0x83, 0xec, 0x28]); // sub $40,%rsp
+        code.extend([0x48, 0x8d, 0x05, 0x26, 0, 0, 0]); // lea text(%rip),%rax
+        code.extend([0x48, 0x89, 0x04, 0x24]); // mov %rax,(%rsp)
+        code.extend([0x48, 0xc7, 0x44, 0x24, 8, 4, 0, 0, 0]); // movq $4,8(%rsp)
+        code.extend([0x48, 0xb8, 7, 0, 0, 0, 1, 0, 0, 0]); // movabs $line and column,%rax
+        code.extend([0x48, 0x89, 0x44, 0x24, 0x10]); // mov %rax,16(%rsp)
+        code.extend([0x48, 0x89, 0xe7]); // mov %rsp,%rdi
+        code.push(0xe8); // call unwrap_failed
+        let next = start + code.len() as u64 + 4;
+        code.extend((panic.unwrap().1.wrapping_sub(next) as i32).to_le_bytes());
+        code.extend([0x0f, 0x0b]); // ud2
+        assert_eq!(code.len(), 49);
+        code.extend(b"here");
+        let place = {
+            use object::{Object, ObjectSegment};
+            let file = object::File::parse(&data[..]).unwrap();
+            let mut segments = file.segments();
+            let segment = segments.find(|s| (s.address()..s.address() + s.size()).contains(&start));
+            let segment = segment.unwrap();
+            assert!(start + 53 <= segment.address() + segment.size());
+            (segment.file_range().0 + start - segment.address()) as usize
+        };
+        data[place..place + code.len()].copy_from_slice(&code);
+        fs::write(&program, data).unwrap();
+        for backtrace in ["0", "1"] {
+            let mut child = Command::new(&program)
+                .arg("-")
+                .env("RUST_BACKTRACE", backtrace)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"7").unwrap();
+            let output = child.wait_with_output().unwrap();
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success() && output.stdout.is_empty());
+            assert!(error.contains("panicked at here:7:1"), "{linker}: {error}");
+            assert!(error.contains("on a `None` value"), "{linker}: {error}");
+            assert_eq!(
+                error.contains("unwrap_failed") && error.contains("tessera_fn_0"),
+                backtrace == "1",
+                "{linker}: {error}"
+            );
+        }
     }
 }
 
@@ -808,7 +1012,7 @@ fn images_are_checked_when_packaged_and_when_used() {
     // A package from before the images existed says so.
     for name in ["runtime/runtime-manifest.json", "requirement.json"] {
         let text = fs::read_to_string(package.path(name)).unwrap();
-        fs::write(package.path(name), text.replace("launcher-images-v1", "zz")).unwrap();
+        fs::write(package.path(name), text.replace("launcher-images-v2", "zz")).unwrap();
     }
     fs::remove_file(&output).unwrap();
     refuse("the runtime package has no launcher images, which --linker builtin needs");

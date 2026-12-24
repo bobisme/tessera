@@ -582,13 +582,28 @@ fn unchanged(image: &[u8], finished: &[u8]) {
             allowed.push(start..start + 4);
         }
     }
-    let end = load()
-        .map(|s| s.p_offset(LE) + s.p_filesz(LE))
-        .max()
-        .unwrap();
-    for at in 0..end {
-        if image[at as usize] != finished[at as usize] {
-            assert!(allowed.iter().any(|r| r.contains(&at)), "changed {at:#x}");
+    let after = Header::parse(finished).unwrap();
+    for segment in after.program_headers(LE, finished).unwrap() {
+        let (address, size) = (segment.p_vaddr(LE), segment.p_filesz(LE));
+        let own = |s: &&elf::ProgramHeader64<LE>| {
+            (s.p_vaddr(LE)..s.p_vaddr(LE) + s.p_filesz(LE)).contains(&address)
+        };
+        // The others belong to the program.
+        let Some(before) = load()
+            .find(own)
+            .filter(|_| segment.p_type(LE) == elf::PT_LOAD)
+        else {
+            continue;
+        };
+        assert_eq!(before.p_flags(LE), segment.p_flags(LE));
+        let start = before.p_offset(LE) + address - before.p_vaddr(LE);
+        for at in 0..size {
+            let (old, new) = (start + at, segment.p_offset(LE) + at);
+            if image[old as usize] != finished[new as usize] {
+                // The file header names the sections and headers.
+                let known = old < 64 || allowed.iter().any(|r| r.contains(&old));
+                assert!(known, "changed {old:#x}");
+            }
         }
     }
 }

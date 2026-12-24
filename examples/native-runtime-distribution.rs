@@ -1,7 +1,7 @@
 //! Build the v1 core and native launcher once when assembling a distribution,
 //! and include the LLVM helper that `runtime/native_llvm/build.py` built.
 #[path = "../runtime/native_cpu/build_images.rs"]
-mod image_build;
+pub(crate) mod image_build;
 #[path = "../runtime/native_cpu/build_launcher.rs"]
 mod launcher_build;
 #[path = "../runtime/native_llvm/locate.rs"]
@@ -136,6 +136,7 @@ fn build_in(
         launcher.clone(),
         source.with_file_name("build_launcher.rs"),
         source.with_file_name("build_images.rs"),
+        source.with_file_name("build_pieces.rs"),
         source.with_file_name("Cargo.toml"),
         source.with_file_name("Cargo.lock"),
         source.with_file_name("utf8_v1.rs"),
@@ -372,9 +373,9 @@ fn build_in(
             &[entry, "tessera_task_entry_v1"],
         ),
     ] {
-        let objects = [stage.join(file), object.clone()];
         let image = image_build::Image {
-            objects: &objects,
+            launcher: &stage.join(file),
+            core: &object,
             openings,
             output: &stage.join(output),
         };

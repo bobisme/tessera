@@ -12,6 +12,12 @@
 //! - the program calls the runtime, and the C library through the image's
 //!   `tessera_import_*` functions.
 //!
+//! An image has every function of the runtime. Those that only some programs
+//! use lie in *pieces*, sections whose names say which groups of functions need
+//! them (`runtime/native_cpu/build_pieces.rs`). A build leaves out the pages of
+//! the pieces that its program does not need. Addresses stay as they are, so
+//! such a file has gaps, and nothing is mapped there.
+//!
 //! Only what Tessera's own emitters write is accepted. Everything else, such
 //! as writable data or constructors, is an error, never a different program.
 use crate::native_ssa::launcher::wire::{self, Form};
@@ -54,6 +60,12 @@ pub(super) const MATH_IMPORTS: [&[u8]; 4] = [b"exp", b"expf", b"logf", b"hypot"]
 const FORM: &[u8] = b"tessera_launcher_form_";
 /// Functions of the program that an image can call.
 const OPENINGS: [&[u8]; 2] = [b"tessera_launcher_entry_v1", b"tessera_task_entry_v1"];
+/// The groups of each function: `NAME HEX` lines.
+const FUNCTIONS: &[u8] = b".tessera.functions";
+/// A piece: `PREFIX` + kind + `.` + the groups that need it, in hex.
+const PIECE: &[u8] = b"tessera.";
+/// Notes that only reserve program headers.
+const SPARE: &[u8] = b".note.tessera.";
 /// `jmp rel32` before its target is known.
 const OPENING: [u8; 5] = [0xe9, 0, 0, 0, 0];
 
@@ -143,7 +155,14 @@ struct Image<'a> {
     defined: HashMap<&'a [u8], &'a Symbol>,
     imports: &'a [Symbol],
     import_names: &'a [u8],
+    /// The groups of each function that a program can call.
+    functions: HashMap<&'a [u8], u32>,
+    /// Section and groups.
+    pieces: Vec<(usize, u32)>,
 }
+
+/// The groups of functions that a program uses, as bits.
+type Groups = u32;
 
 impl<'a> Image<'a> {
     fn parse(data: &'a [u8]) -> Result<Self> {
@@ -190,11 +209,35 @@ impl<'a> Image<'a> {
                 );
             }
         }
+        let hex = |text: &[u8]| Groups::from_str_radix(std::str::from_utf8(text).ok()?, 16).ok();
+        let names = sections.get(usize::from(header.e_shstrndx(LE)));
+        let names = names.and_then(|s| Some(&data[place(s, data)?]));
+        let names = names.ok_or_else(|| bad_image("it has no section names"))?;
+        let (mut functions, mut pieces) = (HashMap::new(), Vec::new());
+        for (index, section) in sections.iter().enumerate() {
+            let name = string(names, section.sh_name(LE)).unwrap_or_default();
+            if name == FUNCTIONS {
+                let lines = place(section, data).map(|place| data[place].split(|&b| b == b'\n'));
+                for line in lines.into_iter().flatten().filter(|line| !line.is_empty()) {
+                    let entry = line.iter().position(|&byte| byte == b' ');
+                    let entry = entry.and_then(|at| Some((&line[..at], hex(&line[at + 1..])?)));
+                    let (name, groups) =
+                        entry.ok_or_else(|| bad_image("its list of functions is damaged"))?;
+                    functions.insert(name, groups);
+                }
+            } else if name.starts_with(PIECE) {
+                let groups = name.rsplit(|&byte| byte == b'.').next().and_then(hex);
+                let groups = groups.ok_or_else(|| bad_image("a piece names no groups"))?;
+                pieces.push((index, groups));
+            }
+        }
         Ok(Self {
             data,
             header,
             segments,
             sections,
+            functions,
+            pieces,
             loaded,
             end,
             symbols,
@@ -244,15 +287,86 @@ impl<'a> Image<'a> {
         Ok(found)
     }
 
-    /// Program headers for the program's segments. A loader requires loaded
-    /// segments in ascending order, so only those after the last one count.
-    /// Notes are for tools, and build_images.rs adds some to be replaced.
-    fn slots(&self) -> Vec<usize> {
-        let kinds = self.segments.iter().map(|s| s.p_type(LE));
-        let last = kinds.clone().rposition(|kind| kind == elf::PT_LOAD);
-        let spare = |kind| kind == elf::PT_NULL || kind == elf::PT_NOTE;
-        let after = kinds.enumerate().skip(last.map_or(usize::MAX, |i| i + 1));
-        after.filter(|&(_, k)| spare(k)).map(|(i, _)| i).collect()
+    /// Program headers that a program can use. Notes are for tools, and
+    /// build_images.rs adds some to be replaced.
+    fn spare(&self) -> usize {
+        self.segments.iter().filter(|s| spare(s)).count()
+    }
+
+    /// What a program that uses these groups does not need: the sections, and
+    /// at most `count` ranges of whole pages in the file, the largest ones.
+    fn unused(&self, used: Groups, count: usize) -> Result<(BTreeSet<usize>, Vec<Range<usize>>)> {
+        let unused = self.pieces.iter().filter(|(_, groups)| groups & used == 0);
+        let unused: BTreeSet<_> = unused.map(|&(index, _)| index).collect();
+        let mut ranges = Vec::new();
+        for &index in &unused {
+            let section = &self.sections[index];
+            let place = place(section, self.data);
+            let place = place.ok_or_else(|| bad_image("a piece is outside the file"))?;
+            // It must lie in one segment that no program can write.
+            let inside = self.segments.iter().any(|segment| {
+                let start = segment.p_offset(LE);
+                segment.p_type(LE) == elf::PT_LOAD
+                    && segment.p_flags(LE) & elf::PF_W == 0
+                    && segment.p_filesz(LE) == segment.p_memsz(LE)
+                    && start <= place.start as u64
+                    && place.end as u64 <= start + segment.p_filesz(LE)
+                    && section.sh_addr(LE).checked_sub(segment.p_vaddr(LE))
+                        == Some(place.start as u64 - start)
+            });
+            if !inside {
+                return Err(bad_image("a piece is not in a read-only segment"));
+            }
+            ranges.push((index, place));
+        }
+        ranges.sort_by_key(|(_, range)| range.start);
+        let mut gaps: Vec<Range<usize>> = Vec::new();
+        let mut before = None;
+        for (index, range) in ranges {
+            // Between neighbours there is only padding. Any other section that
+            // lies between two pieces is needed, however small it is.
+            match gaps.last_mut() {
+                Some(last) if before == index.checked_sub(1) => last.end = range.end,
+                _ => gaps.push(range),
+            }
+            before = Some(index);
+        }
+        // Page offsets in the file and in memory are equal.
+        let page = PAGE as usize;
+        for gap in &mut gaps {
+            *gap = gap.start.next_multiple_of(page)..gap.end / page * page;
+        }
+        gaps.retain(|gap| gap.start < gap.end);
+        gaps.sort_by_key(|gap| std::cmp::Reverse(gap.len()));
+        gaps.truncate(count);
+        gaps.sort_by_key(|gap| gap.start);
+        Ok((unused, gaps))
+    }
+}
+
+fn spare(segment: &ProgramHeader64<LE>) -> bool {
+    let kind = segment.p_type(LE);
+    kind == elf::PT_NULL || kind == elf::PT_NOTE
+}
+
+/// What a finished file leaves out of its image.
+struct Cut {
+    /// Sections whose names and symbols go.
+    sections: BTreeSet<usize>,
+    /// Ranges of the image, in order.
+    gaps: Vec<Range<usize>>,
+}
+
+impl Cut {
+    /// Where a place of the uncut file is now.
+    fn moved(&self, at: usize) -> usize {
+        let before = self.gaps.iter().take_while(|gap| gap.end <= at);
+        at - before.map(|gap| gap.len()).sum::<usize>()
+    }
+
+    /// The new index of a section that stays.
+    fn index(&self, section: usize) -> usize {
+        section - self.sections.range(..section).count()
     }
 }
 
@@ -483,9 +597,10 @@ impl<'a> Program<'a> {
         found.ok_or_else(|| format!("the program does not define {}", text(name)))
     }
 
-    /// Fill in every address inside the program. Returns whether it needs libm.
-    fn relocate(&self, image: &Image<'_>, out: &mut [u8]) -> Result<bool> {
-        let mut math = false;
+    /// Fill in every address inside the program. Returns whether it needs libm,
+    /// and the groups of the functions that it uses.
+    fn relocate(&self, image: &Image<'_>, out: &mut [u8]) -> Result<(bool, Groups)> {
+        let (mut math, mut used) = (false, 0);
         for object in &self.objects {
             for section in object.sections {
                 let kind = section.sh_type(LE);
@@ -512,7 +627,9 @@ impl<'a> Program<'a> {
                             Some(&address) => address,
                             None => {
                                 math |= MATH_IMPORTS.contains(&name);
-                                supplied(image, name)?
+                                let (address, groups) = supplied(image, name)?;
+                                used |= groups;
+                                address
                             }
                         }
                     };
@@ -548,7 +665,7 @@ impl<'a> Program<'a> {
                 }
             }
         }
-        Ok(math)
+        Ok((math, used))
     }
 }
 
@@ -559,8 +676,10 @@ fn relative(target: u64, addend: i64, place: u64) -> Result<[u8; 4]> {
     Ok(distance.to_le_bytes())
 }
 
-/// A function of the runtime or the C library that a program may call.
-fn supplied(image: &Image<'_>, name: &[u8]) -> Result<u64> {
+/// A function of the runtime or the C library that a program may call, with the
+/// groups that it belongs to.
+fn supplied(image: &Image<'_>, name: &[u8]) -> Result<(u64, Groups)> {
+    let mut groups = 0;
     let found = if name.starts_with(b"nc_") || name.starts_with(FORM) {
         image.defined.get(name)
     } else if IMPORTS.contains(&name) {
@@ -570,13 +689,20 @@ fn supplied(image: &Image<'_>, name: &[u8]) -> Result<u64> {
     };
     let found = found
         .filter(|symbol| symbol.st_type() == elf::STT_FUNC && symbol.st_bind() == elf::STB_GLOBAL);
-    found.map(|symbol| symbol.st_value(LE)).ok_or_else(|| {
-        format!(
-            "undefined symbol {}: the builtin linker supplies only Tessera's runtime; \
+    if found.is_some() && !IMPORTS.contains(&name) {
+        let listed = image.functions.get(name);
+        groups = *listed
+            .ok_or_else(|| bad_image(format!("it does not say what {} needs", text(name))))?;
+    }
+    found
+        .map(|symbol| (symbol.st_value(LE), groups))
+        .ok_or_else(|| {
+            format!(
+                "undefined symbol {}: the builtin linker supplies only Tessera's runtime; \
              a program that needs other C code needs cc, with --linker system or mold",
-            text(name)
-        )
-    })
+                text(name)
+            )
+        })
 }
 
 /// Connect a launcher image and a program's objects into an executable.
@@ -586,13 +712,36 @@ pub fn finish(image: &[u8], objects: &[&[u8]]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(size + 4096);
     out.extend_from_slice(&image.data[..image.loaded]);
     let program = Program::place(&image, objects, &mut out)?;
-    let math = program.relocate(&image, &mut out)?;
+    let (math, used) = program.relocate(&image, &mut out)?;
     open(&image, &program, &mut out)?;
     let mut sections = image.sections.to_vec();
     drop_libraries(&image, &mut out, &mut sections, math)?;
-    write_segments(&image, &program, &mut out)?;
-    write_sections(&image, &program, &mut out, sections)?;
+    let room = image.spare().checked_sub(program.segments.len());
+    let room = room.ok_or_else(|| bad_image("it has no room for the program's segments"))?;
+    let (sections_left_out, gaps) = image.unused(used, room)?;
+    let mut cut = Cut {
+        sections: sections_left_out,
+        gaps,
+    };
+    for gap in cut.gaps.iter().rev() {
+        out.drain(gap.clone());
+    }
+    write_segments(&image, &program, &cut, &mut out)?;
+    cut.sections.extend(helpers(&image));
+    write_sections(&image, &program, &cut, &mut out, sections)?;
     Ok(out)
+}
+
+/// Sections that only this file reads.
+fn helpers(image: &Image<'_>) -> impl Iterator<Item = usize> {
+    let names = image.sections.get(usize::from(image.header.e_shstrndx(LE)));
+    let names = names.and_then(|s| Some(&image.data[place(s, image.data)?]));
+    let sections = image.sections.iter().enumerate();
+    let found = sections.filter(move |(_, section)| {
+        let name = names.and_then(|names| string(names, section.sh_name(LE)));
+        name.is_some_and(|name| name == FUNCTIONS || name.starts_with(SPARE))
+    });
+    found.map(|(index, _)| index)
 }
 
 /// Let the image reach the program.
@@ -752,27 +901,83 @@ fn needed_versions<'a>(image: &Image<'a>) -> Result<Vec<Needed<'a>>> {
     }
 }
 
-fn write_segments(image: &Image<'_>, program: &Program<'_>, out: &mut [u8]) -> Result<()> {
-    let slots = image.slots();
-    if slots.len() < program.segments.len() {
+/// Write the program headers: the image's own, those of a segment with gaps in
+/// parts, and the program's after them. A loader requires ascending order.
+fn write_segments(
+    image: &Image<'_>,
+    program: &Program<'_>,
+    cut: &Cut,
+    out: &mut [u8],
+) -> Result<()> {
+    let word = |value: u64| U64::new(LE, value);
+    let last = image
+        .segments
+        .iter()
+        .rposition(|s| s.p_type(LE) == elf::PT_LOAD);
+    let mut headers = Vec::with_capacity(image.segments.len());
+    for (index, segment) in image.segments.iter().enumerate() {
+        let start = segment.p_offset(LE) as usize;
+        if segment.p_type(LE) == elf::PT_LOAD {
+            let mut part = |from: usize, to: usize, memory: u64| {
+                let mut header = *segment;
+                let address = segment.p_vaddr(LE) + (from - start) as u64;
+                header.p_offset = word(cut.moved(from) as u64);
+                header.p_vaddr = word(address);
+                header.p_paddr = word(address);
+                header.p_filesz = word((to - from) as u64);
+                header.p_memsz = word(memory);
+                if memory > 0 {
+                    headers.push(header);
+                }
+            };
+            let end = start + segment.p_filesz(LE) as usize;
+            let mut from = start;
+            for gap in cut
+                .gaps
+                .iter()
+                .filter(|gap| start <= gap.start && gap.end <= end)
+            {
+                part(from, gap.start, (gap.start - from) as u64);
+                from = gap.end;
+            }
+            let memory = segment.p_memsz(LE) - (from - start) as u64;
+            part(from, end, memory);
+        } else if !spare(segment) {
+            let mut header = *segment;
+            header.p_offset = word(cut.moved(start) as u64);
+            headers.push(header);
+        }
+        if Some(index) == last {
+            for &(part, offset, address, size) in &program.segments {
+                headers.push(ProgramHeader64::<LE> {
+                    p_type: U32::new(LE, elf::PT_LOAD),
+                    p_flags: U32::new(LE, part.flags().0),
+                    p_offset: word(cut.moved(offset) as u64),
+                    p_vaddr: word(address),
+                    p_paddr: word(address),
+                    p_filesz: word(size as u64),
+                    p_memsz: word(size as u64),
+                    p_align: word(PAGE),
+                });
+            }
+        }
+    }
+    let count = headers.len();
+    if count > image.segments.len() {
         return Err(bad_image("it has no room for the program's segments"));
     }
-    for (&slot, &(part, offset, address, size)) in slots.iter().zip(&program.segments) {
-        let word = |value: u64| U64::new(LE, value);
-        let header = ProgramHeader64::<LE> {
-            p_type: U32::new(LE, elf::PT_LOAD),
-            p_flags: U32::new(LE, part.flags().0),
-            p_offset: word(offset as u64),
-            p_vaddr: word(address),
-            p_paddr: word(address),
-            p_filesz: word(size as u64),
-            p_memsz: word(size as u64),
-            p_align: word(PAGE),
-        };
-        let at = image.header.e_phoff(LE) as usize + slot * size_of_val(&header);
-        put(out, at, bytes_of(&header))?;
+    for header in &mut headers {
+        if header.p_type(LE) == elf::PT_PHDR {
+            let size = word((count * size_of::<ProgramHeader64<LE>>()) as u64);
+            (header.p_filesz, header.p_memsz) = (size, size);
+        }
     }
-    Ok(())
+    // The rest of the table is empty.
+    let mut table = object::pod::bytes_of_slice(&headers).to_vec();
+    table.resize(size_of_val(image.segments), 0);
+    put(out, image.header.e_phoff(LE) as usize, &table)?;
+    let field = std::mem::offset_of!(FileHeader64<LE>, e_phnum);
+    put(out, field, &(count as u16).to_le_bytes())
 }
 
 /// Write what debuggers, profilers and other tools read: the image's sections
@@ -780,6 +985,7 @@ fn write_segments(image: &Image<'_>, program: &Program<'_>, out: &mut [u8]) -> R
 fn write_sections(
     image: &Image<'_>,
     program: &Program<'_>,
+    cut: &Cut,
     out: &mut Vec<u8>,
     mut sections: Vec<Section>,
 ) -> Result<()> {
@@ -796,7 +1002,7 @@ fn write_sections(
             sh_type: half(elf::SHT_PROGBITS),
             sh_flags: word(u64::from(part.flags().1)),
             sh_addr: word(address),
-            sh_offset: word(offset as u64),
+            sh_offset: word(cut.moved(offset) as u64),
             sh_size: word(size as u64),
             sh_link: half(0),
             sh_info: half(0),
@@ -806,14 +1012,19 @@ fn write_sections(
         names.extend(part.name());
         names.push(0);
     }
-    let (symbols, locals, strings) = symbols(image, program, first)?;
+    let (symbols, locals, strings) = symbols(image, program, cut, first)?;
     let table = |kind: u32| sections.iter().position(|s| s.sh_type(LE) == kind);
     let symbols_index = table(elf::SHT_SYMTAB).ok_or("no symbols")?;
     let strings_index = sections[symbols_index].sh_link(LE) as usize;
     sections[symbols_index].sh_info = U32::new(LE, locals);
     for (index, section) in sections.iter_mut().enumerate().take(first).skip(1) {
         let loaded = section.sh_flags(LE) & u64::from(elf::SHF_ALLOC) != 0;
+        if cut.sections.contains(&index) {
+            continue;
+        }
         if loaded || section.sh_type(LE) == elf::SHT_NOBITS {
+            let offset = cut.moved(section.sh_offset(LE) as usize);
+            section.sh_offset = U64::new(LE, offset as u64);
             continue;
         }
         let bytes = if index == symbols_index {
@@ -832,7 +1043,24 @@ fn write_sections(
         out.extend_from_slice(bytes);
     }
     out.resize(out.len().next_multiple_of(8), 0);
+    let stays = |&(index, _): &(usize, Section)| !cut.sections.contains(&index);
+    let sections = sections.into_iter().enumerate().filter(stays);
+    let sections: Vec<_> = sections
+        .map(|(_, mut section)| {
+            let link = cut.index(section.sh_link(LE) as usize);
+            section.sh_link = U32::new(LE, link as u32);
+            if section.sh_flags(LE) & u64::from(elf::SHF_INFO_LINK) != 0 {
+                let info = cut.index(section.sh_info(LE) as usize);
+                section.sh_info = U32::new(LE, info as u32);
+            }
+            section
+        })
+        .collect();
     let mut header = *image.header;
+    header.e_shstrndx = U16::new(LE, cut.index(names_index) as u16);
+    // Written with the segments.
+    let count = std::mem::offset_of!(FileHeader64<LE>, e_phnum);
+    header.e_phnum = read(out, count).ok_or("no file header")?;
     header.e_shoff = U64::new(LE, out.len() as u64);
     header.e_shnum = U16::new(LE, sections.len() as u16);
     out.extend_from_slice(object::pod::bytes_of_slice(&sections));
@@ -843,9 +1071,11 @@ fn write_sections(
 fn symbols(
     image: &Image<'_>,
     program: &Program<'_>,
+    cut: &Cut,
     first: usize,
 ) -> Result<(Vec<Symbol>, u32, Vec<u8>)> {
-    let mut strings = image.strings.to_vec();
+    let mut strings = Vec::with_capacity(image.strings.len());
+    strings.push(0);
     let (mut locals, mut globals) = (Vec::new(), Vec::new());
     for symbol in image.symbols {
         let name = string(image.strings, symbol.st_name(LE)).unwrap_or_default();
@@ -853,7 +1083,20 @@ fn symbols(
         if supplied && symbol.st_shndx(LE) == elf::SHN_UNDEF {
             continue;
         }
+        let section = symbol.st_shndx(LE);
         let mut symbol = *symbol;
+        if section < elf::SHN_LORESERVE {
+            if cut.sections.contains(&usize::from(section)) {
+                continue;
+            }
+            symbol.st_shndx = U16::new(LE, cut.index(section.into()) as u16);
+        }
+        symbol.st_name = U32::new(LE, 0);
+        if !name.is_empty() {
+            symbol.st_name = U32::new(LE, strings.len() as u32);
+            strings.extend(name);
+            strings.push(0);
+        }
         if supplied {
             // An opening: the name now belongs to the program's function.
             symbol.st_info = (elf::STB_LOCAL << 4) | symbol.st_type();
@@ -880,7 +1123,7 @@ fn symbols(
             let section = section.ok_or("a symbol is outside the program")?;
             let mut symbol = *symbol;
             symbol.st_name = U32::new(LE, strings.len() as u32);
-            symbol.st_shndx = U16::new(LE, (first + section) as u16);
+            symbol.st_shndx = U16::new(LE, cut.index(first + section) as u16);
             symbol.st_value = U64::new(LE, address);
             strings.extend(name);
             strings.push(0);
@@ -943,6 +1186,25 @@ pub fn check_image(data: &[u8]) -> Result<()> {
     }
     for form in Form::ALL {
         supplied(&image, form.symbol().as_bytes()).map_err(bad_image)?;
+    }
+    // A program with one group of functions keeps every section that names it,
+    // and everything that is not a piece.
+    let groups: BTreeSet<_> = image.functions.values().copied().collect();
+    for groups in groups {
+        let (unused, gaps) = image.unused(groups, usize::MAX)?;
+        for (index, section) in image.sections.iter().enumerate() {
+            let loaded = section.sh_flags(LE) & u64::from(elf::SHF_ALLOC) != 0;
+            let needed = loaded && section.sh_type(LE) != elf::SHT_NOBITS;
+            if needed && !unused.contains(&index) {
+                let place = place(section, data).ok_or_else(|| bad_image("a section"))?;
+                if gaps
+                    .iter()
+                    .any(|g| g.start < place.end && place.start < g.end)
+                {
+                    return Err(bad_image("a gap reaches into a section that stays"));
+                }
+            }
+        }
     }
     let [kernel, metadata] = sample()?;
     let finished = finish(data, &[&kernel, &metadata])?;
