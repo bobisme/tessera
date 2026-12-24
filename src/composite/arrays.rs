@@ -895,13 +895,13 @@ impl Plan {
                 Op::Binary(crate::Binary::Mul, b) => Binary("*", b),
                 Op::Abs => Unary("abs"),
                 Op::Sign => Unary("sign"),
+                // Such as `sort`, which the scalar evaluator has.
                 _ => {
-                    return Err(format!(
+                    return Err(Refusal::missing(format!(
                         "line {}: unsupported array operation {}",
                         node.line,
                         node.pipeline()
-                    )
-                    .into());
+                    )));
                 }
             };
             if let Grad(loss) = op {

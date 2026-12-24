@@ -14,6 +14,7 @@ use packaged::{Packaged, Program, call, each, text};
 use std::process::Command;
 
 const BOTH: &str = "main(a, b) : Vec Int n × Vec Int n → Bool ←";
+const FILTERED: &str = "helper 'h' (result): 'n' needs equal lengths, but the entry's 'n' and the length of the result of 'filter' on line 1 are not known to be equal";
 /// Every program with two vectors of one length gets these.
 const PAIRS: &[&str] = &[
     "[[1,2],[3,4]]",
@@ -422,6 +423,17 @@ fn a_name_for_two_lengths_is_refused() {
             "f(x) : Result (Vec Int n) String → Int ←\n  match x\n    Ok(v) → sum(v)\n    Err(_) → 0\nmain(a, s) : Vec Int n × String → (Int, String) ← (f(if s = \"\" then Err(s) else Ok(a)), s)".into(),
             items("Result"),
         ),
+        // Only numeric types: arrays lack `filter`, scalars compare the lengths.
+        (
+            "numeric-result",
+            "h(a) : Vec Int n → Vec Int n ← filter(x ↦ x > 1, a)\nmain(a, s) : Vec Int n × String → (Int, String) ← (sum(h(a)), s)".into(),
+            FILTERED.into(),
+        ),
+        (
+            "numeric-result-text",
+            "h(a) : Vec Int n → Vec Int n ← filter(x ↦ x > 1, a)\nmain(a) : Vec Int n → String ← f\"{sum(h(a))}\"".into(),
+            FILTERED.into(),
+        ),
     ];
     let packaged = Packaged::new();
     each(&cases, |(name, source, why)| {
@@ -472,6 +484,67 @@ fn a_numeric_helper_with_names_is_still_refused_by_native() {
     let packaged = Packaged::new();
     let source = "h(a) : Vec Int n → Vec Int n ← a + 1\nmain(a, b, s) : Vec Int n × Vec Int n × String → (Int, String) ← (sum(h(a) × b), s)\n";
     let program = build(&packaged, "numeric", source);
-    let why = "retained dense array helper calls require array lowering";
+    let why = "simple arithmetic on vectors builds if you write it in place of the call";
     packaged.refuses(&program, ("", "[[1,2],[3,4],\"x\"]"), ("array_call", why));
+}
+
+/// The array evaluator lacks these constructs, so the helper goes to the scalar
+/// one, on every backend (bn-1tsaq).
+#[test]
+fn a_numeric_helper_can_use_what_only_scalars_have() {
+    let calls = |helper: &str, result: &str| {
+        format!("{helper}\nmain(a, s) : Vec Int n × String → ({result}, String) ← (h(a), s)\n")
+    };
+    let keeps = "h(a) : Vec Int n → Vec Int n ← stack(map(x ↦ if x > 1 then x else 0, a))\nmain(a, b, s) : Vec Int n × Vec Int n × String → (Int, String) ← (sum(h(a) × b), s)\n";
+    let filter = "h(a) : Vec Int n → Vec Int _ ← filter(x ↦ x > 1, a)";
+    let choice = "h(a) : Vec Int n → Vec Int n ← if sum(a) > 1 then a else a + a";
+    let item = calls("h(a) : Vec Int n → Int ← a[0]", "Int");
+    // Only the inner helper needs the scalar evaluator.
+    let nested = "g(a) : Vec Int n → Vec Int _ ← filter(x ↦ x > 1, a)\nh(a) : Vec Int n → Int ← sum(g(a)) + 1";
+    give(&[
+        (
+            "keeps",
+            keeps.into(),
+            &[
+                ("[[1,2],[3,4],\"x\"]", "(8, \"x\")"),
+                ("[[],[],\"\"]", "(0, \"\")"),
+            ],
+        ),
+        (
+            "filter",
+            calls(filter, "Vec Int _"),
+            &[
+                ("[[1,2],\"x\"]", "([2], \"x\")"),
+                ("[[],\"\"]", "([], \"\")"),
+            ],
+        ),
+        (
+            "sort",
+            calls("h(a) : Vec Int n → Vec Int _ ← sort(a)", "Vec Int _"),
+            &[("[[2,1],\"x\"]", "([1, 2], \"x\")")],
+        ),
+        (
+            "choice",
+            calls(choice, "Vec Int _"),
+            &[
+                ("[[2,1],\"x\"]", "([2, 1], \"x\")"),
+                ("[[1],\"x\"]", "([2], \"x\")"),
+            ],
+        ),
+        ("item", item.clone(), &[("[[7],\"x\"]", "(7, \"x\")")]),
+        (
+            "nested",
+            calls(nested, "Int"),
+            &[("[[1,2,3],\"x\"]", "(6, \"x\")")],
+        ),
+    ]);
+    // These fail, in the same way everywhere.
+    agree(&[
+        (
+            "overflow",
+            keeps.into(),
+            &["[[2,3],[9223372036854775807,1],\"x\"]"],
+        ),
+        ("no-item", item, &["[[],\"x\"]"]),
+    ]);
 }

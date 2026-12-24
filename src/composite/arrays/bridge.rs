@@ -1,5 +1,6 @@
 //! Value boundary between the ordered scalar graph and a pure ranked graph.
 use super::{Bindings, Element, Input, Plan, Tensor, TensorFailure};
+use crate::composite::evaluator::Refusal;
 use crate::composite::scalars::{Kind, Scalar, product_value};
 use crate::modules::Linked;
 use crate::{ExecutionFailure, SourceSpan};
@@ -27,7 +28,7 @@ impl ArrayCall {
             .is_ok()
     }
 
-    pub(crate) fn compile(name: &str, linked: Linked) -> Result<Self, String> {
+    pub(crate) fn compile(name: &str, linked: Linked) -> Result<Self, Refusal> {
         let source = crate::source::strip(&linked.source).map_err(|e| linked.diagnostic(e))?;
         let (line, _, signature) =
             super::types::signature(&source).ok_or("missing array signature")?;
@@ -41,8 +42,15 @@ impl ArrayCall {
                 "array crossing to {name}: product extents are unsupported at the scalar boundary"
             )
         })?;
-        let (_, plan) =
-            Plan::parse(&source).map_err(|e| linked.execution_failure(e.into()).to_string())?;
+        let (_, plan) = Plan::parse(&source).map_err(|refusal| {
+            let missing = refusal.is_missing();
+            let message = linked.execution_failure(refusal.into()).to_string();
+            if missing {
+                Refusal::missing(message)
+            } else {
+                message.into()
+            }
+        })?;
         Ok(Self {
             name: name.into(),
             linked,

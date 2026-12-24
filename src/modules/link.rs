@@ -1712,7 +1712,6 @@ impl Project {
                                 EntryAs::Ranked,
                                 None,
                             )
-                            .map_err(String::from)
                             .and_then(|linked| {
                                 crate::composite::arrays::ArrayCall::compile(
                                     &signatures[target].name.text,
@@ -1725,14 +1724,19 @@ impl Project {
                                 target.module.display(),
                                 signatures[target].name.line + 1,
                                 signatures[target].name.text
-                            ))
+                            )
+                            .into())
                         };
                         match call {
                             Ok(call) => {
                                 types.arrays.insert(ids[target].clone(), call.into());
                                 continue;
                             }
-                            Err(error) => {
+                            // Its body needs a construct that only the scalar
+                            // evaluator has, such as `filter`. If that one refuses
+                            // the body too, its refusal is the one to show.
+                            Err(refusal) if refusal.is_missing() => {}
+                            Err(refusal) => {
                                 // Fixed dense types can also describe an ordinary
                                 // scalar helper, e.g. a collection sort. A signature
                                 // with named dimensions requires the ranked frontend.
@@ -1740,7 +1744,7 @@ impl Project {
                                     .chain([result.as_str()])
                                     .all(|ty| scalars::validate_type(ty, &types.names).is_ok());
                                 if !scalar_signature {
-                                    return Err(error.into());
+                                    return Err(refusal);
                                 }
                             }
                         }

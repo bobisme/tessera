@@ -782,7 +782,7 @@ impl Plan {
                     Operation::Text(op)
                 } else if let ScalarOp::ArrayCall(callee, args) = &step.op {
                     let lower = array_lowering.as_deref_mut().ok_or_else(|| {
-                        refuse("retained dense array helper calls require array lowering")
+                        refuse("native builds cannot call a helper that takes and returns only numeric arrays yet (bn-1xv0o); simple arithmetic on vectors builds if you write it in place of the call")
                     })?;
                     let args_kinds: Vec<_> = args.iter().map(|&id| &self.slots[id]).collect();
                     let params = args_kinds
