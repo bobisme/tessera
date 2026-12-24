@@ -1,1 +1,1 @@
-fit(features,weights,targets) : Matrix Real rows cols × Vec Real cols × Matrix Real rows cols → Vec Real cols ← grad(sum ((features × weights - targets)²),weights)
+fit(features,weights,targets) : Matrix F64 rows cols × Vec F64 cols × Matrix F64 rows cols → Vec F64 cols ← grad(sum ((features × weights - targets)²),weights)

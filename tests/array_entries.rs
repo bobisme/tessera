@@ -98,7 +98,7 @@ fn numbers_and_conditions_match() {
         ),
         (
             "compared-real",
-            "main(a) : Vec Real n → Bool ← sum(a) > 3.0\n",
+            "main(a) : Vec F64 n → Bool ← sum(a) > 3.0\n",
             &[
                 ("[[1.5,2]]", Ok("⟨result: true⟩")),
                 ("1.5 1", Ok("⟨result: false⟩")),
@@ -131,7 +131,7 @@ fn numbers_and_conditions_match() {
         ),
         (
             "item-real",
-            "main(xs) : Vec Real n → Real ← xs[1]\n",
+            "main(xs) : Vec F64 n → F64 ← xs[1]\n",
             &[
                 ("1 2.5", Ok("⟨result: 2.5⟩")),
                 ("[[1]]", Err("index 1 is out of bounds")),
@@ -189,11 +189,11 @@ fn native_refusals_say_what_to_write() {
     let packaged = Packaged::new();
     let program = packaged.program(
         "mixed",
-        "main(a, b) : Vec Int n × Vec Real n → Bool ← sum(a + b) > 1.0\n",
+        "main(a, b) : Vec Int n × Vec F64 n → Bool ← sum(a + b) > 1.0\n",
     );
     packaged.refuses(
         &program,
         ("", "[[1,2],[3,4]]"),
-        ("add", "write `stack(map(toReal, xs))` on the left"),
+        ("add", "write `stack(map(toF64, xs))` on the left"),
     );
 }

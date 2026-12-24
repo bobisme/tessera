@@ -151,9 +151,9 @@ fn quantile_can_state_its_bounds() {
     let source = |body: &str| {
         format!(
             "use std.stats (quantile)
-least(xs) : Seq Real → Real ← sort(xs)[0]
-greatest(xs) : Seq Real → Real ← sort(xs)[length(xs) - 1]
-pub at(xs, p) : Seq Real × Real → Real
+least(xs) : Seq F64 → F64 ← sort(xs)[0]
+greatest(xs) : Seq F64 → F64 ← sort(xs)[length(xs) - 1]
+pub at(xs, p) : Seq F64 × F64 → F64
   spec
     requires length(xs) > 0 and p ≥ 0.0 and p ≤ 1.0
     ensures result ≥ least(xs) and result ≤ greatest(xs)

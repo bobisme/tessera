@@ -197,15 +197,15 @@ fn typed_reports_return_the_declared_shape() {
         String::from_utf8(out.stdout).unwrap()
     };
     for (result, formula, body) in [
-        ("Real", "mean-of", "sum xs ÷ length xs"),
+        ("F64", "mean-of", "sum xs ÷ length xs"),
         ("Int", "sum-of", "sum xs"),
         (
-            "Real",
+            "F64",
             "population-variance-of",
             "sum ((xs - m0)²) ÷ length xs",
         ),
         (
-            "⟨result: Real⟩",
+            "⟨result: F64⟩",
             "mean-of",
             "⟨ result: sum xs ÷ length xs ⟩",
         ),

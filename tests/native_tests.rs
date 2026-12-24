@@ -801,7 +801,7 @@ property \"excluded\"
         report["mutants"][1]["detail"]
             .as_str()
             .unwrap()
-            .contains("Real to Int"),
+            .contains("F64 to Int"),
         "{report}"
     );
     assert!(

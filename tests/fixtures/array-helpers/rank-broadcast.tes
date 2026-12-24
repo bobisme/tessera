@@ -1,1 +1,1 @@
-pub main(x,y) : Matrix Real m p × Vec Real q → Matrix Real m _ ← x + y
+pub main(x,y) : Matrix F64 m p × Vec F64 q → Matrix F64 m _ ← x + y

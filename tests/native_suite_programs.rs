@@ -534,7 +534,7 @@ project(w,x) : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1 ← x @ w
     ),
     (
         "empty-broadcast",
-        "f(x,y) : Matrix Real a 3 × Matrix Real b 3 → Matrix Real _ 3 ← x+y\n",
+        "f(x,y) : Matrix F64 a 3 × Matrix F64 b 3 → Matrix F64 _ 3 ← x+y\n",
         &[("a=0,b=1", "1 2 3"), ("a=1,b=1", "1 2 3 4 5 6")],
     ),
 ];

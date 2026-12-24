@@ -266,7 +266,7 @@ fn runs_real_vectors_with_the_declared_f32_arithmetic() {
     }
     fs::write(
         root.path().join("real.json"),
-        r#"[{"name":"F32 overflow","input":{"kind":"real_vector","values":[0,3e38,3e38]}}]"#,
+        r#"[{"name":"F32 overflow","input":{"kind":"f64_vector","values":[0,3e38,3e38]}}]"#,
     )
     .unwrap();
     let checked = report(

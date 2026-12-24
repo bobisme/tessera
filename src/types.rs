@@ -182,7 +182,7 @@ impl Slot {
         match self.ty {
             Ty::Vector | Ty::Reals => format!(
                 "Vec {} {}",
-                if self.ty == Ty::Vector { "Int" } else { "Real" },
+                if self.ty == Ty::Vector { "Int" } else { "F64" },
                 self.size.as_ref().unwrap()
             ),
             _ => format!("{:?}", self.ty),
@@ -194,7 +194,7 @@ impl Slot {
             ["Vec", el, d] if matches!(self.ty, Ty::Vector | Ty::Reals) => {
                 let elem = match *el {
                     "Int" => self.ty == Ty::Vector,
-                    "Real" => self.ty == Ty::Reals,
+                    "F64" => self.ty == Ty::Reals,
                     _ => {
                         self.ty == Ty::Vector
                             && self

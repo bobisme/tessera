@@ -1,2 +1,2 @@
 use std.stats as stats
-main(xs, v, w, p) : Seq Real × Vec Real n × Vec Int m × Real → (Seq Real, Seq Real, Seq Real) ← ([stats.mean(xs), stats.variance(xs), stats.stddev(xs), stats.median(xs), stats.quantile(xs, p)], [stats.mean(v), stats.variance(v), stats.stddev(v), stats.median(v), stats.quantile(v, p)], [stats.mean(w), stats.median(w), stats.quantile(w, p)])
+main(xs, v, w, p) : Seq F64 × Vec F64 n × Vec Int m × F64 → (Seq F64, Seq F64, Seq F64) ← ([stats.mean(xs), stats.variance(xs), stats.stddev(xs), stats.median(xs), stats.quantile(xs, p)], [stats.mean(v), stats.variance(v), stats.stddev(v), stats.median(v), stats.quantile(v, p)], [stats.mean(w), stats.median(w), stats.quantile(w, p)])

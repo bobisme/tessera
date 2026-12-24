@@ -382,7 +382,7 @@ impl<'a> Parser<'a> {
                 "+" | "-" | "−" => 1,
                 "*" | "×" => 2,
                 "/" | "÷" => {
-                    return Err("real division cannot bind an integer extent; use exactDiv".into());
+                    return Err("F64 division cannot bind an integer extent; use exactDiv".into());
                 }
                 _ => break,
             };

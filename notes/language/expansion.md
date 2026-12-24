@@ -416,7 +416,7 @@ conditional result into a proved claim.
 ```text
 analytics.average                  re-export of stats.basic.mean
 Arithmetic mean.
-Vec Real n → Real                  effects: {}
+Vec F64 n → F64                  effects: {}
 requires n > 0                     checked at entry
 possible failure: nonfinite sum    proof: unresolved
 example [1, 2, 3] ⇒ 2              passed on reference CPU (illustrative)

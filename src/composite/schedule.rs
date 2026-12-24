@@ -104,7 +104,7 @@ impl Schedule {
     }
     pub fn explain(&self, g: &Graph) -> String {
         let mut out =
-            String::from("Composite graph: checked reference fallback; ordered real reductions\n");
+            String::from("Composite graph: checked reference fallback; ordered F64 reductions\n");
         for (id, _, _, src) in self.cardinalities(g) {
             writeln!(
                 out,

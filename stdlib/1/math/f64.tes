@@ -2,60 +2,60 @@
 # between systems. A result that is not finite fails.
 
 ## e to the power `x`.
-pub exponential(x: Real) → Real ← realCall("exp", 0.0, x)
+pub exponential(x: F64) → F64 ← f64Call("exp", 0.0, x)
 
 ## The natural logarithm. Fails unless `x` is positive.
-pub ln(x: Real) → Real ← realCall("ln", 0.0, x)
+pub ln(x: F64) → F64 ← f64Call("ln", 0.0, x)
 
 ## The logarithm in base 2. Fails unless `x` is positive.
-pub log2(x: Real) → Real ← realCall("log2", 0.0, x)
+pub log2(x: F64) → F64 ← f64Call("log2", 0.0, x)
 
 ## The logarithm in base 10. Fails unless `x` is positive.
-pub log10(x: Real) → Real ← realCall("log10", 0.0, x)
+pub log10(x: F64) → F64 ← f64Call("log10", 0.0, x)
 
 ## The sine of an angle in radians.
-pub sin(x: Real) → Real ← realCall("sin", 0.0, x)
+pub sin(x: F64) → F64 ← f64Call("sin", 0.0, x)
 
 ## The cosine of an angle in radians.
-pub cos(x: Real) → Real ← realCall("cos", 0.0, x)
+pub cos(x: F64) → F64 ← f64Call("cos", 0.0, x)
 
 ## The tangent of an angle in radians.
-pub tan(x: Real) → Real ← realCall("tan", 0.0, x)
+pub tan(x: F64) → F64 ← f64Call("tan", 0.0, x)
 
 ## The angle from -π/2 to π/2 with this sine. Fails outside -1..1.
-pub asin(x: Real) → Real ← realCall("asin", 0.0, x)
+pub asin(x: F64) → F64 ← f64Call("asin", 0.0, x)
 
 ## The angle from 0 to π with this cosine. Fails outside -1..1.
-pub acos(x: Real) → Real ← realCall("acos", 0.0, x)
+pub acos(x: F64) → F64 ← f64Call("acos", 0.0, x)
 
 ## The angle from -π/2 to π/2 with this tangent.
-pub atan(x: Real) → Real ← realCall("atan", 0.0, x)
+pub atan(x: F64) → F64 ← f64Call("atan", 0.0, x)
 
 ## The hyperbolic tangent.
-pub hyperbolicTangent(x: Real) → Real ← realCall("tanh", 0.0, x)
+pub hyperbolicTangent(x: F64) → F64 ← f64Call("tanh", 0.0, x)
 
 ## `base` to the power `exponent`. Fails for a negative base with a fractional
 ## exponent, and for a result that is too large. `powerInt` is exact.
-pub power(base: Real, exponent: Real) → Real ← realCall("power", base, exponent)
+pub power(base: F64, exponent: F64) → F64 ← f64Call("power", base, exponent)
 
 ## The angle of the point `(x, y)` from the positive x axis, from -π to π.
-pub atan2(y: Real, x: Real) → Real ← realCall("atan2", y, x)
+pub atan2(y: F64, x: F64) → F64 ← f64Call("atan2", y, x)
 
 ## The ratio of a circle's circumference to its diameter.
-pub pi() → Real ← 3.141592653589793
+pub pi() → F64 ← 3.141592653589793
 
 ## An angle in degrees as radians.
-pub toRadians(degrees: Real) → Real ← degrees × pi() ÷ 180
+pub toRadians(degrees: F64) → F64 ← degrees × pi() ÷ 180
 
 ## An angle in radians as degrees.
-pub toDegrees(radians: Real) → Real ← radians × 180 ÷ pi()
+pub toDegrees(radians: F64) → F64 ← radians × 180 ÷ pi()
 
 ## What is left of `a` after taking `b` away a whole number of times, exactly.
 ## It has the sign of `a`, like `%` in Rust, C and Java. Fails if `b` is zero.
-pub remainderReal(a: Real, b: Real) → Real ← realCall("remainder", a, b)
+pub remainderF64(a: F64, b: F64) → F64 ← f64Call("remainder", a, b)
 
-## The remainder with the sign of `b`, like `%` in Python: `moduloReal(-90.0, 360.0)`
+## The remainder with the sign of `b`, like `%` in Python: `moduloF64(-90.0, 360.0)`
 ## is 270. If `a` is tiny and negative, the result can round up to `b` itself.
-pub moduloReal(a: Real, b: Real) → Real ←
-  left ← remainderReal(a, b)
+pub moduloF64(a: F64, b: F64) → F64 ←
+  left ← remainderF64(a, b)
   if left ≠ 0 and (left < 0) ≠ (b < 0) then left + b else left

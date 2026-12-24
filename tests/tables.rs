@@ -213,7 +213,7 @@ f(m, s) ← (mapGet(("x", 1), m), containsKey(⟨flag: true ∥ key: encodeUtf8(
 #[test]
 fn sorted_serialization_is_explicit_and_recursive() {
     let source = r#"
-f : Map Int (Map Bytes Real) × Map Int (Map Bytes Real) → (Bool, Bool, String)
+f : Map Int (Map Bytes F64) × Map Int (Map Bytes F64) → (Bool, Bool, String)
 f(a, b) ← (a = b, serializeSorted(a) = serializeSorted(b), serializeSorted(a))
 "#;
     let input = "[[[10,[[[3],-0.0],[[2],1.0]]],[2,[]]],[[2,[]],[10,[[[2],1.0],[[3],0.0]]]]]";
@@ -240,10 +240,10 @@ fn constructors_use_output_context_for_empty_collections() {
 #[test]
 fn table_key_types_are_checked_statically() {
     for source in [
-        "f : Map Real Int → Bool\nf(x) ← x = x",
+        "f : Map F64 Int → Bool\nf(x) ← x = x",
         "f : Set (String, F32) → Int\nf(x) ← length(x)",
-        "f : Seq (Map String (Set Real)) → Int\nf(x) ← length(x)",
-        "f : () → Map Real Int\nf() ← mapFromEntries([(0.0, 1)])",
+        "f : Seq (Map String (Set F64)) → Int\nf(x) ← length(x)",
+        "f : () → Map F64 Int\nf() ← mapFromEntries([(0.0, 1)])",
     ] {
         assert!(
             describe(source).unwrap_err().contains("not a hashable key"),

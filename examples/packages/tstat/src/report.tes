@@ -25,10 +25,10 @@ changeLine(row: Change) → String ←
     (None, Some(after)) → f"{group},,{after},,only after"
     _ → group
 
-percent(before: Real, after: Real) → String ←
+percent(before: F64, after: F64) → String ←
   if before = 0 then "" else shown((after - before) ÷ (if before < 0 then 0 - before else before) × 100)
 
-shown(x: Real) → String ← f"{x}"
+shown(x: F64) → String ← f"{x}"
 
 table(header: String, lines: Seq String) → String ←
   fold((all, line) ↦ f"{all}\n{line}", header, lines)

@@ -730,7 +730,7 @@ f(x,a,b) ← ⟨a: mapRows(shift(a),x) ∥ b: x → mapRows(shift(b))⟩",
 #[test]
 fn observed_native_broadcast_preserves_zero_extent_with_a_dynamic_singleton() {
     let plan = parse_typed(
-        "f : Matrix Real a 3 × Matrix Real b 3 → Matrix Real _ 3
+        "f : Matrix F64 a 3 × Matrix F64 b 3 → Matrix F64 _ 3
 f(x,y) ← x+y",
     )
     .unwrap();

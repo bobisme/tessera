@@ -152,7 +152,7 @@ fn read(row: &Scalar, input: &Value, ordered: bool) -> Result<Scalar, String> {
                 .collect::<Result<_, _>>()?,
         ),
         (Int(_), _) => return Err("expected Int".into()),
-        (Real(_), _) => return Err("expected finite Real".into()),
+        (Real(_), _) => return Err("expected finite F64".into()),
         (Bool(_), _) => return Err("expected Bool".into()),
         (String(_), _) => return Err("expected String".into()),
         (Unit, _) => return Err("expected null".into()),
@@ -220,7 +220,7 @@ impl Wire {
             // Debug's shortest round-trip decimal keeps signed zero and marks
             // integral floats with a decimal point or exponent.
             Scalar::Real(n) if n.is_finite() => self.push(&format!("{n:?}")),
-            Scalar::Real(_) => Err("expected finite Real".into()),
+            Scalar::Real(_) => Err("expected finite F64".into()),
             Scalar::Bool(b) => self.push(if *b { "true" } else { "false" }),
             Scalar::Unit => self.push("null"),
             Scalar::String(text) => self.quoted(text),

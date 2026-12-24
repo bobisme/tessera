@@ -44,8 +44,8 @@ fn assert_result(source: &str, input: &str, expected: &str) {
 #[test]
 fn reals_round_to_whole_numbers() {
     let source = "use std.math (floor, ceiling, truncate, round)\n\
-                  all(x: Real) → Seq Int ← [floor(x), ceiling(x), truncate(x), round(x)]\n\
-                  main(xs: Seq Real) → Seq (Seq Int) ← map(all, xs)\n";
+                  all(x: F64) → Seq Int ← [floor(x), ceiling(x), truncate(x), round(x)]\n\
+                  main(xs: Seq F64) → Seq (Seq Int) ← map(all, xs)\n";
     assert_result(
         source,
         "[[2.5, 3.5, -2.5, -0.5, 0.49999999999999994, 4503599627370495.5, -9223372036854775808.0]]",
@@ -83,7 +83,7 @@ fn fixed_decimals_round_the_exact_value() {
     ] {
         assert_result(
             &format!(
-                "use std.text as text\nmain(xs: Seq Real) → Seq String ← map(x ↦ text.formatFixed(x, {places}), xs)\n"
+                "use std.text as text\nmain(xs: Seq F64) → Seq String ← map(x ↦ text.formatFixed(x, {places}), xs)\n"
             ),
             "[[0.125, 1.5, 2.5, 2.675, 1.005, -0.001, 99.995]]",
             expected,

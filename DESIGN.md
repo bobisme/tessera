@@ -111,7 +111,7 @@ square(x) ← x²
 pub mean ← sum ÷ length
 
 ## Population standard deviation.
-pub stddev(xs) : Vec Real n → Real
+pub stddev(xs) : Vec F64 n → F64
   spec
     requires n > 0
     ensures result ≥ 0

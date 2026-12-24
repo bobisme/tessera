@@ -1,4 +1,4 @@
 use std.io (printOrFail as print)
 
-main(n, yes, narrow, wide) : Int × Bool × F32 × Real → ⟨z: Int ∥ write: Unit ∥ b: Bool ∥ f: F32 ∥ r: Real⟩ ←
+main(n, yes, narrow, wide) : Int × Bool × F32 × F64 → ⟨z: Int ∥ write: Unit ∥ b: Bool ∥ f: F32 ∥ r: F64⟩ ←
   ⟨z: n ∥ write: print("committed") ∥ b: yes ∥ f: narrow ∥ r: wide⟩

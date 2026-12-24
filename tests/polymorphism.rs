@@ -32,7 +32,7 @@ fn imported_specializations_match_monomorphic_helpers() {
     let generic = include_str!("fixtures/polymorphism/specializations.tes");
     let specialized = generic
         .replace("generic.square(i)", "intSquare(i)")
-        .replace("generic.square(r)", "realSquare(r)")
+        .replace("generic.square(r)", "f64Square(r)")
         .replace("generic.same(i, 7)", "intSame(i, 7)")
         .replace("generic.same(t, \"seven\")", "textSame(t, \"seven\")");
     let entry = dir.path().join("main.tes");
@@ -47,7 +47,7 @@ fn imported_specializations_match_monomorphic_helpers() {
         }
         let (success, output) = cli("type", &entry, "");
         assert!(
-            success && output.contains("Int × Real × String"),
+            success && output.contains("Int × F64 × String"),
             "{output}"
         );
     }
@@ -158,10 +158,10 @@ main() : () → Vec Int 2 ← first([1, 2], [1, 2, 3])",
 
 #[test]
 fn numeric_specializations_preserve_checked_arithmetic() {
-    let source = "main : Int × Real → (Int, Real)
+    let source = "main : Int × F64 → (Int, F64)
 square(x) ← x²
 main(i,r) ← (square(i), square(r))";
-    let direct = "main : Int × Real → (Int, Real)
+    let direct = "main : Int × F64 → (Int, F64)
 main(i,r) ← (i², r²)";
     for source in [source, direct] {
         let program = Program::parse(source).unwrap();
@@ -185,7 +185,7 @@ fn reached_specializations_must_satisfy_primitive_constraints() {
             "equality (Eq) needs operands of the same kind",
         ),
         (
-            "main : String → Real\nsquare(x) ← x²\nmain(x) ← square(x)",
+            "main : String → F64\nsquare(x) ← x²\nmain(x) ← square(x)",
             "multiply needs numbers",
         ),
         (
@@ -193,8 +193,8 @@ fn reached_specializations_must_satisfy_primitive_constraints() {
             "ambiguous equality (Eq)",
         ),
         (
-            "main : F32 × Real → F32\nadd(a,b) ← a + b\nmain(x,y) ← add(x,y)",
-            "cannot mix typed F32 with Real",
+            "main : F32 × F64 → F32\nadd(a,b) ← a + b\nmain(x,y) ← add(x,y)",
+            "cannot mix typed F32 with F64",
         ),
     ] {
         let error = describe(source).unwrap_err();

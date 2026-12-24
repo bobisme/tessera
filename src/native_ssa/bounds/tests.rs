@@ -163,7 +163,7 @@ fn refuses_untrusted_refinements_and_leaves_float_division_and_budgeted_code_alo
         })
         .unwrap();
     for source in [
-        "f(x, y) : Real × Real → Real ← x * y\n",
+        "f(x, y) : F64 × F64 → F64 ← x * y\n",
         "f(x, y) : F32 × F32 → F32 ← x - y\n",
         "f(x) : Int → Int ← quotient(x, 2)\n",
     ] {

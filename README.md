@@ -103,13 +103,13 @@ Support varies by program and target. See the [capability matrix](notes/language
 
 - Checked 64-bit integer arithmetic with overflow diagnostics.
 - Inclusive integer ranges such as `Int[-12..12]` and the `UInt8` shorthand for `Int[0..255]`.
-- Finite double-precision `Real` (`F64`) and single-precision `F32` array programs.
+- Finite double-precision `F64` and single-precision `F32` array programs.
 - Decimal and scientific notation in real array expressions.
 - Arithmetic with `+`, `-`, `×`, `÷`, ASCII `*` and `/`, and postfix `²`.
 - Elementwise `abs`, `sign`, `sqrt` and `exp` on supported numeric types.
 - Optional [type signatures](examples/typed.tes) with input and output checks.
 - Inferred integer ranges, vector lengths and outstanding runtime checks.
-- Vectors, matrices and higher-rank arrays: `Vec Int n`, `Matrix Real m k`, `Array F32 [b,t,d]`.
+- Vectors, matrices and higher-rank arrays: `Vec Int n`, `Matrix F64 m k`, `Array F32 [b,t,d]`.
 - Fixed and symbolic dimensions in the same shape, as in [three-channel images](examples/channels.tes).
 - Shared dimension names that require matching extents across inputs.
 - Runtime dimension bindings with `--dims` and inference of a uniquely determined missing dimension.
@@ -397,7 +397,7 @@ The [next language design](notes/language/next.md) covers agent editing, symboli
 use stats (mean)
 
 ## Population standard deviation.
-pub stddev(xs) : Vec Real n → Real
+pub stddev(xs) : Vec F64 n → F64
   spec
     requires n > 0
     ensures result ≥ 0

@@ -190,7 +190,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     // One owner, a loan and a repeated owner each publish independently.
     (
         "flat-record-shared",
-        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → ⟨a: Option (Seq Int) ∥ b: Seq Int ∥ c: Option (Seq Int) ∥ r: Real⟩ ←\n  a ← seq.set(k, 9, xs)\n  ⟨a: a ∥ b: xs ∥ c: a ∥ r: 0.5⟩\n",
+        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → ⟨a: Option (Seq Int) ∥ b: Seq Int ∥ c: Option (Seq Int) ∥ r: F64⟩ ←\n  a ← seq.set(k, 9, xs)\n  ⟨a: a ∥ b: xs ∥ c: a ∥ r: 0.5⟩\n",
         &["[[],0]", "[[1,2],1]"],
     ),
     (

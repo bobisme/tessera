@@ -569,7 +569,7 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
             ],
         ),
         (
-            "main(x, y) : Real × Real → Real ← x / y\n",
+            "main(x, y) : F64 × F64 → F64 ← x / y\n",
             &[
                 b"-0 2" as &[u8],
                 b"1 0",
@@ -764,7 +764,7 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&
             ],
         ),
         (
-            "main(x) : Vec Real n → Real ← sum x\n",
+            "main(x) : Vec F64 n → F64 ← sum x\n",
             &[
                 (b"1e16 -1e16 1", &[]),
                 (b"1.79e308 1.79e308", &[]),

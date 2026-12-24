@@ -182,7 +182,7 @@ fn codecs_reject_invalid_save_and_restore_values() {
 fn a_live_record_codec_checks_structure_bounds_and_exact_reals() {
     let plan = edited(
         "use std.time (sleep, nanoseconds)\n\
-         main(order) : ⟨count: Int[1..5] ∥ amounts: Seq Real⟩ → ⟨count: Int[1..5] ∥ amounts: Seq Real⟩ ←\n  \
+         main(order) : ⟨count: Int[1..5] ∥ amounts: Seq F64⟩ → ⟨count: Int[1..5] ∥ amounts: Seq F64⟩ ←\n  \
          wait ← sleep(nanoseconds(5))\n  \
          order\n",
      ).unwrap();

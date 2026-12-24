@@ -214,15 +214,15 @@ pub formatInt(value) : Int → String ← f"{value}"
 pub formatSignedInt(value) : Int → String ←
   if value < 0 then formatInt(value) else f"+{value}"
 
-## Write a Real with a fixed number of decimals, as `{:.2f}` does in Python:
+## Write an F64 with a fixed number of decimals, as `{:.2f}` does in Python:
 ## `formatFixed(2.5, 2)` is "2.50". The result is the nearest such decimal to
 ## the exact value, ties to even. Fails if `places` is outside 0..15 or
 ## `value` is 2^63 or more in either direction.
-pub formatFixed(value, places) : Real × Int → String ←
+pub formatFixed(value, places) : F64 × Int → String ←
   size ← if value < 0 then - value else value
   whole ← floor(size)
   scale ← powersOfTen()[places]
-  part ← scaledPart(size - toReal(whole), scale, whole)
+  part ← scaledPart(size - toF64(whole), scale, whole)
   carried ← part = scale
   units ← if carried then whole + 1 else whole
   digits ← formatInt(if carried then 0 else part)
@@ -234,24 +234,24 @@ powersOfTen() : () → Seq Int ← [1,10,100,1000,10000,100000,1000000,10000000,
 
 # Round `part × scale` to an Int, for 0 ≤ part < 1. The product is rounded
 # already, so compare its distance from the halfway point with what it lost.
-scaledPart(part, scale, whole) : Real × Int × Int → Int ←
-  scaled ← part × toReal(scale)
+scaledPart(part, scale, whole) : F64 × Int × Int → Int ←
+  scaled ← part × toF64(scale)
   below ← floor(scaled)
-  past ← scaled - toReal(below) - 0.5
-  lost ← lostBy(part, toReal(scale), scaled)
+  past ← scaled - toF64(below) - 0.5
+  lost ← lostBy(part, toF64(scale), scaled)
   odd ← remainder(if scale = 1 then whole else below, 2) = 1
   if past > -lost or (past = -lost and odd) then below + 1 else below
 
 # The exact value of `a × b - scaled`, found by splitting each factor into
 # halves whose products are exact (Dekker, 1971).
-lostBy(a, b, scaled) : Real × Real × Real → Real ←
+lostBy(a, b, scaled) : F64 × F64 × F64 → F64 ←
   aHigh ← highHalf(a)
   bHigh ← highHalf(b)
   aLow ← a - aHigh
   bLow ← b - bHigh
   aHigh × bHigh - scaled + aHigh × bLow + aLow × bHigh + aLow × bLow
 
-highHalf(x) : Real → Real ←
+highHalf(x) : F64 → F64 ←
   shifted ← x × 134217729.0
   shifted - (shifted - x)
 
@@ -377,33 +377,33 @@ pub formatIntBase(value: Int, base: Int) → String ←
 nextDigit(rest: Int, runes: Seq Rune, base: Int, symbols: String) → (Int, Seq Rune) ←
   if rest = 0 then (rest, runes) else (quotient(rest, base), seq.append(runes, [symbols[0-remainder(rest,base)]]))
 
-## Read `[+-]?([0-9]+(.[0-9]*)?|.[0-9]+)([eE][+-]?[0-9]+)?` as the nearest Real,
-## ties to even. The whole text must match. A value that rounds past the largest Real
+## Read `[+-]?([0-9]+(.[0-9]*)?|.[0-9]+)([eE][+-]?[0-9]+)?` as the nearest F64,
+## ties to even. The whole text must match. A value that rounds past the largest F64
 ## returns OutOfRange; one too small rounds to zero and keeps its sign.
-pub parseReal(text) : String → Result Real NumberError ←
-  match realFromDecimal(text)
+pub parseF64(text) : String → Result F64 NumberError ←
+  match f64FromDecimal(text)
     Some(value) → Ok(value)
-    None → Err(realProblem(text))
+    None → Err(f64Problem(text))
 
-# Why a text is not a Real: the first rune that cannot continue a decimal, or
+# Why a text is not an F64: the first rune that cannot continue a decimal, or
 # else its size.
-realProblem(text) : String → NumberError ←
-  match tryFold(realRune, ⟨at: 0 ∥ part: Start⟩, toRunes(text))
+f64Problem(text) : String → NumberError ←
+  match tryFold(f64Rune, ⟨at: 0 ∥ part: Start⟩, toRunes(text))
     Err(problem) → problem
     Ok(last) → if complete(last.part) then outOfRange() else unexpected(last.at, false)
 
 # How much of a decimal has been read.
-type RealPart ← Start | Sign | Lead | Whole | Point | Fraction | Exponent | ExponentSign | ExponentDigits
-type RealState ← ⟨at: Int ∥ part: RealPart⟩
+type F64Part ← Start | Sign | Lead | Whole | Point | Fraction | Exponent | ExponentSign | ExponentDigits
+type F64State ← ⟨at: Int ∥ part: F64Part⟩
 
-complete(part) : RealPart → Bool ← part = Whole or part = Point or part = Fraction or part = ExponentDigits
+complete(part) : F64Part → Bool ← part = Whole or part = Point or part = Fraction or part = ExponentDigits
 
-realRune(state, rune) : RealState × Rune → Result RealState NumberError ←
+f64Rune(state, rune) : F64State × Rune → Result F64State NumberError ←
   match nextPart(state.part, rune)
     None → Err(unexpected(state.at, complete(state.part)))
     Some(part) → Ok(⟨at: state.at + 1 ∥ part: part⟩)
 
-nextPart(part, rune) : RealPart × Rune → Option RealPart ←
+nextPart(part, rune) : F64Part × Rune → Option F64Part ←
   match part
     _ if '0' ≤ rune ≤ '9' → Some(afterDigit(part))
     Start if isSign(rune) → Some(Sign)
@@ -413,7 +413,7 @@ nextPart(part, rune) : RealPart × Rune → Option RealPart ←
     _ if (rune = 'e' or rune = 'E') and (part = Whole or part = Point or part = Fraction) → Some(Exponent)
     _ → None
 
-afterDigit(part) : RealPart → RealPart ←
+afterDigit(part) : F64Part → F64Part ←
   match part
     Start → Whole
     Sign → Whole

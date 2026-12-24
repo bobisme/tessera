@@ -129,7 +129,7 @@ With `builtin`:
 - The program runs with glibc 2.34 or later, whatever the build host has. It
   still needs `libc.so.6` and `libgcc_s.so.1`, and `libm.so.6` if it uses `exp`,
   `expf`, `logf` or `hypot`. The `hypot` of glibc 2.34 rounds some results differently from
-  that of 2.36 and later, so the last digit of such a Real may differ there.
+  that of 2.36 and later, so the last digit of such an F64 may differ there.
 - A program that calls C code other than Tessera's runtime is refused with a
   message that it needs `cc`. So is a package made before images existed. No
   other linker is tried.
@@ -190,7 +190,7 @@ libraries; application builds need the compiler, runtime package and system
 build tools. This example does not itself prove isolation; use the separate
 clean deployment gate for that evidence.
 
-A packaged executable that uses Real `exp` dynamically imports glibc's
+A packaged executable that uses F64 `exp` dynamically imports glibc's
 `exp` from `libm`, the same function the interpreter's `f64::exp` calls.
 `softmax`, `attention` and `exp` use it; `layerNorm` imports `hypot` the same way,
 and F32 `softmax`, `causalSoftmax` and `crossEntropy` import `expf` and `logf`.

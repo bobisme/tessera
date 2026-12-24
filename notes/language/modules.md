@@ -28,7 +28,7 @@ stats = { path = "../stats" }
 
 ```tessera
 # stats/src/basic.tes
-pub mean(xs) : Vec Real n → Real
+pub mean(xs) : Vec F64 n → F64
   spec
     requires n > 0
   ← sum xs ÷ length xs
@@ -38,7 +38,7 @@ pub mean(xs) : Vec Real n → Real
 # stats/src/spread/mod.tes
 use super.basic (mean)
 
-pub variance(xs) : Vec Real n → Real
+pub variance(xs) : Vec F64 n → F64
   spec
     requires n > 0
     ensures result ≥ 0

@@ -33,7 +33,7 @@ pub(crate) enum TextOp {
     Is,
     /// The bits set in both of two whole numbers.
     IntAnd,
-    /// A function of one or two Reals, given by name.
+    /// A function of one or two F64 values, given by name.
     RealCall,
     Words,
     Trim,
@@ -86,7 +86,7 @@ impl TextOp {
             "unicodeUpper" => Self::Upper,
             "unicodeIs" => Self::Is,
             "intAnd" => Self::IntAnd,
-            "realCall" => Self::RealCall,
+            "f64Call" => Self::RealCall,
             "unicodeWords" => Self::Words,
             "unicodeTrim" => Self::Trim,
             "unicodeNormalize" => Self::Normalize,
@@ -96,7 +96,7 @@ impl TextOp {
             "unicodeSplitLiteral" => Self::SplitLiteral,
             "unicodeJoinLiteral" => Self::JoinLiteral,
             "regexSpans" => Self::RegexSpans,
-            "realFromDecimal" => Self::RealFromDecimal,
+            "f64FromDecimal" => Self::RealFromDecimal,
             "length" => Self::Length,
             "slice" => Self::Slice,
             "concatSeq" => Self::ConcatSeq,
@@ -141,7 +141,7 @@ impl TextOp {
             Self::Upper => "unicodeUpper",
             Self::Is => "unicodeIs",
             Self::IntAnd => "intAnd",
-            Self::RealCall => "realCall",
+            Self::RealCall => "f64Call",
             Self::Words => "unicodeWords",
             Self::Trim => "unicodeTrim",
             Self::Normalize => "unicodeNormalize",
@@ -151,7 +151,7 @@ impl TextOp {
             Self::SplitLiteral => "unicodeSplitLiteral",
             Self::JoinLiteral => "unicodeJoinLiteral",
             Self::RegexSpans => "regexSpans",
-            Self::RealFromDecimal => "realFromDecimal",
+            Self::RealFromDecimal => "f64FromDecimal",
             Self::Length => "length",
             Self::Index => "index",
             Self::Slice => "slice",
@@ -292,7 +292,7 @@ impl TextOp {
                 Self::Filter => "filter expects a function that returns a Bool, or a mask with one Bool per item".into(),
                 Self::BadSegmentOffset => "badSegmentOffset expects Seq Int offsets".into(),
                 Self::Index | Self::Slice => format!(
-                    "{} expects Int offsets; divide whole numbers with quotient(a, b), since ÷ returns a Real",
+                    "{} expects Int offsets; divide whole numbers with quotient(a, b), since ÷ returns an F64",
                     self.name()
                 ),
                 _ => format!("{} expects Int offsets", self.name()),
@@ -652,7 +652,7 @@ fn tagged(value: &serde_json::Value) -> Option<(&str, &serde_json::Value)> {
         .map(|(tag, value)| (tag.as_str(), value))
 }
 
-/// A Real is always finite, so a result that is not is a failure.
+/// An F64 is always finite, so a result that is not is a failure.
 fn real_call(name: &str, first: f64, second: f64) -> Result<f64, String> {
     let (value, shown) = match name {
         "power" => (first.powf(second), format!("power({first}, {second})")),
@@ -674,7 +674,7 @@ fn real_call(name: &str, first: f64, second: f64) -> Result<f64, String> {
                 "acos" => second.acos(),
                 "atan" => second.atan(),
                 "tanh" => second.tanh(),
-                _ => return Err("unknown function of a Real".into()),
+                _ => return Err("unknown function of an F64".into()),
             };
             (value, format!("{name}({second})"))
         }

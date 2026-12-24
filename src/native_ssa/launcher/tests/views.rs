@@ -344,7 +344,7 @@ fn emitted_floating_slice_reshape_matches_reference() {
     }
     let dir = tempfile::tempdir().unwrap();
     let launcher = distribution_launcher(dir.path());
-    for ty in ["F32", "Real"] {
+    for ty in ["F32", "F64"] {
         let root = dir.path().join(ty);
         fs::create_dir(&root).unwrap();
         let entry = root.join("main.tes");
@@ -549,7 +549,7 @@ fn decoder_rejects_a_tape_that_reads_an_unretained_slot() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Vec Real n → Vec Real n ←\n  y ← x + 1\n  grad(sum (y * y),x)\n",
+        "main(x) : Vec F64 n → Vec F64 n ←\n  y ← x + 1\n  grad(sum (y * y),x)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -614,7 +614,7 @@ fn emitted_square_reverse_accumulates_shared_target() {
     }
     let dir = tempfile::tempdir().unwrap();
     let launcher = distribution_launcher(dir.path());
-    for ty in ["F32", "Real"] {
+    for ty in ["F32", "F64"] {
         let root = dir.path().join(ty);
         fs::create_dir(&root).unwrap();
         let source = format!("main(x) : Vec {ty} n → Vec {ty} n ← grad(sum (x * x),x)\n");
@@ -689,7 +689,7 @@ fn emitted_square_reverse_through_retained_view() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Matrix Real m n → Matrix Real m n ←\n  y ← x → flatten\n  grad(sum (y * y),x)\n",
+        "main(x) : Matrix F64 m n → Matrix F64 m n ←\n  y ← x → flatten\n  grad(sum (y * y),x)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();

@@ -1,1 +1,1 @@
-attend(query,key,value) : Array Real [b,h,q,d] × Array Real [b,h,k,d] × Array Real [b,h,k,v] → Array Real [b,h,q,v] ← attention(query,key,value)
+attend(query,key,value) : Array F64 [b,h,q,d] × Array F64 [b,h,k,d] × Array F64 [b,h,k,v] → Array F64 [b,h,q,v] ← attention(query,key,value)

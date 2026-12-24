@@ -199,15 +199,15 @@ impl<T> std::ops::Deref for Tensor<T> {
 }
 
 trait Element: Copy + Default + fmt::Display {
-    // Only reachable after the planner checks for a Real signature.
+    // Only reachable after the planner checks for an F64 signature.
     fn from_real(_: f64) -> Self {
-        unreachable!("Real operation on integer array")
+        unreachable!("F64 operation on integer array")
     }
     fn from_int(_: i64) -> Self {
         unreachable!("Int literal in a floating-point array")
     }
     fn real(self) -> f64 {
-        unreachable!("Real operation on integer array")
+        unreachable!("F64 operation on integer array")
     }
     const NAME: &'static str;
     fn from_length(n: usize) -> Self;
@@ -499,7 +499,7 @@ impl Element for f64 {
     fn real(self) -> f64 {
         self
     }
-    const NAME: &'static str = "Real";
+    const NAME: &'static str = "F64";
     fn from_length(n: usize) -> Self {
         n as f64
     }
@@ -510,7 +510,7 @@ impl Element for f64 {
         if xs.all(Self::is_finite) {
             Ok(())
         } else {
-            Err(TensorFailure::precondition("non-finite Real input"))
+            Err(TensorFailure::precondition("non-finite F64 input"))
         }
     }
     fn same_value(self, other: Self) -> bool {

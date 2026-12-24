@@ -15,7 +15,7 @@ In a consumer:
 ```tessera
 use stats (mean as μ, variance)
 
-pub describe(xs) : Vec Real n → ⟨center: Real ∥ spread: Real⟩
+pub describe(xs) : Vec F64 n → ⟨center: F64 ∥ spread: F64⟩
   spec
     requires n > 0
     ensures result.spread ≥ 0

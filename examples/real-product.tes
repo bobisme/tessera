@@ -1,1 +1,1 @@
-multiply(a,b) : Matrix Real m k × Matrix Real k n → Matrix Real m n ← einsum[ik,kj→ij](a,b)
+multiply(a,b) : Matrix F64 m k × Matrix F64 k n → Matrix F64 m n ← einsum[ik,kj→ij](a,b)

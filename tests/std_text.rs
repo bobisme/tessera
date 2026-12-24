@@ -208,7 +208,7 @@ fn builder_constructor_and_unicode_primitives_are_private() {
     for (name, diagnostic) in [
         ("private-builder", "private name 'TextBuilder'"),
         ("private-primitive", "unknown name 'unicodeNormalize'"),
-        ("private-real", "unknown name 'realFromDecimal'"),
+        ("private-real", "unknown name 'f64FromDecimal'"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
             .arg("type")
@@ -345,7 +345,7 @@ fn number_inputs() -> Vec<String> {
         "infinity",
         "nan",
         "NaN",
-        // Overflow: the largest Real, the last text that rounds to it, the halfway point.
+        // Overflow: the largest F64, the last text that rounds to it, the halfway point.
         "1.7976931348623157e308",
         "1.7976931348623158e308",
         "1.7976931348623159e308",
@@ -393,7 +393,7 @@ fn number_inputs() -> Vec<String> {
     for _ in 0..1000 {
         let x = f64::from_bits(next());
         if x.is_finite() {
-            // Both spellings of any finite Real must come back unchanged.
+            // Both spellings of any finite F64 must come back unchanged.
             inputs.extend([x.to_string(), format!("{x:e}")]);
         }
         inputs.push((next() as i64).to_string());
@@ -476,13 +476,13 @@ fn json_numbers_convert_with_the_same_rules() {
     }
 }
 
-/// JSON input must reach the program as the nearest Real. The default parser in
+/// JSON input must reach the program as the nearest F64. The default parser in
 /// serde_json was off by one unit in the last place for about one in six values.
 #[test]
 fn json_input_reads_reals_exactly() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");
-    std::fs::write(&file, "main(xs) : Seq Real → Seq Real ← xs\n").unwrap();
+    std::fs::write(&file, "main(xs) : Seq F64 → Seq F64 ← xs\n").unwrap();
     let mut texts = vec![
         "6.55288592398131e-22".to_owned(),
         "4.4462105605076063e-13".into(),

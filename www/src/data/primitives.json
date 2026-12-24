@@ -449,9 +449,9 @@
   ]
  },
  {
-  "name": "toReal",
+  "name": "toF64",
   "glyphs": [],
-  "signature": "numeric → Real",
+  "signature": "numeric → F64",
   "laws": [
    "Convert to finite binary64 with rounding."
   ],
@@ -548,7 +548,7 @@
   ],
   "signature": "Int[] → Int",
   "laws": [
-   "Checked left fold; no reassociation across overflow. Also accepts Seq Int and Seq Real on CPU."
+   "Checked left fold; no reassociation across overflow. Also accepts Seq Int and Seq F64 on CPU."
   ],
   "failures": [
    "arithmetic"
@@ -578,7 +578,7 @@
  {
   "name": "length",
   "glyphs": [],
-  "signature": "Int[] | Real[] | String | Bytes | Seq T | Map K V | Set K → Int; ranked Array T → T",
+  "signature": "Int[] | F64[] | String | Bytes | Seq T | Map K V | Set K → Int; ranked Array T → T",
   "laws": [
    "Counts sequence elements, Unicode scalars for String, bytes for Bytes, or entries for Map and Set."
   ],
@@ -942,9 +942,9 @@
   ]
  },
  {
-  "name": "realCall",
+  "name": "f64Call",
   "glyphs": [],
-  "signature": "(String, Real, Real) → Real",
+  "signature": "(String, F64, F64) → F64",
   "laws": [
    "Private std.math primitive: exp, ln, power and the trigonometric functions. A function of one number reads only the second. A result that is not finite fails."
   ],
@@ -1065,9 +1065,9 @@
   ]
  },
  {
-  "name": "realFromDecimal",
+  "name": "f64FromDecimal",
   "glyphs": [],
-  "signature": "String → Option Real",
+  "signature": "String → Option F64",
   "laws": [
    "Private std.text primitive: the binary64 nearest to a decimal spelling, or None if the text is not one or the number is not finite. The inverse of f\"{x}\"."
   ],
@@ -1560,9 +1560,9 @@
   ]
  },
  {
-  "name": "randomUnitReal",
+  "name": "randomUnitF64",
   "glyphs": [],
-  "signature": "(Int, RandomKey) → Real",
+  "signature": "(Int, RandomKey) → F64",
   "laws": [
    "Draw a binary64 unit value at an explicit logical index."
   ],
@@ -1858,7 +1858,7 @@
   ],
   "signature": "(numeric, numeric) → floating",
   "laws": [
-   "Real division; nonfinite results fail."
+   "Floating-point division; nonfinite results fail."
   ],
   "failures": [
    "arithmetic",
@@ -1893,7 +1893,7 @@
   "glyphs": [],
   "signature": "Array Float → Array Float",
   "laws": [
-   "Principal square root; negatives fail. Also accepts one Real or F32."
+   "Principal square root; negatives fail. Also accepts one F64 or F32."
   ],
   "failures": [
    "arithmetic"
@@ -1908,7 +1908,7 @@
  {
   "name": "exp",
   "glyphs": [],
-  "signature": "Array Real → Array Real",
+  "signature": "Array F64 → Array F64",
   "laws": [
    "Elementwise natural exponential."
   ],
@@ -2141,7 +2141,7 @@
  {
   "name": "attention",
   "glyphs": [],
-  "signature": "(Array Real, Array Real, Array Real) → Array Real",
+  "signature": "(Array F64, Array F64, Array F64) → Array F64",
   "laws": [
    "Scaled dot-product attention."
   ],

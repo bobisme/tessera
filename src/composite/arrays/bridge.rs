@@ -196,7 +196,7 @@ impl ArrayCall {
                 fast,
                 |cell| match cell {
                     Scalar::Real(value) => *value,
-                    _ => unreachable!("checked Real cell"),
+                    _ => unreachable!("checked F64 cell"),
                 },
                 Scalar::Real,
             ),

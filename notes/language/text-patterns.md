@@ -6,10 +6,10 @@ Status: design agreed, not implemented (`bn-2ug0`). Implementation is
 A pattern describes one line of text and names its typed fields:
 
 ```text
-pub type Line ← ⟨a: String ∥ x: Int ∥ y: Real⟩
+pub type Line ← ⟨a: String ∥ x: Int ∥ y: F64⟩
 
 parseLine(s) : String → Result Line text.PatternError ←
-  text.parse(p"{a:String} = {x:Int} + {y:Real}", s)
+  text.parse(p"{a:String} = {x:Int} + {y:F64}", s)
 ```
 
 `parseLine("total = 3 + 4.5")` returns `Ok(⟨a: "total" ∥ x: 3 ∥ y: 4.5⟩)`.
@@ -40,7 +40,7 @@ Match left to right, once, and require the whole input to match.
 |---|---|
 | Literal | Exactly that text. Spaces are literal; nothing is trimmed or normalized. |
 | `{n:Int}` | The longest `[+-]?[0-9]+` at this position, read by `text.parseInt`. |
-| `{r:Real}` | The longest `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?`, read by `text.parseReal`. |
+| `{r:F64}` | The longest `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?`, read by `text.parseF64`. |
 | `{s:String}` | Up to the first occurrence of the next literal, or to the end of the input if the field is last. May be empty. |
 
 There is no backtracking, so matching is linear in the input for a fixed
@@ -48,12 +48,12 @@ pattern, and a failure has one position.
 
 | Pattern | Input | Result |
 |---|---|---|
-| `{a:String} = {x:Int} + {y:Real}` | `total = 3 + 4.5` | `a: "total"`, `x: 3`, `y: 4.5` |
+| `{a:String} = {x:Int} + {y:F64}` | `total = 3 + 4.5` | `a: "total"`, `x: 3`, `y: 4.5` |
 | same | `a = b = 1 + 2.0` | error at byte 4: `x` expected an Int |
 | same | `total = 3 + 4.5␠` | error at byte 15: expected end of input |
 | `{lo:Int}-{hi:Int}` | `-3--4` | `lo: -3`, `hi: -4` |
-| `{n:Real}{unit:String}` | `9.41ms` | `n: 9.41`, `unit: "ms"` |
-| `finished in {secs:Real}s` | `finished in 0.32s` | `secs: 0.32` |
+| `{n:F64}{unit:String}` | `9.41ms` | `n: 9.41`, `unit: "ms"` |
+| `finished in {secs:F64}s` | `finished in 0.32s` | `secs: 0.32` |
 
 The alternative rule for numbers, reading up to the next literal, fails on
 `-3--4` and cannot express `9.41ms`.
@@ -66,8 +66,8 @@ Each error points inside the pattern.
 - A `String` directly followed by another field: nothing marks its end.
 - Two adjacent number fields.
 - A number followed by a literal that could continue it, such as
-  `{n:Int}0`, `{r:Real}.5` or `{r:Real}e{n:Int}`. `{r:Real}s` and a final
-  `{r:Real}.` are fine.
+  `{n:Int}0`, `{r:F64}.5` or `{r:F64}e{n:Int}`. `{r:F64}s` and a final
+  `{r:F64}.` are fine.
 
 A number directly followed by a `String` is allowed, for units.
 
@@ -118,7 +118,7 @@ returns `Ok`. The exact condition is:
 - `examples/textFormats.tes` parses one line shape,
   `{name} is {dx},{dy} from {base}`, in the last 92 lines of the file. It
   also validates names and requires signs, which a pattern does not.
-- That comparison flatters patterns. With `parseInt`, `parseReal` and a
+- That comparison flatters patterns. With `parseInt`, `parseF64` and a
   "split at the first separator" helper in `std.text`, the example at the
   top would take about six lines instead of two. The remaining gain is that
   the shape is visible in one place and the errors need no code.

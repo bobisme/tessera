@@ -135,7 +135,7 @@ fn sequences() {
                 "0",
             ),
             (
-                "getOr(seq.findMap(x ↦ if 1 ÷ toReal(x - 9) < 1.0 then Some(x) else None(), xs), 0)",
+                "getOr(seq.findMap(x ↦ if 1 ÷ toF64(x - 9) < 1.0 then Some(x) else None(), xs), 0)",
                 "4",
             ),
             (
@@ -180,7 +180,7 @@ fn an_array_name_used_on_other_values_names_the_library() {
     let dir = tempfile::tempdir().unwrap();
     for (source, expected) in [
         ("main(x: Int) → Int ← abs(x)", "`math.abs`"),
-        ("main(x: Real) → Int ← sign(x)", "`math.sign`"),
+        ("main(x: F64) → Int ← sign(x)", "`math.sign`"),
         ("main(x: Seq Int) → Seq Int ← take(2, x)", "`seq.take`"),
     ] {
         fs::write(dir.path().join("main.tes"), source).unwrap();

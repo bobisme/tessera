@@ -3,8 +3,8 @@ use std::{fmt::Write, fs, process::Command};
 include!("support/typed.rs");
 const ATT: &str = include_str!("../examples/attention.tes");
 const BLOCK: &str = include_str!("../examples/self-attention.tes");
-const MAP: &str = "f : Vec Real n → Vec Real n\nf(x) ← ((x × 0.5 + -1.0) → exp → sqrt) / 2";
-const STRIDE: &str = "f : Matrix Real d q × Matrix Real d k × Matrix Real v k → Matrix Real q v\nf(x,y,z) ← attention(x → transpose,y → transpose,z → transpose)";
+const MAP: &str = "f : Vec F64 n → Vec F64 n\nf(x) ← ((x × 0.5 + -1.0) → exp → sqrt) / 2";
+const STRIDE: &str = "f : Matrix F64 d q × Matrix F64 d k × Matrix F64 v k → Matrix F64 q v\nf(x,y,z) ← attention(x → transpose,y → transpose,z → transpose)";
 
 fn values(n: usize) -> Vec<f64> {
     (0..n)
@@ -43,7 +43,7 @@ fn operations() {
     };
     close(
         &test(
-            "Matrix Real 2 2",
+            "Matrix F64 2 2",
             "x → softmax 0",
             &[1000., -1000., 1000., -1001.],
         )
@@ -51,15 +51,15 @@ fn operations() {
         &[0.5, 0.7310585786300049, 0.5, 0.2689414213699951],
     );
     close(
-        &test("Vec Real 2", "x → softmax 0", &[-f64::MAX, f64::MAX]).unwrap(),
+        &test("Vec F64 2", "x → softmax 0", &[-f64::MAX, f64::MAX]).unwrap(),
         &[0., 1.],
     );
     close(
-        &test("Vec Real 2", "x → layerNorm 0", &[-f64::MAX, f64::MAX]).unwrap(),
+        &test("Vec F64 2", "x → layerNorm 0", &[-f64::MAX, f64::MAX]).unwrap(),
         &[-1., 1.],
     );
     close(
-        &test("Vec Real 2", "x → layerNorm 0", &[0.1, 0.1]).unwrap(),
+        &test("Vec F64 2", "x → layerNorm 0", &[0.1, 0.1]).unwrap(),
         &[0., 0.],
     );
     close(
@@ -67,21 +67,21 @@ fn operations() {
         &[0.5, 0.5 * std::f64::consts::E],
     );
     close(
-        &test("Vec Real 2", "x → layerNorm 0", &[1e16, 1e16 + 2.]).unwrap(),
+        &test("Vec F64 2", "x → layerNorm 0", &[1e16, 1e16 + 2.]).unwrap(),
         &[-1. / 1.00001f64.sqrt(), 1. / 1.00001f64.sqrt()],
     );
     close(
-        &test("Vec Real 2", "x + 1e-5", &[0., 1.]).unwrap(),
+        &test("Vec F64 2", "x + 1e-5", &[0., 1.]).unwrap(),
         &[1e-5, 1.00001],
     );
     for body in ["x → exp", "x / 0", "x → sqrt"] {
-        assert!(test("Vec Real n", body, &[1000., -1.]).is_err());
+        assert!(test("Vec F64 n", body, &[1000., -1.]).is_err());
     }
-    assert!(test("Vec Real n", "x → softmax 0", &[]).is_err());
+    assert!(test("Vec F64 n", "x → softmax 0", &[]).is_err());
     for bad in [
         ATT.replace("k,v]", "q,v]"),
         ATT.replace("b,h,k,d", "b,h,k,v"),
-        ATT.replace("Real", "Int"),
+        ATT.replace("F64", "Int"),
         MAP.replace("exp", "softmax 1"),
         MAP.replace("0.5", "1e999"),
     ] {

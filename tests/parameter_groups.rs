@@ -201,7 +201,7 @@ fn rejects_invalid_schema_and_values() {
 #[test]
 fn selected_leaves_keep_precision_and_distinguish_equal_inputs() {
     let program = parse_typed(
-        "f : Vec Real 1 × Vec Real 1 × Vec Real 1 → Real
+        "f : Vec F64 1 × Vec F64 1 × Vec F64 1 → F64
 f(x,y,z) ←
   alias ← x
   sum (x + alias + y)",
@@ -247,7 +247,7 @@ f(x,y,z) ←
 #[test]
 fn grouped_gradient_of_offset_broadcast_scatter_and_map_diagnostic() {
     let program = parse_typed(
-        "f : Matrix Real 2 3 × Vec Real q → Real
+        "f : Matrix F64 2 3 × Vec F64 q → F64
 f(x,y) ←
   view ← x → sliceAxis 1 1 3 → transpose
   sum (view × y)",
@@ -279,7 +279,7 @@ f(x,y) ←
     assert!(failure.message.contains("broadcast mismatch"));
 
     let program = parse_typed(
-        "f : Matrix Real 2 3 → Real
+        "f : Matrix F64 2 3 → F64
 f(x) ← sum (mapRows(sum,x))",
     )
     .unwrap();
@@ -295,9 +295,9 @@ f(x) ← sum (mapRows(sum,x))",
 
 #[test]
 fn grouped_backward_preserves_checked_failure() {
-    let program = parse_typed("f : Vec Real 1 → Real\nf(x) ← sum (x → abs)").unwrap();
+    let program = parse_typed("f : Vec F64 1 → F64\nf(x) ← sum (x → abs)").unwrap();
     let explicit =
-        parse_typed("f : Vec Real 1 → Vec Real 1\nf(x) ← grad(sum (x → abs),x)").unwrap();
+        parse_typed("f : Vec F64 1 → Vec F64 1\nf(x) ← grad(sum (x → abs),x)").unwrap();
     let group = InputGroup::Record(vec![field("weight", input("x"))]);
     let grouped = program.group_inputs(&group).unwrap();
     let value = record(vec![field("weight", tensor(&[1], &[0.]))]);
@@ -317,7 +317,7 @@ fn grouped_backward_preserves_checked_failure() {
 #[test]
 fn ties_are_explicit_canonical_and_share_one_optimizer_slot() {
     let program = parse_typed(
-        "f : Vec Real n × Vec Real n × Vec Real n → Real
+        "f : Vec F64 n × Vec F64 n × Vec F64 n → F64
 f(a,b,c) ←
   alias ← a
   sum (a + alias + b + c)",

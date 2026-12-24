@@ -57,7 +57,7 @@ fn a_named_length_is_kept() {
         ),
         (
             "real",
-            "main(a, b) : Vec Real n × Vec Real n → Bool ← sum(a × b ÷ (a + b)) > 3\n".into(),
+            "main(a, b) : Vec F64 n × Vec F64 n → Bool ← sum(a × b ÷ (a + b)) > 3\n".into(),
             &["[[1,2],[3,4]]", "[[],[]]", "[[0],[0]]"],
         ),
         (

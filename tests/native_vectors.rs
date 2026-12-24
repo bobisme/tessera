@@ -1,4 +1,4 @@
-//! Rank-one arrays of Bool, Real, F32, Rune and String in packaged native
+//! Rank-one arrays of Bool, F64, F32, Rune and String in packaged native
 //! programs (bn-lsy2). Each has the storage of the `Seq` of its element.
 #![cfg(all(
     feature = "native-cranelift",
@@ -17,7 +17,7 @@ type Element = (&'static str, [&'static str; 2], &'static [&'static str]);
 
 const ELEMENTS: &[Element] = &[
     ("Bool", ["true", "false"], &["1", "null"]),
-    ("Real", ["1.5", "-0.0"], &["\"x\"", "true"]),
+    ("F64", ["1.5", "-0.0"], &["\"x\"", "true"]),
     ("F32", ["0.1", "16777217"], &["1e39", "[]"]),
     ("Rune", ["\"é\"", "\"b\""], &["\"ab\"", "\"\""]),
     (
@@ -144,7 +144,7 @@ const PROGRAMS: &[Case] = &[
     (
         // Work on the elements, and results of other types from them.
         "work",
-        "main(b, r, f, t) : Vec Bool n × Vec Real n × Vec F32 _ × Vec String 2 → ⟨on: Int ∥ sum: Real ∥ all: String ∥ n: Int ∥ same: Bool⟩ ←
+        "main(b, r, f, t) : Vec Bool n × Vec F64 n × Vec F32 _ × Vec String 2 → ⟨on: Int ∥ sum: F64 ∥ all: String ∥ n: Int ∥ same: Bool⟩ ←
   ⟨on: fold((k, x) ↦ if x then k + 1 else k, 0, b) ∥ sum: fold((a, x) ↦ a + x, 0.0, r) ∥
    all: fold((a, x) ↦ f\"{a}{x}\", \"\", t) ∥ n: length(f) ∥ same: t = [\"a\", \"b\"]⟩\n",
         &[
@@ -175,7 +175,7 @@ const PROGRAMS: &[Case] = &[
     (
         // A single vector of numbers also takes plain ones, and no other does.
         "alone",
-        "type Count ← Count(Int)\nmain(a) : Vec Real n → Count ← Count(length(a))\n",
+        "type Count ← Count(Int)\nmain(a) : Vec F64 n → Count ← Count(length(a))\n",
         &[
             ("[[1,2.5]]", None),
             ("1 2.5", None),
@@ -201,12 +201,12 @@ const PROGRAMS: &[Case] = &[
     (
         // The type in a message names the extents.
         "types",
-        "main(r) : ⟨b: Vec Bool n ∥ r: Vec Real n ∥ f: Vec F32 m ∥ t: Vec String 1 ∥ c: Vec Rune _⟩ → Int ← length(r.b) + length(r.f)\n",
+        "main(r) : ⟨b: Vec Bool n ∥ r: Vec F64 n ∥ f: Vec F32 m ∥ t: Vec String 1 ∥ c: Vec Rune _⟩ → Int ← length(r.b) + length(r.f)\n",
         &[
             (r#"[{"b":[true],"r":[1],"f":[1,2],"t":["a"],"c":["c"]}]"#, None),
             (
                 r#"[{"b":[true],"r":[1],"f":[1,2],"t":["a"]}]"#,
-                Some("argument 1: expected ⟨b: Vec Bool 1 ∥ r: Vec Real 1 ∥ f: Vec F32 2 ∥ t: Vec String 1 ∥ c: Vec Rune _⟩"),
+                Some("argument 1: expected ⟨b: Vec Bool 1 ∥ r: Vec F64 1 ∥ f: Vec F32 2 ∥ t: Vec String 1 ∥ c: Vec Rune _⟩"),
             ),
         ],
     ),
@@ -224,7 +224,7 @@ const PROGRAMS: &[Case] = &[
     ),
     (
         "nested-results",
-        "main(k, r) : Int × Real → (Seq (Vec Bool 2), Option (Vec Bool 1), Seq (Vec Real 1), Seq (Vec String 1)) ← ([[k > 0, true], [k > 5, k > 1]], Some([k > 0]), [[r]], [[f\"{k}\"]])\n",
+        "main(k, r) : Int × F64 → (Seq (Vec Bool 2), Option (Vec Bool 1), Seq (Vec F64 1), Seq (Vec String 1)) ← ([[k > 0, true], [k > 5, k > 1]], Some([k > 0]), [[r]], [[f\"{k}\"]])\n",
         &[("1 2.5", None)],
     ),
 ];
@@ -306,7 +306,7 @@ main(k, s, xs, bs) : Int × String × Seq String × Seq Bool → (Map String (Ve
     ),
     (
         "join-map-extents",
-        "main(a, b, k) : Map Int (Vec Real 1) × Map Int (Vec Real 2) × Int → (Map Int (Vec Real _), Int) ←
+        "main(a, b, k) : Map Int (Vec F64 1) × Map Int (Vec F64 2) × Int → (Map Int (Vec F64 _), Int) ←
   x ← if k > 0 then a else b
   (x, k)\n",
         &[("[[[1,[1]]],[[2,[1,2.5]]],0]", None), ("[[[1,[1]]],[[2,[1,2.5]]],1]", None)],
@@ -661,13 +661,13 @@ fn statistics_take_vectors_and_refuse_matrices_on_every_backend() {
     let packaged = Packaged::new();
     let backends = || ["rust"].into_iter().chain(packaged::backends());
     for (name, shape) in [
-        ("alone", "x) : Matrix Real m n"),
+        ("alone", "x) : Matrix F64 m n"),
         ("fixed", "x) : Matrix Int 2 3"),
-        ("mixed", "x, s) : Matrix Real m n × String"),
+        ("mixed", "x, s) : Matrix F64 m n × String"),
     ] {
         for function in ["mean", "variance"] {
             let source =
-                format!("use std.stats ({function})\n\nmain({shape} → Real ← {function}(x)\n");
+                format!("use std.stats ({function})\n\nmain({shape} → F64 ← {function}(x)\n");
             let program = packaged.program(name, &source);
             for backend in backends() {
                 let (built, _) = packaged.build(&program, backend);
@@ -681,11 +681,11 @@ fn statistics_take_vectors_and_refuse_matrices_on_every_backend() {
         }
     }
     for (name, input, result, statistics) in [
-        ("vec-int", "Vec Int n", "Real", "⟨result: 2.5⟩"),
-        ("vec-real", "Vec Real n", "Real", "⟨result: 2.5⟩"),
+        ("vec-int", "Vec Int n", "F64", "⟨result: 2.5⟩"),
+        ("vec-real", "Vec F64 n", "F64", "⟨result: 2.5⟩"),
         ("vec-f32", "Vec F32 n", "F32", "⟨result: 2.5⟩"),
-        ("seq-int", "Seq Int", "Real", "⟨result: 2.5⟩"),
-        ("seq-real", "Seq Real", "Real", "⟨result: 2.5⟩"),
+        ("seq-int", "Seq Int", "F64", "⟨result: 2.5⟩"),
+        ("seq-real", "Seq F64", "F64", "⟨result: 2.5⟩"),
     ] {
         let source = format!("use std.stats (mean)\n\nmain(x) : {input} → {result} ← mean(x)\n");
         let program = packaged.program(name, &source);

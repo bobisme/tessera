@@ -69,10 +69,10 @@ fn edition_imports_replay_the_numerical_fixture() {
             "seedKey",
             "split",
             "systemSeed",
+            "uniformF64",
+            "uniformF64At",
             "uniformInt",
             "uniformIntAt",
-            "uniformReal",
-            "uniformRealAt",
         ]
     );
     for export in exports {
@@ -262,8 +262,8 @@ fn effect_bound_and_non_numerical_arguments_are_rejected() {
     );
     for (expression, result, class, operation, expected) in [
         (
-            "random.uniformReal(123)",
-            "Real",
+            "random.uniformF64(123)",
+            "F64",
             "diagnostic",
             None,
             "expects Key",
@@ -283,8 +283,8 @@ fn effect_bound_and_non_numerical_arguments_are_rejected() {
             "index must be nonnegative",
         ),
         (
-            "random.uniformReal(random.restoreKey(\"{\\\"generator\\\":\\\"new/1\\\",\\\"seed\\\":1,\\\"path\\\":[]}\"))",
-            "Real",
+            "random.uniformF64(random.restoreKey(\"{\\\"generator\\\":\\\"new/1\\\",\\\"seed\\\":1,\\\"path\\\":[]}\"))",
+            "F64",
             "precondition",
             Some("randomRestoreKey"),
             "invalid or unsupported versioned random key",

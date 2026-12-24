@@ -5,10 +5,10 @@ impl Ty {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Vector => "Int[]",
-            Self::Reals => "Real[]",
+            Self::Reals => "F64[]",
             Self::Counts => "OrderedCounts",
             Self::Int => "Int",
-            Self::Real => "Real",
+            Self::Real => "F64",
             Self::Bool => "Bool",
             Self::Tuple => "Tuple",
         }

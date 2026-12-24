@@ -9,7 +9,7 @@ use std::{
 
 static HELD: Mutex<Vec<(String, i64)>> = Mutex::new(Vec::new());
 
-/// Hold a warning about an Int converted to Real at a source line. The
+/// Hold a warning about an Int converted to F64 at a source line. The
 /// place ends with the separator before the message.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_warn_inexact_v1(args: *const u64, _: *mut u64, _: *mut u64) -> u32 {
@@ -30,7 +30,7 @@ pub(super) fn publish() {
         // Losing a warning must not lose the result.
         let _ = writeln!(
             stderr,
-            "{place}warning: Int {value} may lose precision when converted implicitly to Real (magnitude above 2^53)"
+            "{place}warning: Int {value} may lose precision when converted implicitly to F64 (magnitude above 2^53)"
         );
     }
 }

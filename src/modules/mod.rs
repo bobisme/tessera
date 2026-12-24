@@ -26,6 +26,7 @@ pub mod migration;
 mod native;
 mod proof_dependencies;
 pub mod reference;
+mod renames;
 mod refinements;
 pub mod semantic_diff;
 pub use refinements::{RefinementObligation, RefinementStatus, inspect_refinements};

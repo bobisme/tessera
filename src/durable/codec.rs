@@ -44,18 +44,33 @@ pub enum Effect {
 pub enum Codec {
     Unit,
     Bool,
-    Int { bounds: Option<(i64, i64)> },
+    Int {
+        bounds: Option<(i64, i64)>,
+    },
+    // Descriptors made before bn-3w3gm say `real`, for the same binary64 bits.
+    #[serde(rename = "f64", alias = "real")]
     Real,
     Rune,
     String,
     Bytes,
     Duration,
     Timestamp,
-    Seq { item: Box<Codec> },
-    Option { some: Box<Codec> },
-    Result { ok: Box<Codec>, err: Box<Codec> },
-    Tuple { fields: Vec<Codec> },
-    Record { fields: Vec<(String, Codec)> },
+    Seq {
+        item: Box<Codec>,
+    },
+    Option {
+        some: Box<Codec>,
+    },
+    Result {
+        ok: Box<Codec>,
+        err: Box<Codec>,
+    },
+    Tuple {
+        fields: Vec<Codec>,
+    },
+    Record {
+        fields: Vec<(String, Codec)>,
+    },
     Never,
 }
 
@@ -233,14 +248,14 @@ impl Codec {
             }
             Self::Duration | Self::Timestamp if value.as_i64().is_some() => value.clone(),
             Self::Real if decoding => {
-                let bits = value.as_u64().ok_or("expected Real wire bits")?;
+                let bits = value.as_u64().ok_or("expected F64 wire bits")?;
                 serde_json::Number::from_f64(f64::from_bits(bits))
-                    .ok_or("expected finite Real")?
+                    .ok_or("expected finite F64")?
                     .into()
             }
             Self::Real => value
                 .as_f64()
-                .ok_or("expected finite Real")?
+                .ok_or("expected finite F64")?
                 .to_bits()
                 .into(),
             Self::Bytes

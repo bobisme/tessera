@@ -9,7 +9,7 @@ prefix(xs) ←
   sum first
 
 unimplemented(xs) ← ?
-scalar(x) : Real → Real ← x
+scalar(x) : F64 → F64 ← x
 
 test keep
   [7] ⇒ [7]

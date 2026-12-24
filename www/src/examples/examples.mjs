@@ -308,12 +308,12 @@ pub main(path) : String → Unit
     stdin: "1 2 3 4 5 6 7 8",
   },
   einsum: {
-    files: { "scores.tes": "scores(query, key) : Array Real [b,q,d] × Array Real [b,k,d] → Array Real [b,q,k] ←\n  einsum[bqd,bkd→bqk](query, key)\n" },
+    files: { "scores.tes": "scores(query, key) : Array F64 [b,q,d] × Array F64 [b,k,d] → Array F64 [b,q,k] ←\n  einsum[bqd,bkd→bqk](query, key)\n" },
     args: "type scores.tes",
   },
   gradient: {
     files: {
-      "fit.tes": `fit(x,w,y) : Matrix Real n d × Vec Real d × Vec Real n → ⟨loss: Real ∥ next: Vec Real d⟩ ←
+      "fit.tes": `fit(x,w,y) : Matrix F64 n d × Vec F64 d × Vec F64 n → ⟨loss: F64 ∥ next: Vec F64 d⟩ ←
   error ← einsum[ij,j→i](x,w) - y
   loss ← sum (error²)
   ⟨ loss: loss

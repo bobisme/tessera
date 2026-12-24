@@ -124,7 +124,7 @@ fn parse_graph(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Ty {
     Vector,
     Counts,
@@ -135,7 +135,22 @@ enum Ty {
     Tuple,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+// Messages print types and values with `{:?}`, so F64 has its public name there.
+impl fmt::Debug for Ty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Vector => "Vector",
+            Self::Counts => "Counts",
+            Self::Int => "Int",
+            Self::Real => "F64",
+            Self::Reals => "F64s",
+            Self::Bool => "Bool",
+            Self::Tuple => "Tuple",
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, serde::Serialize)]
 #[serde(untagged)]
 pub enum Value {
     Vector(Vec<i64>),
@@ -146,6 +161,22 @@ pub enum Value {
     Bool(bool),
     Record(Vec<(String, Value)>),
     Tuple(#[serde(serialize_with = "serialize_tuple")] Arc<[Value]>),
+}
+
+impl fmt::Debug for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (name, value): (_, &dyn fmt::Debug) = match self {
+            Self::Vector(xs) => ("Vector", xs),
+            Self::Counts(xs) => ("Counts", xs),
+            Self::Int(x) => ("Int", x),
+            Self::Real(x) => ("F64", x),
+            Self::Reals(xs) => ("F64s", xs),
+            Self::Bool(x) => ("Bool", x),
+            Self::Record(fields) => ("Record", fields),
+            Self::Tuple(xs) => ("Tuple", xs),
+        };
+        f.debug_tuple(name).field(value).finish()
+    }
 }
 
 fn serialize_tuple<S: serde::Serializer>(
@@ -534,8 +565,8 @@ impl Graph {
                     Value::Vector(xs) => format!("Int[{}]", xs.len()),
                     Value::Counts(cs) => format!("OrderedCounts[{}]", cs.len()),
                     Value::Int(_) => "Int".into(),
-                    Value::Real(_) => "Real".into(),
-                    Value::Reals(xs) => format!("Real[{}]", xs.len()),
+                    Value::Real(_) => "F64".into(),
+                    Value::Reals(xs) => format!("F64[{}]", xs.len()),
                     Value::Bool(_) => "Bool".into(),
                     Value::Tuple(xs) => format!("Tuple[{}]", xs.len()),
                     Value::Record(_) => unreachable!("slots hold product leaves"),

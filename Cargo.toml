@@ -38,7 +38,7 @@ regex = "1.13"
 object = { version = "=0.36.7", default-features = false, features = ["elf", "read_core", "unaligned", "write_core"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
-# float_roundtrip: read JSON numbers as the nearest Real, as native builds do.
+# float_roundtrip: read JSON numbers as the nearest F64, as native builds do.
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 sha2 = "=0.10.9"
 similar = "2.7"

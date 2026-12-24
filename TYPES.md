@@ -26,7 +26,7 @@ pub main(xs) : Vec Int extent(iterate(2, 64, twice)) → Int ← length xs
 ```
 
 This requires 256 elements, as does `extent(4 × 64)`. Use `exactDiv(12, 3)`
-for an exact quotient. `/` and `÷` return real numbers and cannot supply an
+for an exact quotient. `/` and `÷` return `F64` and cannot supply an
 extent. The evaluator accepts closed checked `Int` arithmetic, immutable
 bindings and pure integer helpers without contracts. `iterate(count, initial,
 step)` requires a positive count and a unary helper. It has no host providers.
@@ -111,20 +111,22 @@ first form whichever you write.
 | --- | --- |
 | Input | `Vec I n` or `Vec I 8`, where `I` is an integer type |
 | Integer | `Int`, `Byte` (also `UInt8`), `Int[-12..12]` (inclusive, no spaces) |
-| Output | An integer type, `Real`, `Counts`, `Vec T D`, or an ordered record |
-| Output vector | `T` is an integer type or `Real`. `D` is a fixed length, `n` for the symbolic input length, an inferred length expression or `_` for any length |
+| Output | An integer type, `F64`, `Counts`, `Vec T D`, or an ordered record |
+| Output vector | `T` is an integer type or `F64`. `D` is a fixed length, `n` for the symbolic input length, an inferred length expression or `_` for any length |
 | Record | `⟨name: type ∥ other: type⟩`, in output order |
 
 Integers use checked i64 arithmetic. `Byte` and `UInt8` abbreviate `Int[0..255]`.
 These refinements restrict the accepted values; storage remains i64.
-Real operations produce finite f64 values. `Counts` is the ordered
+`F64` is the only name of the binary64 type. `Real` is reserved for exact real
+numbers in specs, which do not exist yet, so using it as a type is an error.
+F64 operations produce finite f64 values. `Counts` is the ordered
 frequency table. Scalar expressions still appear as `⟨result: …⟩` at runtime.
 
 ### Scalar entries
 
 An entry can declare scalar arguments separated by `×`, or `()` for no
-arguments. Scalar types are `Bool`, `Unit`, the integer types above, `Real`
-(also `F64`), `F32`, and the text types below. Numeric and Boolean entries
+arguments. Scalar types are `Bool`, `Unit`, the integer types above, `F64`,
+`F32`, and the text types below. Numeric and Boolean entries
 run with `run`, `inspect`, or a CPU executable built with
 `build` read one whitespace-separated value per argument, in signature
 order. Supply `true` or `false` for `Bool` and `()` for a `Unit` argument.
@@ -139,16 +141,16 @@ Use `toByte(x)` or `toInt[lo..hi](x)` to narrow with a range check. A number
 from 0 to 255 written where a `Byte` is needed is one, and a list of them, such
 as `[0xe0, 1]` or `[]`, is `Bytes` where `Bytes` are needed.
 `toInt(x)` also accepts a floating-point value when it is integral and fits
-in `Int`. `toReal(x)` and `toF32(x)` explicitly convert numeric values to
+in `Int`. `toF64(x)` and `toF32(x)` explicitly convert numeric values to
 floating point, rounding to the target precision and rejecting overflow.
 
-`/` and `÷` on integers return `Real`. `quotient(a,b)` returns the integer
+`/` and `÷` on integers return `F64`. `quotient(a,b)` returns the integer
 quotient rounded toward zero. Division by zero, signed integer overflow
 and non-finite floating results fail. Arithmetic on `F32` stays in `F32`;
-mixing it with a typed `Int` or `Real` requires an explicit conversion. An
+mixing it with a typed `Int` or `F64` requires an explicit conversion. An
 unbound literal can take its `F32` type from the other operand or the result
 annotation, and `length(xs)` can take it from the other operand, so
-`sum(xs) ÷ length(xs)` works for `F32`. `Int` mixed with `Real` converts to binary64 and warns when the
+`sum(xs) ÷ length(xs)` works for `F32`. `Int` mixed with `F64` converts to binary64 and warns when the
 implicitly converted integer's magnitude exceeds 2⁵³.
 
 For entries using only executable native scalar types, `plan --rust` exports a standalone Rust kernel with
@@ -208,11 +210,11 @@ counts rows.
 ```text
 use std.stats (mean)
 
-deviations(xs) : Seq Real → Seq Real ← xs - mean(xs)
+deviations(xs) : Seq F64 → Seq F64 ← xs - mean(xs)
 ```
 
-`quantile(xs, p)` and `median(xs)` accept a `Seq` of `Int` or `Real` and return a
-`Real`. Between two items they interpolate linearly, like the default in NumPy and
+`quantile(xs, p)` and `median(xs)` accept a `Seq` of `Int` or `F64` and return a
+`F64`. Between two items they interpolate linearly, like the default in NumPy and
 R (type 7). An empty sequence, or `p` outside 0 to 1, fails with an index error.
 Tessera has no NaN or infinite values, so there is no special case for them.
 
@@ -414,7 +416,7 @@ for ordinary provider reads without changing their Tessera signatures.
 
 `Map K V` and `Set K` use the same hashable keys as `distinct`: `Int`, `Bool`,
 `Rune`, `String`, `Bytes`, and tuples, records, sequences and variants made of
-them. `Real` and `Option` cannot be keys. Parenthesize
+them. `F64` and `Option` cannot be keys. Parenthesize
 compound type arguments where needed, for example `Map (Int, String) (Seq Int)`.
 Maps and sets compare by contents, regardless of insertion order. Iteration
 follows insertion order: replacement keeps its position, and removal followed
@@ -459,7 +461,7 @@ insertion order.
 ### Scalar control flow
 
 ```tessera
-reciprocalOrZero(x) : Real → Real ← if x = 0 then 0.0 else 1.0 ÷ x
+reciprocalOrZero(x) : F64 → F64 ← if x = 0 then 0.0 else 1.0 ÷ x
 ```
 
 `if` requires a scalar `Bool`. Both arms must have a common scalar type,
@@ -495,7 +497,7 @@ main(k) : Int → Int ←
 `or` (`∨`, `||`) only when the left is false. Both operands must be scalar
 `Bool`. Comparisons bind tighter than `and`, which binds tighter than `or`.
 `a < b ≤ c` evaluates `b` once and skips `c` if `a < b` is false.
-An exactly representable integer literal can take `Real` from the other
+An exactly representable integer literal can take `F64` from the other
 comparison operand.
 
 These forms run in the CPU interpreter and, for native scalar types, in

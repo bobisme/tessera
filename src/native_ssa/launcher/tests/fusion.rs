@@ -53,7 +53,7 @@ pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, helper: O
             ],
         ),
         (
-            "main(x,k) : Vec Real n × Real → Real ← sum ((x * k) + k)\n",
+            "main(x,k) : Vec F64 n × F64 → F64 ← sum ((x * k) + k)\n",
             1,
             &[row("1e16 -1e16 1 1", "", 2, 0), row("-0 0", "", 2, 0)],
         ),

@@ -1,4 +1,4 @@
-block(x,wq,wk,wv,wo,gain,bias) : Array Real [b,t,m] × Array Real [m,h,d] × Array Real [m,h,d] × Array Real [m,h,d] × Array Real [h,d,m] × Vec Real m × Vec Real m → Array Real [b,t,m] ←
+block(x,wq,wk,wv,wo,gain,bias) : Array F64 [b,t,m] × Array F64 [m,h,d] × Array F64 [m,h,d] × Array F64 [m,h,d] × Array F64 [h,d,m] × Vec F64 m × Vec F64 m → Array F64 [b,t,m] ←
   q ← einsum[btm,mhd→bhtd](x,wq)
   k ← einsum[btm,mhd→bhtd](x,wk)
   v ← einsum[btm,mhd→bhtd](x,wv)

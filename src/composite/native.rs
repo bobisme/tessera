@@ -261,10 +261,10 @@ impl Program {
         }
         if op == Binary::Div {
             format!(
-                "{{let i={index};if {y}==0.0{{format!(\"division by zero at index {{i}}\")}}else{{\"non-finite real result\".to_string()}}}}"
+                "{{let i={index};if {y}==0.0{{format!(\"division by zero at index {{i}}\")}}else{{\"non-finite F64 result\".to_string()}}}}"
             )
         } else {
-            "\"non-finite real result\".to_string()".into()
+            "\"non-finite F64 result\".to_string()".into()
         }
     }
 
@@ -678,7 +678,7 @@ if use{src} {{for &x in v{src}.iter() {{
                         // Plain stderr keeps its shorter text.
                         Op::Sum if node.ty == Ty::Real => format!(
                             ".with_json_message({:?})",
-                            format!("{prefix}non-finite real result{suffix}")
+                            format!("{prefix}non-finite F64 result{suffix}")
                         ),
                         Op::Sum | Op::Stage(_) | Op::Product | Op::Abs => {
                             format!(".with_json_message_affixes({prefix:?},{suffix:?})")

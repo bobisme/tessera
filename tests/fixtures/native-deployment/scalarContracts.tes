@@ -1,9 +1,9 @@
 # Contracts on functions that return plain numbers, not Results.
-share(n) : Int → Real
+share(n) : Int → F64
   spec
     requires n < 8
     ensures result ≤ 3.0
-  ← toReal(quotient(12, n - 4))
+  ← toF64(quotient(12, n - 4))
 
 main(n) : Int → Int
   spec

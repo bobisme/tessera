@@ -11,7 +11,7 @@ const ITEMS: [(&str, &str, [&str; 3]); 17] = [
     ("ints", "Seq Int", ["[]", "[1]", "[2,3]"]),
     ("strings", "Seq String", ["[]", "[\"é\",\"\"]", "[\"b\"]"]),
     ("bools", "Seq Bool", ["[]", "[true]", "[false,true]"]),
-    ("reals", "Seq Real", ["[]", "[1.5]", "[-0.0,2.0]"]),
+    ("reals", "Seq F64", ["[]", "[1.5]", "[-0.0,2.0]"]),
     ("runes", "Seq Rune", ["[]", "[\"é\"]", "[\"a\",\"b\"]"]),
     ("deep", "Seq (Seq Int)", ["[]", "[[]]", "[[1],[2,3]]"]),
     (
@@ -32,7 +32,7 @@ const ITEMS: [(&str, &str, [&str; 3]); 17] = [
     // Equal rows whose bits differ.
     (
         "real-field",
-        "(Real, Int)",
+        "(F64, Int)",
         ["[0.0,1]", "[-0.0,1]", "[2.5,3]"],
     ),
     (
@@ -255,7 +255,7 @@ main(n) : Int → (Seq V, V, Bool) ←
     ),
     (
         "nested-argument",
-        "main(xs, m) : Seq (Seq (Int, Option String)) × Map Int (Map String Real) → (Seq (Seq (Int, Option String)), Map Int (Map String Real), Bool) ← (xs, m, m = c.mapFromEntries(c.mapEntries(m)))\n",
+        "main(xs, m) : Seq (Seq (Int, Option String)) × Map Int (Map String F64) → (Seq (Seq (Int, Option String)), Map Int (Map String F64), Bool) ← (xs, m, m = c.mapFromEntries(c.mapEntries(m)))\n",
         &[
             "[[],[]]",
             "[[[[1,null],[2,{\"some\":\"é\"}]],[]],[[1,[[\"a\",1.5]]],[2,[]],[1,[]]]]",

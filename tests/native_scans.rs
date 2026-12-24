@@ -27,7 +27,7 @@ type State = (&'static str, &'static str, &'static str, &'static str);
 
 const STATES: &[State] = &[
     ("bool", "Bool", "true", "s = (quotient(12, x) > 3)"),
-    ("f64", "F64", "0.5", "s / 2.0 + toReal(quotient(12, x))"),
+    ("f64", "F64", "0.5", "s / 2.0 + toF64(quotient(12, x))"),
     ("text", "String", "\"seed\"", "f\"{s}{quotient(12, x)},\""),
     ("words", "(Int, Int)", "(7, 8)", "(s.1, quotient(12, x))"),
     // The old state moves on, once or twice.

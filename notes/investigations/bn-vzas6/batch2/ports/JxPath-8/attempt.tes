@@ -3,7 +3,7 @@ use std.text as text
 
 ## What an XPath expression can evaluate to. None is a number that is NaN.
 ## A collection can hold collections, to any depth.
-pub type Value ← Number(Option Real) | Text(String) | Boolean(Bool) | Null | Collection(Seq Value)
+pub type Value ← Number(Option F64) | Text(String) | Boolean(Bool) | Null | Collection(Seq Value)
 
 pub greaterThan(left: Value, right: Value) → Bool ← compute(order ↦ order > 0, left, right)
 
@@ -20,14 +20,14 @@ compute(evaluateCompare: (Int → Bool), left: Value, right: Value) → Bool ←
     _ → false
 
 # True is 0 and false is 1, as in the original.
-doubleValue(value: Value) → Option Real ← match value
+doubleValue(value: Value) → Option F64 ← match value
   Number(number) → number
   Boolean(flag) → Some(if flag then 0.0 else 1.0)
   Text(string) → parseDouble(string)
   Null → Some(0.0)
   Collection(_) → None
 
-parseDouble(string: String) → Option Real ← match text.parseReal(text.trim(string))
+parseDouble(string: String) → Option F64 ← match text.parseF64(text.trim(string))
   _ if string = "" → Some(0.0)
   Ok(number) → Some(number)
   Err(_) → None

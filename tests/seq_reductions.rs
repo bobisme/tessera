@@ -91,7 +91,7 @@ fn sequences_match_vectors_and_native_code() {
 
         // And matches the array frontend, which runs different code.
         let mean = run(
-            "use std.stats (stddev)\n\nmain(xs) : Vec Real n → Real ← stddev(xs)\n",
+            "use std.stats (stddev)\n\nmain(xs) : Vec F64 n → F64 ← stddev(xs)\n",
             &reals.replace(',', ""),
         );
         let stddev = mean
@@ -105,9 +105,9 @@ fn sequences_match_vectors_and_native_code() {
 #[test]
 fn empty_and_failing_sequences_behave_like_vectors() {
     for (body, element, input, expected) in [
-        ("sum(xs)", "Real", "[[]]", "⟨result: 0⟩"),
+        ("sum(xs)", "F64", "[[]]", "⟨result: 0⟩"),
         ("product(xs)", "Int", "[[]]", "⟨result: 1⟩"),
-        ("sum(xs)", "Real", "[[-0.0]]", "⟨result: 0⟩"),
+        ("sum(xs)", "F64", "[[-0.0]]", "⟨result: 0⟩"),
         (
             "sum(xs)",
             "Int",
@@ -116,7 +116,7 @@ fn empty_and_failing_sequences_behave_like_vectors() {
         ),
         (
             "product(xs)",
-            "Real",
+            "F64",
             "[[1e200, 1e200]]",
             "product overflow at logical index 1",
         ),
@@ -124,7 +124,7 @@ fn empty_and_failing_sequences_behave_like_vectors() {
         let source = format!("main(xs) : Seq {element} → {element} ← {body}\n");
         assert_eq!(run(&source, input), expected, "{body} {input}");
     }
-    let mean = "use std.stats (mean)\n\nmain(xs) : Seq Real → Real ← mean(xs)\n";
+    let mean = "use std.stats (mean)\n\nmain(xs) : Seq F64 → F64 ← mean(xs)\n";
     assert_eq!(run(mean, "[[]]"), "division by zero");
     let add = "main(xs, ys) : Seq Int × Seq Int → Seq Int ← xs + ys\n";
     assert_eq!(run(add, "[[1, 2], [3, 4]]"), "⟨result: [4, 6]⟩");
@@ -137,7 +137,7 @@ fn empty_and_failing_sequences_behave_like_vectors() {
 #[test]
 fn wrong_elements_are_reported_at_the_callers_line() {
     let output = run(
-        "use std.stats as stats\n\naverage(xs) ← stats.mean(xs)\n\nmain(words) : Seq String → Real ←\n  average(words)\n",
+        "use std.stats as stats\n\naverage(xs) ← stats.mean(xs)\n\nmain(words) : Seq String → F64 ←\n  average(words)\n",
         "[[\"a\"]]",
     );
     assert!(
@@ -150,13 +150,13 @@ fn wrong_elements_are_reported_at_the_callers_line() {
 
 #[test]
 fn square_roots_of_numbers() {
-    let source = "main(x) : Real → Real ← sqrt(x)\n";
+    let source = "main(x) : F64 → F64 ← sqrt(x)\n";
     assert_eq!(run(source, "2"), "⟨result: 1.4142135623730951⟩");
     assert_eq!(run(source, "-1"), "sqrt of a negative number");
-    let output = run("main(n) : Int → Real ← sqrt(n)\n", "4");
+    let output = run("main(n) : Int → F64 ← sqrt(n)\n", "4");
     assert_eq!(
         output,
-        "main.tes:line 1: sqrt needs a Real or F32, got Int; use toReal"
+        "main.tes:line 1: sqrt needs an F64 or F32, got Int; use toF64"
     );
 }
 
@@ -165,8 +165,8 @@ fn square_roots_of_numbers() {
 #[test]
 fn statistics_refuse_a_matrix() {
     for function in ["mean", "variance", "stddev"] {
-        for element in ["Int", "Real", "F32"] {
-            let result = if element == "F32" { "F32" } else { "Real" };
+        for element in ["Int", "F64", "F32"] {
+            let result = if element == "F32" { "F32" } else { "F64" };
             for (shape, input) in [
                 (format!("Matrix {element} m n"), "[[1, 2, 3], [4, 5, 6]]"),
                 (format!("Matrix {element} 2 3"), "[[1, 2, 3], [4, 5, 6]]"),
@@ -206,9 +206,9 @@ fn statistics_of_every_number_type() {
         ("mean", "F32", "F32"),
         ("variance", "F32", "F32"),
         ("stddev", "F32", "F32"),
-        ("mean", "Int", "Real"),
-        ("variance", "Int", "Real"),
-        ("variance", "Real", "Real"),
+        ("mean", "Int", "F64"),
+        ("variance", "Int", "F64"),
+        ("variance", "F64", "F64"),
     ] {
         let program =
             |entry| format!("use std.stats ({function})\n\n{entry} → {result} ← {function}(x)\n");
@@ -250,29 +250,29 @@ fn a_length_divides_an_f32_and_another_int_does_not() {
     }
 }
 
-/// An Int array widens beside Real as an Int sequence does, if the shapes fit.
+/// An Int array widens beside F64 as an Int sequence does, if the shapes fit.
 #[test]
 fn arrays_of_int_and_real_combine() {
     for (types, input, expected) in [
         (
-            "Vec Int n × Vec Real n × String → Vec Real n",
+            "Vec Int n × Vec F64 n × String → Vec F64 n",
             "[[1, 2], [0.5, 4], \"s\"]",
             "⟨result: [1.5, 6]⟩",
         ),
         (
-            "Matrix Int a b × Vec Real b × String → Matrix Real a b",
+            "Matrix Int a b × Vec F64 b × String → Matrix F64 a b",
             "[[[1, 2], [3, 4]], [0.5, 1], \"s\"]",
             "⟨result: [[1.5, 3], [3.5, 5]]⟩",
         ),
         (
-            "Vec Int n × Real × String → Vec Real n",
+            "Vec Int n × F64 × String → Vec F64 n",
             "[[1, 2], 0.5, \"s\"]",
             "⟨result: [1.5, 2.5]⟩",
         ),
         (
-            "Vec Int 3 × Vec Real 2 × String → Vec Real 3",
+            "Vec Int 3 × Vec F64 2 × String → Vec F64 3",
             "[[1, 2, 3], [0.5, 1], \"s\"]",
-            "main.tes:line 1: add cannot combine Vec Int 3 and Vec Real 2",
+            "main.tes:line 1: add cannot combine Vec Int 3 and Vec F64 2",
         ),
     ] {
         let source = format!("main(x, y, s) : {types} ← x + y\n");

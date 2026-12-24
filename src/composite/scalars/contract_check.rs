@@ -348,7 +348,7 @@ fn shown(value: &Scalar) -> String {
     }
 }
 
-/// Fixed example values. Reals are finite: a program's input cannot be NaN or
+/// Fixed example values. F64 values are finite: a program's input cannot be NaN or
 /// infinite.
 fn samples(kind: &Kind, literals: &[Scalar]) -> Option<Samples> {
     let mut exhaustive = false;

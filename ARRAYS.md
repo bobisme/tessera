@@ -92,7 +92,7 @@ In the same way, `std.stats.mean` takes a vector and refuses a matrix; use
 ```tessera
 use std.stats (mean)
 
-pub main(x) : Matrix Real m n → Vec Real m ← x → mapRows(mean)
+pub main(x) : Matrix F64 m n → Vec F64 m ← x → mapRows(mean)
 ```
 
 ```sh
@@ -129,8 +129,8 @@ payload-budgeted execution and CUDA are not supported for these operations.
 The signature determines rank at compile time. `Array Int [b,m,n]` has three
 axes, `Matrix Int m n` abbreviates rank two, and `Vec Int n` has one axis.
 Inputs can also use `UInt8` or `Int[lo..hi]` and produce `Int` results.
-Use `Real` throughout a signature for finite double-precision arrays.
-`F64` aliases `Real`. `F32` selects single precision for a smaller set of
+Use `F64` throughout a signature for finite double-precision arrays.
+`F32` selects single precision for a smaller set of
 operations. See [precision and optional GPU targets](GPU.md).
 Use `_` for any extent in an output annotation. All axes are zero-based.
 
@@ -197,7 +197,7 @@ Other product equations can use that binding; an unresolved product is
 rejected as ambiguous. Reshape uses the logical element count when its
 input is a slice, with or without `compact`.
 
-## Real arrays and contractions
+## F64 arrays and contractions
 
 [`batched-symbolic.tes`](examples/batched-symbolic.tes) is the shape-polymorphic
 version of the two-block F32 training graph. It accepts flat token, label,
@@ -227,7 +227,7 @@ Each query has `d` features. The result contains one dot product for each
 query–key pair in the same batch.
 
 ```tessera
-scores(query, key) : Array Real [b,q,d] × Array Real [b,k,d] → Array Real [b,q,k] ← einsum[bqd,bkd→bqk](query, key)
+scores(query, key) : Array F64 [b,q,d] × Array F64 [b,k,d] → Array F64 [b,q,k] ← einsum[bqd,bkd→bqk](query, key)
 ```
 
 ```sh
@@ -254,7 +254,7 @@ scalar. Both integer and real arrays support these forms:
 Reduction axes run in first-appearance order from outermost to innermost,
 with increasing indices and a zero initial accumulator. With no reduction
 the term is returned directly, preserving signed zero. Empty sums give zero.
-Real arithmetic uses `f64` with separate multiplication and addition, without
+F64 arithmetic uses `f64` with separate multiplication and addition, without
 reassociation. Non-finite inputs and arithmetic results fail. Dense matrix
 products can check for non-finite values after accumulation because further
 additions cannot restore a finite result. Underflow follows IEEE rounding.
@@ -296,7 +296,7 @@ echo '1 2 3 4 0 0 0 0 0 0 0 0 1 0 0 1 1 0 0 1 2 3 4 5' |
   cargo run -q -- inspect examples/self-attention.tes --dims b=1,t=2,m=2,h=2,d=1
 ```
 
-`attention(q,k,v)` accepts Real arrays with matching leading axes and final
+`attention(q,k,v)` accepts F64 arrays with matching leading axes and final
 dimensions `[queries,depth]`, `[keys,depth]`, `[keys,width]`. The result
 ends in `[queries,width]`. Depth and key count must be positive. Each query
 computes dot products with the keys, divides by `√depth`, applies softmax
@@ -306,7 +306,7 @@ of each sum. Both enforce the array size limit on the logical score matrix.
 The operation is unmasked and has no dropout. Projection weights are supplied
 by the caller. See also the [standalone attention example](examples/attention.tes).
 
-Real arrays support finite scalar literals, including `-0.5` and `1e-5`,
+F64 arrays support finite scalar literals, including `-0.5` and `1e-5`,
 with broadcast `+`, `-`, `×` and `/`. Division by zero, negative square
 roots and non-finite results fail.
 
@@ -329,7 +329,7 @@ Run `mise x lean@4.36.0 -- cargo test --test attention -- --include-ignored`.
 
 ## Reverse-mode differentiation
 
-`grad(loss,w)` returns the gradient of a scalar `Real` or `F32` objective
+`grad(loss,w)` returns the gradient of a scalar `F64` or `F32` objective
 with respect to an entry input of the same precision. Its shape is the
 shape of `w`. See the [character model](GPU.md#character-level-language-model)
 for F32 embedding, causal attention and cross-entropy examples. In the
@@ -337,7 +337,7 @@ for F32 embedding, causal attention and cross-entropy examples. In the
 observation and `w` contains one weight per feature:
 
 ```tessera
-fit(x,w,y) : Matrix Real n d × Vec Real d × Vec Real n → ⟨loss: Real ∥ gradient: Vec Real d ∥ next: Vec Real d⟩ ←
+fit(x,w,y) : Matrix F64 n d × Vec F64 d × Vec F64 n → ⟨loss: F64 ∥ gradient: Vec F64 d ∥ next: Vec F64 d⟩ ←
   error ← einsum[ij,j→i](x,w) - y
   loss ← sum (error²)
   dw ← grad(loss,w)
@@ -544,7 +544,7 @@ unselected leaves, retaining their nesting and omitting empty branches;
 pass `ArrayRecord::Record(vec![])` when there are no batch leaves. A tie
 contributes one gradient, weight and pair of moments at the earliest
 schema path, even if the request names a later member. The order is
-available in `request.optimizer_slots()`. Use `adamw_real` for `Real`
+available in `request.optimizer_slots()`. Use `adamw_real` for `F64`
 (`f64`) programs or `adamw_f32_views` / `adamw_real_views` to initialize
 from checked owning views supplied in entry argument order. The gradient
 request also accepts views in that order via `run_f32_views` or

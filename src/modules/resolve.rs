@@ -270,8 +270,11 @@ impl Resolved {
                 location(&self.module.file, &b.site)
             )),
             None => Err(format!(
-                "no export '{name}' in {}",
-                self.module.file.display()
+                "no export '{name}' in {}{}",
+                self.module.file.display(),
+                super::renames::hint(name)
+                    .filter(|_| self.package_root == stdlib::root())
+                    .unwrap_or_default()
             )),
         }
     }
@@ -839,6 +842,7 @@ impl Project {
             let name = &site.text;
             let hint = stdlib::exporter(name)
                 .map(|module| format!("; import it with 'use {module} ({name})'"))
+                .or_else(|| super::renames::hint(name))
                 .or_else(|| {
                     let lambda = resolved.module.long_argument(&site)?;
                     Some(format!(

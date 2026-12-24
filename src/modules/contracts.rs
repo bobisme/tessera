@@ -453,7 +453,7 @@ impl Definition {
             ["Vec", "Int", n] if n.parse::<usize>().is_ok() => {
                 Some(format!("ensures result length = {n}"))
             }
-            [kind @ ("Int" | "Real")] => {
+            [kind @ ("Int" | "F64")] => {
                 let graph = declared(&header)?;
                 let expected = if *kind == "Int" { Ty::Int } else { Ty::Real };
                 if !matches!(graph.outputs.as_slice(), [(name, id)] if name == "result" && graph.ty(*id) == expected)

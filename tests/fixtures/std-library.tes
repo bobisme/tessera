@@ -87,12 +87,12 @@ test "bases"
   assert text.formatIntBase(35, 36) = "z"
 
 test "reals"
-  assert text.parseReal(".5") = Ok(0.5)
-  assert text.parseReal("5.") = Ok(5.0)
-  assert text.parseReal("-5.e1") = Ok(-50.0)
-  assert text.parseReal(".") = Err(⟨offset: 1 ∥ code: text.ExpectedDigit⟩)
-  assert text.parseReal("5..") = Err(⟨offset: 2 ∥ code: text.ExpectedEnd⟩)
-  assert text.parseReal("+.e1") = Err(⟨offset: 2 ∥ code: text.ExpectedDigit⟩)
+  assert text.parseF64(".5") = Ok(0.5)
+  assert text.parseF64("5.") = Ok(5.0)
+  assert text.parseF64("-5.e1") = Ok(-50.0)
+  assert text.parseF64(".") = Err(⟨offset: 1 ∥ code: text.ExpectedDigit⟩)
+  assert text.parseF64("5..") = Err(⟨offset: 2 ∥ code: text.ExpectedEnd⟩)
+  assert text.parseF64("+.e1") = Err(⟨offset: 2 ∥ code: text.ExpectedDigit⟩)
 
 test "regex"
   assert regex.matches("a.b/c", f"^{regex.escape("a.b/c")}$")
@@ -231,8 +231,8 @@ test "trimWhere and json"
 test "angles and remainders"
   assertNear(math.toRadians(180.0), math.pi(), 0.0, 0.000000000000001)
   assertNear(math.toDegrees(math.pi()), 180.0, 0.0, 0.000000000000001)
-  assert math.remainderReal(-90.0, 360.0) = -90.0 and math.moduloReal(-90.0, 360.0) = 270.0 and math.moduloReal(725.5, 360.0) = 5.5
-  expectFailure(Arithmetic, () ↦ math.remainderReal(1.0, 0.0))
+  assert math.remainderF64(-90.0, 360.0) = -90.0 and math.moduloF64(-90.0, 360.0) = 270.0 and math.moduloF64(725.5, 360.0) = 5.5
+  expectFailure(Arithmetic, () ↦ math.remainderF64(1.0, 0.0))
 
 test "valid addresses"
   assert url.encodePath("/a b/é+c:d@e%") = "/a%20b/%C3%A9+c:d@e%25"

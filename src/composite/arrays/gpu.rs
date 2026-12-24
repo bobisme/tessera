@@ -99,7 +99,7 @@ impl Plan {
             return Err("structured outputs require --target cpu".into());
         }
         if !self.inputs[0].real {
-            return Err("GPU requires F32 or Real arrays".into());
+            return Err("GPU requires F32 or F64 arrays".into());
         }
         if self.steps.iter().any(|s| matches!(s.op, Grad(_)))
             && (self.inputs[0].single

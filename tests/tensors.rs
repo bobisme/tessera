@@ -20,10 +20,10 @@ fn ordered_laws() {
     let result = Command::new("lean").arg(mutant).output().unwrap();
     assert!(!result.status.success() && String::from_utf8_lossy(&result.stdout).contains("error:"));
 }
-const MULTI: &str = "f : Array Real [2,3,4] × Array Real [4,3,2] → Matrix Real 2 2\nf(a,b) ← einsum[ijk,kjl→li](a,b)";
-const VIEW: &str = "f : Matrix Real m n → Vec Real m\nf(x) ← einsum[ji→i](x → transpose)";
-const OUTER: &str = "f : Vec Real m × Vec Real n → Matrix Real m n\nf(x,y) ← einsum[i,j→ij](x,y)";
-const BIAS: &str = "f : Matrix Real m n × Vec Real n → Vec Real m\nf(x,y) ← (x + y)² → sumAxis 1";
+const MULTI: &str = "f : Array F64 [2,3,4] × Array F64 [4,3,2] → Matrix F64 2 2\nf(a,b) ← einsum[ijk,kjl→li](a,b)";
+const VIEW: &str = "f : Matrix F64 m n → Vec F64 m\nf(x) ← einsum[ji→i](x → transpose)";
+const OUTER: &str = "f : Vec F64 m × Vec F64 n → Matrix F64 m n\nf(x,y) ← einsum[i,j→ij](x,y)";
+const BIAS: &str = "f : Matrix F64 m n × Vec F64 n → Vec F64 m\nf(x,y) ← (x + y)² → sumAxis 1";
 
 fn compare(src: &str, x: &[f64], dims: &str, expected: &str) {
     let p = parse_typed(src).unwrap();
@@ -41,13 +41,13 @@ fn examples() {
     compare(MM, &[1e16, 1., -1e16, 1., 1., 1.], "m=1,n=1", "[[0]]");
     compare(SCORES, &[], "b=1,q=2,k=1,d=0", "[[[0], [0]]]");
     compare(
-        "f : Vec Real n → Real\nf(x) ← sum x",
+        "f : Vec F64 n → F64\nf(x) ← sum x",
         &[0.5, 1.25],
         "",
         "1.75",
     );
     compare(
-        "f : Matrix Real 2 2 → Vec Real 4\nf(x) ← x → transpose → abs → reshape [4]",
+        "f : Matrix F64 2 2 → Vec F64 4\nf(x) ← x → transpose → abs → reshape [4]",
         &[-1.5, 2., -3., 4.],
         "",
         "[1.5, 3, 2, 4]",
@@ -129,8 +129,8 @@ fn errors() {
         MM.replace("→ij", "→ii"),
         MM.replace("→ij", "→il"),
         MM.replace("ik,", "i,"),
-        MM.replacen("Real", "Int", 1),
-        TRACE.replace("→ Real", "→ Int"),
+        MM.replacen("F64", "Int", 1),
+        TRACE.replace("→ F64", "→ Int"),
         TRACE.replace("n n", "n m"),
     ] {
         assert!(parse_typed(&src).is_err(), "{src}");

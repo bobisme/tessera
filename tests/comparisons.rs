@@ -132,7 +132,7 @@ fn products_compare_structurally_and_tuple_order_is_lexicographic() {
 
 #[test]
 fn stable_sort_uses_explicit_keys_and_distinct_uses_typed_key_identity() {
-    for precision in ["Real", "F32"] {
+    for precision in ["F64", "F32"] {
         let program =
             format!("f : Seq Int × Vec {precision} _ → Seq Int\nf(xs, keys) ← sortBy(keys, xs)");
         assert_eq!(
@@ -167,7 +167,7 @@ fn stable_sort_uses_explicit_keys_and_distinct_uses_typed_key_identity() {
 
 #[test]
 fn unsupported_key_kinds_are_rejected_without_evaluating() {
-    for kind in ["Real", "F32", "(Int, F32)", "⟨part: Real⟩", "Seq Real"] {
+    for kind in ["F64", "F32", "(Int, F32)", "⟨part: F64⟩", "Seq F64"] {
         let src = format!("f : Seq ({kind}) → Seq ({kind})\nf(xs) ← distinct(xs)");
         assert!(
             describe(&src).unwrap_err().contains("not a hashable key"),

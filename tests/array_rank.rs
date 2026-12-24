@@ -134,7 +134,7 @@ fn map_rows_runs_imported_mean_and_does_not_call_it_on_zero_rows() {
     let bad = dir.path().join("bad.tes");
     let text = std::fs::read_to_string(source)
         .unwrap()
-        .replace("Vec Real m", "Real")
+        .replace("Vec F64 m", "F64")
         .replace("x → mapRows(mean)", "mean(x)");
     std::fs::write(&bad, text).unwrap();
     let error = cli(&["type", bad.to_str().unwrap()], "");
@@ -159,8 +159,8 @@ fn map_rows_stacks_strided_rows_and_preserves_empty_result_axes() {
         "⟨result: [[1, 16], [4, 25], [9, 36]]⟩"
     );
     let program = Program::parse(
-        "f : Matrix Real m n → Matrix Real m n\n\
-         identity : Vec Real width → Vec Real width\n\
+        "f : Matrix F64 m n → Matrix F64 m n\n\
+         identity : Vec F64 width → Vec F64 width\n\
          identity(x) ← x\n\
          f(x) ← mapRows(identity,x)",
     )
@@ -169,7 +169,7 @@ fn map_rows_stacks_strided_rows_and_preserves_empty_result_axes() {
         program
             .inspect_real(&[], "m=0,n=3")
             .unwrap()
-            .contains("Real[0, 3] = []")
+            .contains("F64[0, 3] = []")
     );
 }
 
@@ -179,8 +179,8 @@ fn partial_map_callbacks_keep_shape_checks_inside_the_loop() {
     let path = dir.path().join("partial.tes");
     std::fs::write(
         &path,
-        "row(c,x) : Vec Real 2 × Vec Real n → Vec Real n ← x
-pub main(x,y) : Matrix Real m 3 × Vec Real k → ⟨seen: Matrix Real m 3 ∥ keep: Vec Real k⟩ ←
+        "row(c,x) : Vec F64 2 × Vec F64 n → Vec F64 n ← x
+pub main(x,y) : Matrix F64 m 3 × Vec F64 k → ⟨seen: Matrix F64 m 3 ∥ keep: Vec F64 k⟩ ←
   seen ← x → mapRows(row(y))
   ⟨seen: seen ∥ keep: y⟩",
     )
@@ -398,7 +398,7 @@ fn broadcasting_uses_runtime_singletons_and_reports_incompatible_axes() {
 #[test]
 fn zero_broadcast_and_whole_value_rank_checks() {
     let program =
-        Program::parse("f : Matrix Real 0 3 × Matrix Real 1 3 → Matrix Real 0 3\nf(x,y) ← x+y")
+        Program::parse("f : Matrix F64 0 3 × Matrix F64 1 3 → Matrix F64 0 3\nf(x,y) ← x+y")
             .unwrap();
     let outputs = program.real_outputs(&[1., 2., 3.], "").unwrap();
     assert_eq!(outputs[0].shape, [0, 3]);
@@ -409,7 +409,7 @@ fn zero_broadcast_and_whole_value_rank_checks() {
     assert_eq!(program.run_dims(&[1, 2, 3], "").unwrap(), "⟨result: []⟩");
     for (source, expected) in [
         (
-            "f : Array Real [2,3,1,1] × Array Real [3,2,1,1] → Array Real [2,3,1,1]\nf(x,y) ← x@y",
+            "f : Array F64 [2,3,1,1] × Array F64 [3,2,1,1] → Array F64 [2,3,1,1]\nf(x,y) ← x@y",
             "equal batch and inner dimensions",
         ),
         (
@@ -417,7 +417,7 @@ fn zero_broadcast_and_whole_value_rank_checks() {
             "map requires a vector",
         ),
         (
-            "f : Vec Real 3 → Vec Real 3\nf(x) ← mapRows(sum,x)",
+            "f : Vec F64 3 → Vec F64 3\nf(x) ← mapRows(sum,x)",
             "mapRows requires a matrix",
         ),
     ] {

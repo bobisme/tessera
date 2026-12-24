@@ -72,7 +72,7 @@ fn heterogeneous_leaf_types_do_not_imply_implicit_numeric_conversion() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("cannot mix typed F32 with Real; use an explicit numeric conversion"),
+        stderr.contains("cannot mix typed F32 with F64; use an explicit numeric conversion"),
         "{stderr}"
     );
 }

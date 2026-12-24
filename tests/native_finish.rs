@@ -143,7 +143,7 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
     let fallible = package.source("fallible.tes", FALLIBLE);
     let exponent = package.source(
         "exponent.tes",
-        "main(xs) : Vec Real n → Vec Real n ← exp xs\n",
+        "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n",
     );
     let entropy = package.source("entropy.tes", ENTROPY);
     let words = Path::new(ROOT).join("examples/std-word-count.tes");

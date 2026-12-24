@@ -90,8 +90,8 @@ f(x) ← grad(sum project(x,x), x)";
         "⟨result: [[7, 11], [9, 13]]⟩"
     );
 
-    let source = "f : Vec Real 2 × Vec Real 2 → Vec Real 2
-first : Vec Real n × Vec Real n → Vec Real n
+    let source = "f : Vec F64 2 × Vec F64 2 → Vec F64 2
+first : Vec F64 n × Vec F64 n → Vec F64 n
 first(x,y) ← x
 f(a,b) ← first(
     a / 0,
@@ -124,9 +124,9 @@ fn validates_rank_kind_arity_rigid_dimensions_and_lexical_scope() {
             "argument x expects Matrix F32 m k, got F32",
         ),
         (
-            PROJECT.replace("F32", "Real"),
+            PROJECT.replace("F32", "F64"),
             "f(w,x) ← project(w,x)",
-            "argument w expects Matrix Real",
+            "argument w expects Matrix F64",
         ),
         (
             PROJECT.to_owned(),
@@ -265,7 +265,7 @@ fn sharing_uses_resolved_definitions_and_ordered_argument_slots() {
     for (file, op) in [("left.tes", "-"), ("right.tes", "+")] {
         std::fs::write(
             root.join(file),
-            format!("pub mix(a,b) : Vec Real n × Vec Real n → Vec Real n ← a {op} b\n"),
+            format!("pub mix(a,b) : Vec F64 n × Vec F64 n → Vec F64 n ← a {op} b\n"),
         )
         .unwrap();
     }
@@ -274,7 +274,7 @@ fn sharing_uses_resolved_definitions_and_ordered_argument_slots() {
         "use left as l
 use left (mix as again)
 use right as r
-pub main(x,y) : Vec Real 1 × Vec Real 1 → ⟨a: Vec Real 1 ∥ b: Vec Real 1 ∥ c: Vec Real 1 ∥ d: Vec Real 1⟩ ←
+pub main(x,y) : Vec F64 1 × Vec F64 1 → ⟨a: Vec F64 1 ∥ b: Vec F64 1 ∥ c: Vec F64 1 ∥ d: Vec F64 1⟩ ←
   ⟨a: l.mix(x,y) ∥ b: again(x,y) ∥ c: r.mix(x,y) ∥ d: l.mix(y,x)⟩\n",
     ).unwrap();
     let output = cli(root, &["plan", "app.tes"], "");
@@ -326,13 +326,13 @@ f(x) ←
         assert_eq!(failure.call.unwrap().line, 7);
     }
 
-    let source = "f : Vec Real 1 → Vec Real 1
-root : Vec Real n → Vec Real n
+    let source = "f : Vec F64 1 → Vec F64 1
+root : Vec F64 n → Vec F64 n
 root(x) ← x → sqrt
 f(x) ← grad(sum (root(x) + root(x)),x)";
     let helper = parse_typed(source).unwrap();
     let inline =
-        parse_typed("f : Vec Real 1 → Vec Real 1\nf(x) ← grad(sum ((x → sqrt) + (x → sqrt)),x)")
+        parse_typed("f : Vec F64 1 → Vec F64 1\nf(x) ← grad(sum ((x → sqrt) + (x → sqrt)),x)")
             .unwrap();
     assert!(helper.explain().contains("CPU forward shares call 1"));
     for failure in [
@@ -350,8 +350,8 @@ f(x) ← grad(sum (root(x) + root(x)),x)";
 #[test]
 fn guarded_and_reverse_call_bodies_are_not_reused() {
     let helper = parse_typed(
-        "f : Matrix Real m 2 → Vec Real 6
-fixed : Vec Real 6 → Vec Real 6
+        "f : Matrix F64 m 2 → Vec F64 6
+fixed : Vec F64 6 → Vec F64 6
 fixed(x) ← x²
 f(x) ←
   flat ← x → flatten
@@ -366,8 +366,8 @@ f(x) ←
     assert!(failure.contains("6 conflicts with 2"), "{failure}");
 
     let helper = parse_typed(
-        "f : Vec Real n → Vec Real n
-derivative : Vec Real n → Vec Real n
+        "f : Vec F64 n → Vec F64 n
+derivative : Vec F64 n → Vec F64 n
 derivative(x) ← grad(sum (x²),x)
 f(x) ← derivative(x) + derivative(x)",
     )
@@ -379,8 +379,8 @@ f(x) ← derivative(x) + derivative(x)",
 #[test]
 fn shared_forward_values_keep_reverse_rounding() {
     let helper = parse_typed(
-        "f : Vec Real 1 → Vec Real 1
-scale : Vec Real n → Vec Real n
+        "f : Vec F64 1 → Vec F64 1
+scale : Vec F64 n → Vec F64 n
 scale(x) ← x × 0.1
 f(x) ← grad(sum (scale(x) × 5 + scale(x)),x)",
     )

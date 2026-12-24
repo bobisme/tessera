@@ -169,7 +169,7 @@ The variance uses two-pass squared deviations and can still fail if an
 intermediate result overflows.
 
 In the integer-vector frontend, `mean` and `variance` start with a checked
-`Int` sum, then return `Real` (F64). Use a `Vec Real n`, `Vec F64 n` or
+`Int` sum, then return `F64`. Use a `Vec F64 n` or
 `Vec F32 n` entry signature for floating-point inputs and all three
 statistics, including `stddev`. The reductions, arithmetic and square
 root use the precision selected by that signature. The rank-aware

@@ -204,7 +204,7 @@ fn reverse_kernels_match_the_oracle_on_values_and_failures() {
     let mut outcomes = [0; 2];
     let mut backward = 0;
     for &case in REVERSE {
-        let real = source(case, "Real");
+        let real = source(case, "F64");
         // The language has no F32 form of these.
         let single = (!["softmax 0", "layerNorm 0", "attention", "exp"]
             .iter()
@@ -255,7 +255,7 @@ fn storage_verifier_rejects_corrupted_tape_reads_and_gradient_writes() {
     // Stores into a loan, unproven loads, repeated adjoints, loaned adjoints.
     let mut rejected = [0; 4];
     for &case in REVERSE {
-        let source = source(case, "Real");
+        let source = source(case, "F64");
         let program = Program::parse(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
         let entry = program.native_array(None).unwrap();
         gradient::verify_kernels(&entry.module, &entry.storage).unwrap();
@@ -335,7 +335,7 @@ fn storage_verifier_rejects_corrupted_tape_reads_and_gradient_writes() {
 #[test]
 fn reverse_kernels_retain_only_the_primals_their_rules_read() {
     let retained = |body: &str| {
-        let source = source((body, 'x'), "Real");
+        let source = source((body, 'x'), "F64");
         let program = Program::parse(&source).unwrap();
         let entry = program.native_array(None).unwrap();
         let mut result = None;

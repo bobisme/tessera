@@ -606,7 +606,7 @@ fn linkers(packaged: &Packaged, backend: &str, path: &Path) {
     }
     fs::write(
         root.join("exponent.tes"),
-        "main(xs) : Vec Real n → Vec Real n ← exp xs\n",
+        "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n",
     )
     .unwrap();
     let task = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tasks");
@@ -803,7 +803,7 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
     bytes::older_package(packaged.root(), backend, path, "array-maps", &programs);
     let entropy = "f(x, t) : Matrix F32 m n × Vec F32 m → Vec F32 m ← crossEntropy(x, t)\n";
     let causal = "f(x) : Matrix F32 n n → Matrix F32 n n ← causalSoftmax(x)\n";
-    let wide = "f(x) : Matrix Real m n → Matrix Real m n ← x → softmax 1\n";
+    let wide = "f(x) : Matrix F64 m n → Matrix F64 m n ← x → softmax 1\n";
     let refused = "does not advertise F32 softmax and cross entropy";
     let programs = [
         ("entropy", entropy, "", refused),

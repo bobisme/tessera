@@ -229,8 +229,8 @@ module exposes the same distributions through the scalar interpreter:
 | `split(key, count)` | Return `Seq Key` with labels `0` through `count − 1`. Accepts `0..=1000000`. |
 | `uniformInt(key, lower, upper)` | Draw an `Int` in `[lower, upper)` at index zero. |
 | `uniformIntAt(key, lower, upper, index)` | Draw from the same integer distribution at a nonnegative logical `Int` index. |
-| `uniformReal(key)` | Draw a binary64 `Real` in `[0, 1)` at index zero. |
-| `uniformRealAt(key, index)` | Draw from the same unit distribution at a nonnegative logical `Int` index. |
+| `uniformF64(key)` | Draw an `F64` in `[0, 1)` at index zero. |
+| `uniformF64At(key, index)` | Draw from the same unit distribution at a nonnegative logical `Int` index. |
 | `saveKey(key)`, `restoreKey(json)` | Encode a `Key` to versioned JSON text or restore it. Unknown generator versions fail. |
 
 For example:
@@ -368,7 +368,7 @@ Their irreducible operations are:
 | `sum` | Vector or rank-aware array → scalar of the element type, folded in logical order | Empty sum is zero; integer overflow or a nonfinite sum fails. GPU support depends on the whole graph. |
 | `length` | Vector → `Int` in the integer-vector frontend, or a scalar of the element type in the rank-aware frontend | Empty length is zero. The rank-aware size limit keeps the conversion exact even in `F32`. Rank-aware lowering is CPU-only. |
 | `sqrt` | Floating-point scalar or array → same shape and precision | Negative inputs fail. GPU support depends on the whole graph. |
-| Arithmetic | Numeric scalars and arrays; scalar broadcast for statistics | Checked `Int`, finite `Real` or `F32`. Integer-vector division returns `Real`; rank-aware floating-point division preserves precision. Division by zero fails. |
+| Arithmetic | Numeric scalars and arrays; scalar broadcast for statistics | Checked `Int`, finite `F64` or `F32`. Integer-vector division returns `F64`; rank-aware floating-point division preserves precision. Division by zero fails. |
 
 These primitives are deterministic given their inputs and require no
 simulation provider. The
@@ -382,8 +382,7 @@ for the floating-point entry signature.
 ### Linear algebra and neural networks
 
 `std.linalg` and `std.nn` expose typed, pure matrix wrappers. Dimensions
-are inferred at each call; repeated dimensions must agree. `F64` is
-`Real`. Each function preserves its declared precision, including the
+are inferred at each call; repeated dimensions must agree. Each function preserves its declared precision, including the
 reverse pass for a caller's `grad`.
 
 | Export | Matrix shapes and calculation | Checked failures |

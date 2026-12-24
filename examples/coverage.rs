@@ -27,7 +27,7 @@ fn main() -> Result<(), String> {
         );
     }
     let scalar = Program::parse(
-        "reciprocalOrZero : Real → Real\nreciprocalOrZero(x) ← if x = 0 then 0.0 else 1.0 ÷ x",
+        "reciprocalOrZero : F64 → F64\nreciprocalOrZero(x) ← if x = 0 then 0.0 else 1.0 ÷ x",
     )?;
     let mut coverage = ScalarCoverage::new(&scalar, grants, Classification::Public)?;
     for input in ["0", "2"] {

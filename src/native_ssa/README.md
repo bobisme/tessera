@@ -220,7 +220,7 @@ allows pure or read-only entries with scalar results; it does not admit user
 type refinements, writable buffers or new storage/lifetime contracts.
 
 The linked-plan boundary currently accepts pure entries over already-admitted,
-unrefined `Int`, `Bool`, `F32`, and `Real` parameters with one scalar result.
+unrefined `Int`, `Bool`, `F32`, and `F64` parameters with one scalar result.
 It lowers checked arithmetic, scalar comparisons, and lazy regions in source
 order. Unsupported typed steps refuse before the consumer runs, even if they
 appear inside a dead region. Launcher admission and metering are outside this
@@ -503,7 +503,7 @@ any number type, and elementwise `+ - × ÷` on sequences and rank-one arrays of
 one number type. Two arrays need the same fixed length, or one that `lengths.rs`
 traces to the same place, such as a name in the signature of the entry. There the
 program compares the lengths once before the loop, and a difference is reported
-as an internal error of the compiler. An Int sequence does not mix with a Real one. Local closures are
+as an internal error of the compiler. An Int sequence does not mix with an F64 one. Local closures are
 inlined, so they may capture borrowed storage. A rank-one Int array is an
 Int span, and an array of another element has the storage of the `Seq` of that
 element. Fixed extents are checked at run time where the interpreter checks
@@ -679,19 +679,19 @@ additive identity without reading either operand. The complete matrix
 stage precedes any following reduction. Authored axis swaps materialize a
 canonical buffer; raw noncanonical views still refuse at ABI admission.
 
-Real `exp` over a dense operand writes a private output in row-major
+F64 `exp` over a dense operand writes a private output in row-major
 logical order and reports the first non-finite lane; the rank-zero form
 uses lane 0. As with arithmetic stages, a failure publishes nothing and
 stops any later stage. Fusion treats `exp` as a region barrier. `sqrt` works
 the same way at either width.
 
-`einsum`, `layerNorm`, `softmax`, `causalSoftmax`, `crossEntropy`, Real
+`einsum`, `layerNorm`, `softmax`, `causalSoftmax`, `crossEntropy`, F64
 `attention`, and reverse passes use
 one kernel form: read-only operands, private zeroed buffers, then `i64`
 extents. The kernel derives its strides from the extents and checks every
 buffer length against them. `checked.sqrt` is the correctly rounded square
 root at either width, `checked.hypot` calls the C library function that `f64::hypot`
-binds, and `sign.bit` separates the two signed zeros; Real `layerNorm`
+binds, and `sign.bit` separates the two signed zeros; F64 `layerNorm`
 needs all three. F32 `layerNorm` follows the interpreter's own binary32
 formula and needs only the root. Fusion treats each of these stages as a region barrier.
 
@@ -713,7 +713,7 @@ algorithm stock Rust does, up to a constant factor:
   replaces it if `k` is at most a thirty-second of the length. A longer
   prefix sorts everything in a second spare buffer and copies its part.
 
-Real cells are `f64`, an integer operand is converted first, and sums start
+F64 cells are `f64`, an integer operand is converted first, and sums start
 at -0 as the reference does. Fusion treats each of these stages as a region
 barrier. Top-level contract clauses are not lowered to SSA: they are
 entry-boundary checks in the packaged launcher, evaluated by the same

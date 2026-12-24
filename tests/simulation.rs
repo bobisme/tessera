@@ -302,7 +302,7 @@ fn entry_budgets_stop_before_dispatch_and_pure_work_consumes_fuel() {
 
     let linked = Linked::standalone(
         Path::new("pure.tes"),
-        "main : Int → Real\nmain(x) ← 1 / x\n".into(),
+        "main : Int → F64\nmain(x) ← 1 / x\n".into(),
     );
     let plan = simulation::compile(&linked).unwrap();
     let empty = EffectGrants::default();

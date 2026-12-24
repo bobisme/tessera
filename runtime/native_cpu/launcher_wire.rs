@@ -45,7 +45,7 @@ impl Kind {
         match self {
             Self::I64 => "Int",
             Self::F32 => "F32",
-            Self::F64 => "Real",
+            Self::F64 => "F64",
             Self::Bool => "Bool",
             Self::String => "String",
         }

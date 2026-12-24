@@ -19,7 +19,7 @@ fn every_kind_of_item_is_reversed() {
     let cases: &[(&str, String, &[&str])] = &[
         ("int", seq("Int"), &["[[1,2,3]]", "[[7]]", "[[]]"]),
         ("bool", seq("Bool"), &["[[true,true,false]]", "[[]]"]),
-        ("real", seq("Real"), &["[[1.5,-0.0]]", "[[]]"]),
+        ("real", seq("F64"), &["[[1.5,-0.0]]", "[[]]"]),
         ("rune", seq("Rune"), &[r#"[["a","é","😀"]]"#]),
         ("text", seq("String"), &[r#"[["a","","日本","b"]]"#, "[[]]"]),
         (

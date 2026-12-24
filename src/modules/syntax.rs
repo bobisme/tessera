@@ -356,7 +356,7 @@ impl Line<'_> {
     }
 
     /// Parameter names, and the input half of the signature when the types are
-    /// written beside them: `f(a: Int, b: Real)` gives `: Int × Real`.
+    /// written beside them: `f(a: Int, b: F64)` gives `: Int × F64`.
     fn parameters(&mut self) -> Result<(Option<Vec<Fragment>>, Vec<Fragment>), String> {
         let Some(open) = self.token("(") else {
             return Ok((None, vec![]));

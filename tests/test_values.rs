@@ -168,7 +168,7 @@ fn near_and_expected_failures_work_with_typed_code() {
     let found = cases(
         r#"
 at(words, index) : Seq String × Int → String ← words[index]
-share(words) : Seq String → Seq Real ← map(word ↦ length(word) ÷ 3, words)
+share(words) : Seq String → Seq F64 ← map(word ↦ length(word) ÷ 3, words)
 
 test "near"
   assertNear(share(["a", "bb"]), [0.333, 0.667], 0.001, 0)
@@ -485,7 +485,7 @@ fn properties_draw_and_reduce_typed_values() {
             "assert counts = counted([\"\"])",
             "fails for counts = Map []",
         ),
-        ("x : Real", "assert x < 2.5", "fails for x = 3"),
+        ("x : F64", "assert x < 2.5", "fails for x = 3"),
     ] {
         let found = property(generators, body);
         assert_eq!(found, ("failed".into(), detail.into()), "{body}");

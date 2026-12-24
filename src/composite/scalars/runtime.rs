@@ -424,7 +424,7 @@ impl fmt::Display for Kind {
             &Self::INT => f.write_str("Int"),
             &Self::BYTE => f.write_str("Byte"),
             Self::Int(Some((lo, hi))) => write!(f, "Int[{lo}..{hi}]"),
-            Self::Real => f.write_str("Real"),
+            Self::Real => f.write_str("F64"),
             Self::F32 => f.write_str("F32"),
             Self::Bool => f.write_str("Bool"),
             Self::Unit => f.write_str("Unit"),
@@ -654,7 +654,7 @@ impl Scalar {
     pub(super) fn order(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Self::Int(x), Self::Int(y)) => x.cmp(y),
-            (Self::Real(x), Self::Real(y)) => x.partial_cmp(y).expect("finite Real"),
+            (Self::Real(x), Self::Real(y)) => x.partial_cmp(y).expect("finite F64"),
             (Self::F32(x), Self::F32(y)) => x.partial_cmp(y).expect("finite F32"),
             (Self::Rune(x), Self::Rune(y)) => x.cmp(y),
             (Self::String(x), Self::String(y)) => x.cmp(y),
@@ -833,7 +833,7 @@ fn finite_real(x: f64) -> Result<Scalar, String> {
     if x.is_finite() {
         Ok(Scalar::Real(x))
     } else {
-        Err("non-finite Real value".into())
+        Err("non-finite F64 value".into())
     }
 }
 
@@ -1046,7 +1046,7 @@ impl Binary {
                         }
                         x as f64
                     }
-                    _ => unreachable!("Real arithmetic operands"),
+                    _ => unreachable!("F64 arithmetic operands"),
                 };
                 let (x, y) = (real(left), real(right));
                 finite_real(match self {
@@ -1055,7 +1055,7 @@ impl Binary {
                     Self::Mul => x * y,
                     Self::Div if y == 0.0 => return Err(zero()),
                     Self::Div => x / y,
-                    _ => unreachable!("Real result"),
+                    _ => unreachable!("F64 result"),
                 })
             }
             _ => unreachable!("checked scalar operands"),
@@ -1065,6 +1065,6 @@ impl Binary {
 
 pub(super) fn warn(line: usize, value: i64) -> String {
     format!(
-        "line {line}: Int {value} may lose precision when converted implicitly to Real (magnitude above 2^53)"
+        "line {line}: Int {value} may lose precision when converted implicitly to F64 (magnitude above 2^53)"
     )
 }

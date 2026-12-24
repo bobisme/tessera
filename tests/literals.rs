@@ -120,7 +120,7 @@ fn numeric_literals_lower_through_execution_frontends() {
     let graph = tessera::parse("f(xs) ← xs → sort → take 0x0_2").unwrap();
     assert_eq!(graph.run(vec![3, 1, 2], false).unwrap(), "⟨result: [1, 2]⟩");
     let program = |expr: &str| {
-        tessera::composite::Program::parse(&format!("f : Vec Real 0x0_2 → Real\nf(x) ← {expr}"))
+        tessera::composite::Program::parse(&format!("f : Vec F64 0x0_2 → F64\nf(x) ← {expr}"))
     };
     let plan = program("sum x + 0x0_2 + 1_0e-1").unwrap();
     assert_eq!(plan.reference_real(&[1.0, 2.0], "").unwrap(), "⟨result: 6⟩");
@@ -142,7 +142,7 @@ fn numeric_literals_lower_through_execution_frontends() {
         program("1e309")
             .err()
             .unwrap()
-            .contains("real literal out of range")
+            .contains("F64 literal out of range")
     );
     let plan = tessera::composite::Program::parse(
         "f : Vec Int[-0x8000_0000_0000_0000..0x7f] n → Int\nf(x) ← sum x",

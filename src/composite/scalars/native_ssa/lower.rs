@@ -891,7 +891,7 @@ fn from_int(ty: Type, value: ValueId) -> Op {
     }
 }
 
-/// Report an Int whose conversion to Real may lose precision.
+/// Report an Int whose conversion to F64 may lose precision.
 fn warn_inexact(
     builder: &mut Builder<'_>,
     block: &mut BlockId,

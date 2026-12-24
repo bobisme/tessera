@@ -19,11 +19,11 @@ pub uniformIntAt(root, lower, upper, index) ← randomInt(index, (lower, upper),
 ## Draw an unbiased Int at index zero.
 pub uniformInt(root, lower, upper) ← uniformIntAt(root, lower, upper, 0)
 
-## Draw a Real in [0, 1) at a logical index.
-pub uniformRealAt(root, index) ← randomUnitReal(index, root)
+## Draw an F64 in [0, 1) at a logical index.
+pub uniformF64At(root, index) ← randomUnitF64(index, root)
 
-## Draw a Real in [0, 1) at index zero.
-pub uniformReal(root) ← uniformRealAt(root, 0)
+## Draw an F64 in [0, 1) at index zero.
+pub uniformF64(root) ← uniformF64At(root, 0)
 
 ## Save a key as versioned JSON for a later run.
 pub saveKey(root) ← randomSaveKey(root)

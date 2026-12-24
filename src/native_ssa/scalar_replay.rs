@@ -116,7 +116,7 @@ fn scalar_source_replay() {
         "f(n) : Int → Bool ← n < 0 or (n > 0 and 1 < n <= 2 != quotient(n, n - 3))\n",
         &unary,
     );
-    replay("f(x) : Int → Real ← x → toReal\n", &unary);
+    replay("f(x) : Int → F64 ← x → toF64\n", &unary);
     let f64s = [-0.0, 0.0, -1.0, 0.5, 1.0, 2.0, f64::MAX];
     let doubles = f64s
         .iter()
@@ -125,7 +125,7 @@ fn scalar_source_replay() {
                 .map(move |&b| vec![F64(a.to_bits()), F64(b.to_bits())])
         })
         .collect::<Vec<_>>();
-    replay("f(x, y) : Real × Real → Real ← x / y\n", &doubles);
+    replay("f(x, y) : F64 × F64 → F64 ← x / y\n", &doubles);
     let f32s = [-0.0f32, 0.0, 1.0, 16_777_216.0, f32::MAX];
     let singles = f32s
         .iter()
@@ -136,7 +136,7 @@ fn scalar_source_replay() {
         .collect::<Vec<_>>();
     replay("f(x, y) : F32 × F32 → F32 ← -(x + y)\n", &singles);
     replay(
-        "f(x) : Real → Real ← x + 3\n",
+        "f(x) : F64 → F64 ← x + 3\n",
         &[vec![F64(2.5f64.to_bits())], vec![F64((-0.0f64).to_bits())]],
     );
 }
@@ -145,7 +145,7 @@ fn scalar_source_replay() {
 fn malformed_inputs_are_rejected_before_private_abi() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("entry.tes");
-    fs::write(&path, "f(x) : Real → Real ← x + 3\n").unwrap();
+    fs::write(&path, "f(x) : F64 → F64 ← x + 3\n").unwrap();
     let linked = Project::load(&path).unwrap().link().unwrap();
     let plan = linked.scalar_plan().unwrap();
     for input in ["", "not-a-number", "inf", "NaN", "1 2"] {

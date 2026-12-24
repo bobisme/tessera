@@ -161,7 +161,7 @@ fn exports_and_reference_share_ordered_schema_and_declaration_sites() {
     assert_eq!(active["declaration"]["span"]["line"], 0);
     assert_eq!(active["declaration"]["span"]["text"], "active");
     let reference = success(cli(&["reference", path], ""));
-    assert!(reference.contains("codec 3 (ordered-json/1) ⟨last: Int ∥ first: ⟨active: Bool ∥ note: String⟩ ∥ point: (Real, Unit)⟩"));
+    assert!(reference.contains("codec 3 (ordered-json/1) ⟨last: Int ∥ first: ⟨active: Bool ∥ note: String⟩ ∥ point: (F64, Unit)⟩"));
 }
 
 #[test]

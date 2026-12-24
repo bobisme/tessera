@@ -87,7 +87,10 @@ pub enum SlotType {
     IntVector,
     OrderedCounts,
     Int,
+    // Recordings made before bn-3w3gm say `real`, for the same binary64 values.
+    #[serde(rename = "f64", alias = "real")]
     Real,
+    #[serde(rename = "f64_vector", alias = "real_vector")]
     RealVector,
     Bool,
     Tuple,

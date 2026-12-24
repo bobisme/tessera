@@ -2532,7 +2532,7 @@ fn real_input(
                 ExecutionFailure::new(
                     FailureClass::Precondition,
                     "input",
-                    format!("expected Real, got '{s}'"),
+                    format!("expected F64, got '{s}'"),
                 )
             })
         })

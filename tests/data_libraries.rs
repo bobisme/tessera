@@ -101,7 +101,7 @@ fn grouping_rejects_unhashable_keys_before_execution() {
         assert!(!output.status.success(), "{command}");
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(
-            error.contains("Real is not a hashable key"),
+            error.contains("F64 is not a hashable key"),
             "{command}: {error}"
         );
     }

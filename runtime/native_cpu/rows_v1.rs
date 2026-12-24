@@ -308,7 +308,7 @@ pub(super) fn probe(
     Err(at)
 }
 
-/// One exact lane that is not a nested collection; a Real is its bits.
+/// One exact lane that is not a nested collection; an F64 is its bits.
 /// Equality, hashing and order of Int, Rune and String are those of the
 /// interpreter's `Key`: signed integers, scalar values (which are
 /// nonnegative) and UTF-8 bytes. A lane never mixes kinds.
@@ -2338,7 +2338,7 @@ pub unsafe extern "C" fn nc_rows_filter_v1(args: *const u64, out: *mut u64, _: *
 
 const SIGN: u64 = 1 << 63;
 
-/// A word whose unsigned order is that of the number in a lane. Real values
+/// A word whose unsigned order is that of the number in a lane. F64 values
 /// are finite, and the two zeros are equal.
 fn sortable(kind: u64, word: u64) -> u64 {
     let bits = match kind {
@@ -2394,7 +2394,7 @@ fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
             match lane.kind {
                 STRING => keys.bytes(a.0, lane.at).cmp(keys.bytes(b.0, lane.at)),
                 BYTES => unreachable!("the language does not order Bytes"),
-                // Real values are finite, and the two zeros are equal.
+                // F64 values are finite, and the two zeros are equal.
                 F64 => f64::from_bits(a.1)
                     .partial_cmp(&f64::from_bits(b.1))
                     .unwrap_or(Equal),

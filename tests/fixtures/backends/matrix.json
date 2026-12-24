@@ -171,7 +171,7 @@
     "source": "tests/fixtures/backends/bad-precision.tes",
     "input": "1",
     "dims": "n=1",
-    "reject": {"all": {"line": 1, "reason": "expected Real, inferred F32"}}
+    "reject": {"all": {"line": 1, "reason": "expected F64, inferred F32"}}
   },
   "gradient": {
     "source": "examples/gpu-gradient.tes",
@@ -182,7 +182,7 @@
     "source": "tests/fixtures/backends/bad-gradient.tes",
     "input": "1",
     "dims": "n=1",
-    "reject": {"all": {"line": 2, "reason": "grad requires a scalar Real objective"}}
+    "reject": {"all": {"line": 2, "reason": "grad requires a scalar F64 objective"}}
   },
   "import_cross_package": {
     "source": "examples/packages/analysis/src/main.tes",
@@ -306,8 +306,8 @@
     "dependencies": ["stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[]]",
     "reject": {
-      "all": {"line": 20, "reason": "Real is not a hashable key"},
-      "editor": {"line": 1, "reason": "Real is not a hashable key"}
+      "all": {"line": 20, "reason": "F64 is not a hashable key"},
+      "editor": {"line": 1, "reason": "F64 is not a hashable key"}
     }
   },
   "segmented": {

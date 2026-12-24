@@ -39,7 +39,7 @@ use std.seq as seq
 use std.text as text
 
 main(n: Int) → (String, Seq (Int, Int), String, Bool, Int, String, Bool, Int) ←
-  read ← isOk(text.parseReal(".5")) and isOk(text.parseReal("5.e1")) and not(isOk(text.parseReal(".")))
+  read ← isOk(text.parseF64(".5")) and isOk(text.parseF64("5.e1")) and not(isOk(text.parseF64(".")))
   (bytes.toHex(bytes.writeI32LE(n)), seq.distinctBy(((a, b)) ↦ b, [(1, n), (2, n), (3, 1)]), path.joinText(["/a/b", "../c"]), net.isIPv6("::1"), shiftLeft(n, 4), text.formatIntBase(n, 2), read, gcd(n, 15))
 "#,
     )

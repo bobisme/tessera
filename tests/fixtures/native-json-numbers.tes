@@ -1,8 +1,8 @@
 use std.json as json
 use std.text as text
 
-# What each text is as a JSON number and as a Real of its own.
-real(got) : Result Real text.NumberError → String ←
+# What each text is as a JSON number and as an F64 of its own.
+real(got) : Result F64 text.NumberError → String ←
   match got
     Ok(value) → f"{value}"
     Err(error) → if error.code = text.OutOfRange() then f"outOfRange {error.offset}" else f"error {error.offset}"
@@ -14,7 +14,7 @@ written(value) : json.Json → String ←
 
 number(value) : json.Json → String ←
   match value
-    json.Number(token) → real(json.decimalReal(token))
+    json.Number(token) → real(json.decimalF64(token))
     _ → "other"
 
 token(spelling) : String → String ←
@@ -23,7 +23,7 @@ token(spelling) : String → String ←
     Err(error) → error.code
 
 line(spelling) : String → String ←
-  own ← real(text.parseReal(spelling))
+  own ← real(text.parseF64(spelling))
   made ← token(spelling)
   match json.decodeText(spelling, json.defaults())
     Ok(value) →

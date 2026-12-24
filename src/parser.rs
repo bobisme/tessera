@@ -3490,7 +3490,7 @@ impl<'a> Parser<'a> {
             None if self.arity(name).is_some() => (Callee::Named(name), vec![], None),
             None if name == "sqrt" && self.arrays.is_none() => {
                 return Err(format!(
-                    "line {}: sqrt requires an F32 or Real array entry signature",
+                    "line {}: sqrt requires an F32 or F64 array entry signature",
                     stage.line
                 ));
             }
@@ -4190,7 +4190,7 @@ impl<'a> Parser<'a> {
             }
             if extra == "[" && self.scalars.is_none() && self.pos > 0 {
                 return Err(self.missing(format!(
-                    "line {line}: cannot read one item of a Vec here; declare the input as a Seq, such as `Seq Real`"
+                    "line {line}: cannot read one item of a Vec here; declare the input as a Seq, such as `Seq F64`"
                 )));
             }
             return Err(self.unexpected(extra, format!("line {line}: unexpected '{extra}'")));

@@ -6,7 +6,7 @@ stage was built. Self-reviewed only.
 **Status: stages 0 and 1 are done. Bob parked stages 2 and 3.** Stage 1
 gives `tstat` working contracts on functions like `quantile`. Stages 2 and 3
 are what `same(n) : Int → Int` needs, but they cannot help `quantile`, whose
-arithmetic is on `Real`.
+arithmetic is on `F64`.
 
 No synthesis code was written. `check` has no way to prove a clause about a
 scalar function, so a search would have nothing sound to accept its answers
@@ -23,8 +23,8 @@ and functions of scalars do not.
 | `Vec Int n → Vec Int 3`, three smallest | Finds `xs → sort → take 3` |
 | `Vec Int n → Vec Int n`, sorted permutation | Finds `xs → sort` |
 | `Vec Int n → Int`, lower median by rank bounds | Finds `selectRank(1/2, lower)` |
-| `Vec Int n → ⟨result: Real⟩`, mean | Finds `sum xs ÷ length xs` |
-| `Vec Int n → Real`, the same mean | **Failed**: `expected Real, inferred ⟨result: Real⟩`. Fixed by stage 0 |
+| `Vec Int n → ⟨result: F64⟩`, mean | Finds `sum xs ÷ length xs` |
+| `Vec Int n → F64`, the same mean | **Failed**: `expected F64, inferred ⟨result: F64⟩`. Fixed by stage 0 |
 | `Int → Int`, `ensures result = n` | Refused: `typed contracts require signature checking` |
 | `Int → Result Int String` | Refused with the same message |
 
@@ -62,9 +62,9 @@ plain scalar results. The change was then removed.
 
 * `same`, `wrong` and `contradictory` on `Int → Int` ran. The last two stopped
   with `postcondition was false`.
-* A helper `half(p) : Real → Real` had its `requires` enforced at the call, in
+* A helper `half(p) : F64 → F64` had its `requires` enforced at the call, in
   the interpreter and in a native build.
-* `pick(xs, p) : Seq Real × Real → Real`, the shape of `quantile`, ran its
+* `pick(xs, p) : Seq F64 × F64 → F64`, the shape of `quantile`, ran its
   contract and rejected an empty sequence.
 * All 1,727 tests that ran passed (116 skipped). None covers these new cases.
 * **`check` exited 0 on `same(n) ← n + 1`**, which it refuses today.
@@ -81,14 +81,14 @@ text below describes the behavior before the change.
 
 `synthesize` in `src/inference/spec/report.rs:108` always writes a record.
 `validate_candidate` (`contracts.rs:341`) compares that with the declared
-`Real` and rejects it. Write a bare body when the only field is `result` and
+`F64` and rejects it. Write a bare body when the only field is `result` and
 the declaration is bare.
 
 **Accept when** `synth`, `synth --write` and the editor action fill
-`average(xs) : Vec Int n → Real` and the `sum-of … → Int` version, `check`
-passes the result, and `→ ⟨result: Real⟩` still produces a record.
+`average(xs) : Vec Int n → F64` and the `sum-of … → Int` version, `check`
+passes the result, and `→ ⟨result: F64⟩` still produces a record.
 
-**For `tstat`:** nothing directly. It works on `Real`, and these report
+**For `tstat`:** nothing directly. It works on `F64`, and these report
 formulas accept only `Int` vectors.
 
 ### 1. Contracts on plain scalar functions (`bn-3kk3`, medium): done
@@ -112,7 +112,7 @@ Three details were settled while building it:
 * When every value of a small type was tried and no call can succeed, `check`
   fails. It already did so for vector contracts. With only some values tried, it
   says "not checked".
-* `Real` and `Seq` arguments are tried. A wrapper around `std.stats.quantile`
+* `F64` and `Seq` arguments are tried. A wrapper around `std.stats.quantile`
   that promises a result between the smallest and largest item is tested on 76
   inputs.
 * `spec --adequacy` still works only for `Result`.
@@ -130,7 +130,7 @@ integer arithmetic, so linear algebra is sound there. The clause itself can
 still overflow, which needs a separate check.
 
 It must also judge a specification with no body: complete, ambiguous or
-contradictory, with an example input for the last two. `Real` is excluded
+contradictory, with an example input for the last two. `F64` is excluded
 because rounding breaks the algebra.
 
 **Accept when** the clause in `same(n) ← n` is proved and not merely sampled,
@@ -155,7 +155,7 @@ contradictory specifications above. `same(n)` and `result = n + 1` should work
 too, but they do not count as evidence: the clause already contains the body.
 
 **For `tstat`:** nothing yet. `verdict` needs laws that relate two calls
-(`bn-1mnd`), and `quantile` needs `Real`.
+(`bn-1mnd`), and `quantile` needs `F64`.
 
 ## Overlap with other work
 

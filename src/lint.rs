@@ -237,10 +237,10 @@ mod tests {
 
     #[test]
     fn edits_use_byte_columns() {
-        let found = lint("pub mean(μs) : Vec Int n → Real ← sum μs ÷ length μs\n");
+        let found = lint("pub mean(μs) : Vec Int n → F64 ← sum μs ÷ length μs\n");
         assert_eq!(
             found[0].1,
-            "pub mean(μs) : Vec Int n → Real\n  spec\n    requires μs nonempty\n  ← sum μs ÷ length μs\n"
+            "pub mean(μs) : Vec Int n → F64\n  spec\n    requires μs nonempty\n  ← sum μs ÷ length μs\n"
         );
         assert_eq!(lint(&found[0].1), []);
     }

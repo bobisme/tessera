@@ -101,14 +101,14 @@ fn quantiles_match_numpy_exactly() {
 
 #[test]
 fn middle_of_extreme_values_does_not_overflow() {
-    let median = "main(xs) : Seq Real → Real ← stats.median(xs)";
+    let median = "main(xs) : Seq F64 → F64 ← stats.median(xs)";
     assert_eq!(run(median, "[[-1.7e308, 1.7e308]]"), "⟨result: 0⟩");
     let largest = format!("⟨result: {}⟩", 1.7e308);
     assert_eq!(run(median, "[[1.7e308, 1.7e308]]"), largest);
     // Int extremes: 2^63 - 1 and -2^63, whose difference does not fit in Int.
     assert_eq!(
         run(
-            "main(xs) : Seq Int → Real ← stats.median(xs)",
+            "main(xs) : Seq Int → F64 ← stats.median(xs)",
             "[[9223372036854775807, -9223372036854775808]]"
         ),
         "⟨result: 0⟩"
@@ -117,7 +117,7 @@ fn middle_of_extreme_values_does_not_overflow() {
 
 #[test]
 fn quantile_rejects_empty_input_and_fractions_outside_the_range() {
-    let source = "main(xs, p) : Seq Real × Real → Real ← stats.quantile(xs, p)";
+    let source = "main(xs, p) : Seq F64 × F64 → F64 ← stats.quantile(xs, p)";
     for input in [
         "[[], 0.5]",
         "[[], 0]",
@@ -133,7 +133,7 @@ fn quantile_rejects_empty_input_and_fractions_outside_the_range() {
 
 #[test]
 fn index_errors_say_what_to_write() {
-    let half = run("main(xs) : Seq Real → Real ← xs[length(xs) ÷ 2]", "[[1]]");
+    let half = run("main(xs) : Seq F64 → F64 ← xs[length(xs) ÷ 2]", "[[1]]");
     assert!(
         half.contains("divide whole numbers with quotient(a, b)"),
         "{half}"

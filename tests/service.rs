@@ -551,7 +551,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             Value::Null,
         ),
         (
-            "f(a) : Matrix Real n 1 → Real ← sum (a → softmax 0)\n",
+            "f(a) : Matrix F64 n 1 → F64 ← sum (a → softmax 0)\n",
             json!([]),
             "n=0",
             "bounds",
@@ -560,7 +560,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             Value::Null,
         ),
         (
-            "f(x) : Vec Real n → Vec Real n ←\n  loss ← x → abs → sum\n  grad(loss,x)\n",
+            "f(x) : Vec F64 n → Vec F64 n ←\n  loss ← x → abs → sum\n  grad(loss,x)\n",
             json!([0]),
             "n=1",
             "arithmetic",
@@ -1248,7 +1248,7 @@ fn editor_reads_typed_composite_and_specification_documents() {
     let (diag, _) = open(
         &mut c,
         "file:///bad.tes",
-        "# typed\nf(x) : Matrix Real n d → Matrix Real n d ← x → sqrtt\n",
+        "# typed\nf(x) : Matrix F64 n d → Matrix F64 n d ← x → sqrtt\n",
     );
     assert_eq!(diag[0]["range"]["start"]["line"], 1, "{diag}");
     // Specifications: verdict in hover, ambiguity as a warning.
@@ -1667,7 +1667,7 @@ fn editor_shows_inferred_types_of_names() {
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
     let uri = "file:///typed.tes";
-    let text = "f(x, w) : Matrix Real n d × Matrix Real d h → Matrix Real n h ←\n  z ← x @ w\n  z / ((1.0 + z²) → sqrt)\n";
+    let text = "f(x, w) : Matrix F64 n d × Matrix F64 d h → Matrix F64 n h ←\n  z ← x @ w\n  z / ((1.0 + z²) → sqrt)\n";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
@@ -1690,7 +1690,7 @@ fn editor_shows_inferred_types_of_names() {
         })
         .collect();
     // The signature already shows the parameter types.
-    assert_eq!(labels, [(1, 3, ": Matrix Real n h")], "{hints}");
+    assert_eq!(labels, [(1, 3, ": Matrix F64 n h")], "{hints}");
     let hover = c.call(
         "textDocument/hover",
         json!({"textDocument":{"uri":uri},"position":{"line":2,"character":2}}),
@@ -1699,7 +1699,7 @@ fn editor_shows_inferred_types_of_names() {
         hover["contents"]["value"]
             .as_str()
             .unwrap()
-            .starts_with("z : Matrix Real n h"),
+            .starts_with("z : Matrix F64 n h"),
         "{hover}"
     );
     let uri = "file:///ranges.tes";
@@ -1748,7 +1748,7 @@ fn editor_reports_lexical_problems_and_accepts_module_syntax() {
     );
     // Module syntax: no false parser errors, documentation in hover.
     let uri = "file:///spread.tes";
-    let text = "use super.basic (mean)\n\n## Population variance.\npub variance(xs)\n  : Vec Real n\n  → Real\n  spec\n    requires n > 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²)\n";
+    let text = "use super.basic (mean)\n\n## Population variance.\npub variance(xs)\n  : Vec F64 n\n  → F64\n  spec\n    requires n > 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²)\n";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
@@ -2738,7 +2738,7 @@ fn editor_checks_untyped_helpers_at_their_calls() {
 fn editor_fills_a_hole_that_returns_a_bare_number() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("average.tes");
-    let source = "pub average(xs) : Vec Int n → Real\n  spec\n    requires n ≥ 1\n    ensures result mean-of xs\n  ← ?\n";
+    let source = "pub average(xs) : Vec Int n → F64\n  spec\n    requires n ≥ 1\n    ensures result mean-of xs\n  ← ?\n";
     std::fs::write(&file, source).unwrap();
     let uri = format!("file://{}", file.display());
     let mut c = Client::start("lsp", false);

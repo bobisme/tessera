@@ -79,11 +79,25 @@ pub struct Cost {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Observation {
-    Int { value: i64 },
-    Real { value: f64 },
-    Bool { value: bool },
-    IntRange { min: i64, max: i64 },
-    RealRange { min: f64, max: f64 },
+    Int {
+        value: i64,
+    },
+    #[serde(rename = "f64")]
+    Real {
+        value: f64,
+    },
+    Bool {
+        value: bool,
+    },
+    IntRange {
+        min: i64,
+        max: i64,
+    },
+    #[serde(rename = "f64_range")]
+    RealRange {
+        min: f64,
+        max: f64,
+    },
     Empty,
     Eliminated,
     NotMaterialized,

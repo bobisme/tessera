@@ -1,4 +1,4 @@
-//! Elementwise arithmetic between Real items and an Int that always converts
+//! Elementwise arithmetic between F64 items and an Int that always converts
 //! exactly (bn-eqt4), in packaged Cranelift and LLVM builds. Such a conversion
 //! never warns, in any evaluator.
 #![cfg(all(
@@ -24,10 +24,10 @@ fn build<'a>(packaged: &Packaged, name: &'a str, source: &str) -> Program<'a> {
 
 #[test]
 fn a_length_or_a_small_range_converts() {
-    let seq = |body: &str| format!("main(xs) : Seq Real → Seq Real ← {body}\n");
+    let seq = |body: &str| format!("main(xs) : Seq F64 → Seq F64 ← {body}\n");
     let ranged = |body: &str| {
         format!(
-            "main(xs, k) : Seq Real × Int[-9007199254740992..9007199254740992] → Seq Real ← {body}\n"
+            "main(xs, k) : Seq F64 × Int[-9007199254740992..9007199254740992] → Seq F64 ← {body}\n"
         )
     };
     let edges: &[&str] = &["[[0.5,3],9007199254740992]", "[[0.5,3],-9007199254740992]"];
@@ -40,7 +40,7 @@ fn a_length_or_a_small_range_converts() {
         ("range", ranged("xs × k"), edges),
         (
             "vector",
-            "main(a) : Vec Real n → Bool ← sum(a ÷ length(a)) > 1\n".into(),
+            "main(a) : Vec F64 n → Bool ← sum(a ÷ length(a)) > 1\n".into(),
             &["[[1,2]]", "[[]]"],
         ),
     ];
@@ -54,64 +54,64 @@ fn a_length_or_a_small_range_converts() {
 /// `run` may warn about these, so a native build names the conversion to write.
 #[test]
 fn any_other_int_needs_a_conversion() {
-    let real = "main(xs, k) : Seq Real × Int → Seq Real ←";
-    let ints = "main(xs, ys) : Seq Int × Seq Int → Seq Real ←";
+    let real = "main(xs, k) : Seq F64 × Int → Seq F64 ←";
+    let ints = "main(xs, ys) : Seq Int × Seq Int → Seq F64 ←";
     let cases: &[(&str, String, &str, &str, &str)] = &[
         (
             "number",
             format!("{real} xs × k\n"),
             "[[1],2]",
             "multiply",
-            "write `toReal(x)` on the right",
+            "write `toF64(x)` on the right",
         ),
         (
             "constant",
             format!("{real} 9007199254740993 - xs\n"),
             "[[1],2]",
             "subtract",
-            "write `toReal(x)` on the left",
+            "write `toF64(x)` on the left",
         ),
         (
             "past",
             format!("{real} xs + (length(xs) + 9007199254740992)\n"),
             "[[1],2]",
             "add",
-            "write `toReal(x)` on the right",
+            "write `toF64(x)` on the right",
         ),
         (
             "below",
             format!("{real} xs + (-9007199254740992 - length(xs))\n"),
             "[[1],2]",
             "add",
-            "write `toReal(x)` on the right",
+            "write `toF64(x)` on the right",
         ),
         (
             "partly",
             format!("{real} xs + (length(xs) - k)\n"),
             "[[1],2]",
             "add",
-            "write `toReal(x)` on the right",
+            "write `toF64(x)` on the right",
         ),
         (
             "sequence",
             format!("{ints} xs ÷ length(xs)\n"),
             "[[1],[2]]",
             "divide",
-            "write `map(toReal, xs)` on the left",
+            "write `map(toF64, xs)` on the left",
         ),
         (
             "both",
             format!("{ints} xs ÷ ys\n"),
             "[[1],[2]]",
             "divide",
-            "write `map(toReal, xs)` on the left and `map(toReal, xs)` on the right",
+            "write `map(toF64, xs)` on the left and `map(toF64, xs)` on the right",
         ),
         (
             "vector",
-            "main(a, b) : Vec Real n × Vec Int n → Bool ← sum(a × b) > 3\n".into(),
+            "main(a, b) : Vec F64 n × Vec Int n → Bool ← sum(a × b) > 3\n".into(),
             "[[1],[2]]",
             "multiply",
-            "write `stack(map(toReal, xs))` on the right",
+            "write `stack(map(toF64, xs))` on the right",
         ),
     ];
     let packaged = Packaged::new();
@@ -127,17 +127,17 @@ fn the_conversions_build() {
     let cases: &[(&str, &str, &[&str])] = &[
         (
             "number",
-            "main(xs, k) : Seq Real × Int → Seq Real ← xs × toReal(k)\n",
+            "main(xs, k) : Seq F64 × Int → Seq F64 ← xs × toF64(k)\n",
             &["[[0.5],9007199254740993]"],
         ),
         (
             "both",
-            "main(xs, ys) : Seq Int × Seq Int → Seq Real ← map(toReal, xs) ÷ map(toReal, ys)\n",
+            "main(xs, ys) : Seq Int × Seq Int → Seq F64 ← map(toF64, xs) ÷ map(toF64, ys)\n",
             &["[[1,2],[2,3]]", "[[1,2],[2,0]]", "[[1],[2,3]]"],
         ),
         (
             "vector",
-            "main(a, b) : Vec Real n × Vec Int n → Bool ← sum(a × stack(map(toReal, b))) > 3\n",
+            "main(a, b) : Vec F64 n × Vec Int n → Bool ← sum(a × stack(map(toF64, b))) > 3\n",
             &["[[1,2],[3,4]]", "[[],[]]"],
         ),
     ];

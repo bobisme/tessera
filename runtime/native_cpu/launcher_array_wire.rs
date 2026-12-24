@@ -45,7 +45,7 @@ pub enum Action {
     SumAxis = 14,
     /// Checked leading prefix of a rank-one vector; no kernel.
     Take = 15,
-    /// Checked Real `exp` over a canonical dense operand.
+    /// Checked F64 `exp` over a canonical dense operand.
     Exp = 16,
     // 17 was the full integer sort; `Layout` runs every ordering kernel.
     /// Gather one weight row per integer-valued F32 token ID.

@@ -53,7 +53,7 @@ pub(super) enum Operation<'a> {
         range: [usize; 2],
         invalid: SiteId,
     },
-    /// The nearest finite Real to a decimal spelling, if any.
+    /// The nearest finite F64 to a decimal spelling, if any.
     RealFromDecimal {
         callee: FunctionId,
         invalid: SiteId,

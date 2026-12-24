@@ -33,7 +33,7 @@ const PROGRAMS: [(&str, &str, &str); 17] = [
         "[3, 1]",
     ),
     (
-        "g(xs: Seq Real) → Real ← sum(xs)\nh(v: Vec Real 2) → Real ← g(v)\nmain(u: Int) → Real ← h([0.5, 1.5])\n",
+        "g(xs: Seq F64) → F64 ← sum(xs)\nh(v: Vec F64 2) → F64 ← g(v)\nmain(u: Int) → F64 ← h([0.5, 1.5])\n",
         "3",
         "2",
     ),

@@ -2,22 +2,22 @@ use super.array as array
 use super.math as math
 
 ## Arithmetic mean of a nonempty Vec or Seq.
-## An integer vector uses a checked Int sum and returns Real (F64).
-## A floating-point vector returns the caller's F32 or Real (F64).
+## An integer vector uses a checked Int sum and returns F64.
+## A floating-point vector returns the caller's F32 or F64.
 ## A matrix is refused: `sum` adds all its cells, but `length` counts its rows.
 pub mean(xs) ← array.sum (vectorOnly xs) ÷ array.length xs
 
 ## Population variance of a nonempty Vec or Seq: sum of squared deviations divided by its length.
-## Returns Real (F64) for an integer vector, or preserves F32 or Real (F64) for floating-point inputs.
+## Returns F64 for an integer vector, or preserves F32 or F64 for floating-point inputs.
 pub variance(xs) ←
   deviations ← xs - mean xs
   array.sum (math.square deviations) ÷ array.length xs
 
 ## Population standard deviation of a nonempty floating-point vector.
-## Preserves F32 or Real (F64) precision.
+## Preserves F32 or F64 precision.
 pub stddev(xs) ← math.sqrt (variance xs)
 
-## The value a fraction `p` of the way through the sorted input, as a Real.
+## The value a fraction `p` of the way through the sorted input, as an F64.
 ## Interpolates linearly between the two nearest items: type 7, the default in
 ## NumPy and R. Fails with an index error if `xs` is empty or `p` is outside 0..1.
 pub quantile(xs, p) ←
@@ -30,12 +30,12 @@ pub quantile(xs, p) ←
 pub median(xs) ← quantile(xs, 0.5)
 
 between(sorted, at, weight) ←
-  low ← toReal(sorted[at])
-  if weight = 0 then low else interpolate(low, toReal(sorted[at+1]), weight)
+  low ← toF64(sorted[at])
+  if weight = 0 then low else interpolate(low, toF64(sorted[at+1]), weight)
 
 # Measure from the nearer end, as NumPy does. If `high - low` would overflow,
 # weigh the two ends instead.
-interpolate(low, high, weight) : Real × Real × Real → Real ←
+interpolate(low, high, weight) : F64 × F64 × F64 → F64 ←
   match ()
     _ if high ÷ 2 - low ÷ 2 > 8e307 → low × (1 - weight) + high × weight
     _ if weight < 0.5 → low + (high - low) × weight

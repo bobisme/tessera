@@ -201,32 +201,32 @@ fn every_step_uses_the_body_that_its_own_lowering_gives() {
 #[test]
 fn steps_share_a_kernel_only_if_its_lowering_reads_the_same() {
     for (inputs, body, functions) in [
-        ("Matrix Real n n", "(x → softmax 1) → softmax 1", 1),
-        ("Matrix Real n n", "(x → softmax 1) → softmax 0", 2),
-        ("Matrix Real n n", "(x → softmax 1) → layerNorm 1", 2),
+        ("Matrix F64 n n", "(x → softmax 1) → softmax 1", 1),
+        ("Matrix F64 n n", "(x → softmax 1) → softmax 0", 2),
+        ("Matrix F64 n n", "(x → softmax 1) → layerNorm 1", 2),
         // A tied operand is one argument.
         (
-            "Matrix Real n n",
+            "Matrix F64 n n",
             "einsum[ij,ij→ij](einsum[ij,ij→ij](x,x),x)",
             2,
         ),
         // The sum has a kernel too.
         (
-            "Matrix Real n n",
+            "Matrix F64 n n",
             "einsum[ij,ij→ij](einsum[ij,ij→ij](x,x + 1),x)",
             3,
         ),
         (
-            "Matrix Real n n",
+            "Matrix F64 n n",
             "einsum[ij,ij→ij](einsum[ij,ji→ij](x,x + 1),x)",
             4,
         ),
-        ("Matrix Real n n", "(x + x) + x", 1),
-        ("Matrix Real n n", "(x + x) × x", 2),
-        ("Matrix Real n n", "(x + 1) + x", 3),
+        ("Matrix F64 n n", "(x + x) + x", 1),
+        ("Matrix F64 n n", "(x + x) × x", 2),
+        ("Matrix F64 n n", "(x + 1) + x", 3),
         ("Matrix Int n n", "(x @ x) @ x", 1),
         // The sum of a scalar takes no buffer.
-        ("Matrix Real n n", "x × (sum (einsum[ij→](x))) + (sum x)", 5),
+        ("Matrix F64 n n", "x × (sum (einsum[ij→](x))) + (sum x)", 5),
     ] {
         let source = format!(
             "f : {inputs} → {}\nf(x) ← {body}\n",
@@ -271,7 +271,7 @@ fn a_failure_names_the_step_that_used_the_kernel() {
 /// its own roles imply, and one that lists failure sites of another kernel.
 #[test]
 fn a_step_with_the_wrong_kernel_is_refused() {
-    let source = "f : Matrix Real n n × Vec Real n → Matrix Real n n\n\
+    let source = "f : Matrix F64 n n × Vec F64 n → Matrix F64 n n\n\
                   f(x,y) ← (((x + y) → softmax 1) → layerNorm 1) @ x\n";
     let program = Program::parse(source).unwrap();
     let fresh = || program.native_array(None).unwrap();

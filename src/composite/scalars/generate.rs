@@ -102,7 +102,7 @@ impl Plan {
         Ok(domain)
     }
 
-    /// As `domain`, and also draws the Real constants of the program.
+    /// As `domain`, and also draws the F64 constants of the program.
     pub(crate) fn search_domain<'a>(
         &'a self,
         types: &'a LinkedTypes,

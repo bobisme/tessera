@@ -104,7 +104,7 @@ impl<'a> Adjoints<'a> {
         };
         if let Some((text, loss)) = trace {
             text.push_str(&format!(
-                "  d%{loss}/d%{dst} : Real{:?} = {g:?} ({op:?})\n",
+                "  d%{loss}/d%{dst} : F64{:?} = {g:?} ({op:?})\n",
                 slots[dst].shape
             ));
         }

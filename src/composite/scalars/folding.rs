@@ -132,7 +132,7 @@ impl Folds {
         slots: &[Kind],
         fuel: &mut usize,
     ) -> Result<Option<Decision>, Limit> {
-        // Real and F32 operations may depend on target behavior or emit runtime
+        // F64 and F32 operations may depend on target behavior or emit runtime
         // warnings. Text, products, collections and host actions are also out
         // of scope. Only Int, Bool and Unit values can enter this evaluator.
         if !matches!(slots[id], Kind::Int(_) | Kind::Bool | Kind::Unit)
@@ -161,7 +161,7 @@ impl Folds {
                     return Ok(None);
                 };
                 op.apply(left.into(), right.into(), slots[id].clone(), |_| {
-                    unreachable!("folding never implicitly converts to Real")
+                    unreachable!("folding never implicitly converts to F64")
                 })
             }
             ScalarOp::Select { arms, .. } => {

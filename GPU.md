@@ -51,7 +51,7 @@ echo '1 -2 0.5 4 5 6' | target/dx
 ## Numerical choices
 
 - **`cpu`** is the default. `F32` rounds each arithmetic operation to
-  binary32. `Real` and `F64` denote binary64. A signature must use one
+  binary32. `F64` denotes binary64. A signature must use one
   precision throughout. Decimal literals are parsed as `f64` then converted
   to the selected precision. Inputs are parsed directly at that precision.
 - **`cuda`** uses separate round-to-nearest operations. Parallel threads
@@ -94,11 +94,11 @@ broadcast axes. Supported cases include:
   `sum`. Arithmetic intermediates must have the final map shape.
 - A standalone rank-two transpose or a direct rank-two `A @ B` of two
   inputs, including the equivalent recognized `einsum`.
-- `grad(sum (expression), input)` for pointwise `Real` addition, subtraction
+- `grad(sum (expression), input)` for pointwise `F64` addition, subtraction
   and multiplication. The parameter can match the map shape or occur once
   with a trailing shape shared across leading axes. Each parameter lane
   sums its contributions in row order, even with `cuda-tree`.
-- Dense `Real` and `F32` training graphs with rank-two matrix products, transpose, equal-shape
+- Dense `F64` and `F32` training graphs with rank-two matrix products, transpose, equal-shape
   `+`, `-`, `×`, `/`, scalar literals, `sqrt`, `abs` and a final `sum`.
   Return a gradient or a record of gradients for distinct entry inputs.
   F32 also supports explicit non-scalar array reshapes, rank-three products
@@ -108,7 +108,7 @@ broadcast axes. Supported cases include:
 
 The CPU F32 subset additionally supports inferred reshape dimensions, general
 swaps, axis sums, `sign`, general contractions and higher-rank batched products. Standalone `exp` and
-the fused `attention` primitive still require `Real`.
+the fused `attention` primitive still require `F64`.
 The F32 example below composes causal attention from matrix operations.
 General reverse graphs and the
 multi-head training example currently execute on CPU. Only device zero

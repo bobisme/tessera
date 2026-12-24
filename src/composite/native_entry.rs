@@ -575,7 +575,7 @@ mod tests {
     fn floats_keep_width_signed_zero_and_distinct_failures() {
         let f32v = |value: f32| Constant::F32(value.to_bits());
         let f64v = |value: f64| Constant::F64(value.to_bits());
-        let divide = Program::parse("f : Real × Real → Real\nf(x, y) ← x / y\n").unwrap();
+        let divide = Program::parse("f : F64 × F64 → F64\nf(x, y) ← x / y\n").unwrap();
         assert_eq!(
             differential(&divide, None, &[f64v(-0.0), f64v(2.0)]),
             Ok(f64v(-0.0))
@@ -590,7 +590,7 @@ mod tests {
             differential(&divide, None, &[f64v(f64::MAX), f64v(0.5)])
                 .unwrap_err()
                 .message,
-            "non-finite Real value"
+            "non-finite F64 value"
         );
 
         let single = Program::parse("f : F32 × F32 → F32\nf(x, y) ← -(x + y)\n").unwrap();
@@ -609,9 +609,9 @@ mod tests {
             "non-finite F32 value"
         );
 
-        let exact = Program::parse("f : Real → Real\nf(x) ← x + 3\n").unwrap();
+        let exact = Program::parse("f : F64 → F64\nf(x) ← x + 3\n").unwrap();
         assert_eq!(differential(&exact, None, &[f64v(2.5)]), Ok(f64v(5.5)));
-        let explicit = Program::parse("f : Int → Real\nf(x) ← x → toReal\n").unwrap();
+        let explicit = Program::parse("f : Int → F64\nf(x) ← x → toF64\n").unwrap();
         assert_eq!(
             differential(&explicit, None, &[Constant::I64(i64::MAX)]),
             Ok(f64v(9_223_372_036_854_775_808.0))
@@ -625,7 +625,7 @@ mod tests {
                 .run_ordered(&format!("{raw} 1"), false, None, true, false)
                 .unwrap_err();
             assert_eq!(failure.class, FailureClass::Precondition);
-            assert_eq!(failure.message, "argument 1: non-finite Real value");
+            assert_eq!(failure.message, "argument 1: non-finite F64 value");
             divide
                 .with_native_ssa(None, |module, id| {
                     let execution = eval::execute(
@@ -689,7 +689,7 @@ mod tests {
                 "outside the native scalar subset",
             ),
             (
-                "f : Int → Real\nf(n) ← n / 2",
+                "f : Int → F64\nf(n) ← n / 2",
                 "divide",
                 "could issue a precision warning",
             ),

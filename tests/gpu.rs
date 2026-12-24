@@ -101,14 +101,14 @@ const SMALL_DIMS: &str = "t=3,v=2,d=2";
 const XOR: &str = include_str!("../examples/gpu-xor.input");
 const XOR_DIMS: &str = "n=4,d=3,h=3,k=1";
 const BOTH: &str =
-    "f : Matrix Real m k × Matrix Real k n → ⟨db: Matrix Real k n ∥ da: Matrix Real m k⟩
+    "f : Matrix F64 m k × Matrix F64 k n → ⟨db: Matrix F64 k n ∥ da: Matrix F64 m k⟩
 f(a,b) ←
   loss ← sum ((a @ b)²)
   ⟨ db: grad(loss,b)
     da: grad(loss,a) ⟩";
 const DOT: &str = "f : Matrix F32 m k × Matrix F32 k n → Matrix F32 m n\nf(x,y) ← x @ y";
 const BIAS: &str = "f : Matrix F32 m n × Vec F32 n → Matrix F32 m n\nf(x,y) ← (x + y) × 2.5";
-const SWAP: &str = "f : Matrix Real m n → Matrix Real n m\nf(x) ← x → transpose";
+const SWAP: &str = "f : Matrix F64 m n → Matrix F64 n m\nf(x) ← x → transpose";
 const SUM: &str = "f : Vec F32 n → F32\nf(x) ← sum x";
 const MAP: &str = "f : Vec F32 n → Vec F32 n\nf(x) ← ((x → abs) → sqrt) / 2";
 fn compile(dir: &Path, src: &str, target: &str) -> std::path::PathBuf {
@@ -248,7 +248,7 @@ fn observed_session_driver_fixture() {
 #[ignore = "requires NVIDIA sm_80 or later"]
 fn tf32_products() {
     let dir = tempfile::tempdir().unwrap();
-    let src = BOTH.replace("Real", "F32");
+    let src = BOTH.replace("F64", "F32");
     let exe = compile(dir.path(), &src, "cuda-tree");
     let run = |dims: &str, input: &str| {
         execute_command(Command::new(&exe).env("TESSERA_GPU_TF32", "1"), dims, input)
@@ -516,7 +516,7 @@ fn dense_schedule() {
     }
     assert!(p.gpu_rust("cublas").is_err());
     let duplicate = BOTH
-        .replace("da: Matrix Real m k", "da: Matrix Real k n")
+        .replace("da: Matrix F64 m k", "da: Matrix F64 k n")
         .replace("grad(loss,a)", "grad(loss,b)");
     assert!(parse_typed(&duplicate).unwrap().ptx(false).is_err());
     assert!(parse_typed(BOTH).unwrap().ptx(false).is_ok());
@@ -733,7 +733,7 @@ fn sequence_training() {
     assert_eq!(resumed.send("snapshot"), final_state);
     resumed.finish();
     let dir = tempfile::tempdir().unwrap();
-    let binary = compile(dir.path(), &MLP.replace("Real", "F32"), "cuda");
+    let binary = compile(dir.path(), &MLP.replace("F64", "F32"), "cuda");
     let mut s = Session::new(&binary, XOR_DIMS, XOR.trim());
     assert_eq!(s.send("step 100 0.05"), "ok 100");
     assert!(s.send("loss").parse::<f32>().unwrap() < 0.6);
@@ -804,7 +804,7 @@ fn dense_training() {
     s.finish();
     let abs = compile(
         dir.path(),
-        "f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x → abs),x)",
+        "f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum (x → abs),x)",
         "cuda",
     );
     let mut s = Session::new(&abs, "", "-1 2");

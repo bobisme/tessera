@@ -1,4 +1,4 @@
-step(x,wq,wk,wv,wo,gain,bias,target) : Array Real [b,t,m] × Array Real [m,h,d] × Array Real [m,h,d] × Array Real [m,h,d] × Array Real [h,d,m] × Vec Real m × Vec Real m × Array Real [b,t,m] → ⟨loss: Real ∥ wq: Array Real [m,h,d] ∥ wk: Array Real [m,h,d] ∥ wv: Array Real [m,h,d] ∥ wo: Array Real [h,d,m] ∥ gain: Vec Real m ∥ bias: Vec Real m⟩ ←
+step(x,wq,wk,wv,wo,gain,bias,target) : Array F64 [b,t,m] × Array F64 [m,h,d] × Array F64 [m,h,d] × Array F64 [m,h,d] × Array F64 [h,d,m] × Vec F64 m × Vec F64 m × Array F64 [b,t,m] → ⟨loss: F64 ∥ wq: Array F64 [m,h,d] ∥ wk: Array F64 [m,h,d] ∥ wv: Array F64 [m,h,d] ∥ wo: Array F64 [h,d,m] ∥ gain: Vec F64 m ∥ bias: Vec F64 m⟩ ←
   q ← einsum[btm,mhd→bhtd](x,wq)
   k ← einsum[btm,mhd→bhtd](x,wk)
   v ← einsum[btm,mhd→bhtd](x,wv)

@@ -1,7 +1,7 @@
 total	Vec UInt8 n → Int	sum x
-mean	Vec Int n → Real	sum x ÷ length x
-norm	Vec Int n → Vec Real n	x ÷ length x
-center	Vec Int n → Vec Real n	x - (sum x ÷ length x)
+mean	Vec Int n → F64	sum x ÷ length x
+norm	Vec Int n → Vec F64 n	x ÷ length x
+center	Vec Int n → Vec F64 n	x - (sum x ÷ length x)
 energy	Vec UInt8 8 → Int[0..520200]	sum (x²)
 reverse	Vec UInt8 n → Vec UInt8 n	x → reverse
 ordered	Vec UInt8 n → Vec UInt8 n	x → sort
@@ -27,24 +27,24 @@ pairwise	Vec UInt8 n → Int	∑i,j (x[i]-x[j])²
 moment	Vec Int n → Int	∑i x[i]²
 summary	Vec Int n → ⟨n: Int ∥ total: Int⟩	⟨n: length x ∥ total: sum x⟩
 joint	Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ prefix: Vec UInt8 3⟩	⟨rows: x → rowSum 4 ∥ prefix: x → take 3⟩
-record	Vec Int n → Real	r ← ⟨mass: sum x ∥ count: length x⟩; r.mass ÷ r.count
+record	Vec Int n → F64	r ← ⟨mass: sum x ∥ count: length x⟩; r.mass ÷ r.count
 projection	Vec UInt8 n → Vec UInt8 n	r ← ⟨raw: x ∥ ordered: x → sort⟩; r.ordered
 product	Vec Int n → Int	p ← pair(sum x, length x); p.first - p.second
 swap	Vec Int n → ⟨b: Int ∥ a: Vec Int n⟩	p ← pair(x, length x); ⟨b: p.second ∥ a: p.first⟩
-mix	Vec Int n → Vec Real n	p ← pair(x, sum x ÷ length x); p.first - p.second
+mix	Vec Int n → Vec F64 n	p ← pair(x, sum x ÷ length x); p.first - p.second
 nest	Vec UInt8 8 → Int	p ← pair(x, sum x); r ← ⟨v: p.first ∥ n: length x⟩; sum r.v + r.n
 present	Vec Int n → Int	o ← some(sum x); getOr(o, length x)
 absent	Vec Int n → Int	o ← none(); getOr(o, length x)
 maybeVec	Vec Int n → Vec Int n	o ← some(x); getOr(o, x → take 1)
-maybeReal	Vec Int n → Real	o ← none(); getOr(o, sum x ÷ length x)
+maybeF64	Vec Int n → F64	o ← none(); getOr(o, sum x ÷ length x)
 optionalPair	Vec Int n → Int	p ← pair(sum x, length x); o ← some(p.first); getOr(o, p.second)
 identity	Vec Int n → Vec Int n	x → apply(identity)
 scalar	Vec Int n → Int	sum x → apply(square)
 elementwise	Vec UInt8 n → Vec Int n	x → apply(square)
-real	Vec Int n → Real	(sum x ÷ length x) → apply(square)
-reals	Vec Int n → Vec Real n	(x ÷ length x) → apply(square)
+real	Vec Int n → F64	(sum x ÷ length x) → apply(square)
+reals	Vec Int n → Vec F64 n	(x ÷ length x) → apply(square)
 twice	Vec Int n → Vec Int n	x → twice(reverse)
 quad	Vec UInt8 n → Vec Int n	x → twice(square)
 compose	Vec Int n → Int	x → relay(sum)
-poly	Vec Int n → ⟨v: Vec Int n ∥ r: Real⟩	⟨v: x → apply(square) ∥ r: (sum x ÷ length x) → apply(square)⟩
+poly	Vec Int n → ⟨v: Vec Int n ∥ r: F64⟩	⟨v: x → apply(square) ∥ r: (sum x ÷ length x) → apply(square)⟩
 twoFns	Vec Int n → ⟨n: Int ∥ total: Int⟩	⟨n: x → apply(length) ∥ total: x → apply(sum)⟩

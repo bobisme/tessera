@@ -380,8 +380,8 @@ main(limit, separator, parts, raw) : Int × String × Seq String × Bytes → (R
     flat::compare(root, backend, tools, build, &[(case, false)]);
 }
 
-/// Number tokens and `decimalReal` in both directions. Every text that is a
-/// JSON number keeps its spelling and is the Real that Rust reads.
+/// Number tokens and `decimalF64` in both directions. Every text that is a
+/// JSON number keeps its spelling and is the F64 that Rust reads.
 pub fn verify_numbers(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>) {
     let mut texts: Vec<String> = ["inf", "NaN", "1_0", " 7", "7 ", "0x1", "١", "1e5.0", "- 1"]
         .map(str::to_owned)

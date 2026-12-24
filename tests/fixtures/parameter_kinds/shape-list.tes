@@ -1,30 +1,30 @@
 use std.seq as seq
 
-main(shape, rows, weights) : Seq Int × Seq (Seq Real) × Seq Real → Result (Seq Real) String
+main(shape, rows, weights) : Seq Int × Seq (Seq F64) × Seq F64 → Result (Seq F64) String
   effects
   ← if length(shape) ≠ 2 then Err("expected [rows, columns]")
     else multiply(shape[0], shape[1], rows, weights)
 
 multiply(rowCount, columns, rows, weights)
-  : Int × Int × Seq (Seq Real) × Seq Real → Result (Seq Real) String
+  : Int × Int × Seq (Seq F64) × Seq F64 → Result (Seq F64) String
   effects
   ← if rowCount ≠ length(rows) then Err("row count does not match shape")
     else multiplyColumns(columns, rows, weights)
 
 multiplyColumns(columns, rows, weights)
-  : Int × Seq (Seq Real) × Seq Real → Result (Seq Real) String
+  : Int × Seq (Seq F64) × Seq F64 → Result (Seq F64) String
   effects
   ← if columns ≠ length(weights) then Err("shape columns do not match weight length")
     else multiplyRows(columns, rows, weights)
 
 multiplyRows(columns, rows, weights)
-  : Int × Seq (Seq Real) × Seq Real → Result (Seq Real) String
+  : Int × Seq (Seq F64) × Seq F64 → Result (Seq F64) String
   effects
   ←
     valid ← fold((aligned, row) ↦ if aligned then length(row) = columns else false, true, rows)
     if valid then Ok(map(row ↦ dot(row, weights), rows)) else Err("row width does not match shape")
 
-dot(row, weights) : Seq Real × Seq Real → Real
+dot(row, weights) : Seq F64 × Seq F64 → F64
   effects
   ←
     products ← seq.mapIndexed((i, value) ↦ value × weights[i], row)

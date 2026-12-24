@@ -115,7 +115,7 @@ fn floating_axis_sum_matches_reference_and_failure() {
     }
     let dir = tempfile::tempdir().unwrap();
     let launcher = distribution_launcher(dir.path());
-    for ty in ["F32", "Real"] {
+    for ty in ["F32", "F64"] {
         let root = dir.path().join(ty);
         fs::create_dir(&root).unwrap();
         let path = root.join("main.tes");

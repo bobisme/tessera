@@ -68,7 +68,7 @@ fn shape(facts: &mut Facts, text: &str) {
     let tokens = words(text.trim_start_matches(':'));
     let precision = tokens
         .iter()
-        .filter(|t| matches!(t.as_str(), "F32" | "Real" | "F64"))
+        .filter(|t| matches!(t.as_str(), "F32" | "F64"))
         .cloned()
         .collect();
     facts.insert("precision", precision);
@@ -261,7 +261,7 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
                                     matches!(
                                         s.as_str(),
                                         "toF32"
-                                            | "toReal"
+                                            | "toF64"
                                             | "toInt"
                                             | "quotient"
                                             | "lower"

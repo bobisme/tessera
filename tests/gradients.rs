@@ -111,12 +111,12 @@ fn finite_differences() {
         "einsum[ij→](x)",
         "(x → flatten)²",
     ] {
-        let src = format!("f : Matrix Real 3 4 → Matrix Real 3 4\nf(x) ← grad(sum ({body}),x)");
+        let src = format!("f : Matrix F64 3 4 → Matrix F64 3 4\nf(x) ← grad(sum ({body}),x)");
         let p = parse_typed(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
         let gradient = run(&p, &x, "");
         assert_eq!(gradient.len(), 12);
         let loss =
-            parse_typed(&format!("f : Matrix Real 3 4 → Real\nf(x) ← sum ({body})")).unwrap();
+            parse_typed(&format!("f : Matrix F64 3 4 → F64\nf(x) ← sum ({body})")).unwrap();
         check(&x, &gradient, 0, |x| {
             numbers(&loss.reference_real(x, "").unwrap())[0]
         });
@@ -126,7 +126,7 @@ fn finite_differences() {
 #[test]
 fn sliced_and_compacted_primals_scatter_gradients_in_logical_order() {
     let train = parse_typed(
-        "f : Matrix Real 2 3 → Matrix Real 2 3
+        "f : Matrix F64 2 3 → Matrix F64 2 3
 f(x) ←
   window ← x → transpose → sliceAxis 0 1 3 → compact
   loss ← sum (window²)
@@ -144,18 +144,18 @@ fn fanout_and_failures() {
     let y = run(&p, &[1., 2., 3., 4., 0., 0., 1., 2.], "n=2,d=2");
     assert_eq!(y, [5., -14., -20., 0.7000000000000001, 1.]);
     let p =
-        parse_typed("f : Vec Real n × Vec Real n → Vec Real n\nf(x,y) ← grad(sum (x → sqrt),y)")
+        parse_typed("f : Vec F64 n × Vec F64 n → Vec F64 n\nf(x,y) ← grad(sum (x → sqrt),y)")
             .unwrap();
     assert_eq!(run(&p, &[0., 0., 1., 2.], ""), [0., 0.]);
-    let p = parse_typed("f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x² + x²),x)").unwrap();
+    let p = parse_typed("f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum (x² + x²),x)").unwrap();
     assert_eq!(run(&p, &[1., -3.], ""), [4., -12.]);
     assert!(run(&p, &[], "").is_empty());
     for expr in ["grad(x,x)", "grad(sum x,x²)", "grad(sum (grad(sum x,x)),x)"] {
-        assert!(parse_typed(&format!("f : Vec Real n → Vec Real n\nf(x) ← {expr}")).is_err());
+        assert!(parse_typed(&format!("f : Vec F64 n → Vec F64 n\nf(x) ← {expr}")).is_err());
     }
     for body in ["x → abs", "x → sqrt", "x → sign", "x × 1e308 × 1e308"] {
         let p = parse_typed(&format!(
-            "f : Vec Real n → Vec Real n\nf(x) ← grad(sum ({body}),x)"
+            "f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum ({body}),x)"
         ))
         .unwrap();
         assert!(p.run_real(&[0.], "").unwrap_err().contains("backward"));
@@ -167,8 +167,8 @@ fn native() {
     let mut mods = String::new();
     for (i,(src,dims,n)) in [
         (FIT,"n=2,d=2",8),(STEP,DIMS,96),
-        ("f : Matrix Real 3 4 → Matrix Real 3 4\nf(x) ← grad(sum ((x @ (x → transpose) → softmax 1)²),x)","",12),
-        ("f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x → abs),x)","",3)
+        ("f : Matrix F64 3 4 → Matrix F64 3 4\nf(x) ← grad(sum ((x @ (x → transpose) → softmax 1)²),x)","",12),
+        ("f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum (x → abs),x)","",3)
     ].into_iter().enumerate(){
         let p=parse_typed(src).unwrap();
         let mut code=p.rust().unwrap();

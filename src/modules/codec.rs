@@ -36,11 +36,16 @@ struct Site {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Type {
-    Record { fields: Vec<Field> },
-    Tuple { elements: Vec<Type> },
+    Record {
+        fields: Vec<Field>,
+    },
+    Tuple {
+        elements: Vec<Type>,
+    },
     Unit,
     Int,
     Bool,
+    #[serde(rename = "f64")]
     Real,
     String,
 }
@@ -105,7 +110,7 @@ impl Type {
             Self::Unit => "Unit".into(),
             Self::Int => "Int".into(),
             Self::Bool => "Bool".into(),
-            Self::Real => "Real".into(),
+            Self::Real => "F64".into(),
             Self::String => "String".into(),
         }
     }
@@ -289,7 +294,7 @@ impl Project {
         Ok(match text {
             "Int" => Type::Int,
             "Bool" => Type::Bool,
-            "Real" | "F64" => Type::Real,
+            "F64" => Type::Real,
             "String" => Type::String,
             "Unit" => Type::Unit,
             _ => {

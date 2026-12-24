@@ -92,7 +92,7 @@ fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
 #[test]
 fn scalar_boundaries_agree_in_interpreter_and_generated_cpu() {
     let source = "
-f(b, i, r, s, flag, u) : Byte × Int × Real × F32 × Bool × Unit → ⟨wide: Int ∥ narrow: Byte ∥ quotient: Int ∥ real: Real ∥ single: F32 ∥ flag: Bool ∥ nothing: Unit⟩ ←
+f(b, i, r, s, flag, u) : Byte × Int × F64 × F32 × Bool × Unit → ⟨wide: Int ∥ narrow: Byte ∥ quotient: Int ∥ real: F64 ∥ single: F32 ∥ flag: Bool ∥ nothing: Unit⟩ ←
   ⟨wide: b + 1 ∥ narrow: toByte(i) ∥ quotient: quotient(-7, i) ∥ real: i / r ∥ single: s + 1.0 ∥ flag: not(flag) ∥ nothing: u⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
@@ -131,7 +131,7 @@ f(b, i, r, s, flag, u) : Byte × Int × Real × F32 × Bool × Unit → ⟨wide:
         (
             "1 2 inf 1 true ()",
             FailureClass::Precondition,
-            "non-finite Real",
+            "non-finite F64",
         ),
         (
             "1 2 4 NaN true ()",
@@ -174,7 +174,7 @@ f(b, i, r, s, flag, u) : Byte × Int × Real × F32 × Bool × Unit → ⟨wide:
 #[test]
 fn signed_minimum_and_real_conversion_boundaries() {
     let source = "
-f(i, r) : Int × Real → ⟨integral: Int ∥ mixed: Real ∥ minimum: Int ∥ unsignedZero: Bool⟩ ← ⟨integral: toInt(r) ∥ mixed: i + r ∥ minimum: -9223372036854775808 ∥ unsignedZero: 0.0 = -0.0⟩";
+f(i, r) : Int × F64 → ⟨integral: Int ∥ mixed: F64 ∥ minimum: Int ∥ unsignedZero: Bool⟩ ← ⟨integral: toInt(r) ∥ mixed: i + r ∥ minimum: -9223372036854775808 ∥ unsignedZero: 0.0 = -0.0⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
     let program = parse_typed(source).unwrap();
@@ -218,7 +218,7 @@ fn typed_scalar_errors_and_explicit_conversions() {
         ("f(x) : Unit → Bool ← x = 0", "same kind"),
         ("f(x) : Byte → Byte ← x + 1", "inferred result: Int"),
         (
-            "f(x, y) : F32 × Real → F32 ← x + y",
+            "f(x, y) : F32 × F64 → F32 ← x + y",
             "explicit numeric conversion",
         ),
         (
@@ -240,7 +240,7 @@ fn typed_scalar_errors_and_explicit_conversions() {
             "{source}"
         );
     }
-    let source = "f(r,s) : F64 × F32 → Real ← toReal(s + toF32(r))";
+    let source = "f(r,s) : F64 × F32 → F64 ← toF64(s + toF32(r))";
     let program = parse_typed(source).unwrap();
     assert_eq!(
         program.run_scalars("1.5 2.25", false).unwrap().0,
@@ -282,7 +282,7 @@ fn typed_scalar_errors_and_explicit_conversions() {
 #[test]
 fn generated_cpu_rejects_out_of_range_and_nonfinite_results() {
     let source = "
-main(x, r, s) : Int × Real × F32 → ⟨bounded: Int[-8..8] ∥ real: Real ∥ single: F32⟩
+main(x, r, s) : Int × F64 × F32 → ⟨bounded: Int[-8..8] ∥ real: F64 ∥ single: F32⟩
   ← ⟨bounded: x → toInt[-8..8] ∥ real: r × 10.0 ∥ single: s × 10.0⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
@@ -291,7 +291,7 @@ main(x, r, s) : Int × Real × F32 → ⟨bounded: Int[-8..8] ∥ real: Real ∥
     assert!(text(&types.stdout).contains("Int[-8..8]"));
     for (input, message) in [
         ("-9 1 1", "value outside Int range -8..8"),
-        ("8 1e308 1", "non-finite Real"),
+        ("8 1e308 1", "non-finite F64"),
         ("8 1 1e38", "non-finite F32"),
     ] {
         for out in [
@@ -331,7 +331,7 @@ fn optimized_cpu_preserves_lazy_if_and_strict_where() {
 
     for (source, input, message) in [
         (
-            "f(x) : Real → Real ← where(x = 0.0, 0.0, 1.0 ÷ x)",
+            "f(x) : F64 → F64 ← where(x = 0.0, 0.0, 1.0 ÷ x)",
             "0",
             "division by zero",
         ),
@@ -341,7 +341,7 @@ fn optimized_cpu_preserves_lazy_if_and_strict_where() {
             "division by zero",
         ),
         (
-            "f(x) : Real → Real ← if x > 0.0 then 0.0 else 1.0 ÷ x",
+            "f(x) : F64 → F64 ← if x > 0.0 then 0.0 else 1.0 ÷ x",
             "0",
             "division by zero",
         ),

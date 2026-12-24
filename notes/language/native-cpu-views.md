@@ -41,12 +41,12 @@ kernel per step that has an adjoint, in descending slot order. Every other
 can differentiate several losses and several inputs, and use the gradients in
 later stages.
 
-These operations have a native reverse rule, for F32 and Real unless noted:
+These operations have a native reverse rule, for F32 and F64 unless noted:
 
 - `+`, `-`, `*` and `/`, with broadcasting
 - `sum`, `sumAxis`, `abs`, `sqrt`, `einsum`, and matrix product
 - `flatten`, `reshape`, `compact`, `transpose`, `swapAxes` and `sliceAxis`
-- `softmax` and `layerNorm`; `exp` and `attention`, for Real
+- `softmax` and `layerNorm`; `exp` and `attention`, for F64
 - `causalSoftmax` and `crossEntropy`, for F32
 
 Values, signed zeros, the first failure and its source span match the

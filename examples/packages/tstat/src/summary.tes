@@ -3,10 +3,10 @@ use std.seq as seq
 use std.stats as stats
 pub use super.measurements (Measurement)
 
-pub type Summary ← ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩
+pub type Summary ← ⟨group: String ∥ count: Int ∥ mean: F64 ∥ median: F64 ∥ stddev: F64 ∥ min: F64 ∥ max: F64⟩
 
 ## One group in two tables. A median is None where the table lacks the group.
-pub type Change ← ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩
+pub type Change ← ⟨group: String ∥ before: Option F64 ∥ after: Option F64⟩
 
 ## Summarize each group, ordered by name.
 pub summarize(rows: Seq Measurement) → Seq Summary
@@ -17,13 +17,13 @@ pub summarize(rows: Seq Measurement) → Seq Summary
 ## How many measurements the summaries cover.
 pub counted(summaries: Seq Summary) → Int ← sum(map(row ↦ row.count, summaries))
 
-groups(rows: Seq Measurement) → Seq (String, Seq Real) ←
+groups(rows: Seq Measurement) → Seq (String, Seq F64) ←
   entries ← map(row ↦ (row.group, row.value), rows)
   found ← collections.mapEntries(collections.multimapFromEntries(entries))
   sortBy(map(entry ↦ entry.0, found), found)
 
 # A group has at least one value, because rows create groups.
-describe(entry: (String, Seq Real)) → Summary ←
+describe(entry: (String, Seq F64)) → Summary ←
   values ← sort(entry.1)
   ⟨group: entry.0 ∥ count: length(values) ∥ mean: stats.mean(values) ∥ median: stats.median(values) ∥ stddev: stats.stddev(values) ∥ min: values[0] ∥ max: values[length(values)-1]⟩
 
@@ -34,7 +34,7 @@ pub compare(before: Seq Measurement, after: Seq Measurement) → Seq Change ←
   names ← map(entry ↦ entry.0, collections.mapEntries(collections.mapMerge(old, new)))
   map(name ↦ ⟨group: name ∥ before: collections.mapLookup(name, old) ∥ after: collections.mapLookup(name, new)⟩, sort(names))
 
-medians(rows: Seq Measurement) → Map String Real ←
+medians(rows: Seq Measurement) → Map String F64 ←
   collections.mapFromEntries(map(entry ↦ (entry.0, stats.median(entry.1)), groups(rows)))
 
 sampleRows() → Seq Measurement ←

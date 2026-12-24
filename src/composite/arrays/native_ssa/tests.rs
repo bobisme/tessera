@@ -206,7 +206,7 @@ fn ranked<T: Element>(
 #[test]
 fn square_sum_reverse_accumulates_shared_target_in_order() {
     use Constant::{F32, F64};
-    let real = "f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x * x),x)\n";
+    let real = "f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum (x * x),x)\n";
     let encode64 = |x: f64| F64(x.to_bits());
     let (result, _) = ranked(real, &[-0.0, 1.5, -2.0], "", encode64);
     assert_eq!(
@@ -238,7 +238,7 @@ fn square_sum_reverse_accumulates_shared_target_in_order() {
     assert!(ranked(real, &edge64, "", encode64).0.is_ok());
     assert!(ranked(real, &[1.2e154, 1.2e154], "", encode64).0.is_err());
     let shared_view =
-        "f : Matrix Real m n → Matrix Real m n\nf(x) ←\n  y ← x → flatten\n  grad(sum (y * y),x)\n";
+        "f : Matrix F64 m n → Matrix F64 m n\nf(x) ←\n  y ← x → flatten\n  grad(sum (y * y),x)\n";
     let (result, _) = ranked(shared_view, &[1.0, -2.0, 3.0, -4.0], "m=2,n=2", encode64);
     assert_eq!(
         result.unwrap(),
@@ -252,7 +252,7 @@ fn square_sum_reverse_accumulates_shared_target_in_order() {
             vec![2, 2]
         )
     );
-    let flat = "f : Matrix Real m n → Matrix Real m n\nf(x) ← grad(sum ((x → flatten) * (x → flatten)),x)\n";
+    let flat = "f : Matrix F64 m n → Matrix F64 m n\nf(x) ← grad(sum ((x → flatten) * (x → flatten)),x)\n";
     // Two distinct views of one input accumulate through separate adjoints.
     let inputs = [1.0, -2.0, 3.0, -4.0];
     assert_eq!(
@@ -360,7 +360,7 @@ fn sliced_views_match_reference_across_axes_and_empty_shapes() {
             vec![2, 2]
         )
     );
-    let real = "f : Matrix Real m n → Vec Real _\nf(x) ← x → sliceAxis 1 1 3 → flatten\n";
+    let real = "f : Matrix F64 m n → Vec F64 _\nf(x) ← x → sliceAxis 1 1 3 → flatten\n";
     let encode = |x: f64| Constant::F64(x.to_bits());
     assert_eq!(
         ranked(real, &[1.0f64, -0.0, 3.5, 4.0, 5.0, 6.0], "m=2,n=3", encode)
@@ -417,7 +417,7 @@ fn flatten_views_retain_roots_and_match_ranked_reference() {
         f32_result.unwrap(),
         (Value::Scalar(F32(4f32.to_bits())), vec![])
     );
-    let real_source = "f : Matrix Real m n → Real\nf(x) ← sum (x → flatten)\n";
+    let real_source = "f : Matrix F64 m n → F64\nf(x) ← sum (x → flatten)\n";
     let (real_result, _) = ranked(real_source, &[1.5f64, 2.5], "m=1,n=2", |x| F64(x.to_bits()));
     assert_eq!(
         real_result.unwrap(),
@@ -459,7 +459,7 @@ fn ranked_dot_squares_and_scalar_broadcast_match_unfused_reference() {
         ranked(composite, &[1, 2, 3, 9], "m=0,n=3", I).0,
         Ok((Value::Dense(vec![]), vec![0, 3]))
     );
-    let length = "f : Vec Real n → Real\nf(x) ← length x\n";
+    let length = "f : Vec F64 n → F64\nf(x) ← length x\n";
     assert_eq!(
         ranked(length, &[1.0, 2.0], "n=2", |x: f64| Constant::F64(
             x.to_bits()
@@ -533,7 +533,7 @@ fn embedding_gathers_rows_and_stops_at_the_first_bad_token() {
 #[test]
 fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     let encode = |x: f64| Constant::F64(x.to_bits());
-    let dense = "f : Matrix Real m n → Matrix Real m n\nf(x) ← exp x\n";
+    let dense = "f : Matrix F64 m n → Matrix F64 m n\nf(x) ← exp x\n";
     let inputs = [
         0.0,
         -0.0,
@@ -559,7 +559,7 @@ fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     );
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("exp"));
     assert_eq!(lanes, [Some(4)]);
-    let then_sum = "f : Vec Real n → Real\nf(x) ← sum (exp x)\n";
+    let then_sum = "f : Vec F64 n → F64\nf(x) ← sum (exp x)\n";
     let (got, lanes) = ranked(then_sum, &[709.7, 1000.0, 709.7], "", encode);
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("exp"));
     assert_eq!(lanes, [Some(1)]);
@@ -567,7 +567,7 @@ fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("sum"));
     assert_eq!(lanes, [Some(1)]);
     // Scalar exp after a reduction runs the rank-zero kernel at lane 0.
-    let scalar = "f : Vec Real n → Real\nf(x) ← exp (sum x)\n";
+    let scalar = "f : Vec F64 n → F64\nf(x) ← exp (sum x)\n";
     assert_eq!(
         ranked(scalar, &[0.25, 0.5], "", encode).0,
         Ok((Value::Scalar(encode(0.75f64.exp())), vec![]))
@@ -576,7 +576,7 @@ fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("exp"));
     assert_eq!(lanes, [Some(0)]);
     // `sign` stays outside the native subset.
-    let program = Program::parse("f : Vec Real n → Vec Real n\nf(x) ← sign x\n").unwrap();
+    let program = Program::parse("f : Vec F64 n → Vec F64 n\nf(x) ← sign x\n").unwrap();
     let Err(refusal) = program.native_array(None) else {
         panic!("sign lowered")
     };
@@ -593,7 +593,7 @@ fn sqrt_and_its_reverse_match_the_oracle_at_zero_and_below() {
     let (got, _) = ranked(single, &inputs, "", encode32);
     let expected = inputs.map(|x| encode32(x.sqrt()));
     assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![4])));
-    let double = "f : Matrix Real m n → Matrix Real n m\nf(x) ← x → transpose → sqrt\n";
+    let double = "f : Matrix F64 m n → Matrix F64 n m\nf(x) ← x → transpose → sqrt\n";
     let (got, _) = ranked(
         double,
         &[-0.0, 2.0, f64::from_bits(1), 9.0],
@@ -606,12 +606,12 @@ fn sqrt_and_its_reverse_match_the_oracle_at_zero_and_below() {
     let (got, lanes) = ranked(double, &[1.0, -1.0, 4.0, -1.0], "m=2,n=2", encode64);
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("sqrt"));
     assert_eq!(lanes, [Some(2)]);
-    let scalar = "f : Vec Real n → Real\nf(x) ← sqrt (sum x)\n";
+    let scalar = "f : Vec F64 n → F64\nf(x) ← sqrt (sum x)\n";
     let (got, lanes) = ranked(scalar, &[1.0, -3.0], "", encode64);
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("sqrt"));
     assert_eq!(lanes, [Some(0)]);
 
-    let reverse = "f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x → sqrt),x)\n";
+    let reverse = "f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum (x → sqrt),x)\n";
     let (got, _) = ranked(reverse, &[4.0, 0.25], "", encode64);
     let expected = [0.25, 1.0].map(encode64);
     assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2])));
@@ -645,7 +645,7 @@ fn abs_and_its_reverse_match_the_oracle_at_zero_and_the_integer_minimum() {
     let (got, _) = ranked(single, &[-0.0, 0.0, -f32::MAX, 1.5], "", encode32);
     let expected = [0.0, 0.0, f32::MAX, 1.5].map(encode32);
     assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![4])));
-    let double = "f : Vec Real n → Vec Real n\nf(x) ← x → abs\n";
+    let double = "f : Vec F64 n → Vec F64 n\nf(x) ← x → abs\n";
     let inputs = [-0.0, 0.0, -f64::from_bits(1), f64::MAX];
     let (got, _) = ranked(double, &inputs, "", encode64);
     let expected = [0.0, 0.0, f64::from_bits(1), f64::MAX].map(encode64);
@@ -653,7 +653,7 @@ fn abs_and_its_reverse_match_the_oracle_at_zero_and_the_integer_minimum() {
 
     for flat in ["x", "x → flatten"] {
         let source =
-            format!("f : Matrix Real m n → Matrix Real m n\nf(x) ← grad(sum ({flat} → abs),x)\n");
+            format!("f : Matrix F64 m n → Matrix F64 m n\nf(x) ← grad(sum ({flat} → abs),x)\n");
         let (got, _) = ranked(&source, &[-0.5, 2.0, 1e-300, -1e300], "m=2,n=2", encode64);
         let expected = [-1.0, 1.0, 1.0, -1.0].map(encode64);
         assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2, 2])));
@@ -672,7 +672,7 @@ fn abs_and_its_reverse_match_the_oracle_at_zero_and_the_integer_minimum() {
     let expected = [-1.0, 1.0].map(encode32);
     assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2])));
     assert!(ranked(single, &[], "", encode32).0.is_ok());
-    let weighted = "f : Vec Real n → Vec Real n\nf(x) ← grad(sum ((x → abs) * x),x)\n";
+    let weighted = "f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum ((x → abs) * x),x)\n";
     assert!(ranked(weighted, &[-0.5, 2.0], "", encode64).0.is_ok());
     assert!(ranked(weighted, &[-0.5, 0.0], "", encode64).0.is_err());
 }

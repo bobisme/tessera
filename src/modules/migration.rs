@@ -1,6 +1,6 @@
 //! Stage an edition migration in resolver overlays and emit a read-only patch.
 use super::{
-    NativeSuite, Project, Workspace, api_diff, doc_tests, package::MANIFEST, stdlib,
+    NativeSuite, Project, Workspace, api_diff, doc_tests, package::MANIFEST, renames, stdlib,
     supported_edition,
 };
 use similar::TextDiff;
@@ -30,7 +30,39 @@ fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn inputs(input: &Path) -> Result<(NativeSuite, String, Option<String>), String> {
+/// Sources of the selected package that use names which this toolchain replaced:
+/// the text on disk and the text with the new names.
+fn renamed(dir: &Path, found: &mut BTreeMap<PathBuf, (String, String)>) -> Result<(), String> {
+    let error = |e: std::io::Error| format!("{}: {e}", dir.display());
+    for entry in fs::read_dir(dir).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        let (path, kind) = (entry.path(), entry.file_type().map_err(error)?);
+        if kind.is_dir() && !path.join(MANIFEST).exists() {
+            renamed(&path, found)?;
+        } else if kind.is_file() && path.extension().is_some_and(|x| x == "tes") {
+            rename(&path, found)?;
+        }
+    }
+    Ok(())
+}
+
+fn rename(path: &Path, found: &mut BTreeMap<PathBuf, (String, String)>) -> Result<(), String> {
+    let before = read(path)?;
+    let after = renames::rewrite(path, &before);
+    if before != after {
+        found.insert(path.to_owned(), (before, after));
+    }
+    Ok(())
+}
+
+struct Inputs {
+    suite: NativeSuite,
+    snapshot: String,
+    manifest: Option<String>,
+    renamed: BTreeMap<PathBuf, (String, String)>,
+}
+
+fn inputs(input: &Path) -> Result<Inputs, String> {
     let workspace = Workspace::discover_for_migration(input)?;
     let root = &workspace.root;
     let package = &workspace.packages[root];
@@ -50,7 +82,21 @@ fn inputs(input: &Path) -> Result<(NativeSuite, String, Option<String>), String>
     } else {
         None
     };
-    let suite = Project::tests_in_workspace(workspace, BTreeMap::new(), true)?;
+    let mut found = BTreeMap::new();
+    if manifest.is_some() {
+        for dir in [root.join("src"), root.join("tests")] {
+            if dir.is_dir() && !dir.is_symlink() {
+                renamed(&dir, &mut found)?;
+            }
+        }
+    } else {
+        rename(&workspace.entry, &mut found)?;
+    }
+    let overlays = found
+        .iter()
+        .map(|(path, (_, after))| (path.clone(), after.clone()))
+        .collect();
+    let suite = Project::tests_in_workspace(workspace, overlays, true)?;
     let project = &suite.project;
     let root = &project.workspace.root;
     let mut hash = blake3::Hasher::new_derive_key("tessera migration snapshot v1");
@@ -59,6 +105,9 @@ fn inputs(input: &Path) -> Result<(NativeSuite, String, Option<String>), String>
         hash.update(bytes);
     };
     part(project.doc_snapshot(&project.workspace.entry).as_bytes());
+    for (before, _) in found.values() {
+        part(before.as_bytes());
+    }
     let (roots, _) = project.package_order();
     for package in roots {
         if package == root {
@@ -78,7 +127,12 @@ fn inputs(input: &Path) -> Result<(NativeSuite, String, Option<String>), String>
             Err(e) => return Err(format!("{}: {e}", lock.display())),
         }
     }
-    Ok((suite, hash.finalize().to_hex().to_string(), manifest))
+    Ok(Inputs {
+        snapshot: hash.finalize().to_hex().to_string(),
+        suite,
+        manifest,
+        renamed: found,
+    })
 }
 
 fn manifest_edit(before: &str, edition: &str) -> Result<String, String> {
@@ -143,7 +197,12 @@ impl Migration {
             return Err("select the original package or source rather than a symlink".into());
         }
         let input = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let (mut original, snapshot, manifest) = inputs(&input)?;
+        let Inputs {
+            suite: mut original,
+            snapshot,
+            manifest,
+            renamed,
+        } = inputs(&input)?;
         let project = &mut original.project;
         let root = &project.workspace.root;
         let package = &project.workspace.packages[root];
@@ -167,7 +226,8 @@ impl Migration {
                 let relative = file.strip_prefix(root).map_err(|e| e.to_string())?;
                 let formatted = crate::format::format(&before)
                     .map_err(|e| format!("{}: {e}", relative.display()))?;
-                files += append_diff(&mut patch, relative, &before, &formatted)?;
+                let written = renamed.get(&file).map_or(&before, |(before, _)| before);
+                files += append_diff(&mut patch, relative, written, &formatted)?;
                 formatted
             } else {
                 before
@@ -312,9 +372,9 @@ impl Migration {
             return Err(message);
         }
         check(&self.candidate.project)?;
-        let (_, current, _) = inputs(&self.input)
+        let current = inputs(&self.input)
             .map_err(|e| format!("migration inputs became stale during validation: {e}"))?;
-        if self.snapshot != current {
+        if self.snapshot != current.snapshot {
             return Err(
                 "migration inputs became stale during validation; regenerate the patch".into(),
             );

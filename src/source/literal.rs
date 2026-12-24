@@ -344,6 +344,6 @@ pub(crate) fn real(raw: &str, negative: bool) -> Result<f64, &'static str> {
         .parse::<f64>()
         .ok()
         .filter(|n| n.is_finite())
-        .ok_or("real literal out of range")?;
+        .ok_or("F64 literal out of range")?;
     Ok(if negative { -value } else { value })
 }

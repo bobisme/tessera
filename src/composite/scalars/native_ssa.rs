@@ -131,7 +131,7 @@ struct Prepared<'a> {
     checks: Vec<extents::Check>,
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
-    /// Reports an Int that may lose precision as a Real, and where it is.
+    /// Reports an Int that may lose precision as an F64, and where it is.
     warn: Option<(FunctionId, std::sync::Arc<str>)>,
 }
 
@@ -303,7 +303,7 @@ impl Plan {
                 .any(|kind| scalar_type(kind).is_none())
         {
             return Err(signature_error(
-                "native snapshots require primitive scalar slots (Int, Bool, F32 or Real)".into(),
+                "native snapshots require primitive scalar slots (Int, Bool, F32 or F64)".into(),
             ));
         }
         let empty = super::LinkedTypes::default();
@@ -1552,7 +1552,7 @@ impl Plan {
                         types.map(|operand| ty != Type::I64 && operand == Some(Type::I64));
                     if !warns && self.may_warn(index, step) {
                         return Err(
-                            "implicit Int to Real conversion could issue a precision warning",
+                            "implicit Int to F64 conversion could issue a precision warning",
                         );
                     }
                     Operation::Binary {
@@ -1583,7 +1583,7 @@ impl Plan {
         })
     }
 
-    /// Whether arithmetic converts an Int to Real that may be too large.
+    /// Whether arithmetic converts an Int to F64 that may be too large.
     fn may_warn(&self, index: usize, step: &Step) -> bool {
         matches!(step.op, ScalarOp::Binary(op, rhs)
         if comparison(op).is_none()
@@ -1619,7 +1619,7 @@ impl Operation<'_> {
                 let message = match ty {
                     Type::I64 => "integer overflow",
                     Type::F32 => "non-finite F32 value",
-                    Type::F64 => "non-finite Real value",
+                    Type::F64 => "non-finite F64 value",
                     _ => unreachable!("typed arithmetic result"),
                 };
                 (

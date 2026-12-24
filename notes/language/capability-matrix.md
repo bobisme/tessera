@@ -237,7 +237,7 @@ python3 tests/capability_matrix.py --fixture seq_transforms \
 
 The positive fixtures compile ordered repetition and ordered map operations on CPU.
 `cuda-tree` rejects sequence scans and map operations before device
-execution. The negative fixture rejects `Real` keys during static checking
+execution. The negative fixture rejects `F64` keys during static checking
 even when given an empty sequence. The CLI attributes the error to the
 stdlib primitive call; the editor attaches it to the entry module's first
 line. `cargo test --test data_libraries` checks exact outputs, including
@@ -684,7 +684,7 @@ unsupported for parameterized variants.
 |---|---|---|---|
 | JSON entry products with `Int` IDs, `F32` embeddings, `Bool` masks and text labels | Supported | Supported for pure scalar entries | Unsupported |
 | Named extents spanning record and tuple fields, including empty arrays with known inner extents | Checked at input admission; declared output shapes checked at return | Same admission and output checks | Unsupported for these entries |
-| Implicit arithmetic conversion between `F32` and typed `Int` or `Real` | Rejected during typing | — | — |
+| Implicit arithmetic conversion between `F32` and typed `Int` or `F64` | Rejected during typing | — | — |
 
 The [batch fixtures](../../tests/fixtures/heterogeneous-products/) cover a
 nonempty batch, an empty batch, and a mismatched mask that fails before the

@@ -108,7 +108,7 @@ fn save(value: &Scalar) -> Result<Value, NativeFailure> {
         Scalar::Bool(b) => (*b).into(),
         Scalar::Int(n) => (*n).into(),
         Scalar::Real(n) => Number::from_f64(*n)
-            .ok_or_else(|| invalid("nonfinite durable Real"))?
+            .ok_or_else(|| invalid("nonfinite durable F64"))?
             .into(),
         Scalar::Rune(rune) => rune.to_string().into(),
         Scalar::String(value) => value.to_string().into(),

@@ -69,7 +69,7 @@ fn ignores_version_labels_docs_and_formatting_but_checks_expanded_types() {
         "new",
         "1.0.0",
         "",
-        &source.replace("x: F32 ∥ y: F32", "y: Real ∥ x: Real"),
+        &source.replace("x: F32 ∥ y: F32", "y: F64 ∥ x: F64"),
     );
     let changes = diff(root, &["old", "new"]);
     for name in ["Pair", "identity"] {

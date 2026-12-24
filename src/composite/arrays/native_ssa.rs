@@ -270,7 +270,7 @@ impl<'a> NativeArray<'a> {
             }
             let (kernel, args) = ranked_kernel(plan, index, element)
                 .map_err(|reason| entry.refuse(index, reason))?;
-            // A scalar tensor already holds its sum except for Real signed
+            // A scalar tensor already holds its sum except for F64 signed
             // zero: the reference starts at +0 and performs one addition.
             let scalar_sum = matches!(kernel, Kernel::Sum) && plan.slots[step.src].is_empty();
             entry.add_stage(index, kernel, args, scalar_sum)?;
@@ -331,7 +331,7 @@ impl<'a> NativeArray<'a> {
                         crate::Binary::Add => ssa::Math::Add,
                         crate::Binary::Sub => ssa::Math::Sub,
                         crate::Binary::Mul => ssa::Math::Mul,
-                        crate::Binary::Div => unreachable!("vector division returns Real"),
+                        crate::Binary::Div => unreachable!("vector division returns F64"),
                     };
                     let dense = [src, rhs].map(|slot| graph.ty(slot) == Ty::Vector);
                     let rank = usize::from(node.ty == Ty::Vector);
@@ -1051,7 +1051,7 @@ fn ranked_kernel(
         }
         // The language itself refuses this one.
         Unary("exp") if element != ssa::Scalar::F64 => {
-            return Err("only Real exp is supported");
+            return Err("only F64 exp is supported");
         }
         Unary("exp") => (
             Kernel::Exp {

@@ -26,6 +26,7 @@ pub use generate::{GenerationReport, generate};
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
     IntVector { values: Vec<i64> },
+    #[serde(rename = "f64_vector")]
     RealVector { values: Vec<f64> },
     EventHistory { events: Vec<Value> },
 }

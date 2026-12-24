@@ -179,7 +179,7 @@ admission and replay behavior.
 
 `--native-snapshots` adds inspection calls to an explicitly selected native
 build for entries with primitive scalar slots (`Int`, `Bool`, `F32`, or
-`Real`). The SSA dump identifies the synchronous collectors that act as
+`F64`). The SSA dump identifies the synchronous collectors that act as
 barriers after successful slot evaluation. This mode requires a runtime that
 advertises `snapshot` and cannot be combined with `--native-fusion`. Other
 plans, including plans with `Secret` data, cannot be instrumented by this mode.
@@ -517,11 +517,11 @@ Limits of the pure launcher:
   lowering. Arrays and vectors return one result or a flat named record of
   at most 64 array or scalar fields; nested products and tuples are refused
   before code generation. Arrays require homogeneous numeric
-  inputs and rank at most eight. The items of an input may have bounds. Real `exp` (dense or after a reduction)
+  inputs and rank at most eight. The items of an input may have bounds. F64 `exp` (dense or after a reduction)
   is admitted and calls the C library `exp` that the interpreter's
   `f64::exp` binds, so its executable links `libm`; F32 `exp`
-  and `sign` refuse. `sqrt` is admitted for Real and F32. `einsum` is admitted for every element type;
-  `softmax` and `layerNorm` for Real and F32; `attention` for Real only;
+  and `sign` refuse. `sqrt` is admitted for F64 and F32. `einsum` is admitted for every element type;
+  `softmax` and `layerNorm` for F64 and F32; `attention` for F64 only;
   `causalSoftmax` and `crossEntropy` for F32, their only type. `grad` is admitted
   through every operation in the [reverse profile](../../notes/language/native-cpu-views.md#reverse-passes).
   F32 `embedding` gathers weight rows for a vector
@@ -529,7 +529,7 @@ Limits of the pure launcher:
   checked in order, including for zero-width rows, and a fractional,
   negative or too-large ID fails as `bounds`. Integer vectors support every stage the language has: filters,
   maps, windows, scans, products, indexed sums, frequency tables, ordering,
-  checked `take` prefix views, and Real arithmetic and sums over them. A
+  checked `take` prefix views, and F64 arithmetic and sums over them. A
   vector input may have a fixed length and an element range such as `UInt8`;
   the launcher checks length, then range, before any stage.
   Top-level `requires`/`ensures` clauses on integer vectors are checked by

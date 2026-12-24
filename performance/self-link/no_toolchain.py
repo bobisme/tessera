@@ -15,7 +15,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 LIBS = ["ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6", "libgcc_s.so.1"]
 WORK.mkdir(parents=True)
 (WORK / "fail.tes").write_text("main(x) : Int → Int ← quotient(100, x) + 1\n")
-(WORK / "math.tes").write_text("main(xs) : Vec Real n → Vec Real n ← exp xs\n")
+(WORK / "math.tes").write_text("main(xs) : Vec F64 n → Vec F64 n ← exp xs\n")
 shutil.copy(REPO / "examples/std-word-count.tes", WORK / "words.tes")
 shutil.copytree(REPO / "examples/packages/tstat", WORK / "tstat")
 

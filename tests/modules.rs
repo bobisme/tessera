@@ -458,7 +458,7 @@ fn standard_statistics_share_reductions_and_keep_cpu_precision() {
     fs::write(root.join("stats32.tes"), program.replace("F64", "F32")).unwrap();
     fs::write(root.join("input"), "1 2 3 4 5").unwrap();
     for (file, ty, root_two) in [
-        ("stats.tes", "Real", "1.4142135623730951"),
+        ("stats.tes", "F64", "1.4142135623730951"),
         ("stats32.tes", "F32", "1.4142135"),
     ] {
         let report = format!("⟨sum: 15, count: 5, mean: 3, variance: 2, stddev: {root_two}⟩");
@@ -1657,7 +1657,7 @@ fn public_interface_tracks_aliases_and_keeps_private_holes_conditional() {
         .map(|hop| hop["name"].as_str().unwrap())
         .collect();
     assert_eq!(chain, ["calculate", "mean", "average"]);
-    assert_eq!(row("calculate")["inferred_signature"], "Vec Int n → Real");
+    assert_eq!(row("calculate")["inferred_signature"], "Vec Int n → F64");
     assert_eq!(
         row("calculate")["inferred_requirements"],
         serde_json::json!(["input length > 0"])
@@ -1729,7 +1729,7 @@ fn public_interfaces_reject_private_structural_type_paths() {
 const STATS: &str = "use std.math (sqrt)\n\
 pub use super.basic (mean as μ, variance)\n\
 ## Population standard deviation.\n\
-pub stddev(xs) : Vec Real n → Real\n  spec\n    requires n > 0\n    ensures result ≥ 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²) → sqrt\n";
+pub stddev(xs) : Vec F64 n → F64\n  spec\n    requires n > 0\n    ensures result ≥ 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²) → sqrt\n";
 
 #[test]
 fn source_locations_and_contract_ownership() {
@@ -1755,7 +1755,7 @@ fn source_locations_and_contract_ownership() {
     assert_eq!(stddev.docs[0].line, 2);
     assert_eq!(stddev.name.text, "stddev");
     assert_eq!(stddev.parameters.as_ref().unwrap()[0].text, "xs");
-    assert_eq!(stddev.signature[0].text, ": Vec Real n → Real");
+    assert_eq!(stddev.signature[0].text, ": Vec F64 n → F64");
     assert_eq!(stddev.clauses[1].text, "ensures result ≥ 0");
     assert_eq!(stddev.body[0].text, "μ ← mean xs");
     assert!(helper.clauses.is_empty() && helper.docs.is_empty() && !helper.public);

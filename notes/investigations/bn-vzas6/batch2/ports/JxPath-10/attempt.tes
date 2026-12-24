@@ -2,7 +2,7 @@ use std.seq as seq
 
 # The fix makes computeValue pass whole node sets to compute, which recurses
 # into collections as in JxPath-8. Reduced here to numbers and collections.
-type Value ← Number(Real) | Collection(Seq Value)
+type Value ← Number(F64) | Collection(Seq Value)
 
 greaterThan(left: Value, right: Value) → Bool ← match (left, right)
   (Collection(lefts), Collection(rights)) → seq.any(b ↦ seq.any(a ↦ greaterThan(a, b), lefts), rights)

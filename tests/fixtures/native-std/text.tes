@@ -5,7 +5,7 @@ built(s) : String → Result String text.Error ←
   full ← text.append(empty, s)?
   Ok(text.finish(full))
 
-strings(s, t, u, n) : String × String × String × Int → Seq String ← [text.lower(s), text.trim(s), text.trimStart(s), text.trimEnd(s), text.trimWhere(r ↦ r = 'a' or text.isDigit(r), s), text.removePrefix(s, t), text.removeSuffix(s, t), text.repeat(s, n), text.joinWith(t, [s, u]), text.replaceAll(s, t, u), text.replaceFirst(s, t, u), text.padStart(s, n, '.'), text.padEnd(s, n, 'é'), text.formatInt(n), text.formatSignedInt(n), text.formatFixed(toReal(n) ÷ 7.0, 3), text.formatIntBase(n, 16), text.fromRunes(reverse(text.toRunes(s)))]
+strings(s, t, u, n) : String × String × String × Int → Seq String ← [text.lower(s), text.trim(s), text.trimStart(s), text.trimEnd(s), text.trimWhere(r ↦ r = 'a' or text.isDigit(r), s), text.removePrefix(s, t), text.removeSuffix(s, t), text.repeat(s, n), text.joinWith(t, [s, u]), text.replaceAll(s, t, u), text.replaceFirst(s, t, u), text.padStart(s, n, '.'), text.padEnd(s, n, 'é'), text.formatInt(n), text.formatSignedInt(n), text.formatFixed(toF64(n) ÷ 7.0, 3), text.formatIntBase(n, 16), text.fromRunes(reverse(text.toRunes(s)))]
 
 pieces(s, t) : String × String → Seq (Seq String) ← [text.words(s), text.splitOn(s, t), text.lines(s)]
 
@@ -19,6 +19,6 @@ pairs(s, t) : String × String → (Seq (Option (String, String)), (String, Stri
 
 bounded(s, t, u, n) : String × String × String × Int → Seq (Result String text.Error) ← [text.sliceBytes(s, 0, n), text.join(9, t, [s, u]), text.replace(9, s, t, u), built(s)]
 
-parsed(u) : String → (Seq (Result Int text.NumberError), Result Real text.NumberError) ← ([text.parseInt(u), text.parseIntBase(u, 16)], text.parseReal(u))
+parsed(u) : String → (Seq (Result Int text.NumberError), Result F64 text.NumberError) ← ([text.parseInt(u), text.parseIntBase(u, 16)], text.parseF64(u))
 
-main(s, t, u, n) : String × String × String × Int → (Seq String, Seq (Seq String), Seq Bool, Seq (Seq Int), Seq (Option String), (Seq (Option (String, String)), (String, String)), Seq (Result String text.Error), (Seq (Result Int text.NumberError), Result Real text.NumberError), Option text.ByteSpan, Option Rune, Result (Seq String) text.Error) ← (strings(s, t, u, n), pieces(s, t), truths(s, t), numbers(s), stripped(s, t), pairs(s, t), bounded(s, t, u, n), parsed(u), text.find(s, t), text.fromCodePoint(n), text.split(s, t))
+main(s, t, u, n) : String × String × String × Int → (Seq String, Seq (Seq String), Seq Bool, Seq (Seq Int), Seq (Option String), (Seq (Option (String, String)), (String, String)), Seq (Result String text.Error), (Seq (Result Int text.NumberError), Result F64 text.NumberError), Option text.ByteSpan, Option Rune, Result (Seq String) text.Error) ← (strings(s, t, u, n), pieces(s, t), truths(s, t), numbers(s), stripped(s, t), pairs(s, t), bounded(s, t, u, n), parsed(u), text.find(s, t), text.fromCodePoint(n), text.split(s, t))

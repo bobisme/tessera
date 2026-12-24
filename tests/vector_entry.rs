@@ -61,7 +61,7 @@ fn a_known_length() {
 #[test]
 fn a_named_length() {
     for body in ["sum(xs)", "fold((a, b) ↦ a + b, 0.0, xs)"] {
-        let source = format!("main(xs: Vec Real n) → Real ← {body}\n");
+        let source = format!("main(xs: Vec F64 n) → F64 ← {body}\n");
         assert_results(&source, &["0.5 2", "[[0.5, 2]]"], "⟨result: 2.5⟩");
         assert_results(&source, &["", "[[]]"], "⟨result: 0⟩");
     }
@@ -85,7 +85,7 @@ fn other_lists_are_not_read_as_one_vector() {
         ("main(xs: Vec Int 3) → Int ← sum(xs)\n", "[[1 2 3]]"),
         ("main(xs: Vec Int 3) → Int ← sum(xs)\n", "[1,2,3]"),
         (
-            "main(a: Vec Real n, b: Vec Real n) → Real ← sum(a * b)\n",
+            "main(a: Vec F64 n, b: Vec F64 n) → F64 ← sum(a * b)\n",
             "[[1,2,3,4]]",
         ),
         (

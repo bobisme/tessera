@@ -80,7 +80,7 @@ fn numeric_conditions_without_lean() {
     assert!(result.status.success());
     let out = String::from_utf8(result.stdout).unwrap();
     for hint in [
-        "mean: Real",
+        "mean: F64",
         "length(%0) > 0",
         "Sample passed: ⟨mean: 3, variance: 2⟩",
         "no eligible prefix",
@@ -166,7 +166,7 @@ fn compare_domain_and_types() {
     assert!(
         real.compare(&int, Some(&[3]))
             .unwrap_err()
-            .contains("Real(3.0)")
+            .contains("F64(3.0)")
     );
     let left = parse("f(x) ← x → positive");
     let right = parse("f(x) ← x");

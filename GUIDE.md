@@ -156,7 +156,7 @@ cargo run -q -- run generated.tes examples/prefixes.txt
 
 The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. Positive selection adds `positive` and allows a fifth stage. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
 
-Scalar formulas such as `mean-of` and `sum-of` also work with a typed signature. A result declared as `Real` or `Int` is returned as that value; one declared as `⟨result: Real⟩` stays a record.
+Scalar formulas such as `mean-of` and `sum-of` also work with a typed signature. A result declared as `F64` or `Int` is returned as that value; one declared as `⟨result: F64⟩` stays a record.
 
 To inspect the evidence for a declaration and its body separately:
 
@@ -239,7 +239,7 @@ ensures average mean-of input
 ensures spread population-variance-of input
 ```
 
-Each field names one formula. `count-of`, `sum-of`, `product-of` and `sum-of-squares-of` return checked integers. On empty input their values are 0, 0, 1 and 0 respectively. `mean-of` and `population-variance-of` return binary64 values and require an explicit `requires input nonempty` or `requires input length ≥ N` with positive `N`.
+Each field names one formula. `count-of`, `sum-of`, `product-of` and `sum-of-squares-of` return checked integers. On empty input their values are 0, 0, 1 and 0 respectively. `mean-of` and `population-variance-of` return binary64 values (`F64`, rounded, not exact real numbers) and require an explicit `requires input nonempty` or `requires input length ≥ N` with positive `N`.
 
 ```sh
 cargo run -q -- spec examples/specs/report.tes
@@ -887,7 +887,7 @@ source location and is retained as a separate fixture. Use the broken entry
 in place of either candidate to get a failing report.
 
 The fixture file is a JSON list of named inputs. Use `int_vector` or
-`real_vector` with `values` for numerical vectors, or `event_history` with
+`f64_vector` with `values` for numerical vectors, or `event_history` with
 `events` for a scalar entry taking a single JSON-readable sequence. For
 nominal events, accept public codes or records and construct the variants
 inside the entry. Shrinking deletes contiguous groups and individual elements,
@@ -1155,11 +1155,11 @@ use std.error (context)
 use std.fs as fs
 use std.text as text
 
-limit(path) : String → Result Real String ←
+limit(path) : String → Result F64 String ←
   content ← context(f"reading {path}", fs.tryReadText(path, 100))?
-  context(f"reading the limit in {path}", text.parseReal(content))
+  context(f"reading the limit in {path}", text.parseF64(content))
 
-main() : () → Result Real String ← context("starting", limit("limit.txt"))
+main() : () → Result F64 String ← context("starting", limit("limit.txt"))
 ```
 
 If the file is missing, this fails with
@@ -1238,7 +1238,7 @@ steps and memory for each. They include boundary integers, finite reals, short
 sequences and the numbers and strings written in the program. It never performs
 an effect: a function that prints or reads a file is reported as not checked. It
 does not yet choose values for variants, `Map`, `Set` or `Bytes` arguments
-(`bn-460v`). Functions without a signature, and those taking `Vec Real n`,
+(`bn-460v`). Functions without a signature, and those taking `Vec F64 n`,
 cannot declare scalar clauses yet (`bn-1fk8`).
 
 A contract on a list of integers is checked by
@@ -1279,7 +1279,7 @@ independent, as with the lengths returned by `filter`.
 IDs retain their full checked `Int` representation; each embedding cell
 is rounded to finite binary32 when read. Masks require JSON booleans and
 labels require JSON strings. A product does not promote its fields to a
-common type; arithmetic mixing `F32` with a typed `Int` or `Real` needs
+common type; arithmetic mixing `F32` with a typed `Int` or `F64` needs
 an explicit conversion. Shared extents show equal sizes, not shared
 dataset identity. See [records and tuples](TYPES.md#records-and-tuples)
 for product and target limits.
@@ -1495,7 +1495,7 @@ pairs. A child is an input name or another list of pairs. `objective` names a
 scalar floating result (`result` for an unnamed return); `parameters` lists
 paths to leaves or subrecords to optimize. Optional `ties` list sets of leaf
 paths that share a weight; the first leaf in group declaration order owns the
-shared state. Grouped training supports homogeneous ranked `F32` or `Real`
+shared state. Grouped training supports homogeneous ranked `F32` or `F64`
 entries accepted by the CPU grouped-gradient checker, with default AdamW
 options. It rejects discrete ID parameters, maps inside a gradient request,
 and entries that already calculate `grad`. `--train INPUT` is a separate
@@ -2545,7 +2545,7 @@ for constructor inference, validation, and state typing.
 ### Choose encodings for shapes, join keys, and protocol states
 
 Use a shared symbolic extent for a fixed-rank contraction. In
-`Matrix Real r k × Matrix Real k 1 → Matrix Real r 1`, both inner axes
+`Matrix F64 r k × Matrix F64 k 1 → Matrix F64 r 1`, both inner axes
 must agree. An ordinary `Seq Int` shape descriptor is useful when sizes
 are data; validate its rank, row count, row widths and weight length
 before doing the arithmetic.
@@ -2759,7 +2759,7 @@ and declaration spans; `exports` and `reference` show the version and layout.
 array. The payload for each record is an array of `[field name, value]`
 pairs in declaration order. Logical input and decoded output use JSON
 objects for records. Tuples use JSON arrays; `Unit` uses `null`. Supported
-leaves are `Int` (signed 64-bit), finite `Real`/`F64`, `Bool`, and `String`.
+leaves are `Int` (signed 64-bit), finite `F64`, `Bool`, and `String`.
 Encoding rejects duplicate, missing and extra fields. Decoding requires
 the exact version, field names, order, and value types.
 
@@ -3029,11 +3029,15 @@ git -C my-package apply --check "$PWD/edition.patch"
 
 Select a package directory, its `tessera.toml`, or a standalone `.tes` file
 using module syntax.
-Edition `1` is the only supported target. The preview makes an implicit
-package edition explicit and formats the package's `.tes` sources and local
-test modules. Standalone files have no manifest to update. Dependencies
-retain their own editions and are resolved from local paths or the existing
-Git lock and cache.
+Edition `1` is the only supported target. The preview makes an implicit package
+edition explicit and formats the package's `.tes` sources and local test
+modules. It also replaces names that this toolchain renamed: the type `Real` is
+now `F64`, and `toReal`, `parseReal`, `uniformReal`, `uniformRealAt`,
+`moduloReal`, `remainderReal` and `decimalReal` end in `F64` instead. A file
+that declares its own type or constructor called `Real` is left for you to
+rename. Standalone files have no manifest to update. Dependencies retain their
+own editions and are resolved from local paths or the existing Git lock and
+cache.
 
 The candidate is resolved in memory. Tessera compares expanded public
 interfaces, runs documentation examples on the selected public interface
@@ -4291,7 +4295,7 @@ normalization data.
 | `split(text, separator)` | As `splitOn`, for a separator that may be empty. Split at left-to-right, nonoverlapping exact matches. Keep leading, adjacent and trailing empty pieces. No match yields a single piece, even for empty input. An empty separator returns `Err(EmptyNeedle)`. |
 | `replace(capacity, text, needle, replacement)` | As `replaceAll`, but returns an error if the result would exceed `capacity` UTF-8 bytes. Replace all matches using the same rules as `split`. Do not search inserted text. Empty replacement deletes matches. The empty needle is rejected before checking capacity. |
 | `normalize(text, form)` | `NFC`/`NFD` use canonical mappings; `NFKC`/`NFKD` also apply compatibility mappings. The `C` forms compose, and the `D` forms decompose. Import these constructors from `std.text` or qualify them. |
-| `formatFixed(value, places)` | Write a Real with 0 to 15 decimals, like Python's `{:.2f}`. Rounds the exact value, ties to even. |
+| `formatFixed(value, places)` | Write an F64 with 0 to 15 decimals, like Python's `{:.2f}`. Rounds the exact value, ties to even. |
 | `padStart(text, width, fill)` / `padEnd(text, width, fill)` | Repeat a rune before or after the text until it has `width` scalars. |
 | `isDigit(rune)` / `isLetter(rune)` / `isUpper(rune)` / `isLower(rune)` / `isSpace(rune)` | `isDigit` means 0 to 9. The others include all scripts. |
 | `toUtf16(text)` | The UTF-16 units, as in Java and JavaScript. |
@@ -4332,7 +4336,7 @@ text. `\d`, `\w` and `\s` include characters of all scripts; `(?-u:\d)` keeps to
 ASCII. An invalid pattern fails when it is used. Native builds refuse
 `std.regex` for now.
 
-Whole-number arithmetic on Reals is in `std.math`: `floor`, `ceiling`,
+Whole-number arithmetic on `F64` is in `std.math`: `floor`, `ceiling`,
 `truncate` and `round` return an Int, and `round` sends ties to the even
 number. `remainder(a, b)` has the sign of `a`, like `%` in Rust, C and Java;
 `modulo(a, b)` has the sign of `b`, like `%` in Python. `abs`, `sign`, `min`,
@@ -4342,9 +4346,9 @@ number. `remainder(a, b)` has the sign of `a`, like `%` in Rust, C and Java;
 after `use std.math as math`.
 
 `std.math` also has `exp`, `ln`, `log2`, `log10`, `power`, `sin`, `cos`, `tan`,
-`asin`, `acos`, `atan`, `atan2`, `tanh` and `pi()` on single Reals. A Real is always
-finite, so `ln(0.0)` and `power(-1.0, 0.5)` fail. `remainderReal(a, b)` and
-`moduloReal(a, b)` are the remainders for Reals; `moduloReal(-90.0, 360.0)` is 270.
+`asin`, `acos`, `atan`, `atan2`, `tanh` and `pi()` on a single `F64`. An `F64` is always
+finite, so `ln(0.0)` and `power(-1.0, 0.5)` fail. `remainderF64(a, b)` and
+`moduloF64(a, b)` are the remainders for `F64`; `moduloF64(-90.0, 360.0)` is 270.
 `toRadians` and `toDegrees` convert angles. Native builds refuse all of these except
 `pi`, `toRadians` and `toDegrees` for now, and the last digit can differ between
 systems. `compare(a, b)` is -1, 0 or 1.
@@ -4412,20 +4416,20 @@ in ASCII decimal; `formatSignedInt(value)` also writes `+` for zero and
 positive values. Use these fragments or ordinary `f"…"` interpolation with
 the builder. These APIs don't apply locale-specific formatting or escaping.
 
-`parseInt(text)` and `parseReal(text)` read a number and return
+`parseInt(text)` and `parseF64(text)` read a number and return
 `Err(⟨offset, code⟩)` if the text isn't one. The whole text must match: trim
 it first if it may have spaces.
 
 | Function | Accepts | Result |
 |---|---|---|
 | `parseInt` | `[+-]?[0-9]+` | `Int`. Values outside 64 bits return `OutOfRange`. |
-| `parseReal` | `[+-]?([0-9]+(.[0-9]*)?\|.[0-9]+)([eE][+-]?[0-9]+)?` | The nearest `Real`, ties to even. Values that round past the largest `Real` return `OutOfRange`. Very small ones round to zero. |
+| `parseF64` | `[+-]?([0-9]+(.[0-9]*)?\|.[0-9]+)([eE][+-]?[0-9]+)?` | The nearest `F64`, ties to even. Values that round past the largest `F64` return `OutOfRange`. Very small ones round to zero. |
 
 `.5` and `5.` are numbers. `inf`, `nan`, digit separators and non-ASCII digits are errors.
 `offset` counts UTF-8 bytes. `ExpectedDigit` and `ExpectedEnd` point at the
 first character that doesn't fit, and `OutOfRange` at the start of the number.
-`parseReal(f"{x}")` returns exactly `x`. For JSON numbers, use
-`json.decimalInt(token)` and `json.decimalReal(token)`, which follow the same
+`parseF64(f"{x}")` returns exactly `x`. For JSON numbers, use
+`json.decimalInt(token)` and `json.decimalF64(token)`, which follow the same
 rules. Use `getOr(text.parseInt(word), 0)` when a default is enough.
 
 The capacity for a builder, join or replace counts **output UTF-8 bytes**.
@@ -5296,7 +5300,7 @@ outside this version. In the Rust JSON representation, Unit is `null`,
 duration and timestamp are integer nanoseconds, bytes are an array of byte
 integers, Option is `[]` or `[value]`, and Result is `["ok", value]` or
 `["err", value]`. The wire encodes record fields in declaration order and
-finite Real values by their binary64 bits.
+finite F64 values by their binary64 bits.
 
 Use `schema_identity()` as the journal's state codec identity and pin the
 executable's program identity separately. An executable can embed
@@ -6169,7 +6173,7 @@ tessera rename examples/analyze.tes 5:3 centre     # LINE:COLUMN, from 1
 
 Rename works on definitions, parameters, local bindings and `∑` index variables. It follows the parser's scoping: a local hides a definition of the same name from its binding onward, and index variables end with their field or line. Record field keys, field access, `einsum` and `reshape` brackets, keyword arguments such as `keysByCount(desc)` and comments are left alone. Renaming a record field would change the program's output, so it is not offered. Signatures and scoped contract clauses such as `ensures pick.result …` follow a renamed definition.
 
-In module files, rename also covers names bound by `use`, shape variables a signature introduces (`: Vec Real n`, also visible in `spec` clauses), `type` names and constructors, `x ↦ …` lambda parameters, `match` arm bindings and `property` generators. Names inside strings and runes are left alone; names inside `f"{…}"` interpolations are renamed. Renaming a name imported without an alias adds one, so `use stats (mean)` becomes `use stats (mean as average)` and the other module is unchanged. The CLI does not rename a `pub` name, because other modules may import it.
+In module files, rename also covers names bound by `use`, shape variables a signature introduces (`: Vec F64 n`, also visible in `spec` clauses), `type` names and constructors, `x ↦ …` lambda parameters, `match` arm bindings and `property` generators. Names inside strings and runes are left alone; names inside `f"{…}"` interpolations are renamed. Renaming a name imported without an alias adds one, so `use stats (mean)` becomes `use stats (mean as average)` and the other module is unchanged. The CLI does not rename a `pub` name, because other modules may import it.
 
 The new name must be a valid name that is not a builtin or keyword, is not already declared anywhere in the file and is not a name the file uses from elsewhere. Rename then checks that every use still refers to the same declaration and that the program infers the same types and plan as before. If anything differs, it renames nothing and reports an error. `tessera lsp` offers the same rename, plus go to definition, references and highlighting of every use of the name under the cursor.
 

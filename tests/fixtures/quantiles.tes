@@ -1,9 +1,9 @@
 use std.stats (median, quantile)
 
-type Column ← ⟨quantiles: Seq Real ∥ median: Real⟩
+type Column ← ⟨quantiles: Seq F64 ∥ median: F64⟩
 
-column(ps, xs) : Seq Real × Seq Real → Column ←
+column(ps, xs) : Seq F64 × Seq F64 → Column ←
   ⟨quantiles: map(p ↦ quantile(xs, p), ps) ∥ median: median(xs)⟩
 
-main(ps, columns) : Seq Real × Seq (Seq Real) → Seq Column ←
+main(ps, columns) : Seq F64 × Seq (Seq F64) → Seq Column ←
   map(xs ↦ column(ps, xs), columns)

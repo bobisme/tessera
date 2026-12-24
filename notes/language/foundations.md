@@ -91,8 +91,8 @@ when equivalence cannot be established.
 |---|---|
 | `Bool`, `Unit` | Distinct from integers. No truthiness. `()` is the sole unit value. |
 | `Int`, `Int[lo..hi]`, `Byte` | Checked signed 64-bit arithmetic. Ranges refine inputs; `Byte` aliases `UInt8`. Arithmetic widens refinements to `Int`, so byte 255 plus 1 yields 256. Narrow explicitly with a checked conversion. |
-| `Real`/`F64`, `F32` | Finite binary64 and binary32. Same-kind operations preserve precision. Integer division with `÷` or `/` yields `Real`; integer quotient is explicit. Reject zero divisors and nonfinite results. |
-| Mixed arithmetic | Preserve `Int` with `Real` by conversion to binary64; warn on potentially lossy conversions above 2⁵³ in magnitude. Require explicit casts for typed `F32` with `Real` or `Int`. Context may type a literal as `F32`. No cross-kind key equality. |
+| `F64`, `F32` | Finite binary64 and binary32. Same-kind operations preserve precision. Integer division with `÷` or `/` yields `F64`; integer quotient is explicit. Reject zero divisors and nonfinite results. |
+| Mixed arithmetic | Preserve `Int` with `F64` by conversion to binary64; warn on potentially lossy conversions above 2⁵³ in magnitude. Require explicit casts for typed `F32` with `F64` or `Int`. Context may type a literal as `F32`. No cross-kind key equality. |
 | `Rune`, `String`, `Bytes` | Scalar, valid Unicode sequence, byte sequence. No implicit decoding, normalization or replacement. `decodeUtf8` returns a result with first bad byte offset; lossy decoding is named. |
 
 `length "こんにちは"` is 5; its UTF-8 encoding has 15 bytes. `e` followed
@@ -114,7 +114,7 @@ vector with a fresh existential extent where the operation declares one.
 ### Product and sum types
 
 ```tessera
-type Point ← ⟨x: Real ∥ y: Real⟩
+type Point ← ⟨x: F64 ∥ y: F64⟩
 type Lookup a ← Missing | Found(a)
 type UserId ← UserId(Int)
 ```
@@ -231,7 +231,7 @@ constraints in the expanded interface.
 | `project(w,w)` with `w:[3,3]` | One input value, two uses, result `[3,3]`. Both contributions count in differentiation. |
 | `project(w,x)` with `w:[3,4]`, `x:[2,5]` | `k=3 from w axis 0 conflicts with k=5 from x axis 1`; show both argument spans and declaration. |
 | `project(w,1)` or `project(w,x,y)` | Expected rank two at argument 2 or extra argument 3. No fallback overload. |
-| `project(w,project(v,x))` with `v` typed `Real` | Require `F32` at the inner argument, show its declaration and both calls. A same-named caller binding cannot replace a captured `v`. |
+| `project(w,project(v,x))` with `v` typed `F64` | Require `F32` at the inner argument, show its declaration and both calls. A same-named caller binding cannot replace a captured `v`. |
 | Reshape `[12]` to `[_,3]`, `[11]` to `[_,3]` | Infer 4; reject remainder 2. `--dims k=4` cannot override `w:[3,4]`. |
 
 Specialize by resolved definition, captured code, types, ranks, relevant

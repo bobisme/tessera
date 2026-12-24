@@ -1,1 +1,1 @@
-trace(x) : Matrix Real n n → Real ← einsum[ii→](x)
+trace(x) : Matrix F64 n n → F64 ← einsum[ii→](x)

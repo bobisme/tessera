@@ -12,7 +12,7 @@ pub(super) fn finite(x: f64) -> Result<f64, String> {
     if x.is_finite() {
         Ok(x)
     } else {
-        Err("non-finite real result".into())
+        Err("non-finite F64 result".into())
     }
 }
 

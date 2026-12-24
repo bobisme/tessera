@@ -3,5 +3,5 @@
 pub square(x) ← x²
 
 ## Square root of a nonnegative floating-point scalar or each array element.
-## Preserves F32 or Real (F64) precision; negative arguments fail.
+## Preserves F32 or F64 precision; negative arguments fail.
 pub root(x) ← x → sqrt

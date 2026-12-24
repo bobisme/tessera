@@ -1,5 +1,5 @@
 pub use super.text (NumberError)
-use super.text (parseInt, parseReal)
+use super.text (parseInt, parseF64)
 use super.bytes as bytes
 use super.collections (distinct, mapEntries, multimapFromEntries)
 use super.seq as seq
@@ -50,8 +50,8 @@ pub decimalSpelling(token) : DecimalToken → String ←
 ## Read a number written as an integer. `1.0` and `1e3` are not integers here.
 pub decimalInt(token) : DecimalToken → Result Int NumberError ← parseInt(decimalSpelling(token))
 
-## Read a number as the nearest Real, as std.text.parseReal does.
-pub decimalReal(token) : DecimalToken → Result Real NumberError ← parseReal(decimalSpelling(token))
+## Read a number as the nearest F64, as std.text.parseF64 does.
+pub decimalF64(token) : DecimalToken → Result F64 NumberError ← parseF64(decimalSpelling(token))
 
 type ValuePath ← Seq PathPart
 

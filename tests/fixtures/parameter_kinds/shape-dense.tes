@@ -1,1 +1,1 @@
-main(rows, weights) : Matrix Real r k × Matrix Real k 1 → Matrix Real r 1 ← rows @ weights
+main(rows, weights) : Matrix F64 r k × Matrix F64 k 1 → Matrix F64 r 1 ← rows @ weights

@@ -8,9 +8,9 @@ fn main() {
     let real = mode.as_deref() == Some("--real");
     let attention = mode.as_deref() == Some("--attention");
     let p = Program::parse(if attention{
-        "checksum : Matrix Real t d × Matrix Real t d × Matrix Real t d → Real\nchecksum(q,k,v) ← sum (attention(q,k,v))"
+        "checksum : Matrix F64 t d × Matrix F64 t d × Matrix F64 t d → F64\nchecksum(q,k,v) ← sum (attention(q,k,v))"
     }else if real{
-        "checksum : Matrix Real m k × Matrix Real k n → Real\nchecksum(a,b) ← sum (einsum[ik,kj→ij](a,b))"
+        "checksum : Matrix F64 m k × Matrix F64 k n → F64\nchecksum(a,b) ← sum (einsum[ik,kj→ij](a,b))"
     }else{
         "checksum : Matrix Int m k × Matrix Int k n → Int\nchecksum(a,b) ← sum (a @ b)"
     })

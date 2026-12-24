@@ -104,7 +104,7 @@ impl Input {
             if self.single {
                 "F32"
             } else if self.real {
-                "Real"
+                "F64"
             } else {
                 "Int"
             },
@@ -291,7 +291,7 @@ pub(crate) fn recognized(source: &str) -> bool {
         let lhs = sig.split('→').next().unwrap();
         lhs.contains('×')
             || lhs.split_whitespace().next() == Some("Vec") && lhs.contains('*')
-            || matches!(lhs.split_whitespace().nth(1), Some("Real" | "F32" | "F64"))
+            || matches!(lhs.split_whitespace().nth(1), Some("F64" | "F32"))
             || source
                 .split_once("einsum")
                 .is_some_and(|(_, tail)| tail.trim_start().starts_with('['))
@@ -331,7 +331,7 @@ pub(crate) fn recognized(source: &str) -> bool {
 pub(crate) fn helper_inputs(input: &str) -> bool {
     input
         .split('×')
-        .all(|ty| matches!(ty.trim(), "Int" | "Real" | "F32" | "F64") || array_inputs(ty))
+        .all(|ty| matches!(ty.trim(), "Int" | "F64" | "F32") || array_inputs(ty))
 }
 pub(crate) fn array_inputs(input: &str) -> bool {
     input.split('×').all(|ty| {
@@ -394,7 +394,7 @@ fn axis(s: &str) -> Result<String, String> {
     Ok(products::product(factors.iter().map(String::as_str)))
 }
 fn shape(s: &str, output: bool) -> Result<Input, String> {
-    if matches!(s.trim(), "Int" | "Real" | "F32" | "F64") {
+    if matches!(s.trim(), "Int" | "F64" | "F32") {
         return Ok(Input {
             real: s.trim() != "Int",
             single: s.trim() == "F32",
@@ -410,10 +410,10 @@ fn shape(s: &str, output: bool) -> Result<Input, String> {
         .trim()
         .split_once(char::is_whitespace)
         .ok_or("expected array dimensions")?;
-    let range = if matches!(el, "Int" | "Real" | "F32" | "F64") {
+    let range = if matches!(el, "Int" | "F64" | "F32") {
         None
     } else if output {
-        return Err("array outputs require Int or Real elements".into());
+        return Err("array outputs require Int or F64 elements".into());
     } else {
         Some(types::interval(el).ok_or("expected integer element type")?)
     };
@@ -451,7 +451,7 @@ fn shape(s: &str, output: bool) -> Result<Input, String> {
     Ok(Input {
         shape,
         range,
-        real: matches!(el, "Real" | "F32" | "F64"),
+        real: matches!(el, "F64" | "F32"),
         single: el == "F32",
     })
 }
@@ -524,7 +524,7 @@ fn infer(
             }
             Normalize(1, _) if rank == 2 => (),
             Normalize(..) | Attention(..) | Unary("exp") => {
-                return Err("this operation requires Real (F64)".into());
+                return Err("this operation requires F64".into());
             }
             _ => (),
         }
@@ -535,7 +535,7 @@ fn infer(
             Literal(_) | Normalize(..) | Attention(..) | Unary("exp" | "sqrt") | Binary("/", _)
         )
     {
-        return Err("operation requires Real arrays".into());
+        return Err("operation requires F64 arrays".into());
     }
     match op {
         Causal if inputs[0].single && rank == 3 && a[1] == a[2] => (),
@@ -559,7 +559,7 @@ fn infer(
         }
         Grad(loss) => {
             if !inputs[0].real || !slots[*loss].is_empty() {
-                return Err("grad requires a scalar Real objective".into());
+                return Err("grad requires a scalar F64 objective".into());
             }
         }
         Argument(i) => d = inputs[*i].shape.clone(),
@@ -1085,7 +1085,7 @@ impl Plan {
             let kind = if single {
                 "F32"
             } else if real {
-                "Real"
+                "F64"
             } else {
                 "Int"
             };
@@ -1137,7 +1137,7 @@ impl Plan {
         let ty = if self.inputs[0].single {
             "F32"
         } else if self.inputs[0].real {
-            "Real"
+            "F64"
         } else {
             "Int"
         };
@@ -1857,7 +1857,7 @@ fn main()->std::process::ExitCode{
         let (elem, variant) = if self.inputs[0].single {
             ("f32", "F32")
         } else if self.inputs[0].real {
-            ("f64", "Real")
+            ("f64", "F64")
         } else {
             ("i64", "Int")
         };
@@ -2317,7 +2317,7 @@ impl Program {
         self.real_plan()?.output_views(xs, dims)
     }
 
-    /// Return owned Real output views in declaration order for a flat result.
+    /// Return owned F64 output views in declaration order for a flat result.
     pub fn real_output_views(
         &self,
         xs: &[f64],
@@ -2399,7 +2399,7 @@ impl Program {
         self.arrays
             .as_ref()
             .filter(|p| p.inputs[0].real)
-            .ok_or("expected Real array signature".into())
+            .ok_or("expected F64 array signature".into())
     }
     pub(crate) fn array_types(&self) -> Result<String, String> {
         Ok(self

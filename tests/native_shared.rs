@@ -142,7 +142,7 @@ fn shared_layout_kernels_name_their_step() {
         ),
         (
             "contractions",
-            "f(x,y) : Matrix Real n n × Matrix Real n n → Matrix Real n n ←\n  a ← einsum[ij,ij→ij](x,y)\n  b ← einsum[ij,ij→ij](a,y)\n  einsum[ij,ij→ij](b,y)\n",
+            "f(x,y) : Matrix F64 n n × Matrix F64 n n → Matrix F64 n n ←\n  a ← einsum[ij,ij→ij](x,y)\n  b ← einsum[ij,ij→ij](a,y)\n  einsum[ij,ij→ij](b,y)\n",
             &[
                 ("n=1", "3 2"),
                 ("n=1", "1e300 1e100"),

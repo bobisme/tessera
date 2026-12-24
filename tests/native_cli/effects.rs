@@ -109,7 +109,7 @@ const VALUES: &[Program<'_>] = &[
     // Precision warnings appear after a success, and never after a failure.
     (
         "warnings",
-        "main(n) : Int → Result Real IOError ←
+        "main(n) : Int → Result F64 IOError ←
   half ← n ÷ 2.0
   _ ← print(f\"half {half}\\n\")?
   part ← quotient(12, n - 9007199254740995)

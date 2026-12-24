@@ -55,7 +55,7 @@ const VECTORS: &[Case] = &[
     ),
     (
         "reals",
-        "main(xs) : Vec Real n → Vec Real n ← map(x ↦ exp(x) / x, xs)\n",
+        "main(xs) : Vec F64 n → Vec F64 n ← map(x ↦ exp(x) / x, xs)\n",
         &[
             ("", "1 2 -0.5"),
             ("", "1 1000 0"),
@@ -162,7 +162,7 @@ const ROWS: &[Case] = &[
     ),
     (
         "normalized",
-        "f(x) : Matrix Real m n → Matrix Real m n ← mapRows(r ↦ r / sum(r), x)\n",
+        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ r / sum(r), x)\n",
         &[
             ("m=3,n=2", "1 2 3 4 0.1 0.2"),
             ("m=3,n=2", "1 2 1 -1 1e308 1e308"),
@@ -172,7 +172,7 @@ const ROWS: &[Case] = &[
     ),
     (
         "negative-zeros",
-        "f(x) : Matrix Real m n → ⟨row: Matrix Real m n ∥ sum: Vec Real m⟩ ←
+        "f(x) : Matrix F64 m n → ⟨row: Matrix F64 m n ∥ sum: Vec F64 m⟩ ←
   ⟨row: mapRows(r ↦ r * 1, x) ∥ sum: mapRows(r ↦ sum(r), x)⟩
 ",
         &[("m=3,n=1", "-0.0 -0.0 -0.0")],
@@ -185,7 +185,7 @@ const ROWS: &[Case] = &[
     (
         // The body has no lifted form, so items always run one by one.
         "softmax",
-        "f(x) : Matrix Real m n → Matrix Real m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
+        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
         &[("m=3,n=2", "1 2 3 4 5 9"), ("m=2,n=0", ""), ("m=0,n=2", "")],
     ),
     (
@@ -303,7 +303,7 @@ const NESTED: &[Case] = &[
     ),
     (
         "differences",
-        "f(x) : Matrix Real m n → Array Real [m,n,n] ← mapRows(r ↦ map(a ↦ r - a, r), x)\n",
+        "f(x) : Matrix F64 m n → Array F64 [m,n,n] ← mapRows(r ↦ map(a ↦ r - a, r), x)\n",
         &[
             ("m=3,n=2", "1 2 3 4 5 6"),
             ("m=2,n=0", ""),
@@ -321,7 +321,7 @@ const NESTED: &[Case] = &[
     ),
     (
         "maps-of-maps",
-        "f(x) : Matrix Real m n → Matrix Real n m ← mapRows(r ↦ exp(r), mapRows(r ↦ r / 2, x)) → transpose\n",
+        "f(x) : Matrix F64 m n → Matrix F64 n m ← mapRows(r ↦ exp(r), mapRows(r ↦ r / 2, x)) → transpose\n",
         &[("m=3,n=2", "1 2 3 4 5 6"), ("m=3,n=2", "1 2 3 4 5 6000")],
     ),
     (
@@ -411,9 +411,9 @@ fn allocations_do_not_grow_with_the_items() {
     let packaged = Packaged::new();
     // Blocks of rows, rows one by one, and one map inside another.
     let programs = [
-        "f(x) : Matrix Real m n → Matrix Real m n ← mapRows(r ↦ r * 2 + sum(r), x)\n",
-        "f(x) : Matrix Real m n → Matrix Real m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
-        "f(x) : Matrix Real m n → Matrix Real m n ← mapRows(r ↦ map(a ↦ a * 2, r → softmax 0), x)\n",
+        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ r * 2 + sum(r), x)\n",
+        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
+        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ map(a ↦ a * 2, r → softmax 0), x)\n",
     ];
     for (index, source) in programs.into_iter().enumerate() {
         let name = format!("allocations-{index}");
@@ -443,41 +443,41 @@ fn lifted_bodies_finish_their_blocks() {
     let programs = [
         (
             "scalar",
-            "Vec Real m",
+            "Vec F64 m",
             "map(a ↦ exp(sqrt(abs(a)) / 9) * 2 + 1, x → sumAxis 1)",
         ),
         (
             "captures",
-            "Matrix Real m 4",
+            "Matrix F64 m 4",
             "mapRows(r ↦ (r - k) * sum(k) + length(r), x)",
         ),
         (
             "reductions",
-            "Matrix Real m 4",
+            "Matrix F64 m 4",
             "mapRows(r ↦ r / (sum(r) + 1), x)",
         ),
         (
             "nested",
-            "Matrix Real m 4",
+            "Matrix F64 m 4",
             "mapRows(r ↦ map(a ↦ a * sum(r) + sum(k), r) + k, x)",
         ),
         (
             "table",
-            "Array Real [m,4,4]",
+            "Array F64 [m,4,4]",
             "mapRows(r ↦ map(a ↦ r - a, r), x)",
         ),
-        ("views", "Matrix Real m 2", "mapRows(g, x)"),
+        ("views", "Matrix F64 m 2", "mapRows(g, x)"),
         (
             "whole-sum",
-            "Vec Real m",
+            "Vec F64 m",
             "mapRows(r ↦ sum(map(a ↦ r - a, r)), x)",
         ),
-        ("item", "Matrix Real m 4", "mapRows(r ↦ r, x)"),
-        ("capture", "Matrix Real m 4", "mapRows(r ↦ k, x)"),
+        ("item", "Matrix F64 m 4", "mapRows(r ↦ r, x)"),
+        ("capture", "Matrix F64 m 4", "mapRows(r ↦ k, x)"),
     ];
     let views = "g(r) ← (r → reshape [2,2]) @ (r → reshape [2,2]) → transpose → sliceAxis 0 0 1 → flatten\n";
     each(&programs, |(name, result, body)| {
-        let source = format!("{views}f(x,k) : Matrix Real m 4 × Vec Real 4 → {result} ← {body}\n");
+        let source = format!("{views}f(x,k) : Matrix F64 m 4 × Vec F64 4 → {result} ← {body}\n");
         let program = packaged.program(name, &source);
         let (built, binary) = packaged.build(&program, optimized());
         assert!(built.status.success(), "{built:?}");
@@ -591,14 +591,14 @@ fn generated(element: &'static str, seed: u64) {
             huge: if element == "F32" { "3e38" } else { "1.7e308" },
         };
         let (result, body) = if index % 3 == 0 {
-            ("Vec Real m", draw.scalar(DEPTH, &[]))
+            ("Vec F64 m", draw.scalar(DEPTH, &[]))
         } else {
-            ("Matrix Real m n", draw.vector(DEPTH))
+            ("Matrix F64 m n", draw.vector(DEPTH))
         };
-        let signature = format!("Matrix Real m n × Vec Real n → {result}");
+        let signature = format!("Matrix F64 m n × Vec F64 n → {result}");
         let source = format!(
             "f(x,k) : {} ← mapRows(r ↦ {body}, x)\n",
-            signature.replace("Real", element)
+            signature.replace("F64", element)
         );
         let inputs: Vec<_> = [
             (0, 2),
@@ -644,7 +644,7 @@ fn generated_integer_maps_match() {
 
 #[test]
 fn generated_real_maps_match() {
-    generated("Real", 2);
+    generated("F64", 2);
 }
 
 #[test]

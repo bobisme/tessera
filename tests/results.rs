@@ -140,7 +140,7 @@ fn parallel_sum_keeps_original_checked_integer_prefixes() {
         );
         assert_eq!(plan.run_scalars("[[]]", false).unwrap().0, "⟨result: 0⟩");
     }
-    let error = Program::parse("f : Seq Real → Real\nf(xs) ← parSum(xs)")
+    let error = Program::parse("f : Seq F64 → F64\nf(xs) ← parSum(xs)")
         .err()
         .expect("parSum must reject floating-point reassociation");
     assert!(error.contains("parSum expects an integer"), "{error}");

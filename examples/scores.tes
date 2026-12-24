@@ -1,1 +1,1 @@
-scores(query, key) : Array Real [b,q,d] × Array Real [b,k,d] → Array Real [b,q,k] ← einsum[bqd,bkd→bqk](query, key)
+scores(query, key) : Array F64 [b,q,d] × Array F64 [b,k,d] → Array F64 [b,q,k] ← einsum[bqd,bkd→bqk](query, key)

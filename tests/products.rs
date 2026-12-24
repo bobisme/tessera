@@ -92,7 +92,7 @@ fn product_order_kind_arity_and_labels_are_checked() {
             "expected ⟨a: Int ∥ b: Int⟩",
         ),
         (
-            "f : Vec Int n → (Vec Int n, Real)\nf(xs) ← (xs, sum xs)",
+            "f : Vec Int n → (Vec Int n, F64)\nf(xs) ← (xs, sum xs)",
             "inferred (Vec Int n, Int)",
         ),
         (

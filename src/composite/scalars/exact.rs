@@ -1,4 +1,4 @@
-//! Which Ints convert to Real without rounding, whatever the input is.
+//! Which Ints convert to F64 without rounding, whatever the input is.
 //!
 //! This needs only typed steps, so the type check can use it too: there, an
 //! Int that is not provably exact will need a conversion (bn-264m9).

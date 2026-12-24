@@ -1,7 +1,7 @@
 # Native ordered axis reduction
 
 The native ranked-array launcher supports `sumAxis` on canonical dense inputs
-of rank two through eight, for Int, F32 and Real. Transpose and noncontiguous
+of rank two through eight, for Int, F32 and F64. Transpose and noncontiguous
 slices are materialized before the reduction. A fresh output buffer is
 initialized even when the reduced axis is empty.
 

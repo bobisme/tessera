@@ -95,7 +95,7 @@ impl<'a> NativeArray<'a> {
                 (Vector::Product, vec![])
             }
             Op::Sum if node.ty == Ty::Real => {
-                plain("non-finite real result");
+                plain("non-finite F64 result");
                 (Vector::RealSum, vec![])
             }
             Op::Stage(stage) => {
@@ -193,7 +193,7 @@ impl<'a> NativeArray<'a> {
                 };
                 reasons = vec![
                     (1, format!("division by zero at index {}", usize::MAX)),
-                    (0, "non-finite real result".into()),
+                    (0, "non-finite F64 result".into()),
                 ];
                 let dense = [source, right].map(|slot| ranks[slot] != 0);
                 if source != right {

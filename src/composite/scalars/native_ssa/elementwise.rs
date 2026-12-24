@@ -11,7 +11,7 @@ use std::{borrow::Cow, cell::OnceCell};
 #[derive(Clone, Copy)]
 pub(super) enum Operand {
     Items(usize, Cell),
-    /// One value for every item. An exact Int may stand for a Real, and a length
+    /// One value for every item. An exact Int may stand for an F64, and a length
     /// for an F32.
     Scalar {
         slot: usize,
@@ -147,7 +147,7 @@ pub(super) fn operation(
     let failure = match ty {
         Type::I64 => "integer overflow",
         Type::F32 => "non-finite F32 value",
-        _ => "non-finite Real value",
+        _ => "non-finite F64 value",
     };
     Ok(Some(Elementwise {
         op: math,
@@ -181,15 +181,15 @@ fn convert(plan: &Plan, operands: [usize; 2]) -> Cow<'static, str> {
         .filter(|&(slot, _)| plan.slots[slot].cell().integer() && !plan.exact_real_promotion(slot))
         .map(|(slot, side)| {
             let repair = match plan.slots[slot] {
-                Kind::Seq(_) => "map(toReal, xs)",
-                Kind::Dense(..) => "stack(map(toReal, xs))",
-                _ => "toReal(x)",
+                Kind::Seq(_) => "map(toF64, xs)",
+                Kind::Dense(..) => "stack(map(toF64, xs))",
+                _ => "toF64(x)",
             };
             format!("`{repair}` on the {side}")
         })
         .collect();
     format!(
-        "elementwise arithmetic converts an Int to Real only if it is one number that is known to be at most 2^53 in size; write {}",
+        "elementwise arithmetic converts an Int to F64 only if it is one number that is known to be at most 2^53 in size; write {}",
         repairs.join(" and ")
     )
     .into()

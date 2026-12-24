@@ -410,7 +410,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             &[(
                 huge,
                 "non-finite result",
-                "line 3: non-finite real result (from %8)",
+                "line 3: non-finite F64 result (from %8)",
             )],
         ),
         (

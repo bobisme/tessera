@@ -110,6 +110,12 @@ pub(crate) fn name_len(text: &str) -> usize {
     text.find(|c| !name_part(c)).unwrap_or(text.len())
 }
 
+/// `Real` will mean the exact real numbers of specs (bn-23hbc). The type of
+/// binary64 numbers is `F64`.
+pub(crate) fn reserved(name: &str) -> bool {
+    name == "Real"
+}
+
 /// An edition 1 name, excluding the wildcard. Keywords are context-specific.
 pub fn identifier(text: &str) -> bool {
     !text.is_empty() && text != "_" && name_len(text) == text.len() && is_nfc(text)
@@ -412,6 +418,17 @@ impl Scanner<'_> {
         self.push(Kind::Number, start, line, column);
     }
 
+    /// Whether the name just read can be a type: not a label, a field, or a
+    /// constructor with arguments.
+    fn names_type(&self) -> bool {
+        let field = self
+            .out
+            .tokens
+            .last()
+            .is_some_and(|token| &self.text[token.span.clone()] == ".");
+        !field && !self.rest().starts_with('(') && !self.rest().trim_start().starts_with(':')
+    }
+
     fn run(mut self) -> Scan {
         while let Some(c) = self.peek() {
             let start = self.at;
@@ -457,6 +474,14 @@ impl Scanner<'_> {
                             start..self.at,
                             format!("identifier is not in NFC; replace with '{replacement}'"),
                             Some(replacement),
+                        );
+                    }
+                    if reserved(name) && self.names_type() {
+                        self.problem_with_replacement(
+                            start..self.at,
+                            "use F64 instead of Real; the name Real is reserved for exact real numbers in specs"
+                                .into(),
+                            Some("F64".into()),
                         );
                     }
                     let kind = if name == "_" {
@@ -963,7 +988,7 @@ mod tests {
 
     #[test]
     fn docs_attach_to_module_declarations() {
-        let src = "## Import.\nuse stats.basic (mean as μ)\n\n## Spread.\n# reviewed\npub variance(xs)\n  : Vec Real n\n  → Real\n  spec\n    requires n > 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²)\n\n## Point.\ntype Point ← ⟨x: Real ∥ y: Real⟩\n\n## Empty input.\ntest \"empty # average\"\n  expectFailure(Precondition, () ↦ mean([]))\n\n## Ratio.\npub e : Real ← 2.718\n";
+        let src = "## Import.\nuse stats.basic (mean as μ)\n\n## Spread.\n# reviewed\npub variance(xs)\n  : Vec F64 n\n  → F64\n  spec\n    requires n > 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²)\n\n## Point.\ntype Point ← ⟨x: F64 ∥ y: F64⟩\n\n## Empty input.\ntest \"empty # average\"\n  expectFailure(Precondition, () ↦ mean([]))\n\n## Ratio.\npub e : F64 ← 2.718\n";
         let s = split(src).unwrap();
         let names: Vec<(&str, usize)> =
             s.docs.iter().map(|d| (d.name.as_str(), d.target)).collect();

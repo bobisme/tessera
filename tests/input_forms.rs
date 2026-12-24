@@ -84,7 +84,7 @@ fn one_vector() {
 #[test]
 fn vectors_of_one_length() {
     verify(
-        "(a, b) : Vec Real n × Vec Real n → Real",
+        "(a, b) : Vec F64 n × Vec F64 n → F64",
         &[
             "sum(a) - sum(b)",
             "if sum(a) > 9.0 then 0.0 else sum(a) - sum(b)",
@@ -249,7 +249,7 @@ fn a_product_of_lengths() {
 #[test]
 fn only_numbers() {
     verify(
-        "(a, b) : Real × Bool → Real",
+        "(a, b) : F64 × Bool → F64",
         &["if b then a else 0.0 - a"],
         &[
             ("", "1.5 false", Ok("⟨result: -1.5⟩")),
@@ -258,7 +258,7 @@ fn only_numbers() {
             (
                 "",
                 "[true, 1]",
-                Err("argument 1: expected Real, got 'true'"),
+                Err("argument 1: expected F64, got 'true'"),
             ),
             ("", "[1.5, false", Err("expected a JSON argument array")),
             (

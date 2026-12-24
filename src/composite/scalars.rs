@@ -278,7 +278,7 @@ impl Kind {
         }
         Some(match text {
             "Int" => Self::INT,
-            "Real" | "F64" => Self::Real,
+            "F64" => Self::Real,
             "F32" => Self::F32,
             "Bool" => Self::Bool,
             "Unit" => Self::Unit,
@@ -856,7 +856,7 @@ impl Unary {
             "toInt" => Self::ToInt,
             "toByte" => Self::ToByte,
             "unicodeRune" => Self::ToRune,
-            "toReal" => Self::ToReal,
+            "toF64" => Self::ToReal,
             "toF32" => Self::ToF32,
             "sqrt" => Self::Sqrt,
             _ => return None,
@@ -874,7 +874,7 @@ impl Unary {
             Self::ToRange(..) => "toInt",
             Self::ToByte => "toByte",
             Self::ToRune => "unicodeRune",
-            Self::ToReal => "toReal",
+            Self::ToReal => "toF64",
             Self::ToF32 => "toF32",
             Self::Sqrt => "sqrt",
         }
@@ -909,7 +909,7 @@ impl Unary {
             Self::ToReal => Kind::Real,
             Self::ToF32 => Kind::F32,
             Self::Sqrt if arg.integer() => {
-                return Err(format!("sqrt needs a Real or F32, got {arg}; use toReal"));
+                return Err(format!("sqrt needs an F64 or F32, got {arg}; use toF64"));
             }
             Self::Sqrt => arg,
         })
@@ -2111,7 +2111,7 @@ fn arithmetic_kinds(op: Binary, ids: [usize; 2], steps: &[Step], slots: &[Kind])
 }
 
 // Comparison with a directly used integer literal can use the other
-// operand's Real type, provided the literal survives conversion exactly.
+// operand's F64 type, provided the literal survives conversion exactly.
 fn specialize_real_literal(id: usize, uses: &[usize], steps: &mut [Step], slots: &mut [Kind]) {
     if let Some(step) = id.checked_sub(1).and_then(|i| steps.get_mut(i))
         && let ScalarOp::Constant(Scalar::Int(value), _) = step.op

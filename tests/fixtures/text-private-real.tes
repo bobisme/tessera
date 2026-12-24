@@ -1,1 +1,1 @@
-main(x) : String → Option Real ← realFromDecimal(x)
+main(x) : String → Option F64 ← f64FromDecimal(x)

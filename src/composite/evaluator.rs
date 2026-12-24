@@ -165,7 +165,7 @@ mod tests {
             ("main(a) : Vec Int n → Int ← sum(a)", Vector),
             ("main(a) : Vec Int 3 → Int ← sum(a)", Vector),
             ("main(a) : Vec Int n → Vec Int n ← a → sort", Vector),
-            ("main(a) : Vec Real n → Real ← sum(a)", Array),
+            ("main(a) : Vec F64 n → F64 ← sum(a)", Array),
             ("main(a, k) : Vec Int n × Int → Int ← sum(a) + k", Array),
             ("main(m) : Matrix Int 2 2 → Int ← sum(m)", Array),
             ("main(a) : Vec Int n → Vec Int n ← map(x ↦ x + 1, a)", Array),
@@ -218,14 +218,14 @@ mod tests {
                 "main(m) : Matrix Int a b → Matrix Int b a ← m",
                 "Matrix Int b a",
             ),
-            ("main(a) : Vec Int n → Vec Real n ← a", "Real"),
+            ("main(a) : Vec Int n → Vec F64 n ← a", "F64"),
             (
                 "main(a, b) : Vec Int 2 × Vec Int 3 → Vec Int 2 ← a + b",
                 "cannot broadcast",
             ),
             ("main(a) : Vec Int n → Int ← total(a)", "total"),
             (
-                "main(a) : Vec Real n → (Vec Real n, Bool) ← (sqrt(a), true)",
+                "main(a) : Vec F64 n → (Vec F64 n, Bool) ← (sqrt(a), true)",
                 "sqrt needs a number",
             ),
         ] {

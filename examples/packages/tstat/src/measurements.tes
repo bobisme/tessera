@@ -4,7 +4,7 @@ use std.seq as seq
 use std.text as text
 
 ## One row's group and value.
-pub type Measurement ← ⟨group: String ∥ value: Real⟩
+pub type Measurement ← ⟨group: String ∥ value: F64⟩
 
 ## Measurements read so far, and the reader for the rest of the file.
 pub type Reading ← ⟨by: String ∥ value: String ∥ blocks: Seq (Seq Measurement) ∥ reader: CsvReader⟩
@@ -34,7 +34,7 @@ noRows() → Seq Measurement ← []
 
 addRow(block: csv.Block, value: String, groups: Seq String, rows: Seq Measurement, field: String) → Result (Seq Measurement) CsvError ←
   index ← length(rows)
-  number ← mapErr(ignored ↦ csv.reject(csv.rowAt(block, index), value, f"expected a number, found '{field}'"), text.parseReal(field))?
+  number ← mapErr(ignored ↦ csv.reject(csv.rowAt(block, index), value, f"expected a number, found '{field}'"), text.parseF64(field))?
   Ok(seq.append(rows, [⟨group: groups[index] ∥ value: number⟩]))
 
 one(rows: Seq Measurement) → Seq (Seq Measurement) ← [rows]

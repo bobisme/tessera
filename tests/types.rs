@@ -145,7 +145,7 @@ fn failures() {
             "cannot take",
         ),
         (
-            "f : Vec Int 0 → Real\nf(x) ← sum x ÷ length x",
+            "f : Vec Int 0 → F64\nf(x) ← sum x ÷ length x",
             "division by zero",
         ),
         ("g : Vec Int n → Int\nf(x) ← sum x", "entry"),

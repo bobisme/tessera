@@ -70,8 +70,8 @@ const SOURCES: [(&str, &str, usize); 47] = [
         0,
     ),
     (
-        "math/real.tes",
-        include_str!("../../stdlib/1/math/real.tes"),
+        "math/f64.tes",
+        include_str!("../../stdlib/1/math/f64.tes"),
         0,
     ),
     (
@@ -200,12 +200,12 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
                 | "unicodeSliceBytes"
                 | "unicodeSplitLiteral"
                 | "unicodeJoinLiteral"
-                | "realFromDecimal"
+                | "f64FromDecimal"
                 | "byteFind"
         ),
         Some("bits.tes") => name == "intAnd",
         Some("stats.tes") => name == "vectorOnly",
-        Some("math/real.tes") => name == "realCall",
+        Some("math/f64.tes") => name == "f64Call",
         Some("bytes.tes") => {
             name == "concatSeq" || crate::composite::scalars::ByteOp::named(name).is_some()
         }
@@ -440,7 +440,7 @@ pub const PRELUDE: &[&str] = &[
     "toByte",
     "toF32",
     "toInt",
-    "toReal",
+    "toF64",
     "toRunes",
     "tryFold",
     "transpose",

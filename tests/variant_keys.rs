@@ -46,12 +46,12 @@ fn keys_work_the_same_in_a_native_build() {
 fn a_part_that_is_not_a_key_is_refused_at_any_depth() {
     let dir = tempfile::tempdir().unwrap();
     for types in [
-        "type K ← A(Real) | B",
+        "type K ← A(F64) | B",
         "type K ← A(Option Int)",
-        "type Inner ← I(Seq Real)\ntype K ← A(Inner)",
+        "type Inner ← I(Seq F64)\ntype K ← A(Inner)",
         "type K ← A(Secret String)",
         "type K ← A(Seq K) | B(Map Int Int)",
-        "type Inner ← I(Real)\ntype Holder ← H(Set Inner)\ntype K ← A",
+        "type Inner ← I(F64)\ntype Holder ← H(Set Inner)\ntype K ← A",
     ] {
         let source = format!("{types}\n\nmain(x: Set K, y: Seq K) → Int ← length(y)\n");
         fs::write(dir.path().join("main.tes"), source).unwrap();

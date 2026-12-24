@@ -9,7 +9,7 @@
 //! - Top-level definitions, `type` names and their constructors, and names
 //!   bound by `use` are global, whether or not they are `pub`.
 //! - A definition's parameters, the shape variables its signature introduces
-//!   (`: Vec Real n`) and its local bindings belong to it. Its `spec` clauses
+//!   (`: Vec F64 n`) and its local bindings belong to it. Its `spec` clauses
 //!   see the parameters and shape variables. A local shadows a global from the
 //!   line after its binding onward.
 //! - `∑i,j` index variables are local to their expression. Lambda parameters
@@ -1639,7 +1639,7 @@ mod tests {
         let s = at(src, 0, 2).unwrap();
         assert_eq!(s.occurrences().len(), 2);
         let src =
-            "m : Matrix Real n d × Vec Real d → Vec Real n\nm(ij, w) ← einsum[ij,j→i](ij, w)\n";
+            "m : Matrix F64 n d × Vec F64 d → Vec F64 n\nm(ij, w) ← einsum[ij,j→i](ij, w)\n";
         let s = at(src, 1, 2).unwrap();
         assert_eq!(s.occurrences().len(), 2, "{s:?}");
     }
@@ -1765,7 +1765,7 @@ mod tests {
         at(src, l, c).unwrap_or_else(|| panic!("no symbol at {needle} #{nth}"))
     }
 
-    const SPREAD: &str = "use stats (mean as μ)\nuse stats as s\nuse super.basic (median)\n\n## Spread.\npub variance(xs)\n  : Vec Real n\n  → Real\n  spec\n    requires n > 0\n  ←\n    m ← μ xs  # μ \"here\"\n    note ← f\"{m} of {n} #\" + \"m n\"\n    s.total ((xs - m)²) ÷ median xs + helper xs\n";
+    const SPREAD: &str = "use stats (mean as μ)\nuse stats as s\nuse super.basic (median)\n\n## Spread.\npub variance(xs)\n  : Vec F64 n\n  → F64\n  spec\n    requires n > 0\n  ←\n    m ← μ xs  # μ \"here\"\n    note ← f\"{m} of {n} #\" + \"m n\"\n    s.total ((xs - m)²) ÷ median xs + helper xs\n";
 
     #[test]
     fn module_definitions_and_imports() {
@@ -1774,7 +1774,7 @@ mod tests {
         let xs = symbol(SPREAD, "xs", 0);
         assert_eq!((xs.kind, xs.references.len()), (Kind::Parameter, 4));
         // The shape variable from the signature, in `spec` and interpolated.
-        let n = at(SPREAD, 6, "  : Vec Real ".len()).unwrap();
+        let n = at(SPREAD, 6, "  : Vec F64 ".len()).unwrap();
         assert_eq!(n.kind, Kind::Shape);
         assert_eq!(
             n.references.iter().map(|r| r.line).collect::<Vec<_>>(),

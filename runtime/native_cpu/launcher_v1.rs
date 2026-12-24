@@ -342,7 +342,7 @@ fn parse(kind: Kind, word: &str) -> Result<u64, String> {
             value
                 .is_finite()
                 .then(|| value.to_bits())
-                .ok_or_else(|| "non-finite Real value".into())
+                .ok_or_else(|| "non-finite F64 value".into())
         }
         Kind::String => Err(expected()),
     }

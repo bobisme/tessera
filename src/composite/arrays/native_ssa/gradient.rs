@@ -157,7 +157,7 @@ impl<'a> NativeArray<'a> {
         let single = self.element != ssa::Scalar::F64;
         // The language itself refuses this one.
         if single && matches!(step.op, Attention(..)) {
-            return Err(self.refuse(index, "only Real attention is supported"));
+            return Err(self.refuse(index, "only F64 attention is supported"));
         }
         let mut labels = vec![];
         let mut keys = vec![];
