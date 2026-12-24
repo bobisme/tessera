@@ -5819,6 +5819,7 @@ Ok(started.elapsed().as_nanos() as u64)
                 "scalar_ordered_json_schema",
                 &[
                     "\nmod schema {\n",
+                    include_str!("scalars/schema/codec.rs"),
                     include_str!("scalars/schema/runtime.rs"),
                     "\n}\n",
                 ],

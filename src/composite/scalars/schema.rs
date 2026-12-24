@@ -1,5 +1,6 @@
 //! Check ordered-json/1 schema primitives at concrete call sites.
 use super::Kind;
+include!("schema/codec.rs");
 include!("schema/runtime.rs");
 
 impl SchemaOp {
