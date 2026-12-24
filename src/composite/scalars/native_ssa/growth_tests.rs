@@ -1146,6 +1146,29 @@ fn replacing_text_does_not_build_the_pieces() {
     assert!((2_000..4_000).contains(&each), "{runs:?}");
 }
 
+/// A text made for a row is written into the rows, with no allocation of its
+/// own. Short texts take another path than long ones.
+#[test]
+fn replaced_texts_are_written_into_their_rows() {
+    let program = |size: usize, item: &str| {
+        let part = "ab".repeat(size / 2);
+        format!(
+            "main(n) : Int → Int ←
+  made ← map(i ↦ {}, seq.range(0, n))
+  fold((sum, x) ↦ sum + length(x), 0, made)
+",
+            item.replace('@', &format!("\"{part}\""))
+        )
+    };
+    for size in [10, 100] {
+        let [kept, replaced] = ["@", "text.replaceAll(@, \"b\", \"c\")"]
+            .map(|item| traffic(&program(size, item), &[TEN_K]));
+        assert_eq!(replaced[0].result, size as i64 * TEN_K);
+        assert_eq!(replaced[0].allocated, kept[0].allocated, "{size}");
+        assert_eq!(replaced[0].copied, kept[0].copied, "{size}");
+    }
+}
+
 /// A part of a text is lent, although a later match reads the value that holds
 /// the text.
 #[test]

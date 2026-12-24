@@ -726,6 +726,31 @@ main(names, at) : Seq String × Int → ⟨a: Seq String ∥ b: Int⟩ ←
     );
 }
 
+/// A text that a map makes for each row is written into the rows. `kept` holds
+/// another owner while that is refused. Matches grow, shrink and are absent,
+/// and the last text is too long for the path of short ones.
+#[test]
+fn texts_replaced_in_place_are_released_after_every_refusal() {
+    let program = "main(xs, a, b) : Seq String × String × String → ⟨a: Seq String ∥ b: Seq String⟩ ←
+  kept ← map(x ↦ f\"{x}{a}\", xs)
+  ⟨a: map(x ↦ text.replaceAll(x, a, b), kept) ∥ b: kept⟩
+";
+    let long = "ab, é".repeat(40);
+    compare_in(
+        true,
+        &format!("use std.text as text\n{HEAD}{program}"),
+        &["Seq String", "String", "String"],
+        &[("⟨a: ", "Seq String"), (", b: ", "Seq String")],
+        "⟩",
+        &[
+            json!([[], "a", "b"]),
+            json!([["a", "", "bab", "éa"], "a", ""]),
+            json!([["ab", "x", &long], "ab", "é"]),
+            json!([["b", "abab", &long], "b", "longer"]),
+        ],
+    );
+}
+
 /// Mutate every point where an owner or a borrow changes hands. The verifier
 /// alone, without running anything, must reject each result.
 #[test]

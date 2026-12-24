@@ -1758,6 +1758,26 @@ impl Block {
         true
     }
 
+    /// [`Self::set_bytes`] with the result of [`replace`].
+    fn set_replaced(&mut self, cell: *mut [u64; 2], text: &str, needle: &str, with: &str) -> bool {
+        let Some(size) = replaced_size(text, needle, with) else {
+            return false;
+        };
+        if !self.reserve(size) {
+            return false;
+        }
+        let value = self.write(|arena| {
+            let start = arena.used;
+            // SAFETY: the arena has just got room for `size` bytes.
+            let len =
+                unsafe { write_replaced(text, needle, with, arena.base.wrapping_add(start), size) };
+            arena.used += len;
+            [start as u64, len as u64]
+        });
+        unsafe { cell.write(value) };
+        true
+    }
+
     /// Copy a nested collection into a lane of this exclusively held block.
     fn set_nested(&mut self, row: usize, index: usize, handle: [u64; 2]) -> bool {
         if let Some(lane) = self.view().lane(row, index)
@@ -2770,6 +2790,28 @@ pub unsafe extern "C" fn nc_rows_set_text_v1(args: *const u64, out: *mut u64, _:
     0
 }
 
+/// `nc_rows_replace_v1` into a lane of a block that owns none of the texts.
+/// Returns whether there was room. A refusal leaves the block valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_set_replaced_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, count, row, width, at] = unsafe { args.cast::<[u64; 5]>().read() };
+    let texts = unsafe { args.add(5).cast::<[[u64; 2]; 3]>().read() };
+    let [text, needle, with] =
+        texts.map(|[text, bytes]| unsafe { std::str::from_utf8_unchecked(raw(text, bytes)) });
+    let mut block = ManuallyDrop::new(Block([address, count]));
+    let stored = row < count && {
+        let cell = unsafe { block.cells().add((row * width + at) as usize) }.cast::<[u64; 2]>();
+        block.header()[5] += unsafe { cell.read() }[1];
+        block.set_replaced(cell, text, needle, with)
+    };
+    unsafe { out.write(stored.into()) };
+    0
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_set_word_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, count, row, at, word] = unsafe { args.cast::<[u64; 5]>().read() };
@@ -3318,25 +3360,82 @@ pub unsafe extern "C" fn nc_rows_split_v1(args: *const u64, out: *mut u64, _: *m
 /// Owners of up to this many bytes have allocations of one size.
 const SHORT: usize = 32;
 
-/// The pieces of `text` between matches of `needle`, joined with `with`.
+/// The pieces of `text` between matches of `needle`, joined with `with`. `room`
+/// gives an empty vector with room for as many bytes as it is asked for.
 #[allow(dead_code)] // Test fixtures may leave out the only caller.
+#[inline]
 pub(super) fn replace(
     text: &str,
     needle: &str,
     with: &str,
     room: impl FnOnce(usize) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
-    if text.len() <= SHORT && with.len() <= needle.len() && !needle.is_empty() {
-        return replace_short(text.as_bytes(), needle.as_bytes(), with.as_bytes(), room);
+    let size = replaced_size(text, needle, with)?;
+    let mut joined = room(size)?;
+    assert!(size <= joined.capacity());
+    // SAFETY: the vector has room for `size` bytes.
+    unsafe {
+        let len = write_replaced(text, needle, with, joined.as_mut_ptr(), size);
+        joined.set_len(len);
+    }
+    Some(joined)
+}
+
+/// Whether to replace byte by byte. The general search takes longer to set up
+/// than that takes for a short text.
+fn is_short(text: &str, needle: &str, with: &str) -> bool {
+    text.len() <= SHORT && with.len() <= needle.len() && !needle.is_empty()
+}
+
+/// The room that [`write_replaced`] needs. The result of a short text may be
+/// shorter, because matches that do not grow need no count first.
+#[inline]
+fn replaced_size(text: &str, needle: &str, with: &str) -> Option<usize> {
+    if is_short(text, needle, with) {
+        return Some(text.len());
     }
     let found = utf8_v1::count_separators(text.as_bytes(), needle.as_bytes());
     let kept = text.len() - found * needle.len();
-    let size = found.checked_mul(with.len())?.checked_add(kept)?;
-    let mut joined = room(size)?;
-    let mut arena = Arena {
-        base: joined.as_mut_ptr(),
-        used: 0,
-    };
+    found.checked_mul(with.len())?.checked_add(kept)
+}
+
+/// Write what [`replace`] returns, and return its length.
+///
+/// # Safety
+/// `base` has room for `size` bytes, which is the [`replaced_size`] of the same
+/// texts, and none of them lies there.
+#[inline]
+unsafe fn write_replaced(
+    text: &str,
+    needle: &str,
+    with: &str,
+    base: *mut u8,
+    size: usize,
+) -> usize {
+    let mut arena = Arena { base, used: 0 };
+    if is_short(text, needle, with) {
+        let (mut rest, needle, with) = (text.as_bytes(), needle.as_bytes(), with.as_bytes());
+        while let [byte, after @ ..] = rest {
+            // SAFETY: each turn writes no more bytes than it takes from the
+            // text, which has `size`.
+            unsafe {
+                if *byte == needle[0] && rest.starts_with(needle) {
+                    for &byte in with {
+                        base.add(arena.used).write(byte);
+                        arena.used += 1;
+                    }
+                    rest = &rest[needle.len()..];
+                } else {
+                    base.add(arena.used).write(*byte);
+                    arena.used += 1;
+                    rest = after;
+                }
+            }
+        }
+        #[cfg(test)]
+        accounting::copied(arena.used);
+        return arena.used;
+    }
     let mut start = 0;
     let mut write = |end: usize, with: &str| {
         for piece in [&text.as_bytes()[start..end], with.as_bytes()] {
@@ -3351,34 +3450,8 @@ pub(super) fn replace(
     let rest = &text.as_bytes()[start..];
     assert_eq!(rest.len(), size - arena.used);
     // SAFETY: just checked.
-    unsafe {
-        arena.bytes(rest.as_ptr(), rest.len());
-        joined.set_len(size);
-    }
-    Some(joined)
-}
-
-/// [`replace`] for a short text and matches that do not grow. The result is no
-/// longer than the text, so it needs no count first. The general search takes
-/// longer to set up than this takes for every byte.
-fn replace_short(
-    text: &[u8],
-    needle: &[u8],
-    with: &[u8],
-    room: impl FnOnce(usize) -> Option<Vec<u8>>,
-) -> Option<Vec<u8>> {
-    let mut joined = room(text.len())?;
-    let mut rest = text;
-    while let [byte, after @ ..] = rest {
-        if *byte == needle[0] && rest.starts_with(needle) {
-            joined.extend_from_slice(with);
-            rest = &rest[needle.len()..];
-        } else {
-            joined.push(*byte);
-            rest = after;
-        }
-    }
-    Some(joined)
+    unsafe { arena.bytes(rest.as_ptr(), rest.len()) };
+    size
 }
 
 /// The strings between `found` separators of `width` bytes, whose offsets

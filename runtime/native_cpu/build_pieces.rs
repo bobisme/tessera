@@ -130,6 +130,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_rows_split_v1",
             "nc_rows_join_v1",
             "nc_rows_replace_v1",
+            "nc_rows_set_replaced_v1",
             "nc_rows_from_runes_v1",
         ],
     ),

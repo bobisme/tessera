@@ -13,6 +13,7 @@ pub(crate) mod copy;
 mod dump;
 pub(crate) mod launcher;
 pub(crate) mod llvm;
+pub(crate) mod direct;
 pub(crate) mod merges;
 pub(crate) mod recursion;
 pub(crate) mod rows;

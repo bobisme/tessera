@@ -104,12 +104,14 @@ pub(crate) enum Helper {
     SetBytes,
     /// Join the pieces of a split.
     Replace,
+    /// The same into a lane. See `direct.rs`.
+    SetReplaced,
     /// The text of the value in a row of its own, for a constant layout.
     Show,
 }
 
 impl Helper {
-    const ALL: [Self; 70] = [
+    const ALL: [Self; 71] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -138,6 +140,7 @@ impl Helper {
         Self::Concat,
         Self::Join,
         Self::Replace,
+        Self::SetReplaced,
         Self::JoinBytes,
         Self::ToBytes,
         Self::FromBytes,
@@ -298,6 +301,12 @@ impl Helper {
                 &[TEXT, TEXT, TEXT],
                 &[(Type::TEXT, OWNED_TEXT), FLAG],
                 BUILD,
+            ),
+            Self::SetReplaced => (
+                "nc_rows_set_replaced_v1",
+                &[STAGING, INT, INT, INT, TEXT, TEXT, TEXT],
+                &[FLAG],
+                WRITE,
             ),
             Self::JoinBytes => (
                 "nc_rows_join_bytes_v1",
@@ -522,6 +531,10 @@ impl Helper {
         (name, signature, contract)
     }
 
+    pub(crate) fn name(self) -> &'static str {
+        self.spec().0
+    }
+
     pub(crate) fn declare(
         self,
         module: &mut Module,
@@ -624,7 +637,10 @@ pub(crate) fn uses_values(module: Verified<'_>) -> bool {
 
 /// Whether the program joins a sequence of strings.
 pub(crate) fn uses_join(module: Verified<'_>) -> bool {
-    calls(module, &[Helper::Join, Helper::Replace].map(|h| h.spec().0))
+    calls(
+        module,
+        &[Helper::Join, Helper::Replace, Helper::SetReplaced].map(|h| h.spec().0),
+    )
 }
 
 /// Whether the program joins a sequence of Bytes.
@@ -691,7 +707,8 @@ pub(crate) fn uses_byte_rows(module: Verified<'_>) -> bool {
 /// Whether the module calls a helper that packages without `rows-grow` lack,
 /// or that reads other arguments there.
 pub(crate) fn uses_places(module: Verified<'_>) -> bool {
-    calls(module, &[Helper::Grow, Helper::SetText].map(|h| h.spec().0))
+    let all = [Helper::Grow, Helper::SetText, Helper::SetReplaced];
+    calls(module, &all.map(|h| h.spec().0))
 }
 
 /// Whether the module calls one of these helpers. The value profile declares

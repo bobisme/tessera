@@ -215,7 +215,7 @@ fn read(block: &mut Block, mut value: impl FnMut(ValueId)) {
 
 /// Drop the blocks that nothing leads to, and the flags and constants that
 /// nothing reads any more.
-fn compact(body: &mut Body) {
+pub(super) fn compact(body: &mut Body) {
     let mut kept = vec![false; body.blocks.len()];
     for block in reached(body) {
         kept[block] = true;
