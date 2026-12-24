@@ -1,7 +1,11 @@
 use self::{
-    network::{NetworkScheme, SocketDeadline, SocketOwner, remaining},
+    network::{Halt, NetworkScheme, SocketDeadline, SocketOwner, remaining},
     network_state::{NetworkGrant, NetworkState},
 };
+
+/// If there is always a task that can run, the sockets of waiting tasks are
+/// looked at after this many turns. The interpreter does the same.
+pub(crate) const TURNS_PER_LOOK: u32 = 64;
 
 impl PackageCeiling {
     fn network_allows(&self, grant: &NetworkGrant<'_>) -> bool {
@@ -26,16 +30,18 @@ impl PackageCeiling {
 }
 
 impl Bindings<'_> {
+    /// Attempt an operation, `again` if its last attempt had to wait.
     pub(crate) fn network_call<T>(
         &mut self,
         capability: Capability,
         owner: SocketOwner,
         deadline: Option<Instant>,
+        again: bool,
         site: Site,
-        operation: impl FnOnce(&mut NetworkState<'_>) -> Result<T, IoError>,
-    ) -> Result<Result<T, IoError>, NativeFailure> {
+        operation: impl FnOnce(&mut NetworkState<'_>) -> Result<T, Halt>,
+    ) -> Result<Result<T, Halt>, NativeFailure> {
         if !self.task_allows(capability) {
-            return Ok(Err(IoError::Denied));
+            return Ok(Err(IoError::Denied.into()));
         }
         let deadline = if let Some(deadline) = deadline {
             let host = std::time::Instant::now();
@@ -45,8 +51,10 @@ impl Bindings<'_> {
                 .map_err(|failure| failure.at_site(site))?;
             let deadline = SocketDeadline::new(deadline, &now, host)
                 .map_err(|failure| failure.at_site(site))?;
-            if remaining(deadline.host).is_err() {
-                return Ok(Err(IoError::TimedOut));
+            // A task whose socket is always ready never waits, so nothing else
+            // would end it.
+            if !again && remaining(deadline.host).is_err() {
+                return Ok(Err(IoError::TimedOut.into()));
             }
             Some(deadline.host)
         } else {
@@ -68,13 +76,15 @@ impl Bindings<'_> {
             )
             .with_target("provider")
         })?;
-        Ok(operation(&mut NetworkState {
-            transport,
-            sockets: &mut self.sockets,
-            allowed: &allowed,
-            owner,
-            task_deadline: deadline,
-        }))
+        let sockets = &mut self.sockets;
+        let mut state =
+            NetworkState::new(transport, sockets, &allowed, owner, deadline, again);
+        Ok(operation(&mut state))
+    }
+
+    /// The task will not attempt the operation again that it was waiting in.
+    pub(crate) fn abandon_network_call(&mut self, path: &crate::task::Path) {
+        self.sockets.abandon(path);
     }
 
     pub(crate) fn close_task_sockets(&mut self, path: &crate::task::Path) {

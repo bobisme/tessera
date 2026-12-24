@@ -2,11 +2,7 @@
 //! sides share. Framed by ureq-proto.
 use super::{
     IoError,
-    network::{MAX_BODY_BYTES, NetworkStream, Timed},
-};
-use std::{
-    io::{self, Read, Write},
-    time::Instant,
+    network::{Exchange, Halt, Limits, Link, MAX_BODY_BYTES, NetworkStream},
 };
 use ureq_proto::{
     BodyMode,
@@ -16,6 +12,7 @@ use ureq_proto::{
 
 pub(super) const HEAD_BYTES: usize = 8 * 1024;
 const BODY_OVERHEAD: usize = 64 * 1024;
+
 pub(crate) struct HttpRequest {
     pub method: String,
     pub target: String,
@@ -29,14 +26,22 @@ pub(crate) struct PendingReply {
 }
 
 pub(crate) fn receive(
-    mut stream: Box<dyn NetworkStream>,
+    stream: Box<dyn NetworkStream>,
     limit: usize,
-    deadline: Instant,
+    limits: Limits,
+) -> Exchange<(HttpRequest, PendingReply)> {
+    Exchange::new(stream, limits, move |link| read_request(link, limit))
+}
+
+async fn read_request(
+    mut link: Link,
+    limit: usize,
 ) -> Result<(HttpRequest, PendingReply), IoError> {
     let mut reply = server::Reply::new().map_err(protocol)?;
     let mut input = Input::default();
-    let mut timed = Timed(stream.as_mut(), deadline);
-    let request = input.head(&mut timed, |bytes| reply.try_request(bytes))?;
+    let request = input
+        .head(&mut link, |bytes| reply.try_request(bytes))
+        .await?;
     check_framing(request.headers())?;
     let uri = request.uri();
     let target = uri.path_and_query().ok_or(IoError::Protocol)?.as_str();
@@ -53,10 +58,12 @@ pub(crate) fn receive(
         server::RecvRequestResult::ProvideResponse(reply) => (Vec::new(), reply),
         server::RecvRequestResult::RecvBody(mut reply) => {
             let mode = reply.body_mode();
-            let body = input.body(&mut timed, mode, limit, |bytes, output| {
-                let (used, produced) = reply.read(bytes, output)?;
-                Ok((used, produced, reply.is_ended()))
-            })?;
+            let body = input
+                .body(&mut link, mode, limit, |bytes, output| {
+                    let (used, produced) = reply.read(bytes, output)?;
+                    Ok((used, produced, reply.is_ended()))
+                })
+                .await?;
             (body, reply.proceed().map_err(protocol)?)
         }
     };
@@ -69,21 +76,38 @@ pub(crate) fn receive(
     Ok((
         request,
         PendingReply {
-            stream,
+            stream: link.stream,
             reply,
             head,
         },
     ))
 }
 
+/// A response on its way.
+pub(crate) struct Sending {
+    stream: Box<dyn NetworkStream>,
+    head: Vec<u8>,
+    /// Whether the body follows the head.
+    body: bool,
+    sent: usize,
+}
+
+impl Sending {
+    /// Send the rest. An error leaves nothing that could send a second
+    /// response, because the caller drops this.
+    pub fn attempt(&mut self, body: &[u8], limits: Limits) -> Result<(), Halt> {
+        let body = if self.body { body } else { &[] };
+        limits.send(self.stream.as_mut(), [&self.head, body], &mut self.sent)
+    }
+}
+
 impl PendingReply {
-    /// Ownership is consumed before the first write. Short writes continue
-    /// at the unwritten offset; an error drops the connection.
-    pub fn respond(self, status: i64, body: &[u8], deadline: Instant) -> Result<(), IoError> {
+    /// Check a response and write its head. An error drops the connection.
+    pub fn respond(self, status: i64, body: &[u8]) -> Result<Sending, IoError> {
         let Self {
-            mut stream,
+            stream,
             reply,
-            head,
+            head: only_head,
         } = self;
         let status = u16::try_from(status)
             .ok()
@@ -105,26 +129,31 @@ impl PendingReply {
         }
         let response = response.body(()).map_err(protocol)?;
         let mut reply = reply.provide(response).map_err(protocol)?;
-        let mut stream = Timed(stream.as_mut(), deadline);
+        let mut head = Vec::new();
         let mut output = [0; HEAD_BYTES];
         while !reply.is_finished() {
             let count = reply.write(&mut output).map_err(protocol)?;
             if count == 0 {
                 return Err(IoError::LimitExceeded);
             }
-            stream.write_all(&output[..count])?;
+            head.extend_from_slice(&output[..count]);
         }
+        let mut sends_body = false;
         if let server::SendResponseResult::SendBody(mut reply) = reply.proceed() {
-            if !head && !body_forbidden && !body.is_empty() {
+            if !only_head && !body_forbidden && !body.is_empty() {
                 reply.consume_direct_write(body.len()).map_err(protocol)?;
-                stream.write_all(body)?;
+                sends_body = true;
             }
             if !reply.is_finished() {
                 return Err(IoError::Protocol);
             }
         }
-        stream.flush()?;
-        Ok(())
+        Ok(Sending {
+            stream,
+            head,
+            body: sends_body,
+            sent: 0,
+        })
     }
 }
 
@@ -167,25 +196,21 @@ impl Input {
         self.length -= used;
     }
 
-    fn fill(&mut self, stream: &mut impl Read, budget: &mut usize) -> Result<bool, IoError> {
+    async fn fill(&mut self, link: &mut Link, budget: &mut usize) -> Result<bool, IoError> {
         let size = (self.bytes.len() - self.length).min(*budget);
         if size == 0 {
             return Err(IoError::LimitExceeded);
         }
-        let count = loop {
-            match stream.read(&mut self.bytes[self.length..self.length + size]) {
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                result => break result?,
-            }
-        };
+        let free = &mut self.bytes[self.length..self.length + size];
+        let count = link.read(free).await?;
         self.length += count;
         *budget -= count;
         Ok(count != 0)
     }
 
-    pub(super) fn head<T>(
+    pub(super) async fn head<T>(
         &mut self,
-        stream: &mut impl Read,
+        link: &mut Link,
         mut parse: impl FnMut(&[u8]) -> Result<(usize, Option<T>), ureq_proto::Error>,
     ) -> Result<T, IoError> {
         let mut budget = HEAD_BYTES;
@@ -195,15 +220,15 @@ impl Input {
             if let Some(head) = result {
                 return Ok(head);
             }
-            if used == 0 && !self.fill(stream, &mut budget)? {
+            if used == 0 && !self.fill(link, &mut budget).await? {
                 return Err(IoError::Protocol);
             }
         }
     }
 
-    pub(super) fn body(
+    pub(super) async fn body(
         &mut self,
-        stream: &mut impl Read,
+        link: &mut Link,
         mode: BodyMode,
         limit: usize,
         mut decode: impl FnMut(&[u8], &mut [u8]) -> Result<(usize, usize, bool), ureq_proto::Error>,
@@ -234,7 +259,7 @@ impl Input {
             if done {
                 return Ok(body);
             }
-            if used == 0 && produced == 0 && !self.fill(stream, &mut budget)? {
+            if used == 0 && produced == 0 && !self.fill(link, &mut budget).await? {
                 return if mode == BodyMode::CloseDelimited {
                     Ok(body)
                 } else {

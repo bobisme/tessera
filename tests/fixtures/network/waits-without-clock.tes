@@ -1,0 +1,20 @@
+use std.net (listen, accept)
+use std.task as task
+use std.io (printOrFail as print)
+
+serve(endpoint) : String → Result Int IOError ←
+  listener ← listen(endpoint)?
+  connection ← accept(listener)?
+  _ ← print("accepted")
+  Ok(1)
+
+served(endpoint, unit) ← discard(serve(endpoint))
+
+say(unit) ← print("others run")
+
+run(endpoint, unit) ←
+  _ ← task.spawn(served(endpoint), ["net.listen","net.stream","io.stdout"])
+  _ ← task.spawn(say, ["io.stdout"])
+  ()
+
+main(endpoint) : String → Unit ← task.scope(run(endpoint))

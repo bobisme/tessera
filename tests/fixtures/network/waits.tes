@@ -1,0 +1,239 @@
+use std.net (listen, accept, connect, read, write)
+use std.http (get, receive, respond)
+use std.task as task
+use std.time as clock
+use std.seq (concat, range)
+use std.io (printOrFail as print)
+
+# Each scenario has a task that waits for a socket and one that says so. The
+# second one only gets a turn while the first is parked. tests/socket_waits.rs
+# lets the other side of the connection act after that line.
+
+says(result) : Result Int IOError → Unit ← print(f"{result}")
+
+told(notes, act, unit) ← match task.receive(notes)
+  Some(what) →
+    _ ← act(what)
+    Continue(())
+  None → Stop(())
+
+witness(notes, act, unit) ←
+  _ ← discard(loopFuel(told(notes, act), 1000, ()))
+  ()
+
+say(what) : String → Unit ← print(f"waiting for {what}")
+
+inChild(work) ←
+  child ← task.spawn(work, ["net.listen","net.stream","io.stdout","time.timer"])
+  _ ← task.join(child)
+  ()
+
+# Run work in a child, or in the owner of the scope.
+beside(owner, act, work, unit) ←
+  notes ← task.channel(8, "")
+  _ ← task.spawn(witness(notes.receiver, act), ["io.stdout"])
+  _ ← if owner then work(notes.sender, ()) else inChild(work(notes.sender))
+  task.closeSend(notes.sender)
+
+note(notes, what) ← discard(task.send(notes, what))
+
+# Accept a connection and pass it on.
+serveOne(endpoint, notes, act) ←
+  listener ← listen(endpoint)?
+  _ ← note(notes, "accept")
+  connection ← accept(listener)?
+  act(connection)
+
+echo(notes, connection) ←
+  _ ← note(notes, "read")
+  bytes ← read(connection, 100)?
+  _ ← write(connection, bytes)?
+  Ok(length(bytes))
+
+echoOne(endpoint, notes, unit) ← says(serveOne(endpoint, notes, echo(notes)))
+
+twice(bytes, n) : Bytes × Int → Bytes ← concat([bytes,bytes])
+
+# 1 MiB.
+bulk(unit) : Unit → Bytes ← fold(twice, encodeUtf8("0123456789abcdef"), range(0, 16))
+
+send(connection, bytes, done, n) ← match done
+  Ok(count) →
+    _ ← write(connection, bytes)?
+    Ok(count + 1)
+  Err(error) → Err(error)
+
+# Eight writes of 1 MiB do not fit into the buffers of a connection.
+sendAll(notes, connection) ←
+  bytes ← bulk(())
+  _ ← note(notes, "write")
+  fold(send(connection, bytes), Ok(0), range(0, 8))
+
+sendOne(endpoint, notes, unit) ← says(serveOne(endpoint, notes, sendAll(notes)))
+
+reply(notes, connection) ←
+  _ ← note(notes, "receive")
+  request ← receive(connection, 100)?
+  _ ← print(f"{request.method} {length(request.body)}")
+  _ ← respond(request.reply, 200, bulk(()))?
+  Ok(200)
+
+replyOne(endpoint, notes, unit) ← says(serveOne(endpoint, notes, reply(notes)))
+
+fetch(endpoint, n) : String × Int → Int ← match get(f"http://{endpoint}/{n}", 100)
+  Ok(response) → length(response.body)
+  Err(error) → -1
+
+fetchAll(endpoint, unit) ←
+  sizes ← task.mapConcurrent(4, fetch(endpoint), [1,2,3,4], ["net.connect","net.stream"])
+  print(f"{sizes}")
+
+# The deadline comes while the task waits.
+cut(endpoint, act, notes, unit) ←
+  child ← task.spawn(once(endpoint, act, notes), ["net.listen","net.stream","io.stdout","time.timer"])
+  deadline ← clock.after(clock.monotonicNow(), clock.milliseconds(600))
+  joined ← task.joinUntil(child, deadline)
+  _ ← print(f"timed out {joined.timedOut}")
+  match listen(endpoint)
+    Ok(listener) → print("the address is free")
+    Err(error) → print("the address is in use")
+
+once(endpoint, act, notes, unit) ← says(serveOne(endpoint, notes, act(notes)))
+
+release(connection, outcome) ←
+  _ ← print("release")
+  sent ← write(connection, encodeUtf8("bye"))
+  print(f"{sent}")
+
+held(act, notes, connection) ← task.bracket(connection, act(notes), release)
+
+# The body waits as the owner of a scope of its own.
+owned(act, notes, connection) ← task.scope(act(notes, connection))
+sendInScope(notes, connection, unit) ←
+  bytes ← bulk(())
+  _ ← print("write in a scope")
+  fold(send(connection, bytes), Ok(0), range(0, 8))
+
+# The release does not use the connection.
+napping(connection, outcome) ←
+  _ ← print("release")
+  clock.sleep(clock.milliseconds(1500))
+
+receiving(notes, connection) ← task.bracket(connection, reply(notes), napping)
+
+# The peer never lets a read wait. At its end, a read returns nothing.
+readOn(connection, unit) ← match read(connection, 1)
+  Ok(bytes) → if length(bytes) = 0 then Stop(()) else Continue(())
+  Err(error) →
+    _ ← print(f"{error}")
+    Stop(())
+
+steady(notes, connection) ←
+  _ ← print("reading")
+  _ ← discard(loopFuel(readOn(connection), 1000000000, ()))
+  Ok(0)
+
+# A task that nobody joins works past the deadline of a join, and then reads.
+readLate(end, connection) ←
+  _ ← print("work")
+  _ ← discard(loopFuel(until(end), 1000000000, ()))
+  bytes ← read(connection, 100)?
+  Ok(length(bytes))
+
+beyond(endpoint, notes, end, unit) ← says(serveOne(endpoint, notes, readLate(end)))
+
+rest(unit) ← clock.sleep(clock.milliseconds(10000))
+
+joinBeside(endpoint, notes, unit) ←
+  deadline ← clock.after(clock.monotonicNow(), clock.milliseconds(600))
+  end ← clock.after(deadline, clock.milliseconds(20))
+  target ← task.spawn(rest, ["time.timer"])
+  _ ← task.spawn(beyond(endpoint, notes, end), ["net.listen","net.stream","io.stdout","time.monotonic"])
+  joined ← task.joinUntil(target, deadline)
+  print(f"timed out {joined.timedOut}")
+
+# A request to stop comes while the task waits.
+stop(what) : String → Unit ←
+  _ ← print(f"stop during {what}")
+  task.requestStop()
+
+stopAt(at, what) : String × String → Unit ← if what = at then stop(what) else say(what)
+
+serving(next, notes) ← task.serve(next(notes), says, reason ↦ print("stopped"))
+
+idle(listener, notes, unit) ←
+  _ ← note(notes, "a connection")
+  connection ← accept(listener)?
+  Ok(1)
+
+stopIdle(endpoint, notes, unit) ← match listen(endpoint)
+  Ok(listener) → serving(idle(listener), notes)
+  Err(error) → print("no listener")
+
+busy(connection, notes, unit) ← sendAll(notes, connection)
+
+sendUntilStopped(notes, connection) ←
+  _ ← serving(busy(connection), notes)
+  Ok(0)
+
+stopBusy(endpoint, notes, unit) ← says(serveOne(endpoint, notes, sendUntilStopped(notes)))
+
+# There is always a task that can run.
+turn(unit) ←
+  _ ← task.yield()
+  Continue(())
+
+spin(unit) ← discard(loopFuel(turn, 10000000, ()))
+
+spinning(endpoint, notes, unit) ←
+  other ← task.spawn(spin, [])
+  _ ← says(serveOne(endpoint, notes, echo(notes)))
+  task.cancel(other)
+
+# Several sockets become ready while another task works.
+ask(endpoint, n) : String × Int → Result Int IOError ←
+  connection ← connect(endpoint)?
+  _ ← write(connection, encodeUtf8(f"{n}"))?
+  reply ← read(connection, 1)?
+  _ ← print(f"task {n}")
+  Ok(n)
+
+asked(endpoint, n, unit) ← discard(ask(endpoint, n))
+
+nap(unit) ←
+  _ ← clock.sleep(clock.milliseconds(20))
+  print("nap")
+
+until(end, unit) ← if clock.reached(clock.monotonicNow(), end) then Stop(()) else Continue(())
+
+work(unit) ←
+  end ← clock.after(clock.monotonicNow(), clock.milliseconds(300))
+  _ ← print("work")
+  discard(loopFuel(until(end), 1000000000, ()))
+
+order(endpoint, unit) ←
+  _ ← task.spawn(asked(endpoint, 1), ["net.connect","net.stream","io.stdout"])
+  _ ← task.spawn(nap, ["time.timer","io.stdout"])
+  _ ← task.spawn(asked(endpoint, 2), ["net.connect","net.stream","io.stdout"])
+  _ ← task.spawn(asked(endpoint, 3), ["net.connect","net.stream","io.stdout"])
+  _ ← task.spawn(work, ["time.monotonic","io.stdout"])
+  ()
+
+main(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
+  "echo" → task.scope(beside(owner, say, echoOne(endpoint)))
+  "send" → task.scope(beside(owner, say, sendOne(endpoint)))
+  "reply" → task.scope(beside(owner, say, replyOne(endpoint)))
+  "fetch" → task.scope(fetchAll(endpoint))
+  "cut read" → task.scope(beside(true, say, cut(endpoint, echo)))
+  "cut write" → task.scope(beside(true, say, cut(endpoint, sendAll)))
+  "release after read" → task.scope(beside(true, say, cut(endpoint, held(echo))))
+  "release after write" → task.scope(beside(true, say, cut(endpoint, held(sendAll))))
+  "release after write in a scope" → task.scope(beside(true, say, cut(endpoint, held(owned(sendInScope)))))
+  "release after receive" → task.scope(beside(true, say, cut(endpoint, receiving)))
+  "cut steady" → task.scope(beside(true, say, cut(endpoint, steady)))
+  "beside a join" → task.scope(beside(true, say, joinBeside(endpoint)))
+  "stop accept" → task.scope(beside(owner, what ↦ stopAt("a connection", what), stopIdle(endpoint)))
+  "stop write" → task.scope(beside(owner, what ↦ stopAt("write", what), stopBusy(endpoint)))
+  "spin" → task.scope(beside(true, say, spinning(endpoint)))
+  "order" → task.scope(order(endpoint))
+  _ → print("unknown scenario")

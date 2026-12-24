@@ -127,12 +127,15 @@ impl<'a> Scheduler<'a> {
             }
             Ok(due)
         };
-        let mut arrived = Vec::new();
+        let mut arrived = std::mem::take(&mut self.ready);
+        arrived.retain(|timer| self.timers.contains_key(timer));
         for (&timer, (_, deadline)) in &self.timers {
             if due(deadline)? {
                 arrived.push(timer);
             }
         }
+        arrived.sort_unstable();
+        arrived.dedup();
         let mut expired = Vec::new();
         for (&id, group) in self.groups.iter().filter(|(_, group)| group.timed()) {
             if due(group.deadline.as_ref().expect("a timed group"))? {
@@ -216,6 +219,11 @@ impl<'a> Scheduler<'a> {
             deadline = earliest(deadline, limit, site)?;
             if scope == root {
                 deadline = earliest(deadline, self.deadline.as_ref(), site)?;
+                for wait in &self.timed {
+                    if wait.target == Some(Ticket(scope, slot)) {
+                        deadline = earliest(deadline, Some(&wait.deadline), site)?;
+                    }
+                }
                 let older = self.actor.shield.is_some_and(|first| root < first);
                 if older && !self.scopes[&scope].shielded(slot) {
                     let suspended = self.actor.suspended_deadline.as_ref();
@@ -245,7 +253,12 @@ impl<'a> Scheduler<'a> {
 }
 
 impl<'a, 'p: 'a> Context<'a, 'p> {
+    /// Wait until `deadline`, or until a socket is ready that a task waits for.
     pub(super) fn wait_until(&self, deadline: &Instant, site: Site) -> Result<()> {
+        #[cfg(feature = "network")]
+        if self.look_at_sockets(deadline, site)? {
+            return Ok(());
+        }
         self.with_binding(|binding| {
             binding
                 .provider

@@ -15,6 +15,7 @@ mod deadlines;
 mod frames;
 mod groups;
 mod serve;
+mod sockets;
 mod timers;
 use channels::Channels;
 use frames::Frame;
@@ -144,6 +145,8 @@ pub(super) struct Tasks {
     channels: Channels,
     /// Deadline operations on the call stack, outermost first.
     timed: Vec<timers::TimedWait>,
+    /// Scopes whose owners wait for a socket.
+    at_sockets: Vec<u64>,
     /// Scopes and groups opened inside a `withFile` callback.
     file_scopes: BTreeSet<u64>,
     /// The task whose wait must fail, because nothing can end it.
@@ -591,8 +594,10 @@ impl Plan {
                 {
                     return Err(Exit::Yielded);
                 }
+                // The owner looks at its deadline or socket between turns.
                 if let Some((id, _)) = run.tasks.actor.running
-                    && run.tasks.timed.iter().any(|wait| wait.scope == id)
+                    && (run.tasks.timed.iter().any(|wait| wait.scope == id)
+                        || run.tasks.at_sockets.contains(&id))
                     && run
                         .task_checkpoint
                         .is_some_and(|i| std::ptr::eq(step, &self.steps[i]))
@@ -663,7 +668,13 @@ impl Plan {
                 run.tasks.scopes.get_mut(&id).unwrap().cancel_all();
                 Err(Exit::Cancelled)
             }
-            Err(Exit::Blocked(_) | Exit::Yielded | Exit::Sleeping(_) | Exit::JoiningGroup(_)) => {
+            Err(
+                Exit::Blocked(_)
+                | Exit::Yielded
+                | Exit::Sleeping(_)
+                | Exit::Waiting(_)
+                | Exit::JoiningGroup(_),
+            ) => {
                 unreachable!("a scope owner drives its own children")
             }
         };
@@ -836,7 +847,7 @@ impl Plan {
             job.site = self.frame_site(&job.frame, true).cloned();
             let guard = self.frame_guard(&job.frame, job.group.is_some());
             let leaves = |id| run.tasks.groups[&id].leaves();
-            let on_stop = if job.group.is_some_and(leaves) {
+            let on_stop = if exited.goes_on || job.group.is_some_and(leaves) {
                 OnStop::GoOn
             } else {
                 frames::on_stop(&job.frame)
@@ -871,7 +882,7 @@ impl Plan {
                     .yield_ready(slot, job);
                 return Ok(true);
             }
-            Err(Exit::Sleeping(timer)) => {
+            Err(Exit::Sleeping(timer) | Exit::Waiting(timer)) => {
                 run.tasks
                     .scopes
                     .get_mut(&id)

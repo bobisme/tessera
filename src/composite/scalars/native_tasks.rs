@@ -376,12 +376,8 @@ fn emit_network(
             bytes(1)
         ),
     };
-    let call = if op.receives() {
-        "network_wait"
-    } else {
-        "network"
-    };
-    write!(code, "ordered::modeled(host.{call}(crate::modules::Capability::{capability:?}, {site}, |net| Ok({expr}))?, {site})").unwrap();
+    let receives = op.receives();
+    write!(code, "ordered::modeled(host.network(crate::modules::Capability::{capability:?}, {receives}, {site}, |net| Ok({expr})).await?, {site})").unwrap();
 }
 
 pub(super) fn include_scheduler(artifact: &mut CpuArtifact) {

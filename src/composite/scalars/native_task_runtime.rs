@@ -89,6 +89,9 @@ enum Idle {
     NextTimer,
     /// Wait until the limit, even when no child has a timer.
     Limit,
+    /// The same, but only until this timer of the owner is due.
+    #[cfg(feature = "network")]
+    Timer(Timer),
 }
 
 struct Channel {
@@ -113,6 +116,10 @@ struct Scheduler<'a> {
     timed: Vec<TimedWait>,
     next_timer: Timer,
     timers: BTreeMap<Timer, (u64, Instant)>,
+    /// Timers that are due early, because their sockets are ready.
+    ready: Vec<Timer>,
+    #[cfg(feature = "network")]
+    sockets: sockets::Sockets,
     groups: BTreeMap<u64, Group>,
     last_dispatched: Option<u64>,
     /// Whether the program has brackets or serve loops.
@@ -474,6 +481,10 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 state.actor.owned.is_none()
                     && state.actor.running.is_some()
                     && state.scope().is_some_and(|id| {
+                        #[cfg(feature = "network")]
+                        if state.sockets.owners.contains(&id) {
+                            return true;
+                        }
                         // A serve loop yields each time. If it ran its siblings
                         // on top of itself, one that never waits would never
                         // return to it.
@@ -702,6 +713,8 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             return Err(runtime.scheduler.borrow_mut().expire_join(*index));
         }
         let limit = join.as_ref().map(|(_, deadline)| deadline).or(until);
+        #[cfg(feature = "network")]
+        self.count_turn(site)?;
         loop {
             let (waits, pending) = {
                 let state = runtime.scheduler.borrow();
@@ -720,6 +733,10 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             let mut state = runtime.scheduler.borrow_mut();
             let next = state.wake_due(&now, limit, site)?;
             state.check_running()?;
+            #[cfg(feature = "network")]
+            if matches!(idle, Idle::Timer(timer) if !state.timers.contains_key(&timer)) {
+                return Ok(());
+            }
             let scopes = state.dispatch_scopes(scope);
             if idle == Idle::Return
                 || (idle == Idle::NextTimer && !waits)
@@ -1111,23 +1128,15 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 };
                 return Ok(deadline_outcome(value, !winner, winner && time.is_eq()));
             }
-            let prior = {
-                let mut state = runtime.scheduler.borrow_mut();
-                state.timed.push(TimedWait {
-                    scope,
-                    target: channel.is_none().then(|| Self::ticket(target)),
-                    deadline: deadline.clone(),
-                    expired: false,
-                });
-                let budget = earliest(state.deadline.clone(), Some(deadline), site)?;
-                std::mem::replace(&mut state.deadline, budget)
-            };
+            runtime.scheduler.borrow_mut().timed.push(TimedWait {
+                scope,
+                target: channel.is_none().then(|| Self::ticket(target)),
+                deadline: deadline.clone(),
+                expired: false,
+            });
             let ran = self.turn(scope, Idle::Limit, Some(deadline), site);
-            {
-                let mut state = runtime.scheduler.borrow_mut();
-                state.deadline = prior;
-                expired |= state.timed.pop().expect("this wait").expired;
-            }
+            let wait = runtime.scheduler.borrow_mut().timed.pop();
+            expired |= wait.expect("this wait").expired;
             let ran = ran?;
             self.check()?;
             time = self.sample(deadline, site)?;
@@ -1138,49 +1147,5 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 ));
             }
         }
-    }
-
-    /// A network operation that waits to receive something.
-    #[cfg(feature = "network")]
-    pub(super) fn network_wait<T>(
-        &self,
-        capability: Capability,
-        site: Site,
-        operation: impl FnOnce(
-            &mut crate::modules::network_state::NetworkState<'_>,
-        ) -> std::result::Result<T, crate::modules::IoError>,
-    ) -> Result<std::result::Result<T, crate::modules::IoError>> {
-        self.interruptible(
-            false,
-            || self.network(capability, site, operation),
-            |result| matches!(result, Ok(Ok(_))),
-        )?
-    }
-
-    #[cfg(feature = "network")]
-    pub(super) fn network<T>(
-        &self,
-        capability: Capability,
-        site: Site,
-        operation: impl FnOnce(
-            &mut crate::modules::network_state::NetworkState<'_>,
-        ) -> std::result::Result<T, crate::modules::IoError>,
-    ) -> Result<std::result::Result<T, crate::modules::IoError>> {
-        let runtime = self.runtime();
-        let (owner, deadline) = {
-            let state = runtime.scheduler.borrow();
-            (
-                crate::modules::network::SocketOwner {
-                    path: state.actor.path.clone(),
-                    scope: state.scope(),
-                },
-                state.deadline.clone(),
-            )
-        };
-        let result = runtime
-            .binding
-            .borrow_mut()
-            .network_call(capability, owner, deadline, site, operation);
-        result
     }
 }

@@ -287,6 +287,20 @@ impl EffectTrace {
     }
 }
 
+/// A call whose task waits, and which goes on in a later attempt.
+pub(crate) struct Paused(u64);
+
+impl EffectTrace {
+    pub(crate) fn resume(&mut self, call: Paused, virtual_tick: Option<u64>) -> Attempts<'_> {
+        Attempts {
+            trace: self,
+            call: call.0,
+            virtual_tick,
+            last: None,
+        }
+    }
+}
+
 const _: () = assert!(MAX_PENDING * size_of::<Record>() <= MAX_DETAIL_BYTES_PER_SECOND);
 
 /// Run a physical read and record its outcome. Providers that already retry
@@ -355,6 +369,10 @@ impl Attempts<'_> {
             outcome: outcome(&result),
         });
         result
+    }
+
+    pub(crate) fn pause(self) -> Paused {
+        Paused(self.call)
     }
 
     pub(crate) fn finish(mut self, outcome: Outcome) {

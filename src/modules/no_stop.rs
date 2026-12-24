@@ -29,7 +29,9 @@ pub(crate) fn sleep(limit: Duration) {
     std::thread::sleep(limit);
 }
 
-pub(crate) fn wait_to_read(_fd: i32, _limit: Duration) {}
+pub(crate) fn wake_descriptor() -> i32 {
+    -1
+}
 
 pub(crate) struct Stdin;
 

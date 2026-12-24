@@ -1,0 +1,5 @@
+use std.net (connect, read)
+
+main(endpoint) : String → Result Bytes IOError ←
+  connection ← connect(endpoint)?
+  read(connection, 100)

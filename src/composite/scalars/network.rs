@@ -1,6 +1,8 @@
 use super::{Kind, Nominal, Scalar};
 use crate::modules::variants::LinkedTypes;
-use crate::modules::{EffectBindings, NetworkOp, ProviderError, SocketDeadline, SocketOwner};
+use crate::modules::{
+    EffectBindings, NetworkOp, ProviderError, SocketDeadline, SocketOwner, SocketWait,
+};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -157,9 +159,10 @@ impl NetworkOp {
         bindings: &mut EffectBindings<'_>,
         owner: SocketOwner,
         deadline: Option<&SocketDeadline>,
-    ) -> Result<Scalar, ProviderError> {
+        again: bool,
+    ) -> Result<Result<Scalar, SocketWait>, ProviderError> {
         let capability = self.capability().expect("effectful network operation");
-        bindings.network_call(capability, owner, deadline, |network| {
+        bindings.network_call(capability, owner, deadline, again, |network| {
             Ok(match (self, args) {
                 (Self::Resolve, [Scalar::String(host), Scalar::Int(port), _]) => Scalar::Seq(
                     network

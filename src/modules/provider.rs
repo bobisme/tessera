@@ -1,10 +1,12 @@
 //! Explicit host dispatch for the ordered scalar interpreter.
-use super::network::{ConnectTarget, NetworkTransport, ResolveTarget, SocketScope};
+use super::network::{
+    ConnectTarget, NetworkTransport, ResolveTarget, SocketScope, SocketWait, wait_for,
+};
 use super::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest, bounded_read, stop};
 use super::{Duration, Instant, Timestamp, VirtualClock, time::SystemClock};
 use super::{Interrupt, Stop};
 use crate::crypto::{EntropyError, OsEntropyProvider, SecretBytes, SigningKey};
-use crate::observe::effects::{Attempts, EffectTrace, Outcome};
+use crate::observe::effects::{Attempts, EffectTrace, Outcome, Paused};
 use crate::random::{Key, RandomError, VirtualSeedProvider};
 use crate::replay::Request as ReplayRequest;
 use crate::{ExecutionFailure, FailureClass};
@@ -235,6 +237,12 @@ pub trait EffectProvider {
     /// task timers on its own clock.
     fn task_timer_deadline(&self, _timer: crate::simulation::Timer) -> Option<Instant> {
         None
+    }
+
+    /// Whether the task clock follows real time. Tasks can then wait for real
+    /// sockets while others run. Otherwise a socket operation blocks them all.
+    fn waits_for_sockets(&self) -> bool {
+        false
     }
 
     /// The clock that task timers use. Scheduling providers can read it
@@ -678,7 +686,28 @@ impl EffectGrants {
 #[derive(Default)]
 struct TaskTimers {
     next: u64,
-    pending: BTreeMap<crate::simulation::Timer, Instant>,
+    pending: BTreeMap<crate::simulation::Timer, PendingTimer>,
+    /// How often tasks took turns since the last look at the sockets.
+    turns: u32,
+}
+
+struct PendingTimer {
+    deadline: Instant,
+    /// The timer is also due when this socket is ready.
+    socket: Option<SocketWait>,
+}
+
+/// If there is always a task that can run, the sockets of waiting tasks are
+/// looked at after this many turns.
+pub(crate) const TURNS_PER_LOOK: u32 = 64;
+
+/// Only a signal that ends the wait can cause this.
+fn early_timer() -> ExecutionFailure {
+    ExecutionFailure::new(
+        FailureClass::HostAbort,
+        "task.schedule",
+        "timer returned before the deadline",
+    )
 }
 
 /// Run-scoped provider and independently supplied authority ceilings.
@@ -691,6 +720,7 @@ pub struct EffectBindings<'a> {
     replay_site: usize,
     network: Option<&'a mut dyn NetworkTransport>,
     sockets: SocketScope,
+    paused_calls: BTreeMap<crate::task::Path, Paused>,
     task_ceiling: Option<BTreeSet<Capability>>,
     task_timers: TaskTimers,
     requirements: ProviderRequirements,
@@ -715,6 +745,7 @@ impl<'a> EffectBindings<'a> {
             replay_site: 0,
             network: None,
             sockets: Default::default(),
+            paused_calls: BTreeMap::new(),
             task_ceiling: None,
             task_timers: TaskTimers::default(),
             requirements: ProviderRequirements::default(),
@@ -767,6 +798,7 @@ impl<'a> EffectBindings<'a> {
             // An ordered invocation owns its sockets. No resource survives
             // into a later run using the same launcher bindings.
             sockets: Default::default(),
+            paused_calls: BTreeMap::new(),
             task_ceiling: self.task_ceiling.clone(),
             task_timers: TaskTimers::default(),
             requirements: self.requirements,
@@ -879,7 +911,7 @@ impl<'a> EffectBindings<'a> {
         &mut self,
         request: crate::simulation::SleepRequest,
     ) -> Result<crate::simulation::Timer, ProviderError> {
-        use crate::simulation::{SleepRequest, TaskId, Timer};
+        use crate::simulation::SleepRequest;
         if self.schedules_tasks() {
             return self.clock_call(
                 Capability::Timer,
@@ -905,15 +937,69 @@ impl<'a> EffectBindings<'a> {
                 })
             },
         )?;
-        let timer = Timer {
+        Ok(self.start_timer(deadline, None))
+    }
+
+    fn start_timer(
+        &mut self,
+        deadline: Instant,
+        socket: Option<SocketWait>,
+    ) -> crate::simulation::Timer {
+        let timer = crate::simulation::Timer {
             tick: 0,
             source: 0,
             ordinal: self.task_timers.next,
-            task: TaskId::ROOT,
+            task: crate::simulation::TaskId::ROOT,
         };
         self.task_timers.next += 1;
-        self.task_timers.pending.insert(timer, deadline);
-        Ok(timer)
+        let pending = PendingTimer { deadline, socket };
+        self.task_timers.pending.insert(timer, pending);
+        timer
+    }
+
+    /// Whether tasks can wait for sockets while others run.
+    pub(crate) fn waits_for_sockets(&self) -> bool {
+        !self.schedules_tasks() && self.provider.waits_for_sockets()
+    }
+
+    /// Start a timer that is due when the socket is ready, or when the
+    /// operation gives up. The scheduler does this, so it needs no clock right.
+    pub(crate) fn schedule_socket(
+        &mut self,
+        wait: SocketWait,
+    ) -> Result<crate::simulation::Timer, ProviderError> {
+        let left = wait
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        let left = Duration::from_nanos(left.as_nanos().try_into().unwrap_or(i64::MAX));
+        let deadline = self.provider.task_clock()?.checked_add(left)?;
+        Ok(self.start_timer(deadline, Some(wait)))
+    }
+
+    /// Wait until a socket is ready, or until `end`. Return the timers of the
+    /// sockets that are ready.
+    fn wait_for_sockets(
+        &mut self,
+        now: &Instant,
+        end: &Instant,
+    ) -> Result<Vec<crate::simulation::Timer>, ProviderError> {
+        self.task_timers.turns = 0;
+        let limit = if now.reached(end)? {
+            std::time::Duration::ZERO
+        } else {
+            std::time::Duration::from_nanos(end.since(now)?.as_nanos().unsigned_abs())
+        };
+        let waits = (self.task_timers.pending.iter())
+            .filter_map(|(&timer, pending)| Some((timer, pending.socket.as_ref()?)));
+        let (timers, sockets): (Vec<_>, Vec<_>) = waits.unzip();
+        let ready = wait_for(sockets, limit);
+        let mut ready = ready.into_iter();
+        let mut timers = timers;
+        timers.retain(|_| ready.next().expect("one answer per socket"));
+        for timer in &timers {
+            self.task_timers.pending.remove(timer);
+        }
+        Ok(timers)
     }
 
     /// Return the timers that are due, but none later than `ceiling`. With
@@ -932,12 +1018,20 @@ impl<'a> EffectBindings<'a> {
             return Ok(Vec::new());
         }
         let now = self.provider.task_clock()?;
-        let due = self.take_due_timers(&now, ceiling)?;
+        let mut due = self.take_due_timers(&now, ceiling)?;
+        let sockets = (self.task_timers.pending.values()).any(|timer| timer.socket.is_some());
         if !due.is_empty() || !advance {
+            self.task_timers.turns += u32::from(sockets);
+            if self.task_timers.turns >= TURNS_PER_LOOK {
+                due.extend(self.wait_for_sockets(&now, &now)?);
+                due.sort_unstable();
+            }
             return Ok(due);
         }
-        let mut next: Option<&Instant> = None;
-        for deadline in self.task_timers.pending.values() {
+        // A socket can be ready before the ceiling although its own deadline
+        // is later.
+        let mut next = ceiling.filter(|_| sockets);
+        for PendingTimer { deadline, .. } in self.task_timers.pending.values() {
             let within = match ceiling {
                 Some(ceiling) => ceiling.reached(deadline)?,
                 None => true,
@@ -954,8 +1048,18 @@ impl<'a> EffectBindings<'a> {
         let Some(next) = next.cloned() else {
             return Ok(due);
         };
-        let now = self.wait_until(&next)?;
-        self.take_due_timers(&now, ceiling)
+        if !sockets {
+            let now = self.wait_until(&next)?;
+            return self.take_due_timers(&now, ceiling);
+        }
+        let mut due = self.wait_for_sockets(&now, &next)?;
+        let now = self.provider.task_clock()?;
+        due.extend(self.take_due_timers(&now, ceiling)?);
+        due.sort_unstable();
+        if due.is_empty() && !now.reached(&next)? {
+            return Err(early_timer().into());
+        }
+        Ok(due)
     }
 
     fn take_due_timers(
@@ -964,7 +1068,7 @@ impl<'a> EffectBindings<'a> {
         ceiling: Option<&Instant>,
     ) -> Result<Vec<crate::simulation::Timer>, ProviderError> {
         let mut due = Vec::new();
-        for (&timer, deadline) in &self.task_timers.pending {
+        for (&timer, PendingTimer { deadline, .. }) in &self.task_timers.pending {
             let within = match ceiling {
                 Some(ceiling) => ceiling.reached(deadline)?,
                 None => true,
@@ -983,12 +1087,7 @@ impl<'a> EffectBindings<'a> {
         self.provider.sleep_until(deadline)?;
         let now = self.provider.task_clock()?;
         if !now.reached(deadline)? {
-            return Err(ExecutionFailure::new(
-                FailureClass::HostAbort,
-                "task.schedule",
-                "timer returned before the deadline",
-            )
-            .into());
+            return Err(early_timer().into());
         }
         Ok(now)
     }
@@ -1026,7 +1125,8 @@ impl<'a> EffectBindings<'a> {
     }
 
     pub(crate) fn task_timer_deadline(&self, timer: crate::simulation::Timer) -> Option<Instant> {
-        let own = self.task_timers.pending.get(&timer).cloned();
+        let own = self.task_timers.pending.get(&timer);
+        let own = own.map(|pending| pending.deadline.clone());
         own.or_else(|| self.provider.task_timer_deadline(timer))
     }
 
@@ -1493,7 +1593,10 @@ pub struct StreamProvider<W> {
     writable: bool,
     args: Option<Vec<OsString>>,
     environment: bool,
-    clock: Option<SystemClock>,
+    clock: SystemClock,
+    /// Whether the program may use the clock. Tasks that wait for sockets
+    /// always do.
+    clock_bound: bool,
     seeds: Option<OsSeedProvider>,
     entropy: Option<OsEntropyProvider>,
     signals: bool,
@@ -1509,7 +1612,8 @@ impl<W: Write> StreamProvider<W> {
             writable: false,
             args: None,
             environment: false,
-            clock: None,
+            clock: SystemClock::default(),
+            clock_bound: false,
             seeds: None,
             entropy: None,
             signals: false,
@@ -1587,8 +1691,16 @@ impl<W: Write> StreamProvider<W> {
         self
     }
 
+    fn require_clock(&self, capability: Capability) -> Result<(), ProviderError> {
+        if self.clock_bound {
+            Ok(())
+        } else {
+            Err(missing(capability).into())
+        }
+    }
+
     pub fn with_system_clock(mut self) -> Self {
-        self.clock = Some(SystemClock::default());
+        self.clock_bound = true;
         self
     }
 }
@@ -1604,7 +1716,7 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             Capability::RandomSystem => self.seeds.is_some(),
             Capability::CryptoEntropy => self.entropy.is_some(),
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
-                self.clock.is_some()
+                self.clock_bound
             }
             Capability::ReadText | Capability::ReadFile => self.directory.is_some(),
             Capability::WriteText | Capability::Rename | Capability::ReplaceFileAtomic => {
@@ -1736,34 +1848,32 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
     }
 
     fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
-        Ok(self
-            .clock
-            .as_mut()
-            .ok_or_else(|| missing(Capability::MonotonicClock))?
-            .monotonic_now()?)
+        self.require_clock(Capability::MonotonicClock)?;
+        self.task_clock()
     }
 
     fn wall_now(&mut self) -> Result<Timestamp, ProviderError> {
-        self.clock
-            .as_ref()
-            .ok_or_else(|| missing(Capability::WallClock))?;
+        self.require_clock(Capability::WallClock)?;
         Ok(SystemClock::wall_now()?)
     }
 
     fn sleep(&mut self, duration: Duration) -> Result<(), ProviderError> {
-        self.clock
-            .as_ref()
-            .ok_or_else(|| missing(Capability::Timer))?;
+        self.require_clock(Capability::Timer)?;
         stop::sleep(duration.for_sleep()?);
         Ok(())
     }
 
     fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
-        Ok(self
-            .clock
-            .as_mut()
-            .ok_or_else(|| missing(Capability::Timer))?
-            .sleep_until(deadline)?)
+        self.require_clock(Capability::Timer)?;
+        Ok(self.clock.sleep_until(deadline)?)
+    }
+
+    fn task_clock(&mut self) -> Result<Instant, ProviderError> {
+        Ok(self.clock.monotonic_now()?)
+    }
+
+    fn waits_for_sockets(&self) -> bool {
+        true
     }
 
     fn interrupt_waits(&mut self, by: Interrupt) -> Stop {

@@ -83,6 +83,8 @@ mod network_client;
 #[cfg(test)]
 mod network_grants;
 mod network_state;
+#[cfg(target_os = "linux")]
+mod poll;
 mod provider;
 #[cfg_attr(not(target_os = "linux"), path = "no_stop.rs")]
 pub(crate) mod stop;
@@ -97,7 +99,7 @@ pub use network::{
     ConnectTarget, LoopbackTransport, MAX_BODY_BYTES, NetworkListener, NetworkScheme,
     NetworkStream, NetworkTransport, ResolveTarget,
 };
-pub(crate) use network::{SocketDeadline, SocketOwner};
+pub(crate) use network::{SocketDeadline, SocketOwner, SocketWait, block as block_on_socket};
 pub use provider::ScopedFile;
 pub use provider::{
     Capability, EffectBindings, EffectGrants, EffectProvider, FlowPolicy, IoError, OsSeedProvider,

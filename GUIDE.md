@@ -1897,8 +1897,8 @@ task ceilings remain in effect; native deployment has no ambient DNS or TLS.
 Children run cooperatively. Bounded FIFO sends park when full and return the
 unsent value if intake closes. Timer and channel waits retain native
 continuations, and a ready handoff at the deadline wins over a timeout.
-Socket operations remain synchronous with a finite budget, bounded by an
-enclosing task deadline. Task exit closes owned sockets and scoped queues.
+While a task [waits for a socket](notes/language/expansion.md#waiting-for-sockets),
+other tasks run. Task exit closes owned sockets and scoped queues.
 File channels and native simulation, replay, and durable resume are
 unsupported.
 
@@ -5167,7 +5167,7 @@ only `tessera run` accepts and which cannot be cancelled.
 
 These groups run cooperatively in the CPU interpreter and in
 [standalone CPU builds](#deploy-the-http-worker). A deadline does not
-interrupt long pure work or a file or socket call in progress. Task groups
+interrupt long pure work, a file call or a `connect` in progress. Task groups
 are rejected before launch under `--max-work`, `--max-memory`, or
 `--require-termination`. In simulation, use a `World` to
 control timers and replay scheduler choices. See the [task fixtures](tests/fixtures/tasks) and run
@@ -6326,11 +6326,12 @@ connection; there is no second response on that connection.
 The HTTP adapter uses `ureq-proto` for HTTP/1.x framing. It supports one
 exchange per connection, with no upgrades, decompression, or
 `Expect: 100-continue`. It bounds headers to 8 KiB, bodies to the supplied
-limit (at most 1 MiB), and wire framing overhead separately. Socket
-operations use two-second deadlines; the GET deadline covers the entire
-redirect chain. A task driven by a deadline uses the shorter remaining
-budget. The synchronous transport must honor that budget; task cancellation
-is cooperative. Errors such as `Denied`, `LimitExceeded`, `Protocol` and
+limit (at most 1 MiB), and wire framing overhead separately. Each socket
+operation has two seconds, and a GET has them for the entire redirect chain.
+Other tasks run [while one waits](notes/language/expansion.md#waiting-for-sockets),
+and an earlier deadline around the task cancels it there. An embedder's
+transport takes part in this if its sockets have a `descriptor`; otherwise
+they block all tasks and must honor their timeout. Errors such as `Denied`, `LimitExceeded`, `Protocol` and
 `TimedOut` are ordinary `IOError` results. An embedder using the Rust
 `log` facade should leave wire-level `ureq_proto` trace logging disabled.
 

@@ -204,6 +204,11 @@ impl Tasks {
             add(deadline.and_then(|deadline| deadline.socket.as_ref()))?;
             if scope == root {
                 add(self.network_deadline.as_ref())?;
+                for wait in &self.timed {
+                    if (wait.scope, wait.target) == (scope, Some(slot)) {
+                        add(wait.socket.as_ref())?;
+                    }
+                }
                 let older = self.actor.shield.is_some_and(|first| root < first);
                 if older && !self.scopes[&scope].shielded(slot) {
                     add(self.actor.suspended_deadline.as_ref())?;

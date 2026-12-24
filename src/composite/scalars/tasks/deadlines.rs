@@ -166,20 +166,14 @@ impl Plan {
                 };
                 return Ok(outcome(value, !winner, winner && time.is_eq()));
             }
-            if let (Some(inner), Some(outer)) = (&mut io_deadline, &run.tasks.network_deadline) {
-                inner
-                    .intersect(outer)
-                    .map_err(|error| resources::at(step, op.name(), error))?;
-            }
             run.tasks.timed.push(TimedWait {
                 scope,
                 target: ticket.map(|ticket| ticket.1),
                 deadline: deadline.clone(),
+                socket: io_deadline,
                 expired: false,
             });
-            let previous = std::mem::replace(&mut run.tasks.network_deadline, io_deadline);
             let ran = self.dispatch_task::<RECORD>(scope, true, Some(&deadline), run, record);
-            run.tasks.network_deadline = previous;
             expired |= run.tasks.timed.pop().expect("this wait").expired;
             let ran = ran?;
             run.tasks.check_cancelled()?;

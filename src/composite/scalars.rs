@@ -2032,6 +2032,8 @@ enum Exit {
     Blocked(crate::task::Wait),
     Yielded,
     Sleeping(crate::simulation::Timer),
+    /// Like `Sleeping`, but the operation is attempted again afterwards.
+    Waiting(crate::simulation::Timer),
     JoiningGroup(u64),
 }
 
@@ -2050,6 +2052,7 @@ impl Exit {
             | Self::Blocked(_)
             | Self::Yielded
             | Self::Sleeping(_)
+            | Self::Waiting(_)
             | Self::JoiningGroup(_) => None,
         }
     }
@@ -4194,22 +4197,10 @@ impl Plan {
                         |value| value,
                     ),
                     HostOp::Network(network) => {
-                        if op.interruptible() {
-                            run.tasks.begin_wait(run.provider.as_deref_mut(), false)?;
-                        }
-                        let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
-                        host_value(
-                            *op,
-                            network.apply(
-                                [&values[step.src], second, third],
-                                run.provider
-                                    .as_deref_mut()
-                                    .expect("explicit network binding"),
-                                run.tasks.socket_owner(),
-                                run.tasks.network_deadline(),
-                            ),
-                            |value| value,
-                        )
+                        let (network, args) = (*network, *args);
+                        let result =
+                            self.network_operation::<RECORD>(network, args, step, run, record)?;
+                        host_value(*op, result, |value| value)
                     }
                     op => {
                         if op.interruptible() {
@@ -5101,7 +5092,13 @@ impl Plan {
                     "the program was asked to stop",
                 ));
             }
-            Err(Exit::Blocked(_) | Exit::Yielded | Exit::Sleeping(_) | Exit::JoiningGroup(_)) => {
+            Err(
+                Exit::Blocked(_)
+                | Exit::Yielded
+                | Exit::Sleeping(_)
+                | Exit::Waiting(_)
+                | Exit::JoiningGroup(_),
+            ) => {
                 unreachable!("root execution is not resumable")
             }
             Err(Exit::Return(value)) => {
@@ -6162,6 +6159,13 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
                 .rust
                 .push_str(include_str!("scalars/native_serve_runtime.rs"));
             artifact.rust.push_str("\n}\n");
+            if self.native_network() {
+                artifact.rust.push_str("\nmod sockets {\n");
+                artifact
+                    .rust
+                    .push_str(include_str!("scalars/native_socket_runtime.rs"));
+                artifact.rust.push_str("\n}\n");
+            }
             artifact.rust.push_str("\n}\n");
         }
         let code = &mut artifact.rust;

@@ -158,6 +158,7 @@ rule for the programs they accept. A task waits:
 * in a `send` or `receive` that is blocked;
 * while it joins a child or a group;
 * when it leaves a scope that has unfinished children;
+* [for a socket](#waiting-for-sockets), if the task is in a scope or a group;
 * before each call of `next` in [`task.serve`](#loops-that-run-until-the-program-stops).
 
 Between two waits a task runs to the end of what it is doing, so a
@@ -175,7 +176,7 @@ Deadlines take effect at the same points:
   cancelled when it waits or finishes.
 * A timed group ends at its deadline, even when a child is due at the same
   time.
-* No deadline interrupts long pure work, or a file or socket call in
+* No deadline interrupts long pure work, a file call or a `connect` in
   progress. Call `task.yield()` inside long work that must stop.
 
 A `withFile` callback or a stream pull inside a child cannot be suspended.
@@ -185,6 +186,43 @@ not accept `withFile` in a program with tasks.
 
 `tests/task_cancellation.rs` compares `tessera run` with stock Rust builds
 on random task programs. Simulations are checked on fixed programs only.
+
+### Waiting for sockets
+
+Other tasks run while one waits in `accept`, `read`, `write`, `receive`,
+`respond` or `get`. So requests to other servers can overlap, and a server can
+do other work while it is idle. It still answers one connection at a time,
+because a task cannot give a connection to another one; `net.serve` will
+(bn-35nap).
+
+* Each operation has 2 seconds, and then returns `Err(TimedOut())`. If other
+  tasks were busy at that moment, what has arrived by then still counts.
+* A task can be cancelled while it waits for a socket. After a cancelled
+  `accept` or `read`, nothing is lost, and a bracket around it can still use
+  the socket. A `write` that was cancelled after a part closes the connection
+  at once, and so does a cancelled `receive` or `respond`. Using it again
+  returns `Err(NotFound())`.
+* A stop ends the wait of an `accept`, `read`, `receive` or `get` inside the
+  `next` of a serve loop. It does not end a `write` or `respond`, because the
+  other side would get part of a message.
+* If a deadline around the task passes while it is busy, its next operation
+  returns `Err(TimedOut())`, even if the socket is ready. This is how a task
+  ends whose socket never lets it wait.
+* An operation whose socket is ready does not wait, so no other task gets a
+  turn. A task that reads from a fast connection for long holds up the others
+  until it waits (bn-ft93y). Call `task.yield()` in such a loop.
+* A task whose socket is ready gets a turn like one whose sleep has ended. If
+  some task can always run, the sockets are looked at after every 64 turns.
+  A child that computes for long must call `task.yield()`.
+* `connect`, name lookups and the connecting part of a `get` still hold up all
+  tasks (bn-2bkg5). So does every operation inside a `withFile` callback of a
+  child.
+* The limit of 64 open sockets does not include the connections of `get`. The
+  limit that you pass to `mapConcurrent` decides how many run at once. If the
+  process has no descriptors left, the others return an error.
+
+`tests/socket_waits.rs` runs each case on real connections, in `tessera run`
+and in an ordinary build.
 
 ### Release
 
@@ -302,7 +340,8 @@ To cancel means:
   as if it were a task. Every open bracket releases. The process then ends
   with the same signal, so that a shell sees status 130 or 143.
 * A signal also ends a wait for a connection, a request, a socket or standard
-  input. It does not end other calls, such as a write, or a calculation.
+  input. It does not end other calls or a calculation. Outside a scope, it does
+  not end a write either.
 * A program that ends without waiting again ends normally. One whose body or
   release fails reports that failure and exits with status 1.
 

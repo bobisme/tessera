@@ -3,7 +3,7 @@
 //! only the clock and the choice of the next task differ.
 use super::super::{Evaluation, Exit, Plan, Scalar, Step, resources};
 use super::Tasks;
-use crate::modules::{EffectBindings, Instant, ProviderError};
+use crate::modules::{EffectBindings, Instant, ProviderError, SocketDeadline};
 use crate::observe::coverage::ScalarEvent;
 use crate::simulation::{SleepRequest, Timer};
 use crate::{ExecutionFailure, FailureClass};
@@ -14,6 +14,8 @@ pub(super) struct TimedWait {
     /// The child that a timed join cancels at the deadline.
     pub(super) target: Option<usize>,
     pub(super) deadline: Instant,
+    /// The same for calls of the target that block.
+    pub(super) socket: Option<SocketDeadline>,
     /// The target was cancelled while it waited for children of its own.
     pub(super) expired: bool,
 }
@@ -291,7 +293,7 @@ impl Plan {
 
     /// Run the children of `scope` until `timer` is due. With `early`, return
     /// after the first change to any of them.
-    fn drive_until<const RECORD: bool>(
+    pub(super) fn drive_until<const RECORD: bool>(
         &self,
         scope: u64,
         timer: Timer,

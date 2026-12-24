@@ -194,7 +194,11 @@ pub(super) fn include_host(artifact: &mut CpuArtifact, plan: &Plan, simulation: 
         } else {
             include_str!("../../modules/no_stop.rs")
         },
-        "\n}\n",
+        if simulation {
+            "\n}\n"
+        } else {
+            concat!("\n}\nmod poll {\n", include_str!("../../modules/poll.rs"), "\n}\n")
+        },
     ]);
     if simulation {
         artifact.include(
@@ -251,7 +255,7 @@ fn emit_libc(code: &mut String) {
     constants!(c_int; O_DIRECTORY, O_CLOEXEC, O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_PATH,
         ENOENT, EACCES, EPERM, EXDEV, ELOOP, EAGAIN, EISDIR, ENOTDIR, EBUSY, EIO, EEXIST,
         EINVAL, ENOSYS, O_NONBLOCK, SIGINT, SIGTERM, SIGHUP, CLOCK_MONOTONIC);
-    constants!(c_short; POLLIN);
+    constants!(c_short; POLLIN, POLLOUT);
     constants!(usize; SIG_DFL, SIG_IGN);
     constants!(u64; RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, RESOLVE_NO_XDEV);
     constants!(c_long; SYS_openat2, SYS_getrandom, PROC_SUPER_MAGIC);

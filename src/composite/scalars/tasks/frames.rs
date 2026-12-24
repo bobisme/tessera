@@ -83,6 +83,7 @@ impl Lowering {
                             | ScalarOp::TaskGroup(_)
                             | ScalarOp::Channel(ChannelOp::Send | ChannelOp::Receive, _)
                             | ScalarOp::Host(HostOp::Time(TimeOp::Sleep | TimeOp::SleepUntil), _)
+                            | ScalarOp::Host(HostOp::Network(_), _)
                     ),
             );
         }
@@ -195,7 +196,11 @@ pub(super) fn on_stop(frame: &Frame) -> OnStop {
 pub(super) fn parked(exit: &Exit) -> bool {
     matches!(
         exit,
-        Exit::Blocked(_) | Exit::Sleeping(_) | Exit::Yielded | Exit::JoiningGroup(_)
+        Exit::Blocked(_)
+            | Exit::Sleeping(_)
+            | Exit::Waiting(_)
+            | Exit::Yielded
+            | Exit::JoiningGroup(_)
     )
 }
 
@@ -227,6 +232,7 @@ impl Plan {
                 let reason = match reason {
                     Exit::Blocked(_) => "channel wait",
                     Exit::Sleeping(_) => "timer wait",
+                    Exit::Waiting(_) => "socket wait",
                     Exit::Yielded => "yield",
                     Exit::JoiningGroup(_) => "child scope wait",
                     _ => unreachable!("parked continuation"),
@@ -320,6 +326,7 @@ impl Plan {
             && !(region.retry && run.tasks.actor.group.is_some())
             && run.tasks.take_unwind()
         {
+            run.abandon_network_call();
             return Err(Exit::Cancelled);
         }
         if region.control.is_none() && std::mem::take(&mut run.tasks.actor.stuck) {
@@ -365,8 +372,13 @@ impl Plan {
                     result
                 }
             })();
-            region.retry = matches!(&result, Err(Exit::Blocked(_) | Exit::JoiningGroup(_)))
-                && region.control.is_none();
+            let retries = |exit: &Exit| {
+                matches!(
+                    exit,
+                    Exit::Blocked(_) | Exit::Waiting(_) | Exit::JoiningGroup(_)
+                )
+            };
+            region.retry = result.as_ref().is_err_and(retries) && region.control.is_none();
             match result {
                 Err(exit @ (Exit::Sleeping(_) | Exit::Yielded)) if region.control.is_none() => {
                     self.finish_step::<RECORD>(i, Ok(Scalar::Unit), run, record)?;

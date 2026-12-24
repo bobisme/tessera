@@ -1,7 +1,10 @@
 //! Ctrl-C, SIGTERM and a closed terminal ask the process to stop; see
 //! `stop_request.rs` for what follows. Only programs with a bracket or a serve
 //! loop install this.
-use super::stop_request::{Interrupt, Stop, StopReason};
+use super::{
+    poll::poll,
+    stop_request::{Interrupt, Stop, StopReason},
+};
 pub(crate) use super::stop_request::{hold, serve};
 use std::{
     io,
@@ -203,34 +206,26 @@ pub(crate) fn sleep(limit: Duration) {
     }
 }
 
-/// Wait until a read of `fd` can go on, a signal ends this wait or `limit` has
-/// passed. A signal just before a blocking read would not end the read.
-pub(crate) fn wait_to_read(fd: libc::c_int, limit: Duration) {
-    if interrupt() != Interrupt::Never {
-        wait(fd, Some(limit));
-    }
+/// A descriptor that is readable once a signal ends the current wait, or a
+/// negative number if none does. It stays readable, so a signal just before
+/// the wait ends it too.
+pub(crate) fn wake_descriptor() -> libc::c_int {
+    let stage = match interrupt() {
+        Interrupt::Never => return -1,
+        Interrupt::Cancelled => &CANCELLED,
+        Interrupt::Requested => &REQUESTED,
+    };
+    stage.wake[0].load(SeqCst)
 }
 
 /// Wait until `fd` is readable, a signal has arrived or `limit` has passed.
 fn wait(fd: libc::c_int, limit: Option<Duration>) {
-    let stage = match interrupt() {
-        Interrupt::Requested => &REQUESTED,
-        _ => &CANCELLED,
-    };
-    let wake = stage.wake[0].load(SeqCst);
-    let mut watched = [fd, wake].map(|fd| libc::pollfd {
+    let mut watched = [fd, wake_descriptor()].map(|fd| libc::pollfd {
         fd,
         events: libc::POLLIN,
         revents: 0,
     });
-    let limit = limit.map(|limit| libc::timespec {
-        tv_sec: limit.as_secs().try_into().unwrap_or(i64::MAX),
-        tv_nsec: limit.subsec_nanos().into(),
-    });
-    let limit = limit.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
-    // SAFETY: the array has two entries, and `limit` is null or valid. Any
-    // error is an interruption, or shows up in the call that follows.
-    unsafe { libc::ppoll(watched.as_mut_ptr(), 2, limit, std::ptr::null()) };
+    poll(&mut watched, limit);
 }
 
 /// Standard input whose reads a signal can end. It has no buffer, because a

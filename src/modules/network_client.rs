@@ -3,13 +3,12 @@ use super::{
     Capability, IoError,
     http::{HEAD_BYTES, Input, check_framing, protocol},
     network::{
-        ConnectTarget, MAX_ADDRESSES, NetworkScheme, NetworkStream, ResolveTarget, Timed,
-        byte_limit, remaining,
+        ConnectTarget, Exchange, Halt, Limits, Link, MAX_ADDRESSES, NetworkScheme, Progress,
+        ResolveTarget, byte_limit, remaining,
     },
     network_state::{NetworkGrant, NetworkState},
 };
 use std::{
-    io::Write,
     net::{IpAddr, SocketAddr},
     time::Instant,
 };
@@ -115,47 +114,76 @@ impl NetworkState<'_> {
         Ok(output.to_vec())
     }
 
-    pub(crate) fn get(&mut self, url: &str, limit: i64) -> Result<HttpResponse, IoError> {
+    pub(crate) fn get(&mut self, url: &str, limit: i64) -> Result<HttpResponse, Halt> {
         let limit = byte_limit(limit)?;
-        let deadline = self.deadline();
-        let mut destination = Destination::parse(url, None)?;
-        for hop in 0..=MAX_REDIRECTS {
-            let endpoints = match destination.host.parse::<IpAddr>() {
-                Ok(ip) => vec![SocketAddr::from((ip, destination.port))],
-                Err(_) => self.resolve_at(
-                    ResolveTarget {
-                        host: destination.host.clone(),
-                        port: destination.port,
-                    },
-                    deadline,
-                )?,
-            };
-            // Choose the first address authorized by every participant.
-            // Nothing after dial (including partial I/O) retries the request.
-            let target = endpoints
-                .into_iter()
-                .map(|endpoint| ConnectTarget {
-                    endpoint,
-                    host: destination.host.clone(),
-                    scheme: destination.scheme,
-                })
-                .find(|target| {
-                    (self.allowed)(Capability::NetConnect, NetworkGrant::Connect(target))
-                })
-                .ok_or(IoError::Denied)?;
-            let mut stream = self.dial(&target, deadline)?;
-            match exchange(stream.as_mut(), &destination, limit, deadline)? {
-                GetResult::Response(response) => return Ok(response),
-                GetResult::Redirect(location) => {
-                    if hop == MAX_REDIRECTS {
-                        return Err(IoError::LimitExceeded);
-                    }
-                    destination = Destination::parse(&location, Some(&destination.url))?;
-                }
+        let (limits, progress) = self.begin();
+        let (mut hop, mut url, mut exchange) = match progress {
+            Progress::Get(hop, url, exchange) => (hop, url, exchange),
+            _ => {
+                let destination = Destination::parse(url, None)?;
+                let exchange = self.request(&destination, limit, limits)?;
+                (0, destination.url.into(), exchange)
             }
+        };
+        loop {
+            let location = match exchange.attempt() {
+                Ok(Fetched::Response(response)) => return Ok(response),
+                Ok(Fetched::Redirect(location)) => location,
+                Err(halt) => {
+                    return Err(self.pause(halt, limits, Progress::Get(hop, url, exchange)));
+                }
+            };
+            if hop == MAX_REDIRECTS {
+                return Err(IoError::LimitExceeded.into());
+            }
+            let base = Url::parse(&url).map_err(|_| IoError::InvalidName)?;
+            let destination = Destination::parse(&location, Some(&base))?;
+            exchange = self.request(&destination, limit, limits)?;
+            hop += 1;
+            url = destination.url.into();
         }
-        unreachable!("the final hop cannot continue")
     }
+
+    fn request(
+        &mut self,
+        destination: &Destination,
+        limit: usize,
+        limits: Limits,
+    ) -> Result<Exchange<Fetched>, IoError> {
+        let deadline = Instant::now() + limits.blocking()?;
+        let endpoints = match destination.host.parse::<IpAddr>() {
+            Ok(ip) => vec![SocketAddr::from((ip, destination.port))],
+            Err(_) => self.resolve_at(
+                ResolveTarget {
+                    host: destination.host.clone(),
+                    port: destination.port,
+                },
+                deadline,
+            )?,
+        };
+        // Choose the first address authorized by every participant.
+        // Nothing after dial (including partial I/O) retries the request.
+        let target = endpoints
+            .into_iter()
+            .map(|endpoint| ConnectTarget {
+                endpoint,
+                host: destination.host.clone(),
+                scheme: destination.scheme,
+            })
+            .find(|target| (self.allowed)(Capability::NetConnect, NetworkGrant::Connect(target)))
+            .ok_or(IoError::Denied)?;
+        let stream = self.dial(&target, deadline)?;
+        let url = destination.url.to_string();
+        Ok(Exchange::new(stream, limits, move |link| {
+            fetch(link, url, limit)
+        }))
+    }
+}
+
+/// What a client got.
+pub(crate) enum Fetched {
+    Response(HttpResponse),
+    Redirect(String),
 }
 
 pub(crate) struct HttpResponse {
@@ -163,32 +191,20 @@ pub(crate) struct HttpResponse {
     pub body: Vec<u8>,
 }
 
-enum GetResult {
-    Response(HttpResponse),
-    Redirect(String),
-}
-
-fn exchange(
-    stream: &mut dyn NetworkStream,
-    destination: &Destination,
-    limit: usize,
-    deadline: Instant,
-) -> Result<GetResult, IoError> {
-    let request = Request::get(destination.url.as_str())
+async fn fetch(mut link: Link, url: String, limit: usize) -> Result<Fetched, IoError> {
+    let request = Request::get(url)
         .header(header::CONNECTION, "close")
         .body(())
         .map_err(protocol)?;
     let mut call = client::Call::new(request).map_err(protocol)?.proceed();
     let mut output = [0; HEAD_BYTES];
-    let mut stream = Timed(stream, deadline);
     while !call.can_proceed() {
         let count = call.write(&mut output).map_err(protocol)?;
         if count == 0 {
             return Err(IoError::LimitExceeded);
         }
-        stream.write_all(&output[..count])?;
+        link.send(&output[..count]).await?;
     }
-    stream.flush()?;
 
     let Some(client::SendRequestResult::RecvResponse(mut call)) =
         call.proceed().map_err(protocol)?
@@ -196,7 +212,9 @@ fn exchange(
         return Err(IoError::Protocol);
     };
     let mut input = Input::default();
-    let response = input.head(&mut stream, |bytes| call.try_response(bytes, false))?;
+    let response = input
+        .head(&mut link, |bytes| call.try_response(bytes, false))
+        .await?;
     let status = response.status();
     if status.is_informational() || status.as_u16() > 599 {
         return Err(IoError::Protocol);
@@ -212,24 +230,26 @@ fn exchange(
             if location.len() > URL_BYTES {
                 return Err(IoError::LimitExceeded);
             }
-            return Ok(GetResult::Redirect(location.to_owned()));
+            return Ok(Fetched::Redirect(location.to_owned()));
         }
     }
     let body = match call.proceed().ok_or(IoError::Protocol)? {
         client::RecvResponseResult::RecvBody(mut call) => {
             let mode = call.body_mode();
-            input.body(&mut stream, mode, limit, |bytes, output| {
-                let (used, produced) = call.read(bytes, output)?;
-                Ok((
-                    used,
-                    produced,
-                    call.can_proceed() && mode != BodyMode::CloseDelimited,
-                ))
-            })?
+            input
+                .body(&mut link, mode, limit, |bytes, output| {
+                    let (used, produced) = call.read(bytes, output)?;
+                    Ok((
+                        used,
+                        produced,
+                        call.can_proceed() && mode != BodyMode::CloseDelimited,
+                    ))
+                })
+                .await?
         }
         _ => Vec::new(),
     };
-    Ok(GetResult::Response(HttpResponse {
+    Ok(Fetched::Response(HttpResponse {
         status: status.as_u16(),
         body,
     }))
