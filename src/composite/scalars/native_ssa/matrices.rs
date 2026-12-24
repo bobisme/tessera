@@ -8,7 +8,6 @@
 //! joins and moves keep them. They need not hold in the lanes of a case that
 //! is not selected, so nothing may rely on them there.
 use super::{
-    super::Interpolation,
     extents,
     layouts::Layouts,
     sequence::{self, Cell, REFUSED},
@@ -164,13 +163,6 @@ pub(super) fn refusal(plan: &Plan, step: &Step) -> Option<&'static str> {
         }
         &ScalarOp::Elementwise(_, rhs) if is(step.src) || is(rhs) => {
             Some("native builds have no arithmetic on matrices yet (bn-1xv0o)")
-        }
-        ScalarOp::Interpolate(parts)
-            if parts
-                .iter()
-                .any(|part| matches!(part, Interpolation::Value(slot) if is(*slot))) =>
-        {
-            Some("native builds cannot format a matrix yet (bn-2fcf)")
         }
         _ => None,
     }

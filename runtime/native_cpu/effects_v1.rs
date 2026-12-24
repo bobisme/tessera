@@ -3,7 +3,7 @@
 pub(crate) mod wire;
 use wire::{
     ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTS, Context, DECODE, ERROR_TEXT, GIVE, OWN_TEXT, RIGHTS,
-    TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TWO_TEXTS,
+    SHOW, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TWO_TEXTS,
 };
 
 // The generated call's first word is a live invocation context. All word
@@ -79,6 +79,11 @@ pub unsafe extern "C" fn nc_effect_decode_v1(a: *const u64, r: *mut u64, _: *mut
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_effect_error_text_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
     unsafe { forward(ERROR_TEXT, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_show_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(SHOW, a, r) }
 }
 
 #[unsafe(no_mangle)]

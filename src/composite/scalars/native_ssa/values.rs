@@ -8,8 +8,8 @@ use super::{
     *,
 };
 use crate::{
-    FailureClass, composite::scalars::TextOp, native_ssa::rows::Helper as RowsHelper,
-    native_ssa::text::Helper as TextHelper,
+    FailureClass, composite::scalars::TextOp, native_ssa::launcher::flat::Value,
+    native_ssa::rows::Helper as RowsHelper, native_ssa::text::Helper as TextHelper,
 };
 
 /// A rank-one extent that only the value knows: `(argument, extent, site)`.
@@ -116,13 +116,28 @@ pub(super) enum Same {
     Error,
 }
 
-#[derive(Clone, Copy)]
+/// A value that the runtime formats from a copy in a row of its own.
+#[derive(Clone)]
+pub(super) struct Show {
+    pub(super) slot: usize,
+    pub(super) row: concurrency::Message,
+    /// Its layout, as a constant of the program.
+    pub(super) layout: String,
+    pub(super) callee: FunctionId,
+    /// Where the invocation reports a text that it cannot write, if it holds
+    /// I/O failures.
+    pub(super) host: Option<SiteId>,
+}
+
+#[derive(Clone)]
 pub(super) enum Part<'a> {
     Literal(&'a str),
     Text(usize),
     Format(FunctionId, usize),
     /// The text of an I/O failure; the site reports an invalid one.
     Error(FunctionId, SiteId, usize),
+    /// Any other value; the runtime writes it.
+    Show(Show),
 }
 
 impl Part<'_> {
@@ -202,6 +217,55 @@ pub(super) fn shares_cells(result: &Kind, source: &Kind) -> bool {
                 .all(|((_, a), (_, b))| shares_cells(a, b)),
             _ => false,
         }
+}
+
+fn show(
+    slot: usize,
+    kind: &Kind,
+    step: &Step,
+    origin: &Origin,
+    layouts: &Layouts<'_>,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<Show, ExecutionFailure> {
+    let name = step.op.name();
+    let refuse = |why: &str| {
+        let message = format!("native SSA does not support scalar operation '{name}': {why}");
+        let mut failure = unsupported(name, message);
+        failure.declaration = origin.operation.clone().map(Box::new);
+        failure.call = origin.inlined_at.first().cloned().map(Box::new);
+        failure
+    };
+    let unshown = || refuse(&format!("the runtime cannot write the text of {kind}"));
+    let layout = super::flat_launcher::text_layout(kind, layouts.types()).map_err(|_| unshown())?;
+    let item = concurrency::item(layouts, std::slice::from_ref(kind)).map_err(refuse)?;
+    let site = |module: &mut Module, class, message| {
+        sequence::site(module, origin, class, name, Some(message))
+    };
+    let row = concurrency::Message {
+        item,
+        refused: site(module, FailureClass::HostAbort, REFUSED)?,
+        invalid: site(module, FailureClass::Diagnostic, sequence::INVALID_CURSOR)?,
+    };
+    let (callee, host) = if layout.needs_host() {
+        let (callee, failure) = effects::show(origin, name, module, contracts)?;
+        (callee, Some(failure))
+    } else {
+        (rows::declare(RowsHelper::Show, module, contracts)?, None)
+    };
+    let layout = layout.encode_text();
+    // The runtime refuses a layout with too many parts.
+    let bytes = Value::text_bytes(&layout);
+    if bytes.is_none_or(|bytes| Value::read(&bytes).is_none()) {
+        return Err(unshown());
+    }
+    Ok(Show {
+        slot,
+        row,
+        layout,
+        callee,
+        host,
+    })
 }
 
 pub(super) fn operation<'a>(
@@ -449,10 +513,11 @@ pub(super) fn operation<'a>(
                         shown.push(Part::Error(callee, failure, slot));
                         continue;
                     }
-                    _ => {
-                        return Err(refuse(
-                            "only scalars, String, Timestamp and IOError values are formatted",
-                        ));
+                    kind => {
+                        shown.push(Part::Show(show(
+                            slot, kind, step, origin, layouts, module, contracts,
+                        )?));
+                        continue;
                     }
                 };
                 let text = Part::Format(rows::declare(helper, module, contracts)?, slot);

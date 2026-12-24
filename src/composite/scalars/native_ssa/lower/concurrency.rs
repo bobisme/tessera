@@ -443,7 +443,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// Copy lanes into one row and return the position of its owner.
-    fn message(
+    pub(super) fn message(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,

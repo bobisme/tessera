@@ -48,6 +48,8 @@ pub const FROM_RUNES_FEATURE: &str = "from-runes";
 pub const JOIN_BYTES_FEATURE: &str = "bytes-join";
 /// The helpers between Bytes and a sequence with one row for each byte.
 pub const PACK_FEATURE: &str = "bytes-pack";
+/// The text of any value inside the program.
+pub const SHOW_FEATURE: &str = "value-text";
 /// Timestamp on either side of an entry.
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 /// Named extents of arguments, which the launcher compares and reports.
@@ -554,6 +556,30 @@ impl<'a> Value<'a> {
                 count(bytes, *up);
             }
         }
+    }
+
+    /// The encoding as a constant of the program, which only holds text: one
+    /// character for each byte.
+    pub fn encode_text(&self) -> String {
+        let mut bytes = Vec::new();
+        self.encode_nested(&mut bytes);
+        bytes.into_iter().map(char::from).collect()
+    }
+
+    /// The bytes that [`Self::encode_text`] wrote.
+    pub fn text_bytes(text: &str) -> Option<Vec<u8>> {
+        text.chars().map(|c| u8::try_from(c).ok()).collect()
+    }
+
+    pub fn read(bytes: &'a [u8]) -> Option<Self> {
+        let mut cursor = Cursor(bytes);
+        let value = Self::decode_nested(&mut cursor, 0, &mut Limits::default())?;
+        cursor.0.is_empty().then_some(value)
+    }
+
+    /// Whether only the invocation knows the text of a value inside.
+    pub fn needs_host(&self) -> bool {
+        self.any(|value| matches!(value, Self::Leaf(kind) if kind.needs_host()))
     }
 
     fn decode(cursor: &mut Cursor<'a>) -> Option<Self> {

@@ -6,7 +6,7 @@ use crate::composite::scalars::native_ssa::{
     effects::VALUES,
     rows::Field,
     sequence::{Cell, Map},
-    values::{Advance, Operation, Part, Repeat, Same},
+    values::{Advance, Operation, Part, Repeat, Same, Show},
 };
 use crate::composite::scalars::patterns::SumCase;
 use crate::composite::scalars::runtime::{DIVISION_BY_ZERO, OVERFLOW};
@@ -564,6 +564,9 @@ impl<'a> Lowering<'a> {
         refused: SiteId,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
+        if let [Part::Show(show)] = parts {
+            return Ok(vec![self.show(builder, block, show, refused, metadata)?]);
+        }
         let count = int(builder, *block, parts.len() as i64, metadata)?;
         let schema = int(builder, *block, Field::String as i64, metadata)?;
         let call = Op::Call(self.access().allocate, vec![count, schema]);
@@ -573,18 +576,22 @@ impl<'a> Lowering<'a> {
         for (at, part) in parts.iter().enumerate() {
             let at = int(builder, *block, at as i64, metadata)?;
             let field = int(builder, *block, 0, metadata)?;
-            let (callee, value) = match *part {
-                Part::Literal(text) => {
+            let (callee, value) = match part {
+                &Part::Literal(text) => {
                     let text = one(builder, *block, Op::Text(text.into()), metadata)?;
                     (set_text, text)
                 }
-                Part::Text(slot) => (set_text, self.value(slot)),
-                Part::Format(callee, slot) => (callee, self.value(slot)),
-                Part::Error(callee, failure, slot) => {
+                Part::Text(slot) => (set_text, self.value(*slot)),
+                Part::Format(callee, slot) => (*callee, self.value(*slot)),
+                &Part::Error(callee, failure, slot) => {
                     let error = self.value(slot);
                     let text = self.error_text(builder, block, callee, failure, error, metadata)?;
                     (set_text, text)
                 }
+                Part::Show(show) => (
+                    set_text,
+                    self.show(builder, block, show, refused, metadata)?,
+                ),
             };
             let pieces = self.collection_owners[pieces].1;
             let mut args = vec![pieces, at, field, value];
@@ -606,6 +613,32 @@ impl<'a> Lowering<'a> {
         }
         let call = Op::Call(concat, vec![self.collection_owners[pieces].1]);
         self.build(builder, block, call, Type::TEXT, refused, metadata)
+    }
+
+    /// An owner of the text that the runtime writes for a value.
+    fn show(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        show: &Show,
+        refused: SiteId,
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
+        let values = self.values(show.slot).to_vec();
+        let row = self.message(builder, block, show.row, &values, metadata)?;
+        let row = self.collection_owners[row].1;
+        let layout = Op::Text(show.layout.as_str().into());
+        let layout = one(builder, *block, layout, metadata)?;
+        let Some(failure) = show.host else {
+            let call = Op::Call(show.callee, vec![row, layout]);
+            return Ok(self.build(builder, block, call, Type::TEXT, refused, metadata)?[0]);
+        };
+        let zero = int(builder, *block, 0, metadata)?;
+        let call = Op::Call(show.callee, vec![self.context(), zero, row, layout]);
+        let text = builder.emit(*block, call, metadata.clone())?;
+        super::effects::aborted(builder, block, text[0], failure, metadata)?;
+        self.own_text(text[2]);
+        Ok(text[2])
     }
 }
 

@@ -33,10 +33,11 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_random_derive_int_v1",
     "-Wl,-u,nc_random_derive_text_v1",
     "-Wl,-u,nc_random_int_v1",
+    "-Wl,-u,nc_rows_show_v1",
 ];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1,-u,nc_effect_text_bytes_v1",
-    "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_chunks_v1,-u,nc_effect_counts_v1,-u,nc_effect_own_text_v1,-u,nc_effect_decode_v1,-u,nc_effect_error_text_v1",
+    "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_chunks_v1,-u,nc_effect_counts_v1,-u,nc_effect_own_text_v1,-u,nc_effect_decode_v1,-u,nc_effect_error_text_v1,-u,nc_effect_show_v1",
     "-Wl,-u,nc_task_give_v1,-u,nc_task_take_v1,-u,nc_task_rights_v1",
 ];
 

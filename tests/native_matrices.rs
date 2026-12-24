@@ -1155,12 +1155,6 @@ fn the_rest_is_refused() {
             "cannot add or multiply the items of a matrix yet (bn-1xv0o)".into(),
         ),
         (
-            "text",
-            "main(m, s) : Matrix Int _ _ × String → String ← f\"{s}{m}\"\n",
-            "interpolation",
-            "cannot format a matrix yet (bn-2fcf)".into(),
-        ),
-        (
             "rows",
             "count(x) : Seq (Seq Int) → Int ← length(x)\nmain(m, s) : Matrix Int _ _ × String → Int ← count(m)\n",
             "array to Seq",

@@ -261,6 +261,19 @@ main(s) : String → Result Bytes bytes.Error ←
         ("measured", unused, "", ""),
     ];
     bytes::older_package(root, backend, tools, "bytes-pack", &programs);
+
+    let shown = "main(n, s) : Int × String → String ← f\"{(n, s)}\"\n";
+    let unused = "main(n, s) : Int × String → String ← f\"{n}{s}\"\n";
+    let programs = [
+        (
+            "shown",
+            shown,
+            "",
+            "does not advertise the text of structured values",
+        ),
+        ("written", unused, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "value-text", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

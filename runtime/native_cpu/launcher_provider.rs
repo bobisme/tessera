@@ -6,7 +6,7 @@
 use super::bytes_v1;
 use super::effects_wire::{
     ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTED, COUNTS, Context, DECODE, ERROR_TEXT, GIVE,
-    OWN_TEXT, RIGHTS, STEP, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TOO_MANY_KEYS, WORD_TOO_LONG,
+    OWN_TEXT, RIGHTS, SHOW, STEP, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TOO_MANY_KEYS, WORD_TOO_LONG,
     returns_value,
 };
 use super::io_errors::{LIMIT, Words, full, place};
@@ -765,6 +765,15 @@ impl Invocation {
                 let [address, len] = bytes_v1::take_text(text);
                 [0, 0, address, len]
             });
+        }
+        if transport == SHOW {
+            let [rows, count, layout, bytes] = unsafe { args.cast::<[u64; 4]>().read() };
+            let rows = unsafe { rows_v1::Rows::read(rows, count) };
+            let layout = unsafe { read_text([layout, bytes].as_ptr()) };
+            let text =
+                layout.and_then(|layout| flat::show_value(rows, layout, &|k, w| self.show(k, w)));
+            let owned = text.and_then(|text| bytes_v1::own_text(text.into()));
+            return owned.map_or([2, 0, 0, 0], |[address, len]| [0, 0, address, len]);
         }
         match unsafe { self.call(index, transport, args) } {
             Ok(Success::Word(word)) => [0, word, 0, 0],

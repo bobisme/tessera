@@ -497,7 +497,7 @@ verifier checks the generated releases as before.
 This profile adds the Transition loops (`foldWhile`, `iterate`, `loopFuel`
 and `for`), `tryFold`, folds with a composite state, structural equality of
 tagged values and collections, `mapErr`, `toByte` and refined conversions, string
-interpolation of scalars, `String` and `IOError`, `trim`, `split`, `sliceBytes`,
+interpolation of every value that the launcher can print, `trim`, `split`, `sliceBytes`,
 `distinct` of Int, Rune and String, `sort`, `sortBy`, `sum` and `product` of
 any number type, and elementwise `+ - × ÷` on sequences and rank-one arrays of
 one number type. Two arrays need the same fixed length, or one that `lengths.rs`
@@ -523,6 +523,11 @@ An interpolation that starts with a String, such as `f"{all}{line}"`, appends
 the other parts to that text in place if no later step reads it, so building a
 text in a loop copies each byte a bounded number of times. Text owners have the
 allocation of byte owners. This needs a package with `text-extend`.
+
+Scalars, `String` and `IOError` have helpers of their own. Any other value is
+copied into a block with one row, and the runtime writes its text from the
+layout that a result of its kind would have. This needs `value-text`. A value
+that holds a `Path` is refused.
 
 Sorting is stable. It computes the order of the keys as an Int span, then
 picks items by it, so one pair of helpers serves every item layout.

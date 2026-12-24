@@ -57,6 +57,10 @@ impl<'a> Layouts<'a> {
         matches!(self.leaves, Leaves::Spans { values: true, .. })
     }
 
+    pub(super) fn types(&self) -> &'a LinkedTypes {
+        self.types
+    }
+
     pub(super) fn shape(&self, kind: &Kind) -> Result<Shape, &'static str> {
         Shape::of_profile(kind, self.types, self.leaves, Some(self))
     }

@@ -350,7 +350,7 @@ pub(super) fn operation<'a>(
 }
 
 /// The layout of one row that holds these values, side by side.
-fn item(layouts: &Layouts<'_>, kinds: &[Kind]) -> Result<usize, &'static str> {
+pub(super) fn item(layouts: &Layouts<'_>, kinds: &[Kind]) -> Result<usize, &'static str> {
     let mut kinds = kinds.to_vec();
     // A row has at least one lane.
     if layouts.shape(&Kind::Tuple(kinds.clone().into()))?.width() == 0 {

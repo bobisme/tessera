@@ -99,10 +99,12 @@ pub(crate) enum Helper {
     SetBytes,
     /// Join the pieces of a split.
     Replace,
+    /// The text of the value in a row of its own, for a constant layout.
+    Show,
 }
 
 impl Helper {
-    const ALL: [Self; 65] = [
+    const ALL: [Self; 66] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -168,6 +170,7 @@ impl Helper {
         Self::SwapSpan,
         Self::Bytes,
         Self::SetBytes,
+        Self::Show,
     ];
 
     /// Helpers with a `LaneAccess` end with the words of a row and the first
@@ -460,6 +463,12 @@ impl Helper {
                 &[FLAG],
                 WRITE,
             ),
+            Self::Show => (
+                "nc_rows_show_v1",
+                &[LOAN, TEXT],
+                &[(Type::TEXT, OWNED_TEXT), FLAG],
+                BUILD,
+            ),
             Self::Sorted => (
                 "nc_rows_sorted_v1",
                 &[LOAN],
@@ -596,6 +605,11 @@ pub(crate) fn uses_pack(module: Verified<'_>) -> bool {
         module,
         &[Helper::ToBytes, Helper::FromBytes].map(|h| h.spec().0),
     )
+}
+
+/// Whether the program formats a value with a layout.
+pub(crate) fn uses_show(module: Verified<'_>) -> bool {
+    calls(module, &[Helper::Show.spec().0, "nc_effect_show_v1"])
 }
 
 /// Whether the program makes text from runes.

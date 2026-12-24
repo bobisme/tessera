@@ -103,6 +103,8 @@ pub(super) enum Helper {
     Counts,
     Decode,
     ErrorText,
+    /// The text of a value that holds I/O failures.
+    Show,
     /// Hand over the captured values of a task, or a message.
     Give,
     /// Take the result of a task, or a message.
@@ -111,7 +113,7 @@ pub(super) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -124,6 +126,7 @@ impl Helper {
         Self::Counts,
         Self::Decode,
         Self::ErrorText,
+        Self::Show,
         Self::Give,
         Self::Take,
         Self::Rights,
@@ -167,6 +170,11 @@ impl Helper {
             Self::ErrorText => (
                 "nc_effect_error_text_v1",
                 &[WORD],
+                Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
+            ),
+            Self::Show => (
+                "nc_effect_show_v1",
+                &[Type::ROWS, Type::TEXT],
                 Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
             ),
             Self::Give => (
@@ -427,6 +435,17 @@ pub(super) fn error_text(
         Helper::ErrorText.declare(module, contracts)?,
         sequence::site(module, origin, class, operation, message)?,
     ))
+}
+
+/// The same for a value that holds I/O failures.
+pub(super) fn show(
+    origin: &Origin,
+    operation: &str,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<(FunctionId, SiteId), ExecutionFailure> {
+    let (_, failure) = error_text(origin, operation, module, contracts)?;
+    Ok((Helper::Show.declare(module, contracts)?, failure))
 }
 
 /// Streams stay in the invocation, behind a handle.

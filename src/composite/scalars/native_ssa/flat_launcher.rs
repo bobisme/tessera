@@ -185,6 +185,19 @@ impl Layouts<'_> {
     }
 }
 
+/// How the runtime writes the text of a value of this kind.
+pub(super) fn text_layout(
+    kind: &Kind,
+    types: &LinkedTypes,
+) -> Result<Value<'static>, ExecutionFailure> {
+    let layouts = Layouts {
+        types,
+        argument: false,
+        variants: None,
+    };
+    layouts.value(kind, 0)
+}
+
 /// The extent of this axis of the array that these product fields lead to.
 fn extent_at<'a, 'b>(value: &'a mut Value<'b>, path: &[usize], axis: usize) -> &'a mut Value<'b> {
     match (value, path) {

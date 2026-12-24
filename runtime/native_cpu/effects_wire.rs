@@ -33,6 +33,9 @@ pub(crate) const OWN_TEXT: u64 = 13;
 /// The second word of a success says what the rows are: the counts, or
 /// nothing because of one of the limits.
 pub(crate) const COUNTS: u64 = 14;
+/// A row that holds a value, and its layout in; two status words and an owner
+/// of its text out.
+pub(crate) const SHOW: u64 = 15;
 /// The second word of [`COUNTS`].
 pub(crate) const COUNTED: u64 = 0;
 pub(crate) const TOO_MANY_KEYS: u64 = 1;
@@ -44,7 +47,8 @@ pub(crate) const WORD_TOO_LONG: u64 = 2;
 pub(crate) fn returns_value(transport: u64) -> bool {
     match transport {
         TEXT | TWO_TEXTS | CONTROL | TEXT_WORD | TEXT_BYTES | RIGHTS => false,
-        BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE | CHUNKS | OWN_TEXT | COUNTS => true,
+        BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE | CHUNKS | OWN_TEXT | COUNTS
+        | SHOW => true,
         _ => unreachable!("undeclared effect transport {transport}"),
     }
 }

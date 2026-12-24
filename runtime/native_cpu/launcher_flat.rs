@@ -17,6 +17,7 @@ use serde_json::Value;
 use std::{
     alloc,
     borrow::Cow,
+    cell::RefCell,
     collections::{HashMap, HashSet},
     fmt::Write as _,
     ptr, slice,
@@ -1173,6 +1174,21 @@ impl Leaf {
         }
     }
 
+    /// Append [`Self::format`], for the most common kinds without a text of
+    /// their own.
+    fn write(&self, kind: Kind, out: &mut String) -> Option<()> {
+        match (self, kind) {
+            (Self::Word(word), Kind::Scalar(wire::Kind::I64)) => {
+                write!(out, "{}", *word as i64).unwrap();
+            }
+            (Self::Text(words), Kind::STRING) => {
+                write!(out, "{:?}", str::from_utf8(text_bytes(*words)).ok()?).unwrap();
+            }
+            _ => out.push_str(&self.format(kind)?),
+        }
+        Some(())
+    }
+
     /// Padding of an absent payload: a zero word or an empty buffer.
     fn inert(&self) -> bool {
         match self {
@@ -1324,7 +1340,7 @@ fn render<'a>(
     };
     match layout {
         Layout::Unit => out.push_str("()"),
-        Layout::Leaf(kind) => out.push_str(&next(leaves)?.format(*kind)?),
+        Layout::Leaf(kind) => next(leaves)?.write(*kind, out)?,
         Layout::Range(..) => {
             out.push_str(&next(leaves)?.format(Kind::Scalar(wire::Kind::I64))?);
         }
@@ -1356,8 +1372,9 @@ fn render<'a>(
         Layout::Record(fields) => {
             out.push('⟨');
             for (i, (name, field)) in fields.iter().enumerate() {
-                let separator = if i == 0 { "" } else { " ∥ " };
-                write!(out, "{separator}{name}: ").unwrap();
+                out.push_str(if i == 0 { "" } else { " ∥ " });
+                out.push_str(name);
+                out.push_str(": ");
                 render(field, leaves, show, scope, out)?;
             }
             out.push('⟩');
@@ -1405,7 +1422,8 @@ fn render<'a>(
                     render_list(&case.fields, leaves, show, scope, &mut String::new())?;
                     write!(out, "<opaque {}>", case.name).unwrap();
                 } else {
-                    write!(out, "{}(", case.name).unwrap();
+                    out.push_str(&case.name);
+                    out.push('(');
                     render_list(&case.fields, leaves, show, scope, out)?;
                     out.push(')');
                 }
@@ -1450,8 +1468,14 @@ fn render_row<'a>(
     scope: &mut Scope<'a>,
     out: &mut String,
 ) -> Option<()> {
-    let lanes: Vec<_> = rows
-        .lanes(row)
+    let lanes = row_leaves(rows, row, show);
+    let mut lanes = lanes.as_slice();
+    render(item, &mut lanes, show, scope, out)?;
+    lanes.is_empty().then_some(())
+}
+
+fn row_leaves(rows: Rows<'_>, row: usize, show: Show<'_>) -> Vec<Leaf> {
+    rows.lanes(row)
         .map(|(kind, words)| match kind {
             rows_v1::STRING | rows_v1::BYTES => Leaf::Text(words),
             rows_v1::SPAN => Leaf::Span(words),
@@ -1459,10 +1483,56 @@ fn render_row<'a>(
             rows_v1::ERROR if words[0] != 0 => Leaf::Shown(show(Kind::IoError, words[0])),
             _ => Leaf::Word(words[0]),
         })
-        .collect();
-    let mut lanes = lanes.as_slice();
-    render(item, &mut lanes, show, scope, out)?;
-    lanes.is_empty().then_some(())
+        .collect()
+}
+
+/// The layout that a constant of the program describes, decoded once. A program
+/// has few of them, and they stay until it ends.
+fn known_layout(text: &str) -> Option<&'static Layout<'static>> {
+    type Known = (*const str, &'static str, &'static Layout<'static>);
+    thread_local! {
+        static KNOWN: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
+    }
+    KNOWN.with_borrow_mut(|known| {
+        let at = known.iter().position(|(at, ..)| ptr::eq(*at, text));
+        if let Some(at) = at {
+            let (_, same, layout) = known[at];
+            if same == text {
+                return Some(layout);
+            }
+            // Another program is at the address of an earlier one.
+            known.swap_remove(at);
+        }
+        let layout = Layout::read(Layout::text_bytes(text)?.leak())?;
+        let layout: &'static _ = Box::leak(Box::new(layout));
+        known.push((text, String::from(text).leak(), layout));
+        Some(layout)
+    })
+}
+
+/// The text of the value in the only row, whose layout is a constant of the
+/// program. A value without lanes has a row with one zero word.
+pub(super) fn show_value(rows: Rows<'_>, layout: &str, show: Show<'_>) -> Option<String> {
+    let layout = known_layout(layout)?;
+    let leaves = row_leaves(rows, 0, show);
+    let mut lanes = leaves.as_slice();
+    let mut out = String::new();
+    render(layout, &mut lanes, show, &mut Vec::new(), &mut out)?;
+    (lanes.is_empty() || layout.words() == 0).then_some(out)
+}
+
+/// `(address, bytes, refused)`: the text of a value in a row of its own.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_show_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, layout, bytes] = unsafe { args.cast::<[u64; 4]>().read() };
+    let rows = unsafe { Rows::read(address, count) };
+    let layout = str::from_utf8(text_bytes([layout, bytes])).ok();
+    let text = layout.and_then(|layout| show_value(rows, layout, &|_, _| None));
+    let owned = text.and_then(|text| bytes_v1::own_text(text.into()));
+    let [address, count] = owned.unwrap_or_default();
+    let result = [address, count, owned.is_none().into()];
+    unsafe { out.cast::<[u64; 3]>().write(result) };
+    0
 }
 
 /// Writes one cell of an array.
