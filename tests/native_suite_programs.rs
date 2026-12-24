@@ -264,6 +264,7 @@ fn generated_array_cases_match_in_packaged_builds() {
             fusion: false,
             effects: false,
             flags: &[],
+            grants: &[],
         };
         let outcomes = packaged.compare(&built, &inputs);
         assert_eq!(outcomes.len(), cases.len());
@@ -295,6 +296,7 @@ fn native_effects_lifts_only_the_refusal_of_print_error() {
         fusion: false,
         effects: true,
         flags: &[],
+        grants: &[],
     };
     // Standard error holds what the program prints, and then a diagnostic.
     let runs = |executable: &Path, arguments: &[&str]| {
@@ -779,6 +781,7 @@ fn nested_collections_and_row_pipelines_match_in_packaged_builds() {
             fusion: false,
             effects: false,
             flags: &[],
+            grants: &[],
         };
         let outcomes = packaged.compare(&program, cases);
         assert!(outcomes.iter().any(|run| run.status.success()), "{name}");

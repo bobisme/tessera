@@ -67,6 +67,8 @@ pub struct Program<'a> {
     pub effects: bool,
     /// More options for the native builds.
     pub flags: &'static [&'static str],
+    /// More options for every run, such as files that it may read.
+    pub grants: &'a [String],
 }
 
 impl Program<'_> {
@@ -142,6 +144,7 @@ impl Packaged {
                 if program.effects {
                     command.arg("--stdout");
                 }
+                command.args(program.grants);
             };
             let mut reference = limited(Path::new(TESSERA));
             reference.arg("run").arg(&program.source).arg("-");
@@ -232,6 +235,7 @@ impl Packaged {
             fusion: false,
             effects: false,
             flags: &[],
+            grants: &[],
         }
     }
 }

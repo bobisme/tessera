@@ -459,6 +459,51 @@ main(xs, n, m, s) : Seq Int × Int × Int × String → (Int, Int, String) ←
     compare("unused", &unused, false, 1, &cases);
 }
 
+/// A task defines only the values that it captures, and a contract words the
+/// failures inside it in its own way.
+#[test]
+fn tasks_and_contracts_use_shared_bodies() {
+    let part = format!(
+        "part(x, k) : Int × Int → Int ←
+  fold((t, i) ↦ t + i * x, k, seq.range(0, 5)) + {}
+",
+        work("x")
+    );
+    let tasks = format!(
+        "use std.seq as seq
+use std.task as task
+{part}both(n, unit) ← part(n, 1) + part(n + 1, 2)
+each(n, x) ← part(x, n) - part(n, x)
+inner(n, unit) ←
+  a ← task.spawn(both(n), [])
+  b ← task.spawn(unit ↦ part(n, 3), [])
+  (task.join(b), task.join(a), part(n + 2, 4))
+run(n, unit) ←
+  a ← task.spawn(unit ↦ task.scope(inner(n)), [])
+  (task.join(a), task.mapConcurrent(2, each(n), [n, 1, 2], []))
+go(n) : Int → (Option (Option Int, Option Int, Int), Seq Int) ← task.scope(run(n))
+main(n) : Int → (Option (Option Int, Option Int, Int), Seq Int) ← go(n)
+"
+    );
+    // What the tasks capture is the value in `go`, not slot 0. The empty list
+    // in `part` names that slot and does not read it.
+    let large = (i64::MAX / 40).to_string();
+    let cases = [("3", &[][..]), ("-7", &[]), (large.as_str(), &[4])];
+    compare("tasks", &tasks, true, 6, &cases);
+    let contracts = format!(
+        "use std.seq as seq
+{part}sure(n) : Int → Int
+  spec
+    requires part(n, 3) > 0
+    ensures part(result, 3) ≥ part(n, 3)
+  ← n + part(n, 3)
+main(n) : Int → Int ← sure(n) + sure(n + 1)
+"
+    );
+    let cases = [("3", &[][..]), ("-9", &[6]), (large.as_str(), &[3, 6])];
+    compare("contracts", &contracts, false, 3, &cases);
+}
+
 /// Programs from fixed seeds. The heap checker finds a block that is freed
 /// twice or read after its release.
 #[test]

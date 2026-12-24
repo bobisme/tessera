@@ -148,6 +148,14 @@ impl<'a> Lowering<'a> {
     ) -> Result<bool, Error> {
         let index = call.steps.end - 1;
         let at = self.after(index);
+        // A task defines only what it captures. Never ask for more.
+        if call
+            .passed
+            .iter()
+            .any(|pass| self.slots[pass.slot].is_none())
+        {
+            return Ok(false);
+        }
         let value = |pass: &Pass| self.values(pass.slot)[pass.lane];
         let args: Vec<_> = call.passed.iter().map(value).collect();
         // The owners that this call hands over.

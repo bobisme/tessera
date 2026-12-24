@@ -206,6 +206,17 @@ pub(crate) struct FailureSite {
 }
 
 impl FailureSite {
+    /// Whether both report the same failure, apart from the place.
+    pub(crate) fn same_meaning(&self, other: &Self) -> bool {
+        let Self {
+            class,
+            operation,
+            message,
+            origin: _,
+        } = self;
+        (class, operation, message) == (&other.class, &other.operation, &other.message)
+    }
+
     /// How many lanes complete the message.
     pub(crate) fn holes(&self) -> usize {
         let message = self.message.as_deref().unwrap_or_default();

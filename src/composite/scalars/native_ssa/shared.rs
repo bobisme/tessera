@@ -17,7 +17,7 @@ use super::{
     super::regions::{self, Region},
     Block, Operation, Plan, Prepared,
     aggregate::Shape,
-    aggregate_calls, layouts,
+    layouts,
     lower::Lowering,
     parts, rows, uses,
 };
@@ -229,9 +229,8 @@ impl<'a> Context<'a> {
                             compiled, steps, ..
                         } = &*call.shared;
                         let own = self.compile(module, contracts, &shared.calls, &call.steps)?;
-                        let same = own.is_ok_and(|own| {
-                            self.same(compiled, steps, &own, &call.steps, module.common_sites)
-                        });
+                        let same = own
+                            .is_ok_and(|own| self.same(module, compiled, steps, &own, &call.steps));
                         if same {
                             shared.insert(call);
                         }
@@ -241,9 +240,9 @@ impl<'a> Context<'a> {
                     Ok(compiled) => compiled,
                     Err(_) => continue,
                 };
-                let same = found.iter_mut().find(|(one, all)| {
-                    self.same(one, &all[0], &compiled, &own, module.common_sites)
-                });
+                let same = found
+                    .iter_mut()
+                    .find(|(one, all)| self.same(module, one, &all[0], &compiled, &own));
                 match same {
                     Some((_, all)) => all.push(own),
                     None => found.push((compiled, vec![own])),
@@ -408,9 +407,9 @@ impl<'a> Context<'a> {
             result: steps.end,
         };
         let read = self.uses.reads_in(self.plan, steps);
-        let mut slots: BTreeSet<_> = aggregate_calls::captures(self.plan, &block)
-            .into_iter()
-            .collect();
+        // The rule for tasks, so that a body inside a task asks for nothing
+        // that the task does not have.
+        let mut slots = self.plan.task_captures(&block);
         slots.extend(read.keys().filter(|&&slot| slot <= steps.start));
         // Nothing holds a literal that is written into a concatenation.
         slots.retain(|slot| *slot == 0 || !self.joined.unused.contains(&(slot - 1)));
@@ -618,15 +617,19 @@ impl<'a> Context<'a> {
     /// place and the failure sites that a call renames.
     fn same(
         &self,
+        module: &Module,
         one: &Compiled,
         steps: &Range<usize>,
         other: &Compiled,
         copy: &Range<usize>,
-        common: usize,
     ) -> bool {
         let pass = |a: &Pass, b: &Pass| (a.lane, a.mode, a.join) == (b.lane, b.mode, b.join);
         let [from, to] = [self.sites(steps), self.sites(copy)];
+        // A contract reports the failures inside it in its own way.
+        let meaning =
+            |a: usize, b: usize| module.failure_sites[a].same_meaning(&module.failure_sites[b]);
         from.len() == to.len()
+            && from.clone().zip(to.clone()).all(|(a, b)| meaning(a, b))
             && one.passed.len() == other.passed.len()
             && one
                 .passed
@@ -636,7 +639,7 @@ impl<'a> Context<'a> {
             && one.interface == other.interface
             && one.ends == other.ends
             && one.checked == other.checked
-            && same_code(&one.body, &other.body, &from, &to, common)
+            && same_code(&one.body, &other.body, &from, &to, module.common_sites)
     }
 }
 

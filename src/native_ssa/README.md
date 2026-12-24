@@ -147,6 +147,10 @@ costs a copy for each call and never changes a result, so only a test that count
 copies can find it. The tests are in `growth_tests.rs` unless another place is
 named. To check one, turn its rule off and see it fail.
 
+`tests/shared_contexts.rs` runs a repeated helper in every construct that lowers a
+body in its own context, and random programs of them. Add a row there for a new
+construct, and run its ignored tests after a change to the lowering.
+
 | Fact, and where it is read | In a shared body | Test |
 |---|---|---|
 | A buffer is known to be empty: `is_empty` in `Publication::emit`, `finish_join` and the comparison of texts | not known. This costs a call that copies nothing, and no block. An empty result is made by the caller | `shared_bodies_do_not_copy_nothing` |
@@ -166,6 +170,8 @@ named. To check one, turn its rule off and see it fail.
 | Where a failure in a joined loop goes: `redirect` | not known in a body, so a joined loop expands every call in it | the same test |
 | Owners that the body acquired; loop state; stores into them | the same: nothing outside is asked | |
 | Declared lengths: `Operation::Checked` | the same steps; the caller compares what differs | `tests/shared_bodies.rs` |
+| Which values exist where the call is: a task has only what it captures, `task_captures` | a body takes the slots that the same rule finds. `shared_call` expands a call that would pass a value that is not there | `tasks_and_contracts_use_shared_bodies` in `tests/shared_bodies.rs` |
+| What a failure says: a contract reports the failures inside it as its own | copies that fail with another class, operation or message do not share: `same_meaning` | the same test |
 | A separator is a literal: `CountPieces` | not known. This costs a test for an empty separator, and no copy | |
 
 **Failures.** Each copy keeps the failure sites that were prepared for its

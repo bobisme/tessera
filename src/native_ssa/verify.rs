@@ -214,16 +214,8 @@ impl<'a> Sites<'a> {
         }
         let sites = &self.module.failure_sites;
         for (from, to) in shift.source().zip(shift.target()) {
-            // Only the place may differ.
-            let FailureSite {
-                class,
-                operation,
-                message,
-                origin: _,
-            } = &sites[from];
             let other = sites.get(to).ok_or(Problem::MissingSite(SiteId(to)))?;
-            let same =
-                (class, operation, message) == (&other.class, &other.operation, &other.message);
+            let same = sites[from].same_meaning(other);
             // A site that no failure names itself gets the lanes of this one.
             if self.lanes[to] == 0 {
                 self.lanes[to] = self.lanes[from];
