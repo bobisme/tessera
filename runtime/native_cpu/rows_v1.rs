@@ -22,7 +22,26 @@
 //! allocation. Its lane then holds the address, marked by [`APART`], and the
 //! block releases it. Only [`nc_rows_swap_v1`] and its twin make such lanes,
 //! and only in the rows of a root. A copy always lays them out in its arena, so
-//! two blocks never share storage.
+//! it shares no storage with its source.
+//!
+//! Values of recursive types are the exception. A variant that can reach itself
+//! without a collection between is a *box*: a block of one row, whose lane is
+//! [`BOX`]. A collection whose rows have such a lane, at any depth, is never
+//! laid out in an arena either; its lanes are [`SHARED`] and [`SHARED_INDEXED`].
+//! All three hold a marked address and a count of rows, like a lane apart, and
+//! blocks with such lanes in their own rows count their owners ([`owners`]). So
+//! an arena never holds a counted address, and bytes in it need no visit.
+//!
+//! - Lane to lane, a copy adds an owner.
+//! - A box is never updated after its construction, so a copy of one adds an
+//!   owner wherever it goes.
+//! - An owner of a *collection* outside a lane is always the only one, because
+//!   updates in place start from it. So storing a view copies the block, but
+//!   not what its lanes share, and [`nc_rows_swap_v1`] takes a block out of a
+//!   lane only if no other lane has it, and otherwise a copy.
+//!
+//! All tasks run on one thread, so the count is an ordinary word. Each owner
+//! takes at least one word of memory, so 64 bits cannot overflow.
 //!
 //! Generated code reads any lane, and writes a word lane, without a call. A
 //! change of the headers or lanes also changes `LaneAccess` in
@@ -101,6 +120,18 @@ pub(super) const INDEXED: u64 = 8;
 pub(super) const ERROR: u64 = 9;
 /// Stored as a String, but its bytes need not be UTF-8.
 pub(super) const BYTES: u64 = 10;
+/// A value of a recursive type: a block with one row.
+pub(super) const BOX: u64 = 11;
+/// A sequence or table whose rows have shared lanes.
+pub(super) const SHARED: u64 = 12;
+pub(super) const SHARED_INDEXED: u64 = 13;
+/// The bits of a kind in a descriptor.
+const KIND: u64 = 15;
+/// Bit beside the kind of an entry's first lane: some lanes are shared, so its
+/// blocks count their owners.
+pub(super) const COUNTED: u64 = 64;
+/// The same for the row of a box.
+pub(super) const BOXED: u64 = 32;
 /// Bias of the child offsets in a descriptor, which are signed.
 const BIAS: u64 = 1 << 20;
 
@@ -134,10 +165,27 @@ fn number(entry: u64, at: usize, bytes: usize) -> u64 {
     })
 }
 
+fn shared(kind: u64) -> bool {
+    matches!(kind, BOX | SHARED | SHARED_INDEXED)
+}
+
+/// Whether a lane holds the handle of a collection or box.
+fn nested(kind: u64) -> bool {
+    matches!(kind, SPAN | SEQUENCE | INDEXED) || shared(kind)
+}
+
+/// [`COUNTED`] and [`BOXED`] of these rows.
+fn flags(schema: u64) -> u64 {
+    match entry(schema) {
+        Some(entry) if number(entry, 0, 2) != 0 => number(entry, 4, 1) & !KIND,
+        _ => 0,
+    }
+}
+
 fn cell_width(kind: u64) -> usize {
     match kind {
         0 => 0,
-        STRING | BYTES | SPAN | SEQUENCE | INDEXED => 2,
+        STRING | BYTES | SPAN | SEQUENCE | INDEXED | BOX | SHARED | SHARED_INDEXED => 2,
         _ => 1,
     }
 }
@@ -164,7 +212,7 @@ fn lane(schema: u64, index: usize) -> Option<Lane> {
         Some(entry) => {
             let at = 4 + index * 6;
             Lane {
-                kind: number(entry, at, 1),
+                kind: number(entry, at, 1) & KIND,
                 at: number(entry, at + 1, 2) as usize,
                 child: match number(entry, at + 3, 3) {
                     small @ 0..16 => small,
@@ -211,7 +259,7 @@ impl Texts {
                     *texts.at.get_mut(texts.count)? = lane.at;
                     texts.count += 1;
                 }
-                SPAN | SEQUENCE | INDEXED => return None,
+                kind if nested(kind) => return None,
                 _ => {}
             }
         }
@@ -247,12 +295,56 @@ fn extents(schema: u64, capacity: usize) -> Option<[usize; 2]> {
     Some([capacity.checked_mul(row_width(schema))?, index])
 }
 
-/// Layout of the header, rows, index and room of a block.
-fn block_layout(schema: u64, capacity: usize) -> Option<alloc::Layout> {
+/// Whether a root block with this header word counts its owners. All such
+/// blocks have [`HOLDS`], so others need no look at their descriptor.
+fn counted(schema: u64) -> bool {
+    schema & HOLDS != 0 && flags(schema) & COUNTED != 0
+}
+
+/// Layout of the header, rows, index and room of a block that is not
+/// [`counted`].
+fn plain_layout(schema: u64, capacity: usize) -> Option<alloc::Layout> {
     let [rows, index] = extents(schema, capacity)?;
     let room = (schema & ROOM) >> ROOM_AT;
     let words = rows.checked_add(index)?.checked_add(HEADER)?;
     alloc::Layout::array::<u64>(words.checked_add(room as usize)?).ok()
+}
+
+/// Layout of any block. The count of owners lies between the index and room.
+fn block_layout(schema: u64, capacity: usize) -> Option<alloc::Layout> {
+    let layout = plain_layout(schema, capacity)?;
+    if !counted(schema) {
+        return Some(layout);
+    }
+    alloc::Layout::from_size_align(layout.size().checked_add(8)?, 8).ok()
+}
+
+/// Layout of a new block with a descriptor. Marks a [`counted`] one.
+#[inline(never)]
+fn described_layout(schema: &mut u64, capacity: usize) -> Option<alloc::Layout> {
+    if flags(*schema) & COUNTED != 0 {
+        *schema |= HOLDS;
+    }
+    block_layout(*schema, capacity)
+}
+
+/// The word that counts the owners of a block besides the first, so it starts
+/// as zero. Only for blocks that are [`counted`].
+unsafe fn owners(address: u64) -> *mut u64 {
+    let block = address as *mut u64;
+    let [schema, _, _, _, capacity, _] = unsafe { block.cast::<[u64; HEADER]>().read() };
+    debug_assert!(counted(schema));
+    let [rows, index] = extents(schema, capacity as usize).expect("runtime-owned extent");
+    unsafe { block.add(HEADER + rows + index) }
+}
+
+/// Add an owner to the block of a shared lane, or of a box.
+unsafe fn share([address, count]: [u64; 2]) -> [u64; 2] {
+    if count == 0 {
+        return [0, 0];
+    }
+    unsafe { *owners(address & !APART) += 1 };
+    [address | APART, count]
 }
 
 /// Whether the arena of a block lies in this allocation of the block.
@@ -603,7 +695,7 @@ impl<'a> Rows<'a> {
                 Some(Cell::Text(self.text(row, lane.at)))
             }
             BYTES => self.checked_bytes(row, lane.at).map(Cell::Bytes),
-            SPAN | SEQUENCE | INDEXED => None,
+            kind if nested(kind) => None,
             _ => Some(Cell::Word(self.word(row, lane.at) as i64)),
         }
     }
@@ -621,9 +713,7 @@ impl<'a> Rows<'a> {
 
     /// Whether this lane holds a collection with its own allocation.
     fn apart(self, row: usize, lane: Lane) -> bool {
-        self.holds
-            && matches!(lane.kind, SPAN | SEQUENCE | INDEXED)
-            && self.word(row, lane.at) & APART != 0
+        self.holds && nested(lane.kind) && self.word(row, lane.at) & APART != 0
     }
 
     /// Release the collections of a row that have their own allocation.
@@ -660,7 +750,7 @@ impl<'a> Rows<'a> {
         lanes(self.schema).map(move |lane| {
             let words = match lane.kind {
                 STRING | BYTES => loan(self.bytes(row, lane.at)),
-                SPAN | SEQUENCE | INDEXED => self.handle(row, lane.at),
+                kind if nested(kind) => self.handle(row, lane.at),
                 _ => [self.word(row, lane.at), 0],
             };
             (lane.kind, words)
@@ -788,6 +878,7 @@ impl<'a> Rows<'a> {
                 self.child(row, lane.at)
                     .same(other.child(at, lane.at), table)
             }
+            kind if shared(kind) => unreachable!("shared lanes need a walk without recursion"),
             _ => cells[0] == cells[1],
         }
     }
@@ -805,6 +896,45 @@ impl<'a> Rows<'a> {
                 })
             })
     }
+}
+
+/// Equality of rows that may have shared lanes, or `None` if memory for the
+/// pairs still to compare is refused. The depth of a value costs no stack. One
+/// block is equal to itself, as no value of the language is unequal to itself.
+///
+/// For tests, until the walk that also gives order and hash exists (bn-11b26).
+#[cfg(test)]
+pub(super) fn alike(a: [u64; 2], b: [u64; 2], table: bool) -> Option<bool> {
+    let mut pairs = vec![(a, b, table)];
+    while let Some((a, b, table)) = pairs.pop() {
+        if a == b {
+            continue;
+        }
+        let [a, b] = [a, b].map(|[address, count]| unsafe { Rows::read(address, count) });
+        if a.len != b.len {
+            return Some(false);
+        }
+        for row in 0..a.len {
+            let at = if table { b.find(a.key(row)) } else { Some(row) };
+            let Some(at) = at else {
+                return Some(false);
+            };
+            for lane in lanes(a.schema) {
+                if !shared(lane.kind) {
+                    if !a.same_lane(row, b, at, lane) {
+                        return Some(false);
+                    }
+                    continue;
+                }
+                if pairs.len() == pairs.capacity() && (denied() || pairs.try_reserve(1).is_err()) {
+                    return None;
+                }
+                let table = lane.kind == SHARED_INDEXED;
+                pairs.push((a.handle(row, lane.at), b.handle(at, lane.at), table));
+            }
+        }
+    }
+    Some(true)
 }
 
 unsafe fn release_nested(kind: u64, handle: [u64; 2]) {
@@ -873,6 +1003,7 @@ impl Arena {
 
     /// Lay out a nested collection and return its zeroed rows and offset.
     unsafe fn nested(&mut self, schema: u64, count: usize) -> (*mut u64, u64) {
+        debug_assert_eq!(flags(schema), 0, "shared lanes in an arena");
         let [rows, index] = extents(schema, count).expect("measured extent");
         unsafe {
             let (header, start) = self.open(NESTED_HEADER + rows + index);
@@ -892,6 +1023,9 @@ impl Arena {
             }
             SPAN => unsafe { self.span(source.handle(row, at)) },
             SEQUENCE | INDEXED => unsafe { self.collection(lane, source.child(row, at)) },
+            kind if shared(kind) => unsafe {
+                share([source.word(row, at), source.word(row, at + 1)])
+            },
             _ => {
                 unsafe { cell.write(source.word(row, at)) };
                 #[cfg(test)]
@@ -1151,8 +1285,14 @@ impl Block {
     /// The allocation of [`Self::with_room`], or null.
     fn zeroed(schema: u64, capacity: usize, bytes: usize) -> *mut u64 {
         let room = bytes.div_ceil(8);
-        let schema = schema | (room as u64) << ROOM_AT;
-        let Some(layout) = block_layout(schema, capacity).filter(|_| !denied()) else {
+        let mut schema = schema | (room as u64) << ROOM_AT;
+        // Most blocks have a small schema, which has no flags.
+        let layout = if entry(schema).is_some() {
+            described_layout(&mut schema, capacity)
+        } else {
+            plain_layout(schema, capacity)
+        };
+        let Some(layout) = layout.filter(|_| !denied()) else {
             return ptr::null_mut();
         };
         let block = unsafe { alloc::alloc_zeroed(layout) }.cast::<u64>();
@@ -1237,6 +1377,11 @@ impl Block {
         unsafe { (self.0[0] as *mut u64).add(HEADER) }
     }
 
+    /// Whether nobody else reads this block, so that it may change.
+    fn alone(&mut self) -> bool {
+        self.0[1] == 0 || !counted(self.header()[0]) || unsafe { *owners(self.0[0]) == 0 }
+    }
+
     /// Extend the arena, keeping its bytes. A full arena doubles. A refusal
     /// changes nothing.
     fn reserve(&mut self, extra: usize) -> bool {
@@ -1262,7 +1407,7 @@ impl Block {
     /// The words of the allocation, and whether the arena lies in it.
     fn allocation(&mut self) -> (alloc::Layout, bool) {
         let [schema, arena, _, _, capacity, _] = *self.header();
-        let layout = block_layout(schema & !HOLDS, capacity as usize);
+        let layout = block_layout(schema, capacity as usize);
         let layout = layout.expect("runtime-owned extent");
         (layout, inside(self.0[0], arena, layout))
     }
@@ -1343,6 +1488,7 @@ impl Block {
         growth: usize,
         copy: impl FnOnce(*const u64, *mut u64, usize),
     ) -> bool {
+        debug_assert!(self.alone());
         let rows = self.view();
         let (old, inside) = self.allocation();
         let [_, arena, used, bytes, _, waste] = *self.header();
@@ -1432,6 +1578,7 @@ impl Block {
     /// counting the arena bytes of its present value as waste. A value with its
     /// own allocation is released and leaves an empty lane.
     fn replace(&mut self, row: usize, index: usize) -> Option<(*mut u64, Lane)> {
+        debug_assert!(self.alone());
         let rows = self.view();
         let lane = rows.lane(row, index)?;
         let cell = unsafe { self.cells().add(row * row_width(rows.schema) + lane.at) };
@@ -1453,8 +1600,66 @@ impl Block {
         match lane.kind {
             SPAN => self.exchange::<true>(row, lane, value),
             SEQUENCE | INDEXED => self.exchange::<false>(row, lane, value),
+            kind if shared(kind) => self.exchange_shared(row, lane, value),
             _ => None,
         }
+    }
+
+    /// [`Self::swap`] for a shared lane.
+    fn exchange_shared(&mut self, row: usize, lane: Lane, mut value: [u64; 2]) -> Option<[u64; 2]> {
+        debug_assert!(self.alone());
+        let rows = self.view();
+        let cell = unsafe { self.cells().add(row * row_width(rows.schema) + lane.at) };
+        let table = lane.kind == SHARED_INDEXED;
+        let given = unsafe { Rows::read(value[0], value[1]) };
+        // A table that came without its index has to be laid out again.
+        let indexed = if table && given.len != 0 && given.schema & TABLE == 0 {
+            Some(Self::laid(given, true)?)
+        } else {
+            None
+        };
+        let present = rows.handle(row, lane.at);
+        let only = lane.kind == BOX || present[1] == 0 || unsafe { *owners(present[0]) == 0 };
+        let taken = if only {
+            present
+        } else {
+            let copy = ManuallyDrop::new(Self::laid(rows.child(row, lane.at), table)?);
+            unsafe { *owners(present[0]) -= 1 };
+            copy.0
+        };
+        // Nothing is refused from here on.
+        if let Some(indexed) = indexed {
+            unsafe { release_nested(lane.kind, value) };
+            value = ManuallyDrop::new(indexed).0;
+        }
+        let mark = if value[1] == 0 { 0 } else { APART };
+        unsafe { cell.cast::<[u64; 2]>().write([value[0] | mark, value[1]]) };
+        Some(taken)
+    }
+
+    /// A copy of a collection for a shared lane, with an index if it is a table.
+    fn laid(rows: Rows<'_>, table: bool) -> Option<Self> {
+        let schema = rows.schema & !TABLE | if table { TABLE } else { 0 };
+        Self::gather(schema, rows, 0..rows.len)
+    }
+
+    /// Put a box, or a copy of a collection, into a shared lane. A refusal
+    /// changes nothing.
+    fn set_shared(&mut self, row: usize, index: usize, kind: u64, value: [u64; 2]) -> bool {
+        // The present value may own what is stored, so it has to go last.
+        let words = if kind == BOX || value[1] == 0 {
+            unsafe { share(value) }
+        } else {
+            let rows = unsafe { Rows::read(value[0], value[1]) };
+            let Some(copy) = Self::laid(rows, kind == SHARED_INDEXED) else {
+                return false;
+            };
+            let [address, count] = ManuallyDrop::new(copy).0;
+            [address | APART, count]
+        };
+        let (cell, _) = self.replace(row, index).expect("the caller has the lane");
+        unsafe { cell.cast::<[u64; 2]>().write(words) };
+        true
     }
 
     fn exchange<const WORDS: bool>(
@@ -1533,8 +1738,8 @@ impl Block {
         match (lane.kind, value) {
             (STRING, Cell::Text(text)) => self.set_bytes(cell.cast(), text.as_bytes()),
             (BYTES, Cell::Bytes(bytes)) => self.set_bytes(cell.cast(), bytes),
-            (STRING | BYTES | SPAN | SEQUENCE | INDEXED, _)
-            | (_, Cell::Text(_) | Cell::Bytes(_)) => false,
+            (STRING | BYTES, _) | (_, Cell::Text(_) | Cell::Bytes(_)) => false,
+            (kind, _) if nested(kind) => false,
             (_, Cell::Word(word)) => {
                 unsafe { cell.write(word as u64) };
                 true
@@ -1555,6 +1760,11 @@ impl Block {
 
     /// Copy a nested collection into a lane of this exclusively held block.
     fn set_nested(&mut self, row: usize, index: usize, handle: [u64; 2]) -> bool {
+        if let Some(lane) = self.view().lane(row, index)
+            && shared(lane.kind)
+        {
+            return self.set_shared(row, index, lane.kind, handle);
+        }
         let Some((cell, lane)) = self.replace(row, index) else {
             return false;
         };
@@ -1827,6 +2037,7 @@ impl Block {
 
     /// Remove one row of a table; later rows keep their order.
     fn remove(&mut self, row: usize) {
+        debug_assert!(self.alone());
         let rows = self.view();
         if rows.len == 1 {
             *self = Self([0, 0]);
@@ -1957,6 +2168,11 @@ impl Block {
             return Some(block);
         }
         let [key, values] = [lane(schema, 0)?, lane(schema, 1)?];
+        if values.kind == SHARED {
+            block.group_shared(entries, &members, &groups, values)?;
+            block.index_new(strong, groups.iter().map(|group| group.hash));
+            return Some(block);
+        }
         let skip = cell_width(key.kind);
         let from = row_width(entries.schema);
         let width = from - skip;
@@ -2005,6 +2221,61 @@ impl Block {
         });
         block.index_new(strong, groups.iter().map(|group| group.hash));
         Some(block)
+    }
+
+    /// Fill the rows of [`Self::group`] if each sequence of values is a block.
+    fn group_shared(
+        &mut self,
+        entries: Rows<'_>,
+        members: &[usize],
+        groups: &[Group<'_>],
+        values: Lane,
+    ) -> Option<()> {
+        let key = lane(entries.schema, 0)?;
+        let skip = cell_width(key.kind);
+        let mut bytes: Vec<usize> = Vec::new();
+        bytes.try_reserve_exact(groups.len()).ok()?;
+        bytes.resize(groups.len(), 0);
+        for (row, &group) in members.iter().enumerate() {
+            let value = lanes(entries.schema).skip(1);
+            bytes[group] += value
+                .map(|lane| entries.lane_bytes(row, lane))
+                .sum::<usize>();
+        }
+        let keys = groups
+            .iter()
+            .map(|group| entries.lane_bytes(group.first, key));
+        if !self.reserve(keys.sum()) {
+            return None;
+        }
+        let stride = row_width(self.view().schema);
+        let cells = self.cells();
+        for (at, group) in groups.iter().enumerate() {
+            let rows = Self::with_room(values.child, group.count, group.count, bytes[at])?;
+            let [address, count] = ManuallyDrop::new(rows).0;
+            unsafe {
+                let cell = cells.add(at * stride);
+                self.write(|arena| arena.lane(cell, key, entries, group.first, 0));
+                let value = cell.add(values.at).cast::<[u64; 2]>();
+                value.write([address | APART, count]);
+            }
+        }
+        let mut next: Vec<usize> = Vec::new();
+        next.try_reserve_exact(groups.len()).ok()?;
+        next.resize(groups.len(), 0);
+        let width = row_width(values.child);
+        for (row, &group) in members.iter().enumerate() {
+            let handle = self.view().handle(group, values.at);
+            let mut rows = ManuallyDrop::new(Self(handle));
+            let cell = unsafe { rows.cells().add(next[group] * width) };
+            next[group] += 1;
+            rows.write(|arena| {
+                for lane in lanes(values.child) {
+                    unsafe { arena.lane(cell.add(lane.at), lane, entries, row, skip + lane.at) };
+                }
+            });
+        }
+        Some(())
     }
 
     /// Each left row with every right row of its key, in the order of both. Both
@@ -2365,6 +2636,13 @@ pub unsafe extern "C" fn nc_rows_alloc_v1(args: *const u64, out: *mut u64, _: *m
 pub unsafe extern "C" fn nc_rows_copy_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
     let rows = unsafe { Rows::read(address, count) };
+    if rows.holds && flags(rows.schema) & BOXED != 0 {
+        unsafe {
+            share([address, count]);
+            out.cast::<[u64; 3]>().write([address, count, 0]);
+        }
+        return 0;
+    }
     unsafe { publish(Block::copy(rows, 0), out) }
 }
 
@@ -2375,9 +2653,12 @@ pub unsafe extern "C" fn nc_rows_release_v1(args: *const u64, _: *mut u64, _: *m
     accounting::release_call();
     if count != 0 {
         let block = address as *mut u64;
-        let [schema, arena, _, bytes, capacity, _] =
-            unsafe { block.cast::<[u64; HEADER]>().read() };
+        let schema = unsafe { block.read() };
         if schema & HOLDS != 0 {
+            if counted(schema) {
+                unsafe { release_counted(address, count) };
+                return 0;
+            }
             let rows = unsafe { Rows::read(address, count) };
             for lane in lanes(rows.schema) {
                 for row in (0..rows.len).filter(|&row| rows.apart(row, lane)) {
@@ -2385,16 +2666,60 @@ pub unsafe extern "C" fn nc_rows_release_v1(args: *const u64, _: *mut u64, _: *m
                 }
             }
         }
-        let schema = schema & !HOLDS;
-        let layout = block_layout(schema, capacity as usize).expect("runtime-owned extent");
-        if !inside(address, arena, layout) {
-            unsafe { resize_arena(arena as *mut u8, bytes as usize, 0) };
-        }
-        unsafe { alloc::dealloc(block.cast(), layout) };
-        #[cfg(test)]
-        accounting::release(layout.size());
+        unsafe { free(block, plain_layout) };
     }
     0
+}
+
+/// Return the allocations of a block whose rows own nothing else.
+#[inline(always)]
+unsafe fn free(block: *mut u64, layout: impl Fn(u64, usize) -> Option<alloc::Layout>) {
+    let [schema, arena, _, bytes, capacity, _] = unsafe { block.cast::<[u64; HEADER]>().read() };
+    let layout = layout(schema, capacity as usize).expect("runtime-owned extent");
+    if !inside(block as u64, arena, layout) {
+        unsafe { resize_arena(arena as *mut u8, bytes as usize, 0) };
+    }
+    unsafe { alloc::dealloc(block.cast(), layout) };
+    #[cfg(test)]
+    accounting::release(layout.size());
+}
+
+/// End one owner of a [`counted`] block. Blocks without owners wait in a list
+/// that uses two words of their own headers: the bytes in the arena become the
+/// number of rows, and the waste the next block. So this needs no memory, and
+/// the depth of a value costs no stack.
+#[cold]
+unsafe fn release_counted(address: u64, count: u64) {
+    let mut ended = 0;
+    let end = |address: u64, count: u64, ended: &mut u64| unsafe {
+        let owners = owners(address);
+        if *owners != 0 {
+            *owners -= 1;
+            return;
+        }
+        let header = address as *mut u64;
+        header.add(2).write(count);
+        header.add(5).write(*ended);
+        *ended = address;
+    };
+    end(address, count, &mut ended);
+    while ended != 0 {
+        let block = ended as *mut u64;
+        let [_, _, count, _, _, next] = unsafe { block.cast::<[u64; HEADER]>().read() };
+        let rows = unsafe { Rows::read(ended, count) };
+        ended = next;
+        for lane in lanes(rows.schema) {
+            for row in (0..rows.len).filter(|&row| rows.apart(row, lane)) {
+                let [address, count] = rows.handle(row, lane.at);
+                if shared(lane.kind) {
+                    end(address, count, &mut ended);
+                } else {
+                    unsafe { release_nested(lane.kind, [address, count]) };
+                }
+            }
+        }
+        unsafe { free(block, block_layout) };
+    }
 }
 
 /// `(address, bytes, present)`: a view into the borrowed arena.
@@ -2687,6 +3012,8 @@ fn picked(order: &[u64]) -> impl Iterator<Item = usize> + Clone {
 /// Equal rows keep their order.
 fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
     let lanes: Vec<_> = lanes(keys.schema).collect();
+    // An order of addresses would differ from run to run.
+    assert!(!lanes.iter().any(|lane| shared(lane.kind)));
     if let &[
         Lane {
             kind: STRING, at, ..
@@ -3216,7 +3543,7 @@ pub unsafe extern "C" fn nc_rows_child_v1(args: *const u64, out: *mut u64, _: *m
     let rows = unsafe { Rows::read(address, count) };
     let lane = rows
         .lane(row as usize, index as usize)
-        .filter(|lane| matches!(lane.kind, SPAN | SEQUENCE | INDEXED));
+        .filter(|lane| nested(lane.kind));
     let [address, count] = lane.map_or([0, 0], |lane| rows.handle(row as usize, lane.at));
     let result = [address, count, lane.is_some().into()];
     unsafe { out.cast::<[u64; 3]>().write(result) };

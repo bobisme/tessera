@@ -30,6 +30,7 @@ mod sequence_i64_v1;
 #[path = "../../../../../runtime/native_cpu/utf8_v1.rs"]
 mod utf8_v1;
 use rows_v1::{Block, Cell, RUNE, STRING};
+mod shared;
 
 const WORDS: [&str; 9] = [
     "",
