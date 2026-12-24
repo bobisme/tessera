@@ -1992,7 +1992,8 @@ struct EvaluationMode {
 }
 
 struct Evaluation<'inputs, 'provider, 'grants> {
-    inputs: &'inputs [Scalar],
+    /// Owned if the caller gave them away.
+    inputs: Cow<'inputs, [Scalar]>,
     values: Vec<Scalar>,
     warnings: Vec<String>,
     output: Option<String>,
@@ -3815,7 +3816,11 @@ impl Plan {
         let step = &self.steps[i];
         let values = &run.values;
         match &step.op {
-            ScalarOp::Argument(index) => Ok(run.inputs[*index].clone()),
+            ScalarOp::Argument(index) => Ok(match &mut run.inputs {
+                // Each argument has only one step.
+                Cow::Owned(args) => std::mem::replace(&mut args[*index], Scalar::Unit),
+                Cow::Borrowed(args) => args[*index].clone(),
+            }),
             ScalarOp::LoopInput { .. } => Ok(values[i + 1].clone()),
             ScalarOp::Transition { stop } => Ok(Scalar::Transition {
                 stop: *stop,
@@ -3827,7 +3832,7 @@ impl Plan {
             ScalarOp::Constant(x, _) => Ok(x.clone()),
             #[cfg(debug_assertions)]
             ScalarOp::Ascribe(..) | ScalarOp::ToSeq
-                if let Err(failure) = self.compare_lengths(i, values, run.inputs) =>
+                if let Err(failure) = self.compare_lengths(i, values, &run.inputs) =>
             {
                 return Err(failure.into());
             }
@@ -3863,8 +3868,9 @@ impl Plan {
                     });
             }
             ScalarOp::Recurse(callee, args) => {
-                let args: Vec<_> = args.iter().map(|&id| values[id].clone()).collect();
-                return callee.call(&args, run, step);
+                let args = args.iter().map(|&id| values[id].clone()).collect();
+                self.release(i, run);
+                return callee.call(args, run, step);
             }
             ScalarOp::Collection(elements) => collections::literal(
                 elements.iter().map(|&id| values[id].clone()).collect(),
@@ -3974,9 +3980,9 @@ impl Plan {
             }
             ScalarOp::Text(TextOp::Table(_), _)
                 if self.data_optimizations(run)
-                    && let Some(dead) = self.data.owned_tables.get(&i) =>
+                    && let Some(release) = self.data.owned_tables.get(&i) =>
             {
-                return self.update_table(i, dead, run);
+                return self.update_table(i, release, run);
             }
             ScalarOp::Text(TextOp::ConcatSeq, _)
                 if let Scalar::Seq(parts) = &values[step.src]
@@ -4912,7 +4918,7 @@ impl Plan {
         values.resize_with(self.slots.len(), || Scalar::Unit);
         values[0] = inputs.first().cloned().unwrap_or(Scalar::Unit);
         let mut run = Evaluation {
-            inputs: &inputs,
+            inputs: Cow::Borrowed(&inputs),
             values,
             warnings: self.lints.clone(),
             output: inspect.then(String::new),

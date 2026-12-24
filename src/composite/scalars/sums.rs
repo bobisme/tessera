@@ -263,7 +263,7 @@ impl Plan {
         body: &Block,
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<Scalar, Exit> {
-        let inputs = run.inputs;
+        let inputs = &run.inputs[..];
         // Copy only admitted captures; unrelated sockets and stream
         // continuations stay in the parent evaluator.
         let captures: std::collections::BTreeSet<_> =
@@ -272,7 +272,7 @@ impl Plan {
         let depth = run.depth;
         let chunks = crate::parallel::Workers::available().map_chunks(items, |_, chunk| {
             let mut worker = Evaluation {
-                inputs,
+                inputs: inputs.into(),
                 values: vec![Scalar::Unit; values.len()],
                 warnings: Vec::new(),
                 output: None,
@@ -322,6 +322,7 @@ impl Plan {
         };
         let items = snapshot(&run.values[step.src]);
         let mut state: Arc<Scalar> = run.values[*seed].clone().into();
+        self.release(index, run);
         for item in items.iter() {
             run.enter_iteration(step)?;
             run.values[*state_slot] = Arc::unwrap_or_clone(state);

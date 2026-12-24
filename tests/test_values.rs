@@ -239,6 +239,24 @@ fn unit_tests_cannot_reach_a_provider() {
     assert!(!text.contains("hush"), "{text}");
 }
 
+/// A map that is updated later must stay intact for the message.
+#[test]
+fn a_failure_shows_a_map_that_was_updated_after_the_comparison() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map.tes");
+    fs::write(
+        &file,
+        "test \"map\"\n  m ← mapInsert(1, 2, mapFromEntries([(3, 4)]))\n  same ← m = mapInsert(5, 6, m)\n  more ← mapInsert(9, 9, m)\n  assert length(more) = 3\n  assert same\n",
+    )
+    .unwrap();
+    let (passed, text) = run(&file, &[]);
+    assert!(!passed);
+    assert!(
+        text.contains("left Map [(3, 4), (1, 2)], right Map [(3, 4), (1, 2), (5, 6)]"),
+        "{text}"
+    );
+}
+
 #[test]
 fn text_reports_give_the_line() {
     let dir = tempfile::tempdir().unwrap();

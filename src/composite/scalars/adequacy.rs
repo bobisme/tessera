@@ -402,7 +402,7 @@ impl Plan {
         let mut values = vec![Scalar::Unit; self.slots.len()];
         values[0] = input.first().cloned().unwrap_or(Scalar::Unit);
         Evaluation {
-            inputs: input,
+            inputs: input.into(),
             values,
             warnings: vec![],
             output: None,

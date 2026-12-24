@@ -3,7 +3,7 @@
 //! logical identities and validate types and resources independently.
 use super::super::{
     Block, Evaluation, Exit, Plan, Scalar, ScalarOp, Step, check_from, origins,
-    repetition::{Advance, Cursor},
+    repetition::{Advance, Cursor, seed},
     resources,
     sums::linear_items,
 };
@@ -412,7 +412,8 @@ impl Plan {
                 }
                 ScalarOp::Repeat(repeat) => {
                     let mut cursor = Cursor::new(step, repeat, run)?;
-                    match cursor.start(step, repeat, run, false)? {
+                    let state = seed(repeat, &run.values);
+                    match cursor.start(step, repeat, run, state, false)? {
                         Advance::Done(value) => return Ok(value),
                         Advance::Invoke => (&repeat.body, Phase::Repeat(cursor)),
                     }

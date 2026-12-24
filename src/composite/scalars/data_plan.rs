@@ -23,7 +23,7 @@ pub(super) struct DataPlan {
     pub selected: BTreeSet<usize>,
     pub segments: BTreeMap<usize, (usize, Binary)>, // repeat step -> arithmetic site
     pub sorted_folds: BTreeMap<usize, sorted_folds::Kernel>, // fold step -> body
-    pub owned_tables: BTreeMap<usize, Vec<usize>>,  // table update -> slots to clear first
+    pub owned_tables: BTreeMap<usize, owned_tables::Release>, // step that takes a value -> what to clear
     pub enabled: bool,
 }
 

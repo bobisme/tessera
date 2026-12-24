@@ -215,9 +215,9 @@ impl Cursor {
         step: &super::Step,
         repeat: &Repeat,
         run: &mut Evaluation<'_, '_, '_>,
+        state: Scalar,
         recycle: bool,
     ) -> Result<Advance, Exit> {
-        let state = seed(repeat, &run.values);
         self.next(step, repeat, run, state, false, recycle)
     }
 
@@ -368,7 +368,7 @@ fn offsets(value: &Scalar) -> &[Scalar] {
     offsets
 }
 
-fn seed(repeat: &Repeat, values: &[Scalar]) -> Scalar {
+pub(super) fn seed(repeat: &Repeat, values: &[Scalar]) -> Scalar {
     repeat.seed.map_or(Scalar::Unit, |id| values[id].clone())
 }
 
@@ -452,7 +452,9 @@ impl Plan {
         // Only recycle a map result defined by this iteration. A returned
         // capture can be an earlier slot outside the body, even another map.
         let recycle = run.optimize && self.recycles_map(repeat);
-        let mut next = cursor.start(step, repeat, run, recycle)?;
+        let state = seed(repeat, &run.values);
+        self.release(i, run);
+        let mut next = cursor.start(step, repeat, run, state, recycle)?;
         loop {
             match next {
                 Advance::Done(value) => return Ok(value),

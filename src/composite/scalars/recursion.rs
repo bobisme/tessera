@@ -158,7 +158,7 @@ impl Function {
 
     fn run(
         &self,
-        args: &[Scalar],
+        mut args: Vec<Scalar>,
         meter: super::limits::Meter,
         caller: Caller,
     ) -> (super::limits::Meter, Result<Scalar, ExecutionFailure>) {
@@ -169,9 +169,12 @@ impl Function {
         } = self.body();
         let mut values = Vec::with_capacity(plan.slots.len());
         values.resize_with(plan.slots.len(), || Scalar::Unit);
-        values[0] = args.first().cloned().unwrap_or(Scalar::Unit);
+        // The first argument is slot 0. The others have a step each.
+        if let Some(first) = args.first_mut() {
+            values[0] = std::mem::replace(first, Scalar::Unit);
+        }
         let mut run = Evaluation {
-            inputs: args,
+            inputs: args.into(),
             values,
             warnings: vec![],
             output: None,
@@ -231,7 +234,7 @@ impl Callee {
 
     pub(super) fn call(
         &self,
-        args: &[Scalar],
+        args: Vec<Scalar>,
         run: &mut Evaluation<'_, '_, '_>,
         step: &Step,
     ) -> Result<Scalar, Exit> {
