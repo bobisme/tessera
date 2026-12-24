@@ -93,8 +93,17 @@ readText(step, value, state, added) ←
   held ← hold(read.state, parts[last])?
   Ok(⟨value: read.value ∥ state: held⟩)
 
-# Bytes of a text where fields end, where rows end, and where the quotes are.
-type Places ← ⟨cuts: Seq Int ∥ lines: Seq Int ∥ marks: Seq Int⟩
+# Bytes of a text where fields end and where rows end, and the least tag of its
+# other bytes.
+type Places ← ⟨cuts: Seq Int ∥ lines: Seq Int ∥ least: Int⟩
+
+# Tags of bytes that end no field. The last two are the second quote of a doubled
+# one, and a quote that is an error.
+ordinary() → Int ← -1
+
+doubled() → Int ← -2
+
+stray() → Int ← -3
 
 # The first row may have begun in an earlier chunk or be the header, and the end
 # may be an unfinished row. Read both as rows, and all rows between them at once.
@@ -102,14 +111,14 @@ readBlocks(step, value, state, text) ←
   places ← findPlaces(text, state.open)
   count ← length(places.lines)
   first ← if count = 0 then size(text) else places.lines[0] + 1
-  last ← if count = 0 then size(text) else places.lines[count - 1] + 1
+  last ← if count = 0 then size(text) else places.lines[count-1] + 1
   tryFold((read, index) ↦ readPart(step, read.value, read.state, text, places, [0,first,last,size(text)], index), ⟨value: value ∥ state: state⟩, [0,1,2])
 
 # One call reads single rows, because each adds to the size of a native build.
 readPart(step, value, state, text, places, ends, index) ←
   match if index = 1 then regular(state, text, places, ends[2] - ends[1]) else None()
     Some(rows) → readRegular(step, value, state, rows)
-    None → readText((before, row) ↦ step(before, SingleRow(row)), value, state, part(ends[index], ends[index + 1], text))
+    None → readText((before, row) ↦ step(before, SingleRow(row)), value, state, part(ends[index], ends[index+1], text))
 
 readRegular(step, value, state, rows) ←
   stepped ← step(value, RegularRows(rows))?
@@ -123,17 +132,43 @@ part(from: Int, to: Int, text: String) → String ←
     None → ""  # Unreachable: both are between characters.
 
 # Commas and newlines inside quotes belong to their field. Most bytes are of no
-# interest, so tell the others apart in passes of their own.
+# interest, so tell the others apart in a pass of its own.
 findPlaces(text: String, open: Bool) → Places ←
   data ← encodeUtf8(text)
   begin ← if open then 1 else 0
   codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))
   inside ← scan((within, code) ↦ if code = 34 then 1 - within else within, begin, codes)
   all ← scan((at, _) ↦ at + 1, -1, codes)
-  found ← filter(at ↦ codes[at] = 34 or ((codes[at] = 44 or codes[at] = 10) and inside[at] = 0), all)
-  marks ← filter(at ↦ toInt(data[at]) = 34, found)
-  cuts ← if length(marks) = 0 then found else filter(at ↦ toInt(data[at]) ≠ 34, found)
-  ⟨cuts: cuts ∥ lines: filter(at ↦ toInt(data[at]) = 10, cuts) ∥ marks: marks⟩
+  found ← filter(tag ↦ tag ≠ ordinary(), map(at ↦ tagAt(data, at, codes[at], inside[at]), all))
+  tags ← filter(tag ↦ tag < 0, found)
+  cuts ← if length(tags) = 0 then found else filter(tag ↦ tag ≥ 0, found)
+  ⟨cuts: cuts ∥ lines: filter(at ↦ toInt(data[at]) = 10, cuts) ∥ least: fold((least, tag) ↦ if tag < least then tag else least, ordinary(), tags)⟩
+
+# The place of a byte that ends a field, or a tag. `inside` is 1 if the text after
+# the byte is in quotes, and 0 if not.
+tagAt(data: Bytes, at: Int, code: Int, inside: Int) → Int ←
+  match code
+    34 → tagQuote(data, at, inside)
+    44 | 10 if inside = 0 → at
+    _ → ordinary()
+
+# Quotes open and close in turn. One that opens is at the start of a field and
+# one that closes at the end, unless the two are a doubled quote. What is beside
+# a quote at an end of the text is unknown, but its row is not a whole one.
+tagQuote(data: Bytes, at: Int, inside: Int) → Int ←
+  match ()
+    _ if at = 0 or at + 2 ≥ length(data) → ordinary()
+    _ if inside = 1 → opening(toInt(data[at-1]))
+    _ → closing(toInt(data[at+1]), toInt(data[at+2]))
+
+opening(before: Int) → Int ←
+  match before
+    34 → doubled()
+    44 | 10 → ordinary()
+    _ → stray()
+
+closing(after: Int, second: Int) → Int ←
+  if after = 44 or after = 10 or after = 34 or (after = 13 and second = 10) then ordinary() else stray()
 
 # The rows after the first line, if there are any. None if one may have an error
 # or be too long. Together they have `total` bytes.
@@ -142,34 +177,11 @@ regular(state: State, text: String, places: Places, total: Int) → Option Regul
 
 regularRows(state: State, text: String, places: Places) → Option Regular ←
   before ← foldWhile((at, cut) ↦ if cut < places.lines[0] then Continue(at + 1) else Stop(at), 0, places.cuts)
-  read ← readQuotes(encodeUtf8(text), places)
-  if read.open = 0 and sameWidth(places, before, length(state.header)) then Some(⟨number: state.row ∥ byteOffset: state.start - places.lines[0] - 1 ∥ header: state.header ∥ text: text ∥ cuts: places.cuts ∥ lines: places.lines ∥ before: before ∥ doubled: read.doubled⟩) else None()
+  if places.least > stray() and sameWidth(places, before, length(state.header)) then Some(⟨number: state.row ∥ byteOffset: state.start - places.lines[0] - 1 ∥ header: state.header ∥ text: text ∥ cuts: places.cuts ∥ lines: places.lines ∥ before: before ∥ doubled: places.least = doubled()⟩) else None()
 
 # Every line ends at the last of `width` cuts, so the others are commas.
 sameWidth(places: Places, before: Int, width: Int) → Bool ←
   0 ≤ fold((at, line) ↦ if at ≥ 0 and at < length(places.cuts) and places.cuts[at] = line then at + width else -1, before, places.lines)
-
-# `open` is 1 inside quotes and 0 outside, or 2 after an error.
-type Quotes ← ⟨open: Int ∥ doubled: Bool⟩
-
-# Quotes open and close in turn. One that opens is at the start of a field and
-# one that closes at the end, unless the two are a doubled quote.
-readQuotes(data: Bytes, places: Places) → Quotes ←
-  first ← places.lines[0]
-  last ← places.lines[length(places.lines) - 1]
-  fold((read, at) ↦ if at < first or at > last then read else nextQuote(data, read, at), ⟨open: 0 ∥ doubled: false⟩, places.marks)
-
-nextQuote(data: Bytes, read: Quotes, at: Int) → Quotes ←
-  after ← toInt(data[at + 1])
-  match read.open
-    0 if opens(toInt(data[at - 1])) → ⟨open: 1 ∥ doubled: read.doubled⟩
-    1 if closes(data, at, after) → ⟨open: 0 ∥ doubled: read.doubled or after = 34⟩
-    _ → ⟨open: 2 ∥ doubled: false⟩
-
-opens(before: Int) → Bool ← before = 44 or before = 10 or before = 34
-
-closes(data: Bytes, at: Int, after: Int) → Bool ←
-  after = 44 or after = 10 or after = 34 or (after = 13 and toInt(data[at + 2]) = 10)
 
 ## End the input. The last row does not need a newline. Returns the final value.
 pub finish(step: (Type a × Row → Result (Type a) Error), value: Type a, reader: Reader) → Result (Type a) Error ←
@@ -234,23 +246,18 @@ regularColumn(rows: Regular, index: Int) → Seq String ←
   cuts ← scan((at, _) ↦ at + width, begin, slice(1, length(rows.lines), rows.lines))
   fieldsAt(rows, cuts)
 
-# The fields that end at these cuts. Few blocks have doubled quotes, so remove
-# them in a pass of its own.
+# The fields that end at these cuts. Every quote inside one is doubled.
 fieldsAt(rows: Regular, cuts: Seq Int) → Seq String ←
-  fields ← map(at ↦ fieldAt(rows, at), cuts)
-  if rows.doubled then map(undoubled, fields) else fields
+  if rows.doubled then map(at ↦ joinQuotes(pieces(fieldAt(rows, at), "\"\"")), cuts) else map(at ↦ fieldAt(rows, at), cuts)
 
 # A field without its outer quotes. Only the last of a row ends in a return.
 fieldAt(rows: Regular, at: Int) → String ←
   data ← encodeUtf8(rows.text)
-  from ← rows.cuts[at - 1] + 1
+  from ← rows.cuts[at-1] + 1
   cut ← rows.cuts[at]
-  to ← if cut > from and toInt(data[cut]) = 10 and toInt(data[cut - 1]) = 13 then cut - 1 else cut
+  to ← if cut > from and toInt(data[cut]) = 10 and toInt(data[cut-1]) = 13 then cut - 1 else cut
   outer ← if from < to and toInt(data[from]) = 34 then 1 else 0
   part(from + outer, to - outer, rows.text)
-
-undoubled(body: String) → String ←
-  if quotes(body) = 0 then body else joinQuotes(pieces(body, "\"\""))
 
 ## An error for a field that was read correctly but has an unusable value.
 pub reject(row: Row, name: String, reason: String) → Error ←
@@ -357,13 +364,13 @@ splitRow(state: State, whole: String, marks: Int) → Result (Seq String) Error 
     Some(fields) → Ok(fields)
     None → splitQuoted(state, row, state.start + (if marked then 3 else 0), pieces(row, ","))
 
-endsInReturn(row: Bytes) → Bool ← length(row) > 0 and toInt(row[length(row) - 1]) = 13
+endsInReturn(row: Bytes) → Bool ← length(row) > 0 and toInt(row[length(row)-1]) = 13
 
 # The fields of a row without errors.
 quickFields(row: String, marks: Int) → Option (Seq String) ←
   match ()
     _ if marks = 0 → Some(pieces(row, ","))
-    _ if isQuote(encodeUtf8(row)[0]) and isQuote(encodeUtf8(row)[size(row) - 1]) → allQuoted(row, marks)
+    _ if isQuote(encodeUtf8(row)[0]) and isQuote(encodeUtf8(row)[size(row)-1]) → allQuoted(row, marks)
     _ → joinParts(row, pieces(row, ","))
 
 # Try the row as fields that are all in quotes, split at the text `","`.
@@ -403,7 +410,7 @@ joinPart(row: String, joined: Joined, part: String) → Joined ←
 joinQuoted(row: String, joined: Joined, end: Int, marks: Int) → Joined ←
   next ← ⟨joined ∥ from: end + 1 ∥ to: end + 1 ∥ marks: 0⟩
   match unicodeSliceBytes(joined.from + 1, end - 1, row)
-    Some(body) if isQuote(encodeUtf8(row)[joined.from]) and isQuote(encodeUtf8(row)[end - 1]) → joinBody(next, body, marks)
+    Some(body) if isQuote(encodeUtf8(row)[joined.from]) and isQuote(encodeUtf8(row)[end-1]) → joinBody(next, body, marks)
     _ → ⟨next ∥ valid: false⟩
 
 # Between the outer quotes, every quote must be doubled.

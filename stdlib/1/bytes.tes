@@ -105,7 +105,7 @@ readInt(input, width, little, signed) : Cursor × Int × Bool × Bool → IntRea
   part ← readView(input, width)?
   data ← viewData(part.view)
   first ← if little then data.end - 1 else data.at
-  direction ← if little then - 1 else 1
+  direction ← if little then -1 else 1
   high ← toInt(data.source[first])
   initial ← if signed ∧ high ≥ 128 then high - 256 else high
   # Sign-extend the high byte first, so even an i64 minimum fits at every step.
@@ -119,7 +119,7 @@ readDigit(source, direction, state) : Bytes × Int × IntStep → IntStep ←
 
 # The last byte must hold what is left of the number, or `toByte` fails.
 writeInt(value: Int, width: Int, little: Bool, signed: Bool) → Bytes ←
-  made ← map(at ↦ byteAt(value, at, at = width - 1, signed), upTo(width, [0, 0, 0, 0, 0, 0, 0, 0]))
+  made ← map(at ↦ byteAt(value, at, at = width - 1, signed), upTo(width, [0,0,0,0,0,0,0,0]))
   bytePack(if little then made else reverse(made))
 
 byteAt(value: Int, at: Int, last: Bool, signed: Bool) → Byte ←
@@ -150,13 +150,13 @@ pub writeI64BE(value: Int) → Bytes ← writeInt(value, 8, false, true)
 
 ## Two lowercase hexadecimal digits for each byte.
 pub toHex(input: Bytes) → String ←
-  fromRunes(concatSeq(map(byte ↦ ["0123456789abcdef"[quotient(toInt(byte), 16)], "0123456789abcdef"[toInt(byte) - quotient(toInt(byte), 16) × 16]], byteUnpack(input))))
+  fromRunes(concatSeq(map(byte ↦ ["0123456789abcdef"[quotient(toInt(byte),16)],"0123456789abcdef"[toInt(byte)-quotient(toInt(byte),16)×16]], byteUnpack(input))))
 
 ## The bytes that hexadecimal digits of either case stand for, or None if the
 ## text has another character or an odd length.
 pub fromHex(text: String) → Option Bytes ←
   match runeIds("0123456789abcdefABCDEF", text)
-    Ok(ids) if length(ids) = quotient(length(ids), 2) × 2 → Some(bytePack(map(at ↦ toByte(hexValue(ids[2 × at]) × 16 + hexValue(ids[2 × at + 1])), upTo(quotient(length(ids), 2), ids))))
+    Ok(ids) if length(ids) = quotient(length(ids), 2) × 2 → Some(bytePack(map(at ↦ toByte(hexValue(ids[2×at]) × 16 + hexValue(ids[2×at+1])), upTo(quotient(length(ids), 2), ids))))
     _ → None()
 
 hexValue(id: Int) → Int ← if id > 15 then id - 6 else id
@@ -201,12 +201,12 @@ withoutEnd(text: String) → String ←
 writeBase64(last: String, input: Bytes) → String ←
   codes ← map(byte ↦ toInt(byte), byteUnpack(input))
   digits ← toRunes(base64Digits(last))
-  fromRunes(map(place ↦ digits[digitAt(codes, place)], offsets(quotient(length(codes) × 4 + 2, 3))))
+  fromRunes(map(place ↦ digits[digitAt(codes,place)], offsets(quotient(length(codes) × 4 + 2, 3))))
 
 digitAt(codes: Seq Int, place: Int) → Int ←
   group ← quotient(place, 4)
   at ← 3 × group + place - 4 × group
-  before ← if at > 3 × group then codes[at - 1] else 0
+  before ← if at > 3 × group then codes[at-1] else 0
   code ← if at < 3 × group + 3 and at < length(codes) then codes[at] else 0
   match place - 4 × group
     0 → quotient(code, 4)
@@ -225,9 +225,9 @@ joinedByte(ids: Seq Int, place: Int) → Byte ←
   group ← quotient(place, 3)
   at ← place + group
   code ← match place - group × 3
-    0 → ids[at] × 4 + quotient(ids[at + 1], 16)
-    1 → lastBits(ids[at], 16) × 16 + quotient(ids[at + 1], 4)
-    _ → lastBits(ids[at], 4) × 64 + ids[at + 1]
+    0 → ids[at] × 4 + quotient(ids[at+1], 16)
+    1 → lastBits(ids[at], 16) × 16 + quotient(ids[at+1], 4)
+    _ → lastBits(ids[at], 4) × 64 + ids[at+1]
   toByte(code)
 
 ## Split bytes into the text that they hold and the parts that are not UTF-8, in
@@ -237,8 +237,8 @@ pub decodeUtf8Parts(input: Bytes) → Seq (Result String Bytes) ←
   codes ← map(byte ↦ toInt(byte), byteUnpack(input))
   places ← offsets(length(codes))
   marks ← scan((state, at) ↦ nextMark(codes, state, at), ⟨left: 0 ∥ good: false ∥ part: 0⟩, places)
-  heads ← filter(at ↦ at = 0 or marks[at].part ≠ marks[at - 1].part, places)
-  ends ← map(index ↦ if index + 1 < length(heads) then heads[index + 1] else length(codes), offsets(length(heads)))
+  heads ← filter(at ↦ at = 0 or marks[at].part ≠ marks[at-1].part, places)
+  ends ← map(index ↦ if index + 1 < length(heads) then heads[index+1] else length(codes), offsets(length(heads)))
   map(index ↦ readPart(marks[heads[index]].good, slice(heads[index], ends[index], input)), offsets(length(heads)))
 
 # `left` counts the bytes of the current character that are still to come.
@@ -267,7 +267,7 @@ characterAt(codes: Seq Int, at: Int) → (Int, Bool) ←
     _ if first = 240 → (4, 144, 191)
     _ if first = 244 → (4, 128, 143)
     _ → (4, 128, 191)
-  found ← foldWhile((known, offset) ↦ if offset < size and follows(codes, at + offset, if offset = 1 then low else 128, if offset = 1 then high else 191) then Continue(known + 1) else Stop(known), 1, [1, 2, 3])
+  found ← foldWhile((known, offset) ↦ if offset < size and follows(codes, at + offset, if offset = 1 then low else 128, if offset = 1 then high else 191) then Continue(known + 1) else Stop(known), 1, [1,2,3])
   (found, found = size)
 
 follows(codes: Seq Int, at: Int, low: Int, high: Int) → Bool ←
@@ -279,7 +279,7 @@ offsets(count: Int) → Seq Int ←
 
 doubled(known: Seq Int, count: Int) → Seq Int ←
   size ← length(known)
-  if size ≥ count then known else concatSeq([known, map(offset ↦ offset + size, known)])
+  if size ≥ count then known else concatSeq([known,map(offset↦offset+size,known)])
 
 # The private kernels keep the bytes of every chunk so far in StoredFragments.
 type Fragments ← NoFragments | StoredFragments(Bytes)

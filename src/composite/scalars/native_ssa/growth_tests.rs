@@ -1061,6 +1061,38 @@ main(n) : Int → Int ←
     }
 }
 
+/// Loops over the same items store nothing between them, also if their bodies
+/// read bytes, call helpers or match on numbers.
+#[test]
+fn loops_that_read_bytes_store_nothing_between_them() {
+    let program = |result: &str| {
+        format!(
+            "tag(data: Bytes, at: Int, code: Int) → Int ←
+  match code
+    34 → beside(data, at)
+    44 | 10 if at > 0 → at
+    _ → -1
+beside(data: Bytes, at: Int) → Int ←
+  match ()
+    _ if at + 1 ≥ length(data) → 0
+    _ → toInt(data[at + 1])
+main(n) : Int → Int ←
+  data ← bytes.fromSeq(map(i ↦ toByte(i - quotient(i, 50) * 50), seq.range(0, n)))
+  {result}
+"
+        )
+    };
+    let read = "codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))
+  places ← scan((at, _) ↦ at + 1, -1, codes)
+  tags ← map(at ↦ tag(data, at, codes[at]), places)
+  fold((count, tag) ↦ if tag = -1 then count else count + 1, 0, tags)";
+    let sizes = [TEN_K];
+    let [plain, joined] = ["length(data)", read].map(|result| traffic(&program(result), &sizes));
+    // The quote, the comma and the newline of every fifty bytes.
+    assert_eq!(joined[0].result, 3 * TEN_K / 50);
+    assert_eq!(joined[0].allocated, plain[0].allocated);
+}
+
 /// Texts are joined with one copy of each, also when the first is only lent.
 #[test]
 fn joining_texts_copies_each_once() {

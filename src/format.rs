@@ -59,6 +59,14 @@ fn word(t: &str) -> bool {
     t.starts_with(crate::source::name_start) || number(t)
 }
 
+/// Words that an expression follows.
+fn before_operand(t: &str) -> bool {
+    matches!(
+        t,
+        "if" | "then" | "else" | "match" | "and" | "or" | "not" | "in"
+    )
+}
+
 fn number(t: &str) -> bool {
     t.starts_with(|c: char| c.is_ascii_digit())
 }
@@ -506,7 +514,8 @@ fn space(
             _ => {}
         }
         // A minus is unary where no operand precedes it.
-        unary_prev = matches!(t, "-" | "−") && !(word(a) || matches!(a, ")" | "]" | "²" | "⟩"));
+        let operand = word(a) && !before_operand(a) || matches!(a, ")" | "]" | "²" | "⟩");
+        unary_prev = matches!(t, "-" | "−") && !operand;
         prev = Some(t);
     }
     out
@@ -589,6 +598,10 @@ mod tests {
                 "t(x) ← einsum[ij,j→i](x, w) - 0.05 × 1e-3\n",
             ),
             ("f(x) ← x - -1 × (-x)", "f(x) ← x - -1 × (-x)\n"),
+            (
+                "f(x) ← if x-1 < 0 then - x else -1",
+                "f(x) ← if x - 1 < 0 then -x else -1\n",
+            ),
             (
                 "f(x) ← mean ((x-1)²) + abs(x)",
                 "f(x) ← mean ((x - 1)²) + abs(x)\n",

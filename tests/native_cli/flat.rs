@@ -176,6 +176,19 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
         "use std.bytes as bytes\nmain(text) : String → Seq Int ←\n  data ← encodeUtf8(text)\n  codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))\n  inside ← scan((open, code) ↦ if code = 34 then 1 - open else open, 0, codes)\n  places ← scan((at, _) ↦ at + 1, -1, codes)\n  filter(at ↦ codes[at] = 44 and inside[at] = 0, places)\n",
         &[r#"["" ]"#, r#"["a,\"b,c\",d"]"#, r#"[",,"]"#],
     ),
+    // The first loop to fail reads past the end or divides by zero. A later
+    // one divides by zero at an earlier item, after a tag of -2.
+    (
+        "flat-joined-match",
+        "use std.bytes as bytes\nnear(data: Bytes, at: Int) → Int ← toInt(data[at + 1])\ntag(data: Bytes, at: Int, code: Int, d: Int) → Int ←\n  match code\n    34 → near(data, at)\n    44 | 10 if at + 1 < length(data) → quotient(at, d)\n    _ →\n      match ()\n        _ if code > 100 → at\n        _ → -1\nmain(text, d) : String × Int → Seq Int ←\n  data ← encodeUtf8(text)\n  codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))\n  places ← scan((at, _) ↦ at + 1, -1, codes)\n  tags ← map(at ↦ tag(data, at, codes[at], d), places)\n  filter(x ↦ quotient(7, x + 2) ≥ 0, tags)\n",
+        &[
+            r#"["",1]"#,
+            r#"["a\"b,z\n",2]"#,
+            r#"["a,b\"",2]"#,
+            r#"["a,b",0]"#,
+            r#"["ab,,c\"",-1]"#,
+        ],
+    ),
     // Bindings evaluate `b` first; the inline quotient fails last.
     (
         "flat-record-order",

@@ -532,7 +532,7 @@ places(nested, parts) : Int × Seq Part → Seq Int ←
 
 nestedPlaces(parts) : Seq Part → Seq Int ←
   before ← scan((count, item) ↦ if item.1 < 0 then count + 1 else count, 0, parts)
-  seq.mapIndexed((index, item) ↦ if item.1 < 0 then before[index] - 1 else - 1, parts)
+  seq.mapIndexed((index, item) ↦ if item.1 < 0 then before[index] - 1 else -1, parts)
 
 nestedText(value, limits) : Json × Limits → String ←
   outline ← match loopFuel(before ↦ addDepth(limits, before), limits.depth + 1, startOutline(value))

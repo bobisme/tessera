@@ -5,8 +5,8 @@ main(enabled)
   effects
     random.system
   ←
-    if enabled then sampleSeed(0) else - 100
+    if enabled then sampleSeed(0) else -100
 
 sampleSeed(index) ←
   seed ← systemSeed()
-  if isOk(seed) then uniformIntAt(seedKey(seed), -10, 20, index) else - 101
+  if isOk(seed) then uniformIntAt(seedKey(seed), -10, 20, index) else -101

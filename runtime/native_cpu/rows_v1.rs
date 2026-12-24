@@ -2828,6 +2828,9 @@ pub unsafe extern "C" fn nc_rows_split_v1(args: *const u64, out: *mut u64, _: *m
     unsafe { publish(block, out) }
 }
 
+/// Owners of up to this many bytes have allocations of one size.
+const SHORT: usize = 32;
+
 /// The pieces of `text` between matches of `needle`, joined with `with`.
 #[allow(dead_code)] // Test fixtures may leave out the only caller.
 pub(super) fn replace(
@@ -2836,9 +2839,16 @@ pub(super) fn replace(
     with: &str,
     room: impl FnOnce(usize) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
-    let found = utf8_v1::count_separators(text.as_bytes(), needle.as_bytes());
-    let kept = text.len() - found * needle.len();
-    let size = found.checked_mul(with.len())?.checked_add(kept)?;
+    // The result of a short text is no longer than the text, if a match does not
+    // grow, and has an allocation of the same size. So it needs no count first.
+    let once = text.len() <= SHORT && with.len() <= needle.len();
+    let size = if once {
+        text.len()
+    } else {
+        let found = utf8_v1::count_separators(text.as_bytes(), needle.as_bytes());
+        let kept = text.len() - found * needle.len();
+        found.checked_mul(with.len())?.checked_add(kept)?
+    };
     let mut joined = room(size)?;
     let mut arena = Arena {
         base: joined.as_mut_ptr(),
@@ -2856,11 +2866,12 @@ pub(super) fn replace(
     };
     utf8_v1::each_separator(text.as_bytes(), needle.as_bytes(), |at| write(at, with));
     let rest = &text.as_bytes()[start..];
-    assert_eq!(rest.len(), size - arena.used);
+    let left = size - arena.used;
+    assert!(rest.len() == left || once && rest.len() < left);
     // SAFETY: just checked.
     unsafe {
         arena.bytes(rest.as_ptr(), rest.len());
-        joined.set_len(size);
+        joined.set_len(arena.used);
     }
     Some(joined)
 }

@@ -10,10 +10,10 @@
 //! loop fails in them too, unless an earlier one does. The bodies have no
 //! effects, so nothing shows that they ran before.
 use super::super::readers::Readers;
-use super::super::{Block, Prepared, rows, scalar_type, sequence, values};
+use super::super::{Block, Prepared, byte_values, rows, scalar_type, sequence, values};
 use super::sequences::Extent;
 use super::{BinaryOp, Builder, Lowering, Operation, one};
-use crate::composite::scalars::{ScalarOp, flow, native_ssa::sequence::Cell, runtime::Unary};
+use crate::composite::scalars::{Kind, ScalarOp, flow, native_ssa::sequence::Cell, runtime::Unary};
 use crate::native_ssa::{
     BlockId, Constant, Edge, Error, FunctionId, Location, Math, Op, Problem, SiteId, Terminator,
     ValueId,
@@ -330,7 +330,13 @@ impl<'a> Lowering<'a> {
         for index in body.steps.clone() {
             let step = &self.steps[index];
             let plan = &self.plan.steps[index];
-            scalar_type(&self.plan.slots[index + 1])?;
+            // A helper that takes a collection gives it a declared type, and
+            // `match ()` has a value without lanes.
+            let empty = self.plan.slots[index + 1] == Kind::Unit
+                && matches!(plan.op, ScalarOp::Constant(..));
+            if !empty && !self.renames(index) {
+                scalar_type(&self.plan.slots[index + 1])?;
+            }
             if step.meter.is_some() || !step.checks.is_empty() || step.warn.is_some() {
                 return None;
             }
@@ -356,11 +362,22 @@ impl<'a> Lowering<'a> {
                 | Operation::Binary { .. }
                 | Operation::Select { .. }
                 | Operation::ShortCircuit { .. }
-                | Operation::Sequence(sequence::Operation::Index { .. }) => {}
+                | Operation::Sequence(
+                    sequence::Operation::Index { .. } | sequence::Operation::Length,
+                )
+                | Operation::Value(values::Operation::Bytes(
+                    byte_values::Operation::Index { .. } | byte_values::Operation::Length,
+                )) => {}
                 // The value of a Byte or of an Int with bounds.
                 Operation::Value(values::Operation::Checked(ref extents))
                     if extents.is_empty() && matches!(plan.op, ScalarOp::Unary(Unary::ToInt)) => {}
-                _ if self.renames(index) => {}
+                _ if empty || self.renames(index) => {}
+                // Its patterns only compare the subject, and the arms are
+                // among these steps.
+                Operation::Aggregate
+                    if matches!(plan.op, ScalarOp::Match(_))
+                        && (self.plan.slots[plan.src] == Kind::Unit
+                            || scalar_type(&self.plan.slots[plan.src]).is_some()) => {}
                 _ => return None,
             }
             let inner = plan.op.nested().iter().map(|block| block.result);

@@ -219,7 +219,7 @@ pub formatSignedInt(value) : Int → String ←
 ## the exact value, ties to even. Fails if `places` is outside 0..15 or
 ## `value` is 2^63 or more in either direction.
 pub formatFixed(value, places) : F64 × Int → String ←
-  size ← if value < 0 then - value else value
+  size ← if value < 0 then -value else value
   whole ← floor(size)
   scale ← powersOfTen()[places]
   part ← scaledPart(size - toF64(whole), scale, whole)
