@@ -34,7 +34,8 @@ pub(crate) fn operands(op: &mut Op, mut value: impl FnMut(&mut ValueId)) {
         | Op::EmptyRows
         | Op::EmptyBytes
         | Op::EmptyOwner(_)
-        | Op::Text(_) => {}
+        | Op::Text(_)
+        | Op::Bytes(_) => {}
         Op::I64ToF64(a)
         | Op::I64ToF32(a)
         | Op::CheckedExp(a)

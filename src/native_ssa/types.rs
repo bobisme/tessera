@@ -247,6 +247,8 @@ pub(crate) enum Op {
     EmptyBytes,
     /// Immutable static text, valid for the whole program and never owned.
     Text(Arc<str>),
+    /// Immutable static bytes, on the terms of `Text`.
+    Bytes(Arc<[u8]>),
     Checked(Math, ValueId, ValueId),
     /// Natural exponential at the operand's width through the C library's
     /// `exp` or `expf`, the functions bound by the reference `f64::exp` and

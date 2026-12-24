@@ -509,6 +509,10 @@ impl<'a> Lowering<'a> {
                     let metadata = &self.steps[index].metadata;
                     vec![one(builder, block, Op::Text(text.into()), metadata)?]
                 }
+                Operation::BytesLiteral(bytes) => {
+                    let metadata = &self.steps[index].metadata;
+                    vec![one(builder, block, Op::Bytes(bytes.into()), metadata)?]
+                }
                 Operation::Sequence(sequence::Operation::CallbackInput) => continue,
                 Operation::Sequence(op) => vec![self.sequence(builder, &mut block, index, op)?],
                 Operation::Text(text::Operation::Elided) => continue,
@@ -638,6 +642,7 @@ impl<'a> Lowering<'a> {
             | Operation::Rows(_)
             | Operation::Value(_)
             | Operation::Literal(_)
+            | Operation::BytesLiteral(_)
             | Operation::Effect(_)
             | Operation::Task(_)
             | Operation::Contract { .. }
@@ -1028,6 +1033,7 @@ pub(super) fn is_empty(builder: &Builder<'_>, value: ValueId) -> bool {
     match builder.definition(value) {
         Some((Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes, _)) => true,
         Some((Op::Text(text), _)) => text.is_empty(),
+        Some((Op::Bytes(bytes), _)) => bytes.is_empty(),
         _ => false,
     }
 }

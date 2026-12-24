@@ -198,6 +198,11 @@ fn op(f: &mut fmt::Formatter<'_>, op: &Op) -> fmt::Result {
             f.write_str("text ")?;
             quoted(f, text)
         }
+        Op::Bytes(bytes) => {
+            f.write_str("bytes [")?;
+            list(f, bytes.iter())?;
+            f.write_str("]")
+        }
         Op::Checked(math, lhs, rhs) => write!(f, "checked.{} {lhs}, {rhs}", math.name()),
         Op::CheckedExp(value) => write!(f, "checked.exp {value}"),
         Op::CheckedLog(value) => write!(f, "checked.log {value}"),

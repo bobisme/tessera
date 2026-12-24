@@ -166,7 +166,7 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 }
                 vec![*ty]
             }
-            Op::EmptyBytes => vec![Type::BYTES],
+            Op::EmptyBytes | Op::Bytes(_) => vec![Type::BYTES],
             Op::Text(_) => vec![Type::TEXT],
             Op::Checked(_, lhs, rhs) => {
                 let ty = self.ty(*lhs)?;

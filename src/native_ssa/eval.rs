@@ -346,7 +346,8 @@ fn evaluate(
         | Op::EmptyRows
         | Op::EmptyBytes
         | Op::EmptyOwner(_)
-        | Op::Text(_) => Results::One(Value::Buffer(usize::MAX)),
+        | Op::Text(_)
+        | Op::Bytes(_) => Results::One(Value::Buffer(usize::MAX)),
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
         Op::CheckedExp(value) => checked_float(get(*value), f32::exp, f64::exp),
         Op::CheckedLog(value) => checked_float(get(*value), f32::ln, f64::ln),

@@ -108,7 +108,7 @@ pub(crate) fn emit(
             text.len()
         )
         .unwrap();
-        for byte in text.bytes() {
+        for byte in text.iter() {
             write!(ir, "\\{byte:02X}").unwrap();
         }
         ir.push_str("\"\n");
@@ -168,7 +168,7 @@ struct FunctionEmitter<'a, 'm> {
     module: Verified<'m>,
     symbols: &'a [String],
     /// Static bytes, defined after every function as `@text.N`.
-    texts: &'a mut Vec<std::sync::Arc<str>>,
+    texts: &'a mut Vec<std::sync::Arc<[u8]>>,
     /// Whether a call can branch to the block that traps.
     traps: bool,
 }
@@ -390,7 +390,12 @@ impl FunctionEmitter<'_, '_> {
         match &instruction.op {
             Op::Const(value) => self.constant(*value, results[0]),
             Op::Padding(scalar) => self.constant(Constant::zero(*scalar), results[0]),
-            Op::Text(text) => {
+            Op::Text(_) | Op::Bytes(_) => {
+                let content: std::sync::Arc<[u8]> = match &instruction.op {
+                    Op::Text(text) => text.as_bytes().into(),
+                    Op::Bytes(bytes) => bytes.clone(),
+                    _ => unreachable!("matched above"),
+                };
                 let result = Name(results[0]);
                 let global = self.texts.len();
                 writeln!(
@@ -401,10 +406,10 @@ impl FunctionEmitter<'_, '_> {
                 writeln!(
                     self.ir,
                     "  {result} = insertvalue {BUFFER} {result}.addr, i64 {}, 1",
-                    text.len()
+                    content.len()
                 )
                 .unwrap();
-                self.texts.push(text.clone());
+                self.texts.push(content);
             }
             Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes | Op::EmptyOwner(_) => {
                 writeln!(

@@ -226,7 +226,9 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 {
                     lowering.libm(&mut object, libm[symbol], &args, &instruction.results);
                 } else if let Op::Text(text) = &instruction.op {
-                    lowering.text(&mut object, text, instruction.results[0])?;
+                    lowering.constant(&mut object, text.as_bytes(), instruction.results[0])?;
+                } else if let Op::Bytes(bytes) = &instruction.op {
+                    lowering.constant(&mut object, bytes, instruction.results[0])?;
                 } else {
                     lowering.instruction(&instruction.op, &instruction.results);
                 }
@@ -549,22 +551,22 @@ impl<'a, 'b> Lowering<'a, 'b> {
         self.values[results[1].1] = Some(Repr::Scalar(failed));
     }
 
-    /// Bind read-only bytes in this object as a text handle.
-    fn text(
+    /// Bind read-only bytes in this object as a handle.
+    fn constant(
         &mut self,
         object: &mut ObjectModule,
-        text: &str,
+        content: &[u8],
         result: ValueId,
     ) -> Result<(), Error> {
         let mut data = DataDescription::new();
-        data.define(text.as_bytes().into());
+        data.define(content.into());
         let id = object
             .declare_anonymous_data(false, false)
             .map_err(codegen)?;
         object.define_data(id, &data).map_err(codegen)?;
         let bytes = object.declare_data_in_func(id, self.builder.func);
         let address = self.builder.ins().symbol_value(I64, bytes);
-        let length = self.builder.ins().iconst(I64, text.len() as i64);
+        let length = self.builder.ins().iconst(I64, content.len() as i64);
         self.values[result.1] = Some(Repr::Buffer(address, length));
         Ok(())
     }
@@ -702,7 +704,8 @@ impl<'a, 'b> Lowering<'a, 'b> {
             | Op::CheckedExp(_)
             | Op::CheckedLog(_)
             | Op::CheckedHypot(..)
-            | Op::Text(_) => {
+            | Op::Text(_)
+            | Op::Bytes(_) => {
                 unreachable!("calls need object declarations")
             }
         };

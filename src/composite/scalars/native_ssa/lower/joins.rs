@@ -609,7 +609,12 @@ pub(super) fn constant(builder: &Builder<'_>, value: ValueId) -> bool {
     definition.is_some_and(|(op, _)| {
         matches!(
             op,
-            Op::Text(_) | Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes
+            Op::Text(_)
+                | Op::Bytes(_)
+                | Op::EmptyText
+                | Op::EmptySpan
+                | Op::EmptyRows
+                | Op::EmptyBytes
         )
     })
 }

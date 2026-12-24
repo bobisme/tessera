@@ -84,6 +84,49 @@ main(s, b, n) : String × Bytes × Int → Result ({t}, {t}, Option ({t}), Keep,
 
 /// Programs whose failures or storage the template does not reach.
 const PROGRAMS: &[(&str, &str, &[&str])] = &[
+    // Only the declared result has room for bytes; no value holds any.
+    (
+        "absent",
+        "main(n) : Int → Option Bytes ← None",
+        &["1"],
+    ),
+    (
+        "absent-ok",
+        "main(s) : String → (Int, Result Bytes String) ← (1, Err(s))",
+        &["[\"é\"]", "[\"\"]"],
+    ),
+    (
+        "absent-nested",
+        "main(n) : Int → (Option (Bytes, Int), Result (Option Bytes) Int) ← (None, Err(quotient(6, n)))",
+        &["2", "0"],
+    ),
+    // Constants that are no text, are empty, leave a branch, are stored,
+    // outlive an owner and are dropped by a failure.
+    (
+        "literals",
+        "type Kept ← ⟨last: Bytes ∥ all: Seq Bytes⟩
+
+main(s, n) : String × Int → Result (Bytes, Bytes, Kept, Seq Int, Bool) String ←
+  chosen ← picked(n, s)
+  kept ← fold(keep, start(), [n, 1, 2, n])
+  sizes ← map(b ↦ length(b), kept.all)
+  if n = 3 then Err(decoded(high())) else Ok((chosen, nothing(), kept, seq.append([quotient(6, n)], sizes), chosen = high()))
+
+high() → Bytes ← [0, 195, 255]
+
+nothing() → Bytes ← []
+
+picked(n: Int, s: String) → Bytes ← if n = 1 then high() else if n = 2 then nothing() else encodeUtf8(f\"{s}!\")
+
+start() → Kept ← ⟨last: [10] ∥ all: [[], [7, 0]]⟩
+
+keep(kept: Kept, i: Int) → Kept ←
+  ⟨last: if i = 2 then high() else kept.last ∥ all: seq.append(kept.all, [kept.last, picked(i, \"x\")])⟩
+
+decoded(b: Bytes) → String ← utf8Or(\"not text\", decodeUtf8(b))
+",
+        &["[\"é\",1]", "[\"\",2]", "[\"a\",3]", "[\"a\",0]", "[\"a\",4]"],
+    ),
     // Equal contents and capacities, however they were appended.
     (
         "builder-equality",

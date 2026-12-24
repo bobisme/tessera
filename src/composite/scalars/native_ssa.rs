@@ -109,6 +109,7 @@ enum Operation<'a> {
     Rows(rows::Operation<'a>),
     Value(values::Operation<'a>),
     Literal(&'a str),
+    BytesLiteral(&'a [u8]),
 }
 
 #[derive(Clone, Copy)]
@@ -498,11 +499,13 @@ impl Plan {
             ))),
             reason: None,
         };
+        // No step holds the bytes lane of `None` as an `Option Bytes` result.
         let with_bytes = host.is_some()
             || with_values
-                && self.slots.iter().any(|kind| {
-                    shape_of(kind).is_ok_and(|shape| shape.types().contains(&Type::BYTES))
-                });
+                && (result_types.contains(&Type::BYTES)
+                    || self.slots.iter().any(|kind| {
+                        shape_of(kind).is_ok_and(|shape| shape.types().contains(&Type::BYTES))
+                    }));
         let access = with_rows
             .then(|| {
                 rows::Access::new(
@@ -1477,6 +1480,9 @@ impl Plan {
             ScalarOp::Argument(index) => Operation::Argument(*index),
             ScalarOp::Constant(Scalar::Int(value), _) => Operation::Constant(Constant::I64(*value)),
             ScalarOp::Constant(Scalar::String(text), _) if with_rows => Operation::Literal(text),
+            ScalarOp::Constant(Scalar::Bytes(bytes), _) if with_rows => {
+                Operation::BytesLiteral(bytes)
+            }
             ScalarOp::Constant(Scalar::Rune(rune), _) if with_rows => {
                 Operation::Constant(Constant::I64(u32::from(*rune).into()))
             }
@@ -1558,7 +1564,9 @@ impl Plan {
             ScalarOp::Host(HostOp::Process(ProcessOp::PathFromNative), _) if aggregates => {
                 Operation::Alias
             }
-            ScalarOp::Unary(Unary::ToInt | Unary::ToI64) if matches!(source, Kind::Real | Kind::F32) => {
+            ScalarOp::Unary(Unary::ToInt | Unary::ToI64)
+                if matches!(source, Kind::Real | Kind::F32) =>
+            {
                 Operation::FloatToI64
             }
             ScalarOp::Unary(Unary::Sqrt) if matches!(source, Kind::Real | Kind::F32) => {

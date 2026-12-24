@@ -942,6 +942,44 @@ fn moved_view(owner: Type, view: Type, owned: ResultMode, early: bool) -> Fixtur
     f
 }
 
+/// Nobody frees constant bytes, so they cannot leave as an owner.
+#[test]
+fn constant_bytes_leave_only_as_a_constant() {
+    for op in [Op::EmptyBytes, Op::Bytes([0, 255].into())] {
+        for (mode, admitted) in [
+            (ResultMode::Constant, true),
+            (super::super::bytes::OWNED, false),
+        ] {
+            let mut f = Fixture::default();
+            let id = f.declare(
+                "entry",
+                vec![],
+                vec![Type::BYTES],
+                vec![],
+                vec![mode],
+                false,
+            );
+            f.module.functions[id.0].signature.effects = [Effect::Host].into();
+            let mut value = None;
+            f.module
+                .define(id, plain(), |b| {
+                    let entry = b.entry();
+                    let constant = one(b, entry, op.clone())?;
+                    value = Some(constant);
+                    end(b, entry, Terminator::Return(vec![constant]))
+                })
+                .unwrap();
+            let refused = f.verify().map(|_| ()).map_err(|error| error.kind);
+            let expected = if admitted {
+                Ok(())
+            } else {
+                Err(StorageProblem::EscapingView(value.unwrap()))
+            };
+            assert_eq!(refused, expected, "{op:?}");
+        }
+    }
+}
+
 /// A constant may meet a view at a join. The result is then a view of that
 /// owner, whichever edge comes first, and views of two owners have no result.
 #[test]
