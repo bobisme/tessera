@@ -1082,7 +1082,7 @@ fn helpers_and_transports_agree_on_results() {
     assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
 }
 
-/// The provider section of `ordered-values-v6`, written out by hand so that a
+/// The provider section of `ordered-values-v7`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -1097,15 +1097,20 @@ fn provider_payload_layout_is_frozen() {
         text(bytes, "{\"message\":\"");
         text(bytes, "\"}");
     }
-    let mut payload = vec![wire::STDOUT | wire::ARGS | wire::CLOCK]; // Package ceilings.
+    let mut payload = vec![wire::STDOUT | wire::ARGS | wire::CLOCKS]; // Package ceilings.
     payload.extend(1u32.to_le_bytes()); // One package with one key to read
     payload.extend(1u32.to_le_bytes());
     text(&mut payload, "data");
     payload.extend(2u32.to_le_bytes()); // and two to write.
     text(&mut payload, "state");
     text(&mut payload, "log");
-    for _ in 0..64 {
-        text(&mut payload, ""); // Preflight message and JSON per grant mask.
+    let needed = payload.len();
+    // The sites below need files, arguments and every clock, which one provider
+    // serves: eight sets, each with the message and JSON of preflight.
+    payload.push(wire::FILES | wire::ARGS | wire::CLOCKS);
+    for set in 0..8 {
+        text(&mut payload, &format!("set {set}"));
+        text(&mut payload, "{}");
     }
     payload.push(1);
     template(&mut payload, "entry");
@@ -1147,7 +1152,27 @@ fn provider_payload_layout_is_frozen() {
         text(&mut payload, check);
         text(&mut payload, "{}");
     }
-    let decoded = wire::Provider::decode(&payload, 8, 2).unwrap();
+    payload.push(32); // The monotonic clock at failure site zero.
+    payload.extend([0; 8]);
+    template(&mut payload, "instant");
+    for check in ["too late", "backwards"] {
+        text(&mut payload, check);
+        text(&mut payload, "{}");
+    }
+    payload.push(33); // A sleep at failure site one.
+    payload.extend(1u32.to_le_bytes());
+    payload.extend(0u32.to_le_bytes());
+    template(&mut payload, "sleep");
+    text(&mut payload, "negative");
+    text(&mut payload, "{}");
+    payload.push(34); // A sleep until an instant at failure site zero.
+    payload.extend([0; 8]);
+    template(&mut payload, "until");
+    for check in ["too late", "backwards"] {
+        text(&mut payload, check);
+        text(&mut payload, "{}");
+    }
+    let decoded = wire::Provider::decode(&payload, 11, 2).unwrap();
     let [package] = &decoded.packages[..] else {
         panic!("one package");
     };
@@ -1159,8 +1184,25 @@ fn provider_payload_layout_is_frozen() {
         "fs.replace_atomic",
         "cli.args",
         "time.wall",
+        "time.monotonic",
+        "time.timer",
     ];
     assert_eq!(decoded.effects(), effects);
+    // A grant that no site needs changes nothing, and each clock binds all.
+    for (grants, row) in [
+        (0, 0),
+        (wire::STDOUT | wire::STDERR, 0),
+        (wire::ARGS, 1),
+        (wire::FILES, 2),
+        (wire::WALL, 4),
+        (wire::MONOTONIC, 4),
+        (wire::TIMER | wire::STDOUT, 4),
+        (wire::TIMER | wire::FILES, 6),
+        (u8::MAX, 7),
+    ] {
+        let found = decoded.preflight[wire::launch(decoded.needed, grants)].0;
+        assert_eq!(found, format!("set {row}"), "{grants}");
+    }
     let sites: Vec<_> = decoded.sites.iter().flatten().collect();
     assert_eq!((sites[0].op, sites[0].last_use), (wire::Op::StreamFile, 2));
     assert_eq!((sites[1].op, sites[1].failure), (wire::Op::Args, 1));
@@ -1168,10 +1210,19 @@ fn provider_payload_layout_is_frozen() {
     assert_eq!(sites[4].op, wire::Op::PathFromText);
     assert_eq!(sites[5].op, wire::Op::ReplaceFileAtomic);
     let paths: Vec<_> = sites.iter().map(|site| site.path).collect();
-    assert_eq!(paths, [true, false, false, false, false, true, false]);
+    assert_eq!(paths[..7], [true, false, false, false, false, true, false]);
+    assert_eq!(paths[7..], [false; 3]);
     assert_eq!(sites[6].op, wire::Op::CountWords);
     let checks: Vec<_> = sites[6].checks.iter().map(|check| check.0).collect();
     assert_eq!(checks, ["bad limits", "consumed"]);
+    let times = [
+        wire::Op::MonotonicNow,
+        wire::Op::Sleep,
+        wire::Op::SleepUntil,
+    ];
+    assert_eq!([sites[7].op, sites[8].op, sites[9].op], times);
+    assert_eq!(sites[8].checks[0].0, "negative");
+    assert_eq!(sites[9].checks[1].0, "backwards");
     let wire::EntryError::Io(entry_error) = decoded.entry_error else {
         panic!("missing entry template");
     };
@@ -1183,18 +1234,24 @@ fn provider_payload_layout_is_frozen() {
         )
     );
     // Truncation, trailing bytes and unknown failure sites are refused.
-    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 8, 2).is_none());
-    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 8, 2).is_none());
-    assert!(wire::Provider::decode(&payload, 8, 1).is_none());
+    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 11, 2).is_none());
+    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 11, 2).is_none());
+    assert!(wire::Provider::decode(&payload, 11, 1).is_none());
     // A name is a String or a Path.
     let mut other = payload.clone();
     other[path] = 2;
-    assert!(wire::Provider::decode(&other, 8, 2).is_none());
+    assert!(wire::Provider::decode(&other, 11, 2).is_none());
+    // The table belongs to exactly the sites that follow.
+    for grant in [wire::STDOUT, wire::ARGS, wire::TIMER] {
+        let mut other = payload.clone();
+        other[needed] ^= grant;
+        assert!(wire::Provider::decode(&other, 11, 2).is_none());
+    }
     // Files have exact keys, not a ceiling here.
-    for ceiling in [wire::FILES, 32] {
+    for ceiling in [wire::FILES, 128] {
         let mut other = payload.clone();
         other[0] |= ceiling;
-        assert!(wire::Provider::decode(&other, 8, 2).is_none());
+        assert!(wire::Provider::decode(&other, 11, 2).is_none());
     }
 
     let mut bytes = outer::PROVIDER_MAGIC.to_vec();
@@ -1305,6 +1362,41 @@ fn a_ticket_or_channel_never_enters_a_shared_body() {
     }
 }
 
+/// Loops that run as one are followed by the separate ones, which find the
+/// first failure. A sleep in or between them keeps them apart.
+#[test]
+fn a_sleep_keeps_two_loops_apart() {
+    let loops = |[first, between, second]: [&str; 3]| {
+        let text = format!(
+            "use std.time (nanoseconds, sleep)\n\nmain(xs, n) : Seq Int × Int → Int ←\n  d ← nanoseconds(n)\n  _ ← sleep(d)\n  ys ← map(x ↦ one(x, d), xs)\n  _ ← {between}\n  fold((t, y) ↦ two(t, y, d), 0, ys)\n\none(x, d) ←\n  _ ← {first}\n  x × 3\n\ntwo(t, y, d) ←\n  _ ← {second}\n  t + y\n"
+        );
+        let (_dir, linked) = source(&text);
+        let ordered = linked.ordered_plan().unwrap().unwrap();
+        let count = ordered.lower_effects(false, |verified, _| {
+            let module = verified.ssa();
+            let functions = module.functions.iter();
+            let bodies = functions.filter_map(|function| function.body.as_ref());
+            // Jumps back to a block that is already placed.
+            let back = |block: (usize, &crate::native_ssa::Block)| {
+                let targets = block.1.exit.as_ref().unwrap().term.successors();
+                targets
+                    .filter(|target| target.1 as usize <= block.0)
+                    .count()
+            };
+            bodies
+                .flat_map(|body| body.blocks.iter().enumerate().map(back))
+                .sum::<usize>()
+        });
+        count.unwrap_or_else(|refusal| panic!("{first} {between} {second}: {refusal}"))
+    };
+    let (quiet, sleep) = ("1", "sleep(d)");
+    let apart = loops([quiet, sleep, quiet]);
+    assert_eq!(loops([sleep, quiet, quiet]), apart);
+    assert_eq!(loops([quiet, quiet, sleep]), apart);
+    // Without one they join, and are written twice.
+    assert!(loops([quiet; 3]) > apart);
+}
+
 /// The order of effects and the turns of tasks stay as they are written, so a
 /// body that can do something else than compute is not shared.
 #[test]
@@ -1321,9 +1413,15 @@ fn a_body_with_an_effect_or_a_turn_is_not_shared() {
     // It computes only, and its failures have sites like any other step.
     let ids = "_ ← discard(runeIds(\"0123\", f\"{x}\"))";
     assert_eq!(shared(ids), 1);
+    // So does arithmetic on durations.
+    let pause = "_ ← time.asNanoseconds(time.addDuration(time.seconds(x), time.milliseconds(n)))";
+    assert_eq!(shared(pause), 1);
     for extra in [
         "_ ← io.printOrFail(\"x\")",
         "_ ← time.wallNow()",
+        "_ ← time.monotonicNow()",
+        "_ ← time.sleep(time.nanoseconds(x))",
+        "_ ← time.sleepUntil(time.after(time.monotonicNow(), time.nanoseconds(x)))",
         "_ ← task.yield()",
         "_ ← fs.readText(\"x\")",
         "_ ← fs.replaceFileAtomic(\"x\", encodeUtf8(\"y\"))",

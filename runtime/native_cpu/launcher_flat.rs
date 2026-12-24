@@ -878,7 +878,10 @@ fn admit(kind: Kind, value: &Value, args: &mut Vec<u64>, spans: &mut Inputs) -> 
                 "{name} must be constructed inside a Tessera program"
             ));
         }
-        Kind::Timestamp => args.push(value.as_i64().ok_or_else(expected)? as u64),
+        Kind::Timestamp | Kind::Duration => {
+            args.push(value.as_i64().ok_or_else(expected)? as u64);
+        }
+        Kind::Instant => return Err("instants cannot be supplied as external arguments".into()),
         Kind::Rows(container, key, item) => {
             let block = admit_rows(container, key, item, value).ok_or_else(expected)??;
             args.extend(block.handle());
@@ -1002,7 +1005,7 @@ fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
         Kind::Key => keys::print(text_bytes(BytesOwner::admit(result)?.0)),
         Kind::Rune => format_rune(result[0]),
         Kind::Utf8Error => Some(format_utf8_error(result[0])),
-        Kind::Timestamp => Some(format_timestamp(result[0])),
+        Kind::Timestamp | Kind::Duration | Kind::Instant => Some(format_time(kind, result[0])),
         Kind::Rows(container, key, value) => {
             let block = rows_owner(container, key, value, result)?;
             format_rows(container, key, value, block.rows())
@@ -1091,8 +1094,11 @@ fn format_utf8_error(offset: u64) -> String {
     format!("Utf8Error(byteOffset: {offset})")
 }
 
-fn format_timestamp(nanos: u64) -> String {
-    format!("Timestamp({}ns)", nanos as i64)
+fn format_time(kind: Kind, nanos: u64) -> String {
+    match kind {
+        Kind::Instant => "Instant".into(),
+        kind => format!("{}({}ns)", kind.stock_name(), nanos as i64),
+    }
 }
 
 fn format_cell(rows: Rows<'_>, row: usize, at: usize, field: RowField) -> Option<String> {
@@ -1158,7 +1164,9 @@ impl Leaf {
             (Self::Word(word), Kind::Scalar(kind)) => format_result(kind, *word),
             (Self::Word(word), Kind::Rune) => format_rune(*word),
             (Self::Word(word), Kind::Utf8Error) => Some(format_utf8_error(*word)),
-            (Self::Word(word), Kind::Timestamp) => Some(format_timestamp(*word)),
+            (Self::Word(word), Kind::Timestamp | Kind::Duration | Kind::Instant) => {
+                Some(format_time(kind, *word))
+            }
             (Self::Text(words), Kind::STRING) => format_text(*words),
             (Self::Text(words), Kind::Bytes) => Some(format!("{:?}", text_bytes(*words))),
             (Self::Text(words), Kind::Key) => keys::print(text_bytes(*words)),

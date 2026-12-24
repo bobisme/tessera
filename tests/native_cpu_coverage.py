@@ -54,6 +54,11 @@ def provider_grants(row):
     if effects == ["io.stdout", "time.wall"]:
         return args == ["--stdout", "--clock-wall"] or (
             args == ["--stdout"] and row["expected"] == "missing_provider")
+    if effects == ["io.stdout", "time.monotonic", "time.timer"]:
+        # Either clock binds the other, whose calls are then denied.
+        return args == ["--stdout", "--clock-monotonic", "--timer"] or (
+            args == ["--stdout", "--clock-monotonic"] and row["expected"] == "host_operation"
+            or args == ["--stdout"] and row["expected"] == "missing_provider")
     if effects == ["io.stdout", "fs.read", "cli.args"]:
         # The program's own words come last, after `--`.
         if args.count("--args") != 1 or args[args.index("--args") + 1:][:1] != ["--"]:

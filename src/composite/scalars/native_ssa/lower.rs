@@ -3,7 +3,8 @@ use super::aggregate_calls::Call;
 use super::aggregate_publish;
 use super::shared::Calls;
 use super::{
-    BinaryOp, Block, Operation, Plan, Prepared, extents::Check, sequence, text, uses::Point,
+    BinaryOp, Block, Nanoseconds, Operation, Plan, Prepared, extents::Check, sequence, text,
+    uses::Point,
 };
 use crate::native_ssa::builder::Builder;
 use crate::native_ssa::snapshot::Collectors;
@@ -677,6 +678,15 @@ impl<'a> Lowering<'a> {
                     }),
                 )?;
                 checked(builder, block, Math::Sub, [zero, self.value(source)], step)
+            }
+            Operation::Nanoseconds(op, rhs) => {
+                let rhs = match rhs {
+                    Nanoseconds::Slot(slot) => self.value(slot),
+                    Nanoseconds::Unit(unit) => {
+                        emit(builder, *block, Op::Const(Constant::I64(unit)))?
+                    }
+                };
+                checked(builder, block, op, [self.value(source), rhs], step)
             }
             Operation::Binary {
                 rhs,

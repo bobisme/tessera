@@ -33,12 +33,16 @@ use std::{
     path::Path,
     rc::Rc,
     slice,
+    time::Duration,
 };
 
+#[path = "../../src/modules/monotonic_clock.rs"]
+mod monotonic_clock;
 #[path = "task_stacks_v1.rs"]
 mod tasks;
 #[path = "../../src/modules/wall_clock.rs"]
 mod wall_clock;
+use monotonic_clock::MonotonicClock;
 use tasks::{Runtime, Stop, Tasks};
 
 type Rejected = Rejection<'static>;
@@ -50,7 +54,7 @@ unsafe extern "C" {
 /// Authority named on the command line. Nothing is bound by default.
 #[derive(Default)]
 pub(super) struct Grants<'a> {
-    /// The bindings that one flag grants: the streams and the clock.
+    /// What one flag grants: the streams and the clocks.
     pub(super) flags: u8,
     root: Option<&'a OsStr>,
     reads: BTreeSet<&'a OsStr>,
@@ -366,6 +370,7 @@ struct Bindings {
     reads: BTreeSet<Box<OsStr>>,
     writes: BTreeSet<Box<OsStr>>,
     args: Option<Vec<Box<OsStr>>>,
+    clock: MonotonicClock,
 }
 
 #[derive(Clone, Copy)]
@@ -456,18 +461,16 @@ impl Bindings {
         Ok(ManuallyDrop::new(block).handle())
     }
 
-    /// The clock's nanoseconds since 1970, unless they are outside `i64`.
-    fn wall_now(&self, allowed: u8) -> Result<Option<i64>, IoError> {
-        if self.flags & allowed & wire::CLOCK == 0 {
+    /// Check that the launch and every package grant what one flag names.
+    fn granted(&self, allowed: u8, grant: u8) -> Result<(), IoError> {
+        if self.flags & allowed & grant == 0 {
             return Err(IoError::Denied);
         }
-        Ok(wall_clock::unix_nanos())
+        Ok(())
     }
 
     fn print(&mut self, allowed: u8, channel: u8, text: &str) -> Result<(), IoError> {
-        if self.flags & allowed & channel == 0 {
-            return Err(IoError::Denied);
-        }
+        self.granted(allowed, channel)?;
         if channel == wire::STDOUT {
             stdio::write_line(&mut io::stdout().lock(), text)
         } else {
@@ -589,7 +592,7 @@ impl Invocation {
         let bound = grants.flags
             | if root.is_some() { wire::FILES } else { 0 }
             | if grants.args.is_some() { wire::ARGS } else { 0 };
-        let (message, json) = metadata.preflight[usize::from(bound)];
+        let (message, json) = metadata.preflight[wire::launch(metadata.needed, bound)];
         if !json.is_empty() {
             return Err(Rejection::Static { message, json });
         }
@@ -610,6 +613,7 @@ impl Invocation {
                 reads: grants.reads.iter().map(|&key| key.into()).collect(),
                 writes: grants.writes.iter().map(|&key| key.into()).collect(),
                 args: args.map(|args| args.iter().map(|&word| word.into()).collect()),
+                clock: MonotonicClock::default(),
             },
             scopes: Vec::new(),
             errors: Errors::new(),
@@ -850,9 +854,13 @@ impl Invocation {
             && !tasks.allows(effect, &metadata.capabilities)
         {
             return Err(match current.op {
-                Op::PrintOrFail | Op::ReadBytes | Op::ReadText | Op::WallNow => {
-                    host_abort(IoError::Denied)
-                }
+                Op::PrintOrFail
+                | Op::ReadBytes
+                | Op::ReadText
+                | Op::WallNow
+                | Op::MonotonicNow
+                | Op::Sleep
+                | Op::SleepUntil => host_abort(IoError::Denied),
                 _ => host_error(IoError::Denied),
             });
         }
@@ -894,10 +902,30 @@ impl Invocation {
                 .arguments(metadata.allowed)
                 .map(Success::Value)
                 .map_err(host_error),
-            (Op::WallNow, CONTROL) => {
-                let now = host.wall_now(metadata.allowed).map_err(host_abort)?;
-                let now = now.ok_or_else(|| check(current, 0))?;
-                Ok(Success::Word(now as u64))
+            (op @ (Op::WallNow | Op::MonotonicNow | Op::Sleep | Op::SleepUntil), CONTROL) => {
+                host.granted(metadata.allowed, op.binding())
+                    .map_err(host_abort)?;
+                // The time to wait, or until when. The others pass zero.
+                let time = unsafe { args.add(1).read() } as i64;
+                let word = match op {
+                    Op::WallNow => wall_clock::unix_nanos().ok_or_else(|| check(current, 0))?,
+                    Op::Sleep => {
+                        let delay = u64::try_from(time).map_err(|_| check(current, 0))?;
+                        std::thread::sleep(Duration::from_nanos(delay));
+                        0
+                    }
+                    Op::SleepUntil => {
+                        let wait = |left| {
+                            std::thread::sleep(left);
+                            true
+                        };
+                        (host.clock.sleep_until(time, wait))
+                            .map(|()| 0)
+                            .map_err(|fault| check(current, fault as usize))?
+                    }
+                    _ => (host.clock.now()).map_err(|fault| check(current, fault as usize))?,
+                };
+                Ok(Success::Word(word as u64))
             }
             (Op::Decode, DECODE) => {
                 let text = unsafe { read_text(args) }.ok_or_else(invalid)?;

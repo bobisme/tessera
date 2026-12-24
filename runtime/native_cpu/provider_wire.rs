@@ -3,20 +3,50 @@
 use super::wire::Cursor;
 use std::fmt;
 
-/// Launcher bindings. Package ceilings cover exact file keys separately, and
+/// What a launch grants. Package ceilings cover exact file keys separately, and
 /// the others here.
 pub(crate) const STDOUT: u8 = 1;
 pub(crate) const STDERR: u8 = 2;
 pub(crate) const ARGS: u8 = 4;
 pub(crate) const FILES: u8 = 8;
-pub(crate) const CLOCK: u8 = 16;
-pub(crate) const BINDINGS: usize = 32;
+pub(crate) const WALL: u8 = 16;
+pub(crate) const MONOTONIC: u8 = 32;
+pub(crate) const TIMER: u8 = 64;
+/// One provider serves every clock, so a grant of one binds all of them. The
+/// others then fail when they are called, as they do in `tessera run`.
+pub(crate) const CLOCKS: u8 = WALL | MONOTONIC | TIMER;
+/// What a launch binds independently.
+const PROVIDERS: [u8; 5] = [STDOUT, STDERR, ARGS, FILES, CLOCKS];
+
+fn providers(needed: u8) -> impl Iterator<Item = u8> {
+    PROVIDERS.into_iter().filter(move |all| needed & all != 0)
+}
+
+/// Every set of the providers that a program needs, in the order of its
+/// preflight table. No other provider changes what preflight reports.
+pub(crate) fn launches(needed: u8) -> impl Iterator<Item = u8> {
+    (0..1usize << providers(needed).count()).map(move |set| {
+        let bound = providers(needed).enumerate();
+        bound
+            .filter(|(at, _)| set >> at & 1 != 0)
+            .fold(0, |all, (_, provider)| all | provider)
+    })
+}
+
+/// The row of that table for a launch with these grants.
+pub(crate) fn launch(needed: u8, grants: u8) -> usize {
+    providers(needed)
+        .enumerate()
+        .map(|(at, all)| usize::from(grants & all != 0) << at)
+        .sum()
+}
 
 /// A provider launcher that takes general values at the entry and owns byte
 /// and argument storage. Each operation on a named file says whether the name
 /// is a Path. Package ceilings list the keys to write after the keys to read.
-/// No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v6";
+/// The preflight table has a row for each set of providers that the program
+/// needs. No earlier provider payload is decoded.
+pub(crate) const FEATURE: &str = "ordered-values-v7";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -119,6 +149,9 @@ pub(crate) enum Op {
     PathFromText,
     ReplaceFileAtomic,
     CountWords,
+    MonotonicNow,
+    Sleep,
+    SleepUntil,
 }
 
 /// The class of a static check of a task operation.
@@ -271,6 +304,9 @@ impl Op {
             PathFromText,
             ReplaceFileAtomic,
             CountWords,
+            MonotonicNow,
+            Sleep,
+            SleepUntil,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -284,8 +320,9 @@ impl Op {
 
     /// Whether this is one provider call that leaves nothing open. Only these
     /// may appear in a program with tasks: a task cannot wait while it holds a
-    /// file, and stream handles have one last use in the whole program. The
-    /// wall clock is one such call, but no program with tasks may read it yet.
+    /// file, and stream handles have one last use in the whole program. A
+    /// reading of a clock is one such call, but no program with tasks may make
+    /// it yet. A sleep must let other tasks run, so it is not.
     pub(crate) fn single_call(self) -> bool {
         matches!(
             self,
@@ -317,7 +354,7 @@ impl Op {
         )
     }
 
-    /// The binding this operation needs, if it can dispatch an effect.
+    /// The grant this operation needs, if it can dispatch an effect.
     pub(crate) fn binding(self) -> u8 {
         match self {
             Self::PrintOrFail | Self::Print => STDOUT,
@@ -331,7 +368,9 @@ impl Op {
             | Self::StreamFile
             | Self::ReplaceFileAtomic => FILES,
             Self::Args => ARGS,
-            Self::WallNow => CLOCK,
+            Self::WallNow => WALL,
+            Self::MonotonicNow => MONOTONIC,
+            Self::Sleep | Self::SleepUntil => TIMER,
             _ => 0,
         }
     }
@@ -346,6 +385,8 @@ impl Op {
             Self::ReplaceFileAtomic => "fs.replace_atomic",
             Self::Args => "cli.args",
             Self::WallNow => "time.wall",
+            Self::MonotonicNow => "time.monotonic",
+            Self::Sleep | Self::SleepUntil => "time.timer",
             _ => return None,
         })
     }
@@ -365,6 +406,9 @@ impl Op {
             | Self::Args
             | Self::Decode
             | Self::WallNow
+            | Self::MonotonicNow
+            | Self::Sleep
+            | Self::SleepUntil
             | Self::CountWords => &[""],
             Self::WithFile => &["acquire", "join", "release"],
             Self::StreamFile => &["acquire", "read", "join", "release"],
@@ -375,9 +419,15 @@ impl Op {
     /// Number of static argument or move diagnostics in `Site::checks`.
     pub(crate) fn checks(self) -> usize {
         match self {
-            Self::ReadUpTo | Self::StreamFile | Self::CancelStream | Self::WallNow => 1,
+            Self::ReadUpTo
+            | Self::StreamFile
+            | Self::CancelStream
+            | Self::WallNow
+            | Self::Sleep => 1,
             // The bound or the limits, then the consumed stream.
             Self::TakeUpTo | Self::CountWords => 2,
+            // In the order of `monotonic_clock::Fault`.
+            Self::MonotonicNow | Self::SleepUntil => 2,
             _ => self.task_checks().len(),
         }
     }
@@ -422,6 +472,9 @@ pub(crate) struct Provider<'a> {
     pub(crate) allowed: u8,
     /// The file keys of every reachable package ceiling.
     pub(crate) packages: Vec<Keys<'a>>,
+    /// The grants that some site needs.
+    pub(crate) needed: u8,
+    /// What preflight reports, by [`launch`].
     pub(crate) preflight: Vec<Diagnostic<'a>>,
     pub(crate) entry_error: EntryError<'a>,
     pub(crate) sites: Vec<Option<Site<'a>>>,
@@ -454,6 +507,8 @@ impl<'a> Provider<'a> {
             "fs.replace_atomic",
             "cli.args",
             "time.wall",
+            "time.monotonic",
+            "time.timer",
         ]
         .into_iter()
         .filter(|&name| {
@@ -466,7 +521,7 @@ impl<'a> Provider<'a> {
     pub(crate) fn decode(bytes: &'a [u8], slots: usize, failure_sites: usize) -> Option<Self> {
         let mut cursor = Cursor(bytes);
         let allowed = cursor.byte()?;
-        if allowed & !(STDOUT | STDERR | ARGS | CLOCK) != 0 {
+        if allowed & !(STDOUT | STDERR | ARGS | CLOCKS) != 0 {
             return None;
         }
         let mut packages = Vec::new();
@@ -485,7 +540,8 @@ impl<'a> Provider<'a> {
             });
         }
         let mut preflight = Vec::new();
-        for _ in 0..BINDINGS {
+        let needed = cursor.byte()?;
+        for _ in launches(needed) {
             preflight.push(diagnostic(&mut cursor)?);
         }
         let entry_error = match cursor.byte()? {
@@ -536,6 +592,10 @@ impl<'a> Provider<'a> {
                 no_room: None,
             }));
         }
+        let present = sites.iter().flatten();
+        if needed != present.fold(0, |all, site: &Site<'_>| all | site.op.binding()) {
+            return None;
+        }
         let mut capabilities = Vec::new();
         let mut present = sites.iter().flatten();
         if present.any(|site: &Site<'_>| site.op.starts_tasks()) {
@@ -554,6 +614,7 @@ impl<'a> Provider<'a> {
         cursor.0.is_empty().then_some(Self {
             allowed,
             packages,
+            needed,
             preflight,
             entry_error,
             sites,

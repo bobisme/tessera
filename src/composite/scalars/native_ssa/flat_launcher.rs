@@ -246,6 +246,8 @@ fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
         Kind::IoError => WireKind::IoError,
         Kind::Utf8Error => WireKind::Utf8Error,
         Kind::Timestamp => WireKind::Timestamp,
+        Kind::Duration => WireKind::Duration,
+        Kind::Instant => WireKind::Instant,
         kind => WireKind::Scalar(crate::native_ssa::launcher::tag(
             plain_type(kind).ok_or_else(|| {
                 unsupported(

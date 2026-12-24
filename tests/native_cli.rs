@@ -25,6 +25,8 @@ mod flat;
 mod json;
 #[path = "native_cli/llvm_helper.rs"]
 mod llvm_helper;
+#[path = "native_cli/monotonic.rs"]
+mod monotonic;
 #[path = "native_cli/moves.rs"]
 mod moves;
 #[path = "native_cli/nested.rs"]
@@ -555,6 +557,10 @@ on_each_backend! {
     timestamps,
     wall_clock,
     clock_refusals,
+    monotonic_clock,
+    monotonic_reports,
+    clock_grants,
+    durations,
     timestamp_tasks,
     byte_builders,
     json_documents,
@@ -1183,6 +1189,36 @@ fn timestamps(packaged: &Packaged, backend: &str, path: &Path) {
 fn wall_clock(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     time::verify_clock(packaged.root(), backend, path, &build);
+}
+
+fn monotonic_clock(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    monotonic::verify_packaged(packaged.root(), backend, path, &build);
+}
+
+fn monotonic_reports(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    monotonic::verify_reports(packaged.root(), backend, path, &build);
+}
+
+fn clock_grants(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    monotonic::verify_grants(packaged.root(), backend, path, &build);
+}
+
+fn durations(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    monotonic::verify_values(packaged.root(), backend, path, &build);
+}
+
+/// Stock builds against the same expectations as the packaged ones.
+#[test]
+fn stock_clocks() {
+    let root = tempfile::tempdir().unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    monotonic::verify_stock(root.path(), Path::new(&path));
 }
 
 fn clock_refusals(packaged: &Packaged, backend: &str, path: &Path) {

@@ -1,0 +1,13 @@
+use std.io (printOrFail)
+use std.time (after, milliseconds, monotonicNow, reached, since, sleep, sleepUntil)
+
+# The result never depends on the time: a sleep ends no earlier than asked.
+main(n) : Int → ⟨slept: Bool ∥ met: Bool ∥ asked: Duration⟩ ←
+  _ ← printOrFail("before")
+  start ← monotonicNow()
+  _ ← sleep(milliseconds(n))
+  _ ← printOrFail("after")
+  end ← after(start, milliseconds(n + 1))
+  _ ← sleepUntil(end)
+  now ← monotonicNow()
+  ⟨slept: reached(now, after(start, milliseconds(n))) ∥ met: reached(now, end) ∥ asked: milliseconds(n)⟩

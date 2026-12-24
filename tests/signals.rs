@@ -51,11 +51,17 @@ busy(name) : String → Int ←
   _ ← print(f"{name} works")
   iterate(n ↦ remainder(n * n + 1, 1000003), 100000000000, 1)
 
+until(name) : String → Int ←
+  _ ← print(f"{name} works")
+  _ ← clock.sleepUntil(clock.after(clock.monotonicNow(), clock.seconds(9)))
+  1
+
 main(case) : Int → Int ←
   if case = 0 then busy("nothing")
   else if case = 1 then hold("a", ())
   else if case = 2 then task.bracket("outer", sides, undo(20))
   else if case = 3 then task.bracket("slow", work(9000), undo(9000))
+  else if case = 5 then task.bracket("until", until, undo(20))
   else task.bracket("short", work(300), undo(20))
 "#;
 
@@ -83,7 +89,7 @@ impl Drop for Running {
 impl Running {
     fn new(command: &mut Command, input: &str) -> Self {
         let mut child = command
-            .args(["--stdout", "--timer"])
+            .args(["--stdout", "--timer", "--clock-monotonic"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -167,6 +173,12 @@ fn check_signals(command: impl Fn() -> Command) {
         assert_eq!(text.matches(&format!("{name} released")).count(), 1);
     }
     assert!(text.ends_with(" / outer cancelled / outer released"));
+
+    // A signal also ends a wait for a deadline.
+    let program = start("5", "until works");
+    program.send(libc::SIGTERM);
+    let released = "until works / until cancelled / until released";
+    assert_eq!(program.end(), ended(released, libc::SIGTERM));
 
     // Another signal later does not wait for the release.
     let mut program = start("3", "slow works");

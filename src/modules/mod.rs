@@ -97,10 +97,11 @@ pub(crate) use provider::{
     provider_grant_denied,
 };
 mod time;
-pub(crate) use time::OVERFLOW as TIME_OVERFLOW;
 pub use time::VirtualClock;
+pub(crate) use time::{NEGATIVE_SLEEP, OVERFLOW as TIME_OVERFLOW, REGRESSED as CLOCK_REGRESSED};
 pub(crate) mod time_values;
 pub use time_values::{ClockDomain, Duration, Instant, Timestamp};
+mod monotonic_clock;
 mod resolve;
 mod stdlib;
 mod wall_clock;

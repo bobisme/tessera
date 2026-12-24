@@ -1,5 +1,8 @@
 //! Signed time values and explicitly bound clock implementations.
-use super::{ClockDomain, Duration, Instant, Timestamp};
+use super::{
+    ClockDomain, Duration, Instant, Timestamp,
+    monotonic_clock::{Fault, MonotonicClock},
+};
 use crate::{ExecutionFailure, FailureClass, modules::stop};
 use std::time;
 
@@ -27,7 +30,7 @@ impl Duration {
     }
 
     pub(super) fn for_sleep(self) -> Result<time::Duration, ExecutionFailure> {
-        let nanos = u64::try_from(self.0).map_err(|_| invalid("sleep duration is negative"))?;
+        let nanos = u64::try_from(self.0).map_err(|_| invalid(NEGATIVE_SLEEP))?;
         Ok(time::Duration::from_nanos(nanos))
     }
 }
@@ -133,8 +136,10 @@ fn civil_date(mut days: i64) -> (i64, usize, i64) {
     unreachable!("day is within the selected year")
 }
 
-/// Also reported by the packaged launcher.
+// The packaged launcher also reports these.
 pub(crate) const OVERFLOW: &str = "signed time nanoseconds overflow";
+pub(crate) const NEGATIVE_SLEEP: &str = "sleep duration is negative";
+pub(crate) const REGRESSED: &str = "system monotonic clock regressed";
 
 fn overflow() -> ExecutionFailure {
     ExecutionFailure {
@@ -150,32 +155,25 @@ fn invalid(message: &str) -> ExecutionFailure {
     }
 }
 
-fn nanos(value: time::Duration) -> i128 {
-    // The maximum std Duration fits in i128 nanoseconds.
-    i128::from(value.as_secs()) * i128::from(SECOND) + i128::from(value.subsec_nanos())
+fn clock_failure(fault: Fault) -> ExecutionFailure {
+    match fault {
+        Fault::Overflow => overflow(),
+        Fault::Regressed => {
+            ExecutionFailure::new(FailureClass::HostAbort, "time.monotonic", REGRESSED)
+        }
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct SystemClock {
     domain: ClockDomain,
-    origin: Option<time::Instant>,
-    last: Option<time::Instant>,
+    clock: MonotonicClock,
 }
 
 impl SystemClock {
     pub(crate) fn monotonic_now(&mut self) -> Result<Instant, ExecutionFailure> {
-        let now = time::Instant::now();
-        if self.last.is_some_and(|last| now < last) {
-            return Err(ExecutionFailure::new(
-                FailureClass::HostAbort,
-                "time.monotonic",
-                "system monotonic clock regressed",
-            ));
-        }
-        let origin = *self.origin.get_or_insert(now);
-        let elapsed = i64::try_from(nanos(now.duration_since(origin))).map_err(|_| overflow())?;
-        self.last = Some(now);
-        Ok(self.domain.instant(elapsed))
+        let now = self.clock.now().map_err(clock_failure)?;
+        Ok(self.domain.instant(now))
     }
 
     pub(crate) fn wall_now() -> Result<Timestamp, ExecutionFailure> {
@@ -187,14 +185,14 @@ impl SystemClock {
     /// Return early only if a signal ends the wait.
     pub(crate) fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ExecutionFailure> {
         let target = self.domain.ticks(deadline)?;
-        loop {
-            let now = self.monotonic_now()?.nanos;
-            if now >= target || stop::interrupted() {
-                return Ok(());
+        let wait = |left| {
+            let goes_on = !stop::interrupted();
+            if goes_on {
+                stop::sleep(left);
             }
-            let delay = target.checked_sub(now).map(Duration).ok_or_else(overflow)?;
-            stop::sleep(delay.for_sleep()?);
-        }
+            goes_on
+        };
+        self.clock.sleep_until(target, wait).map_err(clock_failure)
     }
 }
 

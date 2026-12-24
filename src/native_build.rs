@@ -55,6 +55,7 @@ pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EX
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
 pub const BYTE_ROWS_FEATURE: &str = crate::native_ssa::launcher::flat::BYTE_ROWS_FEATURE;
 pub const TIMESTAMP_FEATURE: &str = crate::native_ssa::launcher::flat::TIMESTAMP_FEATURE;
+pub const DURATION_FEATURE: &str = crate::native_ssa::launcher::flat::DURATION_FEATURE;
 pub const EXTENT_FEATURE: &str = crate::native_ssa::launcher::flat::EXTENT_FEATURE;
 pub const ARRAY_FEATURE: &str = crate::native_ssa::launcher::flat::ARRAY_FEATURE;
 pub const SHAPE_FEATURE: &str = crate::native_ssa::launcher::flat::SHAPE_FEATURE;
@@ -334,6 +335,11 @@ fn build_entry(
                 launcher.uses_timestamps(),
                 TIMESTAMP_FEATURE,
                 "Timestamp arguments and results",
+            ),
+            (
+                launcher.uses_durations(),
+                DURATION_FEATURE,
+                "Duration and Instant at the entry",
             ),
             (
                 launcher.uses_named_extents(),

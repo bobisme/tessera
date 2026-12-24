@@ -56,9 +56,10 @@ pub(super) enum Action {
         limits: usize,
         failure: SiteId,
     },
-    /// A call without arguments whose payload is a word.
+    /// A call with at most one word whose payload is a word, or nothing.
     Ask {
         control: FunctionId,
+        word: Option<usize>,
         failure: SiteId,
     },
     /// The text form of a path that is made from a String.
@@ -372,9 +373,18 @@ impl<'a> EffectPlan<'a> {
                     failure: site(module)?,
                 }
             }
-            // Only the packaged provider reads a clock.
-            ScalarOp::Host(HostOp::Time(TimeOp::WallNow), _) if !self.metered => Action::Ask {
+            // Only the packaged provider has a clock.
+            ScalarOp::Host(
+                HostOp::Time(
+                    op @ (TimeOp::WallNow
+                    | TimeOp::MonotonicNow
+                    | TimeOp::Sleep
+                    | TimeOp::SleepUntil),
+                ),
+                _,
+            ) if !self.metered => Action::Ask {
                 control: Helper::Control.declare(module, contracts)?,
+                word: matches!(op, TimeOp::Sleep | TimeOp::SleepUntil).then_some(step.src),
                 failure: site(module)?,
             },
             ScalarOp::WithFile { .. } if text => Action::Open {

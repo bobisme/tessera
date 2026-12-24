@@ -52,6 +52,8 @@ pub const PACK_FEATURE: &str = "bytes-pack";
 pub const SHOW_FEATURE: &str = "value-text";
 /// Timestamp on either side of an entry.
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
+/// Duration on either side of an entry, and Instant in results.
+pub const DURATION_FEATURE: &str = "duration-values";
 /// Named extents of arguments, which the launcher compares and reports.
 pub const EXTENT_FEATURE: &str = "named-extents";
 /// Rank-one arrays in arguments whose elements are not Int.
@@ -94,6 +96,8 @@ const MASK: u8 = 31;
 const NAMED: u8 = 32;
 const ARRAY: u8 = 33;
 const KEY: u8 = 34;
+const DURATION: u8 = 35;
+const INSTANT: u8 = 36;
 const MAX_NODES: usize = 4096;
 const MAX_RANK: usize = 8;
 const MAX_DEPTH: usize = 80;
@@ -160,6 +164,10 @@ pub enum Kind {
     Utf8Error,
     /// Nanoseconds since the Unix epoch.
     Timestamp,
+    /// Signed nanoseconds.
+    Duration,
+    /// Nanoseconds of the monotonic clock, which are never shown.
+    Instant,
 }
 
 impl Kind {
@@ -179,6 +187,8 @@ impl Kind {
             Self::IoError => IO_ERROR,
             Self::Utf8Error => UTF8_ERROR,
             Self::Timestamp => TIMESTAMP,
+            Self::Duration => DURATION,
+            Self::Instant => INSTANT,
             Self::Rows(container, key, value) => {
                 ROWS | (container as u8) << 4 | value.map_or(0, |v| v as u8) << 2 | key as u8
             }
@@ -197,6 +207,8 @@ impl Kind {
             IO_ERROR => Self::IoError,
             UTF8_ERROR => Self::Utf8Error,
             TIMESTAMP => Self::Timestamp,
+            DURATION => Self::Duration,
+            INSTANT => Self::Instant,
             _ if tag & 0xc0 == ROWS => {
                 let key = RowField::decode(tag & 3)?;
                 let value = match tag >> 2 & 3 {
@@ -243,6 +255,8 @@ impl Kind {
             Self::IoError => "IOError",
             Self::Utf8Error => "Utf8Error",
             Self::Timestamp => "Timestamp",
+            Self::Duration => "Duration",
+            Self::Instant => "Instant",
         })
     }
 
@@ -275,7 +289,8 @@ impl Kind {
     pub fn words(self) -> usize {
         match self {
             Self::Scalar(kind) if !matches!(kind, wire::Kind::String) => 1,
-            Self::Rune | Self::IoError | Self::Utf8Error | Self::Timestamp => 1,
+            Self::Rune | Self::IoError | Self::Utf8Error => 1,
+            Self::Timestamp | Self::Duration | Self::Instant => 1,
             _ => 2,
         }
     }
@@ -1039,6 +1054,14 @@ impl<'a> Metadata<'a> {
         self.result == Output::Single(Kind::Timestamp)
             || (self.params.iter().chain(self.result.values()))
                 .any(|value| value.any(|value| *value == Value::Leaf(Kind::Timestamp)))
+    }
+
+    /// Whether a launcher without [`DURATION_FEATURE`] would reject it.
+    pub fn needs_durations(&self) -> bool {
+        matches!(self.result, Output::Single(Kind::Duration | Kind::Instant))
+            || (self.params.iter().chain(self.result.values())).any(|value| {
+                value.any(|value| matches!(value, Value::Leaf(Kind::Duration | Kind::Instant)))
+            })
     }
 
     /// Whether a launcher without [`EXTENT_FEATURE`] would reject it.

@@ -365,6 +365,10 @@ inverse. Each result is an independent owner with one allocation.
 The `timestamp-values` feature adds tag 19 for `Timestamp`, one word that holds
 signed nanoseconds since 1970, in arguments and results.
 
+The `duration-values` feature adds tag 35 for `Duration`, one word that holds
+signed nanoseconds, in arguments and results, and tag 36 for `Instant` in
+results. An instant prints without its time, and is refused as an argument.
+
 The `named-extents` feature adds layout tag 32: an Int vector in an argument
 and the name of its extent. The launcher compares the lengths of vectors that
 share a name before it decodes any argument, and names the lengths in messages.
@@ -583,7 +587,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v6` and carries
+`--native-effects`. The distribution advertises `ordered-values-v7` and carries
 the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
@@ -670,10 +674,19 @@ programs also use: nanoseconds as the system reports them, negative before
 Without the flag, a program that may read the clock fails before it reads its
 input. If the package does not grant `wall_clock`, the call itself is `Denied`.
 
-- `--clock-monotonic` and `--timer` are unknown flags here, because the launcher
-  has neither operation. `tessera run` accepts both.
-- A program that opens a task scope or group cannot read the clock.
-- `formatTimestamp`, durations, the monotonic clock and timers are refused.
+`--clock-monotonic` grants `monotonicNow`, and `--timer` grants `sleep` and
+`sleepUntil`. Both come from `src/modules/monotonic_clock.rs`, which the
+interpreter and stock programs also use. An `Instant` is the nanoseconds since
+the first reading, so a sleep until an instant reads the clock too, without its
+grant. A sleep blocks the process, and never ends early.
+
+- One provider serves all clocks, so any of the three flags binds every one. A
+  call without its own flag is then `Denied`, before its argument is checked.
+- A program that opens a task scope or group cannot read a clock or sleep.
+- `formatTimestamp` is refused.
+
+The payload holds what preflight reports for every set of providers that the
+program needs: one row for a program that needs none, and at most 32.
 
 An entry with effects uses the same general value profile as an entry without
 them. Variants, `Result`, `Option`, `String`, records, tuples and flat
@@ -705,8 +718,8 @@ source line.
 This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`,
 `streamFile`, `takeUpTo`, `countUtf8Words` and `cancelStream`, `cli.args` and `cli.decode`,
-`path.fromText` and `path.fromNative`, `replaceFileAtomic`, `wallNow`,
-`fromUnixNanoseconds` and `unixNanoseconds`. `writeText`, `rename`, `openFile`, stream transforms, other functions of
+`path.fromText` and `path.fromNative`, `replaceFileAtomic`, and `std.time`
+without `formatTimestamp`. `writeText`, `rename`, `openFile`, stream transforms, other functions of
 `std.path`, other host capabilities, fusion, snapshots and execution limits are
 refused. An entry that uses tasks
 admits fewer of these; see above. When the entry returns an error set

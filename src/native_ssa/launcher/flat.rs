@@ -14,11 +14,11 @@ use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
     ARRAY_FEATURE, BUILDER_FEATURE, BYTE_ROWS_FEATURE, BYTES_FEATURE, Case, Container,
-    EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE, FIND_FEATURE, FROM_RUNES_FEATURE, HOLE,
-    JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MAX_FIELDS, MOVES_FEATURE, NESTED_FEATURE, Output,
-    PACK_FEATURE, RANDOM_FEATURE, ROWS_GROW_FEATURE, RowField, SHA256_FEATURE, SHAPE_FEATURE,
-    SHOW_FEATURE, STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE,
-    TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor, fill,
+    DURATION_FEATURE, EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE, FIND_FEATURE,
+    FROM_RUNES_FEATURE, HOLE, JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MAX_FIELDS, MOVES_FEATURE,
+    NESTED_FEATURE, Output, PACK_FEATURE, RANDOM_FEATURE, ROWS_GROW_FEATURE, RowField,
+    SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE, STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE,
+    TEXT_FEATURE, TIMESTAMP_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor, fill,
 };
 
 pub(crate) fn admitted(
@@ -38,7 +38,8 @@ fn abi(kind: Kind) -> Type {
         Kind::Scalar(wire::Kind::F64) => Type::F64,
         Kind::Scalar(wire::Kind::Bool) => Type::BOOL,
         Kind::Scalar(wire::Kind::String) => Type::TEXT,
-        Kind::Rune | Kind::IoError | Kind::Utf8Error | Kind::Timestamp => Type::I64,
+        Kind::Rune | Kind::IoError | Kind::Utf8Error => Type::I64,
+        Kind::Timestamp | Kind::Duration | Kind::Instant => Type::I64,
         Kind::Bytes | Kind::Key => Type::BYTES,
         Kind::Rows(..) | Kind::Nested(_) => Type::ROWS,
         _ => sequence::BUFFER,
@@ -83,6 +84,11 @@ impl Launcher {
     pub(crate) fn uses_timestamps(&self) -> bool {
         self.flat_metadata()
             .is_some_and(|flat| flat.needs_timestamps())
+    }
+
+    pub(crate) fn uses_durations(&self) -> bool {
+        self.flat_metadata()
+            .is_some_and(|flat| flat.needs_durations())
     }
 
     pub(crate) fn uses_keys(&self) -> bool {

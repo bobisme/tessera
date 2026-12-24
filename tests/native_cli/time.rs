@@ -314,22 +314,12 @@ pub fn verify_clock(
         "{before} {nanos} {after}"
     );
 
-    // Clocks without packaged operations have no flag here. `tessera run`
-    // accepts both and answers `Denied`.
+    // The flag of another clock binds this one, but does not grant it.
     for flag in ["--clock-monotonic", "--timer"] {
         let [run, native] =
             runs(&source, &binary, &[flag]).map(|mut run| call(&mut run, tools, "[]"));
-        assert!(String::from_utf8_lossy(&run.stderr).contains("wallNow: Denied"));
-        let message = String::from_utf8(native.stderr).unwrap();
-        assert!(message.contains("native launcher expects"), "{message}");
-        assert!(
-            message.contains("[--clock-wall]") && native.stdout.is_empty(),
-            "{message}"
-        );
-        assert_eq!(
-            (native.status.code(), run.status.code()),
-            (Some(1), Some(1))
-        );
+        assert_eq!(String::from_utf8_lossy(&run.stderr), "wallNow: Denied\n");
+        assert_eq!(native, run);
     }
 
     // An open file closes after the clock fails, and the package limits the
@@ -389,8 +379,8 @@ body(file) ←
 /// Clock programs that packaged builds refuse, and what they report.
 pub fn verify_clock_refusals(root: &Path, backend: &str, build: &dyn Fn(&Path, &Path) -> Command) {
     const TASKS: &str =
-        "a packaged program that opens a task scope or group cannot read the wall clock";
-    const OTHER: &str = "standalone native effects support stdout, stderr, arguments, the wall clock, explicit file reads and atomic replacement";
+        "a packaged program that opens a task scope or group cannot read a clock or sleep";
+    const OTHER: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement";
     let refused = root.join(format!("{backend}-clock-refused"));
     let source = root.join("clock-refused.tes");
     let refuse = |body: &str, flags: &[&str], operation: &str, message: &str| {
@@ -435,26 +425,56 @@ main() : () → (Option Int, Int) ←
         "wallNow",
         TASKS,
     );
-    for (ty, body, operation) in [
-        (
-            "String",
-            "formatTimestamp(wallNow(), \"UTC\", \"fixed-offset-v1\")",
-            "formatTimestamp",
-        ),
-        (
-            "Bool",
-            "reached(monotonicNow(), monotonicNow())",
-            "monotonicNow",
-        ),
-        ("Unit", "sleep(nanoseconds(1))", "nanoseconds"),
-    ] {
-        let source = format!(
-            "use std.time (formatTimestamp, monotonicNow, nanoseconds, reached, sleep, wallNow)
-main() : () → {ty} ← {body}
+    // A sleep must let the other tasks run (bn-2lze). Until it does, a child, the
+    // owner of a scope, a group and the entry around them are all refused.
+    let tasks = |child: &str, owner: &str, entry: &str| {
+        format!(
+            "use std.task as task
+use std.time (after, monotonicNow, nanoseconds, reached, sleep, sleepUntil)
+child(unit) : Unit → Int ←
+  _ ← {child}
+  1
+run(unit) : Unit → Option Int ←
+  ticket ← task.spawn(child, [\"time.timer\", \"time.monotonic\"])
+  _ ← {owner}
+  task.join(ticket)
+main() : () → Option Int ←
+  _ ← {entry}
+  task.scope(run)
 "
-        );
-        refuse(&source, effects, operation, OTHER);
+        )
+    };
+    for (call, operation) in [
+        ("sleep(nanoseconds(1))", "sleep"),
+        ("reached(monotonicNow(), monotonicNow())", "monotonicNow"),
+    ] {
+        for place in 0..3 {
+            let mut at = ["task.yield()"; 3];
+            at[place] = call;
+            refuse(&tasks(at[0], at[1], at[2]), effects, operation, TASKS);
+        }
     }
+    refuse(
+        "use std.task as task
+use std.time (sleepUntil)
+wait(at, unit) : Instant × Unit → Unit ← sleepUntil(at)
+main() : () → Int ←
+  _ ← task.both(unit ↦ 1, unit ↦ 2, [])
+  3
+other(at) : Instant → Seq Unit ← task.mapConcurrent(2, x ↦ wait(at, ()), [1], [\"time.timer\"])
+",
+        &["--native-effects", "--only", "other"],
+        "sleepUntil",
+        TASKS,
+    );
+    refuse(
+        "use std.time (formatTimestamp, wallNow)
+main() : () → String ← formatTimestamp(wallNow(), \"UTC\", \"fixed-offset-v1\")
+",
+        effects,
+        "formatTimestamp",
+        OTHER,
+    );
     refuse(
         "use std.time (wallNow)\nmain() : () → Timestamp ← wallNow()\n",
         &[],

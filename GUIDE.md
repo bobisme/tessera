@@ -6105,11 +6105,9 @@ provider does not bind clocks.
 
 The interpreter runs every time operation. Stock Rust builds do too, in a
 program that has effects. Packaged native builds with `--native-effects` run
-`wallNow`, `fromUnixNanoseconds` and `unixNanoseconds`, outside programs that
-open a task scope. As with `tessera run`, a program that calls `wallNow` needs
-`--clock-wall` when it runs. One difference is known: packaged programs
-reject `--clock-monotonic` and `--timer` as unknown flags, because no packaged
-program has those operations yet, while `tessera run` accepts them.
+every time operation except `formatTimestamp`, with the same flags as
+`tessera run`. A packaged program that opens a task scope or group cannot read
+a clock or sleep yet.
 
 ## Bind scoped TCP and HTTP
 

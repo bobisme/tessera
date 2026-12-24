@@ -5,7 +5,7 @@ use super::{
 };
 use crate::composite::arrays::ArrayCall;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
-use crate::modules::{HostOp, Linked, ProcessOp, TimeOp};
+use crate::modules::{HostOp, Linked, ProcessOp, TIME_OVERFLOW, TimeOp};
 use crate::native_ssa::{
     Compare, Constant, FailureSite, FunctionId, Math, Metadata, Module, Origin, Signature, SiteId,
     Type, merges,
@@ -79,6 +79,8 @@ enum Operation<'a> {
         rhs: usize,
         op: BinaryOp,
     },
+    /// Checked arithmetic on nanoseconds, with a slot or with a unit.
+    Nanoseconds(Math, Nanoseconds),
     Select {
         arms: &'a [Block; 2],
         lazy: bool,
@@ -106,6 +108,12 @@ enum Operation<'a> {
     Rows(rows::Operation<'a>),
     Value(values::Operation<'a>),
     Literal(&'a str),
+}
+
+#[derive(Clone, Copy)]
+enum Nanoseconds {
+    Slot(usize),
+    Unit(i64),
 }
 
 #[derive(Clone, Copy)]
@@ -1510,11 +1518,41 @@ impl Plan {
             ScalarOp::Unary(Unary::ToF32) if source.integer() => Operation::I64ToF32,
             ScalarOp::Unary(Unary::ToF32) if *source == Kind::F32 => Operation::Alias,
             ScalarOp::Unary(Unary::ToInt) if source.integer() => Operation::Alias,
-            // A Timestamp is stored as its nanoseconds.
-            ScalarOp::Host(
-                HostOp::Time(TimeOp::FromUnixNanoseconds | TimeOp::UnixNanoseconds),
-                _,
-            ) if aggregates => Operation::Alias,
+            ScalarOp::Host(HostOp::Time(op), args) if aggregates => {
+                let second = Nanoseconds::Slot(args[0].unwrap_or_default());
+                match op {
+                    // Every time is stored as its nanoseconds.
+                    TimeOp::FromUnixNanoseconds
+                    | TimeOp::UnixNanoseconds
+                    | TimeOp::Nanoseconds
+                    | TimeOp::AsNanoseconds => Operation::Alias,
+                    TimeOp::Milliseconds => {
+                        Operation::Nanoseconds(Math::Mul, Nanoseconds::Unit(1_000_000))
+                    }
+                    TimeOp::Seconds => {
+                        Operation::Nanoseconds(Math::Mul, Nanoseconds::Unit(1_000_000_000))
+                    }
+                    TimeOp::AddDuration | TimeOp::After => {
+                        Operation::Nanoseconds(Math::Add, second)
+                    }
+                    TimeOp::SubtractDuration | TimeOp::Since => {
+                        Operation::Nanoseconds(Math::Sub, second)
+                    }
+                    // A packaged program has one monotonic clock, so two
+                    // instants always belong to the same one.
+                    TimeOp::Reached => Operation::Binary {
+                        rhs: args[0].expect("a deadline"),
+                        op: BinaryOp::Compare(Compare::Ge),
+                    },
+                    TimeOp::FormatTimestamp
+                    | TimeOp::MonotonicNow
+                    | TimeOp::WallNow
+                    | TimeOp::Sleep
+                    | TimeOp::SleepUntil => {
+                        return Err("operation is outside the native scalar subset");
+                    }
+                }
+            }
             // Both kinds of name have the same text form.
             ScalarOp::Host(HostOp::Process(ProcessOp::PathFromNative), _) if aggregates => {
                 Operation::Alias
@@ -1527,7 +1565,9 @@ impl Plan {
             }
             ScalarOp::Binary(op, rhs) => {
                 let types = [source, &self.slots[*rhs]].map(|kind| match kind {
-                    Kind::Rune | Kind::Timestamp if with_rows && *source == self.slots[*rhs] => {
+                    Kind::Rune | Kind::Timestamp | Kind::Duration | Kind::Instant
+                        if with_rows && *source == self.slots[*rhs] =>
+                    {
                         Some(Type::I64)
                     }
                     kind => scalar_type(kind),
@@ -1603,6 +1643,7 @@ impl Operation<'_> {
     fn failures(&self) -> (Option<&'static str>, Option<&'static str>) {
         match *self {
             Self::Negate(Type::I64) => (Some("integer overflow"), None),
+            Self::Nanoseconds(..) => (Some(TIME_OVERFLOW), None),
             Self::FloatToI64 => (Some(super::runtime::NOT_INTEGRAL), None),
             Self::Sqrt => (Some(super::runtime::NEGATIVE_ROOT), None),
             Self::Contract { postcondition, .. } => (

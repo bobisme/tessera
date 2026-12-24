@@ -147,10 +147,16 @@ impl Lowering<'_> {
                 let error = emit.one(Op::Select(ok, zero, payload))?;
                 Ok(vec![status, limited, counts, long, error])
             }
-            Action::Ask { control, failure } => {
+            Action::Ask {
+                control,
+                word: argument,
+                failure,
+            } => {
                 let site = integer(builder, *block, index, metadata)?;
                 let zero = integer(builder, *block, 0, metadata)?;
-                let ask = Op::Call(control, vec![context, site, zero, zero, zero]);
+                let argument = argument.map_or(zero, |slot| self.value(slot));
+                // The first word is a phase, never an operand.
+                let ask = Op::Call(control, vec![context, site, zero, argument, zero]);
                 let [_, payload] = call(builder, block, ask, failure, metadata)?;
                 Ok(word(payload))
             }

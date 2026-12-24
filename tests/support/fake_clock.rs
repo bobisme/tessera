@@ -1,5 +1,7 @@
 //! A preloaded wall clock that starts at a chosen time and advances by one
-//! nanosecond with each reading, so that results can be compared exactly.
+//! nanosecond with each reading, so that results can be compared exactly. With
+//! `FAKE_MONOTONIC` it replaces the monotonic clock and sleeps as well; see
+//! `tests/fixtures/time/fake-clock.c`.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -38,7 +40,8 @@ impl FakeClock {
     }
 
     /// `r` for each reading of the wall clock and `w` for each write to stdout,
-    /// in order, since [`Self::set`].
+    /// in order, since [`Self::set`]. On a faked monotonic clock also `m` for
+    /// each reading, and `s` with the nanoseconds of each sleep.
     pub fn log(&self) -> String {
         fs::read_to_string(&self.log).unwrap_or_default()
     }

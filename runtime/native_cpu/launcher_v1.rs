@@ -237,7 +237,9 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
         if let Some(flag) = match arg {
             "--stdout" => Some(provider_wire::STDOUT),
             "--stderr" => Some(provider_wire::STDERR),
-            "--clock-wall" => Some(provider_wire::CLOCK),
+            "--clock-wall" => Some(provider_wire::WALL),
+            "--clock-monotonic" => Some(provider_wire::MONOTONIC),
+            "--timer" => Some(provider_wire::TIMER),
             _ => None,
         } {
             if options.grants.flags & flag != 0 {
@@ -299,7 +301,7 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
         }
         if arg.starts_with("--") || options.input.replace(arg).is_some() {
             return Err(Failure::diagnostic(if cfg!(feature = "ordered-provider") {
-                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdout] [--stderr] [--clock-wall] [--args] [--json] [-- WORD...]"
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdout] [--stderr] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [-- WORD...]"
             } else {
                 "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]"
             }));
