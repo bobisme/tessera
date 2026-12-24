@@ -63,6 +63,7 @@ impl<'a> Body<'a> {
             ordering: _,
             data: _,
             growing: _,
+            ranges: _,
             // Follow from the steps. Native builds read these for tasks, which
             // are effects, so such a body is not shared.
             continuations: _,

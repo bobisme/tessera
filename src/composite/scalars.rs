@@ -76,6 +76,7 @@ mod process;
 mod random;
 mod regex;
 pub(crate) mod recursion;
+mod ranges;
 pub(crate) mod regions;
 pub(crate) use random::RandomOp;
 mod refinements;
@@ -1907,6 +1908,8 @@ pub(crate) struct Plan {
     data: data_plan::DataPlan,
     strict_optimization: bool,
     folds: folding::Folds,
+    /// Where ranges are made and where one must become a list.
+    ranges: Vec<ranges::Note>,
     /// Appends that may grow their first part in place.
     growing: BTreeMap<usize, u64>,
     lints: Vec<String>,
@@ -3343,6 +3346,7 @@ impl Plan {
             data: data_plan::DataPlan::default(),
             strict_optimization: false,
             folds,
+            ranges: vec![],
             growing: BTreeMap::new(),
             lints,
             measured,
@@ -3358,6 +3362,7 @@ impl Plan {
             plan.ordering = Some(order::Ordering::new(&plan.steps));
         }
         plan.data = data_plan::DataPlan::plan(&plan);
+        plan.ranges = plan.range_notes(linked);
         plan.growing = plan.growing(linked);
         Ok((Some((graph, plan, first_calls)), uncalled))
     }
@@ -3835,8 +3840,19 @@ impl Plan {
         let planned = order
             .into_iter()
             .flat_map(|order| order.steps(range.clone()));
+        // The steps before this one belong to a range that has its value.
+        let mut next = 0;
         for i in planned.chain(reference.into_iter().flatten()) {
+            if i < next {
+                continue;
+            }
             run.tasks.check_cancelled()?;
+            if self.noted(i)
+                && let Some(end) = self.enter_noted::<RECORD>(i, run, record)?
+            {
+                next = end;
+                continue;
+            }
             // Observers and the fuel meter visit the selected block that a
             // folded control would otherwise elide.
             if allow_folding && let Some(value) = self.folds.value(i + 1) {
@@ -3907,7 +3923,7 @@ impl Plan {
             record(ScalarEvent::Boolean(i, value));
         }
         if let Some(output) = &mut run.output {
-            writeln!(output, "%{} : {} = {scalar}", i + 1, self.slots[i + 1]).unwrap();
+            writeln!(output, "%{} : {} = {scalar:#}", i + 1, self.slots[i + 1]).unwrap();
         }
         run.values[i + 1] = scalar;
         Ok(())
@@ -4390,6 +4406,10 @@ impl Plan {
                 body,
                 parallel,
             } => {
+                let filter = self.data.filters.get(&i);
+                if filter.is_none() || !self.data_optimizations(run) {
+                    ranges::check_output(step, &values[step.src])?;
+                }
                 if let Some(markers) = self.data.markers.get(&i)
                     && self.data_optimizations(run)
                 {
@@ -4417,10 +4437,13 @@ impl Plan {
                 {
                     let items = sums::snapshot(&values[step.src]);
                     let mut selected = Vec::new();
-                    for row in items.iter() {
+                    for row in items.values() {
                         run.values[*item] = row.clone();
                         if self.eval_boundary::<RECORD>(body, run, record)?.boolean() {
-                            selected.push(row.clone());
+                            if selected.len() == items::LONGEST {
+                                ranges::check_output(step, &run.values[step.src])?;
+                            }
+                            selected.push(row);
                         }
                     }
                     run.values[select + 1] = Scalar::Seq(selected.into());
@@ -4436,6 +4459,13 @@ impl Plan {
             }
             ScalarOp::ParSum if self.slots[i + 1] == Kind::U8 => {
                 value_ops::reduce(Binary::Add, &values[step.src], &Kind::U8)
+            }
+            ScalarOp::ParSum if let Some(mut numbers) = value_ops::range_numbers(&values[step.src]) => {
+                let add = |(at, sum): (usize, i64), n| sum.checked_add(n).map(|sum| (at + 1, sum)).ok_or(at);
+                numbers
+                    .try_fold((0, 0), add)
+                    .map(|(_, sum)| Scalar::Int(sum))
+                    .map_err(|index| format!("integer overflow at index {index}"))
             }
             ScalarOp::ParSum => {
                 let workers = if run.parallel() {
@@ -4550,6 +4580,9 @@ const SHOWN_CHARS: usize = 400;
 
 /// Text for a value in a test report.
 pub(crate) fn shown(value: &Scalar) -> String {
+    if ranges::long_in(value).is_some() {
+        return format!("{value:#}");
+    }
     let text = value.to_string();
     match text.char_indices().nth(SHOWN_CHARS) {
         Some((end, _)) => format!("{}… ({} characters)", &text[..end], text.chars().count()),
@@ -5278,6 +5311,13 @@ impl Plan {
 
     fn check_outputs(&self, values: &[Scalar], kinds: &[Kind]) -> Result<(), ExecutionFailure> {
         for ((name, id), kind) in self.outputs.iter().zip(kinds) {
+            if !self.ranges.is_empty()
+                && let Some(range) = ranges::long_in(&values[*id])
+            {
+                let mut failure = ranges::too_long("result", range);
+                failure.declaration = self.signature.clone().map(Box::new);
+                return Err(failure);
+            }
             collections::check_value(&values[*id], kind).map_err(|error| {
                 let mut failure = ExecutionFailure::new(
                     FailureClass::Postcondition,

@@ -55,14 +55,14 @@ impl Plan {
         let Scalar::String(text) = &run.values[source] else {
             unreachable!("checked string")
         };
-        let items = sums::linear_items(&run.values[self.steps[map].src]);
+        let items = sums::snapshot(&run.values[self.steps[map].src]);
         // Don't scan a large input merely to classify a few early lookups.
         let ascii =
             items.len() >= 8 && text.len() <= items.len().saturating_mul(32) && text.is_ascii();
         let mut cursor = Cursor::default();
-        let runes = items.iter().map(|value| {
+        let runes = items.values().map(|value| {
             run.tasks.check_cancelled()?;
-            let index = value_ops::offset(value).map_err(|e| self.steps[site].failure(e))?;
+            let index = value_ops::offset(&value).map_err(|e| self.steps[site].failure(e))?;
             let rune = if ascii {
                 text.as_bytes().get(index).copied().map(char::from)
             } else {

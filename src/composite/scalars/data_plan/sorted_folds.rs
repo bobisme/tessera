@@ -20,6 +20,10 @@ const RANGES: usize = 32;
 /// Stop trying a sequence after this many declines in a row.
 const ATTEMPTS: usize = 4;
 const LIMIT: u128 = i64::MAX as u128;
+/// Numbers of a long range that are summed at a time.
+const PART: usize = 1 << 16;
+/// A longer range is always summed in parts, which needs no memory.
+const INDEXED: usize = 1 << 24;
 
 #[derive(Clone, Copy, Debug)]
 enum Input {
@@ -59,6 +63,9 @@ pub(in super::super) struct Index {
     registers: Vec<Value>,
     /// Consecutive attempts that needed the source loop.
     declined: usize,
+    /// Whether a long range was summed in parts. A second fold over the same
+    /// one makes the lists that answer every later one at once.
+    parts: bool,
 }
 
 pub(in super::super) type Indexes = BTreeMap<usize, Index>;
@@ -237,9 +244,9 @@ pub(super) fn recognize(plan: &Plan) -> BTreeMap<usize, Kernel> {
 impl Index {
     fn new(source: Items<Scalar>, kernel: &Kernel) -> Self {
         let mut sorted: Vec<_> = source
-            .iter()
+            .values()
             .map(|value| match value {
-                Scalar::Int(y) => *y,
+                Scalar::Int(y) => y,
                 _ => unreachable!("checked Int sequence"),
             })
             .collect();
@@ -261,6 +268,7 @@ impl Index {
             powers,
             registers: vec![Value::Bool(false); kernel.registers],
             declined: 0,
+            parts: false,
         }
     }
 }
@@ -466,20 +474,32 @@ impl Kernel {
         let Scalar::Int(seed) = seed else {
             unreachable!("checked Int seed")
         };
-        let items = sums::linear_items(source);
+        let items = sums::snapshot(source);
         if items.len() < 8 {
             return None;
+        }
+        if items.len() > PART && items.as_range().is_some() {
+            let again = (indexes.get(&site)).is_some_and(|index| index.source.same(&items));
+            if !again || items.len() > INDEXED {
+                return self.sum_parts(site, *seed, items, values, indexes);
+            }
         }
         let index = match indexes.entry(site) {
             std::collections::btree_map::Entry::Occupied(entry) => {
                 let index = entry.into_mut();
-                if !std::ptr::eq(&*index.source, items) {
-                    *index = Index::new(sums::snapshot(source), self);
+                if !index.source.same(&items) || std::mem::take(&mut index.parts) {
+                    let declined = if index.source.same(&items) {
+                        index.declined
+                    } else {
+                        0
+                    };
+                    *index = Index::new(items, self);
+                    index.declined = declined;
                 }
                 index
             }
             std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Index::new(sums::snapshot(source), self))
+                entry.insert(Index::new(items, self))
             }
         };
         if index.declined == ATTEMPTS {
@@ -489,6 +509,43 @@ impl Kernel {
         let total = self.sum(*seed, values, index)?;
         index.declined = 0;
         Some(total)
+    }
+
+    /// The same for a long range, without a list of its numbers.
+    fn sum_parts(
+        &self,
+        site: usize,
+        seed: i64,
+        items: Items<Scalar>,
+        values: &[Scalar],
+        indexes: &mut Indexes,
+    ) -> Option<i64> {
+        let known = indexes.get(&site).filter(|index| index.source.same(&items));
+        let mut declined = known.map_or(0, |index| index.declined);
+        let mut total = Some(seed);
+        if declined < ATTEMPTS {
+            let mut start = 0;
+            while let Some(state) = total
+                && start < items.len()
+            {
+                let end = items.len().min(start + PART);
+                let part = items.part(start..end).expect("part of the range");
+                total = self.sum(state, values, &mut Index::new(part, self));
+                start = end;
+            }
+            declined = if total.is_some() { 0 } else { declined + 1 };
+        } else {
+            total = None;
+        }
+        let empty = Items::from(Vec::new());
+        let index = Index {
+            source: items,
+            declined,
+            parts: true,
+            ..Index::new(empty, self)
+        };
+        indexes.insert(site, index);
+        total
     }
 
     fn sum(&self, seed: i64, values: &[Scalar], index: &mut Index) -> Option<i64> {

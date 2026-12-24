@@ -2,10 +2,10 @@
 //! statement indices belong to this plan only; a durable schema must assign
 //! logical identities and validate types and resources independently.
 use super::super::{
-    Block, Evaluation, Exit, Plan, Scalar, ScalarOp, Step, check_from, origins,
+    Block, Evaluation, Exit, Plan, Scalar, ScalarOp, Step, check_from, origins, ranges,
     repetition::{Advance, Cursor, seed},
     resources,
-    sums::linear_items,
+    value_ops::{linear_item, linear_len},
 };
 use super::brackets::Ended;
 use crate::modules::{ChannelOp, Held, HostOp, TaskOp, TimeOp, stop};
@@ -327,6 +327,13 @@ impl Plan {
         }
         while let Some(&i) = instructions.get(region.position) {
             let prior = region.retry || region.control.is_some();
+            if !prior
+                && self.noted(i)
+                && let Some(end) = self.enter_noted::<RECORD>(i, run, record)?
+            {
+                region.position += instructions[region.position..].partition_point(|&i| i < end);
+                continue;
+            }
             // The innermost region decides, because it may be releasing.
             if !(prior && self.continuations.pairs) {
                 run.tasks.check_cancelled()?;
@@ -451,7 +458,10 @@ impl Plan {
                         ScalarOp::TryFold { seed, .. } => run.values[*seed].clone(),
                         _ => Scalar::Unit,
                     };
-                    let count = linear_items(&run.values[step.src]).len();
+                    if matches!(step.op, ScalarOp::Map { .. }) {
+                        ranges::check_output(step, &run.values[step.src])?;
+                    }
+                    let count = linear_len(&run.values[step.src]);
                     if count == 0 {
                         return Ok(loop_result(&step.op, seed, Vec::new()));
                     }
@@ -646,7 +656,7 @@ impl Plan {
         run.enter_iteration(step)?;
         Ok(match &step.op {
             ScalarOp::Map { item, body, .. } => {
-                run.values[*item] = linear_items(&run.values[step.src])[index as usize].clone();
+                run.values[*item] = linear_item(&run.values[step.src], index as usize);
                 body
             }
             ScalarOp::TryFold {
@@ -655,7 +665,7 @@ impl Plan {
                 ..
             } => {
                 run.values[*state_slot] = state;
-                run.values[*item] = linear_items(&run.values[step.src])[index as usize].clone();
+                run.values[*item] = linear_item(&run.values[step.src], index as usize);
                 body
             }
             _ => unreachable!("lowered repetition"),

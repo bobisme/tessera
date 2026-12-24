@@ -744,11 +744,16 @@ impl fmt::Display for Scalar {
             Self::Rune(x) => write!(f, "{x:?}"),
             Self::String(x) => write!(f, "{x:?}"),
             Self::Bytes(x) => write!(f, "{x:?}"),
-            Self::Seq(xs) => write_list(f, xs.iter(), |f, v| v.fmt(f)),
+            Self::Seq(xs) => match xs.as_range() {
+                Some((start, len)) => write_range(f, start, len),
+                None => write_list(f, xs.iter(), |f, v| v.fmt(f)),
+            },
             Self::Map(entries) => {
                 f.write_str("Map ")?;
                 write_list(f, entries.iter(), |f, (key, value)| {
-                    write!(f, "({}, {value})", Self::from(key))
+                    write!(f, "({}, ", Self::from(key))?;
+                    value.fmt(f)?;
+                    f.write_str(")")
                 })
             }
             Self::Set(items) => {
@@ -757,9 +762,9 @@ impl fmt::Display for Scalar {
             }
             Self::Dense { shape, cells } => write_dense(f, shape, &mut cells.iter()),
             Self::Option(None) => f.write_str("None"),
-            Self::Option(Some(value)) => write!(f, "Some({value})"),
-            Self::Result(Ok(value)) => write!(f, "Ok({value})"),
-            Self::Result(Err(error)) => write!(f, "Err({error})"),
+            Self::Option(Some(value)) => write_case(f, "Some", value),
+            Self::Result(Ok(value)) => write_case(f, "Ok", value),
+            Self::Result(Err(error)) => write_case(f, "Err", error),
             Self::Stream(_) => f.write_str("<stream>"),
             Self::Utf8Error(offset) => write!(f, "Utf8Error(byteOffset: {offset})"),
             Self::IoError(failure) => failure.error.fmt(f),
@@ -781,7 +786,7 @@ impl fmt::Display for Scalar {
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (&**k, v))),
             Self::Transition { stop, state } => {
-                write!(f, "{}({state})", if *stop { "Stop" } else { "Continue" })
+                write_case(f, if *stop { "Stop" } else { "Continue" }, state)
             }
             Self::Variant(id, _, _) if id.opaque => {
                 write!(f, "<opaque {}>", id.name)
@@ -829,9 +834,27 @@ fn write_record<'a, T: fmt::Display + 'a>(
         if i != 0 {
             f.write_str(" ∥ ")?;
         }
-        write!(f, "{name}: {value}")?;
+        write!(f, "{name}: ")?;
+        value.fmt(f)?;
     }
     f.write_str("⟩")
+}
+
+fn write_case(f: &mut fmt::Formatter<'_>, case: &str, value: &Scalar) -> fmt::Result {
+    write!(f, "{case}(")?;
+    fmt::Display::fmt(value, f)?;
+    f.write_str(")")
+}
+
+/// `{:#}` leaves out the middle of a long range.
+fn write_range(f: &mut fmt::Formatter<'_>, start: i64, len: usize) -> fmt::Result {
+    if f.alternate() && len > super::items::SHOWN {
+        let last = start + (len - 1) as i64;
+        return write!(f, "[{start}, {}, …, {last}] ({len} numbers)", start + 1);
+    }
+    write_list(f, 0..len, |f, index| {
+        fmt::Display::fmt(&(start + index as i64), f)
+    })
 }
 
 fn write_list<T>(

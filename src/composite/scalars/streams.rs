@@ -568,11 +568,11 @@ impl Plan {
     ) -> Result<Option<Scalar>, PullError> {
         let mut item = match &mut producer.source {
             Source::Items { items, cursor } => {
-                let Some(item) = items.get(*cursor) else {
+                let Some(item) = items.nth(*cursor) else {
                     return Ok(None);
                 };
                 *cursor += 1;
-                item.clone()
+                item
             }
             Source::Unfold { state, step } => {
                 let result = self.invoke_stream::<RECORD>(step, state.clone(), run, record)?;

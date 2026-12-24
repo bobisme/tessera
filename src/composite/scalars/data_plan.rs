@@ -131,6 +131,27 @@ impl DataPlan {
                     data.borrowed_records.insert(i - 1, inputs);
                 }
             }
+            // The same without markers, so that a range is not turned into a mask
+            // of the same length first.
+            if let ScalarOp::Text(super::TextOp::Filter, [Some(mask), None]) = step.op
+                && mask == i
+                && i > 0
+                && !data.filters.contains_key(&(i - 1))
+                && matches!(
+                    plan.steps[i - 1].op,
+                    ScalarOp::Map {
+                        parallel: false,
+                        ..
+                    }
+                )
+                && step.src == plan.steps[i - 1].src
+                && matches!(&plan.slots[step.src], Kind::Seq(item) if item.whole())
+                && uses[mask] == 1
+                && !boundary[i]
+            {
+                data.filters.insert(i - 1, i);
+                data.selected.insert(i);
+            }
             if let ScalarOp::Repeat(repeat) = &step.op
                 && repeat.kind.segmented()
                 && let Some(kernel) = plan.segment_arithmetic(step.src, repeat)

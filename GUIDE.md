@@ -3307,6 +3307,13 @@ expressions: `1..=n + 1` ends at `n + 1`, and
 `0..<n → map(i ↦ i × 2)` maps the whole range. Plain `a..b` is an error in an
 expression, because languages disagree on whether it includes `b`.
 
+`tessera run` keeps a range as its first number and its length. Loops such as
+`fold` and `foldWhile`, `length`, indexing, `slice` and `contains` use it
+directly, so `0..<9000000000000000000` costs nothing until a loop walks it.
+`map`, `scan`, `sort`, printing and joining lists make a list. If that list
+would have more than 67,108,864 items (3 GB), the program stops first with a
+`resource_limit` failure that names the range.
+
 In a list, `..xs` inserts the items of a sequence, any number of times and at
 any place:
 

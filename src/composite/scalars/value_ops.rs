@@ -41,7 +41,7 @@ impl TryFrom<&Scalar> for Key {
 /// Select one element of a Seq or one cell along a dense array's leading axis.
 pub(super) fn major_item(value: &Scalar, index: usize) -> Option<Scalar> {
     match value {
-        Scalar::Seq(items) => items.get(index).cloned(),
+        Scalar::Seq(items) => items.nth(index),
         Scalar::Dense { shape, cells } if index < shape[0] => {
             if shape.len() == 1 {
                 return cells.get(index).cloned();
@@ -63,6 +63,29 @@ pub(super) fn linear_items(value: &Scalar) -> &[Scalar] {
         Scalar::Dense { cells: items, .. } => items,
         _ => unreachable!("checked linear collection"),
     }
+}
+
+pub(super) fn linear_len(value: &Scalar) -> usize {
+    match value {
+        Scalar::Seq(items) => items.len(),
+        _ => linear_items(value).len(),
+    }
+}
+
+pub(super) fn linear_item(value: &Scalar, index: usize) -> Scalar {
+    match value {
+        Scalar::Seq(items) => items.nth(index).expect("index is within the items"),
+        _ => linear_items(value)[index].clone(),
+    }
+}
+
+/// The numbers of a range, without a list of them.
+pub(super) fn range_numbers(value: &Scalar) -> Option<impl Iterator<Item = i64> + use<>> {
+    let Scalar::Seq(items) = value else {
+        return None;
+    };
+    let (start, len) = items.as_range()?;
+    Some((0..len).map(move |index| start + index as i64))
 }
 
 pub(super) fn segment_offset(value: &Scalar) -> Option<usize> {
@@ -219,10 +242,22 @@ pub(super) fn filter_length_message(mask: usize, items: usize) -> String {
 
 pub(super) fn filter(mask: &Scalar, value: &Scalar) -> Result<Scalar, String> {
     let mask = linear_items(mask);
-    let items = linear_items(value);
-    if mask.len() != items.len() {
-        return Err(filter_length_message(mask.len(), items.len()));
+    if let Scalar::Seq(items) = value
+        && items.as_range().is_some()
+        && mask.len() == items.len()
+    {
+        let kept = mask
+            .iter()
+            .zip(items.values())
+            .filter(|(keep, _)| keep.boolean());
+        return Ok(Scalar::Seq(
+            kept.map(|(_, item)| item).collect::<Vec<_>>().into(),
+        ));
     }
+    if linear_len(value) != mask.len() {
+        return Err(filter_length_message(mask.len(), linear_len(value)));
+    }
+    let items = linear_items(value);
     let kept = mask
         .iter()
         .zip(items)
@@ -366,6 +401,17 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
         Kind::F32 => Scalar::F32(start as f32),
         _ => Scalar::Int(i64::from(start)),
     };
+    if let Some(numbers) = range_numbers(value) {
+        let mut total = i64::from(op == Binary::Mul);
+        for (index, number) in numbers.enumerate() {
+            if op == Binary::Mul && total == 0 {
+                break;
+            }
+            let next = op.checked_int(total, number);
+            total = next.map_err(|_| overflow_message(name, index))?;
+        }
+        return Ok(Scalar::Int(total));
+    }
     linear_items(value)
         .iter()
         .enumerate()
@@ -502,8 +548,7 @@ pub(super) fn slice(value: &Scalar, start: &Scalar, end: &Scalar) -> Result<Scal
     match value {
         Scalar::String(s) => rune_slice(s, start, end).map(|part| Scalar::String(part.into())),
         Scalar::Bytes(b) => b.get(range).map(|part| Scalar::Bytes(part.into())),
-        Scalar::Seq(xs) if range == (0..xs.len()) => Some(value.clone()),
-        Scalar::Seq(xs) => xs.get(range).map(|part| Scalar::Seq(part.into())),
+        Scalar::Seq(xs) => xs.part(range).map(Scalar::Seq),
         _ => unreachable!("checked slice operand"),
     }
     .ok_or_else(|| slice_bounds_message(start, end))

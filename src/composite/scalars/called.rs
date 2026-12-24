@@ -78,7 +78,8 @@ impl Plan {
             };
             for name in &names {
                 let helper = &linked.helpers[name];
-                let function = |result| Arc::new(Function::once(helper.name(), result));
+                let function =
+                    |result| Arc::new(Function::once(helper.name(), result, helper.offsets()));
                 let result = helper.result.text.clone();
                 if mentions_sized && helper.either {
                     let sized = function(sized::with_i64(&result));

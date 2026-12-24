@@ -55,6 +55,8 @@ pub(crate) struct Function {
     /// Whether it calls itself. If not, it stands for the copies that the
     /// calls would have been expanded to, and its failures say the same.
     pub recursive: bool,
+    /// Whether this is `offsets` of `std.seq`, which makes 0, 1, 2 and so on.
+    pub offsets: bool,
     body: OnceLock<Body>,
 }
 
@@ -95,14 +97,16 @@ impl Function {
             name: name.into(),
             result,
             recursive: true,
+            offsets: false,
             body: OnceLock::new(),
         }
     }
 
     /// A function that does not call itself.
-    pub fn once(name: &str, result: String) -> Self {
+    pub fn once(name: &str, result: String, offsets: bool) -> Self {
         Self {
             recursive: false,
+            offsets,
             ..Self::new(name, result)
         }
     }
@@ -221,6 +225,13 @@ struct Caller {
 }
 
 impl Callee {
+    /// See [`Function::offsets`].
+    pub(super) fn offsets(&self) -> bool {
+        self.function
+            .upgrade()
+            .is_some_and(|function| function.offsets)
+    }
+
     pub(super) fn facts(&self) -> (&String, &String, *const ()) {
         let Self {
             name,

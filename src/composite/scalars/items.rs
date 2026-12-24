@@ -3,21 +3,65 @@
 //! Every version keeps its own length and never sees items added after it.
 //! An item that holds an older version would keep the storage alive, so only
 //! element types that cannot do that grow in place (`grows.rs`).
+//! Whole numbers that follow each other are kept as the first one and a count.
+//! Reading them as a slice makes the list, so code that may meet a long range
+//! uses `len`, `nth`, `values` and `part`, or checks the length before.
 use crate::shared::Arc;
 use std::{
     cell::UnsafeCell,
     mem::MaybeUninit,
-    ops::Deref,
-    sync::atomic::{AtomicUsize, Ordering},
+    ops::{Deref, Range},
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 /// A vector of this many items is kept as it is instead of being copied.
 pub(super) const LONG: usize = 64;
 
+/// The most items of a list that is made from a range: 3 GB of values. Building
+/// a longer range took over 22 GB before ranges were kept as two numbers.
+pub(super) const LONGEST: usize = 1 << 26;
+
+/// `{:#}` writes the first and last number of a range longer than this.
+pub(super) const SHOWN: usize = 1 << 16;
+
 pub(crate) enum Items<T> {
     Exact(Arc<[T]>),
     /// The first `len` items of the storage, all written.
     Shared(Arc<Storage<T>>, usize),
+    Range(Arc<Run<T>>),
+}
+
+/// The numbers from `start` on, at least one. All of them fit in an i64.
+pub(crate) struct Run<T> {
+    start: i64,
+    len: usize,
+    item: fn(i64) -> T,
+    /// Made when something reads the numbers as a slice.
+    list: OnceLock<Box<[T]>>,
+}
+
+impl<T> Run<T> {
+    fn at(&self, index: usize) -> T {
+        (self.item)(self.start + index as i64)
+    }
+
+    /// The numbers as a list. Not inlined, because lists are read everywhere.
+    #[cold]
+    #[inline(never)]
+    fn list(&self) -> &[T] {
+        self.list.get_or_init(|| {
+            // The evaluator reports this before it gets here.
+            assert!(
+                self.len <= LONGEST,
+                "a list of {} numbers is too long",
+                self.len
+            );
+            (0..self.len).map(|index| self.at(index)).collect()
+        })
+    }
 }
 
 pub(crate) struct Storage<T> {
@@ -101,11 +145,57 @@ impl<T> Deref for Items<T> {
                 // the layout of `T`.
                 unsafe { std::slice::from_raw_parts(storage.cells.as_ptr().cast(), *len) }
             }
+            Self::Range(run) => run.list(),
         }
     }
 }
 
 impl<T> Items<T> {
+    /// `len` numbers from `start` on, or None if one does not fit in an i64.
+    pub(super) fn range(start: i64, len: usize, item: fn(i64) -> T) -> Option<Self> {
+        let Some(last) = len.checked_sub(1) else {
+            return Some(Self::Exact([].into()));
+        };
+        start.checked_add(i64::try_from(last).ok()?)?;
+        let list = OnceLock::new();
+        Some(Self::Range(Arc::new(Run {
+            start,
+            len,
+            item,
+            list,
+        })))
+    }
+
+    /// The first number and the count, if this is a range.
+    pub(super) fn as_range(&self) -> Option<(i64, usize)> {
+        match self {
+            Self::Range(run) => Some((run.start, run.len)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Exact(items) => items.len(),
+            Self::Shared(_, len) => *len,
+            Self::Range(run) => run.len,
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether both are the same storage, not only equal.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Range(a), Self::Range(b)) => Arc::ptr_eq(a, b),
+            (Self::Range(_), _) | (_, Self::Range(_)) => false,
+            _ => std::ptr::eq(&**self, &**other),
+        }
+    }
+
     /// The items, if nothing else can read them.
     pub(super) fn get_mut(&mut self) -> Option<&mut [T]> {
         match self {
@@ -116,11 +206,81 @@ impl<T> Items<T> {
                 // layout of `T`, and nothing else can read this storage.
                 Some(unsafe { &mut *(std::ptr::from_mut(cells) as *mut [T]) })
             }
+            Self::Range(_) => None,
         }
     }
 }
 
+/// See [`Items::values`]. A list costs the same as its own iterator.
+pub(super) struct Values<'a, T> {
+    list: std::slice::Iter<'a, T>,
+    run: Option<&'a Run<T>>,
+    next: usize,
+}
+
+impl<T: Clone> Iterator for Values<'_, T> {
+    type Item = T;
+
+    #[inline]
+    fn next(&mut self) -> Option<T> {
+        if let Some(item) = self.list.next() {
+            return Some(item.clone());
+        }
+        let run = self.run.filter(|run| self.next < run.len)?;
+        self.next += 1;
+        Some(run.at(self.next - 1))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.run.map_or(self.list.len(), |run| run.len - self.next);
+        (len, Some(len))
+    }
+}
+
 impl<T: Clone> Items<T> {
+    /// The item at an offset.
+    #[inline]
+    pub(super) fn nth(&self, index: usize) -> Option<T> {
+        match self {
+            Self::Range(run) => (index < run.len).then(|| run.at(index)),
+            _ => self.get(index).cloned(),
+        }
+    }
+
+    /// Every item, without a list of them.
+    #[inline]
+    pub(super) fn values(&self) -> Values<'_, T> {
+        match self {
+            Self::Range(run) => Values {
+                list: [].iter(),
+                run: Some(run),
+                next: 0,
+            },
+            _ => Values {
+                list: self.iter(),
+                run: None,
+                next: 0,
+            },
+        }
+    }
+
+    /// The items in a range of offsets, if all of them exist.
+    pub(super) fn part(&self, part: Range<usize>) -> Option<Self> {
+        let Self::Range(run) = self else {
+            return if part == (0..self.len()) {
+                Some(self.clone())
+            } else {
+                self.get(part).map(Self::from)
+            };
+        };
+        if part.start > part.end || part.end > run.len {
+            return None;
+        }
+        // An empty part at the end may start after the largest number.
+        let start = run.start.saturating_add(part.start as i64);
+        Self::range(start, part.len(), run.item)
+    }
+
     /// This sequence and then `count` more items. Items of the type that
     /// `mark` names must not be able to hold a sequence of that type.
     pub(super) fn append(&self, mark: u64, count: usize, items: impl Iterator<Item = T>) -> Self {
@@ -147,19 +307,35 @@ impl<T> Clone for Items<T> {
         match self {
             Self::Exact(items) => Self::Exact(items.clone()),
             Self::Shared(storage, len) => Self::Shared(storage.clone(), *len),
+            Self::Range(run) => Self::Range(run.clone()),
         }
     }
 }
 
 impl<T: PartialEq> PartialEq for Items<T> {
     fn eq(&self, other: &Self) -> bool {
-        **self == **other
+        match (self, other) {
+            (Self::Range(a), Self::Range(b)) => (a.start, a.len) == (b.start, b.len),
+            (Self::Range(run), list) | (list, Self::Range(run)) => {
+                run.len == list.len()
+                    && list
+                        .iter()
+                        .enumerate()
+                        .all(|(index, item)| run.at(index) == *item)
+            }
+            _ => **self == **other,
+        }
     }
 }
 
 impl<T: std::fmt::Debug> std::fmt::Debug for Items<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        (**self).fmt(f)
+        match self {
+            Self::Range(run) if run.len > LONGEST => {
+                write!(f, "{} numbers from {}", run.len, run.start)
+            }
+            _ => (**self).fmt(f),
+        }
     }
 }
 
@@ -310,6 +486,42 @@ mod tests {
         let mut spare = Vec::with_capacity(1000);
         spare.extend(0..100);
         assert!(Items::from(spare).iter().copied().eq(0..100));
+    }
+
+    #[test]
+    fn a_range_is_the_list_of_its_numbers() {
+        for (start, len) in [
+            (0, 0),
+            (7, 0),
+            (i64::MIN, 0),
+            (3, 1),
+            (-2, 5),
+            (i64::MAX - 2, 3),
+        ] {
+            let range = Items::range(start, len, |n| n).unwrap();
+            let list: Vec<i64> = (0..len as i64).map(|n| start + n).collect();
+            let exact = Items::from(list.clone());
+            assert!(range == exact && exact == range && range == range.clone());
+            assert!(range.values().eq(list.iter().copied()));
+            assert_eq!((range.len(), range.is_empty()), (len, len == 0));
+            for from in 0..=len + 1 {
+                assert_eq!(range.nth(from), list.get(from).copied());
+                for to in 0..=len + 1 {
+                    let part = range.part(from..to);
+                    assert_eq!(part.is_some(), list.get(from..to).is_some(), "{from}..{to}");
+                    assert_eq!(part, exact.part(from..to), "{from}..{to}");
+                }
+            }
+            // Only now is there a list.
+            assert_eq!(*range, *list);
+        }
+        assert_ne!(Items::range(1, 3, |n| n), Items::range(2, 3, |n| n));
+        assert_ne!(Items::range(1, 3, |n| n).unwrap(), vec![1, 2, 4].into());
+        // Two empty ranges are equal wherever they start.
+        assert_eq!(Items::range(1, 0, |n| n), Items::range(2, 0, |n| n));
+        assert!(Items::range(i64::MAX, 2, |n| n).is_none());
+        let long = Items::range(0, i64::MAX as usize, |n| n).unwrap();
+        assert_eq!(long.part(5..long.len()).unwrap().nth(0), Some(5));
     }
 
     #[test]

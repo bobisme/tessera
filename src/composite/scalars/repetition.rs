@@ -170,6 +170,12 @@ impl Cursor {
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<Self, Exit> {
         let values = &run.values;
+        if repeat.kind.collects() {
+            super::ranges::check_output(step, &values[step.src])?;
+        }
+        if let Some(id) = repeat.offsets {
+            super::ranges::check_list(step, &values[id])?;
+        }
         let count = match &values[step.src] {
             Scalar::Int(n) => {
                 let n = u64::try_from(*n).map_err(|_| {
@@ -415,6 +421,9 @@ impl Plan {
             {
                 return Ok(Scalar::Int(total));
             }
+        }
+        if let Some(found) = self.range_contains(i, run) {
+            return Ok(Scalar::Bool(found));
         }
         let mut cursor = Cursor::new(step, repeat, run)?;
         if let Some(&(site, op)) = self.data.segments.get(&i)

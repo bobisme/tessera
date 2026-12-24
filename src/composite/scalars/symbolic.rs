@@ -223,6 +223,12 @@ impl Helper {
         self.origin.split('\'').nth(1).unwrap_or(&self.origin)
     }
 
+    /// Whether this is `offsets` of `std.seq`. Only the toolchain sets `either`,
+    /// and no other library function with it has this name.
+    pub fn offsets(&self) -> bool {
+        self.either && self.name() == "offsets"
+    }
+
     /// Whether a name stands for the length of an array inside a Seq, an
     /// Option or another type that is not a tuple or a record.
     pub fn names_inner_lengths(&self) -> bool {

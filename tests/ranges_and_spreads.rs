@@ -330,3 +330,97 @@ fn documentation_examples_treat_them_as_calls() {
     let (ok, text) = test("", "1..2");
     assert!(!ok && text.contains(":6 (Syntax)"), "{text}");
 }
+
+const HUGE: &str = "9000000000000000000";
+
+/// Every form in which a program can walk part of a range.
+#[test]
+fn a_range_is_no_list_until_one_is_needed() {
+    let source = "use std.seq (contains, first, last, countWhile, find, drop)
+type Nest ← End | More(Nest)
+upTo(k: Int, xs: Seq Int) → Int ←
+  foldWhile((s, x) ↦ if x < k then Continue(s + 1) else Stop(s), 0, xs)
+deep(d: Nest, xs: Seq Int) → Int ← match d
+  End → upTo(5, xs)
+  More(inner) → deep(inner, drop(1, xs))
+tried(xs: Seq Int) → Int ← match tryFold((s, x) ↦ if x > 9 then Err(s) else Ok(s + x), 0, xs)
+  Ok(s) → s
+  Err(s) → s
+main(n: Int) → Seq Int ←
+  named ← 0..<n
+  [ length(named), named[n - 1], length(1..=n), upTo(5, 0..<n), upTo(5, named)
+  , length(slice(3, n, named)), slice(3, n, named)[0]
+  , if contains(n - 1, named) then 1 else 0, if contains(n, named) then 1 else 0
+  , getOr(first(named), -1), getOr(last(named), -1), if length(named) = 0 then 1 else 0
+  , countWhile(x ↦ x < 7, named), getOr(find(x ↦ x > 8, named), -1)
+  , if named = (0..<n) then 1 else 0, if named = (1..<n) then 1 else 0
+  , deep(More(More(End)), named)
+  , tried(named)
+  , sum(slice(0, 5, named)), sum(map(x ↦ x × 2, slice(n - 2, n, named) - n))
+  ]
+";
+    let expected = "⟨result: [9000000000000000000, 8999999999999999999, 9000000000000000000, 5, 5, \
+        8999999999999999997, 3, 1, 0, 0, 8999999999999999999, 0, 7, 9, 1, 0, 3, 45, 10, -6]⟩\n";
+    assert_eq!(run(source, HUGE), (true, expected.into()));
+    // `inspect` shows the ends of a long range.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("p.tes"),
+        "main(n: Int) → Int ← length(0..<n)\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("in"), HUGE).unwrap();
+    let (ok, text) = tessera(dir.path(), &["inspect", "p.tes", "in"]);
+    let shown = "[0, 1, …, 8999999999999999999] (9000000000000000000 numbers)";
+    assert!(ok && text.contains(shown), "{text}");
+}
+
+/// In a large program `range` is a function that is called, not copied.
+#[test]
+fn a_called_range_is_no_list_either() {
+    let lengths: Vec<_> = (0..400).map(|i| format!("length({i}..<n)")).collect();
+    let source = format!(
+        "main(n: Int) → Int ← quotient({}, 400)\n",
+        lengths.join(" - n + ")
+    );
+    let (ok, text) = run(&source, "4000000000000000");
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_list_of_a_huge_range_is_refused_before_it_is_made() {
+    for (kind, expression, part) in [
+        (
+            "Seq Int",
+            "0..<n",
+            "result needs the numbers of 0..<9000000000000000000",
+        ),
+        (
+            "Seq Int",
+            "map(x ↦ x + 1, 0..<n)",
+            "map over 0..<9000000000000000000",
+        ),
+        (
+            "Seq Int",
+            "scan((s, x) ↦ s + 1, 0, 3..=n)",
+            "scan over 3..<9000000000000000001",
+        ),
+        (
+            "Seq Int",
+            "[..0..<n, 1]",
+            "append or concat needs the numbers",
+        ),
+        ("Seq Int", "sort(0..<n)", "sort needs the numbers"),
+        ("Seq Int", "(0..<n) + 1", "add needs the numbers"),
+        (
+            "String",
+            "f\"{Some((1, 0..<n))}\"",
+            "interpolation needs the numbers",
+        ),
+    ] {
+        let (ok, text) = run(&format!("main(n: Int) → {kind} ← {expression}\n"), HUGE);
+        assert!(!ok, "{expression}: {text}");
+        assert!(text.contains(part), "{expression}: {text}");
+        assert!(text.contains("more than the limit of 67108864"), "{text}");
+    }
+}

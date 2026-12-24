@@ -502,7 +502,15 @@ impl Plan {
                 .map(|slot| (slot, run.values[slot].clone()))
                 .collect();
             if let Some(item) = spec.item {
-                captured.push((item, group.items.as_ref().unwrap()[index].clone()));
+                captured.push((
+                    item,
+                    group
+                        .items
+                        .as_ref()
+                        .unwrap()
+                        .nth(index)
+                        .expect("counted items"),
+                ));
             }
             let ceiling = group.ceiling.clone();
             let ticket =

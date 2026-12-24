@@ -239,8 +239,8 @@ impl Plan {
             && previous.len() == items.len()
             && let Some(buffer) = previous.get_mut()
         {
-            for (slot, value) in buffer.iter_mut().zip(items.iter()) {
-                run.values[item] = value.clone();
+            for (slot, value) in buffer.iter_mut().zip(items.values()) {
+                run.values[item] = value;
                 *slot = self.eval_boundary::<RECORD>(body, run, record)?;
             }
             #[cfg(test)]
@@ -248,9 +248,9 @@ impl Plan {
             return Ok(Scalar::Seq(previous));
         }
         let mut output = Vec::with_capacity(items.len());
-        for value in items.iter() {
+        for value in items.values() {
             run.enter_iteration(&self.steps[index])?;
-            run.values[item] = value.clone();
+            run.values[item] = value;
             output.push(self.eval_boundary::<RECORD>(body, run, record)?);
         }
         Ok(Scalar::Seq(output.into()))
@@ -323,10 +323,10 @@ impl Plan {
         let items = snapshot(&run.values[step.src]);
         let mut state: Arc<Scalar> = run.values[*seed].clone().into();
         self.release(index, run);
-        for item in items.iter() {
+        for item in items.values() {
             run.enter_iteration(step)?;
             run.values[*state_slot] = Arc::unwrap_or_clone(state);
-            run.values[*item_slot] = item.clone();
+            run.values[*item_slot] = item;
             let result = self.eval_boundary::<RECORD>(body, run, record)?;
             match result {
                 Scalar::Result(Ok(next)) => {
