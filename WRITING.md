@@ -190,7 +190,7 @@ the program without an `Err`. Test first, or use `seq.get` and `mapLookup`.
 
 ## Loops
 
-Use `map`, `filter`, and a fold whose state is a record or tuple.
+A fold's state can be a record or tuple.
 
 ```tessera
 use std.collections as collections
@@ -208,15 +208,15 @@ tally(pairs: Seq (String, Int)) → Map String Int ←
 fold(note, nothing, ["a", "b", "a"]).twice ⇒ ["a"]
 mapEntries(tally([("a", 1), ("b", 2), ("a", 3)])) ⇒ [("a", 4), ("b", 2)]
 foldWhile((s, x) ↦ if s > 9 then Stop(s) else Continue(s + x), 0, 1..=100) ⇒ 10
-fold((x, _) ↦ quotient(x, 2), 40, 0..<3) ⇒ 5
-scan((s, x) ↦ s + x, 0, [1, 2, 3]) ⇒ [1, 3, 6]
+loopFuel(n ↦ if n > 99 then Stop(n) else Continue(n × 3), 50, 1) ⇒ Ok(243)
+scan((s, x) ↦ s + x, 0, [1, 2]) ⇒ [1, 3]
 [0, ..[7, 8], ..1..=3] ⇒ [0, 7, 8, 1, 2, 3]
 ```
 
-An empty map or set in a starting state needs a stated type, as in `nothing` and `tally`.
-A function may call itself only on a part of its argument: a field, an item, or `rest`. To
-count, fold over `0..<n`; until done, `foldWhile` over a long range; until stopped, `std.task.serve`
-or `std.time.every`.
+An empty starting map or set needs a stated type, as in `nothing` and `tally`.
+Recursion works only on part of an argument: a field, an item, `rest`. To count, fold over
+`0..<n`. Until done: `loopFuel(step, limit, start)`; `Err(state)` at the limit.
+Until stopped: `std.task.serve`, `std.time.every`.
 
 ## Library
 
