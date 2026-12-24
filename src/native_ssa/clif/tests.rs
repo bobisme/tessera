@@ -752,3 +752,136 @@ fn stack_addresses_are_computed_where_they_are_used() {
     }
     assert_eq!((calls, uses), (4, 8));
 }
+
+/// How a function uses the flag and the value of a check.
+#[derive(Clone, Copy, Debug)]
+enum After {
+    /// Only the way that passed reads the value.
+    Passed,
+    /// The way that failed reads both.
+    Failed,
+    /// Both ways lead to one block, which reads both.
+    Joined,
+    /// The way that failed passes on the flag.
+    Flagged,
+}
+
+#[test]
+fn a_check_that_takes_its_own_branch_gives_the_same_results() {
+    let ways = [After::Passed, After::Failed, After::Joined, After::Flagged];
+    let mut module = Module::default();
+    let mut ids = Vec::new();
+    // The buffer whose length the index was compared with, if any.
+    for guard in [None, Some(0), Some(1)] {
+        for after in ways {
+            for checked in [false, true] {
+                let word = Type::I64;
+                let buffer = Type::Buffer(Scalar::I64);
+                let signature = Signature {
+                    params: vec![buffer, buffer, word],
+                    results: vec![word, Type::BOOL],
+                    effects: [Effect::ReadMemory].into(),
+                    can_fail: false,
+                };
+                let name = format!("{guard:?}{after:?}{checked}");
+                let id = module.declare(name, signature).unwrap();
+                module
+                    .define(id, plain(), |b| {
+                        let entry = b.entry();
+                        let given = b.params(entry)?.to_vec();
+                        let index = given[2];
+                        let at = b.block(&[], plain())?;
+                        let seven = one(b, entry, Op::Const(Constant::I64(7)))?;
+                        let no = one(b, entry, Op::Const(Constant::Bool(false)))?;
+                        // Both ways, or a failed guard, lead here.
+                        let joined = matches!(after, After::Joined);
+                        let join = if joined || guard.is_some() {
+                            let join = b.block(&[word, Type::BOOL], plain())?;
+                            let given = b.params(join)?.to_vec();
+                            end(b, join, Terminator::Return(given))?;
+                            Some(join)
+                        } else {
+                            None
+                        };
+                        let jump = |to, args: &[ValueId]| Edge::new(to, args.to_vec());
+                        if let Some(guard) = guard {
+                            let upper = b.block(&[], plain())?;
+                            let zero = one(b, entry, Op::Const(Constant::I64(0)))?;
+                            let low = one(b, entry, Op::Compare(Compare::Lt, index, zero))?;
+                            let outside = jump(join.unwrap(), &[seven, no]);
+                            let branch = Terminator::Branch(low, outside.clone(), jump(upper, &[]));
+                            end(b, entry, branch)?;
+                            let len = one(b, upper, Op::Len(given[guard]))?;
+                            let high = one(b, upper, Op::Compare(Compare::Ge, index, len))?;
+                            end(b, upper, Terminator::Branch(high, outside, jump(at, &[])))?;
+                        } else {
+                            end(b, entry, Terminator::Jump(jump(at, &[])))?;
+                        }
+                        let op = if checked {
+                            Op::Checked(Math::Add, index, seven)
+                        } else {
+                            Op::Load(given[0], index)
+                        };
+                        let [value, flag] = b.emit(at, op, plain())?[..] else {
+                            unreachable!()
+                        };
+                        if joined {
+                            let join = join.unwrap();
+                            let [failed, passed] =
+                                [jump(join, &[value, flag]), jump(join, &[seven, no])];
+                            return end(b, at, Terminator::Branch(flag, failed, passed));
+                        }
+                        let good = b.block(&[], plain())?;
+                        let bad = b.block(&[Type::BOOL], plain())?;
+                        let known = matches!(after, After::Passed);
+                        let failed = jump(bad, &[if known { no } else { flag }]);
+                        let branch = Terminator::Branch(flag, failed, jump(good, &[]));
+                        end(b, at, branch)?;
+                        end(b, good, Terminator::Return(vec![value, flag]))?;
+                        let given = b.params(bad)?[0];
+                        let lost = if matches!(after, After::Failed) {
+                            value
+                        } else {
+                            seven
+                        };
+                        end(b, bad, Terminator::Return(vec![lost, given]))
+                    })
+                    .unwrap();
+                ids.push(id);
+            }
+        }
+    }
+    let verified = module.verify().unwrap();
+    let mut c = String::from(
+        "int main(void) {\nuint64_t a[8]={11,12,13,14,15,16,17,18}, b[8]={21,22,23,24,25,26,27,28}, out[2], fail[3];\n",
+    );
+    // The memory is larger than either buffer, so a missing check reads it.
+    for id in &ids {
+        for lengths in [[0, 0], [2, 5], [5, 2]] {
+            for index in [-1, 0, 1, 2, 4, 5, 7, i64::MIN, i64::MAX, i64::MAX - 7] {
+                let mut memory = [(11, lengths[0]), (21, lengths[1])].map(|(first, len)| {
+                    let cells = (first..first + len).map(Constant::I64).collect();
+                    let element = Scalar::I64;
+                    eval::Buffer { element, cells }
+                });
+                let args = [
+                    EvalValue::Buffer(0),
+                    EvalValue::Buffer(1),
+                    Constant::I64(index).into(),
+                ];
+                let run = eval::execute(verified, *id, &args, &mut memory, Limits::default());
+                let [value, flag] = run.outcome.unwrap()[..] else {
+                    unreachable!()
+                };
+                writeln!(
+                    c,
+                    "assert(tessera_fn_{}((uint64_t[]){{(uintptr_t)a,{},(uintptr_t)b,{},{}ULL}},out,fail)==0 && out[0]=={}ULL && out[1]=={});",
+                    id.0, lengths[0], lengths[1], index as u64, bits(value), bits(flag)
+                )
+                .unwrap();
+            }
+        }
+    }
+    c.push_str("}\n");
+    run_object(&emit(verified, &[]).unwrap(), &ids, &c);
+}

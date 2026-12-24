@@ -20,9 +20,15 @@ impl Lowering<'_, '_> {
     /// Text already has the storage of its bytes. The empty handle is zero.
     pub(super) fn encode(&mut self, text: ValueId, bytes: ValueId) {
         let (address, count) = self.value(text).buffer();
+        // A `select` would be computed again for each byte that a loop reads.
         let none = self.builder.ins().iconst(I64, 0);
-        let address = self.builder.ins().select(count, address, none);
-        self.values[bytes.1] = Some(Repr::Buffer(address, count));
+        let done = self.builder.create_block();
+        let handle = self.builder.append_block_param(done, I64);
+        self.builder
+            .ins()
+            .brif(count, done, &[address.into()], done, &[none.into()]);
+        self.builder.switch_to_block(done);
+        self.values[bytes.1] = Some(Repr::Buffer(handle, count));
     }
 
     /// The results are those of the helper: zero and false outside the rows.
@@ -30,8 +36,6 @@ impl Lowering<'_, '_> {
         let (block, count) = self.value(args[0]).buffer();
         let row = self.value(args[1]).scalar();
         let [width, at] = [args.len() - 2, args.len() - 1].map(|n| self.value(args[n]).scalar());
-        let inside = self.builder.create_block();
-        let done = self.builder.create_block();
         let types = match (access, results) {
             (LaneAccess::Store, _) => vec![],
             (LaneAccess::Word, &[value, _]) => {
@@ -42,20 +46,15 @@ impl Lowering<'_, '_> {
             }
             _ => vec![I64, I64],
         };
-        let mut outside = Vec::new();
-        for &ty in &types {
-            self.builder.append_block_param(done, ty);
-            outside.push(zero(&mut self.builder, ty).into());
-        }
         let held = self.builder.ins().icmp(IntCC::UnsignedLessThan, row, count);
-        self.builder.ins().brif(held, inside, &[], done, &outside);
-        self.builder.switch_to_block(inside);
+        let (&flag, values) = results.split_last().expect("a lane flag");
+        let done = self.check(held, false, flag, &types);
 
         let flags = MemFlags::new();
         let start = self.builder.ins().imul(row, width);
         let word = self.builder.ins().iadd(start, at);
         let offset = self.builder.ins().ishl_imm(word, 3);
-        let mut found: Vec<BlockArg> = Vec::new();
+        let mut found: Vec<Value> = Vec::new();
         if access == LaneAccess::Store {
             let value = self.value(args[3]).scalar();
             let cell = self.builder.ins().iadd(block, offset);
@@ -74,7 +73,7 @@ impl Lowering<'_, '_> {
             let cells = self.builder.ins().iadd(block, header);
             let cell = self.builder.ins().iadd(cells, offset);
             if access == LaneAccess::Word {
-                found.push(self.builder.ins().load(types[0], flags, cell, 0).into());
+                found.push(self.builder.ins().load(types[0], flags, cell, 0));
             } else {
                 // A nested block holds its distance from the arena.
                 let place = self.builder.ins().load(I64, flags, block, 8);
@@ -91,15 +90,12 @@ impl Lowering<'_, '_> {
                 }
                 let none = self.builder.ins().iconst(I64, 0);
                 let address = self.builder.ins().select(length, address, none);
-                found.extend([BlockArg::from(address), BlockArg::from(length)]);
+                found.extend([address, length]);
             }
         }
-        self.builder.ins().jump(done, &found);
-        self.builder.switch_to_block(done);
-        let (&flag, values) = results.split_last().expect("a lane flag");
-        self.values[flag.1] = Some(Repr::Scalar(held));
+        let found = self.checked(done, found);
         if let &[value] = values {
-            self.values[value.1] = Some(match *self.builder.block_params(done) {
+            self.values[value.1] = Some(match *found {
                 [word] => Repr::Scalar(word),
                 [address, length] => Repr::Buffer(address, length),
                 _ => unreachable!("one lane"),

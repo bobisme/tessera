@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub(crate) mod bounds;
+pub(crate) mod branches;
 pub(crate) mod builder;
 pub(crate) mod bytes;
 mod check;

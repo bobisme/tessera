@@ -1,11 +1,13 @@
 //! x86-64 GNU/Linux SysV ELF emitter for the native CPU private object ABI.
 
+mod checks;
 mod lanes;
 use super::rows::{LaneAccess, releases_buffer};
 use super::{
     Body, Compare, Constant, Edge, FunctionId, Math, Op, Scalar, Signature, SiteId, SiteShift,
     Terminator, Type, ValueId, Verified,
 };
+use checks::{Before, Check};
 use cranelift_codegen::{
     Context,
     control::ControlPlane,
@@ -144,12 +146,18 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
         let function = object.declare_function(symbol, Linkage::Import, &signature);
         libm.insert(symbol, function.map_err(codegen)?);
     }
+    let names: Vec<_> = declarations
+        .iter()
+        .map(|(name, ..)| name.as_str())
+        .collect();
     let mut context = object.make_context();
     let mut builder_context = FunctionBuilderContext::new();
     for (index, function) in source.functions.iter().enumerate() {
         let Some(body) = &function.body else { continue };
         context.func.signature = signature.clone();
         let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let before = Before::new(body);
+        let checks = checks::find(body, FunctionId(index), &names);
         let mut lowering = Lowering::new(body, builder);
         // Cranelift would keep the test of an owner that is always empty.
         let instructions = body.blocks.iter().flat_map(|block| &block.instructions);
@@ -186,8 +194,19 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
             if block != 0 {
                 lowering.builder.switch_to_block(lowering.blocks[block]);
             }
+            let block_index = block;
             let block = &body.blocks[block];
-            for instruction in &block.instructions {
+            for (at, instruction) in block.instructions.iter().enumerate() {
+                lowering.own = checks[block_index].filter(|_| at + 1 == block.instructions.len());
+                lowering.inside = match &instruction.op {
+                    &Op::Load(buffer, index) | &Op::Store(buffer, index, _) => {
+                        before.inside(block_index, buffer, index)
+                    }
+                    Op::Call(callee, args) if names[callee.0] == super::bytes::GET => {
+                        before.inside(block_index, args[0], args[1])
+                    }
+                    _ => false,
+                };
                 if let Op::Call(callee, args) = &instruction.op {
                     let name = &declarations[callee.0].0;
                     if name == super::bytes::ENCODE {
@@ -393,6 +412,13 @@ struct Lowering<'a, 'b> {
     values: Vec<Option<Repr>>,
     results: Value,
     failure: Value,
+    /// The check that the current instruction can take itself.
+    own: Option<Check<'a>>,
+    /// Whether the branches so far show that the current instruction reads or
+    /// writes inside its buffer.
+    inside: bool,
+    /// The way out of the block if its check has taken the other one.
+    passed: Option<&'a Edge>,
 }
 
 impl<'a, 'b> Lowering<'a, 'b> {
@@ -411,6 +437,9 @@ impl<'a, 'b> Lowering<'a, 'b> {
             values: vec![None; body.value_types.len()],
             results,
             failure,
+            own: None,
+            inside: false,
+            passed: None,
         };
         lowering.read_words(args, &body.blocks[0].params);
         for (block, &native) in body.blocks.iter().zip(&lowering.blocks).skip(1) {
@@ -546,7 +575,8 @@ impl<'a, 'b> Lowering<'a, 'b> {
         let args: Vec<_> = args.iter().map(|&id| self.value(id).scalar()).collect();
         let call = self.builder.ins().call(callee, &args);
         let raw = self.builder.inst_results(call)[0];
-        let (value, failed) = nonfinite(&mut self.builder, raw);
+        let failed = nonfinite(&mut self.builder, raw);
+        let value = unless(&mut self.builder, failed, raw);
         self.values[results[0].1] = Some(Repr::Scalar(value));
         self.values[results[1].1] = Some(Repr::Scalar(failed));
     }
@@ -628,13 +658,18 @@ impl<'a, 'b> Lowering<'a, 'b> {
             Op::Const(value) => constant(&mut self.builder, value),
             Op::Padding(scalar) => constant(&mut self.builder, Constant::zero(scalar)),
             Op::Checked(op, lhs, rhs) => {
-                let (value, failed) = checked(&mut self.builder, op, scalar(lhs), scalar(rhs));
+                let (raw, failed) = checked(&mut self.builder, op, scalar(lhs), scalar(rhs));
                 flag = Some(failed);
-                value
+                if self.own.take().is_some() {
+                    raw
+                } else {
+                    unless(&mut self.builder, failed, raw)
+                }
             }
             Op::CheckedSqrt(value) => {
                 let raw = self.builder.ins().sqrt(scalar(value));
-                let (value, failed) = nonfinite(&mut self.builder, raw);
+                let failed = nonfinite(&mut self.builder, raw);
+                let value = unless(&mut self.builder, failed, raw);
                 flag = Some(failed);
                 value
             }
@@ -676,29 +711,24 @@ impl<'a, 'b> Lowering<'a, 'b> {
             }
             Op::Len(buffer) => get(buffer.1).buffer().1,
             Op::Load(buffer, index) => {
-                let (address, length) = get(buffer.1).buffer();
                 let Type::Buffer(element) = self.body.value_types[buffer.1] else {
                     unreachable!("verified buffer")
                 };
                 let ty = scalar_type(element);
-                let (address, failed, done) =
-                    self.memory_branch(address, length, scalar(index), ty.bytes(), Some(ty));
+                let (buffer, index) = (get(buffer.1).buffer(), scalar(index));
+                let (address, done) =
+                    self.element(buffer, index, ty.bytes(), (results[1], true), Some(ty));
                 let value = self.builder.ins().load(ty, MemFlags::new(), address, 0);
-                self.builder.ins().jump(done, &[value.into()]);
-                self.builder.switch_to_block(done);
-                flag = Some(failed);
-                self.builder.block_params(done)[0]
+                self.checked(done, vec![value])[0]
             }
             Op::Store(buffer, index, value) => {
-                let (address, length) = get(buffer.1).buffer();
+                let buffer = get(buffer.1).buffer();
                 let (index, value) = (scalar(index), scalar(value));
                 let width = self.builder.func.dfg.value_type(value).bytes();
-                let (address, failed, done) =
-                    self.memory_branch(address, length, index, width, None);
+                let (address, done) = self.element(buffer, index, width, (results[0], true), None);
                 self.builder.ins().store(MemFlags::new(), value, address, 0);
-                self.builder.ins().jump(done, &[]);
-                self.builder.switch_to_block(done);
-                failed
+                self.checked(done, vec![]);
+                return;
             }
             Op::Call(..)
             | Op::CheckedExp(_)
@@ -717,45 +747,35 @@ impl<'a, 'b> Lowering<'a, 'b> {
 
     /// One byte of a value as a word, or zero, and whether it exists.
     fn byte(&mut self, args: &[ValueId], results: &[ValueId]) {
-        let (address, count) = self.value(args[0]).buffer();
+        let buffer = self.value(args[0]).buffer();
         let index = self.value(args[1]).scalar();
-        let (address, failed, done) = self.memory_branch(address, count, index, 1, Some(I64));
+        let (address, done) = self.element(buffer, index, 1, (results[1], false), Some(I64));
         let byte = self.builder.ins().uload8(I64, MemFlags::new(), address, 0);
-        self.builder.ins().jump(done, &[byte.into()]);
-        self.builder.switch_to_block(done);
-        let found = self.builder.ins().bxor_imm(failed, 1);
-        self.values[results[0].1] = Some(Repr::Scalar(self.builder.block_params(done)[0]));
-        self.values[results[1].1] = Some(Repr::Scalar(found));
+        let byte = self.checked(done, vec![byte])[0];
+        self.values[results[0].1] = Some(Repr::Scalar(byte));
     }
 
-    fn memory_branch(
+    /// Check an index and compute the address of its element. See
+    /// [`Self::check`] for the block that this returns.
+    fn element(
         &mut self,
-        address: Value,
-        length: Value,
+        (address, length): (Value, Value),
         index: Value,
         width: u32,
+        (id, polarity): (ValueId, bool),
         loaded: Option<cranelift_codegen::ir::Type>,
-    ) -> (Value, Value, Block) {
-        let access = self.builder.create_block();
-        let done = self.builder.create_block();
-        let mut failed_args = Vec::new();
-        if let Some(ty) = loaded {
-            self.builder.append_block_param(done, ty);
-            failed_args.push(zero(&mut self.builder, ty).into());
-        }
+    ) -> (Value, Option<Block>) {
         // With an admitted count <= i64::MAX, unsigned comparison rejects
         // negative indices as well. No address is computed on the bad edge.
-        let failed = self
-            .builder
-            .ins()
-            .icmp(IntCC::UnsignedGreaterThanOrEqual, index, length);
-        self.builder
-            .ins()
-            .brif(failed, done, &failed_args, access, &[]);
-        self.builder.switch_to_block(access);
+        let code = if polarity {
+            IntCC::UnsignedGreaterThanOrEqual
+        } else {
+            IntCC::UnsignedLessThan
+        };
+        let flag = self.builder.ins().icmp(code, index, length);
+        let done = self.check(flag, polarity, id, loaded.as_slice());
         let offset = self.builder.ins().imul_imm(index, i64::from(width));
-        let address = self.builder.ins().iadd(address, offset);
-        (address, failed, done)
+        (self.builder.ins().iadd(address, offset), done)
     }
 
     fn edge_args(&self, edge: &Edge) -> Vec<BlockArg> {
@@ -767,6 +787,11 @@ impl<'a, 'b> Lowering<'a, 'b> {
     }
 
     fn terminate(&mut self, term: &Terminator) {
+        if let Some(edge) = self.passed.take() {
+            let args = self.edge_args(edge);
+            self.builder.ins().jump(self.blocks[edge.target.1], &args);
+            return;
+        }
         match term {
             Terminator::TryCall { .. } => unreachable!("checked calls need object declarations"),
             Terminator::Jump(edge) => {
@@ -774,11 +799,16 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 self.builder.ins().jump(self.blocks[edge.target.1], &args);
             }
             Terminator::Branch(cond, yes, no) => {
-                let (cond, yes_args, no_args) = (
-                    self.value(*cond).scalar(),
-                    self.edge_args(yes),
-                    self.edge_args(no),
-                );
+                // Each edge knows the condition.
+                let id = *cond;
+                let cond = self.value(id).scalar();
+                let [yes_args, no_args] = [(yes, true), (no, false)].map(|(edge, taken)| {
+                    if edge.args.contains(&id) {
+                        self.values[id.1] = Some(self.known(taken));
+                    }
+                    self.edge_args(edge)
+                });
+                self.values[id.1] = Some(Repr::Scalar(cond));
                 self.builder.ins().brif(
                     cond,
                     self.blocks[yes.target.1],
@@ -878,9 +908,10 @@ fn float_to_i64(builder: &mut FunctionBuilder<'_>, x: Value) -> (Value, Value) {
     (builder.ins().select(failed, placeholder, value), failed)
 }
 
+/// The result, which has no meaning if the flag is set.
 fn checked(builder: &mut FunctionBuilder<'_>, op: Math, lhs: Value, rhs: Value) -> (Value, Value) {
     let ty = builder.func.dfg.value_type(lhs);
-    let (value, failed) = if ty == I64 {
+    if ty == I64 {
         match op {
             Math::Add => builder.ins().sadd_overflow(lhs, rhs),
             Math::Sub => builder.ins().ssub_overflow(lhs, rhs),
@@ -903,14 +934,19 @@ fn checked(builder: &mut FunctionBuilder<'_>, op: Math, lhs: Value, rhs: Value) 
             Math::Mul => builder.ins().fmul(lhs, rhs),
             Math::Div => builder.ins().fdiv(lhs, rhs),
         };
-        return nonfinite(builder, value);
-    };
-    let placeholder = zero(builder, ty);
-    (builder.ins().select(failed, placeholder, value), failed)
+        (value, nonfinite(builder, value))
+    }
 }
 
-/// Flag infinities and NaNs (all-ones exponent) and replace them with zero.
-fn nonfinite(builder: &mut FunctionBuilder<'_>, value: Value) -> (Value, Value) {
+/// Zero in place of the result of an operation that failed.
+fn unless(builder: &mut FunctionBuilder<'_>, failed: Value, value: Value) -> Value {
+    let ty = builder.func.dfg.value_type(value);
+    let placeholder = zero(builder, ty);
+    builder.ins().select(failed, placeholder, value)
+}
+
+/// Flag infinities and NaNs, whose exponents are all ones.
+fn nonfinite(builder: &mut FunctionBuilder<'_>, value: Value) -> Value {
     let ty = builder.func.dfg.value_type(value);
     let (bits_ty, exp_mask) = if ty == F32 {
         (I32, 0x7f80_0000)
@@ -919,9 +955,7 @@ fn nonfinite(builder: &mut FunctionBuilder<'_>, value: Value) -> (Value, Value) 
     };
     let bits = builder.ins().bitcast(bits_ty, MemFlags::new(), value);
     let exponent = builder.ins().band_imm(bits, exp_mask);
-    let failed = builder.ins().icmp_imm(IntCC::Equal, exponent, exp_mask);
-    let placeholder = zero(builder, ty);
-    (builder.ins().select(failed, placeholder, value), failed)
+    builder.ins().icmp_imm(IntCC::Equal, exponent, exp_mask)
 }
 
 fn compare(builder: &mut FunctionBuilder<'_>, cmp: Compare, lhs: Value, rhs: Value) -> Value {

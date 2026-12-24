@@ -401,6 +401,17 @@ fn cleanup_blocks(
 }
 
 pub(super) fn reverse_postorder(body: &Body, function: FunctionId) -> Result<Vec<usize>, Error> {
+    let order = reached(body);
+    if order.len() < body.blocks.len() {
+        let index = (0..body.blocks.len()).find(|index| !order.contains(index));
+        let block = BlockId(function, index.expect("a block outside the order"));
+        return Err(Location::block(block).error(Problem::Unreachable));
+    }
+    Ok(order)
+}
+
+/// The blocks that the entry leads to, in reverse postorder.
+pub(super) fn reached(body: &Body) -> Vec<usize> {
     let mut visited = vec![false; body.blocks.len()];
     let mut order = Vec::with_capacity(visited.len());
     let mut stack = vec![(0, false)];
@@ -417,11 +428,8 @@ pub(super) fn reverse_postorder(body: &Body, function: FunctionId) -> Result<Vec
             stack.extend(exit.term.successors().rev().map(|id| (id.1, false)));
         }
     }
-    if let Some(index) = visited.iter().position(|&visited| !visited) {
-        return Err(Location::block(BlockId(function, index)).error(Problem::Unreachable));
-    }
     order.reverse();
-    Ok(order)
+    order
 }
 
 pub(super) struct Dominance {
