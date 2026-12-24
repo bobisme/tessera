@@ -7,6 +7,7 @@ mod checking;
 mod ci_evidence;
 mod context_cli;
 mod coverage_cli;
+mod examples_cli;
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 #[path = "../tests/support/fulfillment.rs"]
 mod fulfillment;
@@ -1581,6 +1582,11 @@ fn execute(
         && flag == "--dims"
         && rest.len() <= 1
     {
+        if grants.text {
+            return Err(
+                "--dims is for arrays, and --text for an entry that takes one String".into(),
+            );
+        }
         if grants.limits.enabled() {
             return Err(tessera::ExecutionFailure::unsupported_target(
                 "run",
@@ -1676,6 +1682,7 @@ fn execute(
     );
     let help = [
         help.as_str(),
+        "tessera run TEXT.tes [INPUT|-] --text",
         "tessera (run|inspect) SCALAR.tes [INPUT|-] [--max-work=N] [--max-memory=N] [--require-termination] [--json]",
         "tessera (run|inspect) SCALAR.tes [INPUT|-] --strict-opt\n       tessera plan SCALAR.tes --explain --strict-opt",
         trace_cli::RUN_USAGE,
@@ -1841,6 +1848,8 @@ struct LaunchGrants {
     timer: bool,
     limits: tessera::ExecutionLimits,
     strict_opt: bool,
+    /// Read one String, and write the text of the result.
+    text: bool,
 }
 
 fn native_flag_value<'a>(
@@ -1891,6 +1900,12 @@ impl LaunchGrants {
                 if limit.replace(value).is_some() {
                     return Err(format!("duplicate flag {key}"));
                 }
+            }
+            match args.extract_if(1.., |arg| arg == "--text").count() {
+                0 => {}
+                1 if args[0] == "run" => grants.text = true,
+                1 => return Err("--text is for run".into()),
+                _ => return Err("duplicate flag --text".into()),
             }
             for flag in file_flags {
                 if let Some(root) = native_flag_value(&flag, "--fs-root=") {
@@ -1954,6 +1969,9 @@ impl LaunchGrants {
                 *enabled = true;
                 args.pop();
             }
+            if grants.text && grants.stdout {
+                return Err("--text already writes the result to stdout; leave out --stdout, which is for a program that prints".into());
+            }
             if grant_args {
                 grants.args = Some(native_args);
             } else if !native_args.is_empty() {
@@ -1999,6 +2017,7 @@ fn launch_ordered(
         Capability, DirectoryProvider, EffectBindings, EffectGrants, StreamProvider,
     };
 
+    let text = requested.text;
     if requested.limits.enabled() {
         plan.check_execution_limits(requested.limits)?;
     }
@@ -2082,7 +2101,9 @@ fn launch_ordered(
         fs::read_to_string(input)
     }
     .map_err(|e| format!("input {input}: {e}"))?;
-    let run = if requested.limits.enabled() || requested.strict_opt {
+    let run = if text {
+        plan.run_text(&raw, &mut bindings, requested.limits)
+    } else if requested.limits.enabled() || requested.strict_opt {
         plan.run_entry_limited(&raw, inspect, &mut bindings, requested.limits)
     } else {
         plan.run_entry(&raw, inspect, &mut bindings)
@@ -2091,6 +2112,15 @@ fn launch_ordered(
     for warning in warnings {
         use io::Write;
         let _ = writeln!(io::stderr().lock(), "{}", plan.warning(&warning));
+    }
+    if text {
+        use io::Write;
+        // Exactly the text, so nothing is left for the caller to print.
+        let mut out = io::stdout().lock();
+        out.write_all(result.as_bytes())
+            .and_then(|()| out.flush())
+            .map_err(|error| format!("output: {error}"))?;
+        return Ok(String::new());
     }
     Ok(result)
 }
@@ -2107,6 +2137,23 @@ fn execute_source(
     let source = &linked.source;
     let diagnostic = |e| linked.diagnostic(e);
     let path = &args[1];
+    if grants.text {
+        if trace_out.is_some() {
+            return Err("--text is unavailable with trace capture".into());
+        }
+        let mut plan = linked.text_plan()?;
+        if linked.ordered_plan()?.is_none() {
+            grants.require_ordered_entry()?;
+        }
+        if grants.strict_opt {
+            plan.require_verified_optimizations();
+        }
+        if no_data_opt {
+            plan.disable_data_optimizations();
+        }
+        let input = args.get(2).map_or("-", String::as_str);
+        return launch_ordered(&plan, input, false, grants);
+    }
     if grants.limits.enabled() || grants.strict_opt {
         if trace_out.is_some() {
             return Err("execution contracts are unavailable with trace capture".into());

@@ -97,6 +97,23 @@ fn the_complete_program_prints_the_stated_report() {
 }
 
 #[test]
+fn the_complete_program_takes_text_and_passes_its_examples() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("p.tes"), blocks("tessera")[0]).unwrap();
+    let input = "owl forest 2\nheron marsh 4\nheron lake 11\nowl desert 1\n";
+    let (ok, output) = tessera(dir.path(), &["run", "p.tes", "--text"], input);
+    assert!(ok);
+    assert_eq!(output, blocks("text")[0]);
+    let cases = blocks("json");
+    assert_eq!(cases.len(), 1);
+    fs::write(dir.path().join("cases.json"), cases[0]).unwrap();
+    let args = ["test", "p.tes", "--examples", "cases.json"];
+    let (ok, output) = tessera(dir.path(), &args, "");
+    let expected = "examples of main: 1 passed; 0 failed; test blocks not run: 2\n";
+    assert_eq!((ok, output.as_str()), (true, expected));
+}
+
+#[test]
 fn a_program_can_print_and_import_an_older_version() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

@@ -39,6 +39,7 @@ mod durable;
 mod equality;
 mod error_sets;
 mod exact;
+pub(crate) mod examples;
 mod expectations;
 mod flow;
 mod folding;

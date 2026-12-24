@@ -53,6 +53,16 @@ FAIL src/lib::property "quoting round-trips"
 
 Pass `--seed N` to replay a failing draw deterministically.
 
+## Examples from a file
+
+`tessera test rooms.tes --examples cases.json` calls `main`, or the function that `--only` names, on every input in a JSON list and shows the first line that differs:
+
+```json
+[{"name": "one room", "input": "hall 3\n", "output": "hall     3"}]
+```
+
+See [Compare with given examples](/docs/reference/guide/run-native-tests/#compare-with-given-examples).
+
 ## Deterministic simulation
 
 Unit tests are pure and cannot touch files, clocks, or sockets. To test effectful code under failures, write a `sim` scenario beside the program and run it with `tessera test --sim`:

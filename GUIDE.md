@@ -1371,6 +1371,23 @@ that it cannot show, such as `b` in a `Matrix Int a b` without rows. An entry
 with an effect, or with other arguments than numbers and arrays of numbers,
 takes no `--dims`.
 
+#### Text in, text out
+
+An entry with one `String` parameter that returns `String`, or a `Result` with
+a `String` in `Ok`, can run on plain text:
+
+```sh
+tessera run report.tes --text < in.txt > out.txt
+tessera run report.tes in.txt --text --only summary
+```
+
+The input is read as UTF-8 and reaches the program unchanged, with its line
+endings. The result is written as it is, without a newline at the end. A
+returned `Err`, other failures and warnings go to stderr; an `Err` or a failure
+gives the exit status 1 and prints no text. Any other signature is refused.
+`--json` turns a failure into JSON and leaves the text alone. `--stdout` is
+refused, because printed lines would mix with the result.
+
 ### Constants
 
 At top level, a name without parameters is a value if its body is one:
@@ -2070,6 +2087,56 @@ Ordinary checks, runs, and builds omit test declarations and never load
 external suites. Listing validates declaration structure and resolves module
 references. It does not type-check or execute assertions, compare values,
 or generate property inputs.
+
+### Compare with given examples
+
+`--examples FILE` calls one function on every example of a JSON file and
+compares the results:
+
+```json
+[
+  {"name": "two rooms", "input": "hall 3\nattic 12\n", "output": "hall     3\nattic   12"},
+  {"input": "cellar 4", "output": "cellar   4"}
+]
+```
+
+```sh
+tessera test rooms.tes --examples cases.json
+tessera test rooms.tes --examples cases.json --only total --json
+```
+
+- `input` is the argument in the form that `run` reads. A function with several
+  parameters, or none, takes the list of its arguments.
+- `output` is the text itself for a `String`. Other values are JSON in the form
+  that `run` reads as an argument, such as `[1, 2]`, `{"name": "a"}`,
+  `{"some": 1}` or `null` for an `Option`, and a list of pairs for a `Map`.
+  Numbers must be equal, without a tolerance.
+- For a function that returns a `Result`, `output` is the value in `Ok`.
+  `{"err": …}` expects that error instead, and `{"ok": …}` names `Ok`.
+- `name` is optional. `-` in place of the file reads stdin.
+
+The function is `main`, or the one that `--only` names. It cannot use files,
+printing or other effects. The program is compiled once and every example runs.
+A failure shows where the texts differ. With `attic   13` in the first example:
+
+```text
+FAIL example 1 "two rooms"
+  line 2 differs:
+             1 | hall     3
+    expected 2 | attic   13
+    got      2 | attic   12
+examples of main: 1 passed; 1 failed; test blocks not run: 2
+```
+
+If only the newline at the end, spaces at the ends of lines or the line endings
+differ, the report says so. The first 20 failures are shown in full and the
+others by number; `--json` gives all of them as data. The exit status is 1 if an
+example fails. `--examples` runs only the examples: the last line counts the
+`test` and `property` blocks that it left out, and `tessera test rooms.tes` runs
+those.
+
+Types that JSON cannot give, such as variants, are refused. So are a few
+functions over `Vec` that only the evaluator for arrays can run (`bn-281ph`).
 
 ### Benchmark a function
 

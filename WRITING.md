@@ -1,8 +1,7 @@
 # Writing a Tessera program
 
-This page is enough for an ordinary program. Search the reference, [GUIDE.md](GUIDE.md) and
-[TYPES.md](TYPES.md), only for what is missing here. Outside a `test`, `expression ⇒ value` below shows a result
-and is not program syntax.
+This page is enough for an ordinary program. Search [GUIDE.md](GUIDE.md) and [TYPES.md](TYPES.md) only for
+what is missing here. Outside a `test`, `expression ⇒ value` shows a result and is not program syntax.
 
 ## A complete program
 
@@ -67,15 +66,25 @@ line 4: unknown place desert
 ## Run, check, test
 
 ```sh
-jq -Rs '[.]' in.txt | tessera run p.tes -   # the arguments of main as one JSON list
-tessera check p.tes --no-lean               # all errors at once
-tessera fmt p.tes                           # also adds missing std imports
-tessera test p.tes                          # the test and property blocks
+tessera run p.tes --text < in.txt  # main takes one String; prints its text
+tessera test p.tes --examples cases.json  # compares main with given examples
+tessera check p.tes --no-lean  # all errors at once
+tessera fmt p.tes  # adds missing std imports
+tessera test p.tes  # test and property blocks
 ```
 
-`run` prints `⟨result: "…"⟩` with `\n` escaped. To print plain text, let `main` return
-`Unit`, end it with `io.printOrFail(report)` after `use std.io as io`, and run with `--stdout`.
-If `main` returns `Err`, the exit status is 1.
+`main` can also return `Result String e`: an `Err` goes to stderr with exit status 1. For other types,
+`run p.tes -` reads the arguments as a JSON list and prints `⟨result: …⟩`. `io.printOrFail(line)` from
+`std.io` prints at once and needs `--stdout`, not `--text`.
+
+`cases.json` for the program above (a `name` is optional):
+
+```json
+[{"input": "owl lake 2\n", "output": "bird    total   mean\nowl         2    2.0"}]
+```
+
+Each failure shows the first line that differs. With several parameters, `input` is the list of
+arguments. An `output` that is not text is JSON. `--only NAME` calls another function.
 
 ```tessera
 use std.test (expectFailure)
@@ -99,8 +108,8 @@ property "both versions agree"
     assert area(w, h) = areaByRows(w, h)
 ```
 
-Other failure classes: `Arithmetic`, `Precondition`. To compare with an older file `old.tes` beside this one,
-mark its function `pub` and write `use old (main as before)`.
+Other failure classes: `Arithmetic`, `Precondition`. To compare with an older `old.tes` beside this file,
+mark its `main` as `pub` and write `use old (main as before)`.
 
 ## Definitions and expressions
 
@@ -142,7 +151,7 @@ area(Group([Circle(1), Box(⟨w: 2 ∥ h: 5⟩), Empty])) ⇒ 13
 size(12) ⇒ "12 large"
 ```
 
-`match` must cover every case. Patterns are constructors, literals, `1..9` (both ends included),
+`match` must cover every case. Patterns: constructors, literals, `1..9` (both ends included),
 tuples, whole records, `[]`, `[a, b]`, `[first, ..rest]`, a name or `_`.
 
 A pipeline passes its value as the **last** argument; `_` puts it elsewhere:
@@ -156,8 +165,8 @@ use std.text as text
 
 ## Option and Result
 
-`f(x)?` takes the value out of `Ok`, or returns the `Err` from the function at once. Both need the same error
-type; `String` is the simplest. `?` does not work on an `Option`: use `okOr`, `getOr` or `match`.
+`f(x)?` takes the value out of `Ok`, or returns the `Err` from the function. Both need the same error
+type; `String` is simplest. For an `Option`, use `okOr`, `getOr` or `match`, not `?`.
 
 ```tessera
 use std.option (okOr)
@@ -177,7 +186,7 @@ getOr(seq.get(9, [1, 2]), 0) ⇒ 0
 ```
 
 Overflow, division by zero, `xs[i]` or `slice` out of range and a missing key in `mapGet` stop
-the program; they are not an `Err`. Test first, or use `seq.get` and `mapLookup`.
+the program without an `Err`. Test first, or use `seq.get` and `mapLookup`.
 
 ## Loops
 
@@ -204,13 +213,13 @@ scan((s, x) ↦ s + x, 0, [1, 2, 3]) ⇒ [1, 3, 6]
 [0, ..[7, 8], ..1..=3] ⇒ [0, 7, 8, 1, 2, 3]
 ```
 
-An empty map or set in a starting state needs a declared type, as `nothing` and the result of `tally` have.
+An empty map or set in a starting state needs a stated type, as in `nothing` and `tally`.
 A function may call itself only on a part of its argument: a field, an item, or `rest`. For a
-count, fold over `0..<n`; to repeat until done, use `foldWhile` over a range that is long enough.
+count, fold over `0..<n`; to repeat until done, `foldWhile` over a long enough range.
 
 ## Library
 
-`a`, `b`, `k`, `e` stand for any type. Built in, without import:
+Built in (`a`, `b`, `k` and `e` are any type):
 
 ```text
 length(items: Seq a) → Int  # length("abc") ⇒ 3
@@ -219,7 +228,7 @@ filter(test: (a → Bool), items: Seq a) → Seq a
 fold(step: (b × a → b), start: b, items: Seq a) → b
 sum(items: Seq Int) → Int
 sort(items: Seq a) → Seq a
-sortBy(key: (a → k), items: Seq a) → Seq a  # sortBy(w ↦ (length(w), w), ["bb", "c", "a"]) ⇒ ["a", "c", "bb"]
+sortBy(key: (a → k), items: Seq a) → Seq a  # key may be a tuple
 reverse(items: Seq a) → Seq a
 distinct(items: Seq a) → Seq a  # distinct([2, 1, 2]) ⇒ [2, 1]
 slice(start: Int, end: Int, text: String) → String  # slice(1, 3, "abcd") ⇒ "bc"
@@ -237,9 +246,9 @@ setFromItems(items: Seq k) → Set k
 setInsert(key: k, items: Set k) → Set k
 ```
 
-`length`, `slice` and `reverse` also work on a `Seq`, and `xs[i]` on a `Seq` or `String`. `/` gives an `F64`.
+`length` and `slice` work on a `Seq` and a `String`, as does `xs[i]`. `/` gives an `F64`.
 
-`use std.text as text`, then `text.lines(input)`:
+`use std.text as text`:
 
 ```text
 lines(text: String) → Seq String  # lines("a\nb\n") ⇒ ["a", "b"]
@@ -269,7 +278,7 @@ fromRunes(runes: Seq Rune) → String
 `use std.seq as seq`:
 
 ```text
-enumerate(items: Seq a) → Seq (Int, a)  # enumerate(["x", "y"]) ⇒ [(0, "x"), (1, "y")]
+enumerate(items: Seq a) → Seq (Int, a)  # enumerate(["x"]) ⇒ [(0, "x")]
 contains(value: a, items: Seq a) → Bool
 all(test: (a → Bool), items: Seq a) → Bool  # also any
 count(test: (a → Bool), items: Seq a) → Int
@@ -281,10 +290,10 @@ set(index: Int, value: a, items: Seq a) → Option (Seq a)
 take(count: Int, items: Seq a) → Seq a  # also drop, takeLast, dropLast
 flatMap(f: (a → Seq b), items: Seq a) → Seq b
 concat(parts: Seq (Seq a)) → Seq a
-chunkBy(key: (a → k), items: Seq a) → Seq (k, Seq a)  # chunkBy(w ↦ length(w), ["a", "b", "cc"]) ⇒ [(1, ["a", "b"]), (2, ["cc"])]
+chunkBy(key: (a → k), items: Seq a) → Seq (k, Seq a)  # runs of equal keys
 max(items: Seq a) → Option a  # also min
 maxBy(key: (a → k), items: Seq a) → Option a  # also minBy
-sortWith(compare: (a × a → Int), items: Seq a) → Seq a  # negative: the first argument comes first
+sortWith(compare: (a × a → Int), items: Seq a) → Seq a  # negative: the first one is first
 ```
 
 `use std.collections as collections`, `std.option as option`, `std.math as math`, `std.date as date`, `std.regex as regex`:
@@ -298,7 +307,7 @@ option.values(options: Seq (Option a)) → Seq a  # option.values([Some(1), None
 math.remainder(a: Int, b: Int) → Int  # math.remainder(-7, 2) ⇒ -1
 math.modulo(a: Int, b: Int) → Int  # math.modulo(-7, 2) ⇒ 1
 math.max(a: k, b: k) → k  # also min
-math.compare(a: k, b: k) → Int  # math.compare("a", "b") ⇒ -1
+math.compare(a: k, b: k) → Int  # -1, 0 or 1
 math.abs(n: Int) → Int
 date.make(year: Int, month: Int, day: Int) → Option Date  # Date has the fields year, month, day
 date.parseDate(text: String) → Option Date  # only the form 2024-02-28
@@ -327,8 +336,8 @@ f"{1 + 1} of {[1, 2]}, {{x}}" ⇒ "2 of [1, 2], {x}"
 ["b", "c", "a"] → sort → reverse ⇒ ["c", "b", "a"]
 ```
 
-`parseInt` accepts a sign and leading zeros; add a test such as `digits` if your format does not. Keep decimals
-exact as an `Int` of hundredths, as in `metres` (for 0 or more). An f-string has no format after a colon.
+`parseInt` accepts a sign and leading zeros; test with `digits` if your format does not. Keep decimals exact
+as an `Int` of hundredths, as in `metres` (for 0 or more). An f-string has no format after a colon.
 
 ## Common refusals
 
@@ -346,12 +355,12 @@ In this table `;` stands for a new line.
 | `f(n: Int) → Int ← if n = 0 then 0 else f(n - 1)` | `without a smaller argument` | `f(n: Int) → Int ← fold((s, i) ↦ s + i, 0, 0..<n)` |
 | `f(s: String) → String ← s[0]` | `inferred result: Rune` | `f(s: String) → String ← slice(0, 1, s)` |
 
-`needs a common arm type` means that the branches of an `if` or `match` differ. A lambda inside brackets must fit on
-one line; bind a longer one to a name first. `shadows an edition 1 prelude name` is only a warning. A parameter
-called `text` hides a module called `text`: `unexpected '('`. A `##` line documents the definition directly
-below it; use `#` for other comments.
+`needs a common arm type`: the branches of an `if` or `match` differ in type. A lambda inside brackets must fit on
+one line; bind a longer one to a name. `shadows an edition 1 prelude name` is only a warning. A parameter
+called `text` hides a module `text`: `unexpected '('`. A `##` line documents the definition below it; use
+`#` for other comments.
 
 ## What does not exist
 
-Mutation, `while`, `return`, `null`, exceptions, classes, default or named arguments, list comprehensions, `%`, `!`,
-`+` on text, exact fractions, integers beyond 64 bits. Write record fields in their declared order.
+Mutation, `while`, `return`, `null`, exceptions, classes, default or named arguments, list comprehensions,
+`%`, `!`, `+` on text, fractions, integers beyond 64 bits. Write record fields in their declared order.

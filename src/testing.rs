@@ -16,6 +16,7 @@ use std::{
 };
 
 mod difference;
+pub mod examples;
 mod missing;
 mod mutation;
 pub use difference::{DifferingInput, Search};

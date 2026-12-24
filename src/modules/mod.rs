@@ -3,6 +3,7 @@
 pub use crate::composite::scalars::adequacy::AdequacyReport;
 pub use crate::composite::scalars::contract_check::{ContractCheck, ContractOutcome};
 mod call_sites;
+mod called_entry;
 pub use call_sites::{CallSites, Checked, Outcome as HelperOutcome, unchecked as unchecked_helper};
 pub mod api_diff;
 pub mod codec;
