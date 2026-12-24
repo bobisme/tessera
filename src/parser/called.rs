@@ -62,7 +62,7 @@ pub(super) fn uncallable(op: &ScalarOp) -> bool {
     op.effect().is_some()
         || matches!(
             op,
-            ScalarOp::Stream(_) | ScalarOp::Bracket(_) | ScalarOp::BracketOutcome
+            ScalarOp::Stream(_) | ScalarOp::TaskPair(_) | ScalarOp::PairInput(_)
         )
         || matches!(op, ScalarOp::Repeat(repeat) if repeat.kind == Repetition::LoopDecreasing)
 }

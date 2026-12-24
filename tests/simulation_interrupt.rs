@@ -444,3 +444,41 @@ undone(output) : String → Bool ← has(output, "undo\n") = has(output, "undone
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(&json(&output)["cases"][0]["trials"][0], trial);
 }
+
+/// The program asks itself to stop. No order of the tasks, and no delay, may
+/// cut off the work of a serve loop or leave one running.
+#[test]
+fn serve_loops_finish_their_work_in_every_order() {
+    let main = r#"
+next(start, n, unit) ←
+  _ ← clock.sleep(clock.nanoseconds(n))
+  clock.asNanoseconds(clock.since(clock.monotonicNow(), start))
+
+handle(name, elapsed) ←
+  _ ← print(f"{name} begins")
+  _ ← clock.sleep(clock.nanoseconds(4))
+  _ ← print(f"{name} ends")
+  if elapsed ≥ 30 then task.requestStop() else ()
+
+stopped(name, reason) ← print(f"{name} stopped")
+
+loop(start, name, n, unit) ← task.serve(next(start, n), handle(name), stopped(name))
+
+main() : () → Int ←
+  start ← clock.monotonicNow()
+  rights ← ["io.stdout", "time.timer", "time.monotonic"]
+  _ ← task.both(loop(start, "a", 10), loop(start, "b", 7), rights)
+  1
+
+count(output, line) : String × String → Int ← match text.split(output, line)
+  Ok(parts) → length(parts)
+  Err(_) → 0
+
+whole(output, name) : String × String → Bool ←
+  count(output, f"{name} begins") = count(output, f"{name} ends") and has(output, f"{name} stopped")
+bothWhole(output) : String → Bool ← whole(output, "a") and whole(output, "b")
+"#;
+    let program = Program::new(main, "check bothWhole(sim.stdout())");
+    let output = program.sim(&["--schedules", "40"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}

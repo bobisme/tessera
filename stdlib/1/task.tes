@@ -67,6 +67,32 @@ pub type Stopped ← Failed | Cancelled
 ## body can be cancelled while it waits. release cannot, so it can also wait.
 pub bracket(resource, body, release) ← runBracket(unit ↦ body(resource), outcome ↦ release(resource, mapErr(stopped, outcome)))
 
+## Why the program should stop: Ctrl-C, SIGTERM, a closed terminal (SIGHUP) or
+## requestStop.
+pub type StopReason ← Interrupted | Terminated | Disconnected | Requested
+
+## Get an item from next and give it to work, again and again, until the program
+## should stop. That ends a wait in next, but not in work. Then return
+## shutdown(reason). If nothing is left to do, write reason ↦ ().
+pub serve(next, work, shutdown) ← shutdown(stopReason(runServe(inTurn(next), work)))
+
+## Ask the program to stop, as SIGTERM does: every serve loop ends, and the rest
+## of the program finishes.
+pub requestStop() ← ?
+
+# Other tasks and deadlines get their turn, even if next never waits.
+inTurn(next, unit) ←
+  _ ← yield()
+  next(())
+
+stopReason(code) : Int → StopReason ←
+  if code = 0 then Interrupted()
+  else if code = 1 then Terminated()
+  else if code = 2 then Disconnected()
+  else Requested()
+
+runServe(next, work) ← ?
+
 stopped(cancelled) : Bool → Stopped ← if cancelled then Cancelled() else Failed()
 
 runBracket(body, release) ← ?

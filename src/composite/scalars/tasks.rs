@@ -1,10 +1,11 @@
 use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
 use crate::modules::{
-    Capability, EffectBindings, Instant, ScopedFile, SocketDeadline, SocketOwner, TaskOp,
+    Capability, EffectBindings, Held, Instant, Interrupt, ScopedFile, SocketDeadline, SocketOwner,
+    StopReason, TaskOp,
 };
 use crate::observe::coverage::ScalarEvent;
 use crate::simulation::Timer;
-use crate::task::{Path, Scope, Ticket};
+use crate::task::{OnStop, Path, Scope, Ticket};
 use crate::{ExecutionFailure, FailureClass};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +14,7 @@ mod channels;
 mod deadlines;
 mod frames;
 mod groups;
+mod serve;
 mod timers;
 use channels::Channels;
 use frames::Frame;
@@ -20,18 +22,27 @@ pub(super) use frames::{Lowering, step_reads};
 
 impl Kind {
     pub(super) fn contains_task(&self) -> bool {
-        self.contains_task_kind(true)
+        self.contains_handle(|kind| kind.is_task_control() || *kind == Self::OwnedFile)
     }
 
     pub(super) fn contains_task_control(&self) -> bool {
-        self.contains_task_kind(false)
+        self.contains_handle(Self::is_task_control)
     }
 
-    fn contains_task_kind(&self, include_file: bool) -> bool {
-        let contains = |kind: &Self| kind.contains_task_kind(include_file);
+    fn contains_receiver(&self) -> bool {
+        self.contains_handle(|kind| matches!(kind, Self::Receiver(_)))
+    }
+
+    fn is_task_control(&self) -> bool {
+        matches!(self, Self::Task(_) | Self::Sender(_) | Self::Receiver(_))
+    }
+
+    fn contains_handle(&self, is_handle: fn(&Self) -> bool) -> bool {
+        let contains = |kind: &Self| kind.contains_handle(is_handle);
+        if is_handle(self) {
+            return true;
+        }
         match self {
-            Self::Task(_) | Self::Sender(_) | Self::Receiver(_) => true,
-            Self::OwnedFile => include_file,
             Self::Branded(_, _, value)
             | Self::Secret(value)
             | Self::Option(value)
@@ -77,7 +88,7 @@ impl TaskOp {
                     Kind::Unit
                 })
             }
-            Self::Yield => Ok(Kind::Unit),
+            Self::Yield | Self::RequestStop => Ok(Kind::Unit),
             _ => unreachable!("group task lowered separately"),
         }
     }
@@ -106,12 +117,19 @@ struct Actor {
     files: BTreeMap<usize, Box<dyn ScopedFile>>,
     /// Set while the task releases something: the first scope opened since.
     shield: Option<u64>,
+    /// How many releases of the task are running, one inside the other.
+    releases: usize,
     /// The socket deadline that does not apply meanwhile.
     suspended_deadline: Option<SocketDeadline>,
     /// The wait that the task was resumed from has been cancelled.
     unwind: bool,
     /// That wait can never end.
     stuck: bool,
+    /// The intake that the task runs.
+    intake: Option<u64>,
+    /// A stop does not end the current wait, because the task may have the
+    /// result of its intake already.
+    goes_on: bool,
 }
 
 #[derive(Default)]
@@ -128,8 +146,15 @@ pub(super) struct Tasks {
     file_scopes: BTreeSet<u64>,
     /// The task whose wait must fail, because nothing can end it.
     stuck: Option<(u64, usize)>,
-    /// A wait has seen a request to stop the program.
+    /// A wait has seen that the whole program was cancelled.
     pub(super) stopped: bool,
+    /// A wait has seen a request to stop the program.
+    stop_requested: Option<StopReason>,
+    /// The program itself has asked.
+    finishing: Option<Held>,
+    /// Running intakes of serve loops, and whether a stop has cancelled each.
+    intakes: BTreeMap<u64, bool>,
+    next_intake: u64,
     network_deadline: Option<SocketDeadline>,
     groups: BTreeMap<u64, groups::Group>,
     last_dispatched: Option<u64>,
@@ -189,10 +214,19 @@ impl Tasks {
                 .is_some_and(|(scope, _)| self.file_scopes.contains(&scope))
     }
 
-    fn mark_file_scope(&mut self, id: u64) {
+    /// Remember what the scope `id` was opened in.
+    fn record_scope(&mut self, id: u64) {
         if self.in_file_scope() {
             self.file_scopes.insert(id);
         }
+        if let Some(parent) = self.actor.running {
+            self.scope_parents.insert(id, parent);
+        }
+    }
+
+    fn forget_scope(&mut self, id: u64) {
+        self.scope_parents.remove(&id);
+        self.file_scopes.remove(&id);
     }
 
     fn wake_timers(&mut self, timers: &[Timer]) {
@@ -220,35 +254,65 @@ impl Tasks {
     }
 
     fn check_running_cancelled(&self) -> Result<(), Exit> {
-        let cancelled =
-            |(scope, slot)| self.scopes[&scope].cancelled(slot) || self.group_expired(scope);
-        if self.stopped && self.interruptible() || self.cancelling_ancestors().any(cancelled) {
+        if self.intake_ended() || self.running_cancelled() {
             return Err(Exit::Cancelled);
         }
         Ok(())
     }
 
-    /// Cancel the whole program if it was asked to stop. Call this only where
-    /// a task can be cancelled, never between two waits.
+    /// Whether the current task or a task that waits for it was cancelled.
+    pub(super) fn running_cancelled(&self) -> bool {
+        let cancelled =
+            |(scope, slot)| self.scopes[&scope].cancelled(slot) || self.group_expired(scope);
+        self.stopped && self.interruptible() || self.cancelling_ancestors().any(cancelled)
+    }
+
+    /// Cancel the current operation if a request to stop the program does
+    /// that. Call this only where a task can be cancelled, never between two
+    /// waits.
     pub(super) fn notice_stop(
         &mut self,
         provider: Option<&mut EffectBindings<'_>>,
     ) -> Result<(), Exit> {
-        self.stopped |= provider.is_some_and(|provider| provider.interrupt_waits(false));
+        self.see_stop(provider);
+        self.end_intake();
         self.check_running_cancelled()
     }
 
-    /// Begin a wait that a request to stop the program can end. Call
+    /// Begin a wait that a request to stop the program can end. `shared` says
+    /// that other tasks wait at the same time. Call `end_wait` or
     /// `notice_stop` after it.
     pub(super) fn begin_wait(
         &mut self,
         mut provider: Option<&mut EffectBindings<'_>>,
+        shared: bool,
     ) -> Result<(), Exit> {
         self.notice_stop(provider.as_deref_mut())?;
         if let Some(provider) = provider {
-            provider.interrupt_waits(self.interruptible());
+            let ends_intake = shared || self.in_intake();
+            provider.interrupt_waits(if self.stop_requested.is_none() && ends_intake {
+                Interrupt::Requested
+            } else if self.interruptible() {
+                Interrupt::Cancelled
+            } else {
+                Interrupt::Never
+            });
         }
         Ok(())
+    }
+
+    /// `complete` says that the wait has its result. The intake of a serve
+    /// loop then goes on, so that the result is not lost.
+    pub(super) fn end_wait(
+        &mut self,
+        provider: Option<&mut EffectBindings<'_>>,
+        complete: bool,
+    ) -> Result<(), Exit> {
+        self.see_stop(provider);
+        if !complete {
+            self.end_intake();
+        }
+        self.check_running_cancelled()
     }
 
     fn owned(&self, operation: &'static str) -> Result<u64, ExecutionFailure> {
@@ -329,10 +393,12 @@ impl Tasks {
             next_child: 0,
             group: None,
         };
+        let intake = self.actor.intake;
         let scope = self.scopes.get_mut(&id).unwrap();
         let ticket = scope.spawn(path, job)?;
+        scope.start_in(ticket.1, intake);
         if let Some(first) = self.actor.shield {
-            scope.shield(ticket.1, id < first);
+            scope.shield(ticket.1, self.actor.releases, id < first);
         }
         Ok(ticket)
     }
@@ -354,7 +420,6 @@ impl Plan {
             Vec::new() // It can still use its receivers.
         } else {
             run.tasks
-                .channels
                 .receiver_exit(ticket, step, run.provider.as_deref_mut())
         };
         cleanup.extend(Self::drain_cancelled(scope, step, run));
@@ -392,7 +457,7 @@ impl Plan {
                 provider.observe_cancelled(&path, job.site.as_ref());
                 provider.close_task_sockets(&path);
             }
-            cleanup.extend(run.tasks.channels.receiver_exit(
+            cleanup.extend(run.tasks.receiver_exit(
                 Ticket(id, slot),
                 step,
                 run.provider.as_deref_mut(),
@@ -490,6 +555,9 @@ impl Plan {
                         .unwrap()
                         .join(&run.tasks.actor.path, ticket)?
                     {
+                        if value.is_none() {
+                            run.tasks.end_join(ticket)?;
+                        }
                         return Ok(Scalar::Option(value.map(Into::into)));
                     }
                     if !self.task_turn::<RECORD>(id, run, record)? {
@@ -498,13 +566,21 @@ impl Plan {
                     run.tasks.check_cancelled()?;
                 }
             }
+            TaskOp::RequestStop => {
+                run.tasks.request_stop();
+                Ok(Scalar::Unit)
+            }
             TaskOp::Yield => {
+                run.tasks.check_cancelled()?;
+                // A serve loop yields each time. If it ran its siblings on top
+                // of itself, one that never waits would never return to it.
                 if run.task_checkpoint.is_some()
                     && run.tasks.actor.owned_scope.is_none()
-                    && (run
-                        .provider
-                        .as_ref()
-                        .is_some_and(|provider| provider.schedules_tasks())
+                    && (run.tasks.actor.intake.is_some()
+                        || run
+                            .provider
+                            .as_ref()
+                            .is_some_and(|provider| provider.schedules_tasks())
                         || run
                             .tasks
                             .actor
@@ -536,6 +612,7 @@ impl Plan {
                         .into());
                     }
                     self.dispatch_task::<RECORD>(id, false, None, run, record)?;
+                    run.tasks.end_yield(run.provider.as_deref_mut());
                     run.tasks.check_cancelled()?;
                 } else {
                     run.tasks.notice_stop(run.provider.as_deref_mut())?;
@@ -563,11 +640,8 @@ impl Plan {
         run.tasks.active += 1;
         let id = run.tasks.next_scope;
         run.tasks.next_scope += 1;
-        run.tasks.mark_file_scope(id);
+        run.tasks.record_scope(id);
         let previous = run.tasks.actor.owned_scope.replace(id);
-        if let Some(parent) = run.tasks.actor.running {
-            run.tasks.scope_parents.insert(id, parent);
-        }
         run.tasks
             .scopes
             .insert(id, Scope::new(id, run.tasks.actor.path.clone()));
@@ -599,8 +673,7 @@ impl Plan {
             result = Err(Exit::Cancelled);
         }
         let scope = run.tasks.scopes.remove(&id).unwrap();
-        run.tasks.scope_parents.remove(&id);
-        run.tasks.file_scopes.remove(&id);
+        run.tasks.forget_scope(id);
         if let Some(provider) = run.provider.as_deref_mut() {
             provider.close_scope_sockets(id);
         }
@@ -645,7 +718,7 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<bool, Exit> {
-        if self.continuations.brackets {
+        if self.continuations.pairs {
             self.settle_cancelled(run);
         }
         if self.admit_timers(id, advance, deadline, run)? {
@@ -760,7 +833,14 @@ impl Plan {
         if exit.as_ref().is_err_and(frames::parked) {
             job.site = self.frame_site(&job.frame, true).cloned();
             let guard = self.frame_guard(&job.frame, job.group.is_some());
-            run.tasks.scopes.get_mut(&id).unwrap().guard(slot, guard);
+            let leaves = |id| run.tasks.groups[&id].leaves();
+            let on_stop = if job.group.is_some_and(leaves) {
+                OnStop::GoOn
+            } else {
+                frames::on_stop(&job.frame)
+            };
+            let scope = run.tasks.scopes.get_mut(&id).unwrap();
+            scope.guard(slot, guard, on_stop);
         }
         let cancelled_at = run.tasks.cancelled_at.take();
         let mut outcome = match exit {
@@ -812,7 +892,6 @@ impl Plan {
         let step = &self.steps[job.body.steps.end];
         let mut cleanup =
             run.tasks
-                .channels
                 .receiver_exit(Ticket(id, slot), step, run.provider.as_deref_mut());
         if let Some(group) = job.group {
             cleanup.extend(Self::abort_group(group, step, run));

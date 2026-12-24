@@ -57,6 +57,12 @@ remaining work. A returned `Err` is an ordinary child value. The interpreter
 starts ready tasks in spawn order at `yield`, a waiting `join`, or scope exit,
 and does not interrupt pure operations between scheduling points.
 
+A scope inside another scope or a group holds up all tasks outside it until it
+ends, also while it only waits (bn-79tl9). So does a group such as `both`, if the
+function that was given to `scope` calls it itself. A group in a child task does
+not. To run two loops side by side, give both to `both`, and open no scope in
+them that waits for long.
+
 ```tessera
 serve(listener) ←
   taskScope(scope ↦ runWorkers(scope, listener, 4, 16))
@@ -151,7 +157,8 @@ rule for the programs they accept. A task waits:
 * in `sleep` and `yield`;
 * in a `send` or `receive` that is blocked;
 * while it joins a child or a group;
-* when it leaves a scope that has unfinished children.
+* when it leaves a scope that has unfinished children;
+* before each call of `next` in [`task.serve`](#loops-that-run-until-the-program-stops).
 
 Between two waits a task runs to the end of what it is doing, so a
 cancellation cannot separate two effects with no wait between them. Put
@@ -221,10 +228,75 @@ because `release` may use it.
 A release function that is used by brackets with different result types must
 ignore the outcome, or be written once per type.
 
+### Loops that run until the program stops
+
+`task.serve(next, work, shutdown)` is the main loop of a poller, a worker or
+a server. It calls `next(())`, gives the result to `work`, and repeats. When the
+program is [asked to stop](#signals), the loop ends the wait in `next`, or lets
+`work` finish, and then returns `shutdown(reason)`.
+
+* `shutdown` is required, so that every loop shows how it ends. If nothing is
+  left to do, write `reason ↦ ()`. The reason is `Interrupted()` for Ctrl-C,
+  `Terminated()` for SIGTERM, `Disconnected()` for SIGHUP, or `Requested()`
+  after `task.requestStop()`.
+* Every serve loop in the program ends, including one that starts later.
+  Nothing outside `next` is cancelled. Other tasks finish, brackets around a
+  loop get `Ok`, and the program ends with its own result and status.
+* Only waits in `next` end early. If a wait has its result already, `next`
+  goes on, and `work` gets the item. Brackets in `next` still release.
+* The tasks that this run of `next` has started are cancelled too, also if it
+  has its item and only waits for a release or to leave a scope. The item is
+  kept then.
+* Such a task that has not begun runs nothing, not even its brackets. So if a
+  task outside `next` waits for the end of a channel, close that channel in
+  `shutdown`.
+* Once `next` has returned its item, the tasks that it started finish. So if
+  it starts a task for an item, it must not wait after that.
+* If a stop cancels the task at the other end of a channel, the channel does
+  not end for `next`. A `receive` ends the loop, as if it still had to wait, and
+  so does a `send` if the channel was full. A `send` that found room returns
+  `Err`.
+* A wait that begins after the stop ends at once, and what `next` had taken
+  before is lost. So let the wait for the item be the last one, also of the
+  tasks that `next` starts.
+* A loop inside the `next` of another loop is part of that wait. The stop ends
+  it too, also in its `work`, and its `shutdown` does not run.
+* Before each item, the loop gives the other tasks in its scope a turn, as
+  `task.yield()` does.
+* A scope permits 256 spawns, including tasks that have ended. A loop that
+  spawns a task for each item therefore fails in the end (bn-9endk). Start a
+  fixed number of tasks that each run a loop instead.
+* `next` cannot receive from a channel that was opened outside it. Messages
+  would be lost on a stop, and the loop would not end when the channel closes.
+* If the task that runs a loop is cancelled, `shutdown` does not run. Use a
+  bracket for what must always be released.
+* `task.requestStop()` asks the program to stop, as SIGTERM does. The task that
+  calls it goes on, and the loops end at the next wait of any task. In a program
+  with a serve loop, the first signal after that changes nothing, because the
+  program is finishing already.
+
+`clock.every(interval, work, shutdown)` is such a loop for work at fixed times.
+It first runs after one interval. The times do not drift, and one that passes
+while `work` runs is skipped.
+
 ### Signals
 
-Ctrl-C (SIGINT), SIGTERM and SIGHUP cancel the whole program while a bracket
-is open, in `tessera run` and in ordinary builds on Linux.
+Ctrl-C (SIGINT), SIGTERM and SIGHUP ask the program to stop, in `tessera run`
+and in ordinary builds on Linux. What they do depends on what is running:
+
+| Running | First signal | Second | Third |
+| --- | --- | --- | --- |
+| a serve loop and a bracket | finish | cancel and release | end at once |
+| a serve loop | finish | end at once | |
+| a bracket | cancel and release | end at once | |
+| neither | end at once | | |
+
+To finish means that serve loops end as described above, and the program then
+ends normally. There is no time limit. Whatever started the program often has
+one, and kills the process after it: 10 seconds for `docker stop`, 30 for
+Kubernetes and 90 for systemd, unless configured otherwise.
+
+To cancel means:
 
 * The program is cancelled at its next wait, or in the wait that it is in,
   as if it were a task. Every open bracket releases. The process then ends
@@ -233,18 +305,21 @@ is open, in `tessera run` and in ordinary builds on Linux.
   input. It does not end other calls, such as a write, or a calculation.
 * A program that ends without waiting again ends normally. One whose body or
   release fails reports that failure and exits with status 1.
-* The next signal ends the process at once, without waiting for the rest of
-  the releases. Within 100 ms it counts as a repeat of the first one, because
+
+In all cases:
+
+* A signal within 100 ms of the previous one counts as a repeat of it, because
   `timeout` sends its signal twice. After Ctrl-C in a terminal, the program
-  says that it is cleaning up and that Ctrl-C again quits.
-* While no bracket is open, a signal ends the process at once. That includes
-  the moment between acquiring a resource and its bracket.
+  says what it is doing and what Ctrl-C does next.
+* To end at once includes the moment between acquiring a resource and its
+  bracket, and the rest of a release.
 * The first process of a container cannot end by a signal. It exits with the
   matching status, such as 143, instead.
 * A signal that was ignored when the program started stays ignored, as with
   `nohup`.
-* A program without a bracket does not handle signals. As the first process of
-  a container, it therefore ignores SIGTERM and Ctrl-C (bn-3sjkp).
+* A program without a bracket or a serve loop does not handle signals. As the
+  first process of a container, it therefore ignores SIGTERM and Ctrl-C
+  (bn-3sjkp).
 
 ## Foreign interfaces
 

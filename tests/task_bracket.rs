@@ -813,6 +813,35 @@ main() : () → Int ← task.scope(run)
     );
 }
 
+/// An inner release has ended and left a helper behind. The outer release
+/// still runs, so it also protects the helper from the deadline.
+#[test]
+fn an_outer_release_protects_what_an_inner_one_started() {
+    check(
+        r#"
+quick(name) : String → Int ← 1
+helper(unit) ←
+  _ ← pause(30000)
+  _ ← print("helper done")
+  1
+start(name, outcome) ←
+  _ ← task.spawn(helper, RIGHTS)
+  print("inner released")
+slow(name, outcome) ←
+  _ ← task.bracket("inner", quick, start)
+  _ ← pause(60000)
+  print("outer released")
+child(unit) ← task.bracket("outer", quick, slow)
+run(unit) ←
+  t ← task.spawn(u ↦ task.scope(child), RIGHTS)
+  r ← task.joinUntil(t, clock.after(clock.monotonicNow(), clock.nanoseconds(10000000)))
+  print(f"{r.timedOut}")
+main() : () → Unit ← task.scope(run)
+"#,
+        "inner released / helper done / outer released / true / ⟨result: ()⟩",
+    );
+}
+
 /// The deadline comes while the release joins `a`, which waits for a message.
 /// `a` is older than the release, so it is cancelled and the join can end.
 #[test]

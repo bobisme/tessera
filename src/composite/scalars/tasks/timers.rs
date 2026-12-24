@@ -18,6 +18,18 @@ pub(super) struct TimedWait {
     pub(super) expired: bool,
 }
 
+/// How a wait with running children ended.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Waited {
+    /// Its time has come.
+    Due,
+    /// A child has run or was cancelled.
+    Changed,
+    /// The program was asked to stop, and no child has run since. The serve
+    /// loops of the children come first, also if the time has come as well.
+    Stopped,
+}
+
 impl Tasks {
     /// The earliest timed join that will cancel the current task or a task
     /// that waits for it, if the current wait ends after its deadline. The
@@ -91,7 +103,8 @@ impl Plan {
     /// Wait in the scope `id`. If its owner is releasing something, then a
     /// cancellation from outside does not end the wait. It does reach the
     /// children that are older than the release, even while they are parked.
-    /// Return whether it did, because a join may then have its answer.
+    /// Return whether it did, because a join may then have its answer. If the
+    /// owner runs an intake in the release, a stop still ends that.
     fn wait_in(
         &self,
         id: u64,
@@ -102,9 +115,13 @@ impl Plan {
             return wait(run).map(|()| false);
         }
         let shield = run.tasks.actor.shield.take();
+        let goes_on = run.tasks.actor.goes_on;
+        run.tasks.actor.goes_on |= run.tasks.actor.intake.is_none();
         let result = wait(run);
+        let cancelled = run.tasks.running_cancelled();
+        run.tasks.actor.goes_on = goes_on;
         run.tasks.actor.shield = shield;
-        if !matches!(result, Err(Exit::Cancelled)) {
+        if !matches!(result, Err(Exit::Cancelled)) || !cancelled {
             return result.map(|()| false);
         }
         let scope = run.tasks.scopes.get_mut(&id).unwrap();
@@ -116,7 +133,7 @@ impl Plan {
             }
         }
         self.settle_cancelled(run);
-        Ok(true)
+        run.tasks.check_running_cancelled().map(|()| true)
     }
 
     /// Make the children of `id` runnable whose timers are due. With
@@ -162,8 +179,8 @@ impl Plan {
         }
     }
 
-    /// Return whether a timer was due. If `join` ends before the next timer,
-    /// it cancels its target here.
+    /// Return whether a timer was due, or the wait has to begin again. If
+    /// `join` ends before the next timer, it cancels its target here.
     fn wake_due(
         advance: bool,
         until: Option<&Instant>,
@@ -173,8 +190,11 @@ impl Plan {
         let Some(provider) = run.provider.as_deref_mut() else {
             return Ok(false);
         };
-        run.tasks.begin_wait(Some(provider))?;
+        run.tasks.begin_wait(Some(provider), true)?;
+        let requested = run.tasks.stop_requested.is_some();
         let waited = Self::wait_for_timers(advance, until, join, provider);
+        // A stop comes before a timer at the same moment, but only in an intake.
+        run.tasks.see_stop(Some(provider));
         // The provider has forgotten these timers, so wake their tasks even if
         // the program stops now. They may be releasing something.
         if let Ok((timers, _)) = &waited {
@@ -182,6 +202,11 @@ impl Plan {
         }
         // A stop comes before the end of a join, also at the same moment.
         run.tasks.notice_stop(Some(provider))?;
+        if advance && !requested && run.tasks.stop_requested.is_some() {
+            // The wait may have ended early for the serve loops of other
+            // tasks, so nothing else follows from its end.
+            return Ok(true);
+        }
         let (timers, ended) = waited?;
         if let Some(index) = ended {
             return Err(run.tasks.expire_join(index));
@@ -247,9 +272,8 @@ impl Plan {
         Ok(Scalar::Unit)
     }
 
-    /// Run the children of `scope` until `deadline`, or until one has run or
-    /// was cancelled, because the caller may wait for it. Return whether the
-    /// deadline has come.
+    /// Run the children of `scope` until `deadline`, or until something else
+    /// happens that the caller may wait for.
     pub(super) fn wait_for_deadline<const RECORD: bool>(
         &self,
         scope: u64,
@@ -257,7 +281,7 @@ impl Plan {
         step: &Step,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
-    ) -> Result<bool, Exit> {
+    ) -> Result<Waited, Exit> {
         let provider = run.provider.as_deref_mut().expect("clock bindings");
         let timer = provider
             .schedule_task_timer(SleepRequest::Until(deadline.clone()))
@@ -265,8 +289,8 @@ impl Plan {
         self.drive_until::<RECORD>(scope, timer, true, run, record)
     }
 
-    /// Run the children of `scope` until `timer` is due. With `early`, stop
-    /// after the first change to any of them. Return whether the timer was due.
+    /// Run the children of `scope` until `timer` is due. With `early`, return
+    /// after the first change to any of them.
     fn drive_until<const RECORD: bool>(
         &self,
         scope: u64,
@@ -274,7 +298,8 @@ impl Plan {
         early: bool,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
-    ) -> Result<bool, Exit> {
+    ) -> Result<Waited, Exit> {
+        let requested = run.tasks.stop_requested.is_some();
         let until = run.provider.as_ref().unwrap().task_timer_deadline(timer);
         let until = until.as_ref();
         let result = (|| {
@@ -282,8 +307,11 @@ impl Plan {
                 // A child can work past the end of this wait.
                 let mut changed = self.admit_timers(scope, false, until, run)?;
                 if !changed {
+                    if early && !requested && run.tasks.stop_requested.is_some() {
+                        return Ok(Waited::Stopped);
+                    }
                     if !run.provider.as_ref().unwrap().task_timer_pending(timer) {
-                        return Ok(true);
+                        return Ok(Waited::Due);
                     }
                     changed = self.dispatch_task::<RECORD>(scope, false, until, run, record)?;
                     if changed {
@@ -296,11 +324,11 @@ impl Plan {
                     }
                 }
                 if changed && early {
-                    return Ok(false);
+                    return Ok(Waited::Changed);
                 }
             }
         })();
-        if !matches!(result, Ok(true)) {
+        if !matches!(result, Ok(Waited::Due)) {
             run.provider
                 .as_deref_mut()
                 .unwrap()

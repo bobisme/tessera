@@ -112,19 +112,19 @@ fn changes(loops: &[Range<usize>], index: usize, start: usize, slot: usize) -> b
 /// Whether the blocks of a step run at most once each time that it runs. One
 /// that is not listed counts as a loop, which can only refuse too much.
 fn runs_once(op: &ScalarOp) -> bool {
-    matches!(
-        op,
-        ScalarOp::Select { .. }
-            | ScalarOp::Logical { .. }
-            | ScalarOp::Chain(_)
-            | ScalarOp::Match(_)
-            | ScalarOp::Boundary(_)
-            | ScalarOp::Contract { .. }
-            | ScalarOp::MapErr { .. }
-            | ScalarOp::WithFile { .. }
-            | ScalarOp::Bracket(_)
-            | ScalarOp::ExpectFailure { .. }
-    )
+    matches!(op, ScalarOp::TaskPair(pair) if !pair.op.serves())
+        || matches!(
+            op,
+            ScalarOp::Select { .. }
+                | ScalarOp::Logical { .. }
+                | ScalarOp::Chain(_)
+                | ScalarOp::Match(_)
+                | ScalarOp::Boundary(_)
+                | ScalarOp::Contract { .. }
+                | ScalarOp::MapErr { .. }
+                | ScalarOp::WithFile { .. }
+                | ScalarOp::ExpectFailure { .. }
+        )
 }
 
 /// Compare what the check above took as equal, in debug builds only.

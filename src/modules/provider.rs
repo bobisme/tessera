@@ -2,6 +2,7 @@
 use super::network::{ConnectTarget, NetworkTransport, ResolveTarget, SocketScope};
 use super::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest, bounded_read, stop};
 use super::{Duration, Instant, Timestamp, VirtualClock, time::SystemClock};
+use super::{Interrupt, Stop};
 use crate::crypto::{EntropyError, OsEntropyProvider, SecretBytes, SigningKey};
 use crate::observe::effects::{Attempts, EffectTrace, Outcome};
 use crate::random::{Key, RandomError, VirtualSeedProvider};
@@ -176,10 +177,10 @@ pub trait EffectProvider {
         false
     }
 
-    /// Let a request to stop the program, such as SIGTERM, end the waits that
-    /// follow early, or not. Return whether there has been one.
-    fn interrupt_waits(&mut self, _allow: bool) -> bool {
-        false
+    /// Say which request to stop the program, such as SIGTERM, ends the waits
+    /// that follow early. Return how far a request has gone.
+    fn interrupt_waits(&mut self, _by: Interrupt) -> Stop {
+        Stop::Running
     }
 
     /// Opt into deterministic, resumable scheduling for scalar task scopes.
@@ -839,8 +840,8 @@ impl<'a> EffectBindings<'a> {
         self.provider.requires_source_steps()
     }
 
-    pub(crate) fn interrupt_waits(&mut self, allow: bool) -> bool {
-        self.provider.interrupt_waits(allow)
+    pub(crate) fn interrupt_waits(&mut self, by: Interrupt) -> Stop {
+        self.provider.interrupt_waits(by)
     }
 
     pub(crate) fn schedules_tasks(&self) -> bool {
@@ -1525,8 +1526,9 @@ impl<W: Write> StreamProvider<W> {
         self.with_stdin(stop::Stdin)
     }
 
-    /// From now on, let Ctrl-C, SIGTERM and SIGHUP cancel the program while a
-    /// bracket is open. Pass its failure to [`finish_stopped`].
+    /// From now on, let Ctrl-C, SIGTERM and SIGHUP end the serve loops of the
+    /// program, or cancel it while a bracket is open. Pass its failure to
+    /// [`finish_stopped`].
     pub fn with_signals(mut self) -> std::io::Result<Self> {
         stop::install()?;
         self.signals = true;
@@ -1764,8 +1766,12 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             .sleep_until(deadline)?)
     }
 
-    fn interrupt_waits(&mut self, allow: bool) -> bool {
-        self.signals && stop::interrupt_waits(allow)
+    fn interrupt_waits(&mut self, by: Interrupt) -> Stop {
+        if self.signals {
+            stop::interrupt_waits(by)
+        } else {
+            Stop::Running
+        }
     }
 }
 
@@ -2261,6 +2267,8 @@ host_ops! { TaskOp {
     MapConcurrent, "mapConcurrent", 4, None;
     MapConcurrentUntil, "mapConcurrentUntil", 5, Some(Capability::Timer);
     Bracket, "runBracket", 2, None;
+    Serve, "runServe", 2, None;
+    RequestStop, "requestStop", 0, None;
 } }
 
 impl TaskOp {
@@ -2269,6 +2277,20 @@ impl TaskOp {
             self,
             Self::Both | Self::BothUntil | Self::MapConcurrent | Self::MapConcurrentUntil
         )
+    }
+
+    /// Whether it runs two callbacks in turn; see `TaskPair`.
+    pub(crate) fn pairs(self) -> bool {
+        matches!(self, Self::Bracket | Self::Serve)
+    }
+
+    pub(crate) fn serves(self) -> bool {
+        matches!(self, Self::Serve)
+    }
+
+    /// The library function around an operation that `pairs`.
+    pub(crate) fn pair_name(self) -> &'static str {
+        if self.serves() { "serve" } else { "bracket" }
     }
 
     pub(crate) fn maps(self) -> bool {
@@ -2282,7 +2304,7 @@ impl TaskOp {
     pub(crate) fn callbacks(self) -> &'static [usize] {
         match self {
             Self::Scope | Self::Spawn => &[0],
-            Self::Both | Self::BothUntil | Self::Bracket => &[0, 1],
+            Self::Both | Self::BothUntil | Self::Bracket | Self::Serve => &[0, 1],
             Self::MapConcurrent | Self::MapConcurrentUntil => &[1],
             _ => &[],
         }

@@ -1,53 +1,111 @@
-//! Requests to stop the process: Ctrl-C, SIGTERM and a closed terminal. Only
-//! programs with a bracket install this. While a bracket is open, the first
-//! signal asks the program to stop, so that it releases what it holds. The
-//! next one ends the process at once, as does any signal while none is open.
+//! Ctrl-C, SIGTERM and a closed terminal ask the process to stop; see
+//! `stop_request.rs` for what follows. Only programs with a bracket or a serve
+//! loop install this.
+use super::stop_request::{Interrupt, Stop, StopReason};
+pub(crate) use super::stop_request::{hold, serve};
 use std::{
     io,
-    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicUsize, Ordering::SeqCst},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU8, Ordering::SeqCst},
     time::{Duration, Instant},
 };
 
 const SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
-const MESSAGE: &[u8] = b"\ncleaning up; press Ctrl-C again to quit now\n";
+const FINISHING: &[u8] = b"\nfinishing current work; press Ctrl-C again to cancel it\n";
+const CLEANING: &[u8] = b"\ncleaning up; press Ctrl-C again to quit now\n";
 /// `timeout` and some script runners send one request twice, to the process
-/// and to its group. A repeat this soon after the first signal is ignored.
+/// and to its group. A repeat this soon after the last signal is ignored.
 const REPEAT_MILLIS: i64 = 100;
 
-/// The signal that asked the program to stop, or zero, and when it arrived.
-static SIGNAL: AtomicI32 = AtomicI32::new(0);
+/// One step towards the end of the program.
+struct Stage {
+    /// The signal that began it, or zero.
+    signal: AtomicI32,
+    /// Readable from this stage or a later one on, so that a signal just
+    /// before a wait ends it too.
+    wake: [AtomicI32; 2],
+}
+
+impl Stage {
+    const fn new() -> Self {
+        Self {
+            signal: AtomicI32::new(0),
+            wake: [AtomicI32::new(-1), AtomicI32::new(-1)],
+        }
+    }
+}
+
+static REQUESTED: Stage = Stage::new();
+static CANCELLED: Stage = Stage::new();
+/// When the last signal came, or zero while a handler is beginning a stage.
 static ARRIVED: AtomicI64 = AtomicI64::new(0);
-/// Readable from that signal on, so that one just before a wait ends it too.
-static WAKE: [AtomicI32; 2] = [AtomicI32::new(-1), AtomicI32::new(-1)];
-/// How many brackets are open.
-static HELD: AtomicUsize = AtomicUsize::new(0);
-/// Whether the current wait ends early for a signal.
-static INTERRUPT: AtomicBool = AtomicBool::new(false);
+/// The `Interrupt` of the current wait.
+static INTERRUPT: AtomicU8 = AtomicU8::new(Interrupt::Never as u8);
 static TERMINAL: AtomicBool = AtomicBool::new(false);
 
 /// This can run between any two instructions, so it only uses atomics and
 /// calls that POSIX allows in a signal handler.
 extern "C" fn handle(signal: libc::c_int) {
-    // SAFETY: all pointers are valid, and errno belongs to this thread.
+    // SAFETY: errno belongs to this thread, and its address is valid.
     unsafe {
         let errno = *libc::__errno_location();
-        let now = millis();
-        if HELD.load(SeqCst) == 0 {
-            end_by(signal);
-        } else if SIGNAL.compare_exchange(0, signal, SeqCst, SeqCst).is_ok() {
-            ARRIVED.store(now, SeqCst);
-            libc::write(WAKE[1].load(SeqCst), b"!".as_ptr().cast(), 1);
-            if signal == libc::SIGINT && TERMINAL.load(SeqCst) {
-                libc::write(2, MESSAGE.as_ptr().cast(), MESSAGE.len());
-            }
-        } else {
-            // Zero means that this interrupts the handler of the first signal.
-            let first = ARRIVED.load(SeqCst);
-            if first != 0 && now - first >= REPEAT_MILLIS {
-                end_by(signal);
-            }
-        }
+        advance(signal);
         *libc::__errno_location() = errno;
+    }
+}
+
+fn advance(signal: libc::c_int) {
+    let now = millis();
+    let stop = current();
+    if stop != Stop::Running {
+        // Zero means that this interrupts the handler of the last signal.
+        let last = ARRIVED.load(SeqCst);
+        if last == 0 {
+            return;
+        }
+        ARRIVED.store(now, SeqCst);
+        if now - last < REPEAT_MILLIS {
+            return;
+        }
+    }
+    let (stage, message) = match stop.after_process_signal(reason(signal)) {
+        Some(Stop::Requested(_)) => (&REQUESTED, FINISHING),
+        Some(_) => (&CANCELLED, CLEANING),
+        None => return end_by(signal),
+    };
+    ARRIVED.store(0, SeqCst);
+    let first = stage
+        .signal
+        .compare_exchange(0, signal, SeqCst, SeqCst)
+        .is_ok();
+    ARRIVED.store(now, SeqCst);
+    if !first {
+        return;
+    }
+    // SAFETY: the buffers are valid for their lengths.
+    unsafe {
+        if current().ends_wait(Interrupt::Cancelled) {
+            libc::write(CANCELLED.wake[1].load(SeqCst), b"!".as_ptr().cast(), 1);
+        }
+        libc::write(REQUESTED.wake[1].load(SeqCst), b"!".as_ptr().cast(), 1);
+        if signal == libc::SIGINT && TERMINAL.load(SeqCst) {
+            libc::write(2, message.as_ptr().cast(), message.len());
+        }
+    }
+}
+
+fn reason(signal: libc::c_int) -> StopReason {
+    match signal {
+        libc::SIGINT => StopReason::Interrupted,
+        libc::SIGHUP => StopReason::Disconnected,
+        _ => StopReason::Terminated,
+    }
+}
+
+fn current() -> Stop {
+    match [&REQUESTED, &CANCELLED].map(|stage| stage.signal.load(SeqCst)) {
+        [0, 0] => Stop::Running,
+        [signal, 0] => Stop::Requested(reason(signal)),
+        [_, signal] => Stop::Cancelled(reason(signal)),
     }
 }
 
@@ -78,15 +136,17 @@ fn end_by(signal: libc::c_int) {
 /// Handle the signals from now on, except those that the parent process told
 /// this one to ignore, as `nohup` does.
 pub(crate) fn install() -> io::Result<()> {
-    let mut ends = [-1; 2];
     // SAFETY: `ends` has room for both descriptors, and `handle` is an
     // `extern "C"` function that takes the signal number.
     unsafe {
-        if libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) != 0 {
-            return Err(io::Error::last_os_error());
+        for stage in [&REQUESTED, &CANCELLED] {
+            let mut ends = [-1; 2];
+            if libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            stage.wake[0].store(ends[0], SeqCst);
+            stage.wake[1].store(ends[1], SeqCst);
         }
-        WAKE[0].store(ends[0], SeqCst);
-        WAKE[1].store(ends[1], SeqCst);
         TERMINAL.store(libc::isatty(2) == 1, SeqCst);
         let handler = handle as extern "C" fn(libc::c_int) as *const () as usize;
         for signal in SIGNALS {
@@ -98,38 +158,28 @@ pub(crate) fn install() -> io::Result<()> {
     Ok(())
 }
 
-/// Something that the program must release. Until this is dropped, a signal
-/// asks the program to stop instead of ending it.
-pub(crate) struct Held(());
-
-pub(crate) fn hold() -> Held {
-    HELD.fetch_add(1, SeqCst);
-    Held(())
-}
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        HELD.fetch_sub(1, SeqCst);
-    }
-}
-
-/// End the process as the first signal would have.
+/// End the process as the signal that cancelled the program would have.
 pub(crate) fn finish() -> ! {
-    let signal = SIGNAL.load(SeqCst);
+    let signal = CANCELLED.signal.load(SeqCst);
     end_by(signal);
     std::process::exit(128 + signal)
 }
 
-/// Let a signal end the waits that follow early, or not. Return whether one
-/// has asked the program to stop.
-pub(crate) fn interrupt_waits(allow: bool) -> bool {
-    INTERRUPT.store(allow, SeqCst);
-    SIGNAL.load(SeqCst) != 0
+/// Say which stop ends the waits that follow early. Return how far a request
+/// to stop the program has gone.
+pub(crate) fn interrupt_waits(by: Interrupt) -> Stop {
+    INTERRUPT.store(by as u8, SeqCst);
+    current()
+}
+
+fn interrupt() -> Interrupt {
+    [Interrupt::Never, Interrupt::Cancelled, Interrupt::Requested]
+        [usize::from(INTERRUPT.load(SeqCst))]
 }
 
 /// Whether the current wait must end now.
 pub(crate) fn interrupted() -> bool {
-    INTERRUPT.load(SeqCst) && SIGNAL.load(SeqCst) != 0
+    current().ends_wait(interrupt())
 }
 
 /// What a receiving call returns when it ends early. The program does not see
@@ -140,7 +190,7 @@ pub(crate) fn interrupted_error() -> io::Error {
 
 /// Sleep for `limit`, or until a signal ends this wait.
 pub(crate) fn sleep(limit: Duration) {
-    if !INTERRUPT.load(SeqCst) {
+    if interrupt() == Interrupt::Never {
         return std::thread::sleep(limit);
     }
     let end = Instant::now().checked_add(limit);
@@ -156,14 +206,19 @@ pub(crate) fn sleep(limit: Duration) {
 /// Wait until a read of `fd` can go on, a signal ends this wait or `limit` has
 /// passed. A signal just before a blocking read would not end the read.
 pub(crate) fn wait_to_read(fd: libc::c_int, limit: Duration) {
-    if INTERRUPT.load(SeqCst) {
+    if interrupt() != Interrupt::Never {
         wait(fd, Some(limit));
     }
 }
 
 /// Wait until `fd` is readable, a signal has arrived or `limit` has passed.
 fn wait(fd: libc::c_int, limit: Option<Duration>) {
-    let mut watched = [fd, WAKE[0].load(SeqCst)].map(|fd| libc::pollfd {
+    let stage = match interrupt() {
+        Interrupt::Requested => &REQUESTED,
+        _ => &CANCELLED,
+    };
+    let wake = stage.wake[0].load(SeqCst);
+    let mut watched = [fd, wake].map(|fd| libc::pollfd {
         fd,
         events: libc::POLLIN,
         revents: 0,
@@ -184,7 +239,7 @@ pub(crate) struct Stdin;
 
 impl io::Read for Stdin {
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
-        if INTERRUPT.load(SeqCst) {
+        if interrupt() != Interrupt::Never {
             wait(0, None);
             if interrupted() {
                 return Err(interrupted_error());

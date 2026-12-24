@@ -90,7 +90,7 @@ impl Plan {
                     | ScalarOp::Stream(_)
                     | ScalarOp::Task(..)
                     | ScalarOp::TaskGroup(_)
-                    | ScalarOp::Bracket(_)
+                    | ScalarOp::TaskPair(_)
                     | ScalarOp::Channel(..)
             ) && !supports(&step.op);
             let operation = step.op.name();
@@ -186,8 +186,10 @@ pub(super) fn include_host(artifact: &mut CpuArtifact, plan: &Plan, simulation: 
         include_str!("native_host_runtime.rs"),
         "\npub(crate) use bounded_read::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest};\nmod bounded_read {\n",
         include_str!("../../modules/bounded_read.rs"),
+        "\n}\npub(crate) mod stop_request {\n",
+        include_str!("../../modules/stop_request.rs"),
         "\n}\npub(crate) mod stop {\n",
-        if plan.holds_brackets() && !simulation {
+        if plan.handles_stop() && !simulation {
             include_str!("../../modules/stop.rs")
         } else {
             include_str!("../../modules/no_stop.rs")

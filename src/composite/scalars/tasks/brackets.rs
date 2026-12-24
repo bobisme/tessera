@@ -2,17 +2,17 @@
 //! cannot be cancelled. A cancelled child with an open bracket is not dropped:
 //! its job goes on in its scope, like any other task, until everything it
 //! holds has been released. Its scope ends after that.
-use super::super::{Bracket, Evaluation, Exit, Plan, Scalar, Step};
+use super::super::{Evaluation, Exit, Plan, Scalar, Step, TaskPair};
 use super::{Tasks, deadlock};
 use crate::ExecutionFailure;
-use crate::modules::{SocketDeadline, stop};
+use crate::modules::{Held, SocketDeadline, stop};
 use crate::observe::coverage::ScalarEvent;
 
 /// How the body of a bracket ended, and the step where it was cancelled.
 pub(super) struct Ended {
     result: Result<Scalar, Exit>,
     cancelled_at: Option<usize>,
-    _held: Option<stop::Held>,
+    _held: Option<Held>,
 }
 
 impl Default for Ended {
@@ -29,6 +29,7 @@ impl Default for Ended {
 pub(super) struct Shield {
     previous: Option<u64>,
     network_deadline: Option<SocketDeadline>,
+    intake: Option<u64>,
 }
 
 impl Tasks {
@@ -36,6 +37,7 @@ impl Tasks {
     /// opened from now on still cancel their own children.
     pub(super) fn raise_shield(&mut self) -> Shield {
         let previous = self.actor.shield.replace(self.next_scope);
+        self.actor.releases += 1;
         let network_deadline = self.network_deadline.take();
         if previous.is_none() {
             self.actor.suspended_deadline = network_deadline.clone();
@@ -43,21 +45,24 @@ impl Tasks {
         Shield {
             previous,
             network_deadline,
+            intake: self.actor.intake.take(),
         }
     }
 
     pub(super) fn lower_shield(&mut self, shield: Shield) {
         self.actor.shield = shield.previous;
+        self.actor.releases -= 1;
         self.network_deadline = shield.network_deadline;
-        let outermost = shield.previous.is_none();
-        if outermost {
+        self.actor.intake = shield.intake;
+        if shield.previous.is_none() {
             self.actor.suspended_deadline = None;
         }
         // Tasks that the release started and did not join are ordinary now.
-        if let Some(id) = self.actor.owned_scope
-            && shield.previous.is_none_or(|first| id >= first)
-        {
-            self.scopes.get_mut(&id).unwrap().end_release(outermost);
+        if let Some(id) = self.actor.owned_scope {
+            let intake = self.actor.intake;
+            let protects = shield.previous.is_some_and(|first| id < first);
+            let scope = self.scopes.get_mut(&id).unwrap();
+            scope.end_release(self.actor.releases, protects, intake);
         }
     }
 
@@ -72,7 +77,7 @@ impl Tasks {
 
     /// Whether a job that was cancelled must stop at its current wait.
     pub(super) fn take_unwind(&mut self) -> bool {
-        self.actor.shield.is_none() && std::mem::take(&mut self.actor.unwind)
+        self.intake_ended() || self.actor.shield.is_none() && std::mem::take(&mut self.actor.unwind)
     }
 
     /// Whether a task in this group, or in a group below it, is on the call
@@ -160,9 +165,9 @@ impl Plan {
         }
     }
 
-    pub(in crate::composite::scalars) fn eval_bracket<const RECORD: bool>(
+    pub(super) fn eval_bracket<const RECORD: bool>(
         &self,
-        bracket: &Bracket,
+        bracket: &TaskPair,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
@@ -179,8 +184,8 @@ impl Plan {
     /// Give the release function the outcome of the body. Fail if the whole
     /// program has stopped, so that nothing more can run.
     pub(super) fn begin_release(
-        bracket: &Bracket,
-        held: stop::Held,
+        bracket: &TaskPair,
+        held: Held,
         result: Result<Scalar, Exit>,
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<Ended, Exit> {
@@ -192,7 +197,7 @@ impl Plan {
         if result.is_err() && (halted || run.meter.exceeded()) {
             return Err(result.unwrap_err());
         }
-        run.values[bracket.outcome] = Scalar::Result(match &result {
+        run.values[bracket.input] = Scalar::Result(match &result {
             Ok(value) => Ok(value.clone().into()),
             Err(exit) => Err(Scalar::Bool(matches!(exit, Exit::Cancelled)).into()),
         });
@@ -226,7 +231,8 @@ impl Plan {
 
     /// Run the children of a scope or group until none is left. Return the
     /// failures of dropping cancelled children, and whether the owner was
-    /// cancelled meanwhile.
+    /// cancelled meanwhile. A stop does not end this wait, because the owner
+    /// may have an item. It does cancel the children of an intake.
     pub(super) fn finish_children<const RECORD: bool>(
         &self,
         id: u64,
@@ -239,6 +245,7 @@ impl Plan {
         let mut shield = None;
         let mut cancelled = false;
         let mut stopped = run.tasks.scopes[&id].failed();
+        let goes_on = std::mem::replace(&mut run.tasks.actor.goes_on, true);
         while run.tasks.scopes[&id].unfinished() {
             let failure = match self.task_turn::<RECORD>(id, run, record) {
                 Ok(true) => None,
@@ -267,6 +274,7 @@ impl Plan {
             }
             cleanup.extend(Self::drop_cancelled(id, step, run));
         }
+        run.tasks.actor.goes_on = goes_on;
         if let Some(shield) = shield {
             run.tasks.lower_shield(shield);
         }

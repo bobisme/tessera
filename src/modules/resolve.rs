@@ -1762,7 +1762,7 @@ mod tests {
             ("use std.env", &["env.tes", "lib.tes"]),
             (
                 "use std (env, time as t)",
-                &["env.tes", "lib.tes", "time.tes"],
+                &["env.tes", "lib.tes", "task.tes", "time.tes"],
             ),
             (
                 "use std.collections",

@@ -1,3 +1,5 @@
+use super.task (serve)
+
 ## Construct a signed duration from nanoseconds.
 pub nanoseconds(value) : Int → Duration ← ?
 
@@ -45,3 +47,16 @@ pub sleep(delay) : Duration → Unit ← ?
 
 ## Wait until a deadline in the provider's own monotonic clock domain.
 pub sleepUntil(deadline) : Instant → Unit ← ?
+
+## Run work every interval, until the program should stop. Then return
+## shutdown(reason). The first run comes after one interval. The times do not
+## drift, and one that passes while work runs is skipped. Fails if the interval
+## is not positive.
+pub every(interval, work, shutdown) ←
+  serve(nextTick(asNanoseconds(interval), monotonicNow()), work, shutdown)
+
+# An interval that is not positive fails as a division by zero.
+nextTick(interval, start, unit) ←
+  elapsed ← asNanoseconds(since(monotonicNow(), start))
+  passed ← quotient(elapsed, if interval > 0 then interval else 0)
+  sleepUntil(after(start, nanoseconds((passed + 1) * interval)))

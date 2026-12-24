@@ -575,8 +575,15 @@ fn http_digest(isolated: bool) {
     drop(TcpListener::bind(listen).expect("digest worker must release its listener"));
 }
 
-fn network_bracket(binary: &Path, listen: SocketAddr) -> (WorkerChild, BufReader<ChildStdout>) {
-    let mut child = deployed(binary)
+fn network_program(binary: &Path, listen: SocketAddr) -> (WorkerChild, BufReader<ChildStdout>) {
+    start_network_program(&mut deployed(binary), listen)
+}
+
+fn start_network_program(
+    command: &mut Command,
+    listen: SocketAddr,
+) -> (WorkerChild, BufReader<ChildStdout>) {
+    let mut child = command
         .args(["--stdout", "--clock-monotonic", "--timer", "--network"])
         .arg(format!("--net-listen={listen}"))
         .stdin(Stdio::piped())
@@ -618,7 +625,7 @@ fn a_release_replies_after_the_deadline_of_its_group() {
         &binary,
     );
     let listen = endpoint();
-    let (child, mut stdout) = network_bracket(&binary, listen);
+    let (child, mut stdout) = network_program(&binary, listen);
     let reply = request(
         listen,
         "POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\nhi",
@@ -631,12 +638,70 @@ fn a_release_replies_after_the_deadline_of_its_group() {
     end_wait((child, stdout));
 
     let listen = endpoint();
-    let (child, mut stdout) = network_bracket(&binary, listen);
+    let (child, mut stdout) = network_program(&binary, listen);
     wait_for(&mut stdout, "accept");
     let silent = TcpStream::connect(listen).unwrap();
     wait_for(&mut stdout, "receive");
     end_wait((child, stdout));
     drop(silent);
+}
+
+/// SIGTERM comes while the server works on a request, when another one has just
+/// accepted a connection, and while a third one waits for a connection.
+#[test]
+fn a_server_replies_before_it_stops() {
+    let deploy = tempfile::tempdir().unwrap();
+    let binary = deploy.path().join("serve");
+    build(Path::new("tests/fixtures/network/task-serve.tes"), &binary);
+    let stop = |child: &WorkerChild| {
+        let pid = child.0.as_ref().unwrap().id().try_into().unwrap();
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    };
+    let end = |mut child: WorkerChild, mut stdout: BufReader<ChildStdout>, expected: &str| {
+        let mut rest = String::new();
+        stdout.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, expected);
+        assert!(child.0.as_mut().unwrap().wait().unwrap().success());
+    };
+
+    let listen = endpoint();
+    let (child, mut stdout) = network_program(&binary, listen);
+    wait_for(&mut stdout, "accept");
+    let post = "POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\nhi";
+    let client = std::thread::spawn(move || String::from_utf8(request(listen, post)).unwrap());
+    wait_for(&mut stdout, "work");
+    stop(&child);
+    let reply = client.join().unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    assert!(reply.ends_with("\r\n\r\nhi"), "{reply}");
+    end(child, stdout, "replied true\nstopped\n⟨result: Ok(1)⟩\n");
+
+    let library = deploy.path().join("stop-after-accept.so");
+    let output = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&library)
+        .arg("tests/fixtures/network/stop-after-accept.c")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let listen = endpoint();
+    let (child, stdout) =
+        start_network_program(deployed(&binary).env("LD_PRELOAD", &library), listen);
+    let reply = String::from_utf8(request(listen, post)).unwrap();
+    assert!(reply.ends_with("\r\n\r\nhi"), "{reply}");
+    end(
+        child,
+        stdout,
+        "accept\nwork\nreplied true\nstopped\n⟨result: Ok(1)⟩\n",
+    );
+
+    let (child, mut stdout) = network_program(&binary, endpoint());
+    wait_for(&mut stdout, "accept");
+    std::thread::sleep(Duration::from_millis(50)); // Now it waits.
+    let start = Instant::now();
+    stop(&child);
+    end(child, stdout, "stopped\n⟨result: Ok(1)⟩\n");
+    assert!(start.elapsed() < Duration::from_secs(1));
 }
 
 fn http_worker(isolated: bool) {

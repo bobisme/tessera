@@ -2,9 +2,12 @@
 //! continuation; the scheduler only sees stable task paths and wait reasons.
 use super::{FailureClass, NativeFailure, Scalar, Site};
 use crate::{
-    modules::{Bindings, Capability, stop},
+    modules::{
+        Bindings, Capability, stop,
+        stop_request::{Held, StopReason},
+    },
     task::{
-        Guard, MAX_CHILDREN, Path, Scope, Ticket, Wait,
+        Guard, MAX_CHILDREN, OnStop, Path, Scope, Ticket, Wait,
         fifo::{Fifo, Receive, Send},
     },
     time_values::Instant,
@@ -53,10 +56,20 @@ struct Actor {
     guard: Guard,
     /// Set while the task releases something: the first scope opened since.
     shield: Option<u64>,
+    /// How many releases of the task are running, one inside the other.
+    releases: usize,
     /// The time budget of network operations that does not apply meanwhile.
     suspended_deadline: Option<Instant>,
     /// The wait that the task was resumed from can never end.
     stuck: bool,
+    /// The intake that the task runs.
+    intake: Option<u64>,
+    /// A stop does not end the current wait, because the task may have the
+    /// result of its intake already.
+    goes_on: bool,
+    /// What a stop does to the task while it is parked. The innermost loop or
+    /// release decides.
+    on_stop: Option<OnStop>,
 }
 
 /// A deadline operation whose scope owner is running children meanwhile.
@@ -102,12 +115,19 @@ struct Scheduler<'a> {
     timers: BTreeMap<Timer, (u64, Instant)>,
     groups: BTreeMap<u64, Group>,
     last_dispatched: Option<u64>,
-    /// Whether any task can hold something that it must release.
-    brackets: bool,
+    /// Whether the program has brackets or serve loops.
+    pairs: bool,
     /// The task whose wait must fail, because nothing can end it.
     stuck: Option<Ticket>,
-    /// A wait has seen a request to stop the program.
+    /// A wait has seen that the whole program was cancelled.
     stopped: bool,
+    /// A wait has seen a request to stop the program.
+    stop_requested: Option<StopReason>,
+    /// The program itself has asked.
+    finishing: Option<Held>,
+    /// Running intakes of serve loops, and whether a stop has cancelled each.
+    intakes: BTreeMap<u64, bool>,
+    next_intake: u64,
     warnings: Vec<String>,
 }
 
@@ -123,13 +143,13 @@ pub(super) struct Context<'a, 'p>(Weak<Runtime<'a, 'p>>);
 pub(super) fn run<'a, 'p: 'a, T, F: Future<Output = Result<T>>>(
     binding: &'a mut Bindings<'p>,
     warnings: Vec<String>,
-    brackets: bool,
+    pairs: bool,
     entry: impl FnOnce(Context<'a, 'p>) -> F,
 ) -> Result<(T, Vec<String>)> {
     let runtime = Rc::new(Runtime {
         scheduler: RefCell::new(Scheduler {
             warnings,
-            brackets,
+            pairs,
             ..Scheduler::default()
         }),
         binding: RefCell::new(binding),
@@ -213,6 +233,7 @@ impl Scheduler<'_> {
 
     fn cancelled(&self) -> bool {
         self.running_cancelled()
+            || self.intake_ended()
             || self
                 .actor
                 .owned
@@ -233,11 +254,13 @@ impl Scheduler<'_> {
     }
 
     fn receiver_exit(&mut self, ticket: Ticket) {
+        let stopped = self.is_stopped(Some(ticket));
         for channel in self
             .channels
             .values_mut()
             .filter(|c| c.receiver == Some(ticket))
         {
+            channel.fifo.closing(stopped);
             drop(channel.fifo.close_receive());
         }
         self.wake_channels(ticket.0);
@@ -270,27 +293,6 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         Ok(())
     }
 
-    /// Cancel the whole program if it was asked to stop. Call this only where
-    /// a task can be cancelled, never between two waits.
-    fn notice_stop(&self) -> Result<()> {
-        let runtime = self.runtime();
-        let mut state = runtime.scheduler.borrow_mut();
-        state.stopped |= stop::interrupt_waits(false);
-        if state.running_cancelled() {
-            return Err(task_cancelled());
-        }
-        Ok(())
-    }
-
-    /// Run a wait that a request to stop the program can end.
-    fn interruptible<T>(&self, wait: impl FnOnce() -> T) -> Result<T> {
-        self.notice_stop()?;
-        stop::interrupt_waits(self.runtime().scheduler.borrow().interruptible());
-        let result = wait();
-        self.notice_stop()?;
-        Ok(result)
-    }
-
     pub(super) fn scope(
         &self,
         site: Site,
@@ -311,7 +313,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             let previous = state.actor.owned.replace(id);
             let path = state.actor.path.clone();
             state.scopes.insert(id, Scope::new(id, path));
-            state.record_parent(id);
+            state.record_scope(id);
             (id, previous)
         };
         let mut result = ready(pin!(body));
@@ -428,6 +430,9 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 .join(&path, ticket)
                 .map_err(|failure| failure.at_site(site))?;
             if let Some(value) = joined {
+                if value.is_none() {
+                    runtime.scheduler.borrow_mut().end_join(ticket)?;
+                }
                 return Ok(option(value));
             }
             if !self.turn(id, Idle::NextTimer, None, site)? {
@@ -455,6 +460,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
 
     pub(super) async fn yield_now(&self, site: Site) -> Result<Scalar> {
         let runtime = self.runtime();
+        self.check()?;
         let (scope, park) = {
             let state = runtime.scheduler.borrow();
             if state.active >= 64 {
@@ -468,7 +474,11 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 state.actor.owned.is_none()
                     && state.actor.running.is_some()
                     && state.scope().is_some_and(|id| {
-                        state.timed.iter().any(|wait| wait.scope == id)
+                        // A serve loop yields each time. If it ran its siblings
+                        // on top of itself, one that never waits would never
+                        // return to it.
+                        state.actor.intake.is_some()
+                            || state.timed.iter().any(|wait| wait.scope == id)
                             || state.groups.contains_key(&id)
                     }),
             )
@@ -477,6 +487,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             self.park(Park::Yield).await?;
         } else if let Some(id) = scope {
             self.turn(id, Idle::Return, None, site)?;
+            runtime.scheduler.borrow_mut().end_yield();
         } else {
             self.notice_stop()?;
         }
@@ -510,7 +521,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
 
     fn turn(&self, root: u64, idle: Idle, until: Option<&Instant>, site: Site) -> Result<bool> {
         let runtime = self.runtime();
-        if runtime.scheduler.borrow().brackets {
+        if runtime.scheduler.borrow().pairs {
             self.settle_cancelled();
         }
         if self.admit_timers(root, idle, until, site)? {
@@ -613,7 +624,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                     }
                 }
                 let scope = state.scopes.get_mut(&id).unwrap();
-                scope.guard(slot, guard);
+                scope.guard(slot, guard, exited.on_stop.unwrap_or_default());
                 match park {
                     Park::Channel(wait) => scope.park(slot, job, wait),
                     Park::Yield => scope.yield_ready(slot, job),
@@ -646,7 +657,8 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
     /// If the owner of `scope` is releasing something, then a cancellation
     /// from outside does not end the wait. It does reach the children that
     /// are older than the release, even while they are parked. Return whether
-    /// it did, because a join may then have its answer.
+    /// it did, because a join may then have its answer. If the owner runs an
+    /// intake in the release, a stop still ends that.
     fn admit_timers(
         &self,
         scope: u64,
@@ -658,18 +670,26 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         if !runtime.scheduler.borrow().has_older_children(scope) {
             return self.admit_due(scope, idle, until, site).map(|()| false);
         }
-        let shield = runtime.scheduler.borrow_mut().actor.shield.take();
+        let (shield, goes_on) = {
+            let actor = &mut runtime.scheduler.borrow_mut().actor;
+            let goes_on = actor.goes_on;
+            actor.goes_on |= actor.intake.is_none();
+            (actor.shield.take(), goes_on)
+        };
         let result = self.admit_due(scope, idle, until, site);
         let mut state = runtime.scheduler.borrow_mut();
+        let cancelled = state.running_cancelled();
+        state.actor.goes_on = goes_on;
         state.actor.shield = shield;
-        if !result.as_ref().is_err_and(is_cancelled) {
+        if !result.as_ref().is_err_and(is_cancelled) || !cancelled {
             return result.map(|()| false);
         }
         state.scopes.get_mut(&scope).unwrap().cancel_older();
         state.cancel_timers(scope);
         drop(state);
         self.settle_cancelled();
-        Ok(true)
+        let state = runtime.scheduler.borrow();
+        state.check_running().map(|()| true)
     }
 
     fn admit_due(&self, scope: u64, idle: Idle, until: Option<&Instant>, site: Site) -> Result<()> {
@@ -699,9 +719,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             let now = self.task_clock(site)?;
             let mut state = runtime.scheduler.borrow_mut();
             let next = state.wake_due(&now, limit, site)?;
-            if state.running_cancelled() {
-                return Err(task_cancelled());
-            }
+            state.check_running()?;
             let scopes = state.dispatch_scopes(scope);
             if idle == Idle::Return
                 || (idle == Idle::NextTimer && !waits)
@@ -718,7 +736,11 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 };
             }
             drop(state);
-            match self.interruptible(|| self.wait_until(&next, site)) {
+            let requested = self.stop_requested();
+            match self.interruptible(true, || self.wait_until(&next, site), |_| false) {
+                // The wait may have ended early for the serve loops of other
+                // tasks, so nothing else follows from its end.
+                Ok(_) if !requested && self.stop_requested() => {}
                 Ok(waited) => waited?,
                 Err(stopped) => {
                     // As in the interpreter, tasks whose timers are due by
@@ -749,7 +771,8 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             && owned.is_none()
             && let Scalar::Duration(delay) = value
         {
-            self.interruptible(|| self.with_binding(|binding| binding.provider.sleep(*delay)))?
+            let sleep = || self.with_binding(|binding| binding.provider.sleep(*delay));
+            self.interruptible(false, sleep, |_| false)?
                 .map_err(at(site))?;
             return Ok(Scalar::Unit);
         }
@@ -797,10 +820,9 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             };
             self.park(Park::Sleep(timer)).await?;
         } else {
-            self.interruptible(|| {
-                self.with_binding(|binding| binding.provider.sleep_until(&deadline))
-            })?
-            .map_err(at(site))?;
+            let sleep = || self.with_binding(|binding| binding.provider.sleep_until(&deadline));
+            self.interruptible(false, sleep, |_| false)?
+                .map_err(at(site))?;
         }
         self.check()?;
         Ok(Scalar::Unit)
@@ -887,6 +909,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             channel,
             send: message.is_some(),
         };
+        let mut waited = false;
         loop {
             let owner = {
                 let mut state = runtime.scheduler.borrow_mut();
@@ -919,8 +942,17 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                         Receive::Empty => None,
                     }
                 };
+                let fifo = &fifo.fifo;
+                let (closed_by_stop, was_full) = (fifo.closed_by_stop(), fifo.was_full());
                 if let Some(result) = result {
                     state.wake_channels(scope);
+                    let empty = match &result {
+                        // Without the stop, it would wait now.
+                        Scalar::Option(None) => true,
+                        Scalar::Result(Err(_)) => waited || was_full,
+                        _ => false,
+                    };
+                    state.end_empty_wait(empty && closed_by_stop)?;
                     return Ok(result);
                 }
                 state.actor.owned.is_some()
@@ -933,6 +965,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 self.park(Park::Channel(wait)).await?;
             }
             self.check()?;
+            waited = true;
         }
     }
 
@@ -946,7 +979,9 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         let scope = self.channel_scope(id, site)?;
         let runtime = self.runtime();
         let mut state = runtime.scheduler.borrow_mut();
+        let stopped = state.is_stopped(state.actor.running);
         let fifo = &mut state.channels.get_mut(&id).unwrap().fifo;
+        fifo.closing(stopped);
         if send {
             fifo.close_send();
         } else {
@@ -1064,6 +1099,10 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                         .settle(&path, Self::ticket(target))
                         .map_err(at(site))?;
                     stopped?;
+                    if value.is_none() && !expired {
+                        let ticket = Self::ticket(target);
+                        runtime.scheduler.borrow_mut().end_join(ticket)?;
+                    }
                     option(value.filter(|_| winner))
                 } else if winner {
                     ready(pin!(self.exchange(target, None, site)))?
@@ -1111,7 +1150,11 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             &mut crate::modules::network_state::NetworkState<'_>,
         ) -> std::result::Result<T, crate::modules::IoError>,
     ) -> Result<std::result::Result<T, crate::modules::IoError>> {
-        self.interruptible(|| self.network(capability, site, operation))?
+        self.interruptible(
+            false,
+            || self.network(capability, site, operation),
+            |result| matches!(result, Ok(Ok(_))),
+        )?
     }
 
     #[cfg(feature = "network")]

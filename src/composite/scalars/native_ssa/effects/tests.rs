@@ -760,6 +760,26 @@ main(n) : Int → Int ←
     }
 }
 
+/// Without them, a program that relies on its shutdown would not run it.
+#[test]
+fn packaged_builds_refuse_serve_loops() {
+    for (operation, body) in [
+        ("serve", "task.serve(unit ↦ n, i ↦ (), reason ↦ ())"),
+        ("requestStop", "task.requestStop()"),
+        ("bracket", "task.bracket(n, i ↦ (), (i, outcome) ↦ ())"),
+    ] {
+        let (_dir, linked) = source(&format!(
+            "use std.task as task\nmain(n) : Int → Int ←\n  _ ← {body}\n  n\n"
+        ));
+        let plan = linked.ordered_plan().unwrap().unwrap();
+        let error = plan
+            .with_standalone_provider(|_, _| panic!("{operation} reached the emitter"))
+            .unwrap_err();
+        assert_eq!(error.class, FailureClass::UnsupportedTarget);
+        assert_eq!(error.operation.as_deref(), Some(operation), "{error}");
+    }
+}
+
 #[test]
 fn native_effects_do_not_combine_with_snapshots_or_narrow_profiles() {
     let (_dir, linked) = source(

@@ -21,7 +21,7 @@ enum State<J, V> {
 
 /// What cancelling a parked child does to its job.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)] // Packaged builds do not run brackets (bn-iwux9).
+#[allow(dead_code)] // Packaged builds do not run brackets (bn-1rutp).
 pub(crate) enum Guard {
     /// Hand the job back at once.
     #[default]
@@ -32,17 +32,41 @@ pub(crate) enum Guard {
     Releasing,
 }
 
+/// What a request to stop the program does to a parked child.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)] // Packaged builds do not run serve loops (bn-1rutp).
+pub(crate) enum OnStop {
+    /// Cancel it, if it is part of a running intake.
+    #[default]
+    Cancel,
+    /// End this intake of its own serve loop.
+    EndIntake(u64),
+    /// Nothing. It is releasing something, or already has its result and waits
+    /// until its children have released what they hold.
+    GoOn,
+}
+
 struct Child<J, V> {
     path: Path,
     state: State<J, V>,
     guard: Guard,
+    on_stop: OnStop,
+    /// The running intake that its owner started it in. Without one, it is
+    /// part of the same intake as its owner.
+    started_in: Option<u64>,
+    /// A stop has cancelled it as a part of that intake.
+    stopped: bool,
+    /// It has not run yet.
+    fresh: bool,
+    /// It is runnable because it yields.
+    yields: bool,
     /// It was cancelled, and still has something to release.
     unwinding: bool,
     /// Its ticket has been used while it was unwinding.
     detached: bool,
-    /// A release function started it, so cancelling a task around that
-    /// release does not reach it.
-    shielded: bool,
+    /// How many releases that still run are around the place where it was
+    /// started. Cancelling a task around them does not reach it.
+    releases: usize,
     /// That release still runs, and the scope is older than it. The scope
     /// then does not cancel this child when it fails.
     protected: bool,
@@ -71,28 +95,131 @@ impl<J, V> Child<J, V> {
         };
         self.unwinding |= cancel;
         assert!(!cancel || self.guard != Guard::None);
+        self.fresh = false;
     }
 }
 
-#[allow(dead_code)] // Packaged builds do not run brackets (bn-iwux9).
+#[allow(dead_code)] // Packaged builds do not run brackets (bn-1rutp).
 impl<J, V> Scope<J, V> {
-    /// Say what cancelling `slot` does from now on. Call this before parking it.
-    pub(crate) fn guard(&mut self, slot: usize, guard: Guard) {
+    /// Say what cancelling `slot` does from now on, and what a stop does. Call
+    /// this before parking it.
+    pub(crate) fn guard(&mut self, slot: usize, guard: Guard, on_stop: OnStop) {
         self.children[slot].guard = guard;
+        self.children[slot].on_stop = on_stop;
     }
 
-    pub(crate) fn shield(&mut self, slot: usize, protected: bool) {
-        self.children[slot].shielded = true;
+    /// The program was asked to stop. End the waits of children that are part
+    /// of an intake, and let those children run. A yield is a wait as well, and
+    /// so is the time before a child begins.
+    /// `owner` says whether the task that opened this scope is part of one.
+    pub(crate) fn end_intakes(&mut self, intakes: &mut BTreeMap<u64, bool>, owner: bool) {
+        for slot in 0..self.children.len() {
+            let within = self.in_intake(slot).unwrap_or(owner);
+            let child = &mut self.children[slot];
+            let waits = matches!(
+                child.state,
+                State::Waiting(..) | State::Sleeping(..) | State::JoiningGroup(..)
+            );
+            let ready = matches!(child.state, State::Ready(_));
+            if !waits && !(ready && (child.yields || child.fresh)) {
+                continue;
+            }
+            match child.on_stop {
+                OnStop::EndIntake(id) => {
+                    *intakes.get_mut(&id).expect("a running intake") = true;
+                }
+                OnStop::Cancel if within => {
+                    child.stopped = true;
+                    child.unwinding = true;
+                }
+                _ => continue,
+            }
+            child.yields = false;
+            self.end_wait(slot);
+        }
+    }
+
+    /// A stop cancels the running child `slot`.
+    pub(crate) fn stop(&mut self, slot: usize) {
+        self.children[slot].stopped = true;
+        self.request_cancel(slot);
+    }
+
+    /// Whether a stop has cancelled the child `slot`.
+    pub(crate) fn stopped(&self, slot: usize) -> bool {
+        self.children[slot].stopped
+    }
+
+    /// Whether the child `slot` is part of a running intake, or `None` if it
+    /// is exactly when its owner is. What a release starts is not part of the
+    /// intakes around the release.
+    pub(crate) fn in_intake(&self, slot: usize) -> Option<bool> {
+        let child = &self.children[slot];
+        match child.started_in {
+            Some(_) => Some(true),
+            None if child.releases > 0 => Some(false),
+            None => None,
+        }
+    }
+
+    pub(crate) fn start_in(&mut self, slot: usize, intake: Option<u64>) {
+        self.children[slot].started_in = intake;
+    }
+
+    /// The intake `id` has ended. The children that it started are now part of
+    /// the `outer` one of the same task, if any. If a stop ended it, they are
+    /// cancelled.
+    pub(crate) fn leave_intake(&mut self, id: u64, outer: Option<u64>, stopped: bool) {
+        for slot in 0..self.children.len() {
+            let child = &mut self.children[slot];
+            if child.started_in == Some(id) {
+                child.started_in = outer;
+                if stopped {
+                    child.stopped = true;
+                    self.request_cancel(slot);
+                }
+            }
+        }
+    }
+
+    /// Let a parked child run, so that its wait can fail.
+    fn end_wait(&mut self, slot: usize) {
+        self.unwound.push(slot);
+        let child = &mut self.children[slot];
+        let job = match std::mem::replace(&mut child.state, State::Finished(None)) {
+            State::Ready(job) => {
+                child.state = State::Ready(job);
+                return; // It is in the queue already.
+            }
+            State::Waiting(job, _) | State::JoiningGroup(job, _) => job,
+            State::Sleeping(job, timer) => {
+                self.cancelled_timers.push(timer);
+                job
+            }
+            _ => unreachable!("a parked child"),
+        };
+        child.state = State::Ready(job);
+        self.ready.push_back(slot);
+    }
+
+    pub(crate) fn shield(&mut self, slot: usize, releases: usize, protected: bool) {
+        self.children[slot].releases = releases;
         self.children[slot].protected = protected;
     }
 
-    /// The release that started some of the children has ended. `outermost`
-    /// says that no other release is around it.
-    pub(crate) fn end_release(&mut self, outermost: bool) {
+    /// A release has ended, and `releases` are still around it. The children
+    /// that it started are now part of the `intake` that the task runs, like
+    /// others that it starts. `protects` says that one of the other releases
+    /// is younger than the scope.
+    pub(crate) fn end_release(&mut self, releases: usize, protects: bool, intake: Option<u64>) {
         for slot in 0..self.children.len() {
             let child = &mut self.children[slot];
-            child.shielded &= !outermost;
-            if std::mem::take(&mut child.protected) && self.primary.is_some() {
+            if child.releases <= releases {
+                continue;
+            }
+            child.releases = releases;
+            child.started_in = intake;
+            if !protects && std::mem::take(&mut child.protected) && self.primary.is_some() {
                 self.request_cancel(slot);
             }
         }
@@ -106,7 +233,7 @@ impl<J, V> Scope<J, V> {
                 child.state,
                 State::Running { .. } | State::Finished(_) | State::Joined
             );
-            parked && !child.shielded && !child.unwinding
+            parked && child.releases == 0 && !child.unwinding
         };
         (0..self.children.len()).filter(move |&slot| older(&self.children[slot]))
     }
@@ -122,7 +249,7 @@ impl<J, V> Scope<J, V> {
     }
 
     pub(crate) fn shielded(&self, slot: usize) -> bool {
-        self.children[slot].shielded
+        self.children[slot].releases > 0
     }
 
     /// The jobs that were told to unwind since the last call.
@@ -220,9 +347,14 @@ impl<J, V> Scope<J, V> {
             path,
             state: State::Ready(job),
             guard: Guard::None,
+            on_stop: OnStop::Cancel,
+            started_in: None,
+            stopped: false,
+            fresh: true,
+            yields: false,
             unwinding: false,
             detached: false,
-            shielded: false,
+            releases: 0,
             protected: false,
         };
         if let Some(slot) = self.reusable.as_mut().and_then(Vec::pop) {
@@ -280,6 +412,7 @@ impl<J, V> Scope<J, V> {
         if !matches!(child.state, State::Ready(_)) {
             return None;
         }
+        child.yields = false;
         let State::Ready(job) = std::mem::replace(
             &mut child.state,
             State::Running {
@@ -301,6 +434,7 @@ impl<J, V> Scope<J, V> {
         let child = &mut self.children[slot];
         child.assert_can_park();
         child.state = State::Ready(job);
+        child.yields = true;
         self.ready.push_back(slot);
     }
 
@@ -445,25 +579,12 @@ impl<J, V> Scope<J, V> {
         match &mut child.state {
             State::Running { cancel } => *cancel = true,
             State::Finished(_) | State::Joined => {}
-            _ if child.unwinding => {}
+            // A stop lets a task run on that has nothing to release.
+            _ if child.unwinding && child.guard != Guard::None => {}
             _ if child.guard == Guard::Releasing => child.unwinding = true,
             _ if child.guard == Guard::Open => {
                 child.unwinding = true;
-                self.unwound.push(slot);
-                let job = match std::mem::replace(&mut child.state, State::Finished(None)) {
-                    State::Ready(job) => {
-                        child.state = State::Ready(job);
-                        return; // It is in the queue already.
-                    }
-                    State::Waiting(job, _) | State::JoiningGroup(job, _) => job,
-                    State::Sleeping(job, timer) => {
-                        self.cancelled_timers.push(timer);
-                        job
-                    }
-                    _ => unreachable!(),
-                };
-                child.state = State::Ready(job);
-                self.ready.push_back(slot);
+                self.end_wait(slot);
             }
             _ => {
                 let job = match std::mem::replace(&mut child.state, State::Finished(None)) {

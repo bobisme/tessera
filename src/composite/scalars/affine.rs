@@ -227,8 +227,13 @@ impl Check<'_> {
                         self.block(i, body, floor.max(body.steps.start), true, moves)?;
                     }
                 }
-                ScalarOp::Bracket(bracket) => {
-                    let [body, release] = &bracket.blocks;
+                ScalarOp::TaskPair(pair) if pair.op.serves() => {
+                    for body in &pair.blocks {
+                        self.block(i, body, floor.max(body.steps.start), true, moves)?;
+                    }
+                }
+                ScalarOp::TaskPair(pair) => {
+                    let [body, release] = &pair.blocks;
                     if self.places[body.result].is_some() {
                         return Err(self.error(
                             i,
@@ -329,7 +334,7 @@ impl Check<'_> {
                 | ScalarOp::Field(_)
                 | ScalarOp::MatchProject(_)
                 | ScalarOp::MapErrInput
-                | ScalarOp::BracketOutcome
+                | ScalarOp::PairInput(_)
                 | ScalarOp::MapItem
                 | ScalarOp::FoldItem
                 | ScalarOp::FoldState

@@ -2081,7 +2081,7 @@ fn launch_ordered(
     if requested.timer {
         grants = grants.timer();
     }
-    if plan.holds_brackets() {
+    if plan.handles_stop() {
         provider = provider
             .with_signals()
             .map_err(|error| format!("signals: {error}"))?;

@@ -320,7 +320,9 @@ impl Serialize for Witness {
 fn host_suspension(op: HostOp) -> Option<&'static str> {
     match op {
         HostOp::Task(op) if op.group() => Some("task.schedule"),
-        HostOp::Task(TaskOp::Scope | TaskOp::Join | TaskOp::Cancel | TaskOp::Yield)
+        HostOp::Task(
+            TaskOp::Scope | TaskOp::Join | TaskOp::Cancel | TaskOp::Yield | TaskOp::Serve,
+        )
         | HostOp::Channel(
             ChannelOp::Send
             | ChannelOp::Receive

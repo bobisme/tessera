@@ -121,7 +121,7 @@ const SOURCES: [(&str, &str, usize); 47] = [
     ("sim.tes", include_str!("../../stdlib/1/sim.tes"), 0),
     ("stats.tes", include_str!("../../stdlib/1/stats.tes"), 0),
     ("table.tes", include_str!("../../stdlib/1/table.tes"), 0),
-    ("task.tes", include_str!("../../stdlib/1/task.tes"), 1),
+    ("task.tes", include_str!("../../stdlib/1/task.tes"), 2),
     ("test.tes", include_str!("../../stdlib/1/test.tes"), 0),
     ("text.tes", include_str!("../../stdlib/1/text.tes"), 6),
     ("time.tes", include_str!("../../stdlib/1/time.tes"), 0),

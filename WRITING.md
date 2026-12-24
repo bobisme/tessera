@@ -119,7 +119,7 @@ mark its `main` as `pub` and write `use old (main as before)`.
   Local functions: `double ← x ↦ x × 2`, `free(j: Int) → Bool ← j > n`. A constant is a top-level `limit ← 100`.
 - Types: `Int` (64 bits), `F64`, `Bool`, `String`, `Rune` (one character, `'a'`), `Unit`, `Seq T`,
   `Map K V`, `Set K`, `Option T`, `Result T E`, tuples `(Int, String)`, functions `(Int × Int → Bool)`.
-  Put parentheses around a compound argument: `Seq (Seq Int)`, `Result (Option Int) String`.
+  Parenthesize a compound argument: `Seq (Seq Int)`, `Result (Option Int) String`.
 - The arrows `←` `→` `↦` have no ASCII form. `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`.
   Logic is `and`, `or`, `not(x)`.
 
@@ -151,7 +151,7 @@ area(Group([Circle(1), Box(⟨w: 2 ∥ h: 5⟩), Empty])) ⇒ 13
 size(12) ⇒ "12 large"
 ```
 
-`match` must cover every case. Patterns: constructors, literals, `1..9` (both ends included),
+`match` must cover every case. Patterns: constructors, literals, `1..9` (inclusive),
 tuples, whole records, `[]`, `[a, b]`, `[first, ..rest]`, a name or `_`.
 
 A pipeline passes its value as the **last** argument; `_` puts it elsewhere:
@@ -214,8 +214,9 @@ scan((s, x) ↦ s + x, 0, [1, 2, 3]) ⇒ [1, 3, 6]
 ```
 
 An empty map or set in a starting state needs a stated type, as in `nothing` and `tally`.
-A function may call itself only on a part of its argument: a field, an item, or `rest`. For a
-count, fold over `0..<n`; to repeat until done, `foldWhile` over a long enough range.
+A function may call itself only on a part of its argument: a field, an item, or `rest`. To
+count, fold over `0..<n`; until done, `foldWhile` over a long range; until stopped, `std.task.serve`
+or `std.time.every`.
 
 ## Library
 
@@ -356,11 +357,11 @@ In this table `;` stands for a new line.
 | `f(s: String) → String ← s[0]` | `inferred result: Rune` | `f(s: String) → String ← slice(0, 1, s)` |
 
 `needs a common arm type`: the branches of an `if` or `match` differ in type. A lambda inside brackets must fit on
-one line; bind a longer one to a name. `shadows an edition 1 prelude name` is only a warning. A parameter
+one line; bind a longer one to a name. `shadows an edition 1 prelude name` only warns. A parameter
 called `text` hides a module `text`: `unexpected '('`. A `##` line documents the definition below it; use
 `#` for other comments.
 
 ## What does not exist
 
 Mutation, `while`, `return`, `null`, exceptions, classes, default or named arguments, list comprehensions,
-`%`, `!`, `+` on text, fractions, integers beyond 64 bits. Write record fields in their declared order.
+`%`, `!`, `+` on text, fractions, integers beyond 64 bits. Write record fields in declared order.

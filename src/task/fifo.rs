@@ -7,6 +7,8 @@ pub(crate) struct Fifo<T> {
     capacity: NonZeroUsize,
     send_open: bool,
     receive_open: bool,
+    closed_by_stop: bool,
+    was_full: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,6 +32,8 @@ impl<T> Fifo<T> {
             capacity,
             send_open: true,
             receive_open: true,
+            closed_by_stop: false,
+            was_full: false,
         }
     }
 
@@ -62,6 +66,26 @@ impl<T> Fifo<T> {
             None if self.receive_ready() => Receive::End,
             None => Receive::Empty,
         }
+    }
+
+    /// Call this before closing a side. `stopped` says that the program was
+    /// asked to stop, and that this cancelled the task that closes it.
+    pub(crate) fn closing(&mut self, stopped: bool) {
+        if self.send_open && self.receive_open {
+            self.closed_by_stop = stopped;
+            self.was_full = !self.send_ready();
+        }
+    }
+
+    /// Whether the queue would still be open if nobody had asked the program
+    /// to stop. Its end is then no result.
+    pub(crate) fn closed_by_stop(&self) -> bool {
+        self.closed_by_stop
+    }
+
+    /// Whether a sender would have to wait if the queue had stayed open.
+    pub(crate) fn was_full(&self) -> bool {
+        self.was_full
     }
 
     pub(crate) fn close_send(&mut self) {

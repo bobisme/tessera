@@ -315,9 +315,10 @@ impl OrderedPlan<'_> {
         self.scalar.takes_input()
     }
 
-    /// Whether the program can hold something that it must release.
-    pub fn holds_brackets(&self) -> bool {
-        self.scalar.holds_brackets()
+    /// Whether the program does something before it stops: it has a bracket or
+    /// a serve loop.
+    pub fn handles_stop(&self) -> bool {
+        self.scalar.handles_stop()
     }
 
     /// Whether any operation of the program needs this capability.

@@ -1,8 +1,8 @@
 //! Everything that a step says, as a list. Each type is taken apart with all its
 //! fields, so a new field or operation does not compile until it is listed.
 use super::super::{
-    Block, Bracket, Interpolation, Kind, Repeat, Scalar, ScalarOp, Step, StreamOp, StreamRegion,
-    Sum, TaskGroup, origins, patterns, runtime::Brand,
+    Block, Interpolation, Kind, Repeat, Scalar, ScalarOp, Step, StreamOp, StreamRegion, Sum,
+    TaskGroup, TaskPair, origins, patterns, runtime::Brand,
 };
 use crate::{SourceSpan, products::Layout};
 use std::{any::Any, ops::Range};
@@ -254,12 +254,16 @@ impl<'a> List<'a> {
                 self.optional_slot("item", *item);
                 self.optional_slot("deadline", *deadline);
             }
-            ScalarOp::Bracket(Bracket { blocks, outcome }) => {
-                self.name(operation, "Bracket");
+            ScalarOp::TaskPair(TaskPair { op, blocks, input }) => {
+                self.name(operation, "TaskPair");
+                self.fact("task operation", op);
                 self.blocks("task body", blocks);
-                self.slot("outcome", *outcome);
+                self.slot("input", *input);
             }
-            ScalarOp::BracketOutcome => self.name(operation, "BracketOutcome"),
+            ScalarOp::PairInput(op) => {
+                self.name(operation, "PairInput");
+                self.fact("task operation", op);
+            }
             ScalarOp::Channel(op, arg) => {
                 self.name(operation, "Channel");
                 self.fact("channel operation", op);

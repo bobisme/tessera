@@ -1,5 +1,5 @@
 use super::super::{Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
-use super::timers::TimedWait;
+use super::timers::{TimedWait, Waited};
 use crate::modules::{ChannelOp, EffectBindings, Instant, ProviderError, SocketDeadline};
 use crate::observe::coverage::ScalarEvent;
 use crate::task::Ticket;
@@ -155,6 +155,9 @@ impl Plan {
                         .unwrap()
                         .settle(&run.tasks.actor.path, ticket)?;
                     stopped?;
+                    if value.is_none() && !expired {
+                        run.tasks.end_join(ticket)?;
+                    }
                     Scalar::Option(value.filter(|_| winner).map(Into::into))
                 } else if winner {
                     self.channel_operation::<RECORD>(index, ChannelOp::Receive, None, run, record)?
@@ -178,13 +181,20 @@ impl Plan {
             let ran = self.dispatch_task::<RECORD>(scope, true, Some(&deadline), run, record);
             run.tasks.network_deadline = previous;
             expired |= run.tasks.timed.pop().expect("this wait").expired;
-            let mut ran = ran?;
+            let ran = ran?;
             run.tasks.check_cancelled()?;
-            if !ran {
-                ran = !self.wait_for_deadline::<RECORD>(scope, &deadline, step, run, record)?;
+            let waited = if ran {
+                Waited::Changed
+            } else {
+                self.wait_for_deadline::<RECORD>(scope, &deadline, step, run, record)?
+            };
+            let now;
+            (now, io_deadline) = sample(run.provider.as_deref_mut().unwrap(), step, &deadline)?;
+            if waited == Waited::Stopped {
+                continue;
             }
-            (time, io_deadline) = sample(run.provider.as_deref_mut().unwrap(), step, &deadline)?;
-            if !ran && time.is_lt() {
+            time = now;
+            if waited == Waited::Due && time.is_lt() {
                 return Err(ExecutionFailure::new(
                     FailureClass::HostAbort,
                     op.name(),

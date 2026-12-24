@@ -1,5 +1,5 @@
 use super::super::{Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
-use super::deadlock;
+use super::{Tasks, deadlock};
 use crate::modules::{Capability, ChannelOp, EffectBindings, IoError, ScopedFile};
 use crate::observe::coverage::ScalarEvent;
 use crate::task::{
@@ -116,9 +116,10 @@ impl Channels {
         Ok(())
     }
 
-    pub(super) fn receiver_exit(
+    fn receiver_exit(
         &mut self,
         ticket: Ticket,
+        stopped: bool,
         step: &Step,
         provider: Option<&mut EffectBindings<'_>>,
     ) -> Vec<ExecutionFailure> {
@@ -126,7 +127,10 @@ impl Channels {
             .open
             .values_mut()
             .filter(|channel| channel.receiver == Some(ticket))
-            .flat_map(|channel| channel.fifo.close_receive())
+            .flat_map(|channel| {
+                channel.fifo.closing(stopped);
+                channel.fifo.close_receive()
+            })
             .filter_map(|value| match value {
                 Scalar::OwnedFile(id, _) => Some(id),
                 _ => None,
@@ -385,6 +389,7 @@ impl Plan {
             }
             channel.receiver = caller;
         }
+        let mut waited = false;
         if matches!(op, ChannelOp::Send | ChannelOp::Receive) {
             let wait = Wait {
                 channel: id,
@@ -406,6 +411,7 @@ impl Plan {
                     return Err(deadlock(op.name()).into());
                 }
                 run.tasks.check_cancelled()?;
+                waited = true;
             }
         }
         let channels = &mut run.tasks.channels;
@@ -426,7 +432,14 @@ impl Plan {
         } else {
             None
         };
+        let closes = matches!(op, ChannelOp::CloseSend | ChannelOp::CloseReceive);
+        let stopped = closes && run.tasks.is_stopped(run.tasks.actor.running);
+        let channels = &mut run.tasks.channels;
         let fifo = &mut channels.open.get_mut(&id).unwrap().fifo;
+        if closes {
+            fifo.closing(stopped);
+        }
+        let (closed_by_stop, was_full) = (fifo.closed_by_stop(), fifo.was_full());
         let result = match op {
             ChannelOp::Send => match fifo.send(moving.map_or_else(
                 || run.values[second.unwrap()].clone(),
@@ -486,7 +499,27 @@ impl Plan {
             .get_mut(&scope)
             .unwrap()
             .wake(|wait| wait.channel == id && run.tasks.channels.ready(wait));
+        let empty = match &result {
+            // Without the stop, it would wait now.
+            Scalar::Option(None) => true,
+            Scalar::Result(Err(_)) => waited || was_full,
+            _ => false,
+        };
+        run.tasks.end_empty_wait(empty && closed_by_stop)?;
         Ok(result)
+    }
+}
+
+impl Tasks {
+    /// The task of `ticket` has ended, and receives nothing more.
+    pub(super) fn receiver_exit(
+        &mut self,
+        ticket: Ticket,
+        step: &Step,
+        provider: Option<&mut EffectBindings<'_>>,
+    ) -> Vec<ExecutionFailure> {
+        let stopped = self.is_stopped(Some((ticket.0, ticket.1)));
+        self.channels.receiver_exit(ticket, stopped, step, provider)
     }
 }
 

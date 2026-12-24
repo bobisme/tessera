@@ -123,7 +123,7 @@ impl Meter {
                 ScalarOp::Task(TaskOp::Spawn, _) => 2 * buffer(slots),
                 ScalarOp::Task(TaskOp::Join, _)
                 | ScalarOp::MapErr { .. }
-                | ScalarOp::BracketOutcome
+                | ScalarOp::PairInput(_)
                 | ScalarOp::TryFold { .. }
                 | ScalarOp::Transition { .. }
                 | ScalarOp::Text(TextOp::BadSegmentOffset, _)
@@ -262,7 +262,9 @@ fn product_memory(layout: &crate::products::Layout<usize>) -> usize {
 fn supported_kind(kind: &Kind) -> bool {
     match kind {
         Kind::Seq(item) | Kind::Option(item) | Kind::Task(item) => supported_kind(item),
-        Kind::Result(ok, err) | Kind::Transition(ok, err) => supported_kind(ok) && supported_kind(err),
+        Kind::Result(ok, err) | Kind::Transition(ok, err) => {
+            supported_kind(ok) && supported_kind(err)
+        }
         Kind::Tuple(items) => items.iter().all(supported_kind),
         Kind::Record(fields) => fields.iter().all(|(_, kind)| supported_kind(kind)),
         Kind::Applied(_, args) => args.iter().all(supported_kind),
@@ -322,8 +324,7 @@ impl Plan {
                 | ScalarOp::Boundary(_)
                 | ScalarOp::Contract { .. }
                 | ScalarOp::MapErrInput
-                | ScalarOp::BracketOutcome
-                | ScalarOp::Bracket(_)
+                | ScalarOp::PairInput(_)
                 | ScalarOp::MapErr { .. }
                 | ScalarOp::Map {
                     parallel: false, ..
@@ -340,7 +341,10 @@ impl Plan {
                 | ScalarOp::LoopInput { .. }
                 | ScalarOp::Transition { .. } => true,
                 ScalarOp::Text(TextOp::Index, _) => matches!(self.slots[step.src], Kind::Seq(_)),
-                ScalarOp::Task(..) | ScalarOp::TaskGroup(_) if limits.require_termination => {
+                ScalarOp::TaskPair(pair) if !pair.op.serves() => true,
+                ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::TaskPair(_)
+                    if limits.require_termination =>
+                {
                     return Err(at(
                         ExecutionFailure::new(
                             FailureClass::Precondition,
@@ -350,7 +354,7 @@ impl Plan {
                         step,
                     ));
                 }
-                ScalarOp::Task(..) => true,
+                ScalarOp::Task(..) | ScalarOp::TaskPair(_) => true,
                 // Groups require separate reservations for recycled frames,
                 // active tickets, and ordered output; the spawn meter
                 // cannot account for their allocations.

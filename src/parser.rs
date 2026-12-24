@@ -3869,11 +3869,11 @@ impl<'a> Parser<'a> {
         if op.group() {
             return self.task_group(op, args, site, start);
         }
-        if matches!(op, TaskOp::Bracket) {
-            return self.bracket(args, site, start);
+        if op.pairs() {
+            return self.task_pair(op, args, site, start);
         }
         let input = match op {
-            TaskOp::Scope | TaskOp::Yield => Operand::Slot(0),
+            TaskOp::Scope | TaskOp::Yield | TaskOp::RequestStop => Operand::Slot(0),
             TaskOp::Spawn => self.scalar_value(args[1].0, &site)?,
             TaskOp::Join | TaskOp::Cancel => self.scalar_value(args[0].0, &site)?,
             _ => unreachable!("group task lowered separately"),
@@ -3896,31 +3896,33 @@ impl<'a> Parser<'a> {
         self.scalar(input, ScalarOp::Task(op, block), site)
     }
 
-    fn bracket(
+    fn task_pair(
         &mut self,
+        op: TaskOp,
         args: Vec<Actual>,
         site: SourceSpan,
         start: usize,
     ) -> Result<Operand, String> {
-        use crate::composite::scalars::Bracket;
-        let [(body, body_site), (release, release_site)] =
-            args.try_into().expect("checked bracket arity");
+        use crate::composite::scalars::TaskPair;
+        let [(body, body_site), (second, second_site)] =
+            args.try_into().expect("checked arity of two");
         let body = self.lazy_block(|p| {
             let unit = p.scalar(Operand::Slot(0), ScalarOp::unit(), site.clone())?;
             p.invoke_sum_callback(body, &[unit], start, body_site)
         })?;
-        let mut outcome = 0;
-        let release = self.lazy_block(|p| {
+        let mut input = 0;
+        let second = self.lazy_block(|p| {
             let value = Operand::Slot(body.result);
-            let argument = p.scalar(value, ScalarOp::BracketOutcome, site.clone())?;
-            outcome = argument.slot(site.line)?;
-            p.invoke_sum_callback(release, &[argument], start, release_site)
+            let argument = p.scalar(value, ScalarOp::PairInput(op), site.clone())?;
+            input = argument.slot(site.line)?;
+            p.invoke_sum_callback(second, &[argument], start, second_site)
         })?;
-        let bracket = Bracket {
-            blocks: [body, release],
-            outcome,
+        let pair = TaskPair {
+            op,
+            blocks: [body, second],
+            input,
         };
-        self.scalar(Operand::Slot(0), ScalarOp::Bracket(bracket), site)
+        self.scalar(Operand::Slot(0), ScalarOp::TaskPair(pair), site)
     }
 
     fn task_group(

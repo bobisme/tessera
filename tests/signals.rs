@@ -1,6 +1,7 @@
-//! Ctrl-C, SIGTERM and SIGHUP cancel a program that holds something, so that
-//! it is released, in `tessera run` and in stock builds. `task_cancellation.rs`
-//! also stops random programs at every point in time.
+//! Ctrl-C, SIGTERM and SIGHUP end serve loops, and cancel a program that holds
+//! something, so that it is released, in `tessera run` and in stock builds.
+//! `task_serve.rs` and `task_cancellation.rs` stop many more programs, on an
+//! exact clock.
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
 #[path = "support/engines.rs"]
@@ -17,7 +18,7 @@ use std::{
 };
 
 const PROGRAM: &str = r#"use std.task as task
-use std.task (Failed, Cancelled)
+use std.task (Failed, Cancelled, Interrupted, Terminated, Disconnected, Requested)
 use std.time as clock
 use std.io (printOrFail as print, readText)
 use std.math (remainder)
@@ -56,12 +57,35 @@ until(name) : String → Int ←
   _ ← clock.sleepUntil(clock.after(clock.monotonicNow(), clock.seconds(9)))
   1
 
+next(ms, name, unit) ←
+  _ ← print(f"{name} waits")
+  rest(ms)
+
+handle(ms, name, item) ←
+  _ ← print(f"{name} begins")
+  _ ← rest(ms)
+  print(f"{name} ends")
+
+leave(name, reason) ← match reason
+  Interrupted → print(f"{name} interrupted")
+  Terminated → print(f"{name} terminated")
+  Disconnected → print(f"{name} disconnected")
+  Requested → print(f"{name} requested")
+
+served(idle, ms, name) : Int × Int × String → Int ←
+  _ ← task.serve(next(idle, name), handle(ms, name), leave(name))
+  1
+
 main(case) : Int → Int ←
   if case = 0 then busy("nothing")
   else if case = 1 then hold("a", ())
   else if case = 2 then task.bracket("outer", sides, undo(20))
   else if case = 3 then task.bracket("slow", work(9000), undo(9000))
-  else if case = 5 then task.bracket("until", until, undo(20))
+  else if case = 5 then task.bracket("loop", served(20, 300), undo(20))
+  else if case = 6 then served(9000, 0, "idle")
+  else if case = 7 then task.bracket("long", served(0, 9000), undo(20))
+  else if case = 8 then task.bracket("steady", served(0, 600), undo(20))
+  else if case = 9 then task.bracket("until", until, undo(20))
   else task.bracket("short", work(300), undo(20))
 "#;
 
@@ -175,7 +199,7 @@ fn check_signals(command: impl Fn() -> Command) {
     assert!(text.ends_with(" / outer cancelled / outer released"));
 
     // A signal also ends a wait for a deadline.
-    let program = start("5", "until works");
+    let program = start("9", "until works");
     program.send(libc::SIGTERM);
     let released = "until works / until cancelled / until released";
     assert_eq!(program.end(), ended(released, libc::SIGTERM));
@@ -188,6 +212,28 @@ fn check_signals(command: impl Fn() -> Command) {
     program.send(libc::SIGINT);
     let unreleased = "slow works / slow cancelled";
     assert_eq!(program.end(), ended(unreleased, libc::SIGINT));
+
+    // A serve loop finishes its work, and the program ends normally.
+    let program = start("5", "loop begins");
+    program.send(libc::SIGINT);
+    program.send(libc::SIGINT); // Too soon to be another request.
+    let finished = "loop waits / loop begins / loop ends / loop interrupted / \
+                    loop ok / loop released / ⟨result: 1⟩";
+    assert_eq!(program.end(), (finished.to_owned(), None));
+
+    let program = start("6", "idle waits");
+    std::thread::sleep(Duration::from_millis(50)); // Now it sleeps.
+    program.send(libc::SIGHUP);
+    let finished = "idle waits / idle disconnected / ⟨result: 1⟩";
+    assert_eq!(program.end(), (finished.to_owned(), None));
+
+    // Another signal later cancels the work.
+    let program = start("7", "long begins");
+    program.send(libc::SIGTERM);
+    std::thread::sleep(Duration::from_millis(150));
+    program.send(libc::SIGTERM);
+    let released = "long waits / long begins / long cancelled / long released";
+    assert_eq!(program.end(), ended(released, libc::SIGTERM));
 
     // `nohup` starts a program with SIGHUP ignored.
     let inner = command();
@@ -287,32 +333,65 @@ main(case) : Int → Int ← task.bracket("a", ask, undo(20))
 }
 
 #[test]
-fn ctrl_c_in_a_terminal_says_that_the_program_cleans_up() {
+fn ctrl_c_in_a_terminal_says_what_the_program_does() {
     let dir = tempfile::tempdir().unwrap();
     let path = source(dir.path(), MAIN);
-    let (mut terminal, mut stderr) = (-1, -1);
-    let opened = unsafe {
-        libc::openpty(
-            &mut terminal,
-            &mut stderr,
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            std::ptr::null(),
-        )
+    let cleaning = "\r\ncleaning up; press Ctrl-C again to quit now\r\n";
+    let finishing = "\r\nfinishing current work; press Ctrl-C again to cancel it\r\n";
+    for (case, line, messages) in [
+        ("1", "a works", &[cleaning][..]),
+        ("7", "long begins", &[finishing, cleaning]),
+    ] {
+        let (mut terminal, mut stderr) = (-1, -1);
+        let opened = unsafe {
+            libc::openpty(
+                &mut terminal,
+                &mut stderr,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(opened, 0);
+        let mut terminal = unsafe { fs::File::from_raw_fd(terminal) };
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        command.arg("run").arg(&path).arg("-");
+        command.stderr(unsafe { Stdio::from_raw_fd(stderr) });
+        let mut program = Running::new(&mut command, case);
+        program.wait_for(line);
+        for message in messages {
+            program.send(libc::SIGINT);
+            let mut shown = vec![0; message.len()];
+            terminal.read_exact(&mut shown).unwrap();
+            assert_eq!(&String::from_utf8_lossy(&shown), message);
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        assert_eq!(program.end().1, Some(libc::SIGINT));
+    }
+}
+
+/// A key that is held down sends Ctrl-C many times a second. That must not go
+/// through all the stages. A busy machine can delay one of the signals so much
+/// that it counts, so one good attempt of three is enough.
+#[test]
+fn a_stream_of_signals_is_one_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = source(dir.path(), MAIN);
+    let attempt = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        command.arg("run").arg(&path).arg("-");
+        let mut program = Running::new(&mut command, "8");
+        program.wait_for("steady begins");
+        for _ in 0..50 {
+            program.send(libc::SIGINT);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        program.end()
     };
-    assert_eq!(opened, 0);
-    let mut terminal = unsafe { fs::File::from_raw_fd(terminal) };
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
-    command.arg("run").arg(&path).arg("-");
-    command.stderr(unsafe { Stdio::from_raw_fd(stderr) });
-    let mut program = Running::new(&mut command, "1");
-    program.wait_for("a works");
-    program.send(libc::SIGINT);
-    let message = "\r\ncleaning up; press Ctrl-C again to quit now\r\n";
-    let mut shown = vec![0; message.len()];
-    terminal.read_exact(&mut shown).unwrap();
-    assert_eq!(String::from_utf8_lossy(&shown), message);
-    assert_eq!(program.end().1, Some(libc::SIGINT));
+    let finished = "steady waits / steady begins / steady ends / steady interrupted / \
+                    steady ok / steady released / ⟨result: 1⟩";
+    let expected = (finished.to_owned(), None);
+    assert!((0..3).any(|_| attempt() == expected));
 }
 
 /// The first `clock.wallNow()` ends after 3 ns; see `WORK` in
@@ -323,9 +402,8 @@ const AT_WORK: i64 = 2;
 #[track_caller]
 fn check_stop(stop: i64, main: &str, stdout: &str, result: Result<&str, &str>) {
     let engines = Engines::build(&format!("{PROGRAM}{main}"));
-    let run = Engines::run_until(&engines.plan(), "", Some(stop));
-    assert_eq!(run.stopped_at_work, stop == AT_WORK);
-    let stock = engines.stock_until("", Some(stop));
+    let run = Engines::run_until(&engines.plan(), "", &[stop]);
+    let stock = engines.stock_until("", &[stop]);
     for (engine, outcome) in [("run", run), ("stock", stock)] {
         let text = outcome.stdout.trim_end().replace('\n', " / ");
         assert_eq!(text, stdout, "{engine}");

@@ -1085,9 +1085,9 @@ pub(crate) enum ScalarOp {
     Host(HostOp, [Option<usize>; 2]),
     Task(TaskOp, Option<Block>),
     TaskGroup(TaskGroup),
-    Bracket(Bracket),
-    /// How the body of a bracket ended, for its release.
-    BracketOutcome,
+    TaskPair(TaskPair),
+    /// What the first block of a `TaskPair` hands to the second.
+    PairInput(TaskOp),
     Channel(ChannelOp, Option<usize>),
     Origin(origins::Op),
     WithFile {
@@ -1155,12 +1155,15 @@ pub(crate) enum ScalarOp {
     },
 }
 
-/// `std.task.bracket`: run the first block, then always the second.
+/// `std.task.bracket` runs the first block, then always the second with the
+/// outcome of the first. `std.task.serve` runs the first block and then the
+/// second with its result, again and again until the program should stop.
 #[derive(Clone, Debug)]
-pub(crate) struct Bracket {
+pub(crate) struct TaskPair {
+    pub(crate) op: TaskOp,
     pub(crate) blocks: [Block; 2],
-    /// The slot of the second block's `BracketOutcome`.
-    pub(crate) outcome: usize,
+    /// The slot of the second block's `PairInput`.
+    pub(crate) input: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -1202,7 +1205,8 @@ impl ScalarOp {
         if matches!(
             self,
             Self::Task(..) | Self::TaskGroup(_) | Self::Channel(..)
-        ) {
+        ) || matches!(self, Self::TaskPair(pair) if pair.op.serves())
+        {
             return Some("task.schedule");
         }
         match self {
@@ -1309,7 +1313,7 @@ impl ScalarOp {
             Self::Match(branch) => &branch.blocks,
             Self::Task(_, body) => body.as_slice(),
             Self::TaskGroup(group) => &group.bodies,
-            Self::Bracket(bracket) => &bracket.blocks,
+            Self::TaskPair(pair) => &pair.blocks,
             Self::Boundary(block)
             | Self::ExpectFailure { body: block, .. }
             | Self::Contract {
@@ -1361,7 +1365,7 @@ impl ScalarOp {
             Self::Chain(links) => (&[][..], links.as_slice()),
             Self::Match(branch) => (&[][..], branch.blocks.as_slice()),
             Self::TaskGroup(group) => (&[][..], group.bodies.as_slice()),
-            Self::Bracket(bracket) => (&[][..], bracket.blocks.as_slice()),
+            Self::TaskPair(pair) => (&[][..], pair.blocks.as_slice()),
             _ => (&[][..], &[][..]),
         };
         extra
@@ -1583,17 +1587,9 @@ impl ScalarOp {
                 op.kind(&slots[src], body.as_ref().map(|body| &slots[body.result]))?
             }
             Self::TaskGroup(ref group) => group.kind(&slots[src], slots)?,
-            Self::Bracket(ref bracket) => {
-                let [body, release] = &bracket.blocks;
-                if slots[release.result] != Kind::Unit {
-                    return Err(format!(
-                        "the release function of bracket must return Unit, got {}",
-                        slots[release.result]
-                    ));
-                }
-                slots[body.result].clone()
-            }
-            Self::BracketOutcome => Kind::result(slots[src].clone(), Kind::Bool),
+            Self::TaskPair(ref pair) => pair.kind(slots)?,
+            Self::PairInput(op) if op.serves() => slots[src].clone(),
+            Self::PairInput(_) => Kind::result(slots[src].clone(), Kind::Bool),
             Self::Channel(op, arg) => op.kind(&slots[src], arg.map(|arg| &slots[arg]))?,
             Self::Origin(ref op) => op.kind(&slots[src], slots)?,
             Self::WithFile { ref body, .. } => {
@@ -1795,7 +1791,7 @@ impl ScalarOp {
             Self::Host(op, _) => op.name(),
             Self::Task(op, _) => op.name(),
             Self::TaskGroup(group) => group.op.name(),
-            Self::Bracket(_) | Self::BracketOutcome => "bracket",
+            Self::TaskPair(TaskPair { op, .. }) | Self::PairInput(op) => op.pair_name(),
             Self::Channel(op, _) => op.name(),
             Self::WithFile { .. } => "withFile",
             Self::Origin(op) => op.name(),
@@ -2372,9 +2368,11 @@ fn collection_contexts(
             ScalarOp::Boundary(block) => set(block.result, hint),
             ScalarOp::Task(TaskOp::Scope, Some(block)) => set(block.result, hint),
             ScalarOp::Task(TaskOp::Spawn, _) => set(step.src, Some(Kind::seq(Kind::String))),
-            ScalarOp::Bracket(bracket) => {
-                set(bracket.blocks[0].result, hint);
-                set(bracket.blocks[1].result, Some(Kind::Unit));
+            ScalarOp::TaskPair(pair) => {
+                if !pair.op.serves() {
+                    set(pair.blocks[0].result, hint);
+                }
+                set(pair.blocks[1].result, Some(Kind::Unit));
             }
             ScalarOp::TaskGroup(group) => {
                 set(group.rights, Some(Kind::seq(Kind::String)));
@@ -2474,7 +2472,7 @@ impl Plan {
                 ScalarOp::Host(op, _) => Some(op.name()),
                 ScalarOp::Task(op, _) => Some(op.name()),
                 ScalarOp::TaskGroup(ref group) => Some(group.op.name()),
-                ScalarOp::Bracket(_) => Some(step.op.name()),
+                ScalarOp::TaskPair(_) => Some(step.op.name()),
                 ScalarOp::Channel(op, _) => Some(op.name()),
                 ScalarOp::Origin(origins::Op::Scope { intrinsic, .. }) => Some(intrinsic.name()),
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(step.op.name()),
@@ -2908,6 +2906,12 @@ impl Plan {
                             "line {line}: a NetHandle cannot leave its owning task scope"
                         ));
                     }
+                }
+                if let ScalarOp::TaskPair(pair) = op {
+                    pair.check_intake(previous, &slots).map_err(|message| {
+                        let calls = parser::call_note(call_lines, line);
+                        format!("line {line}: {message}{calls}")
+                    })?;
                 }
                 if let ScalarOp::TaskGroup(group) = op {
                     group
@@ -3443,14 +3447,18 @@ impl Plan {
                             write!(text, " (callback result %{})", body.result).unwrap();
                         }
                     }
-                    ScalarOp::Bracket(bracket) => write!(
-                        text,
-                        " = bracket %{}, release %{} (on return, failure or cancellation)",
-                        bracket.blocks[0].result, bracket.blocks[1].result
-                    )
-                    .unwrap(),
-                    ScalarOp::BracketOutcome => {
-                        write!(text, " = outcome of %{}", step.src).unwrap()
+                    ScalarOp::TaskPair(pair) => {
+                        let [first, second] = pair.blocks.each_ref().map(|block| block.result);
+                        if pair.op.serves() {
+                            write!(text, " = serve %{first}, work %{second} (until the program should stop)")
+                        } else {
+                            write!(text, " = bracket %{first}, release %{second} (on return, failure or cancellation)")
+                        }
+                        .unwrap()
+                    }
+                    ScalarOp::PairInput(op) => {
+                        let what = if op.serves() { "item" } else { "outcome" };
+                        write!(text, " = {what} of %{}", step.src).unwrap()
                     }
                     ScalarOp::TaskGroup(group) => {
                         write!(text, " = {} [task.schedule]", group.op.name()).unwrap();
@@ -4140,7 +4148,7 @@ impl Plan {
                             return self.task_sleep::<RECORD>(request, step, run, record);
                         }
                         if op.interruptible() {
-                            run.tasks.begin_wait(run.provider.as_deref_mut())?;
+                            run.tasks.begin_wait(run.provider.as_deref_mut(), false)?;
                         }
                         let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
                         host_value(
@@ -4166,7 +4174,7 @@ impl Plan {
                     ),
                     HostOp::Network(network) => {
                         if op.interruptible() {
-                            run.tasks.begin_wait(run.provider.as_deref_mut())?;
+                            run.tasks.begin_wait(run.provider.as_deref_mut(), false)?;
                         }
                         let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
                         host_value(
@@ -4184,7 +4192,7 @@ impl Plan {
                     }
                     op => {
                         if op.interruptible() {
-                            run.tasks.begin_wait(run.provider.as_deref_mut())?;
+                            run.tasks.begin_wait(run.provider.as_deref_mut(), false)?;
                         }
                         let provider = run.provider.as_deref_mut().expect("explicit provider");
                         match op {
@@ -4272,7 +4280,12 @@ impl Plan {
                     }
                 };
                 if op.interruptible() {
-                    run.tasks.notice_stop(run.provider.as_deref_mut())?;
+                    // An interrupted wait returns nothing, or an error.
+                    let complete = !matches!(
+                        value,
+                        Err(_) | Ok(Scalar::Unit | Scalar::Result(Err(_)))
+                    );
+                    run.tasks.end_wait(run.provider.as_deref_mut(), complete)?;
                 }
                 let mut scalar = value.map_err(|mut failure| {
                     failure.operation.get_or_insert_with(|| op.name().into());
@@ -4286,8 +4299,8 @@ impl Plan {
             ScalarOp::Task(op, body) => {
                 return self.eval_task::<RECORD>(*op, body.as_ref(), step, run, record);
             }
-            ScalarOp::Bracket(bracket) => {
-                return self.eval_bracket::<RECORD>(bracket, run, record);
+            ScalarOp::TaskPair(pair) => {
+                return self.eval_pair::<RECORD>(pair, step, run, record);
             }
             ScalarOp::TaskGroup(group) => {
                 return self.eval_group::<RECORD>(group, step, run, record);
@@ -4365,7 +4378,7 @@ impl Plan {
                 }
             }
             ScalarOp::MapErrInput
-            | ScalarOp::BracketOutcome
+            | ScalarOp::PairInput(_)
             | ScalarOp::MapItem
             | ScalarOp::FoldState
             | ScalarOp::FoldItem => Ok(values[i + 1].clone()),
@@ -5451,7 +5464,7 @@ impl Plan {
                         | ScalarOp::MapItem
                         | ScalarOp::FoldItem
                         | ScalarOp::FoldState
-                        | ScalarOp::BracketOutcome
+                        | ScalarOp::PairInput(_)
                         | ScalarOp::LoopInput { .. }
                 )
                 && !self.rust_borrows(step, structured)
@@ -5481,7 +5494,7 @@ impl Plan {
                     | ScalarOp::MapItem
                     | ScalarOp::FoldItem
                     | ScalarOp::FoldState
-                    | ScalarOp::BracketOutcome
+                    | ScalarOp::PairInput(_)
                     | ScalarOp::LoopInput { .. }
             ) {
                 continue; // Bound by the generated callback's caller.
@@ -5659,7 +5672,7 @@ impl Plan {
                 ScalarOp::ReadUpTo { .. } =>
                     native_effects::emit_step(code, step, &site),
                 ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
-                | ScalarOp::Bracket(_) | ScalarOp::BracketOutcome
+                | ScalarOp::TaskPair(_) | ScalarOp::PairInput(_)
                 | ScalarOp::MapErrInput
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::Recurse(..)
@@ -5859,7 +5872,7 @@ Ok(started.elapsed().as_nanos() as u64)
                     ScalarOp::Host(..)
                         | ScalarOp::Task(..)
                         | ScalarOp::TaskGroup(_)
-                        | ScalarOp::Bracket(_)
+                        | ScalarOp::TaskPair(_)
                         | ScalarOp::Channel(..)
                         | ScalarOp::WithFile { .. }
                         | ScalarOp::ReadUpTo { .. }
@@ -5983,7 +5996,9 @@ Ok(started.elapsed().as_nanos() as u64)
         }
         if host_types && !ordered {
             artifact.rust.push_str(concat!(
-                "mod modules {\npub(crate) mod stop {\n",
+                "mod modules {\npub(crate) mod stop_request {\n",
+                include_str!("../modules/stop_request.rs"),
+                "\n}\npub(crate) mod stop {\n",
                 include_str!("../modules/no_stop.rs"),
                 "\n}\n}\n",
             ));
@@ -6097,6 +6112,11 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
                 .rust
                 .push_str(include_str!("scalars/native_bracket_runtime.rs"));
             artifact.rust.push_str("\n}\n");
+            artifact.rust.push_str("\nmod serve {\n");
+            artifact
+                .rust
+                .push_str(include_str!("scalars/native_serve_runtime.rs"));
+            artifact.rust.push_str("\n}\n");
             artifact.rust.push_str("\n}\n");
         }
         let code = &mut artifact.rust;
@@ -6142,10 +6162,10 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         self.rust_input(code, &output_kinds);
         self.rust_warnings(code);
         if structured {
-            let brackets = self.holds_brackets();
+            let pairs = self.handles_stop();
             writeln!(
                 code,
-                "native_tasks::run(host, warnings, {brackets}, |host| async move {{"
+                "native_tasks::run(host, warnings, {pairs}, |host| async move {{"
             )
             .unwrap();
         }

@@ -8,9 +8,9 @@ use super::super::{
     sums::linear_items,
 };
 use super::brackets::Ended;
-use crate::modules::{ChannelOp, HostOp, TaskOp, TimeOp, stop};
+use crate::modules::{ChannelOp, Held, HostOp, TaskOp, TimeOp, stop};
 use crate::observe::{Progress, coverage::ScalarEvent};
-use crate::task::Guard;
+use crate::task::{Guard, OnStop};
 use crate::{ExecutionFailure, FailureClass};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,8 +21,8 @@ use std::{
 pub(in crate::composite::scalars) struct Lowering {
     regions: BTreeMap<(usize, usize), Vec<usize>>,
     controls: Vec<bool>,
-    /// Whether any task can hold something that it must release.
-    pub(super) brackets: bool,
+    /// Whether the program has brackets or serve loops.
+    pub(super) pairs: bool,
 }
 
 impl Lowering {
@@ -36,9 +36,9 @@ impl Lowering {
             return Self::default();
         }
         let mut lowering = Self {
-            brackets: steps
+            pairs: steps
                 .iter()
-                .any(|step| matches!(step.op, ScalarOp::Bracket(_))),
+                .any(|step| matches!(step.op, ScalarOp::TaskPair(_))),
             ..Self::default()
         };
         let mut suspends = Vec::with_capacity(steps.len());
@@ -55,7 +55,7 @@ impl Lowering {
                 }
                 | ScalarOp::TryFold { .. }
                 | ScalarOp::Origin(origins::Op::Scope { .. })
-                | ScalarOp::Bracket(_)
+                | ScalarOp::TaskPair(_)
                 | ScalarOp::Repeat(_) => step.op.nested().iter().any(|block| {
                     lowering
                         .statements(steps, block)
@@ -169,8 +169,27 @@ enum Phase {
     },
     Repeat(Cursor),
     /// The body of a bracket.
-    Held(Option<stop::Held>),
+    Held(Option<Held>),
     Releasing(Ended),
+    /// The `next` function of a serve loop, in this intake.
+    Intake(u64, Held),
+    /// Its `work` function.
+    Work(Held),
+}
+
+/// What a request to stop the program does to a parked frame.
+pub(super) fn on_stop(frame: &Frame) -> OnStop {
+    let mut on_stop = OnStop::Cancel;
+    let mut region = &frame.root;
+    while let Some(control) = &region.control {
+        match control.phase {
+            Phase::Intake(id, _) => on_stop = OnStop::EndIntake(id),
+            Phase::Releasing(_) => on_stop = OnStop::GoOn,
+            _ => {}
+        }
+        region = &control.body;
+    }
+    on_stop
 }
 
 pub(super) fn parked(exit: &Exit) -> bool {
@@ -250,11 +269,12 @@ impl Plan {
             region = &control.body;
         }
         // The children of a group may have something to release.
-        if group && self.continuations.brackets {
+        if group && self.continuations.pairs {
             let ScalarOp::TaskGroup(group) = &self.group_step(frame).op else {
                 unreachable!("a group owner is parked at its group")
             };
-            let bracket = |step: &Step| matches!(step.op, ScalarOp::Bracket(_));
+            let bracket =
+                |step: &Step| matches!(&step.op, ScalarOp::TaskPair(pair) if !pair.op.serves());
             let bodies = group.bodies.iter();
             if bodies
                 .into_iter()
@@ -308,7 +328,7 @@ impl Plan {
         while let Some(&i) = instructions.get(region.position) {
             let prior = region.retry || region.control.is_some();
             // The innermost region decides, because it may be releasing.
-            if !(prior && self.continuations.brackets) {
+            if !(prior && self.continuations.pairs) {
                 run.tasks.check_cancelled()?;
             }
             if !prior
@@ -399,7 +419,14 @@ impl Plan {
                     (&links[0], Phase::Chain(0))
                 }
                 ScalarOp::Match(_) => self.match_guard::<RECORD>(i, 0, run, record),
-                ScalarOp::Bracket(bracket) => (&bracket.blocks[0], Phase::Held(Some(stop::hold()))),
+                ScalarOp::TaskPair(pair) if pair.op.serves() => {
+                    let serving = stop::serve();
+                    let Some(intake) = Self::begin_intake(step, run)? else {
+                        return Ok(Self::stop_reason(run));
+                    };
+                    (&pair.blocks[0], Phase::Intake(intake, serving))
+                }
+                ScalarOp::TaskPair(pair) => (&pair.blocks[0], Phase::Held(Some(stop::hold()))),
                 ScalarOp::MapErr { input, mapper } => {
                     let Scalar::Result(result) = &run.values[step.src] else {
                         unreachable!()
@@ -452,7 +479,14 @@ impl Plan {
         let result = loop {
             let shield =
                 matches!(control.phase, Phase::Releasing(_)).then(|| run.tasks.raise_shield());
+            let intake = match control.phase {
+                Phase::Intake(id, _) => Some(run.tasks.enter_intake(id)),
+                _ => None,
+            };
             let result = self.resume_region::<RECORD>(&mut control.body, run, record);
+            if let Some(intake) = intake {
+                run.tasks.leave_intake(intake);
+            }
             if let Some(shield) = shield {
                 run.tasks.lower_shield(shield);
             }
@@ -465,7 +499,7 @@ impl Plan {
             match &mut control.phase {
                 Phase::Value => break result,
                 Phase::Held(held) => {
-                    let ScalarOp::Bracket(bracket) = &step.op else {
+                    let ScalarOp::TaskPair(bracket) = &step.op else {
                         unreachable!()
                     };
                     let held = held.take().expect("an open bracket");
@@ -480,6 +514,30 @@ impl Plan {
                 Phase::Releasing(ended) => {
                     let ended = std::mem::take(ended);
                     break Self::end_release(ended, result, run);
+                }
+                Phase::Intake(..) | Phase::Work(_) => {
+                    let ScalarOp::TaskPair(pair) = &step.op else {
+                        unreachable!()
+                    };
+                    match std::mem::replace(&mut control.phase, Phase::Value) {
+                        Phase::Intake(id, serving) => {
+                            let Some(item) = Self::finish_intake(id, result, run)? else {
+                                break Ok(Self::stop_reason(run));
+                            };
+                            run.values[pair.input] = item;
+                            control.body = Region::new(&pair.blocks[1]);
+                            control.phase = Phase::Work(serving);
+                        }
+                        Phase::Work(serving) => {
+                            abrupt_value(result)?;
+                            let Some(intake) = Self::begin_intake(step, run)? else {
+                                break Ok(Self::stop_reason(run));
+                            };
+                            control.body = Region::new(&pair.blocks[0]);
+                            control.phase = Phase::Intake(intake, serving);
+                        }
+                        _ => unreachable!("a serve loop"),
+                    }
                 }
                 Phase::Boundary => break abrupt_value(result),
                 Phase::MapErr => break Ok(Scalar::Result(Err(abrupt_value(result)?.into()))),
@@ -665,11 +723,16 @@ impl Plan {
                     }
                 }
                 Phase::Held(_) => {
-                    let ScalarOp::Bracket(bracket) = &step.op else {
+                    let ScalarOp::TaskPair(bracket) = &step.op else {
                         unreachable!()
                     };
                     let release = &bracket.blocks[1];
                     self.live_suffix(release.steps.start, release, live);
+                }
+                Phase::Intake(..) | Phase::Work(_) => {
+                    for block in step.op.nested() {
+                        self.live_suffix(block.steps.start, block, live);
+                    }
                 }
                 Phase::Loop { index, count, .. } if index + 1 < count => {
                     live.insert(step.src);
@@ -729,13 +792,13 @@ pub(in crate::composite::scalars) fn step_reads(step: &Step) -> impl Iterator<It
             | ScalarOp::Recurse(..)
             | ScalarOp::Interpolate(_)
             | ScalarOp::Sum(super::super::Sum::None)
-            | ScalarOp::Task(TaskOp::Yield | TaskOp::Scope, _)
+            | ScalarOp::Task(TaskOp::Yield | TaskOp::Scope | TaskOp::RequestStop, _)
             | ScalarOp::Boundary(_)
             | ScalarOp::LoopInput { .. }
             | ScalarOp::MapItem
             | ScalarOp::MapErrInput
-            | ScalarOp::Bracket(_)
-            | ScalarOp::BracketOutcome
+            | ScalarOp::TaskPair(_)
+            | ScalarOp::PairInput(_)
             | ScalarOp::FoldItem
             | ScalarOp::FoldState
             | ScalarOp::Stream(super::super::StreamOp::Item | super::super::StreamOp::State)

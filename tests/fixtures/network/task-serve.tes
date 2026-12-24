@@ -1,0 +1,28 @@
+use std.net (listen, accept)
+use std.http (receive, respond)
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+next(listener, unit) ←
+  _ ← print("accept")
+  accept(listener)
+
+# SIGTERM can come during the sleep. The client still gets its reply.
+echo(connection) ←
+  request ← receive(connection, 4)?
+  _ ← print("work")
+  _ ← clock.sleep(clock.milliseconds(300))
+  _ ← respond(request.reply, 200, request.body)?
+  Ok(())
+
+handle(accepted) ← match accepted
+  Ok(connection) → report(echo(connection))
+  Err(error) → print("no connection")
+
+report(result) ← print(f"replied {isOk(result)}")
+
+main(endpoint) : String → Result Int IOError ←
+  listener ← listen(endpoint)?
+  _ ← task.serve(next(listener), handle, reason ↦ print("stopped"))
+  Ok(1)

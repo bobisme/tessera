@@ -1,6 +1,6 @@
 //! Emit Rust futures only for entries that use the structured host runtime.
 use super::super::native::CpuArtifact;
-use super::{Block, HostOp, Plan, ScalarOp, ScalarRust, TaskGroup, TaskOp};
+use super::{Block, HostOp, Plan, ScalarOp, ScalarRust, Step, TaskGroup, TaskOp, TaskPair};
 use crate::modules::{ChannelOp, NetworkOp, TimeOp};
 use std::fmt::Write;
 
@@ -9,7 +9,7 @@ pub(super) fn supports(op: &ScalarOp) -> bool {
         op,
         ScalarOp::Task(..)
             | ScalarOp::TaskGroup(_)
-            | ScalarOp::Bracket(_)
+            | ScalarOp::TaskPair(_)
             | ScalarOp::Channel(
                 ChannelOp::Channel
                     | ChannelOp::Send
@@ -30,16 +30,18 @@ impl Plan {
         self.steps.iter().any(|step| supports(&step.op))
     }
 
-    /// Whether the program can hold something that it must release.
-    pub(crate) fn holds_brackets(&self) -> bool {
-        self.brackets_in(0..self.steps.len())
+    /// Whether the program does something before it stops: it has a bracket or
+    /// a serve loop.
+    pub(crate) fn handles_stop(&self) -> bool {
+        let pair = |step: &Step| matches!(step.op, ScalarOp::TaskPair(_));
+        self.steps.iter().any(pair)
     }
 
     /// Whether a task that runs these steps can have something to release.
     pub(super) fn brackets_in(&self, steps: std::ops::Range<usize>) -> bool {
         self.steps[steps]
             .iter()
-            .any(|step| matches!(step.op, ScalarOp::Bracket(_)))
+            .any(|step| matches!(&step.op, ScalarOp::TaskPair(pair) if !pair.op.serves()))
     }
 
     pub(super) fn native_network(&self) -> bool {
@@ -91,8 +93,25 @@ impl Plan {
             ScalarOp::Task(TaskOp::Yield, _) => {
                 write!(code, "host.yield_now({site}).await?").unwrap()
             }
+            ScalarOp::Task(TaskOp::RequestStop, _) => code.push_str("host.request_stop()"),
             ScalarOp::TaskGroup(group) => self.rust_group(i, group, code, functions, sites, site),
-            ScalarOp::Bracket(bracket) => {
+            ScalarOp::TaskPair(TaskPair {
+                op: TaskOp::Serve,
+                blocks: [next, work],
+                input,
+            }) => {
+                code.push_str("{ let serving = host.serve();\n");
+                code.push_str("while let Some(item) = host.intake(async {\n");
+                self.rust_task_body(i, next, code, functions, sites);
+                writeln!(
+                    code,
+                    "}}).await? {{\nlet v{input} = item;\nhost.work(async {{"
+                )
+                .unwrap();
+                self.rust_task_body(i, work, code, functions, sites);
+                code.push_str("}).await?;\n}\ndrop(serving);\nhost.stop_reason() }");
+            }
+            ScalarOp::TaskPair(bracket) => {
                 let [body, release] = &bracket.blocks;
                 writeln!(
                     code,
@@ -103,7 +122,7 @@ impl Plan {
                 writeln!(
                     code,
                     "}}, async {{\nlet v{} = ended.replace(Scalar::Unit);",
-                    bracket.outcome
+                    bracket.input
                 )
                 .unwrap();
                 self.rust_task_body(i, release, code, functions, sites);

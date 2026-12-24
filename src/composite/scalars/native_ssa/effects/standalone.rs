@@ -130,7 +130,7 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             TaskOp::Both => wire::Op::Both,
             _ => return Err(()),
         },
-        ScalarOp::WithFile { .. } | ScalarOp::Stream(_) | ScalarOp::Bracket(_) => return Err(()),
+        ScalarOp::WithFile { .. } | ScalarOp::Stream(_) | ScalarOp::TaskPair(_) => return Err(()),
         // Origins of parameters. Those of tenants lack a provider, which the
         // build reports by itself.
         ScalarOp::Origin(origins::Op::Scope { intrinsic, .. })
@@ -159,7 +159,7 @@ impl OrderedPlan<'_> {
                             | ScalarOp::Stream(_)
                             | ScalarOp::Task(..)
                             | ScalarOp::TaskGroup(_)
-                            | ScalarOp::Bracket(_)
+                            | ScalarOp::TaskPair(_)
                             | ScalarOp::Channel(..)
                     ),
                 })
@@ -183,7 +183,7 @@ impl OrderedPlan<'_> {
         let source = self.scalar_plan();
         let refuse = |step: &Step| {
             let concurrent = match step.op {
-                ScalarOp::TaskGroup(_) | ScalarOp::Bracket(_) => true,
+                ScalarOp::TaskGroup(_) | ScalarOp::TaskPair(_) => true,
                 // Opening a file is a task operation that needs no scope.
                 ScalarOp::Task(..) | ScalarOp::Channel(..) => source.opens_task_scope(),
                 _ => false,

@@ -107,6 +107,12 @@ pub(super) struct Group {
 }
 
 impl Group {
+    /// Whether its owner has a result, and waits only for what the children
+    /// release.
+    pub(super) fn leaves(&self) -> bool {
+        self.ended.is_some()
+    }
+
     /// The scope of the task that waits for this group.
     pub(super) fn owner(&self) -> Option<u64> {
         self.owner.map(|(scope, _)| scope)
@@ -261,10 +267,7 @@ impl Plan {
             };
             let id = run.tasks.next_scope;
             run.tasks.next_scope += 1;
-            run.tasks.mark_file_scope(id);
-            if let Some(parent) = run.tasks.actor.running {
-                run.tasks.scope_parents.insert(id, parent);
-            }
+            run.tasks.record_scope(id);
             run.tasks
                 .scopes
                 .insert(id, Scope::new_group(id, run.tasks.actor.path.clone()));
@@ -470,14 +473,22 @@ impl Plan {
         let group = run.tasks.groups.get_mut(&id).unwrap();
         let scope = run.tasks.scopes.get_mut(&id).unwrap();
         let mut waiting = Vec::with_capacity(group.active.len());
+        let mut cancelled = None;
         for (index, ticket) in group.active.drain(..) {
             match scope.join(&run.tasks.actor.path, ticket)? {
                 Some(Some(value)) => group.output[index] = value,
-                Some(None) => return Err(Exit::Cancelled),
+                Some(None) => {
+                    cancelled = Some(ticket);
+                    break;
+                }
                 None => waiting.push((index, ticket)),
             }
         }
         group.active = waiting;
+        if let Some(ticket) = cancelled {
+            run.tasks.end_join(ticket)?;
+            return Err(Exit::Cancelled);
+        }
         loop {
             let group = &run.tasks.groups[&id];
             if group.active.len() == group.limit || group.next == group.output.len() {
@@ -510,8 +521,7 @@ impl Plan {
 
     fn finish_group(id: u64, step: &Step, run: &mut Evaluation<'_, '_, '_>) -> Result<(), Exit> {
         let group = run.tasks.groups.remove(&id).unwrap();
-        run.tasks.scope_parents.remove(&id);
-        run.tasks.file_scopes.remove(&id);
+        run.tasks.forget_scope(id);
         if let Some(provider) = run.provider.as_deref_mut() {
             if let Some(deadline) = group.deadline {
                 provider.observe_deadline(&deadline.logical);

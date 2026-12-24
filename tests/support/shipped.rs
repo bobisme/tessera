@@ -157,7 +157,7 @@ fn random_programs_wait_in_the_same_order() {
     let given = std::env::var("TESSERA_CANCEL_SEED").ok();
     let seed = (given.as_ref()).map_or(super::DEFAULT_SEED, |seed| seed.parse().unwrap());
     let packaged = Packaged::new();
-    let program = super::program(seed, false, false);
+    let program = super::program(seed, super::Features::UntimedTasks);
     let mut shipped = Shipped::new(&packaged, "random", &program);
     shipped.merged = true;
     let (mut finished, mut failed, mut waited) = (0, 0, 0);

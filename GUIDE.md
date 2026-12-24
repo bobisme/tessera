@@ -5126,9 +5126,33 @@ ship(order) ←
 `release` cannot be cancelled, so it can retry with pauses, send, join and
 start tasks. The [rules for release](notes/language/expansion.md#release)
 say who waits for it and when it does not run. It also runs when Ctrl-C or
-SIGTERM [stops the program](notes/language/expansion.md#signals). A second
-Ctrl-C quits at once. Builds with `--native-tasks` or another packaged backend
-refuse brackets; ordinary builds run them.
+SIGTERM [stops the program](notes/language/expansion.md#signals).
+
+Write a program that runs until it is stopped, such as a poller, with
+`task.serve` or `clock.every`:
+
+```tessera
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+poll(unit) : Unit → Unit ← print("poll")
+
+main() : () → Unit ←
+  clock.every(clock.milliseconds(10000), poll, reason ↦ print("stopped"))
+```
+
+`task.serve(next, work, shutdown)` calls `next`, gives the result to `work`,
+and repeats. On Ctrl-C, SIGTERM or SIGHUP, or after `task.requestStop()`, the
+loop ends the wait in `next` but lets `work` finish. It then returns
+`shutdown(reason)`, and the program ends normally. Write `reason ↦ ()` if
+nothing is left to do. `clock.every` is the same loop for work at fixed times.
+A second Ctrl-C does not wait for `work` or `shutdown`.
+[Its rules](notes/language/expansion.md#loops-that-run-until-the-program-stops)
+say which waits end and what a second signal does.
+
+Builds with `--native-tasks` or another packaged backend refuse brackets and
+these loops; ordinary builds run them.
 
 `tessera run`, simulations and native builds cancel a program at the same
 points. The one exception is a `sleep` inside a `withFile` callback, which

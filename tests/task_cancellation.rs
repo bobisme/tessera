@@ -10,7 +10,7 @@ mod engines;
 #[path = "support/shipped.rs"]
 mod shipped;
 
-use engines::{Engines, STOPPED, grants};
+use engines::{Engines, Outcome, STOPPED, grants};
 use std::{fmt::Write as _, fs};
 use tessera::{
     modules::{EffectBindings, OrderedPlan, Project, Timestamp, VirtualClock, VirtualProvider},
@@ -20,9 +20,22 @@ use tessera::{
 const CASES: usize = 16;
 /// Programs with brackets are larger.
 const BRACKET_CASES: usize = 6;
+/// The programs of the serve test that only take items.
+const ITEM_CASES: usize = 4;
 const DEFAULT_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
 /// A seed whose program is small but has every kind of outcome.
 const BRACKET_SEED: u64 = 11;
+const SERVE_SEED: u64 = 11;
+/// Programs with serve loops end only because of SIGTERM. It comes by then.
+const LAST_STOP: i64 = 30;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Features {
+    UntimedTasks,
+    Tasks,
+    Brackets,
+    BracketsAndLoops,
+}
 
 const PRELUDE: &str = r#"use std.task as task
 use std.time as clock
@@ -80,6 +93,61 @@ ended(label, outcome) ←
     Err(Cancelled) → f"{label} cancelled"
 "#;
 
+/// Helpers for programs with serve loops.
+const SERVED: &str = r#"
+use std.task (Interrupted, Terminated, Disconnected, Requested)
+
+# A wait of a next function. It prints how late it ended.
+await(n) : Int → Unit ←
+  start ← clock.monotonicNow()
+  _ ← rest(n)
+  late ← clock.asNanoseconds(clock.since(clock.monotonicNow(), start)) - n
+  print(f"awaited {late}")
+
+# A yield is a wait as well.
+awaitTurn(unit) : Unit → Unit ←
+  _ ← task.yield()
+  print("awaited 0")
+
+served(label, reason) ←
+  _ ← match reason
+    Terminated → print(f"{label} terminated")
+    Requested → print(f"{label} requested")
+    Interrupted → print(f"{label} interrupted")
+    Disconnected → print(f"{label} disconnected")
+  2
+
+# After this, a next function has its item. A stop never looks like one.
+taken(value) : Option Int → Int ←
+  _ ← match value
+    Some(n) → print("taken")
+    None → print("nothing")
+  1
+
+# That the time is up is an item as well.
+takenBy(r) : ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ → Int ←
+  taken(if r.timedOut then Some(0) else r.value)
+
+took(delay, unit) : Int × Unit → Int ←
+  _ ← await(delay)
+  taken(Some(delay))
+
+worked(item) : Int → Unit ←
+  _ ← print("worked")
+  rest(2)
+
+# Once this has sent everything or was cancelled, the channel ends.
+closing(producer, sender, unit) ← task.bracket((), u ↦ producer(sender, ()), closes(sender))
+closes(sender, unit, outcome) ← task.closeSend(sender)
+
+# A task outside the loop, which others can run on top of.
+turns(unit) : Unit → Int ← iterate(turn, 12, 0)
+turn(n) : Int → Int ←
+  _ ← clock.wallNow()
+  _ ← task.yield()
+  n + 1
+"#;
+
 const RIGHTS: &str = r#"["io.stdout", "time.timer", "time.monotonic", "time.wall"]"#;
 
 /// Writes one function per task, scope or producer.
@@ -91,6 +159,10 @@ struct Generator {
     /// Whether to use the operations with a deadline. Without them the program
     /// has the same shape, and waits as long as it takes.
     timed: bool,
+    serves: bool,
+    /// Whether a stop cancels what is generated now, because it is part of the
+    /// next function of a serve loop.
+    in_next: bool,
 }
 
 impl Generator {
@@ -123,6 +195,7 @@ impl Generator {
         let label = format!("f{}.{}", self.functions, body.lines().count());
         let kinds = match depth {
             0 => 13,
+            _ if self.serves => 28,
             _ if self.brackets => 23,
             _ => 18,
         };
@@ -150,11 +223,16 @@ impl Generator {
             }
             4..=7 => {
                 let delay = self.below(7);
-                writeln!(body, "  _ ← rest({delay})").unwrap();
+                self.rest(delay, body);
                 return None;
             }
             8 => {
-                writeln!(body, "  _ ← task.yield()").unwrap();
+                let turn = if self.in_next {
+                    "awaitTurn(())"
+                } else {
+                    "task.yield()"
+                };
+                writeln!(body, "  _ ← {turn}").unwrap();
                 return None;
             }
             9 => format!("boom({})", self.below(6)),
@@ -171,6 +249,12 @@ impl Generator {
                 } else {
                     format!("added(task.both({left}, {right}, {RIGHTS}))")
                 }
+            }
+            23.. => {
+                let next = self.next(depth - 1);
+                let work = self.work(depth - 1);
+                let shutdown = format!("served(\"{label}\")");
+                format!("task.serve({next}, {work}, {shutdown})")
             }
             18.. => {
                 let (body, release) = (self.task(depth - 1), self.release(depth - 1));
@@ -189,8 +273,103 @@ impl Generator {
         })
     }
 
+    fn rest(&self, delay: usize, body: &mut String) {
+        let rest = if self.in_next { "await" } else { "rest" };
+        writeln!(body, "  _ ← {rest}({delay})").unwrap();
+    }
+
     fn task(&mut self, depth: usize) -> String {
-        let (mut body, mut values) = (String::new(), 0);
+        self.task_with(String::new(), depth)
+    }
+
+    /// The next function of a serve loop. It waits or works first, because the
+    /// clock would not move otherwise.
+    fn next(&mut self, depth: usize) -> String {
+        let outer = std::mem::replace(&mut self.in_next, true);
+        let mut body = String::new();
+        match self.below(4) {
+            0 => body += "  _ ← clock.wallNow()\n",
+            delay => self.rest(delay * 2 - 1, &mut body),
+        }
+        let name = self.task_with(body, depth);
+        self.in_next = outer;
+        name
+    }
+
+    /// A next function that starts a task in the scope around the loop.
+    fn spawning_next(&mut self, depth: usize) -> String {
+        let delay = 1 + self.below(6);
+        let joins = self.below(2) == 0;
+        let outer = self.in_next;
+        // If it does not join the child, a stop may find it on its own.
+        self.in_next |= joins;
+        let child = self.task(depth);
+        self.in_next = true;
+        let mut body = format!("  child ← task.spawn({child}, {RIGHTS})\n");
+        self.rest(delay, &mut body);
+        if joins {
+            body += "  v0 ← got(task.join(child))\n";
+        }
+        self.in_next = outer;
+        self.function("unit", "Unit", &body, joins.into())
+    }
+
+    /// A loop that takes items beside other tasks. After it has one, only the
+    /// ends of tasks and releases are left to wait for.
+    fn item_loop(&mut self, depth: usize) -> String {
+        // The helpers end with the item, or they can go on.
+        let scoped = self.below(3) > 0;
+        self.in_next = scoped;
+        let mut helpers = String::new();
+        for _ in 0..1 + self.below(2) {
+            let helper = self.task(depth);
+            writeln!(helpers, "  _ ← task.spawn({helper}, {RIGHTS})").unwrap();
+        }
+        self.in_next = true;
+        let delay = 1 + self.below(8);
+        let item = match self.below(5) {
+            0 | 1 => {
+                let release = self.release(depth);
+                format!("  v0 ← task.bracket((), took({delay}), {release})\n")
+            }
+            2 => {
+                let mut producer = self.producer();
+                if self.below(2) == 0 {
+                    producer = format!("closing({producer}, link.sender)");
+                } else {
+                    producer += "(link.sender)";
+                }
+                format!(
+                    "  link ← task.channel(1, 0)\n  \
+                     _ ← task.spawn({producer}, {RIGHTS})\n  \
+                     v0 ← taken(task.receive(link.receiver))\n"
+                )
+            }
+            join => {
+                let child = self.task(depth);
+                let wait = match join {
+                    3 => "taken(task.join(child))".to_owned(),
+                    _ => format!("takenBy(task.joinUntil(child, soon({delay})))"),
+                };
+                format!("  child ← task.spawn({child}, {RIGHTS})\n  v0 ← {wait}\n")
+            }
+        };
+        let mut next = self.function("unit", "Unit", &(helpers + &item), 1);
+        if scoped {
+            next = format!("u ↦ task.scope({next})");
+        }
+        self.in_next = false;
+        let mut body = String::new();
+        if self.below(2) == 0 {
+            writeln!(body, "  _ ← task.spawn(turns, {RIGHTS})").unwrap();
+        }
+        writeln!(body, "  v0 ← task.serve({next}, worked, served(\"items\"))").unwrap();
+        self.function("unit", "Unit", &body, 1)
+    }
+
+    /// A task that begins with `body`.
+    fn task_with(&mut self, mut body: String, depth: usize) -> String {
+        let mut values = 0;
         for _ in 0..1 + self.below(4) {
             if let Some(value) = self.common(depth, &mut body) {
                 writeln!(body, "  v{values} ← {value}").unwrap();
@@ -198,6 +377,28 @@ impl Generator {
             }
         }
         self.function("unit", "Unit", &body, values)
+    }
+
+    /// What a serve loop does with an item. Sometimes that ends all loops.
+    fn work(&mut self, depth: usize) -> String {
+        let label = format!("w{}", self.functions);
+        let mut body = format!("  _ ← print(f\"{label} begins {{item}}\")\n");
+        for value in 0..self.below(3) {
+            if let Some(call) = self.common(depth, &mut body) {
+                writeln!(body, "  v{value} ← {call}").unwrap();
+            }
+        }
+        if self.below(12) == 0 {
+            body += "  _ ← print(\"asked\")\n  _ ← task.requestStop()\n";
+        }
+        let name = format!("f{}", self.functions);
+        self.functions += 1;
+        write!(
+            self.source,
+            "\n{name}(item) ←\n{body}  print(\"{label} ends\")\n"
+        )
+        .unwrap();
+        name
     }
 
     /// A release function. It can do whatever a task can.
@@ -208,6 +409,7 @@ impl Generator {
     /// `first` is what it does with its resource.
     fn release_of(&mut self, resource: &str, first: &str, depth: usize) -> String {
         let label = format!("r{}", self.functions);
+        let in_next = std::mem::take(&mut self.in_next);
         let mut body = format!("  _ ← print(ended(\"{label}\", outcome))\n{first}");
         for value in 0..self.below(4) {
             if let Some(call) = self.common(depth, &mut body) {
@@ -221,6 +423,7 @@ impl Generator {
             "\n{name}({resource}, outcome) ←\n{body}  print(\"{label} released\")\n"
         )
         .unwrap();
+        self.in_next = in_next;
         name
     }
 
@@ -247,8 +450,20 @@ impl Generator {
             writeln!(body, "  _ ← task.spawn({producer}(fifo.sender), {RIGHTS})").unwrap();
         }
         for _ in 0..3 + self.below(4) {
-            let pick = self.below(if self.brackets { 12 } else { 10 });
+            let picks = match (self.serves, self.brackets) {
+                (true, _) => 14,
+                (_, true) => 12,
+                _ => 10,
+            };
+            let pick = self.below(picks);
             let value = match pick {
+                12.. => {
+                    let (next, work) = (self.spawning_next(depth), self.work(depth));
+                    format!(
+                        "task.serve({next}, {work}, served(\"s{}\"))",
+                        self.functions
+                    )
+                }
                 0..=3 => {
                     let child = self.task(depth);
                     writeln!(body, "  c{children} ← task.spawn({child}, {RIGHTS})").unwrap();
@@ -339,18 +554,27 @@ impl Generator {
     }
 }
 
-fn program(seed: u64, brackets: bool, timed: bool) -> String {
+fn program(seed: u64, features: Features) -> String {
+    let serves = features == Features::BracketsAndLoops;
+    let brackets = serves || features == Features::Brackets;
     let mut generator = Generator {
         state: seed,
-        source: PRELUDE.to_owned() + if brackets { ENDED } else { "" },
+        source: PRELUDE.to_owned()
+            + if brackets { ENDED } else { "" }
+            + if serves { SERVED } else { "" },
         functions: 0,
         brackets,
-        timed,
+        timed: features != Features::UntimedTasks,
+        serves,
+        in_next: false,
     };
     let cases = if brackets { BRACKET_CASES } else { CASES };
-    let names = (0..cases)
+    let mut names = (0..cases)
         .map(|case| generator.scope(1 + case % 3))
         .collect::<Vec<_>>();
+    if serves {
+        names.extend((0..ITEM_CASES).map(|case| generator.item_loop(case % 3)));
+    }
     let select = generator.select(&names, 0);
     write!(
         generator.source,
@@ -374,6 +598,92 @@ fn random_programs_cancel_at_the_same_points() {
 }
 
 #[test]
+fn random_programs_serve_until_they_are_stopped() {
+    let given = std::env::var("TESSERA_CANCEL_SEED").ok();
+    let seed = given
+        .as_ref()
+        .map_or(SERVE_SEED, |seed| seed.parse().unwrap());
+    let engines = Engines::build(&program(seed, Features::BracketsAndLoops));
+    let plan = engines.plan();
+    let (mut stopped, mut ended, mut failed, mut items) = (0, 0, 0, 0);
+    for case in BRACKET_CASES..BRACKET_CASES + ITEM_CASES {
+        for stop in 0..=LAST_STOP {
+            let run = compare_stopped(&engines, &plan, seed, case, &[stop]);
+            if run.result.is_ok() {
+                let [taken, worked] =
+                    ["taken\n", "worked\n"].map(|line| run.stdout.matches(line).count());
+                assert!(
+                    taken == worked && !run.stdout.contains("nothing\n"),
+                    "seed {seed}, case {case}, stop at {stop}: an item was lost\n{}",
+                    run.stdout
+                );
+                items += taken;
+            }
+        }
+    }
+    for case in 0..BRACKET_CASES {
+        for stop in 0..=LAST_STOP {
+            // The second signal cancels, and the third ends the process.
+            let (later, last) = (stop + 1 + stop % 5, stop + 8 + stop % 7);
+            for signals in [&[stop][..], &[stop, later], &[stop, later, last]] {
+                let outcome = compare_stopped(&engines, &plan, seed, case, signals);
+                match outcome.result {
+                    Ok(_) => ended += 1,
+                    Err(failure) if failure == STOPPED => stopped += 1,
+                    Err(_) => failed += 1,
+                }
+            }
+        }
+    }
+    let summary = format!("{ended} ended, {stopped} stopped, {failed} failed, {items} items");
+    println!("{summary}");
+    let every_kind = ended > 20 && stopped > 20 && failed > 0 && items > 20;
+    assert!(given.is_some() || every_kind, "{summary}");
+}
+
+/// Send SIGTERM at these times, and expect the same from both engines.
+fn compare_stopped(
+    engines: &Engines,
+    plan: &OrderedPlan<'_>,
+    seed: u64,
+    case: usize,
+    signals: &[i64],
+) -> Outcome {
+    let input = case.to_string();
+    let run = Engines::run_until(plan, &input, signals);
+    let stock = engines.stock_until(&input, signals);
+    assert!(
+        (&run.stdout, &run.result) == (&stock.stdout, &stock.result),
+        "seed {seed}, case {case}, stops {signals:?}\n--- run\n{}{:?}\n--- stock\n{}{:?}",
+        run.stdout,
+        run.result,
+        stock.stdout,
+        stock.result
+    );
+    check_waits(&run, signals[0], &format!("seed {seed}, case {case}"));
+    run
+}
+
+/// No wait of a next function completes if it was to end after the stop. Both
+/// engines could agree on something else. At the same moment, it can.
+fn check_waits(run: &Outcome, signal: i64, program: &str) {
+    let lines = || run.stdout.lines().zip(&run.printed);
+    // The loops of a program that asks first can end before the signal.
+    let asked = lines().find(|(line, _)| *line == "asked");
+    let stop = asked.map_or(signal, |(_, &at)| signal.min(at));
+    for (line, at) in lines() {
+        if let Some(late) = line.strip_prefix("awaited ") {
+            let due = at - late.parse::<i64>().unwrap();
+            assert!(
+                due <= stop,
+                "{program}, stop at {signal}: a wait until {due} was completed\n{}",
+                run.stdout
+            );
+        }
+    }
+}
+
+#[test]
 fn random_programs_release_in_the_same_order() {
     compare_random_programs(true);
 }
@@ -386,7 +696,12 @@ fn compare_random_programs(brackets: bool) {
         .map_or(if brackets { BRACKET_SEED } else { DEFAULT_SEED }, |seed| {
             seed.parse().unwrap()
         });
-    let engines = Engines::build(&program(seed, brackets, true));
+    let features = if brackets {
+        Features::Brackets
+    } else {
+        Features::Tasks
+    };
+    let engines = Engines::build(&program(seed, features));
     let plan = engines.plan();
     let (mut finished, mut failed, mut cancelled) = (0, 0, 0);
     let mut endings = [" ok ", " failed\n", " cancelled\n"].map(|ending| (ending, 0));
@@ -439,25 +754,9 @@ fn compare_random_programs(brackets: bool) {
 fn stop_random_program(engines: &Engines, plan: &OrderedPlan<'_>, seed: u64, search: bool) {
     let (mut stopped, mut releases) = (0, 0);
     for case in 0..BRACKET_CASES {
-        let input = case.to_string();
         let mut stop = 0;
         loop {
-            let run = Engines::run_until(plan, &input, Some(stop));
-            let stock = engines.stock_until(&input, Some(stop));
-            // With nothing to release, SIGTERM ends a stock build at once.
-            // `tessera run` goes on to its next wait here. It can end before
-            // that, or still report a failure that it had before.
-            let ended_at_once = stock.result == Err(STOPPED.into())
-                && (run.stopped_at_work && run.stdout.starts_with(&stock.stdout)
-                    || run.result.is_err() && run.stdout == stock.stdout);
-            assert!(
-                ended_at_once || (&run.stdout, &run.result) == (&stock.stdout, &stock.result),
-                "seed {seed}, case {case}, stop {stop}\n--- run\n{}{:?}\n--- stock\n{}{:?}",
-                run.stdout,
-                run.result,
-                stock.stdout,
-                stock.result
-            );
+            let run = compare_stopped(engines, plan, seed, case, &[stop]);
             if run.result.as_ref().is_err_and(|failure| failure == STOPPED) {
                 stopped += 1;
                 releases += run.stdout.matches(" cancelled\n").count();

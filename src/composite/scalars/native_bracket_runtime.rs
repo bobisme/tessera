@@ -8,6 +8,7 @@ use std::cell::Cell;
 pub(super) struct Shield {
     previous: Option<u64>,
     deadline: Option<Instant>,
+    intake: Option<u64>,
 }
 
 pub(super) fn is_cancelled(failure: &NativeFailure) -> bool {
@@ -19,25 +20,32 @@ impl Scheduler<'_> {
     /// opened from now on still cancel their own children.
     pub(super) fn raise_shield(&mut self) -> Shield {
         let previous = self.actor.shield.replace(self.next_scope);
+        self.actor.releases += 1;
         let deadline = self.deadline.take();
         if previous.is_none() {
             self.actor.suspended_deadline = deadline.clone();
         }
-        Shield { previous, deadline }
+        Shield {
+            previous,
+            deadline,
+            intake: self.actor.intake.take(),
+        }
     }
 
     pub(super) fn lower_shield(&mut self, shield: Shield) {
         self.actor.shield = shield.previous;
+        self.actor.releases -= 1;
         self.deadline = shield.deadline;
-        let outermost = shield.previous.is_none();
-        if outermost {
+        self.actor.intake = shield.intake;
+        if shield.previous.is_none() {
             self.actor.suspended_deadline = None;
         }
         // Tasks that the release started and did not join are ordinary now.
-        if let Some(id) = self.actor.owned
-            && shield.previous.is_none_or(|first| id >= first)
-        {
-            self.scopes.get_mut(&id).unwrap().end_release(outermost);
+        if let Some(id) = self.actor.owned {
+            let intake = self.actor.intake;
+            let protects = shield.previous.is_some_and(|first| id < first);
+            let scope = self.scopes.get_mut(&id).unwrap();
+            scope.end_release(self.actor.releases, protects, intake);
         }
     }
 
@@ -148,13 +156,18 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
 
     /// Run the children of a scope or group until none is left. Return the
     /// failures of dropping cancelled children, and whether the owner was
-    /// cancelled meanwhile.
+    /// cancelled meanwhile. A stop does not end this wait, because the owner
+    /// may have an item. It does cancel the children of an intake.
     pub(super) fn finish_children(&self, id: u64, site: Site) -> (Vec<NativeFailure>, bool) {
         let runtime = self.runtime();
         let mut cleanup = self.drain_cancelled(id);
         let mut shield = None;
         let mut cancelled = false;
         let mut stopped = runtime.scheduler.borrow().scopes[&id].failed();
+        let goes_on = {
+            let actor = &mut runtime.scheduler.borrow_mut().actor;
+            std::mem::replace(&mut actor.goes_on, true)
+        };
         while runtime.scheduler.borrow().scopes[&id].unfinished() {
             let turn = self.turn(id, Idle::NextTimer, None, site);
             let mut state = runtime.scheduler.borrow_mut();
@@ -185,8 +198,10 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             drop(state);
             cleanup.extend(self.drain_cancelled(id));
         }
+        let mut state = runtime.scheduler.borrow_mut();
+        state.actor.goes_on = goes_on;
         if let Some(shield) = shield {
-            runtime.scheduler.borrow_mut().lower_shield(shield);
+            state.lower_shield(shield);
         }
         (cleanup, cancelled)
     }
@@ -231,6 +246,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             let mut state = runtime.scheduler.borrow_mut();
             if polled.is_pending() {
                 state.actor.guard = Guard::Releasing;
+                state.actor.on_stop.get_or_insert(OnStop::GoOn);
             }
             state.lower_shield(shield);
             polled

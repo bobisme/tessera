@@ -85,6 +85,9 @@ mod network_state;
 mod provider;
 #[cfg_attr(not(target_os = "linux"), path = "no_stop.rs")]
 pub(crate) mod stop;
+mod stop_request;
+#[cfg(all(test, target_os = "linux"))]
+mod stop_tests;
 pub use bounded_read::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest};
 pub use directory_provider::{DirectoryProvider, ReplaceError, ReplaceStage};
 mod file_write;
@@ -104,6 +107,8 @@ pub(crate) use provider::{
     ChannelOp, CryptoOp, HostOp, NetworkOp, ProcessOp, STOPPED, TaskOp, TimeOp, flow_failure,
     provider_grant_denied,
 };
+pub(crate) use stop_request::Held;
+pub use stop_request::{Interrupt, Stop, StopReason};
 mod time;
 pub use time::VirtualClock;
 pub(crate) use time::{NEGATIVE_SLEEP, OVERFLOW as TIME_OVERFLOW, REGRESSED as CLOCK_REGRESSED};

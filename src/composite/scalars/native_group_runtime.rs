@@ -63,6 +63,7 @@ impl<'a> Scheduler<'a> {
             .child(self.actor.next_child)
             .ok_or_else(|| site.fail(FailureClass::ResourceLimit, "task path exceeds depth 64"))?;
         self.actor.next_child += 1;
+        let intake = self.actor.intake;
         let ticket = self
             .scopes
             .get_mut(&id)
@@ -77,9 +78,10 @@ impl<'a> Scheduler<'a> {
                 },
             )
             .map_err(|failure| failure.at_site(site))?;
+        let scope = self.scopes.get_mut(&id).unwrap();
+        scope.start_in(ticket.1, intake);
         if let Some(first) = self.actor.shield {
-            let scope = self.scopes.get_mut(&id).unwrap();
-            scope.shield(ticket.1, id < first);
+            scope.shield(ticket.1, self.actor.releases, id < first);
         }
         Ok(ticket)
     }
@@ -97,7 +99,8 @@ impl<'a> Scheduler<'a> {
         scopes
     }
 
-    pub(super) fn record_parent(&mut self, id: u64) {
+    /// Remember what the scope `id` was opened in.
+    pub(super) fn record_scope(&mut self, id: u64) {
         if let Some(parent) = self.actor.running {
             self.parents.insert(id, parent);
         }
@@ -357,7 +360,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             let owner = state.actor.running.filter(|_| state.actor.owned.is_none());
             let path = state.actor.path.clone();
             state.scopes.insert(id, Scope::new_group(id, path.clone()));
-            state.record_parent(id);
+            state.record_scope(id);
             state.groups.insert(
                 id,
                 Group {
@@ -402,6 +405,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                         {
                             Some(Some(value)) => output[index] = value,
                             Some(None) => {
+                                state.end_join(ticket)?;
                                 return Err(task_cancelled());
                             }
                             None => waiting.push((index, ticket)),
@@ -453,6 +457,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             }
             if owner.is_some() {
                 self.drop_cancelled_into(id);
+                runtime.scheduler.borrow_mut().actor.on_stop = Some(OnStop::GoOn);
                 self.park(Park::Group(id)).await?;
                 result = self.check().and(result);
                 continue;
