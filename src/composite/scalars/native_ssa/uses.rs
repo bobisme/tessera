@@ -405,7 +405,7 @@ fn views(plan: &Plan, index: usize, slot: usize) -> bool {
         ScalarOp::Unary(_)
         | ScalarOp::Binary(..)
         | ScalarOp::Map { .. }
-        | ScalarOp::Origin(origins::Op::ZipAligned(_)) => true,
+        | ScalarOp::Origin(origins::Op::ZipAligned(_) | origins::Op::Join(..)) => true,
         ScalarOp::TryFold { seed, .. } => *seed != slot,
         ScalarOp::Repeat(repeat) => repeat.seed != Some(slot),
         _ => false,

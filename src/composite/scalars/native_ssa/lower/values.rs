@@ -294,6 +294,13 @@ impl<'a> Lowering<'a> {
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
             &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
             Operation::Zip(spec) => self.zip(builder, block, spec, metadata),
+            &Operation::Join(spec) => {
+                let mut args = vec![self.value(source), self.value(spec.right)];
+                args.extend(self.schema(builder, *block, spec.item, metadata)?);
+                args.push(int(builder, *block, spec.optional.into(), metadata)?);
+                let call = Op::Call(spec.callee, args);
+                self.build(builder, block, call, Type::ROWS, spec.refused, metadata)
+            }
             &Operation::RuneIds(spec) => self.rune_ids(builder, block, index, spec, metadata),
             &Operation::Sort(spec) => self.sort(builder, block, index, spec),
             Operation::Matrix(op) => self.matrix(builder, block, source, op, metadata),

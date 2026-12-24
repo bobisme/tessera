@@ -291,6 +291,11 @@ fn table_key(kind: &Kind) -> Result<&Kind, &'static str> {
     }
 }
 
+/// Whether the runtime can look up keys of this kind.
+pub(super) fn is_key(kind: &Kind) -> bool {
+    table_key(&canonical(kind)).is_ok()
+}
+
 /// Forget what does not change the storage of an element: the bounds of an
 /// Int lane and the extents of an array.
 fn canonical(kind: &Kind) -> Kind {

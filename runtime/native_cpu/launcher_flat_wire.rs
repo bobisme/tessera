@@ -50,6 +50,8 @@ pub const JOIN_BYTES_FEATURE: &str = "bytes-join";
 pub const PACK_FEATURE: &str = "bytes-pack";
 /// The text of any value inside the program.
 pub const SHOW_FEATURE: &str = "value-text";
+/// The helpers that join rows by key.
+pub const MATCH_FEATURE: &str = "rows-match";
 /// Timestamp on either side of an entry.
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 /// Duration on either side of an entry, and Instant in results.

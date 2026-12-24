@@ -355,6 +355,15 @@ that layout. Each layout is decoded once for each thread. A value that holds an
 IOError goes through `nc_effect_show_v1` instead, since only the invocation knows
 the text of one.
 
+The `rows-match` feature adds `nc_rows_match_v1`, which joins two sequences whose
+rows begin with a key of one Int, Rune or String lane. Each left row comes once
+for every right row of its key, in the order of both, followed by the right lanes
+after the key. Its last argument keeps a left row without a match: a tag then
+precedes the right lanes, zero with zeroed lanes or one. The descriptor and entry
+name the layout of the result. `nc_rows_match_left_i64_v1`,
+`nc_rows_match_right_i64_v1` and `nc_rows_match_i64_v1` take spans of
+interleaved Int keys and values on the left, on the right or on both sides.
+
 The `flat-moves` feature adds `nc_rows_swap_v1` and `nc_rows_swap_span_v1`,
 which exchange an owned collection with the one in a lane of a block. They
 take both owners and return both, also when they refuse. A lane may afterwards

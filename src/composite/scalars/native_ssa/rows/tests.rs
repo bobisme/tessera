@@ -492,7 +492,11 @@ pub(in crate::composite::scalars::native_ssa) fn compare_linked(
             .failure_sites
             .iter()
             .enumerate()
-            .filter(|(_, site)| site.class == FailureClass::HostAbort)
+            .filter(|(_, site)| {
+                // A join reports a refused allocation as the interpreter does.
+                let joins = site.message.as_deref() == Some("cannot allocate joined rows");
+                site.class == FailureClass::HostAbort || joins
+            })
             .map(|(index, _)| index)
             .collect();
         let succeeds = |case: &&Value| {
@@ -1293,6 +1297,56 @@ fn chosen_keys_move_a_table_to_the_strong_hash() {
         }
         check(&grown, &|n| n % 3 != 0);
         assert_eq!(is_strong(&grown), strong);
+    }
+}
+
+/// A join finds its rows when chosen keys move it to the strong hash, and it
+/// copies the words of its values as they are, also those of NaN and -0.0.
+#[test]
+fn joins_of_chosen_keys_keep_every_bit() {
+    use crate::native_ssa::launcher::flat::descriptor::{Lane, encode};
+    const WORDS: u64 = STRING | 1 << 2; // From String to Int.
+    let keys = colliding_texts(200, 512);
+    let table = |keys: &[String], value: &dyn Fn(usize) -> u64| {
+        let rows = keys.iter().enumerate();
+        let rows = rows.map(|(n, key)| [Cell::Text(key), Cell::Word(value(n) as i64)]);
+        Block::table(WORDS, keys.len(), rows).unwrap()
+    };
+    let bits = |n: usize| match n % 3 {
+        0 => 0x7ff8_0000_0000_0000 | n as u64,
+        1 => (-0.0f64).to_bits(),
+        _ => 0.0f64.to_bits(),
+    };
+    // The left rows in reverse; the right side lacks the last 50 keys.
+    let left: Vec<String> = keys.iter().rev().cloned().collect();
+    let (left, right) = (table(&left, &|n| n as u64), table(&keys[..150], &bits));
+    assert!(is_strong(&left));
+    for optional in [false, true] {
+        let mut lanes = vec![Lane::Text, Lane::Word];
+        lanes.extend(optional.then_some(Lane::Word));
+        lanes.push(Lane::F64);
+        let (text, entries) = encode(&[lanes]).unwrap();
+        let ([a, n], [b, m]) = (left.handle(), right.handle());
+        let layout = [text.as_ptr() as u64, text.len() as u64, entries[0] as u64];
+        let args = [a, n, b, m, layout[0], layout[1], layout[2], optional.into()];
+        let [address, count, refused] = call(rows_v1::nc_rows_match_v1, &args);
+        assert_eq!(refused, 0);
+        let joined = unsafe { Block::admit(0, false, [address, count]) }.unwrap();
+        let word = |value: u64| Some(Cell::Word(value as i64));
+        let skipped = if optional { 0 } else { 50 };
+        assert_eq!(count, 200 - skipped);
+        for row in 0..count as usize {
+            let at = row + skipped as usize;
+            let key = 199 - at;
+            assert_eq!(joined.cell(row, 0), Some(Cell::Text(&keys[key])));
+            assert_eq!(joined.cell(row, 1), word(at as u64));
+            let found = key < 150;
+            if optional {
+                assert_eq!(joined.cell(row, 2), word(found.into()));
+            }
+            let value = if found { bits(key) } else { 0 };
+            assert_eq!(joined.cell(row, 2 + usize::from(optional)), word(value));
+        }
     }
 }
 

@@ -53,6 +53,7 @@ pub const FIND_FEATURE: &str = crate::native_ssa::launcher::flat::FIND_FEATURE;
 pub const SHA256_FEATURE: &str = crate::native_ssa::launcher::flat::SHA256_FEATURE;
 pub const RANDOM_FEATURE: &str = crate::native_ssa::launcher::flat::RANDOM_FEATURE;
 pub const SHOW_FEATURE: &str = crate::native_ssa::launcher::flat::SHOW_FEATURE;
+pub const MATCH_FEATURE: &str = crate::native_ssa::launcher::flat::MATCH_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
 pub const BYTE_ROWS_FEATURE: &str = crate::native_ssa::launcher::flat::BYTE_ROWS_FEATURE;
@@ -322,6 +323,11 @@ fn build_entry(
                 crate::native_ssa::rows::uses_show(module),
                 SHOW_FEATURE,
                 "the text of structured values",
+            ),
+            (
+                crate::native_ssa::rows::uses_match(module),
+                MATCH_FEATURE,
+                "joins of rows by key",
             ),
             (
                 crate::native_ssa::text::uses_extend(module),

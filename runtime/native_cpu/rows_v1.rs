@@ -995,6 +995,79 @@ impl Arena {
     }
 }
 
+/// The words of rows from `skip` on, which begin at a lane.
+struct Part<'a> {
+    rows: Rows<'a>,
+    skip: usize,
+    width: usize,
+    /// Where the texts of this part are, unless it holds collections.
+    texts: Option<Texts>,
+}
+
+impl<'a> Part<'a> {
+    fn of(rows: Rows<'a>, skip: usize) -> Self {
+        let mut texts = Texts::of(rows.schema);
+        if let Some(texts) = &mut texts {
+            let before = texts.places().iter().filter(|&&at| at < skip).count();
+            texts.at.copy_within(before.., 0);
+            texts.count -= before;
+        }
+        Self {
+            rows,
+            skip,
+            // Rows that do not exist have no schema.
+            width: row_width(rows.schema).saturating_sub(skip),
+            texts,
+        }
+    }
+
+    fn lanes(&self) -> impl Iterator<Item = Lane> {
+        let skip = self.skip;
+        lanes(self.rows.schema).filter(move |lane| lane.at >= skip)
+    }
+
+    fn cells(&self, row: usize) -> *const u64 {
+        unsafe { self.rows.cells.add(row * row_width(self.rows.schema)) }
+    }
+
+    /// Arena bytes that a copy may need.
+    fn bytes(&self, row: usize) -> usize {
+        match &self.texts {
+            Some(texts) => unsafe { texts.bytes(self.cells(row)) },
+            None => {
+                let bytes = |lane| self.rows.lane_bytes(row, lane);
+                self.lanes().map(bytes).sum()
+            }
+        }
+    }
+}
+
+impl Arena {
+    /// Copy this part of a row.
+    unsafe fn part(&mut self, to: *mut u64, part: &Part<'_>, row: usize) {
+        unsafe {
+            let Some(texts) = &part.texts else {
+                for lane in part.lanes() {
+                    let cell = to.add(lane.at - part.skip);
+                    self.lane(cell, lane, part.rows, row, lane.at);
+                }
+                return;
+            };
+            let from = part.cells(row);
+            for word in 0..part.width {
+                to.add(word).write(from.add(part.skip + word).read());
+            }
+            #[cfg(test)]
+            accounting::copied((part.width - texts.count * 2) * 8);
+            for &at in texts.places() {
+                let text = part.rows.arena.wrapping_add(from.add(at).read() as usize);
+                let start = self.bytes(text, from.add(at + 1).read() as usize);
+                to.add(at - part.skip).write(start);
+            }
+        }
+    }
+}
+
 /// Point free slots of a table at the rows from `first` on, once their keys
 /// are in place. Earlier rows are indexed already. `header` is the word that
 /// holds the schema. It is marked if the keys turn out to need the strong hash.
@@ -1934,6 +2007,82 @@ impl Block {
         Some(block)
     }
 
+    /// Each left row with every right row of its key, in the order of both. Both
+    /// begin with the key, which the right part of a row leaves out. If
+    /// `optional`, a tag precedes that part, and a left row without a match
+    /// stays, with zeros there.
+    fn matched(schema: u64, left: Rows<'_>, right: Rows<'_>, optional: bool) -> Option<Self> {
+        if left.len == 0 || right.len == 0 && !optional {
+            return Some(Self([0, 0]));
+        }
+        let key = lane(left.schema, 0).map_or(0, |lane| cell_width(lane.kind));
+        let (left, right) = (Part::of(left, 0), Part::of(right, key));
+        // From each right row: the next one of its key, counted from one, and
+        // the arena bytes from it to the last. Going backwards, a group starts
+        // with the row that was added last.
+        let mut chain: Vec<[usize; 2]> = Vec::new();
+        chain.try_reserve_exact(right.rows.len).ok()?;
+        chain.resize(right.rows.len, [0, 0]);
+        let mut groups = Groups::default();
+        for row in (0..right.rows.len).rev() {
+            let group = groups.of(right.rows.key(row), row)?;
+            let group = &mut groups.all[group];
+            let (next, rest) = if group.count == 1 {
+                (0, 0)
+            } else {
+                (group.first + 1, chain[group.first][1])
+            };
+            chain[row] = [next, rest.checked_add(right.bytes(row))?];
+            group.first = row;
+        }
+        // The first match of each left row, counted from one.
+        let mut first: Vec<usize> = Vec::new();
+        first.try_reserve_exact(left.rows.len).ok()?;
+        let (mut count, mut bytes) = (0usize, 0usize);
+        for row in 0..left.rows.len {
+            let (start, matches) = match groups.find(left.rows.key(row)) {
+                Some(group) => (group.first + 1, group.count),
+                None => (0, 0),
+            };
+            first.push(start);
+            let rows = matches.max(optional.into());
+            count = count.checked_add(rows)?;
+            bytes = bytes.checked_add(left.bytes(row).checked_mul(rows)?)?;
+            if start != 0 {
+                bytes = bytes.checked_add(chain[start - 1][1])?;
+            }
+        }
+        let mut block = Self::with_room(schema, count, count, bytes)?;
+        if count == 0 {
+            return Some(block);
+        }
+        let stride = row_width(schema);
+        let known = left.width + usize::from(optional) + right.width;
+        assert!(right.rows.len == 0 || known == stride);
+        let mut cell = block.cells();
+        block.write(|arena| unsafe {
+            for (row, &start) in first.iter().enumerate() {
+                if start == 0 && optional {
+                    arena.part(cell, &left, row);
+                    cell = cell.add(stride);
+                }
+                let mut at = start;
+                while at != 0 {
+                    arena.part(cell, &left, row);
+                    let mut to = cell.add(left.width);
+                    if optional {
+                        to.write(1);
+                        to = to.add(1);
+                    }
+                    arena.part(to, &right, at - 1);
+                    cell = cell.add(stride);
+                    at = chain[at - 1][0];
+                }
+            }
+        });
+        Some(block)
+    }
+
     /// The rows in ascending order. Equal rows keep their order.
     fn sorted(rows: Rows<'_>) -> Option<Self> {
         let schema = rows.schema & !TABLE;
@@ -2038,22 +2187,13 @@ impl<'a> Groups<'a> {
         }
         let (hash, slot) = loop {
             let hash = hash(key, self.strong);
-            let mut free = None;
-            for slot in places(self.index.len(), hash, self.strong) {
-                let entry = self.index[slot];
-                if entry == 0 {
-                    free = Some(slot);
-                    break;
-                }
-                let at = (entry & HALF) as usize - 1;
-                if entry & !HALF == hash & !HALF && self.all[at].key == key {
+            match self.probe(key, hash) {
+                Ok(at) => {
                     self.all[at].count += 1;
                     return Some(at);
                 }
-            }
-            match free {
-                Some(slot) => break (hash, slot),
-                None => self.strengthen(),
+                Err(Some(slot)) => break (hash, slot),
+                Err(None) => self.strengthen(),
             }
         };
         let at = self.all.len();
@@ -2067,6 +2207,26 @@ impl<'a> Groups<'a> {
         });
         self.index[slot] = hash & !HALF | (at as u64 + 1);
         Some(at)
+    }
+
+    /// As the function [`probe`], for groups.
+    fn probe(&self, key: Cell<'_>, hash: u64) -> Result<usize, Option<usize>> {
+        for slot in places(self.index.len(), hash, self.strong) {
+            let entry = self.index[slot];
+            if entry == 0 {
+                return Err(Some(slot));
+            }
+            let at = (entry & HALF) as usize - 1;
+            if entry & !HALF == hash & !HALF && self.all[at].key == key {
+                return Ok(at);
+            }
+        }
+        Err(None)
+    }
+
+    fn find(&self, key: Cell<'_>) -> Option<&Group<'a>> {
+        let at = self.probe(key, hash(key, self.strong)).ok()?;
+        Some(&self.all[at])
     }
 
     #[cold]
@@ -3219,4 +3379,64 @@ pub unsafe extern "C" fn nc_rows_group_i64_v1(args: *const u64, out: *mut u64, _
     let entries = Rows::words(unsafe { words(address, count) }, INT | INT << 2);
     let block = Block::group(schema(descriptor, bytes, entry), entries);
     unsafe { publish(block, out) }
+}
+
+/// The rows of a join side. A span holds interleaved Int keys and values.
+unsafe fn side<const SPANS: bool>(address: u64, count: u64) -> Rows<'static> {
+    unsafe {
+        if SPANS {
+            Rows::words(words(address, count), INT | INT << 2)
+        } else {
+            Rows::read(address, count)
+        }
+    }
+}
+
+unsafe fn match_rows<const LEFT: bool, const RIGHT: bool>(args: *const u64, out: *mut u64) -> u32 {
+    let [
+        left,
+        count,
+        right,
+        others,
+        descriptor,
+        bytes,
+        entry,
+        optional,
+    ] = unsafe { args.cast::<[u64; 8]>().read() };
+    let sides = unsafe { (side::<LEFT>(left, count), side::<RIGHT>(right, others)) };
+    let schema = schema(descriptor, bytes, entry);
+    let block = Block::matched(schema, sides.0, sides.1, optional != 0);
+    unsafe { publish(block, out) }
+}
+
+/// `(left, right, descriptor, entry, optional)`: the rows of a join.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_match_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    unsafe { match_rows::<false, false>(args, out) }
+}
+
+/// [`nc_rows_match_v1`] with a span on the left.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_match_left_i64_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    unsafe { match_rows::<true, false>(args, out) }
+}
+
+/// [`nc_rows_match_v1`] with a span on the right.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_match_right_i64_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    unsafe { match_rows::<false, true>(args, out) }
+}
+
+/// [`nc_rows_match_v1`] for two spans.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_match_i64_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    unsafe { match_rows::<true, true>(args, out) }
 }

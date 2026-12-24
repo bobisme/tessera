@@ -83,6 +83,11 @@ pub(crate) enum Helper {
     FlattenSpan,
     Group,
     GroupInts,
+    /// The rows of a join. `Ints` says which sides are spans of Int pairs.
+    Match,
+    MatchLeftInts,
+    MatchRightInts,
+    MatchInts,
     Order,
     OrderSpan,
     Pick,
@@ -104,7 +109,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 66] = [
+    const ALL: [Self; 70] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -159,6 +164,10 @@ impl Helper {
         Self::FlattenSpan,
         Self::Group,
         Self::GroupInts,
+        Self::Match,
+        Self::MatchLeftInts,
+        Self::MatchRightInts,
+        Self::MatchInts,
         Self::Order,
         Self::OrderSpan,
         Self::Pick,
@@ -422,6 +431,30 @@ impl Helper {
                 &[OWNER, FLAG],
                 BUILD,
             ),
+            Self::Match => (
+                "nc_rows_match_v1",
+                &[LOAN, LOAN, TEXT, INT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::MatchLeftInts => (
+                "nc_rows_match_left_i64_v1",
+                &[SPAN, LOAN, TEXT, INT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::MatchRightInts => (
+                "nc_rows_match_right_i64_v1",
+                &[LOAN, SPAN, TEXT, INT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::MatchInts => (
+                "nc_rows_match_i64_v1",
+                &[SPAN, SPAN, TEXT, INT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
             Self::Order => ("nc_rows_order_v1", &[LOAN], &[WORDS, FLAG], BUILD),
             Self::OrderSpan => ("nc_rows_order_span_v1", &[SPAN, INT], &[WORDS, FLAG], BUILD),
             Self::Pick => ("nc_rows_pick_v1", &[LOAN, SPAN], &[OWNER, FLAG], BUILD),
@@ -605,6 +638,17 @@ pub(crate) fn uses_pack(module: Verified<'_>) -> bool {
         module,
         &[Helper::ToBytes, Helper::FromBytes].map(|h| h.spec().0),
     )
+}
+
+/// Whether the program joins rows by key.
+pub(crate) fn uses_match(module: Verified<'_>) -> bool {
+    let all = [
+        Helper::Match,
+        Helper::MatchLeftInts,
+        Helper::MatchRightInts,
+        Helper::MatchInts,
+    ];
+    calls(module, &all.map(|helper| helper.spec().0))
 }
 
 /// Whether the program formats a value with a layout.

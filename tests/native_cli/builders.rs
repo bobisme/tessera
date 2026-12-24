@@ -274,6 +274,22 @@ main(s) : String → Result Bytes bytes.Error ←
         ("written", unused, "", ""),
     ];
     bytes::older_package(root, backend, tools, "value-text", &programs);
+
+    let uses = "use std.table as table\nmain(a) : Seq (Int, Int) → ";
+    let joined = format!(
+        "{uses}Int ← table.withRows(a, l ↦ table.innerJoin(l, l, m ↦ length(table.values(m))))\n"
+    );
+    let unused = format!("{uses}Int ← table.withRows(a, l ↦ length(table.values(l)))\n");
+    let programs = [
+        (
+            "joined",
+            joined.as_str(),
+            "",
+            "does not advertise joins of rows by key",
+        ),
+        ("scoped", unused.as_str(), "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "rows-match", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

@@ -3,7 +3,7 @@
 use super::{
     super::{Interpolation, Sum, repetition::Repetition},
     aggregate::Lane,
-    layouts::Layouts,
+    layouts::{self, Layouts},
     sequence::{self, Cell, REFUSED},
     *,
 };
@@ -89,6 +89,7 @@ pub(super) enum Operation<'a> {
     Sort(sorting::Sort),
     Elementwise(elementwise::Elementwise),
     Zip(Zip),
+    Join(Join),
     RuneIds(rune_ids::RuneIds),
     BadOffset(BadOffset),
     Matrix(matrices::Operation<'a>),
@@ -171,6 +172,18 @@ pub(super) struct Zip {
     pub(super) output: (Cell, FunctionId, SiteId),
     pub(super) unequal: SiteId,
     pub(super) invalid: SiteId,
+}
+
+/// Each left row with every right row of its key.
+#[derive(Clone, Copy)]
+pub(super) struct Join {
+    pub(super) callee: FunctionId,
+    pub(super) right: usize,
+    /// The layout of the rows of the result.
+    pub(super) item: usize,
+    /// Whether a left row without a match stays.
+    pub(super) optional: bool,
+    pub(super) refused: SiteId,
 }
 
 #[derive(Clone, Copy)]
@@ -416,6 +429,31 @@ pub(super) fn operation<'a>(
             }
         }
         ScalarOp::Transition { stop } => Operation::Transition(*stop),
+        &ScalarOp::Origin(origins::Op::Join(kind, right)) => {
+            let side = |slot: usize| match &plan.slots[slot] {
+                Kind::Seq(row) if !matches!(&**row, Kind::Tuple(row) if layouts::is_key(&row[0])) => {
+                    Err(refuse("native joins need Int, Rune or String keys"))
+                }
+                kind => layouts.cell(kind).ok_or_else(|| refuse(PAIRS)),
+            };
+            let callee = match (side(step.src)?.is_words(), side(right)?.is_words()) {
+                (false, false) => RowsHelper::Match,
+                (true, false) => RowsHelper::MatchLeftInts,
+                (false, true) => RowsHelper::MatchRightInts,
+                (true, true) => RowsHelper::MatchInts,
+            };
+            let Some(Cell::Row(item)) = layouts.cell(result) else {
+                return Err(refuse(PAIRS));
+            };
+            let message = Some("cannot allocate joined rows");
+            Operation::Join(Join {
+                callee: rows::declare(callee, module, contracts)?,
+                right,
+                item,
+                optional: kind == origins::JoinKind::Left,
+                refused: site(module, FailureClass::ResourceLimit, message)?,
+            })
+        }
         &ScalarOp::Origin(origins::Op::ZipAligned(right)) => {
             let side = |slot: usize| {
                 let cell = layouts.cell(&plan.slots[slot]);

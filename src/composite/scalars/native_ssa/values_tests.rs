@@ -251,3 +251,43 @@ fn each_segment_starts_from_the_seed_and_ends_with_its_owners() {
     let params = ["Seq Int", "Seq String", "Int"];
     compare_linked(true, dir.path(), &linked, &params, layout, ")⟩", &cases);
 }
+
+/// The rows of a join own copies of both sides, which are released once after
+/// every refused allocation.
+#[test]
+fn joined_rows_are_released_after_every_refusal() {
+    let program = "use std.table as table
+labels(n) : Int → Seq String ← [f\"label {n} on the heap\", \"\"]
+main(names, ids, n) : Seq (String, Int) × Seq (String, Int) × Int → ⟨a: Seq String ∥ b: Seq Int ∥ c: Seq Int ∥ d: Seq String ∥ e: Int⟩ ←
+  tagged ← map(p ↦ (p.0, labels(p.1)), ids)
+  last ← table.withRows(names, l ↦ table.withRows(tagged, r ↦ table.innerJoin(l, r, m ↦ map(row ↦ row.2[0], table.values(m)))))
+  kept ← table.withRows(names, l ↦ table.withRows(ids, r ↦ table.leftJoin(l, r, m ↦ table.values(m))))
+  numbers ← map(p ↦ (p.1, length(p.0)), ids)
+  both ← table.withRows(numbers, l ↦ table.innerJoin(l, l, m ↦ map(row ↦ row.1 + row.2, table.values(m))))
+  ⟨a: map(row ↦ row.0, kept) ∥ b: map(row ↦ getOr(row.2, -1), kept) ∥ c: both ∥ d: last ∥ e: quotient(6, n)⟩
+";
+    compare_in(
+        true,
+        program,
+        &["Seq (String, Int)", "Seq (String, Int)", "Int"],
+        &[
+            ("⟨a: ", "Seq String"),
+            (", b: ", "Seq Int"),
+            (", c: ", "Seq Int"),
+            (", d: ", "Seq String"),
+            (", e: ", "Int"),
+        ],
+        "⟩",
+        &[
+            json!([[], [], 1]),
+            json!([[["a", 1]], [], 1]),
+            json!([[], [["a", 1]], 1]),
+            json!([[["a", 1], ["é", 2]], [["é", 3], ["a", 4], ["é", 3]], 0]),
+            json!([
+                [["a", 1], ["é", 2], ["", 5], ["a", 6]],
+                [["é", 3], ["a", 4], ["é", 3], ["b", 9]],
+                2
+            ]),
+        ],
+    );
+}
