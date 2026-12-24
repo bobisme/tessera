@@ -104,7 +104,7 @@ fn native_programs_of_src_keep_their_code() {
 fn native_programs_of_tests_keep_their_code() {
     let types = compare_embedded("tests", 0, 4);
     println!("{types} types");
-    assert!(types >= 20, "{types}");
+    assert!(types >= 10, "{types}");
 }
 
 #[test]

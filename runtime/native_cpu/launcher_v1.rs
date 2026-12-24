@@ -438,7 +438,8 @@ fn invalid() -> Failure<'static> {
 }
 
 fn run(options: Options<'_>) -> Outcome {
-    let metadata = metadata()?;
+    let whole = metadata()?;
+    let (warnings, metadata) = wire::split_warnings(whole).ok_or_else(invalid)?;
     let form = wire::Form::of(metadata).ok_or_else(invalid)?;
     let start = named(form).ok_or_else(|| {
         Failure::internal("the program does not name the launcher form that its metadata needs")
@@ -449,8 +450,11 @@ fn run(options: Options<'_>) -> Outcome {
         outcome: None,
     };
     start(&mut call);
-    call.outcome
-        .unwrap_or_else(|| Err(Failure::internal("a launcher form left no result").into()))
+    let output = call
+        .outcome
+        .unwrap_or_else(|| Err(Failure::internal("a launcher form left no result").into()))?;
+    warnings_v1::publish(warnings);
+    Ok(output)
 }
 
 fn arrays_form(bytes: &'static [u8], options: Options<'_>) -> Outcome {
@@ -706,13 +710,10 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int 
     let json = parsed.json;
     let result = outcome.and_then(|()| run(parsed));
     let message = match result {
-        Ok(output) => {
-            warnings_v1::publish();
-            match io::stdout().lock().write_all(output.as_bytes()) {
-                Ok(()) => return 0,
-                Err(error) => format!("output: {error}"),
-            }
-        }
+        Ok(output) => match io::stdout().lock().write_all(output.as_bytes()) {
+            Ok(()) => return 0,
+            Err(error) => format!("output: {error}"),
+        },
         Err(Rejection::Runtime(failure)) if json => failure.json(),
         Err(Rejection::Runtime(failure)) => failure.message,
         Err(Rejection::Static { json: failure, .. }) if json => failure.into(),

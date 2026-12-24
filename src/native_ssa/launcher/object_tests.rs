@@ -275,3 +275,22 @@ int main(void) {
         }
     }
 }
+
+#[test]
+fn warnings_precede_the_metadata_of_any_form() {
+    for magic in [wire::MAGIC, wire::ARRAY_MAGIC, wire::PROVIDER_MAGIC] {
+        assert_eq!(wire::split_warnings(magic), Some(("", &magic[..])));
+        let bytes = wire::join_warnings("é\nb", magic);
+        assert_eq!(wire::split_warnings(&bytes), Some(("é\nb", &magic[..])));
+        assert_eq!(Form::of(&bytes), Form::of(magic));
+        // Cut inside the length or the text, or between two characters.
+        for cut in 8..16 {
+            assert_eq!(wire::split_warnings(&bytes[..cut]), None, "{cut}");
+        }
+    }
+    // A program without warnings has the metadata alone.
+    let none = wire::join_warnings("", wire::MAGIC);
+    assert_eq!(wire::split_warnings(&none), None);
+    let twice = wire::join_warnings("a", &wire::join_warnings("b", wire::MAGIC));
+    assert_eq!(Form::of(&twice), None);
+}

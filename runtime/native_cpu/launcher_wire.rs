@@ -8,6 +8,11 @@ pub const SNAPSHOT_MAGIC: &[u8; 8] = b"TSLAUNS1";
 pub const PROVIDER_MAGIC: &[u8; 8] = b"TSLAUNE2";
 pub const ARRAY_MAGIC: &[u8; 8] = b"TSLAUN02";
 pub const FLAT_MAGIC: &[u8; 8] = b"TSLAUNF1";
+/// Warnings of the compiler, and then the metadata of any form. A program
+/// without warnings has none of this.
+pub const WARNED_MAGIC: &[u8; 8] = b"TSLAUNW1";
+/// Advertised by launchers that print such warnings.
+pub const WARNINGS_FEATURE: &str = "launcher-warnings-v1";
 pub const MAX_METADATA_BYTES: usize = 4 * 1024 * 1024;
 /// Advertised by launchers that run only the form that a program names.
 pub const PARTS_FEATURE: &str = "launcher-parts-v1";
@@ -31,6 +36,7 @@ impl Form {
     /// The form that metadata needs. The compiler names it and the launcher
     /// checks it, both with this function.
     pub fn of(metadata: &[u8]) -> Option<Self> {
+        let (_, metadata) = split_warnings(metadata)?;
         Some(match metadata.first_chunk()? {
             MAGIC | TEXT_MAGIC | SNAPSHOT_MAGIC => Self::Scalar,
             ARRAY_MAGIC => Self::Arrays,
@@ -197,6 +203,28 @@ impl<'a> Metadata<'a> {
     pub fn site_count(&self) -> usize {
         self.site_count
     }
+}
+
+/// Put warnings, one on each line, before the metadata of a form.
+pub fn join_warnings(warnings: &str, metadata: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(warnings.len()).expect("bounded warnings");
+    [
+        WARNED_MAGIC,
+        &length.to_le_bytes()[..],
+        warnings.as_bytes(),
+        metadata,
+    ]
+    .concat()
+}
+
+/// The warnings, if any, and the metadata of the form.
+pub fn split_warnings(bytes: &[u8]) -> Option<(&str, &[u8])> {
+    let Some(rest) = bytes.strip_prefix(WARNED_MAGIC) else {
+        return Some(("", bytes));
+    };
+    let mut cursor = Cursor(rest);
+    let warnings = cursor.text().filter(|warnings| !warnings.is_empty())?;
+    Some((warnings, cursor.0))
 }
 
 /// Split a provider entry into its slot count, its provider payload and the

@@ -2146,7 +2146,7 @@ fn helpers_without_parameter_types_are_checked_where_they_are_called() {
                 "{source}{text}"
             );
         }
-        assert!(!text.contains("warning"), "{source}{text}");
+        assert!(!text.contains("warning:"), "{source}{text}");
     }
 }
 

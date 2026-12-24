@@ -275,6 +275,7 @@ fn build_in(
             tessera::native_build::ERROR_SET_FEATURE.into(),
             tessera::native_build::LAUNCHER_IMAGE_FEATURE.into(),
             tessera::native_build::LAUNCHER_PARTS_FEATURE.into(),
+            tessera::native_build::LAUNCHER_WARNINGS_FEATURE.into(),
             tessera::native_build::TASK_STACK_FEATURE.into(),
             tessera::native_build::TASK_EFFECT_FEATURE.into(),
         ]),

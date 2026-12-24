@@ -29,6 +29,8 @@ pub const LLVM_HELPER_FEATURE: &str = "llvm-helper-v1";
 pub const LAUNCHER_IMAGE_FEATURE: &str = "launcher-images-v1";
 /// Every program names the form of the launcher that it needs.
 pub const LAUNCHER_PARTS_FEATURE: &str = crate::native_ssa::launcher::wire::PARTS_FEATURE;
+/// Of a package whose launchers print the warnings of the compiler.
+pub const LAUNCHER_WARNINGS_FEATURE: &str = crate::native_ssa::launcher::wire::WARNINGS_FEATURE;
 
 /// The name in a package of the image of a launcher component.
 pub fn launcher_image(component: &str) -> String {
@@ -215,6 +217,11 @@ fn build_entry(
                 true,
                 LAUNCHER_PARTS_FEATURE,
                 "launchers whose form a program names",
+            ),
+            (
+                launcher.uses_warnings(),
+                LAUNCHER_WARNINGS_FEATURE,
+                "programs with warnings",
             ),
             (launcher.uses_text(), "text", "text"),
             (launcher.uses_snapshots(), "snapshot", "snapshots"),

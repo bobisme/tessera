@@ -219,7 +219,7 @@ impl OrderedPlan<'_> {
             return Err(refuse(step));
         }
         let mut payload = Vec::new();
-        let (_, slots) = source.launcher_admission(linked)?;
+        let slots = source.slots.len();
         self.check_disclosure(false)?;
         let allowed = with_bindings(u8::MAX, |bindings| {
             self.with_bindings(bindings, |bindings| {

@@ -23,6 +23,15 @@ enum ScalarProfile {
     },
 }
 
+/// What every form of a scalar entry tells its launcher.
+pub(crate) struct Admission {
+    /// How a refused argument is reported, without the reason.
+    pub(crate) input: ExecutionFailure,
+    pub(crate) slots: usize,
+    /// Warnings of the compiler, which each successful run prints.
+    pub(crate) warnings: Vec<String>,
+}
+
 pub(crate) struct Launcher {
     entry: FunctionId,
     array_functions: Option<usize>,
@@ -40,6 +49,7 @@ pub(crate) struct Launcher {
     tasks: Option<Vec<usize>>,
     /// The entry returns an error set that may wrap an I/O error.
     error_set: bool,
+    warnings: Vec<String>,
     bytes: Vec<u8>,
 }
 
@@ -48,25 +58,16 @@ impl Launcher {
         module: Verified<'_>,
         entry: FunctionId,
         linked: &Linked,
-        admission: ExecutionFailure,
-        slots: usize,
+        admission: Admission,
     ) -> Result<Self, ExecutionFailure> {
-        Self::scalar(
-            module,
-            entry,
-            linked,
-            admission,
-            slots,
-            ScalarProfile::Primitive,
-        )
+        Self::scalar(module, entry, linked, admission, ScalarProfile::Primitive)
     }
 
     pub(crate) fn text(
         verified: storage::StorageVerified<'_>,
         entry: FunctionId,
         linked: &Linked,
-        admission: ExecutionFailure,
-        slots: usize,
+        admission: Admission,
         memory_refusal: Option<ExecutionFailure>,
     ) -> Result<Self, ExecutionFailure> {
         let contract = verified.contracts().get(&entry).ok_or_else(|| {
@@ -90,7 +91,6 @@ impl Launcher {
             entry,
             linked,
             admission,
-            slots,
             ScalarProfile::Text { memory_refusal },
         )
     }
@@ -99,25 +99,16 @@ impl Launcher {
         module: Verified<'_>,
         entry: FunctionId,
         linked: &Linked,
-        admission: ExecutionFailure,
-        slots: usize,
+        admission: Admission,
     ) -> Result<Self, ExecutionFailure> {
-        Self::scalar(
-            module,
-            entry,
-            linked,
-            admission,
-            slots,
-            ScalarProfile::Snapshot,
-        )
+        Self::scalar(module, entry, linked, admission, ScalarProfile::Snapshot)
     }
 
     fn scalar(
         module: Verified<'_>,
         entry: FunctionId,
         linked: &Linked,
-        admission: ExecutionFailure,
-        slots: usize,
+        admission: Admission,
         profile: ScalarProfile,
     ) -> Result<Self, ExecutionFailure> {
         let text = matches!(profile, ScalarProfile::Text { .. });
@@ -137,7 +128,7 @@ impl Launcher {
         }
         .to_vec();
         append_count(&mut bytes, params.len())?;
-        append_count(&mut bytes, slots)?;
+        append_count(&mut bytes, admission.slots)?;
         append_count(&mut bytes, module.failure_sites.len())?;
         let encode = |ty| {
             if text && ty == Type::TEXT {
@@ -150,8 +141,8 @@ impl Launcher {
         for &param in params {
             bytes.push(encode(param)? as u8);
         }
-        append_text(&mut bytes, &admission.message)?;
-        let declaration = match admission.declaration {
+        append_text(&mut bytes, &admission.input.message)?;
+        let declaration = match admission.input.declaration {
             Some(span) => json(*span)?,
             None => String::new(),
         };
@@ -252,6 +243,7 @@ impl Launcher {
             provider: None,
             tasks: None,
             error_set: false,
+            warnings: admission.warnings,
         })
     }
 
@@ -277,6 +269,8 @@ impl Launcher {
             provider: None,
             tasks: None,
             error_set: false,
+            // The interpreter has none for these entries either.
+            warnings: Vec::new(),
         })
     }
 
@@ -302,6 +296,10 @@ impl Launcher {
 
     pub(crate) fn uses_structured(&self) -> bool {
         self.structured
+    }
+
+    pub(crate) fn uses_warnings(&self) -> bool {
+        !self.warnings.is_empty()
     }
 
     pub(crate) fn uses_error_set(&self) -> bool {
@@ -333,7 +331,14 @@ impl Launcher {
         // The provider launcher always refers to the bodies of tasks.
         let bodies = self.tasks.as_deref().unwrap_or_default();
         let bodies = self.uses_provider().then_some(bodies);
-        object::write(shim, bodies, &self.bytes)
+        if !self.uses_warnings() {
+            return object::write(shim, bodies, &self.bytes);
+        }
+        let metadata = wire::join_warnings(&self.warnings.join("\n"), &self.bytes);
+        if metadata.len() > wire::MAX_METADATA_BYTES {
+            return Err(metadata_too_large().message);
+        }
+        object::write(shim, bodies, &metadata)
     }
 }
 

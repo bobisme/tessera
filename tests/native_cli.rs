@@ -59,6 +59,8 @@ mod texts;
 mod time;
 #[path = "native_cli/values.rs"]
 mod values;
+#[path = "native_cli/warnings.rs"]
+mod warnings;
 #[path = "native_cli/word_counts.rs"]
 mod word_counts;
 
@@ -525,6 +527,7 @@ on_each_backend! {
     replacement_tasks,
     replacement_readers,
     replacement_store,
+    compiler_warnings,
     word_count_limits,
     word_count_grants,
     word_count_example,
@@ -1184,6 +1187,13 @@ fn timestamps(packaged: &Packaged, backend: &str, path: &Path) {
         packaged.build(backend, input, destination, path)
     };
     time::verify(packaged.root(), backend, path, &build);
+}
+
+fn compiler_warnings(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    warnings::verify(packaged.root(), backend, path, &build);
 }
 
 fn wall_clock(packaged: &Packaged, backend: &str, path: &Path) {

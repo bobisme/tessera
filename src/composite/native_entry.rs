@@ -262,8 +262,9 @@ impl Linked {
             result => return result,
         };
         match &program.scalars {
-            Some(plan) if plan.lints().is_empty() => plan.with_flat_launcher(self, true, &mut once),
-            _ => Err(failure),
+            // Its refusal is the one to report, since it admits the most.
+            Some(plan) => plan.with_flat_launcher(self, true, &mut once),
+            None => Err(failure),
         }
     }
 
@@ -292,7 +293,7 @@ impl Linked {
                         error.to_string(),
                     )
                 })?;
-            let (admission, slots) = plan.launcher_admission(self)?;
+            let admission = plan.launcher_admission(self);
             let memory_refusal = plan
                 .check_execution_limits(crate::ExecutionLimits {
                     memory: Some(0),
@@ -305,16 +306,14 @@ impl Linked {
                 entry,
                 self,
                 admission,
-                slots,
                 memory_refusal,
             )?;
             return Ok(consume(verified.ssa(), entry, launcher));
         }
         program.with_native_ssa(Some(self), |module, entry| {
             let plan = program.scalars.as_ref().expect("verified scalar entry");
-            let (admission, slots) = plan.launcher_admission(self)?;
-            let launcher =
-                native_ssa::launcher::Launcher::new(module, entry, self, admission, slots)?;
+            let admission = plan.launcher_admission(self);
+            let launcher = native_ssa::launcher::Launcher::new(module, entry, self, admission)?;
             Ok(consume(module, entry, launcher))
         })?
     }
@@ -380,9 +379,8 @@ impl Linked {
         })?;
         let (module, entry) = plan.lower_native_snapshots(self)?;
         let verified = module.verify().map_err(invalid_ssa)?;
-        let (admission, slots) = plan.launcher_admission(self)?;
-        let launcher =
-            native_ssa::launcher::Launcher::snapshots(verified, entry, self, admission, slots)?;
+        let admission = plan.launcher_admission(self);
+        let launcher = native_ssa::launcher::Launcher::snapshots(verified, entry, self, admission)?;
         Ok(consume(verified, launcher))
     }
 

@@ -1,5 +1,6 @@
-//! Precision warnings of one invocation. As in the interpreter, they appear
-//! only if the entry succeeds, in the order they happened.
+//! The warnings of one invocation. As in the interpreter, they appear only if
+//! the entry succeeds: first those of the compiler, then precision warnings in
+//! the order they happened.
 use super::utf8::text;
 use std::{
     io::{self, Write},
@@ -20,14 +21,18 @@ pub unsafe extern "C" fn nc_warn_inexact_v1(args: *const u64, _: *mut u64, _: *m
     0
 }
 
-pub(super) fn publish() {
+/// `known` has the compiler's warnings, one on each line.
+pub(super) fn publish(known: &str) {
     let held = mem::take(&mut *HELD.lock().unwrap_or_else(PoisonError::into_inner));
-    if held.is_empty() {
+    if known.is_empty() && held.is_empty() {
         return;
     }
     let mut stderr = io::stderr().lock();
+    // Losing a warning must not lose the result.
+    if !known.is_empty() {
+        let _ = writeln!(stderr, "{known}");
+    }
     for (place, value) in held {
-        // Losing a warning must not lose the result.
         let _ = writeln!(
             stderr,
             "{place}warning: Int {value} may lose precision when converted implicitly to F64 (magnitude above 2^53)"

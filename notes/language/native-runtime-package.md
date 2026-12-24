@@ -70,6 +70,15 @@ build requires it.
 A new form or a call from shared launcher code into a form needs a row in
 `programs_carry_only_the_form_that_they_name` (`tests/native_finish.rs`).
 
+### Warnings
+
+A program can have warnings of the compiler, such as an unused `Result`. As
+`run` does, it prints them to stderr after each run that succeeds, after its
+own output and before its result. The compiler writes them, one on each line,
+before the metadata of any form (`join_warnings` in `launcher_wire.rs`).
+`launcher-warnings-v1` means that a launcher reads them; only a program with
+warnings needs it, and any other has the same metadata as before.
+
 ### Launcher images
 
 The feature `launcher-images-v1` means that the package has `launcher-v1.image`

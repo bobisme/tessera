@@ -1,6 +1,7 @@
 //! Package the existing storage-verified flat collection profile.
 use super::{
-    Launcher, append_count, append_text, json, metadata_too_large, provider_wire, unsupported, wire,
+    Admission, Launcher, append_count, append_text, json, metadata_too_large, provider_wire,
+    unsupported, wire,
 };
 use crate::{
     ExecutionFailure,
@@ -131,7 +132,7 @@ impl Launcher {
         linked: &Linked,
         params: &[Value<'_>],
         result: &Output<'_>,
-        admission: ExecutionFailure,
+        admission: Admission,
         memory_refusal: Option<ExecutionFailure>,
         provider: Option<(&[u8], usize)>,
     ) -> Result<Self, ExecutionFailure> {
@@ -191,10 +192,11 @@ impl Launcher {
         metadata::encode_param_tags(params, &mut bytes);
         result.encode_layout(&mut bytes);
         metadata::encode_param_layouts(params, &mut bytes);
-        append_text(&mut bytes, &admission.message)?;
+        append_text(&mut bytes, &admission.input.message)?;
         append_text(
             &mut bytes,
             &admission
+                .input
                 .declaration
                 .map(json)
                 .transpose()?
@@ -330,6 +332,7 @@ impl Launcher {
             error_set: host_effects.as_ref().is_some_and(|&(_, wraps)| wraps),
             provider: host_effects.map(|(effects, _)| effects),
             tasks: None,
+            warnings: admission.warnings,
             bytes,
         };
         if let Some((payload, slots)) = provider {

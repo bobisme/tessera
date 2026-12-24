@@ -593,7 +593,7 @@ Limits of the pure launcher:
   checked result branch, and split followed by a field count. Lowercase
   intermediates are owned and released on normal and checked-failure exits.
   General JSON values, materialized split sequences, structured results,
-  callbacks, effects and plans requiring scalar warnings still refuse
+  callbacks and effects still refuse
   before code generation. Empty scalar input succeeds
   for zero-argument entries, and NUL is preserved and rejected in a numeric
   word.

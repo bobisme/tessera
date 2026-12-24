@@ -348,8 +348,6 @@ impl Plan {
         general: bool,
         consume: impl FnOnce(Verified<'_>, FunctionId, Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
-        // Reports a plan with warnings before lowering it.
-        self.launcher_admission(linked)?;
         let (module, entry, contracts) = if general {
             self.lower_native_values(linked)?
         } else if self
@@ -381,7 +379,7 @@ impl Plan {
     ) -> Result<Launcher, ExecutionFailure> {
         let empty = LinkedTypes::default();
         let types = linked.linked_types.as_ref().unwrap_or(&empty);
-        let (admission, _) = self.launcher_admission(linked)?;
+        let admission = self.launcher_admission(linked);
         let result = self.flat_output(types)?;
         let layouts = Layouts {
             types,

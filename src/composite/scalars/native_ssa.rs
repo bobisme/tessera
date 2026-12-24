@@ -189,17 +189,13 @@ impl Plan {
     pub(in crate::composite) fn launcher_admission(
         &self,
         linked: &Linked,
-    ) -> Result<(ExecutionFailure, usize), ExecutionFailure> {
-        if !self.lints().is_empty() {
-            return Err(unsupported(
-                "launcher",
-                "the launcher does not admit scalar plans with warnings",
-            ));
+    ) -> crate::native_ssa::launcher::Admission {
+        let warning = |lint: &String| linked.diagnostic(lint.replacen(':', ": warning:", 1));
+        crate::native_ssa::launcher::Admission {
+            input: linked.execution_failure(self.input_failure(String::new())),
+            slots: self.slots.len(),
+            warnings: self.lints().iter().map(warning).collect(),
         }
-        Ok((
-            linked.execution_failure(self.input_failure(String::new())),
-            self.slots.len(),
-        ))
     }
 
     pub(in crate::composite) fn lower_native_ssa(
