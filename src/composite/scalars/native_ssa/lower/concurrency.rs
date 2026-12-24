@@ -9,7 +9,7 @@ use crate::composite::scalars::{
     ScalarOp, Sum,
     native_ssa::{
         aggregate::{Case, Emit},
-        concurrency::{Body, CLOSE, Group, Message, OPEN, Operation, Output},
+        concurrency::{Body, CLOSE, Collect, Group, Message, OPEN, Operation, Output},
         sequence::{Cell, Map},
     },
     patterns::SumCase,
@@ -133,6 +133,39 @@ impl<'a> Lowering<'a> {
                 )?;
                 Ok([vec![present], value].concat())
             }
+            Operation::TakeUntil {
+                control,
+                take,
+                deadline,
+                message,
+                failure,
+            } => {
+                let words = [self.value(source), self.value(*deadline)];
+                let ended = self.phase(builder, block, index, *control, 0, words, *failure)?;
+                // The value, and then two lanes for how the wait ended.
+                let width = shape.width() - 3;
+                let (present, value) = self.take(
+                    builder, block, index, *take, words[0], *message, width, *failure,
+                )?;
+                let ended = how(builder, *block, ended, metadata)?;
+                Ok([vec![present], value, ended].concat())
+            }
+            Operation::Drain {
+                control,
+                deadline,
+                message,
+                width,
+                collect,
+            } => {
+                let words = [self.value(source), self.value(*deadline)];
+                let (control, failure, row) = (*control, collect.failure, (*message, *width));
+                let count = Wire::DRAIN;
+                let count = self.phase(builder, block, index, control, count, words, failure)?;
+                let results = self.drained(builder, block, index, control, *collect, row, count)?;
+                let ended = Wire::ENDED;
+                let ended = self.control(builder, block, index, control, ended, count, failure)?;
+                Ok([vec![results], how(builder, *block, ended, metadata)?].concat())
+            }
             Operation::Word {
                 control,
                 operand,
@@ -148,6 +181,46 @@ impl<'a> Lowering<'a> {
                 Ok(vec![result; shape.width()])
             }
         }
+    }
+
+    /// Store the `count` messages that the runtime took, in their order.
+    #[allow(clippy::too_many_arguments)]
+    fn drained(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        control: FunctionId,
+        collect: Collect,
+        message: (Message, usize),
+        count: ValueId,
+    ) -> Result<ValueId, Error> {
+        let metadata = &self.steps[index].metadata;
+        let results = self.places(builder, block, collect.output, count, metadata)?;
+        let owners = self.collection_owners.clone();
+        let results = (results, owners[results].1);
+        let floor = self.hold(owners.len());
+        let header = builder.block(&[], metadata.clone())?;
+        let again = || Terminator::Jump(Edge::new(header, []));
+        builder.terminate(*block, again(), metadata.clone())?;
+        *block = header;
+        let zero = integer(builder, *block, 0, metadata)?;
+        let (left, failure) = (Wire::LEFT, collect.failure);
+        let left = self.control(builder, block, index, control, left, zero, failure)?;
+        let mut more = fork(builder, block, Compare::Gt, left, zero, metadata)?;
+        let place = one(builder, more, Op::WrapSub(count, left), metadata)?;
+        self.store_result(
+            builder,
+            &mut more,
+            index,
+            collect,
+            results,
+            (message, 0),
+            place,
+        )?;
+        builder.terminate(more, again(), metadata.clone())?;
+        self.unhold(floor);
+        Ok(results.1)
     }
 
     /// Start tasks and store their results until the runtime says that none is
@@ -186,6 +259,10 @@ impl<'a> Lowering<'a> {
             failure,
             metadata,
         )?;
+        if let Some(deadline) = group.deadline {
+            let (check, deadline) = (Wire::DEADLINE, self.value(deadline));
+            self.control(builder, block, index, control, check, deadline, failure)?;
+        }
         let results = self.places(builder, block, group.output, count, metadata)?;
         let open = [limit, count];
         self.phase(builder, block, index, control, Wire::OPEN, open, failure)?;
@@ -202,6 +279,18 @@ impl<'a> Lowering<'a> {
         let zero = integer(builder, *block, 0, metadata)?;
         let next = Wire::NEXT;
         let next = self.control(builder, block, index, control, next, zero, failure)?;
+        let late = match group.deadline {
+            Some(_) => {
+                let late = one(
+                    builder,
+                    *block,
+                    Op::Const(Constant::I64(Wire::LATE)),
+                    metadata,
+                )?;
+                Some(fork(builder, block, Compare::Eq, next, late, metadata)?)
+            }
+            None => None,
+        };
         // `n` starts item `n - 1`, and `-n` collects its result.
         let mut start = fork(builder, block, Compare::Gt, next, zero, metadata)?;
         let mut collect = fork(builder, block, Compare::Lt, next, zero, metadata)?;
@@ -232,15 +321,9 @@ impl<'a> Lowering<'a> {
             }
             let [mut start, mut collect] = paths;
             self.start_item(builder, &mut start, index, group, at, item)?;
-            self.store_result(
-                builder,
-                &mut collect,
-                index,
-                group,
-                results,
-                (body, lane),
-                place,
-            )?;
+            let result = ((body.result, body.shape.width()), lane);
+            let to = group.collect();
+            self.store_result(builder, &mut collect, index, to, results, result, place)?;
             for path in [start, collect] {
                 builder.terminate(path, again(), metadata.clone())?;
             }
@@ -248,10 +331,40 @@ impl<'a> Lowering<'a> {
         }
         self.unhold(floor);
         *block = done;
-        match group.output {
-            Output::Items(..) => Ok(vec![results.1]),
-            Output::Row(row) => self.row(builder, block, results.1, row, lane, metadata),
+        let prepared = &self.steps[index];
+        let join = match late {
+            Some(late) => {
+                let types = prepared.shape.types();
+                let join = self.begin_join(builder, types, prepared.join, metadata)?;
+                Some((late, join, self.collection_owners.clone()))
+            }
+            None => None,
+        };
+        let values = match group.output {
+            Output::Items(..) => vec![results.1],
+            Output::Row(row) => self.row(builder, block, results.1, row, lane, metadata)?,
+        };
+        let Some((late, join, owners)) = join else {
+            return Ok(values);
+        };
+        // Late, the places are released with what is in them.
+        let cases = [
+            (*block, SumCase::Some, values),
+            (late, SumCase::None, vec![]),
+        ];
+        for (block, case, payload) in cases {
+            let mut emit = Emit {
+                builder,
+                block,
+                metadata,
+            };
+            let result = emit.tagged(&prepared.shape, &Case::Sum(case), payload)?;
+            self.collection_owners = owners.clone();
+            let at = self.after(index);
+            self.enter_join(builder, block, &join, result, at, metadata)?;
         }
+        *block = join.block;
+        self.finish_join(builder, join)
     }
 
     /// Allocate a place for each result and return the position of the owner.
@@ -315,7 +428,7 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Copy the result of one task to its place: an item of the result, or the
+    /// Copy one value of the runtime to its place: an item of the result, or the
     /// lanes of its row from `first` on.
     #[allow(clippy::too_many_arguments)]
     fn store_result(
@@ -323,17 +436,16 @@ impl<'a> Lowering<'a> {
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         index: usize,
-        group: &Group<'a>,
+        collect: Collect,
         (owner, results): (usize, ValueId),
-        (body, first): (&Body<'a>, usize),
+        ((message, width), first): ((Message, usize), usize),
         place: ValueId,
     ) -> Result<(), Error> {
         let metadata = &self.steps[index].metadata;
         let owners = self.collection_owners.clone();
-        let (row, width, invalid) = (body.result, body.shape.width(), group.invalid);
-        let (take, failure) = (group.take, group.failure);
-        let (_, value) = self.take(builder, block, index, take, place, row, width, failure)?;
-        match group.output {
+        let (take, failure, invalid) = (collect.take, collect.failure, collect.invalid);
+        let (_, value) = self.take(builder, block, index, take, place, message, width, failure)?;
+        match collect.output {
             Output::Items(Cell::Row(row), _, refused) => {
                 let (shape, sites) = (self.layouts().shape(row), [refused, invalid]);
                 self.write_lanes(
@@ -544,6 +656,24 @@ impl<'a> Lowering<'a> {
         let row = self.collection_owners[owner].1;
         builder.terminate(block, Terminator::Return(vec![row]), metadata.clone())
     }
+}
+
+/// The lanes `timedOut` and `tied` of an operation with a deadline.
+fn how(
+    builder: &mut Builder<'_>,
+    block: BlockId,
+    ended: ValueId,
+    metadata: &Metadata,
+) -> Result<Vec<ValueId>, Error> {
+    let mut is = |compare, with: u64| {
+        let with = integer(builder, block, with as usize, metadata)?;
+        one(builder, block, Op::Compare(compare, ended, with), metadata)
+    };
+    let timed_out = is(Compare::Ge, Wire::TIMED_OUT)?;
+    let tied = is(Compare::Eq, Wire::TIED)?;
+    let both = is(Compare::Eq, Wire::TIED + Wire::TIMED_OUT)?;
+    let tied = one(builder, block, Op::Select(tied, tied, both), metadata)?;
+    Ok(vec![timed_out, tied])
 }
 
 /// Leave `block` for the returned block where the comparison holds, and go on

@@ -1,0 +1,38 @@
+use std.io (printOrFail)
+use std.task as task
+use std.time (after, monotonicNow, seconds, sleep)
+
+# No deadline here is close: it is an hour ahead, or has passed already.
+soon() ← after(monotonicNow(), seconds(3600))
+
+name(late) : Bool → String ← if late then "late" else "on time"
+
+got(value) : Option Int → Int ←
+  match value
+    Some(n) → n
+    None → 0
+
+total(ns) : Seq Int → Int ← fold((a, b) ↦ a + b, 0, ns)
+
+run(n, unit) ←
+  child ← task.spawn(unit ↦ quotient(6, n), [])
+  joined ← task.joinUntil(child, soon())
+  _ ← printOrFail(f"join {name(joined.timedOut)}")
+  ends ← task.channel(2, 0)
+  received ← task.receiveUntil(ends.receiver, monotonicNow())
+  _ ← printOrFail(f"receive {name(received.timedOut)}")
+  _ ← discard(task.send(ends.sender, 1))
+  _ ← discard(task.send(ends.sender, 2))
+  all ← task.drainUntil(ends.receiver, soon())
+  _ ← printOrFail(f"drain {all.value} {name(all.timedOut)}")
+  mapped ← match task.mapConcurrentUntil(2, x ↦ x, [1, 2], [], soon())
+    Some(ns) → total(ns)
+    None → 100
+  _ ← printOrFail(f"map {name(mapped = 100)}")
+  both ← match task.bothUntil(unit ↦ 1, unit ↦ 2, [], monotonicNow())
+    Some(ns) → ns.0 + ns.1
+    None → 0
+  _ ← printOrFail(f"both {name(both = 0)}")
+  got(joined.value) + got(received.value) + total(all.value) + mapped + both
+
+main(n) : Int → Int ← task.scope(run(n))

@@ -73,13 +73,15 @@ machine code and a data object; the launcher and the task runtime are prebuilt.
 `cancel`, `yield`, channels, `mapConcurrent` and `both`, with any arguments an
 entry may have. Captured values, items, messages and results may be of any type
 that a native collection can hold, which includes `IOError` and `Bytes`.
-Deadlines are refused, and so is a callback that calls itself.
+`bracket` is refused, and so is a callback that calls itself. The operations with
+a deadline are effects; see below.
 
 `--native-tasks` promises a program without effects, whose entry opens a scope
 or a group. With `--native-effects`,
 the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,
 `printError`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`, `cli.args`,
-`cli.decode`, `wallNow`, `monotonicNow`, `sleep` and `sleepUntil`, if the package
+`cli.decode`, `wallNow`, `monotonicNow`, `sleep`, `sleepUntil` and the task
+operations with a deadline, if the package
 has the feature `task-effects-v1`. `withFile` and file streams are
 refused in an entry that opens a scope or a group.
 
@@ -154,6 +156,24 @@ order.
   sleep fails, although the same sleep elsewhere would begin. A clock that fails
   during a wait is reported at the step that waits.
 - A signal ends the process at once, also while it waits (`bn-2fj2g`).
+
+**Deadlines.** `joinUntil`, `receiveUntil`, `drainUntil`, `bothUntil` and
+`mapConcurrentUntil` need the rights to the timer and to the monotonic clock, at
+each reading.
+
+- What is ready at the deadline, to the nanosecond, is in time and `tied`. A
+  group that ends then is late, and gives `None`.
+- A wait inside the child of a `joinUntil`, however deep, ends at that deadline
+  if it would last longer. The child is cancelled there and stops. If two such
+  joins are due at once, the outer one cancels its child.
+- When the deadline of a group has passed, nothing below the group runs any more.
+  Its owner goes on, behind the tasks that are ready, and cancels the items.
+- `joinUntil` returns only when its child has stopped. If the child works past
+  the deadline, it returns later than that.
+- `drainUntil` closes the sending end, takes what is in the channel and closes
+  the receiving end. A sender that waits gets its message back.
+- Without a wait in between, a task that yields lets an owner with a deadline
+  look at the clock.
 
 Checked child failures preserve the source location and logical task path.
 The explicit machine backends refuse task source without `--native-tasks` or
@@ -620,7 +640,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v8` and carries
+`--native-effects`. The distribution advertises `ordered-values-v9` and carries
 the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.

@@ -518,7 +518,7 @@ fn outer(step: &Step) -> Vec<usize> {
         ScalarOp::TryFold { seed, .. } => vec![step.src, *seed],
         ScalarOp::TaskGroup(group) => {
             let items = group.op.maps().then_some(step.src);
-            let operands = [items, group.limit, Some(group.rights)];
+            let operands = [items, group.limit, Some(group.rights), group.deadline];
             operands.into_iter().flatten().collect()
         }
         _ => vec![step.src],

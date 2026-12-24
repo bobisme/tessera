@@ -1102,7 +1102,7 @@ fn helpers_and_transports_agree_on_results() {
     assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
 }
 
-/// The provider section of `ordered-values-v8`, written out by hand so that a
+/// The provider section of `ordered-values-v9`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -1336,6 +1336,12 @@ fn the_payload_has_clock_failures_only_for_sleeping_tasks() {
     let mut until = payload(34, 2, wire::TIMER);
     checks(&mut until, "in scope", 2);
     assert_eq!(clocks(&until), Some(vec![of("in scope"), none.clone()]));
+    // An operation with a deadline waits, and needs no task that sleeps.
+    let mut join = payload(35, 2, wire::TIMER);
+    assert_eq!(clocks(&join), None);
+    checks(&mut join, "in scope", 2);
+    checks(&mut join, "in join", 2);
+    assert_eq!(clocks(&join), Some(vec![of("in scope"), of("in join")]));
     let now = payload(32, 2, wire::MONOTONIC);
     assert_eq!(clocks(&now), Some(vec![none.clone(), none]));
 }

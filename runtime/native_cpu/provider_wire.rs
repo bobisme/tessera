@@ -47,7 +47,7 @@ pub(crate) fn launch(needed: u8, grants: u8) -> usize {
 /// The preflight table has a row for each set of providers that the program
 /// needs. If tasks can sleep, every step that waits carries the failures of the
 /// clock. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v8";
+pub(crate) const FEATURE: &str = "ordered-values-v9";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -153,6 +153,11 @@ pub(crate) enum Op {
     MonotonicNow,
     Sleep,
     SleepUntil,
+    JoinUntil,
+    ReceiveUntil,
+    DrainUntil,
+    BothUntil,
+    MapConcurrentUntil,
 }
 
 /// The class of a static check of a task operation.
@@ -192,6 +197,8 @@ impl Op {
     pub(crate) const OTHER_SCOPE: &'static str =
         "channel endpoint belongs to a different task scope";
     pub(crate) const OTHER_RECEIVER: &'static str = "channel receiver belongs to another task";
+    pub(crate) const OWN_RECEIVER: &'static str =
+        "deadline operation requires the scope's own receiver";
     pub(crate) const CONCURRENCY: &'static str = "task concurrency limit must be between 1 and 256";
 
     /// The phases of a task group: check the limit, open it with the rights
@@ -199,6 +206,20 @@ impl Op {
     pub(crate) const CHECK: u64 = 0;
     pub(crate) const OPEN: u64 = 1;
     pub(crate) const NEXT: u64 = 2;
+    /// A group with a deadline looks at it once before it opens.
+    pub(crate) const DEADLINE: u64 = 3;
+    /// [`Self::NEXT`] for a group whose deadline has passed.
+    pub(crate) const LATE: i64 = i64::MIN;
+
+    /// The phases of `drainUntil`: take what is there and count it, say how
+    /// many values are left to collect, and say how it ended.
+    pub(crate) const DRAIN: u64 = 0;
+    pub(crate) const LEFT: u64 = 1;
+    pub(crate) const ENDED: u64 = 2;
+
+    /// How an operation with a deadline ended: the sum of these.
+    pub(crate) const TIED: u64 = 1;
+    pub(crate) const TIMED_OUT: u64 = 2;
 
     /// The checks of a task operation, in `Site::checks` order. The name of
     /// the operation comes before [`Self::NOT_OWNED`].
@@ -223,6 +244,14 @@ impl Op {
                 (Precondition, Self::OTHER_TICKET),
                 (Diagnostic, Self::DEADLOCK),
             ],
+            Self::JoinUntil => &[
+                (Precondition, Self::NOT_OWNED),
+                (Precondition, Self::OTHER_TICKET),
+            ],
+            Self::ReceiveUntil | Self::DrainUntil => &[
+                (Precondition, Self::NOT_OWNED),
+                (Precondition, Self::OWN_RECEIVER),
+            ],
             Self::Cancel => &[
                 (Precondition, Self::NOT_OWNED),
                 (Precondition, Self::OTHER_TICKET),
@@ -243,7 +272,7 @@ impl Op {
                 (Diagnostic, Self::DEADLOCK),
             ],
             Self::CloseSend | Self::CloseReceive => &[(Precondition, Self::OTHER_SCOPE)],
-            Self::MapConcurrent => &[
+            Self::MapConcurrent | Self::MapConcurrentUntil => &[
                 (Precondition, Self::CONCURRENCY),
                 (Precondition, Self::UNKNOWN_CAPABILITY),
                 (Resource, Self::TOO_DEEP),
@@ -251,7 +280,7 @@ impl Op {
                 (Resource, Self::NO_STACK),
                 (Resource, Self::EXHAUSTED),
             ],
-            Self::Both => &[
+            Self::Both | Self::BothUntil => &[
                 (Precondition, Self::UNKNOWN_CAPABILITY),
                 (Resource, Self::TOO_DEEP),
                 (Diagnostic, Self::DEADLOCK),
@@ -269,7 +298,22 @@ impl Op {
 
     /// Whether this operation starts tasks and waits for all of them.
     pub(crate) fn is_group(self) -> bool {
-        matches!(self, Self::MapConcurrent | Self::Both)
+        matches!(
+            self,
+            Self::MapConcurrent | Self::MapConcurrentUntil | Self::Both | Self::BothUntil
+        )
+    }
+
+    /// Whether this operation of the scheduler ends at a deadline.
+    pub(crate) fn timed(self) -> bool {
+        matches!(
+            self,
+            Self::JoinUntil
+                | Self::ReceiveUntil
+                | Self::DrainUntil
+                | Self::BothUntil
+                | Self::MapConcurrentUntil
+        )
     }
 
     fn decode(tag: u8) -> Option<Self> {
@@ -308,6 +352,11 @@ impl Op {
             MonotonicNow,
             Sleep,
             SleepUntil,
+            JoinUntil,
+            ReceiveUntil,
+            DrainUntil,
+            BothUntil,
+            MapConcurrentUntil,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -359,13 +408,14 @@ impl Op {
                 | Self::MapConcurrent
                 | Self::Both
                 | Self::Sleep
-        )
+        ) || self.timed()
     }
 
-    /// Whether some task, or the owner of a scope, can sleep in a program with
-    /// these operations.
+    /// Whether a program with these operations can read the clock while it waits
+    /// for tasks: some task or owner of a scope can sleep, or has a deadline.
     pub(crate) fn tasks_sleep(all: impl Iterator<Item = Self> + Clone) -> bool {
-        all.clone().any(Self::sleeps) && all.clone().any(|op| !op.task_checks().is_empty())
+        all.clone().any(|op| op.sleeps() || op.timed())
+            && all.clone().any(|op| !op.task_checks().is_empty())
     }
 
     /// Whether the first argument names a file.
@@ -399,6 +449,7 @@ impl Op {
             Self::WallNow => WALL,
             Self::MonotonicNow => MONOTONIC,
             Self::Sleep | Self::SleepUntil => TIMER,
+            op if op.timed() => TIMER,
             _ => 0,
         }
     }
@@ -415,6 +466,7 @@ impl Op {
             Self::WallNow => "time.wall",
             Self::MonotonicNow => "time.monotonic",
             Self::Sleep | Self::SleepUntil => "time.timer",
+            op if op.timed() => "time.timer",
             _ => return None,
         })
     }
@@ -440,6 +492,7 @@ impl Op {
             | Self::CountWords => &[""],
             Self::WithFile => &["acquire", "join", "release"],
             Self::StreamFile => &["acquire", "read", "join", "release"],
+            op if op.timed() => &[""],
             _ => &[],
         }
     }

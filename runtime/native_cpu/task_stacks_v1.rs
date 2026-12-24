@@ -20,7 +20,8 @@ use corosensei::{
 use fifo::{Fifo, Receive, Send};
 use scope::{Path, Scope, Ticket, Wait};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::c_void,
     mem::ManuallyDrop,
     num::NonZeroUsize,
@@ -288,12 +289,36 @@ struct Group {
     count: u64,
     /// The next item to start.
     next: u64,
+    /// When to cancel the items and end without a result.
+    deadline: Option<i64>,
+    /// The deadline has passed. Nothing of the group runs any more, until its
+    /// owner has cancelled it.
+    expired: bool,
+    /// Whether to look at the clock before the next step, as after each wait.
+    look: bool,
     /// Unfinished and uncollected items, in the order of their start.
     active: Vec<(u64, Ticket)>,
     /// Whether an item may have ended since the last search for one.
     ended: bool,
     /// The result that generated code takes next.
     result: Option<Block>,
+}
+
+impl Group {
+    /// Whether the deadline is still ahead.
+    fn timed(&self) -> bool {
+        self.deadline.is_some() && !self.expired
+    }
+}
+
+/// An operation with a deadline whose scope owner runs children meanwhile.
+struct TimedWait {
+    scope: u64,
+    /// The child that `joinUntil` cancels at the deadline.
+    target: Option<Ticket>,
+    deadline: i64,
+    /// The child was cancelled while it waited for children of its own.
+    expired: bool,
 }
 
 struct Channel {
@@ -351,6 +376,14 @@ pub(super) struct Tasks {
     next_timer: u64,
     /// When each sleeping task goes on.
     timers: BTreeMap<u64, i64>,
+    /// Operations with a deadline on the call stack, outermost first.
+    timed: Vec<TimedWait>,
+    /// The deadline of the next group, and whether it has passed already.
+    deadline: Option<(i64, bool)>,
+    /// How the last operation with a deadline ended, and what it leaves for
+    /// generated code to take. Nothing switches before that.
+    ended: u64,
+    taken: VecDeque<Block>,
     /// Receivers captured by the next task.
     receivers: BTreeSet<u64>,
     /// Rights of the next task.
@@ -396,11 +429,14 @@ impl Tasks {
         self.owned().or(self.actor.running.map(|ticket| ticket.0))
     }
 
-    /// Whether the running task is an item of a group and owns no scope.
-    fn in_group(&self) -> bool {
-        let running = self.actor.running;
+    /// Whether the running task owns no scope, and is an item of a group or a
+    /// child of an owner that waits with a deadline.
+    fn steps_aside(&self) -> bool {
         self.actor.owned.is_empty()
-            && running.is_some_and(|Ticket(scope, _)| self.groups.contains_key(&scope))
+            && self.actor.running.is_some_and(|Ticket(scope, _)| {
+                self.groups.contains_key(&scope)
+                    || self.timed.iter().any(|wait| wait.scope == scope)
+            })
     }
 
     /// End a scope early because its owner stopped.
@@ -411,15 +447,50 @@ impl Tasks {
         }
     }
 
-    fn cancelled(&self) -> bool {
-        let mut running = self.actor.running;
-        while let Some(Ticket(scope, slot)) = running {
-            if self.scopes[&scope].cancelled(slot) {
-                return true;
-            }
-            running = self.parents.get(&scope).copied();
-        }
+    /// The running task and the tasks that wait for it, innermost first.
+    fn ancestors(&self) -> impl Iterator<Item = Ticket> + '_ {
+        std::iter::successors(self.actor.running, |Ticket(scope, _)| {
+            self.parents.get(scope).copied()
+        })
+    }
+
+    /// Whether the running task or a task that waits for it was cancelled.
+    fn running_cancelled(&self) -> bool {
         self.actor.cancelled
+            || self.ancestors().any(|Ticket(scope, slot)| {
+                let group = self.groups.get(&scope);
+                self.scopes[&scope].cancelled(slot) || group.is_some_and(|group| group.expired)
+            })
+    }
+
+    /// The earliest `joinUntil` around the running task that ends before this
+    /// wait does. A wait without an end is `None`. With equal deadlines the
+    /// outer one comes first.
+    fn enclosing_join(&self, until: Option<i64>) -> Option<(usize, i64)> {
+        let mut first: Option<(usize, i64)> = None;
+        for (index, wait) in self.timed.iter().enumerate() {
+            let around = |target| self.ancestors().any(|ticket| ticket == target);
+            if wait.target.is_some_and(around)
+                && until.is_none_or(|until| wait.deadline < until)
+                && first.is_none_or(|(_, deadline)| wait.deadline < deadline)
+            {
+                first = Some((index, wait.deadline));
+            }
+        }
+        first
+    }
+
+    /// Cancel the child of this `joinUntil`, around which the running task is.
+    fn expire_join(&mut self, index: usize) -> Stop {
+        let wait = &mut self.timed[index];
+        wait.expired = true;
+        let Ticket(scope, slot) = wait.target.expect("a timed join");
+        self.scope(scope).request_cancel(slot);
+        Stop::Cancelled
+    }
+
+    fn cancelled(&self) -> bool {
+        self.running_cancelled()
             || self
                 .owned()
                 .is_some_and(|scope| self.scopes[&scope].failed())
@@ -436,8 +507,14 @@ impl Tasks {
     /// The scopes whose tasks a wait in `root` may run: itself, and the groups
     /// below it whose owners step aside. Scopes are numbered from the outermost.
     fn below(&self, root: u64) -> Vec<u64> {
+        if self.groups.get(&root).is_some_and(|group| group.expired) {
+            return Vec::new();
+        }
         let mut scopes = vec![root];
         for (&id, group) in self.groups.range(root..) {
+            if group.expired {
+                continue;
+            }
             let below = |owner: &Ticket| scopes.binary_search(&owner.0).is_ok();
             let Some(Ticket(scope, slot)) = group.owner.filter(below) else {
                 continue;
@@ -534,24 +611,40 @@ impl Tasks {
     }
 
     /// Wake every task whose timer is due, except later than `limit`: by their
-    /// position in each scope, and behind those that are ready. Return the next
-    /// time to look, up to the limit.
+    /// position in each scope, and behind those that are ready. Then wake the
+    /// owners of groups whose deadlines are due. Return the next time to look,
+    /// up to the limit.
     fn wake_due(&mut self, now: i64, limit: Option<i64>) -> Option<i64> {
         let mut next = limit;
-        let mut due = Vec::new();
-        self.timers.retain(|&timer, &mut end| {
+        let mut due = |end: i64| {
             if limit.is_some_and(|limit| end > limit) {
-                return true;
-            }
-            if end <= now {
-                due.push(timer);
                 return false;
             }
-            next = Some(next.map_or(end, |next| next.min(end)));
-            true
+            if end > now {
+                next = Some(next.map_or(end, |next| next.min(end)));
+            }
+            end <= now
+        };
+        let mut arrived = Vec::new();
+        self.timers.retain(|&timer, &mut end| {
+            let due = due(end);
+            if due {
+                arrived.push(timer);
+            }
+            !due
         });
+        let mut owners = Vec::new();
+        for (&id, group) in self.groups.iter_mut().filter(|(_, group)| group.timed()) {
+            if group.deadline.is_some_and(&mut due) {
+                group.expired = true;
+                owners.extend(group.owner.map(|owner| (id, owner)));
+            }
+        }
         for scope in self.scopes.values_mut() {
-            scope.wake_timers(&due);
+            scope.wake_timers(&arrived);
+        }
+        for (id, Ticket(scope, slot)) in owners {
+            self.scope(scope).wake_group(slot, id);
         }
         next
     }
@@ -581,6 +674,10 @@ fn combined(failures: impl IntoIterator<Item = Report>) -> Option<Report> {
     let mut first = failures.next()?;
     first.cleanup.extend(failures);
     Some(first)
+}
+
+fn ended(timed_out: bool, tied: bool) -> u64 {
+    u64::from(timed_out) * Op::TIMED_OUT + u64::from(tied) * Op::TIED
 }
 
 fn ready(fifo: &Fifo<Block>, wait: Wait) -> bool {
@@ -640,28 +737,53 @@ impl Runtime {
     }
 
     /// Wake the tasks whose timers are due. If none below this wait is ready
-    /// then, wait for the clock as `idle` says, but not past `until`.
+    /// then, wait for the clock as `idle` says, but not past `until`. A task
+    /// stops here when a `joinUntil` around it has reached its deadline.
     fn admit(self, root: u64, idle: Idle, until: Option<i64>, site: usize) -> Result<(), Stop> {
         // SAFETY: neither call switches.
         let now = || unsafe { (*self.0).now(site) }.map_err(Stop::Failed);
         let wait = |time| unsafe { (*self.0).wait_until(site, time) }.map_err(Stop::Failed);
+        let join = self.with(|tasks| {
+            if tasks.running_cancelled() {
+                return Err(Stop::Cancelled);
+            }
+            Ok(tasks.enclosing_join(until))
+        })?;
+        if let Some((index, deadline)) = join
+            && now()? >= deadline
+        {
+            return Err(self.with(|tasks| tasks.expire_join(index)));
+        }
+        let limit = join.map(|(_, deadline)| deadline).or(until);
         loop {
-            // A program that never sleeps never reads the clock here.
-            if idle != Idle::Limit && self.with(|tasks| tasks.timers.is_empty()) {
+            // A program that never sleeps and has no deadline never reads the
+            // clock here.
+            let pending = self
+                .with(|tasks| !tasks.timers.is_empty() || tasks.groups.values().any(Group::timed));
+            if idle != Idle::Limit && !pending {
                 return Ok(());
             }
             let now = now()?;
             let next = self.with(|tasks| {
-                let scopes = tasks.below(root);
+                let timed = |id| tasks.groups.get(id).is_some_and(Group::timed);
                 let waits = match idle {
                     Idle::Return => false,
-                    Idle::NextTimer => scopes.iter().any(|id| tasks.scopes[id].sleeping()),
+                    Idle::NextTimer => (tasks.below(root).iter())
+                        .any(|id| tasks.scopes[id].sleeping() || timed(id)),
                     Idle::Limit => true,
                 };
-                let next = tasks.wake_due(now, until);
+                let next = tasks.wake_due(now, limit);
+                if tasks.running_cancelled() {
+                    return Err(Stop::Cancelled);
+                }
+                let scopes = tasks.below(root);
                 let ready = scopes.iter().any(|id| tasks.scopes[id].has_runnable());
-                next.filter(|&next| waits && !ready && next > now)
-            });
+                let next = next.filter(|_| waits && !ready && !scopes.is_empty());
+                match (next, join) {
+                    (Some(next), Some((index, _))) if next <= now => Err(tasks.expire_join(index)),
+                    _ => Ok(next.filter(|&next| next > now)),
+                }
+            })?;
             let Some(next) = next else { return Ok(()) };
             wait(next)?;
         }
@@ -762,6 +884,109 @@ impl Runtime {
                 self.admit(scope, Idle::Limit, Some(end), site)?;
             }
         }
+    }
+
+    /// Compare the clock with a deadline.
+    fn sample(self, site: usize, deadline: i64) -> Result<Ordering, Stop> {
+        // SAFETY: this does not switch.
+        unsafe { (*self.0).sample(site, deadline) }.map_err(Stop::Failed)
+    }
+
+    /// Wait for a child or a message until a deadline, and return how that
+    /// ended. A child that is late is cancelled.
+    fn until(self, op: Op, site: usize, word: u64, deadline: i64) -> Result<u64, Stop> {
+        let id = self.owned(site)?;
+        let channel = (op != Op::JoinUntil).then_some(word);
+        if let Some(channel) = channel {
+            let own = self.with(|tasks| {
+                let channel = tasks.channels.get(&channel);
+                channel.is_some_and(|channel| channel.scope == id && channel.receiver.is_none())
+            });
+            if !own {
+                return Err(self.check(site, Op::OWN_RECEIVER));
+            }
+        }
+        self.with(|tasks| tasks.taken.clear());
+        let mut time = self.sample(site, deadline)?;
+        if op == Op::DrainUntil {
+            self.fifo(id, word, Fifo::close_send);
+            let pending = || self.with(|tasks| tasks.channels[&word].fifo.pending());
+            while time.is_lt() && pending() {
+                if let Receive::Value(value) = self.fifo(id, word, Fifo::receive) {
+                    self.with(|tasks| tasks.taken.push_back(value));
+                }
+                time = self.sample(site, deadline)?;
+            }
+            let left = pending();
+            self.fifo(id, word, |fifo| drop(fifo.close_receive()));
+            return Ok(ended(left, left && time.is_eq()));
+        }
+        let mut expired = false;
+        loop {
+            let ready = match channel {
+                Some(channel) => {
+                    self.with(|tasks| Ok(tasks.channels[&channel].fifo.receive_ready()))
+                }
+                None => self.with(|tasks| {
+                    let path = tasks.actor.path.clone();
+                    tasks.scope(id).join_ready(&path, ticket(word))
+                }),
+            };
+            let ready = ready.map_err(self.fault(site))?;
+            if ready || !time.is_lt() {
+                let winner = ready && !expired && !time.is_gt();
+                let value = match channel {
+                    None => {
+                        // An expired child looks finished, but was not dropped.
+                        let stopped = if ready && !expired {
+                            Ok(())
+                        } else {
+                            self.cancel(site, id, ticket(word))
+                        };
+                        let value = self.with(|tasks| {
+                            let path = tasks.actor.path.clone();
+                            tasks.scope(id).settle(&path, ticket(word))
+                        });
+                        let value = value.map_err(self.fault(site))?;
+                        stopped?;
+                        value.filter(|_| winner)
+                    }
+                    Some(channel) if winner => match self.fifo(id, channel, Fifo::receive) {
+                        Receive::Value(value) => Some(value),
+                        _ => None,
+                    },
+                    Some(_) => None,
+                };
+                self.with(|tasks| tasks.taken.extend(value));
+                return Ok(ended(!winner, winner && time.is_eq()));
+            }
+            self.with(|tasks| {
+                tasks.timed.push(TimedWait {
+                    scope: id,
+                    target: channel.is_none().then(|| ticket(word)),
+                    deadline,
+                    expired: false,
+                });
+            });
+            let ran = self.turn(id, Idle::Limit, Some(deadline), site);
+            expired |= self.with(|tasks| tasks.timed.pop().expect("this wait").expired);
+            ran?;
+            self.with(|tasks| tasks.check_cancelled())?;
+            time = self.sample(site, deadline)?;
+        }
+    }
+
+    /// Cancel a child and run what it still has to do.
+    fn cancel(self, site: usize, id: u64, ticket: Ticket) -> Result<(), Stop> {
+        self.with(|tasks| {
+            let path = tasks.actor.path.clone();
+            tasks.scope(id).cancel(&path, ticket)
+        })
+        .map_err(self.fault(site))?;
+        self.with(|tasks| tasks.receiver_exit(ticket));
+        let failures = self.drain(id);
+        self.with(|tasks| tasks.wake(id));
+        combined(failures).map_or(Ok(()), |failure| Err(Stop::Failed(failure)))
     }
 
     fn finish(self, ticket: Ticket, outcome: Ended) {
@@ -894,7 +1119,7 @@ impl Runtime {
     /// Run every child of the innermost scope to its end and close it.
     fn close(self, site: usize, stop: Option<Stop>) -> Result<(), Stop> {
         let id = self.owned(site)?;
-        let stopped = stop.is_some();
+        let mut stopped = stop.is_some();
         let mut failures = Vec::new();
         if let Some(stop) = stop {
             self.with(|tasks| tasks.stop(id, stop));
@@ -908,6 +1133,8 @@ impl Runtime {
                 Ok(false) => self.check(site, Op::DEADLOCK),
                 Err(stop) => stop,
             };
+            // A deadline can cancel the owner while it leaves.
+            stopped |= matches!(stop, Stop::Cancelled);
             self.with(|tasks| tasks.stop(id, stop));
             failures.extend(self.drain(id));
         }
@@ -966,11 +1193,27 @@ impl Runtime {
     /// Say what the owner of a group does next, waiting until there is
     /// something: `n` starts item `n - 1`, `-n` collects the result of item
     /// `n - 1`, and zero ends the group.
-    fn advance(self, site: usize) -> Result<i64, Stop> {
+    fn advance(self, op: Op, site: usize) -> Result<i64, Stop> {
         let Some((id, _)) = self.with(|tasks| tasks.actor.group) else {
-            return Err(Stop::Failed(Report::protocol()));
+            // Its deadline had passed before it opened.
+            return match self.with(|tasks| tasks.deadline.take()) {
+                Some((_, true)) if op.timed() => Ok(Op::LATE),
+                _ => Err(Stop::Failed(Report::protocol())),
+            };
         };
         loop {
+            let look = self.with(|tasks| {
+                let failed = tasks.scopes[&id].failed();
+                let group = tasks.groups.get_mut(&id).expect("an open group");
+                let look = std::mem::take(&mut group.look) && !failed;
+                group.deadline.filter(|_| look)
+            });
+            if let Some(deadline) = look
+                && !self.sample(site, deadline)?.is_lt()
+            {
+                self.with(|tasks| tasks.stop(id, Stop::Cancelled));
+                return self.close_group(id, site).map(|()| Op::LATE);
+            }
             let next = self.with(|tasks| tasks.step(id));
             match next.map_err(self.fault(site))? {
                 Step::Start(item) => return Ok(item as i64 + 1),
@@ -981,10 +1224,15 @@ impl Runtime {
             }
             if self.with(|tasks| tasks.groups[&id].owner.is_some()) {
                 self.suspend(Park::Group(id));
-            } else if !self.turn(id, Idle::NextTimer, None, site)? {
+            } else if !self.turn(id, Idle::NextTimer, None, site)?
+                && !self.with(|tasks| tasks.groups[&id].expired)
+            {
                 return Err(self.check(site, Op::DEADLOCK));
             }
-            self.with(|tasks| tasks.check_cancelled())?;
+            self.with(|tasks| {
+                tasks.groups.get_mut(&id).expect("an open group").look = true;
+                tasks.check_cancelled()
+            })?;
         }
     }
 
@@ -1100,29 +1348,36 @@ impl Runtime {
             }
             (Op::Cancel, 0) => {
                 let id = self.owned(site)?;
-                let ticket = ticket(word);
-                self.with(|tasks| {
-                    let path = tasks.actor.path.clone();
-                    tasks.scope(id).cancel(&path, ticket)
-                })
-                .map_err(self.fault(site))?;
-                self.with(|tasks| tasks.receiver_exit(ticket));
-                let failures = self.drain(id);
-                self.with(|tasks| tasks.wake(id));
-                if let Some(failure) = combined(failures) {
-                    return Err(Stop::Failed(failure));
-                }
+                self.cancel(site, id, ticket(word))?;
                 0
             }
-            (Op::MapConcurrent, Op::CHECK) => {
+            (Op::MapConcurrent | Op::MapConcurrentUntil, Op::CHECK) => {
                 if !(1..=scope::MAX_CHILDREN as u64).contains(&word) {
                     return Err(self.check(site, Op::CONCURRENCY));
                 }
                 0
             }
-            (Op::MapConcurrent | Op::Both, Op::OPEN) => {
+            (Op::MapConcurrentUntil | Op::BothUntil, Op::DEADLINE) => {
+                let deadline = word as i64;
+                let late = !self.sample(site, deadline)?.is_lt();
+                self.with(|tasks| tasks.deadline = Some((deadline, late)));
+                0
+            }
+            (op, Op::OPEN) if op.is_group() => {
                 self.with(|tasks| {
                     let rights = tasks.delegated.take()?;
+                    // Another group may have left its deadline here, if there
+                    // was no memory for its results.
+                    let deadline = if op.timed() {
+                        let (deadline, late) = tasks.deadline?;
+                        if late {
+                            return Some(());
+                        }
+                        tasks.deadline = None;
+                        Some(deadline)
+                    } else {
+                        None
+                    };
                     let id = tasks.open(Scope::new_group);
                     let group = Group {
                         owner: tasks.actor.running.filter(|_| tasks.actor.owned.is_empty()),
@@ -1130,6 +1385,9 @@ impl Runtime {
                         limit: word as usize,
                         count,
                         next: 0,
+                        deadline,
+                        expired: false,
+                        look: true,
                         active: Vec::new(),
                         ended: false,
                         result: None,
@@ -1141,9 +1399,20 @@ impl Runtime {
                 .ok_or_else(|| Stop::Failed(Report::protocol()))?;
                 0
             }
-            (Op::MapConcurrent | Op::Both, Op::NEXT) => self.advance(site)? as u64,
-            // A task of a group lets the others go first.
-            (Op::Yield, 0) if self.with(|tasks| tasks.in_group()) => {
+            (op, Op::NEXT) if op.is_group() => self.advance(op, site)? as u64,
+            (Op::DrainUntil, Op::DRAIN) => {
+                let ended = self.until(op, site, word, count as i64)?;
+                self.with(|tasks| {
+                    tasks.ended = ended;
+                    tasks.taken.len() as u64
+                })
+            }
+            (Op::DrainUntil, Op::LEFT) => self.with(|tasks| tasks.taken.len()) as u64,
+            (Op::DrainUntil, Op::ENDED) => self.with(|tasks| tasks.ended),
+            (Op::JoinUntil | Op::ReceiveUntil, 0) => self.until(op, site, word, count as i64)?,
+            // A task of a group lets the others go first, and so does one whose
+            // owner has a deadline to look at.
+            (Op::Yield, 0) if self.with(|tasks| tasks.steps_aside()) => {
                 self.suspend(Park::Yield);
                 self.with(|tasks| tasks.check_cancelled())?;
                 0
@@ -1234,7 +1503,7 @@ impl Runtime {
                 }
                 Ok((ticket.0 << SLOT | ticket.1 as u64, [0; 2]))
             }
-            Op::MapConcurrent | Op::Both => {
+            op if op.is_group() => {
                 let started = self.with(|tasks| {
                     let (id, _) = tasks.actor.group?;
                     let job = Job::new(site, tasks.groups[&id].rights, word, value);
@@ -1293,7 +1562,7 @@ impl Runtime {
                     self.with(|tasks| tasks.check_cancelled())?;
                 }
             }
-            Op::MapConcurrent | Op::Both => {
+            op if op.is_group() => {
                 let result = self.with(|tasks| {
                     let (id, _) = tasks.actor.group?;
                     tasks.groups.get_mut(&id)?.result.take()
@@ -1303,6 +1572,7 @@ impl Runtime {
                 }
                 result
             }
+            op if op.timed() => self.with(|tasks| tasks.taken.pop_front()),
             Op::Receive => {
                 let scope = self.endpoint(site, word)?;
                 let claimed = self.with(|tasks| {

@@ -1114,6 +1114,7 @@ fn task_group_programs(packaged: &Packaged, backend: &str, path: &Path) {
 fn task_group_stacks(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     task_groups::crowded(packaged.root(), build);
+    task_groups::deadline_left(packaged.root(), build);
 }
 
 fn task_group_refusals(packaged: &Packaged, backend: &str, path: &Path) {

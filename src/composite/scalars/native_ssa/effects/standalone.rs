@@ -41,7 +41,7 @@ const ERRORS: [(IoError, wire::IoError); 12] = [
     (IoError::DiskFull, wire::IoError::DiskFull),
 ];
 
-const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, mapConcurrent, both and channels of values";
+const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, mapConcurrent, both, their forms with a deadline, and channels of values";
 const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope or group cannot use withFile or file streams; read a file with readBytes";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
@@ -123,11 +123,16 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             ChannelOp::Receive => wire::Op::Receive,
             ChannelOp::CloseSend => wire::Op::CloseSend,
             ChannelOp::CloseReceive => wire::Op::CloseReceive,
+            ChannelOp::JoinUntil => wire::Op::JoinUntil,
+            ChannelOp::ReceiveUntil => wire::Op::ReceiveUntil,
+            ChannelOp::DrainUntil => wire::Op::DrainUntil,
             _ => return Err(()),
         },
         ScalarOp::TaskGroup(ref group) => match group.op {
             TaskOp::MapConcurrent => wire::Op::MapConcurrent,
             TaskOp::Both => wire::Op::Both,
+            TaskOp::MapConcurrentUntil => wire::Op::MapConcurrentUntil,
+            TaskOp::BothUntil => wire::Op::BothUntil,
             _ => return Err(()),
         },
         ScalarOp::WithFile { .. } | ScalarOp::Stream(_) | ScalarOp::TaskPair(_) => return Err(()),

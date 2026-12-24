@@ -786,5 +786,5 @@ pub(super) fn joins(op: &ScalarOp) -> bool {
             | ScalarOp::Channel(crate::modules::ChannelOp::Send, _)
             | ScalarOp::Sum(Sum::GetOr(_))
             | ScalarOp::Text(TextOp::GetOr, _)
-    )
+    ) || matches!(op, ScalarOp::TaskGroup(group) if group.op.timed())
 }

@@ -22,6 +22,7 @@ use super::{
     stdio::{self, WriteError},
     words::{Counts, Start},
 };
+use std::cmp::Ordering;
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
@@ -752,18 +753,35 @@ impl Invocation {
         waited.map_err(|fault| self.clock_failed(index, fault))
     }
 
+    /// Whether the launch and the running task both have this right.
+    fn may(&self, capability: &str, grant: u8) -> bool {
+        self.tasks.allows(capability, &self.metadata.capabilities)
+            && self.host.granted(self.metadata.allowed, grant).is_ok()
+    }
+
+    fn denied(&self, index: usize) -> Report {
+        let at = Place {
+            site: index,
+            phase: 0,
+        };
+        Report::io(&self.metadata.sites, at, IoError::Denied)
+    }
+
+    /// Compare the clock with a deadline, which needs the rights to both.
+    pub(super) fn sample(&mut self, index: usize, deadline: i64) -> Result<Ordering, Report> {
+        if !self.may("time.timer", wire::TIMER) || !self.may("time.monotonic", wire::MONOTONIC) {
+            return Err(self.denied(index));
+        }
+        Ok(self.now(index)?.cmp(&deadline))
+    }
+
     /// Check a sleep of a task or of the owner of a scope, and return when it
     /// ends. As in `tessera run`, the clock is read for both kinds of sleep.
     pub(super) fn sleep_end(&mut self, index: usize, time: i64) -> Result<i64, Report> {
         let site = self.metadata.sites.get(index).and_then(Option::as_ref);
         let site = site.ok_or_else(Report::protocol)?;
-        let granted = self.host.granted(self.metadata.allowed, wire::TIMER);
-        if !self.tasks.allows("time.timer", &self.metadata.capabilities) || granted.is_err() {
-            let at = Place {
-                site: index,
-                phase: 0,
-            };
-            return Err(Report::io(&self.metadata.sites, at, IoError::Denied));
+        if !self.may("time.timer", wire::TIMER) {
+            return Err(self.denied(index));
         }
         let delay = site.op == Op::Sleep;
         if delay && time < 0 {

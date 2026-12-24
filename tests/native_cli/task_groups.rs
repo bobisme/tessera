@@ -257,6 +257,31 @@ pub(super) fn crowded(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     assert!(output.stdout.is_empty());
 }
 
+/// A group with a deadline whose results do not fit in memory leaves nothing
+/// for a group beside it, whether the deadline has passed or not.
+pub(super) fn deadline_left(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
+    let app = Entry::new(root, "native-deadline-left", "main", &build);
+    const FLAGS: &[&str] = &["--stdout", "--clock-monotonic", "--timer"];
+    for ahead in [3600, 0] {
+        success(&app.run_with(FLAGS, &json!([4, ahead]).to_string()));
+        let mut command = Command::new(tool("sh").unwrap());
+        command
+            .args(["-c", "ulimit -v 60000; exec \"$0\" 60 \"$@\""])
+            .arg(tool("timeout").unwrap())
+            .arg(&app.app)
+            .args(FLAGS)
+            .arg("--json");
+        let input = json!([1_000_000, ahead]).to_string();
+        let output = call(&mut command, Path::new(""), &input);
+        let refused = failure(&output);
+        assert_eq!(refused["operation"], "mapConcurrentUntil", "{refused}");
+        let why = "host allocator refused native collection storage [task root/0/0] [task root/0]";
+        assert_eq!(refused["message"], why);
+        assert!(refused.get("cleanup").is_none(), "{refused}");
+        assert_eq!(text(&output), "beside\ntold\n");
+    }
+}
+
 /// What groups cannot do in packaged programs is refused before anything is
 /// written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
@@ -270,8 +295,8 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             FILES,
         ),
         (
-            "main() : () → Option (Int, Int) ←\n  task.bothUntil(unit ↦ 1, unit ↦ 2, [], time.monotonicNow())",
-            "bothUntil",
+            "main() : () → Int ← task.bracket(1, n ↦ n, (n, ended) ↦ ())",
+            "bracket",
             TASKS,
         ),
     ] {

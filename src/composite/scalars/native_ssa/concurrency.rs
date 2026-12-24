@@ -34,7 +34,9 @@ pub(super) fn uncompared(kind: &Kind) -> bool {
         | Kind::Secret(item)
         | Kind::Task(item)
         | Kind::Branded(_, _, item) => uncompared(item),
-        Kind::Map(a, b) | Kind::Result(a, b) | Kind::Transition(a, b) | Kind::Stream(a, b) => uncompared(a) || uncompared(b),
+        Kind::Map(a, b) | Kind::Result(a, b) | Kind::Transition(a, b) | Kind::Stream(a, b) => {
+            uncompared(a) || uncompared(b)
+        }
         Kind::Tuple(items) | Kind::Applied(_, items) => items.iter().any(uncompared),
         Kind::Record(fields) => fields.iter().any(|(_, kind)| uncompared(kind)),
         _ => false,
@@ -80,6 +82,28 @@ pub(super) struct Group<'a> {
     /// The number of the first body. The next body has the next number.
     pub(super) number: usize,
     pub(super) bodies: Vec<Body<'a>>,
+    /// The slot of the deadline. The result is then an Option.
+    pub(super) deadline: Option<usize>,
+    pub(super) output: Output,
+    pub(super) failure: SiteId,
+    pub(super) invalid: SiteId,
+}
+
+impl Group<'_> {
+    pub(super) fn collect(&self) -> Collect {
+        Collect {
+            take: self.take,
+            output: self.output,
+            failure: self.failure,
+            invalid: self.invalid,
+        }
+    }
+}
+
+/// How to take values from the runtime and put each in its place.
+#[derive(Clone, Copy)]
+pub(super) struct Collect {
+    pub(super) take: FunctionId,
     pub(super) output: Output,
     pub(super) failure: SiteId,
     pub(super) invalid: SiteId,
@@ -125,6 +149,24 @@ pub(super) enum Operation<'a> {
         message: Message,
         failure: SiteId,
     },
+    /// `joinUntil` or `receiveUntil`: a value, if there is one, and how the
+    /// wait ended.
+    TakeUntil {
+        control: FunctionId,
+        take: FunctionId,
+        deadline: usize,
+        message: Message,
+        failure: SiteId,
+    },
+    /// `drainUntil`: a sequence of messages, and how the wait ended.
+    Drain {
+        control: FunctionId,
+        deadline: usize,
+        message: Message,
+        /// The lanes of one message.
+        width: usize,
+        collect: Collect,
+    },
     /// An operation on one word, or on none for `yield`.
     Word {
         control: FunctionId,
@@ -168,7 +210,7 @@ impl Plan {
     }
 }
 
-/// Lower a task operation. Deadlines and file handles are refused before this,
+/// Lower a task operation. Brackets and file handles are refused before this,
 /// where the packaged provider is described.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn operation<'a>(
@@ -219,6 +261,21 @@ pub(super) fn operation<'a>(
             admitted!($value, |why| Ok(Some(why)))
         };
     }
+    // Storage for a sequence whose items come from the runtime.
+    let items = |kind: &Kind, item: &aggregate::Shape, module: &mut Module, contracts: &mut _| {
+        let cell = match layouts.cell(kind) {
+            Some(cell) => cell,
+            None => Cell::Row(admitted!(layouts.rows(kind), Ok)),
+        };
+        if let Cell::Row(row) = cell
+            && layouts.row_shape(row).map(|row| row.types()) != Some(item.types())
+        {
+            return Ok(Err(layouts::CONVERT));
+        }
+        let (allocate, refused) =
+            sequence::storage(cell, step, origin, layouts, module, contracts)?;
+        Ok::<_, ExecutionFailure>(Ok(Output::Items(cell, allocate, refused)))
+    };
     // The runtime calls a body by its number, in the order of declaration.
     let number = plan.steps[..index].iter().map(|step| match &step.op {
         ScalarOp::Task(TaskOp::Spawn, _) => 1,
@@ -276,20 +333,11 @@ pub(super) fn operation<'a>(
                 bodies.push(admitted!(body(block, group.item, name, module, contracts)?));
             }
             let output = if group.op.maps() {
-                let kind = &plan.slots[index + 1];
-                let cell = match layouts.cell(kind) {
-                    Some(cell) => cell,
-                    None => Cell::Row(admitted!(layouts.rows(kind))),
+                let kind = match &plan.slots[index + 1] {
+                    Kind::Option(kind) if group.op.timed() => kind,
+                    kind => kind,
                 };
-                if let Cell::Row(row) = cell
-                    && layouts.row_shape(row).map(|row| row.types())
-                        != Some(bodies[0].shape.types())
-                {
-                    return Ok(Some(Err(layouts::CONVERT)));
-                }
-                let (allocate, refused) =
-                    sequence::storage(cell, step, origin, layouts, module, contracts)?;
-                Output::Items(cell, allocate, refused)
+                admitted!(items(kind, &bodies[0].shape, module, contracts)?)
             } else {
                 let results = group
                     .bodies
@@ -315,6 +363,7 @@ pub(super) fn operation<'a>(
                 item,
                 number,
                 bodies,
+                deadline: group.deadline,
                 output,
                 failure,
                 invalid: sequence::invalid_cursor(step, origin, module)?,
@@ -339,6 +388,39 @@ pub(super) fn operation<'a>(
                 take: Helper::Take.declare(module, contracts)?,
                 message: admitted!(message(std::slice::from_ref(kind), module)?),
                 failure,
+            }
+        }
+        ScalarOp::Channel(op, Some(deadline)) if op.timed() => {
+            let (Kind::Task(kind) | Kind::Receiver(kind)) = &plan.slots[step.src] else {
+                unreachable!("typed task ticket or channel endpoint")
+            };
+            let control = Helper::Control.declare(module, contracts)?;
+            let take = Helper::Take.declare(module, contracts)?;
+            let message = admitted!(message(std::slice::from_ref(kind), module)?);
+            let deadline = *deadline;
+            if *op == ChannelOp::DrainUntil {
+                let shape = admitted!(layouts.shape(kind));
+                let seq = Kind::seq(kind.as_ref().clone());
+                Operation::Drain {
+                    control,
+                    deadline,
+                    message,
+                    width: shape.width(),
+                    collect: Collect {
+                        take,
+                        output: admitted!(items(&seq, &shape, module, contracts)?),
+                        failure,
+                        invalid: sequence::invalid_cursor(step, origin, module)?,
+                    },
+                }
+            } else {
+                Operation::TakeUntil {
+                    control,
+                    take,
+                    deadline,
+                    message,
+                    failure,
+                }
             }
         }
         op => Operation::Word {

@@ -1,0 +1,30 @@
+use std.io (printOrFail as print)
+use std.seq (range)
+use std.task as task
+use std.time (after, monotonicNow, seconds)
+
+# With little memory there is none for the results of the first group, after its
+# deadline is known. The task beside it opens a group without a deadline.
+wide(n) : Int → (Int, Int, Int, Int, Int, Int, Int, Int) ← (n, n, n, n, n, n, n, n)
+
+big(count, ahead, unit) : Int × Int × Unit → Int ←
+  match task.mapConcurrentUntil(2, wide, range(0, count), [], after(monotonicNow(), seconds(ahead)))
+    Some(rows) → length(rows)
+    None → 0
+
+beside(unit) : Unit → Int ←
+  _ ← print("beside")
+  sums ← task.both(told, unit ↦ 2, ["io.stdout"])
+  sums.0 + sums.1
+
+told(unit) : Unit → Int ←
+  _ ← print("told")
+  1
+
+run(count, ahead, unit) ←
+  rights ← ["time.timer", "time.monotonic", "io.stdout"]
+  a ← task.spawn(unit ↦ task.both(big(count, ahead), unit ↦ 1, rights).0, rights)
+  b ← task.spawn(beside, rights)
+  (task.join(a), task.join(b))
+
+main(count, ahead) : Int × Int → (Option Int, Option Int) ← task.scope(run(count, ahead))

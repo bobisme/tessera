@@ -223,6 +223,30 @@ go(n) : Int → (Option Int, (Int, Int)) ← task.scope(run(n))",
         true,
     ),
     (
+        "deadlines",
+        "use std.task as task
+use std.time (after, monotonicNow, seconds)
+got(value) : Option Int → Int ←
+  match value
+    Some(n) → n
+    None → 0
+run(n, unit) ←
+  soon ← after(monotonicNow(), seconds(3600))
+  rights ← [\"time.timer\", \"time.monotonic\"]
+  a ← task.joinUntil(task.spawn(unit ↦ C[n], rights), soon)
+  ends ← task.channel(2, 0)
+  _ ← discard(task.send(ends.sender, C[n + 1]))
+  _ ← discard(task.send(ends.sender, C[n]))
+  b ← task.receiveUntil(ends.receiver, soon)
+  c ← task.drainUntil(ends.receiver, soon)
+  d ← task.mapConcurrentUntil(2, x ↦ C[x + n], [0, 1], rights, soon)
+  late ← task.bothUntil(unit ↦ C[n], unit ↦ C[n + 1], rights, monotonicNow())
+  (got(a.value) + got(b.value), c.value, d, late)
+go(n) : Int → (Int, Seq Int, Option (Seq Int), Option (Int, Int)) ← task.scope(run(n))",
+        "(Int, Seq Int, Option (Seq Int), Option (Int, Int))",
+        true,
+    ),
+    (
         "callback",
         "go(n) : Int → Seq Int ← map(x ↦ C[x] + C[x + n], [n, 1, 2])",
         "Seq Int",
