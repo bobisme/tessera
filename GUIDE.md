@@ -1,5 +1,8 @@
 # Tessera command guide
 
+To write a program, start with [WRITING.md](WRITING.md): one short page with the
+syntax, the library by task and the common errors. This guide is the reference.
+
 [Language overview](README.md) · [Run and inspect](#run-and-inspect) · [Functions](#functions-and-shared-values) · [Glyphs](#two-ways-to-write-day-1) · [Synthesis](#generate-a-program-from-a-contract) · [Checking](#check-a-program) · [Optimization](#inspect-an-optimization) · [Session API](verification/session.md)
 
 Run these commands from the repository root with a current stable Rust toolchain. Ordinary execution needs only Rust and Cargo. For proof checks, install Lean 4.36.0 and make `lean` available on `PATH` or set `TESSERA_LEAN` to its executable.
