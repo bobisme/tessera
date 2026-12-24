@@ -21,7 +21,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut claims = 0;
     let (patch, report) = migration.validate(|project| {
         let mut failures = Vec::new();
-        crate::check_project(
+        crate::checking::check_project(
             project,
             false,
             &mut |label, graph, _, source_id, edition, _| {

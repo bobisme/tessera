@@ -18,9 +18,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub(crate) mod called;
 mod matching;
 mod origins;
+mod partial;
 mod resources;
 mod testing;
 pub(crate) use called::Called;
+use partial::{Callback, Leading};
 pub(crate) use testing::{TestHelper, lower_test};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -965,6 +967,7 @@ impl<'a> Parser<'a> {
 
     fn callee_arity(&self, callee: Callee<'a>) -> usize {
         match callee {
+            Callee::Named(name) if self.is_special(name) => partial::arity(name),
             Callee::Named(name) => self.arity(name).unwrap_or_else(|| {
                 let linked = self.linked_types.expect("resolved callee");
                 linked.constructors[name].payload.len()
@@ -1837,6 +1840,13 @@ impl<'a> Parser<'a> {
             input
         } else {
             if callback.is_some() || bound.is_some() {
+                if self.eat(")") {
+                    let given = match (callback, bound) {
+                        (Some((callable, _, site)), _) => (callable, site),
+                        (_, bound) => (Operand::Slot(bound.unwrap()), span.clone()),
+                    };
+                    return Ok(self.function(Callee::Named(name), vec![given], span));
+                }
                 self.expect(",")?;
             }
             self.pipeline()?
@@ -1844,6 +1854,18 @@ impl<'a> Parser<'a> {
         if parenthesized {
             self.expect(")")?;
         }
+        self.stream_value(name, callback, bound, input, span)
+    }
+
+    /// The step of a stream call. A callback comes with its first token.
+    fn stream_value(
+        &mut self,
+        name: &str,
+        callback: Option<(Operand, usize, SourceSpan)>,
+        bound: Option<usize>,
+        input: Operand,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
         let input = self.scalar_value(input, &span)?;
         let op = if let Some((callable, start, site)) = callback {
             let mut argument = 0;
@@ -1903,7 +1925,12 @@ impl<'a> Parser<'a> {
         let value = match flowing {
             Some(input) => input,
             None => {
+                let start = self.pos;
                 let input = self.pipeline()?;
+                if self.eat(")") {
+                    let given = vec![(input, self.token_span(start))];
+                    return Ok(self.function(Callee::Named(name), given, span));
+                }
                 self.expect(",")?;
                 input
             }
@@ -1911,13 +1938,12 @@ impl<'a> Parser<'a> {
         let value = self.scalar_value(value, &span)?;
         let fallback = self.pipeline()?;
         self.expect(")")?;
-        let fallback = self.scalar_value(fallback, &span)?.slot(span.line)?;
-        self.scalar(value, ScalarOp::Sum(Sum::GetOr(fallback)), span)
+        self.get_or(value, fallback, span)
     }
 
     fn sum_callback_call(
         &mut self,
-        name: &str,
+        name: &'a str,
         flowing: Option<Operand>,
         span: SourceSpan,
     ) -> Result<Operand, String> {
@@ -1940,7 +1966,20 @@ impl<'a> Parser<'a> {
                 callback_site.line
             ));
         }
+        // What is given so far, as the arguments of a function.
+        let given = |p: &mut Self, seed: Option<Operand>| {
+            let callable = callable.unwrap_or_else(|| {
+                p.function(Callee::Named(callback_name), vec![], callback_site.clone())
+            });
+            let seed = seed.map(|seed| (seed, span.clone()));
+            let first = (callable, callback_site.clone());
+            let given = std::iter::once(first).chain(seed).collect();
+            p.function(Callee::Named(name), given, span.clone())
+        };
         let seed = if name == "tryFold" {
+            if flowing.is_none() && self.eat(")") {
+                return Ok(given(self, None));
+            }
             self.expect(",")?;
             let seed = self.pipeline()?;
             Some(self.scalar_value(seed, &span)?)
@@ -1950,10 +1989,36 @@ impl<'a> Parser<'a> {
         let input = if let Some(input) = flowing {
             input
         } else {
+            if self.eat(")") {
+                return Ok(given(self, seed));
+            }
             self.expect(",")?;
             self.pipeline()?
         };
         self.expect(")")?;
+        let callback = match callable {
+            Some(callable) => Callback::Value(callable),
+            None => Callback::Constructor(callback_name),
+        };
+        self.sum_callback_value(
+            name,
+            (callback, callback_start, callback_site),
+            seed,
+            input,
+            span,
+        )
+    }
+
+    /// The step of `map`, `parMap`, `mapErr` or `tryFold`. The callback comes
+    /// with its first token and its place.
+    fn sum_callback_value(
+        &mut self,
+        name: &str,
+        (callback, callback_start, callback_site): (Callback<'a>, usize, SourceSpan),
+        seed: Option<Operand>,
+        input: Operand,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
         let input = self.scalar_value(input, &span)?;
         let mut arguments = vec![];
         let body = self.lazy_block(|p| {
@@ -1968,16 +2033,18 @@ impl<'a> Parser<'a> {
                 };
                 arguments.push(p.scalar(input, item, span.clone())?);
             }
-            if let Some(callable) = callable {
-                p.invoke_sum_callback(callable, &arguments, callback_start, callback_site)
-            } else if let [argument] = arguments.as_slice() {
-                let ctor = p.linked_types.unwrap().constructors[callback_name].clone();
-                p.construct(ctor, vec![*argument], callback_site)
-            } else {
-                Err(format!(
+            match (callback, arguments.as_slice()) {
+                (Callback::Value(callable), arguments) => {
+                    p.invoke_sum_callback(callable, arguments, callback_start, callback_site)
+                }
+                (Callback::Constructor(name), &[argument]) => {
+                    let ctor = p.linked_types.unwrap().constructors[name].clone();
+                    p.construct(ctor, vec![argument], callback_site)
+                }
+                _ => Err(format!(
                     "line {}: expected a two-argument callback",
                     callback_site.line
-                ))
+                )),
             }
         })?;
         let op = if let Some(seed) = seed {
@@ -2942,25 +3009,10 @@ impl<'a> Parser<'a> {
                     "line {line}: where currently needs a scalar entry signature"
                 )));
             }
-            self.expect("(")?;
-            let condition = self.pipeline()?;
-            self.expect(",")?;
-            let yes = self.pipeline()?.slot(line)?;
-            self.expect(",")?;
-            let no = self.pipeline()?.slot(line)?;
-            self.expect(")")?;
-            let end = self.graph.nodes.len();
-            self.scalar(
-                condition,
-                ScalarOp::Select {
-                    arms: [yes, no].map(|result| Block {
-                        steps: end..end,
-                        result,
-                    }),
-                    lazy: false,
-                },
-                self.token_span(start),
-            )?
+            match self.leading_arguments(name, start)? {
+                Leading::Partial(function) => function,
+                Leading::All(args) => self.where_call(args, self.token_span(start))?,
+            }
         } else if self.scalars.is_some() && name == "toInt" && self.eat("[") {
             let op = self.range_conversion()?;
             self.expect("(")?;
@@ -2968,16 +3020,10 @@ impl<'a> Parser<'a> {
             self.expect(")")?;
             self.scalar(input, ScalarOp::Unary(op), self.token_span(start))?
         } else if self.scalars.is_some() && matches!(name, "quotient" | "quotientResult") {
-            self.expect("(")?;
-            let left = self.pipeline()?;
-            self.expect(",")?;
-            let right = self.pipeline()?;
-            self.expect(")")?;
-            self.scalar(
-                left,
-                ScalarOp::quotient(right.slot(line)?, name == "quotientResult"),
-                self.token_span(start),
-            )?
+            match self.leading_arguments(name, start)? {
+                Leading::Partial(function) => function,
+                Leading::All(args) => self.quotient_call(name, args, self.token_span(start))?,
+            }
         } else if self.arrays.is_some() && name == "grad" && self.eat("(") {
             let loss = self.pipeline()?;
             self.expect(",")?;
@@ -3600,6 +3646,9 @@ impl<'a> Parser<'a> {
         if self.is_constructor(name) {
             let ctor = self.linked_types.unwrap().constructors[name].clone();
             return self.construct(ctor, args.into_iter().map(|arg| arg.0).collect(), site);
+        }
+        if self.is_special(name) {
+            return self.invoke_special(name, args, site, start);
         }
         if self.arrays.is_some() && matches!(name, "map" | "mapRows") {
             return self.map_array(name, args, site, start);

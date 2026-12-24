@@ -931,6 +931,59 @@ fn hover_shows_the_type_of_a_constant() {
 }
 
 #[test]
+fn the_editor_marks_every_independent_error() {
+    let mut editor = Client::start("lsp", false);
+    editor.call("initialize", json!({"capabilities":{}}));
+    editor.notify("initialized", json!({}));
+    let dir = tempfile::tempdir().unwrap();
+    for (uri, source, expected) in [
+        (
+            "names.tes",
+            "a(x: Int) → Int ← gone(x)\nmain(n: Int) → Int ← a(n) + lost(n)\n",
+            &[(0, "unknown name 'gone'"), (1, "unknown name 'lost'")][..],
+        ),
+        (
+            "untitled:p",
+            "a(x: Int) → Int ← gone(x)\nmain(n: Int) → Int ← a(n) + lost(n)\n",
+            &[(0, "unknown name 'gone'"), (1, "unknown name 'lost'")],
+        ),
+        (
+            "types.tes",
+            "a(x: Int) → Int ← x + \"\"\nb(x: Int) → Int ← \"\"\nmain(n: Int) → Int ← a(n) + b(n)\n",
+            &[(0, "add needs numbers"), (1, "expected result: Int")],
+        ),
+        (
+            "syntax.tes",
+            "a(x: Int Int ← x\nmain(n: Int) → Int ← a(n) + lost(n)\n",
+            &[(0, "expected ')'"), (1, "unknown name 'lost'")],
+        ),
+    ] {
+        let uri = if uri.ends_with(".tes") {
+            let file = dir.path().join(uri);
+            std::fs::write(&file, source).unwrap();
+            format!("file://{}", file.display())
+        } else {
+            uri.to_owned()
+        };
+        editor.notify(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+        );
+        let published = editor.read();
+        let found = published["params"]["diagnostics"].as_array().unwrap();
+        assert_eq!(found.len(), expected.len(), "{published}");
+        for (found, (line, message)) in found.iter().zip(expected) {
+            assert_eq!(found["range"]["start"]["line"], *line, "{published}");
+            assert!(
+                found["message"].as_str().unwrap().contains(message),
+                "{published}"
+            );
+        }
+    }
+    editor.finish();
+}
+
+#[test]
 fn editor_and_agent_share_the_same_document() {
     let mut c = Client::start("lsp", false);
     let uri = "untitled:α";

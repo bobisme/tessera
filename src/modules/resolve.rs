@@ -1,6 +1,7 @@
 use super::{
-    Fragment, Import, Module, PRELUDE, Selection, TestCase, TestCaseId, TestDeclarationId,
-    Workspace, forms, native, package::source_file, stdlib, syntax::parse_production,
+    Definition, Fragment, Import, ImportedName, Module, PRELUDE, Selection, TestCase, TestCaseId,
+    TestDeclarationId, Workspace, errors::Errors, forms, native, package::source_file, stdlib,
+    syntax::parse_production,
 };
 use serde::Serialize;
 use std::{
@@ -289,7 +290,8 @@ struct ImportedBinding {
 }
 
 struct SelectionResult {
-    module: PathBuf,
+    /// None if the import failed.
+    module: Option<PathBuf>,
     entries: Vec<(Fragment, ImportedBinding)>,
 }
 
@@ -620,6 +622,7 @@ impl Project {
         let mut benches = Vec::new();
         for (module, (file, external, tests)) in selected {
             project.visit(&root, &file, external, &mut vec![])?;
+            let mut errors = Errors::default();
             for test in &tests {
                 let case_id = |row| TestCaseId {
                     module: module.clone(),
@@ -627,30 +630,38 @@ impl Project {
                     row,
                 };
                 if let TestDeclarationId::Table(name) = &test.id {
-                    let reference = project
-                        .test_references(&file, std::slice::from_ref(&test.header))?
-                        .pop();
+                    let header = std::slice::from_ref(&test.header);
+                    let known = errors.count();
+                    let reference = project.test_references(&file, header, &mut errors).pop();
+                    if errors.count() > known {
+                        continue;
+                    }
                     if reference
                         .as_ref()
                         .is_some_and(|r| r.site.end != test.header.end)
                         || (reference.is_none() && !PRELUDE.contains(&name.as_str()))
                     {
-                        return Err(format!(
+                        errors.push(format!(
                             "{}: expected a callable name as table target",
                             location(&file, &test.header)
                         ));
+                        continue;
                     }
                     if let Some(value) = reference.as_ref().filter(|r| r.constant) {
                         let at = location(&file, &value.site);
-                        return Err(super::constants::called_value(&at, &value.site.text));
+                        errors.push(super::constants::called_value(&at, &value.site.text));
+                        continue;
                     }
                     let target = reference.map(|r| r.target);
                     for row in &test.rows {
                         let mut refs = vec![];
                         for part in [&row.arguments, &row.expected] {
                             let part = std::slice::from_ref(part);
-                            refs.extend(project.test_references(&file, part)?);
-                            refs.extend(project.test_forms(&file, part, true)?);
+                            refs.extend(project.test_references(&file, part, &mut errors));
+                            match project.test_forms(&file, part, true) {
+                                Ok(forms) => refs.extend(forms),
+                                Err(error) => errors.push(error),
+                            }
                         }
                         cases.push(TestCase {
                             id: case_id(Some(row.id.clone())),
@@ -666,8 +677,12 @@ impl Project {
                     } else {
                         &mut cases
                     };
-                    let mut references = project.test_references(&file, &test.body)?;
-                    references.extend(project.test_forms(&file, &test.body, false)?);
+                    let body = &test.body;
+                    let mut references = project.test_references(&file, body, &mut errors);
+                    match project.test_forms(&file, body, false) {
+                        Ok(forms) => references.extend(forms),
+                        Err(error) => errors.push(error),
+                    }
                     list.push(TestCase {
                         id: case_id(None),
                         file: file.clone(),
@@ -676,6 +691,10 @@ impl Project {
                         references,
                     });
                 }
+            }
+            if !errors.is_empty() {
+                let text = project.overlays.get(&file).map_or("", String::as_str);
+                return Err(errors.finish(text));
             }
             project.files.get_mut(&file).unwrap().module.tests = tests;
         }
@@ -786,16 +805,27 @@ impl Project {
         (roots, ids)
     }
 
-    fn test_references(&self, file: &Path, body: &[Fragment]) -> Result<Vec<Reference>, String> {
-        crate::names::test_references(body)
-            .iter()
-            .filter_map(|path| self.value_reference(&self.files[file], path).transpose())
-            .map(|reference| {
-                let reference = reference?;
-                super::constants::refuse_call(file, &reference, body)?;
+    fn test_references(
+        &self,
+        file: &Path,
+        body: &[Fragment],
+        errors: &mut Errors,
+    ) -> Vec<Reference> {
+        let mut references = vec![];
+        for path in crate::names::test_references(body) {
+            let reference = self.value_reference(&self.files[file], &path);
+            let reference = reference.map_err(String::from).and_then(|reference| {
+                if let Some(reference) = &reference {
+                    super::constants::refuse_call(file, reference, body)?;
+                }
                 Ok(reference)
-            })
-            .collect()
+            });
+            match reference {
+                Ok(reference) => references.extend(reference),
+                Err(error) => errors.name(&path, error),
+            }
+        }
+        references
     }
 
     /// The ranges and lists with `..xs` in a test, with their definitions loaded.
@@ -961,8 +991,14 @@ impl Project {
         };
         let edition = &self.workspace.packages[root].edition;
         let production = super::production_source(&text);
-        let module = super::syntax::parse_code(file, &production, edition)
-            .map_err(|e| format!("{e} (edition {edition})"))?;
+        let mut errors = Errors::default();
+        let (module, production) = match super::syntax::parse_code(file, &production, edition) {
+            Ok(module) => (module, production),
+            Err(first) => match errors.recover(file, &production, edition, first) {
+                Some((module, rest)) => (module, rest.into()),
+                None => return Err(errors.finish(&text)),
+            },
+        };
         let (names, confusables) = crate::names::with_confusables(&production);
         let mut resolved = Resolved {
             snapshot: blake3::hash(text.as_bytes()),
@@ -985,121 +1021,90 @@ impl Project {
                 module: file.to_owned(),
                 definition: Some(site.text.clone()),
             };
-            resolved.bind(
-                &site,
-                def.public,
-                ImportedBinding {
-                    target,
-                    upstream: vec![],
-                },
-            )?;
+            let binding = ImportedBinding {
+                target,
+                upstream: vec![],
+            };
+            if let Err(error) = resolved.bind(&site, def.public, binding) {
+                errors.push(error);
+            }
         }
         for i in 0..resolved.module.imports.len() {
             let import = &resolved.module.imports[i];
-            let entries = self
-                .import(root, file, import, external_test, stack)
-                .map_err(|e| format!("{}: {e}", location(file, &import.path[0])))?;
+            let depth = stack.len();
+            let mut entries = match self.import(root, file, import, external_test, stack) {
+                Ok(entries) => entries,
+                // `visit` leaves its file on the stack if that one is broken.
+                Err(error) if stack.len() > depth => {
+                    let error = format!("{}: {error}", location(file, &import.path[0]));
+                    if errors.is_empty() {
+                        return Err(error);
+                    }
+                    errors.push(super::errors::separate(&error).0.swap_remove(0));
+                    return Err(errors.finish(&text));
+                }
+                Err(error) => {
+                    errors.push(format!("{}: {error}", location(file, &import.path[0])));
+                    self.import_each(root, file, import, external_test, stack, &mut errors)
+                }
+            };
             let public = import.public;
-            if matches!(import.selection, Selection::All) {
+            if matches!(import.selection, Selection::All)
+                && let Some(module) = entries.module.take()
+            {
                 resolved
                     .wildcards
-                    .push((entries.module, import.path.last().unwrap().clone()));
+                    .push((module, import.path.last().unwrap().clone()));
             }
             for (site, binding) in entries.entries {
                 if root != stdlib::root() && PRELUDE.contains(&site.text.as_str()) {
-                    return Err(format!(
+                    errors.push(format!(
                         "{}: import '{}' from {} conflicts with an edition {} prelude name; remove the import to use the built-in one, or rename this one with 'as'",
                         location(file, &site),
                         site.text,
                         binding.target.module.display(),
                         super::EDITION,
                     ));
+                    // The built-in one stays.
+                    continue;
                 }
-                resolved.bind(&site, public, binding)?;
+                if let Err(error) = resolved.bind(&site, public, binding) {
+                    errors.push(error);
+                }
             }
         }
-        let refused = |(at, why)| format!("{}: {why}", location(file, &at));
-        let mut forms = forms::of_tree(&names.tree).map_err(refused)?;
+        let mut found = |found: Result<Vec<Reference>, (Fragment, String)>| match found {
+            Ok(forms) => forms,
+            Err((at, why)) => {
+                errors.push(format!("{}: {why}", location(file, &at)));
+                vec![]
+            }
+        };
+        let mut forms = found(forms::of_tree(&names.tree));
         let clauses = resolved.module.definitions.iter().flat_map(|d| &d.clauses);
         for clause in clauses {
-            let clause = std::slice::from_ref(clause);
-            forms.extend(forms::of_parts(clause, false).map_err(refused)?);
+            forms.extend(found(forms::of_parts(std::slice::from_ref(clause), false)));
         }
         if !forms.is_empty() {
             self.load_forms(file, stack)?;
         }
         for def in &resolved.module.definitions {
-            let calls = self.predicate_calls(&resolved, def)?;
-            let refs = def
-                .scoped_contract_references(&calls)
-                .map_err(|e| format!("{}: {e}", file.display()))?;
-            if !refs.is_empty() {
-                resolved.contracts.insert(def.name.text.clone(), refs);
-            }
-            let mut refs = if def.has_scalar_contract() {
-                calls
-            } else {
-                vec![]
-            };
-            for alias in def.type_parts() {
-                for path in super::aliases::type_paths(alias) {
-                    if resolved.bindings.contains_key(&path[0].text)
-                        && let Some(reference) = self
-                            .resolve_reference(&resolved, &path)
-                            .map_err(|error| super::codec::with_request(error.into(), file, def))?
-                    {
-                        let target = &reference.target;
-                        let declaration = if target.module == resolved.module.file {
-                            resolved
-                                .module
-                                .definitions
-                                .iter()
-                                .find(|d| Some(&d.name.text) == target.definition.as_ref())
-                        } else {
-                            self.definition(target)
-                        };
-                        if declaration.is_none_or(|d| d.type_alias.is_none()) {
-                            return Err(super::codec::with_request(
-                                format!(
-                                    "{}: '{}' is not a type alias",
-                                    location(file, &reference.site),
-                                    reference.site.text
-                                ),
-                                file,
-                                def,
-                            ));
-                        }
-                        if def.variant.is_none() && declaration.unwrap().variant.is_none() {
-                            refs.push(reference);
-                        }
+            let mut refs = match self.header_references(&resolved, def) {
+                Ok((contracts, refs)) => {
+                    if !contracts.is_empty() {
+                        resolved.contracts.insert(def.name.text.clone(), contracts);
                     }
+                    refs
                 }
-            }
+                Err(error) => {
+                    errors.push(error);
+                    vec![]
+                }
+            };
             for path in crate::names::body_references(def, &names.lambdas) {
-                if let Some(mut reference) = self.value_reference(&resolved, &path)? {
-                    let target = &reference.target;
-                    if (if target.module == resolved.module.file {
-                        resolved
-                            .module
-                            .definitions
-                            .iter()
-                            .find(|d| Some(&d.name.text) == target.definition.as_ref())
-                    } else {
-                        self.definition(target)
-                    })
-                    .is_some_and(|d| d.type_alias.is_some() && d.codec.is_none())
-                        && self.constructor(&resolved, target).is_none()
-                    {
-                        return Err(format!(
-                            "{}: '{}' is a type alias, not a value",
-                            location(file, &reference.site),
-                            reference.site.text
-                        ));
-                    }
-                    let site = &mut reference.site;
-                    let body = def.body.iter().find(|b| b.line == site.line).unwrap();
-                    site.text = body.text[site.start - body.start..site.end - body.start].into();
-                    refs.push(reference);
+                match self.body_reference(&resolved, def, &path) {
+                    Ok(reference) => refs.extend(reference),
+                    Err(error) => errors.name(&path, error),
                 }
             }
             let parts = def.body.iter().chain(&def.clauses);
@@ -1107,6 +1112,9 @@ impl Project {
                 parts.clone().any(|part| part.line == form.site.line)
             }));
             resolved.references.insert(def.name.text.clone(), refs);
+        }
+        if !errors.is_empty() {
+            return Err(errors.finish(&text));
         }
         if let Err(cycle) = resolved.dependency_order() {
             self.admit_recursion(&mut resolved, &production, &cycle)?;
@@ -1126,6 +1134,134 @@ impl Project {
         self.validate_public_scalar_boundaries(file)?;
         stack.pop();
         Ok(())
+    }
+
+    /// The contracts of a definition, and what its header refers to.
+    fn header_references(
+        &self,
+        resolved: &Resolved,
+        def: &Definition,
+    ) -> Result<(Vec<super::ContractReference>, Vec<Reference>), String> {
+        let file = &resolved.module.file;
+        let calls = self.predicate_calls(resolved, def)?;
+        let contracts = def
+            .scoped_contract_references(&calls)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        let mut refs = if def.has_scalar_contract() {
+            calls
+        } else {
+            vec![]
+        };
+        for alias in def.type_parts() {
+            for path in super::aliases::type_paths(alias) {
+                if resolved.bindings.contains_key(&path[0].text)
+                    && let Some(reference) = self
+                        .resolve_reference(resolved, &path)
+                        .map_err(|error| super::codec::with_request(error.into(), file, def))?
+                {
+                    let declaration = self.declaration(resolved, &reference.target);
+                    if declaration.is_none_or(|d| d.type_alias.is_none()) {
+                        return Err(super::codec::with_request(
+                            format!(
+                                "{}: '{}' is not a type alias",
+                                location(file, &reference.site),
+                                reference.site.text
+                            ),
+                            file,
+                            def,
+                        ));
+                    }
+                    if def.variant.is_none() && declaration.unwrap().variant.is_none() {
+                        refs.push(reference);
+                    }
+                }
+            }
+        }
+        Ok((contracts, refs))
+    }
+
+    /// The definition of a target that can be in the file being resolved.
+    fn declaration<'a>(
+        &'a self,
+        resolved: &'a Resolved,
+        target: &Target,
+    ) -> Option<&'a Definition> {
+        if target.module != resolved.module.file {
+            return self.definition(target);
+        }
+        let mut definitions = resolved.module.definitions.iter();
+        definitions.find(|d| Some(&d.name.text) == target.definition.as_ref())
+    }
+
+    /// What a name in the body of a definition refers to.
+    fn body_reference(
+        &self,
+        resolved: &Resolved,
+        def: &Definition,
+        path: &[Fragment],
+    ) -> Result<Option<Reference>, String> {
+        let Some(mut reference) = self.value_reference(resolved, path)? else {
+            return Ok(None);
+        };
+        let target = &reference.target;
+        if self
+            .declaration(resolved, target)
+            .is_some_and(|d| d.type_alias.is_some() && d.codec.is_none())
+            && self.constructor(resolved, target).is_none()
+        {
+            return Err(format!(
+                "{}: '{}' is a type alias, not a value",
+                location(&resolved.module.file, &reference.site),
+                reference.site.text
+            ));
+        }
+        let site = &mut reference.site;
+        let body = def.body.iter().find(|b| b.line == site.line).unwrap();
+        site.text = body.text[site.start - body.start..site.end - body.start].into();
+        Ok(Some(reference))
+    }
+
+    /// Import one by one the names of an import that failed, and report each
+    /// that fails. Nothing is known about what those would bind.
+    fn import_each(
+        &mut self,
+        root: &Path,
+        file: &Path,
+        import: &Import,
+        external_test: bool,
+        stack: &mut Vec<PathBuf>,
+        errors: &mut Errors,
+    ) -> SelectionResult {
+        let mut all = SelectionResult {
+            module: None,
+            entries: vec![],
+        };
+        let names = match &import.selection {
+            Selection::Names(names) if names.len() > 1 => names,
+            _ => {
+                errors.unbound(import);
+                return all;
+            }
+        };
+        for name in names {
+            let single = Import {
+                public: import.public,
+                path: import.path.clone(),
+                selection: Selection::Names(vec![ImportedName {
+                    name: name.name.clone(),
+                    alias: name.alias.clone(),
+                }]),
+                docs: vec![],
+            };
+            match self.import(root, file, &single, external_test, stack) {
+                Ok(found) => all.entries.extend(found.entries),
+                Err(error) => {
+                    errors.push(format!("{}: {error}", location(file, &import.path[0])));
+                    errors.unbound(&single);
+                }
+            }
+        }
+        all
     }
 
     fn import(
@@ -1348,7 +1484,7 @@ impl Project {
                 .collect(),
         };
         Ok(SelectionResult {
-            module: file,
+            module: Some(file),
             entries,
         })
     }
@@ -1365,7 +1501,7 @@ fn namespace(import: &Import, module: PathBuf, upstream: Vec<AliasHop>) -> Selec
         definition: None,
     };
     SelectionResult {
-        module,
+        module: Some(module),
         entries: vec![(
             alias.unwrap_or(name).clone(),
             ImportedBinding { target, upstream },

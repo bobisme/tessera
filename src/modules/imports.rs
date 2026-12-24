@@ -41,7 +41,7 @@ fn exports() -> &'static BTreeMap<String, Vec<String>> {
 }
 
 /// The names that an import declares, except those of `(*)`.
-fn bound<'a>(
+pub(super) fn bound<'a>(
     selection: &'a Selection,
     path: &'a [Fragment],
 ) -> Box<dyn Iterator<Item = &'a Fragment> + 'a> {
@@ -171,6 +171,13 @@ pub(crate) fn add_missing(text: &str) -> Option<String> {
     }
     out.push_str(&text[copied..]);
     Some(out)
+}
+
+/// The names whose imports [`add_missing`] adds.
+pub(super) fn added(text: &str) -> BTreeSet<String> {
+    let names = add_missing(text).and_then(|_| missing(text));
+    let names = names.into_iter().flat_map(|(_, names)| names.into_values());
+    names.flatten().collect()
 }
 
 /// The line of the first declaration, or of the comments directly above it.

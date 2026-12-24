@@ -44,6 +44,14 @@ pub struct ExecutionFailure {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<Box<str>>,
     pub message: String,
+    /// More errors of the same program, each as a terminal shows it. `message`
+    /// is the first one.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub others: Box<[String]>,
+    /// What a terminal shows below the errors: how many more there are, and
+    /// whether `tessera fmt` adds missing imports.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub notes: Box<[String]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counts: Option<Box<FailureCounts>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,6 +78,17 @@ impl ExecutionFailure {
             class,
             operation: Some(operation.into()),
             ..Self::from(message.into())
+        }
+    }
+
+    /// Split a report with several errors.
+    pub fn from_report(report: &str) -> Self {
+        let (mut errors, notes) = crate::modules::errors::separate(report);
+        let first = errors.remove(0);
+        Self {
+            others: errors.into(),
+            notes: notes.into(),
+            ..Self::from(first)
         }
     }
 
@@ -140,6 +159,8 @@ impl From<String> for ExecutionFailure {
             operation: None,
             target: None,
             message,
+            others: Box::default(),
+            notes: Box::default(),
             counts: None,
             declaration: None,
             call: None,
@@ -158,6 +179,9 @@ impl From<&str> for ExecutionFailure {
 impl fmt::Display for ExecutionFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)?;
+        for other in self.others.iter().chain(&self.notes) {
+            write!(f, "\n{other}")?;
+        }
         for failure in self.cleanup() {
             write!(
                 f,

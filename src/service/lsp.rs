@@ -524,6 +524,9 @@ impl Server {
             Ok(code) => code,
             Err(e) => {
                 parse_diagnostics(&doc.source, e, &mut issues);
+                if tessera::modules::has_interface(&doc.source) && modules::path(uri).is_some() {
+                    doc.module = Some(modules::State::broken(issues.clone()));
+                }
                 self.docs.insert(uri.into(), doc);
                 return diagnostics(uri, version, issues);
             }
@@ -544,6 +547,10 @@ impl Server {
                     .collect();
                 if !syntax.is_empty() {
                     issues.extend(syntax);
+                    if tessera::modules::has_interface(&code) && modules::path(uri).is_some() {
+                        // The other errors, such as unknown names.
+                        doc.module = Some(modules::State::broken(issues.clone()));
+                    }
                     self.docs.insert(uri.into(), doc);
                     return diagnostics(uri, version, issues);
                 }
@@ -585,7 +592,17 @@ impl Server {
                     } else if issues.is_empty() {
                         match modules::unsaved(&doc.source) {
                             Ok(bindings) => doc.bindings = bindings,
-                            Err(e) => parse_diagnostics(&doc.source, e, &mut issues),
+                            Err(errors) => {
+                                for error in errors {
+                                    parse_diagnostics(&doc.source, error, &mut issues);
+                                }
+                                let mut seen = vec![];
+                                issues.retain(|issue| {
+                                    let new = !seen.contains(issue);
+                                    seen.push(issue.clone());
+                                    new
+                                });
+                            }
                         }
                     }
                 }

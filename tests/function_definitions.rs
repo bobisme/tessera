@@ -47,11 +47,12 @@ scaled ←
 again ← double
 typed : Int → Int ← x ↦ x - 1
 less : Int × Int → Int ← (a, b) ↦ a - b
-share ← x ↦ quotient(60, x)
+share ← quotient(60)
 total ← sum
+doubles ← map(double)
 
 main(n: Int) → (Int, Int, Seq Int, Int, (Int, Int), Int, Int) ←
-  many ← map(double, [n, 4])
+  many ← doubles([n, 4])
   digits ← fold(both, 0, [1, 2, n])
   one ← n → inc → double → scaled
   (double(n), one, many, digits, swap((n, share(n))), again(typed(n)) + less(9, n), total(map(inc, many)))
@@ -101,6 +102,84 @@ fn they_can_be_called_and_passed_on() {
         assert!(ok, "{source}\n{text}");
         assert_eq!(text.trim(), format!("⟨result: {expected}⟩"), "{source}");
     }
+}
+
+/// Built-in functions with syntax of their own can wait for arguments too
+/// (bn-sx1vw).
+#[test]
+fn built_in_functions_can_miss_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
+    for (body, input, result, value, expected) in [
+        ("map(double)", "Seq Int", "Seq Int", "[1, 2]", "[2, 4]"),
+        (
+            "map(map(double))",
+            "Seq (Seq Int)",
+            "Seq (Seq Int)",
+            "[[1], [2]]",
+            "[[2], [4]]",
+        ),
+        (
+            "map(Some)",
+            "Seq Int",
+            "Seq (Option Int)",
+            "[1]",
+            "[Some(1)]",
+        ),
+        ("parMap(double)", "Seq Int", "Seq Int", "[1]", "[2]"),
+        ("filter(x ↦ x > 1)", "Seq Int", "Seq Int", "[1, 2]", "[2]"),
+        ("quotient(100)", "Int", "Int", "7", "14"),
+        ("getOr(Some(3))", "Int", "Int", "4", "3"),
+        ("where(false, 3)", "Int", "Int", "5", "5"),
+        (
+            "tryFold((s, x) ↦ if x > 2 then Err(x) else Ok(s + x), 0)",
+            "Seq Int",
+            "Result Int Int",
+            "[1, 2]",
+            "Ok(3)",
+        ),
+    ] {
+        let double = "double(x: Int) → Int ← x × 2\n";
+        write("in", &format!("[{value}]"));
+        for program in [
+            format!("{double}f ← {body}\nmain(x: {input}) → {result} ← f(x)\n"),
+            format!("{double}main(x: {input}) → {result} ←\n  f ← {body}\n  x → f\n"),
+            format!("{double}main : {input} → {result} ← {body}\n"),
+        ] {
+            write("p.tes", &program);
+            let (ok, text) = tessera(dir.path(), &["run", "p.tes", "in"]);
+            assert!(ok, "{program}\n{text}");
+            assert_eq!(text.trim(), format!("⟨result: {expected}⟩"), "{program}");
+        }
+    }
+    for (body, message) in [
+        (
+            "map(x ↦ x + \"a\")",
+            "p.tes:line 1: add needs numbers, got Int and String\n  called from p.tes:line 2",
+        ),
+        (
+            "map((a, b) ↦ a)",
+            "p.tes:line 1: expected a callback accepting 1 arguments",
+        ),
+    ] {
+        let source = format!("f ← {body}\nmain(x: Seq Int) → Seq Int ← f(x)\n");
+        let (ok, text) = run(&source, "[[1]]");
+        assert!(!ok && text.contains(message), "{source}\n{text}");
+    }
+    let source = "double(x: Int) → Int ← x × 2
+pub half ← quotient(100)
+twice ← map(double)
+
+test \"calls\"
+  assert half(7) = 14
+  assert twice([1]) = [2]
+  assert map(double)([1]) = [2]
+
+test twice
+  [1, 2] ⇒ [2, 4]
+";
+    let (ok, text) = on(&["test", "p.tes"], source, "");
+    assert!(ok && text.contains("2 passed; 0 failed"), "{text}");
 }
 
 #[test]

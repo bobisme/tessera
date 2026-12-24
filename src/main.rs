@@ -3,6 +3,7 @@ mod assurance_cli;
 mod bench_cli;
 mod bench_stats;
 mod case_cli;
+mod checking;
 mod ci_evidence;
 mod context_cli;
 mod coverage_cli;
@@ -98,237 +99,7 @@ fn check_sources(
         Project::load_edition(file, requested)?
     };
     report_warnings(&project);
-    check_project(&project, require_entry, check, |note| println!("{note}"))
-}
-
-fn check_project(
-    project: &tessera::modules::Project,
-    require_entry: bool,
-    check: &mut CheckedProgram,
-    mut note: impl FnMut(&str),
-) -> Result<(), String> {
-    let mut incomplete = vec![];
-    let mut checked_entry = false;
-    let mut call_sites = tessera::modules::CallSites::default();
-    for (source, resolved) in project.check_order() {
-        warn_confusables(source, &resolved.confusables);
-        let defs = &resolved.module.definitions;
-        let entry = defs.iter().find(|d| d.name.text == "main").or_else(|| {
-            if project.workspace.packages[&project.workspace.root]
-                .version
-                .is_none()
-            {
-                defs.iter().rfind(|d| !d.is_type_declaration())
-            } else {
-                None
-            }
-        });
-        for def in defs {
-            let label = format!("{}:{}", source.display(), def.name.text);
-            let selected =
-                source == &project.workspace.entry && entry.is_some_and(|d| d.name == def.name);
-            if def.is_type_declaration() {
-                project.expanded_alias(source, def)?;
-                continue;
-            }
-            if !selected && !def.is_hole() && project.check_symbolic_helper(source, def)? {
-                note(&format!(
-                    "{label}: symbolic signature checked; body checked at call sites"
-                ));
-                continue;
-            }
-            if !def.is_hole() && !project.provider_helper(source, def)? {
-                match project.check_function_helper(source, def, &mut call_sites) {
-                    Ok(None) => {}
-                    Ok(Some(checked)) => {
-                        note(&format!("{label}: {checked}"));
-                        continue;
-                    }
-                    Err(error) => {
-                        incomplete.push(format!("{label}: {error}"));
-                        continue;
-                    }
-                }
-            }
-            if !selected && !def.is_hole() && project.is_row_template(source, def) {
-                note(&format!("{label}: record rows checked at call sites"));
-                continue;
-            }
-            // A file without `main` falls back to its last definition, which
-            // may be a library helper rather than a runnable entry.
-            if (!selected || def.name.text != "main") && project.provider_helper(source, def)? {
-                note(&format!(
-                    "{label}: provider-backed helper checked at call sites"
-                ));
-                continue;
-            }
-            if !selected && !def.is_hole() && project.uses_contextual_origins(source, def) {
-                note(&format!(
-                    "{label}: scoped origin helper checked at call sites"
-                ));
-                continue;
-            }
-            if !selected
-                && project
-                    .with_expanded_signature(source, def)?
-                    .product_input()?
-                && !def.is_hole()
-            {
-                note(&format!(
-                    "{label}: structural parameter types checked at call sites"
-                ));
-                continue;
-            }
-            if def.is_hole() {
-                if def.spec.is_some() {
-                    match def
-                        .header()
-                        .and_then(|header| tessera::specification(&header))
-                    {
-                        Ok(verdict) => {
-                            note(&format!(
-                                "{label}: specification {verdict:?}; implementation missing"
-                            ));
-                        }
-                        Err(e) => incomplete.push(format!("{label}: unchecked specification: {e}")),
-                    }
-                }
-                incomplete.push(format!("{label}: unresolved hole"));
-                continue;
-            }
-            let target = tessera::modules::Target {
-                module: source.clone(),
-                definition: Some(def.name.text.clone()),
-            };
-            let holes: Vec<_> = project
-                .reachable(&target)
-                .iter()
-                .filter_map(|t| {
-                    let d = project.definition(t)?;
-                    (d.is_hole() && !project.has_host_provider(t))
-                        .then(|| format!("{}:{}", t.module.display(), d.name.text))
-                })
-                .collect();
-            if !holes.is_empty() {
-                incomplete.push(format!(
-                    "{label}: conditional on {}; body unchecked",
-                    holes.join(", ")
-                ));
-                continue;
-            }
-            // A selected definition other than `main` is only the last one in
-            // the file, which may be a helper too.
-            if (!selected || !require_entry && def.arguments().is_some_and(|count| count != 1))
-                && call_sites.defer(project, source, def)
-            {
-                continue;
-            }
-            let linked = project.link_definition(source, def)?;
-            if let Some(plan) = linked.ordered_plan()? {
-                for lint in plan.lints() {
-                    eprintln!("{}", linked.diagnostic(lint.replacen(":", ": warning:", 1)));
-                }
-                if selected && require_entry {
-                    return Err(format!(
-                        "{label}: sample or comparison checking requires an explicit host provider"
-                    ));
-                }
-                note(&format!(
-                    "{label}: type checked; no proof for provider-backed graph"
-                ));
-                call_sites.checked(&linked, tessera::modules::Checked::Ordered(&plan));
-                continue;
-            }
-            if linked.requires_linked_scalars()
-                || !tessera::report_header(&linked.source)
-                    && tessera::composite::Program::uses_extensions(&linked.source)
-            {
-                let program = linked
-                    .composite_program_with_failure()
-                    .map_err(|e| format!("{label}: {}", linked.execution_failure(e)))?;
-                for lint in program.scalar_lints() {
-                    eprintln!("{}", linked.diagnostic(lint.replacen(":", ": warning:", 1)));
-                }
-                if selected && require_entry {
-                    return Err(format!(
-                        "{label}: sample or comparison checking is unsupported for composite graphs"
-                    ));
-                }
-                note(&format!(
-                    "{label}: type checked; no proof for composite graph"
-                ));
-                call_sites.checked(&linked, tessera::modules::Checked::Composite(&program));
-                continue;
-            }
-            let graph = tessera::parse(&linked.source)
-                .map_err(|e| format!("{label}: {}", linked.diagnostic(e)))?;
-            call_sites.checked(&linked, tessera::modules::Checked::Vector(&graph));
-            // Only the checked package's own definitions; dependencies are
-            // their authors' to declare.
-            let own = &project.workspace.packages[&project.workspace.root];
-            if def.public
-                && source.starts_with(&own.source)
-                && let Ok(text) = std::fs::read_to_string(source)
-            {
-                let found = tessera::lint::checked_hidden_preconditions(
-                    project, source, &text, def, &graph,
-                );
-                for hidden in found {
-                    eprintln!(
-                        "{}:{}:{}: {}: {}",
-                        source.display(),
-                        def.name.line + 1,
-                        def.name.start + 1,
-                        if hidden.declarable { "warning" } else { "note" },
-                        tessera::lint::message(&def.name.text, &hidden)
-                    );
-                }
-            }
-            checked_entry |= selected;
-            check(
-                &label,
-                graph,
-                selected,
-                project.verification_id(&target)?,
-                resolved.module.edition,
-                &|report| linked.original_lines(source, report),
-            );
-        }
-    }
-    for (source, _) in project.check_order() {
-        for found in project.check_scalar_contracts(source) {
-            let (file, name, message) = (source.display(), &found.definition, found.message());
-            if found.failed() {
-                incomplete.push(format!("{file}:{}: {name}: {message}", found.line));
-            } else {
-                note(&format!("{file}:{name}: {message}"));
-            }
-        }
-    }
-    for helper in call_sites.finish() {
-        use tessera::modules::{HelperOutcome, unchecked_helper};
-        let file = helper.target.module.display();
-        let name = helper.target.definition.as_deref().unwrap_or_default();
-        match &helper.outcome {
-            HelperOutcome::Checked => note(&format!("{file}:{name}: checked at call sites")),
-            HelperOutcome::Unchecked => eprintln!(
-                "{file}:{}: warning: {}",
-                helper.line,
-                unchecked_helper(&helper)
-            ),
-            HelperOutcome::Failed(error) => incomplete.push(format!("{file}:{name}: {error}")),
-        }
-    }
-    if !incomplete.is_empty() {
-        return Err(incomplete.join("\n"));
-    }
-    if require_entry && !checked_entry {
-        return Err(format!(
-            "{}: no checkable entry for requested operation",
-            project.workspace.entry.display()
-        ));
-    }
-    Ok(())
+    checking::check_project(&project, require_entry, check, |note| println!("{note}"))
 }
 
 fn warn_confusables(file: &std::path::Path, warnings: &[(tessera::names::Span, String)]) {
@@ -1973,6 +1744,7 @@ fn execute(
         grants,
         no_data_opt != 0,
     )
+    .map_err(|failure| all_errors(path, only.as_deref(), requested, failure))
 }
 
 fn report_warnings(project: &tessera::modules::Project) {
@@ -2009,11 +1781,47 @@ fn program_source(
             return Ok(tessera::modules::Linked::standalone(file, source));
         }
     }
-    let project = tessera::modules::Project::load_edition(path, requested)?;
+    let project = tessera::modules::Project::load_edition(path, requested)
+        .map_err(|report| tessera::ExecutionFailure::from_report(&report))?;
     if !json_failure {
         report_warnings(&project);
     }
-    project.link_entry_with_failure(only, file.is_dir() || file.ends_with("tessera.toml"))
+    project
+        .link_entry_with_failure(only, file.is_dir() || file.ends_with("tessera.toml"))
+        .map_err(|failure| with_others(&project, only, failure))
+}
+
+/// Add the errors of the other definitions that the entry uses.
+fn with_others(
+    project: &tessera::modules::Project,
+    only: Option<&str>,
+    mut failure: tessera::ExecutionFailure,
+) -> tessera::ExecutionFailure {
+    if failure.class == tessera::FailureClass::Diagnostic
+        && failure.others.is_empty()
+        && let Some(entry) = project.entry_definition(only)
+    {
+        let all = checking::all_of_run(project, entry, failure.message.clone());
+        let all = tessera::ExecutionFailure::from_report(&all);
+        (failure.others, failure.notes) = (all.others, all.notes);
+    }
+    failure
+}
+
+/// The same for a failure after linking, which no longer has the project.
+fn all_errors(
+    path: &str,
+    only: Option<&str>,
+    requested: Option<&str>,
+    failure: tessera::ExecutionFailure,
+) -> tessera::ExecutionFailure {
+    if failure.class != tessera::FailureClass::Diagnostic || !failure.others.is_empty() {
+        return failure;
+    }
+    match tessera::modules::Project::load_edition(path, requested) {
+        Ok(project) => with_others(&project, only, failure),
+        Err(_) => failure,
+    }
 }
 
 #[derive(Default)]

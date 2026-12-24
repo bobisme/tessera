@@ -16,6 +16,7 @@ pub mod context;
 pub mod doc_tests;
 mod edit;
 mod effects;
+pub mod errors;
 pub(crate) mod forms;
 mod git;
 pub(crate) mod imports;

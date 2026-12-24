@@ -477,6 +477,27 @@ cargo run -- check examples/day1-glyph.tes --against examples/day1.tes
 
 `check` infers output properties and lists conditions that remain for execution, such as having three distinct keys or avoiding integer overflow. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
 
+### Several errors at once
+
+`run`, `check` and `build` report all errors that do not follow from each other,
+at most 20, and the editor marks the same ones:
+
+```text
+p.tes:2:23: unknown name 'gone'
+p.tes:2:33: unknown name 'modulo'; import it with 'use std.math (modulo)'
+p.tes:3:40: unknown name 'range'; import it with 'use std.seq (range)'
+`tessera fmt` adds the missing imports
+```
+
+The first line is the error that stopped the run. The others follow in source
+order. Syntax errors, broken imports and unknown names come together. Once
+there are none, each definition can report one type error, or one syntax error
+inside its body. `run` and `build` only report the definitions they use. A
+definition that uses a broken one adds no error of its own.
+
+With `--json`, `message` is the first error, `others` lists the rest, and `notes`
+has the closing lines. A single error has neither `others` nor `notes`.
+
 ### Helpers without a signature
 
 A helper such as `twice(f, x) ← f(f(x))` has no parameter types of its own. Each
@@ -1353,9 +1374,11 @@ called, passed on and exported like any other function:
 ```tessera
 double ← x ↦ x × 2
 inc ← add(1)
+doubleAll ← map(double)
 ```
 
-Here `double(3)` is 6, and `inc(3)` is `add(1, 3)`. If the function calls itself,
+Here `double(3)` is 6, `inc(3)` is `add(1, 3)`, and `doubleAll(xs)` is
+`map(double, xs)`. If the function calls itself,
 name its parameters instead: `fact(n: Int) → Int ← …`.
 
 Tessera evaluates a constant where it is used, each time. If it fails, as in

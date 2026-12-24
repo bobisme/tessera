@@ -13,13 +13,24 @@ pub(super) struct State {
     base: Vec<Value>,
     published: Vec<Value>,
     dependencies: Option<BTreeSet<PathBuf>>,
+    /// Whether `base` has syntax errors.
+    broken: bool,
 }
 impl State {
+    /// The state of a file whose syntax errors are known.
+    pub(super) fn broken(base: Vec<Value>) -> Self {
+        Self {
+            broken: true,
+            ..Self::new(base)
+        }
+    }
+
     pub(super) fn new(base: Vec<Value>) -> Self {
         Self {
             published: base.clone(),
             base,
             dependencies: None,
+            broken: false,
         }
     }
 }
@@ -79,14 +90,18 @@ fn types(
 
 /// Types in a typed array program that has no file yet, or its error.
 /// Package analysis needs a file; other unsaved modules are left alone.
-pub(super) fn unsaved(source: &str) -> Result<Vec<(String, usize, String)>, String> {
-    let authored = |e: String| {
+pub(super) fn unsaved(source: &str) -> Result<Vec<(String, usize, String)>, Vec<String>> {
+    let one = |e: String| {
         let e = e.replace("restricted.tes:", "");
         if e.starts_with(|c: char| c.is_ascii_digit()) {
             format!("line {e}")
         } else {
             e
         }
+    };
+    let authored = |report: String| -> Vec<String> {
+        let errors = tessera::modules::errors::separate(&report).0;
+        errors.into_iter().map(one).collect()
     };
     let module = tessera::modules::parse("restricted.tes", source).map_err(authored)?;
     if module.imports.iter().any(|i| i.path[0].text != "std")
@@ -102,10 +117,11 @@ pub(super) fn unsaved(source: &str) -> Result<Vec<(String, usize, String)>, Stri
     for found in project.check_scalar_contracts(&entry) {
         if found.failed() {
             let (line, name) = (found.line, &found.definition);
-            return Err(format!("line {line}: {name}: {}", found.message()));
+            return Err(vec![format!("line {line}: {name}: {}", found.message())]);
         }
     }
-    let linked = project.link().map_err(authored)?;
+    let all = |first| authored(crate::checking::all_of_file(&project, &entry, first));
+    let linked = project.link().map_err(all)?;
     if linked.requires_linked_scalars()
         || !tessera::composite::Program::uses_extensions(&linked.source)
     {
@@ -113,7 +129,7 @@ pub(super) fn unsaved(source: &str) -> Result<Vec<(String, usize, String)>, Stri
     }
     linked
         .composite_program()
-        .map_err(|e| authored(linked.diagnostic(e)))?;
+        .map_err(|e| all(linked.diagnostic(e)))?;
     Ok(types(&linked, &entry, def))
 }
 
@@ -285,92 +301,95 @@ impl Server {
                 };
                 use tessera::modules::Checked;
                 let mut call_sites = tessera::modules::CallSites::default();
-                for def in definitions {
-                    if def.is_hole() || def.is_type_declaration() {
-                        continue;
-                    }
-                    if def.name.text != "main" && project.check_symbolic_helper(&entry, def)? {
-                        continue;
-                    }
-                    if def.name.text != "main" && project.provider_helper(&entry, def)? {
-                        continue;
-                    }
-                    if project
-                        .check_function_helper(&entry, def, &mut call_sites)?
-                        .is_some()
-                    {
-                        continue;
-                    }
-                    if !selected.is_some_and(|entry| entry.name == def.name)
-                        && (project.is_row_template(&entry, def)
-                            || project.uses_contextual_origins(&entry, def))
-                    {
-                        continue;
-                    }
-                    if (!selected.is_some_and(|entry| entry.name == def.name)
-                        || def.arguments().is_some_and(|count| count != 1))
-                        && call_sites.defer(&project, &entry, def)
-                    {
-                        continue;
-                    }
-                    let linked = project.link_definition(&entry, def)?;
-                    if let Some(plan) = linked.ordered_plan()? {
-                        call_sites.checked(&linked, Checked::Ordered(&plan));
-                        continue;
-                    }
-                    if linked.requires_linked_scalars()
-                        || !tessera::report_header(&linked.source)
-                            && tessera::composite::Program::uses_extensions(&linked.source)
-                    {
-                        let program = linked
-                            .composite_program()
-                            .map_err(|e| linked.diagnostic(e))?;
-                        call_sites.checked(&linked, Checked::Composite(&program));
-                    } else {
-                        let graph =
-                            tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
-                        let name = tessera::names::Span {
-                            line: def.name.line,
-                            start: def.name.start,
-                            end: def.name.end,
-                        };
-                        call_sites.checked(&linked, Checked::Vector(&graph));
-                        for found in tessera::lint::checked_hidden_preconditions(
-                            &project, &entry, &text, def, &graph,
-                        ) {
-                            hidden.push((name, found));
+                let check = || {
+                    for def in definitions {
+                        if def.is_hole() || def.is_type_declaration() {
+                            continue;
                         }
-                    }
-                    // Report on this file's own lines, not on imported helpers.
-                    for found in types(&linked, &entry, def) {
-                        if !bindings.contains(&found) {
-                            bindings.push(found);
+                        if def.name.text != "main" && project.check_symbolic_helper(&entry, def)? {
+                            continue;
                         }
-                    }
-                    for (line, what) in linked.failure_sites_at_calls().unwrap_or_default() {
-                        if let Some((file, original)) = linked.origin(line)
-                            && file == entry
-                            && let Some(at) = original.checked_sub(1)
-                            && !sites.contains(&(at, what.clone()))
+                        if def.name.text != "main" && project.provider_helper(&entry, def)? {
+                            continue;
+                        }
+                        if project
+                            .check_function_helper(&entry, def, &mut call_sites)?
+                            .is_some()
                         {
-                            sites.push((at, what));
+                            continue;
+                        }
+                        if !selected.is_some_and(|entry| entry.name == def.name)
+                            && (project.is_row_template(&entry, def)
+                                || project.uses_contextual_origins(&entry, def))
+                        {
+                            continue;
+                        }
+                        if (!selected.is_some_and(|entry| entry.name == def.name)
+                            || def.arguments().is_some_and(|count| count != 1))
+                            && call_sites.defer(&project, &entry, def)
+                        {
+                            continue;
+                        }
+                        let linked = project.link_definition(&entry, def)?;
+                        if let Some(plan) = linked.ordered_plan()? {
+                            call_sites.checked(&linked, Checked::Ordered(&plan));
+                            continue;
+                        }
+                        if linked.requires_linked_scalars()
+                            || !tessera::report_header(&linked.source)
+                                && tessera::composite::Program::uses_extensions(&linked.source)
+                        {
+                            let program = linked
+                                .composite_program()
+                                .map_err(|e| linked.diagnostic(e))?;
+                            call_sites.checked(&linked, Checked::Composite(&program));
+                        } else {
+                            let graph =
+                                tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+                            let name = tessera::names::Span {
+                                line: def.name.line,
+                                start: def.name.start,
+                                end: def.name.end,
+                            };
+                            call_sites.checked(&linked, Checked::Vector(&graph));
+                            for found in tessera::lint::checked_hidden_preconditions(
+                                &project, &entry, &text, def, &graph,
+                            ) {
+                                hidden.push((name, found));
+                            }
+                        }
+                        // Report on this file's own lines, not on imported helpers.
+                        for found in types(&linked, &entry, def) {
+                            if !bindings.contains(&found) {
+                                bindings.push(found);
+                            }
+                        }
+                        for (line, what) in linked.failure_sites_at_calls().unwrap_or_default() {
+                            if let Some((file, original)) = linked.origin(line)
+                                && file == entry
+                                && let Some(at) = original.checked_sub(1)
+                                && !sites.contains(&(at, what.clone()))
+                            {
+                                sites.push((at, what));
+                            }
                         }
                     }
-                }
-                if !definitions.is_empty() {
-                    contracts = project.check_scalar_contracts(&entry);
-                }
-                for helper in call_sites.finish() {
-                    use tessera::modules::{HelperOutcome, unchecked_helper};
-                    match helper.outcome {
-                        HelperOutcome::Checked => {}
-                        HelperOutcome::Unchecked => {
-                            unchecked.push((helper.line, unchecked_helper(&helper)));
-                        }
-                        HelperOutcome::Failed(error) => return Err(error),
+                    if !definitions.is_empty() {
+                        contracts = project.check_scalar_contracts(&entry);
                     }
-                }
-                Ok(())
+                    for helper in call_sites.finish() {
+                        use tessera::modules::{HelperOutcome, unchecked_helper};
+                        match helper.outcome {
+                            HelperOutcome::Checked => {}
+                            HelperOutcome::Unchecked => {
+                                unchecked.push((helper.line, unchecked_helper(&helper)));
+                            }
+                            HelperOutcome::Failed(error) => return Err(error),
+                        }
+                    }
+                    Ok(())
+                };
+                check().map_err(|first| crate::checking::all_of_file(&project, &entry, first))
             });
             let doc = self.docs.get_mut(&uri).unwrap();
             doc.failures = if result.is_ok() { sites } else { vec![] };
@@ -396,7 +415,11 @@ impl Server {
                     issues.push(issue(&doc.source, text, severity));
                 }
             }
-            if let Err(message) = result {
+            // An editor marks each error, so the count and the hint are left out.
+            let errors = result
+                .err()
+                .map(|report| tessera::modules::errors::separate(&report).0);
+            for message in errors.into_iter().flatten() {
                 let location = message
                     .strip_prefix(&format!("{}:", entry.display()))
                     .unwrap_or("");
@@ -406,6 +429,14 @@ impl Server {
                     .next()
                     .and_then(|n| n.parse::<usize>().ok())
                     .unwrap_or(1);
+                // The syntax tree can give the same error a line earlier.
+                let known = |issue: &Value| {
+                    let at = issue["range"]["start"]["line"].as_u64().unwrap_or(0) as usize;
+                    issue["severity"] == 1 && (at..=at + 2).contains(&line)
+                };
+                if state.broken && message.contains(" (edition ") && state.base.iter().any(known) {
+                    continue;
+                }
                 issues.push(issue(&doc.source, format!("line {line}: {message}"), 1));
             }
             if state.published != issues {
