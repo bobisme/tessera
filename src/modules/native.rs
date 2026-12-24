@@ -533,7 +533,7 @@ fn source_indent_has_tab(source: &str, token: &Token) -> bool {
 /// same identity; interpolated and multiline literals are not labels.
 fn label(source: &str, token: &Token) -> Option<String> {
     let spelling = text(source, token);
-    if !spelling.starts_with('"') || spelling.starts_with("\"\"\"") {
+    if !crate::source::fixed_text(spelling) || spelling.starts_with("\"\"\"") {
         return None;
     }
     match crate::source::lower_text(source, token).ok()? {

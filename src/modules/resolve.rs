@@ -95,6 +95,9 @@ fn shadowing(symbols: &[crate::names::Symbol]) -> Vec<Warning> {
 pub struct Reference {
     pub site: Fragment,
     pub target: Target,
+    /// Whether the target is a value and not a function.
+    #[serde(skip)]
+    pub(super) constant: bool,
     /// How to write a range or a list with `..xs` as a call of the target.
     /// Otherwise the name of the target replaces the site.
     #[serde(skip)]
@@ -637,6 +640,10 @@ impl Project {
                             location(&file, &test.header)
                         ));
                     }
+                    if let Some(value) = reference.as_ref().filter(|r| r.constant) {
+                        let at = location(&file, &value.site);
+                        return Err(super::constants::called_value(&at, &value.site.text));
+                    }
                     let target = reference.map(|r| r.target);
                     for row in &test.rows {
                         let mut refs = vec![];
@@ -783,8 +790,12 @@ impl Project {
         crate::names::test_references(body)
             .iter()
             .filter_map(|path| self.value_reference(&self.files[file], path).transpose())
-            .collect::<Result<_, _>>()
-            .map_err(Into::into)
+            .map(|reference| {
+                let reference = reference?;
+                super::constants::refuse_call(file, &reference, body)?;
+                Ok(reference)
+            })
+            .collect()
     }
 
     /// The ranges and lists with `..xs` in a test, with their definitions loaded.
@@ -875,6 +886,7 @@ impl Project {
         Ok(Some(Reference {
             site,
             target: target.clone(),
+            constant: self.definition(&target).is_some_and(|d| d.constant),
             edits: vec![],
         }))
     }
@@ -1101,6 +1113,7 @@ impl Project {
         }
         resolved.effects =
             self.infer_effects(&resolved, names.tree, resolved.dependency_order()?)?;
+        self.mark_constants(&mut resolved)?;
         if let Some(sources) = &mut self.loaded_sources {
             sources.insert(file.to_owned(), text);
         }

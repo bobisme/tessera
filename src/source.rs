@@ -3,7 +3,8 @@
 //! [`scan`] splits UTF-8 text into tokens with exact byte spans. It knows
 //! every lexical form in the language design (notes/language/foundations.md):
 //! names, decimal and hexadecimal numbers with underscores between digits,
-//! `"…"` strings with escapes, `f"…"` interpolated strings, `"""` blocks,
+//! `"…"` strings with escapes, `r"…"` strings without them, `f"…"`
+//! interpolated strings, `"""` blocks,
 //! `'λ'` runes, longest-first symbols, `#` comments and `##` documentation.
 //! A `#` inside a literal is part of the literal. Lexical problems are
 //! collected rather than fatal, so an editor can still show the rest of the
@@ -34,7 +35,7 @@ pub enum Kind {
     /// The reserved bare `_`, distinct from identifiers such as `_xs`.
     Wildcard,
     Number,
-    /// `"…"`, `f"…"` or a `"""` block.
+    /// `"…"`, `r"…"`, `f"…"` or a `"""` block.
     Text,
     Rune,
     Symbol,
@@ -121,6 +122,11 @@ pub fn identifier(text: &str) -> bool {
     !text.is_empty() && text != "_" && name_len(text) == text.len() && is_nfc(text)
 }
 
+/// Whether a token is a string literal with fixed text. An f-string is not.
+pub(crate) fn fixed_text(token: &str) -> bool {
+    token.starts_with('"') || token.starts_with("r\"")
+}
+
 /// Byte ranges of the expressions inside the token `f"…"`.
 pub(crate) fn interpolations(text: &str) -> impl Iterator<Item = Range<usize>> {
     let parts = match text.strip_prefix("f\"").and_then(|s| s.strip_suffix('"')) {
@@ -187,6 +193,10 @@ pub(crate) fn inline_interpolations(source: &str, tokens: Vec<Token>) -> Vec<Tok
     }
     out
 }
+
+/// Why the text after a raw string is not part of it.
+const RAW_QUOTE: &str = "a raw string ends at its first '\"' and cannot contain one; \
+     write text with a quote as \"…\", with \\\" for the quote and \\\\ for a backslash";
 
 struct Scanner<'a> {
     text: &'a str,
@@ -320,8 +330,40 @@ impl Scanner<'_> {
                 _ => {}
             }
         }
-        self.problem(start, unclosed);
+        let before = self.out.tokens.iter().rev();
+        let after_raw = before
+            .take_while(|token| token.line == line)
+            .any(|token| self.text[token.span.clone()].starts_with("r\""));
+        if kind == Kind::Text && after_raw {
+            self.problem(start, format!("{unclosed}; {RAW_QUOTE}"));
+        } else {
+            self.problem(start, unclosed);
+        }
         self.push(kind, start, line, column);
+    }
+
+    /// `r"…"` after its opening quote: every character up to the next quote.
+    fn raw(&mut self, start: usize, line: usize, column: usize) {
+        let end = self.line_end();
+        let Some(length) = self.text[self.at..end].find('"') else {
+            self.problem(start, "unterminated string");
+            while self.at < end {
+                self.bump();
+            }
+            return self.push(Kind::Text, start, line, column);
+        };
+        let close = self.at + length;
+        while self.at <= close {
+            self.bump();
+        }
+        // No program has these directly after a string.
+        if self
+            .peek()
+            .is_some_and(|c| name_part(c) || matches!(c, '"' | '\'' | '\\' | '('))
+        {
+            self.problem(close, RAW_QUOTE);
+        }
+        self.push(Kind::Text, start, line, column);
     }
 
     /// A `"""` block: the opener ends its line and the closer stands alone.
@@ -459,6 +501,11 @@ impl Scanner<'_> {
                     self.bump();
                     self.bump();
                     self.quoted('"', start, line, column);
+                }
+                'r' if self.peek2() == Some('"') => {
+                    self.bump();
+                    self.bump();
+                    self.raw(start, line, column);
                 }
                 '\'' => {
                     self.bump();
@@ -672,6 +719,11 @@ pub fn split(source: &str) -> Result<Source, String> {
     }
     let text = |t: &Token| &source[t.span.clone()];
 
+    let title = |quoted: &str| {
+        let raw = quoted.strip_prefix('r').filter(|_| fixed_text(quoted));
+        raw.unwrap_or(quoted).trim_matches('"').to_owned()
+    };
+
     let mut docs = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -736,11 +788,10 @@ pub fn split(source: &str) -> Result<Source, String> {
                 .collect::<String>(),
             Some("type") => words.get(after_pub + 1).copied().unwrap_or("").into(),
             Some("bench") if tokens.get(1).is_some_and(|t| t.kind == Kind::Text) => {
-                text(tokens[1]).trim_matches('"').into()
+                title(text(tokens[1]))
             }
             Some("test" | "property") => {
-                let title = tokens.get(after_pub + 1).ok_or_else(detached)?;
-                text(title).trim_matches('"').into()
+                title(text(tokens.get(after_pub + 1).ok_or_else(detached)?))
             }
             Some(w) if tokens[after_pub].kind == Kind::Name => w.into(),
             _ => return Err(detached()),

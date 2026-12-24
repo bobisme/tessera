@@ -36,9 +36,7 @@ impl Operand {
         match self {
             Self::Slot(slot) => Ok(slot),
             Self::Product(_) => Err(format!("line {line}: operation does not accept a product")),
-            Self::Function(_) => Err(format!(
-                "line {line}: expected data, got a function with missing arguments"
-            )),
+            Self::Function(index) => Err(format!("line {line}: {GOT_FUNCTION}{index}")),
             Self::TakeCount(_) => unreachable!("take count is consumed by its primitive"),
             Self::ReadOnly => Err(format!("line {line}: ReadOnly is a withFile mode")),
             Self::FileLoan(_) => Err(resources::borrow_escape(line)),
@@ -46,11 +44,24 @@ impl Operand {
     }
 }
 
+/// [`Operand::slot`] cannot name the function, so it gives its index after this
+/// text, and [`Parser::name_function`] writes the message.
+const GOT_FUNCTION: &str = "expected data, got function #";
+
+/// Why a function without parameters cannot stand where data is needed.
+pub(crate) fn uncalled(name: &str) -> String {
+    format!("'{name}' is a function; write '{name}()' to call it")
+}
+
 struct Definition<'a> {
     body: usize,
-    parameters: Option<Vec<&'a str>>,
+    parameters: Option<Vec<Parameter<'a>>>,
     contracts: std::ops::Range<usize>,
 }
+
+/// The first token of a parameter and its index. One that starts with `(`
+/// takes a tuple apart.
+type Parameter<'a> = (&'a str, usize);
 
 type Actual = (Operand, SourceSpan);
 
@@ -1202,7 +1213,8 @@ impl<'a> Parser<'a> {
             && next.is_none_or(|&(next, _)| !matches!(next, ":" | "←"))
             && (identifier(word)
                 || word.starts_with(|c: char| c.is_ascii_digit())
-                || word.starts_with(['"', '\''])
+                || word.starts_with('\'')
+                || source::fixed_text(word)
                 || matches!(word, "⟨" | "[" | "∑")
                 || signed_literal)
     }
@@ -1521,6 +1533,7 @@ impl<'a> Parser<'a> {
     fn checked_program(&mut self) -> Result<(), String> {
         // `?` leaves the failing helper's frame in place.
         self.program().map_err(|message| {
+            let message = self.name_function(message);
             let line = message
                 .strip_prefix("line ")
                 .and_then(|rest| rest.split_once(':'))
@@ -1534,6 +1547,25 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn name_function(&self, message: String) -> String {
+        let Some((line, index)) = message.split_once(GOT_FUNCTION) else {
+            return message;
+        };
+        let digits = index.bytes().take_while(u8::is_ascii_digit).count();
+        let (index, rest) = index.split_at(digits);
+        let function = index
+            .parse()
+            .ok()
+            .and_then(|i: usize| self.functions.get(i));
+        match function {
+            Some(function) if self.callee_arity(function.callee) == 0 => {
+                let name = Self::callee_name(function.callee);
+                format!("line {}: {}{rest}", function.site.line, uncalled(name))
+            }
+            _ => format!("{line}expected data, got a function with missing arguments{rest}"),
+        }
+    }
+
     /// Lines of the calls being expanded, innermost first.
     fn call_lines(&self) -> Vec<usize> {
         let calls = self.active.get(1..).unwrap_or_default();
@@ -1542,7 +1574,7 @@ impl<'a> Parser<'a> {
 
     fn missing_arguments(name: &str, arity: usize, supplied: usize, line: usize) -> String {
         if arity == 0 {
-            format!("line {line}: {name} is nullary; call {name}() explicitly")
+            format!("line {line}: {}", uncalled(name))
         } else {
             format!(
                 "line {line}: {name} expects {arity} arguments, got {supplied}; missing arguments"
@@ -2719,7 +2751,7 @@ impl<'a> Parser<'a> {
         let literal = if self.scalars.is_some() && name.starts_with("f\"") {
             self.pos += 1;
             self.interpolate(name, self.token_span(start))?
-        } else if self.scalars.is_some() && name.starts_with(['"', '\'']) {
+        } else if self.scalars.is_some() && (name.starts_with('\'') || source::fixed_text(name)) {
             self.pos += 1;
             let literal = ScalarOp::text_literal(name).map_err(|e| format!("line {line}: {e}"))?;
             self.scalar(Operand::Slot(0), literal, self.token_span(start))?
@@ -3965,13 +3997,19 @@ impl<'a> Parser<'a> {
         let header = self.tokens[start - 1].1;
         self.implicit = None;
         if let Some(params) = params {
-            for (param, arg) in params.into_iter().zip(bound) {
+            let mut tuples = vec![];
+            for ((param, at), arg) in params.into_iter().zip(bound) {
                 let arg = self.restrict_functions(arg, Restriction::Callback)?;
+                if param == "(" {
+                    tuples.push((at, arg));
+                    continue;
+                }
                 self.names.insert(param, arg);
                 if let Operand::Slot(slot) = arg {
                     self.graph.names.push((param.into(), header, slot));
                 }
             }
+            self.take_apart(tuples)?;
         } else {
             self.implicit = Some(self.restrict_functions(bound[0], Restriction::Callback)?);
         }
@@ -4027,6 +4065,35 @@ impl<'a> Parser<'a> {
         Ok(result)
     }
 
+    /// Bind the names of tuple parameters. Each has the token index of its
+    /// pattern and the value.
+    fn take_apart(&mut self, tuples: Vec<(usize, Operand)>) -> Result<(), String> {
+        let saved = self.pos;
+        for (at, value) in tuples {
+            self.pos = at;
+            let site = self.token_span(at);
+            let pattern = self.pattern()?;
+            self.bind_pattern(pattern, value, &site)?;
+        }
+        self.pos = saved;
+        Ok(())
+    }
+
+    fn parameter(&mut self) -> Result<Parameter<'a>, String> {
+        let at = self.pos;
+        if self.current().0 != "(" {
+            return Ok((self.name()?, at));
+        }
+        self.pattern()?;
+        if self.arrays.is_some() {
+            let line = self.token_span(at).line;
+            return Err(self.missing(format!(
+                "line {line}: a parameter of an array function cannot take a tuple apart"
+            )));
+        }
+        Ok(("(", at))
+    }
+
     fn program(&mut self) -> Result<(), String> {
         // Index definitions first. A call lowers its body for a specific input node.
         let (entry, param, params, header) = loop {
@@ -4036,12 +4103,12 @@ impl<'a> Parser<'a> {
             let has_parens = self.eat("(");
             let nullary = has_parens && self.eat(")");
             let param = if has_parens && !nullary {
-                let mut p = self.name()?;
+                let mut p = self.parameter()?;
                 while self.composite && self.eat(",") {
                     params.push(p);
-                    let value = self.name()?;
-                    if params.contains(&value) {
-                        return Err(format!("line {line}: duplicate parameter {value}"));
+                    let value = self.parameter()?;
+                    if value.0 != "(" && params.iter().any(|(name, _)| *name == value.0) {
+                        return Err(format!("line {line}: duplicate parameter {}", value.0));
                     }
                     if params.len()
                         >= if self.arrays.or(self.scalars).is_some() {
@@ -4089,7 +4156,11 @@ impl<'a> Parser<'a> {
                 return Err(format!("line {line}: empty definition {name}"));
             }
             if self.array_signatures.contains_key(name) {
-                let actual = if has_parens { explicit } else { vec!["_"] };
+                let actual = if has_parens {
+                    explicit.into_iter().map(|(name, _)| name).collect()
+                } else {
+                    vec!["_"]
+                };
                 let (expected, _) = self.array_signatures[name];
                 if actual.len() != expected {
                     return Err(format!(
@@ -4125,9 +4196,14 @@ impl<'a> Parser<'a> {
             if !params.is_empty() {
                 let line = self.current().1;
                 let mut slot = Operand::Slot(0);
-                for (i, p) in params.into_iter().enumerate() {
-                    self.names.insert(p, slot);
-                    self.graph.names.push((p.into(), header, slot.slot(line)?));
+                let mut tuples = vec![];
+                for (i, (p, at)) in params.into_iter().enumerate() {
+                    if p == "(" {
+                        tuples.push((at, slot));
+                    } else {
+                        self.names.insert(p, slot);
+                        self.graph.names.push((p.into(), header, slot.slot(line)?));
+                    }
                     slot = if self.scalars.is_some() {
                         self.scalar(
                             Operand::Slot(0),
@@ -4138,10 +4214,8 @@ impl<'a> Parser<'a> {
                         self.array(Operand::Slot(0), ArrayOp::Argument(i + 1), line)?
                     };
                 }
-                if let Some(p) = param {
-                    self.graph.names.push((p.into(), header, slot.slot(line)?));
-                }
-                self.bind(param, slot);
+                self.bind_last(param, slot, header, &mut tuples);
+                self.take_apart(tuples)?;
                 if self.integration_calls_left.is_some() {
                     self.integration_body()?;
                 } else {
@@ -4154,9 +4228,10 @@ impl<'a> Parser<'a> {
             return Err("entry must take one vector".into());
         }
         if self.integration_calls_left.is_some() {
-            if let Some(p) = param {
-                self.graph.names.push((p.into(), header, 0));
-                self.bind(param, Operand::Slot(0));
+            if param.is_some() {
+                let mut tuples = vec![];
+                self.bind_last(param, Operand::Slot(0), header, &mut tuples);
+                self.take_apart(tuples)?;
             }
             self.integration_body()?;
             return self.end();
@@ -4169,10 +4244,9 @@ impl<'a> Parser<'a> {
         if param.is_none() && matches!(first, "∏" | "↑" | "⍖" | "⍏" | "⊕") {
             self.glyph_body()?;
         } else {
-            if let Some(p) = param {
-                self.graph.names.push((p.into(), header, 0));
-            }
-            self.bind(param, Operand::Slot(0));
+            let mut tuples = vec![];
+            self.bind_last(param, Operand::Slot(0), header, &mut tuples);
+            self.take_apart(tuples)?;
             self.named_body(entry)?;
         }
         self.end()?;
@@ -4376,9 +4450,23 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn bind(&mut self, param: Option<&'a str>, arg: Operand) {
-        self.implicit = if let Some(p) = param {
-            self.names.insert(p, arg);
+    /// Bind the last parameter of the entry, or its unnamed input.
+    fn bind_last(
+        &mut self,
+        param: Option<Parameter<'a>>,
+        arg: Operand,
+        header: usize,
+        tuples: &mut Vec<(usize, Operand)>,
+    ) {
+        self.implicit = if let Some((p, at)) = param {
+            if p == "(" {
+                tuples.push((at, arg));
+            } else {
+                if let Operand::Slot(slot) = arg {
+                    self.graph.names.push((p.into(), header, slot));
+                }
+                self.names.insert(p, arg);
+            }
             None
         } else if self.scalars == Some(0) && self.active.len() == 1 {
             None

@@ -33,7 +33,8 @@ step)` requires a positive count and a unary helper. It has no host providers.
 Unknown dimensions remain unknown even in `0 × n`.
 
 Each expression has a 65,536 step and cumulative expression-byte limit and
-48 levels of nesting. `Project::required_extent` accepts a smaller step
+48 levels of nesting. A constant such as `size ← 64` can be used in one, as
+in `extent(4 × size)`. `Project::required_extent` accepts a smaller step
 budget and an explicit 32- or 64-bit target width. Its cache key includes
 the evaluator version, target, limits and source snapshots of called
 definitions. The CLI uses its native pointer width.
@@ -104,7 +105,7 @@ split(line, at) : String × Int → Result (String, String) String ← ...
 Prefer the first when a function takes more than one parameter. Give every
 parameter a type or none, and always give the result type. Put parentheses
 around a parameter type that contains `×` or `→`. A function without
-parameters is `zero() → Int ← 0`. Hover, `exports` and `reference` show the
+parameters is `zero() → Int ← 0`, and a constant is `limit : Int ← 100`. Hover, `exports` and `reference` show the
 first form whichever you write.
 
 | Position | Syntax |
@@ -664,6 +665,22 @@ or destructuring. The value can be any expression of that shape, such as the
 result of `fold` or of a helper, and the pattern must name every part in
 order. A lambda parameter can take a tuple apart too: `((name, n)) ↦ n + 1`
 has one parameter, a pair, and `(total, (x, y)) ↦ total + x * y` has two.
+
+The parameter of a named function can do the same, also inside another tuple:
+
+```tessera
+dist((x, y): (Int, Int), scale: Int) → Int
+  spec
+    requires scale > 0 and x ≤ y
+  ← (y - x) × scale
+```
+
+The type comes after the pattern, as after a name. In the older form each
+pattern stands for one type: `dist((x, y), scale) : (Int, Int) × Int → Int`.
+Contracts use the names in the pattern. The tuple itself has no name, so give
+the parameter a name and write `(x, y) ← p` in the body if you need both. A
+recursive call must pass a smaller part of an argument directly: a new tuple
+around that part does not count as smaller.
 
 A lambda that is bound to a name can have a longer body: a `match`, or bindings
 and a last expression below the arrow. One inside brackets must fit on its line.

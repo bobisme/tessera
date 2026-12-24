@@ -363,6 +363,7 @@ fn test_definition(test: &TestDeclaration) -> Definition {
         public: false,
         name: at(&test.header.text),
         parameters: Some(test.generators.iter().map(|g| g.name.clone()).collect()),
+        constant: false,
         docs: vec![],
         signature,
         effects: None,

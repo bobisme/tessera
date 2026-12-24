@@ -844,17 +844,20 @@ fn resolve_in<'a>(
         }
         Mode::Definition => {
             let mut k = after_pub(head) + 1;
-            // Parameters: names first in each `,`-separated slot of `(…)`;
-            // the rest of a slot is its type annotation.
+            // Parameters: a name or a tuple pattern first in each
+            // `,`-separated slot of `(…)`; the rest is its type annotation.
             if head.get(k).is_some_and(|t| t.text == "(") {
                 let mut depth = 0;
+                let mut annotated = false;
                 let mut annotations = vec![];
                 while let Some(t) = head.get(k) {
                     k += 1;
                     match t.text {
                         "(" | "[" | "⟨" => depth += 1,
                         ")" | "]" | "⟩" => depth -= 1,
-                        _ if depth == 1
+                        "," if depth == 1 => annotated = false,
+                        ":" if depth == 1 => annotated = true,
+                        _ if !annotated
                             && name(t)
                             && k.checked_sub(2)
                                 .is_some_and(|p| matches!(head[p].text, "(" | ",")) =>
@@ -1273,7 +1276,8 @@ pub(crate) fn body_references(
         start: p.start,
         end: p.end,
     };
-    for p in def.parameters.iter().flatten() {
+    let parameters: Vec<_> = def.parameter_names().collect();
+    for p in &parameters {
         params.insert(p.text.as_str(), locals.len());
         locals.push(Symbol {
             name: p.text.clone(),
@@ -2070,10 +2074,15 @@ mod tree_agreement {
                 }
             }
             NodeKind::TypedParameter => {
-                out.push((Kind::Parameter, span(tree, node.children[0])));
+                for c in tree.parameter_names(id) {
+                    out.push((Kind::Parameter, span(tree, c)));
+                }
             }
             NodeKind::Parameters => {
-                for c in tree.parameter_names(id) {
+                // Typed parameters are handled above.
+                let children = node.children.iter();
+                let plain = children.filter(|&&c| tree.nodes[c].kind != NodeKind::TypedParameter);
+                for c in plain.flat_map(|&c| tree.parameter_names(c)) {
                     out.push((Kind::Parameter, span(tree, c)));
                 }
             }

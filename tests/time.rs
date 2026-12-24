@@ -288,7 +288,7 @@ main() : () → ⟨direct: String ∥ piped: String ∥ captured: String ∥ dur
         )
     );
     for (body, message) in [
-        ("t.monotonicNow", "nullary"),
+        ("t.monotonicNow", "is a function; write"),
         ("1 → t.monotonicNow", "extra argument 1"),
     ] {
         fs::write(

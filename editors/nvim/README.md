@@ -2,7 +2,7 @@
 
 This plugin adds three things:
 
-- Syntax highlighting for `.tes` programs and contracts. It covers the package syntax from `notes/language` too: `pub`, `use … as`, hanging signatures, `spec` blocks, `type`, `if`/`match`, tests, strings with escapes and `f"{…}"` interpolation, `"""` blocks, runes, hex and underscored numbers, `↦`, `⇒`, `?` and holes (`← ?`).
+- Syntax highlighting for `.tes` programs and contracts. It covers the package syntax from `notes/language` too: `pub`, `use … as`, hanging signatures, `spec` blocks, `type`, `if`/`match`, tests, strings with escapes, raw strings `r"…"`, `f"{…}"` interpolation, `"""` blocks, runes, hex and underscored numbers, `↦`, `⇒`, `?` and holes (`← ?`).
 - Two-space indentation for Tessera buffers.
 - The `tessera lsp` server for diagnostics, hover, code actions and formatting (`tessera fmt`). It starts when `tessera` is on `PATH`. Hover shows signatures, documentation and specification verdicts. Inlay hints show inferred types and where each line can still fail. References, highlighting and rename work on local names, and on `pub` definitions across every module of the package. Completion covers names in scope and what an imported module exports. A code action fills a `← ?` hole from its `spec`. Native tests appear as code lenses, and highlighting uses the server's semantic tokens when Neovim supports them. See [Work on packages in an editor](../../GUIDE.md#work-on-packages-in-an-editor).
 

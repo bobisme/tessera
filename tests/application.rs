@@ -727,7 +727,7 @@ fn rejects_extra_missing_and_ambiguous_actuals() {
         ),
         (
             "f : Int → Int\nzero() ← 0\nf ← zero",
-            "call zero() explicitly",
+            "'zero' is a function; write 'zero()' to call it",
         ),
         (
             "f : Int → Int\nzero() ← 0\nf(x) ← x → zero",

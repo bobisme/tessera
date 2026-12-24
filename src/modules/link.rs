@@ -707,6 +707,30 @@ impl Linked {
         self.helpers.get(name).map(|definition| &definition.target)
     }
 
+    /// Write `limit` for a name such as `tesMod3` that the linker made up.
+    fn with_source_names(&self, message: String) -> String {
+        let Some(first) = self.helpers.keys().next() else {
+            return message;
+        };
+        let prefix = first.trim_end_matches(|c: char| c.is_ascii_digit());
+        if prefix.is_empty() || !message.contains(prefix) {
+            return message;
+        }
+        let mut out = String::new();
+        let mut rest = message.as_str();
+        while let Some(at) = rest.find(prefix) {
+            let (before, tail) = rest.split_at(at);
+            out.push_str(before);
+            let digits = tail[prefix.len()..].bytes();
+            let digits = digits.take_while(u8::is_ascii_digit).count();
+            let (id, tail) = tail.split_at(prefix.len() + digits);
+            let name = self.source_name(id).unwrap_or(id);
+            out.push_str(name);
+            rest = tail;
+        }
+        out + rest
+    }
+
     pub fn diagnostic(&self, message: String) -> String {
         const CALL: &str = "\n  called from ";
         if message.contains(CALL) {
@@ -747,6 +771,7 @@ impl Linked {
         if let Some(file) = &self.standalone {
             return format!("{}: {message}", file.display());
         }
+        let message = self.with_source_names(message);
         if let Some((n, why)) = message
             .strip_prefix("line ")
             .and_then(|s| s.split_once(':'))
@@ -1495,12 +1520,7 @@ impl Project {
                     )
                     .into());
                 }
-                if (target == &start
-                    || (linked_scalar
-                        && test.is_none()
-                        && def.parameters.as_ref().is_some_and(Vec::is_empty)))
-                    && def.signature_parts().is_none()
-                {
+                if target == &start && def.signature_parts().is_none() {
                     return Err(format!(
                         "{}: linked scalar execution requires an explicit signature",
                         loc()
@@ -1564,8 +1584,9 @@ impl Project {
                 && !scalar_signature
             {
                 return Err(format!(
-                    "{}: nullary execution is unsupported; main() takes no implicit input",
-                    loc()
+                    "{}: an entry with no implicit input needs a result type, as in {}() → Int ← …",
+                    loc(),
+                    def.name.text
                 )
                 .into());
             }

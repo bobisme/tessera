@@ -29,6 +29,7 @@ pub enum Checked<'a, 'l> {
 struct Waiting {
     target: Target,
     line: usize,
+    constant: bool,
     error: Option<String>,
 }
 
@@ -37,6 +38,8 @@ pub struct Helper {
     pub target: Target,
     /// One-based line of its definition.
     pub line: usize,
+    /// Whether it is a value such as `limit ← 100`.
+    pub constant: bool,
     pub outcome: Outcome,
 }
 
@@ -53,8 +56,11 @@ impl CallSites {
     /// Whether `def` must wait for its callers. A helper with one parameter
     /// waits only if it cannot be checked as an integer-vector function.
     pub fn defer(&mut self, project: &Project, file: &Path, def: &Definition) -> bool {
-        let Some(parameters) = def.parameters.as_ref().filter(|p| !p.is_empty()) else {
-            return false;
+        // An untyped constant has the type that its body gives it in a caller.
+        let parameters = match &def.parameters {
+            None if def.constant => &[][..],
+            Some(parameters) => parameters,
+            None => return false,
         };
         if !def.signature.is_empty()
             || def.spec.is_some()
@@ -64,7 +70,7 @@ impl CallSites {
         {
             return false;
         }
-        let error = if parameters.len() > 1 {
+        let error = if parameters.len() != 1 {
             None
         } else {
             match project.check_alone(file, def) {
@@ -75,6 +81,7 @@ impl CallSites {
         self.waiting.push(Waiting {
             target: target(file, def),
             line: def.name.line + 1,
+            constant: def.constant,
             error,
         });
         true
@@ -104,12 +111,19 @@ impl CallSites {
             },
             target: helper.target,
             line: helper.line,
+            constant: helper.constant,
         })
     }
 }
 
 /// Why an uncalled helper was not checked, and how to have it checked.
-pub fn unchecked(name: &str) -> String {
+pub fn unchecked(helper: &Helper) -> String {
+    let name = helper.target.definition.as_deref().unwrap_or_default();
+    if helper.constant {
+        return format!(
+            "{name} was not checked: no checked code uses it; add a type, as in '{name} : Int ← …', or a use"
+        );
+    }
     format!(
         "{name} was not checked: no checked code calls it, so its parameter types are unknown; add a signature or a call"
     )

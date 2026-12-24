@@ -17,6 +17,8 @@ variance(xs) ←
   sum ((xs - mean)²) ÷ length xs
 ```
 
+A name without parameters is a constant if its body is a value. `limit ← 100` or `limit : Int ← 100` is used as `limit`. With empty parentheses, `now() ← …` is a function, called as `now()`.
+
 `#` starts a line comment; `##` attaches a doc comment to the definition below it.
 
 Type annotations are optional. When present, annotate every parameter alongside its name followed by `→` and the return type:
@@ -45,6 +47,12 @@ take 3 (sort xs)
 count(xs: Seq Int) → Int ← fold((n, _) ↦ n + 1, 0, xs)
 ```
 
+A parameter of a lambda or a function can take a tuple apart:
+
+```tessera
+dist((x, y): (Int, Int)) → Int ← x × x + y × y
+```
+
 ## String interpolation
 
 `f"…"` interpolates local bindings into a string. Numbers, sequences, records, and variants all format directly:
@@ -54,6 +62,8 @@ describe(xs: Seq Int) → String ←
   n ← length(xs)
   f"{n} items in {xs}"
 ```
+
+In a raw string, `r"…"`, a backslash is an ordinary character, which suits regular expressions: `r"\d+"` equals `"\\d+"`. A raw string cannot contain a quote.
 
 ## Records
 

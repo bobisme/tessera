@@ -178,6 +178,7 @@ impl Finder<'_> {
                 module: module(),
                 definition: Some(name.into()),
             },
+            constant: false,
             edits,
         });
     }
@@ -273,6 +274,11 @@ pub(super) fn edits<'a>(
     name: impl Fn(&Target) -> &'a str,
 ) -> Vec<Edit> {
     let inside = |line, start, end| line == part.line && start >= part.start && end <= part.end;
+    // The linker writes a constant as a function without parameters.
+    let name = |r: &Reference| {
+        let call = if r.constant { "()" } else { "" };
+        format!("{}{call}", name(&r.target))
+    };
     let mut edits = vec![];
     for r in refs {
         let site = &r.site;
@@ -281,14 +287,14 @@ pub(super) fn edits<'a>(
                 line: site.line,
                 start: site.start,
                 end: site.end,
-                text: name(&r.target).into(),
+                text: name(r),
             });
         }
         let form = r.edits.iter();
         edits.extend(
             form.filter(|edit| inside(edit.line, edit.start, edit.end))
                 .map(|edit| Edit {
-                    text: edit.text.replace(CALLEE, name(&r.target)),
+                    text: edit.text.replace(CALLEE, &name(r)),
                     ..edit.clone()
                 }),
         );

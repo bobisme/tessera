@@ -49,6 +49,9 @@ contexts:
           scope: punctuation.definition.string.end.tessera
           pop: true
         - include: escapes
+    # r"…": no escapes, a backslash is an ordinary character.
+    - match: '\br"[^"]*(?:"|$)'
+      scope: string.quoted.double.raw.tessera
     # f"…{expr}…"
     - match: '\bf"'
       scope: punctuation.definition.string.begin.tessera
@@ -117,11 +120,11 @@ contexts:
     # `sim "title"` with `setup`, `fault`, `run` and `expect` sections.
     # `next`, `seed` and the rest are keywords only in these positions;
     # elsewhere they are ordinary names (`next ← …`).
-    - match: '^sim(?=\s+")'
+    - match: '^sim(?=\s+r?")'
       scope: keyword.other.tessera
     - match: '\bsim(?=\.)'
       scope: variable.namespace.tessera
-    - match: '^\s+(setup|fault|run|expect)(?=(?:\s+"[^"]*")?\s*(?:#.*)?$)'
+    - match: '^\s+(setup|fault|run|expect)(?=(?:\s+r?"[^"]*")?\s*(?:#.*)?$)'
       captures:
         1: keyword.other.scenario.tessera
     - match: '^\s+(seed)(?=\s+\d)'

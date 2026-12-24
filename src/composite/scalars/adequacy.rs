@@ -347,7 +347,13 @@ impl Regions {
         let statements = plan.block_steps(0..plan.steps.len()).collect::<Vec<_>>();
         let arguments = statements
             .iter()
-            .take_while(|&&i| matches!(plan.steps[i].op, ScalarOp::Argument(_)))
+            .take_while(|&&i| {
+                // A tuple parameter, `f((a, b))`, reads its parts first.
+                matches!(
+                    plan.steps[i].op,
+                    ScalarOp::Argument(_) | ScalarOp::MatchProject(patterns::Projection::Field(_))
+                )
+            })
             .count();
         // Entry requirements are a prefix and entry guarantees a suffix. Do
         // not substitute into the body or into a helper's contract.

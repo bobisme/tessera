@@ -900,6 +900,37 @@ fn primitive_catalogue_is_shared_by_agent_hover_and_plan() {
 }
 
 #[test]
+fn hover_shows_the_type_of_a_constant() {
+    let mut editor = Client::start("lsp", false);
+    editor.call("initialize", json!({"capabilities":{}}));
+    editor.notify("initialized", json!({}));
+    let dir = tempfile::tempdir().unwrap();
+    let uri = format!("file://{}", dir.path().join("p.tes").display());
+    let source =
+        "limit : Int ← 100\nname ← \"x\"\nmain(n: Int) → (Int, String) ← (n + limit, name)\n";
+    std::fs::write(dir.path().join("p.tes"), source).unwrap();
+    editor.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    let diagnostics = editor.read();
+    assert_eq!(
+        diagnostics["params"]["diagnostics"],
+        json!([]),
+        "{diagnostics}"
+    );
+    for (line, character, expected) in [(0, 1, "limit : Int"), (2, 37, "limit : Int")] {
+        let hover = editor.call(
+            "textDocument/hover",
+            json!({"textDocument":{"uri":uri},"position":{"line":line,"character":character}}),
+        );
+        let text = hover["contents"]["value"].as_str().unwrap_or("");
+        assert!(text.contains(expected), "{line}:{character}: {hover}");
+    }
+    editor.finish();
+}
+
+#[test]
 fn editor_and_agent_share_the_same_document() {
     let mut c = Client::start("lsp", false);
     let uri = "untitled:α";

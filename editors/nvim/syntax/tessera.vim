@@ -26,9 +26,9 @@ syntax match tesKeyword /^\s\+\zsnoSuspend\ze\s*\%(#.*\)\?$/
 " Simulation scenarios: `sim "title"`, then `setup`, `fault`, `run` and
 " `expect` sections. Words like `next` and `seed` are keywords only in
 " these positions; elsewhere they are ordinary names (`next ← …`).
-syntax match tesKeyword /^sim\ze\s\+"/
+syntax match tesKeyword /^sim\ze\s\+r\?"/
 syntax match tesNamespace /\<sim\ze\./
-syntax match tesScenario /^\s\+\zs\%(setup\|fault\|run\|expect\)\ze\%(\s\+"[^"]*"\)\?\s*\%(#.*\)\?$/
+syntax match tesScenario /^\s\+\zs\%(setup\|fault\|run\|expect\)\ze\%(\s\+r\?"[^"]*"\)\?\s*\%(#.*\)\?$/
 syntax match tesScenario /^\s\+\zsseed\ze\s\+\d/
 syntax match tesScenario /^\s\+\zs\%(optional\s\+\)\?\%(task\s\+\d\+\s\+\)\?\%(next\|at\s\+\d\+\)\ze\s\+\k\+(/ contains=tesNumber
 syntax match tesScenario /^\s\+\zs\%(always\|after\)\ze\s\+\k\+[.(]/
@@ -97,6 +97,8 @@ syntax match tesNumber /\<\d\+\%(_\d\+\)*\%(\.\d\+\%(_\d\+\)*\)\?\%([eE][+-]\?\d
 syntax match tesEscape /\\\%([\\"'nrt]\|u{\x\{1,6}}\)/ contained
 syntax match tesBadEscape /\\[^\\"'nrtu]/ contained
 syntax region tesString start=/"/ skip=/\\\\\|\\"/ end=/"\|$/ oneline contains=tesEscape,tesBadEscape
+" r"…" has no escapes: a backslash is an ordinary character.
+syntax match tesString /\<r"[^"]*\%("\|$\)/
 syntax region tesFString matchgroup=tesString start=/\<f"/ skip=/\\\\\|\\"/ end=/"\|$/ oneline contains=tesEscape,tesBadEscape,tesInterpolation
 syntax region tesInterpolation start=/{/ end=/}/ contained oneline contains=tesString,tesFString,tesRune
 syntax match tesEscapedBrace /{{\|}}/ contained containedin=tesFString

@@ -226,9 +226,11 @@ pub fn word_at(source: &str, line: usize, col: usize) -> Option<(Role, &str)> {
         .rev()
         .map(|l| l.trim_start())
         .find_map(|l| {
-            ["setup", "fault", "run", "expect"]
-                .into_iter()
-                .find(|s| l == *s || l.starts_with(&format!("{s} \"")))
+            ["setup", "fault", "run", "expect"].into_iter().find(|s| {
+                l.strip_prefix(s).is_some_and(|title| {
+                    title.is_empty() || title.starts_with(" \"") || title.starts_with(" r\"")
+                })
+            })
         })
         .unwrap_or("");
     let role = if line == block.start || word == "sim" && !after_dot {
@@ -284,6 +286,10 @@ fn words(text: &str) -> Vec<(usize, &str)> {
                 }
                 end = next + c.len_utf8();
                 chars.next();
+            }
+            if &text[at..end] == "r" && chars.next_if(|&(_, c)| c == '"').is_some() {
+                chars.by_ref().find(|&(_, c)| c == '"');
+                continue;
             }
             out.push((at, &text[at..end]));
         }

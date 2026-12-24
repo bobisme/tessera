@@ -308,7 +308,8 @@ impl Server {
                         continue;
                     }
                     if (!selected.is_some_and(|entry| entry.name == def.name)
-                        || def.parameters.as_ref().is_some_and(|p| p.len() > 1))
+                        || def.constant
+                        || def.parameters.as_ref().is_some_and(|p| p.len() != 1))
                         && call_sites.defer(&project, &entry, def)
                     {
                         continue;
@@ -365,8 +366,7 @@ impl Server {
                     match helper.outcome {
                         HelperOutcome::Checked => {}
                         HelperOutcome::Unchecked => {
-                            let name = helper.target.definition.unwrap_or_default();
-                            unchecked.push((helper.line, unchecked_helper(&name)));
+                            unchecked.push((helper.line, unchecked_helper(&helper)));
                         }
                         HelperOutcome::Failed(error) => return Err(error),
                     }

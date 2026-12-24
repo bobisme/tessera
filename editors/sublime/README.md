@@ -4,7 +4,7 @@
 `notes/language/foundations.md` and matches the [Neovim syntax](../nvim/syntax/tessera.vim):
 
 - comments, and `##` documentation in column one;
-- strings with escapes, `f"…{expr}…"` interpolation, `"""` blocks and runes. A `#` inside a literal is not a comment;
+- strings with escapes, raw strings `r"…"`, `f"…{expr}…"` interpolation, `"""` blocks and runes. A `#` inside a literal is not a comment;
 - decimal, hexadecimal and underscored numbers;
 - `pub`, `use … as`, `type`, `spec`, `effects`, `test`, `property`, `bench`, `if`/`then`/`else`, `match`, `and`/`or`/`not`;
 - definition names, local bindings, record field keys, `requires`/`ensures` contracts and `← ?` holes;

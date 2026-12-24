@@ -72,7 +72,7 @@ struct Source {
     sites: BTreeMap<usize, (usize, Target)>,
     /// Parameters and body of each function that names its parameters. In the
     /// others, a bare function name can be a call with the unnamed input.
-    functions: BTreeMap<String, (Vec<String>, NodeId)>,
+    functions: BTreeMap<String, (Vec<NodeId>, NodeId)>,
 }
 
 impl Source {
@@ -85,15 +85,13 @@ impl Source {
             let at = starts[r.site.line];
             (at + r.site.start, (at + r.site.end, r.target.clone()))
         });
-        let parameters: BTreeMap<_, _> = file
+        let named: BTreeSet<_> = file
             .module
             .definitions
             .iter()
             .filter(|d| !d.is_type_declaration() && d.constructor_of.is_none())
-            .filter_map(|d| {
-                let names = d.parameters.as_ref()?.iter().map(|p| p.text.clone());
-                Some((d.name.text.as_str(), names.collect::<Vec<_>>()))
-            })
+            .filter(|d| d.parameters.is_some())
+            .map(|d| d.name.text.as_str())
             .collect();
         let functions = nodes
             .iter()
@@ -101,8 +99,13 @@ impl Source {
             .filter_map(|n| {
                 let child = |kind| n.children.iter().find(|&&c| nodes[c].kind == kind).copied();
                 let name = &text[nodes[child(NodeKind::Name)?].span.clone()];
-                let names = parameters.get(name)?.clone();
-                Some((name.to_owned(), (names, child(NodeKind::Suite)?)))
+                let list = child(NodeKind::Parameters).filter(|_| named.contains(name))?;
+                let parameters = nodes[list].children.iter().copied();
+                let parameters = parameters.filter(|&c| nodes[c].kind != NodeKind::Token);
+                Some((
+                    name.to_owned(),
+                    (parameters.collect(), child(NodeKind::Suite)?),
+                ))
             })
             .collect();
         Self {
@@ -360,7 +363,10 @@ impl Check<'_> {
             return Ok(V::Unknown);
         }
         let source = known.clone().unwrap();
-        let mut env = parameters.iter().cloned().zip(args).collect();
+        let mut env = Env::new();
+        for (&p, v) in parameters.iter().zip(&args) {
+            bind(&source, p, v, &mut env);
+        }
         let body = *body;
         self.nested(|check| check.expression(&source, body, &mut env))
     }
@@ -632,6 +638,7 @@ fn bind(source: &Source, id: NodeId, v: &V, env: &mut Env) {
         NodeKind::Name => {
             env.insert(source.text(id).into(), v.clone());
         }
+        NodeKind::TypedParameter => bind(source, node.children[0], v, env),
         NodeKind::Group => source
             .expressions(id)
             .into_iter()
@@ -694,9 +701,10 @@ impl Pattern<'_> {
 
     fn literal(&mut self) -> Option<()> {
         self.eat("-");
-        self.word()?
-            .starts_with(|c: char| c.is_ascii_digit() || matches!(c, '"' | '\''))
-            .then_some(())
+        let word = self.word()?;
+        (word.starts_with(|c: char| c.is_ascii_digit() || c == '\'')
+            || crate::source::fixed_text(word))
+        .then_some(())
     }
 
     fn one(&mut self, v: &V) -> Option<()> {
@@ -912,12 +920,11 @@ impl Check<'_> {
         for name in self.group.clone() {
             let known = source.functions.get(&name);
             let (parameters, body) =
-                known.ok_or_else(|| format!("{name} does not name its parameters"))?;
-            let mut env = parameters
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (p.clone(), V::Part([(i, false)].into())))
-                .collect();
+                known.ok_or_else(|| format!("{name} has no parameters in its definition"))?;
+            let mut env = Env::new();
+            for (i, &p) in parameters.iter().enumerate() {
+                bind(source, p, &V::Part([(i, false)].into()), &mut env);
+            }
             self.caller = name.clone();
             self.early = V::Never;
             let result = self.expression(source, *body, &mut env)?;

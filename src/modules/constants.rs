@@ -1,5 +1,5 @@
 //! Required integer extents use only checked, host-independent operations.
-use super::{Fragment, Project, Target, resolve::location};
+use super::{Fragment, Project, Reference, Resolved, Target, resolve::location};
 use crate::source::{self, Kind, Token};
 use std::{collections::BTreeMap, path::Path};
 
@@ -27,7 +27,98 @@ struct Evaluator<'a> {
     hash: blake3::Hasher,
 }
 
+/// Whether a definition such as `limit ← 100` stands beside others, or is used
+/// in a way that needs a message. Only the linker knows these values.
+pub(super) fn used(text: &str) -> bool {
+    let mut bare = false;
+    let mut typed = false;
+    let mut count = 0;
+    for line in text.lines() {
+        let name = source::name_len(line);
+        if name == 0 || line.starts_with("requires ") || line.starts_with("ensures ") {
+            continue;
+        }
+        count += 1;
+        let rest = line[name..].trim_start();
+        bare |= rest.starts_with('←');
+        typed |= rest.starts_with(':')
+            && rest
+                .split_once('←')
+                .is_some_and(|(ty, _)| crate::products::arrow(ty).is_none());
+    }
+    typed
+        || bare
+            && count > 1
+            && match Project::from_restricted_source(text.into()) {
+                Ok(project) => project.files.values().any(|file| {
+                    let module = &file.module;
+                    !super::in_library(&module.file)
+                        && module.definitions.iter().any(|def| def.constant)
+                }),
+                Err(message) => {
+                    message.contains(" is a value, ") || message.contains(" is a function; write ")
+                }
+            }
+}
+
+/// Refuse `limit(xs)` and `limit()` for a value `limit ← 100`.
+pub(super) fn refuse_call(
+    file: &Path,
+    reference: &Reference,
+    parts: &[Fragment],
+) -> Result<(), String> {
+    let site = &reference.site;
+    let called = || {
+        parts.iter().any(|part| {
+            // A part can have several lines; its first starts at `start`.
+            let row = site.line.checked_sub(part.line);
+            let line = row.and_then(|row| part.text.lines().nth(row));
+            let offset = if row == Some(0) { part.start } else { 0 };
+            let rest = line.and_then(|line| line.get(site.end.checked_sub(offset)?..));
+            rest.is_some_and(|rest| rest.trim_start().starts_with('('))
+        })
+    };
+    if reference.constant && called() {
+        return Err(called_value(&location(file, site), &site.text));
+    }
+    Ok(())
+}
+
+pub(super) fn called_value(at: &str, name: &str) -> String {
+    format!("{at}: '{name}' is a value, not a function; write '{name}' without parentheses")
+}
+
 impl Project {
+    /// Record which definitions without a parameter list are values, in the
+    /// definitions and in the references to them.
+    pub(super) fn mark_constants(&self, file: &mut Resolved) -> Result<(), String> {
+        for def in &mut file.module.definitions {
+            def.constant = file.effects[&def.name.text].constant;
+        }
+        let definitions = &file.module.definitions;
+        let constant = |target: &Target| {
+            let own = target.module == file.module.file;
+            let mut own = definitions
+                .iter()
+                .filter(|d| own && Some(&d.name.text) == target.definition.as_ref());
+            own.next()
+                .or_else(|| self.definition(target))
+                .is_some_and(|d| d.constant)
+        };
+        for def in definitions {
+            for reference in file
+                .references
+                .get_mut(&def.name.text)
+                .into_iter()
+                .flatten()
+            {
+                reference.constant = constant(&reference.target);
+                refuse_call(&file.module.file, reference, &def.clauses)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Evaluate one closed expression, without its surrounding `extent(...)`.
     pub fn required_extent(
         &self,
@@ -214,7 +305,8 @@ impl Evaluator<'_> {
             } else {
                 vec!["Int"; params.len()].join("×")
             };
-            if signature.trim_start_matches(':') != format!("{expected}→Int") {
+            let signature = signature.trim_start_matches(':');
+            if signature != format!("{expected}→Int") && !(def.constant && signature == "Int") {
                 return Err(format!(
                     "{at}: constant helper must have Int inputs and result"
                 ));

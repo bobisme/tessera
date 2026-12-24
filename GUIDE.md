@@ -1070,7 +1070,9 @@ Write `x ↦ expression`, `(x, y) ↦ expression`, or `() ↦ expression` for
 a lexical lambda. A helper such as `scaleBy(k) ← x ↦ x × k` returns a
 function that can be called locally, passed as a callback (including to
 an imported helper), or used as a pipeline stage. Write `_` for an argument
-the body does not use, as in `fold((n, _) ↦ n + 1, 0, xs)`. A lambda bound to a
+the body does not use, as in `fold((n, _) ↦ n + 1, 0, xs)`. A parameter can
+take a tuple apart, in a lambda and in a named function:
+`dist((x, y): (Int, Int)) → Int ← x × x + y × y`. A lambda bound to a
 name can have a `match` or several indented lines as its body. For example:
 
 ```tessera
@@ -1330,10 +1332,33 @@ that it cannot show, such as `b` in a `Matrix Int a b` without rows. An entry
 with an effect, or with other arguments than numbers and arrays of numbers,
 takes no `--dims`.
 
+### Constants
+
+At top level, a name without parameters is a value if its body is one:
+
+```tessera
+limit ← 100
+names : Seq String ← ["a", "b"]
+total ← sum
+```
+
+Use `limit` as `limit`: `limit()` and `limit(xs)` are errors. The type is
+optional. A `pub` constant that uses a type declared with `type` needs one, as a
+function does. `total` stays a function, because its body
+needs an input: call it as `total(xs)`. The body decides which it is, so
+`mean ← sum ÷ length` is a function too.
+
+Tessera evaluates a constant where it is used, each time. If it fails, as in
+`bad : Int ← quotient(1, 0)`, only a run that uses it fails. For a large table
+in a loop, bind it to a local name before the loop. A constant can't have an
+effect: `start ← time.monotonicNow()` is an error, and `start() ← …` makes it a
+function.
+
 ### Helper calls and nullary entries
 
-Use `f()` to invoke a nullary helper. A bare `f` can be passed or bound as a
-function without running its body. An entry with no inputs needs the scalar
+Use `f()` to invoke a nullary helper. Tessera never calls it for you: where data
+is needed, a bare `f` is an error that says to write `f()`. A bare `f` can be
+passed or bound as a function without running its body. An entry with no inputs needs the scalar
 signature `() → ResultType`, an explicit `main()` declaration, and empty input.
 `run`, `inspect`, and standalone CPU `build` support pure nullary entries
 returning products and nominal variants with supported payloads. They preserve
@@ -1854,6 +1879,13 @@ are; other values, including variants, records and errors, appear as
 `tessera run` prints them. Files, tasks and other handles have no text form.
 Interpolating a [classified value](TYPES.md#secret-types) is a type error.
 The numeric evaluators do not execute text, rune or interpolation expressions.
+
+In a raw string, `r"…"`, a backslash is an ordinary character: `r"\d+"` is the
+same text as `"\\d+"`, and `r"C:\temp\"` ends with a backslash. It can stand
+wherever an ordinary string can, `match` patterns included. It ends at the next
+quote and has no way to contain one, so write text with a quote as `"…"`.
+Braces are text too: there is no raw f-string. `r "…"`, with a space, still
+calls your own function `r`.
 
 ## Run native tests
 
@@ -4329,7 +4361,8 @@ main(line: String) → (String, Seq String) ←
   (titled(line), regex.split(line, "[ ,]+"))
 ```
 
-Write a backslash twice, as in `"\\d+"`. The syntax is that of Rust's
+Write a pattern with a backslash as a raw string, `r"\d+"`, or write the
+backslash twice, `"\\d+"`. The syntax is that of Rust's
 [`regex`](https://docs.rs/regex/latest/regex/#syntax): there are no
 backreferences and no lookahead, so a search always takes time linear in the
 text. `\d`, `\w` and `\s` include characters of all scripts; `(?-u:\d)` keeps to

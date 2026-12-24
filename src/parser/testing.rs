@@ -18,7 +18,7 @@ pub(crate) struct TestHelper {
 }
 
 struct Function<'a> {
-    parameters: Option<Vec<&'a str>>,
+    parameters: Option<Vec<super::Parameter<'a>>>,
     body: usize,
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn lower_test(
         let name = parser.name()?;
         let parameters = parser
             .eat("(")
-            .then(|| parser.test_list(")", Parser::name))
+            .then(|| parser.test_list(")", Parser::parameter))
             .transpose()?;
         parser.expect("←")?;
         let body = parser.pos;
@@ -354,8 +354,15 @@ impl<'a> Parser<'a> {
         });
         self.pos = body;
         self.implicit = implicit.then_some(input);
-        self.names
-            .extend(params.into_iter().flatten().zip(arguments));
+        let mut tuples = vec![];
+        for ((param, at), value) in params.into_iter().flatten().zip(arguments) {
+            if param == "(" {
+                tuples.push((at, value));
+            } else {
+                self.names.insert(param, value);
+            }
+        }
+        self.take_apart(tuples)?;
         let previous = self.graph.call_span.replace(site);
         let contracts = &meta.contracts;
         for (line, text) in contracts

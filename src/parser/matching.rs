@@ -690,7 +690,7 @@ impl<'a> Parser<'a> {
                 "line {line}: a pattern needs fixed text; compare with an f-string in a guard"
             ));
         }
-        if name.starts_with(['"', '\'']) {
+        if name.starts_with('\'') || crate::source::fixed_text(name) {
             return self.text_pattern();
         }
         if matches!(name, "-" | "−") || name.starts_with(|c: char| c.is_ascii_digit()) {

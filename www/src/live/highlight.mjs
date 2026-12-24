@@ -2,6 +2,7 @@
 // use the full grammar in grammars/tessera.json at build time.
 const TOKENS = [
   ["comment", /#.*/y],
+  ["string", /\br"[^"\n]*"?/y],
   ["string", /f?"(?:[^"\\\n]|\\.)*"?/y],
   ["number", /\b\d[\d_]*(?:\.\d+)?/y],
   ["keyword", /\b(?:use|as|pub|opaque|type|spec|effects|requires|ensures|match|if|then|else|test|bench|property|assert|for|in|and|or|not)\b/y],

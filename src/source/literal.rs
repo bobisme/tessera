@@ -36,7 +36,10 @@ fn brace(text: &str, nesting: usize) -> Option<usize> {
                 let word = text[..at].rfind(|c| !name_part(c)).map_or(0, |n| {
                     n + text[n..].chars().next().map_or(0, char::len_utf8)
                 });
-                at += string(&text[at..], &text[word..at] == "f", nesting)?;
+                at += match &text[word..at] {
+                    "r" => text[at + 1..].find('"')? + 2,
+                    prefix => string(&text[at..], prefix == "f", nesting)?,
+                };
                 continue;
             }
             b'\'' => {
@@ -188,6 +191,9 @@ fn expression(text: &str, base: usize) -> Result<(), Problem> {
 /// Decode an already delimited one-line token. Errors use token-relative
 /// offsets; successful expressions use absolute source offsets.
 pub(super) fn quoted(raw: &str, base: usize) -> Result<TextLiteral, Problem> {
+    if let Some(text) = raw.strip_prefix("r\"") {
+        return Ok(TextLiteral::Plain(text[..text.len() - 1].into()));
+    }
     let interpolated = raw.starts_with("f\"");
     let rune = raw.starts_with('\'');
     let mut at = if interpolated { 2 } else { 1 };

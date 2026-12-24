@@ -107,10 +107,15 @@ impl Definition {
             return Ok(refs);
         }
         for (i, p) in self.parameters.iter().flatten().enumerate() {
-            if p.text == "result" {
-                return Err("parameter collides with contract result".into());
+            for name in p.pattern_names() {
+                if name.text == "result" {
+                    return Err("parameter collides with contract result".into());
+                }
+                // Borrow the name from the parameter.
+                let start = name.start - p.start;
+                let name = &p.text[start..start + name.text.len()];
+                names.insert(name, ContractBinding::Parameter(i));
             }
-            names.insert(p.text.as_str(), ContractBinding::Parameter(i));
         }
         if self.parameters.is_none() {
             names.insert("input", ContractBinding::Parameter(0));
@@ -353,13 +358,7 @@ impl Definition {
         else {
             return Ok(None);
         };
-        if self
-            .parameters
-            .iter()
-            .flatten()
-            .any(|p| p.text == dimension)
-            || dimension == "result"
-        {
+        if self.parameter_names().any(|p| p.text == dimension) || dimension == "result" {
             return Err(format!(
                 "{}: dimension '{dimension}' collides with a parameter or result",
                 self.name.text

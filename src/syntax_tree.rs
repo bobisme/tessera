@@ -154,7 +154,8 @@ impl<'a> Tree<'a> {
         }
     }
 
-    /// The names that a lambda's parameters declare, including those in tuples.
+    /// The names that the parameters of a lambda or a function declare,
+    /// including those in tuples.
     pub(crate) fn parameter_names(&self, id: NodeId) -> Vec<NodeId> {
         let node = &self.nodes[id];
         match node.kind {
@@ -163,6 +164,7 @@ impl<'a> Tree<'a> {
                 let children = node.children.iter();
                 children.flat_map(|&id| self.parameter_names(id)).collect()
             }
+            NodeKind::TypedParameter => self.parameter_names(node.children[0]),
             _ => vec![],
         }
     }
@@ -745,8 +747,12 @@ impl Parser<'_> {
         Ok(self.branch(NodeKind::Signature, vec![start, ty]))
     }
 
+    /// A name or, to take a tuple apart, `(a, (b, _))`.
     fn parameter(&mut self) -> Parsed {
-        let name = self.name()?;
+        let name = match self.peek() {
+            "(" => self.lambda_parameter()?,
+            _ => self.name()?,
+        };
         if self.peek() != ":" {
             return Ok(name);
         }

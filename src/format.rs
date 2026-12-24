@@ -401,16 +401,32 @@ fn space(
     let mut index_list = false; // the `i,j` after `∑`
     let mut colon_seen = false;
     let mut arrow_seen = false;
+    // The colon after a parameter list, not one in it: `f((a, b): T)`.
+    let mut depth = 0usize;
+    let listed_signature = tokens.windows(2).any(|pair| {
+        match pair[0].0 {
+            "(" | "[" | "⟨" => depth += 1,
+            ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0 && pair[0].0 == ")" && pair[1].0 == ":"
+    });
     let sig = top
         && (signature(tokens)
-            || tokens
-                .windows(2)
-                .any(|pair| pair[0].0 == ")" && pair[1].0 == ":")
+            || listed_signature
             || tokens[0].0 == "pub" && signature(&tokens[1..]));
     // `f(x: Vec F32 a*b) → T`, with the types beside the names.
     let typed = top
-        && matches!(&tokens[usize::from(tokens[0].0 == "pub")..],
-            [(name, _), ("(", _), (first, _), (":", _), ..] if word(name) && word(first));
+        && match &tokens[usize::from(tokens[0].0 == "pub")..] {
+            [(name, _), ("(", _), (first, _), (":", _), ..] => word(name) && word(first),
+            // `f((a, b): (T, U)) → V`
+            [(name, _), ("(", _), ("(", _), rest @ ..] if word(name) => {
+                let part = |t: &str| word(t) || matches!(t, "(" | ")" | ",");
+                let end = rest.iter().position(|t| !part(t.0));
+                !listed_signature && end.is_some_and(|k| rest[k].0 == ":")
+            }
+            _ => false,
+        };
     let import = top
         && (tokens[0].0 == "use"
             || tokens[0].0 == "pub" && tokens.get(1).is_some_and(|t| t.0 == "use"));

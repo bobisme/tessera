@@ -201,6 +201,13 @@ impl Project {
         for part in &mut def.signature {
             part.text = self.expand_part(file, part, 0, nominals)?;
         }
+        if let Some(ty) = def.value_type() {
+            def.signature.truncate(1);
+            def.signature[0].text = format!(": () → {ty}");
+            def.parameters = Some(vec![]);
+        } else if def.constant {
+            def.parameters = Some(vec![]);
+        }
         Ok(def)
     }
 }
@@ -215,10 +222,13 @@ impl Definition {
     pub fn product_input(&self) -> Result<bool, String> {
         Ok(self
             .signature_parts()
-            .is_some_and(|(input, _)| input.starts_with(['⟨', '('])))
+            .is_some_and(|(input, _)| input != "()" && input.starts_with(['⟨', '('])))
     }
 
     pub(super) fn signature_parts(&self) -> Option<(String, String)> {
+        if let Some(ty) = self.value_type() {
+            return Some(("()".into(), ty));
+        }
         let signature = self
             .signature
             .iter()

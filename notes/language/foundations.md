@@ -29,6 +29,7 @@ Ordinary comments may intervene; a blank line detaches and diagnoses.
 |---|---|
 | `'λ'`, `'\u{3bb}'` | One scalar. Reject `''`, `'ab'`, surrogates and values above U+10FFFF. |
 | `"x#y\n"` | Four runes including LF. Simple escapes: `\\`, `\"`, `\'`, `\n`, `\r`, `\t`, `\u{…}`. Reject unknown escapes. |
+| `r"\d+"` | Three runes: a backslash is an ordinary character. One line; ends at the next `"` and cannot contain one. No raw f-strings. |
 | `"cost {x}"` | Literal braces. Use `f"cost {x}"` for interpolation; double braces escape. Start with local names and field paths only, no implicit calls or secrets. |
 | `"""…"""` | Multiline plain text. Opening and closing delimiters on own lines; strip closing indentation and opening newline, retain final content newline. Reject underindented nonblank lines. |
 | `42`, `0x2a`, `1.5e-3` | Decimal or hexadecimal integers, decimal floats. Underscores only between digits. Sign is an operator; range-check a signed literal as a whole. |
@@ -168,7 +169,9 @@ The two spellings can differ in effect or failure order; a formatter must
 not interchange them. Calls by value bind a prefix of arguments. Too few
 produce a function when one is expected, otherwise diagnose missing
 arguments; too many fail at the extra argument. `f()` invokes a nullary
-function. No implicit invocation of a nullary effect.
+function. No implicit invocation of a nullary function. A top-level name
+without a parameter list is a value if its body is data (`limit ← 100`), and a
+function if its body needs an input (`total ← sum`).
 
 The [execution guide](../../GUIDE.md#functions-and-shared-values) describes the
 current lowering for these calls and its limits on function values.

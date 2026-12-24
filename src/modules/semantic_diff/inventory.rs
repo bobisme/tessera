@@ -284,6 +284,7 @@ fn references(project: &Project, file: &Resolved, def: &Definition) -> Result<Re
                     definition: Some(owner.clone()),
                 },
                 site: def.name.clone(),
+                constant: false,
                 edits: vec![],
             },
         );

@@ -48,6 +48,12 @@ pub struct EffectSummary {
     behavior: Behavior,
     #[serde(skip)]
     arity: Option<usize>,
+    /// Whether the definition is a value such as `limit ← 100`.
+    #[serde(skip)]
+    pub(super) constant: bool,
+    /// Whether it is a function without a parameter list, such as `mean`.
+    #[serde(skip)]
+    point_free: bool,
     #[serde(skip)]
     result: Value,
 }
@@ -549,9 +555,83 @@ struct Analysis<'a> {
     active_lambdas: BTreeSet<(PathBuf, NodeId)>,
     specialization_depth: usize,
     lambda_cause: Option<Arc<Cause>>,
+    /// Whether the body reads the implicit input, as `sum ÷ length` does.
+    needs_input: bool,
+    /// The first use of a value as a function, or the reverse.
+    problem: Option<String>,
 }
 
 impl Analysis<'_> {
+    /// How many arguments a function still needs, or None for data.
+    fn awaits(&self, value: &Value) -> Option<usize> {
+        match value {
+            Value::Definition(target, given) => {
+                let summary = self.summary(target);
+                match summary.arity {
+                    _ if summary.point_free => Some(1),
+                    Some(0) if self.project.constructor(self.file, target).is_some() => None,
+                    arity => arity.map(|arity| arity.saturating_sub(given.len())),
+                }
+            }
+            Value::Primitive(name, given) => {
+                let arity = catalogue::find(name).map(|p| p.arity).min()?;
+                arity.checked_sub(given.len()).filter(|&left| left > 0)
+            }
+            Value::Lambda(source, id, _, given) => {
+                let parameters = source.nodes[*id].children[0];
+                let count = match source.nodes[parameters].kind {
+                    NodeKind::Name | NodeKind::Wildcard => 1,
+                    _ => {
+                        let parts = source.nodes[parameters].children.iter();
+                        parts
+                            .filter(|&&c| source.nodes[c].kind != NodeKind::Token)
+                            .count()
+                    }
+                };
+                Some(count.saturating_sub(given.len()))
+            }
+            Value::Alternatives(values) => values.iter().find_map(|value| self.awaits(value)),
+            _ => None,
+        }
+    }
+
+    /// A value where the source needs data. In a body without parameters, a
+    /// function that needs one more argument takes the implicit input there.
+    fn data(&mut self, value: &Value, id: NodeId) {
+        if matches!(value, Value::Lambda(..)) || !self.active_lambdas.is_empty() {
+            return;
+        }
+        match self.awaits(value) {
+            Some(1) => self.needs_input = true,
+            Some(0) => {
+                let at = self.fragment(id);
+                self.refuse(&at, |at, name| {
+                    format!("{at}: {}", crate::parser::uncalled(name))
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn refuse(&mut self, at: &Fragment, message: impl Fn(&str, &str) -> String) {
+        if self.problem.is_none() {
+            let place = location(&self.syntax.module, at);
+            self.problem = Some(message(&place, &at.text));
+        }
+    }
+
+    /// Refuse a call of a value, such as `limit(xs)` or `x → limit`.
+    fn called(&mut self, id: NodeId) {
+        let at = self.fragment(id);
+        let start = self.syntax.nodes[id].span.start;
+        if let Some((target, site)) = self.syntax.sites.get(&start)
+            && site.end == at.end
+            && self.summary(target).constant
+        {
+            self.refuse(&at, super::constants::called_value);
+        }
+    }
+
     fn fragment(&self, id: NodeId) -> Fragment {
         let span = &self.syntax.nodes[id].span;
         let line = self.syntax.starts.partition_point(|p| *p <= span.start) - 1;
@@ -903,8 +983,15 @@ impl Analysis<'_> {
                 let value = if let Some((target, site)) = syntax.sites.get(&node.span.start)
                     && site.end == at.end
                 {
-                    if self.summary(target).arity.is_none() {
-                        self.include(target, &[], &at, None)
+                    let summary = self.summary(target);
+                    if summary.arity.is_none() {
+                        let point_free = summary.point_free;
+                        let result = self.include(target, &[], &at, None);
+                        if point_free && self.awaits(&result).is_none() {
+                            Value::Definition(target.clone(), vec![])
+                        } else {
+                            result
+                        }
                     } else {
                         Value::Definition(target.clone(), vec![])
                     }
@@ -919,7 +1006,8 @@ impl Analysis<'_> {
                         }
                     })
                 } else {
-                    self.expression(children[0], locals, None);
+                    let base = self.expression(children[0], locals, None);
+                    self.data(&base, children[0]);
                     Value::Data
                 };
                 if let Some(input) = piped {
@@ -929,6 +1017,7 @@ impl Analysis<'_> {
                 }
             }
             Call | Apply => {
+                self.called(children[0]);
                 let value = self.expression(children[0], locals, None);
                 let arguments = if node.kind == Call {
                     self.expressions(children[1]).collect::<Vec<_>>()
@@ -944,23 +1033,30 @@ impl Analysis<'_> {
             }
             Pipeline => {
                 let left = self.expression(children[0], locals, None);
+                if self.awaits(&left) == Some(1) {
+                    self.data(&left, children[0]);
+                }
+                self.called(children[2]);
                 self.expression(children[2], locals, Some(left))
             }
             If => {
-                self.expression(children[1], locals, None);
+                let condition = self.expression(children[1], locals, None);
+                self.data(&condition, children[1]);
                 let yes = self.expression(children[3], locals, piped.clone());
                 let no = self.expression(children[5], locals, piped);
                 Self::join(vec![yes, no])
             }
             For => {
-                self.expression(children[3], locals, None);
+                let items = self.expression(children[3], locals, None);
+                self.data(&items, children[3]);
                 let mut body_locals = locals.clone();
                 body_locals.insert(syntax.text(children[1]).into(), Value::Data);
                 self.expression(children[4], &mut body_locals, None);
                 Value::Data
             }
             Match => {
-                self.expression(children[1], locals, None);
+                let subject = self.expression(children[1], locals, None);
+                self.data(&subject, children[1]);
                 let mut values = vec![];
                 for &arm in &children[2..] {
                     let arm = &syntax.nodes[arm];
@@ -1004,7 +1100,18 @@ impl Analysis<'_> {
             }
             Binding => {
                 let value = self.expression(children[2], locals, None);
-                locals.insert(syntax.text(children[0]).into(), value);
+                if syntax.nodes[children[0]].kind == Name {
+                    locals.insert(syntax.text(children[0]).into(), value);
+                } else {
+                    // The parts of a pattern are data.
+                    let mut parts = vec![children[0]];
+                    while let Some(part) = parts.pop() {
+                        parts.extend(&syntax.nodes[part].children);
+                        if syntax.nodes[part].kind == Name {
+                            locals.insert(syntax.text(part).into(), Value::Data);
+                        }
+                    }
+                }
                 Value::Data
             }
             Group => {
@@ -1031,7 +1138,8 @@ impl Analysis<'_> {
                     }
                 } else {
                     self.behavior.failures.insert("bounds");
-                    self.expression(base, locals, None);
+                    let value = self.expression(base, locals, None);
+                    self.data(&value, base);
                     self.expression(children[1], locals, None);
                     Value::Data
                 }
@@ -1051,7 +1159,16 @@ impl Analysis<'_> {
                 if node.kind == Negate {
                     self.primitive("negate", &at, None);
                 }
-                for &child in children {
+                // `∏ ↑3 ⍖` without a value before it takes the input.
+                if node.kind == GlyphPipeline
+                    && children
+                        .first()
+                        .is_some_and(|&c| syntax.nodes[c].kind == GlyphStage)
+                {
+                    self.needs_input = true;
+                }
+                let whole = matches!(node.kind, Tuple | List | Record | Field | RecordUpdate);
+                for (i, &child) in children.iter().enumerate() {
                     if let Some((target, site)) = syntax.sites.get(&syntax.nodes[child].span.start)
                         && syntax.nodes[child].kind == Token
                     {
@@ -1060,7 +1177,14 @@ impl Analysis<'_> {
                     } else if syntax.nodes[child].kind == Token {
                         self.primitive(syntax.text(child), &self.fragment(child), None);
                     } else {
-                        self.expression(child, locals, None);
+                        let value = self.expression(child, locals, None);
+                        // The first part of a field is its label.
+                        let label = node.kind == Field && i == 0;
+                        // A tuple can hold a function, so leave `(now, 1)`.
+                        let held = whole && self.awaits(&value) == Some(0);
+                        if !label && !held {
+                            self.data(&value, child);
+                        }
                     }
                 }
                 Value::Data
@@ -1216,6 +1340,8 @@ impl Project {
                     active_lambdas: BTreeSet::new(),
                     specialization_depth: 0,
                     lambda_cause: None,
+                    needs_input: false,
+                    problem: None,
                 };
                 if let Some(op) = stdlib::host_op(&file.module.file, name) {
                     analysis.primitive(op.catalogue_name(), &definition.name, None);
@@ -1259,7 +1385,17 @@ impl Project {
                     .iter()
                     .flatten()
                     .enumerate()
-                    .map(|(index, p)| (p.text.clone(), Value::Parameter(index)))
+                    .flat_map(|(index, p)| {
+                        let whole = !p.text.starts_with('(');
+                        p.pattern_names().into_iter().map(move |name| {
+                            // As in a lambda, the parts of a tuple are data.
+                            let part = Value::Data;
+                            (
+                                name.text,
+                                if whole { Value::Parameter(index) } else { part },
+                            )
+                        })
+                    })
                     .collect();
                 let result = if matches!(
                     stdlib::host_op(&file.module.file, name),
@@ -1279,6 +1415,9 @@ impl Project {
                     }
                     Value::Data
                 };
+                let needs_input = analysis.needs_input;
+                let awaits = analysis.awaits(&result);
+                let problem = analysis.problem.take();
                 let behavior = std::mem::take(&mut analysis.behavior);
                 let latent_start = if result.may_be_stream() {
                     // A returned producer may refer to the result of an immediate
@@ -1317,6 +1456,44 @@ impl Project {
                 );
                 let effect_parameters =
                     effect_parameters(&behavior.deferred, behavior.unknown.is_some(), definition);
+                let bare = definition.parameters.is_none()
+                    && !definition.is_type_declaration()
+                    && definition.constructor_of.is_none()
+                    && !definition.is_hole();
+                let typed = definition.value_type().is_some();
+                let function = needs_input
+                    || awaits.is_some_and(|count| count > 0)
+                    || !definition.signature.is_empty() && !typed;
+                let constant = bare && !function;
+                if bare {
+                    let at = location(&file.module.file, &definition.name);
+                    if constant && awaits == Some(0) {
+                        let last = definition.body.last().unwrap();
+                        let at = location(&file.module.file, last);
+                        return Err(format!("{at}: {}", crate::parser::uncalled(&last.text)));
+                    }
+                    if typed && function {
+                        return Err(format!(
+                            "{at}: the type of '{name}' has no '→', so it names a value, but its body is a function"
+                        ));
+                    }
+                    let effect = behavior.effects.first_key_value();
+                    let effect = effect.or_else(|| latent.effects.first_key_value());
+                    if constant && let Some((effect, cause)) = effect {
+                        return Err(format!(
+                            "{at}: '{name}' is a value, so it cannot have the effect '{effect}'; write '{name}() ← …' to make it a function: {cause}"
+                        ));
+                    }
+                    let unknown = behavior.unknown.as_ref().or(latent.unknown.as_ref());
+                    if constant && let Some(cause) = unknown {
+                        return Err(format!(
+                            "{at}: '{name}' is a value, so it cannot have effects, and Tessera cannot tell that it has none; write '{name}() ← …' to make it a function: {cause}"
+                        ));
+                    }
+                }
+                if let Some(problem) = problem {
+                    return Err(problem);
+                }
                 let declared = definition.effects.as_ref().map(|names| {
                     names
                         .iter()
@@ -1366,6 +1543,8 @@ impl Project {
                         latent_stream_suspension,
                         behavior,
                         result,
+                        constant,
+                        point_free: bare && !constant && definition.signature.is_empty(),
                         arity: self
                             .constructor(
                                 file,
@@ -1480,7 +1659,7 @@ impl Project {
                 }
                 let base = word(i).unwrap();
                 if base == "result"
-                    || def.parameters.iter().flatten().any(|p| p.text == base)
+                    || def.parameter_names().any(|p| p.text == base)
                     || !file.bindings.contains_key(base)
                 {
                     continue;
@@ -1491,9 +1670,7 @@ impl Project {
                 {
                     end += 2;
                 }
-                if word(end) != Some("(") {
-                    continue;
-                }
+                let called = word(end) == Some("(");
                 let path = (i..end)
                     .step_by(2)
                     .map(|j| Fragment {
@@ -1503,7 +1680,19 @@ impl Project {
                         end: clause.start + tokens[j].span.end,
                     })
                     .collect::<Vec<_>>();
-                if let Some(reference) = self.value_reference(file, &path)? {
+                let Some(reference) = self.value_reference(file, &path)? else {
+                    continue;
+                };
+                // `limit` can be a value such as `limit ← 100`.
+                let own = file.module.definitions.iter().filter(|d| {
+                    reference.target.module == file.module.file
+                        && Some(&d.name.text) == reference.target.definition.as_ref()
+                });
+                let value = own
+                    .chain(self.definition(&reference.target))
+                    .next()
+                    .is_some_and(|d| d.parameters.is_none() && !d.is_type_declaration());
+                if called || value {
                     calls.push(reference);
                 }
             }

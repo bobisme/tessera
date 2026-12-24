@@ -218,7 +218,9 @@ fn check_project(
             }
             // A selected definition other than `main` is only the last one in
             // the file, which may be a helper too.
-            if (!selected || !require_entry && def.parameters.as_ref().is_some_and(|p| p.len() > 1))
+            if (!selected
+                || !require_entry
+                    && (def.constant || def.parameters.as_ref().is_some_and(|p| p.len() != 1)))
                 && call_sites.defer(project, source, def)
             {
                 continue;
@@ -309,12 +311,12 @@ fn check_project(
         use tessera::modules::{HelperOutcome, unchecked_helper};
         let file = helper.target.module.display();
         let name = helper.target.definition.as_deref().unwrap_or_default();
-        match helper.outcome {
+        match &helper.outcome {
             HelperOutcome::Checked => note(&format!("{file}:{name}: checked at call sites")),
             HelperOutcome::Unchecked => eprintln!(
                 "{file}:{}: warning: {}",
                 helper.line,
-                unchecked_helper(name)
+                unchecked_helper(&helper)
             ),
             HelperOutcome::Failed(error) => incomplete.push(format!("{file}:{name}: {error}")),
         }

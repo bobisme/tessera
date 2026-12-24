@@ -18,7 +18,7 @@ pub fn has_interface(text: &str) -> bool {
         return true;
     }
     // Only the linker turns ranges and `[..xs]` into calls.
-    if super::forms::used(text) {
+    if super::forms::used(text) || super::constants::used(text) {
         return true;
     }
     if scan
@@ -147,6 +147,19 @@ impl Fragment {
         }
     }
 
+    /// The names that a parameter declares: itself, or those in its pattern.
+    pub(crate) fn pattern_names(&self) -> Vec<Self> {
+        if !self.text.starts_with('(') {
+            return vec![self.clone()];
+        }
+        let tokens = crate::source::scan(&self.text).tokens;
+        let names = tokens.into_iter();
+        names
+            .filter(|token| token.kind == crate::source::Kind::Name)
+            .map(|token| self.part(token.span))
+            .collect()
+    }
+
     /// The byte offset in the text of a position from `position`.
     pub(super) fn offset(&self, line: usize, column: usize) -> usize {
         if line == self.line {
@@ -194,7 +207,12 @@ pub struct Definition {
     pub public: bool,
     pub name: Fragment,
     /// A missing parameter list differs from the explicit nullary `()`.
+    /// The text of a parameter that takes a tuple apart is its pattern.
     pub parameters: Option<Vec<Fragment>>,
+    /// Whether this is a value such as `limit ← 100`. Without a parameter list
+    /// a body can also be a function, as in `total ← sum`; resolution decides.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub constant: bool,
     pub docs: Vec<Fragment>,
     pub signature: Vec<Fragment>,
     /// None infers the bound; an explicit empty suite requires purity.
@@ -235,6 +253,23 @@ impl Module {
 }
 
 impl Definition {
+    /// Every name that the parameters declare.
+    pub(crate) fn parameter_names(&self) -> impl Iterator<Item = Fragment> + '_ {
+        let parameters = self.parameters.iter().flatten();
+        parameters.flat_map(Fragment::pattern_names)
+    }
+
+    /// The type in `limit : Int ← 100`, where a function has an arrow.
+    pub(super) fn value_type(&self) -> Option<String> {
+        if self.parameters.is_some() || self.signature.is_empty() || self.is_type_declaration() {
+            return None;
+        }
+        let parts = self.signature.iter().map(|part| part.text.as_str());
+        let ty = parts.collect::<Vec<_>>().join(" ");
+        let ty = ty.trim_start_matches(':').trim();
+        crate::products::arrow(ty).is_none().then(|| ty.to_owned())
+    }
+
     pub fn is_hole(&self) -> bool {
         self.body.len() == 1 && self.body[0].text == "?"
     }
@@ -355,6 +390,43 @@ impl Line<'_> {
         })
     }
 
+    /// A parameter that takes a tuple apart, such as `(a, (b, _))`.
+    fn tuple(&mut self) -> Result<Fragment, String> {
+        fn part(at: &mut Line<'_>, depth: usize) -> Result<(), String> {
+            let length = crate::source::name_len(at.rest);
+            if &at.rest[..length] == "_" {
+                at.take(length);
+                return Ok(());
+            }
+            if at.token("(").is_none() {
+                return at.name().map(|_| ());
+            }
+            if depth > 32 {
+                return Err(at.error("the pattern is nested too deeply"));
+            }
+            let mut parts = 0;
+            while !at.rest.starts_with(')') {
+                part(at, depth + 1)?;
+                parts += 1;
+                if at.token(",").is_none() {
+                    break;
+                }
+            }
+            if !at.rest.starts_with(')') {
+                return Err(at.error("expected ',' or ')' in a tuple pattern"));
+            }
+            if parts < 2 {
+                return Err(at.error("a tuple pattern needs two or more parts, as in f((a, b))"));
+            }
+            at.token(")");
+            Ok(())
+        }
+        let mut end = *self;
+        part(&mut end, 0)?;
+        let whole = self.rest.len() - end.rest.len();
+        Ok(self.take(whole))
+    }
+
     /// Parameter names, and the input half of the signature when the types are
     /// written beside them: `f(a: Int, b: F64)` gives `: Int × F64`.
     fn parameters(&mut self) -> Result<(Option<Vec<Fragment>>, Vec<Fragment>), String> {
@@ -372,11 +444,18 @@ impl Line<'_> {
             }
         } else {
             let mut typed = None;
+            let mut names = std::collections::BTreeSet::new();
             loop {
                 let at = *self;
-                let name = self.name()?;
-                if params.iter().any(|p| p.text == name.text) {
-                    return Err(at.error("duplicate parameter"));
+                let name = if self.rest.starts_with('(') {
+                    self.tuple()?
+                } else {
+                    self.name()?
+                };
+                for name in name.pattern_names() {
+                    if !names.insert(name.text) {
+                        return Err(at.error("duplicate parameter"));
+                    }
                 }
                 params.push(name);
                 let colon = self.token(":");
@@ -658,6 +737,7 @@ fn definition(
         public,
         name,
         parameters,
+        constant: false,
         docs,
         signature,
         effects,
@@ -870,6 +950,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                     public: public && !opaque,
                     name: case.name.clone(),
                     parameters: None,
+                    constant: false,
                     docs: vec![],
                     signature: vec![],
                     effects: None,
@@ -888,6 +969,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 public,
                 name,
                 parameters: None,
+                constant: false,
                 docs: std::mem::take(&mut docs),
                 signature: vec![],
                 effects: None,
