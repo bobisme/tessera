@@ -294,6 +294,8 @@ impl<'a> Lowering<'a> {
             }
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
             &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
+            Operation::Order(spec) => self.order(builder, block, source, spec, metadata),
+            Operation::Mask(spec) => self.mask(builder, block, spec, metadata),
             Operation::Zip(spec) => self.zip(builder, block, spec, metadata),
             &Operation::Join(spec) => {
                 let mut args = vec![self.value(source), self.value(spec.right)];

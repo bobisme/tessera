@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 mod aggregates;
 mod byte_values;
+mod comparisons;
 mod concurrency;
 mod effects;
 mod elementwise;

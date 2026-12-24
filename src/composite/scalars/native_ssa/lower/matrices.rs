@@ -275,7 +275,7 @@ impl Lowering<'_> {
     }
 
     /// The extents of an array of any rank.
-    fn array_extents(
+    pub(super) fn array_extents(
         &self,
         builder: &mut Builder<'_>,
         block: BlockId,
@@ -358,7 +358,7 @@ impl Lowering<'_> {
 
     /// Refuse an array of `count` items whose product of `max(extent, 1)`
     /// exceeds the limit. That of the items alone does not.
-    fn check_limit(
+    pub(super) fn check_limit(
         &self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,

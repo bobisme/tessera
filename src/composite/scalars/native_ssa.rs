@@ -18,6 +18,7 @@ mod aggregate;
 mod aggregate_calls;
 mod aggregate_publish;
 mod byte_values;
+mod comparisons;
 mod concurrency;
 pub(crate) mod effects;
 mod elementwise;

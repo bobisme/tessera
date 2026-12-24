@@ -92,7 +92,7 @@ impl<'a> Parts<'a> {
                     return None;
                 };
                 let steps = &plan.steps[body.steps.clone()];
-                if items.len() > 8 || !steps.iter().all(chooses) {
+                if items.len() > 8 || !steps.iter().all(|step| chooses(plan, step)) {
                     return None;
                 }
                 items
@@ -170,13 +170,17 @@ impl<'a> Parts<'a> {
 }
 
 /// Steps that cannot fail and only choose among existing values.
-fn chooses(step: &Step) -> bool {
+fn chooses(plan: &Plan, step: &Step) -> bool {
     match &step.op {
         ScalarOp::MapItem
         | ScalarOp::LoopInput { .. }
         | ScalarOp::Constant(..)
         | ScalarOp::Select { .. } => true,
-        ScalarOp::Binary(op, _) => comparison(*op).is_some(),
+        // The shapes of two arrays may not fit.
+        ScalarOp::Binary(op, rhs) => {
+            let array = |slot: usize| matches!(plan.slots[slot], Kind::Dense(..));
+            comparison(*op).is_some() && !array(step.src) && !array(*rhs)
+        }
         _ => false,
     }
 }

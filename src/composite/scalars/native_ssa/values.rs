@@ -90,6 +90,8 @@ pub(super) enum Operation<'a> {
     Bytes(byte_values::Operation),
     Sort(sorting::Sort),
     Elementwise(elementwise::Elementwise),
+    Order(comparisons::Order),
+    Mask(comparisons::Mask),
     Zip(Zip),
     Join(Join),
     RuneIds(rune_ids::RuneIds),
@@ -742,6 +744,15 @@ pub(super) fn operation<'a>(
             .map_err(|why| refuse(&why))?;
             if let Some(each) = each {
                 return Ok(Some(Operation::Elementwise(each)));
+            }
+            let compared = comparisons::operation(
+                plan, step, index, origin, shape_of, layouts, module, contracts,
+            )?;
+            if let Some(op) = compared {
+                return Ok(Some(match op {
+                    comparisons::Operation::Order(order) => Operation::Order(order),
+                    comparisons::Operation::Mask(mask) => Operation::Mask(mask),
+                }));
             }
             if let Some(ids) = rune_ids::operation(plan, step, origin, module, contracts)? {
                 return Ok(Some(Operation::RuneIds(ids)));
