@@ -57,6 +57,7 @@ fn extend(owner: [u64; 2], part: &[u8]) -> Option<[u64; 2]> {
 
 /// Move a vector's bytes into an independent owner of a text. A vector from
 /// [`room`] is not reallocated; for another one, a refusal aborts.
+#[inline]
 pub(super) fn take_text(bytes: Vec<u8>) -> [u64; 2] {
     let len = bytes.len();
     let Some(owner) = take(bytes) else {
@@ -70,12 +71,19 @@ pub(super) fn take_text(bytes: Vec<u8>) -> [u64; 2] {
 }
 
 /// An empty vector with the allocation of an owner of `len` bytes.
+///
+/// This, [`take`] and [`take_text`] are inline because a vector returned through
+/// memory is written as words and read as pairs of words. The processor stalls
+/// on that for longer than a short text takes to build.
+#[inline]
 pub(super) fn room(len: usize) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    if len != 0 {
-        bytes.try_reserve_exact(layout(len)?.size()).ok()?;
+    if len == 0 {
+        return Some(Vec::new());
     }
-    Some(bytes)
+    let layout = layout(len)?;
+    let bytes = unsafe { alloc::alloc(layout) };
+    // SAFETY: the global allocator made it with the layout of this capacity.
+    (!bytes.is_null()).then(|| unsafe { Vec::from_raw_parts(bytes, 0, layout.size()) })
 }
 
 /// An independent owner of a text. `None` when the allocator refuses.
@@ -93,6 +101,7 @@ pub(super) fn own_text(text: Cow<'_, str>) -> Option<[u64; 2]> {
 }
 
 /// Move a vector's bytes into an independent owner of bytes.
+#[inline]
 pub(super) fn take(bytes: Vec<u8>) -> Option<[u64; 2]> {
     let mut bytes = std::mem::ManuallyDrop::new(bytes);
     let (len, capacity) = (bytes.len(), bytes.capacity());

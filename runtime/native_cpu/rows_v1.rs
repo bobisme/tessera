@@ -2839,16 +2839,12 @@ pub(super) fn replace(
     with: &str,
     room: impl FnOnce(usize) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
-    // The result of a short text is no longer than the text, if a match does not
-    // grow, and has an allocation of the same size. So it needs no count first.
-    let once = text.len() <= SHORT && with.len() <= needle.len();
-    let size = if once {
-        text.len()
-    } else {
-        let found = utf8_v1::count_separators(text.as_bytes(), needle.as_bytes());
-        let kept = text.len() - found * needle.len();
-        found.checked_mul(with.len())?.checked_add(kept)?
-    };
+    if text.len() <= SHORT && with.len() <= needle.len() && !needle.is_empty() {
+        return replace_short(text.as_bytes(), needle.as_bytes(), with.as_bytes(), room);
+    }
+    let found = utf8_v1::count_separators(text.as_bytes(), needle.as_bytes());
+    let kept = text.len() - found * needle.len();
+    let size = found.checked_mul(with.len())?.checked_add(kept)?;
     let mut joined = room(size)?;
     let mut arena = Arena {
         base: joined.as_mut_ptr(),
@@ -2866,12 +2862,34 @@ pub(super) fn replace(
     };
     utf8_v1::each_separator(text.as_bytes(), needle.as_bytes(), |at| write(at, with));
     let rest = &text.as_bytes()[start..];
-    let left = size - arena.used;
-    assert!(rest.len() == left || once && rest.len() < left);
+    assert_eq!(rest.len(), size - arena.used);
     // SAFETY: just checked.
     unsafe {
         arena.bytes(rest.as_ptr(), rest.len());
-        joined.set_len(arena.used);
+        joined.set_len(size);
+    }
+    Some(joined)
+}
+
+/// [`replace`] for a short text and matches that do not grow. The result is no
+/// longer than the text, so it needs no count first. The general search takes
+/// longer to set up than this takes for every byte.
+fn replace_short(
+    text: &[u8],
+    needle: &[u8],
+    with: &[u8],
+    room: impl FnOnce(usize) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let mut joined = room(text.len())?;
+    let mut rest = text;
+    while let [byte, after @ ..] = rest {
+        if *byte == needle[0] && rest.starts_with(needle) {
+            joined.extend_from_slice(with);
+            rest = &rest[needle.len()..];
+        } else {
+            joined.push(*byte);
+            rest = after;
+        }
     }
     Some(joined)
 }
