@@ -35,9 +35,9 @@ fn adoptable(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &
     let part = |id: usize, kind: &Kind| adoptable(id, kind, readers, steps, slots);
     readers[id] == 1
         && match (&step.op, kind) {
-            // Its Ints with known bounds have the type I64 already.
+            // Its Ints with known bounds have the sized type already.
             (ScalarOp::Collection(_), Kind::Seq(item))
-                if **item == Kind::I64 && slots[id].element() == Some(Kind::I64) =>
+                if item.sized() && slots[id].element().as_ref() == Some(&**item) =>
             {
                 true
             }
@@ -112,7 +112,7 @@ fn adopt(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &mut 
     slots[id] = kind.proved_by(&slots[id]);
 }
 
-/// A number written where a Byte is needed is one if it fits, and a list of
+/// A number written where a U8 is needed is one if it fits, and a list of
 /// such numbers is Bytes where Bytes are needed.
 pub(super) fn byte_literal(
     op: &mut ScalarOp,
@@ -126,8 +126,8 @@ pub(super) fn byte_literal(
         _ => None,
     };
     match (&*op, hint?) {
-        (ScalarOp::Constant(..), &Kind::BYTE) if uses[index + 1] == 1 => {
-            byte(op).map(|_| Kind::BYTE)
+        (ScalarOp::Constant(..), Kind::U8) if uses[index + 1] == 1 => {
+            byte(op).map(|_| Kind::U8)
         }
         (ScalarOp::Collection(items), Kind::Bytes) => {
             let bytes = items
@@ -381,8 +381,8 @@ impl Loops {
         None
     }
 
-    /// Steps from `start` on are checked again because a loop now works on an
-    /// I64, so the starting states among them are literals again.
+    /// Steps from `start` on are checked again because a loop now works on a
+    /// sized type, so the starting states among them are literals again.
     pub(super) fn restart(&mut self, start: usize) {
         for each in &mut self.loops {
             if each.seed > start {

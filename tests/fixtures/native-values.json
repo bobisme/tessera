@@ -147,7 +147,7 @@
    "source": "main(xs) : Seq String → Seq String ← fold((a, w) ↦ [w], xs, xs)\n",
    "inputs": ["[[]]", "[[\"a\",\"é\"]]", "[[\"a\",1]]"]},
   {"name": "to-byte",
-   "source": "f(n) : Int → Int ← toByte(n)\n",
+   "source": "f(n) : Int → U8 ← toU8(n)\n",
    "inputs": ["7", "0", "255", "256", "-1", "9223372036854775807", "a"]},
   {"name": "capture-text",
    "source": "main(s, n) : String × Int → Int ←\n  size ← x ↦ length(s) + x\n  size(n)\n",

@@ -658,12 +658,12 @@ use std.option as option
 use std.seq as seq
 
 type S ← ⟨id: String ∥ style: Map String Int⟩
-type Part ← Raw(Bytes) | One(Byte) | Table(Map String Int)
+type Part ← Raw(Bytes) | One(U8) | Table(Map String Int)
 type State ← ⟨done: Bytes ∥ units: Int ∥ last: Seq Int⟩
 
 mk(n: Int) → S ← ⟨id: "a" ∥ style: mapFromEntries([])⟩
 orEmpty(o: Option (Map String Int)) → Map String Int ← getOr(o, mapFromEntries([]))
-tagged(code: Byte, rest: Bytes) → Int ← toInt(code) + length(rest)
+tagged(code: U8, rest: Bytes) → Int ← toInt(code) + length(rest)
 start(n: Int) → State ← ⟨done: [] ∥ units: n ∥ last: []⟩
 encoded(n: Int) → Result Bytes String ← if n > 0 then Ok(encodeUtf8("a")) else Err("no")
 pick(n: Int) → Map String Int ← if n > 0 then mapFromEntries([("a", n)]) else mapFromEntries([])
@@ -698,7 +698,7 @@ test "bytes"
     let (ok, text) = tessera(dir, &["test", "main.tes"]);
     assert!(ok, "{text}");
     let source = r#"orEmpty(o: Option (Map String Int)) → Map String Int ← getOr(o, mapFromEntries([]))
-tagged(code: Byte, rest: Bytes) → Int ← toInt(code) + length(rest)
+tagged(code: U8, rest: Bytes) → Int ← toInt(code) + length(rest)
 
 main(n: Int) → (Int, Int) ← (tagged(0x49, [1, 2]) + tagged(0, []), length(mapEntries(orEmpty(None()))))
 "#;
@@ -711,12 +711,12 @@ main(n: Int) → (Int, Int) ← (tagged(0x49, [1, 2]) + tagged(0, []), length(ma
     let native = String::from_utf8(native.unwrap().stdout).unwrap();
     assert_eq!(native.trim(), expected.1);
     for (body, why) in [
-        ("f(256)", "expected Byte, got Int"),
-        ("f(n)", "expected Byte, got Int"),
-        ("length(g([1, 256]))", "expected Bytes, got"),
+        ("f(256)", "expected U8, got Int"),
+        ("f(n)", "expected U8, got Int"),
+        ("length(g([1, 256]))", "256 does not fit U8"),
     ] {
         let source = format!(
-            "f(b: Byte) → Int ← toInt(b)\n\ng(b: Bytes) → Bytes ← b\n\nmain(n: Int) → Int ← {body}\n"
+            "f(b: U8) → Int ← toInt(b)\n\ng(b: Bytes) → Bytes ← b\n\nmain(n: Int) → Int ← {body}\n"
         );
         let (ok, text) = run(dir, &source, "5");
         assert!(!ok && text.contains(why), "{text}");

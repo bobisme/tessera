@@ -303,6 +303,9 @@ impl Checking<'_> {
             for lint in plan.lints().into_iter().filter(|_| !self.quiet) {
                 eprintln!("{}", linked.diagnostic(lint.replacen(":", ": warning:", 1)));
             }
+            for note in plan.notes().into_iter().filter(|_| !self.quiet) {
+                eprintln!("{}", linked.diagnostic(note.replacen(":", ": note:", 1)));
+            }
             if selected && require_entry {
                 return Err(format!(
                     "{label}: sample or comparison checking requires an explicit host provider"
@@ -323,6 +326,9 @@ impl Checking<'_> {
                 .map_err(|e| format!("{label}: {}", linked.execution_failure(e)))?;
             for lint in program.scalar_lints().into_iter().filter(|_| !self.quiet) {
                 eprintln!("{}", linked.diagnostic(lint.replacen(":", ": warning:", 1)));
+            }
+            for note in program.scalar_notes().into_iter().filter(|_| !self.quiet) {
+                eprintln!("{}", linked.diagnostic(note.replacen(":", ": note:", 1)));
             }
             if selected && require_entry {
                 return Err(format!(

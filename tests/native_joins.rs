@@ -64,7 +64,7 @@ fn both_sides_have_every_storage() {
     ]);
 }
 
-/// I64 is a key and a value wherever Int is, and a key with bounds joins an Int.
+/// I64 and U8 are keys and values wherever Int is, and a key with bounds joins an Int.
 #[test]
 fn sized_and_bounded_integers_join() {
     matches(&[
@@ -82,11 +82,22 @@ fn sized_and_bounded_integers_join() {
         ),
         (
             "bounded",
-            "main(a, b) : Seq (Byte, String) × Seq (Int, Int) → (Seq (Int, String, Int), Seq (Int, Int, Option String), Seq (Byte, String, String)) ←
+            "main(a, b) : Seq (Int[0..255], String) × Seq (Int, Int) → (Seq (Int, String, Int), Seq (Int, Int, Option String), Seq (Int[0..255], String, String)) ←
   (inner(a, b), outer(b, a), inner(a, a))
 ",
             &[
                 r#"[[[1,"x"],[255,"y"]],[[255,3],[-1,4],[1,5]]]"#,
+                "[[],[[1,2]]]",
+            ],
+            2,
+        ),
+        (
+            "small",
+            "main(a, b) : Seq (U8, String) × Seq (U8, U8) → (Seq (U8, String, U8), Seq (U8, U8, Option String)) ←
+  (inner(a, b), outer(b, a))
+",
+            &[
+                r#"[[[1,"x"],[255,"y"],[0,"z"]],[[255,3],[1,255],[7,0],[1,5]]]"#,
                 "[[],[[1,2]]]",
             ],
             2,
@@ -169,7 +180,11 @@ fn too_many_rows_are_a_resource_limit() {
 #[test]
 fn sized_and_other_integers_do_not_join() {
     let packaged = Packaged::new();
-    for (name, left, right) in [("sized", "I64", "Int"), ("bounded", "Byte", "I64")] {
+    for (name, left, right) in [
+        ("sized", "I64", "Int"),
+        ("small", "U8", "I64"),
+        ("whole", "U8", "Int"),
+    ] {
         let source = format!(
             "{USE}main(a, b) : Seq ({left}, Int) × Seq ({right}, Int) → Seq (I64, Int, Int) ← inner(a, b)\n"
         );

@@ -1,5 +1,5 @@
 pub use super.valueOps (encode as encodeUtf8, decode as decodeUtf8, decodeLossy as decodeUtf8Lossy)
-pub use super.valueOps (checkedByte as toByte, decodeSucceeded as isOk, decodeOffset as utf8ErrorOffset, decodeOr as utf8Or)
+pub use super.valueOps (checkedU8 as toU8, decodeSucceeded as isOk, decodeOffset as utf8ErrorOffset, decodeOr as utf8Or)
 
 pub type Span ← ⟨start: Int ∥ end: Int⟩
 pub type Error ← InvalidRange | Truncated(Int, Int) | InvalidCapacity | CapacityExceeded | InvalidUtf8(Int) | TruncatedUtf8(Int)
@@ -8,12 +8,12 @@ type ViewData ← ⟨source: Bytes ∥ at: Int ∥ end: Int⟩
 pub opaque type View ← ByteView(ViewData)
 pub opaque type Cursor ← ByteCursor(View, Int)
 
-## Store byte values as Bytes. Use `map(toByte, xs)` first for a `Seq Int`; it
+## Store byte values as Bytes. Use `map(toU8, xs)` first for a `Seq Int`; it
 ## fails if a value is not in 0..255.
-pub fromSeq(values: Seq Byte) → Bytes ← bytePack(values)
+pub fromSeq(values: Seq U8) → Bytes ← bytePack(values)
 
 ## Read Bytes as a sequence, for `map` and `fold`. Indexing needs no conversion.
-pub toSeq(input: Bytes) → Seq Byte ← byteUnpack(input)
+pub toSeq(input: Bytes) → Seq U8 ← byteUnpack(input)
 
 ## Retain the source without copying its bytes.
 pub view(source) : Bytes → View ← makeView(source, 0, length(source))
@@ -80,7 +80,7 @@ takeValid(source, at, end) : View × Int × Int → Result Taken Error ←
   part ← makeView(data.source, data.at + at, data.at + end)
   Ok(⟨view: part ∥ next: ByteCursor(source, end)⟩)
 
-pub readU8(input) : Cursor → Result (⟨value: Byte ∥ next: Cursor⟩) Error ←
+pub readU8(input) : Cursor → Result (⟨value: U8 ∥ next: Cursor⟩) Error ←
   part ← readView(input, 1)?
   data ← viewData(part.view)
   Ok(⟨value: data.source[data.at] ∥ next: part.next⟩)
@@ -117,19 +117,19 @@ readDigit(source, direction, state) : Bytes × Int × IntStep → IntStep ←
   at ← state.at + direction
   ⟨at: at ∥ value: state.value × 256 + toInt(source[at])⟩
 
-# The last byte must hold what is left of the number, or `toByte` fails.
+# The last byte must hold what is left of the number, or `toU8` fails.
 writeInt(value: Int, width: Int, little: Bool, signed: Bool) → Bytes ←
   made ← map(at ↦ byteAt(value, at, at = width - 1, signed), upTo(width, [0,0,0,0,0,0,0,0]))
   bytePack(if little then made else reverse(made))
 
-byteAt(value: Int, at: Int, last: Bool, signed: Bool) → Byte ←
+byteAt(value: Int, at: Int, last: Bool, signed: Bool) → U8 ←
   rest ← iterate(left ↦ floorQuotient(left, 256), at, value)
   held ← match ()
     _ if not(last) → rest - floorQuotient(rest, 256) × 256
     _ if signed and rest < 0 → if rest < -128 then -1 else rest + 256
     _ if signed and rest > 127 → -1
     _ → rest
-  toByte(held)
+  toU8(held)
 
 floorQuotient(value: Int, by: Int) → Int ←
   near ← quotient(value, by)
@@ -156,7 +156,7 @@ pub toHex(input: Bytes) → String ←
 ## text has another character or an odd length.
 pub fromHex(text: String) → Option Bytes ←
   match runeIds("0123456789abcdefABCDEF", text)
-    Ok(ids) if length(ids) = quotient(length(ids), 2) × 2 → Some(bytePack(map(at ↦ toByte(hexValue(ids[2×at]) × 16 + hexValue(ids[2×at+1])), upTo(quotient(length(ids), 2), ids))))
+    Ok(ids) if length(ids) = quotient(length(ids), 2) × 2 → Some(bytePack(map(at ↦ toU8(hexValue(ids[2×at]) × 16 + hexValue(ids[2×at+1])), upTo(quotient(length(ids), 2), ids))))
     _ → None()
 
 hexValue(id: Int) → Int ← if id > 15 then id - 6 else id
@@ -221,14 +221,14 @@ readBase64(last: String, text: String) → Option Bytes ←
     Ok(ids) if lastBits(length(ids), 4) ≠ 1 → Some(bytePack(map(place ↦ joinedByte(ids, place), offsets(quotient(length(ids) × 3, 4)))))
     _ → None()
 
-joinedByte(ids: Seq Int, place: Int) → Byte ←
+joinedByte(ids: Seq Int, place: Int) → U8 ←
   group ← quotient(place, 3)
   at ← place + group
   code ← match place - group × 3
     0 → ids[at] × 4 + quotient(ids[at+1], 16)
     1 → lastBits(ids[at], 16) × 16 + quotient(ids[at+1], 4)
     _ → lastBits(ids[at], 4) × 64 + ids[at+1]
-  toByte(code)
+  toU8(code)
 
 ## Split bytes into the text that they hold and the parts that are not UTF-8, in
 ## order: `Ok` holds text, and `Err` one malformed part of one to three bytes.

@@ -1415,8 +1415,8 @@ fn contracted_vector_entries_refuse_the_in_process_runner() {
 #[test]
 fn bounded_inputs_refuse_the_in_process_runner() {
     for source in [
-        "f : Matrix UInt8 m n → Vec Int m\nf(x) ← x → sumAxis 1",
-        "f : Vec UInt8 n → Int\nf(x) ← sum x",
+        "f : Matrix Int[0..255] m n → Vec Int m\nf(x) ← x → sumAxis 1",
+        "f : Vec Int[0..255] n → Int\nf(x) ← sum x",
     ] {
         let program = Program::parse(source).unwrap();
         let entry = program.native_array(None).unwrap();

@@ -139,6 +139,7 @@ impl Domain<'_> {
         match kind {
             Kind::Int(_)
             | Kind::I64
+            | Kind::U8
             | Kind::Real
             | Kind::F32
             | Kind::Bool
@@ -226,7 +227,7 @@ impl Domain<'_> {
     /// grows on the way down, so a type that holds itself ends.
     fn simplest_without(&self, kind: &Kind, avoid: &mut Vec<Kind>) -> Scalar {
         match kind {
-            Kind::I64 => Scalar::Int(0),
+            Kind::I64 | Kind::U8 => Scalar::Int(0),
             Kind::Int(range) => Scalar::Int(range.map_or(0, |(low, high)| 0.clamp(low, high))),
             Kind::Real => Scalar::Real(0.0),
             Kind::F32 => Scalar::F32(0.0),
@@ -287,7 +288,7 @@ impl Domain<'_> {
             source.below(most + 1)
         };
         match kind {
-            Kind::Int(_) | Kind::I64 => Scalar::Int(self.int(source, kind.interval())),
+            Kind::Int(_) | Kind::I64 | Kind::U8 => Scalar::Int(self.int(source, kind.interval())),
             Kind::Real if !self.reals.is_empty() && source.below(4) == 0 => {
                 let value = source.pick(&self.reals);
                 Scalar::Real(if source.below(2) == 0 { value } else { -value })
@@ -530,7 +531,7 @@ impl Domain<'_> {
     fn simpler(&self, kind: &Kind, value: &Scalar) -> Vec<Scalar> {
         let mut found = vec![self.simplest(kind)];
         match (kind, value) {
-            (Kind::Int(_) | Kind::I64, &Scalar::Int(x)) => found.extend(
+            (Kind::Int(_) | Kind::I64 | Kind::U8, &Scalar::Int(x)) => found.extend(
                 // Halve the distance removed each time, to land on a boundary.
                 (1..63)
                     .map(|k| x - x / (1 << k))

@@ -1,6 +1,6 @@
 //! Emit elementwise arithmetic as one loop over the items.
 use super::{
-    Builder, Lowering, from_int, guard, guard_with_lane, one,
+    Builder, Lowering, from_int, guard, guard_u8, guard_with_lane, one,
     sequences::{Extent, guard_pair},
 };
 use crate::composite::scalars::native_ssa::{
@@ -86,6 +86,9 @@ impl Lowering<'_> {
                 let next = Op::Checked(spec.op, args[0], args[1]);
                 let next = builder.emit(*work, next, metadata.clone())?;
                 guard_with_lane(builder, work, next[1], spec.failure, Some(lane), metadata)?;
+                if spec.narrow {
+                    guard_u8(builder, work, next[0], spec.failure, Some(lane), metadata)?;
+                }
                 let output = this.collection_owners[owner].1;
                 if let Cell::Row(row) = spec.output {
                     let shape = this.layouts().shape(row);

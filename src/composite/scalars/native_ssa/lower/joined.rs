@@ -368,7 +368,7 @@ impl<'a> Lowering<'a> {
                 | Operation::Value(values::Operation::Bytes(
                     byte_values::Operation::Index { .. } | byte_values::Operation::Length,
                 )) => {}
-                // The value of a Byte or of an Int with bounds.
+                // The value of a U8 or of an Int with bounds.
                 Operation::Value(values::Operation::Checked(ref extents))
                     if extents.is_empty() && matches!(plan.op, ScalarOp::Unary(Unary::ToInt | Unary::ToI64)) => {}
                 _ if empty || self.renames(index) => {}

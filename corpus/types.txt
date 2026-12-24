@@ -1,38 +1,38 @@
-total	Vec UInt8 n → Int	sum x
+total	Vec Int[0..255] n → Int	sum x
 mean	Vec Int n → F64	sum x ÷ length x
 norm	Vec Int n → Vec F64 n	x ÷ length x
 center	Vec Int n → Vec F64 n	x - (sum x ÷ length x)
-energy	Vec UInt8 8 → Int[0..520200]	sum (x²)
-reverse	Vec UInt8 n → Vec UInt8 n	x → reverse
-ordered	Vec UInt8 n → Vec UInt8 n	x → sort
-prefix	Vec UInt8 8 → Vec UInt8 3	x → take 3
+energy	Vec Int[0..255] 8 → Int[0..520200]	sum (x²)
+reverse	Vec Int[0..255] n → Vec Int[0..255] n	x → reverse
+ordered	Vec Int[0..255] n → Vec Int[0..255] n	x → sort
+prefix	Vec Int[0..255] 8 → Vec Int[0..255] 3	x → take 3
 empty	Vec Int n → Vec Int 0	x → take 0
-support	Vec Int n → Vec UInt8 n	x → sign → abs
-rows	Vec UInt8 8 → Vec Int 2	x → rowSum 4
+support	Vec Int n → Vec Int[0..255] n	x → sign → abs
+rows	Vec Int[0..255] 8 → Vec Int 2	x → rowSum 4
 remainder	Vec Int 8 → Vec Int 2	x → rowSum 3
-window	Vec UInt8 8 → Vec Int 6	x → windowSum 3
+window	Vec Int[0..255] 8 → Vec Int 6	x → windowSum 3
 short	Vec Int 8 → Vec Int 0	x → windowSum 9
 lag	Vec Int[-12..12] 8 → Vec Int[-24..24] 5	x → lagDiff 3
 twolags	Vec Int 8 → Vec Int 3	x → lagDiff 3 → lagDiff 2
-trend	Vec UInt8 8 → Vec Int 5	x → windowSum 3 → lagDiff 1
-scan	Vec UInt8 n → Vec Int n	x → scanSum
+trend	Vec Int[0..255] 8 → Vec Int 5	x → windowSum 3 → lagDiff 1
+scan	Vec Int[0..255] n → Vec Int n	x → scanSum
 sample	Vec Int n → Vec Int 2	x → positive → take 2
-zip	Vec UInt8 8 → Vec Int 2	(x → rowSum 4) + (x → take 2)
+zip	Vec Int[0..255] 8 → Vec Int 2	(x → rowSum 4) + (x → take 2)
 dynamic	Vec Int n → Vec Int _	x → positive
 distinct	Vec Int[-32..31] n → Vec Int _	x → frequencies → keysByCount(desc)
 counts	Vec Int n → Counts	x → frequencies
-rank	Vec UInt8 n → Vec UInt8 2	x → frequencies → keysByCount(asc) → take 2
+rank	Vec Int[0..255] n → Vec Int[0..255] 2	x → frequencies → keysByCount(asc) → take 2
 bitmap	Vec Int n → Int	x → sign → frequencies → keysByCount(desc) → length
-pairwise	Vec UInt8 n → Int	∑i,j (x[i]-x[j])²
+pairwise	Vec Int[0..255] n → Int	∑i,j (x[i]-x[j])²
 moment	Vec Int n → Int	∑i x[i]²
 summary	Vec Int n → ⟨n: Int ∥ total: Int⟩	⟨n: length x ∥ total: sum x⟩
-joint	Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ prefix: Vec UInt8 3⟩	⟨rows: x → rowSum 4 ∥ prefix: x → take 3⟩
+joint	Vec Int[0..255] 8 → ⟨rows: Vec Int 2 ∥ prefix: Vec Int[0..255] 3⟩	⟨rows: x → rowSum 4 ∥ prefix: x → take 3⟩
 record	Vec Int n → F64	r ← ⟨mass: sum x ∥ count: length x⟩; r.mass ÷ r.count
-projection	Vec UInt8 n → Vec UInt8 n	r ← ⟨raw: x ∥ ordered: x → sort⟩; r.ordered
+projection	Vec Int[0..255] n → Vec Int[0..255] n	r ← ⟨raw: x ∥ ordered: x → sort⟩; r.ordered
 product	Vec Int n → Int	p ← pair(sum x, length x); p.first - p.second
 swap	Vec Int n → ⟨b: Int ∥ a: Vec Int n⟩	p ← pair(x, length x); ⟨b: p.second ∥ a: p.first⟩
 mix	Vec Int n → Vec F64 n	p ← pair(x, sum x ÷ length x); p.first - p.second
-nest	Vec UInt8 8 → Int	p ← pair(x, sum x); r ← ⟨v: p.first ∥ n: length x⟩; sum r.v + r.n
+nest	Vec Int[0..255] 8 → Int	p ← pair(x, sum x); r ← ⟨v: p.first ∥ n: length x⟩; sum r.v + r.n
 present	Vec Int n → Int	o ← some(sum x); getOr(o, length x)
 absent	Vec Int n → Int	o ← none(); getOr(o, length x)
 maybeVec	Vec Int n → Vec Int n	o ← some(x); getOr(o, x → take 1)
@@ -40,11 +40,11 @@ maybeF64	Vec Int n → F64	o ← none(); getOr(o, sum x ÷ length x)
 optionalPair	Vec Int n → Int	p ← pair(sum x, length x); o ← some(p.first); getOr(o, p.second)
 identity	Vec Int n → Vec Int n	x → apply(identity)
 scalar	Vec Int n → Int	sum x → apply(square)
-elementwise	Vec UInt8 n → Vec Int n	x → apply(square)
+elementwise	Vec Int[0..255] n → Vec Int n	x → apply(square)
 real	Vec Int n → F64	(sum x ÷ length x) → apply(square)
 reals	Vec Int n → Vec F64 n	(x ÷ length x) → apply(square)
 twice	Vec Int n → Vec Int n	x → twice(reverse)
-quad	Vec UInt8 n → Vec Int n	x → twice(square)
+quad	Vec Int[0..255] n → Vec Int n	x → twice(square)
 compose	Vec Int n → Int	x → relay(sum)
 poly	Vec Int n → ⟨v: Vec Int n ∥ r: F64⟩	⟨v: x → apply(square) ∥ r: (sum x ÷ length x) → apply(square)⟩
 twoFns	Vec Int n → ⟨n: Int ∥ total: Int⟩	⟨n: x → apply(length) ∥ total: x → apply(sum)⟩

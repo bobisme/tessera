@@ -263,6 +263,7 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
                                         "toF32"
                                             | "toF64"
                                             | "toI64"
+                                            | "toU8"
                                             | "toInt"
                                             | "quotient"
                                             | "lower"

@@ -2,9 +2,9 @@ use super.seq as seq
 pub use super.bytes (Span)
 
 pub type Error ← ⟨span: Span ∥ code: String ∥ expected: Seq String ∥ committed: Bool⟩
-type Input ← ⟨at: Int ∥ byte: Option Byte⟩
+type Input ← ⟨at: Int ∥ byte: Option U8⟩
 
-event(at, byte) : Int × Option Byte → Input ← ⟨at: at ∥ byte: byte⟩
+event(at, byte) : Int × Option U8 → Input ← ⟨at: at ∥ byte: byte⟩
 
 problem(start, end, code, expected, committed) : Int × Int × String × Seq String × Bool → Error ←
   ⟨span: ⟨start: start ∥ end: end⟩ ∥ code: code ∥ expected: expected ∥ committed: committed⟩
@@ -39,7 +39,7 @@ pub satisfy(predicate, label) ←
 pub peek(predicate, label) ←
   ((), (state, input) ↦ testByte(predicate, label, false, state, input), emptyBytes())
 
-emptyBytes() : () → Seq Byte ← []
+emptyBytes() : () → Seq U8 ← []
 
 testByte(predicate, label, consumed, state, input) ←
   match input.byte
@@ -333,7 +333,7 @@ scanFrameLiteral(format, layout, source, cursor) ←
       offset ← index - layout.payloadStart
       compareFrameByte(source, cursor, layout.payloadEnd + offset, format.suffix[offset], "suffix")
 
-compareFrameByte(source, cursor, at, expected, label) : Bytes × (Int, Option Error) × Int × Byte × String → (Int, Option Error) ←
+compareFrameByte(source, cursor, at, expected, label) : Bytes × (Int, Option Error) × Int × U8 × String → (Int, Option Error) ←
   byte ← source[at]
   match byte = expected
     true → (cursor.0 + 1, cursor.1)

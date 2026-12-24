@@ -300,7 +300,7 @@ pub(super) fn is_key(kind: &Kind) -> bool {
 /// Int lane and the extents of an array.
 fn canonical(kind: &Kind) -> Kind {
     match kind {
-        Kind::Int(_) | Kind::I64 => Kind::INT,
+        Kind::Int(_) | Kind::I64 | Kind::U8 => Kind::INT,
         Kind::Dense(item, shape) if shape.len() == 1 => Kind::seq(canonical(item)),
         Kind::Dense(item, shape) => {
             Kind::Dense(canonical(item).into(), shape.iter().map(|_| None).collect())

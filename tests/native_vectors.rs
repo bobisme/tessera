@@ -370,8 +370,8 @@ main(b, t) : Vec Bool n × ⟨t: Vec String n⟩ → Int ←
 fn bounded_elements_match() {
     // An element type, its bounds, and one past each.
     let elements = [
-        ("Byte", ["0", "255"], ["-1", "256"]),
-        ("UInt8", ["0", "255"], ["-1", "256"]),
+        ("U8", ["0", "255"], ["-1", "256"]),
+        ("Int[0..255]", ["0", "255"], ["-1", "256"]),
         ("Int[-3..9]", ["-3", "9"], ["-4", "10"]),
         (
             "Int[-9223372036854775807..9223372036854775806]",
@@ -390,7 +390,7 @@ fn bounded_elements_match() {
         };
         let runs = compare(
             "vector",
-            "main(a, b, s) : Vec ITEM n × Vec Int n × String → (Vec ITEM n, Vec Int _, Int, String) ← (a, a → sort, sum(b), s)\n",
+            "main(a, b, s) : Vec ITEM n × Vec Int n × String → (Vec ITEM n, Vec ITEM _, Int, String) ← (a, a → sort, sum(b), s)\n",
             &[
                 format!("[[{low},{high},0],[1,2,3],\"s\"]"),
                 "[[],[],\"s\"]".into(),
@@ -407,8 +407,7 @@ fn bounded_elements_match() {
         );
         assert!(runs[0].status.success() && runs[1].status.success());
         let message = diagnostic(&runs[2])["message"].to_string();
-        // UInt8 is another name of Byte.
-        let expected = format!("argument 1: expected {}", element.replace("UInt8", "Byte"));
+        let expected = format!("argument 1: expected {element}");
         assert!(message.contains(&expected), "{message}");
         // The shape and the cells are read together, axis by axis.
         let runs = compare(
@@ -442,7 +441,7 @@ fn bounded_elements_match() {
         assert!(runs[2..].iter().all(|run| !run.status.success()));
     });
     // Numbers without a list, and lengths from --dims.
-    let source = "main(a, k) : Vec Byte n × Int → (Vec Byte n, Int) ← (a, k)\n";
+    let source = "main(a, k) : Vec U8 n × Int → (Vec U8 n, Int) ← (a, k)\n";
     let program = packaged.program("plain", source);
     let cases = [
         ("n=2", "1 255 7"),
@@ -455,13 +454,75 @@ fn bounded_elements_match() {
     packaged.compare(&program, &cases);
 }
 
+/// Arithmetic on U8 stops at the same place with the same message (bn-3jfeo).
+#[test]
+fn u8_arithmetic_matches() {
+    let packaged = Packaged::new();
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "scalars",
+            "main(a, b, s) : U8 × U8 × String → (U8, U8, U8, U8, String) ← (a + b, a - b, a × b, quotient(a, b), s)",
+            &[
+                "[20,12,\"\"]",
+                "[200,56,\"\"]",
+                "[3,4,\"\"]",
+                "[16,16,\"\"]",
+                "[7,0,\"\"]",
+                "[256,1,\"\"]",
+                "[-1,1,\"\"]",
+            ],
+        ),
+        (
+            "totals",
+            "main(xs, s) : Seq U8 × String → (U8, U8, Int, String) ← (sum(xs), fold((a, x) ↦ a + x, 1, xs), sum(map(toInt, xs)), s)",
+            &[
+                "[[],\"\"]",
+                "[[100,100,54],\"\"]",
+                "[[100,100,55],\"\"]",
+                "[[100,100,56],\"\"]",
+                "[[1,256],\"\"]",
+            ],
+        ),
+        (
+            "products",
+            "main(xs, s) : Seq U8 × String → (U8, String) ← (product(xs), s)",
+            &["[[15,17],\"\"]", "[[2,128],\"\"]", "[[2,128,0],\"\"]"],
+        ),
+        (
+            "elements",
+            "main(xs, ys, s) : Vec U8 n × Vec U8 n × String → (Vec U8 n, Vec U8 n, String) ← (xs + ys, xs - 1, s)",
+            &[
+                "[[1,2],[254,253],\"\"]",
+                "[[1,2],[254,254],\"\"]",
+                "[[1,0],[1,1],\"\"]",
+            ],
+        ),
+        (
+            "bytes",
+            "use std.bytes as bytes\nmain(b, n, s) : Bytes × Int × String → (Seq U8, U8, String) ← (map(x ↦ x - 48, bytes.toSeq(b)), toU8(n) + b[0], s)",
+            &[
+                "[[48,57],1,\"\"]",
+                "[[48,47],1,\"\"]",
+                "[[48],256,\"\"]",
+                "[[200],100,\"\"]",
+            ],
+        ),
+    ];
+    each(cases, |&(name, source, inputs)| {
+        let source = format!("{source}\n");
+        let program = packaged.program(name, &source);
+        let inputs: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
+        packaged.compare(&program, &inputs);
+    });
+}
+
 /// A program with effects has another launcher, which must refuse a bad item
 /// before the first effect too.
 #[test]
 fn bounded_elements_match_before_effects() {
     let packaged = Packaged::new();
     let source = "use std.io (printOrFail as print)
-main(a, m, s) : Vec Byte n × Matrix Int[-3..9] _ 2 × String → (Vec Byte n, Int, String) ←
+main(a, m, s) : Vec U8 n × Matrix Int[-3..9] _ 2 × String → (Vec U8 n, Int, String) ←
   _ ← print(\"before\")
   (a, length(m), s)
 ";
@@ -488,9 +549,9 @@ main(a, m, s) : Vec Byte n × Matrix Int[-3..9] _ 2 × String → (Vec Byte n, I
 fn ranked_inputs_with_bounds_match() {
     const WIDE: &str = "Int[-9223372036854775807..9223372036854775806]";
     let packaged = Packaged::new();
-    let sums = "main(a, b, c) : Matrix UInt8 m n × Matrix Int n n × Array Int[-3..9] [n,1] → ⟨rows: Vec Int m ∥ all: Int⟩ ←\n  ⟨rows: a → sumAxis 1 ∥ all: sum b + sum c⟩\n";
+    let sums = "main(a, b, c) : Matrix Int[0..255] m n × Matrix Int n n × Array Int[-3..9] [n,1] → ⟨rows: Vec Int m ∥ all: Int⟩ ←\n  ⟨rows: a → sumAxis 1 ∥ all: sum b + sum c⟩\n";
     let sums = sums.replace("Array Int[-3..9] [n,1]", "Matrix Int[-3..9] n 1");
-    let guard = "main(a, b) : Matrix UInt8 m n × Matrix Int[-1..1] p q → Matrix Int m q ← a @ (b → reshape [n,q])\n";
+    let guard = "main(a, b) : Matrix Int[0..255] m n × Matrix Int[-1..1] p q → Matrix Int m q ← a @ (b → reshape [n,q])\n";
     let wide = format!("main(a) : Matrix {WIDE} m n → Vec Int m ← a → sumAxis 1\n");
     let programs: [(&str, &str, &[(&str, &str)]); 3] = [
         (
@@ -560,7 +621,7 @@ fn ranked_inputs_with_bounds_match() {
     ];
     packaged.compare(&program, &cases);
     // Fused steps start after the inputs too.
-    let source = "main(a, b) : Vec UInt8 n × Vec UInt8 n → Int ← sum ((a × b) + a)\n";
+    let source = "main(a, b) : Vec Int[0..255] n × Vec Int[0..255] n → Int ← sum ((a × b) + a)\n";
     let mut program = packaged.program("fused", source);
     program.fusion = true;
     let cases = [
@@ -780,18 +841,18 @@ fn filters_match() {
         ("name", "main(v, k, m) : Vec Int n × Vec Int k × Seq Bool → (Vec Int k, String) ← (filter(m, v), \"\")", &KEPT),
         (
             "bytes",
-            "main(b, m, s) : Vec Byte _ × Seq Bool × String → (Vec Byte _, String) ← (filter(m, b), s)",
+            "main(b, m, s) : Vec U8 _ × Seq Bool × String → (Vec U8 _, String) ← (filter(m, b), s)",
             &BYTES,
         ),
         (
             "stacked",
-            "main(b, m, s) : Seq Byte × Seq Bool × String → (Vec Byte _, String) ← (filter(m, stack(b)), s)",
+            "main(b, m, s) : Seq U8 × Seq Bool × String → (Vec U8 _, String) ← (filter(m, stack(b)), s)",
             &BYTES,
         ),
         (
             "wider",
-            "keep(v, m) : Vec Byte _ × Seq Bool → Vec Int[0..999] _ ← filter(m, v)
-main(b, m, s) : Seq Byte × Seq Bool × String → (Vec Int[0..999] _, Vec Int _, String) ←
+            "keep(v, m) : Vec Int[0..255] _ × Seq Bool → Vec Int[0..999] _ ← filter(m, v)
+main(b, m, s) : Seq Int[0..255] × Seq Bool × String → (Vec Int[0..999] _, Vec Int _, String) ←
   (keep(stack(b), m), filter(m, stack(b)), s)",
             &BYTES,
         ),

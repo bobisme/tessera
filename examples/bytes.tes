@@ -1,1 +1,1 @@
-total(x) : Vec UInt8 n → Int ← sum x
+total(x) : Vec Int[0..255] n → Int ← sum x

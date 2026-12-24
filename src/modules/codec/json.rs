@@ -97,6 +97,7 @@ impl Type {
         let value = match self {
             Self::Unit if text == "null" => Some(Value::Null),
             Self::Int | Self::I64 => serde_json::from_str::<i64>(text).ok().map(Value::from),
+            Self::U8 => serde_json::from_str::<u8>(text).ok().map(Value::from),
             Self::Bool => serde_json::from_str::<bool>(text).ok().map(Value::Bool),
             Self::String => serde_json::from_str::<String>(text).ok().map(Value::String),
             // RawValue already validated JSON syntax. Parse directly as f64

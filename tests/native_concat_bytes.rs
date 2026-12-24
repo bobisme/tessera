@@ -151,13 +151,13 @@ fn sequences_of_bytes_convert_both_ways() {
         (
             "pack",
             import,
-            "main(s) : Seq Byte → (Bytes, Seq Byte) ← (bytes.fromSeq(s), s)",
+            "main(s) : Seq U8 → (Bytes, Seq U8) ← (bytes.fromSeq(s), s)",
             inputs,
         ),
         (
             "unpack",
             import,
-            "main(b) : Bytes → (Seq Byte, Bytes, Int) ← (bytes.toSeq(b), b, sum(map(x ↦ toInt(x), bytes.toSeq(b))))",
+            "main(b) : Bytes → (Seq U8, Bytes, Int) ← (bytes.toSeq(b), b, sum(map(x ↦ toInt(x), bytes.toSeq(b))))",
             inputs,
         ),
         (
@@ -169,7 +169,7 @@ fn sequences_of_bytes_convert_both_ways() {
         (
             "rows",
             import,
-            "main(all) : Seq Bytes → (Seq (Seq Byte), Seq Bytes) ← (map(b ↦ bytes.toSeq(b), all), map(b ↦ bytes.fromSeq(reverse(bytes.toSeq(b))), all))",
+            "main(all) : Seq Bytes → (Seq (Seq U8), Seq Bytes) ← (map(b ↦ bytes.toSeq(b), all), map(b ↦ bytes.fromSeq(reverse(bytes.toSeq(b))), all))",
             &["[[[1,2,3],[],[255]]]", "[[]]"],
         ),
         (
@@ -181,7 +181,7 @@ fn sequences_of_bytes_convert_both_ways() {
         (
             "arm",
             import,
-            "main(b, k) : Bytes × Int → Option (Seq Byte) ← if k > 0 then Some(bytes.toSeq(b)) else None()",
+            "main(b, k) : Bytes × Int → Option (Seq U8) ← if k > 0 then Some(bytes.toSeq(b)) else None()",
             &["[[1,2],3]", "[[1,2],0]"],
         ),
     ]);

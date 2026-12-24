@@ -111,14 +111,18 @@ pub(crate) fn name_len(text: &str) -> usize {
     text.find(|c| !name_part(c)).unwrap_or(text.len())
 }
 
-/// `Real` will mean the exact real numbers of specs (bn-23hbc). The type of
-/// binary64 numbers is `F64`.
-pub(crate) fn reserved(name: &str) -> bool {
-    name == "Real"
+/// Names of types that are refused, with the type to write instead. `Real` will
+/// mean the exact real numbers of specs (bn-23hbc).
+pub(crate) fn replaced(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Real" => "F64",
+        "Byte" | "UInt8" => "U8",
+        _ => return None,
+    })
 }
 
 /// Fixed-size integers that are planned but not built (bn-3jfeo).
-pub(crate) const PLANNED: [&str; 7] = ["I8", "I16", "I32", "U8", "U16", "U32", "U64"];
+pub(crate) const PLANNED: [&str; 6] = ["I8", "I16", "I32", "U16", "U32", "U64"];
 
 pub(crate) fn planned(name: &str) -> String {
     format!("{name} is not available yet; use Int or I64")
@@ -530,12 +534,22 @@ impl Scanner<'_> {
                             Some(replacement),
                         );
                     }
-                    if reserved(name) && self.names_type() {
+                    if let Some(new) = replaced(name)
+                        && self.names_type()
+                    {
+                        let mut message = format!("use {new} instead of {name}");
+                        if name == "Real" {
+                            message +=
+                                "; the name Real is reserved for exact real numbers in specs";
+                        }
+                        self.problem_with_replacement(start..self.at, message, Some(new.into()));
+                    }
+                    if matches!(name, "I64" | "U8") && self.peek() == Some('[') && self.names_type()
+                    {
                         self.problem_with_replacement(
                             start..self.at,
-                            "use F64 instead of Real; the name Real is reserved for exact real numbers in specs"
-                                .into(),
-                            Some("F64".into()),
+                            format!("{name} takes no bounds; use Int with bounds, as in Int[0..9]"),
+                            None,
                         );
                     }
                     let kind = if name == "_" {

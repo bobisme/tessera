@@ -1,5 +1,5 @@
 //! Ordered Seq Int loops with static callback bodies and explicit owner moves.
-use super::{Builder, Lowering, guard, guard_with_lane, leave, one};
+use super::{Builder, Lowering, guard, guard_u8, guard_with_lane, leave, one};
 use crate::composite::scalars::native_ssa::sequence::{
     BUFFER, Cell, Flatten, Loop, Map, Operation, Producer, part_literal,
 };
@@ -348,7 +348,7 @@ impl Lowering<'_> {
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         (source, cell, ty): (usize, Cell, Type),
-        op: Math,
+        (op, narrow): (Math, bool),
         [overflow, invalid]: [SiteId; 2],
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
@@ -371,6 +371,9 @@ impl Lowering<'_> {
                 let next = Op::Checked(op, state[0], item);
                 let next = builder.emit(*work, next, metadata.clone())?;
                 guard_with_lane(builder, work, next[1], overflow, Some(lane), metadata)?;
+                if narrow {
+                    guard_u8(builder, work, next[0], overflow, Some(lane), metadata)?;
+                }
                 Ok(vec![next[0]])
             },
         )

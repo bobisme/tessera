@@ -81,7 +81,7 @@ malformed input are compared to the interpreter, including full structured
 error JSON. The original `text.tes` fixture runs through both namespaces on
 each emitter; all eight frozen inputs and malformed UTF-8/JSON cases compare
 status, stdout and stderr to stock in plain and JSON modes. The unsupported
-scalar `toByte` operation, ABI-version skew, the old scalar-only
+scalar `toU8` operation, ABI-version skew, the old scalar-only
 launcher requirement and corrupted launcher objects are rejected before
 publishing an executable. The system library
 comparison covers direct dependencies, not a recursive closure.

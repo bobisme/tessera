@@ -360,7 +360,7 @@ fn resource(kind: &Kind) -> Option<Refusal> {
     }
 }
 
-fn codec(kind: &Kind, depth: usize) -> Result<Codec, Refusal> {
+pub(super) fn codec(kind: &Kind, depth: usize) -> Result<Codec, Refusal> {
     if depth >= 24 {
         return Err(Refusal::MissingCodec);
     }
@@ -371,6 +371,10 @@ fn codec(kind: &Kind, depth: usize) -> Result<Codec, Refusal> {
         Kind::Bool => Codec::Bool,
         Kind::Int(bounds) => Codec::Int { bounds: *bounds },
         Kind::I64 => Codec::I64,
+        // As frames had it when a byte was an Int with these bounds.
+        Kind::U8 => Codec::Int {
+            bounds: kind.interval(),
+        },
         Kind::Real => Codec::Real,
         Kind::Rune => Codec::Rune,
         Kind::String => Codec::String,

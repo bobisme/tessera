@@ -68,7 +68,7 @@ pub const ARRAY_MAPS_FEATURE: &str = crate::native_ssa::launcher::array_wire::MA
 /// in a product, such as `b` in `Vec F32 b*c`.
 pub const ENTRY_AXES_FEATURE: &str = crate::native_ssa::launcher::array_wire::ENTRY_AXES_FEATURE;
 /// Advertised by a launcher that compares the items of an array argument with
-/// the bounds of their type, such as `UInt8`.
+/// the bounds of their type, such as `Int[0..9]`.
 pub const ARRAY_BOUNDS_FEATURE: &str = crate::native_ssa::launcher::wire::BOUNDS_FEATURE;
 /// Advertised by a package whose array programs can use F32 `exp` and `ln`.
 pub const FLOAT_MATH_FEATURE: &str = crate::native_ssa::launcher::array_wire::FLOAT_MATH_FEATURE;

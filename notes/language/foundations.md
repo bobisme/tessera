@@ -91,7 +91,8 @@ when equivalence cannot be established.
 | Family | Rule and boundary |
 |---|---|
 | `Bool`, `Unit` | Distinct from integers. No truthiness. `()` is the sole unit value. |
-| `Int`, `Int[lo..hi]`, `Byte` | Checked signed 64-bit arithmetic. Ranges refine inputs; `Byte` aliases `UInt8`. Arithmetic widens refinements to `Int`, so byte 255 plus 1 yields 256. Narrow explicitly with a checked conversion. |
+| `Int`, `Int[lo..hi]` | Checked signed 64-bit arithmetic. Ranges refine inputs. Arithmetic widens refinements to `Int`. Narrow explicitly with a checked conversion. |
+| `I64`, `U8` | Sized whole numbers (bn-3jfeo). Arithmetic stays in the type and stops on overflow: `U8` 255 plus 1 stops, and `toInt(b) + 1` is 256. |
 | `F64`, `F32` | Finite binary64 and binary32. Same-kind operations preserve precision. Integer division with `÷` or `/` yields `F64`; integer quotient is explicit. Reject zero divisors and nonfinite results. |
 | Mixed arithmetic | Preserve `Int` with `F64` by conversion to binary64; warn on potentially lossy conversions above 2⁵³ in magnitude. Require explicit casts for typed `F32` with `F64` or `Int`. Context may type a literal as `F32`. No cross-kind key equality. |
 | `Rune`, `String`, `Bytes` | Scalar, valid Unicode sequence, byte sequence. No implicit decoding, normalization or replacement. `decodeUtf8` returns a result with first bad byte offset; lossy decoding is named. |

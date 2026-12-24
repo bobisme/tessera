@@ -35,7 +35,7 @@ pub(super) fn is_matrix(kind: &Kind) -> bool {
 /// The sequence that stores the cells. The bounds of an Int take no space.
 pub(super) fn cells(cell: &Kind) -> Kind {
     Kind::seq(match cell {
-        Kind::Int(_) | Kind::I64 => Kind::INT,
+        Kind::Int(_) | Kind::I64 | Kind::U8 => Kind::INT,
         cell => cell.clone(),
     })
 }

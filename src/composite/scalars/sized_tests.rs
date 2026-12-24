@@ -10,17 +10,19 @@ use std::{
 #[path = "sized_primitives_tests.rs"]
 mod primitives;
 
-/// The program with I64 for each Int without bounds, and `toI64` for `toInt`.
-/// The names have the same lengths, so every position stays the same.
-fn twin(text: &str) -> String {
+/// The program with a sized type for each Int without bounds, and its converter
+/// for `toInt`. The names for I64 have the same lengths as those for Int, so
+/// every position stays the same.
+fn twin(text: &str, sized: &str) -> String {
+    let converter = format!("to{sized}");
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
     for token in source::scan(text).tokens {
         let word = &text[token.span.clone()];
         let bounded = text[token.span.end..].starts_with('[');
         let new = match word {
-            "Int" if !bounded => "I64",
-            "toInt" if !bounded => "toI64",
+            "Int" if !bounded => sized,
+            "toInt" if !bounded => &converter,
             _ => continue,
         };
         out.push_str(&text[from..token.span.start]);
@@ -150,7 +152,7 @@ fn compare(name: &str, text: &str, count: &mut Count) {
     let Some(plain) = ssa(&path, &root) else {
         return;
     };
-    let other = twin(text);
+    let other = twin(text, "I64");
     if other == text {
         return;
     }
@@ -506,4 +508,268 @@ fn durable_frames_give_i64_its_own_tag() {
     assert_eq!(tag, serde_json::json!({"type": "i64"}));
     assert_ne!(tag["type"], int["type"]);
     assert!(matches!(serde_json::from_value(tag).unwrap(), Codec::I64));
+}
+
+fn typed(source: &str) -> crate::composite::Program {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    fs::write(&path, format!("{source}\n")).unwrap();
+    let linked = Project::load(&path).and_then(|project| project.link_entry(None, false));
+    let program = linked.map(|linked| linked.composite_program_with_failure());
+    program
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{source}\n{}", e.message))
+}
+
+/// The result of a program, or the message with which it stops.
+fn run(source: &str, input: &str) -> String {
+    let program = typed(source);
+    match program.run_scalars(input, false) {
+        Ok((result, _)) => result,
+        Err(error) => error.to_string(),
+    }
+}
+
+/// U8 arithmetic stops outside 0..255. It never wraps and never becomes an Int.
+#[test]
+fn u8_arithmetic_stays_in_range_or_stops() {
+    for (source, input, expected) in [
+        ("main(b) : U8 → U8 ← b + 1", "254", "255"),
+        (
+            "main(b) : U8 → U8 ← b + 1",
+            "255",
+            "U8 overflow: the result is above 255",
+        ),
+        ("main(b) : U8 → Int ← toInt(b) + 1", "255", "256"),
+        ("main(b) : U8 → U8 ← b - 48", "48", "0"),
+        (
+            "main(b) : U8 → U8 ← b - 48",
+            "47",
+            "U8 overflow: the result is below 0",
+        ),
+        ("main(b) : U8 → Int ← toInt(b) - 48", "47", "-1"),
+        ("main(b) : U8 → U8 ← b × 2", "127", "254"),
+        (
+            "main(b) : U8 → U8 ← b × 2",
+            "128",
+            "U8 overflow: the result is above 255",
+        ),
+        ("main(b) : U8 → U8 ← quotient(b, 10)", "255", "25"),
+        ("main(b) : U8 → F64 ← b × 1.5", "255", "382.5"),
+        ("main(b) : U8 → F64 ← b ÷ 2", "255", "127.5"),
+        ("main(xs) : Seq U8 → U8 ← sum(xs)", "[[200, 55]]", "255"),
+        (
+            "main(xs) : Seq U8 → U8 ← sum(xs)",
+            "[[200, 56]]",
+            "sum(map(toInt, xs)) gives an Int",
+        ),
+        (
+            "main(xs) : Seq U8 → Int ← sum(map(toInt, xs))",
+            "[[200, 56]]",
+            "256",
+        ),
+        (
+            "main(xs) : Seq U8 → U8 ← parSum(xs)",
+            "[[200, 56]]",
+            "sum overflow: the result is above 255",
+        ),
+        (
+            "main(xs) : Seq U8 → U8 ← product(xs)",
+            "[[16, 16]]",
+            "product(map(toInt, xs)) gives an Int",
+        ),
+        (
+            "main(xs) : Seq U8 → U8 ← fold((a, x) ↦ a + x, 0, xs)",
+            "[[200, 56]]",
+            "U8 overflow",
+        ),
+        (
+            "main(xs) : Seq U8 → Seq U8 ← xs + xs",
+            "[[1, 128]]",
+            "U8 overflow: the result is above 255",
+        ),
+        (
+            "main(b) : Bytes → U8 ← b[0] + b[1]",
+            "[[200, 56]]",
+            "U8 overflow",
+        ),
+        (
+            "main(n) : Int → U8 ← toU8(n)",
+            "256",
+            "value outside U8 range 0..255",
+        ),
+        (
+            "main(n) : Int → U8 ← toU8(n)",
+            "-1",
+            "value outside U8 range 0..255",
+        ),
+        (
+            "main(n) : I64 → U8 ← toU8(n)",
+            "300",
+            "value outside U8 range 0..255",
+        ),
+        ("main(b) : U8 → I64 ← toI64(b) × 300", "255", "76500"),
+        ("main(b) : U8 → U8 ← b", "256", "expected U8"),
+        ("main(b) : U8 → U8 ← b", "-1", "expected U8"),
+        // An Int with these bounds is still an Int.
+        ("main(b) : Int[0..255] → Int ← b + 1", "255", "256"),
+        ("main(b) : Int[0..255] → U8 ← b", "255", "255"),
+    ] {
+        let found = run(source, input);
+        assert!(found.contains(expected), "{source} on {input}: {found}");
+    }
+}
+
+#[test]
+fn u8_mixes_only_with_ints_that_fit() {
+    checks("main(b: U8) → Bool ← 48 ≤ b ≤ 57");
+    checks("main(xs: Seq Int, b: U8) → Int ← xs[b]");
+    checks("main(b: Bytes) → Seq U8 ← [b[0], 10, 255]");
+    checks(
+        "pick(a: Type T, b: Type T) → Type T ← if true then a else b\nmain(b: U8) → U8 ← pick(255, b)",
+    );
+    for (source, message) in [
+        (
+            "main(b: U8) → Int ← b - 48",
+            "inferred result: U8; write toInt(b) - 48",
+        ),
+        ("main(b: Bytes) → Int ← b[0] - 48", "write toInt(b[0]) - 48"),
+        (
+            "main(xs: Seq U8) → Int ← sum(xs)",
+            "write sum(map(toInt, xs))",
+        ),
+        (
+            "main(b: U8) → U8 ← b + 300",
+            "300 does not fit U8; write toInt(b) + 300",
+        ),
+        (
+            "main(b: U8) → U8 ← 300 - b",
+            "300 does not fit U8; write 300 - toInt(b)",
+        ),
+        (
+            "main(b: U8) → Bool ← b ≥ -1",
+            "-1 does not fit U8; write toInt(b) ≥ -1",
+        ),
+        ("main(b: U8) → Bool ← b < 255 + 1", "cannot mix U8 and Int"),
+        ("main(b: U8) → U8 ← 200 + 100", "inferred result: Int"),
+        ("main(n: Int[0..9]) → U8 ← n × 100", "inferred result: Int"),
+        ("main(b: U8) → U8 ← -b", "a U8 has none; write toInt(b)"),
+        (
+            "main(b: U8, n: Int) → Int ← n + b",
+            "write n + toInt(b) or toU8(n) + b",
+        ),
+        (
+            "main(b: U8, n: Int) → Bool ← b = n",
+            "write toInt(b) = n or b = toU8(n)",
+        ),
+        (
+            "main(b: U8, x: I64) → I64 ← x + b",
+            "write x + toI64(b) or toU8(x) + b",
+        ),
+        (
+            "main(b: U8, xs: Seq Int) → Bool ← b < length(xs)",
+            "cannot mix U8 and Int",
+        ),
+        (
+            "main(n: Int[0..999]) → U8 ← n",
+            "inferred result: Int[0..999]; write toU8(n)",
+        ),
+        (
+            "main(xs: Seq Int[0..255]) → Seq U8 ← xs",
+            "write map(toU8, xs)",
+        ),
+        (
+            "main(xs: Seq U8, ys: Seq I64) → Seq I64 ← xs + ys",
+            "as in map(toI64, xs)",
+        ),
+        (
+            "main(b: U8) → U8 ← if b > 3 then b else 300",
+            "got U8 and Int; 300 does not fit U8",
+        ),
+        (
+            "main(n: Int) → Seq U8 ← [toU8(n), 256]",
+            "256 does not fit U8",
+        ),
+        (
+            "use std.math (gcd)\nmain(b: U8, x: I64) → I64 ← gcd(b, x)",
+            "got U8; write toInt(b)",
+        ),
+        (
+            "use std.math (gcd)\nmain(b: U8, x: I64) → I64 ← gcd(x, b)",
+            "expected I64, got U8; write toI64(b)",
+        ),
+        (
+            "main(b: U8) → Seq Int ← 0..<b",
+            "expected Int, got U8; write toInt(b)",
+        ),
+        (
+            "pick(a: Type T, b: Type T) → Type T ← if true then a else b\nmain(b: U8) → U8 ← pick(300, b)",
+            "is Int, but argument 2 has U8",
+        ),
+        ("main(b: U8[1..9]) → U8 ← b", "U8 takes no bounds"),
+        ("main(b: I64[1..9]) → I64 ← b", "I64 takes no bounds"),
+        // The old names.
+        ("main(b: Byte) → Int ← 1", "use U8 instead of Byte"),
+        ("main(xs: Seq UInt8) → Int ← 1", "use U8 instead of UInt8"),
+        ("main(n: Int) → U8 ← toByte(n)", "it is now called 'toU8'"),
+        (
+            "use std.bytes as bytes\nmain(n: Int) → U8 ← bytes.toByte(n)",
+            "it is now called 'toU8'",
+        ),
+    ] {
+        refuses(source, message);
+    }
+}
+
+/// `check` says where a literal subtracted from a U8 can stop the program,
+/// unless a condition excludes it.
+#[test]
+fn check_notes_a_subtraction_that_can_stop() {
+    let notes = |source: &str| typed(source).scalar_notes();
+    let found = notes("main(b) : U8 → U8 ← b - 48");
+    let [note] = found.as_slice() else {
+        panic!("{found:?}");
+    };
+    assert_eq!(
+        note.split_once(": ").unwrap().1,
+        "this stops the program if the U8 is below 48; write toInt(b) - 48 for an Int that can be negative"
+    );
+    for source in [
+        "main(b) : U8 → U8 ← if 48 ≤ b then b - 48 else 0",
+        "main(b) : U8 → U8 ← if toInt(b) > 47 then b - 48 else b",
+        "main(b) : U8 → Int ← toInt(b) - 48",
+        "main(b) : U8 → U8 ← b + 48",
+    ] {
+        assert!(notes(source).is_empty(), "{source}");
+    }
+}
+
+/// The schema codecs would read 256 into a U8 (bn-qlek5).
+#[test]
+fn schema_codecs_refuse_u8_fields() {
+    for ty in ["U8", "(Int, U8)", "⟨inner: U8⟩"] {
+        for body in ["schema.ingest(R(), t)", "schema.parse(R(), t)"] {
+            let source = format!(
+                "use std.schema\n\npub type R ← ⟨code: {ty}⟩\n  codec 1\n\nmain(t: String) → Bool ← isOk({body})"
+            );
+            refuses(&source, "std.schema does not support U8 fields yet");
+            checks(&source.replace("U8", "Int"));
+        }
+    }
+}
+
+/// Frames written when a byte was an Int[0..255] have to stay readable.
+#[test]
+fn durable_frames_store_a_u8_as_an_int_with_bounds() {
+    let codec = |ty: &str| {
+        let source = format!("main(b: {ty}) → {ty} ← b\n");
+        let program = typed(&source);
+        let kind = &program.scalar_plan().unwrap().inputs[0];
+        serde_json::to_value(crate::composite::scalars::durable::codec(kind, 0).unwrap()).unwrap()
+    };
+    assert_eq!(
+        codec("U8"),
+        serde_json::json!({"type": "int", "bounds": [0, 255]})
+    );
+    assert_eq!(codec("Seq U8"), codec("Seq Int[0..255]"));
 }

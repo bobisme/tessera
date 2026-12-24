@@ -1269,7 +1269,7 @@ fn batch_reloads_transitive_sources_samples_and_comparisons() {
 fn typed_imports_share_by_origin_and_validate_each_argument() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("ops.tes"),"pub rev(x) : Vec Int width → Vec Int width ← x → reverse\npub pair(x) : Vec Int 2 → Int ← sum x\npub byteSum(x) : Vec UInt8 width → Int ← sum x\npub keep(x) : Vec Int n → Vec Int n ← x").unwrap();
+    fs::write(root.join("ops.tes"),"pub rev(x) : Vec Int width → Vec Int width ← x → reverse\npub pair(x) : Vec Int 2 → Int ← sum x\npub byteSum(x) : Vec Int[0..255] width → Int ← sum x\npub keep(x) : Vec Int n → Vec Int n ← x").unwrap();
     fs::write(root.join("api.tes"), "pub use ops (rev as flip)").unwrap();
     fs::write(root.join("input"), "4 9 1 5").unwrap();
     let main = root.join("main.tes");
@@ -1287,7 +1287,7 @@ fn typed_imports_share_by_origin_and_validate_each_argument() {
     }
     for (import, helper, input, expected) in [
         ("pair as pairSum", "pairSum", "xs", "Vec Int 2"),
-        ("byteSum", "byteSum", "xs", "Vec UInt8"),
+        ("byteSum", "byteSum", "xs", "Vec Int[0..255]"),
         ("keep", "keep", "sum xs", "Vec Int"),
     ] {
         fs::write(
@@ -1303,7 +1303,7 @@ fn typed_imports_share_by_origin_and_validate_each_argument() {
     }
     fs::write(
         &main,
-        "use ops (byteSum)\nmain(xs) : Vec UInt8 count → Int ← byteSum xs",
+        "use ops (byteSum)\nmain(xs) : Vec Int[0..255] count → Int ← byteSum xs",
     )
     .unwrap();
     assert!(
@@ -1315,7 +1315,7 @@ fn typed_imports_share_by_origin_and_validate_each_argument() {
     assert!(
         cli(root, &["run", "main.tes", "input"])
             .unwrap_err()
-            .contains("UInt8")
+            .contains("Int[0..255]")
     );
 }
 

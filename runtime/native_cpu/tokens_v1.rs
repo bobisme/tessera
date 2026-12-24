@@ -47,7 +47,7 @@ pub unsafe extern "C" fn nc_rows_join_bytes_v1(
     unsafe { publish_bytes(joined, out) }
 }
 
-/// `(address, bytes, refused)`: the Bytes that a `Seq Byte` holds. Its type
+/// `(address, bytes, refused)`: the Bytes that a `Seq U8` holds. Its type
 /// proves that each word is a byte.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_to_bytes_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {

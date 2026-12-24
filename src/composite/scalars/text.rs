@@ -264,7 +264,7 @@ impl TextOp {
         }
         let valid = match self {
             Self::Index | Self::Slice => extras.all(Kind::whole),
-            Self::IntAnd => extras.all(|kind| kind.whole() && kind.integer() == value.integer()),
+            Self::IntAnd => extras.all(|kind| kind == value || kind.integer() && value.integer()),
             Self::SliceBytes | Self::Normalize => extras.all(Kind::integer),
             Self::GetOr | Self::RuneIds | Self::SplitLiteral | Self::JoinLiteral | Self::Is => {
                 extras.eq([&String])
@@ -311,7 +311,7 @@ impl TextOp {
             (Self::Lower | Self::Upper | Self::Trim | Self::Normalize, String) => String,
             (Self::Is, Rune) => Bool,
             (Self::RealCall, Real) => Real,
-            (Self::IntAnd, I64) => I64,
+            (Self::IntAnd, value) if value.sized() => value.clone(),
             (Self::IntAnd, value) if value.integer() => Kind::INT,
             (Self::ScalarOffsets | Self::GraphemeOffsets, String) => Kind::seq(Kind::INT),
             (Self::SliceBytes, String) => Option(String.into()),
@@ -321,7 +321,7 @@ impl TextOp {
             (Self::RealFromDecimal, String) => Option(Real.into()),
             (Self::Length, String | Bytes | Seq(_) | Dense(..) | Map(..) | Set(_)) => Kind::INT,
             (Self::Index, String) => Rune,
-            (Self::Index, Bytes) => Kind::BYTE,
+            (Self::Index, Bytes) => Kind::U8,
             (Self::Index, Seq(_) | Dense(..)) => value.element().expect("collection element"),
             (Self::Slice, String | Bytes | Seq(_)) => value.clone(),
             (Self::ConcatSeq, Seq(part)) if matches!(part.as_ref(), Seq(_) | Bytes) => {
@@ -534,6 +534,10 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
             .filter(|n| range.is_none_or(|(lo, hi)| (lo..=hi).contains(n)))
             .map(Scalar::Int),
         Kind::I64 if value.is_i64() => value.as_i64().map(Scalar::Int),
+        Kind::U8 if value.is_i64() => value
+            .as_i64()
+            .filter(|n| (0..=255).contains(n))
+            .map(Scalar::Int),
         Kind::String => value.as_str().map(|s| Scalar::String(s.into())),
         Kind::Rune => rune(value).map(Scalar::Rune),
         Kind::Bytes => value.as_array().and_then(|items| {

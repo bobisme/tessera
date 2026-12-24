@@ -186,6 +186,7 @@ impl<'a> Lowering<'a> {
                 optional(builder, block, Op::Call(callee, args), invalid, metadata)
             }
             &Operation::Reduce {
+                narrow,
                 cell,
                 ty,
                 op,
@@ -195,7 +196,7 @@ impl<'a> Lowering<'a> {
                 builder,
                 block,
                 (source, cell, ty),
-                op,
+                (op, narrow),
                 [overflow, invalid],
                 metadata,
             ),

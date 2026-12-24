@@ -260,7 +260,7 @@ fn a_helper_can_name_lengths_that_no_type_knows() {
         ),
         (
             "bounded-integers",
-            "over(a, b) : Vec UInt8 n × Vec UInt8 n → Bool ← sum(a × b) > 3\nmain(a, b, s) : Vec UInt8 n × Vec UInt8 n × String → (Bool, String) ← (over(a, b), s)\n".into(),
+            "over(a, b) : Vec Int[0..255] n × Vec Int[0..255] n → Bool ← sum(a × b) > 3\nmain(a, b, s) : Vec Int[0..255] n × Vec Int[0..255] n × String → (Bool, String) ← (over(a, b), s)\n".into(),
             &[("[[1,2],[3,4],\"x\"]", "(true, \"x\")")],
         ),
     ]);

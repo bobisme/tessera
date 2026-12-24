@@ -7,6 +7,9 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+const SUBTRACTED: &str =
+    "a smaller U8 stops the program; subtracting from toInt(b) gives a negative Int";
+
 type Bounds = (i128, i128);
 type Regions = BTreeMap<usize, Vec<(usize, Guard)>>;
 
@@ -23,6 +26,23 @@ struct Guard {
 }
 
 impl Plan {
+    /// For `check`: subtractions of a literal from a U8 that can stop.
+    pub(crate) fn subtractions(&self) -> Vec<String> {
+        let found = self.refinement_obligations(|span| Some(span.clone()));
+        let mut notes: Vec<_> = (found.iter())
+            .filter(|found| found.reason == SUBTRACTED && found.status != Status::Proved)
+            .filter_map(|found| {
+                let line = found.call.as_ref().or(found.site.as_ref())?.line;
+                let n = found.predicate.strip_prefix("value ≥ ")?;
+                Some(format!(
+                    "line {line}: this stops the program if the U8 is below {n}; write toInt(b) - {n} for an Int that can be negative"
+                ))
+            })
+            .collect();
+        notes.dedup();
+        notes
+    }
+
     pub(crate) fn refinement_obligations(
         &self,
         mut locate: impl FnMut(&SourceSpan) -> Option<SourceSpan>,
@@ -164,6 +184,35 @@ impl Plan {
                         vec![],
                     );
                 }
+                ScalarOp::Binary(Binary::Add | Binary::Sub | Binary::Mul, _)
+                | ScalarOp::Elementwise(Binary::Add | Binary::Sub | Binary::Mul, _)
+                | ScalarOp::Text(TextOp::Reduce(_), _)
+                | ScalarOp::ParSum
+                    if *self.slots[i + 1].cell() == Kind::U8 =>
+                {
+                    // `byte - 48` is the likely mistake: it stops on a byte
+                    // below 48, where an Int would be negative.
+                    let subtracted = match step.op {
+                        ScalarOp::Binary(Binary::Sub, rhs) => self.integer_literal(rhs),
+                        _ => None,
+                    };
+                    if let Some(n) = subtracted {
+                        let proof = self.proof(self.integer_subject(src), (n, 255), &active);
+                        let (status, _, guards) = evidence(proof, "", "");
+                        let reason = match status {
+                            Status::Proved => "bounds imply that the result is a U8",
+                            _ => SUBTRACTED,
+                        };
+                        record(format!("value ≥ {n}"), status, reason, guards);
+                    } else {
+                        record(
+                            "result ∈ 0..255".into(),
+                            Status::RuntimeChecked,
+                            "arithmetic on U8 stops outside 0..255; toInt(b) gives an Int",
+                            vec![],
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -233,6 +282,11 @@ impl Plan {
         while let Some(step) = self.definition(slot) {
             match step.op {
                 ScalarOp::Ascribe(..) | ScalarOp::ToSeq => slot = step.src,
+                ScalarOp::Unary(Unary::ToInt | Unary::ToI64)
+                    if self.slots[step.src] == Kind::U8 =>
+                {
+                    slot = step.src;
+                }
                 _ => break,
             }
         }
@@ -344,6 +398,7 @@ impl Plan {
         let (mut lo, mut hi) = match subject {
             Subject::Integer(slot) => match self.slots[slot] {
                 Kind::Int(Some((lo, hi))) => (lo.into(), hi.into()),
+                Kind::U8 => (0, 255),
                 Kind::Int(None) | Kind::I64 => self
                     .integer_literal(slot)
                     .map_or((i128::from(i64::MIN), max_int), |n| (n, n)),

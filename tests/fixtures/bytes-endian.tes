@@ -1,7 +1,7 @@
 use std.bytes as bytes
 use std.bytes (Error)
 
-main(input) : Bytes → Result (⟨byte: Byte ∥ signed: Int ∥ u16le: Int ∥ u16be: Int ∥ i16le: Int ∥ i16be: Int ∥ u32le: Int ∥ u32be: Int ∥ i32le: Int ∥ i32be: Int ∥ i64le: Int ∥ i64be: Int ∥ at: Int ∥ left: Int⟩) Error ←
+main(input) : Bytes → Result (⟨byte: U8 ∥ signed: Int ∥ u16le: Int ∥ u16be: Int ∥ i16le: Int ∥ i16be: Int ∥ u32le: Int ∥ u32be: Int ∥ i32le: Int ∥ i32be: Int ∥ i64le: Int ∥ i64be: Int ∥ at: Int ∥ left: Int⟩) Error ←
   cursor ← bytes.cursor(bytes.view(input))
   byte ← bytes.readU8(cursor)?
   i8 ← bytes.readI8(cursor)?

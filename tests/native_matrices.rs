@@ -262,7 +262,7 @@ fn literals_match() {
         ),
         (
             "elements",
-            "main(x, r, s) : F64 × Rune × String → (Matrix F64 1 2, Matrix Rune 2 1, Matrix Bool 1 2, Matrix Int 0 3, Matrix Int 2 0, Matrix Byte 1 1) ←
+            "main(x, r, s) : F64 × Rune × String → (Matrix F64 1 2, Matrix Rune 2 1, Matrix Bool 1 2, Matrix Int 0 3, Matrix Int 2 0, Matrix U8 1 1) ←
   ([[x, 1.5]], [[r], ['b']], [[x > 0.0, true]], [], [[], []], [[7]])\n",
             &[("[2,\"a\",\"s\"]", None), ("[-0.0,\"é\",\"\"]", None)],
         ),
@@ -389,7 +389,7 @@ fn stacks(elements: &[Element]) {
         ];
         let inputs: Vec<_> = rows.iter().map(|rows| format!("[{rows},\"s\"]")).collect();
         // An array of Ints with bounds is no argument yet.
-        let items: &[_] = if name.contains("Int[") || *name == "Byte" {
+        let items: &[_] = if name.contains("Int[") || *name == "U8" {
             &["Seq"]
         } else {
             &["Seq", "Vec"]
@@ -442,7 +442,7 @@ fn stacks_of_small_elements_match() {
     stacks(&[ELEMENTS[0], ELEMENTS[3]]);
     stacks(&[
         ("Int[0..9]", ["7", "0"], ["10", "\"x\""]),
-        ("Byte", ["255", "0"], ["256", "null"]),
+        ("U8", ["255", "0"], ["256", "null"]),
     ]);
 }
 
@@ -709,7 +709,7 @@ main(m, k, s) : Map Int (Seq Int) × Seq Int × String → (Vec Int _, Map Int (
         (
             "stack-shared",
             "use std.seq (concat)
-main(xs, b, s) : Seq Int × Seq Byte × String → (Vec Int _, Vec Byte _, Vec Int _, Seq Int, Seq Byte) ←
+main(xs, b, s) : Seq Int × Seq U8 × String → (Vec Int _, Vec U8 _, Vec Int _, Seq Int, Seq U8) ←
   (stack(xs), stack(b), stack(map(x ↦ x + 1, xs)), concat([xs, [3]]), b)\n",
             &[("[[1,2],[7],\"s\"]", None), ("[[],[],\"s\"]", None)],
         ),

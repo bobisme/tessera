@@ -38,6 +38,8 @@ fn documented_examples() {
         total.run_scalars("[4,5,[1,2]]", false).unwrap().0,
         "⟨result: 12⟩"
     );
+    let digit = snippets.next().unwrap();
+    assert_eq!(digit.run_scalars("47", false).unwrap().0, "⟨result: -1⟩");
     let first_two = snippets.next().unwrap();
     assert_eq!(
         first_two.run_scalars("[[1,2,3]]", false).unwrap().0,
@@ -140,7 +142,7 @@ fn failures() {
             "inferred Vec Int 3",
         ),
         ("f : Vec Int n → Vec Int n\nf(x) ← x → positive", "inferred"),
-        ("f : Vec Int n → Vec UInt8 n\nf(x) ← x", "inferred"),
+        ("f : Vec Int n → Vec Int[0..255] n\nf(x) ← x", "inferred"),
         (
             "f : Vec Int 8 → Vec Int _\nf(x) ← (x → take 2) + (x → take 3)",
             "incompatible lengths",
@@ -182,7 +184,7 @@ fn guards() {
     assert_eq!(compact.run(&[100, 163, 100]).unwrap(), "⟨result: 2⟩");
     assert!(compact.run(&[100, 164]).is_err());
     assert!(describe("f : Vec Int[10..1] n → Int\nf(x) ← sum x").is_err());
-    assert!(describe("f : Vec UInt8 2 → UInt8\nf(x) ← sum x").is_err());
+    assert!(describe("f : Vec Int[0..255] 2 → Int[0..255]\nf(x) ← sum x").is_err());
     let src = include_str!("../examples/bytes.tes");
     let p = parse_typed(src).unwrap();
     assert!(p.explain().contains("fused with sum"));

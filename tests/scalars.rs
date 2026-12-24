@@ -50,8 +50,8 @@ fn build(dir: &Path, source: &str) -> (std::path::PathBuf, std::path::PathBuf) {
 
 #[test]
 fn scalar_conversions_and_products_share_checked_execution() {
-    let source = "f(x) : Int → (Byte, ⟨ok: Bool ∥ unit: Unit⟩) ←
-  p ← (toByte(x), ⟨ok: x = 7 ∥ unit: ()⟩)
+    let source = "f(x) : Int → (U8, ⟨ok: Bool ∥ unit: Unit⟩) ←
+  p ← (toU8(x), ⟨ok: x = 7 ∥ unit: ()⟩)
   (value, rest) ← p
   (value, rest)";
     let dir = tempfile::tempdir().unwrap();
@@ -71,7 +71,7 @@ fn scalar_conversions_and_products_share_checked_execution() {
 
 #[test]
 fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
-    let program = parse_typed("f(x) : Int → Byte ← toByte(quotient(x, 2))").unwrap();
+    let program = parse_typed("f(x) : Int → U8 ← toU8(quotient(x, 2))").unwrap();
     let plan = program.primitive_plan();
     let names = plan["slots"]
         .as_array()
@@ -79,7 +79,7 @@ fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
         .iter()
         .filter_map(|s| s["primitive"]["name"].as_str())
         .collect::<Vec<_>>();
-    assert_eq!(names, ["quotient", "toByte"]);
+    assert_eq!(names, ["quotient", "toU8"]);
     let error = program.gpu_rust_with_failure("cuda").unwrap_err();
     assert_eq!(error.class, FailureClass::UnsupportedTarget);
     assert!(
@@ -92,8 +92,8 @@ fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
 #[test]
 fn scalar_boundaries_agree_in_interpreter_and_generated_cpu() {
     let source = "
-f(b, i, r, s, flag, u) : Byte × Int × F64 × F32 × Bool × Unit → ⟨wide: Int ∥ narrow: Byte ∥ quotient: Int ∥ real: F64 ∥ single: F32 ∥ flag: Bool ∥ nothing: Unit⟩ ←
-  ⟨wide: b + 1 ∥ narrow: toByte(i) ∥ quotient: quotient(-7, i) ∥ real: i / r ∥ single: s + 1.0 ∥ flag: not(flag) ∥ nothing: u⟩";
+f(b, i, r, s, flag, u) : U8 × Int × F64 × F32 × Bool × Unit → ⟨wide: Int ∥ narrow: U8 ∥ quotient: Int ∥ real: F64 ∥ single: F32 ∥ flag: Bool ∥ nothing: Unit⟩ ←
+  ⟨wide: toInt(b) + 1 ∥ narrow: toU8(i) ∥ quotient: quotient(-7, i) ∥ real: i / r ∥ single: s + 1.0 ∥ flag: not(flag) ∥ nothing: u⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
     let program = parse_typed(source).unwrap();
@@ -110,17 +110,17 @@ f(b, i, r, s, flag, u) : Byte × Int × F64 × F32 × Bool × Unit → ⟨wide: 
         (
             "256 2 4 1 true ()",
             FailureClass::Precondition,
-            "expected Byte",
+            "expected U8",
         ),
         (
             "1 256 4 1 true ()",
             FailureClass::Arithmetic,
-            "outside Byte range",
+            "outside U8 range",
         ),
         (
             "1 -1 4 1 true ()",
             FailureClass::Arithmetic,
-            "outside Byte range",
+            "outside U8 range",
         ),
         ("1 2 4 1 1 ()", FailureClass::Precondition, "expected Bool"),
         (
@@ -216,7 +216,10 @@ fn typed_scalar_errors_and_explicit_conversions() {
         ("f(x) : Int → Bool ← not(x)", "not needs Bool"),
         ("f(x) : Bool → Int ← x + 1", "needs numbers"),
         ("f(x) : Unit → Bool ← x = 0", "same kind"),
-        ("f(x) : Byte → Byte ← x + 1", "inferred result: Int"),
+        (
+            "f(x) : U8 → Int ← x + 1",
+            "inferred result: U8; write toInt(x) + 1",
+        ),
         (
             "f(x, y) : F32 × F64 → F32 ← x + y",
             "explicit numeric conversion",
@@ -440,7 +443,7 @@ fn control_flow_checks_unselected_operands_and_arms() {
         ("Int → Int", "if true then 1 else false", "common arm type"),
         (
             "Int → Int",
-            "if true then 1 else toByte(false)",
+            "if true then 1 else toU8(false)",
             "needs a number",
         ),
         ("Int → Bool", "1 < 0 < false", "ordering needs numbers"),

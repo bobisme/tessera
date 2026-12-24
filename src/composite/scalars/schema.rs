@@ -43,6 +43,10 @@ impl SchemaOp {
             }
             Kind::INT
         } else {
+            // Workaround until bn-qlek5: the codecs cannot check 0..255.
+            if has_u8(input) {
+                return Err("std.schema does not support U8 fields yet; use Int for the field".into());
+            }
             let row = revision_kind(input).ok_or("expected a record codec revision descriptor")?;
             let arg = args.next().expect("checked schema primitive arity");
             match self {
@@ -62,6 +66,15 @@ impl SchemaOp {
             }
         };
         Ok(Kind::result(output, Kind::String))
+    }
+}
+
+fn has_u8(kind: &Kind) -> bool {
+    match kind {
+        Kind::U8 => true,
+        Kind::Tuple(items) => items.iter().any(has_u8),
+        Kind::Record(fields) => fields.iter().any(|(_, kind)| has_u8(kind)),
+        _ => false,
     }
 }
 

@@ -16,8 +16,8 @@ pub decode(bytes) ← decodeUtf8 bytes
 ## Decode UTF-8, replacing malformed sequences with U+FFFD.
 pub decodeLossy(bytes) ← decodeUtf8Lossy bytes
 
-## Convert a numeric value to Byte, checking integrality and range.
-pub checkedByte(value) ← toByte value
+## Convert a number to U8, checking that it is whole and in 0..255.
+pub checkedU8(value) ← toU8 value
 
 ## Test whether a strict UTF-8 decode succeeded.
 pub decodeSucceeded(result) ← isOk result

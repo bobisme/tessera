@@ -413,7 +413,7 @@ tessera plan examples/std-attention.tes
 | Module | Exports |
 |---|---|
 | `std.text` | `lower`, `words`, `graphemes`, `toRunes`, `fromRunes` |
-| `std.bytes` | `encodeUtf8`, `decodeUtf8`, `decodeUtf8Lossy`, `toByte`, `isOk`, `utf8ErrorOffset`, `utf8Or` |
+| `std.bytes` | `encodeUtf8`, `decodeUtf8`, `decodeUtf8Lossy`, `toU8`, `isOk`, `utf8ErrorOffset`, `utf8Or` |
 | `std.collections` | `frequencies`, `distinct`, `mapFromEntries`, `mapEntries`, `mapInsert`, `mapRemove`, `mapGet`, `setFromItems`, `setItems`, `setInsert`, `setRemove`, `containsKey`, `serializeSorted` |
 
 `words : String → Seq String` splits at Unicode 18.0.0 `White_Space`

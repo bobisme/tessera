@@ -99,7 +99,7 @@ array contracts and nullary execution remain unsupported.
 An imported `rev(xs) : Vec Int width → Vec Int width` can be called on
 different lengths in the same expression. Each call binds `width` to its
 own argument. A helper declared `Vec Int 2 → Int` needs a known length of
-two at the call site. `Vec UInt8 n → Int` similarly requires a proven
+two at the call site. `Vec Int[0..255] n → Int` similarly requires a proven
 element range. The checker rejects an unknown bound before execution.
 Use `tessera plan` to compare the shared operations with an inline program.
 Higher-rank helpers and contracts on restricted input types still require

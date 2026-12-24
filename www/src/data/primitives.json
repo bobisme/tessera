@@ -419,9 +419,9 @@
   ]
  },
  {
-  "name": "toByte",
+  "name": "toU8",
   "glyphs": [],
-  "signature": "numeric → Byte",
+  "signature": "numeric → U8",
   "laws": [
    "Require an integer in 0..255."
   ],
@@ -697,7 +697,7 @@
  {
   "name": "bytePack",
   "glyphs": [],
-  "signature": "Seq Byte → Bytes",
+  "signature": "Seq U8 → Bytes",
   "laws": [
    "Private std.bytes primitive: store a sequence of byte values as Bytes."
   ],
@@ -710,7 +710,7 @@
  {
   "name": "byteUnpack",
   "glyphs": [],
-  "signature": "Bytes → Seq Byte",
+  "signature": "Bytes → Seq U8",
   "laws": [
    "Private std.bytes primitive: read Bytes as a sequence of byte values."
   ],
@@ -1121,7 +1121,7 @@
  {
   "name": "index",
   "glyphs": [],
-  "signature": "String[Int] → Rune; Bytes[Int] → Byte; (Seq T)[Int] → T",
+  "signature": "String[Int] → Rune; Bytes[Int] → U8; (Seq T)[Int] → T",
   "laws": [
    "Read a zero-based rune, byte, sequence element or leading-axis array element."
   ],

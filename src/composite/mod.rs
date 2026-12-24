@@ -393,6 +393,13 @@ impl Program {
         self.scalars.as_ref().map_or(&[], scalars::Plan::lints)
     }
 
+    /// Notes that only `check` prints: where subtracting from a U8 can stop.
+    pub fn scalar_notes(&self) -> Vec<String> {
+        self.scalars
+            .as_ref()
+            .map_or_else(Vec::new, scalars::Plan::subtractions)
+    }
+
     pub(crate) fn scalar_plan(&self) -> Option<&scalars::Plan> {
         self.scalars.as_ref()
     }
@@ -547,7 +554,7 @@ impl Program {
             writeln!(text, "\nEntry: {:?}; validated before use", self.input).unwrap();
         }
         if self.byte_sum() {
-            text.push_str("Native: UInt8 range check fused with sum; checked fallback.\n");
+            text.push_str("Native: Int[0..255] range check fused with sum; checked fallback.\n");
             return text;
         }
         if self.fused().is_some() {

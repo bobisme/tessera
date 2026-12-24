@@ -24,6 +24,7 @@ fn range(slot: usize, steps: &[Step], slots: &[Kind], depth: usize) -> Option<Ra
     let declared = match slots[slot] {
         Kind::Int(declared) => declared,
         Kind::I64 => None,
+        Kind::U8 => slots[slot].interval(),
         _ => return None,
     };
     declared.or_else(|| {

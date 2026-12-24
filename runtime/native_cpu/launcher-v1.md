@@ -322,7 +322,7 @@ The `bytes-rows` feature adds lane kind 10 to the descriptors of rows: Bytes in
 a collection. The lane is stored as a String is, an offset and a length in the
 arena, but no helper may read it as text, because it need not be UTF-8. It has
 equality and no order, and it is not a table key. `nc_effect_chunks_v1`, which
-returns the `Seq Bytes` of `takeUpTo`, belongs to the same feature.
+returns the `Seq U8s` of `takeUpTo`, belongs to the same feature.
 
 The `text-tokens` feature adds `nc_rows_join_v1`, which joins strings,
 `nc_rows_replace_v1`, which joins the pieces of a split without storing them, and
@@ -389,7 +389,7 @@ of a sequence, one after the other, as an independent owner with one
 allocation.
 
 The `bytes-pack` feature adds `nc_rows_from_bytes_v1`, which returns the
-`Seq Byte` with one row for each byte of Bytes, and `nc_rows_to_bytes_v1`, the
+`Seq U8` with one row for each byte of Bytes, and `nc_rows_to_bytes_v1`, the
 inverse. Each result is an independent owner with one allocation.
 
 The `timestamp-values` feature adds tag 19 for `Timestamp`, one word that holds
@@ -410,7 +410,7 @@ and refuses more than 16,777,216 after the last one, as for an Int vector. A
 result has the plain layout of the `Seq`.
 
 The `array-bounds` feature adds arrays whose items are Ints with bounds, such as
-`Byte` or `Int[0..9]`, in arguments. Instead of the layout of a `Seq`, tag 33 then
+`U8` or `Int[0..9]`, in arguments. Instead of the layout of a `Seq`, tag 33 then
 has the layout of one item: tag 28 with the name of its type, and tag 23 with the
 bounds. The words are those of the same array of Int. The launcher compares each
 item as it compares a scalar argument, after the lengths that `tessera run`
@@ -579,7 +579,7 @@ Limits of the pure launcher:
   negative or too-large ID fails as `bounds`. Integer vectors support every stage the language has: filters,
   maps, windows, scans, products, indexed sums, frequency tables, ordering,
   checked `take` prefix views, and F64 arithmetic and sums over them. A
-  vector input may have a fixed length and an element range such as `UInt8`;
+  vector input may have a fixed length and an element range such as `Int[0..255]`;
   the launcher checks length, then range, before any stage.
   Top-level `requires`/`ensures` clauses on integer vectors are checked by
   the launcher with the interpreter's own predicates
@@ -735,7 +735,7 @@ order around the effects. The provider adds two kinds of value:
   half can count stops with `resource_limit`. An `InvalidUtf8` at another offset
   is another error, so a program that reads many malformed files keeps about 200
   bytes for each offset and place.
-- A file stream is a handle into the invocation. The `Seq Bytes` that `takeUpTo`
+- A file stream is a handle into the invocation. The `Seq U8s` that `takeUpTo`
   returns is an owner of rows like any other.
 
 **Release rule.** An owner made in an iteration ends with it unless the next

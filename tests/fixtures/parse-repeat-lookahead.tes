@@ -1,9 +1,9 @@
 use std.parse
 
-type Item ← ⟨value: Byte ∥ span: parse.Span⟩
+type Item ← ⟨value: U8 ∥ span: parse.Span⟩
 type Parsed ← Result (⟨value: Seq Item ∥ span: parse.Span⟩) parse.Error
 
-digit(byte) : Byte → Bool ← toInt(byte) ≥ 48 ∧ toInt(byte) ≤ 57
+digit(byte) : U8 → Bool ← toInt(byte) ≥ 48 ∧ toInt(byte) ≤ 57
 
 main(chunks) : Seq Bytes → ⟨result: Parsed⟩ ←
   prefix ← parse.literal(encodeUtf8("a"), "a")

@@ -21,7 +21,7 @@ fn text_values_run_and_inspect_through_the_cli() {
     assert_eq!(run("run").trim(), expected);
     let inspection = run("inspect");
     assert!(inspection.contains(" : Rune = 'ん'"), "{inspection}");
-    assert!(inspection.contains(" : Byte = 129"), "{inspection}");
+    assert!(inspection.contains(" : U8 = 129"), "{inspection}");
     assert!(inspection.trim_end().ends_with(expected), "{inspection}");
     let types = run("type");
     assert!(
@@ -109,7 +109,7 @@ fn indexing_and_slicing_use_the_collection_units() {
     ] {
         assert_eq!(run(input).unwrap_err().class, FailureClass::Bounds);
     }
-    let byte = Program::parse("f : Bytes → Byte\nf(b) ← b[0]").unwrap();
+    let byte = Program::parse("f : Bytes → U8\nf(b) ← b[0]").unwrap();
     assert_eq!(
         byte.run_scalars("[[]]", false).unwrap_err().class,
         FailureClass::Bounds,

@@ -2727,7 +2727,7 @@ Filter, join and aggregate result callbacks each receive a fresh origin. Input
 masks cannot be applied to those results, even at equal lengths. Joins
 take scoped `(key, value)` rows; use `project` to construct them from
 records. Key domains must agree (integer ranges may widen). Hashable keys
-are `Int`, `I64`, `Bool`, `Rune`, `String`, `Bytes`, and tuples, records, sequences
+are `Int`, `I64`, `U8`, `Bool`, `Rune`, `String`, `Bytes`, and tuples, records, sequences
 and variants of hashable parts. Floating-point and `Option` keys are rejected; decide
 explicitly how to handle absent keys before the join. Payloads may be
 optional: `Some(None)` from a left join means a matching right row whose
@@ -2836,7 +2836,7 @@ and declaration spans; `exports` and `reference` show the version and layout.
 array. The payload for each record is an array of `[field name, value]`
 pairs in declaration order. Logical input and decoded output use JSON
 objects for records. Tuples use JSON arrays; `Unit` uses `null`. Supported
-leaves are `Int` and `I64` (both signed 64-bit), finite `F64`, `Bool`, and `String`.
+leaves are `Int` and `I64` (both signed 64-bit), `U8`, finite `F64`, `Bool`, and `String`.
 Encoding rejects duplicate, missing and extra fields. Decoding requires
 the exact version, field names, order, and value types.
 
@@ -3110,7 +3110,8 @@ Edition `1` is the only supported target. The preview makes an implicit package
 edition explicit and formats the package's `.tes` sources and local test
 modules. It also replaces names that this toolchain renamed: the type `Real` is
 now `F64`, and `toReal`, `parseReal`, `uniformReal`, `uniformRealAt`,
-`moduloReal`, `remainderReal` and `decimalReal` end in `F64` instead. A file
+`moduloReal`, `remainderReal` and `decimalReal` end in `F64` instead. The types
+`Byte` and `UInt8` are now `U8`, and `toByte` is `toU8`. A file
 that declares its own type or constructor called `Real` is left for you to
 rename. Standalone files have no manifest to update. Dependencies retain their
 own editions and are resolved from local paths or the existing Git lock and
@@ -4316,7 +4317,7 @@ tessera run tests/fixtures/bytes-cursor.tes - <<<'[[0,3,65,66],[66]]'
   `readView(cursor, count)` returns a view and the next cursor. Negative counts
   return `InvalidRange`; insufficient bytes return
   `Truncated(requested, remaining)`. Zero bytes are valid at EOF.
-- `readU8` returns `Byte`. `readI8` and the `LE` and `BE` readers for
+- `readU8` returns `U8`. `readI8` and the `LE` and `BE` readers for
   `U16`, `I16`, `U32`, `I32` and `I64` return `Int`. Each returns the value
   and next cursor in a record. Reads do not mutate the original cursor.
   There is no unsigned 64-bit reader because `Int` cannot represent its
@@ -4545,7 +4546,7 @@ last chunk contains more bytes.
 | Combinator | Result |
 |---|---|
 | `literal(bytes, label)` | The exact matched `Bytes`. |
-| `satisfy(predicate, label)` / `peek(predicate, label)` | One `Byte` accepted by `predicate`. `peek` leaves that byte unconsumed. |
+| `satisfy(predicate, label)` / `peek(predicate, label)` | One `U8` accepted by `predicate`. `peek` leaves that byte unconsumed. |
 | `pure(value)` / `end(value)` | `value`, consuming no bytes. `end` succeeds only at EOF. |
 | `sequence(left, right)` | The tuple `(leftValue, rightValue)`, in that order. |
 | `alternative(left, right)` | The left match if possible; the right branch is tried only if the left fails before consuming any bytes. Both branches must produce the same type. Factor a common prefix before choosing a branch. |

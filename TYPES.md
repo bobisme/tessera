@@ -71,14 +71,14 @@ Here is [examples/typed.tes](examples/typed.tes):
 ```tessera
 square(x) ← x²
 apply(g, x) ← g(x)
-report(x) : Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩ ←
+report(x) : Vec Int[0..255] 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩ ←
   stats ← ⟨rows: x → rowSum 4 ∥ squares: x → apply(square)⟩
   ⟨rows: stats.rows ∥ power: sum stats.squares⟩
 ```
 
 ```sh
 cargo run -q -- type examples/typed.tes
-# Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩
+# Vec Int[0..255] 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩
 #   %0 : Vec Int 8 [0, 255]
 #   %1 : Vec Int 2 [0, 1020]
 #   %2 : Vec Int 8 [0, 65025]
@@ -111,13 +111,13 @@ first form whichever you write.
 | Position | Syntax |
 | --- | --- |
 | Input | `Vec I n` or `Vec I 8`, where `I` is an integer type |
-| Integer | `Int`, `I64`, `Byte` (also `UInt8`), `Int[-12..12]` (inclusive, no spaces) |
+| Integer | `Int`, `I64`, `U8`, `Int[-12..12]` (inclusive, no spaces) |
 | Output | An integer type, `F64`, `Counts`, `Vec T D`, or an ordered record |
 | Output vector | `T` is an integer type or `F64`. `D` is a fixed length, `n` for the symbolic input length, an inferred length expression or `_` for any length |
 | Record | `⟨name: type ∥ other: type⟩`, in output order |
 
-Integers use checked i64 arithmetic. [`I64`](#i64) is a type of its own. `Byte` and `UInt8` abbreviate `Int[0..255]`.
-These refinements restrict the accepted values; storage remains i64.
+Integers use checked i64 arithmetic. [`I64`](#i64) and [`U8`](#u8) are types of their own.
+Bounds such as `Int[0..255]` restrict the accepted values; the number is still an `Int`.
 `F64` is the only name of the binary64 type. `Real` is reserved for exact real
 numbers in specs, which do not exist yet, so using it as a type is an error.
 F64 operations produce finite f64 values. `Counts` is the ordered
@@ -134,12 +134,12 @@ order. Supply `true` or `false` for `Bool` and `()` for a `Unit` argument.
 `not` requires `Bool`; `=` and `≠` compare values of the same kind.
 
 ```tessera
-inc(x) : Byte → Int ← x + 1
+inc(x) : Int[0..255] → Int ← x + 1
 ```
 
-Input `255` produces `256`: arithmetic widens integer refinements to `Int`.
-Use `toByte(x)` or `toInt[lo..hi](x)` to narrow with a range check. A number
-from 0 to 255 written where a `Byte` is needed is one, and a list of them, such
+Input `255` produces `256`: arithmetic on an `Int` with bounds gives an `Int`.
+Use `toU8(x)` or `toInt[lo..hi](x)` to narrow with a range check. A number
+from 0 to 255 written where a `U8` is needed is one, and a list of them, such
 as `[0xe0, 1]` or `[]`, is `Bytes` where `Bytes` are needed.
 `toInt(x)` also accepts a floating-point value when it is integral and fits
 in `Int`. `toF64(x)` and `toF32(x)` explicitly convert numeric values to
@@ -187,7 +187,38 @@ in their signature, such as `std.time.seconds`, need `toInt(x)`. `range`, `modul
 `remainder`, `gcd` and `powerInt` take either type and return the same one. An
 index can have either type. `I64` has no form with bounds. CUDA programs do not accept `I64`.
 
-`I8`, `I16`, `I32`, `U8`, `U16`, `U32` and `U64` are not available yet. A program
+### U8
+
+`U8` is a whole number from 0 to 255. The items of `Bytes` are `U8`. Its
+arithmetic stays in the type and stops outside that range:
+
+```tessera
+digit(b) : U8 → Int ← toInt(b) - 48
+```
+
+| Expression, with `b` a `U8` | Result |
+| --- | --- |
+| `b + 1` for 255 | Stops: `U8 overflow` |
+| `toInt(b) + 1` for 255 | `256` |
+| `b - 48` for 47 | Stops. `check` prints a note where this can happen |
+| `toInt(b) - 48` for 47 | `-1` |
+| `sum(bs)` | A `U8`; stops above 255 |
+| `sum(map(toInt, bs))` | An `Int` |
+| `toU8(n)` | Stops if `n` is not in 0..255 |
+| `tryToU8(n)` from `std.math` | `None()` if `n` is not in 0..255 |
+
+Use `U8` for bytes from a file, and `Int` for numbers you calculate with. The
+rules for mixing are those of `I64`, but the `Int` beside a `U8` must fit in
+0..255. `b < 58` works, `b + 300` and `b < length(xs)` do not. Library functions
+such as `range` and `remainder` need `toInt(b)`, and `-b` is refused. Operations
+that only [arrays](ARRAYS.md) have, such as `sumAxis`, do not take `U8` yet; use
+`Int[0..255]` there. `std.schema` does not take `U8` fields yet. Bytes store one byte per item, a `Seq U8` stores eight.
+
+`U8` replaces `Byte`, `UInt8` and `toByte`. The old names are errors that give the
+new one, and `tessera migrate` replaces them. Programs that relied on `Byte`
+arithmetic giving an `Int` need `toInt` or `Int[0..255]`.
+
+`I8`, `I16`, `I32`, `U16`, `U32` and `U64` are not available yet. A program
 may use these names for types of its own.
 
 ### Text and bytes
@@ -201,7 +232,7 @@ unequal. String ordering compares Unicode scalar sequences.
 | --- | --- |
 | `length "こんにちは"` | `5` runes |
 | `length(encodeUtf8("こんにちは"))` | `15` bytes |
-| `s[i]`, `b[i]` | A `Rune` at rune offset `i` or a `Byte` at byte offset `i` |
+| `s[i]`, `b[i]` | A `Rune` at rune offset `i` or a `U8` at byte offset `i` |
 | `slice(start, end, s)` or `s → slice(start, end)` | A `String` over half-open rune offsets; the same operation on `Bytes` uses byte offsets |
 | `toRunes(s)`, `fromRunes(rs)` | Convert explicitly between `String` and `Seq Rune` |
 | `graphemes(s)` | A `Seq String` of extended grapheme clusters (Unicode 18.0.0), which can be counted, indexed or sliced |
@@ -210,9 +241,9 @@ unequal. String ordering compares Unicode scalar sequences.
 
 Use `use std.text as text` for these and the
 [search, normalization, and builder APIs](GUIDE.md#search-edit-and-build-unicode-text-with-stdtext),
-or import individual operations. The UTF-8 operations and `toByte` are
+or import individual operations. The UTF-8 operations and `toU8` are
 also available through `use std.bytes as bytes`. `bytes.fromSeq` stores a
-`Seq Byte` as `Bytes`, and `bytes.toSeq` reads it back.
+`Seq U8` as `Bytes`, and `bytes.toSeq` reads it back.
 
 Offsets are zero-based. Negative or out-of-range indices and reversed
 slices fail. String indexing and slicing may scan; neither splits a scalar.

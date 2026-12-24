@@ -507,7 +507,7 @@ verifier checks the generated releases as before.
 This profile adds the Transition loops (`foldWhile`, `iterate`, `loopFuel`
 and `for`), `reduceSegments`, `scanSegments` and `badSegmentOffset` of
 `std.segmented`, `tryFold`, folds with a composite state, structural equality of
-tagged values and collections, `mapErr`, `toByte` and refined conversions, string
+tagged values and collections, `mapErr`, `toU8` and refined conversions, string
 interpolation of every value that the launcher can print, `trim`, `split`, `sliceBytes`,
 `distinct` of Int, Rune and String, `sort`, `sortBy`, `sum` and `product` of
 any number type, and elementwise `+ - × ÷` on sequences and rank-one arrays of
@@ -593,7 +593,7 @@ needs `sha256`. A random key is stored as Bytes with one encoding for each key,
 but stays a type of its own. Keys, `derive` and draws of Int need `random-keys`. A collection can hold
 Bytes, and tasks can pass them, with `bytes-rows`: its rows store them as they
 store a String, but never read them as text. Joining those Bytes needs
-`bytes-join`. A `Seq Byte` holds one row for each byte, so converting it to
+`bytes-join`. A `Seq U8` holds one row for each byte, so converting it to
 Bytes or back copies, and needs `bytes-pack`.
 
 Table keys other than Int, Rune and String are refused, as is

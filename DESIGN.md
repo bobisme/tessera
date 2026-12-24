@@ -359,11 +359,11 @@ identity independent of [physical storage](notes/language/execution.md#memory-an
 | Type | Intended meaning |
 |---|---|
 | `Bool` | Truth value |
-| `Byte` | Alias of `UInt8` |
+| `U8` | Whole number from 0 to 255; arithmetic stops outside that range |
 | `Rune` | Unicode scalar value |
 | `String` | Immutable Unicode text |
 | `Bytes` | Arbitrary byte sequence |
-| `Vec Rune n`, `Vec Byte n` | Arrays with a known or symbolic element count |
+| `Vec Rune n`, `Vec U8 n` | Arrays with a known or symbolic element count |
 
 Use `'A'` for a rune and `"A"` for text. The proposed default unit for
 text operations is the rune. For `"こんにちは"`, `length` would return 5

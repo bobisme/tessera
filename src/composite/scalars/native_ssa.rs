@@ -125,6 +125,8 @@ enum BinaryOp {
         op: Math,
         ty: Type,
         promote: [bool; 2],
+        /// Whether the result has to be a U8.
+        narrow: bool,
     },
 }
 
@@ -1612,6 +1614,7 @@ impl Plan {
                             op: math,
                             ty,
                             promote,
+                            narrow: *kind == Kind::U8 && math != Math::Div,
                         },
                     }
                 }
@@ -1665,10 +1668,11 @@ impl Operation<'_> {
                 None,
             ),
             Self::Binary {
-                op: BinaryOp::Math { op, ty, .. },
+                op: BinaryOp::Math { op, ty, narrow, .. },
                 ..
             } => {
                 let message = match ty {
+                    _ if narrow => u8_overflow(op),
                     Type::I64 => "integer overflow",
                     Type::F32 => "non-finite F32 value",
                     Type::F64 => "non-finite F64 value",
@@ -1684,6 +1688,15 @@ impl Operation<'_> {
     }
 }
 
+fn u8_overflow(op: Math) -> &'static str {
+    match op {
+        Math::Sub => Binary::Sub,
+        Math::Mul => Binary::Mul,
+        _ => Binary::Add,
+    }
+    .u8_overflow()
+}
+
 fn comparison(op: Binary) -> Option<Compare> {
     Some(match op {
         Binary::Equal => Compare::Eq,
@@ -1697,7 +1710,7 @@ fn comparison(op: Binary) -> Option<Compare> {
 }
 
 fn plain_type(kind: &Kind) -> Option<Type> {
-    if matches!(kind, Kind::Int(Some(_))) {
+    if matches!(kind, Kind::Int(Some(_)) | Kind::U8) {
         return None;
     }
     scalar_type(kind)
@@ -1705,7 +1718,7 @@ fn plain_type(kind: &Kind) -> Option<Type> {
 
 fn scalar_type(kind: &Kind) -> Option<Type> {
     match kind {
-        Kind::Int(_) | Kind::I64 => Some(Type::I64),
+        Kind::Int(_) | Kind::I64 | Kind::U8 => Some(Type::I64),
         Kind::Bool => Some(Type::BOOL),
         Kind::Real => Some(Type::F64),
         Kind::F32 => Some(Type::F32),

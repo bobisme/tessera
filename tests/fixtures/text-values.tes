@@ -1,4 +1,4 @@
-pub main() : () → ⟨runes: Int ∥ bytes: Int ∥ rune: Rune ∥ byte: Byte ∥ part: String ∥ clusters: Int ∥ cluster: String ∥ normalized: Bool ∥ roundTrip: Bool⟩
+pub main() : () → ⟨runes: Int ∥ bytes: Int ∥ rune: Rune ∥ byte: U8 ∥ part: String ∥ clusters: Int ∥ cluster: String ∥ normalized: Bool ∥ roundTrip: Bool⟩
   ←
     greeting ← "こんにちは"
     encoded ← encodeUtf8(greeting)

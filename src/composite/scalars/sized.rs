@@ -1,9 +1,10 @@
-//! Where an Int takes the type I64 of the values beside it (bn-3jfeo).
+//! Where an Int takes the sized type of the values beside it, I64 or U8
+//! (bn-3jfeo).
 //!
-//! Both operands of an operation have one type. An Int becomes an I64 only if
-//! its bounds are known before the program runs: a literal, a length, a type
-//! such as `Int[0..9]`, or `+`, `-` and `×` of those. Anything else needs
-//! `toI64` or `toInt`. Values have the same form at run time, so nothing below
+//! Both operands of an operation have one type. An Int becomes an I64 or a U8
+//! only if its bounds are known before the program runs and fit that type: a
+//! literal, a length, a type such as `Int[0..9]`, or `+`, `-` and `×` of those.
+//! Anything else needs `toI64`, `toU8` or `toInt`. Values have the same form at run time, so nothing below
 //! the type check notices a mistake made here.
 use super::{
     Binary, Kind, Plan, Scalar, ScalarOp, Step, Sum, TaskOp, TextOp, TypeNames, Unary, context,
@@ -20,20 +21,20 @@ use std::{collections::BTreeMap, sync::Arc};
 #[path = "sized_tests.rs"]
 mod tests;
 
-/// The type of the state of `loopDecreasing`: Int or I64, as the value it
-/// starts from, but without its bounds.
+/// The type of the state of `loopDecreasing`: Int or a sized type, as the value
+/// it starts from, but without its bounds.
 pub(crate) const MEASURE: &str = "the measure of a loop";
 
 /// How many steps to visit when looking for the bounds of one value.
 const VISITS: usize = 256;
 
-/// The type `actual` with I64 at each place where it has an Int and `wanted`
-/// has an I64, if there is one.
+/// The type `actual` with the sized type at each place where it has an Int and
+/// `wanted` has a sized type, if there is one.
 fn merged(actual: &Kind, wanted: &Kind) -> Option<Kind> {
     aligned(actual, wanted, true)
 }
 
-/// The type `actual` with Int where it has an I64 and `wanted` has an Int. The
+/// The type `actual` with Int where it has a sized type and `wanted` has an Int. The
 /// value a loop starts from keeps its Ints, whatever its state becomes.
 pub(super) fn lowered(actual: &Kind, wanted: &Kind) -> Option<Kind> {
     aligned(actual, wanted, false)
@@ -49,8 +50,8 @@ fn aligned(actual: &Kind, wanted: &Kind, up: bool) -> Option<Kind> {
         )),
     };
     match (actual, wanted) {
-        (Kind::Int(_), Kind::I64) if up => Some(Kind::I64),
-        (Kind::I64, Kind::Int(_)) if !up => Some(Kind::INT),
+        (Kind::Int(_), sized) if up && sized.sized() => Some(sized.clone()),
+        (sized, Kind::Int(_)) if !up && sized.sized() => Some(Kind::INT),
         (Kind::Dense(cell, dims), Kind::Dense(other, _)) => {
             merged(cell, other).map(|cell| Kind::Dense(cell.into(), dims.clone()))
         }
@@ -121,11 +122,12 @@ pub(super) fn with_i64(ty: &str) -> String {
 }
 
 impl Kind {
-    /// The type with an Int for each I64: what native code stores.
+    /// The type with an Int for each sized integer: what native code stores.
     pub(super) fn plain(&self) -> Kind {
         let part = |kind: &Arc<Kind>| Arc::new(kind.plain());
         match self {
             Self::I64 => Self::INT,
+            Self::U8 => Self::Int(self.interval()),
             Self::Seq(item) => Self::Seq(part(item)),
             Self::Set(item) => Self::Set(part(item)),
             Self::Option(item) => Self::Option(part(item)),
@@ -170,13 +172,13 @@ fn all_aligned<'a>(
     })
 }
 
-/// What values that meet must become: I64 where any of them has one. Parts that
+/// What values that meet must become: the sized type where one of them has one. Parts that
 /// one of them leaves open, as in `None()`, come from the others.
 fn united(a: &Kind, b: &Kind) -> Kind {
     let both = |a: &Kind, b: &Kind| united(a, b);
     match (a, b) {
         (Kind::Bottom, kind) | (kind, Kind::Bottom) => kind.clone(),
-        (Kind::Int(_), Kind::I64) | (Kind::I64, Kind::Int(_)) => Kind::I64,
+        (Kind::Int(_), sized) | (sized, Kind::Int(_)) if sized.sized() => sized.clone(),
         (Kind::Seq(a), Kind::Seq(b)) => Kind::seq(both(a, b)),
         (Kind::Set(a), Kind::Set(b)) => Kind::Set(both(a, b).into()),
         (Kind::Option(a), Kind::Option(b)) => Kind::Option(both(a, b).into()),
@@ -210,13 +212,16 @@ fn united(a: &Kind, b: &Kind) -> Kind {
 
 /// `kind` as an operand of elementwise arithmetic beside `other`.
 fn beside(kind: &Kind, other: &Kind) -> Kind {
-    if *other.cell() != Kind::I64 {
+    let sized = other.cell();
+    if !sized.sized() {
         return kind.clone();
     }
     match kind {
-        Kind::Int(_) => Kind::I64,
-        Kind::Seq(item) if item.integer() => Kind::seq(Kind::I64),
-        Kind::Dense(cell, dims) if cell.integer() => Kind::Dense(Kind::I64.into(), dims.clone()),
+        Kind::Int(_) => sized.clone(),
+        Kind::Seq(item) if item.integer() => Kind::seq(sized.clone()),
+        Kind::Dense(cell, dims) if cell.integer() => {
+            Kind::Dense(sized.clone().into(), dims.clone())
+        }
         kind => kind.clone(),
     }
 }
@@ -271,7 +276,7 @@ impl Part {
 
 #[derive(Default)]
 pub(super) struct Sized {
-    /// Steps whose value has an I64 where it would have an Int, mostly those
+    /// Steps whose value has a sized type where it would have an Int, mostly those
     /// that read the state of a loop. Checking a loop again keeps what is known
     /// about it: nested loops would take exponential time otherwise.
     states: BTreeMap<usize, Kind>,
@@ -426,8 +431,8 @@ impl Program<'_> {
         }
     }
 
-    pub(super) fn known(&self, id: usize, slots: &[Kind]) -> bool {
-        self.bounds(id, slots, &mut VISITS.clone()).is_some()
+    pub(super) fn known(&self, id: usize, slots: &[Kind]) -> Option<(i64, i64)> {
+        self.bounds(id, slots, &mut VISITS.clone())
     }
 
     /// The parts of a value built in place, with what each must become.
@@ -468,13 +473,20 @@ impl Program<'_> {
         })
     }
 
-    /// Whether the value can have I64 wherever `wanted` has it.
+    /// Whether an Int has known bounds that all fit the type `sized`.
+    fn within(&self, id: usize, sized: &Kind, slots: &[Kind]) -> bool {
+        let (min, max) = sized.interval().unwrap_or((i64::MIN, i64::MAX));
+        self.bounds(id, slots, &mut VISITS.clone())
+            .is_some_and(|(low, high)| min <= low && high <= max)
+    }
+
+    /// Whether the value can have a sized type wherever `wanted` has it.
     fn fits(&self, id: usize, wanted: &Kind, slots: &[Kind]) -> bool {
         if merged(&slots[id], wanted).is_none() {
             return true;
         }
         if slots[id].integer() {
-            return self.known(id, slots);
+            return self.within(id, wanted, slots);
         }
         self.parts(id, wanted)
             .is_some_and(|parts| parts.iter().all(|(id, kind)| self.fits(*id, kind, slots)))
@@ -689,8 +701,8 @@ impl Program<'_> {
 }
 
 impl Sized {
-    /// Let the step at `index` see each Int as an I64 that has to be one and
-    /// that has known bounds.
+    /// Let the step at `index` see each Int as a sized type that has to have one
+    /// and that has known bounds which fit.
     pub(super) fn prepare(
         &mut self,
         index: usize,
@@ -735,7 +747,7 @@ impl Sized {
 
     /// A step could not use its operands. If one of them comes from a loop that
     /// starts from an Int with known bounds, such as `0`, let that loop work on
-    /// an I64 instead. Returns the first step to check again.
+    /// the sized type instead. Returns the first step to check again.
     pub(super) fn retype(
         &mut self,
         index: usize,
@@ -770,7 +782,7 @@ impl Sized {
         None
     }
 
-    /// Find the loop that has to work on an I64 so that the value at `id` is one
+    /// Find the loop that has to work on a sized type so that the value at `id` is one
     /// where `wanted` is, and change its state.
     fn flip(
         &mut self,
@@ -782,6 +794,10 @@ impl Sized {
     ) -> Option<usize> {
         *visits = visits.checked_sub(1)?;
         let target = merged(&slots[id], wanted)?;
+        // An Int that is known not to fit, such as `255 + 1` beside a U8.
+        if program.known(id, slots).is_some() && !program.within(id, &target, slots) {
+            return None;
+        }
         if let Some((src, part)) = program.projection(id, slots) {
             let whole = part.placed(&slots[src], target)?;
             return self.flip(src, &whole, program, slots, visits);
@@ -811,7 +827,7 @@ impl Sized {
             }
             // A list of numbers that has no loop.
             ScalarOp::Constant(Scalar::Int(_), _) | ScalarOp::Text(TextOp::Length, _)
-                if program.readers[id] == 1 =>
+                if program.readers[id] == 1 && program.fits(id, &target, slots) =>
             {
                 self.states.insert(id - 1, target);
                 return Some(id - 1);
@@ -845,10 +861,8 @@ impl Sized {
                 _ => vec![],
             },
             ScalarOp::Map { body, .. } => vec![(body.result, target.element()?)],
-            ScalarOp::Binary(Binary::Add | Binary::Sub | Binary::Mul, rhs)
-                if target == Kind::I64 =>
-            {
-                vec![(step.src, Kind::I64), (*rhs, Kind::I64)]
+            ScalarOp::Binary(Binary::Add | Binary::Sub | Binary::Mul, rhs) if target.sized() => {
+                vec![(step.src, target.clone()), (*rhs, target)]
             }
             ScalarOp::Unary(Unary::Neg) => vec![(step.src, target)],
             ScalarOp::Sum(Sum::GetOr(other)) => {
@@ -977,9 +991,54 @@ impl Sized {
     }
 }
 
-/// The message for an operation on an I64 and an Int, without their names.
+/// The function that converts a whole number to this type.
+fn converter(kind: &Kind) -> String {
+    match kind {
+        Kind::Int(_) => "toInt".into(),
+        kind => format!("to{kind}"),
+    }
+}
+
+/// How large the numbers of a type can be. Converting to the larger type is the
+/// repair that never stops the program.
+fn width(kind: &Kind) -> usize {
+    match kind {
+        Kind::U8 => 0,
+        Kind::Int(_) => 1,
+        _ => 2,
+    }
+}
+
+/// The converters to the two types, the one to the larger type first.
+fn converters(a: &Kind, b: &Kind) -> [String; 2] {
+    let both = [converter(a), converter(b)];
+    let [a, b] = [a, b].map(width);
+    let [first, second] = both;
+    if a > b {
+        [first, second]
+    } else {
+        [second, first]
+    }
+}
+
+/// Whether two whole numbers have different types.
+fn differ(a: &Kind, b: &Kind) -> bool {
+    a.whole() && b.whole() && width(a) != width(b)
+}
+
+/// The message for an operation on two whole numbers of different types,
+/// without their names.
 pub(super) fn mixed(operation: &str, a: &Kind, b: &Kind) -> String {
-    format!("{operation} cannot mix {a} and {b}; convert one of them with toI64 or toInt")
+    let [first, second] = converters(a, b);
+    format!("{operation} cannot mix {a} and {b}; convert one of them with {first} or {second}")
+}
+
+/// The same for sequences and arrays.
+fn mixed_items(operation: &str, a: &Kind, b: &Kind) -> String {
+    let [first, second] = converters(a.cell(), b.cell());
+    format!(
+        "{operation} cannot mix {a} and {b}; convert one of them with {first} or {second}, as in map({first}, xs)"
+    )
 }
 
 /// The same with both ways to write it, as in `x + toI64(n) or toInt(x) + n`.
@@ -988,22 +1047,37 @@ fn both_ways(op: Binary, a: &Kind, b: &Kind, left: &str, right: &str) -> String 
         Binary::Quotient | Binary::QuotientResult => format!("{}({left}, {right})", op.name()),
         _ => format!("{left} {} {right}", mutate::Operator::Binary(op).symbol()),
     };
-    let (sized, plain) = if a.integer() {
-        let left = format!("toI64({left})");
-        (write(&left, right), format!("toInt({right})"))
+    let as_a = write(left, &format!("{}({right})", converter(a)));
+    let as_b = write(&format!("{}({left})", converter(b)), right);
+    let (first, second) = if width(a) > width(b) {
+        (as_a, as_b)
     } else {
-        let right = format!("toI64({right})");
-        (write(left, &right), format!("toInt({left})"))
-    };
-    let plain = if a.integer() {
-        write(left, &plain)
-    } else {
-        write(&plain, right)
+        (as_b, as_a)
     };
     format!(
-        "{} cannot mix {a} and {b}; write {sized} or {plain}",
+        "{} cannot mix {a} and {b}; write {first} or {second}",
         op.name()
     )
+}
+
+/// The same for a literal that the sized type of the other operand cannot hold.
+fn too_large(op: Binary, sized: &Kind, [left, right]: [&str; 2], literal_first: bool) -> String {
+    let literal = if literal_first { left } else { right };
+    let convert = |text: &str| {
+        if text == literal {
+            text.into()
+        } else {
+            format!("toInt({text})")
+        }
+    };
+    let symbol = mutate::Operator::Binary(op).symbol();
+    let write = match op {
+        Binary::Quotient | Binary::QuotientResult => {
+            format!("{}({}, {})", op.name(), convert(left), convert(right))
+        }
+        _ => format!("{} {symbol} {}", convert(left), convert(right)),
+    };
+    format!("{literal} does not fit {sized}; write {write}")
 }
 
 /// The same for a call of a library function that takes two numbers.
@@ -1030,22 +1104,43 @@ fn call_both_ways(name: &str, a: &Kind, b: &Kind, left: &str, right: &str) -> St
 
 /// How to convert a value of type `actual` where `expected` is needed.
 pub(super) fn conversion(expected: &Kind, actual: &Kind, value: &str) -> Option<String> {
-    let one = |expected: &Kind, actual: &Kind| match (expected, actual) {
-        (Kind::I64, Kind::Int(_)) => Some("toI64"),
-        (Kind::Int(None), Kind::I64) => Some("toInt"),
-        _ => None,
+    let one = |expected: &Kind, actual: &Kind| {
+        let plain = !matches!(expected, Kind::Int(Some(_)));
+        (plain && differ(expected, actual)).then(|| converter(expected))
     };
-    if let (Kind::Int(Some((low, high))), Kind::I64) = (expected, actual) {
+    if let (Kind::Int(Some((low, high))), true) = (expected, actual.sized()) {
         return Some(format!("; write toInt[{low}..{high}]({value})"));
     }
     if let Some(name) = one(expected, actual) {
+        let number = value
+            .trim_start_matches('-')
+            .bytes()
+            .all(|b| b.is_ascii_digit());
+        if number && !value.is_empty() && actual.integer() {
+            return Some(format!("; {value} does not fit {expected}"));
+        }
         return Some(format!("; write {name}({value})"));
     }
     if let (Some(a), Some(b)) = (expected.linear_element(), actual.linear_element()) {
         return one(a, b).map(|name| format!("; write map({name}, {value})"));
     }
     (merged(expected, actual).is_some() || merged(actual, expected).is_some())
-        .then(|| "; an I64 and an Int need toI64 or toInt to convert one of them".into())
+        .then(|| apart(expected, actual))
+}
+
+/// Say that a part of two types differs, without saying which one.
+fn apart(a: &Kind, b: &Kind) -> String {
+    let text = format!("{a} {b}");
+    let word = |name: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .any(|word| word == name)
+    };
+    let (sized, name) = if word("U8") {
+        ("a U8", "toU8")
+    } else {
+        ("an I64", "toI64")
+    };
+    format!("; {sized} and an Int need {name} or toInt to convert one of them")
 }
 
 fn literal(program: Program<'_>, id: usize) -> bool {
@@ -1053,8 +1148,8 @@ fn literal(program: Program<'_>, id: usize) -> bool {
     step.is_some_and(|step| matches!(step.op, ScalarOp::Constant(..)))
 }
 
-/// Say how to convert the operands of a step that was refused because of an
-/// I64. `name` gives the source text of a slot.
+/// Say how to convert the operands of a step that was refused because of a
+/// sized type. `name` gives the source text of a slot.
 pub(super) fn explain(
     error: String,
     index: usize,
@@ -1068,14 +1163,19 @@ pub(super) fn explain(
     if let ScalarOp::Binary(op, rhs) = step.op {
         let (a, b) = (&slots[step.src], &slots[rhs]);
         let (x, y) = (a.cell(), b.cell());
-        if x.whole() && y.whole() && x.integer() != y.integer() {
-            let note = if a.whole() && b.whole() {
-                both_ways(op, a, b, &text(step.src), &text(rhs))
+        if differ(x, y) {
+            let sides = [text(step.src), text(rhs)];
+            let sides = [sides[0].as_str(), sides[1].as_str()];
+            let large = |id: usize, other: &Kind| {
+                literal(program, id) && slots[id].integer() && !program.within(id, other, slots)
+            };
+            let note = if large(rhs, x) || large(step.src, y) {
+                let first = large(step.src, y);
+                too_large(op, if first { y } else { x }, sides, first)
+            } else if a.whole() && b.whole() {
+                both_ways(op, a, b, sides[0], sides[1])
             } else {
-                format!(
-                    "{} cannot mix {a} and {b}; convert one of them with toI64 or toInt, as in map(toI64, xs)",
-                    op.name()
-                )
+                mixed_items(op.name(), a, b)
             };
             // Keep what the error says about where it happened.
             return match op.kind(a, b) {
@@ -1084,7 +1184,10 @@ pub(super) fn explain(
             };
         }
     }
-    if error.contains("toI64") || error.contains("toInt") {
+    if ["toI64", "toInt", "toU8"]
+        .iter()
+        .any(|name| error.contains(name))
+    {
         return error;
     }
     if let ScalarOp::Ascribe(_, Some(boundary)) = &step.op
@@ -1093,7 +1196,7 @@ pub(super) fn explain(
     {
         let ids = [program.steps[first].src, step.src];
         let [a, b] = ids.map(|id| &slots[id]);
-        if a.whole() && b.whole() && a.integer() != b.integer() {
+        if differ(a, b) && [a, b].iter().all(|kind| **kind != Kind::U8) {
             let note = call_both_ways(name, a, b, &text(ids[0]), &text(ids[1]));
             let plain = [Kind::INT, Kind::I64].map(|kind| format!("expected {kind}, got {b}"));
             return match plain.iter().find(|plain| error.contains(*plain)) {
@@ -1118,18 +1221,32 @@ pub(super) fn explain(
         ScalarOp::Collection(items) => items.to_vec(),
         _ => vec![],
     };
+    // A literal that cannot have the type of the others.
+    if let Some(sized) = met.iter().find(|&&id| slots[id].sized())
+        && let Some(&large) = met.iter().find(|&&id| {
+            slots[id].integer()
+                && literal(program, id)
+                && !program.within(id, &slots[*sized], slots)
+        })
+    {
+        return format!("{error}; {} does not fit {}", text(large), slots[*sized]);
+    }
     let first = |wanted: fn(&Kind) -> bool| {
-        let bounded = |id| program.known(id, slots) || literal(program, id);
+        let bounded = |id| program.known(id, slots).is_some() || literal(program, id);
         met.iter()
             .copied()
             .find(|&id| wanted(&slots[id]) && !bounded(id))
     };
-    if let (Some(sized), Some(plain)) = (first(|kind| *kind == Kind::I64), first(Kind::integer)) {
+    if let (Some(sized), Some(plain)) = (first(Kind::sized), first(Kind::integer)) {
+        let to = converter(&slots[sized]);
         return match (name(plain), name(sized)) {
             (Some(plain), Some(sized)) => {
-                format!("{error}; write toI64({plain}) or toInt({sized})")
+                format!("{error}; write {to}({plain}) or toInt({sized})")
             }
-            _ => format!("{error}; write toI64(…) around the Int or toInt(…) around the I64"),
+            _ => format!(
+                "{error}; write {to}(…) around the Int or toInt(…) around the {}",
+                slots[sized]
+            ),
         };
     }
     if let ScalarOp::Text(TextOp::Table(_), _) = step.op
@@ -1144,7 +1261,7 @@ pub(super) fn explain(
     let mut plain = slots.to_vec();
     let mut changed = None;
     for &id in &ids {
-        if plain[id] == Kind::I64 {
+        if plain[id].sized() {
             plain[id] = Kind::INT;
             changed.get_or_insert(id);
         }
@@ -1155,11 +1272,9 @@ pub(super) fn explain(
         return format!("{error}; write toInt({})", text(id));
     }
     let differs = |a: &Kind, b: &Kind| merged(a, b).is_some() || merged(b, a).is_some();
-    if ids
-        .iter()
-        .any(|&a| ids.iter().any(|&b| differs(&slots[a], &slots[b])))
-    {
-        return error + "; an I64 and an Int need toI64 or toInt to convert one of them";
+    let mut pairs = ids.iter().flat_map(|&a| ids.iter().map(move |&b| (a, b)));
+    if let Some((a, b)) = pairs.find(|&(a, b)| differs(&slots[a], &slots[b])) {
+        return error + &apart(&slots[a], &slots[b]);
     }
     error
 }
@@ -1168,6 +1283,20 @@ impl Plan {
     /// Whether any type or name that a program gives can hold an I64. The text
     /// of a linked program leaves out the signatures of its helpers.
     pub(super) fn mentions_sized(
+        source: &str,
+        types: &crate::modules::variants::LinkedTypes,
+    ) -> bool {
+        Self::mentions(["I64", "toI64"], source, types)
+            || types.arrays.values().any(|call| call.mentions_sized())
+    }
+
+    /// The same for a U8. An item of Bytes is one too, without any name.
+    pub(super) fn mentions_u8(source: &str, types: &crate::modules::variants::LinkedTypes) -> bool {
+        Self::mentions(["U8", "toU8"], source, types)
+    }
+
+    fn mentions(
+        names: [&str; 2],
         source: &str,
         types: &crate::modules::variants::LinkedTypes,
     ) -> bool {
@@ -1182,17 +1311,16 @@ impl Plan {
         let recursive = types.recursive.values().map(|function| &function.result);
         // A name such as `readI64LE` says nothing.
         let mentions = |text: &str| {
-            text.contains("I64")
+            text.contains(names[0])
                 && crate::source::scan(text)
                     .tokens
                     .iter()
-                    .any(|token| matches!(&text[token.span.clone()], "I64" | "toI64"))
+                    .any(|token| names.contains(&&text[token.span.clone()]))
         };
         mentions(source)
             || payloads
                 .chain(helpers)
                 .chain(recursive)
                 .any(|ty| mentions(ty))
-            || types.arrays.values().any(|call| call.mentions_sized())
     }
 }

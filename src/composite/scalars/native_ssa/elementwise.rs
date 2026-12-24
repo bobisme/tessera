@@ -56,6 +56,8 @@ pub(super) enum Compare {
 pub(super) struct Elementwise {
     pub(super) op: Math,
     pub(super) ty: Type,
+    /// Whether each result has to be a U8.
+    pub(super) narrow: bool,
     pub(super) operands: [Operand; 2],
     pub(super) output: Cell,
     /// Fails if two sequences differ in length. Arrays of a fixed length agree
@@ -144,7 +146,9 @@ pub(super) fn operation(
         Binary::Div => Math::Div,
         _ => return Err("operation is outside the native scalar subset".into()),
     };
+    let narrow = *result.cell() == Kind::U8;
     let failure = match ty {
+        _ if narrow => super::u8_overflow(math),
         Type::I64 => "integer overflow",
         Type::F32 => "non-finite F32 value",
         _ => "non-finite F64 value",
@@ -152,6 +156,7 @@ pub(super) fn operation(
     Ok(Some(Elementwise {
         op: math,
         ty,
+        narrow,
         operands,
         output,
         lengths: match compare {

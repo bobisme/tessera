@@ -64,7 +64,7 @@ fn emitted_vector_layouts_match_the_interpreter() {
         ("size.tes", "main(x) ← (x → abs → product) + ∑i x[i]²\n"),
         (
             "byte.tes",
-            "main(x) : Vec UInt8 n → Vec Int n ← x → reverse\n",
+            "main(x) : Vec Int[0..255] n → Vec Int n ← x → reverse\n",
         ),
     ] {
         let linked = linked(dir.path(), name, source);

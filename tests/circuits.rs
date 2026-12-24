@@ -63,7 +63,7 @@ fn compare(){
         );
     }
     compile(
-        &format!("f : Vec UInt8 n → Vec Int _\n{OVERLAP}"),
+        &format!("f : Vec Int[0..255] n → Vec Int _\n{OVERLAP}"),
         r#"
 #[test]
 fn typed(){assert!(kernel(&[256;32]).is_none()); assert!(kernel(&[3;32]).is_some());}

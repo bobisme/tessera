@@ -14,7 +14,7 @@ fn every_scan_depth_and_typed_edits() {
         let xs = (0..1024).map(|i| i * 47 % 331 - 165).collect::<Vec<_>>();
         assert_eq!(p.run(&xs), p.reference(&xs));
     }
-    let p = Program::parse(&format!("smooth : Vec UInt8 n → Vec Int _\n{SMOOTH}")).unwrap();
+    let p = Program::parse(&format!("smooth : Vec Int[0..255] n → Vec Int _\n{SMOOTH}")).unwrap();
     let mut live = p.live(
         vec![3; 512],
         Workload {

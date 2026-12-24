@@ -748,6 +748,10 @@ impl Plan {
 
     pub(crate) fn parse(source: &str) -> Result<(Graph, Self), Refusal> {
         let (line, name, sig) = types::signature(source).ok_or("missing array signature")?;
+        let words = crate::source::scan(sig).tokens;
+        if words.iter().any(|word| &sig[word.span.clone()] == "U8") {
+            return Err(Refusal::missing(types::NO_U8));
+        }
         let mut signatures = BTreeMap::new();
         let mut prefix = line;
         let entry_site = SourceSpan::line(line, source.lines().nth(line - 1).unwrap());

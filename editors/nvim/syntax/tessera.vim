@@ -44,7 +44,7 @@ syntax match tesPredicate /\<\%(non\%(decreasing\|increasing\|empty\)\|distinct-
 
 " Types: builtin names, then any capitalized name (types and constructors).
 syntax match tesTypeName /\<\u\k*\>/
-syntax keyword tesType Vec Matrix Array Seq Map Set Int I64 F64 F32 UInt8 Byte Bool Unit Rune String Bytes Option Result Stream Key Path Instant Timestamp Duration Secret
+syntax keyword tesType Vec Matrix Array Seq Map Set Int I64 U8 F64 F32 Bool Unit Rune String Bytes Option Result Stream Key Path Instant Timestamp Duration Secret
 syntax keyword tesConstructor Some None Ok Err Continue Stop
 
 " Definitions: a top-level name, optionally after `pub`, in either the

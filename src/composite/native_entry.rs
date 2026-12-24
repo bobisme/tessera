@@ -690,8 +690,8 @@ mod tests {
     fn unsupported_steps_refuse_even_in_dead_regions_and_possible_warnings_refuse() {
         for (source, operation, reason) in [
             (
-                "f : Int → Int\nf(n) ← if true then n else toByte(n)",
-                "toByte",
+                "f : Int → Int\nf(n) ← if true then n else toInt(toU8(n))",
+                "toU8",
                 "outside the native scalar subset",
             ),
             (

@@ -131,7 +131,7 @@ pub(super) fn found(
     Scalar::Option(found.map(|offset| Scalar::Int(offset as i64).into()))
 }
 
-/// `Bytes` with the values of a `Seq Byte`.
+/// `Bytes` with the values of a `Seq U8`.
 pub(super) fn pack(values: &Scalar) -> Scalar {
     let Scalar::Seq(values) = values else {
         unreachable!("checked byte sequence")
@@ -143,7 +143,7 @@ pub(super) fn pack(values: &Scalar) -> Scalar {
     Scalar::Bytes(values.iter().map(byte).collect())
 }
 
-/// The values in `Bytes`, as a `Seq Byte`.
+/// The values in `Bytes`, as a `Seq U8`.
 pub(super) fn unpack(bytes: &Scalar) -> Scalar {
     let Scalar::Bytes(bytes) = bytes else {
         unreachable!("checked bytes")

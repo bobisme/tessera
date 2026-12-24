@@ -211,7 +211,7 @@ fn array_arguments_are_strict_metadata() {
 #[test]
 fn bounded_arrays_are_strict_metadata() {
     let dir = tempfile::tempdir().unwrap();
-    let source = "main(v, m, s) : Vec Byte n × Matrix Int[-3..9] _ 2 × String → (Matrix Int[-3..9] _ 2, String) ← (m, s)\n";
+    let source = "main(v, m, s) : Vec U8 n × Matrix Int[-3..9] _ 2 × String → (Matrix Int[-3..9] _ 2, String) ← (m, s)\n";
     let bytes = metadata(dir.path(), source);
     let decoded = Metadata::decode(&bytes).unwrap();
     assert!(decoded.needs_bounds());
@@ -219,7 +219,7 @@ fn bounded_arrays_are_strict_metadata() {
         |name: &'static str, min, max| Value::Typed(name.into(), Value::Range(min, max).into());
     let any = || Value::Vector(None);
     let expected = [
-        (vec![Value::Named("n".into())], item("Byte", 0, 255), 2),
+        (vec![Value::Named("n".into())], item("U8", 0, 255), 2),
         (
             vec![any(), Value::Vector(Some(2))],
             item("Int[-3..9]", -3, 9),
@@ -233,7 +233,7 @@ fn bounded_arrays_are_strict_metadata() {
         assert_eq!(**array, Value::Array(extents, storage.into()));
         assert_eq!(array.words(), words);
     }
-    let plain = source.replace("Byte", "Int").replace("[-3..9]", "");
+    let plain = source.replace("U8", "Int").replace("[-3..9]", "");
     let plain = metadata(dir.path(), &plain);
     assert!(!Metadata::decode(&plain).unwrap().needs_bounds());
     for end in 0..bytes.len() {
@@ -260,7 +260,7 @@ fn bounded_arrays_are_strict_metadata() {
             &array,
         )
     };
-    assert!(argument(item("Byte", 0, 255)));
+    assert!(argument(item("U8", 0, 255)));
     // The diagnostic needs the name, and only an Int has bounds.
     assert!(!argument(Value::Range(0, 255)));
     assert!(!argument(Value::Typed(
@@ -268,7 +268,7 @@ fn bounded_arrays_are_strict_metadata() {
         Value::Leaf(Kind::Scalar(wire::Kind::I64)).into()
     )));
     let ints = Value::Array(vec![any(), any()], Value::Leaf(Kind::Sequence).into());
-    let bounded = Value::Array(vec![any(), any()], item("Byte", 0, 255).into());
+    let bounded = Value::Array(vec![any(), any()], item("U8", 0, 255).into());
     assert!(replaced(&ints, &ints));
     assert!(!replaced(&ints, &bounded));
 }

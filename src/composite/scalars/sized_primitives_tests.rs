@@ -1,5 +1,5 @@
-//! What each primitive does with an I64 where it takes an Int. The type check
-//! alone tells the two apart, so a primitive without a row fails this test.
+//! What each primitive does with an I64 or a U8 where it takes an Int. The type
+//! check alone tells an I64 from an Int, so a primitive without a row fails this test.
 use super::{program, twin};
 use crate::catalogue::PRIMITIVES;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,7 @@ enum With {
 }
 use With::{NoInt, Refuses, Takes};
 
+const NO_ARRAYS: &str = "this array operation does not take U8 yet";
 const WRITE_TO_INT: &str = "got I64; write toInt(";
 
 #[rustfmt::skip]
@@ -37,7 +38,7 @@ const TABLE: &[(&str, With)] = &[
     // Conversions.
     ("toInt", Takes("main(a: Int) → Int[0..9] ← toInt[0..9](a)")),
     ("toI64", Takes("main(a: Int) → I64 ← toI64(a)")),
-    ("toByte", Takes("main(a: Int) → Byte ← toByte(a)")),
+    ("toU8", Takes("main(a: Int) → U8 ← toU8(a)")),
     ("toF64", Takes("main(a: Int) → F64 ← toF64(a)")),
     ("toF32", Takes("main(a: Int) → F32 ← toF32(a)")),
     ("unicodeRune", Refuses("use std.text (fromCodePoint)\nmain(a: Int) → Option Rune ← fromCodePoint(a)", WRITE_TO_INT)),
@@ -195,6 +196,37 @@ const TABLE: &[(&str, With)] = &[
     ("drainUntil", NoInt),
 ];
 
+/// The primitives that treat a U8 unlike an I64, with the message.
+#[rustfmt::skip]
+const ONLY_I64: &[(&str, &str)] = &[
+    ("negate", "a U8 has none; write toInt(a)"),
+    ("sortBy", "a U8 has none; write toInt(x)"),
+    // A length may not fit.
+    ("length", "add cannot mix U8 and Int; write toInt(a) + "),
+    ("vectorOnly", "divide cannot mix U8 and Int"),
+    // Only the array evaluators have these (bn-b3m90).
+    ("abs", NO_ARRAYS),
+    ("sign", NO_ARRAYS),
+    ("mapRows", NO_ARRAYS),
+    ("keysByCount", NO_ARRAYS),
+    ("take", NO_ARRAYS),
+    ("positive", NO_ARRAYS),
+    ("lagDiff", NO_ARRAYS),
+    ("windowSum", NO_ARRAYS),
+    ("rowSum", NO_ARRAYS),
+    ("scanSum", NO_ARRAYS),
+    ("indexed_sum", NO_ARRAYS),
+    ("transpose", NO_ARRAYS),
+    ("swapAxes", NO_ARRAYS),
+    ("sliceAxis", NO_ARRAYS),
+    ("compact", NO_ARRAYS),
+    ("flatten", NO_ARRAYS),
+    ("reshape", NO_ARRAYS),
+    ("sumAxis", NO_ARRAYS),
+    ("matmul", NO_ARRAYS),
+    ("einsum", NO_ARRAYS),
+];
+
 /// Primitives whose signature names no type that an Int can have.
 fn takes_no_number(signature: &str) -> bool {
     let input = signature.split_once('→').map_or("", |(input, _)| input);
@@ -249,11 +281,35 @@ fn primitives_treat_an_i64_as_their_row_says() {
             wrong.push(format!("{name} with Int: {error}"));
             continue;
         }
-        match (with, program(&twin(source))) {
+        match (with, program(&twin(source, "I64"))) {
             (Takes(_), Err(error)) => wrong.push(format!("{name} refuses I64: {error}")),
             (Refuses(..), Ok(())) => wrong.push(format!("{name} takes I64")),
             (Refuses(_, message), Err(error)) if !error.contains(message) => {
                 wrong.push(format!("{name} refuses I64 with another message: {error}"));
+            }
+            _ => {}
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn primitives_treat_a_u8_like_an_i64_or_say_why_not() {
+    let mut wrong = vec![];
+    let only: BTreeMap<_, _> = ONLY_I64.iter().copied().collect();
+    for (name, with) in TABLE {
+        let (Takes(source) | Refuses(source, _)) = with else {
+            continue;
+        };
+        let message = match with {
+            Refuses(_, message) => Some(message.replace("I64", "U8")),
+            _ => only.get(name).map(|message| (*message).to_owned()),
+        };
+        match (message, program(&twin(source, "U8"))) {
+            (None, Err(error)) => wrong.push(format!("{name} refuses U8: {error}")),
+            (Some(_), Ok(())) => wrong.push(format!("{name} takes U8")),
+            (Some(message), Err(error)) if !error.contains(&message) => {
+                wrong.push(format!("{name} refuses U8 with another message: {error}"));
             }
             _ => {}
         }

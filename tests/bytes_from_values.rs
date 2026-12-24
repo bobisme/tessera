@@ -7,13 +7,13 @@ use std.math (remainder)
 hexDigit(value: Int) → Int ← if value < 10 then 48 + value else 87 + value
 
 hex(input: Bytes) → Bytes ←
-  digits ← map(b ↦ [hexDigit(quotient(b, 16)), hexDigit(remainder(b, 16))], bytes.toSeq(input))
-  bytes.fromSeq(map(bytes.toByte, fold(append, [], digits)))
+  digits ← map(b ↦ [hexDigit(quotient(toInt(b), 16)), hexDigit(remainder(toInt(b), 16))], bytes.toSeq(input))
+  bytes.fromSeq(map(bytes.toU8, fold(append, [], digits)))
 
 main(xs: Seq Int) → ⟨hex: String ∥ same: Bool ∥ empty: Int ∥ literal: String⟩ ←
-  packed ← bytes.fromSeq(map(bytes.toByte, xs))
+  packed ← bytes.fromSeq(map(bytes.toU8, xs))
   text ← bytes.decodeUtf8Lossy(hex(packed))
-  ⟨hex: text ∥ same: length(packed) = length(xs) ∥ empty: length(bytes.fromSeq([])) ∥ literal: bytes.decodeUtf8Lossy(bytes.fromSeq(map(bytes.toByte, [72, 105])))⟩
+  ⟨hex: text ∥ same: length(packed) = length(xs) ∥ empty: length(bytes.fromSeq([])) ∥ literal: bytes.decodeUtf8Lossy(bytes.fromSeq(map(bytes.toU8, [72, 105])))⟩
 "#;
 
 fn run(command: &mut Command) -> (bool, String) {
@@ -46,8 +46,8 @@ fn values_become_bytes() {
             true,
             "⟨hex: \"\", same: true, empty: 0, literal: \"Hi\"⟩",
         ),
-        ("[[1, 256]]", false, "outside Byte range"),
-        ("[[-1]]", false, "outside Byte range"),
+        ("[[1, 256]]", false, "outside U8 range"),
+        ("[[-1]]", false, "outside U8 range"),
     ] {
         fs::write(path("input"), input).unwrap();
         let interpreted = run(tessera().args(["run", "main.tes", "input"]));
@@ -73,5 +73,5 @@ fn values_that_may_not_fit_are_refused() {
         .arg("check")
         .arg(&entry)
         .arg("--no-lean"));
-    assert!(!ok && text.contains("Seq Byte"), "{text}");
+    assert!(!ok && text.contains("Seq U8"), "{text}");
 }

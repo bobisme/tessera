@@ -186,6 +186,8 @@ pub(crate) enum Kind {
     /// Checked 64-bit numbers. Values are `Scalar::Int`, so only the type
     /// check keeps them apart from Int.
     I64,
+    /// A whole number from 0 to 255. Arithmetic stays in the type.
+    U8,
     Real,
     F32,
     Bool,
@@ -230,7 +232,6 @@ pub(crate) enum Kind {
 
 impl Kind {
     pub(super) const INT: Self = Self::Int(None);
-    pub(super) const BYTE: Self = Self::Int(Some((0, 255)));
 
     /// Whether this is an Int. A place that also takes an I64 asks for `whole`.
     pub(super) fn integer(&self) -> bool {
@@ -239,12 +240,21 @@ impl Kind {
 
     /// Whether this is an Int or a sized integer.
     pub(super) fn whole(&self) -> bool {
-        self.integer() || *self == Self::I64
+        self.integer() || self.sized()
     }
 
-    /// The bounds that the type of a whole number declares.
+    /// Whether this is an integer type of a fixed size, not an Int.
+    pub(super) fn sized(&self) -> bool {
+        matches!(self, Self::I64 | Self::U8)
+    }
+
+    /// The bounds of a whole number that its type gives.
     pub(super) fn interval(&self) -> Option<(i64, i64)> {
-        if let Self::Int(bounds) = self { *bounds } else { None }
+        match self {
+            Self::Int(bounds) => *bounds,
+            Self::U8 => Some(U8_RANGE),
+            _ => None,
+        }
     }
 
     /// Whether values are whole numbers with no bounds of their own.
@@ -356,6 +366,7 @@ impl Kind {
         match self {
             Self::Int(_)
             | Self::I64
+            | Self::U8
             | Self::Real
             | Self::F32
             | Self::Bool
@@ -442,9 +453,9 @@ impl fmt::Display for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             &Self::INT => f.write_str("Int"),
-            &Self::BYTE => f.write_str("Byte"),
             Self::Int(Some((lo, hi))) => write!(f, "Int[{lo}..{hi}]"),
             Self::I64 => f.write_str("I64"),
+            Self::U8 => f.write_str("U8"),
             Self::Real => f.write_str("F64"),
             Self::F32 => f.write_str("F32"),
             Self::Bool => f.write_str("Bool"),
@@ -879,6 +890,7 @@ pub(super) fn input(kind: Kind, word: &str) -> Result<Scalar, String> {
             Ok(Scalar::Int(value))
         }
         Kind::I64 => word.parse().map(Scalar::Int).map_err(|_| expected()),
+        Kind::U8 => word.parse::<u8>().map(|x| Scalar::Int(x.into())).map_err(|_| expected()),
         Kind::Real => finite_real(word.parse().map_err(|_| expected())?),
         Kind::F32 => finite_f32(word.parse().map_err(|_| expected())?),
         Kind::Bool => word
@@ -905,7 +917,7 @@ pub(crate) enum Unary {
     /// Cannot fail for an Int while Int has 64 bits. Once Int is unbounded
     /// (bn-1rkna), `apply` has to check the range here.
     ToI64,
-    ToByte,
+    ToU8,
     /// The scalar with a number. `std.text` checks for surrogates first.
     ToRune,
     ToRange(i64, i64),
@@ -935,7 +947,10 @@ impl Unary {
                 .and_then(char::from_u32)
                 .map(Rune)
                 .ok_or_else(|| range_message(SCALARS)),
-            (Self::ToByte, value) => Self::ToRange(0, 255).apply(value),
+            (Self::ToU8, value) => match Self::ToInt.apply(value)? {
+                Int(x) if x == x & 255 => Ok(Int(x)),
+                _ => Err(OUTSIDE_U8.into()),
+            },
             (Self::ToRange(lo, hi), value) => {
                 let Int(x) = Self::ToInt.apply(value)? else {
                     unreachable!()
@@ -961,12 +976,11 @@ impl Unary {
 }
 
 pub(super) fn range_message((lo, hi): (i64, i64)) -> String {
-    if (lo, hi) == (0, 255) {
-        "value outside Byte range 0..255".into()
-    } else {
-        format!("value outside Int range {lo}..{hi}")
-    }
+    format!("value outside Int range {lo}..{hi}")
 }
+
+pub(super) const U8_RANGE: (i64, i64) = (0, 255);
+pub(super) const OUTSIDE_U8: &str = "value outside U8 range 0..255";
 
 pub(super) const NOT_INTEGRAL: &str = "expected an integral value in Int range";
 pub(super) const NEGATIVE_ROOT: &str = "sqrt of a negative number";
@@ -1017,6 +1031,22 @@ impl Binary {
         .ok_or_else(overflow)
     }
 
+    /// What arithmetic on two U8 values reports if the result is not one.
+    pub(super) fn u8_overflow(self) -> &'static str {
+        match self {
+            Self::Sub => "U8 overflow: the result is below 0 (toInt(a) - toInt(b) gives an Int)",
+            Self::Mul => "U8 overflow: the result is above 255 (toInt(a) × toInt(b) gives an Int)",
+            _ => "U8 overflow: the result is above 255 (toInt(a) + toInt(b) gives an Int)",
+        }
+    }
+
+    /// Arithmetic on two values of a U8, which stops outside 0..255.
+    #[inline(always)]
+    pub(super) fn checked_u8(self, left: i64, right: i64) -> Result<i64, String> {
+        let value = self.checked_int(left, right)?;
+        if value & !255 == 0 { Ok(value) } else { Err(self.u8_overflow().into()) }
+    }
+
     #[inline(always)]
     pub(super) fn test_order(self, order: Ordering) -> bool {
         match self {
@@ -1054,6 +1084,7 @@ impl Binary {
                 })
             }
             (Kind::INT | Kind::I64, Int(x), Int(y)) => self.checked_int(x, y).map(Int),
+            (Kind::U8, Int(x), Int(y)) => self.checked_u8(x, y).map(Int),
             (Kind::F32, F32(x), F32(y)) => finite_f32(match self {
                 Self::Add => x + y,
                 Self::Sub => x - y,

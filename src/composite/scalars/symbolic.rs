@@ -100,7 +100,7 @@ struct Open {
     unknown: BTreeSet<String>,
     /// Names that stand for Int because of arguments with known bounds only.
     /// A later argument can make them an I64.
-    known: BTreeSet<String>,
+    known: BTreeMap<String, (i64, i64)>,
 }
 
 /// An axis in the type of a value for which the signature has a name.
@@ -115,9 +115,9 @@ pub(super) struct NamedLength {
 #[derive(Default)]
 struct Names {
     unknown: BTreeSet<String>,
-    known: BTreeSet<String>,
-    /// Whether the value being checked is an Int with known bounds.
-    bounded: bool,
+    known: BTreeMap<String, (i64, i64)>,
+    /// The bounds of the value being checked, if it is an Int with known ones.
+    bounded: Option<(i64, i64)>,
     found: Vec<NamedLength>,
     path: Vec<usize>,
     inside: Option<String>,
@@ -482,7 +482,13 @@ impl Leaf {
             &element,
             Self::Type(_)
                 | Self::Concrete(
-                    Kind::Int(_) | Kind::I64 | Kind::Real | Kind::F32 | Kind::Bool | Kind::Rune
+                    Kind::Int(_)
+                        | Kind::I64
+                        | Kind::U8
+                        | Kind::Real
+                        | Kind::F32
+                        | Kind::Bool
+                        | Kind::Rune
                 )
         ) && !matches!((&element, head), (Self::Concrete(Kind::String), "Vec"))
         {
@@ -537,8 +543,13 @@ impl Leaf {
             }
             (Self::Concrete(expected), actual) => Err(format!("expected {expected}, got {actual}")),
             (Self::Whole, actual) => {
-                if !actual.whole() {
-                    return Err(format!("expected Int, got {actual}"));
+                // U8 has no version of its own: it needs toInt or toI64.
+                if !actual.whole() || *actual == Kind::U8 {
+                    let expected = match call.bindings.get(WHOLE) {
+                        Some((Term::Type(bound), _)) => bound.clone(),
+                        _ => Kind::INT,
+                    };
+                    return Err(format!("expected {expected}, got {actual}"));
                 }
                 let inferred = if actual.integer() {
                     Kind::INT
@@ -728,6 +739,9 @@ impl Leaf {
     }
 }
 
+/// Bounds that no sized type but I64 can hold.
+pub(super) const ANY: (i64, i64) = (i64::MIN, i64::MAX);
+
 struct Invocation<'a> {
     bindings: &'a mut Bindings,
     input: bool,
@@ -801,21 +815,30 @@ impl Invocation<'_> {
         Ok(Some(expected))
     }
 
-    /// Let `f(1, x)` mean what `f(x, 1)` does if `x` is an I64.
+    /// Let `f(1, x)` mean what `f(x, 1)` does if `x` has a sized type.
     fn sized(&mut self, name: &str, actual: &Kind, origin: &str) {
         let Some(names) = &mut self.names else {
             return;
         };
         let bound = self.bindings.get(name);
         if actual.integer() {
-            if !names.bounded {
+            if let (Some((low, high)), Some(known)) = (names.bounded, names.known.get_mut(name)) {
+                *known = (known.0.min(low), known.1.max(high));
+            } else if names.bounded.is_none() {
                 names.known.remove(name);
             } else if bound.is_none() {
-                names.known.insert(name.into());
+                names
+                    .known
+                    .extend(names.bounded.map(|bounds| (name.into(), bounds)));
             }
-        } else if *actual == Kind::I64 && names.known.remove(name) {
+        } else if actual.sized()
+            && let Some((low, high)) = names.known.remove(name)
+            && actual
+                .interval()
+                .is_none_or(|(min, max)| min <= low && high <= max)
+        {
             self.bindings
-                .replace(name, Term::Type(Kind::I64), origin.into());
+                .replace(name, Term::Type(actual.clone()), origin.into());
         }
     }
 
@@ -908,13 +931,13 @@ impl Calls {
         })
     }
 
-    /// Check a value that enters or leaves a call. `bounded` says whether it is
-    /// an Int with known bounds, which can stand beside an I64.
+    /// Check a value that enters or leaves a call. `bounded` has the
+    /// bounds of an Int if they are known. It can then stand beside a sized type.
     pub(super) fn check(
         &mut self,
         boundary: &Boundary,
         actual: &Kind,
-        bounded: bool,
+        bounded: Option<(i64, i64)>,
     ) -> Result<Kind, String> {
         self.check_named(boundary, actual, bounded)
             .map(|(kind, _)| kind)
@@ -934,7 +957,7 @@ impl Calls {
         boundary: &Boundary,
         actual: &Kind,
     ) -> Result<Vec<NamedLength>, String> {
-        self.check_named(boundary, actual, true)
+        self.check_named(boundary, actual, Some(ANY))
             .map(|(_, found)| found)
     }
 
@@ -942,7 +965,7 @@ impl Calls {
         &mut self,
         boundary: &Boundary,
         actual: &Kind,
-        bounded: bool,
+        bounded: Option<(i64, i64)>,
     ) -> Result<(Kind, Vec<NamedLength>), String> {
         let open = self.open.entry(boundary.call).or_default();
         let Open {

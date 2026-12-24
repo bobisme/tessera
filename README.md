@@ -102,7 +102,7 @@ Support varies by program and target. See the [capability matrix](notes/language
 ### Numbers, types and shapes
 
 - Checked 64-bit integer arithmetic with overflow diagnostics.
-- Inclusive integer ranges such as `Int[-12..12]` and the `UInt8` shorthand for `Int[0..255]`.
+- Inclusive integer ranges such as `Int[-12..12]`, and the sized types `I64` and `U8`.
 - Finite double-precision `F64` and single-precision `F32` array programs.
 - Decimal and scientific notation in real array expressions.
 - Arithmetic with `+`, `-`, `×`, `÷`, ASCII `*` and `/`, and postfix `²`.

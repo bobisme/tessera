@@ -278,6 +278,7 @@ pub(super) fn json_compatible(kind: &Kind) -> bool {
     match kind {
         Kind::Int(_)
         | Kind::I64
+        | Kind::U8
         | Kind::Real
         | Kind::F32
         | Kind::Bool

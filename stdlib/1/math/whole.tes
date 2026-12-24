@@ -21,6 +21,9 @@ pub tryToI64(n: Int) → Option I64 ←
   # Every Int fits until Int is unbounded (bn-1rkna).
   if -9223372036854775808 ≤ n and n ≤ 9223372036854775807 then Some(toI64(n)) else None()
 
+## An Int as a U8, or None if it is not in 0..255.
+pub tryToU8(n: Int) → Option U8 ← if 0 ≤ n ≤ 255 then Some(toU8(n)) else None()
+
 ## Drop the fraction, rounding toward zero: `truncate(-2.5)` is -2.
 pub truncate(x) : F64 → Int ← if x < 0 then ceiling(x) else floor(x)
 

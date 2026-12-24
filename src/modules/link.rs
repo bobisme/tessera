@@ -289,6 +289,10 @@ impl OrderedPlan<'_> {
         self.scalar.lints()
     }
 
+    pub fn notes(&self) -> Vec<String> {
+        self.scalar.subtractions()
+    }
+
     /// Whether the entry has parameters to read from the launcher's input.
     pub fn takes_input(&self) -> bool {
         self.scalar.takes_input()

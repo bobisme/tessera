@@ -252,8 +252,8 @@ main(s) : String → Result Bytes bytes.Error ←
     bytes::older_package(root, backend, tools, "bytes-join", &programs);
 
     let missing = "does not advertise conversions between Bytes and a sequence";
-    let packed = "use std.bytes (fromSeq)\nmain(s) : Seq Byte → Bytes ← fromSeq(s)\n";
-    let unpacked = "use std.bytes (toSeq)\nmain(s) : Bytes → Seq Byte ← toSeq(s)\n";
+    let packed = "use std.bytes (fromSeq)\nmain(s) : Seq U8 → Bytes ← fromSeq(s)\n";
+    let unpacked = "use std.bytes (toSeq)\nmain(s) : Bytes → Seq U8 ← toSeq(s)\n";
     let unused = "main(s) : Bytes → Int ← length(s)\n";
     let programs = [
         ("packed", packed, "", missing),

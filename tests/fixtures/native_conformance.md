@@ -39,7 +39,7 @@ operation, source span and any reported logical index when failures compete.
 The interpreter and stock Rust additionally verify exact effect output up
 to the first failure, including the call span and missing-provider case.
 The explicit Cranelift and LLVM builds must refuse these same effectful
-sources and the separate `toByte` control without publishing an executable.
+sources and the separate `toU8` control without publishing an executable.
 
 Run on x86-64 GNU/Linux with Rust, C toolchain, the
 [LLVM helper](../../notes/language/native-backend-guide.md#build-the-llvm-helper)

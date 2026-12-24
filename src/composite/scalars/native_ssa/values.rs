@@ -74,6 +74,8 @@ pub(super) enum Operation<'a> {
     Concat(Concat<'a>),
     /// The checked sum or product of a sequence of numbers.
     Reduce {
+        /// Whether the total has to stay a U8.
+        narrow: bool,
         cell: Cell,
         ty: Type,
         op: Math,
@@ -479,15 +481,18 @@ pub(super) fn operation<'a>(
                 invalid: invalid(module)?,
             })
         }
-        ScalarOp::Unary(op @ (Unary::ToRange(..) | Unary::ToByte | Unary::ToRune))
+        ScalarOp::Unary(op @ (Unary::ToRange(..) | Unary::ToU8 | Unary::ToRune))
             if input.whole() =>
         {
             let bounds = match *op {
                 Unary::ToRange(min, max) => (min, max),
                 Unary::ToRune => super::super::runtime::SCALARS,
-                _ => (0, 255),
+                _ => super::super::runtime::U8_RANGE,
             };
-            let message = super::super::runtime::range_message(bounds);
+            let message = match op {
+                Unary::ToU8 => super::super::runtime::OUTSIDE_U8.into(),
+                _ => super::super::runtime::range_message(bounds),
+            };
             Operation::ToRange {
                 bounds,
                 outside: site(module, step.op.failure_class(), Some(&message))?,
@@ -550,14 +555,18 @@ pub(super) fn operation<'a>(
             if let (Some(cell), Some(ty)) = (layouts.cell(input), scalar_type(input.cell()))
                 && ty != Type::BOOL =>
         {
+            let narrow = *input.cell() == Kind::U8;
+            let message =
+                narrow.then(|| super::super::value_ops::u8_total(*op, sequence::AT_INDEX));
             Operation::Reduce {
+                narrow,
                 cell,
                 ty,
                 op: match op {
                     Binary::Mul => Math::Mul,
                     _ => Math::Add,
                 },
-                overflow: site(module, step.op.failure_class(), None)?,
+                overflow: site(module, step.op.failure_class(), message.as_deref())?,
                 invalid: invalid(module)?,
             }
         }

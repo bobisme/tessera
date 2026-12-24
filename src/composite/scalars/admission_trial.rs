@@ -7,7 +7,7 @@ use std::{hint::black_box, time::Instant};
 #[test]
 fn integer_json_matches_text_conversion() {
     use super::{Kind, Scalar, runtime, text};
-    for kind in [Kind::INT, Kind::Int(Some((-1, 2))), Kind::BYTE] {
+    for kind in [Kind::INT, Kind::Int(Some((-1, 2))), Kind::U8] {
         for raw in [
             "-9223372036854775808",
             "9223372036854775807",
@@ -44,8 +44,8 @@ fn integer_json_matches_text_conversion() {
         }
     }
     let values = serde_json::json!([0, 256, -1]);
-    let error = text::input(&Kind::seq(Kind::BYTE), &values).err().unwrap();
-    assert_eq!(error, format!("element 2: expected {}", Kind::BYTE));
+    let error = text::input(&Kind::seq(Kind::U8), &values).err().unwrap();
+    assert_eq!(error, format!("element 2: expected {}", Kind::U8));
 }
 
 fn workloads() -> Vec<(&'static str, &'static str, String)> {

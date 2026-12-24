@@ -65,7 +65,7 @@ marked(start: String, part: Option String, end: String) → String ←
 ## by its bytes, as in "%20".
 pub encode(value: String) → String ← fromRunes(seq.concat(map(encodeByte, bytes.toSeq(encodeUtf8(value)))))
 
-encodeByte(byte: Byte) → Seq Rune ←
+encodeByte(byte: U8) → Seq Rune ←
   code ← toInt(byte)
   plain ← 48 ≤ code ≤ 57 or 65 ≤ code ≤ 90 or 97 ≤ code ≤ 122 or code = 45 or code = 46 or code = 95 or code = 126
   if plain then toRunes(decodeUtf8Lossy(bytes.fromSeq([byte]))) else ['%',"0123456789ABCDEF"[quotient(code,16)],"0123456789ABCDEF"[code-quotient(code,16)×16]]

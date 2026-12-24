@@ -60,6 +60,7 @@ impl Plan {
                                 op: op @ (Math::Add | Math::Sub | Math::Mul),
                                 ty: Type::I64,
                                 promote: [false, false],
+                                narrow: false,
                             },
                     }) = self.native_step(index, step, false, false, false, false)
                     else {

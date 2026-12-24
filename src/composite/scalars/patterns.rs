@@ -262,7 +262,7 @@ impl Pattern {
             (Self::Any, _)
             | (Self::Unit, Kind::Unit)
             | (Self::Bool(_), Kind::Bool)
-            | (Self::Int(..), Kind::Int(_) | Kind::I64)
+            | (Self::Int(..), Kind::Int(_) | Kind::I64 | Kind::U8)
             | (Self::Text(_), Kind::String)
             | (Self::Rune(..), Kind::Rune) => return Ok(()),
             (Self::Or(items), ty) => return items.iter().try_for_each(|p| p.validate(ty, types)),
@@ -578,7 +578,7 @@ impl Space<'_> {
                 (Head::Sum(SumCase::Err), vec![err.as_ref().clone()]),
             ],
             Kind::Bool => vec![(Head::Bool(false), vec![]), (Head::Bool(true), vec![])],
-            Kind::Int(_) | Kind::I64 => {
+            Kind::Int(_) | Kind::I64 | Kind::U8 => {
                 let (min, max) = ty.interval().unwrap_or((i64::MIN, i64::MAX));
                 let mut points = vec![min];
                 for p in patterns {

@@ -166,7 +166,7 @@ fn bounds_of_ranked_inputs_are_strict_metadata() {
     };
     // The element is byte 8 and the kind of the inputs byte 9.
     let kind = array_wire::MAGIC.len() + 1;
-    let source = "f(x, y) : Matrix UInt8 m n × Matrix Int m n → Matrix Int m n ← x + y\n";
+    let source = "f(x, y) : Matrix Int[0..255] m n × Matrix Int m n → Matrix Int m n ← x + y\n";
     check(source, &|bytes, explanation| {
         let program = array_wire::Array::decode(bytes).unwrap();
         assert_eq!(program.bounds, [Some((0, 255)), None]);
@@ -195,9 +195,12 @@ fn bounds_of_ranked_inputs_are_strict_metadata() {
         assert!(!with(0, int, &table));
         assert!(!with(4, wire::Kind::F64 as u8, &table));
     });
-    check(&source.replace("UInt8", "Int"), &|bytes, explanation| {
-        let program = array_wire::Array::decode(bytes).unwrap();
-        assert_eq!(program.bounds, [None, None]);
-        assert!(bytes[kind] == 0 && !explanation.contains("bounds="));
-    });
+    check(
+        &source.replace("Int[0..255]", "Int"),
+        &|bytes, explanation| {
+            let program = array_wire::Array::decode(bytes).unwrap();
+            assert_eq!(program.bounds, [None, None]);
+            assert!(bytes[kind] == 0 && !explanation.contains("bounds="));
+        },
+    );
 }

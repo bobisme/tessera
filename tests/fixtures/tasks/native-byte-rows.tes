@@ -90,7 +90,7 @@ pub read(k) : Int → (Seq String, Seq String, Int, Seq Bytes, Bytes) ←
   rows ← listed(k)
   joined ← fold((all, b) ↦ appended(all, b), encodeUtf8(""), rows)
   texts ← ["é", "", f"n{k}"]
-  (map(textOf, rows), map(b ↦ decodeUtf8Lossy(b), rows), fold((n, b) ↦ (if length(b) = 0 then n else n + b[length(b) - 1]), k, rows), map(t ↦ encodeUtf8(t), texts), joined)
+  (map(textOf, rows), map(b ↦ decodeUtf8Lossy(b), rows), fold((n, b) ↦ (if length(b) = 0 then n else n + toInt(b[length(b) - 1])), k, rows), map(t ↦ encodeUtf8(t), texts), joined)
 
 appended(left, right) : Bytes × Bytes → Bytes ←
   match joined(left, right)

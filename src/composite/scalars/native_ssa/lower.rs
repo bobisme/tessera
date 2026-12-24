@@ -704,7 +704,13 @@ impl<'a> Lowering<'a> {
             ),
             Operation::Binary {
                 rhs,
-                op: BinaryOp::Math { op, ty, promote },
+                op:
+                    BinaryOp::Math {
+                        op,
+                        ty,
+                        promote,
+                        narrow,
+                    },
             } => {
                 let mut args = [self.value(source), self.value(rhs)];
                 for (arg, promote) in args.iter_mut().zip(promote) {
@@ -729,7 +735,11 @@ impl<'a> Lowering<'a> {
                     let bad = emit(builder, *block, Op::Compare(Compare::Eq, args[1], zero))?;
                     guard(builder, block, bad, site, metadata)?;
                 }
-                checked(builder, block, op, args, step)
+                let value = checked(builder, block, op, args, step)?;
+                if narrow && let Some(site) = step.failure {
+                    guard_u8(builder, block, value, site, None, metadata)?;
+                }
+                Ok(value)
             }
             Operation::ShortCircuit { parts, continue_on } => self.short_circuit(
                 builder,
@@ -988,6 +998,29 @@ pub(super) fn guard(
     metadata: &Metadata,
 ) -> Result<(), Error> {
     guard_with_lane(builder, block, bad, site, None, metadata)
+}
+
+/// Fail unless `value` is in the range of a U8.
+fn guard_u8(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    value: ValueId,
+    site: SiteId,
+    lane: Option<ValueId>,
+    metadata: &Metadata,
+) -> Result<(), Error> {
+    let (min, max) = super::super::runtime::U8_RANGE;
+    for (compare, bound) in [(Compare::Lt, min), (Compare::Gt, max)] {
+        let bound = one(builder, *block, Op::Const(Constant::I64(bound)), metadata)?;
+        let bad = one(
+            builder,
+            *block,
+            Op::Compare(compare, value, bound),
+            metadata,
+        )?;
+        guard_with_lane(builder, block, bad, site, lane, metadata)?;
+    }
+    Ok(())
 }
 
 fn guard_with_lane(

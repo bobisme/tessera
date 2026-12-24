@@ -175,7 +175,7 @@
     },
     {
       "name": "to-byte",
-      "source": "f(n) : Int → Int ← toByte(n)\n",
+      "source": "f(n) : Int → U8 ← toU8(n)\n",
       "cases": [
         {"args": [], "input": "7"},
         {"args": [], "input": "0"},

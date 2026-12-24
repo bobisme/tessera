@@ -135,7 +135,7 @@ impl Folds {
         // F64 and F32 operations may depend on target behavior or emit runtime
         // warnings. Text, products, collections and host actions are also out
         // of scope. Only Int, Bool and Unit values can enter this evaluator.
-        if !matches!(slots[id], Kind::Int(_) | Kind::I64 | Kind::Bool | Kind::Unit)
+        if !matches!(slots[id], Kind::Int(_) | Kind::I64 | Kind::U8 | Kind::Bool | Kind::Unit)
             || !matches!(
                 step.op,
                 ScalarOp::Unary(_)

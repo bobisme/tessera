@@ -70,7 +70,8 @@ impl Layouts<'_> {
         let value = match kind {
             Kind::Unit | Kind::Bottom => Value::Unit,
             Kind::Int(Some((min, max))) if self.argument => Value::Range(*min, *max),
-            Kind::Int(Some(_)) => Value::Leaf(WireKind::Scalar(wire::Kind::I64)),
+            Kind::U8 if self.argument => Value::Range(0, 255),
+            Kind::Int(Some(_)) | Kind::U8 => Value::Leaf(WireKind::Scalar(wire::Kind::I64)),
             Kind::Dense(_, shape) if sequence::is_vector(kind) => extent(shape[0])?,
             Kind::Tuple(items) => Value::Tuple(items.iter().map(child).collect::<Result<_, _>>()?),
             Kind::Record(fields) => Value::Record(
@@ -90,10 +91,10 @@ impl Layouts<'_> {
             Kind::Dense(item, shape) => {
                 let storage = match item.as_ref() {
                     // The launcher compares each item with the bounds.
-                    Kind::Int(Some(_)) if self.argument => child(item)?,
+                    Kind::Int(Some(_)) | Kind::U8 if self.argument => child(item)?,
                     element => {
                         let element = match element {
-                            Kind::Int(_) | Kind::I64 => Kind::INT,
+                            Kind::Int(_) | Kind::I64 | Kind::U8 => Kind::INT,
                             element => element.clone(),
                         };
                         let plain = Self {

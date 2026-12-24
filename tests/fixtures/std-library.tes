@@ -106,7 +106,7 @@ test "bytes"
   assert bytes.toHex(bytes.writeU32BE(0xffffffff)) = "ffffffff"
   assert bytes.toHex(bytes.writeI64BE(-9223372036854775808)) = "8000000000000000"
   assert bytes.toHex(bytes.writeI64LE(1)) = "0100000000000000"
-  assert bytes.fromHex("00fFa0") = Some(bytes.fromSeq(map(toByte, [0,255,160])))
+  assert bytes.fromHex("00fFa0") = Some(bytes.fromSeq(map(toU8, [0,255,160])))
   assert bytes.fromHex("0") = None()
   assert bytes.fromHex("0g") = None()
   assert bytes.fromHex("") = Some(encodeUtf8(""))
@@ -251,7 +251,7 @@ test "base64"
   samples ← ["", "f", "fo", "foo", "foob", "fooba", "foobar"]
   assert map(sample ↦ bytes.toBase64(encodeUtf8(sample)), samples) = ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"]
   assert seq.all(sample ↦ bytes.fromBase64(bytes.toBase64(encodeUtf8(sample))) = Some(encodeUtf8(sample)), samples)
-  every ← bytes.fromSeq(map(code ↦ toByte(code), seq.range(0, 256)))
+  every ← bytes.fromSeq(map(code ↦ toU8(code), seq.range(0, 256)))
   assert bytes.fromBase64(bytes.toBase64(every)) = Some(every)
   odd ← bytes.fromSeq([255, 254, 253, 251])
   assert bytes.toBase64(odd) = "//79+w==" and bytes.toBase64Url(odd) = "__79-w"
@@ -259,7 +259,7 @@ test "base64"
   assert seq.all(wrong ↦ bytes.fromBase64(wrong) = None(), ["Zg", "Zh==", "Z===", "Zg= =", "=", "Z", "Zg==Zg=="])
 
 test "parts that are not UTF-8"
-  pack ← values ↦ bytes.fromSeq(map(value ↦ toByte(value), values))
+  pack ← values ↦ bytes.fromSeq(map(value ↦ toU8(value), values))
   assert bytes.decodeUtf8Parts(pack([65, 255, 66, 67])) = [Ok("A"), Err(pack([255])), Ok("BC")]
   assert bytes.decodeUtf8Parts(pack([226, 130, 65, 195, 169])) = [Err(pack([226, 130])), Ok("Aé")]
   assert bytes.decodeUtf8Parts(pack([237, 160, 128])) = [Err(pack([237])), Err(pack([160])), Err(pack([128]))]

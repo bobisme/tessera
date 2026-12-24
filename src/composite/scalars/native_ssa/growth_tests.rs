@@ -1077,7 +1077,7 @@ beside(data: Bytes, at: Int) → Int ←
     _ if at + 1 ≥ length(data) → 0
     _ → toInt(data[at + 1])
 main(n) : Int → Int ←
-  data ← bytes.fromSeq(map(i ↦ toByte(i - quotient(i, 50) * 50), seq.range(0, n)))
+  data ← bytes.fromSeq(map(i ↦ toU8(i - quotient(i, 50) * 50), seq.range(0, n)))
   {result}
 "
         )
@@ -1275,7 +1275,7 @@ main(n) : Int → Int ← match bytes.builder(n)
 #[test]
 fn refused_conversions_of_bytes_release_what_they_hold() {
     let body = "main(n) : Int → Int ←
-  parts ← map(i ↦ bytes.fromSeq(map(x ↦ toByte(x), [i, n, 7])), [1, 2, 3])
+  parts ← map(i ↦ bytes.fromSeq(map(x ↦ toU8(x), [i, n, 7])), [1, 2, 3])
   length(bytes.toSeq(seq.concat(parts)))
 ";
     let main = r#"

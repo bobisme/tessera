@@ -268,6 +268,7 @@ fn supported_kind(kind: &Kind) -> bool {
         Kind::Applied(_, args) => args.iter().all(supported_kind),
         Kind::Int(_)
         | Kind::I64
+        | Kind::U8
         | Kind::Real
         | Kind::F32
         | Kind::Bool

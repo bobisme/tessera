@@ -40,7 +40,7 @@ theorem pipeline_sound (xs : List α) (ss : List (Step α)) :
     | none => rfl
     | some ys => exact ih ys
 
--- Arithmetic part of the UInt8 sum rule. Every prefix also satisfies
+-- Arithmetic part of the sum rule for Int[0..255]. Every prefix also satisfies
 -- the bound. The entry validator and machine code are separate obligations.
 theorem byte_sum (xs : List Int) (h : ∀ x ∈ xs, 0 ≤ x ∧ x ≤ 255) :
     0 ≤ xs.sum ∧ xs.sum ≤ 255 * (xs.length : Int) := by

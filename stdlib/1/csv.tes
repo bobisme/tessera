@@ -421,7 +421,7 @@ joinBody(joined: Joined, body: String, marks: Int) → Joined ←
       doubled ← pieces(body, "\"\"")
       ⟨joined ∥ done: seq.append(joined.done, [joinQuotes(doubled)]) ∥ valid: joined.valid and marks = 2 × length(doubled)⟩
 
-isQuote(value: Byte) → Bool ← toInt(value) = 34
+isQuote(value: U8) → Bool ← toInt(value) = 34
 
 # The current field starts at character `from`, which is byte `at` of the input,
 # and has been read as far as character `to`.

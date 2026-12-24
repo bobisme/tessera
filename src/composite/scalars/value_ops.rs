@@ -350,6 +350,12 @@ pub(super) fn overflow_message(name: &str, index: usize) -> String {
     format!("{name} overflow at logical index {index}")
 }
 
+/// The same for items that are U8, with `place` at the end.
+pub(super) fn u8_total(op: Binary, place: &str) -> String {
+    let name = if op == Binary::Mul { "product" } else { "sum" };
+    format!("{name} overflow: the result is above 255 ({name}(map(toInt, xs)) gives an Int){place}")
+}
+
 pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, String> {
     let (name, start) = match op {
         Binary::Mul => ("product", 1),
@@ -365,7 +371,10 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
         .enumerate()
         .try_fold(start, |total, (index, item)| {
             op.apply(total, item.clone(), cell.clone(), |_| {})
-                .map_err(|_| overflow_message(name, index))
+                .map_err(|_| match cell {
+                    Kind::U8 => u8_total(op, &format!(" at logical index {index}")),
+                    _ => overflow_message(name, index),
+                })
         })
 }
 

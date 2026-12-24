@@ -15,9 +15,6 @@ pub(crate) struct Input {
     pub sized: bool,
 }
 pub(crate) fn interval(el: &str) -> Option<(i64, i64)> {
-    if matches!(el, "Byte" | "UInt8") {
-        return Some((0, 255));
-    }
     let (lo, hi) = el
         .strip_prefix("Int[")?
         .strip_suffix(']')?
@@ -35,7 +32,6 @@ impl Input {
         match self.range {
             None if self.sized => "I64".into(),
             None => "Int".into(),
-            Some((0, 255)) => "UInt8".into(),
             Some((lo, hi)) => format!("Int[{lo}..{hi}]"),
         }
     }
@@ -98,6 +94,10 @@ pub fn sized_vector(source: &str) -> bool {
     parse(source).is_ok_and(|(_, input)| input.sized)
 }
 
+/// Workaround until bn-b3m90: only the scalar evaluator has U8. The other two
+/// widen arithmetic on bounded items to Int, which would be wrong for U8.
+pub(crate) const NO_U8: &str = "this array operation does not take U8 yet; give the items the type Int[0..255]";
+
 pub(crate) fn parse(source: &str) -> Result<(Graph, Input), Refusal> {
     parse_calls(source, None)
 }
@@ -128,12 +128,15 @@ pub(crate) fn parse_calls(
     let ["Vec", elem, dim] = parts.as_slice() else {
         return Err("expected Vec ELEMENT LENGTH".into());
     };
+    if *elem == "U8" {
+        return Err(Refusal::missing(NO_U8));
+    }
     let input = Input {
         sized: *elem == "I64",
         range: if matches!(*elem, "Int" | "I64") {
             None
         } else {
-            Some(interval(elem).ok_or("expected Int, I64, UInt8 or Int[lo..hi] with lo ≤ hi")?)
+            Some(interval(elem).ok_or("expected Int, I64, U8 or Int[lo..hi] with lo ≤ hi")?)
         },
         len: match *dim {
             "n" => None,

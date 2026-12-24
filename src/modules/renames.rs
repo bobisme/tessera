@@ -1,4 +1,4 @@
-//! Public names that were replaced (bn-3w3gm). Nothing here is an alias: an old
+//! Public names that were replaced (bn-3w3gm, bn-3jfeo). Nothing here is an alias: an old
 //! name is refused with its replacement, and `tessera migrate` rewrites it.
 use super::{Fragment, Selection};
 use crate::source::{self, Kind};
@@ -9,8 +9,10 @@ use std::{
 };
 
 /// The module of the standard library, or "" for a built-in name.
-const RENAMED: [(&str, &str, &str); 7] = [
+const RENAMED: [(&str, &str, &str); 9] = [
     ("", "toReal", "toF64"),
+    ("", "toByte", "toU8"),
+    ("bytes", "toByte", "toU8"),
     ("json", "decimalReal", "decimalF64"),
     ("math", "moduloReal", "moduloF64"),
     ("math", "remainderReal", "remainderF64"),
@@ -37,21 +39,21 @@ pub(crate) fn hint(name: &str) -> Option<String> {
     })
 }
 
-/// Replace `Real` and the old names in one source file. A name that the file
+/// Replace `Real`, `Byte`, `UInt8` and the old names in one source file. A name that the file
 /// declares itself is left alone.
 pub(super) fn rewrite(file: &Path, text: &str) -> String {
     // A type or constructor of the file itself has to be renamed by hand: F64
     // would change its meaning, or the tag that a codec writes.
     if crate::names::symbols(text)
         .iter()
-        .any(|symbol| source::reserved(&symbol.name))
+        .any(|symbol| source::replaced(&symbol.name).is_some())
     {
         return text.to_owned();
     }
     let edits = source::scan(text)
         .problems
         .into_iter()
-        .filter(|problem| source::reserved(&text[problem.at..problem.end]))
+        .filter(|problem| source::replaced(&text[problem.at..problem.end]).is_some())
         .filter_map(|problem| Some((problem.at..problem.end, problem.replacement?)))
         .collect();
     let text = apply(text, edits);
@@ -94,8 +96,10 @@ fn names(text: &str, imports: &[super::Import]) -> Vec<(Range<usize>, String)> {
     // stand alone.
     let mut modules: BTreeMap<&str, &str> = BTreeMap::new();
     let mut bare: BTreeMap<&str, &str> = BTreeMap::new();
-    if !declared.contains("toReal") && !declared.contains("toF64") {
-        bare.extend(successor("", "toReal").map(|new| ("toReal", new)));
+    for (module, old, new) in RENAMED {
+        if module.is_empty() && !declared.contains(old) && !declared.contains(new) {
+            bare.insert(old, new);
+        }
     }
     for import in imports.iter().filter(|i| i.path[0].text == "std") {
         match (import.path.get(1), &import.selection) {

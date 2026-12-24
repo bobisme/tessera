@@ -128,7 +128,8 @@ payload-budgeted execution and CUDA are not supported for these operations.
 
 The signature determines rank at compile time. `Array Int [b,m,n]` has three
 axes, `Matrix Int m n` abbreviates rank two, and `Vec Int n` has one axis.
-Inputs can also use `UInt8` or `Int[lo..hi]` and produce `Int` results.
+Inputs can also use `Int[lo..hi]`, such as `Int[0..255]`, and produce `Int` results.
+The operations below do not take `U8` yet.
 Use `F64` throughout a signature for finite double-precision arrays.
 `F32` selects single precision for a smaller set of
 operations. See [precision and optional GPU targets](GPU.md).

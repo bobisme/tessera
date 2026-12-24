@@ -59,12 +59,8 @@ impl ByteOp {
             }
             (Self::PushChunk, _, Some(Bytes)) if fragments => input.clone(),
             (Self::JoinChunks, _, Some(used)) if fragments && used.integer() => Bytes,
-            (Self::Pack, Seq(item), None)
-                if matches!(**item, Bottom | Int(Some((0..=255, 0..=255)))) =>
-            {
-                Bytes
-            }
-            (Self::Unpack, Bytes, None) => Kind::seq(Int(Some((0, 255)))),
+            (Self::Pack, Seq(item), None) if matches!(**item, Bottom | U8) => Bytes,
+            (Self::Unpack, Bytes, None) => Kind::seq(U8),
             (Self::DecodeChunk, Bytes, Some(Bytes)) => {
                 Kind::result(Tuple([String, Bytes].into()), Kind::INT)
             }

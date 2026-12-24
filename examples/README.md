@@ -50,9 +50,9 @@ See [TYPES.md](../TYPES.md).
 
 | Example | What it shows | Try |
 |---|---|---|
-| [typed.tes](typed.tes) | A required constant length (`Vec UInt8 8`) and generic helpers. | `seq 1 8 \| tessera run examples/typed.tes` |
+| [typed.tes](typed.tes) | A required constant length (`Vec Int[0..255] 8`) and generic helpers. | `seq 1 8 \| tessera run examples/typed.tes` |
 | [typed-mean.tes](typed-mean.tes) | An entry signature that makes the result `F64`. | `seq 1 5 \| tessera run examples/typed-mean.tes` |
-| [bytes.tes](bytes.tes) | Element bounds from `UInt8` that rule out overflow. | `seq 1 5 \| tessera run examples/bytes.tes` |
+| [bytes.tes](bytes.tes) | Element bounds from `Int[0..255]` that rule out overflow. | `seq 1 5 \| tessera run examples/bytes.tes` |
 | [reciprocal-or-zero.tes](reciprocal-or-zero.tes) | A scalar `if`/`then`/`else` that never divides by zero. | `echo 0 \| tessera run examples/reciprocal-or-zero.tes -` |
 
 ## Arrays
