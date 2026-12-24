@@ -184,7 +184,7 @@ pub(crate) struct Grants {
     stdout: bool,
     clock: (bool, bool, bool),
     #[cfg(feature = "network")]
-    network: NativeNetworkGrants,
+    network: network_grants::NetworkGrants,
 }
 
 pub(crate) struct Bindings<'a> {

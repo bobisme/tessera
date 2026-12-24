@@ -388,6 +388,8 @@ pub(super) fn include_network(artifact: &mut CpuArtifact) {
             include_str!("../../modules/http.rs"),
             "\n}\npub(crate) mod network_state {\n",
             include_str!("../../modules/network_state.rs"),
+            "\n}\nmod network_grants {\n",
+            include_str!("../../modules/network_grants.rs"),
             "\n}\n",
             include_str!("native_network_runtime.rs"),
         ],

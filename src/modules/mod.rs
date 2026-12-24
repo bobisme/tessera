@@ -74,6 +74,9 @@ macro_rules! network_provider_contract {
     };
 }
 mod network;
+// Built programs include this file.
+#[cfg(test)]
+mod network_grants;
 mod network_state;
 mod provider;
 #[cfg_attr(not(target_os = "linux"), path = "no_stop.rs")]
