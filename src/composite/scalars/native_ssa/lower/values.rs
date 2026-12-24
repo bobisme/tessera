@@ -1,12 +1,15 @@
 //! Emit the general value profile. Every path that meets another passes its
 //! owned lanes through `enter_join`, including loop back edges and exits.
-use super::{Builder, Lowering, guard, one, sequences::guard_pair};
+use super::{
+    Builder, Lowering, guard, one,
+    sequences::{Extent, guard_pair, in_bounds},
+};
 use crate::composite::scalars::native_ssa::{
     aggregate::{Case, Emit, Shape},
     effects::VALUES,
     rows::Field,
     sequence::{Cell, Map},
-    values::{Advance, Operation, Part, Repeat, Same, Show},
+    values::{Advance, Operation, Part, Repeat, Same, Show, Zip},
 };
 use crate::composite::scalars::patterns::SumCase;
 use crate::composite::scalars::runtime::{DIVISION_BY_ZERO, OVERFLOW};
@@ -282,10 +285,60 @@ impl<'a> Lowering<'a> {
             Operation::Repeat(spec) => self.repeat(builder, block, index, spec, metadata),
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
             &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
+            Operation::Zip(spec) => self.zip(builder, block, spec, metadata),
             &Operation::RuneIds(spec) => self.rune_ids(builder, block, index, spec, metadata),
             &Operation::Sort(spec) => self.sort(builder, block, index, spec),
             Operation::Matrix(op) => self.matrix(builder, block, source, op, metadata),
         }
+    }
+
+    fn zip(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        spec: &Zip,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let [(left, cell), (right, other)] = spec.sides;
+        let count = self.item_count(builder, *block, left, cell, metadata)?;
+        if left != right {
+            let other = self.item_count(builder, *block, right, other, metadata)?;
+            let differ = Op::Compare(Compare::Ne, count, other);
+            let differ = one(builder, *block, differ, metadata)?;
+            guard(builder, block, differ, spec.unequal, metadata)?;
+        }
+        let owner = self.allocate_items(builder, block, spec.output, count, metadata)?;
+        let (output, _, refused) = spec.output;
+        self.counted_loop(
+            builder,
+            block,
+            Extent::Items(left, cell),
+            vec![],
+            spec.invalid,
+            metadata,
+            |this, builder, work, lane, _| {
+                let mut pair = Vec::new();
+                for side in spec.sides {
+                    if side.0 != left && side.1.is_words() && side.1 != Cell::Pair {
+                        // The header compares with the length of the left side.
+                        let items = this.value(side.0);
+                        in_bounds(builder, work, items, lane, spec.invalid, metadata)?;
+                    }
+                    pair.extend(this.item(builder, work, side, lane, spec.invalid, metadata)?);
+                }
+                if let Cell::Row(row) = output {
+                    let shape = this.layouts().shape(row);
+                    let rows = this.collection_owners[owner].1;
+                    let sites = [refused, spec.invalid];
+                    this.write_lanes(builder, work, rows, shape, 0, lane, &pair, sites, metadata)?;
+                } else {
+                    let to = (owner, output);
+                    this.store_values(builder, work, to, lane, &pair, spec.invalid, metadata)?;
+                }
+                Ok(vec![])
+            },
+        )?;
+        Ok(vec![self.collection_owners[owner].1])
     }
 
     /// Run the body once per item or count. The header and the exit are joins:

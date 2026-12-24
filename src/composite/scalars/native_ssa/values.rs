@@ -8,8 +8,11 @@ use super::{
     *,
 };
 use crate::{
-    FailureClass, composite::scalars::TextOp, native_ssa::launcher::flat::Value,
-    native_ssa::rows::Helper as RowsHelper, native_ssa::text::Helper as TextHelper,
+    FailureClass,
+    composite::scalars::{TextOp, origins},
+    native_ssa::launcher::flat::Value,
+    native_ssa::rows::Helper as RowsHelper,
+    native_ssa::text::Helper as TextHelper,
 };
 
 /// A rank-one extent that only the value knows: `(argument, extent, site)`.
@@ -85,6 +88,7 @@ pub(super) enum Operation<'a> {
     Bytes(byte_values::Operation),
     Sort(sorting::Sort),
     Elementwise(elementwise::Elementwise),
+    Zip(Zip),
     RuneIds(rune_ids::RuneIds),
     Matrix(matrices::Operation<'a>),
 }
@@ -156,6 +160,16 @@ pub(super) enum Advance {
     Transition,
     /// Ok holds the next state. Err leaves the loop.
     Try,
+}
+
+/// Pairs of the items of two sequences with one origin.
+#[derive(Clone, Copy)]
+pub(super) struct Zip {
+    pub(super) sides: [(usize, Cell); 2],
+    /// The cell of a pair, and what allocates them.
+    pub(super) output: (Cell, FunctionId, SiteId),
+    pub(super) unequal: SiteId,
+    pub(super) invalid: SiteId,
 }
 
 #[derive(Clone, Copy)]
@@ -383,6 +397,24 @@ pub(super) fn operation<'a>(
             }
         }
         ScalarOp::Transition { stop } => Operation::Transition(*stop),
+        &ScalarOp::Origin(origins::Op::ZipAligned(right)) => {
+            let side = |slot: usize| {
+                let cell = layouts.cell(&plan.slots[slot]);
+                Ok::<_, ExecutionFailure>((slot, cell.ok_or_else(|| refuse(PAIRS))?))
+            };
+            let sides = [side(step.src)?, side(right)?];
+            let cell = layouts.cell(result).ok_or_else(|| refuse(PAIRS))?;
+            let (allocate, refused) =
+                sequence::storage(cell, step, origin, layouts, module, contracts)?;
+            // The types prove this too: both sides come from one set of rows.
+            let message = Some("aligned sequences disagree on length");
+            Operation::Zip(Zip {
+                sides,
+                output: (cell, allocate, refused),
+                unequal: site(module, FailureClass::Precondition, message)?,
+                invalid: invalid(module)?,
+            })
+        }
         ScalarOp::Unary(op @ (Unary::ToRange(..) | Unary::ToByte | Unary::ToRune))
             if input.integer() =>
         {
@@ -634,6 +666,8 @@ pub(super) fn operation<'a>(
 
 const ITEMS: &str =
     "loops traverse Seq values of Int, Bool, Rune, String or pairs of Int, Rune and String";
+
+const PAIRS: &str = "native builds cannot store the items of these rows";
 
 const STATES: &str = "native builds cannot store the states of this scan in a sequence";
 

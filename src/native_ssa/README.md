@@ -539,6 +539,16 @@ copied into a block with one row, and the runtime writes its text from the
 layout that a result of its kind would have. This needs `value-text`. A value
 that holds a `Path` is refused.
 
+Row origins (`std.table`, and `withRows`, `project`, `mask`, `select`,
+`zipAligned` and `values` of `std.origin`) carry no witness at run time. One
+pass before lowering (`erase.rs`) gives a branded value the type of its content:
+a scope runs its callback in place, `select` is `filter`, and `zipAligned` is a
+loop that pairs items and still compares the lengths. This rests on the type
+checker, which refuses a mix of two origins and a value that leaves its scope;
+`run` compares the witnesses too. A program whose only ordered operations are
+these needs no `--native-effects`. `join` and `leftJoin` are refused, and so are
+the origins of parameters and tenants.
+
 Sorting is stable. It computes the order of the keys as an Int span, then
 picks items by it, so one pair of helpers serves every item layout.
 

@@ -373,8 +373,8 @@ main(text) : String → Int ←
                 "tests/fixtures/scoped_origins/aligned.tes",
                 None,
                 "unsupported_target",
-                "origin.mint",
-                "unsupported native aggregate leaf",
+                "withParameters",
+                "standalone native effects support",
             ),
             (
                 "tests/fixtures/scoped_origins/restore_id.tes",

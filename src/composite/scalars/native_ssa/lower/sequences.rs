@@ -240,8 +240,24 @@ impl Lowering<'_> {
         invalid: SiteId,
         metadata: &Metadata,
     ) -> Result<(), Error> {
-        let input = self.value(map.source);
-        let item = match map.cell {
+        let from = (map.source, map.cell);
+        let item = self.item(builder, work, from, lane, invalid, metadata)?;
+        self.define(builder, map.item, item);
+        Ok(())
+    }
+
+    /// The lanes of item `lane` of the sequence in `slot`.
+    pub(super) fn item(
+        &mut self,
+        builder: &mut Builder<'_>,
+        work: &mut BlockId,
+        (slot, cell): (usize, Cell),
+        lane: ValueId,
+        invalid: SiteId,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let input = self.value(slot);
+        Ok(match cell {
             // The loop header proved the lane is inside the span.
             Cell::Int => vec![one(builder, *work, Op::Load(input, lane), metadata)?],
             Cell::Bool => {
@@ -263,9 +279,7 @@ impl Lowering<'_> {
                 item
             }
             Cell::Row(row) => self.read_row(builder, work, input, row, lane, invalid, metadata)?,
-        };
-        self.define(builder, map.item, item);
-        Ok(())
+        })
     }
 
     /// Store the callback result in `slot` as item `lane` of an owner.

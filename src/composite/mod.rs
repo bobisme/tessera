@@ -311,7 +311,16 @@ impl Program {
         linked: &crate::modules::variants::LinkedTypes,
         budget: FoldBudget,
     ) -> Result<Self, crate::ExecutionFailure> {
-        let (graph, scalars) = scalars::Plan::parse_with_hosts(source, None, budget, linked)?;
+        Self::parse_with_hosts(source, None, linked, budget)
+    }
+
+    pub(crate) fn parse_with_hosts(
+        source: &str,
+        hosts: Option<&std::collections::BTreeMap<String, crate::modules::HostOp>>,
+        linked: &crate::modules::variants::LinkedTypes,
+        budget: FoldBudget,
+    ) -> Result<Self, crate::ExecutionFailure> {
+        let (graph, scalars) = scalars::Plan::parse_with_hosts(source, hosts, budget, linked)?;
         Ok(Self {
             circuit: None,
             regions: None,

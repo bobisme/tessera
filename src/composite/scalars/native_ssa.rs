@@ -21,6 +21,7 @@ mod byte_values;
 mod concurrency;
 pub(crate) mod effects;
 mod elementwise;
+mod erase;
 mod extents;
 mod flat_launcher;
 mod layouts;

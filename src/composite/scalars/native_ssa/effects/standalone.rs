@@ -131,6 +131,13 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             _ => return Err(()),
         },
         ScalarOp::WithFile { .. } | ScalarOp::Stream(_) | ScalarOp::Bracket(_) => return Err(()),
+        // Origins of parameters. Those of tenants lack a provider, which the
+        // build reports by itself.
+        ScalarOp::Origin(origins::Op::Scope { intrinsic, .. })
+            if intrinsic.capability().is_none() =>
+        {
+            return Err(());
+        }
         _ => return Ok(None),
     }))
 }

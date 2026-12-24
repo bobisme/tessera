@@ -181,11 +181,7 @@ impl OrderedPlan<'_> {
         #[cfg(test)] task_kernels: Option<&scalars::TaskKernels>,
     ) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
         self.check_disclosure(false)?;
-        let hosts = &self.linked.hosts;
-        let row_only = !hosts.is_empty()
-            && hosts
-                .values()
-                .all(|op| matches!(op, HostOp::Origin(intrinsic) if intrinsic.native_supported()));
+        let row_only = self.linked.only_row_origins();
         self.scalar.linked_scalar_rust(
             self.linked,
             (!row_only || replay_only.is_some()).then_some(self.linked.package_grants.as_slice()),
@@ -199,6 +195,11 @@ impl OrderedPlan<'_> {
     /// they preserve authority, flow, effects, resources, and failure order.
     pub fn require_verified_optimizations(&mut self) {
         self.scalar.require_verified_optimizations();
+    }
+
+    /// For a plan that is only lowered to native code and never run.
+    pub(crate) fn erase_origins(&mut self) {
+        self.scalar.erase_origins();
     }
 
     /// Explain why an invocation retains source execution, if it does.
@@ -544,6 +545,16 @@ impl Linked {
         !self.hosts.is_empty()
     }
 
+    /// Whether all its ordered operations are origins of rows, which reach no
+    /// host.
+    pub(crate) fn only_row_origins(&self) -> bool {
+        self.has_host_calls()
+            && self
+                .hosts
+                .values()
+                .all(|op| matches!(op, HostOp::Origin(intrinsic) if intrinsic.native_supported()))
+    }
+
     pub fn composite_program(&self) -> Result<crate::composite::Program, String> {
         self.composite_program_with_failure()
             .map_err(|e| e.to_string())
@@ -555,9 +566,17 @@ impl Linked {
         if self.has_host_calls() {
             return Err("ordered host effects require an explicit provider".into());
         }
+        self.program_with_origins()
+    }
+
+    /// The program of an entry without host calls or with only row origins.
+    pub(crate) fn program_with_origins(
+        &self,
+    ) -> Result<crate::composite::Program, ExecutionFailure> {
         match self.evaluator {
-            Evaluator::Scalar => crate::composite::Program::parse_linked_scalars(
+            Evaluator::Scalar => crate::composite::Program::parse_with_hosts(
                 &self.source,
+                self.has_host_calls().then_some(&self.hosts),
                 self.linked_types
                     .as_ref()
                     .unwrap_or(&LinkedTypes::default()),

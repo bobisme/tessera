@@ -543,13 +543,14 @@ fn build_entry(
             linked.with_snapshot_launcher(|module, launcher| emit(module, launcher, &[]))?
         }
         Mode::Provider => {
-            let ordered = linked.ordered_plan()?.ok_or_else(|| {
+            let mut ordered = linked.ordered_plan()?.ok_or_else(|| {
                 ExecutionFailure::unsupported_target(
                     "entry",
                     "native-ssa",
                     "--native-effects requires an ordered host entry",
                 )
             })?;
+            ordered.erase_origins();
             ordered.with_standalone_provider(|module, launcher| emit(module, launcher, &[]))?
         }
         Mode::Ordered | Mode::Fused => linked.with_native_launcher(
