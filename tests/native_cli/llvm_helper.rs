@@ -123,7 +123,12 @@ fn a_package_without_the_helper_says_so() {
 
 /// The process that a build started, by its parent.
 fn helper_of(parent: u32) -> Option<u32> {
-    let children = fs::read_to_string(format!("/proc/{parent}/task/{parent}/children")).ok()?;
+    let threads = fs::read_dir(format!("/proc/{parent}/task")).ok()?;
+    let children = threads.filter_map(|thread| {
+        let children = thread.ok()?.path().join("children");
+        fs::read_to_string(children).ok()
+    });
+    let children = children.collect::<String>();
     children.split_whitespace().find_map(|child| {
         let name = fs::read_to_string(format!("/proc/{child}/comm")).ok()?;
         (name.trim() == "tessera-llvm").then(|| child.parse().unwrap())

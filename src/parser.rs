@@ -111,6 +111,13 @@ impl<'a> Expansion<'a> {
 const MAX_EXPANSIONS: usize = 4096;
 const MAX_EXPANSION_DEPTH: usize = 64;
 const MAX_EXPANDED_NODES: usize = 65_536;
+/// How deep expressions can be inside each other, with the functions that they
+/// expand. A level needs up to 20 KB of stack in a debug build.
+const MAX_NESTING: usize = if cfg!(target_family = "wasm") {
+    200
+} else {
+    1000
+};
 
 #[derive(PartialEq, Eq, Hash)]
 enum StaticCode<'a> {
@@ -193,6 +200,7 @@ struct Parser<'a> {
     pos: usize,
     limit: usize,
     control_suite_depth: usize,
+    nesting: usize,
     /// Whether the arms of the current `if` can be blocks.
     if_blocks: bool,
     names: HashMap<&'a str, Operand>,
@@ -642,6 +650,7 @@ fn tokens(
         pos: 0,
         limit: usize::MAX,
         control_suite_depth: 0,
+        nesting: 0,
         if_blocks: false,
         names: HashMap::new(),
         graph: Graph::default(),
@@ -2601,7 +2610,28 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// Parse something inside the current expression.
+    fn nested(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<Operand, String>,
+    ) -> Result<Operand, String> {
+        if self.nesting >= MAX_NESTING {
+            let line = self.current().1;
+            return Err(format!(
+                "line {line}: expressions are nested more than {MAX_NESTING} deep here; each 'else if' counts as one level"
+            ));
+        }
+        self.nesting += 1;
+        let result = parse(self);
+        self.nesting -= 1;
+        result
+    }
+
     fn atom(&mut self) -> Result<Operand, String> {
+        self.nested(Self::any_atom)
+    }
+
+    fn any_atom(&mut self) -> Result<Operand, String> {
         let start = self.pos;
         let (name, line) = self.current();
         if self.test.is_some() {
@@ -3198,7 +3228,7 @@ impl<'a> Parser<'a> {
                 || self.tokens.get(start + 2).is_some_and(|t| t.0 == "²"));
         let mut id = if unary_minus {
             self.pos += 1;
-            let arg = self.arithmetic(3)?;
+            let arg = self.nested(|parser| parser.arithmetic(3))?;
             self.scalar(arg, ScalarOp::Unary(Unary::Neg), self.token_span(start))?
         } else {
             self.atom()?

@@ -260,6 +260,7 @@ fn parse_with(text: &str, scan: source::Scan, clauses: bool) -> Tree<'_> {
             documentation: vec![],
             problems: scan.problems,
         },
+        heights: vec![],
         line_starts: std::iter::once(0)
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))
             .collect(),
@@ -314,6 +315,8 @@ struct Line {
 
 struct Parser<'a> {
     tree: Tree<'a>,
+    /// How high the tree is below each node.
+    heights: Vec<u32>,
     line_starts: Vec<usize>,
     tokens: Vec<Token>,
     pos: usize,
@@ -327,6 +330,17 @@ pub(crate) const PLAIN_RANGE: &str = "'..' does not say whether the end is inclu
 /// Why `..xs` is not an expression of its own.
 pub(crate) const LONE_SPREAD: &str =
     "'..' inserts the items of a sequence only inside a list, as in [..xs, x]";
+
+/// A chain such as `a + b + c` or `x[0][1]` is as high as it is long, and later
+/// passes visit it from the top down.
+const MAX_HEIGHT: u32 = if cfg!(target_family = "wasm") {
+    1000
+} else {
+    5000
+};
+/// Why a tree would be higher than that. No pass can go on without the chain.
+pub(crate) const TOO_LONG: &str =
+    "this expression has too many operations in a row; name a part of it, or use a sequence";
 
 type Parsed = Result<NodeId, Problem>;
 
@@ -377,6 +391,10 @@ impl Parser<'_> {
 
     fn push(&mut self, kind: NodeKind, span: Range<usize>, children: Vec<NodeId>) -> NodeId {
         let id = self.tree.nodes.len();
+        // Recovery drops nodes from the end.
+        self.heights.truncate(id);
+        let below = children.iter().map(|&child| self.heights[child]).max();
+        self.heights.push(below.map_or(0, |below| below + 1));
         self.tree.nodes.push(Node {
             kind,
             span,
@@ -395,6 +413,15 @@ impl Parser<'_> {
         let span = self.tokens[self.pos].span.clone();
         self.pos += 1;
         self.push(kind, span, vec![])
+    }
+
+    /// One more operation on `children[0]`.
+    fn chain(&mut self, kind: NodeKind, children: Vec<NodeId>) -> Parsed {
+        let id = self.branch(kind, children);
+        if self.heights[id] > MAX_HEIGHT {
+            return Err(self.at(self.tree.nodes[id].span.end, TOO_LONG));
+        }
+        Ok(id)
     }
 
     fn leaf(&mut self) -> NodeId {
@@ -1544,7 +1571,7 @@ impl Parser<'_> {
                     operands.push(self.expr(power + 1, depth + 1)?);
                 }
             }
-            lhs = self.branch(kind, operands);
+            lhs = self.chain(kind, operands)?;
             if kind == NodeKind::Range && matches!(self.peek(), "..<" | "..=") {
                 return Err(self.error("a range has one start and one end"));
             }
@@ -1666,7 +1693,7 @@ impl Parser<'_> {
                     } else {
                         self.name()?
                     };
-                    self.branch(NodeKind::Access, vec![value, dot, field])
+                    self.chain(NodeKind::Access, vec![value, dot, field])?
                 }
                 "[" if self.tree.text(value) == "toInt" => {
                     let bounds = self.delimited(NodeKind::List, |p| p.type_bound(depth + 1))?;
@@ -1678,11 +1705,11 @@ impl Parser<'_> {
                 }
                 "[" => {
                     let indices = self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?;
-                    self.branch(NodeKind::Index, vec![value, indices])
+                    self.chain(NodeKind::Index, vec![value, indices])?
                 }
                 "(" => {
                     let args = self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?;
-                    self.branch(NodeKind::Call, vec![value, args])
+                    self.chain(NodeKind::Call, vec![value, args])?
                 }
                 _ => break,
             };
@@ -1693,7 +1720,7 @@ impl Parser<'_> {
             _ => None,
         } {
             let operator = self.leaf();
-            value = self.branch(kind, vec![value, operator]);
+            value = self.chain(kind, vec![value, operator])?;
         }
         Ok(value)
     }

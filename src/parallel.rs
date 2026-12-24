@@ -2,6 +2,9 @@ use std::num::NonZeroUsize;
 use std::thread;
 
 const MAX_WORKERS: usize = 32;
+/// Address space for the stack of a worker, which can run a function as deeply
+/// nested as the parser allows. Pages are used as they are needed.
+const STACK: usize = 64 << 20;
 
 /// Scoped CPU workers for independent, pure work. Each worker owns a contiguous
 /// partition and can reuse its local state across the elements in it.
@@ -49,7 +52,11 @@ impl Workers {
             for worker in 0..count - 1 {
                 let end = start + width + usize::from(worker < remainder);
                 let chunk = &input[start..end];
-                jobs.push(thread::Builder::new().spawn_scoped(scope, move || work(start, chunk))?);
+                jobs.push(
+                    thread::Builder::new()
+                        .stack_size(STACK)
+                        .spawn_scoped(scope, move || work(start, chunk))?,
+                );
                 start = end;
             }
             // The caller participates and counts toward the worker limit.

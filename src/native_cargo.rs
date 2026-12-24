@@ -17,6 +17,9 @@ use tessera::{ExecutionFailure, FailureClass};
 #[path = "native_cargo/upgrade_tests.rs"]
 mod upgrade_tests;
 
+/// Bytes. Generated code can be as deeply nested as the program.
+const RUSTC_STACK: &str = "268435456";
+
 /// Compile generated Rust inside `work` and return the program's path.
 pub(crate) fn program(
     work: &Path,
@@ -35,6 +38,7 @@ pub(crate) fn program(
             rustc.args(["--cfg", "tessera_simulation"]);
         }
         let result = rustc
+            .env("RUST_MIN_STACK", RUSTC_STACK)
             .args(["--edition", "2024", "-O", "-C", "target-cpu=native"])
             .arg(&file)
             .arg("-o")
@@ -91,6 +95,7 @@ pub(crate) fn compile(
         .current_dir(work)
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env("RUSTFLAGS", flags)
+        .env("RUST_MIN_STACK", RUSTC_STACK)
         .args(["build", "--offline", "--locked", "--release", "-j2"])
         .args([
             "--target",

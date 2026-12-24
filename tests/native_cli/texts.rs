@@ -253,7 +253,7 @@ fn calls(
     let log = texts.root.join("trace");
     let files = texts.root.join("files");
     let mut strace = Command::new("/usr/bin/strace");
-    strace.args(["-qq", "-o"]).arg(&log);
+    strace.args(["-f", "-qq", "-o"]).arg(&log);
     strace.arg("-P").arg(files.join(name)).arg("-P").arg(&files);
     strace.args(["-e", "trace=openat,openat2,read,pread64,readv,close"]);
     if let Some(at) = fault {
@@ -264,6 +264,8 @@ fn calls(
     let output = call(&mut strace, Path::new("/usr/bin"), &input);
     let log = fs::read_to_string(&log).expect("this test requires strace");
     let call = |line: &str| {
+        // `run` works on a second thread, so each line starts with a number.
+        let line = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
         let (call, rest) = line.split_once('(').unwrap();
         let (args, result) = rest.rsplit_once(" = ").unwrap();
         if call.starts_with("open") {

@@ -1027,6 +1027,12 @@ impl Project {
             },
         };
         let (names, confusables) = crate::names::with_confusables(&production);
+        let long = |problem: &&source::Problem| problem.message == crate::syntax_tree::TOO_LONG;
+        for problem in names.tree.problems.iter().filter(long) {
+            let (line, column) = (problem.line + 1, problem.column + 1);
+            let message = &problem.message;
+            errors.push(format!("{}:{line}:{column}: {message}", file.display()));
+        }
         let mut resolved = Resolved {
             snapshot: blake3::hash(text.as_bytes()),
             package_root: root.to_owned(),

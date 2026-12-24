@@ -2558,7 +2558,39 @@ fn rename(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Address space for the stack of a command. Pages are used as they are needed.
+/// `MAX_NESTING` in the parser needs far less, also in a debug build.
+#[cfg(not(target_family = "wasm"))]
+const STACK: usize = 256 << 20;
+
+#[cfg(target_family = "wasm")]
 fn main() -> ExitCode {
+    command()
+}
+
+/// Run the command on a stack of a known size. The usual limit of 8 MB depends
+/// on the shell, and a debug build can need more for a deeply nested program.
+#[cfg(not(target_family = "wasm"))]
+fn main() -> ExitCode {
+    // This process limits its own stack and address space.
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|c| c == "__restricted-worker")
+    {
+        return command();
+    }
+    // The name is part of the message of a panic.
+    let thread = std::thread::Builder::new().name("main".into());
+    match thread.stack_size(STACK).spawn(command) {
+        Ok(command) => command
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        // No room under a limit on address space.
+        Err(_) => command(),
+    }
+}
+
+fn command() -> ExitCode {
     let mut raw = env::args_os().skip(1).peekable();
     let application_args = raw
         .peek()
