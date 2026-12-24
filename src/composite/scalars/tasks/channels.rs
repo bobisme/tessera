@@ -389,7 +389,7 @@ impl Plan {
             }
             channel.receiver = caller;
         }
-        let mut waited = false;
+        let mut waited = run.task_checkpoint == Some(index) && run.tasks.actor.retried;
         if matches!(op, ChannelOp::Send | ChannelOp::Receive) {
             let wait = Wait {
                 channel: id,

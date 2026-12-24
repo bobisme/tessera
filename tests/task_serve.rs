@@ -448,6 +448,20 @@ lingering(unit) : Unit → Int ← task.bracket("slow", waiting, slowly)
 slowly(name, outcome) ←
   _ ← rest(20)
   print("slow released")
+
+# One of the group releases something, and has a task of its own meanwhile. The
+# stop cancels the group, so that one ends after its release, also if both
+# happen at the same moment.
+grouped(unit) : Unit → Unit ← task.scope(servesGroup)
+servesGroup(unit) ← task.serve(joins(both), work("w", 5), bye("a"))
+both(unit) : Unit → Int ←
+  pair ← task.both(u ↦ task.scope(goesOn), long, RIGHTS)
+  pair.0
+goesOn(unit) : Unit → Int ←
+  _ ← task.spawn(u ↦ rest(1), RIGHTS)
+  one ← task.bracket("slow", name ↦ 1, slowly)
+  _ ← print("it goes on")
+  one
 "#,
         &[
             ("deep", "releasing(deeper)"),
@@ -458,6 +472,7 @@ slowly(name, outcome) ←
             ("older", "older(())"),
             ("elder", "elder(())"),
             ("grouping", "grouping(())"),
+            ("grouped", "grouped(())"),
         ],
     );
     let end = "a terminated / end";
@@ -499,6 +514,9 @@ slowly(name, outcome) ←
         &[5],
         "slow waits / long waits / long cancelled / slow released / a terminated / end",
     );
+    for stop in [5, 20] {
+        cases.check("grouped", &[stop], &format!("slow released / {end}"));
+    }
 }
 
 /// Many shapes of `next`, stopped at every moment. When one of them has an
@@ -508,7 +526,7 @@ slowly(name, outcome) ←
 ///
 /// `around` says where the loops run.
 fn check_items(around: fn(&str) -> String) {
-    const NEXTS: [&str; 30] = [
+    const NEXTS: [&str; 32] = [
         "bracketed",
         "watched",
         "leaving",
@@ -536,6 +554,8 @@ fn check_items(around: fn(&str) -> String) {
         "closedLater",
         "refusedBusy",
         "refusedLater",
+        "refusedTaken",
+        "refusedParked",
         "finished",
         "lastWait",
         "acknowledgedInside",
@@ -815,6 +835,37 @@ refusedIn(body, unit) ←
   match task.send(link.sender, 2)
     Ok(_) → has(3)
     Err(_) → missing(())
+
+# next waits because the channel is full. The receiver takes a message, and is
+# cancelled before next goes on.
+refusedTaken(unit) : Unit → Int ← task.scope(refusedTakenIn)
+refusedTakenIn(unit) ←
+  link ← task.channel(1, 0)
+  _ ← task.spawn(takesFirst(link.receiver), RIGHTS)
+  match second(link.sender)
+    Ok(_) → has(3)
+    Err(_) → missing(())
+second(link) ←
+  _ ← discarded(task.send(link, 1))
+  task.send(link, 2)
+takesFirst(link, unit) ←
+  _ ← rest(10)
+  _ ← task.receive(link)
+  _ ← busy(())
+  _ ← busy(())
+  _ ← busy(())
+  task.scope(ownerOf(helper))
+
+# The same for a task that next leaves behind. Only that task ends.
+refusedParked(unit) : Unit → Int ← task.scope(refusedParkedIn)
+refusedParkedIn(unit) ←
+  link ← task.channel(1, 0)
+  _ ← task.spawn(takesFirst(link.receiver), RIGHTS)
+  _ ← task.spawn(sendsSecond(link.sender), RIGHTS)
+  has(5)
+sendsSecond(link, unit) ← match second(link)
+  Ok(_) → 3
+  Err(_) → missing(())
 
 # The channel is full, and its receiver is cancelled while next releases.
 refusedLater(unit) : Unit → Int ← task.scope(refusedLaterIn)

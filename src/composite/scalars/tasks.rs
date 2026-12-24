@@ -125,6 +125,8 @@ struct Actor {
     unwind: bool,
     /// That wait can never end.
     stuck: bool,
+    /// The operation at the checkpoint has waited, and is tried again.
+    retried: bool,
     /// The intake that the task runs.
     intake: Option<u64>,
     /// A stop does not end the current wait, because the task may have the

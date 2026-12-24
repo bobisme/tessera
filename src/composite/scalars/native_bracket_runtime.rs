@@ -79,6 +79,31 @@ impl Scheduler<'_> {
                 .is_none_or(|Ticket(scope, slot)| !self.scopes[&scope].shielded(slot))
     }
 
+    /// Cancel the groups of the jobs that were cancelled. Return the scopes
+    /// with jobs to drop.
+    fn cancel_groups(&mut self) -> Vec<u64> {
+        let mut dropped = Vec::new();
+        let mut next = self.scopes.first_key_value().map(|(&id, _)| id);
+        while let Some(id) = next {
+            let scope = self.scopes.get_mut(&id).unwrap();
+            let mut groups: Vec<_> = scope
+                .take_unwound()
+                .into_iter()
+                .filter_map(|job| job.group)
+                .collect();
+            if !scope.cancelled_jobs().is_empty() {
+                dropped.push(id);
+                groups.extend(scope.cancelled_jobs().iter().filter_map(|job| job.2.group));
+            }
+            for group in groups {
+                self.scopes.get_mut(&group).unwrap().cancel_all();
+            }
+            // A group has a higher ID than the scope of its owner.
+            next = self.scopes.range(id + 1..).next().map(|(&id, _)| id);
+        }
+        dropped
+    }
+
     /// Whether a task in this group, or in a group below it, is on the call
     /// stack.
     fn running_below(&self, group: u64) -> bool {
@@ -107,28 +132,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
     /// something. Settle that before each dispatch.
     pub(super) fn settle_cancelled(&self) {
         let runtime = self.runtime();
-        let mut dropped = Vec::new();
-        {
-            let mut state = runtime.scheduler.borrow_mut();
-            let mut next = state.scopes.first_key_value().map(|(&id, _)| id);
-            while let Some(id) = next {
-                let scope = state.scopes.get_mut(&id).unwrap();
-                let mut groups: Vec<_> = scope
-                    .take_unwound()
-                    .into_iter()
-                    .filter_map(|job| job.group)
-                    .collect();
-                if !scope.cancelled_jobs().is_empty() {
-                    dropped.push(id);
-                    groups.extend(scope.cancelled_jobs().iter().filter_map(|job| job.2.group));
-                }
-                for group in groups {
-                    state.scopes.get_mut(&group).unwrap().cancel_all();
-                }
-                // A group has a higher ID than the scope of its owner.
-                next = state.scopes.range(id + 1..).next().map(|(&id, _)| id);
-            }
-        }
+        let dropped = runtime.scheduler.borrow_mut().cancel_groups();
         for id in dropped {
             {
                 // Dropping a job drops its groups, and the scopes in them.
@@ -253,9 +257,13 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         })
         .await;
         match (result, released) {
-            // The task may have been cancelled during the release. Say so to
-            // the brackets around this one, as the ticket does.
-            (Ok(value), Ok(_)) => self.check().map(|()| value),
+            // The task may have been cancelled during the release, also with
+            // the group that it is part of. Say so to the brackets around this
+            // one, as the ticket does.
+            (Ok(value), Ok(_)) => {
+                runtime.scheduler.borrow_mut().cancel_groups();
+                self.check().map(|()| value)
+            }
             (result, Ok(_)) => result,
             (Err(mut failure), Err(release))
                 if !is_cancelled(&failure) && !is_cancelled(&release) =>

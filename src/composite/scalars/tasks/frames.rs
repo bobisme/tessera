@@ -352,6 +352,7 @@ impl Plan {
                     self.resume_control::<RECORD>(i, &mut region.control, run, record)
                 } else {
                     let previous = run.task_checkpoint.replace(i);
+                    run.tasks.actor.retried = region.retry;
                     let result = self.evaluate_step_body::<RECORD>(i, run, record);
                     run.task_checkpoint = previous;
                     result

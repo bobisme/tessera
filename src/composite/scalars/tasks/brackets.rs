@@ -114,6 +114,31 @@ impl Tasks {
         })
     }
 
+    /// Cancel the groups of the jobs that were cancelled. Return the scopes
+    /// with jobs to drop.
+    fn cancel_groups(&mut self) -> Vec<u64> {
+        let mut dropped = Vec::new();
+        let mut next = self.scopes.first_key_value().map(|(&id, _)| id);
+        while let Some(id) = next {
+            let scope = self.scopes.get_mut(&id).unwrap();
+            let mut groups: Vec<_> = scope
+                .take_unwound()
+                .into_iter()
+                .filter_map(|job| job.group)
+                .collect();
+            if !scope.cancelled_jobs().is_empty() {
+                dropped.push(id);
+                groups.extend(scope.cancelled_jobs().iter().filter_map(|job| job.2.group));
+            }
+            for group in groups {
+                self.scopes.get_mut(&group).unwrap().cancel_all();
+            }
+            // A group has a higher ID than the scope of its owner.
+            next = self.scopes.range(id + 1..).next().map(|(&id, _)| id);
+        }
+        dropped
+    }
+
     /// Whether cancelling the whole program stops the current operation.
     pub(super) fn interruptible(&self) -> bool {
         self.actor.shield.is_none()
@@ -130,30 +155,15 @@ impl Plan {
     /// turn, and a job may be cancelled where it cannot be dropped, such as
     /// when a release ends. So settle all of that before each dispatch.
     pub(super) fn settle_cancelled(&self, run: &mut Evaluation<'_, '_, '_>) {
-        let mut dropped = Vec::new();
-        let mut next = run.tasks.scopes.first_key_value().map(|(&id, _)| id);
-        while let Some(id) = next {
-            let scope = run.tasks.scopes.get_mut(&id).unwrap();
-            let mut groups: Vec<_> = scope
-                .take_unwound()
-                .into_iter()
-                .filter_map(|job| job.group)
-                .collect();
-            if let Some((_, _, job)) = scope.cancelled_jobs().first() {
-                dropped.push((id, job.body.steps.end));
-                groups.extend(scope.cancelled_jobs().iter().filter_map(|job| job.2.group));
-            }
-            for group in groups {
-                run.tasks.scopes.get_mut(&group).unwrap().cancel_all();
-            }
-            // A group has a higher ID than the scope of its owner.
-            next = run.tasks.scopes.range(id + 1..).next().map(|(&id, _)| id);
-        }
-        for (id, step) in dropped {
+        for id in run.tasks.cancel_groups() {
             // Dropping a job drops its groups, and the scopes in them.
             let Some(scope) = run.tasks.scopes.get(&id) else {
                 continue;
             };
+            let Some((_, _, job)) = scope.cancelled_jobs().first() else {
+                continue;
+            };
+            let step = job.body.steps.end;
             let mut groups = scope.cancelled_jobs().iter().filter_map(|job| job.2.group);
             if groups.any(|group| run.tasks.running_below(group)) {
                 continue; // That task stops at its next wait.
@@ -215,9 +225,11 @@ impl Plan {
     ) -> Result<Scalar, Exit> {
         run.tasks.cancelled_at = ended.cancelled_at;
         match (ended.result, released) {
-            // The task may have been cancelled during the release. Say so to
-            // the brackets around this one, as the ticket does.
+            // The task may have been cancelled during the release, also with
+            // the group that it is part of. Say so to the brackets around this
+            // one, as the ticket does.
             (Ok(value), Ok(_) | Err(Exit::Return(_))) => {
+                run.tasks.cancel_groups();
                 run.tasks.check_cancelled().map(|()| value)
             }
             (result, Ok(_) | Err(Exit::Return(_))) => result,
