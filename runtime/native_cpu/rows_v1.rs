@@ -32,9 +32,14 @@
 //! two of at least twice the row capacity, each zero or a row number plus one,
 //! found by linear probing. The index is part of the block, so it has the same
 //! owner and the same allocation. It never affects order: rows keep theirs.
-//! Keys come from callers, so they are hashed with SipHash under a random key
-//! chosen once per process. Colliding keys cannot be prepared in advance; if
-//! keys did collide, a lookup would still be exact and visit each row once.
+//!
+//! Keys come from callers, who may choose them to collide. Every hash has a
+//! random key that is chosen once per process. A table starts with a fast one,
+//! and each of its rows then lies less than [`WALK`] slots after the place its
+//! hash names, so a lookup gives up there. A row that finds no free slot that
+//! near rebuilds the index with SipHash, once and in place, and marks the table
+//! [`STRONG`]. It stays so when it grows or is copied. Only adding a row can do
+//! this; a lookup never writes. Either hash gives the same results.
 //!
 //! The collection owns copies of its bytes. Readers borrow them, writers copy
 //! them in. An update that takes its owner extends it in place, and doubles a
@@ -64,6 +69,13 @@ const NESTED_HEADER: usize = 2;
 const TABLE: u64 = 1 << 62;
 /// Schema bit of a collection inside another one's arena.
 const NESTED: u64 = 1 << 63;
+/// Schema bit of a table whose index uses SipHash. It means nothing without
+/// [`TABLE`].
+const STRONG: u64 = 1 << 60;
+/// How many slots from its place a row of any other table can lie. At most half
+/// the slots are used, so a run of this length has a chance below 1e-10 for
+/// each key. Tests take a small one, so that they use both hashes.
+pub(super) const WALK: usize = if cfg!(test) { 6 } else { 128 };
 /// Schema bit of a root block that may hold collections apart.
 const HOLDS: u64 = 1 << 61;
 /// Schema bits of a root block: the words of the allocation that follow the
@@ -112,7 +124,7 @@ fn kinds(schema: u64) -> [u64; 2] {
 }
 
 fn entry(schema: u64) -> Option<u64> {
-    let entry = schema & !(TABLE | NESTED | HOLDS | ROOM);
+    let entry = schema & !(TABLE | STRONG | NESTED | HOLDS | ROOM);
     (entry >= 16).then_some(entry)
 }
 
@@ -285,27 +297,79 @@ unsafe fn resize_arena(arena: *mut u8, old: usize, new: usize) -> Option<*mut u8
     Some(bytes)
 }
 
-fn hash(key: Cell<'_>) -> u64 {
-    static KEY: OnceLock<RandomState> = OnceLock::new();
-    KEY.get_or_init(RandomState::new).hash_one(key)
+/// Both halves of a product, so that every bit of the hash depends on all bits
+/// of both factors.
+fn mix(a: u64, b: u64) -> u64 {
+    let wide = u128::from(a) * u128::from(b);
+    wide as u64 ^ (wide >> 64) as u64
+}
+
+/// The hash of a key in a table that is [`STRONG`], or in any other. The
+/// fast one ends with a second product, because numbers at equal distances often
+/// lie in long runs after only one.
+pub(super) fn hash(key: Cell<'_>, strong: bool) -> u64 {
+    static KEYS: OnceLock<(RandomState, [u64; 2])> = OnceLock::new();
+    let (random, [first, second]) = KEYS.get_or_init(|| {
+        let random = RandomState::new();
+        let keys = [0u8, 1].map(|n| random.hash_one(n) | 1);
+        (random, keys)
+    });
+    if strong {
+        return random.hash_one(key);
+    }
+    let bytes = match key {
+        Cell::Word(word) => return mix(mix(word as u64 ^ first, *second), *first),
+        Cell::Text(text) => text.as_bytes(),
+        Cell::Bytes(bytes) => bytes,
+    };
+    let (words, rest) = bytes.as_chunks::<8>();
+    let mut state = *first;
+    for word in words {
+        state = mix(state ^ u64::from_le_bytes(*word), *second);
+    }
+    let last = rest
+        .iter()
+        .fold(0, |last, &byte| last << 8 | u64::from(byte));
+    // The length is in the other factor. Next to `last` it could cancel out, and
+    // keys would then collide whatever the random key is.
+    mix(mix(state ^ last, second ^ bytes.len() as u64), *first)
+}
+
+/// The slots where a key with this hash can be, in order.
+fn places(slots: usize, hash: u64, strong: bool) -> impl Iterator<Item = usize> {
+    let mask = slots.wrapping_sub(1);
+    let walk = if strong { slots } else { slots.min(WALK) };
+    (0..walk).map(move |step| (hash as usize).wrapping_add(step) & mask)
 }
 
 /// The row that holds a key with this hash, or else the slot to put it in.
+/// Without either, no row holds the key, and adding it needs the strong hash.
 pub(super) fn probe(
     index: &[u64],
     hash: u64,
+    strong: bool,
     same: impl Fn(usize) -> bool,
-) -> Result<usize, usize> {
-    let mask = index.len().wrapping_sub(1);
-    let mut at = hash as usize & mask;
-    for _ in 0..index.len() {
+) -> Result<usize, Option<usize>> {
+    for at in places(index.len(), hash, strong) {
         match index[at] {
-            0 => return Err(at),
+            0 => return Err(Some(at)),
             row if same(row as usize - 1) => return Ok(row as usize - 1),
-            _ => at = (at + 1) & mask,
+            _ => {}
         }
     }
-    Err(at)
+    Err(None)
+}
+
+/// Point free slots at rows that hold different keys. Returns whether each
+/// found one; the strong hash always does.
+fn point(index: &mut [u64], strong: bool, rows: impl Iterator<Item = (usize, u64)>) -> bool {
+    for (row, hash) in rows {
+        let Some(slot) = places(index.len(), hash, strong).find(|&at| index[at] == 0) else {
+            return false;
+        };
+        index[slot] = row as u64 + 1;
+    }
+    true
 }
 
 /// One exact lane that is not a nested collection; an F64 is its bits.
@@ -617,8 +681,10 @@ impl<'a> Rows<'a> {
     }
 
     /// The row of this key in a table.
-    fn find(self, key: Cell<'_>) -> Option<usize> {
-        probe(self.index(), hash(key), |row| self.key(row) == key).ok()
+    pub(super) fn find(self, key: Cell<'_>) -> Option<usize> {
+        let strong = self.schema & STRONG != 0;
+        let same = |row| self.key(row) == key;
+        probe(self.index(), hash(key, strong), strong, same).ok()
     }
 
     /// Arena bytes that a copy of this lane may need, with its padding.
@@ -865,7 +931,8 @@ impl Arena {
                     self.row(cells.add(row * row_width(schema)), schema, source, row);
                 }
             }
-            index_rows(cells, schema, self.base, source.len, source.len, 0);
+            let header = cells.sub(NESTED_HEADER);
+            index_rows(header, cells, schema, self.base, source.len, source.len, 0);
             [start, source.len as u64]
         }
     }
@@ -929,8 +996,10 @@ impl Arena {
 }
 
 /// Point free slots of a table at the rows from `first` on, once their keys
-/// are in place. Earlier rows are indexed already.
+/// are in place. Earlier rows are indexed already. `header` is the word that
+/// holds the schema. It is marked if the keys turn out to need the strong hash.
 unsafe fn index_rows(
+    header: *mut u64,
     cells: *mut u64,
     schema: u64,
     arena: *const u8,
@@ -956,10 +1025,12 @@ unsafe fn index_rows(
     };
     // The index follows the cells that `rows` borrows.
     let index = unsafe { slice::from_raw_parts_mut(cells.add(words), slots) };
-    for row in first..len {
-        if let Err(slot) = probe(index, hash(rows.key(row)), |_| false) {
-            index[slot] = row as u64 + 1;
-        }
+    let hashes = |strong| move |row| (row, hash(rows.key(row), strong));
+    let strong = schema & STRONG != 0;
+    if !point(index, strong, (first..len).map(hashes(strong))) {
+        index.fill(0);
+        unsafe { header.write(header.read() | STRONG) };
+        point(index, true, (0..len).map(hashes(true)));
     }
 }
 
@@ -1046,7 +1117,7 @@ impl Block {
         }
         let [found, arena, used, bytes, capacity, _] =
             unsafe { (address as *const [u64; HEADER]).read() };
-        let plain = found & !(TABLE | HOLDS | ROOM);
+        let plain = found & !(TABLE | STRONG | HOLDS | ROOM);
         let known = if schema == 0 {
             let small = entry(plain).is_none() && plain & 3 != 0;
             plain & NESTED == 0 && (small || entry(plain).is_some())
@@ -1628,6 +1699,7 @@ impl Block {
         let rows = self.view();
         unsafe {
             index_rows(
+                self.0[0] as *mut u64,
                 self.cells(),
                 rows.schema,
                 rows.arena,
@@ -1639,15 +1711,18 @@ impl Block {
     }
 
     /// [`Self::fill_index`] of a new table, from the hashes of its keys.
-    fn index_new(&mut self, hashes: impl Iterator<Item = u64>) {
+    fn index_new(&mut self, strong: bool, hashes: impl Iterator<Item = u64>) {
         let rows = self.view();
         let [words, slots] = extents(rows.schema, rows.capacity).expect("runtime-owned extent");
         // SAFETY: the index follows the cells.
         let index = unsafe { slice::from_raw_parts_mut(self.cells().add(words), slots) };
-        for (row, hash) in hashes.enumerate() {
-            if let Err(slot) = probe(index, hash, |_| false) {
-                index[slot] = row as u64 + 1;
-            }
+        let done = point(index, strong, hashes.enumerate());
+        if strong || !done {
+            self.header()[0] |= STRONG;
+        }
+        if !done {
+            index.fill(0);
+            self.fill_index(0);
         }
     }
 
@@ -1803,7 +1878,7 @@ impl Block {
         for row in 0..entries.len {
             members.push(groups.of(entries.key(row), row)?);
         }
-        let mut groups = groups.all;
+        let (strong, mut groups) = (groups.strong, groups.all);
         let mut block = Self::allocate(schema | TABLE, groups.len())?;
         if groups.is_empty() {
             return Some(block);
@@ -1855,7 +1930,7 @@ impl Block {
                 }
             }
         });
-        block.index_new(groups.iter().map(|group| group.hash));
+        block.index_new(strong, groups.iter().map(|group| group.hash));
         Some(block)
     }
 
@@ -1949,6 +2024,8 @@ struct Groups<'a> {
     /// The upper half of a hash and the number of its group from one, or zero.
     /// Most other keys differ in that half, so their groups are not read.
     index: Vec<u64>,
+    /// Which hash the groups have, as for a table.
+    strong: bool,
 }
 
 const HALF: u64 = 0xffff_ffff;
@@ -1959,21 +2036,26 @@ impl<'a> Groups<'a> {
         if self.all.len() * 2 >= self.index.len() {
             self.grow()?;
         }
-        let hash = hash(key);
-        let mask = self.index.len() - 1;
-        let mut slot = hash as usize & mask;
-        loop {
-            let entry = self.index[slot];
-            if entry == 0 {
-                break;
+        let (hash, slot) = loop {
+            let hash = hash(key, self.strong);
+            let mut free = None;
+            for slot in places(self.index.len(), hash, self.strong) {
+                let entry = self.index[slot];
+                if entry == 0 {
+                    free = Some(slot);
+                    break;
+                }
+                let at = (entry & HALF) as usize - 1;
+                if entry & !HALF == hash & !HALF && self.all[at].key == key {
+                    self.all[at].count += 1;
+                    return Some(at);
+                }
             }
-            let at = (entry & HALF) as usize - 1;
-            if entry & !HALF == hash & !HALF && self.all[at].key == key {
-                self.all[at].count += 1;
-                return Some(at);
+            match free {
+                Some(slot) => break (hash, slot),
+                None => self.strengthen(),
             }
-            slot = (slot + 1) & mask;
-        }
+        };
         let at = self.all.len();
         self.all.try_reserve(1).ok()?;
         self.all.push(Group {
@@ -1997,15 +2079,33 @@ impl<'a> Groups<'a> {
         let mut index = Vec::new();
         index.try_reserve_exact(slots).ok()?;
         index.resize(slots, 0);
-        for (at, group) in self.all.iter().enumerate() {
-            let mut slot = group.hash as usize & (slots - 1);
-            while index[slot] != 0 {
-                slot = (slot + 1) & (slots - 1);
-            }
-            index[slot] = group.hash & !HALF | (at as u64 + 1);
-        }
         self.index = index;
+        if !self.point() {
+            self.strengthen();
+        }
         Some(())
+    }
+
+    /// Index all groups, if each finds a slot that is near enough.
+    fn point(&mut self) -> bool {
+        for (at, group) in self.all.iter().enumerate() {
+            let mut places = places(self.index.len(), group.hash, self.strong);
+            let Some(slot) = places.find(|&slot| self.index[slot] == 0) else {
+                return false;
+            };
+            self.index[slot] = group.hash & !HALF | (at as u64 + 1);
+        }
+        true
+    }
+
+    #[cold]
+    fn strengthen(&mut self) {
+        self.strong = true;
+        for group in &mut self.all {
+            group.hash = hash(group.key, true);
+        }
+        self.index.fill(0);
+        self.point();
     }
 }
 
@@ -2021,12 +2121,25 @@ fn distinct<'a>(
     index.try_reserve_exact(slots).ok()?;
     index.resize(slots, 0);
     entries.try_reserve_exact(count).ok()?;
+    let mut strong = false;
     for row in rows {
-        match probe(&index, hash(row[0]), |at| entries[at][0] == row[0]) {
+        let find = |index: &[u64], strong| {
+            let same = |at: usize| entries[at][0] == row[0];
+            probe(index, hash(row[0], strong), strong, same)
+        };
+        let mut found = find(&index, strong);
+        if found == Err(None) {
+            strong = true;
+            index.fill(0);
+            let keys = entries.iter().map(|entry| hash(entry[0], true));
+            point(&mut index, true, keys.enumerate());
+            found = find(&index, true);
+        }
+        match found {
             Ok(at) => merge(&mut entries[at][1], row[1]),
             Err(slot) => {
                 entries.push(row);
-                index[slot] = entries.len() as u64;
+                index[slot?] = entries.len() as u64;
             }
         }
     }

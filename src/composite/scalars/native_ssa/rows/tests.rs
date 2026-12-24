@@ -1173,26 +1173,165 @@ show(entry: (String, Seq Int)) → String ← fold((text, x) ↦ f\"{text},{x}\"
     );
 }
 
-/// Even keys that all share one hash are told apart, and an absent one stops.
+/// Even keys that all share one strong hash are told apart, and an absent one
+/// stops.
 #[test]
 fn colliding_keys_stay_exact() {
     let keys: Vec<u64> = (0..64).map(|n| n * 3).collect();
     let mut index = vec![0; 128];
     let hash = 125; // The run wraps around the end.
     for (row, &key) in keys.iter().enumerate() {
-        let free = rows_v1::probe(&index, hash, |at| keys[at] == key).unwrap_err();
-        index[free] = row as u64 + 1;
+        let free = rows_v1::probe(&index, hash, true, |at| keys[at] == key).unwrap_err();
+        index[free.unwrap()] = row as u64 + 1;
     }
     for key in 0..200 {
         let visited = std::cell::Cell::new(0);
-        let found = rows_v1::probe(&index, hash, |at| {
+        let found = rows_v1::probe(&index, hash, true, |at| {
             visited.set(visited.get() + 1);
             keys[at] == key
         });
         assert_eq!(found.ok(), keys.iter().position(|&old| old == key));
         assert!(visited.get() <= keys.len());
     }
-    assert!(rows_v1::probe(&[], hash, |_| true).is_err());
+    // With the fast hash, no key lies as far away as that.
+    let visited = std::cell::Cell::new(0);
+    let found = rows_v1::probe(&index, hash, false, |_| {
+        visited.set(visited.get() + 1);
+        false
+    });
+    assert_eq!((found, visited.get()), (Err(None), rows_v1::WALK));
+    assert!(rows_v1::probe(&[], hash, false, |_| true).is_err());
+}
+
+/// The schema bit of a table that uses the strong hash.
+fn is_strong(table: &Block) -> bool {
+    unsafe { (table.handle()[0] as *const u64).read() >> 60 & 1 == 1 }
+}
+
+/// Texts whose fast hashes name one of a few places in an index of `slots`, as
+/// only somebody who knows the random keys can choose them.
+fn colliding_texts(count: usize, slots: usize) -> Vec<String> {
+    (0u64..)
+        .map(|n| format!("key-{n}"))
+        .filter(|text| rows_v1::hash(Cell::Text(text), false) as usize & (slots - 1) < 2)
+        .take(count)
+        .collect()
+}
+
+/// Keys chosen to collide move a table to the strong hash, whichever way it is
+/// made. It keeps its rows and stays strong as it grows, shrinks and is copied.
+#[test]
+fn chosen_keys_move_a_table_to_the_strong_hash() {
+    const STRINGS: u64 = STRING | 1 << 2; // From String to Int.
+    let ordinary: Vec<String> = (0..3).map(|n| format!("few-{n}")).collect();
+    for (keys, strong) in [(colliding_texts(300, 1024), true), (ordinary, false)] {
+        let rows = || {
+            let numbered = keys.iter().zip(0..);
+            numbered.map(|(key, n)| [Cell::Text(key), Cell::Word(n)])
+        };
+        let check = |table: &Block, present: &dyn Fn(usize) -> bool| {
+            let view = table.rows();
+            for (n, key) in keys.iter().enumerate() {
+                let row = view.find(Cell::Text(key));
+                assert_eq!(row.is_some(), present(n), "{key}");
+                if let Some(row) = row {
+                    assert_eq!(table.cell(row, 0), Some(Cell::Text(key)));
+                    assert_eq!(table.cell(row, 1), Some(Cell::Word(n as i64)));
+                }
+            }
+            for absent in ["", "key", "key-x"] {
+                assert_eq!(view.find(Cell::Text(absent)), None);
+            }
+        };
+        // All at once, also with every key twice.
+        let table = Block::table(STRINGS, keys.len(), rows()).unwrap();
+        assert_eq!(is_strong(&table), strong);
+        check(&table, &|_| true);
+        let twice = Block::table(STRINGS, 2 * keys.len(), rows().chain(rows())).unwrap();
+        assert_eq!(twice.handle()[1], keys.len() as u64);
+        check(&twice, &|_| true);
+
+        // One by one, then a copy of it, then without every third key.
+        let mut handle = [0, 0];
+        for (n, key) in keys.iter().enumerate() {
+            let [k0, k1, _] = lanes_of(Cell::Text(key));
+            let args = [handle[0], handle[1], 0, 0, STRINGS, k0, k1, 0];
+            let [address, count, row, refused] = call(rows_v1::nc_rows_place_v1, &args);
+            assert_eq!((row, refused), (n as u64, 0));
+            handle = [address, count];
+            let set = [address, count, row, 1, n as u64];
+            let [stored] = call(rows_v1::nc_rows_set_word_v1, &set);
+            assert_eq!(stored, 1);
+        }
+        let mut grown = unsafe { Block::admit(STRINGS, true, handle) }.unwrap();
+        assert_eq!(is_strong(&grown), strong);
+        check(&grown, &|_| true);
+        let [address, count, refused] = call(rows_v1::nc_rows_copy_v1, &grown.handle());
+        assert_eq!(refused, 0);
+        let copy = unsafe { Block::admit(STRINGS, true, [address, count]) }.unwrap();
+        assert_eq!(is_strong(&copy), strong);
+        check(&copy, &|_| true);
+        for key in keys.iter().step_by(3) {
+            let [k0, k1, _] = lanes_of(Cell::Text(key));
+            let [address, count] = std::mem::ManuallyDrop::new(grown).handle();
+            let args = [address, count, k0, k1, 0];
+            let [address, count, refused] = call(rows_v1::nc_rows_remove_v1, &args);
+            assert_eq!(refused, 0);
+            grown = unsafe { Block::admit(STRINGS, true, [address, count]) }.unwrap();
+        }
+        check(&grown, &|n| n % 3 != 0);
+        assert_eq!(is_strong(&grown), strong);
+    }
+}
+
+/// Keys that people do use, with patterns that a weak hash would keep, leave a
+/// table on its fast hash: none comes near the limit outside tests.
+#[test]
+fn ordinary_keys_stay_on_the_fast_hash() {
+    let slots = 1 << 18;
+    let check = |name: &str, hashes: &mut dyn Iterator<Item = u64>| {
+        let mut used = vec![false; slots];
+        let (mut longest, mut total) = (0, 0);
+        for hash in hashes.take(slots / 2) {
+            let place = |step: usize| (hash as usize + step) & (slots - 1);
+            let walk = (0..slots).find(|&step| !used[place(step)]).unwrap();
+            used[place(walk)] = true;
+            longest = longest.max(walk);
+            total += walk;
+        }
+        // A random function has a mean of a half, and a longest walk near 30.
+        let mean = total as f64 / (slots / 2) as f64;
+        assert!(longest < 96 && mean < 0.55, "{name}: {longest}, {mean}");
+    };
+    let word = |word: i64| rows_v1::hash(Cell::Word(word), false);
+    let text = |text: String| rows_v1::hash(Cell::Text(&text), false);
+    for shift in [0, 1, 3, 8, 15, 20, 32, 45] {
+        let name = format!("numbers shifted by {shift}");
+        check(&name, &mut (0i64..).map(|n| word(n << shift)));
+    }
+    let fractions = (0i64..).map(|n| (n as f64 / 8.0).to_bits());
+    check("fractions", &mut fractions.map(|bits| word(bits as i64)));
+    type Write = fn(i64) -> String;
+    let texts: [(&str, Write); 6] = [
+        ("numbers", |n| n.to_string()),
+        ("names", |n| format!("group-{n}")),
+        ("padded", |n| format!("{n:032}")),
+        ("before a long end", |n| format!("{n:08}{}", "x".repeat(40))),
+        ("after a long start", |n| format!("{}{n}", "x".repeat(43))),
+        ("lengths", |n| {
+            "\0".repeat(n as usize % 4) + &format!("{:x}", n / 4)
+        }),
+    ];
+    for (name, write) in texts {
+        check(name, &mut (0..).map(|n| text(write(n))));
+    }
+    // Lengths and last bytes that differ in the same bits.
+    let mut short = std::collections::HashSet::new();
+    for len in 1..8u8 {
+        let mut key = vec![0; len.into()];
+        key[usize::from(len) - 1] = 0x40 ^ len;
+        assert!(short.insert(rows_v1::hash(Cell::Bytes(&key), false)));
+    }
 }
 
 /// A lookup visits at most one run of used slots. Keys chosen to collide

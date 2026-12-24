@@ -444,9 +444,10 @@ allocation and owner, so the verifier needs no new rule for it, and the rows
 keep insertion order. Lookup, `containsKey` and each key of a table comparison
 take constant expected time. An insert, update or remove copies the block,
 unless it takes the old owner (see below). Keys come from
-callers, so slots use SipHash under a random key chosen once per process: a
-caller cannot prepare colliding keys. Keys that did collide would still be
-told apart, with a lookup visiting every row at worst.
+callers, who may choose them to collide, so both hashes have a random key that
+is chosen once per process. A table starts with a fast one, and a row must then
+lie within 128 slots of its place. One that cannot moves the table to SipHash,
+which rebuilds the index once and in place. Results are the same with either.
 
 The collection owns copies of its bytes. Storing an element copies it in;
 reading one borrows a text view of the collection. Retaining elements instead

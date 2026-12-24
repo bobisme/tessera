@@ -340,6 +340,9 @@ take both owners and return both, also when they refuse. A lane may afterwards
 hold the address of a separate allocation, which only the helpers of the same
 package can read and release.
 
+`nc_rows_reorder_v1` takes a sequence and puts its rows in a given order without
+copying what they hold. Every package has it.
+
 The `text-extend` feature adds `nc_utf8_extend_v1`, the same for text. An owner
 of text has the allocation of an owner of bytes, and `nc_utf8_release_v1` frees
 it.
