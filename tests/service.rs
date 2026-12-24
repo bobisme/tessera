@@ -930,6 +930,50 @@ fn hover_shows_the_type_of_a_constant() {
     editor.finish();
 }
 
+/// Types inside a body (bn-zgbo8).
+#[test]
+fn the_editor_follows_names_with_local_types() {
+    let mut editor = Client::start("lsp", false);
+    editor.call("initialize", json!({"capabilities":{}}));
+    editor.notify("initialized", json!({}));
+    let dir = tempfile::tempdir().unwrap();
+    let uri = format!("file://{}", dir.path().join("p.tes").display());
+    let source = "type Row ← Seq Int\nmain(n: Int) → Int ←\n  xs : Row ← [n]\n  add(a: Int, b: Int) → Int ← a + b\n  add(length(xs), n)\n";
+    std::fs::write(dir.path().join("p.tes"), source).unwrap();
+    editor.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    let diagnostics = editor.read();
+    assert_eq!(
+        diagnostics["params"]["diagnostics"],
+        json!([]),
+        "{diagnostics}"
+    );
+    let at = |line: u64, character: u64| json!({"textDocument":{"uri":uri},"position":{"line":line,"character":character}});
+    let hover = editor.call("textDocument/hover", at(4, 13));
+    let text = hover["contents"]["value"].as_str().unwrap_or("");
+    assert!(text.contains("xs :"), "{hover}");
+    // The type at `xs`, its use, and the parameter `b` of the local function.
+    for ((line, character), expected) in [((2, 8), (0, 5)), ((4, 13), (2, 2)), ((3, 34), (3, 14))] {
+        let found = editor.call("textDocument/definition", at(line, character));
+        let found = found.get(0).unwrap_or(&found);
+        let start = &found["range"]["start"];
+        assert_eq!(
+            (start["line"].as_u64(), start["character"].as_u64()),
+            (Some(expected.0), Some(expected.1)),
+            "{line}:{character}: {found}"
+        );
+    }
+    // A written type is not repeated beside the name.
+    let hints = editor.call(
+        "textDocument/inlayHint",
+        json!({"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":0}}}),
+    );
+    assert!(!hints.to_string().contains("\": "), "{hints}");
+    editor.finish();
+}
+
 #[test]
 fn the_editor_marks_every_independent_error() {
     let mut editor = Client::start("lsp", false);

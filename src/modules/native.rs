@@ -57,6 +57,8 @@ pub struct TestDeclaration {
     pub rows: Vec<TestRow>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub generators: Vec<PropertyGenerator>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub local_types: Vec<super::LocalType>,
 }
 
 /// A package-relative identity, scoped by the caller to the source revision.
@@ -289,6 +291,10 @@ pub(super) fn declarations<'a>(
     file: &Path,
     source: &'a str,
 ) -> Result<(Cow<'a, str>, Vec<TestDeclaration>), String> {
+    // `parse_code` takes the types out of the definitions.
+    let production = production_source(source);
+    let erased = super::local_types::erase(source);
+    let source = &*erased.text;
     let native = NativeSource::new(source);
     if let Some(problem) = native.scan.problems.first() {
         return Err(format!(
@@ -322,13 +328,25 @@ pub(super) fn declarations<'a>(
             .iter()
             .map(|&i| fragment(source, &tokens[i..i + 1]))
             .collect();
-        let declaration = declaration(file, source, &code, docs)?;
+        let last = &code[code.len() - 1];
+        let lines = code[0].line..last.line + 1;
+        if let Some(problem) = erased.problems.iter().find(|p| lines.contains(&p.line)) {
+            return Err(format!(
+                "{}:{}:{}: {}",
+                file.display(),
+                problem.line + 1,
+                problem.column + 1,
+                problem.message
+            ));
+        }
+        let mut declaration = declaration(file, source, &code, docs)?;
+        declaration.local_types = super::local_types::within(&erased.types, lines);
         if !ids.insert(declaration.id.clone()) {
             return Err(error(file, &code[0], "duplicate native test declaration"));
         }
         declarations.push(declaration);
     }
-    Ok((native.production(), declarations))
+    Ok((production, declarations))
 }
 
 fn error(file: &Path, token: &Token, message: &str) -> String {
@@ -486,6 +504,7 @@ fn declaration(
         body,
         rows,
         generators,
+        local_types: vec![],
     })
 }
 

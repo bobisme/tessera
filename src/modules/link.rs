@@ -16,9 +16,24 @@ use std::{
     sync::Arc,
 };
 
-struct LinkedOrigin {
-    fragment: SourceSpan,
+pub(super) struct LinkedOrigin {
+    pub(super) fragment: SourceSpan,
     rewritten_body: Option<RewrittenBody>,
+}
+
+impl LinkedOrigin {
+    /// Where a column of the original line went.
+    pub(super) fn linked_column(&self, original: usize) -> Option<usize> {
+        let body = self.rewritten_body.as_ref()?;
+        let mut cursor = (body.indent, self.fragment.start);
+        for (rewritten, from) in &body.references {
+            if original < from.start {
+                break;
+            }
+            cursor = (rewritten.end, from.end);
+        }
+        Some(cursor.0 + original.checked_sub(cursor.1)?)
+    }
 }
 
 struct RewrittenBody {
@@ -68,7 +83,7 @@ impl LinkedOrigin {
 pub struct Linked {
     helpers: BTreeMap<String, LinkedDefinition>,
     pub source: String,
-    origins: Vec<LinkedOrigin>,
+    pub(super) origins: Vec<LinkedOrigin>,
     standalone: Option<PathBuf>,
     pub(crate) entry_name: Option<String>,
     pub(crate) completion_sites: BTreeMap<usize, Target>,
@@ -77,6 +92,8 @@ pub struct Linked {
     pub(crate) linked_types: Option<LinkedTypes>,
     /// The evaluator that runs this program, on every backend.
     pub(crate) evaluator: Evaluator,
+    /// The types stated in bodies, with their lines and columns in `source`.
+    pub(super) local_types: Vec<super::local_types::Placed>,
 }
 
 /// How to link an entry.
@@ -464,6 +481,7 @@ impl Linked {
         Self {
             helpers: BTreeMap::new(),
             evaluator: Evaluator::of(&source),
+            local_types: vec![],
             source,
             origins: vec![],
             standalone: Some(file.into()),
@@ -514,6 +532,23 @@ impl Linked {
             self.compile_typed(&source)
                 .map_or_else(|no| lengths && no.lengths, |_| true)
         })
+    }
+
+    /// Why the scalar evaluator refuses this program, if it accepts the same
+    /// program without the types in its bodies.
+    fn refused_local_type(&mut self) -> Option<String> {
+        if self.local_types.is_empty() {
+            return None;
+        }
+        match self.judge(self.local_types.clone()) {
+            super::local_types::Verdict::Wrong(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// The type of every value of this program on the scalar evaluator.
+    pub(super) fn typed_slots(&self, source: &str) -> Result<Vec<scalars::Kind>, scalars::Refused> {
+        Ok(self.compile_typed(source)?.scalar.slots)
     }
 
     fn compile_scalar(&self, source: &str) -> Result<OrderedPlan<'_>, String> {
@@ -1309,7 +1344,12 @@ impl Project {
             .definition(&start)
             .is_some_and(|def| !def.signature.is_empty());
         if completions || !signed {
-            return Ok(link(EntryAs::Declared)?);
+            let linked = link(EntryAs::Declared)?;
+            if !completions {
+                let scalar = || Err("no signature".into());
+                linked.check_local_types(linked.evaluator, scalar)?;
+            }
+            return Ok(linked);
         }
         if reachable.iter().any(|target| host_op(target).is_some()) {
             return Ok(link(EntryAs::Scalar)?);
@@ -1319,6 +1359,12 @@ impl Project {
             Ok(linked) if linked.evaluator != Evaluator::Scalar => {
                 crate::composite::Program::refusal(&linked.source, linked.evaluator)
             }
+            _ => None,
+        };
+        let wrong = match &linked {
+            Ok(linked) if refusal.is_none() => linked
+                .check_local_types(linked.evaluator, || link(EntryAs::Scalar))
+                .err(),
             _ => None,
         };
         // Compiling the chosen program reports its own refusal.
@@ -1333,12 +1379,23 @@ impl Project {
             }
             Refusal::Wrong(_) => false,
         };
-        if let Some(refusal) = refusal.as_ref().or(linked.as_ref().err())
+        if let Some(refusal) = (refusal.as_ref())
+            .or(wrong.as_ref())
+            .or(linked.as_ref().err())
             && refusal.is_missing()
-            && let Ok(scalar) = link(EntryAs::Scalar)
-            && moves(refusal, &scalar)
+            && let Ok(mut scalar) = link(EntryAs::Scalar)
         {
-            return Ok(scalar);
+            if moves(refusal, &scalar) {
+                return Ok(scalar);
+            }
+            if wrong.is_none()
+                && let Some(why) = scalar.refused_local_type()
+            {
+                return Err(why);
+            }
+        }
+        if let Some(wrong) = wrong {
+            return Err(wrong.into());
         }
         Ok(linked?)
     }
@@ -1604,7 +1661,9 @@ impl Project {
                     .into());
                 }
                 // Workaround until bn-9iso2.
-                let sized = def.integer_vector()?.is_some_and(|sig| sig.input.contains("I64"));
+                let sized = def
+                    .integer_vector()?
+                    .is_some_and(|sig| sig.input.contains("I64"));
                 let why = if sized && def.spec.is_some() {
                     "a spec about a Vec I64 is not supported yet; use Vec Int here"
                 } else {
@@ -1746,6 +1805,12 @@ impl Project {
                                 None,
                             )
                             .and_then(|linked| {
+                                linked.check_local_types(Evaluator::Array, || {
+                                    let (target, reachable) =
+                                        (target.clone(), self.reachable(target));
+                                    let entry = EntryAs::Scalar;
+                                    self.lower_mode(target, reachable, false, false, entry, None)
+                                })?;
                                 crate::composite::arrays::ArrayCall::compile(
                                     &signatures[target].name.text,
                                     linked,
@@ -1836,6 +1901,7 @@ impl Project {
                 .collect(),
             linked_types,
             evaluator: Evaluator::default(),
+            local_types: vec![],
             package_grants: self.provider_restrictions(order.iter()),
         };
         if array_signature {
@@ -1949,6 +2015,7 @@ impl Project {
                 continue;
             }
             let refs = &self.files[file].references[&def.name.text];
+            let refs = &*super::local_types::outside(refs, &def.local_types);
             if scalar_signature {
                 for clause in &def.clauses {
                     // Keep clauses at body indentation so subsequent lambda
@@ -1986,7 +2053,12 @@ impl Project {
                 .map(|(line, origin)| (line + 1, origin.fragment.clone()))
                 .collect();
         }
+        for target in &order {
+            let stated = &signatures[target].local_types;
+            self.place_local_types(&target.module, stated, &names, &mut out)?;
+        }
         if let Some(types) = out.linked_types.as_mut() {
+            types.local_types = super::local_types::by_place(&out.local_types);
             let lines = out.origins.iter().map(|origin| origin.fragment.line);
             types.lines = lines.collect();
         }

@@ -107,8 +107,9 @@ contexts:
       captures:
         1: storage.modifier.tessera
         2: entity.name.function.tessera
-    # `name ← …` at the start of an indented body line.
-    - match: '^\s+({{ident}})(?=\s*←)'
+    # `name ← …`, `name : T ← …` or `name(x: T) → U ← …` at the start of an
+    # indented body line.
+    - match: '^\s+({{ident}})(?=\s*←|\s*:[^←↦]+←|\([^←↦]*\)\s*→[^←↦]+←)'
       captures:
         1: variable.other.tessera
     # `← ?`: a hole the synthesizer can fill.

@@ -23,6 +23,7 @@
 //! not offered. Neither is renaming a `pub` name, which other modules may
 //! import.
 
+use crate::modules::local_types;
 use crate::{
     source::{self, Kind as Lex},
     syntax_tree::{self, NodeKind, Tree},
@@ -374,7 +375,7 @@ fn constructors<'a>(lines: &[Vec<Token<'a>>]) -> Vec<Token<'a>> {
 
 /// Every declared name in the file with its uses.
 pub fn symbols(source: &str) -> Vec<Symbol> {
-    analyze(source, None).symbols
+    analyze_typed(source, None).0
 }
 
 /// Names a reader could write at a zero-based line and byte column: every
@@ -393,9 +394,10 @@ pub fn visible(source: &str, line: usize, col: usize) -> Vec<Symbol> {
         .unwrap_or(lines.len());
     let before = |s: &Span| s.line < line || (s.line == line && s.end <= col);
     let mut out: Vec<Symbol> = vec![];
+    let erased = local_types::erase(source).text;
     let Names {
         symbols, lambdas, ..
-    } = analyze(source, None);
+    } = analyze(&erased, None);
     for s in symbols {
         let d = s.declaration;
         let inside = (start..end).contains(&d.line);
@@ -446,10 +448,14 @@ pub fn keywords() -> impl Iterator<Item = &'static str> {
 
 /// Advisory diagnostics: confusable names keep distinct bindings.
 pub fn confusables(source: &str) -> Vec<(Span, String)> {
-    with_confusables(source).1
+    let mut warnings = vec![];
+    analyze_typed(source, Some(&mut warnings));
+    warnings.sort_by_key(|(span, _)| *span);
+    warnings
 }
 
-/// The names of a file with its confusable declarations, from one parse.
+/// The names of a file with its confusable declarations, from one parse. The
+/// text has no types in its bodies.
 pub(crate) fn with_confusables(source: &str) -> (Names<'_>, Vec<(Span, String)>) {
     let mut warnings = vec![];
     let names = analyze(source, Some(&mut warnings));
@@ -490,6 +496,55 @@ pub(crate) struct Names<'a> {
     free: HashSet<String>,
     pub lambdas: LambdaScopes,
     pub tree: Tree<'a>,
+}
+
+/// The names of a file, and those that it uses without declaring them. Types
+/// inside bodies refer to names as signatures do.
+fn analyze_typed(
+    source: &str,
+    warnings: Option<&mut Vec<(Span, String)>>,
+) -> (Vec<Symbol>, HashSet<String>) {
+    let erased = local_types::erase(source);
+    let mut warned = vec![];
+    let Names {
+        mut symbols,
+        mut free,
+        ..
+    } = analyze(&erased.text, warnings.is_some().then_some(&mut warned));
+    let place = |span: &mut Span| {
+        let start = erased.original(span.line, span.start);
+        span.end = start + (span.end - span.start);
+        span.start = start;
+    };
+    for symbol in &mut symbols {
+        place(&mut symbol.declaration);
+        symbol.references.iter_mut().for_each(place);
+    }
+    warned.iter_mut().for_each(|(span, _)| place(span));
+    if let Some(warnings) = warnings {
+        *warnings = warned;
+    }
+    let globals: HashMap<_, _> = symbols
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| matches!(s.kind, Kind::Definition | Kind::Import | Kind::Type))
+        .map(|(at, s)| (s.name.clone(), at))
+        .collect();
+    let types = erased.types.iter();
+    for path in types.flat_map(|local| crate::modules::type_paths(&local.ty)) {
+        let name = &path[0];
+        match globals.get(&name.text) {
+            Some(&at) => symbols[at].references.push(Span {
+                line: name.line,
+                start: name.start,
+                end: name.end,
+            }),
+            None => {
+                free.insert(name.text.clone());
+            }
+        }
+    }
+    (symbols, free)
 }
 
 fn analyze<'a>(source: &'a str, mut warnings: Option<&mut Vec<(Span, String)>>) -> Names<'a> {
@@ -1492,9 +1547,7 @@ pub fn rename_with(
     options: Options,
 ) -> Result<(Symbol, String), String> {
     source::validate(new)?;
-    let Names {
-        symbols: all, free, ..
-    } = analyze(source, None);
+    let (all, free) = analyze_typed(source, None);
     let symbol = all
         .iter()
         .find(|s| s.occurrences().iter().any(|sp| sp.contains(line, col)))
@@ -1642,8 +1695,7 @@ mod tests {
         let src = "f(desc) ←\n  y ← desc → frequencies → keysByCount(desc) → take 3\n  einsum_free ← y\n  einsum_free\n";
         let s = at(src, 0, 2).unwrap();
         assert_eq!(s.occurrences().len(), 2);
-        let src =
-            "m : Matrix F64 n d × Vec F64 d → Vec F64 n\nm(ij, w) ← einsum[ij,j→i](ij, w)\n";
+        let src = "m : Matrix F64 n d × Vec F64 d → Vec F64 n\nm(ij, w) ← einsum[ij,j→i](ij, w)\n";
         let s = at(src, 1, 2).unwrap();
         assert_eq!(s.occurrences().len(), 2, "{s:?}");
     }

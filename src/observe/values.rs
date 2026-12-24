@@ -201,6 +201,7 @@ impl Capture {
         let allow_values = authority.allow_values && authority.values == Classification::Public;
         let mut initial = Vec::with_capacity(requests.len());
         let mut selected = Vec::with_capacity(requests.len());
+        let erased = crate::modules::without_local_types(source);
         let mut syntax = None;
         for (row, request) in requests.iter().enumerate() {
             let (owner, name) = request
@@ -231,7 +232,7 @@ impl Capture {
                 (None, None)
                     if !origins.expanded_definitions.contains(owner)
                         && declared(
-                            syntax.get_or_insert_with(|| syntax_tree::parse(source)),
+                            syntax.get_or_insert_with(|| syntax_tree::parse(&erased)),
                             owner,
                             name,
                         ) =>

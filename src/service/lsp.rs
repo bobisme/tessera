@@ -202,7 +202,8 @@ fn source_diagnostic(source: &str, p: &tessera::source::Problem) -> Value {
 }
 
 fn parse_diagnostics(source: &str, message: String, issues: &mut Vec<Value>) {
-    let tree = tessera::syntax_tree::parse(source);
+    let erased = tessera::modules::without_local_types(source);
+    let tree = tessera::syntax_tree::parse(&erased);
     // Legacy frontends can accept syntax the shared tree does not model, such
     // as a separate signature. Preserve a backend error on a different line.
     let line = reported_line(&message);
@@ -538,11 +539,14 @@ impl Server {
                 // A module header can parse while its body is still being
                 // typed. The shared tree reports insertion points for missing
                 // syntax without requiring the body to be executable.
-                let tree = tessera::syntax_tree::parse(&doc.source);
-                let syntax: Vec<_> = tree
-                    .problems
+                let mut problems = tessera::modules::local_type_problems(&doc.source);
+                if problems.is_empty() {
+                    let erased = tessera::modules::without_local_types(&doc.source);
+                    problems = tessera::syntax_tree::parse(&erased).problems;
+                    problems.retain(|p| module.is_err() || p.at == p.end);
+                }
+                let syntax: Vec<_> = problems
                     .iter()
-                    .filter(|p| module.is_err() || p.at == p.end)
                     .map(|p| source_diagnostic(&doc.source, p))
                     .collect();
                 if !syntax.is_empty() {
@@ -1232,6 +1236,9 @@ impl Server {
                         continue;
                     };
                     let d = symbol.declaration;
+                    if lines[d.line][d.end..].trim_start().starts_with(':') {
+                        continue;
+                    }
                     // A written signature already gives these types.
                     if symbol.kind != tessera::names::Kind::Binding && signed(&lines, d.line) {
                         continue;

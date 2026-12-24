@@ -1,3 +1,4 @@
+use super::composite::scalars::local_types::Stated;
 use super::composite::scalars::polymorphism::{self, Declaration, Member, Restriction};
 use super::composite::scalars::symbolic::{Annotation, Boundary, Function};
 use super::composite::scalars::{
@@ -7,22 +8,25 @@ use super::composite::scalars::{
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 use crate::composite::evaluator::Refusal;
+use crate::modules::local_types::Role;
 use crate::modules::variants::LinkedTypes;
 use crate::modules::{HostOp, TaskOp};
 #[cfg(test)]
 use crate::parse;
 use crate::products::Layout;
 use crate::source::{self, Kind, identifier};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) mod called;
 mod matching;
 mod origins;
 mod partial;
 mod resources;
+mod stated;
 mod testing;
 pub(crate) use called::Called;
 use partial::{Callback, Leading};
+use stated::{StatedFunction, Typed};
 pub(crate) use testing::{TestHelper, lower_test};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -108,6 +112,11 @@ impl<'a> Expansion<'a> {
     }
 }
 
+/// Whether a program is refused only because it has too many calls or steps.
+pub(crate) fn too_deep(message: &str) -> bool {
+    message.contains(" specialization exceeds ")
+}
+
 const MAX_EXPANSIONS: usize = 4096;
 const MAX_EXPANSION_DEPTH: usize = 64;
 const MAX_EXPANDED_NODES: usize = 65_536;
@@ -181,6 +190,8 @@ struct Lambda<'a> {
     options: HashMap<&'a str, Option<usize>>,
     captured_code: Vec<(usize, usize)>,
     borrows_file: bool,
+    /// The types stated for its arguments and for its result.
+    stated: Vec<StatedFunction>,
 }
 
 #[derive(Clone)]
@@ -276,6 +287,8 @@ struct Parser<'a> {
     integration_calls_left: Option<usize>,
     bench: bool,
     measured: Option<usize>,
+    stated: Vec<Stated>,
+    typed: Typed,
 }
 
 /// Where the steps of an expanded call begin and end.
@@ -340,6 +353,12 @@ pub(crate) struct ScalarLowering {
     pub vector_uses: Vec<VectorUse>,
     /// See [`Parser::first_calls`].
     pub first_calls: BTreeMap<String, Vec<usize>>,
+    /// The types that bodies state.
+    pub stated: Vec<Stated>,
+    /// The lambdas with types that nothing calls.
+    pub uncalled: BTreeSet<usize>,
+    /// The type of each step that stands for an argument of a `probed` lambda.
+    pub given: BTreeMap<usize, String>,
 }
 
 /// What the entry's lines may contain.
@@ -440,6 +459,7 @@ pub(crate) fn lower_scalars<'a>(
     entry: EntryBody,
     called: &'a Called,
     function: Option<&'a str>,
+    probed: &BTreeSet<usize>,
 ) -> Result<ScalarLowering, called::Error> {
     let (mut parser, header) = tokens(source, true, None, Some(arity)).map_err(String::from)?;
     if !header.is_empty() {
@@ -454,6 +474,7 @@ pub(crate) fn lower_scalars<'a>(
     parser.bench = entry == EntryBody::Bench;
     parser.called = Some(called);
     parser.function = function;
+    parser.typed.probed.clone_from(probed);
     if entry != EntryBody::Program {
         parser.check_test_token_budget()?;
         parser.integration_calls_left = Some(crate::testing::MAX_NODES);
@@ -477,6 +498,9 @@ pub(crate) fn lower_scalars<'a>(
         measured: parser.measured,
         vector_uses: parser.vector_uses,
         first_calls: parser.first_calls,
+        stated: parser.stated,
+        uncalled: parser.typed.uncalled(),
+        given: parser.typed.given,
     })
 }
 
@@ -701,6 +725,8 @@ fn tokens(
         scalar_propagates: false,
         scalar_scoped: false,
         scalar_bindings: vec![],
+        stated: vec![],
+        typed: Typed::default(),
         dropped: vec![],
         droppable: None,
         durable_names: BTreeMap::new(),
@@ -1020,7 +1046,9 @@ impl<'a> Parser<'a> {
             options,
             captured_code,
             borrows_file,
+            stated: vec![],
         });
+        self.note_typed(index)?;
         Ok(self.function(Callee::Lambda(index), vec![], site))
     }
 
@@ -1072,13 +1100,18 @@ impl<'a> Parser<'a> {
         let specialization = self.specialization(callee, &args);
         self.enter_expansion(self.callee_code(callee), specialization, &site)?;
         let before = self.graph.nodes.len();
+        self.typed.called.insert(lambda.code);
         let code = &self.lambda_code[&lambda.code];
         let body = code.body.clone();
         let suite = code.suite;
         let parameters = code.parameters.clone();
         let mut tuples = vec![];
-        for ((param, declaration, start), (arg, _)) in parameters.iter().zip(args) {
+        for (position, ((param, declaration, start), (arg, _))) in
+            parameters.iter().zip(args).enumerate()
+        {
             let arg = self.restrict_functions(arg, Restriction::Callback)?;
+            let arg = self.state(declaration, Role::Parameter, arg)?;
+            let arg = self.state_argument(&lambda.stated, position, declaration, arg)?;
             if *param == "_" {
                 continue;
             }
@@ -1131,6 +1164,8 @@ impl<'a> Parser<'a> {
         }
         let propagates = self.scalar_propagates;
         let result = self.finish_scalar_boundary(before, result, &site, outer_propagation)?;
+        let result = self.state(&self.token_span(lambda.code), Role::Result, result)?;
+        let result = self.state_result(&lambda.stated, result)?;
         let end = self.graph.nodes.len();
         if self.scalars.is_some()
             && end > before
@@ -2187,8 +2222,11 @@ impl<'a> Parser<'a> {
         }
         let (seed, input) = if kind == Repetition::LoopDecreasing {
             let measure = self.scalar_value(args[1].0, &args[1].1)?;
-            let state =
-                self.scalar(measure, ScalarOp::Ascribe(super::composite::scalars::sized::MEASURE.into(), None), site.clone())?;
+            let state = self.scalar(
+                measure,
+                ScalarOp::Ascribe(super::composite::scalars::sized::MEASURE.into(), None),
+                site.clone(),
+            )?;
             (state, measure)
         } else if kind.takes_count() {
             let count = self.scalar_value(args[1].0, &args[1].1)?;
@@ -4052,7 +4090,9 @@ impl<'a> Parser<'a> {
             .cloned();
         let call = self.helper_starts.len();
         self.helper_starts.push(before);
-        let either = typed.as_ref().is_some_and(|helper| self.takes_either(helper));
+        let either = typed
+            .as_ref()
+            .is_some_and(|helper| self.takes_either(helper));
         let bound = if let Some(helper) = &typed {
             if args.len() != helper.arguments.len() {
                 return Err(format!(
@@ -4685,6 +4725,7 @@ impl<'a> Parser<'a> {
         if self.scalar_effects != effects {
             id = self.restrict_functions(id, Restriction::Computed)?;
         }
+        let id = self.state(&site, Role::Value, id)?;
         self.bind_pattern(pattern, id, &site)
     }
 

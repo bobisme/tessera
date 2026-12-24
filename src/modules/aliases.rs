@@ -6,7 +6,7 @@ use std::{
 };
 
 /// A label in a record is not a reference; a dotted path may cross namespaces.
-pub(super) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
+pub(crate) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
     let tokens = source::scan(&part.text).tokens;
     let word = |i: usize| &part.text[tokens[i].span.clone()];
     let mut paths = vec![];

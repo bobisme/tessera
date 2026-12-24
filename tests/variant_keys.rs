@@ -51,7 +51,7 @@ fn a_part_that_is_not_a_key_is_refused_at_any_depth() {
         "type Inner ← I(Seq F64)\ntype K ← A(Inner)",
         "type K ← A(Secret String)",
         "type K ← A(Seq K) | B(Map Int Int)",
-        "type Inner ← I(F64)\ntype Holder ← H(Set Inner)\ntype K ← A",
+        "type Inner ← I(F64)\ntype Holder ← H(Set Inner)\ntype K ← A(Holder)",
     ] {
         let source = format!("{types}\n\nmain(x: Set K, y: Seq K) → Int ← length(y)\n");
         fs::write(dir.path().join("main.tes"), source).unwrap();

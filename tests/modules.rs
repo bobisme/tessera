@@ -1881,7 +1881,7 @@ fn guarded_json_variants_execute_and_unguarded_cycles_are_rejected() {
             "type A ← B\ntype B ← Back(⟨child: A⟩)",
             "every value of type 'B' would contain another one",
         ),
-        ("type A ← A(Missing)", "invalid constructor payload type"),
+        ("type A ← A(Missing)", "tree.tes:1:14: unknown name 'Missing'"),
     ] {
         write(source);
         let error = cli(root, &["type", "tree.tes"]).unwrap_err();

@@ -143,6 +143,8 @@ pub(crate) struct LinkedTypes {
     pub origin_sites: BTreeMap<usize, crate::SourceSpan>,
     /// The line of the source for each line of the linked text.
     pub lines: Vec<usize>,
+    /// The types stated in bodies, by line and column in the linked text.
+    pub local_types: BTreeMap<(usize, usize), super::local_types::LinkedType>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -199,6 +201,12 @@ impl Project {
             let expanded = self.with_linked_signature(&target.module, def, names)?;
             if expanded.signature != self.with_expanded_signature(&target.module, def)?.signature {
                 return Ok(true);
+            }
+            for stated in &def.local_types {
+                let expand = |names| self.expand_part(&target.module, &stated.ty, 0, names);
+                if expand(names)? != expand(&BTreeMap::new())? {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)

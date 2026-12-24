@@ -106,8 +106,8 @@ mark its function `pub` and write `use old (main as before)`.
 
 - A definition starts in column one, in any order. Give every parameter and the result a type.
   Bodies are indented: bindings `name ← value`, then the result. A name is bound once per function.
-- Bindings in a body have no type and cannot be functions with a signature. A lambda can be bound:
-  `double ← x ↦ x × 2`. A constant is a top-level `limit ← 100`.
+- A binding can state its type, which also gives an empty value one: `seen : Set Int ← setFromItems([])`.
+  Local functions: `double ← x ↦ x × 2`, `free(j: Int) → Bool ← j > n`. A constant is a top-level `limit ← 100`.
 - Types: `Int` (64 bits), `F64`, `Bool`, `String`, `Rune` (one character, `'a'`), `Unit`, `Seq T`,
   `Map K V`, `Set K`, `Option T`, `Result T E`, tuples `(Int, String)`, functions `(Int × Int → Bool)`.
   Put parentheses around a compound argument: `Seq (Seq Int)`, `Result (Option Int) String`.
@@ -345,7 +345,6 @@ In this table `;` stands for a new line.
 | `f(n: Int) → Int ← n / 2` | `expected result: Int, inferred result: F64` | `f(n: Int) → Int ← quotient(n, 2)` |
 | `f(n: Int) → Int ← if n = 0 then 0 else f(n - 1)` | `without a smaller argument` | `f(n: Int) → Int ← fold((s, i) ↦ s + i, 0, 0..<n)` |
 | `f(s: String) → String ← s[0]` | `inferred result: Rune` | `f(s: String) → String ← slice(0, 1, s)` |
-| `f() → Int ←; x : Int ← 1; x` | `unknown name 'x'` | `f() → Int ←; x ← 1; x` |
 
 `needs a common arm type` means that the branches of an `if` or `match` differ. A lambda inside brackets must fit on
 one line; bind a longer one to a name first. `shadows an edition 1 prelude name` is only a warning. A parameter

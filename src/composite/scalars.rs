@@ -51,6 +51,7 @@ pub(crate) use json::JsonOp;
 mod keys;
 mod lengths;
 mod limits;
+pub(crate) mod local_types;
 pub(crate) mod machine;
 mod native_control;
 mod native_durable;
@@ -153,12 +154,21 @@ impl TypeNames {
 fn transition_parts(ty: &str) -> Option<(&str, &str)> {
     let first = products::split_where(ty, char::is_whitespace).next()?;
     let stop = ty[first.len()..].trim_start();
-    let takes_argument = matches!(
-        first,
+    (!takes_argument(first) && !stop.is_empty()).then_some((first, stop))
+}
+
+fn takes_argument(ty: &str) -> bool {
+    matches!(
+        ty,
         "Seq" | "Set" | "Option" | "Secret" | "Type" | "Nominal" | "Task" | "Sender" | "Receiver"
             | "Map" | "Result" | "Stream" | "Vec" | "Matrix" | "Array" | "Transition"
-    );
-    (!takes_argument && !stop.is_empty()).then_some((first, stop))
+    )
+}
+
+/// Whether a type can start with this word in every program. `Counts` is the
+/// type of `frequencies` in the vector graph.
+pub(crate) fn type_word(name: &str) -> bool {
+    takes_argument(name) || name == "Counts" || Kind::parse(name).is_some()
 }
 
 impl Kind {
@@ -1880,7 +1890,7 @@ impl Step {
 pub(crate) struct Plan {
     inputs: Vec<Kind>,
     extent_signature: Option<symbolic::Entry>,
-    slots: Vec<Kind>,
+    pub(crate) slots: Vec<Kind>,
     steps: Vec<Step>,
     closures: BTreeMap<usize, parser::ScalarClosure>,
     /// The steps of each expanded call, inner calls first.
@@ -2526,6 +2536,54 @@ impl Plan {
         called: &parser::Called,
         function: Option<&(String, called::Version)>,
     ) -> Result<(Graph, Self, called::FirstCalls), Refused> {
+        let parse = |probed: &BTreeSet<usize>| {
+            let parse = |problem: Option<&_>| {
+                let program = (source, hosts, linked);
+                let mode = (probed, problem);
+                Self::parse_typed(program, budget, entry_body, called, function, mode)
+            };
+            let refused = match parse(None) {
+                Err(refused) if refused.call.is_empty() && !linked.local_types.is_empty() => {
+                    refused
+                }
+                parsed => return parsed,
+            };
+            // A stated type can make a part of its value fail, as in
+            // `xs : Seq Int ← [1.5]`. Without its help the value has a type.
+            let problem = std::cell::Cell::new(None);
+            let _ = parse(Some(&problem));
+            Err(problem.take().map_or(refused, Refused::from))
+        };
+        let mut probed = BTreeSet::new();
+        let (program, mut uncalled) = parse(&probed)?;
+        // A probed body can have typed lambdas of its own.
+        while !uncalled.is_subset(&probed) {
+            probed.append(&mut uncalled);
+            match parse(&probed) {
+                Ok((_, more)) => uncalled = more,
+                // The program itself is small enough.
+                Err(refused) if !refused.call.is_empty() || parser::too_deep(&refused.message) => {
+                    break;
+                }
+                Err(refused) => return Err(refused),
+            }
+        }
+        Ok(program.expect("only a probe has no program"))
+    }
+
+    /// Also returns the typed lambdas that nothing calls. With some of them
+    /// `probed`, there is no program: only its types are checked. With
+    /// `problem`, the types stated in bodies do not help. If one of them is
+    /// wrong, `problem` says so.
+    #[allow(clippy::type_complete)]
+    fn parse_typed(
+        (source, hosts, linked): (&str, Option<&BTreeMap<String, HostOp>>, &LinkedTypes),
+        budget: FoldBudget,
+        entry_body: parser::EntryBody,
+        called: &parser::Called,
+        function: Option<&(String, called::Version)>,
+        (probed, problem): (&BTreeSet<usize>, Option<&std::cell::Cell<Option<String>>>),
+    ) -> Result<(Option<(Graph, Self, called::FirstCalls)>, BTreeSet<usize>), Refused> {
         let parse = |ty: &str| Kind::parse_at(ty, &linked.names);
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
         let declared = function.map(|(name, version)| {
@@ -2595,6 +2653,9 @@ impl Plan {
             measured,
             vector_uses,
             first_calls,
+            stated,
+            uncalled,
+            given: stand_ins,
         } = parser::lower_scalars(
             &format!("{}{body}", "\n".repeat(line)),
             inputs.len(),
@@ -2604,8 +2665,15 @@ impl Plan {
             entry_body,
             called,
             function.map(|(name, _)| name.as_str()),
+            probed,
         )?;
         graph.set_source_spans(source);
+        let local_types = local_types::LocalTypes::new(stated, &linked.names, problem.is_some())?;
+        let mut named = vec![0; graph.nodes.len() + 1];
+        for (_, _, id) in &graph.names {
+            named[*id] += 1;
+        }
+        local_types.first_names(&graph.names, &mut named);
         let mut uses = vec![0; graph.nodes.len() + 1];
         let mut consumed = vec![false; uses.len()];
         for (_, id) in &graph.outputs {
@@ -2697,7 +2765,10 @@ impl Plan {
             hints[*id] = Kind::from_layout(ty, Option::clone);
             true
         });
+        let given = hints.clone();
         collection_contexts(&steps, 0..steps.len(), &mut hints, &linked.names);
+        local_types.complete(&steps, &mut hints, given, &linked.names);
+        local_types.literals(&steps, &named, &mut uses);
         // Literals whose type follows from an earlier slot, or a field of it.
         let mut following = BTreeMap::<usize, Vec<(usize, Option<String>)>>::new();
         for step in &steps {
@@ -2772,6 +2843,9 @@ impl Plan {
                 None => vec![],
             };
             let typed = (|| {
+                if let Some(kind) = stand_ins.get(&i).and_then(|ty| parse(ty)) {
+                    return Ok(kind);
+                }
                 for (literal, field) in following.get(&i).into_iter().flatten() {
                     let kind = match field {
                         Some(label) => slots[i].field(label).map(|(_, kind)| kind),
@@ -3077,7 +3151,17 @@ impl Plan {
                     if again.is_some() {
                         continue;
                     }
-                    loops.defer(i, &steps[i].op, &slots, error)?
+                    match loops.defer(i, &steps[i].op, &slots, error) {
+                        Ok(kind) => kind,
+                        // A wrong type inside the body can be the cause.
+                        Err(error) => {
+                            let wrong = local_types.mismatch(&steps, &slots);
+                            if let (Some(problem), Some(wrong)) = (problem, &wrong) {
+                                problem.set(Some(wrong.clone()));
+                            }
+                            return Err(wrong.unwrap_or(error).into());
+                        }
+                    }
                 }
             };
             // An item of Bytes needs no name.
@@ -3085,6 +3169,10 @@ impl Plan {
                 sized = Some(sized::Sized::default());
             }
             slots.push(kind);
+            local_types.settle(i + 1, &named, &uses, &mut steps, &mut slots)?;
+            if sized.is_some() {
+                local_types.settle_sized(i + 1, &named, program!(), &mut slots);
+            }
             i += 1;
             if i == steps.len()
                 && let Some(sized) = &mut sized
@@ -3095,6 +3183,15 @@ impl Plan {
                     i -= 1;
                 }
             }
+        }
+        if let Some(wrong) = local_types.mismatch(&steps, &slots) {
+            if let Some(problem) = problem {
+                problem.set(Some(wrong.clone()));
+            }
+            return Err(wrong.into());
+        }
+        if !probed.is_empty() {
+            return Ok((None, uncalled));
         }
         if !propagations.is_empty() {
             let returned = Kind::from_layout(&expected, Option::clone)
@@ -3257,7 +3354,7 @@ impl Plan {
         }
         plan.data = data_plan::DataPlan::plan(&plan);
         plan.growing = plan.growing(linked);
-        Ok((graph, plan, first_calls))
+        Ok((Some((graph, plan, first_calls)), uncalled))
     }
 
     pub(crate) fn match_impacts(

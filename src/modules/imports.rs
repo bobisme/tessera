@@ -81,7 +81,8 @@ fn missing(text: &str) -> Option<(Module, BTreeMap<&'static str, BTreeSet<String
     if opened.iter().any(|path| !path.starts_with("std.")) {
         return None;
     }
-    let (scopes, _) = names::with_confusables(&production);
+    let erased = super::local_types::erase(&production).text;
+    let (scopes, _) = names::with_confusables(&erased);
     let mut used = vec![];
     for def in module.definitions.iter().filter(|d| !d.body.is_empty()) {
         used.extend(names::body_references(def, &scopes.lambdas));
@@ -95,6 +96,9 @@ fn missing(text: &str) -> Option<(Module, BTreeMap<&'static str, BTreeSet<String
             used.extend(names::test_references(std::slice::from_ref(part)));
         }
     }
+    let definitions = module.definitions.iter().flat_map(|d| &d.local_types);
+    let local = definitions.chain(tests.iter().flat_map(|test| &test.local_types));
+    used.extend(local.flat_map(|local| super::type_paths(&local.ty)));
     let mut missing = BTreeMap::<_, BTreeSet<_>>::new();
     for path in used {
         // `x.y` for an unknown x needs a namespace or a value, not a function.

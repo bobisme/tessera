@@ -331,7 +331,7 @@ fn every_refusal_is_the_stated_one_and_its_fix_works() {
         .take_while(|line| line.starts_with('|'))
         .map(|line| line.trim_matches('|').split(" | ").map(str::trim).collect())
         .collect();
-    assert_eq!(rows.len(), 10);
+    assert_eq!(rows.len(), 9);
     for row in rows {
         let [wrong, message, fix] = row[..] else {
             panic!("{row:?}")

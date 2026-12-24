@@ -431,6 +431,18 @@ impl Program<'_> {
         }
     }
 
+    /// The same for a value inside a body whose type is stated there. The parts
+    /// that it is built from keep their types.
+    pub(super) fn declared(&self, id: usize, wanted: &Kind, slots: &mut [Kind]) {
+        if self.fits(id, wanted, slots) {
+            let mut undo = vec![];
+            self.change(id, wanted, false, slots, &mut undo);
+            for (part, kind) in undo.into_iter().filter(|(part, _)| *part != id) {
+                slots[part] = kind;
+            }
+        }
+    }
+
     pub(super) fn known(&self, id: usize, slots: &[Kind]) -> Option<(i64, i64)> {
         self.bounds(id, slots, &mut VISITS.clone())
     }
@@ -1317,7 +1329,9 @@ impl Plan {
                     .iter()
                     .any(|token| names.contains(&&text[token.span.clone()]))
         };
+        let local = types.local_types.values();
         mentions(source)
+            || local.map(|stated| &stated.ty).any(|ty| mentions(ty))
             || payloads
                 .chain(helpers)
                 .chain(recursive)

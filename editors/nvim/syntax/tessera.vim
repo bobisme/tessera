@@ -51,6 +51,9 @@ syntax keyword tesConstructor Some None Ok Err Continue Stop
 " one-line form `f(xs) ← …` or the module form with a hanging header.
 syntax match tesDefinition /\%(^\|^pub\s\+\)\@<=\k\+\ze\s*\%((\|:\|←\|$\)/
 syntax match tesBinding /^\s\+\k\+\ze\s*←/
+" With a type: `x : Int ← 1` and `f(x: Int) → Int ← x`.
+syntax match tesBinding /^\s\+\k\+\ze\s*:[^←↦]\+←/
+syntax match tesBinding /^\s\+\k\+\ze([^←↦]*)\s*→[^←↦]\+←/
 syntax match tesAssign /←/
 " `← ?` is a hole: the implementation is missing on purpose.
 syntax match tesHole /\%(←\s*\)\@<=?\ze\s*\%(#.*\)\?$/

@@ -205,6 +205,17 @@ pub fn format_file(source: &str) -> Result<String, String> {
     }
 }
 
+/// The tree of a text, which was scanned with the types inside its bodies.
+fn tree<'a>(
+    erased: &'a std::borrow::Cow<'_, str>,
+    scanned: crate::source::Scan,
+) -> crate::syntax_tree::Tree<'a> {
+    match erased {
+        std::borrow::Cow::Borrowed(_) => crate::syntax_tree::parse_scanned(erased, scanned),
+        std::borrow::Cow::Owned(_) => crate::syntax_tree::parse(erased),
+    }
+}
+
 /// Lay out a whole file, returning an error if the rewrite cannot be verified.
 pub fn format(source: &str) -> Result<String, String> {
     let scanned = crate::source::scan(source);
@@ -212,7 +223,13 @@ pub fn format(source: &str) -> Result<String, String> {
     crate::source::split(source)?;
     let tokens = crate::syntax_tree::compound_symbols(source, scanned.tokens.clone());
     let lines = lines(source, &tokens);
-    let original = crate::syntax_tree::parse_scanned(source, scanned);
+    // The tree has no types inside bodies. `verify` compares their tokens.
+    let erased = crate::modules::local_types::erase(source);
+    if let Some(problem) = erased.problems.first() {
+        let (line, column) = (problem.line + 1, problem.column + 1);
+        return Err(format!("line {line}:{column}: {}", problem.message));
+    }
+    let original = tree(&erased.text, scanned);
     let layout = original.problems.is_empty().then(|| suite_layout(&lines));
     let out = render(source, &lines, layout.as_deref());
     let formatted_scan = crate::source::scan(&out);
@@ -221,7 +238,8 @@ pub fn format(source: &str) -> Result<String, String> {
     let formatted_tokens =
         crate::syntax_tree::compound_symbols(&out, formatted_scan.tokens.clone());
     let formatted_lines = self::lines(&out, &formatted_tokens);
-    let formatted = crate::syntax_tree::parse_scanned(&out, formatted_scan);
+    let erased = crate::modules::without_local_types(&out);
+    let formatted = tree(&erased, formatted_scan);
     verify(&original, &formatted, &lines, &formatted_lines)?;
     let formatted_layout = formatted
         .problems
@@ -419,10 +437,12 @@ fn space(
         }
         depth == 0 && pair[0].0 == ")" && pair[1].0 == ":"
     });
-    let sig = top
-        && (signature(tokens)
-            || listed_signature
-            || tokens[0].0 == "pub" && signature(&tokens[1..]));
+    let sig = if top {
+        signature(tokens) || listed_signature || tokens[0].0 == "pub" && signature(&tokens[1..])
+    } else {
+        // `x : T ← value` inside a body, unlike the field `x: value`.
+        signature(tokens) && tokens.iter().any(|(token, _)| *token == "←")
+    };
     // `f(x: Vec F32 a*b) → T`, with the types beside the names.
     let typed = top
         && match &tokens[usize::from(tokens[0].0 == "pub")..] {

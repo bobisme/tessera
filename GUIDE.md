@@ -1106,6 +1106,21 @@ main(x) : Int → Int ←
   x → twice → (n ↦ n + 1)
 ```
 
+A local value, the parameters of a lambda and a local function can state their
+types. Give all parameters of a lambda a type, or none:
+
+```tessera
+main(xs: Seq Int, limit: Int) → Int ←
+  small(x: Int) → Bool ← x < limit
+  start : Option Int ← None()
+  best ← fold((b: Option Int, x: Int) ↦ if small(x) then Some(x) else b, start, xs)
+  best → getOr(0)
+```
+
+These types are only checked. A program with them compiles to the same code as
+without, unless a value gets its type from them, as in `x : F64 ← 3`.
+[Types](TYPES.md#types-inside-a-body) has the details.
+
 Put parentheses around a parameter type that is a function. Separate its
 arguments with `×`, and write `()` if it takes none:
 

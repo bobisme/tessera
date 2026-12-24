@@ -21,6 +21,11 @@ pub fn has_interface(text: &str) -> bool {
     if super::forms::used(text) || super::constants::used(text) {
         return true;
     }
+    // Only the linker takes types out of a body.
+    let local = super::local_types::erase(text);
+    if !local.types.is_empty() || !local.problems.is_empty() {
+        return true;
+    }
     if scan
         .tokens
         .chunk_by(|a, b| a.line == b.line)
@@ -228,7 +233,10 @@ pub struct Definition {
     pub spec: Option<Fragment>,
     pub clauses: Vec<Fragment>,
     pub arrow: Fragment,
+    /// Without the types in `local_types`.
     pub body: Vec<Fragment>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub local_types: Vec<super::LocalType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub type_alias: Option<Fragment>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -752,6 +760,7 @@ fn definition(
         clauses,
         arrow,
         body,
+        local_types: vec![],
         type_alias: None,
         codec: None,
         variant: None,
@@ -786,8 +795,19 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
         definitions: vec![],
         tests: vec![],
     };
+    let erased = super::local_types::erase(text);
+    let text = &*erased.text;
     let scan = crate::source::scan(text);
     if let Some(problem) = scan.problems.first() {
+        return Err(format!(
+            "{}:{}:{}: {}",
+            file.display(),
+            problem.line + 1,
+            problem.column + 1,
+            problem.message
+        ));
+    }
+    if let Some(problem) = erased.problems.first() {
         return Err(format!(
             "{}:{}:{}: {}",
             file.display(),
@@ -966,6 +986,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                     clauses: vec![],
                     arrow: arrow.clone(),
                     body: vec![],
+                    local_types: vec![],
                     type_alias: None,
                     codec: None,
                     variant: None,
@@ -986,6 +1007,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 clauses: vec![],
                 arrow,
                 body: vec![],
+                local_types: vec![],
                 type_alias: Some(alias),
                 codec,
                 variant,
@@ -1013,12 +1035,16 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 )));
             }
         }
-        module.definitions.push(definition(
+        let mut definition = definition(
             head,
             public,
             std::mem::take(&mut docs),
             &lines[start..i],
-        )?);
+        )?;
+        let end = lines.get(i).map_or(usize::MAX, |line| line.number);
+        let own = head.number..end;
+        definition.local_types = super::local_types::within(&erased.types, own);
+        module.definitions.push(definition);
     }
     if !docs.is_empty() {
         return Err(lines

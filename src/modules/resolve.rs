@@ -85,7 +85,10 @@ fn planned_type(text: &str, declared: impl Fn(&str) -> bool) -> Option<(usize, u
         let name = word(i).unwrap();
         tokens[i].kind == source::Kind::Name
             && source::PLANNED.contains(&name)
-            && !matches!(i.checked_sub(1).and_then(word), Some("." | "Type" | "Nominal"))
+            && !matches!(
+                i.checked_sub(1).and_then(word),
+                Some("." | "Type" | "Nominal")
+            )
             && !matches!(word(i + 1), Some("(" | ":" | "."))
             && !declared(name)
     })?;
@@ -115,7 +118,7 @@ fn shadowing(symbols: &[crate::names::Symbol]) -> Vec<Warning> {
         .collect()
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 pub struct Reference {
     pub site: Fragment,
     pub target: Target,
@@ -701,6 +704,11 @@ impl Project {
                         &mut cases
                     };
                     let body = &test.body;
+                    let stated = test.local_types.iter().map(|local| &local.ty);
+                    let unknown = project.unknown_types(&project.files[&file], stated);
+                    for (path, error) in unknown {
+                        errors.name(&path, error);
+                    }
                     let mut references = project.test_references(&file, body, &mut errors);
                     match project.test_forms(&file, body, false) {
                         Ok(forms) => references.extend(forms),
@@ -1026,7 +1034,8 @@ impl Project {
                 None => return Err(errors.finish(&text)),
             },
         };
-        let (names, confusables) = crate::names::with_confusables(&production);
+        let erased = super::local_types::erase(&production).text;
+        let (names, confusables) = crate::names::with_confusables(&erased);
         let long = |problem: &&source::Problem| problem.message == crate::syntax_tree::TOO_LONG;
         for problem in names.tree.problems.iter().filter(long) {
             let (line, column) = (problem.line + 1, problem.column + 1);
@@ -1115,7 +1124,11 @@ impl Project {
                 start,
                 end: start + name.len(),
             };
-            errors.push(format!("{}: {}", location(file, &site), source::planned(name)));
+            errors.push(format!(
+                "{}: {}",
+                location(file, &site),
+                source::planned(name)
+            ));
         }
         let mut found = |found: Result<Vec<Reference>, (Fragment, String)>| match found {
             Ok(forms) => forms,
@@ -1145,11 +1158,19 @@ impl Project {
                     vec![]
                 }
             };
+            let mut unknown = self.unknown_types(&resolved, {
+                let local = def.local_types.iter().map(|local| &local.ty);
+                def.signature.iter().chain(def.type_parts()).chain(local)
+            });
             for path in crate::names::body_references(def, &names.lambdas) {
                 match self.body_reference(&resolved, def, &path) {
                     Ok(reference) => refs.extend(reference),
-                    Err(error) => errors.name(&path, error),
+                    Err(error) => unknown.push((path, error)),
                 }
+            }
+            unknown.sort_by_key(|(path, _)| (path[0].line, path[0].start));
+            for (path, error) in unknown {
+                errors.name(&path, error);
             }
             let parts = def.body.iter().chain(&def.clauses);
             refs.extend(forms.extract_if(.., |form| {
@@ -1161,7 +1182,7 @@ impl Project {
             return Err(errors.finish(&text));
         }
         if let Err(cycle) = resolved.dependency_order() {
-            self.admit_recursion(&mut resolved, &production, &cycle)?;
+            self.admit_recursion(&mut resolved, &erased, &cycle)?;
         }
         resolved.effects =
             self.infer_effects(&resolved, names.tree, resolved.dependency_order()?)?;
@@ -1180,6 +1201,29 @@ impl Project {
         Ok(())
     }
 
+    /// The names in these types that are no type. A name in lower case can be
+    /// a length of the signature.
+    fn unknown_types<'a>(
+        &self,
+        resolved: &Resolved,
+        types: impl Iterator<Item = &'a Fragment>,
+    ) -> Vec<(Vec<Fragment>, String)> {
+        types
+            .flat_map(super::aliases::type_paths)
+            .filter(|path| {
+                let name = &path[0].text;
+                name.starts_with(char::is_uppercase)
+                    && !resolved.bindings.contains_key(name)
+                    && !source::PLANNED.contains(&name.as_str())
+                    && !crate::composite::scalars::type_word(name)
+            })
+            .filter_map(|path| {
+                let error = self.resolve_reference(resolved, &path).err()?;
+                Some((path, error.into()))
+            })
+            .collect()
+    }
+
     /// The contracts of a definition, and what its header refers to.
     fn header_references(
         &self,
@@ -1196,7 +1240,8 @@ impl Project {
         } else {
             vec![]
         };
-        for alias in def.type_parts() {
+        let local = def.local_types.iter().map(|local| &local.ty);
+        for alias in def.type_parts().chain(local) {
             for path in super::aliases::type_paths(alias) {
                 if resolved.bindings.contains_key(&path[0].text)
                     && let Some(reference) = self

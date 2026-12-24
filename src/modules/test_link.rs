@@ -32,6 +32,9 @@ impl Project {
         let file = &case.file;
         let test = self.native_declaration(case);
         let (prefix, ids) = self.test_names(case, test);
+        if self.states_local_types(test, ids.keys()) {
+            return Err("types inside a body need the interpreter".into());
+        }
         let mut linked = Linked::default();
         let mut metadata = BTreeMap::new();
         for (target, id) in &ids {
@@ -221,7 +224,9 @@ impl Project {
     pub(crate) fn needs_values(&self, case: &TestCase) -> bool {
         let test = self.native_declaration(case);
         let quoted = |part: &Fragment| part.text.contains(['"', '\'']);
-        test.body.iter().any(quoted)
+        let reachable = self.test_names(case, test).1;
+        self.states_local_types(test, reachable.keys())
+            || test.body.iter().any(quoted)
             || test
                 .rows
                 .iter()
@@ -239,6 +244,20 @@ impl Project {
                         || !def.signature.is_empty()
                             && !matches!(def.vector_signature(), Ok(Some(_)))
                 })
+    }
+
+    /// Whether a type stands in a body that a test runs. Only the interpreter
+    /// checks those.
+    fn states_local_types<'a>(
+        &self,
+        test: &TestDeclaration,
+        mut targets: impl Iterator<Item = &'a Target>,
+    ) -> bool {
+        !test.local_types.is_empty()
+            || targets.any(|target| {
+                let def = self.definition(target);
+                def.is_some_and(|def| !def.local_types.is_empty())
+            })
     }
 
     fn test_names(
@@ -373,6 +392,7 @@ fn test_definition(test: &TestDeclaration) -> Definition {
         clauses: vec![],
         arrow: at("←"),
         body: vec![],
+        local_types: test.local_types.clone(),
         type_alias: None,
         codec: None,
         variant: None,

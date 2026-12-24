@@ -18,6 +18,15 @@ fn documented_examples() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tes");
     fs::write(&path, blocks.next().unwrap()).unwrap();
+    let counted = tessera::modules::Project::interface(&path)
+        .unwrap()
+        .link()
+        .unwrap()
+        .composite_program()
+        .unwrap()
+        .run_scalars(r#"[["a","b","a"]]"#, false);
+    assert_eq!(counted.unwrap().0, "⟨result: 2⟩");
+    fs::write(&path, blocks.next().unwrap()).unwrap();
     let linked = tessera::modules::Project::interface(&path)
         .unwrap()
         .link()

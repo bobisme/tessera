@@ -530,7 +530,8 @@ fn expression_at<'a>(
             .iter()
             .any(|part| part.line + 1 == line && (part.start..part.end).contains(&column))
     })?;
-    let tree = crate::syntax_tree::parse(text);
+    let erased = super::without_local_types(text);
+    let tree = crate::syntax_tree::parse(&erased);
     let byte = line_start + column;
     use crate::syntax_tree::NodeKind;
     let node = tree

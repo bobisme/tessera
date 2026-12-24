@@ -10,6 +10,9 @@ use std::{
 #[path = "sized_primitives_tests.rs"]
 mod primitives;
 
+#[path = "local_types_tests.rs"]
+mod local_types;
+
 /// The program with a sized type for each Int without bounds, and its converter
 /// for `toInt`. The names for I64 have the same lengths as those for Int, so
 /// every position stays the same.

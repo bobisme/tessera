@@ -15,6 +15,39 @@ of integers and computes a real mean. Tessera reports `n > 0`, a checked
 integer reduction and a finite division. An empty input still fails at
 runtime. The type describes a **successful** result.
 
+## Types inside a body
+
+A body can state the type of a value, of the parameters of a lambda, and of a
+local function:
+
+```tessera
+main(words: Seq String) → Int ←
+  start : Map String Int ← mapFromEntries([])
+  add(counts: Map String Int, word: String) → Map String Int ← mapInsert(word, 1, counts)
+  counts ← fold(add, start, words)
+  length(map(((_, n): (String, Int)) ↦ n, mapEntries(counts)))
+```
+
+The type is a check, as on a constant. It gives `[]`, `None()`, `mapFromEntries([])`
+and `setFromItems([])` their type, and lets a literal be an `F64`, `F32`, `I64` or `U8`. It
+converts nothing else: `m : I64 ← n` needs `toI64(n)` if `n` is an `Int`. A
+wrong type gives one message, such as `'x' is declared String, but its value
+is Int`.
+
+- Write the type on the line of the name. The value can start on the next line.
+- A lambda has a type on every parameter or on none. The type of a tuple
+  pattern comes after it.
+- A local function needs a type for each parameter and for its result. It can use
+  the names above it, and it cannot call itself.
+- A lambda or local function that is never called is checked if all its
+  parameters have a type that leaves nothing open. A function, a type with `_`
+  and a missing type leave something open.
+- A type cannot use a length or a type parameter of the signature, such as `n` in
+  `Vec Int n`. Write `Vec Int _`, or leave the type out. Programs that the
+  array evaluator runs accept `n` for a value.
+- A program that only the array evaluator can run, such as one with `transpose`,
+  cannot have a type on a tuple pattern or on the result of a local function.
+
 ## Required constant extents
 
 In a module signature, `extent(...)` computes a fixed integer dimension
