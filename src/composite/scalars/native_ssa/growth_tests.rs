@@ -823,6 +823,47 @@ main(n) : Int → Int ← fold((sum, k) ↦ sum + turn({value}, k), 0, seq.range
     copies_no_more(&program("f\"0123456789abcdef{k}\""));
 }
 
+/// Loops of a caller and of the body that it calls join as if the body were
+/// written in place, so nothing stores the sequence between them.
+#[test]
+fn shared_bodies_do_not_store_what_joined_loops_would_not() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |body: &str, turn: &str| {
+        format!(
+            "part(v, k) ←
+{body}
+turn(xs, k) : Seq Int × Int → Int ←
+{turn}
+main(n) : Int → Int ←
+  xs ← seq.range(n, n + 9)
+  fold((sum, k) ↦ sum + turn(xs, k), 0, seq.range(0, n))
+"
+        )
+    };
+    let first = format!(
+        "  b ← map(x ↦ x + 1, v)
+  t ← fold((t, x) ↦ t + x, 0, b)
+  t + {work}"
+    );
+    let last = format!("  y ← {work}\n  map(x ↦ x + y, v)");
+    let before = "  p ← part(map(x ↦ x + k, xs), k)
+  p + part(map(x ↦ x + 2, xs), k)";
+    // Every step of this one is in a loop between two of the caller.
+    let middle = format!("  map(x ↦ x + {}, v)", work.replace('k', "x"));
+    let around = "  a ← part(map(x ↦ x + 1, xs), k)
+  p ← fold((t, x) ↦ t + x, 0, a)
+  c ← part(map(x ↦ x + 2, xs), k)
+  p + fold((t, x) ↦ t + x, 0, c) + length(xs)";
+    let after = "  a ← part(xs, k)
+  p ← fold((t, x) ↦ t + x, 0, a)
+  c ← part(xs, k + 1)
+  p + fold((t, x) ↦ t + x, 0, c) + length(xs)";
+    for (body, turn) in [(&first, before), (&last, after), (&middle, around)] {
+        copies_no_more(&program(body, turn));
+    }
+}
+
 /// The caller can append to what a call returns in place, also if that is what
 /// it passed.
 #[test]

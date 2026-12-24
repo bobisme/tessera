@@ -161,6 +161,9 @@ named. To check one, turn its rule off and see it fail.
 | A result views an argument: `lent`, `roots` | the caller records whose view it is | `shared_bodies_return_views_that_cost_nothing` |
 | What follows the call: `Uses` at every point, and what `prepare` chose | each copy is compiled in its place, also inside other copies, and has to give the same code | `calls_inside_equal_bodies_can_differ` |
 | Owners from outside a loop or a condition stay: `floor`, `Join::owners` | the same: the caller applies its own to what it hands over, and the body starts with none | `shared_bodies_update_what_their_callers_would` |
+| Which loops join, and so what is stored between them: `joined_loops` | a call in a loop or a branch that would come between two loops that join is expanded. A call that runs once stores one sequence more. Loops inside the body join as they would in place | `shared_bodies_do_not_store_what_joined_loops_would_not` |
+| Whether something reads the sequence of a joined loop: `Readers` | each copy is compiled in its place. A copy whose result nothing reads is expanded | `joined_loops_around_shared_bodies_keep_the_first_failure` in `tests/shared_bodies.rs` |
+| Where a failure in a joined loop goes: `redirect` | not known in a body, so a joined loop expands every call in it | the same test |
 | Owners that the body acquired; loop state; stores into them | the same: nothing outside is asked | |
 | Declared lengths: `Operation::Checked` | the same steps; the caller compares what differs | `tests/shared_bodies.rs` |
 | A separator is a literal: `CountPieces` | not known. This costs a test for an empty separator, and no copy | |

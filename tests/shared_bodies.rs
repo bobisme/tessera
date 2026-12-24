@@ -427,6 +427,36 @@ main(xs, s) : Seq Int × String → (Int, Int, Int, String) ←
     let large = format!("[[{max}],\"s\"]");
     let cases = [("[[1,2],\"s\"]", &[][..]), (large.as_str(), &[3])];
     compare("last", &last, false, 2, &cases);
+    // Without a declared result the call ends with the loop itself, after a loop
+    // over the same items. Both calls see that something reads them later.
+    let ends = format!(
+        "total(xs, d) ←
+  y ← {}
+  fold((t, x) ↦ t + x * y, 0, xs)
+main(xs, n, m, s) : Seq Int × Int × Int × String → (Int, Int, Int, Int, String) ←
+  c ← fold((t, x) ↦ t + x, 0, xs)
+  a ← total(xs, n)
+  b ← total(xs, m)
+  (a, b, c, length(xs), s)
+",
+        work("d")
+    );
+    let large = format!("[[{max}],1,1,\"s\"]");
+    let cases = [("[[1,2],1,2,\"s\"]", &[][..]), (large.as_str(), &[3])];
+    compare("ends", &ends, false, 2, &cases);
+    // Nothing reads the first result, so its last loop has nothing to store.
+    let unused = format!(
+        "part(xs, d) ←
+  y ← {}
+  map(x ↦ x + y, map(x ↦ x * y, xs))
+main(xs, n, m, s) : Seq Int × Int × Int × String → (Int, Int, String) ←
+  a ← part(xs, n)
+  b ← part(xs, m)
+  (fold((t, x) ↦ t + x, 0, b), length(xs), s)
+",
+        work("d")
+    );
+    compare("unused", &unused, false, 1, &cases);
 }
 
 /// Programs from fixed seeds. The heap checker finds a block that is freed

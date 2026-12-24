@@ -411,16 +411,22 @@ impl<'a> Lowering<'a> {
         block: BlockId,
         range: Range<usize>,
     ) -> Result<BlockId, Error> {
+        let statements = self.statements_of(&range);
+        self.statements(builder, block, range, &statements)
+    }
+
+    /// The steps of a region that are not inside another one of them.
+    pub(super) fn statements_of(&self, range: &Range<usize>) -> Vec<usize> {
         let mut statements = Vec::new();
         let mut end = range.end;
         while end > range.start {
             let index = end - 1;
             statements.push(index);
-            if let Some(call) = self.shared_at(index, &range) {
+            if let Some(call) = self.shared_at(index, range) {
                 end = call.steps.start;
                 continue;
             }
-            end = self.closure_at(index, &range).map_or_else(
+            end = self.closure_at(index, range).map_or_else(
                 || {
                     self.plan.steps[index]
                         .op
@@ -431,7 +437,7 @@ impl<'a> Lowering<'a> {
             );
         }
         statements.reverse();
-        self.statements(builder, block, range, &statements)
+        statements
     }
 
     /// Lower statements of a region, in order.

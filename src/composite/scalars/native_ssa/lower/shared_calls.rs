@@ -269,7 +269,8 @@ impl<'a> Lowering<'a> {
         params: &[ValueId],
         end: usize,
     ) -> Result<(Interface, Vec<ValueId>), Reason> {
-        let values = self.values(end);
+        // Joined loops do not make a sequence that nothing reads.
+        let values = self.slots[end].as_deref().ok_or(Reason::Unused)?;
         let mut lanes: Vec<Lane> = Vec::new();
         let mut returned: Vec<(ValueId, ResultMode)> = Vec::new();
         for (lane, &value) in values.iter().enumerate() {

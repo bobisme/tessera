@@ -18,10 +18,14 @@ pub(in super::super) enum Reason {
     Step(&'static str),
     /// Later steps read a value inside it that is not its last one.
     Inside,
+    /// Nothing reads its result, so its code does not make it.
+    Unused,
     /// Its result views a value that ends with it.
     Escapes,
     /// It takes or returns a file, stream, task or channel.
     Resource,
+    /// One of its loops joins one of its caller.
+    Joined,
     /// Each turn of the loop that calls it does so at most once.
     Loop,
 }

@@ -15,7 +15,8 @@ use super::sequences::Extent;
 use super::{BinaryOp, Builder, Lowering, Operation, one};
 use crate::composite::scalars::{ScalarOp, flow, native_ssa::sequence::Cell, runtime::Unary};
 use crate::native_ssa::{
-    BlockId, Constant, Edge, Error, FunctionId, Math, Op, SiteId, Terminator, ValueId,
+    BlockId, Constant, Edge, Error, FunctionId, Location, Math, Op, Problem, SiteId, Terminator,
+    ValueId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -117,7 +118,7 @@ impl<'a> Lowering<'a> {
                 break;
             }
             // The last step of a called body can be a loop.
-            if self.shared_at(index, range).is_some() || self.closure_at(index, range).is_some() {
+            if self.shared_at(index, range).is_some() {
                 break;
             }
             if self.constant_int(index + 1).is_some() {
@@ -241,6 +242,29 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    /// The statements of each group in a loop or a branch, if nothing calls a
+    /// shared body. A step outside of them runs once. A call there may store a
+    /// sequence, because expanding it makes the entry larger, and LLVM then
+    /// keeps values of its hot loops in memory.
+    pub(in crate::composite::scalars::native_ssa) fn groups(&mut self) -> Vec<Vec<usize>> {
+        let blocks = self.plan.steps.iter().flat_map(|step| step.op.nested());
+        let ranges: Vec<_> = blocks.map(|block| block.steps.clone()).collect();
+        let mut found = Vec::new();
+        for range in ranges {
+            let statements = self.statements_of(&range);
+            let mut next = 0;
+            while next < statements.len() {
+                let group = self.joined_loops(&statements[next..], &range);
+                let length = group.map_or(1, |group| group.length);
+                if length > 1 {
+                    found.push(statements[next..next + length].to_vec());
+                }
+                next += length;
+            }
+        }
+        found
+    }
+
     /// Whether a step gives a value a declared type that it already has.
     fn renames(&self, index: usize) -> bool {
         let step = &self.plan.steps[index];
@@ -310,10 +334,6 @@ impl<'a> Lowering<'a> {
             if step.meter.is_some() || !step.checks.is_empty() || step.warn.is_some() {
                 return None;
             }
-            // A failure in a call would not leave for the separate loops.
-            if self.closure_at(index, &body.steps).is_some() {
-                return None;
-            }
             match step.op {
                 Operation::Sequence(sequence::Operation::CallbackInput) => continue,
                 Operation::Sequence(sequence::Operation::Index { offset, .. })
@@ -372,6 +392,15 @@ impl<'a> Lowering<'a> {
             ..
         } = group;
         let steps = self.steps;
+        // A failure in an outlined closure would not leave for the separate
+        // loops. There is none: the caller outlines closures only if the
+        // profile has no sequences (`with_sequence`), because in place their
+        // captured loans and owners are ordinary values of each loop. Loops
+        // join only over sequences.
+        if !self.calls.is_empty() {
+            let why = "a loop was joined in a program with outlined closures";
+            return Err(Location::block(block).error(Problem::Internal(why)));
+        }
         for &index in &constants {
             block = self.statements(builder, block, index..index + 1, &[index])?;
         }

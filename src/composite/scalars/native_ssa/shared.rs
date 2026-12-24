@@ -197,7 +197,11 @@ impl<'a> Context<'a> {
         }
         let start = module.functions.len();
         let policy = regions::Policy::NATIVE;
-        let selection = regions::select(self.plan, &policy, |region| self.admit(region));
+        let (none, calls) = (BTreeMap::new(), Calls::default());
+        let whole = 0..self.steps.len();
+        let groups =
+            Lowering::shared(self.plan, self.steps, self.inputs, &none, &calls, &whole).groups();
+        let selection = regions::select(self.plan, &policy, |region| self.admit(region, &groups));
         // The smallest first, so that a body can call what is inside it.
         for group in selection.groups.iter().rev() {
             let steps = |at: usize| {
@@ -340,8 +344,14 @@ impl<'a> Context<'a> {
         })
     }
 
-    fn admit(&self, region: &Region) -> Result<(), Reason> {
+    fn admit(&self, region: &Region, groups: &[Vec<usize>]) -> Result<(), Reason> {
         let steps = region.body..region.end;
+        // A call among loops that join would store the sequences between them.
+        let inside = |step: &usize| steps.contains(step);
+        let parted = |group: &Vec<usize>| group.iter().any(inside) && !group.iter().all(inside);
+        if groups.iter().any(parted) {
+            return Err(Reason::Joined);
+        }
         for index in steps.clone() {
             let step = &self.plan.steps[index];
             if let Some(effect) = step.op.effect() {

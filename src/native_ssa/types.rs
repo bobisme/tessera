@@ -562,6 +562,8 @@ pub(crate) enum Problem {
     UndeclaredFailure,
     /// A sound program that the backend does not lower.
     Unsupported(&'static str),
+    /// A mistake of the compiler, not of the program.
+    Internal(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -643,6 +645,10 @@ impl fmt::Display for Error {
             Problem::RecursiveCall => f.write_str("recursive native call cycle is unsupported"),
             Problem::UndeclaredFailure => f.write_str("failure not declared by signature"),
             Problem::Unsupported(why) => f.write_str(why),
+            Problem::Internal(why) => write!(
+                f,
+                "internal error in the Tessera compiler, not in this program: {why}; please report it"
+            ),
         }
     }
 }
