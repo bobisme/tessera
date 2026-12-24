@@ -1,16 +1,15 @@
 //! Capability-checked operations shared by the interpreter and native bindings.
 use super::{
     Capability, IoError,
-    http::{self, Destination, GetResult, HttpRequest, HttpResponse},
+    http::{self, HttpRequest},
     network::{
-        Authority, ConnectTarget, Handle, MAX_ADDRESSES, MAX_BODY_BYTES, NetworkStream,
-        NetworkTransport, ResolveTarget, Socket, SocketOwner, SocketScope, TIMEOUT, Timed,
-        byte_limit, remaining,
+        Authority, ConnectTarget, Handle, MAX_BODY_BYTES, NetworkStream, NetworkTransport,
+        ResolveTarget, Socket, SocketOwner, SocketScope, TIMEOUT, Timed, byte_limit, remaining,
     },
 };
 use std::{
     io::{self, Read, Write},
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     time::Instant,
 };
 
@@ -29,7 +28,7 @@ pub(crate) struct NetworkState<'a> {
 }
 
 impl NetworkState<'_> {
-    fn deadline(&self) -> Instant {
+    pub(super) fn deadline(&self) -> Instant {
         let local = Instant::now() + TIMEOUT;
         self.task_deadline
             .map_or(local, |deadline| local.min(deadline))
@@ -51,52 +50,7 @@ impl NetworkState<'_> {
         Ok(authority)
     }
 
-    pub(crate) fn resolve(&mut self, host: &str, port: i64) -> Result<Vec<SocketAddr>, IoError> {
-        let port = u16::try_from(port)
-            .ok()
-            .filter(|port| *port != 0)
-            .ok_or(IoError::InvalidName)?;
-        if host.len() > 253 {
-            return Err(IoError::InvalidName);
-        }
-        let host = match host.parse::<IpAddr>() {
-            Ok(ip) => ip.to_string(),
-            Err(_) => {
-                let url::Host::Domain(host) =
-                    url::Host::parse(host).map_err(|_| IoError::InvalidName)?
-                else {
-                    return Err(IoError::InvalidName);
-                };
-                host
-            }
-        };
-        self.resolve_at(ResolveTarget { host, port }, self.deadline())
-    }
-
-    fn resolve_at(
-        &mut self,
-        target: ResolveTarget,
-        deadline: Instant,
-    ) -> Result<Vec<SocketAddr>, IoError> {
-        if !(self.allowed)(Capability::NetResolve, NetworkGrant::Resolve(&target)) {
-            return Err(IoError::Denied);
-        }
-        let mut output = [SocketAddr::from(([0, 0, 0, 0], 0)); MAX_ADDRESSES];
-        let count = self
-            .transport
-            .resolve(&target, &mut output, remaining(deadline)?)?;
-        remaining(deadline)?;
-        let output = output.get(..count).ok_or(IoError::LimitExceeded)?;
-        if output.iter().any(|address| address.port() != target.port) {
-            return Err(IoError::Denied);
-        }
-        if output.is_empty() {
-            return Err(IoError::NotFound);
-        }
-        Ok(output.to_vec())
-    }
-
-    fn dial(
+    pub(super) fn dial(
         &mut self,
         target: &ConnectTarget,
         deadline: Instant,
@@ -208,48 +162,6 @@ impl NetworkState<'_> {
         self.require_authority(handle)?;
         self.sockets.remove(handle, &self.owner.path)?;
         Ok(())
-    }
-
-    pub(crate) fn get(&mut self, url: &str, limit: i64) -> Result<HttpResponse, IoError> {
-        let limit = byte_limit(limit)?;
-        let deadline = self.deadline();
-        let mut destination = Destination::parse(url, None)?;
-        for hop in 0..=http::MAX_REDIRECTS {
-            let endpoints = match destination.host.parse::<IpAddr>() {
-                Ok(ip) => vec![SocketAddr::from((ip, destination.port))],
-                Err(_) => self.resolve_at(
-                    ResolveTarget {
-                        host: destination.host.clone(),
-                        port: destination.port,
-                    },
-                    deadline,
-                )?,
-            };
-            // Choose the first address authorized by every participant.
-            // Nothing after dial (including partial I/O) retries the request.
-            let target = endpoints
-                .into_iter()
-                .map(|endpoint| ConnectTarget {
-                    endpoint,
-                    host: destination.host.clone(),
-                    scheme: destination.scheme,
-                })
-                .find(|target| {
-                    (self.allowed)(Capability::NetConnect, NetworkGrant::Connect(target))
-                })
-                .ok_or(IoError::Denied)?;
-            let mut stream = self.dial(&target, deadline)?;
-            match http::get(stream.as_mut(), &destination, limit, deadline)? {
-                GetResult::Response(response) => return Ok(response),
-                GetResult::Redirect(location) => {
-                    if hop == http::MAX_REDIRECTS {
-                        return Err(IoError::LimitExceeded);
-                    }
-                    destination = Destination::parse(&location, Some(&destination.url))?;
-                }
-            }
-        }
-        unreachable!("the final hop cannot continue")
     }
 
     pub(crate) fn receive(

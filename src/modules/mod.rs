@@ -78,6 +78,7 @@ macro_rules! network_provider_contract {
     };
 }
 mod network;
+mod network_client;
 // Built programs include this file.
 #[cfg(test)]
 mod network_grants;

@@ -1,152 +1,25 @@
-//! One HTTP/1.x exchange per connection, framed by ureq-proto.
+//! The server's side of one HTTP/1.x exchange per connection, and what both
+//! sides share. Framed by ureq-proto.
 use super::{
     IoError,
-    network::{MAX_BODY_BYTES, NetworkScheme, NetworkStream, Timed},
+    network::{MAX_BODY_BYTES, NetworkStream, Timed},
 };
 use std::{
     io::{self, Read, Write},
     time::Instant,
 };
 use ureq_proto::{
-    BodyMode, client,
-    http::{HeaderMap, Method, Request, Response, StatusCode, header},
+    BodyMode,
+    http::{HeaderMap, Method, Response, StatusCode, header},
     server,
 };
-use url::Url;
 
-const HEAD_BYTES: usize = 8 * 1024;
+pub(super) const HEAD_BYTES: usize = 8 * 1024;
 const BODY_OVERHEAD: usize = 64 * 1024;
-const URL_BYTES: usize = 4096;
-pub(crate) const MAX_REDIRECTS: usize = 4;
-
-pub(crate) struct Destination {
-    pub url: Url,
-    pub scheme: NetworkScheme,
-    pub host: String,
-    pub port: u16,
-}
-
-impl Destination {
-    pub fn parse(input: &str, base: Option<&Url>) -> Result<Self, IoError> {
-        if input.len() > URL_BYTES {
-            return Err(IoError::LimitExceeded);
-        }
-        let mut url = match base {
-            Some(base) => base.join(input),
-            None => Url::parse(input),
-        }
-        .map_err(|_| IoError::InvalidName)?;
-        let scheme = match url.scheme() {
-            "http" => NetworkScheme::Http,
-            "https" => NetworkScheme::Https,
-            _ => return Err(IoError::Denied),
-        };
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err(IoError::InvalidName);
-        }
-        url.set_fragment(None);
-        if url.as_str().len() > URL_BYTES {
-            return Err(IoError::LimitExceeded);
-        }
-        let host = match url.host().ok_or(IoError::InvalidName)? {
-            url::Host::Domain(host) => host.to_owned(),
-            url::Host::Ipv4(address) => address.to_string(),
-            url::Host::Ipv6(address) => address.to_string(),
-        };
-        let port = url
-            .port_or_known_default()
-            .filter(|port| *port != 0)
-            .ok_or(IoError::InvalidName)?;
-        Ok(Self {
-            url,
-            scheme,
-            host,
-            port,
-        })
-    }
-}
-
 pub(crate) struct HttpRequest {
     pub method: String,
     pub target: String,
     pub body: Vec<u8>,
-}
-
-pub(crate) struct HttpResponse {
-    pub status: u16,
-    pub body: Vec<u8>,
-}
-
-pub(crate) enum GetResult {
-    Response(HttpResponse),
-    Redirect(String),
-}
-
-pub(crate) fn get(
-    stream: &mut dyn NetworkStream,
-    destination: &Destination,
-    limit: usize,
-    deadline: Instant,
-) -> Result<GetResult, IoError> {
-    let request = Request::get(destination.url.as_str())
-        .header(header::CONNECTION, "close")
-        .body(())
-        .map_err(protocol)?;
-    let mut call = client::Call::new(request).map_err(protocol)?.proceed();
-    let mut output = [0; HEAD_BYTES];
-    let mut stream = Timed(stream, deadline);
-    while !call.can_proceed() {
-        let count = call.write(&mut output).map_err(protocol)?;
-        if count == 0 {
-            return Err(IoError::LimitExceeded);
-        }
-        stream.write_all(&output[..count])?;
-    }
-    stream.flush()?;
-
-    let Some(client::SendRequestResult::RecvResponse(mut call)) =
-        call.proceed().map_err(protocol)?
-    else {
-        return Err(IoError::Protocol);
-    };
-    let mut input = Input::default();
-    let response = input.head(&mut stream, |bytes| call.try_response(bytes, false))?;
-    let status = response.status();
-    if status.is_informational() || status.as_u16() > 599 {
-        return Err(IoError::Protocol);
-    }
-    check_framing(response.headers())?;
-    if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
-        let mut locations = response.headers().get_all(header::LOCATION).iter();
-        if let Some(location) = locations.next() {
-            let location = location.to_str().map_err(protocol)?;
-            if locations.next().is_some() || location.is_empty() {
-                return Err(IoError::Protocol);
-            }
-            if location.len() > URL_BYTES {
-                return Err(IoError::LimitExceeded);
-            }
-            return Ok(GetResult::Redirect(location.to_owned()));
-        }
-    }
-    let body = match call.proceed().ok_or(IoError::Protocol)? {
-        client::RecvResponseResult::RecvBody(mut call) => {
-            let mode = call.body_mode();
-            input.body(&mut stream, mode, limit, |bytes, output| {
-                let (used, produced) = call.read(bytes, output)?;
-                Ok((
-                    used,
-                    produced,
-                    call.can_proceed() && mode != BodyMode::CloseDelimited,
-                ))
-            })?
-        }
-        _ => Vec::new(),
-    };
-    Ok(GetResult::Response(HttpResponse {
-        status: status.as_u16(),
-        body,
-    }))
 }
 
 pub(crate) struct PendingReply {
@@ -255,11 +128,11 @@ impl PendingReply {
     }
 }
 
-fn protocol(_: impl std::fmt::Display) -> IoError {
+pub(super) fn protocol(_: impl std::fmt::Display) -> IoError {
     IoError::Protocol
 }
 
-fn check_framing(headers: &HeaderMap) -> Result<(), IoError> {
+pub(super) fn check_framing(headers: &HeaderMap) -> Result<(), IoError> {
     let length = headers.get_all(header::CONTENT_LENGTH).iter().count();
     let mut coding = headers.get_all(header::TRANSFER_ENCODING).iter();
     if length > 1
@@ -274,7 +147,7 @@ fn check_framing(headers: &HeaderMap) -> Result<(), IoError> {
     Ok(())
 }
 
-struct Input {
+pub(super) struct Input {
     bytes: [u8; HEAD_BYTES],
     length: usize,
 }
@@ -310,7 +183,7 @@ impl Input {
         Ok(count != 0)
     }
 
-    fn head<T>(
+    pub(super) fn head<T>(
         &mut self,
         stream: &mut impl Read,
         mut parse: impl FnMut(&[u8]) -> Result<(usize, Option<T>), ureq_proto::Error>,
@@ -328,7 +201,7 @@ impl Input {
         }
     }
 
-    fn body(
+    pub(super) fn body(
         &mut self,
         stream: &mut impl Read,
         mode: BodyMode,
