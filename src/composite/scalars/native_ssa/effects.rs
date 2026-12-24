@@ -522,10 +522,10 @@ impl OrderedPlan<'_> {
 }
 
 /// Every approved helper of an entry with effects.
-fn admitted_helpers(
-    module: Verified<'_>,
+fn admitted_helpers<'a>(
+    module: Verified<'a>,
     include: impl Fn(&str) -> bool,
-) -> Vec<(&'static str, &'static Signature)> {
+) -> Vec<(&'a str, &'a Signature)> {
     static SPECS: std::sync::LazyLock<[(&str, Signature, Contract); Helper::ALL.len()]> =
         std::sync::LazyLock::new(|| Helper::ALL.map(Helper::spec));
     let mut admitted = crate::native_ssa::launcher::flat::admitted(module);
@@ -541,11 +541,11 @@ fn admitted_helpers(
 }
 
 #[cfg(test)]
-pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
+pub(crate) fn admitted<'a>(module: Verified<'a>) -> Vec<(&'a str, &'a Signature)> {
     admitted_helpers(module, |_| true)
 }
 
 /// The transports exported by the packaged provider launcher.
-pub(crate) fn admitted_standalone(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
+pub(crate) fn admitted_standalone<'a>(module: Verified<'a>) -> Vec<(&'a str, &'a Signature)> {
     admitted_helpers(module, |name| name != "nc_effect_two_texts_v1")
 }

@@ -73,13 +73,15 @@ pub(crate) fn emit(
                 && !name.starts_with(FUNCTION_PREFIX)
                 && admitted.contains(&(name.as_str(), &function.signature))
             {
-                Ok(name.clone())
+                Ok(rows::symbol(name).to_owned())
             } else {
                 Err(InvalidExternalSymbol(name.clone()))
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut texts = Vec::new();
+    // Names that spell different keys share a symbol.
+    let mut declared = std::collections::BTreeSet::new();
     for (function, symbol) in module.functions.iter().zip(&symbols) {
         if let Some(body) = &function.body {
             writeln!(
@@ -97,7 +99,7 @@ pub(crate) fn emit(
             }
             .emit();
             ir.push_str("}\n");
-        } else {
+        } else if declared.insert(symbol) {
             lanes::declare(&mut ir, symbol);
         }
     }

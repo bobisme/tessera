@@ -25,6 +25,28 @@ pub(super) struct Item {
     /// an entry of the module's descriptor.
     pub(super) small: Option<i64>,
     pub(super) shape: Shape,
+    /// How many of its lanes, from the first, are the key of a table. One for
+    /// a sequence, which has the rows of a table with a key of one lane.
+    key: usize,
+}
+
+impl Item {
+    /// What a descriptor says about these rows, and the names of the helpers
+    /// that take their key. `child` finds the rows of nested collections.
+    fn row(&self, child: impl Fn(usize) -> Option<descriptor::Child>) -> Option<descriptor::Row> {
+        let mut lanes = Vec::new();
+        self.shape
+            .lanes(&mut |ty, kind| lanes.push(lane(ty, kind, &child)));
+        Some(descriptor::Row {
+            lanes: lanes.into_iter().collect::<Option<_>>()?,
+            key: self.key,
+        })
+    }
+
+    /// The lanes of the key, spelled.
+    fn spelled(&self) -> Option<String> {
+        descriptor::spell(&self.row(|_| Some(descriptor::Child::Small(0)))?)
+    }
 }
 
 enum Slot {
@@ -37,7 +59,8 @@ enum Slot {
 pub(super) struct Layouts<'a> {
     types: &'a LinkedTypes,
     leaves: Leaves,
-    items: RefCell<Vec<(Kind, Slot)>>,
+    /// By element and the lanes of its key.
+    items: RefCell<Vec<((Kind, usize), Slot)>>,
     /// The readers of each slot, which decide how a nested value is stored.
     pub(super) readers: Readers,
 }
@@ -107,17 +130,62 @@ impl<'a> Layouts<'a> {
         if small.is_none() && !self.values() {
             return Err(super::COLLECTIONS);
         }
-        let element = match kind {
-            Kind::Seq(item) => canonical(item),
-            Kind::Dense(item, shape) if shape.len() == 1 => canonical(item),
-            Kind::Set(key) => canonical(table_key(key)?),
+        let (element, key) = match kind {
+            Kind::Seq(item) => (canonical(item), 1),
+            Kind::Dense(item, shape) if shape.len() == 1 => (canonical(item), 1),
+            Kind::Set(key) => (canonical(key), self.key_lanes(key)?),
             Kind::Map(key, value) => {
-                table_key(key)?;
-                Kind::Tuple([canonical(key), canonical(value)].into())
+                let lanes = self.key_lanes(key)?;
+                (
+                    Kind::Tuple([canonical(key), canonical(value)].into()),
+                    lanes,
+                )
             }
             _ => return Err(super::COLLECTIONS),
         };
-        self.layout(element, small)
+        self.layout((element, key), small)
+    }
+
+    /// How many lanes a table key of this kind has.
+    pub(super) fn key_lanes(&self, kind: &Kind) -> Result<usize, &'static str> {
+        const KEYS: &str = "native tables cannot look up keys of this type";
+        if matches!(kind, Kind::Rune | Kind::String) || kind.unbounded() {
+            return Ok(1);
+        }
+        if !self.values() {
+            return Err(super::COLLECTIONS);
+        }
+        let item = Item {
+            small: None,
+            shape: self.shape(&canonical(kind))?,
+            key: 0,
+        };
+        let item = Item {
+            key: item.shape.width(),
+            ..item
+        };
+        item.spelled().map(|_| item.key).ok_or(KEYS)
+    }
+
+    /// [`Self::composite`] for a key of this kind.
+    pub(super) fn composite_key(&self, kind: &Kind) -> Result<Option<String>, &'static str> {
+        let id = match kind {
+            // These have tables outside the general value profile too.
+            kind if matches!(kind, Kind::Rune | Kind::String) || kind.unbounded() => {
+                return Ok(None);
+            }
+            kind => self.rows(&Kind::Set(kind.clone().into()))?,
+        };
+        Ok(self.composite(id))
+    }
+
+    /// The lanes of a table's key as the names of helpers spell them, unless it
+    /// is one word or String.
+    pub(super) fn composite(&self, id: usize) -> Option<String> {
+        let Slot::Known(item) = &self.items.borrow()[id].1 else {
+            return None;
+        };
+        composite(item)
     }
 
     /// The layout of the row that carries these values, side by side, from one
@@ -128,15 +196,15 @@ impl<'a> Layouts<'a> {
         if small.is_none() && !self.values() {
             return Err(super::COLLECTIONS);
         }
-        self.layout(canonical(&row), small)
+        self.layout((canonical(&row), 1), small)
     }
 
-    fn layout(&self, element: Kind, small: Option<i64>) -> Result<usize, &'static str> {
+    fn layout(&self, element: (Kind, usize), small: Option<i64>) -> Result<usize, &'static str> {
         let known = self
             .items
             .borrow()
             .iter()
-            .position(|(kind, _)| *kind == element);
+            .position(|(known, _)| *known == element);
         if let Some(id) = known {
             return match &self.items.borrow()[id].1 {
                 Slot::Refused(why) => Err(why),
@@ -146,11 +214,13 @@ impl<'a> Layouts<'a> {
         let id = self.items.borrow().len();
         let open = (element.clone(), Slot::Open);
         self.items.borrow_mut().push(open);
-        let shape = self.shape(&element).and_then(storable);
+        let (kind, key) = element;
+        let shape = self.shape(&kind).and_then(storable);
         let slot = match &shape {
             Ok(shape) => Slot::Known(Item {
                 small,
                 shape: shape.clone(),
+                key,
             }),
             Err(why) => Slot::Refused(why),
         };
@@ -191,16 +261,15 @@ impl<'a> Layouts<'a> {
                 described.push(id);
             }
         }
-        let lanes: Vec<Vec<_>> = described
+        let child = |id: usize| match (items[id].as_ref()?.small, entries[id]) {
+            (Some(small), _) => Some(descriptor::Child::Small(small as usize)),
+            (None, entry) => entry.map(descriptor::Child::Entry),
+        };
+        let rows: Vec<_> = described
             .iter()
-            .map(|&id| {
-                let mut lanes = Vec::new();
-                let shape = &items[id].as_ref().expect("described layout").shape;
-                shape.lanes(&mut |ty, kind| lanes.push(lane(ty, kind, &items, &entries)));
-                lanes.into_iter().collect::<Option<_>>()
-            })
+            .map(|&id| items[id].as_ref().expect("described layout").row(child))
             .collect::<Option<_>>()?;
-        let (text, offsets) = descriptor::encode(&lanes)?;
+        let (text, offsets) = descriptor::encode(&rows)?;
         Some(Table {
             schemas: items
                 .iter()
@@ -233,18 +302,11 @@ fn storable(shape: Shape) -> Result<Shape, &'static str> {
 fn lane(
     ty: Type,
     lane: Lane,
-    items: &[Option<Item>],
-    entries: &[Option<usize>],
+    child: impl Fn(usize) -> Option<descriptor::Child>,
 ) -> Option<descriptor::Lane> {
     use descriptor::Lane as Stored;
     Some(match (ty, lane) {
-        (_, Lane::Rows { table, item: id }) => {
-            let child = match (items[id].as_ref()?.small, entries[id]) {
-                (Some(small), _) => descriptor::Child::Small(small as usize),
-                (None, entry) => descriptor::Child::Entry(entry?),
-            };
-            Stored::Rows(table, child)
-        }
+        (_, Lane::Rows { table, item }) => Stored::Rows(table, child(item)?),
         (_, Lane::Error) => Stored::Error,
         (Type::TEXT, _) => Stored::Text,
         (Type::BYTES, _) => Stored::Bytes,
@@ -278,22 +340,24 @@ impl Table {
         matches!(self.schemas[id], Schema::Small(_))
     }
 
+    /// How many lanes of a row are the key of its table.
+    pub(super) fn key(&self, id: usize) -> usize {
+        self.items[id].as_ref().expect("admitted layout").key
+    }
+
+    /// Whether the key is anything but one word or String.
+    pub(super) fn is_composite(&self, id: usize) -> bool {
+        composite(self.items[id].as_ref().expect("admitted layout")).is_some()
+    }
+
     pub(super) fn schema(&self, id: usize) -> Schema {
         self.schemas[id]
     }
 }
 
-fn table_key(kind: &Kind) -> Result<&Kind, &'static str> {
-    if matches!(kind, Kind::Rune | Kind::String) || kind.unbounded() {
-        Ok(kind)
-    } else {
-        Err("native tables need Int, Rune or String keys")
-    }
-}
-
-/// Whether the runtime can look up keys of this kind.
-pub(super) fn is_key(kind: &Kind) -> bool {
-    table_key(&canonical(kind)).is_ok()
+fn composite(item: &Item) -> Option<String> {
+    let key = item.spelled()?;
+    (!matches!(&*key, "w" | "t")).then_some(key)
 }
 
 /// Forget what does not change the storage of an element: the bounds of an

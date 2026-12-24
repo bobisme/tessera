@@ -318,8 +318,8 @@ also adds the extent-mismatch diagnostic and the text helpers for trimming,
 splitting and interpolation.
 
 The `flat-nested` feature adds collections with elements of any layout above.
-Tag 29 holds a sequence (0) or map (1) and the layout of its element, which
-for a map is the pair of key and value. Tag 30 names an enclosing variant by
+Tag 29 holds a sequence (0), a map (1) or, with `composite-keys`, a set (2),
+and the layout of its element, which for a map is the pair of key and value. Tag 30 names an enclosing variant by
 its distance, and is valid only if a collection lies between. Tag 31 is
 `Seq Bool`. Each collection is one lane, a `buffer<rows>` block whose schema
 is the address of a descriptor (`rows_v1.rs`). The launcher writes the
@@ -341,7 +341,7 @@ so only `nc_bytes_release_v1` may free one.
 The `bytes-rows` feature adds lane kind 10 to the descriptors of rows: Bytes in
 a collection. The lane is stored as a String is, an offset and a length in the
 arena, but no helper may read it as text, because it need not be UTF-8. It has
-equality and no order, and it is not a table key. `nc_effect_chunks_v1`, which
+equality and no order. `nc_effect_chunks_v1`, which
 returns the `Seq U8s` of `takeUpTo`, belongs to the same feature.
 
 The `text-tokens` feature adds `nc_rows_join_v1`, which joins strings,
@@ -406,6 +406,17 @@ text, as for `value-text`.
 - The reader is recursive, up to the 127 levels that a document may have. The
   deepest one takes about 25 KB more stack than a flat one in the packaged
   launcher, so it fits in the stack of a task.
+
+The `composite-keys` feature adds tables whose key is not one Int, Rune or
+String. In the descriptor of a row, bit 16 beside the kind of a lane says that
+the next lane belongs to the key too. `nc_rows_find_key_v1`,
+`nc_rows_place_key_v1` and `nc_rows_remove_key_v1` take a table, the descriptor
+and entry of its layout, and the lanes of a key as the last arguments.
+`nc_rows_index_v1`, `nc_rows_count_v1` and `nc_rows_items_v1` build a table from
+entries, the frequencies of items, and the sequence of a table's rows; the
+layout they take is that of the result. `nc_rows_distinct_v1` keeps the first of
+each item. Those with `span` in their name take bare words. In the last argument
+of a join, the bits after the first hold the number of lanes of such a key.
 
 The `flat-moves` feature adds `nc_rows_swap_v1` and `nc_rows_swap_span_v1`,
 which exchange an owned collection with the one in a lane of a block. They

@@ -1,10 +1,12 @@
 //! Exact private runtime declarations for `buffer<rows>`, the single owner of
 //! a table or a sequence with String or Rune fields: its rows, text and index.
 use super::{
-    Effect, FunctionId, Module, Signature, Type, Verified,
+    Constant, Effect, FunctionId, Module, Op, Signature, Type, ValueId, Verified,
+    launcher::flat::descriptor,
     storage::{Contract, Contracts, Owner, Param, ResultMode},
     text::OWNED_TEXT,
 };
+use std::collections::BTreeMap;
 
 pub(crate) const OWNED: ResultMode = ResultMode::Allocate {
     owner: Owner::Unique,
@@ -112,10 +114,22 @@ pub(crate) enum Helper {
     SchemaRead,
     /// The lanes of a Result with the document of a record.
     SchemaPrint,
+    /// Tables with any key, from entries that may have another layout. The
+    /// second takes bare words, as below.
+    Index,
+    IndexSpan,
+    /// How often each item occurs.
+    Count,
+    CountSpan,
+    /// The first of each item, in order.
+    Distinct,
+    DistinctSpan,
+    /// The rows of a table as a sequence, whose layout has no key.
+    Items,
 }
 
 impl Helper {
-    const ALL: [Self; 73] = [
+    const ALL: [Self; 80] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -189,6 +203,13 @@ impl Helper {
         Self::Show,
         Self::SchemaRead,
         Self::SchemaPrint,
+        Self::Index,
+        Self::IndexSpan,
+        Self::Count,
+        Self::CountSpan,
+        Self::Distinct,
+        Self::DistinctSpan,
+        Self::Items,
     ];
 
     /// Helpers with a `LaneAccess` end with the words of a row and the first
@@ -529,6 +550,43 @@ impl Helper {
                 &[(Type::TEXT, OWNED_TEXT), (Type::TEXT, OWNED_TEXT), NUMBER],
                 BUILD,
             ),
+            Self::Index => (
+                "nc_rows_index_v1",
+                &[LOAN, TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::IndexSpan => (
+                "nc_rows_index_span_v1",
+                &[SPAN, TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::Count => (
+                "nc_rows_count_v1",
+                &[LOAN, TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::CountSpan => (
+                "nc_rows_count_span_v1",
+                &[SPAN, TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::Distinct => ("nc_rows_distinct_v1", &[LOAN], &[OWNER, FLAG], BUILD),
+            Self::DistinctSpan => (
+                "nc_rows_distinct_span_v1",
+                &[SPAN, INT],
+                &[WORDS, FLAG],
+                BUILD,
+            ),
+            Self::Items => (
+                "nc_rows_items_v1",
+                &[LOAN, TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
             Self::Sorted => (
                 "nc_rows_sorted_v1",
                 &[LOAN],
@@ -567,6 +625,176 @@ impl Helper {
         contracts.insert(id, contract);
         Ok(id)
     }
+}
+
+/// A helper that takes a key as its lanes. A module declares one function for
+/// each kind of key, whose name spells the lanes: `nc_rows_find_key_tw_v1`
+/// takes a text and a word. The runtime has one function for all of them, which
+/// reads as many words as the key of the table's layout has. So every call also
+/// passes that layout, and [`admitted`] compares the two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keyed {
+    Find,
+    Place,
+    Remove,
+}
+
+/// The arguments of a [`Keyed`] helper that are the layout of its table.
+const LAYOUT: [usize; 2] = [1, 2];
+
+impl Keyed {
+    const ALL: [Self; 3] = [Self::Find, Self::Place, Self::Remove];
+
+    fn stem(self) -> &'static str {
+        match self {
+            Self::Find => "nc_rows_find_key",
+            Self::Place => "nc_rows_place_key",
+            Self::Remove => "nc_rows_remove_key",
+        }
+    }
+
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Find => "nc_rows_find_key_v1",
+            Self::Place => "nc_rows_place_key_v1",
+            Self::Remove => "nc_rows_remove_key_v1",
+        }
+    }
+
+    /// The helper with this name, and the lanes that it spells.
+    fn parse(name: &str) -> Option<(Self, &str)> {
+        Self::ALL.into_iter().find_map(|helper| {
+            let key = name.strip_prefix(helper.stem())?.strip_prefix('_')?;
+            Some((helper, key.strip_suffix("_v1")?))
+        })
+    }
+
+    /// `None` if no table can have such a key.
+    fn spec(self, key: &str) -> Option<(Signature, Contract)> {
+        let mut params = vec![
+            match self {
+                Self::Find => (Type::ROWS, Param::Read),
+                Self::Place | Self::Remove => (Type::ROWS, Param::Take(Owner::Unique)),
+            },
+            (Type::TEXT, Param::Read),
+            (Type::I64, Param::Scalar),
+        ];
+        let mut words = 0;
+        for letter in key.chars() {
+            let lane = match letter {
+                'w' => (Type::I64, Param::Scalar),
+                't' => (Type::TEXT, Param::Read),
+                'b' => (Type::BYTES, Param::Read),
+                's' => (super::sequence::BUFFER, Param::Read),
+                'r' => (Type::ROWS, Param::Read),
+                _ => return None,
+            };
+            words += if letter == 'w' { 1 } else { 2 };
+            params.push(lane);
+        }
+        if key.is_empty() || !descriptor::fits(words) {
+            return None;
+        }
+        let number = (Type::I64, ResultMode::Scalar);
+        let flag = (Type::BOOL, ResultMode::Scalar);
+        let owner = (Type::ROWS, OWNED);
+        let (results, effects) = match self {
+            Self::Find => (vec![number, flag], vec![Effect::ReadMemory]),
+            Self::Place => (vec![owner, number, flag], WRITES.to_vec()),
+            Self::Remove => (vec![owner, flag], WRITES.to_vec()),
+        };
+        let signature = Signature {
+            params: params.iter().map(|param| param.0).collect(),
+            results: results.iter().map(|result| result.0).collect(),
+            effects: effects.into_iter().collect(),
+            can_fail: false,
+        };
+        let contract = Contract {
+            params: params.into_iter().map(|param| param.1).collect(),
+            results: results.into_iter().map(|result| result.1).collect(),
+        };
+        Some((signature, contract))
+    }
+
+    /// Declare this helper for a key that `descriptor::spell` gave.
+    pub(crate) fn declare(
+        self,
+        key: &str,
+        module: &mut Module,
+        contracts: &mut Contracts,
+    ) -> Result<FunctionId, super::Error> {
+        let name = format!("{}_{key}_v1", self.stem());
+        if let Some(index) = module.functions.iter().position(|f| f.name == name) {
+            return Ok(FunctionId(index));
+        }
+        let (signature, contract) = self.spec(key).expect("a key that a table can have");
+        let id = module.declare(name, signature)?;
+        contracts.insert(id, contract);
+        Ok(id)
+    }
+
+    /// The declarations of these helpers with exact signatures, of which every
+    /// call passes the constant layout of a table with exactly the key that the
+    /// name spells.
+    fn admitted(module: Verified<'_>) -> Vec<FunctionId> {
+        let mut keys = BTreeMap::new();
+        for (id, function) in module.functions.iter().enumerate() {
+            if function.body.is_none()
+                && let Some((helper, key)) = Self::parse(&function.name)
+                && let Some((signature, _)) = helper.spec(key)
+                && signature == function.signature
+            {
+                keys.insert(FunctionId(id), key);
+            }
+        }
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        // The verifier refuses any other way to call a function without a body.
+        for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
+            let constants = constants(body);
+            for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
+                if let Op::Call(callee, args) = &instruction.op
+                    && let Some(key) = keys.get(callee)
+                {
+                    let layout = LAYOUT.map(|at| constants.get(&args[at]).copied());
+                    if layout_key(layout).as_deref() != Some(*key) {
+                        keys.remove(callee);
+                    }
+                }
+            }
+        }
+        keys.into_keys().collect()
+    }
+}
+
+/// The loans of the [`Keyed`] helper with this name.
+pub(crate) fn keyed_contract(name: &str) -> Option<Contract> {
+    let (helper, key) = Keyed::parse(name)?;
+    helper.spec(key).map(|(_, contract)| contract)
+}
+
+const WRITES: &[Effect] = &[Effect::ReadMemory, Effect::WriteMemory, Effect::Host];
+
+/// The constants of a body, which a call names as its arguments.
+fn constants(body: &super::Body) -> BTreeMap<ValueId, &Op> {
+    let instructions = body.blocks.iter().flat_map(|block| &block.instructions);
+    let constant = |op: &Op| matches!(op, Op::Text(_) | Op::Const(_));
+    let constants = instructions.filter(|i| constant(&i.op));
+    constants.map(|i| (i.results[0], &i.op)).collect()
+}
+
+/// The key of a constant layout, from its descriptor and entry.
+fn layout_key(layout: [Option<&Op>; 2]) -> Option<String> {
+    let [Some(Op::Text(text)), Some(Op::Const(Constant::I64(entry)))] = layout else {
+        return None;
+    };
+    descriptor::key(text, usize::try_from(*entry).ok()?)
+}
+
+/// The function of the runtime that a declaration names.
+pub(crate) fn symbol(name: &str) -> &str {
+    Keyed::parse(name).map_or(name, |(helper, _)| helper.symbol())
 }
 
 /// What a helper does that a backend expands in place of the call, because
@@ -612,8 +840,14 @@ pub(crate) fn releases_buffer(name: &str) -> bool {
     .contains(&name)
 }
 
-/// Admit exact signatures from the fixed runtime registry.
-pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
+/// Admit exact signatures from the fixed runtime registry, and [`Keyed`]
+/// helpers.
+pub(crate) fn admitted<'a>(module: Verified<'a>) -> Vec<(&'a str, &'a Signature)> {
+    // The module lives longer than this handle of it.
+    let functions = &module.module().functions;
+    let keyed = Keyed::admitted(module)
+        .into_iter()
+        .map(|id| (functions[id.0].name.as_str(), &functions[id.0].signature));
     static SPECS: std::sync::LazyLock<[(&str, Signature, Contract); Helper::ALL.len()]> =
         std::sync::LazyLock::new(|| Helper::ALL.map(Helper::spec));
     SPECS
@@ -625,7 +859,55 @@ pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Sign
                 .any(|f| f.body.is_none() && f.name == *name && f.signature == *signature)
                 .then_some((*name, signature))
         })
+        .chain(keyed)
         .collect()
+}
+
+/// Whether the module needs keys that packages without `composite-keys` cannot
+/// look up.
+pub(crate) fn uses_composite_keys(module: Verified<'_>) -> bool {
+    let names = [
+        Helper::Index,
+        Helper::IndexSpan,
+        Helper::Count,
+        Helper::CountSpan,
+        Helper::Distinct,
+        Helper::DistinctSpan,
+        Helper::Items,
+    ]
+    .map(|helper| helper.spec().0);
+    let groups = [Helper::Group, Helper::GroupInts].map(|h| h.spec().0);
+    let joins = [
+        Helper::Match,
+        Helper::MatchLeftInts,
+        Helper::MatchRightInts,
+        Helper::MatchInts,
+    ]
+    .map(|helper| helper.spec().0);
+    module
+        .functions
+        .iter()
+        .filter_map(|f| f.body.as_ref())
+        .any(|body| {
+            let constants = constants(body);
+            let mut instructions = body.blocks.iter().flat_map(|block| &block.instructions);
+            instructions.any(|instruction| {
+                let Op::Call(callee, args) = &instruction.op else {
+                    return false;
+                };
+                let name = module.functions[callee.0].name.as_str();
+                let argument = |at: usize| constants.get(&args[at]).copied();
+                if groups.contains(&name) {
+                    let key = layout_key(LAYOUT.map(argument));
+                    return !matches!(key.as_deref(), Some("w" | "t"));
+                }
+                if joins.contains(&name) {
+                    let options = argument(args.len() - 1);
+                    return !matches!(options, Some(Op::Const(Constant::I64(0 | 1))));
+                }
+                Keyed::parse(name).is_some() || names.contains(&name)
+            })
+        })
 }
 
 /// Whether the module calls a helper that packages without `flat-values` lack.
@@ -754,3 +1036,6 @@ fn calls(module: Verified<'_>, names: &[&str]) -> bool {
         })
     })
 }
+
+#[cfg(all(test, feature = "native-cranelift"))]
+mod tests;

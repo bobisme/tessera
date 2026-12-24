@@ -10,7 +10,7 @@ use crate::composite::scalars::native_ssa::{
     uses::Uses,
     values::Concat,
 };
-use crate::composite::scalars::patterns::SumCase;
+use crate::composite::scalars::{Kind, patterns::SumCase};
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, FunctionId, Metadata, Op, SiteId, Terminator, Type,
     ValueId, storage::Contracts,
@@ -238,13 +238,17 @@ impl<'a> Lowering<'a> {
             }
             Operation::Change {
                 callee,
+                keyed,
                 item,
                 key,
                 update,
                 refused,
-            } => self.change(
-                builder, block, index, callee, item, key, update, refused, metadata,
-            ),
+            } => {
+                let callees = (callee, keyed);
+                self.change(
+                    builder, block, index, callees, item, key, update, refused, metadata,
+                )
+            }
             Operation::Find {
                 callee,
                 item,
@@ -252,7 +256,10 @@ impl<'a> Lowering<'a> {
                 value,
             } => {
                 let mut args = vec![source];
-                args.extend(self.key(builder, *block, item, key, metadata)?);
+                if self.layouts().is_composite(item) {
+                    args.extend(self.schema(builder, *block, item, metadata)?);
+                }
+                args.extend(self.key(builder, *block, index, item, key, metadata)?);
                 let found = builder.emit(*block, Op::Call(callee, args), metadata.clone())?;
                 self.found_row(found[0], key);
                 let Some(absent) = value else {
@@ -260,7 +267,10 @@ impl<'a> Lowering<'a> {
                 };
                 let bad = not(builder, *block, found[1], metadata)?;
                 guard(builder, block, bad, absent, metadata)?;
-                self.read_lanes(builder, block, source, item, 1, found[0], absent, metadata)
+                let first = self.layouts().key(item);
+                self.read_lanes(
+                    builder, block, source, item, first, found[0], absent, metadata,
+                )
             }
             Operation::Equal {
                 callee,
@@ -555,17 +565,37 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// The key in `slot` as the `(text, word)` argument lanes of a helper.
+    /// The key in `slot` as the argument lanes of a helper for the table that
+    /// the step `index` reads: `(text, word)`, or its own lanes if it is
+    /// composite.
     fn key(
         &self,
         builder: &mut Builder<'_>,
         block: BlockId,
+        index: usize,
         item: usize,
         slot: usize,
         metadata: &Metadata,
-    ) -> Result<[ValueId; 2], Error> {
-        let text = self.layouts().shape(item).types()[0] == Type::TEXT;
-        cell(builder, block, Some((text, self.value(slot))), metadata)
+    ) -> Result<Vec<ValueId>, Error> {
+        let row = self.layouts().shape(item);
+        let shape = match &self.plan.slots[self.plan.steps[index].src] {
+            Kind::Map(..) => row.field(0).0,
+            _ => row,
+        };
+        let mut lanes = self.widen(builder, block, slot, shape, metadata)?;
+        for lane in &mut lanes {
+            // Rows hold a Bool as a word.
+            if builder.ty(*lane) == Type::BOOL {
+                let unit = int(builder, block, 1, metadata)?;
+                let zero = int(builder, block, 0, metadata)?;
+                *lane = one(builder, block, Op::Select(*lane, unit, zero), metadata)?;
+            }
+        }
+        if self.layouts().is_composite(item) {
+            return Ok(lanes);
+        }
+        let text = builder.ty(lanes[0]) == Type::TEXT;
+        Ok(cell(builder, block, Some((text, lanes[0])), metadata)?.to_vec())
     }
 
     /// Update one key of a table: in place when nothing reads the old table
@@ -576,7 +606,7 @@ impl<'a> Lowering<'a> {
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         index: usize,
-        callee: FunctionId,
+        (callee, keyed): (FunctionId, Option<[FunctionId; 2]>),
         item: usize,
         key: usize,
         update: Update,
@@ -611,7 +641,7 @@ impl<'a> Lowering<'a> {
             }
         };
         let mut others = value.clone().unwrap_or_default();
-        others.push(self.value(key));
+        others.extend(self.values(key));
         let at = self.after(index);
         let opened = self.opened(table, index);
         let mut owner = opened.or_else(|| self.takes(builder, table, &others, at));
@@ -622,7 +652,8 @@ impl<'a> Lowering<'a> {
                 table = live[0];
                 others = live.split_off(1);
                 if let Some(value) = &mut value {
-                    value.copy_from_slice(&others[..others.len() - 1]);
+                    let count = value.len();
+                    value.copy_from_slice(&others[..count]);
                 }
                 owner = self.takes(builder, table, &others, at);
             }
@@ -632,7 +663,7 @@ impl<'a> Lowering<'a> {
                 unreachable!("small layout")
             };
             let mut args = vec![table, int(builder, *block, schema, metadata)?];
-            args.extend(self.key(builder, *block, item, key, metadata)?);
+            args.extend(self.key(builder, *block, index, item, key, metadata)?);
             let insert = match tag {
                 Some(tag) => tag,
                 None => int(builder, *block, value.is_some().into(), metadata)?,
@@ -649,7 +680,7 @@ impl<'a> Lowering<'a> {
             let call = Op::Call(callee, args);
             return self.build(builder, block, call, Type::ROWS, refused, metadata);
         }
-        let key_lanes = self.key(builder, *block, item, key, metadata)?;
+        let key_lanes = self.key(builder, *block, index, item, key, metadata)?;
         let owner = match owner {
             Some(owner) => owner,
             None => {
@@ -660,31 +691,40 @@ impl<'a> Lowering<'a> {
             }
         };
         let taken = self.collection_owners[owner].1;
-        let remove = |builder: &mut Builder<'_>, block: &mut BlockId, nested: Nested| {
+        let remove = |this: &Self, builder: &mut Builder<'_>, block: &mut BlockId| {
             let mut args = vec![taken];
-            args.extend(key_lanes);
-            let call = Op::Call(nested.remove, args);
+            let callee = match keyed {
+                Some([_, remove]) => {
+                    args.extend(this.schema(builder, *block, item, metadata)?);
+                    remove
+                }
+                None => this.nested().remove,
+            };
+            args.extend(&key_lanes);
+            let call = Op::Call(callee, args);
             let result = builder.emit(*block, call, metadata.clone())?;
             guard(builder, block, result[1], refused, metadata)?;
             Ok::<_, Error>(result[0])
         };
-        let nested = self.nested();
         let Some(value) = value else {
-            let result = remove(builder, block, nested)?;
+            let result = remove(self, builder, block)?;
             self.collection_owners[owner].1 = result;
             return Ok(vec![result]);
         };
+        // The lane where the value begins.
+        let first = self.layouts().key(item);
         // A new value for a lane that was moved out moves in.
         let moved: Vec<_> = if opened.is_some() {
-            self.moves_in(builder, table, &value, &others, at)
+            self.moves_in(builder, table, (first, &value), &others, at)
         } else {
             vec![None; value.len()]
         };
         let place = |this: &Self, builder: &mut Builder<'_>, block: &mut BlockId| {
             let mut args = vec![taken];
             args.extend(this.schema(builder, *block, item, metadata)?);
-            args.extend(key_lanes);
-            let call = Op::Call(nested.place, args);
+            args.extend(&key_lanes);
+            let callee = keyed.map_or(this.nested().place, |[place, _]| place);
+            let call = Op::Call(callee, args);
             let result = builder.emit(*block, call, metadata.clone())?;
             guard(builder, block, result[2], refused, metadata)?;
             let sites = [refused, refused];
@@ -693,7 +733,7 @@ impl<'a> Lowering<'a> {
             let mut results = vec![];
             for (at, (cell, moved)) in value.chunks(1).zip(&moved).enumerate() {
                 if moved.is_some() {
-                    let lane = int(builder, *block, at as i64 + 1, metadata)?;
+                    let lane = int(builder, *block, (first + at) as i64, metadata)?;
                     let place = [table, row, lane, cell[0]];
                     let swapped = this.swap(builder, block, place, refused, metadata)?;
                     table = swapped[0];
@@ -704,7 +744,7 @@ impl<'a> Lowering<'a> {
                         block,
                         table,
                         shape,
-                        at + 1,
+                        first + at,
                         row,
                         cell,
                         sites,
@@ -745,7 +785,7 @@ impl<'a> Lowering<'a> {
             metadata.clone(),
         )?;
         let inserted = place(self, builder, &mut yes)?;
-        let mut removed = vec![remove(builder, &mut no, nested)?];
+        let mut removed = vec![remove(self, builder, &mut no)?];
         removed.extend(owners[1..].iter().map(|&at| self.collection_owners[at].1));
         for (end, results) in [(yes, inserted), (no, removed)] {
             let jump = Terminator::Jump(Edge::new(join, results));

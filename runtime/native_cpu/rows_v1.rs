@@ -70,7 +70,7 @@ use std::{
     alloc,
     cmp::Ordering::Equal,
     fmt,
-    hash::{BuildHasher, RandomState},
+    hash::{BuildHasher, DefaultHasher, Hasher, RandomState},
     marker::PhantomData,
     mem::ManuallyDrop,
     ops::Range,
@@ -132,6 +132,8 @@ const KIND: u64 = 15;
 pub(super) const COUNTED: u64 = 64;
 /// The same for the row of a box.
 pub(super) const BOXED: u64 = 32;
+/// Bit beside the kind of a lane of a table's key that another one follows.
+pub(super) const CONTINUES: u64 = 16;
 /// Bias of the child offsets in a descriptor, which are signed.
 const BIAS: u64 = 1 << 20;
 
@@ -177,7 +179,7 @@ fn nested(kind: u64) -> bool {
 /// [`COUNTED`] and [`BOXED`] of these rows.
 fn flags(schema: u64) -> u64 {
     match entry(schema) {
-        Some(entry) if number(entry, 0, 2) != 0 => number(entry, 4, 1) & !KIND,
+        Some(entry) if number(entry, 0, 2) != 0 => number(entry, 4, 1) & (COUNTED | BOXED),
         _ => 0,
     }
 }
@@ -231,9 +233,34 @@ fn lane(schema: u64, index: usize) -> Option<Lane> {
     })
 }
 
-/// The kind of the first lane, which is a table's key.
+/// The kind of the first lane, which is a table's key unless that is
+/// [`composite`].
 fn key_kind(schema: u64) -> u64 {
     lane(schema, 0).map_or(0, |lane| lane.kind)
+}
+
+/// Whether the key of this table is anything but one word or String. Such a
+/// key is hashed and compared lane by lane.
+fn composite(schema: u64) -> bool {
+    entry(schema).is_some_and(|entry| {
+        let first = number(entry, 4, 1);
+        first & CONTINUES != 0 || !simple(first & KIND)
+    })
+}
+
+/// Whether a key of one lane of this kind is a [`Cell`] for [`Rows::find`].
+fn simple(kind: u64) -> bool {
+    kind != BYTES && !nested(kind)
+}
+
+/// How many lanes of a row are the key of its table.
+fn key_lanes(schema: u64) -> usize {
+    let continues = |entry, index: usize| number(entry, 4 + index * 6, 1) & CONTINUES != 0;
+    entry(schema).map_or(1, |entry| {
+        1 + (0..lane_count(schema))
+            .take_while(|&index| continues(entry, index))
+            .count()
+    })
 }
 
 fn lanes(schema: u64) -> impl Iterator<Item = Lane> {
@@ -396,16 +423,21 @@ fn mix(a: u64, b: u64) -> u64 {
     wide as u64 ^ (wide >> 64) as u64
 }
 
+#[inline(always)]
+fn random_keys() -> &'static (RandomState, [u64; 2]) {
+    static KEYS: OnceLock<(RandomState, [u64; 2])> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        let random = RandomState::new();
+        let keys = [0u8, 1].map(|n| random.hash_one(n) | 1);
+        (random, keys)
+    })
+}
+
 /// The hash of a key in a table that is [`STRONG`], or in any other. The
 /// fast one ends with a second product, because numbers at equal distances often
 /// lie in long runs after only one.
 pub(super) fn hash(key: Cell<'_>, strong: bool) -> u64 {
-    static KEYS: OnceLock<(RandomState, [u64; 2])> = OnceLock::new();
-    let (random, [first, second]) = KEYS.get_or_init(|| {
-        let random = RandomState::new();
-        let keys = [0u8, 1].map(|n| random.hash_one(n) | 1);
-        (random, keys)
-    });
+    let (random, [first, second]) = random_keys();
     if strong {
         return random.hash_one(key);
     }
@@ -425,6 +457,174 @@ pub(super) fn hash(key: Cell<'_>, strong: bool) -> u64 {
     // The length is in the other factor. Next to `last` it could cancel out, and
     // keys would then collide whatever the random key is.
     mix(mix(state ^ last, second ^ bytes.len() as u64), *first)
+}
+
+/// What a composite key adds to its hash.
+trait State {
+    fn word(&mut self, word: u64);
+    /// Bytes and their count, so that no two keys give the same words because
+    /// a text ends elsewhere.
+    fn bytes(&mut self, bytes: &[u8]);
+    fn end(&self) -> u64;
+}
+
+impl State for DefaultHasher {
+    fn word(&mut self, word: u64) {
+        self.write_u64(word);
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.write_u64(bytes.len() as u64);
+        self.write(bytes);
+    }
+
+    fn end(&self) -> u64 {
+        self.finish()
+    }
+}
+
+/// The steps of the fast [`hash`], one after the other.
+struct Fast {
+    state: u64,
+    factor: u64,
+}
+
+impl State for Fast {
+    fn word(&mut self, word: u64) {
+        self.state = mix(self.state ^ word, self.factor);
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for word in words {
+            self.word(u64::from_le_bytes(*word));
+        }
+        let last = rest
+            .iter()
+            .fold(0, |last, &byte| last << 8 | u64::from(byte));
+        self.state = mix(self.state ^ last, self.factor ^ bytes.len() as u64);
+    }
+
+    fn end(&self) -> u64 {
+        mix(self.state, self.factor.rotate_left(32) | 1)
+    }
+}
+
+/// Add one lane of a key. Equal keys give the same words wherever their rows
+/// lie. The recursion follows the type, whose depth the compiler limits.
+fn hash_lane(rows: Rows<'_>, row: usize, lane: Lane, state: &mut dyn State) {
+    match lane.kind {
+        INT | RUNE => state.word(rows.word(row, lane.at)),
+        STRING | BYTES => state.bytes(rows.bytes(row, lane.at)),
+        SPAN => {
+            let [address, count] = rows.handle(row, lane.at);
+            state.word(count);
+            for &word in unsafe { words(address, count) } {
+                state.word(word as u64);
+            }
+        }
+        SEQUENCE => {
+            let items = rows.child(row, lane.at);
+            state.word(items.len as u64);
+            for item in 0..items.len {
+                for lane in lanes(items.schema) {
+                    hash_lane(items, item, lane, state);
+                }
+            }
+        }
+        // Floats, failures, tables and recursive values are no keys.
+        _ => unreachable!("a lane that no key has"),
+    }
+}
+
+/// The keys of rows that have several lanes, or one that is no word or String.
+/// They are the first lanes of the rows.
+struct Keys<'a> {
+    rows: Rows<'a>,
+    lanes: usize,
+}
+
+impl<'a> Keys<'a> {
+    fn at(&self, row: usize) -> Lanes<'_, 'a> {
+        Lanes { of: self, row }
+    }
+
+    fn lanes(&self) -> impl Iterator<Item = Lane> {
+        lanes(self.rows.schema).take(self.lanes)
+    }
+
+    fn width(&self) -> usize {
+        self.lanes().map(|lane| cell_width(lane.kind)).sum()
+    }
+
+    /// Arena bytes that a copy of this key may need.
+    fn bytes(&self, row: usize) -> usize {
+        self.lanes()
+            .map(|lane| self.rows.lane_bytes(row, lane))
+            .sum()
+    }
+}
+
+/// A key of rows with other storage may have the same lanes.
+#[derive(Clone, Copy)]
+struct Lanes<'k, 'a> {
+    of: &'k Keys<'a>,
+    row: usize,
+}
+
+/// What a table or a group looks up.
+trait Key: Copy {
+    fn hash(self, strong: bool) -> u64;
+    fn same(self, other: Self) -> bool;
+}
+
+impl Key for Cell<'_> {
+    #[inline(always)]
+    fn hash(self, strong: bool) -> u64 {
+        hash(self, strong)
+    }
+
+    #[inline(always)]
+    fn same(self, other: Self) -> bool {
+        self == other
+    }
+}
+
+impl Key for Lanes<'_, '_> {
+    /// Tables of entries with another layout are built with this for any key, but
+    /// [`Rows::find`] looks up a simple one by the hash of its cell.
+    fn hash(self, strong: bool) -> u64 {
+        if self.of.lanes == 1 && simple(key_kind(self.of.rows.schema)) {
+            return hash(self.of.rows.key(self.row), strong);
+        }
+        let (random, [first, second]) = random_keys();
+        let (mut slow, mut fast);
+        let state: &mut dyn State = if strong {
+            slow = random.build_hasher();
+            &mut slow
+        } else {
+            fast = Fast {
+                state: *first,
+                factor: *second,
+            };
+            &mut fast
+        };
+        for lane in self.of.lanes() {
+            hash_lane(self.of.rows, self.row, lane, state);
+        }
+        state.end()
+    }
+
+    fn same(self, other: Self) -> bool {
+        let (rows, others) = (self.of.rows.only(self.row), other.of.rows.only(other.row));
+        rows.same_lanes(others, false, self.of.lanes)
+    }
+}
+
+/// Whether two layouts have the same key, for assertions.
+fn same_key(a: u64, b: u64) -> bool {
+    let kinds = |schema| lanes(schema).take(key_lanes(schema)).map(|lane| lane.kind);
+    kinds(a).eq(kinds(b))
 }
 
 /// The slots where a key with this hash can be, in order.
@@ -777,6 +977,50 @@ impl<'a> Rows<'a> {
         probe(self.index(), hash(key, strong), strong, same).ok()
     }
 
+    /// The keys of these rows as those of a table with this many key lanes.
+    fn keys(self, lanes: usize) -> Keys<'a> {
+        Keys { rows: self, lanes }
+    }
+
+    /// The number of the last row of each [`composite`] key, as a pair with an
+    /// unused word, in the order of the first rows. For tables that are read
+    /// from JSON, whose code every program contains, so it has only one hash.
+    fn last_of_keys(self) -> Option<Vec<[Cell<'a>; 2]>> {
+        let keys = self.keys(key_lanes(self.schema));
+        let mut index = Vec::new();
+        let slots = slots(self.len)?;
+        index.try_reserve_exact(slots).ok()?;
+        index.resize(slots, 0u64);
+        let mut last: Vec<[Cell<'a>; 2]> = Vec::new();
+        last.try_reserve_exact(self.len).ok()?;
+        for row in 0..self.len {
+            let key = keys.at(row);
+            let same = |at: usize| {
+                let [_, Cell::Word(at)] = last[at] else {
+                    unreachable!("rows are numbered")
+                };
+                key.same(keys.at(at as usize))
+            };
+            let numbered = [Cell::Word(0), Cell::Word(row as i64)];
+            match probe(&index, key.hash(true), true, same) {
+                Ok(at) => last[at] = numbered,
+                Err(slot) => {
+                    index[slot?] = last.len() as u64 + 1;
+                    last.push(numbered);
+                }
+            }
+        }
+        Some(last)
+    }
+
+    /// [`Self::find`] for a [`composite`] key.
+    fn find_lanes(self, key: Lanes<'_, '_>) -> Option<usize> {
+        let strong = self.schema & STRONG != 0;
+        let keys = self.keys(key.of.lanes);
+        let same = |row| key.same(keys.at(row));
+        probe(self.index(), key.hash(strong), strong, same).ok()
+    }
+
     /// Arena bytes that a copy of this lane may need, with its padding.
     fn lane_bytes(self, row: usize, lane: Lane) -> usize {
         match lane.kind {
@@ -884,17 +1128,40 @@ impl<'a> Rows<'a> {
     }
 
     fn same(self, other: Self, table: bool) -> bool {
-        self.len == other.len
-            && (0..self.len).all(|row| {
-                let at = if table {
-                    other.find(self.key(row))
-                } else {
-                    Some(row)
-                };
-                at.is_some_and(|at| {
-                    lanes(self.schema).all(|lane| self.same_lane(row, other, at, lane))
-                })
+        self.same_lanes(other, table, usize::MAX)
+    }
+
+    /// One row as a sequence of its own.
+    fn only(self, row: usize) -> Self {
+        let at = row * row_width(self.schema);
+        Self {
+            len: 1,
+            cells: unsafe { self.cells.add(at) },
+            ..self
+        }
+    }
+
+    /// Equality of the first `count` lanes of each row. The only function that
+    /// compares lanes, since it contains the code for each kind.
+    fn same_lanes(self, other: Self, table: bool, count: usize) -> bool {
+        if self.len != other.len {
+            return false;
+        }
+        let composite = table && composite(self.schema);
+        let keys = self.keys(if composite { key_lanes(self.schema) } else { 1 });
+        (0..self.len).all(|row| {
+            let at = if !table {
+                Some(row)
+            } else if composite {
+                other.find_lanes(keys.at(row))
+            } else {
+                other.find(self.key(row))
+            };
+            at.is_some_and(|at| {
+                let mut lanes = lanes(self.schema).take(count);
+                lanes.all(|lane| self.same_lane(row, other, at, lane))
             })
+        })
     }
 }
 
@@ -914,8 +1181,15 @@ pub(super) fn alike(a: [u64; 2], b: [u64; 2], table: bool) -> Option<bool> {
         if a.len != b.len {
             return Some(false);
         }
+        let keys = a.keys(key_lanes(a.schema));
         for row in 0..a.len {
-            let at = if table { b.find(a.key(row)) } else { Some(row) };
+            let at = if table && composite(a.schema) {
+                b.find_lanes(keys.at(row))
+            } else if table {
+                b.find(a.key(row))
+            } else {
+                Some(row)
+            };
             let Some(at) = at else {
                 return Some(false);
             };
@@ -1232,13 +1506,38 @@ unsafe fn index_rows(
     };
     // The index follows the cells that `rows` borrows.
     let index = unsafe { slice::from_raw_parts_mut(cells.add(words), slots) };
-    let hashes = |strong| move |row| (row, hash(rows.key(row), strong));
     let strong = schema & STRONG != 0;
-    if !point(index, strong, (first..len).map(hashes(strong))) {
-        index.fill(0);
+    let weak = if composite(schema) {
+        let keys = rows.keys(key_lanes(schema));
+        point_from(index, strong, first..len, |row| keys.at(row))
+    } else {
+        point_from(index, strong, first..len, |row| rows.key(row))
+    };
+    if weak {
         unsafe { header.write(header.read() | STRONG) };
+    }
+}
+
+/// Point free slots at these rows, or at all rows up to the last with the
+/// strong hash if some key needs it, which is the result.
+#[inline(always)]
+fn point_from<K: Key>(
+    index: &mut [u64],
+    strong: bool,
+    rows: Range<usize>,
+    key: impl Fn(usize) -> K,
+) -> bool {
+    let len = rows.end;
+    let hashes = |strong| {
+        let key = &key;
+        move |row| (row, key(row).hash(strong))
+    };
+    let weak = !point(index, strong, rows.map(hashes(strong)));
+    if weak {
+        index.fill(0);
         point(index, true, (0..len).map(hashes(true)));
     }
+    weak
 }
 
 /// An owned block. Dropping it releases both allocations.
@@ -2032,24 +2331,60 @@ impl Block {
     /// The row of `key` in this table, appended with a zeroed value if it is
     /// new. `None` leaves the table as it was.
     fn place(&mut self, schema: u64, key: Cell<'_>) -> Option<usize> {
+        let find = |table: Rows<'_>| table.find(key);
+        let store = |block: &mut Self, row| block.set(row, 0, key);
+        self.place_by(schema, key.bytes(), find, store)
+    }
+
+    /// [`Self::place`] for a [`composite`] key.
+    fn place_lanes(&mut self, schema: u64, key: Lanes<'_, '_>) -> Option<usize> {
+        let Lanes {
+            of: keys,
+            row: from,
+        } = key;
+        let bytes = keys.bytes(from);
+        let find = |table: Rows<'_>| table.find_lanes(key);
+        let store = |block: &mut Self, row: usize| {
+            let cells = unsafe { block.cells().add(row * row_width(schema)) };
+            block.reserve(bytes) && {
+                block.write(|arena| {
+                    for lane in keys.lanes() {
+                        unsafe { arena.lane(cells.add(lane.at), lane, keys.rows, from, lane.at) };
+                    }
+                });
+                true
+            }
+        };
+        self.place_by(schema, bytes, find, store)
+    }
+
+    /// `store` cannot fail once the bytes of the key are reserved.
+    #[inline(always)]
+    fn place_by(
+        &mut self,
+        schema: u64,
+        bytes: usize,
+        find: impl Fn(Rows<'_>) -> Option<usize>,
+        store: impl Fn(&mut Self, usize) -> bool,
+    ) -> Option<usize> {
         let len = self.0[1] as usize;
         if len == 0 {
             let mut block = Self::allocate(schema | TABLE, 1)?;
-            if !block.set(0, 0, key) {
+            if !store(&mut block, 0) {
                 return None;
             }
             block.fill_index(0);
             *self = block;
             return Some(0);
         }
-        if let Some(row) = self.view().find(key) {
+        if let Some(row) = find(self.view()) {
             return Some(row);
         }
-        if !self.reserve_rows(len.checked_add(1)?, true) || !self.reserve(key.bytes()) {
+        if !self.reserve_rows(len.checked_add(1)?, true) || !self.reserve(bytes) {
             return None;
         }
         self.0[1] += 1;
-        let stored = self.set(len, 0, key);
+        let stored = store(self, len);
         debug_assert!(stored);
         self.fill_index(len);
         Some(len)
@@ -2162,11 +2497,16 @@ impl Block {
         Self::collect(schema | TABLE, entries.len(), entries.iter().copied())
     }
 
-    /// [`Self::table`] of entries with any lanes.
+    /// [`Self::table`] of entries with any lanes, whose layout is that of the
+    /// table.
     pub(super) fn index(entries: Rows<'_>) -> Option<Self> {
-        // Equal keys have equal bytes, so the last row serves both parts.
-        let numbered = (0..entries.len).map(|row| [entries.key(row), Cell::Word(row as i64)]);
-        let picks = distinct(entries.len, numbered, |old, new| *old = new)?;
+        let picks = if entries.len != 0 && composite(entries.schema) {
+            entries.last_of_keys()?
+        } else {
+            // Equal keys have equal bytes, so the last row serves both parts.
+            let numbered = (0..entries.len).map(|row| [entries.key(row), Cell::Word(row as i64)]);
+            distinct(entries.len, numbered, |old, new| *old = new)?
+        };
         let picks = picks.iter().map(|row| match row[1] {
             Cell::Word(row) => row as usize,
             _ => unreachable!("rows are numbered"),
@@ -2174,26 +2514,120 @@ impl Block {
         Self::gather(entries.schema | TABLE, entries, picks)
     }
 
+    /// [`Self::index`] for a table of this schema with a [`composite`] key.
+    /// The entries have its lanes, but may have another schema. It hashes each
+    /// key once, and only programs that build such tables contain it.
+    fn index_lanes(schema: u64, entries: Rows<'_>) -> Option<Self> {
+        let keys = entries.keys(key_lanes(schema));
+        let mut groups = Groups::default();
+        // The last row of each key, which has the same key as its first.
+        let mut last: Vec<usize> = Vec::new();
+        for row in 0..entries.len {
+            let group = groups.of(keys.at(row), row)?;
+            if group == last.len() {
+                last.try_reserve(1).ok()?;
+                last.push(row);
+            } else {
+                last[group] = row;
+            }
+        }
+        let texts = Texts::of(entries.schema);
+        let picks = last.iter().copied();
+        let bytes = entries.picked_bytes(picks.clone(), texts.as_ref())?;
+        let mut block = Self::with_room(schema | TABLE, last.len(), last.len(), bytes)?;
+        if !last.is_empty() {
+            block.append_reserved(0, entries, picks, texts.as_ref());
+            block.index_new(groups.strong, groups.all.iter().map(|group| group.hash));
+        }
+        Some(block)
+    }
+
+    /// How often each item occurs, in the order of the first ones. An item is
+    /// the key of a row of this schema, which ends with the count.
+    fn count(schema: u64, items: Rows<'_>) -> Option<Self> {
+        let keys = items.keys(key_lanes(schema));
+        let mut groups = Groups::default();
+        let mut bytes = 0usize;
+        for row in 0..items.len {
+            let known = groups.all.len();
+            if groups.of(keys.at(row), row)? == known {
+                bytes = bytes.checked_add(keys.bytes(row))?;
+            }
+        }
+        let count = groups.all.len();
+        let mut block = Self::with_room(schema | TABLE, count, count, bytes)?;
+        if count == 0 {
+            return Some(block);
+        }
+        let total = lane(schema, keys.lanes)?.at;
+        let (cells, stride) = (block.cells(), row_width(schema));
+        block.write(|arena| {
+            for (at, group) in groups.all.iter().enumerate() {
+                unsafe {
+                    let cell = cells.add(at * stride);
+                    for lane in keys.lanes() {
+                        arena.lane(cell.add(lane.at), lane, items, group.first, lane.at);
+                    }
+                    cell.add(total).write(group.count as u64);
+                }
+            }
+        });
+        block.index_new(groups.strong, groups.all.iter().map(|group| group.hash));
+        Some(block)
+    }
+
     /// The table from each key to the sequence of its values, in order.
     fn group(schema: u64, entries: Rows<'_>) -> Option<Self> {
+        if composite(schema) {
+            let keys = entries.keys(key_lanes(schema));
+            let store = |arena: &mut Arena, cell: *mut u64, row| unsafe {
+                for lane in keys.lanes() {
+                    arena.lane(cell.add(lane.at), lane, entries, row, lane.at);
+                }
+            };
+            let skip = keys.width();
+            return Self::group_by(
+                schema,
+                entries,
+                [keys.lanes, skip],
+                |row| keys.at(row),
+                store,
+            );
+        }
+        let key = lane(schema, 0)?;
+        let store =
+            |arena: &mut Arena, cell, row| unsafe { arena.lane(cell, key, entries, row, 0) };
+        let skip = cell_width(key.kind);
+        Self::group_by(schema, entries, [1, skip], |row| entries.key(row), store)
+    }
+
+    /// [`Self::group`] by a key with this many lanes and words. `store` copies
+    /// that of a row into a cell.
+    #[inline(always)]
+    fn group_by<K: Key>(
+        schema: u64,
+        entries: Rows<'_>,
+        [key_lanes, skip]: [usize; 2],
+        key: impl Fn(usize) -> K,
+        store: impl Fn(&mut Arena, *mut u64, usize),
+    ) -> Option<Self> {
         let mut members: Vec<usize> = Vec::new();
         members.try_reserve_exact(entries.len).ok()?;
         let mut groups = Groups::default();
         for row in 0..entries.len {
-            members.push(groups.of(entries.key(row), row)?);
+            members.push(groups.of(key(row), row)?);
         }
         let (strong, mut groups) = (groups.strong, groups.all);
         let mut block = Self::allocate(schema | TABLE, groups.len())?;
         if groups.is_empty() {
             return Some(block);
         }
-        let [key, values] = [lane(schema, 0)?, lane(schema, 1)?];
+        let values = lane(schema, key_lanes)?;
         if values.kind == SHARED {
-            block.group_shared(entries, &members, &groups, values)?;
+            block.group_shared(entries, &members, &groups, values, [key_lanes, skip])?;
             block.index_new(strong, groups.iter().map(|group| group.hash));
             return Some(block);
         }
-        let skip = cell_width(key.kind);
         let from = row_width(entries.schema);
         let width = from - skip;
         // Values without storage of their own are copied as they are.
@@ -2211,7 +2645,7 @@ impl Block {
             for (at, group) in groups.iter_mut().enumerate() {
                 let count = &group.count;
                 let cell = cells.add(at * stride);
-                arena.lane(cell, key, entries, group.first, 0);
+                store(arena, cell, group.first);
                 let (rows, start, items) = if values.kind == SPAN {
                     let (rows, start) = arena.open(*count * width);
                     (rows, start, *count * width)
@@ -2244,28 +2678,25 @@ impl Block {
     }
 
     /// Fill the rows of [`Self::group`] if each sequence of values is a block.
-    fn group_shared(
+    fn group_shared<K>(
         &mut self,
         entries: Rows<'_>,
         members: &[usize],
-        groups: &[Group<'_>],
+        groups: &[Group<K>],
         values: Lane,
+        [key_lanes, skip]: [usize; 2],
     ) -> Option<()> {
-        let key = lane(entries.schema, 0)?;
-        let skip = cell_width(key.kind);
+        let keys = entries.keys(key_lanes);
         let mut bytes: Vec<usize> = Vec::new();
         bytes.try_reserve_exact(groups.len()).ok()?;
         bytes.resize(groups.len(), 0);
         for (row, &group) in members.iter().enumerate() {
-            let value = lanes(entries.schema).skip(1);
+            let value = lanes(entries.schema).skip(key_lanes);
             bytes[group] += value
                 .map(|lane| entries.lane_bytes(row, lane))
                 .sum::<usize>();
         }
-        let keys = groups
-            .iter()
-            .map(|group| entries.lane_bytes(group.first, key));
-        if !self.reserve(keys.sum()) {
+        if !self.reserve(groups.iter().map(|group| keys.bytes(group.first)).sum()) {
             return None;
         }
         let stride = row_width(self.view().schema);
@@ -2275,7 +2706,11 @@ impl Block {
             let [address, count] = ManuallyDrop::new(rows).0;
             unsafe {
                 let cell = cells.add(at * stride);
-                self.write(|arena| arena.lane(cell, key, entries, group.first, 0));
+                self.write(|arena| {
+                    for lane in keys.lanes() {
+                        arena.lane(cell.add(lane.at), lane, entries, group.first, lane.at);
+                    }
+                });
                 let value = cell.add(values.at).cast::<[u64; 2]>();
                 value.write([address | APART, count]);
             }
@@ -2299,15 +2734,47 @@ impl Block {
     }
 
     /// Each left row with every right row of its key, in the order of both. Both
-    /// begin with the key, which the right part of a row leaves out. If
-    /// `optional`, a tag precedes that part, and a left row without a match
-    /// stays, with zeros there.
-    fn matched(schema: u64, left: Rows<'_>, right: Rows<'_>, optional: bool) -> Option<Self> {
+    /// begin with a [`composite`] key of this many lanes, or with one word or
+    /// String if there are none. The right part of a row leaves the key out. If
+    /// `optional`, a tag precedes that part, and a left row without a
+    /// match stays, with zeros there.
+    fn matched(
+        schema: u64,
+        left: Rows<'_>,
+        right: Rows<'_>,
+        lanes: usize,
+        optional: bool,
+    ) -> Option<Self> {
         if left.len == 0 || right.len == 0 && !optional {
             return Some(Self([0, 0]));
         }
-        let key = lane(left.schema, 0).map_or(0, |lane| cell_width(lane.kind));
-        let (left, right) = (Part::of(left, 0), Part::of(right, key));
+        if lanes != 0 {
+            let keys = [left, right].map(|rows| rows.keys(lanes));
+            let key = |side: usize, row| keys[side].at(row);
+            return Self::matched_by(schema, left, right, keys[0].width(), optional, key);
+        }
+        let kind = key_kind(left.schema);
+        let key = |side, row| {
+            if side == 0 {
+                left.key(row)
+            } else {
+                right.key(row)
+            }
+        };
+        Self::matched_by(schema, left, right, cell_width(kind), optional, key)
+    }
+
+    /// [`Self::matched`] by a key of `skip` words.
+    #[inline(always)]
+    fn matched_by<K: Key>(
+        schema: u64,
+        left: Rows<'_>,
+        right: Rows<'_>,
+        skip: usize,
+        optional: bool,
+        key: impl Fn(usize, usize) -> K,
+    ) -> Option<Self> {
+        let (left, right) = (Part::of(left, 0), Part::of(right, skip));
         // From each right row: the next one of its key, counted from one, and
         // the arena bytes from it to the last. Going backwards, a group starts
         // with the row that was added last.
@@ -2316,7 +2783,7 @@ impl Block {
         chain.resize(right.rows.len, [0, 0]);
         let mut groups = Groups::default();
         for row in (0..right.rows.len).rev() {
-            let group = groups.of(right.rows.key(row), row)?;
+            let group = groups.of(key(1, row), row)?;
             let group = &mut groups.all[group];
             let (next, rest) = if group.count == 1 {
                 (0, 0)
@@ -2331,7 +2798,7 @@ impl Block {
         first.try_reserve_exact(left.rows.len).ok()?;
         let (mut count, mut bytes) = (0usize, 0usize);
         for row in 0..left.rows.len {
-            let (start, matches) = match groups.find(left.rows.key(row)) {
+            let (start, matches) = match groups.find(key(0, row)) {
                 Some(group) => (group.first + 1, group.count),
                 None => (0, 0),
             };
@@ -2447,8 +2914,8 @@ impl Block {
 }
 
 /// One group of rows with equal keys.
-struct Group<'a> {
-    key: Cell<'a>,
+struct Group<K> {
+    key: K,
     hash: u64,
     first: usize,
     count: usize,
@@ -2458,9 +2925,8 @@ struct Group<'a> {
 
 /// Groups in the order of their first rows. The index grows with them, because
 /// there are often far fewer groups than rows.
-#[derive(Default)]
-struct Groups<'a> {
-    all: Vec<Group<'a>>,
+struct Groups<K> {
+    all: Vec<Group<K>>,
     /// The upper half of a hash and the number of its group from one, or zero.
     /// Most other keys differ in that half, so their groups are not read.
     index: Vec<u64>,
@@ -2470,14 +2936,24 @@ struct Groups<'a> {
 
 const HALF: u64 = 0xffff_ffff;
 
-impl<'a> Groups<'a> {
+impl<K> Default for Groups<K> {
+    fn default() -> Self {
+        Self {
+            all: Vec::new(),
+            index: Vec::new(),
+            strong: false,
+        }
+    }
+}
+
+impl<K: Key> Groups<K> {
     /// Count a row in the group of its key.
-    fn of(&mut self, key: Cell<'a>, row: usize) -> Option<usize> {
+    fn of(&mut self, key: K, row: usize) -> Option<usize> {
         if self.all.len() * 2 >= self.index.len() {
             self.grow()?;
         }
         let (hash, slot) = loop {
-            let hash = hash(key, self.strong);
+            let hash = key.hash(self.strong);
             match self.probe(key, hash) {
                 Ok(at) => {
                     self.all[at].count += 1;
@@ -2501,22 +2977,22 @@ impl<'a> Groups<'a> {
     }
 
     /// As the function [`probe`], for groups.
-    fn probe(&self, key: Cell<'_>, hash: u64) -> Result<usize, Option<usize>> {
+    fn probe(&self, key: K, hash: u64) -> Result<usize, Option<usize>> {
         for slot in places(self.index.len(), hash, self.strong) {
             let entry = self.index[slot];
             if entry == 0 {
                 return Err(Some(slot));
             }
             let at = (entry & HALF) as usize - 1;
-            if entry & !HALF == hash & !HALF && self.all[at].key == key {
+            if entry & !HALF == hash & !HALF && self.all[at].key.same(key) {
                 return Ok(at);
             }
         }
         Err(None)
     }
 
-    fn find(&self, key: Cell<'_>) -> Option<&Group<'a>> {
-        let at = self.probe(key, hash(key, self.strong)).ok()?;
+    fn find(&self, key: K) -> Option<&Group<K>> {
+        let at = self.probe(key, key.hash(self.strong)).ok()?;
         Some(&self.all[at])
     }
 
@@ -2553,7 +3029,7 @@ impl<'a> Groups<'a> {
     fn strengthen(&mut self) {
         self.strong = true;
         for group in &mut self.all {
-            group.hash = hash(group.key, true);
+            group.hash = group.key.hash(true);
         }
         self.index.fill(0);
         self.point();
@@ -3801,15 +4277,18 @@ unsafe fn match_rows<const LEFT: bool, const RIGHT: bool>(args: *const u64, out:
         descriptor,
         bytes,
         entry,
-        optional,
+        options,
     ] = unsafe { args.cast::<[u64; 8]>().read() };
     let sides = unsafe { (side::<LEFT>(left, count), side::<RIGHT>(right, others)) };
     let schema = schema(descriptor, bytes, entry);
-    let block = Block::matched(schema, sides.0, sides.1, optional != 0);
+    let lanes = (options >> 1) as usize;
+    let block = Block::matched(schema, sides.0, sides.1, lanes, options & 1 != 0);
     unsafe { publish(block, out) }
 }
 
-/// `(left, right, descriptor, entry, optional)`: the rows of a join.
+/// `(left, right, descriptor, entry, options)`: the rows of a join. The lowest
+/// bit of the options keeps left rows without a match. The others are the
+/// number of key lanes, or zero for a key of one word or String.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_match_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     unsafe { match_rows::<false, false>(args, out) }
@@ -3839,4 +4318,199 @@ pub unsafe extern "C" fn nc_rows_match_right_i64_v1(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_match_i64_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     unsafe { match_rows::<true, true>(args, out) }
+}
+
+/// The key that follows five words of arguments, as generated code holds its
+/// lanes. They lie like a row whose arena starts at address zero. `schema`
+/// comes from the same call.
+unsafe fn given_key<'a>(args: *const u64, schema: u64) -> Keys<'a> {
+    let row = Rows {
+        schema: schema & !TABLE,
+        len: 1,
+        capacity: 1,
+        cells: unsafe { args.add(5) },
+        arena: ptr::null(),
+        used: 0,
+        nested: true,
+        waste: UNKNOWN,
+        holds: false,
+        borrow: PhantomData,
+    };
+    row.keys(key_lanes(schema))
+}
+
+/// `(table, descriptor, entry, key lanes)` to `(row, present)`, for keys that
+/// [`nc_rows_find_v1`] cannot take. The compiler calls it by a name that spells
+/// the lanes, `nc_rows_find_key_LANES_v1`, and compares them with the entry.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_find_key_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let table = unsafe { Rows::read(address, count) };
+    let schema = schema(descriptor, bytes, entry);
+    debug_assert!(count == 0 || same_key(schema, table.schema));
+    let keys = unsafe { given_key(args, schema) };
+    let result = match table.find_lanes(keys.at(0)) {
+        Some(row) => [row as u64, 1],
+        None => [0, 0],
+    };
+    unsafe { out.cast::<[u64; 2]>().write(result) };
+    0
+}
+
+/// [`nc_rows_place_v1`] for such keys, which are the last arguments.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_place_key_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let mut block = ManuallyDrop::new(Block([address, count]));
+    let schema = schema(descriptor, bytes, entry);
+    debug_assert!(count == 0 || same_key(schema, block.view().schema));
+    let keys = unsafe { given_key(args, schema) };
+    let row = block
+        .compact()
+        .then(|| block.place_lanes(schema, keys.at(0)))
+        .flatten()
+        .map(|row| row as u64);
+    let [address, count] = block.0;
+    let result = [address, count, row.unwrap_or(0), row.is_none().into()];
+    unsafe { out.cast::<[u64; 4]>().write(result) };
+    0
+}
+
+/// `(table, descriptor, entry, key lanes)`: [`nc_rows_remove_v1`] for such keys.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_remove_key_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let mut block = ManuallyDrop::new(Block([address, count]));
+    let table = unsafe { Rows::read(address, count) };
+    let schema = schema(descriptor, bytes, entry);
+    debug_assert!(count == 0 || same_key(schema, table.schema));
+    let keys = unsafe { given_key(args, schema) };
+    let stored = table.find_lanes(keys.at(0)).is_none_or(|row| {
+        block.remove(row);
+        block.compact()
+    });
+    let [address, count] = block.0;
+    unsafe {
+        out.cast::<[u64; 3]>()
+            .write([address, count, (!stored).into()])
+    };
+    0
+}
+
+/// Words as rows with this many Int fields, one or two.
+fn plain_rows<'a>(words: &'a [i64], width: usize) -> Rows<'a> {
+    let schema = if width == 1 { INT } else { INT | INT << 2 };
+    Rows::words(words, schema)
+}
+
+/// `(entries, descriptor, entry)`: the table of this layout with these entries,
+/// whatever layout they have. A key keeps its first position and its last value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_index_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let entries = unsafe { Rows::read(address, count) };
+    unsafe {
+        publish(
+            Block::index_lanes(schema(descriptor, bytes, entry), entries),
+            out,
+        )
+    }
+}
+
+/// [`nc_rows_index_v1`] for entries that are bare words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_index_span_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let schema = schema(descriptor, bytes, entry);
+    let entries = plain_rows(unsafe { words(address, count) }, row_width(schema));
+    unsafe { publish(Block::index_lanes(schema, entries), out) }
+}
+
+/// `(items, descriptor, entry)`: how often each item occurs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_count_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let items = unsafe { Rows::read(address, count) };
+    unsafe { publish(Block::count(schema(descriptor, bytes, entry), items), out) }
+}
+
+/// [`nc_rows_count_v1`] for items that are bare words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_count_span_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let schema = schema(descriptor, bytes, entry);
+    // The last word of a row is the count.
+    let items = plain_rows(unsafe { words(address, count) }, row_width(schema) - 1);
+    unsafe { publish(Block::count(schema, items), out) }
+}
+
+/// The first row of each key, if the key is the whole row.
+fn firsts(items: Rows<'_>) -> Option<Vec<usize>> {
+    let keys = items.keys(lane_count(items.schema));
+    let mut groups = Groups::default();
+    let mut firsts: Vec<usize> = Vec::new();
+    for row in 0..items.len {
+        if groups.of(keys.at(row), row)? == firsts.len() {
+            firsts.try_reserve(1).ok()?;
+            firsts.push(row);
+        }
+    }
+    Some(firsts)
+}
+
+/// The first of each item of a sequence, in order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_distinct_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
+    let items = unsafe { Rows::read(address, count) };
+    let block = firsts(items)
+        .and_then(|firsts| Block::gather(items.schema & !TABLE, items, firsts.iter().copied()));
+    unsafe { publish(block, out) }
+}
+
+/// `(words, width)`: the same for items of one or two bare words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_distinct_span_v1(
+    args: *const u64,
+    out: *mut u64,
+    fail: *mut u64,
+) -> u32 {
+    let [address, count, width] = unsafe { args.cast::<[u64; 3]>().read() };
+    let (given, width) = (unsafe { words(address, count) }, width as usize);
+    let Some(firsts) = firsts(plain_rows(given, width)) else {
+        unsafe { out.cast::<[u64; 3]>().write([0, 0, 1]) };
+        return 0;
+    };
+    let size = (firsts.len() * width) as u64;
+    unsafe { sequence_i64_v1::nc_seq_i64_alloc_v1(&raw const size, out, fail) };
+    let to = unsafe { out.read() } as *mut i64;
+    if !to.is_null() {
+        for (at, &row) in firsts.iter().enumerate() {
+            let item = &given[row * width..][..width];
+            unsafe { ptr::copy_nonoverlapping(item.as_ptr(), to.add(at * width), width) };
+        }
+    }
+    0
+}
+
+/// `(table, descriptor, entry)`: its rows as a sequence of this layout, which
+/// has the same lanes but no key.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_items_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let table = unsafe { Rows::read(address, count) };
+    let schema = schema(descriptor, bytes, entry);
+    unsafe { publish(Block::gather(schema, table, 0..table.len), out) }
 }

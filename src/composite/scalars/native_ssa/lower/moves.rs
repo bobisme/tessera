@@ -127,14 +127,14 @@ impl Lowering<'_> {
         &self,
         builder: &Builder<'_>,
         table: ValueId,
-        values: &[ValueId],
+        (first, values): (usize, &[ValueId]),
         others: &[ValueId],
         at: Option<Point>,
     ) -> Vec<Option<usize>> {
         let open = self.ownership.moves.open.get(&self.identity(table));
         let owner = |(lane, &value): (usize, &ValueId)| {
             // The key comes first.
-            if !open?.lanes.contains(&(lane as i64 + 1)) {
+            if !open?.lanes.contains(&((first + lane) as i64)) {
                 return None;
             }
             // Exactly one operand is this value, and none is a view of it.

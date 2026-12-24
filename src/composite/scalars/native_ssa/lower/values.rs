@@ -301,7 +301,8 @@ impl<'a> Lowering<'a> {
             &Operation::Join(spec) => {
                 let mut args = vec![self.value(source), self.value(spec.right)];
                 args.extend(self.schema(builder, *block, spec.item, metadata)?);
-                args.push(int(builder, *block, spec.optional.into(), metadata)?);
+                let options = i64::from(spec.optional) | (spec.key as i64) << 1;
+                args.push(int(builder, *block, options, metadata)?);
                 let call = Op::Call(spec.callee, args);
                 self.build(builder, block, call, Type::ROWS, spec.refused, metadata)
             }

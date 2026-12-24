@@ -205,35 +205,14 @@ fn sized_and_other_integers_do_not_join() {
     }
 }
 
-/// `run` refuses F64 keys too. The others are what native tables refuse.
+/// `run` refuses F64 keys too.
 #[test]
-fn other_keys_are_refused_by_name() {
+fn float_keys_are_refused() {
     let packaged = Packaged::new();
-    for (name, key, why) in [
-        ("floats", "F64", None),
-        (
-            "flags",
-            "Bool",
-            Some("native joins need Int, Rune or String keys"),
-        ),
-        (
-            "pairs",
-            "(Int, Int)",
-            Some("native joins need Int, Rune or String keys"),
-        ),
-    ] {
-        let source =
-            format!("{USE}main(a) : Seq ({key}, Int) → Seq ({key}, Int, Int) ← inner(a, a)\n");
-        let program: Program = packaged.program(name, &source);
-        let (built, binary) = packaged.build(&program, "cranelift");
-        assert!(!built.status.success() && !binary.exists());
-        let message = String::from_utf8_lossy(&built.stderr).into_owned();
-        match why {
-            Some(why) => assert!(
-                message.contains(why) && message.contains("'join'"),
-                "{message}"
-            ),
-            None => assert!(message.contains("hashable"), "{message}"),
-        }
-    }
+    let source = format!("{USE}main(a) : Seq (F64, Int) → Seq (F64, Int, Int) ← inner(a, a)\n");
+    let program: Program = packaged.program("floats", &source);
+    let (built, binary) = packaged.build(&program, "cranelift");
+    assert!(!built.status.success() && !binary.exists());
+    let message = String::from_utf8_lossy(&built.stderr);
+    assert!(message.contains("hashable"), "{message}");
 }

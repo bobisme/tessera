@@ -291,3 +291,44 @@ main(names, ids, n) : Seq (String, Int) × Seq (String, Int) × Int → ⟨a: Se
         ],
     );
 }
+
+/// Tables, sets, groups and joins by a key of several lanes own copies of it,
+/// which are released once after every refused allocation.
+#[test]
+fn composite_keys_are_released_after_every_refusal() {
+    let program = "use std.collections as c
+use std.table as table
+type Key ← ⟨name: String ∥ parts: Seq String ∥ id: Int⟩
+key(s, n) : String × Int → Key ← ⟨name: s ∥ parts: [s, \"on the heap\"] ∥ id: n⟩
+labels(s) : String → Seq String ← [s, \"\"]
+main(names, n) : Seq String × Int → ⟨a: Seq String ∥ b: Seq Int ∥ c: Seq String ∥ d: Seq String ∥ e: Int⟩ ←
+  keys ← map(s ↦ key(s, n), names)
+  entries ← map(k ↦ (k, labels(k.name)), keys)
+  t ← c.mapInsert(key(\"new\", n), names, c.mapFromEntries(entries))
+  u ← c.mapRemove(key(\"a\", n), t)
+  s ← c.setInsert(key(\"\", 1), c.setFromItems(keys))
+  g ← c.multimapFromEntries(map(k ↦ (k, k.id), keys))
+  counts ← c.frequencies(keys)
+  joined ← table.withRows(entries, l ↦ table.innerJoin(l, l, m ↦ map(row ↦ row.2[0], table.values(m))))
+  first ← distinct(keys)
+  ⟨a: c.mapGet(key(\"new\", n), t) ∥ b: map(e ↦ e.1 + length(c.mapGet(e.0, g)), c.mapEntries(counts)) ∥ c: joined ∥ d: map(k ↦ k.parts[0], c.setItems(s)) ∥ e: quotient(100 × length(u) + length(first), n)⟩
+";
+    compare_in(
+        true,
+        program,
+        &["Seq String", "Int"],
+        &[
+            ("⟨a: ", "Seq String"),
+            (", b: ", "Seq Int"),
+            (", c: ", "Seq String"),
+            (", d: ", "Seq String"),
+            (", e: ", "Int"),
+        ],
+        "⟩",
+        &[
+            json!([[], 1]),
+            json!([["a"], 0]),
+            json!([["a", "é", "a", ""], 1]),
+        ],
+    );
+}

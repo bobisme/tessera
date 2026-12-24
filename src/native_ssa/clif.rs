@@ -78,7 +78,7 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 .iter()
                 .any(|&(name, signature)| name == function.name && signature == &function.signature)
         {
-            function.name.clone()
+            super::rows::symbol(&function.name).to_owned()
         } else {
             return Err(Error::RuntimeSymbol {
                 function: id,

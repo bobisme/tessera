@@ -110,6 +110,21 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "composite keys",
+        &[
+            "nc_rows_find_key_v1",
+            "nc_rows_place_key_v1",
+            "nc_rows_remove_key_v1",
+            "nc_rows_index_v1",
+            "nc_rows_index_span_v1",
+            "nc_rows_count_v1",
+            "nc_rows_count_span_v1",
+            "nc_rows_distinct_v1",
+            "nc_rows_distinct_span_v1",
+            "nc_rows_items_v1",
+        ],
+    ),
+    (
         "words and frequencies",
         &[
             "nc_rows_frequencies_v1",

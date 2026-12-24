@@ -306,6 +306,38 @@ main(s) : String → Result Bytes bytes.Error ←
         ("compared", bodies[2].as_str(), "", ""),
     ];
     bytes::older_package(root, backend, tools, "schema-codecs", &programs);
+
+    let missing = "does not advertise tables with other keys than Int, Rune or String";
+    let joined = "use std.table as table\nmain(a) : Seq ((Bool, Int), Int) → Int ← \
+                  table.withRows(a, l ↦ table.innerJoin(l, l, m ↦ length(table.values(m))))\n";
+    let programs = [
+        (
+            "found",
+            "main(a, b) : Int × Int → Bool ← containsKey((a, b), setFromItems([(b, a)]))\n",
+            "",
+            missing,
+        ),
+        (
+            "grouped",
+            "use std.collections (multimapFromEntries)\nmain(a) : Seq ((Int, Int), Int) → Int ← length(multimapFromEntries(a))\n",
+            "",
+            missing,
+        ),
+        ("joined", joined, "", missing),
+        (
+            "argument",
+            "main(a) : Map (Int, Int) Int → Int ← length(a)\n",
+            "",
+            missing,
+        ),
+        (
+            "plain",
+            "use std.collections (multimapFromEntries)\nmain(a) : Seq (Int, Int) → Int ← length(mapFromEntries(a)) + length(multimapFromEntries(a))\n",
+            "",
+            "",
+        ),
+    ];
+    bytes::older_package(root, backend, tools, "composite-keys", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

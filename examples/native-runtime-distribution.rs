@@ -259,6 +259,7 @@ fn build_in(
             tessera::native_build::BYTES_EXTEND_FEATURE.into(),
             tessera::native_build::TOKENS_FEATURE.into(),
             tessera::native_build::FROM_RUNES_FEATURE.into(),
+            tessera::native_build::COMPOSITE_KEY_FEATURE.into(),
             tessera::native_build::JOIN_BYTES_FEATURE.into(),
             tessera::native_build::PACK_FEATURE.into(),
             tessera::native_build::LOSSY_FEATURE.into(),

@@ -761,7 +761,7 @@ fn bytes_in_a_collection_argument_have_their_own_lane_kind() {
         panic!("{layout:?}");
     };
     let mut entries = Vec::new();
-    descriptor::describe(item, &mut entries);
+    descriptor::describe(Container::Sequence, item, &mut entries);
     let (text, offsets) = descriptor::encode(&entries).unwrap();
     // The count of lanes and of words, two bytes each. Then for each lane its
     // kind, and five bytes for its place and rows.

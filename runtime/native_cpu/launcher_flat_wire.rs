@@ -54,6 +54,9 @@ pub const SHOW_FEATURE: &str = "value-text";
 pub const MATCH_FEATURE: &str = "rows-match";
 /// The codecs of `std.schema`.
 pub const SCHEMA_FEATURE: &str = "schema-codecs";
+/// Tables whose key is not one word or String, the helpers for them, and sets
+/// of any key on either side of an entry.
+pub const COMPOSITE_KEY_FEATURE: &str = "composite-keys";
 /// Timestamp on either side of an entry.
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 /// Duration on either side of an entry, and Instant in results.
@@ -659,6 +662,7 @@ impl<'a> Value<'a> {
                 let container = match cursor.byte()? {
                     0 => Container::Sequence,
                     1 => Container::Map,
+                    2 => Container::Set,
                     _ => return None,
                 };
                 let outer = budget.variants.clone();
@@ -1087,6 +1091,27 @@ impl<'a> Metadata<'a> {
         (self.params.iter().chain(self.result.values())).any(|value| value.any(rows))
     }
 
+    /// Whether a launcher without [`COMPOSITE_KEY_FEATURE`] would reject it, or
+    /// would look up its keys by their first lane alone.
+    pub fn needs_composite_keys(&self) -> bool {
+        let composite = |value: &Value<'_>| match value {
+            Value::Collection(Container::Set, _) => true,
+            Value::Collection(Container::Map, entry) => {
+                let Value::Tuple(entry) = &**entry else {
+                    return false;
+                };
+                let (mut lanes, mut plain) = (0, true);
+                entry[0].lanes(&mut |kind| {
+                    lanes += 1;
+                    plain &= matches!(kind, None | Some(Kind::Scalar(_) | Kind::Rune));
+                });
+                lanes != 1 || !plain
+            }
+            _ => false,
+        };
+        (self.params.iter().chain(self.result.values())).any(|value| value.any(composite))
+    }
+
     /// Whether a launcher without [`ARRAY_FEATURE`] would reject it.
     pub fn needs_arrays(&self) -> bool {
         let array = |value: &Value<'_>| matches!(value, Value::Array(..));
@@ -1185,6 +1210,53 @@ pub mod descriptor {
         Rows(bool, Child),
     }
 
+    /// The lanes of one row.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct Row {
+        pub lanes: Vec<Lane>,
+        /// How many of them, from the first, are the key of a table. A sequence
+        /// has no key; zero and one are stored alike.
+        pub key: usize,
+    }
+
+    /// Bit beside the kind of a key lane that another one follows.
+    const CONTINUES: usize = 16;
+    /// The kinds of lanes that a key can have, and how a helper's name spells
+    /// them.
+    const LETTERS: [(usize, char); 5] = [(1, 'w'), (3, 't'), (10, 'b'), (6, 's'), (7, 'r')];
+
+    fn letter(kind: usize) -> Option<char> {
+        let found = LETTERS.iter().find(|(known, _)| *known == kind);
+        found.map(|&(_, letter)| letter)
+    }
+
+    /// The key lanes of a row, spelled. `None` if no table has such a key.
+    pub fn spell(row: &Row) -> Option<String> {
+        let key = row.lanes.get(..row.key)?;
+        let key: Option<String> = key.iter().map(|lane| letter(lane.kind())).collect();
+        key.filter(|key| !key.is_empty())
+    }
+
+    /// [`spell`] for the entry at this offset of a finished descriptor.
+    pub fn key(descriptor: &str, entry: usize) -> Option<String> {
+        let entry = descriptor.as_bytes().get(entry..)?;
+        let count = usize::from(*entry.first()?) | usize::from(*entry.get(1)?) << 7;
+        let mut key = String::new();
+        for index in 0..count {
+            let lane = usize::from(*entry.get(4 + index * 6)?);
+            key.push(letter(lane & 15)?);
+            if lane & CONTINUES == 0 {
+                return Some(key);
+            }
+        }
+        None
+    }
+
+    /// Whether some row of a descriptor could have this many words.
+    pub fn fits(words: usize) -> bool {
+        words >> 14 == 0
+    }
+
     impl Lane {
         fn kind(self) -> usize {
             match self {
@@ -1200,7 +1272,7 @@ pub mod descriptor {
             }
         }
 
-        fn words(self) -> usize {
+        pub fn words(self) -> usize {
             match self {
                 Self::Word | Self::F32 | Self::F64 | Self::Error => 1,
                 _ => 2,
@@ -1213,20 +1285,36 @@ pub mod descriptor {
         key as u64 | value.map_or(0, |value| (value as u64) << 2)
     }
 
-    /// Add the row layout of an element and of every collection inside it.
-    pub fn describe(item: &Value<'_>, entries: &mut Vec<Vec<Lane>>) -> usize {
+    /// Add the row layout of an element of a container, and of every
+    /// collection inside it.
+    pub fn describe(container: Container, item: &Value<'_>, entries: &mut Vec<Row>) -> usize {
         let at = entries.len();
-        entries.push(Vec::new());
-        let mut lanes = Vec::new();
-        describe_lanes(item, &mut lanes, entries);
-        entries[at] = lanes;
+        entries.push(Row::default());
+        let mut row = Row::default();
+        match (container, item) {
+            (Container::Map, Value::Tuple(entry)) => {
+                for (part, layout) in entry.iter().enumerate() {
+                    describe_lanes(layout, &mut row.lanes, entries);
+                    if part == 0 {
+                        row.key = row.lanes.len();
+                    }
+                }
+            }
+            (container, item) => {
+                describe_lanes(item, &mut row.lanes, entries);
+                if container == Container::Set {
+                    row.key = row.lanes.len();
+                }
+            }
+        }
+        entries[at] = row;
         at
     }
 
-    fn describe_lanes(layout: &Value<'_>, lanes: &mut Vec<Lane>, entries: &mut Vec<Vec<Lane>>) {
+    fn describe_lanes(layout: &Value<'_>, lanes: &mut Vec<Lane>, entries: &mut Vec<Row>) {
         match layout {
             Value::Collection(container, item) => {
-                let child = Child::Entry(describe(item, entries));
+                let child = Child::Entry(describe(*container, item, entries));
                 lanes.push(Lane::Rows(*container != Container::Sequence, child));
             }
             Value::Tuple(items) => {
@@ -1278,24 +1366,25 @@ pub mod descriptor {
 
     /// The descriptor and the offset of each entry. Its bytes are ASCII, so it
     /// can be a text constant. `None` if a number does not fit.
-    pub fn encode(entries: &[Vec<Lane>]) -> Option<(String, Vec<usize>)> {
+    pub fn encode(entries: &[Row]) -> Option<(String, Vec<usize>)> {
         let mut offsets = Vec::with_capacity(entries.len());
         let mut size = 0;
-        for lanes in entries {
+        for row in entries {
             offsets.push(size);
-            size += 4 + lanes.len() * 6;
+            size += 4 + row.lanes.len() * 6;
         }
         let mut text = String::with_capacity(size);
         let mut push = |value: usize, groups: usize| {
             text.extend((0..groups).map(|i| char::from((value >> (7 * i) & 127) as u8)));
             (value >> (7 * groups) == 0).then_some(())
         };
-        for (lanes, &start) in entries.iter().zip(&offsets) {
+        for (Row { lanes, key }, &start) in entries.iter().zip(&offsets) {
             push(lanes.len(), 2)?;
             push(lanes.iter().map(|lane| lane.words()).sum(), 2)?;
             let mut at = 0;
-            for lane in lanes {
-                push(lane.kind(), 1)?;
+            for (index, lane) in lanes.iter().enumerate() {
+                let continues = if index + 1 < *key { CONTINUES } else { 0 };
+                push(lane.kind() | continues, 1)?;
                 push(at, 2)?;
                 push(
                     match lane {

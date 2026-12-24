@@ -3,7 +3,7 @@
 use super::{
     super::{Interpolation, Sum, repetition::Repetition},
     aggregate::Lane,
-    layouts::{self, Layouts},
+    layouts::Layouts,
     sequence::{self, Cell, REFUSED},
     *,
 };
@@ -185,6 +185,8 @@ pub(super) struct Join {
     pub(super) right: usize,
     /// The layout of the rows of the result.
     pub(super) item: usize,
+    /// The lanes of a composite key, or zero.
+    pub(super) key: usize,
     /// Whether a left row without a match stays.
     pub(super) optional: bool,
     pub(super) refused: SiteId,
@@ -429,12 +431,17 @@ pub(super) fn operation<'a>(
         }
         ScalarOp::Transition { stop } => Operation::Transition(*stop),
         &ScalarOp::Origin(origins::Op::Join(kind, right)) => {
-            let side = |slot: usize| match &plan.slots[slot] {
-                Kind::Seq(row) if !matches!(&**row, Kind::Tuple(row) if layouts::is_key(&row[0])) => {
-                    Err(refuse("native joins need Int, Rune or String keys"))
+            let side = |slot: usize| layouts.cell(&plan.slots[slot]).ok_or_else(|| refuse(PAIRS));
+            let key = |slot: usize| match &plan.slots[slot] {
+                Kind::Seq(row) if let Kind::Tuple(row) = &**row => {
+                    layouts.composite_key(&row[0]).map_err(refuse)
                 }
-                kind => layouts.cell(kind).ok_or_else(|| refuse(PAIRS)),
+                _ => Err(refuse(PAIRS)),
             };
+            let (key, other) = (key(step.src)?, key(right)?);
+            if key != other {
+                return Err(refuse("native joins need keys of one layout"));
+            }
             let callee = match (side(step.src)?.is_words(), side(right)?.is_words()) {
                 (false, false) => RowsHelper::Match,
                 (true, false) => RowsHelper::MatchLeftInts,
@@ -449,6 +456,7 @@ pub(super) fn operation<'a>(
                 callee: rows::declare(callee, module, contracts)?,
                 right,
                 item,
+                key: key.map_or(0, |key| key.len()),
                 optional: kind == origins::JoinKind::Left,
                 refused: site(module, FailureClass::ResourceLimit, message)?,
             })

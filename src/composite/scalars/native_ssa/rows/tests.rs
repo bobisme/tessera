@@ -731,7 +731,8 @@ main(names, at) : Seq String × Int → ⟨a: Seq String ∥ b: Int⟩ ←
 /// and the last text is too long for the path of short ones.
 #[test]
 fn texts_replaced_in_place_are_released_after_every_refusal() {
-    let program = "main(xs, a, b) : Seq String × String × String → ⟨a: Seq String ∥ b: Seq String⟩ ←
+    let program =
+        "main(xs, a, b) : Seq String × String × String → ⟨a: Seq String ∥ b: Seq String⟩ ←
   kept ← map(x ↦ f\"{x}{a}\", xs)
   ⟨a: map(x ↦ text.replaceAll(x, a, b), kept) ∥ b: kept⟩
 ";
@@ -1330,7 +1331,7 @@ fn chosen_keys_move_a_table_to_the_strong_hash() {
 /// copies the words of its values as they are, also those of NaN and -0.0.
 #[test]
 fn joins_of_chosen_keys_keep_every_bit() {
-    use crate::native_ssa::launcher::flat::descriptor::{Lane, encode};
+    use crate::native_ssa::launcher::flat::descriptor::{Lane, Row, encode};
     const WORDS: u64 = STRING | 1 << 2; // From String to Int.
     let keys = colliding_texts(200, 512);
     let table = |keys: &[String], value: &dyn Fn(usize) -> u64| {
@@ -1351,7 +1352,7 @@ fn joins_of_chosen_keys_keep_every_bit() {
         let mut lanes = vec![Lane::Text, Lane::Word];
         lanes.extend(optional.then_some(Lane::Word));
         lanes.push(Lane::F64);
-        let (text, entries) = encode(&[lanes]).unwrap();
+        let (text, entries) = encode(&[Row { lanes, key: 1 }]).unwrap();
         let ([a, n], [b, m]) = (left.handle(), right.handle());
         let layout = [text.as_ptr() as u64, text.len() as u64, entries[0] as u64];
         let args = [a, n, b, m, layout[0], layout[1], layout[2], optional.into()];
@@ -1466,4 +1467,45 @@ fn int_tables_share_the_structured_publication() {
             json!([[2, 5, 2, 1], 5]),
         ],
     );
+}
+
+/// A table of one word or String is built lane by lane if its entries have
+/// another layout, but is searched by cell. Both must hash alike, with the fast
+/// hash and with the strong one.
+#[test]
+fn tables_built_by_lanes_are_searched_by_cell() {
+    type Helper = unsafe extern "C" fn(*const u64, *mut u64, *mut u64) -> u32;
+    const INT: u64 = 1;
+    let mut strong = [0, 0];
+    for count in [1usize, 2, 7, 300, 20_000] {
+        let numbers = (0..count as i64).map(|n| n.wrapping_mul(7919) - 5);
+        let words: Vec<i64> = numbers.collect();
+        let texts: Vec<String> = words.iter().map(|word| format!("key {word}")).collect();
+        let rows = texts.iter().map(|text| [Cell::Text(text), Cell::Word(0)]);
+        let rows = Block::table(STRING, count, rows).unwrap();
+        let [address, items] = rows.handle();
+        let bare = [words.as_ptr() as u64, count as u64, 0, 0];
+        let texts_of = [address, items, 0, 0];
+        let made: [(Helper, [u64; 4], u64); 4] = [
+            (rows_v1::nc_rows_index_span_v1, bare, INT),
+            (rows_v1::nc_rows_count_span_v1, bare, INT | INT << 2),
+            (rows_v1::nc_rows_index_v1, texts_of, STRING),
+            (rows_v1::nc_rows_count_v1, texts_of, STRING | INT << 2),
+        ];
+        for (at, (helper, [a, b, c, d], schema)) in made.into_iter().enumerate() {
+            let [address, rows, refused] = call(helper, &[a, b, c, d, schema]);
+            assert_eq!((rows, refused), (count as u64, 0));
+            let table = unsafe { Block::admit(schema, true, [address, rows]) }.unwrap();
+            strong[usize::from(is_strong(&table))] += 1;
+            for (row, (word, text)) in words.iter().zip(&texts).enumerate() {
+                let key = if at < 2 {
+                    Cell::Word(*word)
+                } else {
+                    Cell::Text(text)
+                };
+                assert_eq!(table.rows().find(key), Some(row), "{key:?} of {count}");
+            }
+        }
+    }
+    assert!(strong.iter().all(|&tables| tables > 0), "{strong:?}");
 }

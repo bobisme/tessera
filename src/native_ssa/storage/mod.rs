@@ -240,6 +240,9 @@ fn check_contract(
     {
         return Err(invalid("arity must match the SSA signature"));
     }
+    if external && super::rows::keyed_contract(&function.name).is_some_and(|own| own != *contract) {
+        return Err(invalid("a helper that takes a key has other loans"));
+    }
     if contract.params.contains(&Param::Resource)
         || contract.results.contains(&ResultMode::Resource)
     {

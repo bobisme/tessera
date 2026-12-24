@@ -14,7 +14,12 @@ impl Deref for Verified<'_> {
     }
 }
 
-impl Verified<'_> {
+impl<'a> Verified<'a> {
+    /// The module, which outlives this handle.
+    pub(crate) fn module(self) -> &'a Module {
+        self.0
+    }
+
     /// Whether any function body contains a matching operation.
     pub(crate) fn uses(&self, matches: fn(&Op) -> bool) -> bool {
         self.functions

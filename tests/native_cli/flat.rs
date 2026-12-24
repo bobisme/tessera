@@ -444,19 +444,9 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
     let cases: Vec<_> = flat.chain(compared).collect();
     compare(root, backend, tools, build, &cases);
 
-    // Other keys, and sorted text of nested values, still refuse before any
-    // artifact is published.
+    // Sorted text of nested values still refuses before any artifact is
+    // published.
     for (name, source, fragment) in [
-        (
-            "tuple-keys",
-            "main(xs) : Seq ((Int, Int), String) → Int ← length(mapFromEntries(xs))\n",
-            "native tables need Int, Rune or String keys",
-        ),
-        (
-            "bool-keys",
-            "main(xs) : Seq (Bool, String) → Int ← length(mapFromEntries(xs))\n",
-            "native tables need Int, Rune or String keys",
-        ),
         (
             "nested-sort",
             "main(m) : Map String (Seq Int) → String ← serializeSorted(m)\n",

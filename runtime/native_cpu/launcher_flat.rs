@@ -276,15 +276,15 @@ impl Inputs {
         self.held.push(input);
     }
 
-    /// The schema of rows that hold `item`. Its descriptor outlives the call,
-    /// because the result may contain copies of these rows.
-    fn schema(&mut self, item: &Layout<'_>) -> Result<u64, String> {
+    /// The schema of the rows of a container with these items. Its descriptor
+    /// outlives the call, because the result may contain copies of these rows.
+    fn schema(&mut self, container: Container, item: &Layout<'_>) -> Result<u64, String> {
         let address = ptr::from_ref(item) as usize;
         if let Some(&schema) = self.schemas.get(&address) {
             return Ok(schema);
         }
         let mut entries = Vec::new();
-        descriptor::describe(item, &mut entries);
+        descriptor::describe(container, item, &mut entries);
         let (text, offsets) = descriptor::encode(&entries).ok_or("a row layout is too large")?;
         let bytes: &'static mut [u64] = vec![0; text.len().div_ceil(8) + 2].leak();
         let start = bytes.as_mut_ptr().cast::<u8>();
@@ -311,7 +311,7 @@ fn admit_collection(
             expected()
         });
     };
-    let schema = spans.schema(item)?;
+    let schema = spans.schema(container, item)?;
     let start = spans.held.len();
     let refuse = || -> ! { alloc::handle_alloc_error(alloc::Layout::new::<u64>()) };
     let Some(mut block) = Block::allocate(schema, input.len()) else {
@@ -339,7 +339,7 @@ fn admit_collection(
         // The row holds copies.
         spans.held.truncate(start);
     }
-    if container == Container::Map {
+    if container != Container::Sequence {
         block = Block::index(block.rows()).unwrap_or_else(|| refuse());
     }
     args.extend(block.handle());
@@ -1450,10 +1450,10 @@ fn render<'a>(
                 return None;
             };
             let rows = unsafe { Rows::read(address, count) };
-            out.push_str(if *container == Container::Map {
-                "Map ["
-            } else {
-                "["
+            out.push_str(match container {
+                Container::Sequence => "[",
+                Container::Map => "Map [",
+                Container::Set => "Set [",
             });
             for row in 0..rows.len() {
                 if row > 0 {

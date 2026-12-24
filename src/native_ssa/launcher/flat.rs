@@ -14,18 +14,18 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    ARRAY_FEATURE, BUILDER_FEATURE, BYTE_ROWS_FEATURE, BYTES_FEATURE, Case, Container,
-    DURATION_FEATURE, EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE, FIND_FEATURE,
-    FROM_RUNES_FEATURE, HOLE, JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MATCH_FEATURE, MAX_FIELDS,
-    MOVES_FEATURE, NESTED_FEATURE, Output, PACK_FEATURE, RANDOM_FEATURE, ROWS_GROW_FEATURE,
-    RowField, SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE, STRUCTURED_FEATURE,
-    TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value,
-    descriptor, fill,
+    ARRAY_FEATURE, BUILDER_FEATURE, BYTE_ROWS_FEATURE, BYTES_FEATURE, COMPOSITE_KEY_FEATURE, Case,
+    Container, DURATION_FEATURE, EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE,
+    FIND_FEATURE, FROM_RUNES_FEATURE, HOLE, JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MATCH_FEATURE,
+    MAX_FIELDS, MOVES_FEATURE, NESTED_FEATURE, Output, PACK_FEATURE, RANDOM_FEATURE,
+    ROWS_GROW_FEATURE, RowField, SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE,
+    STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE, TOKENS_FEATURE,
+    VALUES_FEATURE, Value, descriptor, fill,
 };
 
-pub(crate) fn admitted(
-    module: Verified<'_>,
-) -> Vec<(&'static str, &'static crate::native_ssa::Signature)> {
+pub(crate) fn admitted<'a>(
+    module: Verified<'a>,
+) -> Vec<(&'a str, &'a crate::native_ssa::Signature)> {
     let mut helpers = sequence::admitted(module);
     helpers.extend(text::admitted(module));
     helpers.extend(rows::admitted(module));
@@ -121,6 +121,11 @@ impl Launcher {
     pub(crate) fn uses_byte_rows(&self) -> bool {
         self.flat_metadata()
             .is_some_and(|flat| flat.needs_byte_rows())
+    }
+
+    pub(crate) fn uses_composite_keys(&self) -> bool {
+        self.flat_metadata()
+            .is_some_and(|flat| flat.needs_composite_keys())
     }
 
     pub(crate) fn uses_flat_nested(&self) -> bool {

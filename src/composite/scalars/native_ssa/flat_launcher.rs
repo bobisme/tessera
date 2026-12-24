@@ -116,6 +116,7 @@ impl Layouts<'_> {
                 let entry = Value::Tuple(vec![child(key)?, child(value)?]);
                 Value::Collection(Container::Map, entry.into())
             }
+            Kind::Set(key) => Value::Collection(Container::Set, child(key)?.into()),
             _ => return Err(unsupported_type(kind)),
         };
         Ok(if self.argument {

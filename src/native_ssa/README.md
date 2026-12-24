@@ -555,8 +555,7 @@ refused.
 `join` and `leftJoin` call `nc_rows_match_v1`, which needs `rows-match`. It
 indexes the right rows by key, counts the result, allocates it once and copies
 both sides. A refused allocation is the ResourceLimit of the interpreter, and
-not the HostAbort of other operations. Keys are Int, I64, Rune or String, as
-for tables.
+not the HostAbort of other operations. Keys are those of tables.
 
 The codecs of `std.schema` (`codecs.rs`) call `nc_schema_read_v1` and
 `nc_schema_print_v1`, which need `schema-codecs`. A reader returns a block whose
@@ -607,9 +606,34 @@ store a String, but never read them as text. Joining those Bytes needs
 `bytes-join`. A `Seq U8` holds one row for each byte, so converting it to
 Bytes or back copies, and needs `bytes-pack`.
 
-Table keys other than Int, Rune and String are refused, as is
-`serializeSorted` of values that own more than one String. The packaged
+`serializeSorted` of keys other than Int, Rune and String, and of values that
+own more than one String, is refused, and so are recursive keys. The packaged
 runtime must advertise `flat-values`.
+
+### Composite keys
+
+A key of one word or String goes to its helper as `(text, word)`. Every other
+key goes there as its lanes, and is hashed and compared lane by lane. This needs
+`composite-keys`. How many lanes of a row are the key is part of its layout: a
+set of `(A, B)` and a map from A to B have the same lanes, but not the same
+descriptor. A helper that builds a table therefore takes the layout of its
+result, never that of its entries.
+
+A declaration has one signature, so the name of a helper that takes a key spells
+its lanes: `nc_rows_find_key_tw_v1` takes a text and a word. The letters are `w`
+for a word (Int, Rune, Bool or tag), `t` for text, `b` for Bytes, `s` for a span
+of words and `r` for rows. The runtime has one function for each of `find`,
+`place` and `remove`, which reads as many words as the key of the passed layout
+has. The words of a wrong key would be read without an error, so nothing takes
+the name on trust:
+- the name and the descriptor come from one function (`Item::row`);
+- `rows::admitted` computes the signature from the name, and refuses the
+  declaration unless every call passes a constant layout with exactly that key;
+- the storage verifier compares the loans with those that the name implies.
+
+A table can also be built from entries with another layout, lane by lane. A key
+of one word or String then still has the hash of its cell, because lookups use
+that one.
 
 ### Lanes of cases that are not selected
 

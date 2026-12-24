@@ -12,7 +12,7 @@ use crate::{
     native_ssa::{bytes::Helper as BytesHelper, text::Helper as TextHelper},
 };
 
-pub(super) use crate::native_ssa::rows::{Field, Helper, OWNED};
+pub(super) use crate::native_ssa::rows::{Field, Helper, Keyed, OWNED};
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(super) mod tests;
@@ -279,7 +279,7 @@ pub(super) enum Operation<'a> {
         item: usize,
         refused: SiteId,
     },
-    /// The table from each key to the sequence of its values.
+    /// A collection made from entries, by a helper that takes its layout.
     Group {
         callee: FunctionId,
         item: usize,
@@ -325,6 +325,8 @@ pub(super) enum Operation<'a> {
     },
     Change {
         callee: FunctionId,
+        /// The helpers that place and remove a composite key.
+        keyed: Option<[FunctionId; 2]>,
         item: usize,
         key: usize,
         update: tables::Update,
@@ -348,6 +350,31 @@ pub(super) enum Operation<'a> {
         op: Compare,
         invalid: SiteId,
     },
+}
+
+/// The helper that builds a table from a sequence by the layout of the result,
+/// unless one that takes the layout of the sequence will do.
+fn built(
+    op: TableOp,
+    input: &Kind,
+    result: &Kind,
+    layouts: &Layouts<'_>,
+) -> Option<(Helper, usize)> {
+    let entries = layouts.cell(input).filter(|_| is_sequence(input))?;
+    let Some(Cell::Row(item)) = layouts.cell(result) else {
+        return None;
+    };
+    let plain = layouts.composite(item).is_none();
+    let (helpers, simple) = match op {
+        TableOp::MapFromEntries | TableOp::SetFromItems => (
+            [Helper::Index, Helper::IndexSpan],
+            entries == Cell::Row(item) || entries.is_words() && layouts.small(item),
+        ),
+        TableOp::Frequencies => ([Helper::Count, Helper::CountSpan], layouts.small(item)),
+        _ => return None,
+    };
+    let [rows, words] = helpers;
+    (!(plain && simple)).then_some((if entries.is_words() { words } else { rows }, item))
 }
 
 pub(super) fn operation<'a>(
@@ -388,6 +415,13 @@ pub(super) fn operation<'a>(
         return Ok(Some(Operation::Alias));
     }
     let table = is_table(input);
+    let with_layout = |helper, item, module: &mut Module, contracts: &mut Contracts| {
+        Ok::<_, ExecutionFailure>(Some(Operation::Group {
+            callee: declare(helper, module, contracts)?,
+            item,
+            refused: refused(module)?,
+        }))
+    };
     if let ScalarOp::Text(TextOp::ConcatSeq, _) = step.op
         && values
     {
@@ -424,11 +458,13 @@ pub(super) fn operation<'a>(
         } else {
             Helper::Group
         };
-        return Ok(Some(Operation::Group {
-            callee: declare(helper, module, contracts)?,
-            item,
-            refused: refused(module)?,
-        }));
+        return with_layout(helper, item, module, contracts);
+    }
+    if let ScalarOp::Text(TextOp::Table(op), _) = step.op
+        && values
+        && let Some((helper, item)) = built(op, input, result, layouts)
+    {
+        return with_layout(helper, item, module, contracts);
     }
     Ok(match &step.op {
         ScalarOp::Collection(items) if is_sequence(result) => {
@@ -562,11 +598,31 @@ pub(super) fn operation<'a>(
                     refused: refused(module)?,
                 })
             }
+            (TextOp::Distinct, _)
+                if values && let Some(cell @ (Cell::Bool | Cell::Pair)) = layouts.cell(input) =>
+            {
+                Some(Operation::Build {
+                    callee: declare(Helper::DistinctSpan, module, contracts)?,
+                    schema: Some(if cell == Cell::Pair { 2 } else { 1 }),
+                    result: sequence::BUFFER,
+                    refused: refused(module)?,
+                })
+            }
             _ => {
                 let Some(Cell::Row(item)) = layouts.cell(input) else {
                     return Ok(None);
                 };
                 let small = row(input);
+                // The helpers for a composite key, whose names spell its lanes.
+                let composite = layouts.composite(item);
+                let keyed = |helper: Keyed, module: &mut Module, contracts: &mut Contracts| {
+                    let key = composite.as_deref().expect("a composite key");
+                    helper.declare(key, module, contracts).map_err(invalid_ssa)
+                };
+                let find = |module: &mut Module, contracts: &mut Contracts| match composite {
+                    Some(_) => keyed(Keyed::Find, module, contracts),
+                    None => declare(Helper::Find, module, contracts),
+                };
                 match (op, args) {
                     (TextOp::Length, _) => Some(Operation::Length),
                     (TextOp::Index, [Some(offset), None]) if is_sequence(input) => {
@@ -585,6 +641,9 @@ pub(super) fn operation<'a>(
                         if is_sequence(input) && small.is_some_and(|row| row.value.is_none()) =>
                     {
                         build(Helper::Table, Type::ROWS, module, contracts)?
+                    }
+                    (TextOp::Distinct, _) if is_sequence(input) && values => {
+                        build(Helper::Distinct, Type::ROWS, module, contracts)?
                     }
                     (TextOp::Slice, [Some(start), Some(end)]) if is_sequence(input) => {
                         Some(Operation::Slice {
@@ -626,19 +685,26 @@ pub(super) fn operation<'a>(
                         {
                             Some(Operation::Alias)
                         }
+                        // A table has a layout of its own if its key has
+                        // several lanes.
+                        (TableOp::MapEntries | TableOp::SetItems, _)
+                            if table && let Some(Cell::Row(item)) = layouts.cell(result) =>
+                        {
+                            with_layout(Helper::Items, item, module, contracts)?
+                        }
                         (TableOp::SerializeSorted, _) if table && small.is_some() => {
                             build(Helper::Sorted, Type::TEXT, module, contracts)?
                         }
                         (TableOp::ContainsKey, [Some(key), None]) if table => {
                             Some(Operation::Find {
-                                callee: declare(Helper::Find, module, contracts)?,
+                                callee: find(module, contracts)?,
                                 item,
                                 key,
                                 value: None,
                             })
                         }
                         (TableOp::MapGet, [Some(key), None]) if table => Some(Operation::Find {
-                            callee: declare(Helper::Find, module, contracts)?,
+                            callee: find(module, contracts)?,
                             item,
                             key,
                             value: Some(site(
@@ -663,6 +729,14 @@ pub(super) fn operation<'a>(
                             };
                             Some(Operation::Change {
                                 callee: declare(Helper::Change, module, contracts)?,
+                                keyed: if composite.is_some() {
+                                    Some([
+                                        keyed(Keyed::Place, module, contracts)?,
+                                        keyed(Keyed::Remove, module, contracts)?,
+                                    ])
+                                } else {
+                                    None
+                                },
                                 item,
                                 key,
                                 update,
