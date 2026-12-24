@@ -1,6 +1,6 @@
 //! Signed time values and explicitly bound clock implementations.
 use super::{ClockDomain, Duration, Instant, Timestamp};
-use crate::{ExecutionFailure, FailureClass};
+use crate::{ExecutionFailure, FailureClass, modules::stop};
 use std::time;
 
 const SECOND: i64 = 1_000_000_000;
@@ -184,15 +184,16 @@ impl SystemClock {
             .ok_or_else(overflow)
     }
 
+    /// Return early only if a signal ends the wait.
     pub(crate) fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ExecutionFailure> {
         let target = self.domain.ticks(deadline)?;
         loop {
             let now = self.monotonic_now()?.nanos;
-            if now >= target {
+            if now >= target || stop::interrupted() {
                 return Ok(());
             }
             let delay = target.checked_sub(now).map(Duration).ok_or_else(overflow)?;
-            std::thread::sleep(delay.for_sleep()?);
+            stop::sleep(delay.for_sleep()?);
         }
     }
 }

@@ -24,7 +24,7 @@ pub(super) fn verify_task_roots() -> std::process::ExitCode {
         false,
         |_| Ok(()),
         |binding| {
-            let ((), _) = native_tasks::run(binding, vec![], |host| async move {
+            let ((), _) = native_tasks::run(binding, vec![], false, |host| async move {
                 let site = Site::new("task owner test");
                 host.scope(site, async {
                     let fifo = host.channel(&Scalar::Int(1), site)?;

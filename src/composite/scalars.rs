@@ -3851,6 +3851,9 @@ impl Plan {
                             };
                             return self.task_sleep::<RECORD>(request, step, run, record);
                         }
+                        if op.interruptible() {
+                            run.tasks.begin_wait(run.provider.as_deref_mut())?;
+                        }
                         let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
                         host_value(
                             *op,
@@ -3874,6 +3877,9 @@ impl Plan {
                         |value| value,
                     ),
                     HostOp::Network(network) => {
+                        if op.interruptible() {
+                            run.tasks.begin_wait(run.provider.as_deref_mut())?;
+                        }
                         let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
                         host_value(
                             *op,
@@ -3889,6 +3895,9 @@ impl Plan {
                         )
                     }
                     op => {
+                        if op.interruptible() {
+                            run.tasks.begin_wait(run.provider.as_deref_mut())?;
+                        }
                         let provider = run.provider.as_deref_mut().expect("explicit provider");
                         match op {
                             HostOp::SystemSeed => {
@@ -3974,6 +3983,9 @@ impl Plan {
                         }
                     }
                 };
+                if op.interruptible() {
+                    run.tasks.notice_stop(run.provider.as_deref_mut())?;
+                }
                 let mut scalar = value.map_err(|mut failure| {
                     failure.operation.get_or_insert_with(|| op.name().into());
                     failure.declaration = step.origin.clone().map(Box::new);
@@ -4744,7 +4756,14 @@ impl Plan {
         match body {
             Ok(()) => {}
             Err(Exit::Failure(failure)) => return Err(failure),
-            Err(Exit::Cancelled) => unreachable!("root execution cannot be cancelled"),
+            Err(Exit::Cancelled) => {
+                assert!(run.tasks.stopped, "root execution cannot be cancelled");
+                return Err(ExecutionFailure::new(
+                    FailureClass::Diagnostic,
+                    crate::modules::STOPPED,
+                    "the program was asked to stop",
+                ));
+            }
             Err(Exit::Blocked(_) | Exit::Yielded | Exit::Sleeping(_) | Exit::JoiningGroup(_)) => {
                 unreachable!("root execution is not resumable")
             }
@@ -5146,6 +5165,7 @@ impl Plan {
                         | ScalarOp::MapItem
                         | ScalarOp::FoldItem
                         | ScalarOp::FoldState
+                        | ScalarOp::BracketOutcome
                         | ScalarOp::LoopInput { .. }
                 )
                 && !self.rust_borrows(step, structured)
@@ -5175,6 +5195,7 @@ impl Plan {
                     | ScalarOp::MapItem
                     | ScalarOp::FoldItem
                     | ScalarOp::FoldState
+                    | ScalarOp::BracketOutcome
                     | ScalarOp::LoopInput { .. }
             ) {
                 continue; // Bound by the generated callback's caller.
@@ -5674,6 +5695,13 @@ Ok(started.elapsed().as_nanos() as u64)
                 .rust
                 .push_str("\ntype ExecutionFailure = NativeFailure;\n");
         }
+        if host_types && !ordered {
+            artifact.rust.push_str(concat!(
+                "mod modules {\npub(crate) mod stop {\n",
+                include_str!("../modules/no_stop.rs"),
+                "\n}\n}\n",
+            ));
+        }
         let code = &mut artifact.rust;
         let site = sites.site("input", self.signature.clone(), None);
         writeln!(
@@ -5776,6 +5804,11 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
                 .rust
                 .push_str(include_str!("scalars/native_group_runtime.rs"));
             artifact.rust.push_str("\n}\n");
+            artifact.rust.push_str("\nmod brackets {\n");
+            artifact
+                .rust
+                .push_str(include_str!("scalars/native_bracket_runtime.rs"));
+            artifact.rust.push_str("\n}\n");
             artifact.rust.push_str("\n}\n");
         }
         let code = &mut artifact.rust;
@@ -5821,7 +5854,12 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         self.rust_input(code, &output_kinds);
         self.rust_warnings(code);
         if structured {
-            code.push_str("native_tasks::run(host, warnings, |host| async move {\n");
+            let brackets = self.holds_brackets();
+            writeln!(
+                code,
+                "native_tasks::run(host, warnings, {brackets}, |host| async move {{"
+            )
+            .unwrap();
         }
         let entry_result = self.rust_entry_result();
         // The outer evaluator catches propagation even if the entry's

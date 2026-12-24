@@ -21,7 +21,7 @@ enum State<J, V> {
 
 /// What cancelling a parked child does to its job.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)] // Only the interpreter runs brackets.
+#[allow(dead_code)] // Packaged builds do not run brackets (bn-iwux9).
 pub(crate) enum Guard {
     /// Hand the job back at once.
     #[default]
@@ -74,7 +74,7 @@ impl<J, V> Child<J, V> {
     }
 }
 
-#[allow(dead_code)] // Only the interpreter runs brackets.
+#[allow(dead_code)] // Packaged builds do not run brackets (bn-iwux9).
 impl<J, V> Scope<J, V> {
     /// Say what cancelling `slot` does from now on. Call this before parking it.
     pub(crate) fn guard(&mut self, slot: usize, guard: Guard) {
@@ -95,6 +95,29 @@ impl<J, V> Scope<J, V> {
             if std::mem::take(&mut child.protected) && self.primary.is_some() {
                 self.request_cancel(slot);
             }
+        }
+    }
+
+    /// The parked children that a cancellation from outside still reaches
+    /// while the owner releases something: those older than the release.
+    fn older(&self) -> impl Iterator<Item = usize> + '_ {
+        let older = |child: &Child<J, V>| {
+            let parked = !matches!(
+                child.state,
+                State::Running { .. } | State::Finished(_) | State::Joined
+            );
+            parked && !child.shielded && !child.unwinding
+        };
+        (0..self.children.len()).filter(move |&slot| older(&self.children[slot]))
+    }
+
+    pub(crate) fn has_older(&self) -> bool {
+        self.older().next().is_some()
+    }
+
+    pub(crate) fn cancel_older(&mut self) {
+        for slot in self.older().collect::<Vec<_>>() {
+            self.request_cancel(slot);
         }
     }
 

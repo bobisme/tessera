@@ -2,9 +2,9 @@
 //! continuation; the scheduler only sees stable task paths and wait reasons.
 use super::{FailureClass, NativeFailure, Scalar, Site};
 use crate::{
-    modules::{Bindings, Capability},
+    modules::{Bindings, Capability, stop},
     task::{
-        MAX_CHILDREN, Path, Scope, Ticket, Wait,
+        Guard, MAX_CHILDREN, Path, Scope, Ticket, Wait,
         fifo::{Fifo, Receive, Send},
     },
     time_values::Instant,
@@ -20,6 +20,7 @@ use std::{
     task::{Context as PollContext, Poll, Waker},
 };
 
+use brackets::is_cancelled;
 use groups::{Group, combine_failures, earliest};
 
 type Result<T> = std::result::Result<T, NativeFailure>;
@@ -30,6 +31,8 @@ struct Job<'a> {
     body: Body<'a>,
     rights: BTreeSet<String>,
     next_child: u64,
+    /// The group that it waits for.
+    group: Option<u64>,
 }
 
 enum Park {
@@ -46,6 +49,14 @@ struct Actor {
     running: Option<Ticket>,
     owned: Option<u64>,
     park: Option<Park>,
+    /// What cancelling the task does while it is parked.
+    guard: Guard,
+    /// Set while the task releases something: the first scope opened since.
+    shield: Option<u64>,
+    /// The time budget of network operations that does not apply meanwhile.
+    suspended_deadline: Option<Instant>,
+    /// The wait that the task was resumed from can never end.
+    stuck: bool,
 }
 
 /// A deadline operation whose scope owner is running children meanwhile.
@@ -91,6 +102,12 @@ struct Scheduler<'a> {
     timers: BTreeMap<Timer, (u64, Instant)>,
     groups: BTreeMap<u64, Group>,
     last_dispatched: Option<u64>,
+    /// Whether any task can hold something that it must release.
+    brackets: bool,
+    /// The task whose wait must fail, because nothing can end it.
+    stuck: Option<Ticket>,
+    /// A wait has seen a request to stop the program.
+    stopped: bool,
     warnings: Vec<String>,
 }
 
@@ -106,11 +123,13 @@ pub(super) struct Context<'a, 'p>(Weak<Runtime<'a, 'p>>);
 pub(super) fn run<'a, 'p: 'a, T, F: Future<Output = Result<T>>>(
     binding: &'a mut Bindings<'p>,
     warnings: Vec<String>,
+    brackets: bool,
     entry: impl FnOnce(Context<'a, 'p>) -> F,
 ) -> Result<(T, Vec<String>)> {
     let runtime = Rc::new(Runtime {
         scheduler: RefCell::new(Scheduler {
             warnings,
+            brackets,
             ..Scheduler::default()
         }),
         binding: RefCell::new(binding),
@@ -185,16 +204,11 @@ impl Scheduler<'_> {
 
     /// Whether the current task or a task that waits for it was cancelled.
     fn running_cancelled(&self) -> bool {
-        let mut actor = self.actor.running;
-        while let Some(Ticket(scope, slot)) = actor {
-            if self.scopes[&scope].cancelled(slot)
-                || self.groups.get(&scope).is_some_and(|group| group.expired)
-            {
-                return true;
-            }
-            actor = self.parents.get(&scope).copied();
-        }
-        false
+        (self.stopped && self.interruptible())
+            || self.cancelling_ancestors().any(|Ticket(scope, slot)| {
+                self.scopes[&scope].cancelled(slot)
+                    || self.groups.get(&scope).is_some_and(|group| group.expired)
+            })
     }
 
     fn cancelled(&self) -> bool {
@@ -202,6 +216,7 @@ impl Scheduler<'_> {
             || self
                 .actor
                 .owned
+                .filter(|scope| self.actor.shield.is_none_or(|first| *scope >= first))
                 .is_some_and(|scope| self.scopes[&scope].failed())
     }
 
@@ -255,6 +270,27 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         Ok(())
     }
 
+    /// Cancel the whole program if it was asked to stop. Call this only where
+    /// a task can be cancelled, never between two waits.
+    fn notice_stop(&self) -> Result<()> {
+        let runtime = self.runtime();
+        let mut state = runtime.scheduler.borrow_mut();
+        state.stopped |= stop::interrupt_waits(false);
+        if state.running_cancelled() {
+            return Err(task_cancelled());
+        }
+        Ok(())
+    }
+
+    /// Run a wait that a request to stop the program can end.
+    fn interruptible<T>(&self, wait: impl FnOnce() -> T) -> Result<T> {
+        self.notice_stop()?;
+        stop::interrupt_waits(self.runtime().scheduler.borrow().interruptible());
+        let result = wait();
+        self.notice_stop()?;
+        Ok(result)
+    }
+
     pub(super) fn scope(
         &self,
         site: Site,
@@ -282,43 +318,24 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         if let Err(failure) = &result {
             let mut state = runtime.scheduler.borrow_mut();
             let scope = state.scopes.get_mut(&id).unwrap();
-            if failure.site.operation == "task.cancelled" {
-                scope.cancel_all();
-            } else {
+            if !is_cancelled(failure) {
                 scope.owner_failed(failure.clone());
             }
+            // If the scope had failed before, a release function may have
+            // started more children since.
+            scope.cancel_all();
         }
         // Leaving is a wait, and can be cancelled, only while children remain.
-        while runtime.scheduler.borrow().scopes[&id].unfinished() {
-            match self.turn(id, Idle::NextTimer, None, site) {
-                Ok(true) => continue,
-                Ok(false) => break,
-                Err(failure) => {
-                    let mut state = runtime.scheduler.borrow_mut();
-                    let scope = state.scopes.get_mut(&id).unwrap();
-                    if failure.site.operation == "task.cancelled" {
-                        scope.cancel_all();
-                        result = Err(failure);
-                    } else {
-                        scope.owner_failed(failure);
-                    }
-                    break;
-                }
-            }
+        let (cleanup, cancelled) = self.finish_children(id, site);
+        if cancelled {
+            result = Err(task_cancelled());
         }
         {
             let mut state = runtime.scheduler.borrow_mut();
-            if state.scopes[&id].waiting() {
-                state
-                    .scopes
-                    .get_mut(&id)
-                    .unwrap()
-                    .owner_failed(deadlock(site));
-            }
             state.actor.owned = previous;
             state.active -= 1;
         }
-        self.finish_scope(id)?;
+        self.finish_scope(id, cleanup)?;
         result
     }
 
@@ -457,15 +474,17 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             )
         };
         if park {
-            self.park(Park::Yield).await;
+            self.park(Park::Yield).await?;
         } else if let Some(id) = scope {
             self.turn(id, Idle::Return, None, site)?;
+        } else {
+            self.notice_stop()?;
         }
         self.check()?;
         Ok(Scalar::Unit)
     }
 
-    async fn park(&self, reason: Park) {
+    async fn park(&self, reason: Park) -> Result<()> {
         let mut reason = Some(reason);
         poll_fn(|_| match reason.take() {
             Some(reason) => {
@@ -474,12 +493,29 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             }
             None => Poll::Ready(()),
         })
-        .await
+        .await;
+        let runtime = self.runtime();
+        let mut state = runtime.scheduler.borrow_mut();
+        let stuck = std::mem::take(&mut state.actor.stuck);
+        let unwinds = state.actor.shield.is_none()
+            && state
+                .actor
+                .running
+                .is_some_and(|Ticket(scope, slot)| state.scopes[&scope].cancelled(slot));
+        if stuck && !unwinds {
+            return Err(deadlock(Site::new("bracket")));
+        }
+        Ok(())
     }
 
     fn turn(&self, root: u64, idle: Idle, until: Option<&Instant>, site: Site) -> Result<bool> {
-        self.admit_timers(root, idle, until, site)?;
         let runtime = self.runtime();
+        if runtime.scheduler.borrow().brackets {
+            self.settle_cancelled();
+        }
+        if self.admit_timers(root, idle, until, site)? {
+            return Ok(true);
+        }
         let (id, slot, path, mut job, actor, previous_deadline) = {
             let mut state = runtime.scheduler.borrow_mut();
             let scopes = state.dispatch_scopes(root);
@@ -515,20 +551,29 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             let Some(id) = state.select_scope(scopes) else {
                 return Ok(false);
             };
-            let deadline = state.effective_deadline(id, site)?;
-            let previous_deadline = std::mem::replace(&mut state.deadline, deadline);
             let scope = state.scopes.get_mut(&id).unwrap();
             #[cfg(tessera_simulation)]
             let (slot, path, job) = scope.take_runnable(slot);
             #[cfg(not(tessera_simulation))]
             let (slot, path, job) = scope.next().expect("ready scope");
+            let deadline = match state.effective_deadline(root, Ticket(id, slot), site) {
+                Ok(deadline) => deadline,
+                Err(failure) => {
+                    let scope = state.scopes.get_mut(&id).unwrap();
+                    scope.yield_ready(slot, job);
+                    return Err(failure);
+                }
+            };
+            let previous_deadline = std::mem::replace(&mut state.deadline, deadline);
             state.last_dispatched = Some(id);
+            let stuck = state.stuck.take_if(|stuck| *stuck == Ticket(id, slot));
             let actor = std::mem::replace(
                 &mut state.actor,
                 Actor {
                     path: path.clone(),
                     running: Some(Ticket(id, slot)),
                     next_child: job.next_child,
+                    stuck: stuck.is_some(),
                     ..Actor::default()
                 },
             );
@@ -555,11 +600,21 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         job.next_child = exited.next_child;
         match outcome {
             Poll::Pending => {
-                let scope = state.scopes.get_mut(&id).unwrap();
-                match exited
+                let park = exited
                     .park
-                    .expect("generated suspension declares a wait reason")
-                {
+                    .expect("generated suspension declares a wait reason");
+                let mut guard = exited.guard;
+                job.group = None;
+                if let Park::Group(group) = park {
+                    job.group = Some(group);
+                    // The children of a group may have something to release.
+                    if guard == Guard::None && state.groups[&group].brackets {
+                        guard = Guard::Open;
+                    }
+                }
+                let scope = state.scopes.get_mut(&id).unwrap();
+                scope.guard(slot, guard);
+                match park {
                     Park::Channel(wait) => scope.park(slot, job, wait),
                     Park::Yield => scope.yield_ready(slot, job),
                     Park::Sleep(timer) => scope.sleep(slot, job, timer),
@@ -571,16 +626,13 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 runtime.binding.borrow_mut().close_task_sockets(&path);
                 state.receiver_exit(Ticket(id, slot));
                 let outcome = match result {
-                    Err(failure) if failure.site.operation == "task.cancelled" => Ok(None),
+                    Err(failure) if is_cancelled(&failure) => Ok(None),
                     other => other.map(Some),
                 };
                 state.scopes.get_mut(&id).unwrap().complete(slot, outcome);
                 state.signal_group(id);
                 drop(state);
-                for failure in self.drain_cancelled(id) {
-                    let mut state = runtime.scheduler.borrow_mut();
-                    state.scopes.get_mut(&id).unwrap().cleanup_failed(failure);
-                }
+                self.drop_cancelled_into(id);
             }
         }
         Ok(true)
@@ -590,17 +642,39 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
     /// runnable child, wait as `idle` says, but not past `until`. A task on
     /// the call stack is cancelled here when its own deadline passes: a timed
     /// join at the next wait, a group at once.
+    ///
+    /// If the owner of `scope` is releasing something, then a cancellation
+    /// from outside does not end the wait. It does reach the children that
+    /// are older than the release, even while they are parked. Return whether
+    /// it did, because a join may then have its answer.
     fn admit_timers(
         &self,
         scope: u64,
         idle: Idle,
         until: Option<&Instant>,
         site: Site,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let runtime = self.runtime();
-        if runtime.scheduler.borrow().running_cancelled() {
-            return Err(task_cancelled());
+        if !runtime.scheduler.borrow().has_older_children(scope) {
+            return self.admit_due(scope, idle, until, site).map(|()| false);
         }
+        let shield = runtime.scheduler.borrow_mut().actor.shield.take();
+        let result = self.admit_due(scope, idle, until, site);
+        let mut state = runtime.scheduler.borrow_mut();
+        state.actor.shield = shield;
+        if !result.as_ref().is_err_and(is_cancelled) {
+            return result.map(|()| false);
+        }
+        state.scopes.get_mut(&scope).unwrap().cancel_older();
+        state.cancel_timers(scope);
+        drop(state);
+        self.settle_cancelled();
+        Ok(true)
+    }
+
+    fn admit_due(&self, scope: u64, idle: Idle, until: Option<&Instant>, site: Site) -> Result<()> {
+        let runtime = self.runtime();
+        self.notice_stop()?;
         let join = runtime.scheduler.borrow().enclosing_join(until, site)?;
         if let Some((index, deadline)) = &join
             && self.task_clock(site)?.reached(deadline).map_err(at(site))?
@@ -644,7 +718,17 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 };
             }
             drop(state);
-            self.wait_until(&next, site)?;
+            match self.interruptible(|| self.wait_until(&next, site)) {
+                Ok(waited) => waited?,
+                Err(stopped) => {
+                    // As in the interpreter, tasks whose timers are due by
+                    // now come first when the program is cancelled.
+                    let now = self.task_clock(site)?;
+                    let mut state = runtime.scheduler.borrow_mut();
+                    state.wake_due(&now, limit, site)?;
+                    return Err(stopped);
+                }
+            }
         }
     }
 
@@ -660,16 +744,17 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             let state = runtime.scheduler.borrow();
             (state.actor.running, state.actor.owned)
         };
+        self.with_binding(|binding| binding.allow_clock(Capability::Timer, site))?;
+        if running.is_none()
+            && owned.is_none()
+            && let Scalar::Duration(delay) = value
+        {
+            self.interruptible(|| self.with_binding(|binding| binding.provider.sleep(*delay)))?
+                .map_err(at(site))?;
+            return Ok(Scalar::Unit);
+        }
         let deadline = {
             let mut binding = runtime.binding.borrow_mut();
-            binding.allow_clock(Capability::Timer, site)?;
-            if running.is_none()
-                && owned.is_none()
-                && let Scalar::Duration(delay) = value
-            {
-                binding.provider.sleep(*delay).map_err(at(site))?;
-                return Ok(Scalar::Unit);
-            }
             match value {
                 Scalar::Instant(deadline) => deadline.clone(),
                 Scalar::Duration(delay) => {
@@ -689,7 +774,11 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             loop {
                 // A child can work past the end of this wait.
                 self.admit_timers(scope, Idle::Return, until, site)?;
-                if self.task_clock(site)?.reached(&deadline).map_err(at(site))? {
+                if self
+                    .task_clock(site)?
+                    .reached(&deadline)
+                    .map_err(at(site))?
+                {
                     break;
                 }
                 if self.turn(scope, Idle::Return, until, site)? {
@@ -706,10 +795,12 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 state.timers.insert(timer, (scope, deadline));
                 timer
             };
-            self.park(Park::Sleep(timer)).await;
+            self.park(Park::Sleep(timer)).await?;
         } else {
-            self.with_binding(|binding| binding.provider.sleep_until(&deadline))
-                .map_err(at(site))?;
+            self.interruptible(|| {
+                self.with_binding(|binding| binding.provider.sleep_until(&deadline))
+            })?
+            .map_err(at(site))?;
         }
         self.check()?;
         Ok(Scalar::Unit)
@@ -839,7 +930,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                     return Err(deadlock(site));
                 }
             } else {
-                self.park(Park::Channel(wait)).await;
+                self.park(Park::Channel(wait)).await?;
             }
             self.check()?;
         }
@@ -959,11 +1050,21 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 let winner = available && !expired && !time.is_gt();
                 let value = if channel.is_none() {
                     // An expired child looks finished, but was not dropped.
-                    if !available || expired {
-                        self.cancel(target, site)?;
-                    }
-                    let value = self.join(target, site)?;
-                    if winner { value } else { option(None) }
+                    let stopped = if available && !expired {
+                        Ok(Scalar::Unit)
+                    } else {
+                        self.cancel(target, site)
+                    };
+                    let value = runtime
+                        .scheduler
+                        .borrow_mut()
+                        .scopes
+                        .get_mut(&scope)
+                        .unwrap()
+                        .settle(&path, Self::ticket(target))
+                        .map_err(at(site))?;
+                    stopped?;
+                    option(value.filter(|_| winner))
                 } else if winner {
                     ready(pin!(self.exchange(target, None, site)))?
                 } else {
@@ -998,6 +1099,19 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 ));
             }
         }
+    }
+
+    /// A network operation that waits to receive something.
+    #[cfg(feature = "network")]
+    pub(super) fn network_wait<T>(
+        &self,
+        capability: Capability,
+        site: Site,
+        operation: impl FnOnce(
+            &mut crate::modules::network_state::NetworkState<'_>,
+        ) -> std::result::Result<T, crate::modules::IoError>,
+    ) -> Result<std::result::Result<T, crate::modules::IoError>> {
+        self.interruptible(|| self.network(capability, site, operation))?
     }
 
     #[cfg(feature = "network")]

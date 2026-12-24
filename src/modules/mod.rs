@@ -72,6 +72,8 @@ macro_rules! network_provider_contract {
 mod network;
 mod network_state;
 mod provider;
+#[cfg_attr(not(target_os = "linux"), path = "no_stop.rs")]
+pub(crate) mod stop;
 pub use bounded_read::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest};
 pub use directory_provider::{DirectoryProvider, ReplaceError, ReplaceStage};
 mod file_write;
@@ -85,10 +87,10 @@ pub use provider::ScopedFile;
 pub use provider::{
     Capability, EffectBindings, EffectGrants, EffectProvider, FlowPolicy, IoError, OsSeedProvider,
     ProviderContract, ProviderError, ProviderRecovery, ProviderRequirements, ProviderSignature,
-    Release, ReleaseAudit, StreamProvider, VirtualProvider,
+    Release, ReleaseAudit, StreamProvider, VirtualProvider, finish_stopped,
 };
 pub(crate) use provider::{
-    ChannelOp, CryptoOp, HostOp, NetworkOp, ProcessOp, TaskOp, TimeOp, flow_failure,
+    ChannelOp, CryptoOp, HostOp, NetworkOp, ProcessOp, STOPPED, TaskOp, TimeOp, flow_failure,
     provider_grant_denied,
 };
 mod time;

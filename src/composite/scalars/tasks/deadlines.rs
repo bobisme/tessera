@@ -178,15 +178,10 @@ impl Plan {
             let ran = self.dispatch_task::<RECORD>(scope, true, Some(&deadline), run, record);
             run.tasks.network_deadline = previous;
             expired |= run.tasks.timed.pop().expect("this wait").expired;
-            let ran = ran?;
+            let mut ran = ran?;
             run.tasks.check_cancelled()?;
             if !ran {
-                self.task_sleep::<RECORD>(
-                    crate::simulation::SleepRequest::Until(deadline.clone()),
-                    step,
-                    run,
-                    record,
-                )?;
+                ran = !self.wait_for_deadline::<RECORD>(scope, &deadline, step, run, record)?;
             }
             (time, io_deadline) = sample(run.provider.as_deref_mut().unwrap(), step, &deadline)?;
             if !ran && time.is_lt() {

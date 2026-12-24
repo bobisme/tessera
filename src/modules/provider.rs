@@ -1,6 +1,6 @@
 //! Explicit host dispatch for the ordered scalar interpreter.
 use super::network::{ConnectTarget, NetworkTransport, ResolveTarget, SocketScope};
-use super::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest, bounded_read};
+use super::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest, bounded_read, stop};
 use super::{Duration, Instant, Timestamp, VirtualClock, time::SystemClock};
 use crate::crypto::{EntropyError, OsEntropyProvider, SecretBytes, SigningKey};
 use crate::observe::effects::{Attempts, EffectTrace, Outcome};
@@ -173,6 +173,12 @@ pub trait EffectProvider {
     /// Visit source instructions even when a folded value could replace them.
     /// Use this when charging deterministic fuel in `before_step`.
     fn requires_source_steps(&self) -> bool {
+        false
+    }
+
+    /// Let a request to stop the program, such as SIGTERM, end the waits that
+    /// follow early, or not. Return whether there has been one.
+    fn interrupt_waits(&mut self, _allow: bool) -> bool {
         false
     }
 
@@ -833,6 +839,10 @@ impl<'a> EffectBindings<'a> {
         self.provider.requires_source_steps()
     }
 
+    pub(crate) fn interrupt_waits(&mut self, allow: bool) -> bool {
+        self.provider.interrupt_waits(allow)
+    }
+
     pub(crate) fn schedules_tasks(&self) -> bool {
         self.provider.schedules_tasks()
     }
@@ -1485,6 +1495,7 @@ pub struct StreamProvider<W> {
     clock: Option<SystemClock>,
     seeds: Option<OsSeedProvider>,
     entropy: Option<OsEntropyProvider>,
+    signals: bool,
 }
 
 impl<W: Write> StreamProvider<W> {
@@ -1500,12 +1511,26 @@ impl<W: Write> StreamProvider<W> {
             clock: None,
             seeds: None,
             entropy: None,
+            signals: false,
         }
     }
 
     pub fn with_stdin(mut self, stdin: impl Read + Send + 'static) -> Self {
         self.stdin = Some(Box::new(stdin));
         self
+    }
+
+    /// Bind the standard input of this process. Nothing else may read it.
+    pub fn with_os_stdin(self) -> Self {
+        self.with_stdin(stop::Stdin)
+    }
+
+    /// From now on, let Ctrl-C, SIGTERM and SIGHUP cancel the program while a
+    /// bracket is open. Pass its failure to [`finish_stopped`].
+    pub fn with_signals(mut self) -> std::io::Result<Self> {
+        stop::install()?;
+        self.signals = true;
+        Ok(self)
     }
 
     pub fn with_stderr(mut self, stderr: impl Write + 'static) -> Self {
@@ -1727,7 +1752,7 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
         self.clock
             .as_ref()
             .ok_or_else(|| missing(Capability::Timer))?;
-        std::thread::sleep(duration.for_sleep()?);
+        stop::sleep(duration.for_sleep()?);
         Ok(())
     }
 
@@ -1737,6 +1762,19 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             .as_mut()
             .ok_or_else(|| missing(Capability::Timer))?
             .sleep_until(deadline)?)
+    }
+
+    fn interrupt_waits(&mut self, allow: bool) -> bool {
+        self.signals && stop::interrupt_waits(allow)
+    }
+}
+
+pub(crate) const STOPPED: &str = "task.cancelled";
+
+/// If a signal cancelled the program, end this process with that signal.
+pub fn finish_stopped(failure: &ExecutionFailure) {
+    if failure.operation.as_deref() == Some(STOPPED) {
+        stop::finish();
     }
 }
 
@@ -2022,6 +2060,16 @@ pub(crate) enum HostOp {
 }
 
 impl HostOp {
+    /// Whether it is a wait that a request to stop the program can end.
+    pub(crate) fn interruptible(self) -> bool {
+        match self {
+            Self::Time(op) => matches!(op, TimeOp::Sleep | TimeOp::SleepUntil),
+            Self::Network(op) => op.receives(),
+            Self::ReadStdinText | Self::ReadStdinBytes => true,
+            _ => false,
+        }
+    }
+
     pub(crate) fn catalogue_name(self) -> &'static str {
         match self {
             Self::Network(op) => op.catalogue_name(),
@@ -2322,6 +2370,15 @@ host_ops! { NetworkOp {
 } }
 
 impl NetworkOp {
+    /// Whether it waits to receive something. A signal can end such a wait,
+    /// but never a write, which would be half done.
+    pub(crate) fn receives(self) -> bool {
+        matches!(
+            self,
+            Self::Accept | Self::Read | Self::HttpGet | Self::Receive
+        )
+    }
+
     fn catalogue_name(self) -> &'static str {
         match self {
             Self::Resolve => "std.net.resolve",

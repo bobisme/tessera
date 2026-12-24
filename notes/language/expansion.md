@@ -190,10 +190,16 @@ bracket. No wait separates the two, so no cancellation can.
   may do, including wait and start tasks. Cancellation and the deadlines
   around the task do not reach it. Deadlines that it sets itself do. The
   tasks that it starts are protected in the same way until it ends.
-* A sibling that was started before the release is cancelled with its scope
-  as usual, and joining it in `release` then gives `None`.
-* Nested brackets release from the inside out. A child that a body started
-  releases before the bracket around that body does.
+* Tasks that were started in the same scope before the release are cancelled
+  with the scope as usual, also while `release` waits. If it waits in a scope
+  or group that it starts itself, they are cancelled when that has ended.
+  Joining one in `release` gives `None`. Do not wait for a message from one,
+  because it may never come. A task that must finish something, such as
+  writing what is queued, needs a bracket of its own.
+* Nested brackets release from the inside out. If `body` starts tasks that use
+  the resource, start them in a `task.scope` inside `body`. They then end
+  before `release` starts. Tasks that `body` starts in the scope around the
+  bracket can outlive the resource.
 * A task cancelled during `release` finishes it. The brackets around it then
   get `Cancelled`.
 * `joinUntil` returns at its deadline while a cancelled child still releases.
@@ -202,17 +208,43 @@ bracket. No wait separates the two, so no cancellation can.
   A scope inside a child also holds up that child's `joinUntil`, because
   such a child cannot be suspended.
 * A failure in `release` fails the task. The brackets around it still
-  release. If a release waits for something that can never happen, that wait
-  fails as a deadlock and the others continue. There is no time limit.
+  release. If a release waits for something that can never happen, such as a
+  message from a task that was cancelled, that wait fails as a deadlock and
+  the others continue. There is no time limit.
 * For a section that must not be cancelled, use a bracket with an empty
   body and put the section in `release`.
 
-`release` does not run if the process is killed or crashes, on Ctrl-C or
-SIGTERM (bn-34ev3), or after a simulation has used up its budget. The body
-cannot return an owned file, because `release` may use it.
+`release` does not run if the process is killed or crashes, or after a
+simulation has used up its budget. The body cannot return an owned file,
+because `release` may use it.
 
 A release function that is used by brackets with different result types must
 ignore the outcome, or be written once per type.
+
+### Signals
+
+Ctrl-C (SIGINT), SIGTERM and SIGHUP cancel the whole program while a bracket
+is open, in `tessera run` and in ordinary builds on Linux.
+
+* The program is cancelled at its next wait, or in the wait that it is in,
+  as if it were a task. Every open bracket releases. The process then ends
+  with the same signal, so that a shell sees status 130 or 143.
+* A signal also ends a wait for a connection, a request, a socket or standard
+  input. It does not end other calls, such as a write, or a calculation.
+* A program that ends without waiting again ends normally. One whose body or
+  release fails reports that failure and exits with status 1.
+* The next signal ends the process at once, without waiting for the rest of
+  the releases. Within 100 ms it counts as a repeat of the first one, because
+  `timeout` sends its signal twice. After Ctrl-C in a terminal, the program
+  says that it is cleaning up and that Ctrl-C again quits.
+* While no bracket is open, a signal ends the process at once. That includes
+  the moment between acquiring a resource and its bracket.
+* The first process of a container cannot end by a signal. It exits with the
+  matching status, such as 143, instead.
+* A signal that was ignored when the program started stays ignored, as with
+  `nohup`.
+* A program without a bracket does not handle signals. As the first process of
+  a container, it therefore ignores SIGTERM and Ctrl-C (bn-3sjkp).
 
 ## Foreign interfaces
 

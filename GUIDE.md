@@ -4940,8 +4940,10 @@ ship(order) ←
 
 `release` cannot be cancelled, so it can retry with pauses, send, join and
 start tasks. The [rules for release](notes/language/expansion.md#release)
-say who waits for it and when it does not run. The interpreter and simulations run
-brackets; native builds refuse them.
+say who waits for it and when it does not run. It also runs when Ctrl-C or
+SIGTERM [stops the program](notes/language/expansion.md#signals). A second
+Ctrl-C quits at once. Builds with `--native-tasks` or another packaged backend
+refuse brackets; ordinary builds run them.
 
 `tessera run`, simulations and native builds cancel a program at the same
 points. The one exception is a `sleep` inside a `withFile` callback, which

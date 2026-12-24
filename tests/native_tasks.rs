@@ -3,11 +3,11 @@
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
-    os::fd::AsRawFd,
+    os::{fd::AsRawFd, unix::process::ExitStatusExt},
     path::Path,
-    process::{Child, Command, Output, Stdio},
+    process::{Child, ChildStdout, Command, Output, Stdio},
     time::{Duration, Instant},
 };
 use tessera::modules::{
@@ -573,6 +573,70 @@ fn http_digest(isolated: bool) {
             .ends_with(b"\r\n\r\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     );
     drop(TcpListener::bind(listen).expect("digest worker must release its listener"));
+}
+
+fn network_bracket(binary: &Path, listen: SocketAddr) -> (WorkerChild, BufReader<ChildStdout>) {
+    let mut child = deployed(binary)
+        .args(["--stdout", "--clock-monotonic", "--timer", "--network"])
+        .arg(format!("--net-listen={listen}"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(child.stdin.take().unwrap(), "[\"{listen}\"]").unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    (WorkerChild(Some(child)), stdout)
+}
+
+fn wait_for(stdout: &mut impl BufRead, line: &str) {
+    let mut lines = stdout.lines().map(Result::unwrap);
+    assert!(lines.any(|next| next == line), "no {line:?}");
+}
+
+/// Send SIGTERM while the program waits. It must not wait for its timeout.
+fn end_wait((mut child, mut stdout): (WorkerChild, BufReader<ChildStdout>)) {
+    std::thread::sleep(Duration::from_millis(50)); // It waits after printing.
+    let start = Instant::now();
+    let child = child.0.as_mut().unwrap();
+    let pid = child.id().try_into().unwrap();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    let mut rest = String::new();
+    stdout.read_to_string(&mut rest).unwrap();
+    assert_eq!(rest, "released\n");
+    assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+/// The deadline that cancels the request does not reach its release. SIGTERM
+/// then ends a wait for a connection, or for a request.
+#[test]
+fn a_release_replies_after_the_deadline_of_its_group() {
+    let deploy = tempfile::tempdir().unwrap();
+    let binary = deploy.path().join("bracket");
+    build(
+        Path::new("tests/fixtures/network/task-bracket.tes"),
+        &binary,
+    );
+    let listen = endpoint();
+    let (child, mut stdout) = network_bracket(&binary, listen);
+    let reply = request(
+        listen,
+        "POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\nhi",
+    );
+    let reply = String::from_utf8(reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    assert!(reply.ends_with("\r\n\r\nhi"), "{reply}");
+    wait_for(&mut stdout, "timed out true");
+    wait_for(&mut stdout, "accept");
+    end_wait((child, stdout));
+
+    let listen = endpoint();
+    let (child, mut stdout) = network_bracket(&binary, listen);
+    wait_for(&mut stdout, "accept");
+    let silent = TcpStream::connect(listen).unwrap();
+    wait_for(&mut stdout, "receive");
+    end_wait((child, stdout));
+    drop(silent);
 }
 
 fn http_worker(isolated: bool) {

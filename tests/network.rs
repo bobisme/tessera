@@ -385,6 +385,7 @@ fn a_release_can_still_reply_after_the_deadline_of_its_group() {
     let grants = EffectGrants::default()
         .net_listen(LOCAL.parse().unwrap())
         .timer()
+        .stdout()
         .monotonic_clock();
     let mut transport = Transport::default();
     let wire = Wire::new("POST /task HTTP/1.1\r\nHost: local\r\nContent-Length: 1\r\n\r\nx");
@@ -404,7 +405,9 @@ fn a_release_can_still_reply_after_the_deadline_of_its_group() {
         .run(r#"["127.0.0.1:18080"]"#, false, &mut bindings)
         .unwrap()
         .0;
-    assert_eq!(output, "⟨timedOut: true, rebound: true⟩");
+    // The second listener has no connection.
+    assert_eq!(output, "⟨result: Err(TimedOut)⟩");
+    assert_eq!(provider.stdout(), "timed out true\naccept\nreleased\n");
     assert_eq!(transport.relisten_after_drop, [true]);
     assert!(transport.previous_listener.unwrap().get());
     let transcript = transcript.borrow();

@@ -1,5 +1,7 @@
 use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
-use crate::modules::{Capability, Instant, ScopedFile, SocketDeadline, SocketOwner, TaskOp};
+use crate::modules::{
+    Capability, EffectBindings, Instant, ScopedFile, SocketDeadline, SocketOwner, TaskOp,
+};
 use crate::observe::coverage::ScalarEvent;
 use crate::simulation::Timer;
 use crate::task::{Path, Scope, Ticket};
@@ -126,6 +128,8 @@ pub(super) struct Tasks {
     file_scopes: BTreeSet<u64>,
     /// The task whose wait must fail, because nothing can end it.
     stuck: Option<(u64, usize)>,
+    /// A wait has seen a request to stop the program.
+    pub(super) stopped: bool,
     network_deadline: Option<SocketDeadline>,
     groups: BTreeMap<u64, groups::Group>,
     last_dispatched: Option<u64>,
@@ -218,8 +222,31 @@ impl Tasks {
     fn check_running_cancelled(&self) -> Result<(), Exit> {
         let cancelled =
             |(scope, slot)| self.scopes[&scope].cancelled(slot) || self.group_expired(scope);
-        if self.cancelling_ancestors().any(cancelled) {
+        if self.stopped && self.interruptible() || self.cancelling_ancestors().any(cancelled) {
             return Err(Exit::Cancelled);
+        }
+        Ok(())
+    }
+
+    /// Cancel the whole program if it was asked to stop. Call this only where
+    /// a task can be cancelled, never between two waits.
+    pub(super) fn notice_stop(
+        &mut self,
+        provider: Option<&mut EffectBindings<'_>>,
+    ) -> Result<(), Exit> {
+        self.stopped |= provider.is_some_and(|provider| provider.interrupt_waits(false));
+        self.check_running_cancelled()
+    }
+
+    /// Begin a wait that a request to stop the program can end. Call
+    /// `notice_stop` after it.
+    pub(super) fn begin_wait(
+        &mut self,
+        mut provider: Option<&mut EffectBindings<'_>>,
+    ) -> Result<(), Exit> {
+        self.notice_stop(provider.as_deref_mut())?;
+        if let Some(provider) = provider {
+            provider.interrupt_waits(self.interruptible());
         }
         Ok(())
     }
@@ -510,6 +537,8 @@ impl Plan {
                     }
                     self.dispatch_task::<RECORD>(id, false, None, run, record)?;
                     run.tasks.check_cancelled()?;
+                } else {
+                    run.tasks.notice_stop(run.provider.as_deref_mut())?;
                 }
                 Ok(Scalar::Unit)
             }
@@ -619,7 +648,9 @@ impl Plan {
         if self.continuations.brackets {
             self.settle_cancelled(run);
         }
-        Self::admit_timers(id, advance, deadline, run)?;
+        if self.admit_timers(id, advance, deadline, run)? {
+            return Ok(true);
+        }
         let mut scopes = run.tasks.dispatch_scopes(id);
         let provider_chooses = run
             .provider

@@ -2200,7 +2200,7 @@ fn launch_ordered(
         if input == "-" {
             return Err("--stdin requires a separate launcher INPUT file".into());
         }
-        provider = provider.with_stdin(io::stdin());
+        provider = provider.with_os_stdin();
         grants = grants.stdin();
     }
     if requested.system_clock() {
@@ -2254,6 +2254,11 @@ fn launch_ordered(
     if requested.timer {
         grants = grants.timer();
     }
+    if plan.holds_brackets() {
+        provider = provider
+            .with_signals()
+            .map_err(|error| format!("signals: {error}"))?;
+    }
     // The CLI launches a local task with its operator's ceiling. The plan
     // further restricts it using the linked package manifests.
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
@@ -2269,11 +2274,12 @@ fn launch_ordered(
         fs::read_to_string(input)
     }
     .map_err(|e| format!("input {input}: {e}"))?;
-    let (result, warnings) = if requested.limits.enabled() || requested.strict_opt {
-        plan.run_entry_limited(&raw, inspect, &mut bindings, requested.limits)?
+    let run = if requested.limits.enabled() || requested.strict_opt {
+        plan.run_entry_limited(&raw, inspect, &mut bindings, requested.limits)
     } else {
-        plan.run_entry(&raw, inspect, &mut bindings)?
+        plan.run_entry(&raw, inspect, &mut bindings)
     };
+    let (result, warnings) = run.inspect_err(tessera::modules::finish_stopped)?;
     for warning in warnings {
         use io::Write;
         let _ = writeln!(io::stderr().lock(), "{}", plan.warning(&warning));

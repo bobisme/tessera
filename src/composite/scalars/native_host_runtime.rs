@@ -418,7 +418,7 @@ impl Provider for LocalProvider {
     }
 
     fn sleep(&mut self, duration: Duration) -> Result<(), NativeFailure> {
-        std::thread::sleep(sleep_duration(duration)?);
+        stop::sleep(sleep_duration(duration)?);
         Ok(())
     }
 
@@ -502,6 +502,9 @@ pub(crate) fn main(
             sockets: network::SocketScope::default(),
         };
         preflight(&bindings)?;
+        stop::install().map_err(|error| {
+            Site::new("signals").fail(FailureClass::HostOperation, error.to_string())
+        })?;
         let output = run(&mut bindings)?;
         writeln!(io::stdout().lock(), "{output}").map_err(|error| {
             Site::new("result").fail(FailureClass::HostOperation, error.to_string())
@@ -509,6 +512,8 @@ pub(crate) fn main(
     })();
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
+        // Only a signal cancels the whole program.
+        Err(error) if error.site.operation == "task.cancelled" => stop::finish(),
         Err(error) => {
             if json {
                 eprintln!("{}", error.json());

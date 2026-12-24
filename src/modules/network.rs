@@ -1,5 +1,5 @@
 //! Address-scoped, explicitly bound TCP transports.
-use super::IoError;
+use super::{IoError, stop};
 use crate::task::Path;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -79,6 +79,10 @@ pub trait NetworkStream: Read + Write {
     fn peer_addr(&self) -> io::Result<SocketAddr>;
     fn local_addr(&self) -> io::Result<SocketAddr>;
     fn set_timeout(&mut self, timeout: Duration) -> io::Result<()>;
+    /// Wait until a read can go on, but not longer than `timeout`. Return
+    /// early if the program is asked to stop. A transport that does not
+    /// implement this ends its reads later.
+    fn wait_to_read(&mut self, _timeout: Duration) {}
 }
 
 pub trait NetworkListener {
@@ -166,6 +170,11 @@ impl NetworkStream for TcpStream {
         self.set_read_timeout(Some(timeout))?;
         self.set_write_timeout(Some(timeout))
     }
+
+    #[cfg(unix)]
+    fn wait_to_read(&mut self, timeout: Duration) {
+        stop::wait_to_read(std::os::fd::AsRawFd::as_raw_fd(self), timeout);
+    }
 }
 
 struct NonblockingListener(TcpListener);
@@ -178,6 +187,9 @@ impl NetworkListener for NonblockingListener {
     fn accept(&mut self, timeout: Duration) -> io::Result<Box<dyn NetworkStream>> {
         let deadline = Instant::now() + timeout;
         loop {
+            if stop::interrupted() {
+                return Err(stop::interrupted_error());
+            }
             match self.0.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false)?;
@@ -207,6 +219,10 @@ pub(crate) struct Timed<'a>(pub &'a mut dyn NetworkStream, pub Instant);
 
 impl Read for Timed<'_> {
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        self.0.wait_to_read(remaining(self.1)?);
+        if stop::interrupted() {
+            return Err(stop::interrupted_error());
+        }
         self.0.set_timeout(remaining(self.1)?)?;
         self.0.read(output)
     }

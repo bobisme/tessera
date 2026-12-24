@@ -9,6 +9,7 @@ pub(super) fn supports(op: &ScalarOp) -> bool {
         op,
         ScalarOp::Task(..)
             | ScalarOp::TaskGroup(_)
+            | ScalarOp::Bracket(_)
             | ScalarOp::Channel(
                 ChannelOp::Channel
                     | ChannelOp::Send
@@ -27,6 +28,18 @@ pub(super) fn supports(op: &ScalarOp) -> bool {
 impl Plan {
     pub(super) fn native_tasks(&self) -> bool {
         self.steps.iter().any(|step| supports(&step.op))
+    }
+
+    /// Whether the program can hold something that it must release.
+    pub(crate) fn holds_brackets(&self) -> bool {
+        self.brackets_in(0..self.steps.len())
+    }
+
+    /// Whether a task that runs these steps can have something to release.
+    pub(super) fn brackets_in(&self, steps: std::ops::Range<usize>) -> bool {
+        self.steps[steps]
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Bracket(_)))
     }
 
     pub(super) fn native_network(&self) -> bool {
@@ -79,6 +92,23 @@ impl Plan {
                 write!(code, "host.yield_now({site}).await?").unwrap()
             }
             ScalarOp::TaskGroup(group) => self.rust_group(i, group, code, functions, sites, site),
+            ScalarOp::Bracket(bracket) => {
+                let [body, release] = &bracket.blocks;
+                writeln!(
+                    code,
+                    "{{ let ended = std::cell::Cell::new(Scalar::Unit);\nhost.bracket({site}, &ended, async {{"
+                )
+                .unwrap();
+                self.rust_task_body(i, body, code, functions, sites);
+                writeln!(
+                    code,
+                    "}}, async {{\nlet v{} = ended.replace(Scalar::Unit);",
+                    bracket.outcome
+                )
+                .unwrap();
+                self.rust_task_body(i, release, code, functions, sites);
+                code.push_str("}).await? }");
+            }
             ScalarOp::Channel(op, second) => {
                 let expr = match op {
                     ChannelOp::Channel => format!("host.channel(&v{src}, {site})?"),
@@ -132,7 +162,11 @@ impl Plan {
         } else {
             "2"
         };
-        writeln!(code, "host.group({count}, {limit}, &v{rights}, {deadline}, {site}, |index| -> native_tasks::Body<'_> {{ match index {{").unwrap();
+        let brackets = group
+            .bodies
+            .iter()
+            .any(|body| self.brackets_in(body.steps.clone()));
+        writeln!(code, "host.group({count}, {limit}, &v{rights}, {deadline}, {brackets}, {site}, |index| -> native_tasks::Body<'_> {{ match index {{").unwrap();
         for (index, body) in group.bodies.iter().enumerate() {
             if let Some(item) = group.item {
                 writeln!(code, "index => {{ let v{item} = items[index].clone();").unwrap();
@@ -323,7 +357,12 @@ fn emit_network(
             bytes(1)
         ),
     };
-    write!(code, "ordered::modeled(host.network(crate::modules::Capability::{capability:?}, {site}, |net| Ok({expr}))?, {site})").unwrap();
+    let call = if op.receives() {
+        "network_wait"
+    } else {
+        "network"
+    };
+    write!(code, "ordered::modeled(host.{call}(crate::modules::Capability::{capability:?}, {site}, |net| Ok({expr}))?, {site})").unwrap();
 }
 
 pub(super) fn include_scheduler(artifact: &mut CpuArtifact) {

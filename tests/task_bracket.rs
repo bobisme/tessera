@@ -1,5 +1,9 @@
 //! `task.bracket` releases exactly once however its body ends, and its
 //! release can wait without being cancelled.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+#[path = "support/engines.rs"]
+mod engines;
+
 use std::process::{Command, Output};
 
 const PRELUDE: &str = r#"use std.task as task
@@ -31,6 +35,10 @@ work(name) : String → Int ←
 
 const RIGHTS: &str = r#"["io.stdout", "time.timer", "time.monotonic"]"#;
 
+fn complete(source: &str) -> String {
+    format!("{PRELUDE}{source}").replace("RIGHTS", RIGHTS)
+}
+
 struct Program {
     path: std::path::PathBuf,
     _dir: tempfile::TempDir,
@@ -40,8 +48,7 @@ impl Program {
     fn new(source: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("main.tes");
-        let source = format!("{PRELUDE}{source}").replace("RIGHTS", RIGHTS);
-        std::fs::write(&path, source).unwrap();
+        std::fs::write(&path, complete(source)).unwrap();
         Self { path, _dir: dir }
     }
 
@@ -81,9 +88,29 @@ sim "s"
     }
 }
 
-/// A run in virtual time prints these lines and returns this value.
+/// `tessera run` and a stock build both print this, on an exact clock.
+#[track_caller]
+fn check_engines(source: &str, expected: &str) {
+    #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+    {
+        let engines = engines::Engines::build(&complete(source));
+        let run = engines::Engines::run(&engines.plan(), "");
+        for (engine, outcome) in [("run", run), ("stock", engines.stock(""))] {
+            let text = outcome.stdout + &outcome.result.unwrap_or_else(|failure| failure);
+            assert_eq!(text.trim_end().replace('\n', " / "), expected, "{engine}");
+        }
+    }
+}
+
+/// Every engine prints these lines and returns this value.
 #[track_caller]
 fn check(source: &str, expected: &str) {
+    check_engines(source, expected);
+    check_simulated(source, expected);
+}
+
+#[track_caller]
+fn check_simulated(source: &str, expected: &str) {
     let (lines, value) = expected.rsplit_once(" / ").unwrap();
     let lines = lines.replace(" / ", "\\n") + "\\n";
     let expect = format!("sim.stdout() = \"{lines}\"\n    sim.output(outcome) = \"{value}\"");
@@ -96,6 +123,7 @@ fn check(source: &str, expected: &str) {
 #[track_caller]
 fn check_failure(source: &str, expected: &str) {
     assert_eq!(Program::new(source).run(), expected);
+    check_engines(source, expected);
 }
 
 #[test]
@@ -524,6 +552,63 @@ fn an_owned_file_cannot_leave_its_bracket() {
     assert!(output.contains(error), "{output}");
 }
 
+#[test]
+fn cancelling_during_a_release_does_not_end_its_wait() {
+    check(
+        r#"
+slow(name, outcome) ←
+  _ ← pause(50000)
+  print("released")
+child(unit) : Unit → Int ← task.bracket("a", name ↦ 1, slow)
+run(unit) ←
+  child ← task.spawn(child, RIGHTS)
+  _ ← task.yield()
+  _ ← task.cancel(child)
+  _ ← pause(10000)
+  _ ← print("parent waited")
+  task.join(child)
+main() : () → Option Int ← task.scope(run)
+"#,
+        "parent waited / released / ⟨result: None⟩",
+    );
+}
+
+/// The task that is cancelled holds nothing itself.
+#[test]
+fn the_children_of_a_cancelled_group_release() {
+    check(
+        r#"
+group(unit) : Unit → Int ← task.both(hold("a"), unit ↦ 1, RIGHTS).0
+run(unit) ←
+  child ← task.spawn(group, RIGHTS)
+  _ ← pause(5000)
+  _ ← task.cancel(child)
+  _ ← print("cancel requested")
+  task.join(child)
+main() : () → Option Int ← task.scope(run)
+"#,
+        "a works / cancel requested / a cancelled / a released / ⟨result: None⟩",
+    );
+}
+
+/// The body has its value already, but its scope still waits for a child.
+#[test]
+fn a_scope_that_is_cancelled_while_it_ends_has_no_value() {
+    check(
+        r#"
+inner(unit) ←
+  _ ← task.spawn(hold("x"), RIGHTS)
+  1
+child(unit) ← task.bracket("outer", name ↦ task.scope(inner), settle)
+run(unit) ←
+  child ← task.spawn(child, RIGHTS)
+  task.joinUntil(child, clock.after(clock.monotonicNow(), clock.milliseconds(5))).value
+main() : () → Option Int ← task.scope(run)
+"#,
+        "x works / x cancelled / x released / outer cancelled / outer released / ⟨result: None⟩",
+    );
+}
+
 /// The helper belongs to a scope whose owner is cancelled already.
 #[test]
 fn a_task_started_by_a_release_runs_in_a_cancelled_scope() {
@@ -693,12 +778,12 @@ run(unit) ←
   task.joinUntil(child, clock.after(clock.monotonicNow(), clock.milliseconds(5))).value
 main() : () → Option Int ← task.scope(run)
 "#;
-    check(
+    check_simulated(
         source,
         "a works / a cancelled / a released / ⟨result: None⟩",
     );
-    let output = Program::new(source).run();
-    assert!(output.ends_with("⟨result: None⟩"), "{output}");
+    // Here the deadline passes before the task "a" gets its first turn.
+    check_engines(source, "⟨result: None⟩");
 }
 
 /// The scope has failed, so the helper is cancelled when the release ends.
@@ -725,5 +810,116 @@ run(unit) ←
 main() : () → Int ← task.scope(run)
 "#,
         "inner works / inner released / outer released / division by zero [task root/0]",
+    );
+}
+
+/// The deadline comes while the release joins `a`, which waits for a message.
+/// `a` is older than the release, so it is cancelled and the join can end.
+#[test]
+fn cancelling_a_release_reaches_the_older_task_that_it_joins() {
+    check(
+        r#"
+nap(unit) ←
+  _ ← pause(40000)
+  1
+late(sender, unit) ←
+  n ← task.scope(nap)
+  _ ← task.send(sender, 7)
+  n
+wait(receiver, unit) ←
+  _ ← task.receive(receiver)
+  2
+empty(ticket) ← 0
+close(ticket, outcome) ←
+  _ ← print("release joins")
+  got ← task.join(ticket)
+  print(f"released, none: {got = None()}")
+inner(unit) ←
+  link ← task.channel(1, 0)
+  a ← task.spawn(wait(link.receiver), RIGHTS)
+  _ ← task.spawn(late(link.sender), RIGHTS)
+  task.bracket(a, empty, close)
+child(unit) : Unit → Int ← task.scope(inner)
+run(unit) ←
+  ticket ← task.spawn(child, RIGHTS)
+  got ← task.joinUntil(ticket, clock.after(clock.monotonicNow(), clock.milliseconds(10)))
+  got.timedOut
+main() : () → Bool ← task.scope(run)
+"#,
+        "release joins / released, none: true / ⟨result: true⟩",
+    );
+}
+
+/// They do not have to wait for the release.
+#[test]
+fn older_tasks_release_beside_the_release() {
+    check(
+        r#"
+quick(name, outcome) ←
+  _ ← pause(500)
+  print(f"{name} released")
+inner(unit) ←
+  _ ← task.spawn(hold("older"), RIGHTS)
+  task.bracket("a", work, quick)
+child(unit) : Unit → Int ← task.scope(inner)
+run(unit) ←
+  ticket ← task.spawn(child, RIGHTS)
+  got ← task.joinUntil(ticket, clock.after(clock.monotonicNow(), clock.milliseconds(10)))
+  got.timedOut
+main() : () → Bool ← task.scope(run)
+"#,
+        "a works / older works / older cancelled / a released / older released / ⟨result: true⟩",
+    );
+}
+
+/// `x` lets its sibling run while it releases, and is the only one cancelled.
+#[test]
+fn a_release_that_yields_spares_its_siblings() {
+    check(
+        r#"
+polite(name, outcome) ←
+  _ ← task.yield()
+  print(f"{name} released")
+x(unit) : Unit → Int ← task.bracket("x", work, polite)
+y(unit) : Unit → Int ←
+  _ ← pause(30000)
+  _ ← print("y finished")
+  5
+run(unit) ←
+  a ← task.spawn(x, RIGHTS)
+  b ← task.spawn(y, RIGHTS)
+  _ ← pause(10000)
+  _ ← task.cancel(a)
+  first ← task.join(a)
+  (first, task.join(b))
+main() : () → (Option Int, Option Int) ← task.scope(run)
+"#,
+        "x works / x released / y finished / ⟨result: (None, Some(5))⟩",
+    );
+}
+
+/// The workers never end, so only the deadline of the task around them ends
+/// this program. The release does not wait for them.
+#[test]
+fn endless_workers_end_at_the_deadline_during_a_release() {
+    check(
+        r#"
+request(unit) : Unit → Int ←
+  _ ← pause(10000)
+  1
+handle(n) : Int → Int ← n + task.scope(request)
+serve(unit) : Unit → Int ← iterate(handle, 1000000000, 0)
+inner(unit) ←
+  _ ← task.spawn(serve, RIGHTS)
+  _ ← task.spawn(serve, RIGHTS)
+  task.bracket("a", work, settle)
+child(unit) : Unit → Int ← task.scope(inner)
+run(unit) ←
+  ticket ← task.spawn(child, RIGHTS)
+  got ← task.joinUntil(ticket, clock.after(clock.monotonicNow(), clock.milliseconds(25)))
+  got.timedOut
+main() : () → Bool ← task.scope(run)
+"#,
+        "a works / a cancelled / a released / ⟨result: true⟩",
     );
 }

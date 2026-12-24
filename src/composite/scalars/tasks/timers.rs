@@ -3,9 +3,9 @@
 //! only the clock and the choice of the next task differ.
 use super::super::{Evaluation, Exit, Plan, Scalar, Step, resources};
 use super::Tasks;
-use crate::modules::{Instant, ProviderError};
+use crate::modules::{EffectBindings, Instant, ProviderError};
 use crate::observe::coverage::ScalarEvent;
-use crate::simulation::SleepRequest;
+use crate::simulation::{SleepRequest, Timer};
 use crate::{ExecutionFailure, FailureClass};
 
 /// A deadline operation whose scope owner is running children meanwhile.
@@ -88,14 +88,57 @@ fn clock_error(error: ProviderError) -> Exit {
 }
 
 impl Plan {
+    /// Wait in the scope `id`. If its owner is releasing something, then a
+    /// cancellation from outside does not end the wait. It does reach the
+    /// children that are older than the release, even while they are parked.
+    /// Return whether it did, because a join may then have its answer.
+    fn wait_in(
+        &self,
+        id: u64,
+        run: &mut Evaluation<'_, '_, '_>,
+        wait: impl FnOnce(&mut Evaluation<'_, '_, '_>) -> Result<(), Exit>,
+    ) -> Result<bool, Exit> {
+        if !run.tasks.has_older_children(id) {
+            return wait(run).map(|()| false);
+        }
+        let shield = run.tasks.actor.shield.take();
+        let result = wait(run);
+        run.tasks.actor.shield = shield;
+        if !matches!(result, Err(Exit::Cancelled)) {
+            return result.map(|()| false);
+        }
+        let scope = run.tasks.scopes.get_mut(&id).unwrap();
+        scope.cancel_older();
+        let timers = scope.take_cancelled_timers();
+        if let Some(provider) = run.provider.as_deref_mut() {
+            for timer in timers {
+                provider.cancel_task_timer(timer);
+            }
+        }
+        self.settle_cancelled(run);
+        Ok(true)
+    }
+
     /// Make the children of `id` runnable whose timers are due. With
     /// `advance` and nothing to run, wait for the next timer up to `until`.
+    /// See `wait_in` for the result.
     pub(super) fn admit_timers(
+        &self,
+        id: u64,
+        advance: bool,
+        until: Option<&Instant>,
+        run: &mut Evaluation<'_, '_, '_>,
+    ) -> Result<bool, Exit> {
+        self.wait_in(id, run, |run| Self::admit_due(id, advance, until, run))
+    }
+
+    fn admit_due(
         id: u64,
         advance: bool,
         until: Option<&Instant>,
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<(), Exit> {
+        run.tasks.notice_stop(run.provider.as_deref_mut())?;
         let join = run.tasks.enclosing_join(until)?;
         if let (Some((index, deadline)), Some(provider)) = (&join, run.provider.as_deref_mut())
             && provider
@@ -130,6 +173,29 @@ impl Plan {
         let Some(provider) = run.provider.as_deref_mut() else {
             return Ok(false);
         };
+        run.tasks.begin_wait(Some(provider))?;
+        let waited = Self::wait_for_timers(advance, until, join, provider);
+        // The provider has forgotten these timers, so wake their tasks even if
+        // the program stops now. They may be releasing something.
+        if let Ok((timers, _)) = &waited {
+            run.tasks.wake_timers(timers);
+        }
+        // A stop comes before the end of a join, also at the same moment.
+        run.tasks.notice_stop(Some(provider))?;
+        let (timers, ended) = waited?;
+        if let Some(index) = ended {
+            return Err(run.tasks.expire_join(index));
+        }
+        Ok(!timers.is_empty())
+    }
+
+    /// Return the timers that are due, and the timed join that has ended.
+    fn wait_for_timers(
+        advance: bool,
+        until: Option<&Instant>,
+        join: &Option<(usize, Instant)>,
+        provider: &mut EffectBindings<'_>,
+    ) -> Result<(Vec<Timer>, Option<usize>), Exit> {
         let join = join.as_ref();
         let ceiling = join.map(|(_, deadline)| deadline).or(until);
         let timers = provider
@@ -140,12 +206,9 @@ impl Plan {
             && let Some((index, deadline)) = join
         {
             let due = provider.wait_task_clock(deadline).map_err(clock_error)?;
-            run.tasks.wake_timers(&due);
-            return Err(run.tasks.expire_join(*index));
+            return Ok((due, Some(*index)));
         }
-        run.tasks.wake_timers(&timers);
-        run.tasks.check_running_cancelled()?;
-        Ok(!timers.is_empty())
+        Ok((timers, None))
     }
 
     /// Park a child until its timer is due. A scope owner stays on the stack
@@ -175,24 +238,64 @@ impl Plan {
         let Some(scope) = owned else {
             return Err(Exit::Sleeping(timer));
         };
+        self.drive_until::<RECORD>(scope, timer, false, run, record)?;
+        Ok(Scalar::Unit)
+    }
+
+    /// Run the children of `scope` until `deadline`, or until one has run or
+    /// was cancelled, because the caller may wait for it. Return whether the
+    /// deadline has come.
+    pub(super) fn wait_for_deadline<const RECORD: bool>(
+        &self,
+        scope: u64,
+        deadline: &Instant,
+        step: &Step,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<bool, Exit> {
+        let provider = run.provider.as_deref_mut().expect("clock bindings");
+        let timer = provider
+            .schedule_task_timer(SleepRequest::Until(deadline.clone()))
+            .map_err(|error| resources::cleanup_failure(step, step.op.name(), error))?;
+        self.drive_until::<RECORD>(scope, timer, true, run, record)
+    }
+
+    /// Run the children of `scope` until `timer` is due. With `early`, stop
+    /// after the first change to any of them. Return whether the timer was due.
+    fn drive_until<const RECORD: bool>(
+        &self,
+        scope: u64,
+        timer: Timer,
+        early: bool,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<bool, Exit> {
         let until = run.provider.as_ref().unwrap().task_timer_deadline(timer);
         let until = until.as_ref();
         let result = (|| {
             loop {
                 // A child can work past the end of this wait.
-                Self::admit_timers(scope, false, until, run)?;
-                if !run.provider.as_ref().unwrap().task_timer_pending(timer) {
-                    return Ok(Scalar::Unit);
+                let mut changed = self.admit_timers(scope, false, until, run)?;
+                if !changed {
+                    if !run.provider.as_ref().unwrap().task_timer_pending(timer) {
+                        return Ok(true);
+                    }
+                    changed = self.dispatch_task::<RECORD>(scope, false, until, run, record)?;
+                    if changed {
+                        run.tasks.check_cancelled()?;
+                    } else {
+                        changed = self.wait_in(scope, run, |run| {
+                            let join = run.tasks.enclosing_join(until)?;
+                            Self::wake_due(true, until, &join, run).map(|_| ())
+                        })?;
+                    }
                 }
-                if self.dispatch_task::<RECORD>(scope, false, until, run, record)? {
-                    run.tasks.check_cancelled()?;
-                } else {
-                    let join = run.tasks.enclosing_join(until)?;
-                    Self::wake_due(true, until, &join, run)?;
+                if changed && early {
+                    return Ok(false);
                 }
             }
         })();
-        if result.is_err() {
+        if !matches!(result, Ok(true)) {
             run.provider
                 .as_deref_mut()
                 .unwrap()

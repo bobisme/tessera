@@ -8,7 +8,7 @@ use super::super::{
     sums::linear_items,
 };
 use super::brackets::Ended;
-use crate::modules::{ChannelOp, HostOp, TaskOp, TimeOp};
+use crate::modules::{ChannelOp, HostOp, TaskOp, TimeOp, stop};
 use crate::observe::{Progress, coverage::ScalarEvent};
 use crate::task::Guard;
 use crate::{ExecutionFailure, FailureClass};
@@ -169,7 +169,7 @@ enum Phase {
     },
     Repeat(Cursor),
     /// The body of a bracket.
-    Held,
+    Held(Option<stop::Held>),
     Releasing(Ended),
 }
 
@@ -244,7 +244,7 @@ impl Plan {
         while let Some(control) = &region.control {
             match control.phase {
                 Phase::Releasing(_) => return Guard::Releasing,
-                Phase::Held => guard = Guard::Open,
+                Phase::Held(_) => guard = Guard::Open,
                 _ => {}
             }
             region = &control.body;
@@ -399,7 +399,7 @@ impl Plan {
                     (&links[0], Phase::Chain(0))
                 }
                 ScalarOp::Match(_) => self.match_guard::<RECORD>(i, 0, run, record),
-                ScalarOp::Bracket(bracket) => (&bracket.blocks[0], Phase::Held),
+                ScalarOp::Bracket(bracket) => (&bracket.blocks[0], Phase::Held(Some(stop::hold()))),
                 ScalarOp::MapErr { input, mapper } => {
                     let Scalar::Result(result) = &run.values[step.src] else {
                         unreachable!()
@@ -463,11 +463,12 @@ impl Plan {
             }
             match &mut control.phase {
                 Phase::Value => break result,
-                Phase::Held => {
+                Phase::Held(held) => {
                     let ScalarOp::Bracket(bracket) = &step.op else {
                         unreachable!()
                     };
-                    match Self::begin_release(bracket, result, run) {
+                    let held = held.take().expect("an open bracket");
+                    match Self::begin_release(bracket, held, result, run) {
                         Ok(ended) => {
                             control.body = Region::new(&bracket.blocks[1]);
                             control.phase = Phase::Releasing(ended);
@@ -662,7 +663,7 @@ impl Plan {
                         }
                     }
                 }
-                Phase::Held => {
+                Phase::Held(_) => {
                     let ScalarOp::Bracket(bracket) = &step.op else {
                         unreachable!()
                     };

@@ -186,6 +186,12 @@ pub(super) fn include_host(artifact: &mut CpuArtifact, plan: &Plan, simulation: 
         include_str!("native_host_runtime.rs"),
         "\npub(crate) use bounded_read::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest};\nmod bounded_read {\n",
         include_str!("../../modules/bounded_read.rs"),
+        "\n}\npub(crate) mod stop {\n",
+        if plan.holds_brackets() && !simulation {
+            include_str!("../../modules/stop.rs")
+        } else {
+            include_str!("../../modules/no_stop.rs")
+        },
         "\n}\n",
     ]);
     if simulation {
@@ -232,7 +238,9 @@ pub(super) fn include_host(artifact: &mut CpuArtifact, plan: &Plan, simulation: 
 ))]
 fn emit_libc(code: &mut String) {
     use std::mem::{align_of, offset_of, size_of};
-    code.push_str("\nextern crate self as libc;\nuse std::ffi::{c_int, c_long, c_ulong};\n");
+    code.push_str(
+        "\nextern crate self as libc;\nuse std::ffi::{c_int, c_long, c_short, c_ulong, c_void};\n",
+    );
     macro_rules! constants {
         ($ty:ident; $($name:ident),* $(,)?) => {
             $(writeln!(code, "const {}: {} = {};", stringify!($name), stringify!($ty), libc::$name).unwrap();)*
@@ -240,7 +248,9 @@ fn emit_libc(code: &mut String) {
     }
     constants!(c_int; O_DIRECTORY, O_CLOEXEC, O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_PATH,
         ENOENT, EACCES, EPERM, EXDEV, ELOOP, EAGAIN, EISDIR, ENOTDIR, EBUSY, EIO, EEXIST,
-        EINVAL, ENOSYS);
+        EINVAL, ENOSYS, O_NONBLOCK, SIGINT, SIGTERM, SIGHUP, CLOCK_MONOTONIC);
+    constants!(c_short; POLLIN);
+    constants!(usize; SIG_DFL, SIG_IGN);
     constants!(u64; RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, RESOLVE_NO_XDEV);
     constants!(c_long; SYS_openat2, SYS_getrandom, PROC_SUPER_MAGIC);
     constants!(c_ulong; FS_IOC_GETFLAGS);
@@ -259,6 +269,10 @@ fn emit_libc(code: &mut String) {
         r#"
         #[repr(C)]
         struct open_how { pub flags: u64, pub mode: u64, pub resolve: u64 }
+        #[repr(C)]
+        struct pollfd { pub fd: c_int, pub events: c_short, pub revents: c_short }
+        #[repr(C)]
+        struct timespec { pub tv_sec: i64, pub tv_nsec: c_long }
         unsafe extern "C" {
             fn syscall(number: c_long, ...) -> c_long;
             fn close(fd: c_int) -> c_int;
@@ -269,6 +283,18 @@ fn emit_libc(code: &mut String) {
             fn renameat(from_fd: c_int, from: *const std::ffi::c_char,
                         to_fd: c_int, to: *const std::ffi::c_char) -> c_int;
             fn unlinkat(fd: c_int, name: *const std::ffi::c_char, flags: c_int) -> c_int;
+            fn signal(signal: c_int, handler: usize) -> usize;
+            fn raise(signal: c_int) -> c_int;
+            fn getpid() -> c_int;
+            fn _exit(status: c_int) -> !;
+            fn pipe2(ends: *mut c_int, flags: c_int) -> c_int;
+            fn isatty(fd: c_int) -> c_int;
+            fn read(fd: c_int, output: *mut c_void, count: usize) -> isize;
+            fn write(fd: c_int, input: *const c_void, count: usize) -> isize;
+            fn ppoll(fds: *mut pollfd, count: c_ulong, limit: *const timespec,
+                     mask: *const c_void) -> c_int;
+            fn clock_gettime(clock: c_int, time: *mut timespec) -> c_int;
+            fn __errno_location() -> *mut c_int;
         }
     "#,
     );

@@ -292,6 +292,11 @@ impl OrderedPlan<'_> {
         self.scalar.takes_input()
     }
 
+    /// Whether the program can hold something that it must release.
+    pub fn holds_brackets(&self) -> bool {
+        self.scalar.holds_brackets()
+    }
+
     /// Whether any operation of the program needs this capability.
     pub fn uses(&self, capability: super::Capability) -> bool {
         self.scalar.uses(capability)

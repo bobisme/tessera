@@ -5,13 +5,14 @@
 use super::super::{Bracket, Evaluation, Exit, Plan, Scalar, Step};
 use super::{Tasks, deadlock};
 use crate::ExecutionFailure;
-use crate::modules::SocketDeadline;
+use crate::modules::{SocketDeadline, stop};
 use crate::observe::coverage::ScalarEvent;
 
 /// How the body of a bracket ended, and the step where it was cancelled.
 pub(super) struct Ended {
     result: Result<Scalar, Exit>,
     cancelled_at: Option<usize>,
+    _held: Option<stop::Held>,
 }
 
 impl Default for Ended {
@@ -19,6 +20,7 @@ impl Default for Ended {
         Self {
             result: Ok(Scalar::Unit),
             cancelled_at: None,
+            _held: None,
         }
     }
 }
@@ -59,6 +61,15 @@ impl Tasks {
         }
     }
 
+    /// Whether the current task releases something while children that it
+    /// started before in `scope` can still be cancelled. A release that yields
+    /// can also drive a scope that its task does not own.
+    pub(super) fn has_older_children(&self, scope: u64) -> bool {
+        self.actor.owned_scope == Some(scope)
+            && self.actor.shield.is_some_and(|first| scope < first)
+            && self.scopes[&scope].has_older()
+    }
+
     /// Whether a job that was cancelled must stop at its current wait.
     pub(super) fn take_unwind(&mut self) -> bool {
         self.actor.shield.is_none() && std::mem::take(&mut self.actor.unwind)
@@ -96,6 +107,15 @@ impl Tasks {
             }
             self.scope_parents.get(scope).copied()
         })
+    }
+
+    /// Whether cancelling the whole program stops the current operation.
+    pub(super) fn interruptible(&self) -> bool {
+        self.actor.shield.is_none()
+            && self
+                .cancelling_ancestors()
+                .last()
+                .is_none_or(|(scope, slot)| !self.scopes[&scope].shielded(slot))
     }
 }
 
@@ -147,8 +167,9 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
         let [body, release] = &bracket.blocks;
+        let held = stop::hold();
         let result = self.eval_boundary::<RECORD>(body, run, record);
-        let ended = Self::begin_release(bracket, result, run)?;
+        let ended = Self::begin_release(bracket, held, result, run)?;
         let shield = run.tasks.raise_shield();
         let released = self.eval_boundary::<RECORD>(release, run, record);
         run.tasks.lower_shield(shield);
@@ -159,6 +180,7 @@ impl Plan {
     /// program has stopped, so that nothing more can run.
     pub(super) fn begin_release(
         bracket: &Bracket,
+        held: stop::Held,
         result: Result<Scalar, Exit>,
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<Ended, Exit> {
@@ -177,6 +199,7 @@ impl Plan {
         Ok(Ended {
             result,
             cancelled_at: run.tasks.cancelled_at.take(),
+            _held: Some(held),
         })
     }
 

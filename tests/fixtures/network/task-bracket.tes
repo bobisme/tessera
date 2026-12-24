@@ -2,6 +2,7 @@ use std.net (listen, accept)
 use std.http (receive, respond)
 use std.task as task
 use std.time as clock
+use std.io (printOrFail as print)
 
 wait(request) ←
   _ ← clock.sleep(clock.milliseconds(5000))
@@ -9,7 +10,7 @@ wait(request) ←
 
 apologize(request, outcome) ←
   _ ← clock.sleep(clock.milliseconds(500))
-  _ ← respond(request.reply, 200, request.body)
+  _ ← discard(respond(request.reply, 200, request.body))
   clock.sleep(clock.milliseconds(1))
 
 serve(endpoint, unit) : String × Unit → Result Int IOError ←
@@ -20,8 +21,19 @@ serve(endpoint, unit) : String × Unit → Result Int IOError ←
 
 idle(unit) : Unit → Int ← 0
 
-main(endpoint) : String → ⟨timedOut: Bool ∥ rebound: Bool⟩ ←
+# Wait for a connection, and then for a request on it.
+await(listener) ←
+  _ ← print("accept")
+  connection ← accept(listener)?
+  _ ← print("receive")
+  request ← receive(connection, 4)?
+  Ok(length(request.method))
+
+close(listener, outcome) ← print("released")
+
+main(endpoint) : String → Result Int IOError ←
   deadline ← clock.after(clock.monotonicNow(), clock.milliseconds(500))
   both ← task.bothUntil(serve(endpoint), idle, ["net.listen", "net.stream", "time.timer"], deadline)
-  again ← listen(endpoint)
-  ⟨timedOut: both = None() ∥ rebound: isOk(again)⟩
+  _ ← print(f"timed out {both = None()}")
+  again ← listen(endpoint)?
+  task.bracket(again, await, close)

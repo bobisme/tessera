@@ -3,23 +3,22 @@
 //! does marked work, so every deadline, tie and timer order is exact.
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
-use std::{
-    fmt::Write as _,
-    fs,
-    io::Write as _,
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+#[path = "support/engines.rs"]
+mod engines;
+
+use engines::{Engines, STOPPED, grants};
+use std::{fmt::Write as _, fs};
 use tessera::{
-    modules::{
-        Capability, Duration, EffectBindings, EffectGrants, EffectProvider, Instant, Linked,
-        OrderedPlan, Project, ProviderError, Timestamp, VirtualClock, VirtualProvider,
-    },
+    modules::{EffectBindings, OrderedPlan, Project, Timestamp, VirtualClock, VirtualProvider},
     simulation::{self, Budgets, Config, ProviderVersion, Stop, World},
 };
 
 const CASES: usize = 16;
+/// Programs with brackets are larger.
+const BRACKET_CASES: usize = 6;
 const DEFAULT_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
+/// A seed whose program is small but has every kind of outcome.
+const BRACKET_SEED: u64 = 11;
 
 const PRELUDE: &str = r#"use std.task as task
 use std.time as clock
@@ -66,6 +65,17 @@ sent(value) : Result Unit Int → Int ←
     Err(n) → n
 "#;
 
+/// Helpers for programs with brackets.
+const ENDED: &str = r#"
+use std.task (Failed, Cancelled)
+
+ended(label, outcome) ←
+  match outcome
+    Ok(value) → f"{label} ok {value}"
+    Err(Failed) → f"{label} failed"
+    Err(Cancelled) → f"{label} cancelled"
+"#;
+
 const RIGHTS: &str = r#"["io.stdout", "time.timer", "time.monotonic", "time.wall"]"#;
 
 /// Writes one function per task, scope or producer.
@@ -73,6 +83,7 @@ struct Generator {
     state: u64,
     source: String,
     functions: usize,
+    brackets: bool,
 }
 
 impl Generator {
@@ -103,7 +114,12 @@ impl Generator {
     /// was written to `body`.
     fn common(&mut self, depth: usize, body: &mut String) -> Option<String> {
         let label = format!("f{}.{}", self.functions, body.lines().count());
-        Some(match self.below(if depth == 0 { 13 } else { 18 }) {
+        let kinds = match depth {
+            0 => 13,
+            _ if self.brackets => 23,
+            _ => 18,
+        };
+        Some(match self.below(kinds) {
             // Work without a wait. The clock moves 3 ns; see `WORK`.
             10 => {
                 for _ in 0..1 + self.below(3) {
@@ -145,6 +161,10 @@ impl Generator {
                 let limit = self.below(9);
                 format!("pairOr(task.bothUntil({left}, {right}, {RIGHTS}, soon({limit})))")
             }
+            18.. => {
+                let (body, release) = (self.task(depth - 1), self.release(depth - 1));
+                format!("task.bracket((), {body}, {release})")
+            }
             _ => {
                 let item = self.task(depth - 1);
                 let (width, limit) = (1 + self.below(3), self.below(9));
@@ -167,6 +187,30 @@ impl Generator {
             }
         }
         self.function("unit", "Unit", &body, values)
+    }
+
+    /// A release function. It can do whatever a task can.
+    fn release(&mut self, depth: usize) -> String {
+        self.release_of("unit", "", depth)
+    }
+
+    /// `first` is what it does with its resource.
+    fn release_of(&mut self, resource: &str, first: &str, depth: usize) -> String {
+        let label = format!("r{}", self.functions);
+        let mut body = format!("  _ ← print(ended(\"{label}\", outcome))\n{first}");
+        for value in 0..self.below(4) {
+            if let Some(call) = self.common(depth, &mut body) {
+                writeln!(body, "  v{value} ← {call}").unwrap();
+            }
+        }
+        let name = format!("f{}", self.functions);
+        self.functions += 1;
+        write!(
+            self.source,
+            "\n{name}({resource}, outcome) ←\n{body}  print(\"{label} released\")\n"
+        )
+        .unwrap();
+        name
     }
 
     fn producer(&mut self) -> String {
@@ -192,7 +236,7 @@ impl Generator {
             writeln!(body, "  _ ← task.spawn({producer}(fifo.sender), {RIGHTS})").unwrap();
         }
         for _ in 0..3 + self.below(4) {
-            let pick = self.below(10);
+            let pick = self.below(if self.brackets { 12 } else { 10 });
             let value = match pick {
                 0..=3 => {
                     let child = self.task(depth);
@@ -219,6 +263,23 @@ impl Generator {
                             format!("timed(task.joinUntil(c{child}, soon({limit})))")
                         }
                     }
+                }
+                // The release joins a child that is older than it.
+                10.. if !open.is_empty() => {
+                    let child = open.remove(self.below(open.len()));
+                    let limit = self.below(24);
+                    let join = if limit < 9 {
+                        format!("timed(task.joinUntil(older, soon({limit})))")
+                    } else {
+                        "got(task.join(older))".into()
+                    };
+                    let join = format!("  joined ← {join}\n  _ ← print(f\"joined {{joined}}\")\n");
+                    let work = self.task(depth);
+                    let release = self.release_of("older", &join, depth);
+                    let hold = format!("f{}", self.functions);
+                    self.functions += 1;
+                    write!(self.source, "\n{hold}(older) ← {work}(())\n").unwrap();
+                    format!("task.bracket(c{child}, {hold}, {release})")
                 }
                 7 if channel => {
                     let limit = self.below(9);
@@ -259,13 +320,15 @@ impl Generator {
     }
 }
 
-fn program(seed: u64) -> String {
+fn program(seed: u64, brackets: bool) -> String {
     let mut generator = Generator {
         state: seed,
-        source: PRELUDE.into(),
+        source: PRELUDE.to_owned() + if brackets { ENDED } else { "" },
         functions: 0,
+        brackets,
     };
-    let names = (0..CASES)
+    let cases = if brackets { BRACKET_CASES } else { CASES };
+    let names = (0..cases)
         .map(|case| generator.scope(1 + case % 3))
         .collect::<Vec<_>>();
     let select = generator.select(&names, 0);
@@ -278,177 +341,6 @@ fn program(seed: u64) -> String {
     generator.source
 }
 
-/// Nanoseconds that reading the wall clock takes. It stands for work that
-/// runs past a deadline without waiting.
-const WORK: i64 = 3;
-
-fn grants() -> EffectGrants {
-    EffectGrants::default().stdout().monotonic_clock().timer()
-}
-
-struct ExactProvider {
-    clock: VirtualClock,
-    stdout: String,
-}
-
-impl EffectProvider for ExactProvider {
-    fn supports(&self, capability: Capability) -> bool {
-        matches!(
-            capability,
-            Capability::Stdout
-                | Capability::MonotonicClock
-                | Capability::WallClock
-                | Capability::Timer
-        )
-    }
-
-    fn print(&mut self, text: &str) -> Result<(), ProviderError> {
-        self.stdout += text;
-        self.stdout.push('\n');
-        Ok(())
-    }
-
-    fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
-        Ok(self.clock.monotonic_now())
-    }
-
-    fn wall_now(&mut self) -> Result<Timestamp, ProviderError> {
-        self.clock.sleep(Duration::from_nanos(WORK))?;
-        Ok(self.clock.wall_now()?)
-    }
-
-    fn sleep(&mut self, duration: Duration) -> Result<(), ProviderError> {
-        Ok(self.clock.sleep(duration)?)
-    }
-
-    fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
-        Ok(self.clock.sleep_until(deadline)?)
-    }
-}
-
-/// `tessera run` and a stock build of the same program.
-struct Engines {
-    linked: Linked,
-    binary: PathBuf,
-    _dir: tempfile::TempDir,
-}
-
-struct Outcome {
-    stdout: String,
-    /// The result, or the message of the checked failure.
-    result: Result<String, String>,
-}
-
-impl Engines {
-    fn build(source: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("main.tes");
-        fs::write(&path, source).unwrap();
-        let linked = Project::load(&path).unwrap().link().unwrap();
-        let rust = dir.path().join("main.rs");
-        let binary = dir.path().join("main");
-        let artifact = linked.scalar_plan().unwrap().cpu_artifact().unwrap();
-        fs::write(&rust, exact_clock(&artifact.rust)).unwrap();
-        let compiled = Command::new("rustc")
-            .args(["--edition", "2024", "-Awarnings"])
-            .arg(&rust)
-            .arg("-o")
-            .arg(&binary)
-            .output()
-            .unwrap();
-        assert!(
-            compiled.status.success(),
-            "{}",
-            String::from_utf8_lossy(&compiled.stderr)
-        );
-        Self {
-            linked,
-            binary,
-            _dir: dir,
-        }
-    }
-
-    fn plan(&self) -> OrderedPlan<'_> {
-        self.linked.scalar_plan().unwrap()
-    }
-
-    fn run(plan: &OrderedPlan<'_>, case: usize) -> Outcome {
-        let grants = grants().wall_clock();
-        let mut provider = ExactProvider {
-            clock: VirtualClock::new(Timestamp::from_unix_nanos(0)),
-            stdout: String::new(),
-        };
-        let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
-        let result = plan
-            .run_entry(&case.to_string(), false, &mut bindings)
-            .map(|(value, _)| value)
-            .map_err(|failure| failure.to_string());
-        Outcome {
-            stdout: provider.stdout,
-            result,
-        }
-    }
-
-    fn stock(&self, case: usize) -> Outcome {
-        let mut child = Command::new(&self.binary)
-            .args(["--stdout", "--timer", "--clock-monotonic", "--clock-wall"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut input = child.stdin.take().unwrap();
-        input.write_all(case.to_string().as_bytes()).unwrap();
-        drop(input);
-        let output = child.wait_with_output().unwrap();
-        let mut stdout = String::from_utf8(output.stdout).unwrap();
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        let result = if output.status.success() {
-            // The result is the last line that the program prints.
-            let start = stdout.trim_end().rfind('\n').map_or(0, |end| end + 1);
-            Ok(stdout.split_off(start).trim_end().to_owned())
-        } else {
-            Err(without_lines(&stderr))
-        };
-        Outcome { stdout, result }
-    }
-}
-
-/// The production application and runtime, with only the clock replaced.
-fn exact_clock(rust: &str) -> String {
-    let clock = r#"mod modules {
-#[derive(Default)]
-struct ExactClock {
-    domain: crate::time_values::ClockDomain,
-    now: i64,
-}
-impl ExactClock {
-    fn monotonic_now(&mut self) -> Result<crate::time_values::Instant, crate::NativeFailure> {
-        Ok(self.domain.instant(self.now))
-    }
-    fn sleep_until(&mut self, deadline: &crate::time_values::Instant) -> Result<(), crate::NativeFailure> {
-        self.now = self.now.max(self.domain.ticks(deadline)?);
-        Ok(())
-    }
-}
-"#;
-    let work = format!("{{ self.clock.now += {WORK}; SystemClock::wall_now() }}");
-    rust.replace("mod modules {\n", clock)
-        .replace("clock: SystemClock", "clock: ExactClock")
-        .replace("        SystemClock::wall_now()\n", &work)
-}
-
-/// A stock build puts `line N: ` before each failure.
-fn without_lines(stderr: &str) -> String {
-    let mut parts = stderr.trim_end().split("line ");
-    let mut text = parts.next().unwrap().to_owned();
-    for part in parts {
-        let part = part.trim_start_matches(|c: char| c.is_ascii_digit());
-        text += part.strip_prefix(": ").unwrap();
-    }
-    text
-}
-
 /// The first number of `⟨result: (sum, elapsed)⟩`. A child without a value
 /// adds at least 1000, and nothing else comes close.
 fn sum(value: &str) -> i64 {
@@ -458,18 +350,33 @@ fn sum(value: &str) -> i64 {
 
 #[test]
 fn random_programs_cancel_at_the_same_points() {
+    compare_random_programs(false);
+}
+
+#[test]
+fn random_programs_release_in_the_same_order() {
+    compare_random_programs(true);
+}
+
+fn compare_random_programs(brackets: bool) {
     // Set TESSERA_CANCEL_SEED to search other programs.
     let given = std::env::var("TESSERA_CANCEL_SEED").ok();
     let seed = given
         .as_ref()
-        .map_or(DEFAULT_SEED, |seed| seed.parse().unwrap());
-    let engines = Engines::build(&program(seed));
+        .map_or(if brackets { BRACKET_SEED } else { DEFAULT_SEED }, |seed| {
+            seed.parse().unwrap()
+        });
+    let engines = Engines::build(&program(seed, brackets));
     let plan = engines.plan();
     let (mut finished, mut failed, mut cancelled) = (0, 0, 0);
+    let mut endings = [" ok ", " failed\n", " cancelled\n"].map(|ending| (ending, 0));
     let mut different = String::new();
-    for case in 0..CASES {
-        let run = Engines::run(&plan, case);
-        let stock = engines.stock(case);
+    for case in 0..if brackets { BRACKET_CASES } else { CASES } {
+        let run = Engines::run(&plan, &case.to_string());
+        let stock = engines.stock(&case.to_string());
+        for (ending, count) in &mut endings {
+            *count += run.stdout.matches(*ending).count();
+        }
         match &run.result {
             Ok(value) => {
                 finished += 1;
@@ -490,13 +397,58 @@ fn random_programs_cancel_at_the_same_points() {
         }
     }
     assert!(different.is_empty(), "seed {seed}\n{different}");
-    let summary = format!("{finished} finished, {failed} failed, {cancelled} lost a child");
+    if brackets {
+        stop_random_program(&engines, &plan, seed, given.is_some());
+    }
+    let summary =
+        format!("{finished} finished, {failed} failed, {cancelled} lost a child, {endings:?}");
     println!("{summary}");
     // The generator must keep producing every kind of outcome.
     assert!(
-        given.is_some() || (finished > 5 && failed > 1 && cancelled > 2),
+        given.is_some()
+            || if brackets {
+                failed > 0 && cancelled > 0 && endings.iter().all(|(_, count)| *count > 1)
+            } else {
+                finished > 5 && failed > 1 && cancelled > 2
+            },
         "{summary}"
     );
+}
+
+/// Whenever SIGTERM arrives, both engines release the same things.
+fn stop_random_program(engines: &Engines, plan: &OrderedPlan<'_>, seed: u64, search: bool) {
+    let (mut stopped, mut releases) = (0, 0);
+    for case in 0..BRACKET_CASES {
+        let input = case.to_string();
+        let mut stop = 0;
+        loop {
+            let run = Engines::run_until(plan, &input, Some(stop));
+            let stock = engines.stock_until(&input, Some(stop));
+            // With nothing to release, SIGTERM ends a stock build at once.
+            // `tessera run` goes on to its next wait here. It can end before
+            // that, or still report a failure that it had before.
+            let ended_at_once = stock.result == Err(STOPPED.into())
+                && (run.stopped_at_work && run.stdout.starts_with(&stock.stdout)
+                    || run.result.is_err() && run.stdout == stock.stdout);
+            assert!(
+                ended_at_once || (&run.stdout, &run.result) == (&stock.stdout, &stock.result),
+                "seed {seed}, case {case}, stop {stop}\n--- run\n{}{:?}\n--- stock\n{}{:?}",
+                run.stdout,
+                run.result,
+                stock.stdout,
+                stock.result
+            );
+            if run.result.as_ref().is_err_and(|failure| failure == STOPPED) {
+                stopped += 1;
+                releases += run.stdout.matches(" cancelled\n").count();
+            } else if run.result.is_ok() || stop > 200 {
+                break; // It ended before that time.
+            }
+            stop += 1;
+        }
+    }
+    println!("stopped {stopped} times, {releases} releases");
+    assert!(search || (stopped > 100 && releases > 100));
 }
 
 /// Each case has a child that prints around a wait, and a reason to stop it.
@@ -643,8 +595,8 @@ fn a_cancelled_task_stops_at_its_wait_in_every_engine() {
     let grants = grants();
     for (case, (stdouts, result)) in cases.iter().enumerate() {
         for (engine, outcome) in [
-            ("run", Engines::run(&live, case)),
-            ("stock", engines.stock(case)),
+            ("run", Engines::run(&live, &case.to_string())),
+            ("stock", engines.stock(&case.to_string())),
         ] {
             assert_eq!(outcome.stdout, stdouts[0], "case {case}, {engine}");
             let actual = match &outcome.result {
@@ -752,8 +704,8 @@ fn work_past_a_deadline_cancels_the_same_waits() {
     ];
     for (case, stdout) in cases.iter().enumerate() {
         for (engine, outcome) in [
-            ("run", Engines::run(&plan, case)),
-            ("stock", engines.stock(case)),
+            ("run", Engines::run(&plan, &case.to_string())),
+            ("stock", engines.stock(&case.to_string())),
         ] {
             assert_eq!(outcome.stdout, *stdout, "case {case}, {engine}");
             assert_eq!(
