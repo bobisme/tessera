@@ -31,6 +31,7 @@ mod matrices;
 mod moves;
 mod rows;
 mod rune_ids;
+mod segments;
 mod sequences;
 mod shared_calls;
 mod sorting;

@@ -505,7 +505,8 @@ it acquired in that scope and copies anything it only borrowed. The storage
 verifier checks the generated releases as before.
 
 This profile adds the Transition loops (`foldWhile`, `iterate`, `loopFuel`
-and `for`), `tryFold`, folds with a composite state, structural equality of
+and `for`), `reduceSegments`, `scanSegments` and `badSegmentOffset` of
+`std.segmented`, `tryFold`, folds with a composite state, structural equality of
 tagged values and collections, `mapErr`, `toByte` and refined conversions, string
 interpolation of every value that the launcher can print, `trim`, `split`, `sliceBytes`,
 `distinct` of Int, Rune and String, `sort`, `sortBy`, `sum` and `product` of
@@ -513,7 +514,9 @@ any number type, and elementwise `+ - × ÷` on sequences and rank-one arrays of
 one number type. Two arrays need the same fixed length, or one that `lengths.rs`
 traces to the same place, such as a name in the signature of the entry. There the
 program compares the lengths once before the loop, and a difference is reported
-as an internal error of the compiler. An Int sequence does not mix with an F64 one. Local closures are
+as an internal error of the compiler. An Int sequence does not mix with an F64 one. A loop
+over segments checks all offsets first. Then it runs one inner loop for each
+segment, which starts from the seed. Local closures are
 inlined, so they may capture borrowed storage. A rank-one Int array is an
 Int span, and an array of another element has the storage of the `Seq` of that
 element. Fixed extents are checked at run time where the interpreter checks

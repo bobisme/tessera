@@ -282,7 +282,15 @@ impl<'a> Lowering<'a> {
                 *block = join.block;
                 self.finish_join(builder, join)
             }
-            Operation::Repeat(spec) => self.repeat(builder, block, index, spec, metadata),
+            Operation::Repeat(spec) => match spec.segments {
+                Some(segments) => {
+                    self.repeat_segments(builder, block, index, spec, segments, metadata)
+                }
+                None => self.repeat(builder, block, index, spec, metadata),
+            },
+            &Operation::BadOffset(spec) => {
+                self.bad_segment_offset(builder, block, index, spec, metadata)
+            }
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
             &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
             Operation::Zip(spec) => self.zip(builder, block, spec, metadata),
@@ -341,10 +349,6 @@ impl<'a> Lowering<'a> {
         Ok(vec![self.collection_owners[owner].1])
     }
 
-    /// Run the body once per item or count. The header and the exit are joins:
-    /// each iteration hands an independent owner of every state lane to the
-    /// next, and the owners it replaces end with the iteration. A scan also
-    /// copies each state into its output, an owner older than the loop.
     fn repeat(
         &mut self,
         builder: &mut Builder<'_>,
@@ -354,13 +358,8 @@ impl<'a> Lowering<'a> {
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
         let source = self.plan.steps[index].src;
-        let copy = self.steps[index].join;
-        let shape = &self.steps[index].shape;
-        let [ok, error] = [SumCase::Ok, SumCase::Err].map(Case::Sum);
-        let unit = Shape::Empty;
-        let state = spec.state.map_or(&unit, |(state, _)| self.shape(state));
-        let zero = int(builder, *block, 0, metadata)?;
         if let Some(site) = spec.negative {
+            let zero = int(builder, *block, 0, metadata)?;
             let negative = Op::Compare(Compare::Lt, self.value(source), zero);
             let negative = one(builder, *block, negative, metadata)?;
             guard(builder, block, negative, site, metadata)?;
@@ -373,6 +372,37 @@ impl<'a> Lowering<'a> {
             }
             _ => None,
         };
+        let result = self.cycle(builder, block, index, spec, None, output, metadata)?;
+        Ok(output.map_or(result, |(_, owner)| vec![self.collection_owners[owner].1]))
+    }
+
+    /// Run the body once per item or count, or for the items of one segment,
+    /// given as its start and end. The header and the exit are joins: each
+    /// iteration hands an independent owner of every state lane to the next,
+    /// and the owners it replaces end with the iteration. A scan also copies
+    /// each state into its output, an owner older than the loop, and returns
+    /// nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn cycle(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        spec: &Repeat<'a>,
+        segment: Option<(ValueId, ValueId)>,
+        output: Option<((Cell, FunctionId, SiteId), usize)>,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let source = self.plan.steps[index].src;
+        let copy = self.steps[index].join;
+        let [ok, error] = [SumCase::Ok, SumCase::Err].map(Case::Sum);
+        const UNIT: &Shape = &Shape::Empty;
+        let state = spec.state.map_or(UNIT, |(state, _)| self.shape(state));
+        let shape = match segment {
+            Some(_) => state,
+            None => &self.steps[index].shape,
+        };
+        let zero = int(builder, *block, 0, metadata)?;
         let results = if output.is_some() {
             vec![]
         } else {
@@ -382,11 +412,12 @@ impl<'a> Lowering<'a> {
         let mut types = vec![Type::I64];
         types.extend(state.types());
         let header = self.begin_join(builder, types, copy, metadata)?;
-        let mut enter = vec![zero];
+        let mut enter = vec![segment.map_or(zero, |(start, _)| start)];
         if let Some((_, seed)) = spec.state {
             enter.extend(self.widen(builder, *block, seed, state, metadata)?);
         }
-        let at = self.entry(index);
+        // A later segment reads the seed again.
+        let at = segment.map_or_else(|| self.entry(index), |_| None);
         self.enter_join(builder, *block, &header, enter, at, metadata)?;
         let top = header.block;
         let values = self.finish_join(builder, header.clone())?;
@@ -394,9 +425,10 @@ impl<'a> Lowering<'a> {
         let owners = self.collection_owners.clone();
         // The next iteration reads whatever this loop did not acquire.
         let floor = self.hold(header.owners);
-        let count = match spec.items {
-            Some((cell, _)) => self.item_count(builder, top, source, cell, metadata)?,
-            None => self.value(source),
+        let count = match (segment, spec.items) {
+            (Some((_, end)), _) => end,
+            (_, Some((cell, _))) => self.item_count(builder, top, source, cell, metadata)?,
+            (_, None) => self.value(source),
         };
         let more = one(
             builder,
@@ -442,6 +474,11 @@ impl<'a> Lowering<'a> {
             let negative = Op::Compare(Compare::Lt, lane, zero);
             let negative = one(builder, work, negative, metadata)?;
             guard(builder, &mut work, negative, spec.invalid, metadata)?;
+            if segment.is_some() && cell.is_words() && cell != Cell::Pair {
+                // The header compares with the end of the segment.
+                let items = self.value(source);
+                in_bounds(builder, &mut work, items, lane, spec.invalid, metadata)?;
+            }
             let map = Map {
                 source,
                 cell,
@@ -526,13 +563,12 @@ impl<'a> Lowering<'a> {
         // Header parameters dominate the exit.
         self.rebind_collection_owners(owners[..exit.owners].iter().map(|&(_, owner)| owner));
         *block = exit.block;
-        let result = self.finish_join(builder, exit)?;
-        Ok(output.map_or(result, |(_, owner)| vec![self.collection_owners[owner].1]))
+        self.finish_join(builder, exit)
     }
 
     /// Copy the state of a scan into item `lane` of its output.
     #[allow(clippy::too_many_arguments)]
-    fn store_state(
+    pub(super) fn store_state(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,

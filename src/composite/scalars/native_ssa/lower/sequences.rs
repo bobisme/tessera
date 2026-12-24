@@ -461,6 +461,7 @@ impl Lowering<'_> {
         let len = match extent {
             Extent::Items(slot, cell) => self.item_count(builder, header, slot, cell, metadata)?,
             Extent::Value(items) => one(builder, header, Op::Len(items), metadata)?,
+            Extent::Count(count) => count,
             Extent::Owner(owner) => one(
                 builder,
                 header,
@@ -941,6 +942,7 @@ pub(super) enum Extent {
     Owner(usize),
     /// The items of a value that the loop leaves in place.
     Value(ValueId),
+    Count(ValueId),
 }
 
 /// The word offsets of pair `lane`. Its span has at most i64::MAX words, so

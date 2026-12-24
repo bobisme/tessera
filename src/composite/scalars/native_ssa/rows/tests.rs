@@ -378,7 +378,7 @@ fn take(out: &[u64], layout: &[(&str, &str, u64)]) -> String {
 fn main() {
 "#;
 
-fn link(root: &Path, source: &str) -> Linked {
+pub(in crate::composite::scalars::native_ssa) fn link(root: &Path, source: &str) -> Linked {
     let entry = root.join("entry.tes");
     fs::write(&entry, source).unwrap();
     Project::load(&entry).unwrap().link().unwrap()
@@ -407,6 +407,18 @@ pub(in crate::composite::scalars::native_ssa) fn compare_in(
 ) {
     let dir = tempfile::tempdir().unwrap();
     let linked = link(dir.path(), source);
+    compare_linked(values, dir.path(), &linked, params, layout, end, cases);
+}
+
+pub(in crate::composite::scalars::native_ssa) fn compare_linked(
+    values: bool,
+    root: &Path,
+    linked: &Linked,
+    params: &[&str],
+    layout: &[Leaf],
+    end: &str,
+    cases: &[Value],
+) {
     let reference = linked.scalar_plan().unwrap();
     let consume = |checked: StorageVerified<'_>, entry: FunctionId| {
         let module = checked.ssa();
@@ -515,14 +527,14 @@ pub(in crate::composite::scalars::native_ssa) fn compare_in(
 }}"#
             )
             .unwrap();
-        run_fixture(dir.path(), module, &admitted, fixture);
+        run_fixture(root, module, &admitted, fixture);
     };
     if values {
         linked.with_native_values(consume)
     } else {
         linked.with_native_tables(consume)
     }
-    .unwrap_or_else(|failure| panic!("{source}\n{failure:?}"));
+    .unwrap_or_else(|failure| panic!("{}\n{failure:?}", linked.source));
 }
 
 const HEAD: &str = "use std.collections as c\nuse std.seq as seq\nuse std.text (lower, words)\n";

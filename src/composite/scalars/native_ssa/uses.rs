@@ -386,6 +386,7 @@ fn views(plan: &Plan, index: usize, slot: usize) -> bool {
                 | TextOp::ToRunes
                 | TextOp::FromRunes
                 | TextOp::RuneIds
+                | TextOp::BadSegmentOffset
                 | TextOp::Words
                 | TextOp::ScalarOffsets
                 | TextOp::SplitLiteral

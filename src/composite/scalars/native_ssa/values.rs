@@ -90,6 +90,7 @@ pub(super) enum Operation<'a> {
     Elementwise(elementwise::Elementwise),
     Zip(Zip),
     RuneIds(rune_ids::RuneIds),
+    BadOffset(BadOffset),
     Matrix(matrices::Operation<'a>),
 }
 
@@ -184,7 +185,25 @@ pub(super) struct Repeat<'a> {
     pub(super) fuel: bool,
     /// Where a scan stores each state: the cell, and what allocates them.
     pub(super) output: Option<(Cell, FunctionId, SiteId)>,
+    pub(super) segments: Option<Segments>,
     pub(super) body: &'a Block,
+    pub(super) invalid: SiteId,
+}
+
+/// The loop starts again from its seed at each offset.
+#[derive(Clone, Copy)]
+pub(super) struct Segments {
+    pub(super) offsets: usize,
+    /// The output has the last state of each segment instead of every state.
+    pub(super) reduce: bool,
+    pub(super) wrong: SiteId,
+}
+
+/// `badSegmentOffset`, with the cell of the items.
+#[derive(Clone, Copy)]
+pub(super) struct BadOffset {
+    pub(super) offsets: usize,
+    pub(super) cell: Cell,
     pub(super) invalid: SiteId,
 }
 
@@ -415,6 +434,13 @@ pub(super) fn operation<'a>(
                 invalid: invalid(module)?,
             })
         }
+        &ScalarOp::Text(TextOp::BadSegmentOffset, [Some(offsets), _]) => {
+            Operation::BadOffset(BadOffset {
+                offsets,
+                cell: layouts.cell(input).ok_or_else(|| refuse(ITEMS))?,
+                invalid: invalid(module)?,
+            })
+        }
         ScalarOp::Unary(op @ (Unary::ToRange(..) | Unary::ToByte | Unary::ToRune))
             if input.whole() =>
         {
@@ -591,6 +617,7 @@ pub(super) fn operation<'a>(
                 advance: Advance::Try,
                 fuel: false,
                 output: None,
+                segments: None,
                 body,
                 invalid: invalid(module)?,
             })
@@ -604,6 +631,8 @@ pub(super) fn operation<'a>(
                     | Repetition::FoldWhile
                     | Repetition::LoopFuel
                     | Repetition::For
+                    | Repetition::SegmentScan
+                    | Repetition::SegmentReduce
             ) =>
         {
             let state = repeat.state.zip(repeat.seed);
@@ -624,7 +653,18 @@ pub(super) fn operation<'a>(
                 let cell = layouts.cell(input).ok_or_else(|| refuse(ITEMS))?;
                 (Some((cell, repeat.item.expect("typed loop item"))), None)
             };
-            let output = if repeat.kind == Repetition::Scan {
+            let segments = match repeat.offsets {
+                Some(offsets) => {
+                    let message = Some("expected valid segment offsets");
+                    Some(Segments {
+                        offsets,
+                        reduce: repeat.kind == Repetition::SegmentReduce,
+                        wrong: site(module, FailureClass::Precondition, message)?,
+                    })
+                }
+                None => None,
+            };
+            let output = if repeat.kind == Repetition::Scan || segments.is_some() {
                 let cell = layouts.cell(result).ok_or_else(|| refuse(STATES))?;
                 let (allocate, refused) =
                     sequence::storage(cell, step, origin, layouts, module, contracts)?;
@@ -639,6 +679,7 @@ pub(super) fn operation<'a>(
                 advance,
                 fuel: repeat.kind == Repetition::LoopFuel,
                 output,
+                segments,
                 body: &repeat.body,
                 invalid: invalid(module)?,
             })

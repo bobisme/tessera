@@ -1,7 +1,7 @@
 //! Variants, Result and Option through the private word ABI: every published
 //! payload is an independent owner, and a failure or refused allocation at any
 //! point releases each payload that was live.
-use super::rows::tests::compare_in;
+use super::rows::tests::{compare_in, compare_linked, link};
 use serde_json::{Value, json};
 
 const TYPES: &str =
@@ -202,4 +202,52 @@ main(a, b, k) : Map String Int × Map String Int × Int → (Bool, Bool, Int, St
             })
             .collect::<Vec<_>>(),
     );
+}
+
+#[test]
+fn each_segment_starts_from_the_seed_and_ends_with_its_owners() {
+    // Only `std.segmented` may name these operations, and it never passes
+    // offsets that they refuse. So a linked program is given them here.
+    let dir = tempfile::tempdir().unwrap();
+    let mut linked = link(
+        dir.path(),
+        "main(o, xs, k) : Seq Int × Seq String × Int → (Seq String, Seq String, String) ←
+  seed ← f\"{k}é\"
+  last ← scan((s, x) ↦ f\"{s}{x}\", seed, xs)
+  every ← scan((s, x) ↦ if length(x) = 1 then f\"{quotient(k, length(s) - 2)}{x}\" else s, seed, xs)
+  (last, every, seed)
+",
+    );
+    for (from, to) in [
+        ("last ← scan(", "last ← reduceSegments("),
+        ("every ← scan(", "every ← scanSegments("),
+        ("seed, xs)", "seed, o, xs)"),
+    ] {
+        assert!(linked.source.contains(from), "{}", linked.source);
+        linked.source = linked.source.replace(from, to);
+    }
+    let cases = [
+        json!([[0, 2, 2, 3], ["ab", "", "é🦀"], 7]),
+        json!([[0, 0, 3, 3], ["ab", "x", "yy"], 10]),
+        // The offsets are checked before any step, also if there are none.
+        json!([[], [], 7]),
+        json!([[], ["x"], 7]),
+        json!([[1, 1], ["x"], 7]),
+        json!([[0, 2], ["x"], 7]),
+        json!([[0, 1], ["x", "y"], 7]),
+        json!([[0, 2, 1, 2], ["x", "y"], 7]),
+        json!([[-1, 1], ["x"], 7]),
+        // The first step divides by zero.
+        json!([[0, 1], ["x"], 7]),
+        json!([[0], [], 7]),
+        json!([[0, 0, 0], [], 7]),
+        json!([[0, 1, 1, 3], ["ab", "", "é🦀"], 12]),
+    ];
+    let layout = &[
+        ("⟨result: (", "Seq String"),
+        (", ", "Seq String"),
+        (", ", "String"),
+    ];
+    let params = ["Seq Int", "Seq String", "Int"];
+    compare_linked(true, dir.path(), &linked, &params, layout, ")⟩", &cases);
 }
