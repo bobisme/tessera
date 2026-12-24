@@ -999,7 +999,7 @@ fn ranked_kernel(
 ) -> Result<(Kernel, Vec<usize>), &'static str> {
     let step = &plan.steps[index];
     Ok(match step.op {
-        IntLiteral(value) => (Kernel::Literal(ssa::Constant::I64(value)), vec![]),
+        IntLiteral((value, _)) => (Kernel::Literal(ssa::Constant::I64(value)), vec![]),
         Literal(value) => {
             let value = if element == ssa::Scalar::F32 {
                 let value = value as f32;

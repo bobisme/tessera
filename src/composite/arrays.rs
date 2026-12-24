@@ -34,6 +34,7 @@ mod budget;
 mod calls;
 mod gpu;
 mod groups;
+mod integers;
 pub(crate) mod native_ssa;
 mod products;
 mod specializations;
@@ -53,7 +54,7 @@ pub(crate) enum ArrayOp {
     CrossEntropy(usize),
     Causal,
     Literal(f64),
-    IntLiteral(i64),
+    IntLiteral((i64, bool)),
     Normalize(usize, bool),
     Attention(usize, usize),
     Transpose,
@@ -143,7 +144,7 @@ impl Step {
                 return None;
             }
             Literal(x) => return Some(format!("Tensor::new(vec![],vec![{x:?}f64 as Scalar])")),
-            IntLiteral(x) => return Some(format!("Tensor::new(vec![],vec![{x}i64])")),
+            IntLiteral((x, _)) => return Some(format!("Tensor::new(vec![],vec![{x}i64])")),
             Embedding(i) => format!("embedding(&{})", slot(*i)),
             CrossEntropy(i) => format!("row_loss(Some(&{}))", slot(*i)),
             Causal => "row_loss(None)".into(),
@@ -285,6 +286,8 @@ pub(super) struct Plan {
     guards: BTreeMap<usize, Vec<calls::Guard>>,
     calls: Vec<calls::Invocation>,
     specializations: specializations::Plan,
+    /// Floats get Int arithmetic wrong in this plan: see [`integers::Ints`].
+    pub inexact: bool,
 }
 pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(line, _, sig)| {
@@ -815,6 +818,7 @@ impl Plan {
         let mut active_calls = vec![];
         let mut mapped = vec![];
         let mut hidden = vec![false];
+        let mut ints = real.then(|| integers::Ints::new(single));
         let mut events = calls.into_iter().peekable();
         for (index, node) in graph.nodes.iter().map(Some).chain([None]).enumerate() {
             while events.peek().is_some_and(|(at, _)| *at == index) {
@@ -826,6 +830,9 @@ impl Plan {
                 let previous_guards = facts.guards.len();
                 match events.next().unwrap().1 {
                     ArrayCallEvent::Enter { name, site, args } => {
+                        if let Some(ints) = &mut ints {
+                            ints.enter(args.iter().map(|(slot, _)| *slot));
+                        }
                         let operands = args
                             .iter()
                             .map(|(slot, _)| (*slot, facts.slots[*slot].clone()))
@@ -856,6 +863,14 @@ impl Plan {
                         frames.push(frame);
                     }
                     ArrayCallEvent::Return(result) => {
+                        if let Some(ints) = &mut ints {
+                            let mut slots = vec![];
+                            result.try_map(&mut |&slot| {
+                                slots.push(slot);
+                                Ok::<_, Refusal>(())
+                            })?;
+                            ints.leave(&slots);
+                        }
                         frames
                             .pop()
                             .unwrap()
@@ -1029,6 +1044,9 @@ impl Plan {
             let reshape_fact = requested
                 .as_ref()
                 .map(|axes| products::ReshapeFact::new(&slots[node.source], axes, &d));
+            if let Some(ints) = &mut ints {
+                ints.step(&mut op, node.source, &slots, node.line);
+            }
             steps.push(Step {
                 src: node.source,
                 op,
@@ -1096,6 +1114,14 @@ impl Plan {
             )
             .into());
         }
+        // After every type error, which no other evaluator should hide.
+        let mut inexact = false;
+        if let Some(ints) = ints {
+            if let Some(refusal) = ints.overflow {
+                return Err(refusal);
+            }
+            inexact = ints.inexact;
+        }
         guards.retain(|_, checks| !checks.is_empty());
         let input_names = parameters[name].iter().map(ToString::to_string).collect();
         let specializations = specializations::Plan::new(expansions, &steps, &slots, &guards)?;
@@ -1114,6 +1140,7 @@ impl Plan {
                 guards,
                 calls: invocations,
                 specializations,
+                inexact,
             },
         ))
     }
@@ -1629,7 +1656,7 @@ impl Plan {
                     CrossEntropy(i) => x.row_loss(Some(&slots[*i])),
                     Causal => x.row_loss(None),
                     Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
-                    IntLiteral(x) => Tensor::new(vec![], vec![T::from_int(*x)]),
+                    IntLiteral((x, _)) => Tensor::new(vec![], vec![T::from_int(*x)]),
                     Normalize(i, layer) => x.normalize_path(*i, *layer, path),
                     Attention(k, v) => x.attention_path(&slots[*k], &slots[*v], fast, path),
                     Contract(labels, out, b) => {

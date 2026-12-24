@@ -321,6 +321,11 @@ fn int(raw: &str, negative: bool) -> Result<i64, &'static str> {
         .map_err(|_| "integer literal out of range")
 }
 
+/// Whether a numeric literal is an Int, and not an F64.
+pub(crate) fn int_literal(word: &str) -> bool {
+    word.starts_with("0x") || word.starts_with("0X") || !word.contains(['.', 'e', 'E'])
+}
+
 pub(crate) fn signed_int(raw: &str) -> Result<i64, &'static str> {
     let (digits, negative) = raw
         .strip_prefix(['-', '−'])

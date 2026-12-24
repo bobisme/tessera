@@ -200,6 +200,10 @@ impl Program {
         }
         let refusal = match Self::parse_graph(source, text, evaluator, library, trials) {
             Err(refusal) if refusal.is_missing() && types::signature(text).is_some() => refusal,
+            Ok(program) if program.arrays.as_ref().is_some_and(|arrays| arrays.inexact) => {
+                let scalar = Self::parse_linked_scalars(text, &Default::default(), budget);
+                return Ok(scalar.unwrap_or(program));
+            }
             parsed => return Ok(parsed?),
         };
         Ok(refusal.or_scalar(Self::parse_linked_scalars(
@@ -209,12 +213,15 @@ impl Program {
         ))?)
     }
 
-    /// Why `evaluator` refuses this program, if it does. This only parses, because
-    /// the plans that [`Self::parse_graph`] derives never refuse a program.
+    /// Why `evaluator` refuses this program or should not have it, if so. This only
+    /// parses, because the plans that [`Self::parse_graph`] derives never refuse one.
     pub(crate) fn refusal(source: &str, evaluator: Evaluator) -> Option<Refusal> {
         let text = &crate::source::strip(&crate::modules::production_source(source)).ok()?;
         if evaluator == Evaluator::Array {
-            return arrays::Plan::parse(text).err();
+            return arrays::Plan::parse(text).map_or_else(Some, |(_, plan)| {
+                plan.inexact
+                    .then(|| Refusal::Inexact("this needs exact Int arithmetic".into()))
+            });
         }
         match Self::has_contract_graph(text) {
             Ok(true) => Self::contracted(source).err().map(Refusal::from),

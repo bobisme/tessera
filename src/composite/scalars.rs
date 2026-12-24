@@ -1198,10 +1198,7 @@ impl ScalarOp {
         } else {
             word.to_owned()
         };
-        let (scalar, single) = if word.starts_with("0x")
-            || word.starts_with("0X")
-            || !word.contains(['.', 'e', 'E'])
-        {
+        let (scalar, single) = if source::int_literal(word) {
             let x = source::signed_int(&signed)?;
             let single = if negative && x == 0 { -0.0 } else { x as f32 };
             (Scalar::Int(x), single)

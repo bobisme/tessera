@@ -43,9 +43,12 @@ impl ArrayCall {
             )
         })?;
         let (_, plan) = Plan::parse(&source).map_err(|refusal| {
+            let inexact = matches!(refusal, Refusal::Inexact(_));
             let missing = refusal.is_missing();
             let message = linked.execution_failure(refusal.into()).to_string();
-            if missing {
+            if inexact {
+                Refusal::Inexact(message.into())
+            } else if missing {
                 Refusal::missing(message)
             } else {
                 message.into()
@@ -56,6 +59,11 @@ impl ArrayCall {
             linked,
             plan,
         })
+    }
+
+    /// Whether floats get Int arithmetic of the helper wrong.
+    pub(crate) fn inexact(&self) -> bool {
+        self.plan.inexact
     }
 
     pub(crate) fn name(&self) -> &str {

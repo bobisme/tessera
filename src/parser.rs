@@ -2818,13 +2818,14 @@ impl<'a> Parser<'a> {
         {
             let negative = self.eat("-") || self.eat("−");
             let word = self.current().0;
-            let op = if self.array_int {
+            // An Int is exact also between floats: see `arrays::integers`.
+            let op = if self.array_int || source::int_literal(word) {
                 let spelling = if negative {
                     format!("-{word}")
                 } else {
                     word.to_owned()
                 };
-                source::signed_int(&spelling).map(ArrayOp::IntLiteral)
+                source::signed_int(&spelling).map(|x| ArrayOp::IntLiteral((x, negative)))
             } else {
                 source::real(word, negative).map(ArrayOp::Literal)
             }

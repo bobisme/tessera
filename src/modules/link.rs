@@ -503,12 +503,12 @@ impl Linked {
         self.compile_scalar(&source).map_err(ExecutionFailure::from)
     }
 
-    /// Whether the scalar evaluator accepts this program, or refuses it for the
-    /// lengths of a call. Then its refusal is the one to show.
-    fn compiles_or_names_lengths(&self) -> bool {
+    /// Whether the scalar evaluator accepts this program, or with `lengths` also
+    /// if it refuses the lengths of a call. Then its refusal is the one to show.
+    fn compiles(&self, lengths: bool) -> bool {
         crate::source::strip(&self.source).is_ok_and(|source| {
             self.compile_typed(&source)
-                .map_or_else(|no| no.lengths, |_| true)
+                .map_or_else(|no| lengths && no.lengths, |_| true)
         })
     }
 
@@ -1319,8 +1319,14 @@ impl Project {
         };
         // Compiling the chosen program reports its own refusal.
         let moves = |refusal: &Refusal, scalar: &Linked| match refusal {
-            Refusal::Missing(_) => scalar.compiles_or_names_lengths(),
+            Refusal::Missing(_) => scalar.compiles(true),
             Refusal::MissingType(_) => true,
+            // A helper that only arrays can run would be as wrong as before.
+            Refusal::Inexact(_) => {
+                let types = scalar.linked_types.as_ref();
+                scalar.compiles(false)
+                    && !types.is_some_and(|types| types.arrays.values().any(|call| call.inexact()))
+            }
             Refusal::Wrong(_) => false,
         };
         if let Some(refusal) = refusal.as_ref().or(linked.as_ref().err())
@@ -1746,7 +1752,17 @@ impl Project {
                             )
                             .into())
                         };
+                        let compiles = || {
+                            let (target, reachable) = (target.clone(), self.reachable(target));
+                            self.lower_mode(target, reachable, false, false, EntryAs::Scalar, None)
+                                .is_ok_and(|scalar| scalar.compiles(false))
+                        };
                         match call {
+                            // The scalar evaluator gets its Ints right.
+                            Ok(call) if call.inexact() && compiles() => {}
+                            Err(refusal @ Refusal::Inexact(_)) if !compiles() => {
+                                return Err(refusal);
+                            }
                             Ok(call) => {
                                 types.arrays.insert(ids[target].clone(), call.into());
                                 continue;

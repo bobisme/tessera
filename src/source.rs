@@ -27,7 +27,7 @@ use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 mod literal;
 pub use literal::{TextLiteral, TextPart, lower_text};
-pub(crate) use literal::{natural, real, signed_int};
+pub(crate) use literal::{int_literal, natural, real, signed_int};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

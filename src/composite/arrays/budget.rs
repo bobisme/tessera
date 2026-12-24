@@ -319,7 +319,7 @@ impl Plan {
                     Literal(_) | IntLiteral(_) | Length | Sum => {
                         let value = match step.op {
                             Literal(v) => T::from_real(v),
-                            IntLiteral(v) => T::from_int(v),
+                            IntLiteral((v, _)) => T::from_int(v),
                             Length => T::from_length(x.shape[0]),
                             Sum => x
                                 .values()

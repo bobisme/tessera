@@ -71,6 +71,9 @@ pub(crate) enum Refusal {
     /// It lacks the type of the result, so it can never run the program. If
     /// the scalar evaluator refuses it too, that refusal is the one to show.
     MissingType(ExecutionFailure),
+    /// Its floats get Int arithmetic of the program wrong. Only a scalar
+    /// program that compiles is better than this one.
+    Inexact(ExecutionFailure),
     /// The program is wrong.
     Wrong(ExecutionFailure),
 }
@@ -98,8 +101,10 @@ impl Refusal {
 
     /// The same refusal with another message.
     pub(crate) fn map_message(mut self, change: impl FnOnce(String) -> String) -> Self {
-        let (Self::Missing(failure) | Self::MissingType(failure) | Self::Wrong(failure)) =
-            &mut self;
+        let (Self::Missing(failure)
+        | Self::MissingType(failure)
+        | Self::Inexact(failure)
+        | Self::Wrong(failure)) = &mut self;
         failure.message = change(std::mem::take(&mut failure.message));
         self
     }
@@ -125,8 +130,10 @@ impl From<&str> for Refusal {
 
 impl From<Refusal> for ExecutionFailure {
     fn from(refusal: Refusal) -> Self {
-        let (Refusal::Missing(failure) | Refusal::MissingType(failure) | Refusal::Wrong(failure)) =
-            refusal;
+        let (Refusal::Missing(failure)
+        | Refusal::MissingType(failure)
+        | Refusal::Inexact(failure)
+        | Refusal::Wrong(failure)) = refusal;
         failure
     }
 }
@@ -206,6 +213,32 @@ mod tests {
             "mul(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\nmain(a, b) : Matrix Int m k × Matrix Int k n → Bool ← sum(mul(a, b)) > 3",
         ] {
             evaluators(&[(source, Scalar)]);
+        }
+    }
+
+    /// Arrays compute `length` arithmetic in floats (bn-2ngs9). Scalars take a
+    /// program where that is wrong for a short array, and lose no other.
+    #[test]
+    fn inexact_length_arithmetic_selects_scalars() {
+        let vector = |ty: &str, body: &str| format!("main(x) : Vec {ty} n → Vec {ty} n ← {body}");
+        for (ty, body, expected) in [
+            ("F64", "x * (9007199254740993 - 9007199254740992)", Array),
+            ("F64", "x * (length(x) * 1000000 + 1)", Array),
+            ("F64", "x * (length(x) - 9007199254740995)", Scalar),
+            ("F64", "x * (length(x) * 9223372036854775807)", Scalar),
+            // Scalars have neither of these.
+            ("F64", "abs(x) * (length(x) - 9007199254740995)", Array),
+            ("F32", "x * (length(x) - 16777219)", Array),
+            ("F32", "x * (4 * length(x) + 4)", Array),
+        ] {
+            evaluators(&[(&vector(ty, body), expected)]);
+        }
+        for (ty, body) in [
+            ("F32", "x * (9223372036854775807 + 1)"),
+            ("F64", "abs(x) * (9223372036854775807 + 1)"),
+        ] {
+            let error = link(&vector(ty, body)).map(|_| ()).unwrap_err();
+            assert!(error.contains("integer overflow"), "{error}");
         }
     }
 

@@ -153,6 +153,9 @@ unbound literal can take its `F32` type from the other operand or the result
 annotation, and `length(xs)` can take it from the other operand, so
 `sum(xs) ÷ length(xs)` works for `F32`. `Int` mixed with `F64` converts to binary64 and warns when the
 implicitly converted integer's magnitude exceeds 2⁵³.
+In `F64` and `F32` array programs, arithmetic on integer literals is exact and
+checked too, but arithmetic with `length` can be rounded without a warning when
+an intermediate integer exceeds 2⁵³ in `F64` or 2²⁴ in `F32`.
 
 For entries using only executable native scalar types, `plan --rust` exports a standalone Rust kernel with
 `kernel(&str)` and `kernel_with_warnings(&str)` taking the same textual
