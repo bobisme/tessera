@@ -28,6 +28,7 @@ mod admission_trial;
 mod affine;
 mod bytes;
 mod call_lengths;
+mod called;
 pub(crate) mod contract_check;
 pub(crate) use bytes::ByteOp;
 mod collections;
@@ -1883,6 +1884,18 @@ pub(crate) struct Refused {
     pub message: String,
     /// The lengths of a call may differ, which no other evaluator can say.
     pub lengths: bool,
+    /// Helpers to compile once and call, if expanding them made the program
+    /// too large.
+    pub call: Vec<String>,
+}
+
+impl From<parser::called::Error> for Refused {
+    fn from(error: parser::called::Error) -> Self {
+        Self {
+            call: error.call,
+            ..error.message.into()
+        }
+    }
 }
 
 impl From<String> for Refused {
@@ -1890,6 +1903,7 @@ impl From<String> for Refused {
         Self {
             message,
             lengths: false,
+            call: vec![],
         }
     }
 }
@@ -2413,15 +2427,19 @@ impl Plan {
             .map_err(|refused| refused.message)
     }
 
-    fn parse_mode(
+    fn parse_once(
         source: &str,
         hosts: Option<&BTreeMap<String, HostOp>>,
         budget: FoldBudget,
         linked: &LinkedTypes,
         entry_body: parser::EntryBody,
-    ) -> Result<(Graph, Self), Refused> {
+        called: &parser::Called,
+        function: Option<&str>,
+    ) -> Result<(Graph, Self, BTreeMap<String, Vec<usize>>), Refused> {
         let parse = |ty: &str| Kind::parse_at(ty, &linked.names);
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
+        let declared = function.map(|name| linked.helpers[name].signature());
+        let sig = declared.as_deref().unwrap_or(sig);
         let (args, ret) = sig
             .split_once('→')
             .ok_or("expected scalar inputs → output")?;
@@ -2480,6 +2498,7 @@ impl Plan {
             regions,
             measured,
             vector_uses,
+            first_calls,
         } = parser::lower_scalars(
             &format!("{}{body}", "\n".repeat(line)),
             inputs.len(),
@@ -2487,6 +2506,8 @@ impl Plan {
             hosts,
             linked,
             entry_body,
+            called,
+            function,
         )?;
         graph.set_source_spans(source);
         let mut uses = vec![0; graph.nodes.len() + 1];
@@ -3072,7 +3093,7 @@ impl Plan {
         }
         plan.data = data_plan::DataPlan::plan(&plan);
         plan.growing = plan.growing(linked);
-        Ok((graph, plan))
+        Ok((graph, plan, first_calls))
     }
 
     pub(crate) fn match_impacts(
@@ -4689,12 +4710,7 @@ impl Plan {
         if let Some(bindings) = provider.as_deref_mut() {
             self.check_flow(bindings, inspect || RECORD)?;
         }
-        if inspect
-            && self
-                .steps
-                .iter()
-                .any(|step| matches!(&step.op, ScalarOp::Construct(ctor, _) if ctor.nominal.opaque))
-        {
+        if inspect && self.constructs_opaque() {
             return Err(
                 "inspection is unavailable when execution can construct opaque values".into(),
             );
@@ -5517,15 +5533,14 @@ Ok(started.elapsed().as_nanos() as u64)
         let ordered = packages.is_some();
         let host_types = ordered || durable.is_some();
         let structured = ordered && self.native_tasks();
-        if let Some(ScalarOp::Recurse(callee, _)) = self
-            .steps
-            .iter()
-            .map(|step| &step.op)
-            .find(|op| matches!(op, ScalarOp::Recurse(..)))
-        {
+        if let Some((name, recursive)) = self.first_call() {
+            let why = if recursive {
+                "calls itself"
+            } else {
+                "is compiled once and called, because the program is too large with every call expanded"
+            };
             return Err(format!(
-                "'{}' calls itself, and native builds do not support that yet; use tessera run",
-                callee.name
+                "'{name}' {why}, and native builds do not support that yet; use tessera run"
             ));
         }
         if let Some(step) = self.steps.iter().find(|step| {

@@ -1890,13 +1890,10 @@ impl Project {
                 .parameters
                 .as_ref()
                 .map(|p| {
-                    format!(
-                        "({})",
-                        p.iter()
-                            .map(|v| v.text.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
+                    // Only the parser knows the names of given parameters.
+                    let owner = if def.gives > 0 { &ids[target] } else { "" };
+                    let names = p.iter().map(|v| format!("{owner}{}", v.text));
+                    format!("({})", names.collect::<Vec<_>>().join(", "))
                 })
                 .unwrap_or_default();
             out.push(file, &def.name, &format!("{}{} ←", ids[target], params));

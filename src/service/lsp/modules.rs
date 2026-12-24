@@ -308,8 +308,7 @@ impl Server {
                         continue;
                     }
                     if (!selected.is_some_and(|entry| entry.name == def.name)
-                        || def.constant
-                        || def.parameters.as_ref().is_some_and(|p| p.len() != 1))
+                        || def.arguments().is_some_and(|count| count != 1))
                         && call_sites.defer(&project, &entry, def)
                     {
                         continue;

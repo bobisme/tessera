@@ -171,7 +171,8 @@ produce a function when one is expected, otherwise diagnose missing
 arguments; too many fail at the extra argument. `f()` invokes a nullary
 function. No implicit invocation of a nullary function. A top-level name
 without a parameter list is a value if its body is data (`limit ← 100`), and a
-function if its body needs an input (`total ← sum`).
+function if its body needs an input (`total ← sum`) or gives a function
+(`double ← x ↦ x × 2`, `inc ← add(1)`).
 
 The [execution guide](../../GUIDE.md#functions-and-shared-values) describes the
 current lowering for these calls and its limits on function values.

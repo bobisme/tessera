@@ -86,7 +86,8 @@ pub struct MutationReport {
     pub excluded_properties: usize,
     pub operator_fuel_per_execution: usize,
     pub counts: MutationCounts,
-    /// Reached functions that call themselves, which are never changed.
+    /// Reached functions that are called and not expanded: those that call
+    /// themselves, and helpers of very large programs. They are never changed.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub unchanged: BTreeSet<String>,
     pub mutants: Vec<MutationResult>,

@@ -153,6 +153,32 @@ impl Helper {
         })
     }
 
+    /// Whether no type depends on the call: there are no names for types or
+    /// lengths, and no functions.
+    pub fn is_concrete(&self) -> bool {
+        let mut types = self.arguments.iter().chain([&self.result]);
+        types.all(|ty| ty.pattern.is_none() && ty.function.is_none())
+    }
+
+    /// The signature as an entry has it.
+    pub fn signature(&self) -> String {
+        let group = |ty: &Annotation| match products::split(&ty.text, '×').count() {
+            0 | 1 => ty.text.clone(),
+            _ => format!("({})", ty.text),
+        };
+        let arguments: Vec<_> = self.arguments.iter().map(group).collect();
+        let arguments = match &arguments[..] {
+            [] => "()".into(),
+            _ => arguments.join(" × "),
+        };
+        format!("{arguments} → {}", self.result.text)
+    }
+
+    /// The name in the source, which the origin quotes.
+    pub fn name(&self) -> &str {
+        self.origin.split('\'').nth(1).unwrap_or(&self.origin)
+    }
+
     /// Whether a name stands for the length of an array inside a Seq, an
     /// Option or another type that is not a tuple or a record.
     pub fn names_inner_lengths(&self) -> bool {

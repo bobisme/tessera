@@ -15,10 +15,12 @@ use crate::products::Layout;
 use crate::source::{self, Kind, identifier};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+pub(crate) mod called;
 mod matching;
 mod origins;
 mod resources;
 mod testing;
+pub(crate) use called::Called;
 pub(crate) use testing::{TestHelper, lower_test};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,9 +55,18 @@ pub(crate) fn uncalled(name: &str) -> String {
     format!("'{name}' is a function; write '{name}()' to call it")
 }
 
+/// The linker gives `inc ← add(1)` the parameter list `(incArg1)`, since only
+/// it knows how many arguments the function in the body still needs. This is
+/// the name without the name of the definition.
+pub(crate) fn given_parameter(index: usize) -> String {
+    format!("Arg{}", index + 1)
+}
+
 struct Definition<'a> {
     body: usize,
     parameters: Option<Vec<Parameter<'a>>>,
+    /// Whether the body gives a function that takes the arguments.
+    gives: bool,
     contracts: std::ops::Range<usize>,
 }
 
@@ -196,6 +207,16 @@ struct Parser<'a> {
     static_codes: HashMap<StaticCode<'a>, usize>,
     product_codes: HashMap<usize, usize>,
     expansions: usize,
+    /// How often each helper was expanded, for the choice of those to call.
+    copies: BTreeMap<&'a str, called::Copies>,
+    /// Steps so far that a called function cannot have.
+    uncallable: usize,
+    /// Helpers that are compiled once and called.
+    called: Option<&'a Called>,
+    /// Where each of them is called first: its line and the calls around it.
+    first_calls: BTreeMap<String, Vec<usize>>,
+    /// The function to lower, if it is not the entry of the source.
+    function: Option<&'a str>,
     calls: HashMap<(usize, &'a str, Operand), (Operand, Option<usize>)>,
     scope: usize,
     scope_parents: Vec<usize>,
@@ -307,6 +328,8 @@ pub(crate) struct ScalarLowering {
     /// First operation of a benchmark's last line.
     pub measured: Option<usize>,
     pub vector_uses: Vec<VectorUse>,
+    /// See [`Parser::first_calls`].
+    pub first_calls: BTreeMap<String, Vec<usize>>,
 }
 
 /// What the entry's lines may contain.
@@ -405,10 +428,13 @@ pub(crate) fn lower_scalars<'a>(
     hosts: Option<&'a BTreeMap<String, HostOp>>,
     linked: &'a LinkedTypes,
     entry: EntryBody,
-) -> Result<ScalarLowering, String> {
-    let (mut parser, header) = tokens(source, true, None, Some(arity))?;
+    called: &'a Called,
+    function: Option<&'a str>,
+) -> Result<ScalarLowering, called::Error> {
+    let (mut parser, header) = tokens(source, true, None, Some(arity)).map_err(String::from)?;
     if !header.is_empty() {
-        return Err("contracts are not supported for scalar programs".into());
+        let message = "contracts are not supported for scalar programs";
+        return Err(message.to_owned().into());
     }
     parser.hosts = hosts;
     parser.linked_types = Some(linked);
@@ -416,13 +442,17 @@ pub(crate) fn lower_scalars<'a>(
     parser.track_scalar_effects =
         hosts.is_some_and(|hosts| hosts.values().any(|op| op.capability().is_some()));
     parser.bench = entry == EntryBody::Bench;
+    parser.called = Some(called);
+    parser.function = function;
     if entry != EntryBody::Program {
         parser.check_test_token_budget()?;
         parser.integration_calls_left = Some(crate::testing::MAX_NODES);
     }
     parser.scalar_scoped =
         !linked.scalar_contracts.is_empty() || parser.tokens.iter().any(|(word, _)| *word == "?");
-    parser.checked_program()?;
+    if let Err(message) = parser.checked_program() {
+        return Err(parser.too_large(message));
+    }
     Ok(ScalarLowering {
         graph: parser.graph,
         ops: parser.scalar_ops,
@@ -436,6 +466,7 @@ pub(crate) fn lower_scalars<'a>(
         regions: parser.sites.into_iter().map(Region::new).collect(),
         measured: parser.measured,
         vector_uses: parser.vector_uses,
+        first_calls: parser.first_calls,
     })
 }
 
@@ -623,6 +654,11 @@ fn tokens(
         static_codes: HashMap::new(),
         product_codes: HashMap::new(),
         expansions: 0,
+        copies: BTreeMap::new(),
+        uncallable: 0,
+        called: None,
+        first_calls: BTreeMap::new(),
+        function: None,
         calls: HashMap::new(),
         scope: 0,
         scope_parents: vec![0],
@@ -882,7 +918,8 @@ impl<'a> Parser<'a> {
         }
         if self.expansions >= MAX_EXPANSIONS {
             return Err(format!(
-                "{prefix} specialization exceeds {MAX_EXPANSIONS} expanded calls"
+                "{prefix} specialization exceeds {MAX_EXPANSIONS} expanded calls{}",
+                self.most_expanded()
             ));
         }
         if let Some(left) = &mut self.integration_calls_left {
@@ -1140,6 +1177,7 @@ impl<'a> Parser<'a> {
         if op.effect().is_some() {
             self.scalar_effects += 1;
         }
+        self.uncallable += usize::from(called::uncallable(&op));
         let i = self.scalar_ops.len();
         self.scalar_ops.push(op);
         self.push_at(src, Op::Stage(Stage::Array(i)), span)
@@ -2288,7 +2326,8 @@ impl<'a> Parser<'a> {
     fn check_expansion_nodes(&self, line: usize) -> Result<(), String> {
         if self.active.len() > 1 && self.graph.nodes.len() >= MAX_EXPANDED_NODES {
             return Err(format!(
-                "line {line}: specialization exceeds {MAX_EXPANDED_NODES} graph nodes"
+                "line {line}: specialization exceeds {MAX_EXPANDED_NODES} graph nodes{}",
+                self.most_expanded()
             ));
         }
         Ok(())
@@ -3549,25 +3588,10 @@ impl<'a> Parser<'a> {
             .linked_types
             .and_then(|linked| linked.recursive.get(name))
         {
-            let helper = &self.linked_types.unwrap().helpers[name];
-            let operands = args
-                .into_iter()
-                .zip(&helper.arguments)
-                .map(|((arg, span), ty)| {
-                    let value = self.scalar_value(arg, &span)?;
-                    self.scalar(
-                        value,
-                        ScalarOp::Ascribe(ty.text.clone(), None),
-                        span.clone(),
-                    )?
-                    .slot(span.line)
-                })
-                .collect::<Result<_, String>>()?;
-            return self.scalar(
-                Operand::Slot(0),
-                ScalarOp::Recurse(function.callee(), operands),
-                site,
-            );
+            return self.call_function(name, function.callee(), args, site);
+        }
+        if let Some(function) = self.called.and_then(|called| called.get(name)) {
+            return self.call_once(name, function, args, site);
         }
         if self.defs.contains_key(name) {
             return self.expand(name, args, site);
@@ -3904,7 +3928,8 @@ impl<'a> Parser<'a> {
         let line = site.line;
         let def = &self.defs[name];
         let start = def.body;
-        let params = def.parameters.clone();
+        let params = def.parameters.clone().filter(|_| !def.gives);
+        let gives = def.gives;
         let contracts = def.contracts.clone();
         let specialization = self.specialization(Callee::Named(name), &args);
         let values: Vec<_> = args.iter().map(|(arg, _)| *arg).collect();
@@ -3939,6 +3964,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.enter_expansion(Expansion::Named(name), specialization, &site)?;
+        let counted = (self.expansions, self.uncallable);
         let before = self.graph.nodes.len();
         let typed = self
             .linked_types
@@ -3996,6 +4022,7 @@ impl<'a> Parser<'a> {
         let previous_call = self.graph.call_span.replace(site.clone());
         let header = self.tokens[start - 1].1;
         self.implicit = None;
+        let mut given = vec![];
         if let Some(params) = params {
             let mut tuples = vec![];
             for ((param, at), arg) in params.into_iter().zip(bound) {
@@ -4010,6 +4037,10 @@ impl<'a> Parser<'a> {
                 }
             }
             self.take_apart(tuples)?;
+        } else if gives {
+            for arg in bound {
+                given.push(self.restrict_functions(arg, Restriction::Callback)?);
+            }
         } else {
             self.implicit = Some(self.restrict_functions(bound[0], Restriction::Callback)?);
         }
@@ -4018,6 +4049,9 @@ impl<'a> Parser<'a> {
         let body_start = self.graph.nodes.len();
         let arguments = (!contracts.is_empty()).then(|| self.names.clone());
         let mut result = self.body_expression(0)?;
+        if gives {
+            result = self.call_given(result, given, start, &site)?;
+        }
         if let Some(helper) = &typed {
             let result_value = self.scalar_value(result, &site)?;
             let ty = &helper.result;
@@ -4042,6 +4076,7 @@ impl<'a> Parser<'a> {
             self.graph.names.push((name.into(), header, result));
         }
         self.record_array_expansion(before, self.token_span(start - 1));
+        self.count_copy(name, counted);
         self.active.pop();
         (self.pos, self.names, self.implicit, self.limit) = saved;
         self.options = options;
@@ -4063,6 +4098,53 @@ impl<'a> Parser<'a> {
             end: self.graph.nodes.len(),
         });
         Ok(result)
+    }
+
+    /// Call the function that a body such as `add(1)` gives. `body` is the
+    /// first token of the body.
+    fn call_given(
+        &mut self,
+        value: Operand,
+        given: Vec<Operand>,
+        body: usize,
+        site: &SourceSpan,
+    ) -> Result<Operand, String> {
+        let Operand::Function(index) = value else {
+            return Err(format!(
+                "line {}: expected a function as the body of this definition",
+                self.tokens[body].1
+            ));
+        };
+        let Application {
+            callee,
+            mut actuals,
+            site: written,
+            restriction,
+            ..
+        } = self.functions[index].clone();
+        let missing = self.callee_arity(callee) - actuals.len();
+        if missing != given.len() {
+            return Err(format!(
+                "line {}: this function needs {missing} arguments here and {} elsewhere",
+                written.line,
+                given.len()
+            ));
+        }
+        // In `add(1)` the call of `add` stands in the body. A lambda has no
+        // call there, so name the call of the definition.
+        let site = if matches!(callee, Callee::Lambda(_)) {
+            site.clone()
+        } else {
+            written.clone()
+        };
+        let start = (body..self.pos)
+            .find(|&token| {
+                let span = self.token_span(token);
+                (span.line, span.start) == (written.line, written.start)
+            })
+            .unwrap_or(body);
+        actuals.extend(given.into_iter().map(|value| (value, site.clone())));
+        self.invoke_callee(callee, actuals, site, start, restriction)
     }
 
     /// Bind the names of tuple parameters. Each has the token index of its
@@ -4137,8 +4219,12 @@ impl<'a> Parser<'a> {
                     self.pos = self.row_end(self.pos);
                 }
             }
+            let gives = explicit.first().is_some_and(|(parameter, _)| {
+                parameter.strip_prefix(name) == Some(&given_parameter(0))
+            });
             let definition = Definition {
                 body: self.pos,
+                gives,
                 parameters: has_parens.then(|| explicit.clone()),
                 contracts: contract_start..self.pos,
             };
@@ -4173,6 +4259,10 @@ impl<'a> Parser<'a> {
                 break (name, param, params, line);
             }
             self.pos = end + 1;
+        };
+        let (entry, param, params, header) = match self.function {
+            Some(name) => self.function_entry(name)?,
+            None => (entry, param, params, header),
         };
         self.active.push(ExpansionFrame {
             code: Expansion::Named(entry),
@@ -4612,11 +4702,22 @@ impl<'a> Parser<'a> {
     fn named_body(&mut self, entry: &str) -> Result<(), String> {
         let contracts = self.defs[entry].contracts.clone();
         self.scalar_contracts(contracts.clone(), None)?;
-        let returns = self.linked_types.is_some_and(|types| types.returns);
+        let returns =
+            self.function.is_some() || self.linked_types.is_some_and(|types| types.returns);
         let arguments = (returns || !contracts.is_empty()).then(|| self.names.clone());
         let body_start = self.graph.nodes.len();
-        let body_site = self.token_span(self.pos);
+        let body = self.pos;
+        let body_site = self.token_span(body);
         let mut value = self.body_expression(0)?;
+        if self.defs[entry].gives {
+            let parameters = self.defs[entry].parameters.iter().flatten();
+            let given = parameters.map(|(name, _)| self.names[name]).collect();
+            self.graph.names.retain(|(name, ..)| {
+                let part = name.strip_prefix(entry);
+                part.is_none_or(|part| !part.starts_with("Arg"))
+            });
+            value = self.call_given(value, given, body, &body_site)?;
+        }
         if let Some(arguments) = arguments {
             value = self.ascribe(value, self.scalar_result.unwrap(), &body_site)?;
             value = self.finish_scalar_boundary(body_start, value, &body_site, false)?;

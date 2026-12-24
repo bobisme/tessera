@@ -218,9 +218,7 @@ fn check_project(
             }
             // A selected definition other than `main` is only the last one in
             // the file, which may be a helper too.
-            if (!selected
-                || !require_entry
-                    && (def.constant || def.parameters.as_ref().is_some_and(|p| p.len() != 1)))
+            if (!selected || !require_entry && def.arguments().is_some_and(|count| count != 1))
                 && call_sites.defer(project, source, def)
             {
                 continue;

@@ -57,11 +57,8 @@ impl CallSites {
     /// waits only if it cannot be checked as an integer-vector function.
     pub fn defer(&mut self, project: &Project, file: &Path, def: &Definition) -> bool {
         // An untyped constant has the type that its body gives it in a caller.
-        let parameters = match &def.parameters {
-            None if def.constant => &[][..],
-            Some(parameters) => parameters,
-            None => return false,
-        };
+        // `total ← sum` takes one argument.
+        let parameters = def.arguments().unwrap_or(1);
         if !def.signature.is_empty()
             || def.spec.is_some()
             || def.is_hole()
@@ -70,7 +67,7 @@ impl CallSites {
         {
             return false;
         }
-        let error = if parameters.len() != 1 {
+        let error = if parameters != 1 {
             None
         } else {
             match project.check_alone(file, def) {

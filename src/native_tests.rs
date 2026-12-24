@@ -355,7 +355,7 @@ fn run_mutations(path: &str, json: bool, write: bool) -> Result<ExitCode, String
         if !report.unchanged.is_empty() {
             let names: Vec<_> = report.unchanged.iter().map(String::as_str).collect();
             println!(
-                "not changed: {}; mutation does not cover functions that call themselves",
+                "not changed: {}; mutation does not cover functions that call themselves or that a large program compiles once",
                 names.join(", ")
             );
         }

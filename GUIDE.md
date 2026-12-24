@@ -1346,7 +1346,17 @@ Use `limit` as `limit`: `limit()` and `limit(xs)` are errors. The type is
 optional. A `pub` constant that uses a type declared with `type` needs one, as a
 function does. `total` stays a function, because its body
 needs an input: call it as `total(xs)`. The body decides which it is, so
-`mean ← sum ÷ length` is a function too.
+`mean ← sum ÷ length` is a function too. So is a name for a lambda or for a call
+with too few arguments. It takes the arguments that are still missing, and can be
+called, passed on and exported like any other function:
+
+```tessera
+double ← x ↦ x × 2
+inc ← add(1)
+```
+
+Here `double(3)` is 6, and `inc(3)` is `add(1, 3)`. If the function calls itself,
+name its parameters instead: `fact(n: Int) → Int ← …`.
 
 Tessera evaluates a constant where it is used, each time. If it fails, as in
 `bad : Int ← quotient(1, 0)`, only a run that uses it fails. For a large table
@@ -1414,6 +1424,15 @@ when several calls use the same emitted body.
 Recursive expansion reports a call chain. A program that exhausts the
 call, depth, graph-node, or CPU array specialization limit receives a
 diagnostic before execution.
+
+Tessera expands each call of a helper in place, up to 4,096 calls. A program
+that needs more compiles the helpers that repeat most once, and calls them,
+until the rest fits. Results, the first failure and its place stay the same. This needs a signature without names for
+types or lengths, and no function parameters or effects; the message for a
+program that is still too large names the helper that repeats most. A called
+helper has some costs: each call charges memory units for its values, facts that
+depend on the arguments of one call are not used inside it, and native builds
+do not support it yet.
 
 ### Call ranked array helpers from a typed entry
 

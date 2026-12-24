@@ -1,7 +1,8 @@
 //! Calls to recursive functions (bn-v1klh).
 //!
-//! Other calls are expanded in place. A recursive function is compiled once,
-//! as an entry of its own, and called with checked arguments. Only groups that
+//! Other calls are expanded in place, unless that makes the program too large
+//! (see `called`). A recursive function is compiled once, as an entry of its
+//! own, and called with checked arguments. Only groups that
 //! `modules::descent` accepts get here, so every call finishes unless it
 //! reaches the depth limit. A function compares its result with the declared
 //! type before it returns, so callers may rely on that type.
@@ -51,11 +52,15 @@ pub(crate) struct Function {
     pub name: String,
     /// The declared result type.
     pub result: String,
+    /// Whether it calls itself. If not, it stands for the copies that the
+    /// calls would have been expanded to, and its failures say the same.
+    pub recursive: bool,
     body: OnceLock<Body>,
 }
 
 struct Body {
-    linked: Linked,
+    /// None if the body is a part of its caller's source.
+    linked: Option<Linked>,
     plan: Plan,
     optimize: bool,
 }
@@ -86,7 +91,16 @@ impl Function {
         Self {
             name: name.into(),
             result,
+            recursive: true,
             body: OnceLock::new(),
+        }
+    }
+
+    /// A function that does not call itself.
+    pub fn once(name: &str, result: String) -> Self {
+        Self {
+            recursive: false,
+            ..Self::new(name, result)
         }
     }
 
@@ -101,7 +115,12 @@ impl Function {
     pub fn compile(&self, mut linked: Linked) -> Result<(), String> {
         let types = linked.linked_types.as_mut();
         types.expect("recursion needs linked types").returns = true;
-        let mut plan = linked.function_plan().map_err(|e| linked.diagnostic(e))?;
+        let plan = linked.function_plan().map_err(|e| linked.diagnostic(e))?;
+        self.set(Some(linked), plan);
+        Ok(())
+    }
+
+    pub(super) fn set(&self, linked: Option<Linked>, mut plan: Plan) {
         plan.forget_return_site();
         let optimize = plan
             .optimization_refusal(None, ExecutionLimits::default(), false)
@@ -112,9 +131,8 @@ impl Function {
             optimize,
         };
         if self.body.set(body).is_err() {
-            unreachable!("a recursive function is compiled once");
+            unreachable!("a function is compiled once");
         }
-        Ok(())
     }
 
     fn body(&self) -> &Body {
@@ -131,7 +149,7 @@ impl Function {
     ) -> Result<(), ExecutionFailure> {
         let Body { linked, plan, .. } = self.body();
         plan.check_execution_limits(limits)
-            .map_err(|failure| linked.remap_execution_failure(failure))
+            .map_err(|failure| remap(linked, failure))
     }
 
     fn run(
@@ -161,7 +179,7 @@ impl Function {
             worker: caller.worker,
             meter,
             fold_indexes: Default::default(),
-            depth: caller.depth + 1,
+            depth: caller.depth + usize::from(self.recursive),
         };
         let result = match plan.evaluate_steps::<false>(0..plan.steps.len(), &mut run, &mut |_| {})
         {
@@ -173,10 +191,17 @@ impl Function {
             )
             .unwrap()),
             Err(Exit::Return(value)) => Ok(value),
-            Err(Exit::Failure(failure)) => Err(linked.remap_execution_failure(failure)),
-            Err(_) => unreachable!("recursive functions have no effects"),
+            Err(Exit::Failure(failure)) => Err(remap(linked, failure)),
+            Err(_) => unreachable!("called functions have no effects"),
         };
         (run.meter, result)
+    }
+}
+
+fn remap(linked: &Option<Linked>, failure: ExecutionFailure) -> ExecutionFailure {
+    match linked {
+        Some(linked) => linked.remap_execution_failure(failure),
+        None => failure,
     }
 }
 
@@ -212,7 +237,7 @@ impl Callee {
             failure.call = step.call.clone().map(Box::new);
             failure
         };
-        if run.depth >= MAX_DEPTH {
+        if function.recursive && run.depth >= MAX_DEPTH {
             let message = format!("{} calls itself more than {MAX_DEPTH} deep", self.name);
             return Err(fail(message)
                 .with_counts("call_depth", run.depth + 1, MAX_DEPTH)
@@ -264,6 +289,13 @@ impl Callee {
             if returned {
                 failure.declaration = step.origin.clone().map(Box::new);
             }
+            if !function.recursive {
+                // Steps of the body itself have no call in its plan.
+                if failure.call.is_none() {
+                    failure.call = step.origin.clone().map(Box::new);
+                }
+                return failure.into();
+            }
             if caller.depth > 0 {
                 return failure.into();
             }
@@ -298,5 +330,30 @@ impl Plan {
     /// Recursive functions reached from this plan. Their steps are not in it.
     pub(crate) fn recursive_functions(&self) -> impl Iterator<Item = &str> {
         self.recursive.iter().map(|function| function.name.as_str())
+    }
+
+    /// Whether running this plan can construct an opaque value, also in the
+    /// functions that it calls.
+    pub(super) fn constructs_opaque(&self) -> bool {
+        let opaque =
+            |op: &ScalarOp| matches!(op, ScalarOp::Construct(ctor, _) if ctor.nominal.opaque);
+        self.steps.iter().any(|step| opaque(&step.op))
+            || self
+                .recursive
+                .iter()
+                .any(|f| f.body().plan.constructs_opaque())
+    }
+
+    /// A function that this plan calls, for backends that have no calls.
+    pub(super) fn first_call(&self) -> Option<(&str, bool)> {
+        let functions = self.recursive.iter();
+        self.steps.iter().find_map(|step| match &step.op {
+            ScalarOp::Recurse(callee, _) => {
+                let same = |f: &&Arc<Function>| Arc::as_ptr(f) == callee.function.as_ptr();
+                let recursive = functions.clone().find(same).is_none_or(|f| f.recursive);
+                Some((callee.name.as_str(), recursive))
+            }
+            _ => None,
+        })
     }
 }

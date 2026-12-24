@@ -17,7 +17,7 @@ variance(xs) ←
   sum ((xs - mean)²) ÷ length xs
 ```
 
-A name without parameters is a constant if its body is a value. `limit ← 100` or `limit : Int ← 100` is used as `limit`. With empty parentheses, `now() ← …` is a function, called as `now()`.
+A name without parameters is a constant if its body is a value. `limit ← 100` or `limit : Int ← 100` is used as `limit`. With empty parentheses, `now() ← …` is a function, called as `now()`. `double ← x ↦ x × 2` and `inc ← add(1)` are functions too, called as `double(3)`.
 
 `#` starts a line comment; `##` attaches a doc comment to the definition below it.
 

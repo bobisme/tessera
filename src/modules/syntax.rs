@@ -213,6 +213,11 @@ pub struct Definition {
     /// a body can also be a function, as in `total ← sum`; resolution decides.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub constant: bool,
+    /// How many arguments the function that the body gives still needs: 1 for
+    /// `double ← x ↦ x × 2` and `inc ← add(1)`. Zero for every other body.
+    /// Resolution decides this too.
+    #[serde(skip)]
+    pub(super) gives: usize,
     pub docs: Vec<Fragment>,
     pub signature: Vec<Fragment>,
     /// None infers the bound; an explicit empty suite requires purity.
@@ -738,6 +743,7 @@ fn definition(
         name,
         parameters,
         constant: false,
+        gives: 0,
         docs,
         signature,
         effects,
@@ -951,6 +957,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                     name: case.name.clone(),
                     parameters: None,
                     constant: false,
+                    gives: 0,
                     docs: vec![],
                     signature: vec![],
                     effects: None,
@@ -970,6 +977,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 name,
                 parameters: None,
                 constant: false,
+                gives: 0,
                 docs: std::mem::take(&mut docs),
                 signature: vec![],
                 effects: None,

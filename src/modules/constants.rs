@@ -32,6 +32,7 @@ struct Evaluator<'a> {
 pub(super) fn used(text: &str) -> bool {
     let mut bare = false;
     let mut typed = false;
+    let mut lambda = false;
     let mut count = 0;
     for line in text.lines() {
         let name = source::name_len(line);
@@ -41,19 +42,26 @@ pub(super) fn used(text: &str) -> bool {
         count += 1;
         let rest = line[name..].trim_start();
         bare |= rest.starts_with('←');
+        // `main ← x ↦ x + 1` can stand alone.
+        lambda |= rest.starts_with(['←', ':'])
+            && rest
+                .split_once('←')
+                .is_some_and(|(_, body)| body.contains('↦'));
         typed |= rest.starts_with(':')
             && rest
                 .split_once('←')
                 .is_some_and(|(ty, _)| crate::products::arrow(ty).is_none());
     }
     typed
-        || bare
-            && count > 1
+        || (bare && count > 1 || lambda)
             && match Project::from_restricted_source(text.into()) {
                 Ok(project) => project.files.values().any(|file| {
                     let module = &file.module;
                     !super::in_library(&module.file)
-                        && module.definitions.iter().any(|def| def.constant)
+                        && module
+                            .definitions
+                            .iter()
+                            .any(|def| def.constant || def.gives > 0)
                 }),
                 Err(message) => {
                     message.contains(" is a value, ") || message.contains(" is a function; write ")
@@ -93,7 +101,8 @@ impl Project {
     /// definitions and in the references to them.
     pub(super) fn mark_constants(&self, file: &mut Resolved) -> Result<(), String> {
         for def in &mut file.module.definitions {
-            def.constant = file.effects[&def.name.text].constant;
+            let summary = &file.effects[&def.name.text];
+            (def.constant, def.gives) = (summary.constant, summary.gives);
         }
         let definitions = &file.module.definitions;
         let constant = |target: &Target| {

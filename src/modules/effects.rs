@@ -51,6 +51,9 @@ pub struct EffectSummary {
     /// Whether the definition is a value such as `limit ← 100`.
     #[serde(skip)]
     pub(super) constant: bool,
+    /// See [`Definition::gives`].
+    #[serde(skip)]
+    pub(super) gives: usize,
     /// Whether it is a function without a parameter list, such as `mean`.
     #[serde(skip)]
     point_free: bool,
@@ -409,7 +412,11 @@ fn effect_parameters(
             } => *index,
             _ => unreachable!("only symbolic values can defer an effect"),
         };
-        let name = &definition.parameters.as_ref().unwrap()[index].text;
+        // A body that gives a function has no names for its arguments.
+        let name = match &definition.parameters {
+            Some(parameters) => &parameters[index].text,
+            None => &(index + 1).to_string(),
+        };
         if let Some(arity) = arity {
             parameters
                 .invoke
@@ -610,6 +617,18 @@ impl Analysis<'_> {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// Whether a body that gives this function gets its input as `total ← sum`
+    /// does: each place that names the function passes the input on.
+    fn takes_input(&self, value: &Value) -> bool {
+        match value {
+            Value::Definition(_, given) | Value::Primitive(_, given) => {
+                given.is_empty() && self.awaits(value) == Some(1)
+            }
+            Value::Alternatives(values) => values.iter().all(|value| self.takes_input(value)),
+            _ => false,
         }
     }
 
@@ -1397,7 +1416,7 @@ impl Project {
                         })
                     })
                     .collect();
-                let result = if matches!(
+                let mut result = if matches!(
                     stdlib::host_op(&file.module.file, name),
                     Some(super::HostOp::StreamFile)
                 ) {
@@ -1417,6 +1436,19 @@ impl Project {
                 };
                 let needs_input = analysis.needs_input;
                 let awaits = analysis.awaits(&result);
+                let bare = definition.parameters.is_none()
+                    && !definition.is_type_declaration()
+                    && definition.constructor_of.is_none()
+                    && !definition.is_hole();
+                let gives = match awaits {
+                    Some(count) if bare && !needs_input && !analysis.takes_input(&result) => count,
+                    _ => 0,
+                };
+                if gives > 0 {
+                    // The parser calls that function with the arguments.
+                    let arguments = (0..gives).map(Value::Parameter).collect();
+                    result = analysis.apply(result, arguments, &definition.name, None);
+                }
                 let problem = analysis.problem.take();
                 let behavior = std::mem::take(&mut analysis.behavior);
                 let latent_start = if result.may_be_stream() {
@@ -1456,10 +1488,6 @@ impl Project {
                 );
                 let effect_parameters =
                     effect_parameters(&behavior.deferred, behavior.unknown.is_some(), definition);
-                let bare = definition.parameters.is_none()
-                    && !definition.is_type_declaration()
-                    && definition.constructor_of.is_none()
-                    && !definition.is_hole();
                 let typed = definition.value_type().is_some();
                 let function = needs_input
                     || awaits.is_some_and(|count| count > 0)
@@ -1544,7 +1572,11 @@ impl Project {
                         behavior,
                         result,
                         constant,
-                        point_free: bare && !constant && definition.signature.is_empty(),
+                        gives,
+                        point_free: bare
+                            && !constant
+                            && gives == 0
+                            && definition.signature.is_empty(),
                         arity: self
                             .constructor(
                                 file,
@@ -1555,6 +1587,7 @@ impl Project {
                             )
                             .map(|(_, case)| case.payload.len())
                             .or_else(|| definition.parameters.as_ref().map(Vec::len))
+                            .or_else(|| (gives > 0).then_some(gives))
                             .or_else(|| {
                                 definition
                                     .signature

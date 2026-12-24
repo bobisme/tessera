@@ -207,12 +207,33 @@ impl Project {
             def.parameters = Some(vec![]);
         } else if def.constant {
             def.parameters = Some(vec![]);
+        } else if def.gives > 0 {
+            def.parameters = Some(def.given_parameters());
         }
         Ok(def)
     }
 }
 
 impl Definition {
+    /// Parameters for a definition whose body gives a function. The parser
+    /// knows them by these names, and passes them to that function.
+    fn given_parameters(&self) -> Vec<super::Fragment> {
+        let parameter = |i| super::Fragment {
+            text: crate::parser::given_parameter(i),
+            ..self.name.clone()
+        };
+        (0..self.gives).map(parameter).collect()
+    }
+
+    /// How many arguments it takes. `total ← sum` does not say, and is None.
+    pub fn arguments(&self) -> Option<usize> {
+        match &self.parameters {
+            Some(parameters) => Some(parameters.len()),
+            None if self.constant => Some(0),
+            None => (self.gives > 0).then_some(self.gives),
+        }
+    }
+
     pub(super) fn has_secret_signature(&self) -> bool {
         self.signature
             .iter()
