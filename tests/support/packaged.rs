@@ -51,7 +51,7 @@ pub fn diagnostic(output: &Output) -> Value {
 }
 
 pub struct Packaged {
-    dir: tempfile::TempDir,
+    pub dir: tempfile::TempDir,
 }
 
 pub struct Program<'a> {

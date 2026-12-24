@@ -183,21 +183,27 @@
         {"args": [], "input": "256", "failure": true},
         {"args": [], "input": "-1", "failure": true}
       ]
-    }
-  ],
-  "unsupported": [
-    {"name": "reachable-nested-record", "source": "unselected(xs) ← frequencies xs\n\nmain(xs) ← ⟨a: ⟨b: xs → take 3⟩⟩\n", "reason": "native vectors require one flat result"},
-    {"name": "effects", "source": "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n", "reason": "ordered host effects are not supported by native SSA"},
+    },
+    {
+      "name": "effects",
+      "source": "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n",
+      "cases": [
+        {"args": ["--stdout"], "input": "[\"é\"]", "failure": false},
+        {"args": [], "input": "[\"é\"]", "failure": true}
+      ]
+    },
     {
       "name": "ordered-effects",
       "source": "use std.table as table\nuse std.io (printOrFail)\n\nmain(rows) : Seq Int → Seq Int ←\n  table.withRows(rows, scoped ↦ table.values(table.project(emit, scoped)))\n\nemit(row) : Int → Int ←\n  _ ← printOrFail(f\"{row}\")\n  quotient(4, row)\n",
-      "reason": "ordered host effects are not supported by native SSA",
-      "reference_cases": [
-        {"args": ["--stdout"], "input": "[[2,0,4]]", "trace": {"exit": 1, "stdout": "2\n0\n", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 9, "start": 2, "end": 10}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}},
-        {"args": ["--stdout"], "input": "[[0,2,4]]", "trace": {"exit": 1, "stdout": "0\n", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 9, "start": 2, "end": 10}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}},
-        {"args": ["--stdout"], "input": "[[2,4,0]]", "trace": {"exit": 1, "stdout": "2\n4\n0\n", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 9, "start": 2, "end": 10}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}},
-        {"args": [], "input": "[[2,0,4]]", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "missing_provider", "operation": "io.stdout", "target": "provider", "message": "no provider bound for io.stdout", "declaration": {"file": "$SOURCE", "line": 8, "start": 8, "end": 19}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}}
+      "cases": [
+        {"args": ["--stdout"], "input": "[[2,0,4]]", "failure": true, "trace": {"exit": 1, "stdout": "2\n0\n", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 9, "start": 2, "end": 10}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}},
+        {"args": ["--stdout"], "input": "[[0,2,4]]", "failure": true, "trace": {"exit": 1, "stdout": "0\n", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 9, "start": 2, "end": 10}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}},
+        {"args": ["--stdout"], "input": "[[2,4,0]]", "failure": true, "trace": {"exit": 1, "stdout": "2\n4\n0\n", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 9, "start": 2, "end": 10}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}},
+        {"args": [], "input": "[[2,0,4]]", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "missing_provider", "operation": "io.stdout", "target": "provider", "message": "no provider bound for io.stdout", "declaration": {"file": "$SOURCE", "line": 8, "start": 8, "end": 19}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}}
       ]
     }
+  ],
+  "unsupported": [
+    {"name": "reachable-nested-record", "source": "unselected(xs) ← frequencies xs\n\nmain(xs) ← ⟨a: ⟨b: xs → take 3⟩⟩\n", "reason": "native vectors require one flat result"}
   ]
 }

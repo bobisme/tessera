@@ -450,7 +450,7 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         (
             "nested-sort",
             "main(m) : Map String (Seq Int) → String ← serializeSorted(m)\n",
-            "'serializeSorted': operation is outside the native scalar subset",
+            "native builds do not support the operation 'serializeSorted'",
         ),
         // Unlike `[]`, these arms hold an element, which has to change.
         (

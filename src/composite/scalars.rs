@@ -2468,6 +2468,11 @@ impl Plan {
         )
     }
 
+    /// Where the signature of the entry is.
+    pub(crate) fn entry_span(&self) -> Option<SourceSpan> {
+        self.signature.clone()
+    }
+
     pub(crate) fn first_intrinsic(&self) -> &'static str {
         self.steps
             .iter()

@@ -334,10 +334,8 @@ fn other_origins_are_refused_by_name() {
             .join("tests/fixtures/scoped_origins/aligned.tes"),
         ..packaged.program("aligned", "")
     };
-    for (effects, why) in [
-        (false, "ordered host effects are not supported"),
-        (true, "standalone native effects support"),
-    ] {
+    let why = "native builds do not support the operation 'withParameters'";
+    for effects in [false, true] {
         let program = Program {
             effects,
             source: program.source.clone(),

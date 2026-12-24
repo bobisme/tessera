@@ -317,7 +317,7 @@ step's declaration and call spans. This meters provider source steps;
 it does not expose an `ExecutionLimits` work/memory configuration.
 
 The packaged LLVM/Cranelift path admits ordered stdout, stderr, file reads,
-atomic replacement and command-line arguments with `--native-effects`. It makes no metering calls. This selects the verified `native-provider-v1`
+atomic replacement and command-line arguments. It makes no metering calls. This selects the verified `native-provider-v1`
 component; the executable still needs explicit `--stdout`, `--stderr`,
 `--fs-root=DIR`, `--read=NAME`, `--write=NAME` and `--args` bindings. Compiler metadata captures
 production preflight diagnostics, the stream ceiling and each reachable

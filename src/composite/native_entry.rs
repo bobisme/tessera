@@ -386,7 +386,7 @@ impl Linked {
 
     fn native_ssa_program(&self) -> Result<Program, ExecutionFailure> {
         let row_only = self.only_row_origins();
-        if self.has_host_calls() && !row_only {
+        if self.needs_provider() {
             let message = "ordered host effects are not supported by native SSA";
             return Err(self
                 .scalar_plan()

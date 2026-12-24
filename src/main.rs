@@ -990,13 +990,22 @@ fn build_native(
                 backend.name()
             )));
         }
-        backend.check()?;
+        // The refusal of a platform names the program, which is not loaded yet.
+        if tessera::native_build::Backend::PLATFORM {
+            backend.check()?;
+        }
     }
     let start = std::time::Instant::now();
     let linked = program_source(source, only, requested, json_failure)?;
     let source_time = start.elapsed();
     if native_options.backend.is_some() {
-        return native_options.build(&linked, source, dest, inventory, source_time);
+        let mut flags = vec![];
+        flags.extend(only.map(|name| ["--only", name]).into_iter().flatten());
+        flags.extend((requested.map(|edition| ["--edition", edition]).into_iter()).flatten());
+        flags.extend(inventory.then_some("--dependency-inventory"));
+        flags.extend(require_first_failure.then_some("--require-first-failure"));
+        let rust = || rust_command(&linked, source, dest, &flags);
+        return native_options.build(&linked, source, dest, inventory, source_time, rust);
     }
     let start = std::time::Instant::now();
     let ordered = if durable.is_some() {
@@ -1133,6 +1142,42 @@ fn build_native(
         );
     }
     Ok(output)
+}
+
+/// The command that builds a program with Rust, if that backend can translate
+/// it. This does not run rustc.
+fn rust_command(
+    linked: &tessera::modules::Linked,
+    source: &str,
+    destination: &str,
+    flags: &[&str],
+) -> Option<String> {
+    use tessera::composite::NativePlan;
+    let translated = match linked.ordered_plan().ok()? {
+        Some(plan) => plan.cpu_artifact().is_ok(),
+        None => {
+            let graph = linked.composite_program_with_failure().ok()?;
+            graph.linked_cpu_artifact(NativePlan::Auto, linked).is_ok()
+        }
+    };
+    let plain = |c: char| c.is_alphanumeric() || "/._-+=:,@%".contains(c);
+    let words = [
+        "tessera",
+        "build",
+        source,
+        "-o",
+        destination,
+        "--backend",
+        "rust",
+    ];
+    let words = words.iter().chain(flags).map(|word| {
+        if !word.is_empty() && word.chars().all(plain) {
+            word.to_string()
+        } else {
+            format!("'{}'", word.replace('\'', r"'\''"))
+        }
+    });
+    translated.then(|| words.collect::<Vec<_>>().join(" "))
 }
 
 fn build_option(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {

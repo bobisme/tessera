@@ -585,6 +585,12 @@ impl Linked {
         !self.hosts.is_empty()
     }
 
+    /// Whether a native build needs the launcher that performs effects and runs
+    /// tasks. The plain launcher runs every other program.
+    pub(crate) fn needs_provider(&self) -> bool {
+        self.has_host_calls() && !self.only_row_origins()
+    }
+
     /// Whether all its ordered operations are origins of rows, which reach no
     /// host.
     pub(crate) fn only_row_origins(&self) -> bool {

@@ -1,7 +1,11 @@
 //! A correct type inside a body changes nothing but what is checked.
 use super::{embedded, files, program, ssa};
 use crate::{modules::Project, source};
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// The program with the inferred type at each name that a body binds, and how
 /// many types it got.
@@ -79,10 +83,12 @@ fn compare_embedded(directory: &str, part: usize, parts: usize) -> usize {
     let mut sources = vec![];
     files(&root.join(directory), "rs", &mut sources);
     let mut programs = BTreeSet::new();
-    for path in sources
-        .iter()
-        .filter(|path| path.to_string_lossy().contains("native"))
-    {
+    // The name of the checkout does not count.
+    let native = |path: &&PathBuf| {
+        let inside = path.strip_prefix(root).unwrap();
+        inside.to_string_lossy().contains("native")
+    };
+    for path in sources.iter().filter(native) {
         for text in embedded(&fs::read_to_string(path).unwrap()) {
             programs.insert((text, path.clone()));
         }

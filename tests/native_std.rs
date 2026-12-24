@@ -107,7 +107,7 @@ const fn unicode(
         entry,
         call,
         operation,
-        message: "operation is outside the native scalar subset",
+        message: "native builds do not support the operation '",
         bone: "bn-72zt2",
     }
 }

@@ -112,7 +112,7 @@ fn ssa_cli_refuses_file_streams_before_publishing_an_artifact() {
                 diagnostic["message"]
                     .as_str()
                     .unwrap()
-                    .contains("ordered host effects"),
+                    .contains("does not support effects or tasks"),
                 "{backend} {mode}: {diagnostic}"
             );
             assert!(!binary.exists() && !dump.exists());

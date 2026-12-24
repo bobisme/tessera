@@ -427,10 +427,7 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
     // Negative control: a unary operation outside the packaged subset is
     // refused before publishing an executable or dump.
     for op in ["sign"] {
-        let source = program(
-            op,
-            &format!("main(xs) : Vec F64 3 → Vec F64 3 ← {op} xs\n"),
-        );
+        let source = program(op, &format!("main(xs) : Vec F64 3 → Vec F64 3 ← {op} xs\n"));
         for backend in distribution::llvm_helper::backends() {
             let exe = root.join(format!("{op}-{backend}"));
             let dump = root.join(format!("{op}-{backend}.ssa"));
@@ -783,21 +780,6 @@ fn four_way_native_conformance() {
         let name = row["name"].as_str().unwrap();
         let file = root.join(format!("unsupported-{name}.tes"));
         fs::write(&file, row["source"].as_str().unwrap()).unwrap();
-        if let Some(cases) = row["reference_cases"].as_array() {
-            let stock = root.join(format!("{name}-stock"));
-            build(&file, &stock, "rust", &runtime, &requirement);
-            for case in cases {
-                let interpreted = invoke(
-                    Path::new(TESSERA),
-                    &["run", file.to_str().unwrap()],
-                    case,
-                    true,
-                );
-                let actual = invoke(&stock, &[], case, true);
-                assert_trace(&interpreted, &case["trace"], &file, name);
-                assert_trace(&actual, &case["trace"], &file, name);
-            }
-        }
         for backend in ["cranelift", "llvm"] {
             let exe = root.join(format!("unsupported-{name}-{backend}"));
             let mut command = Command::new(TESSERA);

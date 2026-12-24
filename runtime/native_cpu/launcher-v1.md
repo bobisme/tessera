@@ -55,7 +55,7 @@ The inventory reports `native-launcher-v1` for scalar and array/vector
 builds. Stage a fresh package with the matching CLI: the older
 `scalar-launcher-v1` package cannot run the new array metadata.
 
-### Opt in to effect-free tasks
+### Effect-free tasks
 
 ```sh
 target/debug/tessera build tests/fixtures/tasks/concurrent-pair.tes \
@@ -176,9 +176,9 @@ each reading.
   look at the clock.
 
 Checked child failures preserve the source location and logical task path.
-The explicit machine backends refuse task source without `--native-tasks` or
-`--native-effects`. Neither flag can be combined
-with the other, fusion or snapshots, and the task executable refuses
+A build without mode options picks this launcher for a program that performs
+effects or opens a scope. `--native-tasks` and `--native-effects` ask for it and
+cannot be combined with each other, fusion or snapshots, and the task executable refuses
 execution-limit options.
 
 ### Compare ordered and fused builds

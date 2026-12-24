@@ -87,6 +87,7 @@ pub const TASK_EFFECT_FEATURE: &str =
 pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
+pub mod refusal;
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 mod task_probe;
 mod tasks;
@@ -106,14 +107,17 @@ impl Backend {
         }
     }
 
+    /// Whether native builds exist for this platform.
+    pub const PLATFORM: bool = cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu",
+        target_pointer_width = "64"
+    ));
+
     pub fn check(self) -> Result<(), ExecutionFailure> {
-        if !cfg!(all(
-            target_os = "linux",
-            target_arch = "x86_64",
-            target_env = "gnu",
-            target_pointer_width = "64"
-        )) {
-            return Err(self.unavailable("requires an x86-64 GNU/Linux host"));
+        if !Self::PLATFORM {
+            return Err(refusal::platform());
         }
         if self == Self::Cranelift && !cfg!(feature = "native-cranelift") {
             return Err(self.unavailable("compiler was built without the native-cranelift feature"));
@@ -157,11 +161,17 @@ pub fn scalar(
     build_entry(linked, options, Mode::Scalar)
 }
 
+/// Build with the launcher that the program needs.
 pub fn build(
     linked: &Linked,
     options: &Options<'_>,
 ) -> Result<(LinkReport, Timings), ExecutionFailure> {
-    build_entry(linked, options, Mode::Ordered)
+    let mode = if linked.needs_provider() {
+        Mode::Provider
+    } else {
+        Mode::Ordered
+    };
+    build_entry(linked, options, mode)
 }
 
 /// Try loop fusion on eligible array regions, retaining ordered replay.

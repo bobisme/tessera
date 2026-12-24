@@ -3,8 +3,8 @@
 Cranelift and LLVM currently support **production CPU** builds only. Explicit
 `--backend cranelift` or `--backend llvm` with `--profile simulation`, `replay`
 or `durable` fails closed; it does not fall back to the Rust application
-compiler. For supported production entries, [ordered stdout and stderr](native-backend-guide.md#opt-in-to-ordered-stdout-and-stderr)
-require `--native-effects` at build time and explicit grants at execution.
+compiler. For supported production entries, [ordered stdout and stderr](native-backend-guide.md#ordered-stdout-and-stderr)
+need explicit grants at execution.
 Those grants do not enable simulation, journals or recovery. Track provider
 coverage in `bn-ify7`, task ownership in `bn-3io6`, and workflow and optional
 storage qualification in `bn-3kk7`.
@@ -23,8 +23,7 @@ for each emitter, runs those executables, and checks production inventory.
 It masks Rust and Cargo with invocation-recording failing shims during every
 application build. It then checks simulation, replay and durable admission
 using pure and existing schedule, failure and timer fixtures. The real effectful
-fixtures are also refused in production, with a specific unsupported host
-effects diagnostic. Missing runtime, a missing required launcher component and
+fixtures build in production with the launcher for effects. Missing runtime, a missing required launcher component and
 incompatible ABI requirements refuse publication, and a pre-existing output
 survives a refused durable build.
 

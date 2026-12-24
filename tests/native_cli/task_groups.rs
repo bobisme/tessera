@@ -285,8 +285,8 @@ pub(super) fn deadline_left(root: &Path, build: impl Fn(&Path, &Path) -> Command
 /// What groups cannot do in packaged programs is refused before anything is
 /// written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    const FILES: &str = "a packaged program that opens a task scope or group cannot use withFile";
-    const TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield";
+    const FILES: &str = "'withFile' in a program that opens a task scope";
+    const TASKS: &str = "native builds do not support the operation 'bracket'";
     let app = root.join("refused-group");
     for (body, operation, why) in [
         (

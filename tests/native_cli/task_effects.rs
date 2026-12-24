@@ -421,7 +421,7 @@ pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
 /// What tasks cannot do in packaged programs is refused before anything is
 /// written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    const FILES: &str = "a packaged program that opens a task scope or group cannot use withFile or file streams; read a file with readBytes";
+    const FILES: &str = "in a program that opens a task scope; read files with 'readBytes'";
     let app = root.join("refused-effect");
     let program = |head: &str, body: &str, result: &str| {
         format!("use std.task as task\n{head}\n{body}\nmain() : () → {result} ← task.scope(run)\n")
@@ -452,7 +452,7 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
                 "Option Int",
             ),
             "recursive call",
-            "native SSA does not support scalar operation 'recursive call'",
+            "native builds do not support this recursive call",
         ),
     ] {
         let path = root.join("refused-effect.tes");

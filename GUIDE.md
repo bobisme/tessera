@@ -5158,7 +5158,7 @@ A second Ctrl-C does not wait for `work` or `shutdown`.
 [Its rules](notes/language/expansion.md#loops-that-run-until-the-program-stops)
 say which waits end and what a second signal does.
 
-Builds with `--native-tasks` or another packaged backend refuse brackets and
+Packaged native builds refuse brackets and
 these loops; ordinary builds run them.
 
 `tessera run`, simulations and native builds cancel a program at the same
@@ -6264,7 +6264,7 @@ suites can use pure time operations, but their virtual file and output
 provider does not bind clocks.
 
 The interpreter runs every time operation. Stock Rust builds do too, in a
-program that has effects. Packaged native builds with `--native-effects` run
+program that has effects. Packaged native builds run
 every time operation except `formatTimestamp`, with the same flags as
 `tessera run`.
 

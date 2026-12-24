@@ -714,7 +714,7 @@ pub(super) fn arguments(
             .unwrap();
         assert!(!output.status.success() && !binary.exists());
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("boundary type"),
+            String::from_utf8_lossy(&output.stderr).contains("as input or result of main"),
             "{output:?}"
         );
     }

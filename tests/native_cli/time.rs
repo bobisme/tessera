@@ -378,7 +378,7 @@ body(file) ←
 
 /// Clock programs that packaged builds refuse, and what they report.
 pub fn verify_clock_refusals(root: &Path, backend: &str, build: &dyn Fn(&Path, &Path) -> Command) {
-    const OTHER: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement";
+    const OTHER: &str = "native builds do not support the operation 'formatTimestamp'";
     let refused = root.join(format!("{backend}-clock-refused"));
     let source = root.join("clock-refused.tes");
     let refuse = |body: &str, flags: &[&str], operation: &str, message: &str| {
@@ -408,9 +408,9 @@ main() : () → String ← formatTimestamp(wallNow(), \"UTC\", \"fixed-offset-v1
     );
     refuse(
         "use std.time (wallNow)\nmain() : () → Timestamp ← wallNow()\n",
-        &[],
+        &["--native-fusion"],
         "wallNow",
-        "ordered host effects are not supported by native SSA",
+        "--native-fusion does not support effects or tasks ('wallNow')",
     );
 }
 

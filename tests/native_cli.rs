@@ -1799,7 +1799,7 @@ fn refusals(packaged: &Packaged, backend: &str, path: &Path) {
     };
     let reject = || {
         build(backend, &unsupported, &rejected, path)
-            .arg("--json")
+            .args(["--native-snapshots", "--json"])
             .output()
             .unwrap()
     };
@@ -1807,12 +1807,14 @@ fn refusals(packaged: &Packaged, backend: &str, path: &Path) {
     assert!(!error.status.success() && !rejected.exists());
     assert_eq!(error.stderr, reject().stderr);
     assert!(
-        String::from_utf8_lossy(&error.stderr).contains("ordered host effects are not supported")
+        String::from_utf8_lossy(&error.stderr).contains(
+            "unsupported.tes:2: --native-snapshots does not support effects or tasks ('print'); leave it out"
+        )
     );
     for fixture in ["concurrent-pair.tes", "native-task-owners.tes"] {
         let source = Path::new("tests/fixtures/tasks").join(fixture);
         let task = build(backend, &source, &rejected, path)
-            .arg("--json")
+            .args(["--native-fusion", "--json"])
             .output()
             .unwrap();
         assert_eq!(task.status.code(), Some(1), "{backend}: {fixture}");
@@ -1820,9 +1822,10 @@ fn refusals(packaged: &Packaged, backend: &str, path: &Path) {
         let failure: serde_json::Value = serde_json::from_slice(&task.stderr).unwrap();
         assert_eq!(failure["class"], "unsupported_target");
         assert_eq!(failure["target"], "native-ssa");
-        assert_eq!(
-            failure["message"],
-            "ordered host effects are not supported by native SSA"
+        let message = failure["message"].as_str().unwrap();
+        assert!(
+            message.contains("--native-fusion does not support effects or tasks ('"),
+            "{message}"
         );
     }
     let no_text = Command::new(TESSERA)
@@ -1849,7 +1852,7 @@ fn refusals(packaged: &Packaged, backend: &str, path: &Path) {
         .output()
         .unwrap();
     assert!(!effect.status.success() && !rejected.exists());
-    assert!(String::from_utf8_lossy(&effect.stderr).contains("ordered host effects"));
+    assert!(String::from_utf8_lossy(&effect.stderr).contains("does not support effects"));
     for (name, _, message) in REFUSED_PRODUCTS {
         let refusal = build(backend, &root.join(format!("{name}.tes")), &rejected, path)
             .arg("--json")

@@ -205,16 +205,18 @@ timings when generated; a failed build may not produce them. Compare with
 `tessera run` and the Rust backend. For intermediate scalar values, see
 [snapshot capture](../../runtime/native_cpu/launcher-v1.md#inspect-and-verify-a-scalar-artifact).
 
-### Opt in to ordered stdout and stderr
+### Ordered stdout and stderr
 
-Add `--native-effects` to an explicit Cranelift or LLVM build to select the
-verified `native-provider-v1` launcher. Grant `--stdout` and/or `--stderr`
+A Cranelift or LLVM build of a program that performs effects or opens a task
+scope uses the verified `native-provider-v1` launcher; every other program gets
+the smaller `native-launcher-v1`. No option is needed. `--native-effects` still
+asks for the first one, and refuses a program that does not need it. Grant `--stdout` and/or `--stderr`
 when running the resulting executable; the flags do not override package
 ceilings. For example, after staging the runtime above:
 
 ```sh
 "$TESSERA" build tests/fixtures/first-failure-order.tes --only fields \
-  --backend llvm --native-effects --require-first-failure \
+  --backend llvm --require-first-failure \
   --runtime-dir "$WORK/runtime" --runtime-requirement "$WORK/requirement.json" \
   --dependency-inventory -o "$WORK/ordered"
 printf '9223372036854775807\n' | "$WORK/ordered" --stdout --json
@@ -241,6 +243,13 @@ sha256sum "$WORK/main.tes" "$WORK/cranelift-app" "$WORK/llvm-app" > "$WORK/befor
 "$TESSERA" build "$WORK/main.tes" -o "$WORK/rust-app" --backend rust
 printf '8 2\n' | "$WORK/rust-app"
 sha256sum -c "$WORK/before.sha256"
+```
+
+When a native build refuses a program, the message has the line, the reason and,
+if the Rust backend can translate the program, the command for it:
+
+```text
+app.tes:7: native builds do not support network operations ('get'). To build with Rust instead, which needs rustc: tessera build app.tes -o app --backend rust
 ```
 
 Omitting `--backend` also selects Rust. Do not pass native-only runtime or SSA

@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 use tessera::{
     ExecutionFailure,
     modules::Linked,
-    native_build::{self, Backend},
+    native_build::{self, Backend, refusal},
     native_link::LinkerChoice,
 };
 mod tasks;
@@ -116,6 +116,7 @@ impl Options {
         destination: &str,
         inventory: bool,
         source_time: Duration,
+        rust: impl FnOnce() -> Option<String>,
     ) -> Result<String, ExecutionFailure> {
         let backend = self.backend.expect("native backend was selected");
         let runtime_directory = self
@@ -161,7 +162,27 @@ impl Options {
                 source_root: root.as_deref(),
                 linker: self.linker,
             },
-        )?;
+        )
+        .map_err(|failure| {
+            if !refusal::of_program(&failure) {
+                return failure;
+            }
+            // Without its flag this build may work, so Rust is not the way out.
+            let flag = [
+                (self.fuse, "--native-fusion"),
+                (self.snapshots, "--native-snapshots"),
+            ];
+            let flag = flag.into_iter().find_map(|(set, flag)| set.then_some(flag));
+            let flag = flag.filter(|_| refusal::of_effects(&failure));
+            let rust = if flag.is_none() { rust() } else { None };
+            let refused = refusal::Refused {
+                linked,
+                source,
+                flag,
+                rust,
+            };
+            refused.explain(failure)
+        })?;
         if self.timings {
             timings(
                 backend.name(),
@@ -199,7 +220,8 @@ impl Options {
             "external_services": [],
             "storage": [],
         });
-        if self.effects {
+        // `--native-tasks` admits no effects.
+        if report.launcher == native_build::PROVIDER_COMPONENT && !self.tasks {
             inventory["host_effects"] = serde_json::json!(report.host_effects);
         }
         Ok(serde_json::to_string_pretty(&inventory)

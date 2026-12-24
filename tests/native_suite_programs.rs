@@ -282,10 +282,10 @@ fn generated_array_cases_match_in_packaged_builds() {
     });
 }
 
-/// The profiles that `unsupported-cpu-profiles` in native_cpu_coverage.json
-/// refuses, built with `--native-effects` instead.
+/// Of the programs with effects under `unsupported-cpu-profiles` in
+/// native_cpu_coverage.json, only the one with `printError` builds.
 #[test]
-fn native_effects_lifts_only_the_refusal_of_print_error() {
+fn native_builds_print_error_and_refuse_the_other_profiles() {
     const SOURCE: &str = "tests/fixtures/native-coverage/print-error.tes";
     let packaged = Packaged::new();
     let program = |source: &str, only| Program {
@@ -374,7 +374,7 @@ main(text) : String → Int ←
                 None,
                 "unsupported_target",
                 "withParameters",
-                "standalone native effects support",
+                "native builds do not support the operation 'withParameters'",
             ),
             (
                 "tests/fixtures/scoped_origins/restore_id.tes",
@@ -747,7 +747,7 @@ const REFUSED: &[Refusal] = &[(
     ("", "[[[1,2],[3,4]]]"),
     ("filter", OUTSIDE),
 )];
-const OUTSIDE: &str = "operation is outside the native scalar subset";
+const OUTSIDE: &str = "native builds do not support the operation '";
 
 fn verify(programs: &[Case]) {
     let packaged = Packaged::new();

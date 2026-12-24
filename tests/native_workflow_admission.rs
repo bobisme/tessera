@@ -56,7 +56,7 @@ fn rejected(output: Output, destination: &Path) -> serde_json::Value {
 }
 
 #[test]
-fn native_emitters_refuse_workflow_profiles_and_unbridged_effects() {
+fn native_emitters_refuse_workflow_profiles() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let shim = root.join("no-rust");
@@ -183,27 +183,20 @@ fn native_emitters_refuse_workflow_profiles_and_unbridged_effects() {
         }
         for (index, input) in [&schedule, &failure, &timers].into_iter().enumerate() {
             let dest = root.join(format!("{backend}-effects-{index}"));
-            let error = rejected(
-                build(
-                    input,
-                    &dest,
-                    backend,
-                    &runtime,
-                    &requirement,
-                    &path,
-                    &["--profile", "production"],
-                ),
+            let output = build(
+                input,
                 &dest,
+                backend,
+                &runtime,
+                &requirement,
+                &path,
+                &["--profile", "production", "--dependency-inventory"],
             );
-            assert_eq!(error["class"], "unsupported_target", "{error}");
-            assert_eq!(error["target"], "native-ssa", "{error}");
-            assert!(
-                error["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("ordered host effects are not supported"),
-                "{error}"
-            );
+            assert!(output.status.success(), "{backend}: {output:?}");
+            let inventory: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(inventory["launcher"], "native-provider-v1");
+            assert_eq!(inventory["storage"], serde_json::json!([]));
+            assert!(!inventory["host_effects"].as_array().unwrap().is_empty());
         }
         let existing = root.join(format!("{backend}-existing"));
         fs::write(&existing, b"existing artifact").unwrap();
