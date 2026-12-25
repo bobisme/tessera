@@ -54,6 +54,7 @@ pub mod preview;
 mod products;
 mod quantile;
 pub mod random;
+mod ratio;
 /// The reference count for language values. Native builds without tasks define
 /// it as `Rc`: their values never leave one thread, and atomic counts were a
 /// third of the run time of a real program (bn-2yuy).
@@ -230,6 +231,8 @@ enum Op {
     Reverse,
     Positive,
     Sort,
+    /// `toF64` of an Int, or of every item.
+    ToF64,
     Binary(Binary, usize),
 }
 
@@ -251,6 +254,7 @@ impl Op {
             Self::Reverse => "reverse",
             Self::Positive => "positive",
             Self::Sort => "sort",
+            Self::ToF64 => "to_f64",
             Self::Binary(op, _) => op.operation(),
         }
     }
@@ -293,6 +297,8 @@ impl Op {
             Self::Reverse | Self::Positive | Self::Sort | Self::Abs | Self::Sign => {
                 (Ty::Vector, Ty::Vector)
             }
+            Self::ToF64 if actual == Ty::Int => (Ty::Int, Ty::Real),
+            Self::ToF64 => (Ty::Vector, Ty::Reals),
             Self::Binary(op, rhs) => return op.output(actual, graph.ty(*rhs)),
         };
         if actual != expected {
@@ -368,6 +374,10 @@ impl Op {
             (Self::Reverse, Value::Vector(xs)) => Value::Vector(xs.iter().rev().copied().collect()),
             (Self::Positive, Value::Vector(xs)) => {
                 Value::Vector(xs.iter().copied().filter(|x| *x > 0).collect())
+            }
+            (Self::ToF64, Value::Int(x)) => Value::Real(*x as f64),
+            (Self::ToF64, Value::Vector(xs)) => {
+                Value::Reals(xs.iter().map(|&x| x as f64).collect())
             }
             (Self::Sort, Value::Vector(xs)) => {
                 let mut sorted = xs.clone();
@@ -933,6 +943,8 @@ impl Node {
             Op::Sum => "sum",
             Op::Length => "length",
             Op::Reverse => "reverse",
+            Op::ToF64 if self.ty == Ty::Reals => return format!("map(toF64, %{src})"),
+            Op::ToF64 => return format!("toF64(%{src})"),
             Op::Positive => "positive",
             Op::Sort => "sort",
         };

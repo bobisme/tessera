@@ -63,7 +63,7 @@ impl Plan {
                                 narrow: false,
                                 beyond,
                             },
-                    }) = self.native_step(index, step, false, false, false, false)
+                    }) = self.native_step(index, step, false, false, false)
                     else {
                         continue;
                     };

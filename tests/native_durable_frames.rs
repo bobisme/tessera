@@ -169,7 +169,7 @@ fn standalone_processes_continue_from_checked_frames_without_replaying_the_prefi
 
     let started = run(&binary, &["start", INPUT]);
     assert_eq!(ok(&started), "park waitOne 5");
-    assert!(String::from_utf8_lossy(&started.stderr).contains("above 2^53"));
+    assert!(String::from_utf8_lossy(&started.stderr).contains("unused Result"));
     let path = deployment.path().join("state");
     let first = fs::read(&path).unwrap();
     assert_eq!(ok(&run(&binary, &["validate"])), "waitOne");

@@ -1,14 +1,13 @@
 //! Emit elementwise arithmetic as one loop over the items.
 use super::{
-    Builder, Lowering, from_int, guard, guard_u8, guard_with_lane, inexact, one, report_inexact,
+    Builder, Lowering, from_int, guard, guard_u8, guard_with_lane, one,
     sequences::{Extent, guard_pair},
 };
 use crate::composite::scalars::native_ssa::{
-    Warn,
-    elementwise::{self, Convert, Elementwise, Operand},
+    elementwise::{self, Elementwise, Operand},
     sequence::Cell,
 };
-use crate::native_ssa::{BlockId, Compare, Constant, Error, Metadata, Op, Type, ValueId};
+use crate::native_ssa::{BlockId, Compare, Constant, Error, Metadata, Op, Type, ValueId, ratio};
 
 impl Lowering<'_> {
     pub(super) fn elementwise(
@@ -16,7 +15,6 @@ impl Lowering<'_> {
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         spec: Elementwise,
-        warn: Option<&Warn>,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
         let mut counts = Vec::new();
@@ -45,18 +43,12 @@ impl Lowering<'_> {
         for (scalar, operand) in scalars.iter_mut().zip(spec.operands) {
             if let Operand::Scalar(slot, convert) = operand {
                 let value = self.value(slot);
-                *scalar = Some(if convert == Convert::No {
-                    value
-                } else {
+                *scalar = Some(if convert {
                     one(builder, *block, from_int(spec.ty, value), metadata)?
+                } else {
+                    value
                 });
             }
-        }
-        // Whether the step has reported an Int.
-        let mut reported = vec![];
-        if warn.is_some() {
-            let no = Op::Const(Constant::Bool(false));
-            reported.push(one(builder, *block, no, metadata)?);
         }
         let owner = if let Cell::Row(row) = spec.output {
             self.allocate_rows(builder, block, row, count, spec.refused, metadata)?
@@ -67,11 +59,10 @@ impl Lowering<'_> {
             builder,
             block,
             Extent::Items(slot, cell),
-            reported,
+            vec![],
             spec.invalid,
             metadata,
-            |this, builder, work, lane, reported| {
-                let mut reported = reported.to_vec();
+            |this, builder, work, lane, _| {
                 let mut args = Vec::with_capacity(2);
                 for (operand, scalar) in spec.operands.into_iter().zip(scalars) {
                     let (value, convert) = match operand {
@@ -81,26 +72,15 @@ impl Lowering<'_> {
                         ),
                         Operand::Scalar(slot, convert) => (this.value(slot), convert),
                     };
-                    if convert == Convert::Inexact
-                        && let (Some(warn), [reported]) = (warn, reported.as_mut_slice())
-                    {
-                        // A number for every item is reported with the first.
-                        let large = inexact(builder, *work, value, metadata)?;
-                        let first = Op::Select(*reported, *reported, large);
-                        let first = one(builder, *work, first, metadata)?;
-                        let now = Op::Compare(Compare::Ne, first, *reported);
-                        let now = one(builder, *work, now, metadata)?;
-                        report_inexact(builder, work, warn, value, now, metadata)?;
-                        *reported = first;
-                    }
                     args.push(match scalar {
                         Some(converted) => converted,
-                        None if convert == Convert::No => value,
-                        None => one(builder, *work, from_int(spec.ty, value), metadata)?,
+                        None if convert => one(builder, *work, from_int(spec.ty, value), metadata)?,
+                        None => value,
                     });
                 }
                 if let Some(site) = spec.divide_by_zero {
                     let zero = Op::Const(match spec.ty {
+                        _ if spec.quotient.is_some() => Constant::I64(0),
                         Type::I64 => Constant::I64(0),
                         Type::F32 => Constant::F32(0),
                         _ => Constant::F64(0),
@@ -110,11 +90,16 @@ impl Lowering<'_> {
                     let bad = one(builder, *work, bad, metadata)?;
                     guard_with_lane(builder, work, bad, site, Some(lane), metadata)?;
                 }
-                let next = Op::Checked(spec.op, args[0], args[1]);
-                let next = builder.emit(*work, next, metadata.clone())?;
-                guard_with_lane(builder, work, next[1], spec.failure, Some(lane), metadata)?;
+                let next = if let Some(small) = spec.quotient {
+                    ratio::quotient(builder, work, [args[0], args[1]], small, metadata)?
+                } else {
+                    let next = Op::Checked(spec.op, args[0], args[1]);
+                    let next = builder.emit(*work, next, metadata.clone())?;
+                    guard_with_lane(builder, work, next[1], spec.failure, Some(lane), metadata)?;
+                    next[0]
+                };
                 if spec.narrow {
-                    guard_u8(builder, work, next[0], spec.failure, Some(lane), metadata)?;
+                    guard_u8(builder, work, next, spec.failure, Some(lane), metadata)?;
                 }
                 let output = this.collection_owners[owner].1;
                 if let Cell::Row(row) = spec.output {
@@ -127,7 +112,7 @@ impl Lowering<'_> {
                         shape,
                         0,
                         lane,
-                        &next[..1],
+                        &[next],
                         sites,
                         metadata,
                     )?;
@@ -136,9 +121,9 @@ impl Lowering<'_> {
                     let outside = Op::Compare(Compare::Ge, lane, len);
                     let outside = one(builder, *work, outside, metadata)?;
                     guard(builder, work, outside, spec.invalid, metadata)?;
-                    one(builder, *work, Op::Store(output, lane, next[0]), metadata)?;
+                    one(builder, *work, Op::Store(output, lane, next), metadata)?;
                 }
-                Ok(reported)
+                Ok(vec![])
             },
         )?;
         Ok(vec![self.collection_owners[owner].1])

@@ -538,11 +538,12 @@ impl Linked {
     }
 
     /// Whether the scalar evaluator accepts this program, or with `lengths` also
-    /// if it refuses the lengths of a call. Then its refusal is the one to show.
+    /// if it refuses the lengths of a call or would round an Int. Then its refusal
+    /// is the one to show.
     fn compiles(&self, lengths: bool) -> bool {
         crate::source::strip(&self.source).is_ok_and(|source| {
             self.compile_typed(&source)
-                .map_or_else(|no| lengths && no.lengths, |_| true)
+                .map_or_else(|no| lengths && (no.lengths || no.rounds), |_| true)
         })
     }
 
@@ -828,6 +829,12 @@ impl Linked {
     }
 
     pub fn diagnostic(&self, message: String) -> String {
+        if message.contains("\nline ") {
+            let mut errors = message.split("\nline ");
+            let first = self.diagnostic(errors.next().unwrap_or_default().to_owned());
+            let others = errors.map(|error| self.diagnostic(format!("line {error}")));
+            return std::iter::once(first).chain(others).collect::<Vec<_>>().join("\n");
+        }
         const CALL: &str = "\n  called from ";
         if message.contains(CALL) {
             let mut parts = message.split(CALL);

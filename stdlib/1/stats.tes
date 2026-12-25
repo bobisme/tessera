@@ -10,7 +10,7 @@ pub mean(xs) ← array.sum (vectorOnly xs) ÷ array.length xs
 ## Population variance of a nonempty Vec or Seq: sum of squared deviations divided by its length.
 ## Returns F64 for an integer vector, or preserves F32 or F64 for floating-point inputs.
 pub variance(xs) ←
-  deviations ← xs - mean xs
+  deviations ← floatItems xs - mean xs
   array.sum (math.square deviations) ÷ array.length xs
 
 ## Population standard deviation of a nonempty floating-point vector.
@@ -24,7 +24,7 @@ pub quantile(xs, p) ←
   sorted ← sort(xs)
   position ← p × (length(sorted) - 1)
   below ← math.floor(position)
-  between(sorted, below, position - below)
+  between(sorted, below, position - toF64(below))
 
 ## The middle item, or halfway between the two middle items: `quantile(xs, 0.5)`.
 pub median(xs) ← quantile(xs, 0.5)

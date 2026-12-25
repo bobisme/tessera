@@ -240,7 +240,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
                 | "byteFind"
         ),
         Some("bits.tes") => name == "intAnd",
-        Some("stats.tes") => name == "vectorOnly",
+        Some("stats.tes") => matches!(name, "vectorOnly" | "floatItems"),
         Some("math/f64.tes") => name == "f64Call",
         Some("bytes.tes") => {
             name == "concatSeq" || crate::composite::scalars::ByteOp::named(name).is_some()

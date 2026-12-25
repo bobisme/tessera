@@ -69,8 +69,6 @@ pub(crate) enum Helper {
     FormatRune,
     FormatF32,
     FormatReal,
-    /// Hold a precision warning until the entry succeeds.
-    WarnInexact,
     Make,
     Child,
     Span,
@@ -135,7 +133,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 83] = [
+    const ALL: [Self; 82] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -173,7 +171,6 @@ impl Helper {
         Self::FormatRune,
         Self::FormatF32,
         Self::FormatReal,
-        Self::WarnInexact,
         Self::Make,
         Self::Child,
         Self::Span,
@@ -394,7 +391,6 @@ impl Helper {
                 &[FLAG],
                 WRITE,
             ),
-            Self::WarnInexact => ("nc_warn_inexact_v1", &[TEXT, INT], &[], BUILD),
             // A schema is a descriptor and the offset of its entry.
             Self::Make => ("nc_rows_make_v1", &[INT, TEXT, INT], &[OWNER, FLAG], BUILD),
             Self::Child => (
@@ -949,7 +945,6 @@ pub(crate) fn uses_values(module: Verified<'_>) -> bool {
         Helper::FormatRune,
         Helper::FormatF32,
         Helper::FormatReal,
-        Helper::WarnInexact,
     ]
     .map(|helper| helper.spec().0);
     module.functions.iter().any(|f| {

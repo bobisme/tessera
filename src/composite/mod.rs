@@ -424,7 +424,7 @@ impl Program {
             .check_disclosure(inspect)
     }
 
-    /// Run a scalar entry and return its output and numeric precision warnings.
+    /// Run a scalar entry and return its output and the compiler's warnings.
     /// Every entry takes a JSON argument array. One whose inputs are all numbers
     /// or arrays of numbers also takes numbers separated by spaces.
     pub fn run_scalars(

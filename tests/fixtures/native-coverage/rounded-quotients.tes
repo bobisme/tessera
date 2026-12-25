@@ -1,0 +1,2 @@
+## Quotients of numbers above 2^53, for single numbers and for sequences.
+main(a, b) : Seq Int × Seq Int → (Seq F64, Seq F64) ← (a ÷ b, map(i ↦ a[i] ÷ b[i], 0..<length(a)))

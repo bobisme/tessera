@@ -41,33 +41,7 @@ pub(crate) fn report(
     let read = components.contains("directory_bounded_read")
         || components.contains("directory_file_stream");
     let write = components.contains("directory_atomic_replacement");
-    let mut storage = if read || write {
-        let mut access = Vec::new();
-        let mut grants = Vec::new();
-        if read {
-            access.push("read");
-            grants.push("--read=KEY");
-        }
-        if write {
-            access.push("atomic_replace");
-            grants.push("--write=KEY");
-        }
-        let filesystems: &[_] = if write {
-            &["ext-family", "XFS", "Btrfs"]
-        } else {
-            &[]
-        };
-        vec![serde_json::json!({
-            "provider": "directory",
-            "binding": "--fs-root=DIR",
-            "access": access,
-            "grants": format!("exact keys: {}", grants.join(" and ")),
-            "kernel": "Linux 5.6, with procfs at /proc before 7.2",
-            "atomic_replacement_filesystems": filesystems,
-        })]
-    } else {
-        Vec::new()
-    };
+    let mut storage = directory(read, write);
     if components.contains("sqlite_journal") {
         storage.push(serde_json::json!({
             "provider": "sqlite",
@@ -106,13 +80,50 @@ pub(crate) fn report(
         }
     }
     if components.contains("loopback_network") {
-        report["network"] = serde_json::json!({
-            "provider": "loopback",
-            "binding": "--network",
-            "transports": ["tcp", "http/1.x"],
-            "resolution": "numeric addresses and explicit static loopback host mappings",
-            "grants": ["--net-listen=ADDR", "--net-connect=SCHEME,HOST,ADDR", "--net-resolve=HOST,PORT"],
-        });
+        report["network"] = network();
     }
     serde_json::to_string_pretty(&report).map_err(|error| format!("dependency inventory: {error}"))
+}
+
+/// The `storage` of a program that reads or replaces files. Both backends use
+/// the same directory provider.
+pub(crate) fn directory(read: bool, write: bool) -> Vec<serde_json::Value> {
+    if !read && !write {
+        return Vec::new();
+    }
+    let mut access = Vec::new();
+    let mut grants = Vec::new();
+    if read {
+        access.push("read");
+        grants.push("--read=KEY");
+    }
+    if write {
+        access.push("atomic_replace");
+        grants.push("--write=KEY");
+    }
+    let filesystems: &[_] = if write {
+        &["ext-family", "XFS", "Btrfs"]
+    } else {
+        &[]
+    };
+    vec![serde_json::json!({
+        "provider": "directory",
+        "binding": "--fs-root=DIR",
+        "access": access,
+        "grants": format!("exact keys: {}", grants.join(" and ")),
+        "kernel": "Linux 5.6, with procfs at /proc before 7.2",
+        "atomic_replacement_filesystems": filesystems,
+    })]
+}
+
+/// The `network` of a program that uses it. Both backends use the same
+/// transport and grants.
+pub(crate) fn network() -> serde_json::Value {
+    serde_json::json!({
+        "provider": "loopback",
+        "binding": "--network",
+        "transports": ["tcp", "http/1.x"],
+        "resolution": "numeric addresses and explicit static loopback host mappings",
+        "grants": ["--net-listen=ADDR", "--net-connect=SCHEME,HOST,ADDR", "--net-resolve=HOST,PORT"],
+    })
 }

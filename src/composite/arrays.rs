@@ -335,10 +335,11 @@ pub(crate) fn recognized(source: &str) -> bool {
                 )
             })
             || array_inputs(lhs)
-                && crate::source::scan(source)
-                    .tokens
-                    .iter()
-                    .any(|token| matches!(&source[token.span.clone()], "map" | "mapRows"))
+                && (super::evaluator::maps(source)
+                    || crate::source::scan(source)
+                        .tokens
+                        .iter()
+                        .any(|token| &source[token.span.clone()] == "mapRows"))
     })
 }
 pub(crate) fn helper_inputs(input: &str) -> bool {
@@ -850,7 +851,7 @@ impl Plan {
                 match events.next().unwrap().1 {
                     ArrayCallEvent::Enter { name, site, args } => {
                         if let Some(ints) = &mut ints {
-                            ints.enter(args.iter().map(|(slot, _)| *slot));
+                            ints.enter(args.iter().map(|(slot, _)| *slot), site.line);
                         }
                         let operands = args
                             .iter()
@@ -1137,6 +1138,9 @@ impl Plan {
         if let Some(ints) = ints {
             if let Some(refusal) = ints.overflow {
                 return Err(refusal);
+            }
+            if !ints.rounded.is_empty() {
+                return Err(Refusal::missing(ints.rounded.join("\n")));
             }
             inexact = ints.inexact;
         }

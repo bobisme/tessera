@@ -388,7 +388,7 @@ fn a_program_with_warnings_handles_signals() {
     const WARNED: &str = r#"
 main(n) : Int → (F64, Int) ←
   x ← Err("a")
-  a ← n + 0.5
+  a ← toF64(n) + 0.5
   (a, hold("a", ()))
 "#;
     let packaged = Packaged::new();

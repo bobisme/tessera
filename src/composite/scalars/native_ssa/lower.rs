@@ -3,7 +3,7 @@ use super::aggregate_calls::Call;
 use super::aggregate_publish;
 use super::shared::Calls;
 use super::{
-    BinaryOp, Block, Nanoseconds, Operation, Plan, Prepared, Warn, extents::Check, sequence, text,
+    BinaryOp, Block, Nanoseconds, Operation, Plan, Prepared, extents::Check, sequence, text,
     uses::Point,
 };
 use crate::native_ssa::builder::Builder;
@@ -726,10 +726,6 @@ impl<'a> Lowering<'a> {
                 let mut args = [self.value(source), self.value(rhs)];
                 for (arg, promote) in args.iter_mut().zip(promote) {
                     if promote {
-                        if let Some(warn) = &step.warn {
-                            let large = inexact(builder, *block, *arg, metadata)?;
-                            report_inexact(builder, block, warn, *arg, large, metadata)?;
-                        }
                         *arg = emit(builder, *block, from_int(ty, *arg))?;
                     }
                 }
@@ -752,6 +748,18 @@ impl<'a> Lowering<'a> {
                     guard_u8(builder, block, value, site, None, metadata)?;
                 }
                 Ok(value)
+            }
+            Operation::Binary {
+                rhs,
+                op: BinaryOp::Quotient { small },
+            } => {
+                let args = [self.value(source), self.value(rhs)];
+                if let Some(site) = step.divide_by_zero {
+                    let zero = emit(builder, *block, Op::Const(Constant::I64(0)))?;
+                    let bad = emit(builder, *block, Op::Compare(Compare::Eq, args[1], zero))?;
+                    guard(builder, block, bad, site, metadata)?;
+                }
+                crate::native_ssa::ratio::quotient(builder, block, args, small, metadata)
             }
             Operation::ShortCircuit { parts, continue_on } => self.short_circuit(
                 builder,
@@ -933,54 +941,6 @@ fn from_int(ty: Type, value: ValueId) -> Op {
         Type::F32 => Op::I64ToF32(value),
         _ => Op::I64ToF64(value),
     }
-}
-
-/// Whether converting an Int to F64 may lose precision.
-fn inexact(
-    builder: &mut Builder<'_>,
-    block: BlockId,
-    value: ValueId,
-    metadata: &Metadata,
-) -> Result<ValueId, Error> {
-    const LIMIT: i64 = 1 << 53;
-    let mut bound = |compare, bound| {
-        let bound = one(builder, block, Op::Const(Constant::I64(bound)), metadata)?;
-        one(builder, block, Op::Compare(compare, value, bound), metadata)
-    };
-    let below = bound(Compare::Lt, -LIMIT)?;
-    let above = bound(Compare::Gt, LIMIT)?;
-    one(builder, block, Op::Select(below, below, above), metadata)
-}
-
-/// Report an Int if it is `large`.
-fn report_inexact(
-    builder: &mut Builder<'_>,
-    block: &mut BlockId,
-    (warn, place): &Warn,
-    value: ValueId,
-    large: ValueId,
-    metadata: &Metadata,
-) -> Result<(), Error> {
-    let report = builder.block(&[], Metadata::default())?;
-    let next = builder.block(&[], Metadata::default())?;
-    builder.terminate(
-        *block,
-        Terminator::Branch(large, Edge::new(report, []), Edge::new(next, [])),
-        metadata.clone(),
-    )?;
-    let place = one(builder, report, Op::Text(place.clone()), metadata)?;
-    builder.emit(
-        report,
-        Op::Call(*warn, vec![place, value]),
-        metadata.clone(),
-    )?;
-    builder.terminate(
-        report,
-        Terminator::Jump(Edge::new(next, [])),
-        metadata.clone(),
-    )?;
-    *block = next;
-    Ok(())
 }
 
 fn checked(

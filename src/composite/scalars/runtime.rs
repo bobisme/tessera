@@ -7,7 +7,7 @@ use super::table_storage::{Key, Table};
 use super::time_values::{Duration, Instant, Timestamp};
 #[allow(unused_imports)]
 use crate::integer::prelude::*;
-use crate::integer::{self, Integer, OutsideWord};
+use crate::integer::{self, Integer};
 use crate::crypto::{EntropyError, SecretBytes, SigningKey};
 use crate::random::RandomError;
 use crate::shared::Arc;
@@ -1099,7 +1099,6 @@ impl Binary {
         left: Scalar,
         right: Scalar,
         result: Kind,
-        mut warning: impl FnMut(i64),
     ) -> Result<Scalar, String> {
         use Scalar::*;
         match self {
@@ -1137,15 +1136,21 @@ impl Binary {
                 Self::Div => x / y,
                 _ => unreachable!("F32 result"),
             }),
+            (Kind::Real, Int(x), Int(y)) => match (x.word_or_error()?, y.word_or_error()?) {
+                (_, 0) => Err(zero()),
+                (x, y) => Ok(Real(crate::ratio::quotient(x, y))),
+            },
             (Kind::Real, left, right) => {
-                let mut real = |v| match v {
+                // The type check proved that an Int is exact here, except for the
+                // length of a range that is too long for a list.
+                let real = |v| match v {
                     Real(x) => Ok(x),
                     Int(x) => {
                         let x = x.word_or_error()?;
-                        if x.unsigned_abs() > 1_u64 << 53 {
-                            warning(x);
+                        if x.unsigned_abs() > 1 << 53 && x as f64 as i128 != i128::from(x) {
+                            return Err(format!("no F64 is exactly {x}; write toF64 for the nearest one"));
                         }
-                        Ok::<_, OutsideWord>(x as f64)
+                        Ok::<_, std::string::String>(x as f64)
                     }
                     _ => unreachable!("F64 arithmetic operands"),
                 };
@@ -1162,10 +1167,4 @@ impl Binary {
             _ => unreachable!("checked scalar operands"),
         }
     }
-}
-
-pub(super) fn warn(line: usize, value: i64) -> String {
-    format!(
-        "line {line}: Int {value} may lose precision when converted implicitly to F64 (magnitude above 2^53)"
-    )
 }

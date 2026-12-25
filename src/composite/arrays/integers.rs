@@ -5,9 +5,15 @@
 //! float once, where it meets one. Constants are computed here. Arithmetic with
 //! a length stays in floats: one operation on exact operands rounds once, as
 //! converting the exact Int does, so it takes a very long array or a large
-//! factor to be wrong.
+//! factor to be wrong. An Int that could be rounded beside an F64 is refused, as
+//! in scalars (bn-264m9), and `÷` of two constants rounds only the quotient.
 use super::{ArrayOp, Shape};
 use crate::composite::evaluator::Refusal;
+
+/// Every whole number up to this size is a binary64 number.
+const EXACT: i128 = 1 << 53;
+/// An array in memory has fewer items.
+const LONGEST: i128 = 1 << 47;
 
 /// Arithmetic that is wrong for arrays this short is wrong for nearly all.
 const LENGTHS: [i128; 4] = [1, 2, 3, 4];
@@ -17,6 +23,16 @@ const LENGTHS: [i128; 4] = [1, 2, 3, 4];
 struct Int {
     constant: bool,
     samples: [(i128, f64); LENGTHS.len()],
+    /// Bounds for arrays of any length.
+    range: (i128, i128),
+}
+
+impl Int {
+    /// Whether an F64 holds it for arrays of any length.
+    fn exact(&self) -> bool {
+        let (low, high) = self.range;
+        -EXACT <= low && high <= EXACT || self.constant && low as f64 as i128 == low
+    }
 }
 
 pub(super) struct Ints {
@@ -27,6 +43,8 @@ pub(super) struct Ints {
     calls: Vec<Vec<(usize, Option<Int>)>>,
     /// A constant that overflows.
     pub overflow: Option<Refusal>,
+    /// Conversions that could round.
+    pub rounded: Vec<String>,
     /// Whether arithmetic with a length is wrong already for a short array.
     /// The scalar evaluator takes the program if it can; the rest is bn-2ngs9.
     pub inexact: bool,
@@ -39,14 +57,18 @@ impl Ints {
             slots: vec![None],
             calls: vec![],
             overflow: None,
+            rounded: vec![],
             inexact: false,
         }
     }
 
     /// The parameters of a helper have float types, so they are not Ints.
-    pub fn enter(&mut self, args: impl Iterator<Item = usize>) {
-        let outside = args.map(|slot| (slot, self.slots[slot].take()));
-        self.calls.push(outside.collect());
+    pub fn enter(&mut self, args: impl Iterator<Item = usize>, line: usize) {
+        let outside: Vec<_> = args.map(|slot| (slot, self.slots[slot].take())).collect();
+        for (_, int) in &outside {
+            self.convert_exactly(*int, line);
+        }
+        self.calls.push(outside);
     }
 
     /// Neither is its result, although it can be the slot of an argument.
@@ -62,6 +84,21 @@ impl Ints {
 
     /// Record the next step, and compute it if it is a constant Int.
     pub fn step(&mut self, op: &mut ArrayOp, source: usize, shapes: &[Shape], line: usize) {
+        if let ArrayOp::Binary(name, b) = *op {
+            match (name, self.slots[source], self.slots[b]) {
+                ("/", Some(n), Some(d)) => {
+                    // Two that are exact are rounded once anyway.
+                    let known = n.constant && d.constant && !self.single && d.range.0 != 0;
+                    if known && let [Ok(n), Ok(d)] = [n, d].map(|int| i64::try_from(int.range.0)) {
+                        *op = ArrayOp::Literal(crate::ratio::quotient(n, d));
+                    } else {
+                        self.inexact |= !self.single && !(n.exact() && d.exact());
+                    }
+                }
+                (_, Some(_), Some(_)) => {}
+                (_, a, b) => self.convert_exactly(a.or(b), line),
+            }
+        }
         let int = self.int(op, source, shapes, line);
         if let Some(int) = int.filter(|int| int.constant)
             && !matches!(op, ArrayOp::Length)
@@ -73,23 +110,44 @@ impl Ints {
         self.slots.push(int);
     }
 
+    /// Note an Int that meets a float, and could be rounded there.
+    fn convert_exactly(&mut self, int: Option<Int>, line: usize) {
+        let Some(int) = int.filter(|int| !self.single && !int.exact()) else {
+            return;
+        };
+        self.rounded.push(if int.constant {
+            let value = int.range.0;
+            format!("line {line}: no F64 is exactly {value}; write toF64({value}) for the nearest one")
+        } else {
+            format!("line {line}: an F64 cannot hold every whole number above 2^53, and this Int can be larger; write toF64(…) around it")
+        });
+    }
+
     fn int(&mut self, op: &ArrayOp, source: usize, shapes: &[Shape], line: usize) -> Option<Int> {
-        let constant = |value| self.exact(true, [value; LENGTHS.len()]);
+        let constant = |value| self.exact(true, [value; LENGTHS.len()], (value, value));
         let a = self.slots[source];
         match op {
             ArrayOp::IntLiteral((value, _)) => Some(constant(i128::from(*value))),
             ArrayOp::Length => {
                 let length = shapes[source][0].parse();
-                Some(length.map_or_else(|_| self.exact(false, LENGTHS), constant))
+                Some(length.map_or_else(|_| self.exact(false, LENGTHS, (0, LONGEST)), constant))
             }
             ArrayOp::Sum => a,
-            ArrayOp::Unary("sign") => {
-                a.map(|a| self.exact(a.constant, a.samples.map(|(int, _)| int.signum())))
-            }
+            ArrayOp::Unary("sign") => a.map(|a| {
+                let range = (a.range.0.signum(), a.range.1.signum());
+                self.exact(a.constant, a.samples.map(|(int, _)| int.signum()), range)
+            }),
             ArrayOp::Unary("abs") => {
                 let a = a?;
                 let samples = a.samples.map(|(int, float)| (int.abs(), float.abs()));
-                Some(self.checked(a.constant, samples, line))
+                let (low, high) = a.range;
+                let least = if low <= 0 && 0 <= high {
+                    0
+                } else {
+                    low.abs().min(high.abs())
+                };
+                let range = (least, low.abs().max(high.abs()));
+                Some(self.checked(a.constant, samples, range, line))
             }
             ArrayOp::Binary(op @ ("+" | "-" | "*"), b) => {
                 let (a, b) = (a?, self.slots[*b]?);
@@ -102,16 +160,31 @@ impl Ints {
                         _ => (x * y, p * q),
                     }
                 });
-                Some(self.checked(a.constant && b.constant, samples, line))
+                let ((l, h), (u, v)) = (a.range, b.range);
+                let range = match *op {
+                    "+" => (l + u, h + v),
+                    "-" => (l - v, h - u),
+                    _ => {
+                        let ends = [(l, u), (l, v), (h, u), (h, v)];
+                        // Bounds that do not fit an i128 are far outside of an F64.
+                        let ends = ends.map(|(x, y)| x.saturating_mul(y));
+                        (*ends.iter().min().unwrap(), *ends.iter().max().unwrap())
+                    }
+                };
+                Some(self.checked(a.constant && b.constant, samples, range, line))
             }
             _ => None,
         }
     }
 
     /// Ints that the elements hold rounded once.
-    fn exact(&self, constant: bool, ints: [i128; LENGTHS.len()]) -> Int {
+    fn exact(&self, constant: bool, ints: [i128; LENGTHS.len()], range: (i128, i128)) -> Int {
         let samples = ints.map(|int| (int, self.convert(int)));
-        Int { constant, samples }
+        Int {
+            constant,
+            samples,
+            range,
+        }
     }
 
     /// Note a result that an Int cannot have or that floats get wrong, and go
@@ -120,8 +193,12 @@ impl Ints {
         &mut self,
         constant: bool,
         samples: [(i128, f64); LENGTHS.len()],
+        (low, high): (i128, i128),
         line: usize,
     ) -> Int {
+        // An Int outside of this stops the program.
+        let within = |bound: i128| bound.clamp(i64::MIN.into(), i64::MAX.into());
+        let range = (within(low), within(high));
         let ints = samples.map(|(int, _)| int.clamp(i64::MIN.into(), i64::MAX.into()));
         // Two F32 operands round once also by way of an F64.
         let floats = samples.map(|(_, x)| if self.single { f64::from(x as f32) } else { x });
@@ -132,12 +209,13 @@ impl Ints {
                 self.overflow
                     .get_or_insert_with(|| Refusal::Inexact(message.into()));
             }
-            return self.exact(true, ints);
+            return self.exact(true, ints, range);
         }
         self.inexact |= !fits || floats != ints.map(|int| self.convert(int));
         Int {
             constant,
             samples: std::array::from_fn(|i| (ints[i], floats[i])),
+            range,
         }
     }
 
@@ -192,7 +270,7 @@ mod tests {
     #[test]
     fn large_ints_agree_with_the_scalar_evaluator() {
         let mut rng = Rng(1);
-        let (mut equal, mut overflows, mut inexact) = (0, 0, 0);
+        let (mut equal, mut overflows, mut rounded, mut inexact) = (0, 0, 0, 0);
         for _ in 0..400 {
             let (depth, op) = (1 + rng.below(3), ["*", "+"][rng.below(2) as usize]);
             let body = format!("x {op} {}", rng.int(depth));
@@ -209,11 +287,25 @@ mod tests {
             };
             match Program::parse_routed(&source, Evaluator::Array) {
                 Err(refusal) => {
-                    assert_eq!(refusal.to_string(), "line 2: integer overflow", "{body}");
                     let failure = run(1).unwrap_err();
-                    assert!(failure.contains("integer overflow"), "{body}: {failure}");
-                    overflows += 1;
+                    if refusal.to_string() == "line 2: integer overflow" {
+                        // Scalars can refuse the conversion of the result first.
+                        let why = ["integer overflow", "toF64("];
+                        assert!(
+                            why.iter().any(|why| failure.contains(why)),
+                            "{body}: {failure}"
+                        );
+                        overflows += 1;
+                    } else {
+                        assert!(
+                            refusal.to_string().contains("write toF64("),
+                            "{body}: {refusal}"
+                        );
+                        assert!(failure.contains("write toF64("), "{body}: {failure}");
+                        rounded += 1;
+                    }
                 }
+                // Its floats would be wrong, so scalars take it.
                 Ok(plan) if plan.arrays.as_ref().unwrap().inexact => inexact += 1,
                 Ok(plan) => {
                     for n in LENGTHS {
@@ -225,8 +317,8 @@ mod tests {
             }
         }
         assert!(
-            equal > 150 && overflows > 20 && inexact > 20,
-            "{equal} {overflows} {inexact}"
+            equal > 100 && overflows > 20 && rounded > 50 && inexact > 2,
+            "{equal} {overflows} {rounded} {inexact}"
         );
     }
 }

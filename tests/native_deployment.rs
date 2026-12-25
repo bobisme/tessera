@@ -316,6 +316,7 @@ fn reachability_changes_the_selected_runtime_components() {
             "array_kernels",
             "array_view",
             "checked_stdio",
+            "ratio",
             "scalar_driver",
             "scalar_text_input",
             "scalar_values"

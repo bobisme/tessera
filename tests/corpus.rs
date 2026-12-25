@@ -18,11 +18,11 @@ fn trial() {
             "length" => ("length", ""),
             "mean" => ("mean ← sum ÷ length", ""),
             "variance" => (
-                "mean ← sum ÷ length\nvariance(xs) ← mean((xs - mean(xs))²)",
+                "mean ← sum ÷ length\nvariance(xs) ← mean((map(toF64, xs) - mean(xs))²)",
                 "",
             ),
             "stats" => (include_str!("../examples/stats.tes"), ""),
-            "center" => ("mean ← sum ÷ length\ncenter(xs) ← xs - mean(xs)", ""),
+            "center" => ("mean ← sum ÷ length\ncenter(xs) ← map(toF64, xs) - mean(xs)", ""),
             "squares" => ("f(xs) ← xs²", ""),
             "energy" => ("f(xs) ← xs² → sum", ""),
             "double" => ("f(xs) ← xs + xs", ""),

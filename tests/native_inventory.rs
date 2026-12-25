@@ -1,0 +1,183 @@
+//! The dependency inventories of both backends, held against each other for the
+//! same programs: what a host must provide does not depend on the compiler.
+#![cfg(all(
+    feature = "native-images",
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_env = "gnu",
+    target_arch = "x86_64"
+))]
+
+use serde_json::{Map, Value, json};
+use std::{collections::BTreeSet, path::Path, process::Command};
+
+/// Parts of the Rust runtime that need nothing from the host.
+const INTERNAL: &[&str] = &[
+    "array_view",
+    "checked_stdio",
+    "ordered_bindings",
+    "ordered_driver",
+    "ordered_scalar_effects",
+    "ratio",
+    "scalar_collections",
+    "scalar_driver",
+    "scalar_json_primitives",
+    "scalar_text_input",
+    "scalar_values",
+    "structured_tasks",
+    "unicode_lowercase",
+    "utf8_word_stream",
+    "word_count_report",
+];
+
+/// The host effects of which a native inventory names at least one if the Rust
+/// one has this component.
+fn effects(component: &str) -> &'static [&'static str] {
+    match component {
+        "directory_bounded_read" => &["fs.read"],
+        "directory_file_stream" => &["fs.readFile"],
+        "directory_atomic_replacement" => &["fs.replace_atomic"],
+        "process_arguments" => &["cli.args"],
+        "process_stdout" => &["io.stdout"],
+        "system_clock" => &["time.monotonic", "time.wall", "time.timer"],
+        "loopback_network" => &["net.connect", "net.listen", "net.resolve", "net.stream"],
+        other => panic!("{other} is new: is it something that a host must provide?"),
+    }
+}
+
+fn inventory(source: &Path, backend: &str) -> Map<String, Value> {
+    let dir = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(source)
+        .arg("-o")
+        .arg(dir.path().join("app"))
+        .args(["--backend", backend, "--dependency-inventory"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{backend}: {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// Compare every field. `storage` and `network` say what the program must have
+/// there, so that both cannot be wrong in the same way.
+fn compare(source: &Path, access: &[&str], network: bool) {
+    let mut rust = inventory(source, "rust");
+    let mut native = inventory(source, "cranelift");
+    for report in [&mut rust, &mut native] {
+        assert!(report.remove("artifact").unwrap().is_string());
+        let storage = report["storage"].as_array().unwrap();
+        assert_eq!(storage.len(), usize::from(!access.is_empty()));
+        for directory in storage {
+            assert_eq!(directory["access"], json!(access));
+        }
+        assert_eq!(report.contains_key("network"), network);
+    }
+    // These differ by design. Each value is pinned here.
+    let expected: BTreeSet<&str> = effects_of(&mut rust);
+    let given = native.remove("host_effects").unwrap_or(json!([]));
+    let given: Vec<&str> = given
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    let mut left: BTreeSet<&str> = given.iter().copied().collect();
+    for component in expected {
+        let names = effects(component);
+        assert!(names.iter().any(|name| left.contains(name)), "{component}");
+        left.retain(|name| !names.contains(name));
+    }
+    assert!(left.is_empty(), "only the native inventory has {left:?}");
+    assert_eq!(rust.remove("target_cpu"), Some(json!("native")));
+    for (field, value) in [
+        ("target_cpu", json!("x86-64-baseline")),
+        ("backend", json!("cranelift")),
+        ("linker", json!("builtin")),
+        ("profile", json!("production")),
+        ("runtime_components", json!(["cpu-core-v1"])),
+    ] {
+        assert_eq!(native.remove(field), Some(value), "{field}");
+    }
+    let launcher = native.remove("launcher").unwrap();
+    let kind = match (network, given.is_empty()) {
+        (true, _) => "native-network-v1",
+        (false, false) => "native-provider-v1",
+        (false, true) => "native-launcher-v1",
+    };
+    assert_eq!(launcher, kind);
+    // Everything else, also fields that do not exist yet.
+    assert_eq!(rust, native);
+}
+
+/// Take the components from a Rust inventory that stand for something a host
+/// must provide.
+fn effects_of(rust: &mut Map<String, Value>) -> BTreeSet<&'static str> {
+    let components = rust.remove("runtime_components").unwrap();
+    components
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap().to_owned())
+        .filter(|name| !INTERNAL.contains(&name.as_str()))
+        .map(|name| &*name.leak())
+        .collect()
+}
+
+fn repository(path: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
+}
+
+#[test]
+fn a_pure_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("pure.tes");
+    std::fs::write(&source, "main(n) : Int → Int ← n + 1\n").unwrap();
+    compare(&source, &[], false);
+}
+
+#[test]
+fn reading_and_replacing_files() {
+    let source = repository("examples/persistent-store.tes");
+    compare(&source, &["read", "atomic_replace"], false);
+}
+
+/// Also arguments and output.
+#[test]
+fn streaming_a_file() {
+    let source = repository("examples/std-word-count-stream.tes");
+    compare(&source, &["read"], false);
+}
+
+#[test]
+fn clocks_and_tasks() {
+    let source = repository("tests/fixtures/native-coverage/task-deadlines.tes");
+    compare(&source, &[], false);
+}
+
+/// Its bracket handles signals, which neither inventory names.
+#[test]
+fn sockets_and_signals() {
+    let source = repository("tests/fixtures/network/task-bracket.tes");
+    compare(&source, &[], true);
+}
+
+#[test]
+fn http_requests() {
+    let source = repository("tests/fixtures/network/get.tes");
+    compare(&source, &[], true);
+}
+
+/// A loop that ends with a signal, a clock and sockets in one program.
+#[test]
+fn serving_with_a_clock_and_sockets() {
+    let source = repository("tests/fixtures/network/task-serve.tes");
+    compare(&source, &[], true);
+}
+
+/// A loop over a channel, without the network.
+#[test]
+fn serving_a_channel() {
+    let source = repository("tests/fixtures/tasks/serve-loops.tes");
+    compare(&source, &[], false);
+}

@@ -313,7 +313,7 @@ mean ← sum ÷ length
 
 variance(xs) ←
   μ ← mean xs
-  mean ((xs - μ)²)
+  mean ((map(toF64, xs) - μ)²)
 
 stats ← ⟨mean: mean ∥ variance: variance⟩
 ```

@@ -235,7 +235,7 @@ Until stopped: `std.task.serve`, `std.time.every`.
 
 ## Library
 
-Built in (`a`, `b`, `k` and `e` are any type):
+Built in (`a`, `b`, `k`, `e`: any type):
 
 ```text
 length(items: Seq a) → Int  # length("abc") ⇒ 3
@@ -262,7 +262,7 @@ setFromItems(items: Seq k) → Set k
 setInsert(key: k, items: Set k) → Set k
 ```
 
-`length` and `slice` work on a `Seq` and a `String`, as does `xs[i]`. `/` gives an `F64`.
+`length`, `slice` and `xs[i]` take a `Seq` or a `String`. `/` gives an `F64`. Write `toF64(n) × 0.5`.
 
 `use std.text as text`:
 
@@ -357,7 +357,7 @@ as an `Int` of hundredths, as in `metres` (for 0 or more). An f-string has no fo
 
 ## Common refusals
 
-In this table `;` stands for a new line.
+Here `;` stands for a new line.
 
 | You wrote | Tessera says | Write |
 |---|---|---|

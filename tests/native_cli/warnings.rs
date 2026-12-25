@@ -35,12 +35,11 @@ main(n: I64) → I64 ←
 ",
         &["[\"é\"]", "[1]"],
     ),
-    // Its precision warnings come after the others.
     (
         "values",
         "",
         "main(n: Int, xs: Seq String) → Result (F64, Int) String ←
-  a ← n + 0.5
+  a ← toF64(n) + 0.5
   x ← Err(\"a\")
   if length(xs) = 0 then Err(\"none\") else Ok((a, length(xs)))
 ",
@@ -73,7 +72,7 @@ main(n: I64) → (I64, I64) ←
 ",
         &["2", "9223372036854775807"],
     ),
-    // It handles signals too. Its precision warning comes last.
+    // It handles signals too.
     ("held", "native-effects", HELD, &["9007199254740993", "0"]),
 ];
 
@@ -81,7 +80,7 @@ const HELD: &str = "use std.io (printOrFail as print)
 use std.task as task
 main(n: Int) → (F64, Int) ←
   x ← Err(\"a\")
-  a ← n + 0.5
+  a ← toF64(n) + 0.5
   (a, task.bracket(n, k ↦ quotient(12, k), (k, outcome) ↦ print(\"released\")))
 ";
 

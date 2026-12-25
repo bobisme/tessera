@@ -284,7 +284,7 @@ fn an_int_with_known_bounds_takes_the_type_i64() {
         "main(x: I64) → Seq I64 ← 0..<x",
         "main(x: I64) → Seq I64 ← x..=9",
         "main(xs: Seq I64, x: I64) → I64 ← xs[x]",
-        "main(x: I64) → F64 ← x ÷ 2 + x × 1.5",
+        "main(x: I64) → F64 ← x ÷ 2 + toF64(x) × 1.5",
         "main(x: I64) → I64 ← -9223372036854775808",
     ] {
         checks(source);

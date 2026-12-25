@@ -181,7 +181,11 @@ fn native_emitters_refuse_workflow_profiles() {
                 "{error}"
             );
         }
-        for (index, input) in [&schedule, &failure, &timers].into_iter().enumerate() {
+        let files = &["read", "atomic_replace"][..];
+        for (index, (input, access)) in [(&schedule, files), (&failure, files), (&timers, &[])]
+            .into_iter()
+            .enumerate()
+        {
             let dest = root.join(format!("{backend}-effects-{index}"));
             let output = build(
                 input,
@@ -195,7 +199,11 @@ fn native_emitters_refuse_workflow_profiles() {
             assert!(output.status.success(), "{backend}: {output:?}");
             let inventory: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
             assert_eq!(inventory["launcher"], "native-provider-v1");
-            assert_eq!(inventory["storage"], serde_json::json!([]));
+            let storage = inventory["storage"].as_array().unwrap();
+            assert_eq!(storage.len(), usize::from(!access.is_empty()));
+            for directory in storage {
+                assert_eq!(directory["access"], serde_json::json!(access));
+            }
             assert!(!inventory["host_effects"].as_array().unwrap().is_empty());
         }
         let existing = root.join(format!("{backend}-existing"));

@@ -106,14 +106,14 @@ const VALUES: &[Program<'_>] = &[
 ",
         &["1", "2", "3", "4"],
     ),
-    // Precision warnings appear after a success, and never after a failure.
+    // A quotient of large numbers, and a failure after an effect.
     (
-        "warnings",
+        "quotients",
         "main(n) : Int → Result F64 IOError ←
-  half ← n ÷ 2.0
+  half ← n ÷ 3
   _ ← print(f\"half {half}\\n\")?
   part ← quotient(12, n - 9007199254740995)
-  Ok(half + n + part)
+  Ok(half + toF64(n) + toF64(part))
 ",
         &["1", "9007199254740993", "9007199254740995"],
     ),

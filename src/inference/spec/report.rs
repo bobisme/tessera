@@ -98,7 +98,7 @@ impl Graph {
                 .and_then(|id| binary(id, Binary::Mul))
                 .is_some_and(|(a, b)| {
                     [a, b].iter().all(
-                        |&id| matches!(binary(id,Binary::Sub),Some((0,m)) if ratio(m)==Some(0)),
+                        |&id| matches!(binary(id,Binary::Sub),Some((x,m)) if unary(x,Op::ToF64)==Some(0) && ratio(m)==Some(0)),
                     )
                 }),
         }
@@ -136,7 +136,7 @@ pub(super) fn synthesize(header: &str) -> Result<Synthesis, String> {
             Metric::Mean => "sum xs ÷ length xs".into(),
             Metric::Variance => {
                 writeln!(source, "  m{i} ← sum xs ÷ length xs").unwrap();
-                format!("sum ((xs - m{i})²) ÷ length xs")
+                format!("sum ((map(toF64, xs) - m{i})²) ÷ length xs")
             }
         };
         fields.push(format!("{name}: {expr}"));

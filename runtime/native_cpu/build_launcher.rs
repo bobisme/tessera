@@ -28,7 +28,7 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_rows_count_v1,-u,nc_rows_count_span_v1,-u,nc_rows_distinct_v1,-u,nc_rows_distinct_span_v1,-u,nc_rows_items_v1",
     "-Wl,-u,nc_rows_make_v1,-u,nc_rows_child_v1,-u,nc_rows_set_child_v1,-u,nc_rows_extend_v1,-u,nc_rows_place_v1,-u,nc_rows_swap_v1,-u,nc_rows_swap_span_v1,-u,nc_rows_bytes_v1,-u,nc_rows_set_bytes_v1",
     "-Wl,-u,nc_rows_filter_v1,-u,nc_rows_sorted_v1,-u,nc_rows_from_i64_v1,-u,nc_rows_to_i64_v1,-u,nc_rows_frequencies_i64_v1",
-    "-Wl,-u,nc_utf8_trim_v1,-u,nc_utf8_to_f64_v1,-u,nc_warn_inexact_v1,-u,nc_utf8_offsets_v1,-u,nc_rows_split_v1,-u,nc_rows_concat_v1,-u,nc_rows_format_i64_v1",
+    "-Wl,-u,nc_utf8_trim_v1,-u,nc_utf8_to_f64_v1,-u,nc_utf8_offsets_v1,-u,nc_rows_split_v1,-u,nc_rows_concat_v1,-u,nc_rows_format_i64_v1",
     "-Wl,-u,nc_rows_format_bool_v1,-u,nc_rows_format_rune_v1,-u,nc_rows_format_f32_v1,-u,nc_rows_format_f64_v1,-u,nc_rows_same_v1,-u,nc_seq_i64_same_v1",
     "-Wl,-u,nc_bytes_copy_v1,-u,nc_bytes_release_v1,-u,nc_bytes_same_v1,-u,nc_bytes_encode_v1,-u,nc_bytes_decode_v1",
     "-Wl,-u,nc_bytes_decode_chunk_v1,-u,nc_bytes_get_v1,-u,nc_bytes_slice_v1,-u,nc_bytes_rune_v1,-u,nc_bytes_extend_v1",

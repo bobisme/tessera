@@ -15,6 +15,7 @@ pub(crate) mod launcher;
 pub(crate) mod llvm;
 pub(crate) mod direct;
 pub(crate) mod merges;
+pub(crate) mod ratio;
 pub(crate) mod recursion;
 pub(crate) mod rows;
 pub(crate) mod sequence;

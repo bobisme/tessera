@@ -48,6 +48,7 @@ const TABLE: &[(&str, With)] = &[
     ("parSum", Takes("main(xs: Seq Int) → Int ← parSum(xs)")),
     ("length", Takes("main(xs: Seq Int, a: Int) → Int ← a + length(xs)")),
     ("vectorOnly", Takes("use std.stats (mean)\nmain(xs: Seq Int) → F64 ← mean(xs)")),
+    ("floatItems", Takes("use std.stats (variance)\nmain(xs: Seq Int) → F64 ← variance(xs)")),
     ("index", Takes("main(xs: Seq Int, i: Int) → Int ← xs[i]")),
     ("slice", Takes("main(xs: Seq Int, i: Int) → Seq Int ← slice(0, i, xs)")),
     ("stack", Takes("main(xs: Vec Int 2) → Int ← sum(stack(map(x ↦ x + 1, xs)))")),
@@ -204,6 +205,7 @@ const ONLY_I64: &[(&str, &str)] = &[
     // A length may not fit.
     ("length", "add cannot mix U8 and Int; write toInt(a) + "),
     ("vectorOnly", "divide cannot mix U8 and Int"),
+    ("floatItems", "divide cannot mix U8 and Int"),
     // Only the array evaluators have these (bn-b3m90).
     ("abs", NO_ARRAYS),
     ("sign", NO_ARRAYS),

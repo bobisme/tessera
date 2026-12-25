@@ -172,6 +172,16 @@ impl CpuArtifact {
         );
     }
 
+    /// `÷` of two whole numbers.
+    pub(super) fn ratio(&mut self) {
+        if !self.runtime_components.contains("ratio") {
+            self.include(
+                "ratio",
+                &["\nmod ratio {\n", include_str!("../ratio.rs"), "}\n"],
+            );
+        }
+    }
+
     pub(super) fn array_view(&mut self) {
         self.include(
             "array_view",
@@ -281,7 +291,12 @@ impl Program {
             if real { format!("({val} as f64)") } else { val }
         };
         let (x, y) = (lane(a), lane(rhs));
-        let term = if real {
+        let whole = |id| matches!(ty(id), Ty::Int | Ty::Vector);
+        let term = if real && whole(a) && whole(rhs) {
+            let cell = |id| if vector(ty(id)) { format!("v{id}[i]") } else { format!("v{id}") };
+            let (x, y) = (cell(a), cell(rhs));
+            format!("({y}!=0).then(||ratio::quotient({x},{y}))")
+        } else if real {
             let sign = match op {
                 Binary::Add => '+',
                 Binary::Sub => '-',
@@ -413,6 +428,9 @@ if use{src} {{for &x in v{src}.iter() {{
             self.vector_kernel(&mut artifact, choice, None)?;
         }
         self.vector_kernel(&mut artifact, NativePlan::Materialized, Some(&sites))?;
+        if artifact.rust.contains("ratio::quotient(") {
+            artifact.ratio();
+        }
         writeln!(
             artifact.rust,
             "const AXES: &[&[&str]] = &[&[{:?}]];",
@@ -586,6 +604,9 @@ if use{src} {{for &x in v{src}.iter() {{
                 (Op::Product, _) => {
                     format!("v{a}.iter().copied().try_fold(1i64,i64::checked_mul)?")
                 }
+                (Op::ToF64, _) if node.ty == Ty::Real => format!("v{a} as f64"),
+                (Op::ToF64, _) if lazy => format!("|i:usize| Some(v{a}[i] as f64)"),
+                (Op::ToF64, _) => format!("v{a}.iter().map(|&x|x as f64).collect::<Vec<_>>()"),
                 (Op::Positive, _) if choice != NativePlan::Materialized => {
                     filtering = true;
                     format!("compact_positive(&v{a})")
@@ -714,8 +735,9 @@ if use{src} {{for &x in v{src}.iter() {{
                 writeln!(code, "let v{id}={expr};").unwrap();
             }
             if node.ty == Ty::Reals && lazy {
-                let Op::Binary(_, r) = node.op else {
-                    unreachable!()
+                let r = match node.op {
+                    Op::Binary(_, r) => r,
+                    _ => a,
                 };
                 writeln!(
                     code,

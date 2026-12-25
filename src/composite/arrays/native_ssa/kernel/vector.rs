@@ -15,8 +15,12 @@ pub(in super::super) enum Vector<'a> {
     Abs,
     Sign,
     Reverse,
+    /// Integers as binary64.
+    ToF64,
     /// Binary64 arithmetic with either operand an integer.
     Real(Math, [usize; 2]),
+    /// The quotient of integers, and which of them are at most 2^53 in size.
+    Quotient([usize; 2], [bool; 2]),
     Product,
     RealSum,
     Lag(i64),
@@ -50,9 +54,11 @@ impl Vector<'_> {
     pub(super) fn renumber(self, number: impl Fn(usize) -> usize) -> Self {
         match self {
             Self::Real(math, operands) => Self::Real(math, operands.map(number)),
+            Self::Quotient(operands, small) => Self::Quotient(operands.map(number), small),
             Self::Abs
             | Self::Sign
             | Self::Reverse
+            | Self::ToF64
             | Self::Product
             | Self::RealSum
             | Self::Lag(_)
@@ -133,7 +139,22 @@ impl LoopBuilder<'_, '_> {
                     b.put(output, i, value)
                 })?;
             }
-            Vector::Real(math, operands) => b.real(frame, math, operands, output)?,
+            Vector::ToF64 => {
+                let n = b.one(Op::Len(output))?;
+                let cells = frame.primal(source);
+                if let Cells::Buffer(buffer) = cells {
+                    b.exact_len(buffer, n)?;
+                }
+                b.repeat(n, |b, i| {
+                    let value = b.read(cells, i)?;
+                    let value = b.one(Op::I64ToF64(value))?;
+                    b.put(output, i, value)
+                })?;
+            }
+            Vector::Real(math, operands) => b.real(frame, math, operands, None, output)?,
+            Vector::Quotient(operands, small) => {
+                b.real(frame, Math::Div, operands, Some(small), output)?;
+            }
             Vector::Product => {
                 let one = b.int(1)?;
                 let n = b.one(Op::Len(x))?;
@@ -359,6 +380,7 @@ impl LoopBuilder<'_, '_> {
         frame: &Frame<'_>,
         math: Math,
         operands: [usize; 2],
+        quotient: Option<[bool; 2]>,
         output: ValueId,
     ) -> Result<(), Error> {
         let zero_divisor = self.sites.arithmetic.unwrap();
@@ -373,7 +395,7 @@ impl LoopBuilder<'_, '_> {
         self.repeat(n, |b, i| {
             let mut read = |(cells, scalar)| {
                 let value = b.read(cells, i)?;
-                if scalar == Scalar::I64 {
+                if scalar == Scalar::I64 && quotient.is_none() {
                     b.one(Op::I64ToF64(value))
                 } else {
                     Ok(value)
@@ -381,11 +403,20 @@ impl LoopBuilder<'_, '_> {
             };
             let [left, right] = [read(cells[0])?, read(cells[1])?];
             if math == Math::Div {
-                let zero = b.number(Scalar::F64, 0.)?;
+                let zero = match quotient {
+                    Some(_) => b.int(0)?,
+                    None => b.number(Scalar::F64, 0.)?,
+                };
                 let bad = b.one(Op::Compare(Compare::Eq, right, zero))?;
                 b.guard(bad, zero_divisor, Some(i))?;
             }
-            let value = b.calc(math, left, right, overflow)?;
+            let value = match quotient {
+                Some(small) => {
+                    let metadata = b.metadata.clone();
+                    ratio::quotient(b.b, &mut b.current, [left, right], small, &metadata)?
+                }
+                None => b.calc(math, left, right, overflow)?,
+            };
             b.put(output, i, value)
         })
     }

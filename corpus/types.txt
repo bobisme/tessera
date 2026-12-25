@@ -1,7 +1,7 @@
 total	Vec Int[0..255] n → Int	sum x
 mean	Vec Int n → F64	sum x ÷ length x
 norm	Vec Int n → Vec F64 n	x ÷ length x
-center	Vec Int n → Vec F64 n	x - (sum x ÷ length x)
+center	Vec Int n → Vec F64 n	map(toF64, x) - (sum x ÷ length x)
 energy	Vec Int[0..255] 8 → Int[0..520200]	sum (x²)
 reverse	Vec Int[0..255] n → Vec Int[0..255] n	x → reverse
 ordered	Vec Int[0..255] n → Vec Int[0..255] n	x → sort
@@ -31,7 +31,7 @@ record	Vec Int n → F64	r ← ⟨mass: sum x ∥ count: length x⟩; r.mass ÷ 
 projection	Vec Int[0..255] n → Vec Int[0..255] n	r ← ⟨raw: x ∥ ordered: x → sort⟩; r.ordered
 product	Vec Int n → Int	p ← pair(sum x, length x); p.first - p.second
 swap	Vec Int n → ⟨b: Int ∥ a: Vec Int n⟩	p ← pair(x, length x); ⟨b: p.second ∥ a: p.first⟩
-mix	Vec Int n → Vec F64 n	p ← pair(x, sum x ÷ length x); p.first - p.second
+mix	Vec Int n → Vec F64 n	p ← pair(x, sum x ÷ length x); map(toF64, p.first) - p.second
 nest	Vec Int[0..255] 8 → Int	p ← pair(x, sum x); r ← ⟨v: p.first ∥ n: length x⟩; sum r.v + r.n
 present	Vec Int n → Int	o ← some(sum x); getOr(o, length x)
 absent	Vec Int n → Int	o ← none(); getOr(o, length x)

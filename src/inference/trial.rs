@@ -160,6 +160,8 @@ fn generated_graphs() {
         "x → take 2",
         "positive(x)",
         "x / length(x)",
+        "map(toF64, x)",
+        "toF64(sum(x))",
     ];
     for left in terms {
         for right in terms {
@@ -179,8 +181,19 @@ fn generated_graphs() {
     let inputs = crate::check::inputs(&[0, 1, -1, 2, i64::MIN, i64::MAX], 4).collect::<Vec<_>>();
     let (mut safe, mut impossible, mut successes) = (0, 0, 0);
     let (mut promises, mut requirements, mut replayed) = (0, 0, 0);
+    let mut refused = 0;
     for program in &programs {
-        let graph = crate::parse(program).unwrap();
+        let graph = match crate::parse(program) {
+            Ok(graph) => graph,
+            Err(error) => {
+                assert!(
+                    error.contains("write map(toF64, ") || error.contains("write toF64("),
+                    "{program}: {error}"
+                );
+                refused += 1;
+                continue;
+            }
+        };
         let safety = graph.analyze().safety;
         safe += usize::from(safety == Safety::Safe);
         impossible += usize::from(safety == Safety::Impossible);
@@ -229,6 +242,7 @@ fn generated_graphs() {
             }
         }
     }
+    assert!((50..200).contains(&refused), "{refused}");
     println!("Synthesis: {promises} promises, {requirements} requirements; {replayed} replays");
     println!(
         "{} programs × {} inputs: {safe} safe, {impossible} impossible; {successes} successful executions",

@@ -418,7 +418,9 @@ pub(crate) fn lower_integer(
     calls: Option<&mut Vec<ModuleCall>>,
     origins: Option<crate::observe::Origins>,
 ) -> Result<Graph, Refusal> {
-    Ok(lower_with_calls(source, false, None, None, calls, origins, None)?.graph)
+    let graph = lower_with_calls(source, false, None, None, calls, origins, None)?.graph;
+    crate::types::check_conversions(&graph, Default::default())?;
+    Ok(graph)
 }
 
 pub(crate) fn lower_arrays<'a>(
@@ -1270,7 +1272,7 @@ impl<'a> Parser<'a> {
         if name == "take" {
             return Some(2);
         }
-        if name == "vectorOnly" {
+        if matches!(name, "vectorOnly" | "floatItems") {
             return Some(1);
         }
         if self.arrays.is_some() && matches!(name, "map" | "mapRows") {
@@ -1588,6 +1590,33 @@ impl<'a> Parser<'a> {
             ScalarOp::Ascribe(ty.text.clone(), boundary),
             site.clone(),
         )
+    }
+
+    /// `toF64(n)` and `map(toF64, xs)` in a program on one integer vector,
+    /// which has no other functions of a number.
+    fn to_f64(&mut self, name: &str, start: usize) -> Result<Option<Operand>, String> {
+        let word = |at: usize| self.tokens.get(at).map_or("", |&(word, _)| word);
+        let at = self.pos;
+        let each = match name {
+            "toF64" if word(at) == "(" => false,
+            "map" if [word(at), word(at + 1), word(at + 2)] == ["(", "toF64", ","] => true,
+            _ => return Ok(None),
+        };
+        if self.arrays.is_some() || self.scalars.is_some() {
+            return Ok(None);
+        }
+        let line = self.token_span(start).line;
+        self.pos += if each { 3 } else { 1 };
+        let value = self.pipeline()?;
+        self.expect(")")?;
+        let ty = self.graph.ty(value.slot(line)?);
+        if matches!(ty, crate::Ty::Vector | crate::Ty::Counts) != each {
+            // The scalar evaluator says what is wrong, if it can run at all.
+            let fix = if each { "toF64 needs no map for one number" } else { "write map(toF64, xs) for a list" };
+            return Err(self.missing(format!("line {line}: {fix}")));
+        }
+        let site = self.observed_span(start, self.token_span(start));
+        self.push_at(value, Op::ToF64, site).map(Some)
     }
 
     /// Mark an error about a construct that only the scalar evaluator has.
@@ -3196,6 +3225,8 @@ impl<'a> Parser<'a> {
             self.stream_call(name, None, self.token_span(start))?
         } else if self.arity(name).is_some() {
             self.application(Callee::Named(name), vec![], None, start, None)?
+        } else if let Some(value) = self.to_f64(name, start)? {
+            value
         } else if let Some(problem) = self.lost_lambda() {
             return Err(problem);
         } else {
@@ -3815,6 +3846,18 @@ impl<'a> Parser<'a> {
                 unreachable!("take count is parsed before invocation");
             };
             return self.push_at(args[1].0, Op::Take(count), site);
+        }
+        if name == "floatItems" {
+            let input = args[0].0;
+            return if self.scalars.is_some() {
+                let one = ScalarOp::literal("1", false)?;
+                let one = self.scalar(Operand::Slot(0), one, site.clone())?.slot(site.line)?;
+                self.push_at(input, Op::Binary(Binary::Div, one), site)
+            } else if self.arrays.is_some() || self.graph.ty(input.slot(site.line)?) == crate::Ty::Reals {
+                Ok(input)
+            } else {
+                self.push_at(input, Op::ToF64, site)
+            };
         }
         if name == "vectorOnly" {
             let input = args[0].0;

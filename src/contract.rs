@@ -72,7 +72,7 @@ impl Metric {
             }
             Self::Distance => crate::indexed::distance(xs).ok()?,
             Self::Mean | Self::Variance if !xs.is_empty() => {
-                let mean = sum()? as f64 / xs.len() as f64;
+                let mean = crate::ratio::quotient(sum()?, xs.len() as i64);
                 let expected = if self == Self::Mean {
                     mean
                 } else {

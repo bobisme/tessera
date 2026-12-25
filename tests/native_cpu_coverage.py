@@ -295,6 +295,10 @@ def stage_runtime(distribution, stage):
     return None, result
 
 
+# What `storage` in an inventory calls the effects on files.
+FILE_ACCESS = (("read", {"fs.read", "fs.readFile"}), ("atomic_replace", {"fs.replace_atomic"}))
+
+
 def build_backend(tessera, row, source, backend, destination, package):
     if backend in PACKAGED and package is None:
         return {"kind": "unavailable", "reason": "runtime staging failed"}
@@ -358,10 +362,13 @@ def build_backend(tessera, row, source, backend, destination, package):
                       and artifact_inventory.get("launcher") == launcher
                       and artifact_inventory.get("runtime_components") == ["cpu-core-v1"])
         if provider:
-            identified = (identified and artifact_inventory.get("host_effects")
-                          == row.get("host_effects", ["io.stdout"])
+            effects = row.get("host_effects", ["io.stdout"])
+            access = [name for name, needs in FILE_ACCESS if needs & set(effects)]
+            storage = [entry.get("access") for entry in artifact_inventory.get("storage", [])]
+            identified = (identified and artifact_inventory.get("host_effects") == effects
                           and artifact_inventory.get("external_services") == []
-                          and artifact_inventory.get("storage") == [])
+                          and storage == ([access] if access else [])
+                          and ("network" in artifact_inventory) == sockets)
     elif identified:
         identified = (artifact_inventory.get("backend", "rust") == "rust"
                       and "launcher" not in artifact_inventory)

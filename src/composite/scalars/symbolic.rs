@@ -229,6 +229,11 @@ impl Helper {
         self.either && self.name() == "offsets"
     }
 
+    /// The same for the functions that `a..<b` and `a..=b` stand for.
+    pub fn range(&self) -> bool {
+        self.either && matches!(self.name(), "range" | "rangeThrough")
+    }
+
     /// Whether a name stands for the length of an array inside a Seq, an
     /// Option or another type that is not a tuple or a record.
     pub fn names_inner_lengths(&self) -> bool {

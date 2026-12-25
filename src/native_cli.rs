@@ -265,6 +265,11 @@ impl Options {
                 report.linker.name()
             ));
         }
+        let uses = |names: &[&str]| report.host_effects.iter().any(|name| names.contains(name));
+        let storage = crate::native_inventory::directory(
+            uses(&["fs.read", "fs.readFile"]),
+            uses(&["fs.replace_atomic"]),
+        );
         let mut inventory = serde_json::json!({
             "version": 1,
             "artifact": destination,
@@ -280,7 +285,7 @@ impl Options {
             "elf_interpreter": report.elf_interpreter,
             "system_libraries": report.system_libraries,
             "external_services": [],
-            "storage": [],
+            "storage": storage,
         });
         // `--native-tasks` admits no effects.
         let effects = [
@@ -289,6 +294,13 @@ impl Options {
         ];
         if effects.contains(&report.launcher) && !self.tasks {
             inventory["host_effects"] = serde_json::json!(report.host_effects);
+        }
+        if report
+            .host_effects
+            .iter()
+            .any(|name| name.starts_with("net."))
+        {
+            inventory["network"] = crate::native_inventory::network();
         }
         Ok(serde_json::to_string_pretty(&inventory)
             .map_err(|e| format!("dependency inventory: {e}"))?)

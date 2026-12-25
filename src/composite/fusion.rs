@@ -6,6 +6,8 @@ use super::*;
 enum Kind {
     Input,
     Positive,
+    /// The positive items as F64.
+    Floats,
     Count,
     Total,
     Mean,
@@ -30,12 +32,17 @@ impl Program {
             let (kind, expr) = match (&n.op, kinds[a], self.schedule.routes[i]) {
                 (Op::Positive, Input, _) => (Positive, None),
                 (Op::Sum, Positive, _) => (Total, Some("s[1]".into())),
-                (Op::Length, Positive | Delta(_) | Square(_), _) => (Count, Some("s[0]".into())),
+                (Op::ToF64, Positive, _) => (Floats, None),
+                (Op::Length, Positive | Floats | Delta(_) | Square(_), _) => (Count, Some("s[0]".into())),
                 (Op::Binary(Binary::Div, b), Total | Scalar, _) if kinds[*b] == Count => {
                     let kind = if kinds[a] == Total { Mean } else { Scalar };
-                    (kind, Some(format!("(v{a} as f64)/(s[0] as f64)")))
+                    (kind, Some(if self.graph.ty(a) == Ty::Int {
+                        format!("ratio::quotient(v{a},s[0])")
+                    } else {
+                        format!("v{a}/(s[0] as f64)")
+                    }))
                 }
-                (Op::Binary(Binary::Sub, b), Positive, _) if kinds[*b] == Mean => (Delta(*b), None),
+                (Op::Binary(Binary::Sub, b), Floats, _) if kinds[*b] == Mean => (Delta(*b), None),
                 (Op::Binary(Binary::Mul, b), Delta(m), _) if a == *b => (Square(m), None),
                 (Op::Sum, Square(m), _) => {
                     variance = true;

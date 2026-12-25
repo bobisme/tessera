@@ -12,7 +12,7 @@ analyze(xs) ←
   μ ← mean ys
   ⟨ count: length ys
     mean: μ
-    variance: mean ((ys - μ)²)
+    variance: mean ((map(toF64, ys) - μ)²)
     distance: distance(ys)
     largest: ys → sort → reverse → take 3 ⟩
 ```

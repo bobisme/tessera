@@ -289,10 +289,6 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         call(&mut self.runtime().binding.borrow_mut())
     }
 
-    pub(super) fn warn(&self, warning: String) {
-        self.runtime().scheduler.borrow_mut().warnings.push(warning);
-    }
-
     pub(super) fn check(&self) -> Result<()> {
         if self.runtime().scheduler.borrow().cancelled() {
             return Err(task_cancelled());

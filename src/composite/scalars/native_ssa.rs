@@ -143,6 +143,9 @@ enum BinaryOp {
         narrow: bool,
         beyond: Beyond,
     },
+    /// `÷` of two whole numbers. An operand is `small` if it is at most 2^53
+    /// in size in every run.
+    Quotient { small: [bool; 2] },
 }
 
 struct Prepared<'a> {
@@ -158,14 +161,10 @@ struct Prepared<'a> {
     checks: Vec<extents::Check>,
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
-    warn: Option<Warn>,
     /// Report a refused box, and one without a row, if the step makes or reads
     /// a box.
     boxed: Option<[SiteId; 2]>,
 }
-
-/// Reports an Int that may lose precision as an F64, and where it is.
-type Warn = (FunctionId, std::sync::Arc<str>);
 
 #[derive(Clone, Copy)]
 // Select a single entry ABI. Only general values combine with a provider
@@ -706,7 +705,6 @@ impl Plan {
                     return Err(refuse(sequence::NESTED));
                 }
                 let mut join = None;
-                let mut warn = None;
                 if with_sequence {
                     let owned = |shape: &Shape| {
                         shape.has_span() || with_rows && rows::owned(shape)
@@ -758,13 +756,6 @@ impl Plan {
                             "native collection owners cannot cross an early Result exit or a fallback selection",
                         ));
                     }
-                }
-                if with_values && !joined.unused.contains(&index) && self.may_warn(index, step) {
-                    let helper = rows::Helper::WarnInexact;
-                    let helper = rows::declare(helper, &mut module, &mut contracts)?;
-                    let place = format!("line {}: ", step.line);
-                    let place = linked.map_or(place.clone(), |map| map.diagnostic(place));
-                    warn = Some((helper, place.into()));
                 }
                 let op = if joined.unused.contains(&index) {
                     Operation::Text(text::Operation::Elided)
@@ -872,7 +863,7 @@ impl Plan {
                         can_fail: function.signature.can_fail,
                     }
                 } else {
-                    self.native_step(index, step, with_text, aggregates, with_rows, warn.is_some())
+                    self.native_step(index, step, with_text, aggregates, with_rows)
                         .map_err(refuse)?
                 };
                 let checks = self
@@ -950,7 +941,6 @@ impl Plan {
                     checks,
                     failure,
                     divide_by_zero,
-                    warn,
                     boxed,
                 })
             })
@@ -1512,7 +1502,6 @@ impl Plan {
         with_text: bool,
         aggregates: bool,
         with_rows: bool,
-        warns: bool,
     ) -> Result<Operation<'a>, &'static str> {
         let source = &self.slots[step.src];
         let kind = &self.slots[index + 1];
@@ -1653,21 +1642,20 @@ impl Plan {
                     let ty = result()?;
                     let promote =
                         types.map(|operand| ty != Type::I64 && operand == Some(Type::I64));
-                    if !warns && self.may_warn(index, step) {
-                        return Err(
-                            "implicit Int to F64 conversion could issue a precision warning",
-                        );
-                    }
-                    Operation::Binary {
-                        rhs: *rhs,
-                        op: BinaryOp::Math {
+                    let op = if ty == Type::F64 && types == [Some(Type::I64); 2] {
+                        BinaryOp::Quotient {
+                            small: [step.src, *rhs].map(|slot| self.small(slot)),
+                        }
+                    } else {
+                        BinaryOp::Math {
                             op: math,
                             ty,
                             promote,
                             narrow: *kind == Kind::U8 && math != Math::Div,
                             beyond: kind.beyond(),
-                        },
-                    }
+                        }
+                    };
+                    Operation::Binary { rhs: *rhs, op }
                 }
             }
             ScalarOp::Select { arms, lazy } => {
@@ -1688,17 +1676,8 @@ impl Plan {
         })
     }
 
-    /// Whether arithmetic converts an Int to F64 that may be too large.
-    fn may_warn(&self, index: usize, step: &Step) -> bool {
-        matches!(step.op, ScalarOp::Binary(op, rhs) | ScalarOp::Elementwise(op, rhs)
-        if comparison(op).is_none()
-            && *self.slots[index + 1].cell() == Kind::Real
-            && [step.src, rhs].into_iter().any(|slot| {
-                self.slots[slot].cell().whole() && !self.exact_real_promotion(slot)
-            }))
-    }
-
-    fn exact_real_promotion(&self, slot: usize) -> bool {
+    /// Whether a whole number is at most 2^53 in size in every run.
+    fn small(&self, slot: usize) -> bool {
         exact::converts_exactly(slot, &self.steps, &self.slots)
     }
 }
@@ -1738,6 +1717,10 @@ impl Operation<'_> {
                 }),
                 None,
             ),
+            Self::Binary {
+                op: BinaryOp::Quotient { .. },
+                ..
+            } => (None, Some("division by zero")),
             Self::Binary {
                 op:
                     BinaryOp::Math {

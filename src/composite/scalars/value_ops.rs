@@ -348,17 +348,9 @@ pub(super) fn elementwise(
     b: &Scalar,
     cell: &Kind,
     volume: fn(&[usize]) -> Result<usize, String>,
-    mut warning: impl FnMut(i64),
 ) -> Result<Scalar, String> {
-    let mut warned = false;
-    let mut combine = |index: usize, a: &Scalar, b: &Scalar| {
-        op.apply(a.clone(), b.clone(), cell.clone(), |x| {
-            // One report per operation is enough.
-            if !std::mem::replace(&mut warned, true) {
-                warning(x);
-            }
-        })
-        .map_err(|e| format!("{e} at logical index {index}"))
+    let combine = |index: usize, a: &Scalar, b: &Scalar| {
+        op.apply(a.clone(), b.clone(), cell.clone()).map_err(|e| format!("{e} at logical index {index}"))
     };
     let items = match (a, b) {
         (Scalar::Seq(a), Scalar::Seq(b)) => {
@@ -418,7 +410,7 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
         .iter()
         .enumerate()
         .try_fold(start, |total, (index, item)| {
-            op.apply(total, item.clone(), cell.clone(), |_| {})
+            op.apply(total, item.clone(), cell.clone())
                 .map_err(|_| match cell {
                     Kind::U8 => u8_total(op, &format!(" at logical index {index}")),
                     _ => overflow_message(name, index),

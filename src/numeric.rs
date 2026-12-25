@@ -97,7 +97,15 @@ impl Binary {
             }
             .ok_or_else(|| arithmetic(format!("integer overflow at index {i}")))
         };
+        let whole = |v: &Value| matches!(v, Value::Int(_) | Value::Vector(_));
+        let quotient = self == Self::Div && whole(a) && whole(b);
         let real = |i| {
+            if quotient {
+                return match b.int_at(i) {
+                    0 => Err(arithmetic(format!("division by zero at index {i}"))),
+                    y => Ok(crate::ratio::quotient(a.int_at(i), y)),
+                };
+            }
             let (x, y) = (a.real_at(i), b.real_at(i));
             finite(match self {
                 Self::Add => x + y,

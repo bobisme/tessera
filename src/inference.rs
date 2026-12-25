@@ -378,6 +378,10 @@ impl State {
                     ..x
                 }
             }
+            Op::ToF64 => {
+                out.dim = x.dim;
+                out.sign = x.sign;
+            }
             Op::Positive => {
                 out = x;
                 out.ranked = None;

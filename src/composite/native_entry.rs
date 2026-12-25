@@ -685,27 +685,16 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_steps_refuse_even_in_dead_regions_and_possible_warnings_refuse() {
-        for (source, operation, reason) in [
-            (
-                "f : Int → Int\nf(n) ← if true then n else toInt(toU8(n))",
-                "toU8",
-                "outside the native scalar subset",
-            ),
-            (
-                "f : Int → F64\nf(n) ← n / 2",
-                "divide",
-                "could issue a precision warning",
-            ),
-        ] {
-            let program = Program::parse(source).unwrap();
-            let failure = program
-                .with_native_ssa(None, |_, _| panic!("refused plan reached consumer"))
-                .unwrap_err();
-            assert_eq!(failure.class, FailureClass::UnsupportedTarget);
-            assert_eq!(failure.operation.as_deref(), Some(operation));
-            assert!(failure.message.contains(reason), "{}", failure.message);
-        }
+    fn unsupported_steps_refuse_even_in_dead_regions() {
+        let source = "f : Int → Int\nf(n) ← if true then n else toInt(toU8(n))";
+        let program = Program::parse(source).unwrap();
+        let failure = program
+            .with_native_ssa(None, |_, _| panic!("refused plan reached consumer"))
+            .unwrap_err();
+        assert_eq!(failure.class, FailureClass::UnsupportedTarget);
+        assert_eq!(failure.operation.as_deref(), Some("toU8"));
+        let reason = "outside the native scalar subset";
+        assert!(failure.message.contains(reason), "{}", failure.message);
     }
 
     #[test]

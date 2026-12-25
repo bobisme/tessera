@@ -468,7 +468,7 @@
   "glyphs": [],
   "signature": "numeric → F64",
   "laws": [
-   "Convert to finite binary64 with rounding."
+   "The nearest binary64, ties to even."
   ],
   "failures": [],
   "effects": [],
@@ -609,6 +609,19 @@
   "signature": "Vec T n → Vec T n; Seq T → Seq T",
   "laws": [
    "Private std.stats primitive: its argument. A matrix is refused when the program is checked."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "floatItems",
+  "glyphs": [],
+  "signature": "Vec T n → Vec U n; Seq T → Seq U",
+  "laws": [
+   "Private std.stats primitive: an Int item becomes the nearest F64, and an F32 or F64 stays as it is."
   ],
   "failures": [],
   "effects": [],

@@ -174,7 +174,9 @@ pub(crate) fn parse_calls(
 ) -> Result<(Graph, Input), Refusal> {
     let source = &source::strip(&crate::modules::production_source(source))?;
     let Some((line, name, ty)) = signature(source) else {
-        return Ok((parser::lower(source, true, calls)?, Input::default()));
+        let graph = parser::lower(source, true, calls)?;
+        check_conversions(&graph, Input::default())?;
+        return Ok((graph, Input::default()));
     };
     let body = source.lines().skip(line).collect::<Vec<_>>().join("\n");
     let entry = body
@@ -214,6 +216,7 @@ pub(crate) fn parse_calls(
     };
     let mut graph = parser::lower(&format!("{}{body}", "\n".repeat(line)), true, calls)?;
     graph.set_source_spans(source);
+    check_conversions(&graph, input)?;
     let report = infer(&graph, input)?;
     report
         .check(&graph, result.trim())
@@ -431,6 +434,69 @@ pub(crate) fn check_module_inputs(
     Ok(())
 }
 
+/// Refuse arithmetic that would round an Int to an F64. `÷` of two integers
+/// rounds only the quotient. The scalar evaluator has the same rule in
+/// `scalars::exact` (bn-264m9).
+pub(crate) fn check_conversions(g: &Graph, input: Input) -> Result<(), String> {
+    const EXACT: i64 = 1 << 53;
+    let whole = |id: usize| matches!(g.ty(id), Ty::Int | Ty::Vector);
+    let mixed = |node: &crate::Node| match node.op {
+        Op::Binary(op, rhs) if whole(rhs) != whole(node.source) => Some((op, rhs)),
+        _ => None,
+    };
+    if g.nodes.iter().all(|node| mixed(node).is_none()) {
+        return Ok(());
+    }
+    // Without a signature there are no bounds, and other errors come later.
+    let known = infer(g, input).map(|report| report.slots).unwrap_or_default();
+    let small = |id: usize| {
+        // An array in memory has less than 2^48 items.
+        let length = id > 0 && g.nodes[id - 1].op == Op::Length;
+        let range = known.get(id).and_then(|slot| slot.range);
+        length || range.is_some_and(|(low, high)| -EXACT <= low && high <= EXACT)
+    };
+    let mut errors: Vec<String> = vec![];
+    for node in &g.nodes {
+        let Some((op, rhs)) = mixed(node) else {
+            continue;
+        };
+        let (int, other) = if whole(rhs) { (rhs, node.source) } else { (node.source, rhs) };
+        if small(int) {
+            continue;
+        }
+        let name = g.names.iter().find(|(_, _, id)| *id == int);
+        let value = match name {
+            Some((name, ..)) => name.as_str(),
+            None if int > 0 && g.nodes[int - 1].op == Op::Sum => "sum(…)",
+            None => "…",
+        };
+        let fix = match g.ty(int) {
+            Ty::Vector => format!("map(toF64, {value})"),
+            _ => format!("toF64({value})"),
+        };
+        // As the report prints it: an I64 is not an Int.
+        let kind = known.get(int).map_or("Int", Slot::whole);
+        let shown = |id| match g.ty(id) {
+            Ty::Vector => format!("Vec {kind}"),
+            Ty::Int => kind.into(),
+            Ty::Reals => "Vec F64".into(),
+            _ => "F64".into(),
+        };
+        let error = format!(
+            "line {}: {} cannot mix {} and {}, since an F64 cannot hold every whole number above 2^53, and an {kind} can be larger; write {fix}{}",
+            node.line,
+            op.operation(),
+            shown(int),
+            shown(other),
+            parser::call_note(&node.call_lines, node.line),
+        );
+        if !errors.contains(&error) {
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+}
+
 fn infer(g: &Graph, input: Input) -> Result<Report, String> {
     let mut slots = vec![Slot {
         ty: Ty::Vector,
@@ -505,7 +571,7 @@ fn infer(g: &Graph, input: Input) -> Result<Report, String> {
                 size = Some(Dim::Fixed(k));
             }
             Op::Frequencies => size = Some(Dim::Expr(format!("distinct(%{a})"))),
-            Op::KeysByCount { .. } | Op::Sort | Op::Reverse => (),
+            Op::KeysByCount { .. } | Op::Sort | Op::Reverse | Op::ToF64 => (),
             Op::Binary(op, b) => {
                 let rhs = &slots[b];
                 if let (Some(l), Some(r)) = (&size, &rhs.size)
@@ -741,7 +807,9 @@ fn spell(g: &Graph, text: &str, depth: usize) -> String {
         match rest[at + 1..digits].parse::<usize>() {
             Ok(id) => {
                 let s = slot(g, id, depth);
-                if wrap && s.contains(' ') {
+                // `map(toF64, ys)` has a space but is one operand.
+                let call = s.starts_with("map(toF64, ") && s.find(')') == Some(s.len() - 1);
+                if wrap && s.contains(' ') && !call {
                     out.push_str(&format!("({s})"));
                 } else {
                     out.push_str(&s);
@@ -939,12 +1007,12 @@ mod failure_sites_tests {
 
     #[test]
     fn helper_checks_land_on_their_calls_under_the_callers_names() {
-        let src = "mean ← sum ÷ length\nanalyze(xs) ←\n  ys ← xs → positive\n  μ ← mean ys\n  ⟨ mean: μ\n    spread: mean ((ys - μ)²) ⟩";
+        let src = "mean ← sum ÷ length\nanalyze(xs) ←\n  ys ← xs → positive\n  μ ← mean ys\n  ⟨ mean: μ\n    spread: mean ((map(toF64, ys) - μ)²) ⟩";
         let sites = super::failure_sites_at_calls(src, &|name| name.to_owned()).unwrap();
         // Nothing on the helper's own line; each call reports its own checks.
         assert!(sites.iter().all(|(line, _)| *line == 4 || *line == 6), "{sites:?}");
         assert!(sites.contains(&(4, "μ: positive(xs) > 0 (in mean)".into())), "{sites:?}");
-        assert!(sites.contains(&(6, "ys − μ: finite arithmetic".into())), "{sites:?}");
+        assert!(sites.contains(&(6, "map(toF64, ys) − μ: finite arithmetic".into())), "{sites:?}");
         assert!(sites.iter().any(|(line, s)| *line == 6 && s.ends_with("(in mean)")));
     }
 }

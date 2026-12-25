@@ -160,9 +160,7 @@ impl Folds {
                 let Some(right) = known(*rhs) else {
                     return Ok(None);
                 };
-                op.apply(left.into(), right.into(), slots[id].clone(), |_| {
-                    unreachable!("folding never implicitly converts to F64")
-                })
+                op.apply(left.into(), right.into(), slots[id].clone())
             }
             ScalarOp::Select { arms, .. } => {
                 let arm = &arms[usize::from(!Scalar::from(left).boolean())];

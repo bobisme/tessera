@@ -264,18 +264,13 @@ fn float_conversions_match() {
 #[test]
 fn int_and_real_vectors_combine() {
     let packaged = Packaged::new();
-    let source = "main(a, b) : Vec Int n × Vec F64 n → Bool ← sum(a + b) > 1.0\n";
+    let source =
+        "main(a, b) : Vec Int n × Vec F64 n → Bool ← sum(stack(map(toF64, a)) + b) > 1.0\n";
     let program = packaged.program("mixed", source);
-    packaged.compare(&program, &[("", "[[1,2],[3,4]]"), ("", "[[1],[-1]]")]);
-    // `run` rounds an Int above 2^53 and warns. Stock words the warning
-    // differently.
-    let program = Program {
-        stock: false,
-        ..packaged.program("mixed-large", source)
-    };
     let large = "[[9007199254740993,-9007199254740995],[1,2]]";
-    let found = packaged.compare(&program, &[("", large)]);
-    assert!(text(&found[0].stderr).contains("Int 9007199254740993 may lose precision"));
+    let cases = [("", large), ("", "[[1,2],[3,4]]"), ("", "[[1],[-1]]")];
+    let found = packaged.compare(&program, &cases);
+    assert_eq!(text(&found[0].stderr), "");
 }
 
 /// Records and tuples inside the result, at any depth and with any value more

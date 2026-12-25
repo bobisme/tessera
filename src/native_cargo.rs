@@ -345,7 +345,7 @@ fn main() {
         Commit::Applied { revision: expected_revision + 1 },
     );
     if expected_revision == 0 {
-        assert!(warnings.iter().any(|warning| warning.contains("above 2^53")));
+        assert!(warnings.iter().any(|warning| warning.contains("unused Result")));
     } else {
         assert!(warnings.is_empty(), "prefix warning replayed: {warnings:?}");
     }

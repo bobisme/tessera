@@ -240,7 +240,7 @@ pub(super) type Undo = Vec<(usize, Kind)>;
 
 /// The place of a value inside the one that a step reads it from.
 #[derive(Clone, Copy)]
-enum Part {
+pub(super) enum Part {
     Field(usize),
     Some,
     Ok,
@@ -366,7 +366,7 @@ impl Program<'_> {
     }
 
     /// The value that the one at `id` is a part of.
-    fn projection(&self, id: usize, slots: &[Kind]) -> Option<(usize, Part)> {
+    pub(super) fn projection(&self, id: usize, slots: &[Kind]) -> Option<(usize, Part)> {
         let step = self.step(id)?;
         let part = match &step.op {
             ScalarOp::Field(name) | ScalarOp::MatchProject(Projection::Field(name)) => {
@@ -390,7 +390,7 @@ impl Program<'_> {
     }
 
     /// Every value that can be at this place of one that is built in place.
-    fn built(&self, id: usize, part: Part, slots: &[Kind]) -> Option<Vec<usize>> {
+    pub(super) fn built(&self, id: usize, part: Part, slots: &[Kind]) -> Option<Vec<usize>> {
         let step = self.step(id)?;
         let each = |ids: Vec<usize>| {
             let found = ids.into_iter().map(|id| self.built(id, part, slots));
@@ -402,6 +402,19 @@ impl Program<'_> {
         };
         match (&step.op, part) {
             (ScalarOp::Collection(items), Part::Item) => Some(items.to_vec()),
+            (ScalarOp::Map { body, .. }, Part::Item) => Some(vec![body.result]),
+            (
+                ScalarOp::Text(
+                    TextOp::Slice
+                    | TextOp::Filter
+                    | TextOp::Sort
+                    | TextOp::SortBy
+                    | TextOp::Reverse
+                    | TextOp::Distinct,
+                    _,
+                ),
+                Part::Item,
+            ) => self.built(step.src, part, slots),
             (ScalarOp::Product(Layout::Tuple(items), _), Part::Field(n)) => leaf(items.get(n)?),
             (ScalarOp::Product(Layout::Record(fields), _), Part::Field(n)) => {
                 leaf(&fields.get(n)?.1)

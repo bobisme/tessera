@@ -1,7 +1,8 @@
 use std.time (sleep, nanoseconds, milliseconds)
 
 main(request, settings) : Int × ⟨amount: Int ∥ delay: Int ∥ sample: F64⟩ → Result ⟨value: Int ∥ first: Unit ∥ sample: F64⟩ String ←
-  rounding ← request + 0.5
+  rounding ← toF64(request) + 0.5
+  unused ← Ok(request)
   debt ← (if rounding > 0.0 then Ok(settings.amount) else Err("rejected"))?
   waitOne ← sleep(nanoseconds(settings.delay))
   total ← debt + 2

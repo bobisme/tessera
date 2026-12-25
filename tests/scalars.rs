@@ -93,7 +93,7 @@ fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
 fn scalar_boundaries_agree_in_interpreter_and_generated_cpu() {
     let source = "
 f(b, i, r, s, flag, u) : U8 × Int × F64 × F32 × Bool × Unit → ⟨wide: Int ∥ narrow: U8 ∥ quotient: Int ∥ real: F64 ∥ single: F32 ∥ flag: Bool ∥ nothing: Unit⟩ ←
-  ⟨wide: toInt(b) + 1 ∥ narrow: toU8(i) ∥ quotient: quotient(-7, i) ∥ real: i / r ∥ single: s + 1.0 ∥ flag: not(flag) ∥ nothing: u⟩";
+  ⟨wide: toInt(b) + 1 ∥ narrow: toU8(i) ∥ quotient: quotient(-7, i) ∥ real: toF64(i) / r ∥ single: s + 1.0 ∥ flag: not(flag) ∥ nothing: u⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
     let program = parse_typed(source).unwrap();
@@ -174,18 +174,21 @@ f(b, i, r, s, flag, u) : U8 × Int × F64 × F32 × Bool × Unit → ⟨wide: In
 #[test]
 fn signed_minimum_and_real_conversion_boundaries() {
     let source = "
-f(i, r) : Int × F64 → ⟨integral: Int ∥ mixed: F64 ∥ minimum: Int ∥ unsignedZero: Bool⟩ ← ⟨integral: toInt(r) ∥ mixed: i + r ∥ minimum: -9223372036854775808 ∥ unsignedZero: 0.0 = -0.0⟩";
+f(i, r) : Int × F64 → ⟨integral: Int ∥ mixed: F64 ∥ minimum: Int ∥ unsignedZero: Bool⟩ ← ⟨integral: toInt(r) ∥ mixed: toF64(i) + r ∥ minimum: -9223372036854775808 ∥ unsignedZero: 0.0 = -0.0⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
     let program = parse_typed(source).unwrap();
-    for (input, warns) in [
-        ("9007199254740992 -9223372036854775808", false),
-        ("9007199254740993 0", true),
-        ("-9007199254740993 0", true),
-        ("-9223372036854775808 0", true),
+    // A written conversion rounds to the nearest F64, ties to even.
+    for (input, mixed) in [
+        ("9007199254740992 -9223372036854775808", "-9214364837600035000"),
+        ("9007199254740993 0", "9007199254740992"),
+        ("9007199254740995 0", "9007199254740996"),
+        ("-9007199254740993 0", "-9007199254740992"),
+        ("-9223372036854775808 0", "-9223372036854776000"),
     ] {
         let (output, warnings) = program.run_scalars(input, false).unwrap();
-        assert_eq!(!warnings.is_empty(), warns, "{input}");
+        assert!(warnings.is_empty(), "{input}");
+        assert!(output.contains(&format!("mixed: {mixed}, ")), "{output}");
         assert!(output.contains("minimum: -9223372036854775808, unsignedZero: true"));
         for out in [
             run(tessera().arg("run").arg(&file), input),
@@ -193,12 +196,7 @@ f(i, r) : Int × F64 → ⟨integral: Int ∥ mixed: F64 ∥ minimum: Int ∥ un
         ] {
             assert!(out.status.success(), "{}", text(&out.stderr));
             assert_eq!(text(&out.stdout), output);
-            assert_eq!(
-                text(&out.stderr).contains("above 2^53"),
-                warns,
-                "{}",
-                text(&out.stderr)
-            );
+            assert_eq!(text(&out.stderr), "");
         }
     }
     for input in ["0 9223372036854775808", "0 -9223372036854777856", "0 0.25"] {
@@ -377,21 +375,20 @@ inc(x) ← x + 1
 f(n, b) : Int × Bool → ⟨logic: Bool ∥ chain: Bool ∥ once: Bool ∥ shared: Int⟩ ←
   ⟨logic: b or false and quotient(n, 0) = 1
     ∥ chain: 1 < n <= 9007199254740993 != quotient(n, n)
-    ∥ once: 0.0 < n + 0.0 ≤ 1.0e17 ≠ 0.0
+    ∥ once: 0.0 < toF64(n) ≤ 1.0e17 ≠ 0.0
     ∥ shared: if b then 2 × inc(n) else (if n < 0 then 0 else inc(n))⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
-    for (input, logic, chain, once, shared, warning_count) in [
-        ("0 false", false, false, false, 1, 0),
-        ("2 true", true, true, true, 6, 0),
-        ("2 false", false, true, true, 3, 0),
+    for (input, logic, chain, once, shared) in [
+        ("0 false", false, false, false, 1),
+        ("2 true", true, true, true, 6),
+        ("2 false", false, true, true, 3),
         (
             "9007199254740993 true",
             true,
             true,
             true,
             18014398509481988_i64,
-            1,
         ),
         (
             "9007199254740994 false",
@@ -399,7 +396,6 @@ f(n, b) : Int × Bool → ⟨logic: Bool ∥ chain: Bool ∥ once: Bool ∥ shar
             false,
             true,
             9007199254740995,
-            1,
         ),
     ] {
         for out in [
@@ -411,10 +407,7 @@ f(n, b) : Int × Bool → ⟨logic: Bool ∥ chain: Bool ∥ once: Bool ∥ shar
                 text(&out.stdout),
                 format!("⟨logic: {logic}, chain: {chain}, once: {once}, shared: {shared}⟩")
             );
-            assert_eq!(
-                text(&out.stderr).matches("above 2^53").count(),
-                warning_count
-            );
+            assert_eq!(text(&out.stderr), "");
         }
     }
     let dir = tempfile::tempdir().unwrap();

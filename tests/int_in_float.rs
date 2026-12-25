@@ -11,10 +11,7 @@
 mod packaged;
 
 use packaged::{Packaged, Program, call, each, text};
-use std::{
-    path::Path,
-    process::{Command, Output},
-};
+use std::{path::Path, process::Command};
 
 fn vector(ty: &str, body: &str) -> String {
     format!("main(x) : Vec {ty} n → Vec {ty} n ← {body}\n")
@@ -78,110 +75,59 @@ fn constants_are_exact() {
     });
 }
 
-/// Items, and one number that can be above 2^53, are converted like constants,
-/// and the first that may lose precision is reported.
+/// `÷` of two constants rounds only the quotient, as `÷` of other Ints does.
 #[test]
-fn other_ints_are_converted_with_one_warning() {
-    const BIG: i64 = (1 << 53) + 1;
+fn a_quotient_of_constants_is_rounded_once() {
     let packaged = Packaged::new();
-    let length = "x * (length(x) * 9007199254740993 - 18014398509481985)";
-    let large = length.replace(" - 18014398509481985", "");
-    let operations = "main(ns, xs, n, x) : Seq Int × Seq F64 × Int × F64 → (Seq F64, Seq F64, Seq F64, Seq F64) ←
-  (ns - x, x * ns, xs + n, n ÷ xs)
-";
-    let pairs =
-        "main(a, b, c, xs) : Seq Int × Seq Int × Vec Int _ × Seq F64 → (Seq F64, Seq F64, F64) ←
-  (a ÷ b, xs - a, sum(c * 0.5))
-";
-    let loops = "use std.stats as stats
-use std.io (printOrFail as print)
-main(all) : Seq (Seq Int) → Seq F64 ←
-  _ ← print(\"first\")
-  map(xs ↦ stats.stddev(xs) + sum(xs - 0.5), all)
-";
-    let cases = [
+    let quotient = "9007199254740993 ÷ 3";
+    for (name, body) in [
+        ("quotient", format!("x * ({quotient})")),
+        ("array-quotient", format!("abs(x) * ({quotient})")),
+    ] {
+        let program = packaged.program(name, &vector("F64", &body));
+        let found = packaged.compare(&program, &[("", "[[1,2]]")]);
+        let expected = "⟨result: [3002399751580331, 6004799503160662]⟩";
+        assert_eq!(text(&found[0].stdout).trim(), expected, "{name}");
+    }
+}
+
+/// Every command refuses an Int that an F64 may not hold.
+#[test]
+fn an_int_that_could_be_rounded_is_refused() {
+    let packaged = Packaged::new();
+    for (name, body, message) in [
         (
-            "length",
-            vector("F64", length),
-            vec!["[[1.5,2]]".into(), "[[0,1,2]]".into()],
-            1,
+            "literal",
+            "x * 9007199254740993",
+            "no F64 is exactly 9007199254740993; write toF64(9007199254740993) for the nearest one",
+        ),
+        ("length", "x * (length(x) * 1000000)", "write toF64(…)"),
+        (
+            "array-only",
+            "abs(x) + 9007199254740993",
+            "write toF64(9007199254740993)",
         ),
         (
-            "large",
-            vector("F64", &large),
-            vec!["[[]]".into(), "[[1.5,2]]".into()],
-            1,
+            "array-only-length",
+            "abs(x) + length(x) * 1000000",
+            "write toF64(…)",
         ),
-        (
-            "overflow",
-            vector(
-                "F64",
-                &large.replace("9007199254740993", "9223372036854775807"),
-            ),
-            vec!["[[]]".into(), "[[1]]".into(), "[[1,2]]".into()],
-            1,
-        ),
-        (
-            "operations",
-            operations.into(),
-            vec![
-                "[[9007199254740992,-9007199254740992],[1.5,2],9007199254740992,0.5]".into(),
-                format!("[[1,{BIG},-{BIG}],[1.5,2],{BIG},0.5]"),
-                format!("[[],[],{BIG},0.5]"),
-                format!("[[{BIG}],[0.0],1,0.5]"),
-                format!("[[{BIG}],[1e308],{BIG},1e308]"),
-                "[[1],[2],3,0.0]".into(),
-            ],
-            4,
-        ),
-        (
-            "pairs",
-            pairs.into(),
-            vec![
-                "[[1,2],[4,5],[7],[0.5,1]]".into(),
-                format!("[[{BIG},1],[1,-{BIG}],[2,{BIG}],[1,2]]"),
-                format!("[[1,{BIG}],[-{BIG},{BIG}],[],[1,2]]"),
-                format!("[[{BIG}],[0],[1],[1]]"),
-                "[[1,2],[1],[1],[1,2]]".into(),
-                "[[9223372036854775807],[-9223372036854775808],[1],[1]]".into(),
-            ],
-            3,
-        ),
-        (
-            "loops",
-            loops.into(),
-            vec![
-                "[[[1,2,5],[3]]]".into(),
-                format!("[[[1,2],[{BIG},{BIG}],[-{BIG}]]]"),
-                "[[[1],[]]]".into(),
-            ],
-            9,
-        ),
-    ];
-    each(&cases, |(name, source, inputs, most)| {
-        let effects = *name == "loops";
-        let program = Program {
-            effects,
-            // Stock names no file in a warning, and another line.
-            stock: false,
-            ..packaged.program(name, source)
-        };
-        let inputs: Vec<_> = inputs
-            .iter()
-            .map(|input: &String| ("", input.as_str()))
-            .collect();
-        let warnings = |output: &Output| text(&output.stderr).matches("may lose precision").count();
-        let found: Vec<_> = packaged
-            .compare(&program, &inputs)
-            .iter()
-            .map(warnings)
-            .collect();
-        assert_eq!(found[0], 0, "{name}: {found:?}");
-        assert!(
-            found.iter().any(|&count| 0 < count && count <= *most),
-            "{name}: {found:?}"
-        );
-    });
+    ] {
+        let program = packaged.program(name, &vector("F64", body));
+        let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        let ran = call(run.arg("run").arg(&program.source).arg("-"), "[[1.5,2]]");
+        for output in [ran]
+            .into_iter()
+            .chain(["rust", "cranelift"].map(|backend| packaged.build(&program, backend).0))
+        {
+            assert!(!output.status.success(), "{output:?}");
+            let error = text(&output.stderr);
+            assert!(
+                error.contains("line 1: ") && error.contains(message),
+                "{name}: {error}"
+            );
+        }
+    }
 }
 
 /// No evaluator can run these, so every command refuses them.
@@ -216,7 +162,6 @@ fn a_helper_follows_the_same_rule() {
         run.arg("run").arg(&program.source).arg("-");
         call(&mut run, "[[1.5,2],\"s\"]")
     };
-    let length = "(length(x) * 9007199254740993 - 18014398509481985)";
     for (name, ty, body, expected) in [
         (
             "constant",
@@ -224,15 +169,8 @@ fn a_helper_follows_the_same_rule() {
             "x * (9007199254740993 - 9007199254740992)",
             "(3.5, \"s\")",
         ),
-        ("length", "F64", &format!("x * {length}"), "(3.5, \"s\")"),
+        ("length", "F64", "x * (length(x) - 1)", "(3.5, \"s\")"),
         ("single", "F32", "x * (4 * length(x) + 4)", "(42, \"s\")"),
-        // Only arrays have `abs`, so this is still wrong (bn-2ngs9).
-        (
-            "array-only",
-            "F64",
-            &format!("abs(x) * {length}"),
-            "(0, \"s\")",
-        ),
     ] {
         let found = run(&program(name, ty, body));
         let expected = format!("⟨result: {expected}⟩");
@@ -244,11 +182,6 @@ fn a_helper_follows_the_same_rule() {
         assert!(!found.status.success(), "{name}");
         let message = text(&found.stderr);
         assert!(message.contains("integer overflow"), "{name}: {message}");
-        // No command accepts the F32 program. The other fails when it runs.
-        if ty == "F32" {
-            assert!(!packaged.build(&program, "cranelift").0.status.success());
-        } else {
-            packaged.compare(&program, &[("", "[[1.5,2],\"s\"]")]);
-        }
+        assert!(!packaged.build(&program, "cranelift").0.status.success());
     }
 }

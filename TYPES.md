@@ -184,11 +184,24 @@ and non-finite floating results fail. Arithmetic on `F32` stays in `F32`;
 mixing it with a typed `Int` or `F64` requires an explicit conversion. An
 unbound literal can take its `F32` type from the other operand or the result
 annotation, and `length(xs)` can take it from the other operand, so
-`sum(xs) ÷ length(xs)` works for `F32`. `Int` mixed with `F64` converts to binary64 and warns when the
-implicitly converted integer's magnitude exceeds 2⁵³.
-In `F64` and `F32` array programs, arithmetic on integer literals is exact and
-checked too, but arithmetic with `length` can be rounded without a warning when
-an intermediate integer exceeds 2⁵³ in `F64` or 2²⁴ in `F32`.
+`sum(xs) ÷ length(xs)` works for `F32`.
+
+An `F64` holds every whole number up to 2⁵³, but not all above. So `+`, `-`, `×`
+and `÷` between an `Int`, `I64` or `U8` and an `F64` need a conversion, unless
+the number cannot be rounded:
+
+| Converts by itself | Needs `toF64` |
+|---|---|
+| `x × 3`, `x ÷ length(xs)`, `x + (length(xs) - 1)` | `x × n` with `n: Int` → `x × toF64(n)` |
+| `x × n` with `n: Int[0..100]` or `n: U8` | `xs - mean(xs)` with `xs: Seq Int` → `map(toF64, xs) - mean(xs)` |
+| `x × i` with `i` from `0..<length(xs)` or `seq.enumerate` | `x - math.floor(x)` → `x - toF64(math.floor(x))` |
+
+`toF64` gives the nearest `F64`, and of two equally near ones the even one.
+`÷` between whole numbers needs no conversion: it gives the `F64` nearest to the
+exact quotient, so `sum(xs) ÷ length(xs)` is rounded only once.
+
+In `F32` array programs, arithmetic with `length` can be rounded without a
+warning when an intermediate integer exceeds 2²⁴.
 
 For entries using only executable native scalar types, `plan --rust` exports a standalone Rust kernel with
 `kernel(&str)` and `kernel_with_warnings(&str)` taking the same textual
@@ -303,7 +316,8 @@ formats are unchanged. Text is not available in generated kernels.
 ### Arithmetic on sequences
 
 `sum` and `product` accept a `Seq` of numbers, so a parsed column can be summed
-directly. So do `mean`, `variance` and `stddev` from `std.stats`. They follow the
+directly. So do `mean`, `variance` and `stddev` from `std.stats`, which convert
+`Int` items to the nearest `F64` where they need to. They follow the
 rules for a `Vec`: items are combined in order, `sum` of an empty sequence is 0,
 and overflow fails with the item's index. They refuse a matrix, whose `length`
 counts rows.

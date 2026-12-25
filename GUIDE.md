@@ -1066,7 +1066,7 @@ pair(values) ← values → take 2 → product
 
 Integer vector stages: `frequencies` (follow with `keysByCount(asc)` or `keysByCount(desc)`), `take N`, `product`, `reverse`, `sort`, `positive` (keep values > 0). `sum` and `length` also accept real vectors. The graph checks stage types before reading input. Length checks happen at runtime: `take` requires at least N elements. Input is numeric, so `01` and `1` are the same key.
 
-Arithmetic supports `+`, `-`, `×` (`*`), `÷` (`/`) and postfix `²`. Multiplication and division bind before addition and subtraction; pipelines come last. Scalars broadcast, but two vectors must have equal lengths. Integers use checked i64 arithmetic. Division and mixed operations use f64, so large integers can lose precision. Division by zero and nonfinite results fail. Empty sums and products are 0 and 1; mean on an empty input fails at division.
+Arithmetic supports `+`, `-`, `×` (`*`), `÷` (`/`) and postfix `²`. Multiplication and division bind before addition and subtraction; pipelines come last. Scalars broadcast, but two vectors must have equal lengths. Integers use checked i64 arithmetic. Division gives the f64 nearest to the exact quotient. An integer beside an f64 needs a conversion, `toF64(n)` or `map(toF64, xs)`, because an f64 cannot hold every whole number above 2^53. Lengths and small literals convert by themselves. Division by zero and nonfinite results fail. Empty sums and products are 0 and 1; mean on an empty input fails at division.
 
 ## Functions and shared values
 
@@ -1075,7 +1075,7 @@ mean ← sum ÷ length
 
 variance(xs) ←
   μ ← mean xs
-  mean ((xs - μ)²)
+  mean ((map(toF64, xs) - μ)²)
 
 stats ← ⟨mean: mean ∥ variance: variance⟩
 ```
@@ -1946,7 +1946,7 @@ the worker with only the declared Linux loader and libraries, run
 requires input nonempty
 variance(xs) ←
   μ ← sum xs ÷ length xs   # shared by the squared deviations
-  sum ((xs - μ)²) ÷ length xs
+  sum ((map(toF64, xs) - μ)²) ÷ length xs
 ```
 
 `#` starts a comment that runs to the end of the line, in programs and specifications alike. A `#` inside a string, rune or `"""` block is part of the literal. A line beginning with `##` in column one documents the next top-level declaration, and `tessera lsp` shows that text when you hover over the declaration or a use of it. The declaration can be a one-line definition, a module definition such as `pub f(xs)` with a hanging signature, `spec` and `←`, an import, a type, a test or a property. Plain comment lines and header contract clauses may sit between the documentation and its declaration. A blank line, an indented `##` or anything else is an error. Line numbers in messages count comment lines, so they match the file you wrote. Commands that print source, such as `synth --source`, print it without comments.

@@ -29,7 +29,7 @@ impl Unary {
     /// 64 bits, also when an Int does not (diff 5 of bn-1rkna).
     pub(super) fn apply_as(self, value: Scalar, result: &Kind) -> Result<Scalar, String> {
         match (self, result) {
-            (Self::Neg, Kind::I64) => Binary::Sub.apply(Scalar::int(0), value, Kind::I64, |_| {}),
+            (Self::Neg, Kind::I64) => Binary::Sub.apply(Scalar::int(0), value, Kind::I64),
             _ => self.apply(value),
         }
     }
@@ -60,7 +60,7 @@ mod tests {
         for a in numbers {
             for b in numbers {
                 let apply = |op: Binary, kind: &Kind| {
-                    op.apply(Scalar::int(a), Scalar::int(b), kind.clone(), |_| {})
+                    op.apply(Scalar::int(a), Scalar::int(b), kind.clone())
                 };
                 for op in [Equal, Unequal, Less, LessEqual, Greater, GreaterEqual] {
                     assert_eq!(

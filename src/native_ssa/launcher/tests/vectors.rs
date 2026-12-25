@@ -58,7 +58,7 @@ fn emitted_vector_layouts_match_the_interpreter() {
         ("scan.tes", "main(x) ← x → scanSum\n"),
         (
             "reals.tes",
-            "main(x) ←\n  m ← sum x ÷ length x\n  ⟨m: m ∥ d: x - m ∥ e: sum ((x - m)²) ∥ q: x ÷ (x → reverse)⟩\n",
+            "main(x) ←\n  m ← sum x ÷ length x\n  y ← map(toF64, x)\n  ⟨m: m ∥ d: y - m ∥ e: sum ((y - m)²) ∥ q: x ÷ (x → reverse) ∥ t: toF64(sum x) + m⟩\n",
         ),
         ("pairs.tes", "main(x) ← ∑i,j (x[i] - x[j])² × x[i]\n"),
         ("size.tes", "main(x) ← (x → abs → product) + ∑i x[i]²\n"),

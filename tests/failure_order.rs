@@ -343,7 +343,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
     let min = "0 -9223372036854775808";
     let max = "1 9223372036854775807";
     let pairs = "spread(v) ← ∑i,j ((v[i] - v[j]) × v[i] + v[j])\nf(x) ← ⟨a: spread(x → abs) ∥ b: spread(x)⟩\n";
-    let reals = "f(x) ←\n  y ← x ÷ (x ÷ x)\n  sum ((((((y²)²)²)²)²) × y)\n";
+    let reals = "f(x) ←\n  y ← map(toF64, x) ÷ (x ÷ x)\n  sum ((((((y²)²)²)²)²) × y)\n";
     let nested = "f(x) ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n";
     let rank = "pub main(x)\n  spec\n    requires length x ≥ 0\n  ← x → selectRank(1/2, lower)\n";
     let cases: &[(&str, &[(&str, &str, &str)])] = &[
@@ -410,7 +410,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             &[(
                 huge,
                 "non-finite result",
-                "line 3: non-finite F64 result (from %8)",
+                "line 3: non-finite F64 result (from %9)",
             )],
         ),
         (

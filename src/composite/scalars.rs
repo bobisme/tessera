@@ -1931,6 +1931,8 @@ pub(crate) struct Refused {
     pub message: String,
     /// The lengths of a call may differ, which no other evaluator can say.
     pub lengths: bool,
+    /// An Int could be rounded, which this evaluator says with its name.
+    pub rounds: bool,
     /// Helpers to compile once and call, if expanding them made the program
     /// too large.
     pub call: Vec<String>,
@@ -1950,6 +1952,7 @@ impl From<String> for Refused {
         Self {
             message,
             lengths: false,
+            rounds: false,
             call: vec![],
         }
     }
@@ -3042,6 +3045,15 @@ impl Plan {
                         }
                     }
                 }
+                // `floatItems` divides by one, which only converts whole numbers.
+                if let ScalarOp::Binary(Binary::Div, rhs) = *op
+                    && let Some(ScalarOp::Constant(one, _)) =
+                        rhs.checked_sub(1).map(|at| &previous[at].op)
+                    && *one == Scalar::int(1)
+                    && matches!(slots[src].cell(), Kind::Real | Kind::F32)
+                {
+                    *op = ScalarOp::Ascribe(slots[src].to_string(), None);
+                }
                 let pair = match op {
                     ScalarOp::Binary(op, rhs)
                         if !matches!(op, Binary::Quotient | Binary::QuotientResult) =>
@@ -3291,6 +3303,25 @@ impl Plan {
             return Err(error.into());
         }
         polymorphism::check(calls, &slots)?;
+        let is_range = |name: &str| linked.helpers.get(name).is_some_and(symbolic::Helper::range);
+        exact::check(
+            exact::Facts {
+                program: sized::Program {
+                    steps: &steps,
+                    readers: &readers,
+                    hints: &hints,
+                    names: &linked.names,
+                    calls: &symbolic_calls,
+                },
+                slots: &slots,
+                ranges: &exact::ranges(&regions, &steps, is_range),
+            },
+            &|id| slot_text(&graph, &steps, &linked.helpers, id),
+        )
+        .map_err(|message| Refused {
+            rounds: true,
+            ..message.into()
+        })?;
         for part in dropped {
             if !matches!(slots[part.slot], Kind::Unit | Kind::Bottom) {
                 return Err(crate::parser::unused_value(part.line).into());
@@ -4070,7 +4101,6 @@ impl Plan {
                 self.arithmetic_value(values, step.src, i),
                 self.arithmetic_value(values, *rhs, i),
                 self.slots[i + 1].clone(),
-                |x| run.warnings.push(runtime::warn(step.line, x)),
             ),
             ScalarOp::Elementwise(op, rhs) => value_ops::elementwise(
                 *op,
@@ -4078,7 +4108,6 @@ impl Plan {
                 &self.arithmetic_value(values, *rhs, i),
                 self.slots[i + 1].cell(),
                 super::arrays::checked_volume,
-                |x| run.warnings.push(runtime::warn(step.line, x)),
             ),
             ScalarOp::Text(TextOp::Filter, [Some(mask), None])
                 if self.data_optimizations(run)
@@ -5414,8 +5443,6 @@ impl Plan {
         src: usize,
         rhs: usize,
         kind: &Kind,
-        warn: &str,
-        line: usize,
     ) -> (String, bool) {
         let number = match (&self.slots[src], &self.slots[rhs]) {
             (a, b) if a.whole() && b.whole() => Some("int"),
@@ -5475,7 +5502,7 @@ impl Plan {
             ),
             _ => (
                 format!(
-                    "Binary::{op:?}.apply({}, {}, {}, |x| {warn}(warn({line}, x)))",
+                    "Binary::{op:?}.apply({}, {}, {})",
                     length(src).unwrap_or_else(|| self.rust_value(src)),
                     length(rhs).unwrap_or_else(|| self.rust_value(rhs)),
                     kind.rust()
@@ -5619,19 +5646,17 @@ impl Plan {
                 ScalarOp::Binary(op, rhs) if op.is_order() && matches!(kind, Kind::Dense(..)) =>
                     write!(code, "value_ops::mask(&v{src}, &v{rhs}, |a, b| Binary::{op:?}.test_order(a.order(b)), dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?}, e))?").unwrap(),
                 ScalarOp::Binary(op, rhs) => {
-                    let warn = if structured { "host.warn" } else { "warnings.push" };
-                    let (expr, fallible) = self.rust_binary(*op, src, *rhs, kind, warn, line);
+                    let (expr, fallible) = self.rust_binary(*op, src, *rhs, kind);
                     code.push_str(&expr);
                     if fallible {
                         write!(code, ".map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?").unwrap();
                     }
                 }
                 ScalarOp::Elementwise(op, rhs) => {
-                    let warn = if structured { "host.warn" } else { "warnings.push" };
                     let [a, b] = [src, *rhs]
                         .map(|id| self.rust_length(id, kind).unwrap_or_else(|| format!("v{id}")));
                     write!(
-                        code, "value_ops::elementwise(Binary::{op:?}, &{a}, &{b}, &{}, dense_volume, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.cell().rust()
+                        code, "value_ops::elementwise(Binary::{op:?}, &{a}, &{b}, &{}, dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.cell().rust()
                     ).unwrap();
                 }
                 ScalarOp::Product(layout, _) => {
@@ -6068,13 +6093,15 @@ Ok(started.elapsed().as_nanos() as u64)
         let site = sites.site("input", self.signature.clone(), None);
         writeln!(
             code,
-            "const INPUT_SITE: Site = {site};\nmod integer {{\n{}}}\nmod table_storage {{",
+            "const INPUT_SITE: Site = {site};\nmod integer {{\n{}}}",
             include_str!("scalars/integer_word.rs")
         )
         .unwrap();
+        artifact.ratio();
         artifact.include(
             "scalar_values",
             &[
+                "mod table_storage {\n",
                 include_str!("scalars/table_storage.rs"),
                 "\n}\nmod items {\n",
                 include_str!("scalars/items.rs"),

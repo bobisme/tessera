@@ -90,6 +90,10 @@ impl<'a> NativeArray<'a> {
             }
             Op::Sign => (Vector::Sign, same),
             Op::Reverse => (Vector::Reverse, same),
+            Op::ToF64 => (
+                Vector::ToF64,
+                if ranks[source] == 0 { vec![] } else { same },
+            ),
             Op::Product => {
                 plain(self.beyond_says(index, "product overflow (i64)"));
                 (Vector::Product, vec![])
@@ -211,7 +215,16 @@ impl<'a> NativeArray<'a> {
                     [_, true] => vec![Extent::Axis(right, 0)],
                     _ => vec![],
                 };
-                (Vector::Real(math, [source, right]), shape)
+                let small = |slot: usize| {
+                    let slot = slot.checked_sub(1);
+                    slot.is_some_and(|at| graph.nodes[at].op == Op::Length)
+                };
+                let kernel = if [source, right].iter().any(|&slot| real(graph.ty(slot))) {
+                    Vector::Real(math, [source, right])
+                } else {
+                    Vector::Quotient([source, right], [source, right].map(small))
+                };
+                (kernel, shape)
             }
             _ => return Err(self.refuse(index, "outside the native vector subset")),
         };

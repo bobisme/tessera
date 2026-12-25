@@ -87,6 +87,7 @@ fn original(op: &Op, src: usize) -> Instruction {
         Op::SelectRank(r) => Opaque(r.tag(), src, src),
         Op::Sum => Opaque(2, src, src),
         Op::Length => Opaque(3, src, src),
+        Op::ToF64 => Opaque(9, src, src),
         Op::Binary(op, rhs) => {
             let tag = match op {
                 Binary::Add => 4,

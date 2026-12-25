@@ -356,8 +356,7 @@ impl<'a> Context<'a> {
             if let Some(effect) = step.op.effect() {
                 return Err(Reason::Effect(effect));
             }
-            // A pure host step still needs the invocation, and a warning names
-            // the line of its step.
+            // A pure host step still needs the invocation.
             let prepared = &self.steps[index];
             if matches!(
                 prepared.op,
@@ -365,8 +364,7 @@ impl<'a> Context<'a> {
                     | Operation::Task(_)
                     | Operation::Argument(_)
                     | Operation::Call { .. }
-            ) || prepared.warn.is_some()
-                || prepared.meter.is_some()
+            ) || prepared.meter.is_some()
             {
                 return Err(Reason::Step(step.op.name()));
             }

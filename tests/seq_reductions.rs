@@ -278,10 +278,18 @@ fn arrays_of_int_and_real_combine() {
         (
             "Vec Int 3 × Vec F64 2 × String → Vec F64 3",
             "[[1, 2, 3], [0.5, 1], \"s\"]",
-            "main.tes:line 1: add cannot combine Vec Int 3 and Vec F64 2",
+            "main.tes:line 1: expected result: Vec F64 3, inferred result: Vec F64 2",
         ),
     ] {
-        let source = format!("main(x, y, s) : {types} ← x + y\n");
+        let items = if types.starts_with("Matrix") {
+            "map(i ↦ map(toF64, x[i]), 0..<length(x))"
+        } else {
+            "map(toF64, x)"
+        };
+        let source = format!("main(x, y, s) : {types} ← stack({items}) + y\n");
         assert_eq!(run(&source, input), expected, "{types}");
+        // The message names this conversion.
+        let mixed = run(&source.replace(&format!("stack({items})"), "x"), input);
+        assert!(mixed.contains("cannot") && !mixed.contains("result"), "{mixed}");
     }
 }

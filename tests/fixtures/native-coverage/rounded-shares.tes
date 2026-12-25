@@ -1,0 +1,2 @@
+## The same in a report on one integer vector.
+shares(xs) ← ⟨mean: sum xs ÷ length xs ∥ share: xs ÷ sum xs ∥ total: toF64(sum xs)⟩

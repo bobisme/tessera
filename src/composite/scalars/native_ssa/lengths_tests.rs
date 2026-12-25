@@ -197,7 +197,7 @@ fn fixed_lengths_are_not_compared() {
 #[test]
 fn broadcasting_keeps_only_a_length_that_it_can_not_stretch() {
     let source = "main(a, b, c, one) : Vec Int n × Vec Int n × Vec Int m × Vec Int 1 → Bool ←
-  sum(a + b) + sum(a - c) + sum(c × a) + sum(one ÷ b) + sum(c + one) + sum(2 - a) > 3
+  toF64(sum(a + b) + sum(a - c) + sum(c × a)) + sum(one ÷ b) + toF64(sum(c + one) + sum(2 - a)) > 3
 ";
     let dir = tempfile::tempdir().unwrap();
     let linked = link(dir.path(), source);

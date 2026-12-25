@@ -202,7 +202,7 @@ fn typed_reports_return_the_declared_shape() {
         (
             "F64",
             "population-variance-of",
-            "sum ((xs - m0)²) ÷ length xs",
+            "sum ((map(toF64, xs) - m0)²) ÷ length xs",
         ),
         (
             "⟨result: F64⟩",

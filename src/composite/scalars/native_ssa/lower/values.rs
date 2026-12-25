@@ -302,8 +302,7 @@ impl<'a> Lowering<'a> {
             }
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
             &Operation::Elementwise(spec) => {
-                let warn = self.steps[index].warn.as_ref();
-                self.elementwise(builder, block, spec, warn, metadata)
+                self.elementwise(builder, block, spec, metadata)
             }
             Operation::Order(spec) => self.order(builder, block, source, spec, metadata),
             Operation::Mask(spec) => self.mask(builder, block, spec, metadata),

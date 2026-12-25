@@ -129,6 +129,7 @@ fn cacheable(node: &Node) -> bool {
             | Op::Sum
             | Op::Length
             | Op::Reverse
+            | Op::ToF64
             | Op::Positive
             | Op::Sort
             | Op::Binary(..)

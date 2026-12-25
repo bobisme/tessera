@@ -51,13 +51,19 @@ fn scalar_map(source: &str) -> bool {
     types::signature(source).is_some_and(|(_, _, sig)| {
         sig.split_once('→').is_some_and(|(args, _)| {
             crate::products::split(args, '×').all(|arg| scalars::Kind::parse(arg).is_some())
-        }) && crate::source::scan(source)
-            .tokens
-            .iter()
-            .map(|token| &source[token.span.clone()])
-            .skip_while(|token| *token != "←")
-            .any(|token| token == "map")
+        }) && source.split_once('←').is_some_and(|(_, body)| maps(body))
             && !arrays::prefers_ranked_map(source, sig)
+    })
+}
+
+/// Whether a program uses `map`, other than as `map(toF64, xs)`, which the
+/// graph of one integer vector has too.
+pub(super) fn maps(source: &str) -> bool {
+    let tokens = crate::source::scan(source).tokens;
+    let word = |at: usize| tokens.get(at).map(|token| &source[token.span.clone()]);
+    (0..tokens.len()).any(|at| {
+        word(at) == Some("map")
+            && [1, 2, 3].map(|after| word(at + after)) != [Some("("), Some("toF64"), Some(",")]
     })
 }
 
@@ -223,11 +229,10 @@ mod tests {
         let vector = |ty: &str, body: &str| format!("main(x) : Vec {ty} n → Vec {ty} n ← {body}");
         for (ty, body, expected) in [
             ("F64", "x * (9007199254740993 - 9007199254740992)", Array),
-            ("F64", "x * (length(x) * 1000000 + 1)", Array),
-            ("F64", "x * (length(x) - 9007199254740995)", Scalar),
-            ("F64", "x * (length(x) * 9223372036854775807)", Scalar),
-            // Scalars have neither of these.
-            ("F64", "abs(x) * (length(x) - 9007199254740995)", Array),
+            ("F64", "x * (length(x) * 60 + 1)", Array),
+            ("F64", "x * (9007199254740993 ÷ length(x))", Scalar),
+            // Scalars have none of these.
+            ("F64", "abs(x) * (9007199254740993 ÷ 3)", Array),
             ("F32", "x * (length(x) - 16777219)", Array),
             ("F32", "x * (4 * length(x) + 4)", Array),
         ] {
@@ -239,6 +244,16 @@ mod tests {
         ] {
             let error = link(&vector(ty, body)).map(|_| ()).unwrap_err();
             assert!(error.contains("integer overflow"), "{error}");
+        }
+        for body in [
+            "x * (length(x) - 9007199254740995)",
+            "x * (length(x) * 1000000)",
+            "x * 9007199254740993",
+            "abs(x) * (length(x) - 9007199254740995)",
+            "abs(x) * 9007199254740993",
+        ] {
+            let error = link(&vector("F64", body)).map(|_| ()).unwrap_err();
+            assert!(error.contains("write toF64("), "{body}: {error}");
         }
     }
 

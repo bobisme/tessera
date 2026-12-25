@@ -3,7 +3,7 @@ mean(xs) ← sum xs ÷ length xs
 
 variance(xs) ←
   center ← mean xs
-  mean ((xs - center)²)
+  mean ((map(toF64, xs) - center)²)
 
 stats(xs) ←
   ⟨ count: length xs

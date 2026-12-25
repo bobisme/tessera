@@ -114,7 +114,7 @@ impl<'a> Lowering<'a> {
         let mut lanes = BTreeSet::new();
         for (at, &index) in statements.iter().enumerate() {
             let step: &'a Prepared<'a> = &self.steps[index];
-            if step.meter.is_some() || !step.checks.is_empty() || step.warn.is_some() {
+            if step.meter.is_some() || !step.checks.is_empty() {
                 break;
             }
             // The last step of a called body can be a loop.
@@ -337,7 +337,7 @@ impl<'a> Lowering<'a> {
             if !empty && !self.renames(index) {
                 scalar_type(&self.plan.slots[index + 1])?;
             }
-            if step.meter.is_some() || !step.checks.is_empty() || step.warn.is_some() {
+            if step.meter.is_some() || !step.checks.is_empty() {
                 return None;
             }
             match step.op {

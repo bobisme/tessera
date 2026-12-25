@@ -148,7 +148,7 @@ fn graph_expression(node: &crate::Node, operation: &Operation) -> String {
             arguments.push_str(if descending { "desc, " } else { "asc, " })
         }
         Op::Take(k) => write!(arguments, "{k}, ").unwrap(),
-        Op::SelectRank(_) | Op::Indexed(_) => return node.pipeline(),
+        Op::SelectRank(_) | Op::Indexed(_) | Op::ToF64 => return node.pipeline(),
         _ => {}
     }
     arguments.push_str(&slot_list(&operation.inputs, ", "));

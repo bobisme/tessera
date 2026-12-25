@@ -319,10 +319,12 @@ impl Program {
                 (Op::Binary(Binary::Div, b), _)
                     if scalar.contains(b) && scalar.contains(&node.source) =>
                 {
-                    Some(format!(
-                        "{{let z=v{} as f64/v{b} as f64;z.is_finite().then_some(z)?}}",
-                        node.source
-                    ))
+                    let a = node.source;
+                    Some(if [a, *b].iter().all(|&id| self.graph.ty(id) == Ty::Int) {
+                        format!("{{if v{b}==0{{return None}}ratio::quotient(v{a},v{b})}}")
+                    } else {
+                        format!("{{let z=v{a} as f64/v{b} as f64;z.is_finite().then_some(z)?}}")
+                    })
                 }
                 _ => return None,
             };

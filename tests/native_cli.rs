@@ -191,6 +191,7 @@ fn stock_text_build_uses_rustc_without_cargo() {
         serde_json::json!([
             "array_view",
             "checked_stdio",
+            "ratio",
             "scalar_driver",
             "scalar_text_input",
             "scalar_values"

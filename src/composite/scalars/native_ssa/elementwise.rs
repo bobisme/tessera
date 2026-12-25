@@ -10,18 +10,10 @@ use std::{borrow::Cow, cell::OnceCell};
 
 #[derive(Clone, Copy)]
 pub(super) enum Operand {
-    Items(usize, Cell, Convert),
+    /// `true` if the operation converts an Int, which is always exact.
+    Items(usize, Cell, bool),
     /// One value for every item.
-    Scalar(usize, Convert),
-}
-
-/// Whether an operand is an Int that the operation converts.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Convert {
-    No,
-    Exact,
-    /// It may lose precision, which the step reports once.
-    Inexact,
+    Scalar(usize, bool),
 }
 
 /// The lengths of a plan, computed when the first step asks for them.
@@ -63,6 +55,9 @@ pub(super) struct Elementwise {
     pub(super) ty: Type,
     /// Whether each result has to be a U8.
     pub(super) narrow: bool,
+    /// For `÷` of whole numbers: whether each operand is at most 2^53 in size
+    /// in every run.
+    pub(super) quotient: Option<[bool; 2]>,
     pub(super) operands: [Operand; 2],
     pub(super) output: Cell,
     /// Fails if two sequences differ in length. Arrays of a fixed length agree
@@ -95,13 +90,15 @@ pub(super) fn operation(
     let (Some(output), Some(ty)) = (layouts.cell(result), scalar_type(result.cell())) else {
         return Err("elementwise arithmetic needs sequences or rank-one arrays".into());
     };
+    let whole = |slot: usize| scalar_type(plan.slots[slot].cell()) == Some(Type::I64);
+    let quotient = (ty == Type::F64 && whole(step.src) && whole(rhs))
+        .then(|| [step.src, rhs].map(|slot| plan.small(slot)));
     let operand = |slot: usize| {
         let kind = &plan.slots[slot];
         let convert = match scalar_type(kind.cell()) {
-            Some(cell) if cell == ty => Convert::No,
+            Some(cell) if cell == ty => false,
             // The checker lets only a length stand for an F32.
-            Some(Type::I64) if ty == Type::F32 || plan.exact_real_promotion(slot) => Convert::Exact,
-            Some(Type::I64) => Convert::Inexact,
+            Some(Type::I64) => quotient.is_none(),
             _ => return Err("elementwise arithmetic needs numbers"),
         };
         if scalar_type(kind).is_some() {
@@ -162,6 +159,7 @@ pub(super) fn operation(
         op: math,
         ty,
         narrow,
+        quotient,
         operands,
         output,
         lengths: match compare {
