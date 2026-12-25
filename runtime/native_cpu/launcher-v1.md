@@ -6,7 +6,10 @@ for execution behavior.
 
 ## Distribution and application build
 
-From the repository root, build the CLI and stage a matching runtime:
+`tessera` contains the launchers, so
+`tessera build main.tes -o main --backend cranelift` needs no more than that. For
+LLVM or another linker, build the CLI and stage a matching runtime from the
+repository root:
 
 ```sh
 CUDA_VISIBLE_DEVICES= CARGO_PROFILE_DEV_DEBUG=0 cargo build -j4 --locked \

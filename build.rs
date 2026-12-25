@@ -20,7 +20,26 @@ fn include(hash: &mut blake3::Hasher, path: &Path) {
     }
 }
 
+/// The launcher images share sources with this crate, such as the format of the
+/// metadata. Refuse to put images into a compiler that was made from others.
+fn check_images() {
+    println!("cargo:rerun-if-env-changed=DEP_TESSERA_NATIVE_IMAGES_SOURCES");
+    let Some(list) = env::var_os("DEP_TESSERA_NATIVE_IMAGES_SOURCES") else {
+        return;
+    };
+    println!("cargo:rerun-if-changed={}", Path::new(&list).display());
+    for line in fs::read_to_string(list).unwrap().lines() {
+        let (digest, name) = line.split_once(' ').unwrap();
+        let current = fs::read(name).map(|data| blake3::hash(&data).to_hex().to_string());
+        assert!(
+            current.is_ok_and(|current| current == digest),
+            "{name} changed after the native launchers were made; build again"
+        );
+    }
+}
+
 fn main() {
+    check_images();
     let mut hash = blake3::Hasher::new();
     for path in [
         "build.rs",

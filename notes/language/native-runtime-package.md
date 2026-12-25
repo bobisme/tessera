@@ -108,6 +108,23 @@ code and constants and connects the two (`src/native_link_finish.rs`).
 - An image contains glibc's and GCC's startup files. Their licenses allow this
   in any program (`bn-5jqo4`).
 
+### Images inside `tessera`
+
+The crate `runtime/native_images` makes the same images when `tessera` is
+compiled, and `tessera` contains them (feature `native-images`, on by default).
+`LAUNCHERS` in `runtime/native_cpu/build_launcher.rs` lists the launchers, for
+the crate and for packages. A new one needs only an entry there.
+
+- **Images and compiler fit each other.** The crate reads from rustc which
+  sources the launchers were made from, and Cargo makes them again if one
+  changes. It passes on a digest of each source. The build script of `tessera`
+  compares them, so if a source changed in between, the compilation stops with
+  "changed after the native launchers were made; build again".
+- **A damaged image is refused.** Each build compares the SHA-256 of the image
+  that it uses with the one compiled in. This finds accidents, not attacks.
+- Debug builds share the launchers in `target/test-launcher` with the tests, so
+  a change is compiled once for both.
+
 ### Pieces of an image
 
 An image has every function of the runtime, but a program gets only those that

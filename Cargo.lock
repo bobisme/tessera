@@ -1090,6 +1090,7 @@ dependencies = [
  "sha2",
  "similar",
  "tempfile",
+ "tessera-native-images",
  "toml",
  "toml_edit",
  "unicode-ident",
@@ -1100,6 +1101,16 @@ dependencies = [
  "url",
  "writeable",
  "zeroize",
+]
+
+[[package]]
+name = "tessera-native-images"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "object",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

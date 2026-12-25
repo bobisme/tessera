@@ -49,6 +49,51 @@ pub(crate) const PROVIDER_ROOTS: &[&str] = &[
 pub(crate) const NETWORK_ROOTS: &[&str] =
     &["-Wl,-u,nc_net_read_v1,-u,nc_net_write_v1,-u,nc_http_receive_v1,-u,nc_http_respond_v1"];
 
+/// A variant of the launcher. A package has an object and an image of each, and
+/// `tessera` contains the images.
+pub(crate) struct Launcher {
+    pub(crate) component: &'static str,
+    pub(crate) object: &'static str,
+    pub(crate) image: &'static str,
+    /// The part of the build directory that is its own.
+    pub(crate) directory: &'static str,
+    pub(crate) feature: Option<&'static str>,
+    pub(crate) roots: &'static [&'static [&'static str]],
+    /// Functions of the program that it calls.
+    pub(crate) openings: &'static [&'static str],
+}
+
+/// A new variant needs only an entry here.
+pub(crate) const LAUNCHERS: &[Launcher] = &[
+    Launcher {
+        component: "native-launcher-v1",
+        object: "launcher-v1.o",
+        image: "launcher-v1.image",
+        directory: "plain",
+        feature: None,
+        roots: &[],
+        openings: &["tessera_launcher_entry_v1"],
+    },
+    Launcher {
+        component: "native-provider-v1",
+        object: "provider-launcher-v1.o",
+        image: "provider-launcher-v1.image",
+        directory: "provider",
+        feature: Some("ordered-provider"),
+        roots: &[PROVIDER_ROOTS],
+        openings: &["tessera_launcher_entry_v1", "tessera_task_entry_v1"],
+    },
+    Launcher {
+        component: "native-network-v1",
+        object: "network-launcher-v1.o",
+        image: "network-launcher-v1.image",
+        directory: "network",
+        feature: Some("ordered-network"),
+        roots: &[PROVIDER_ROOTS, NETWORK_ROOTS],
+        openings: &["tessera_launcher_entry_v1", "tessera_task_entry_v1"],
+    },
+];
+
 pub(crate) fn cargo() -> std::ffi::OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }

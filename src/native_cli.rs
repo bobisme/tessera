@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 use tessera::{
     ExecutionFailure,
     modules::Linked,
-    native_build::{self, Backend, refusal},
+    native_build::{self, Backend, Runtime, refusal},
     native_link::LinkerChoice,
 };
 mod tasks;
@@ -119,13 +119,20 @@ impl Options {
         rust: impl FnOnce() -> Option<String>,
     ) -> Result<String, ExecutionFailure> {
         let backend = self.backend.expect("native backend was selected");
-        let runtime_directory = self
-            .runtime_dir
-            .as_deref()
-            .ok_or("native builds require --runtime-dir DIR")?;
-        let runtime_requirement = self.runtime_requirement.as_deref().ok_or(
-            "native builds require --runtime-requirement FILE from the trusted distribution",
-        )?;
+        let runtime = match (&self.runtime_dir, &self.runtime_requirement) {
+            (None, None) => Runtime::Contained,
+            (Some(directory), Some(requirement)) => Runtime::Package {
+                directory: Path::new(directory),
+                requirement: Path::new(requirement),
+            },
+            (Some(_), None) => {
+                return Err(
+                    "--runtime-dir needs --runtime-requirement FILE from the trusted distribution"
+                        .into(),
+                );
+            }
+            (None, Some(_)) => return Err("--runtime-requirement needs --runtime-dir DIR".into()),
+        };
         let source_path = Path::new(source);
         let root = if source_path.is_dir() {
             Some(source_path)
@@ -156,8 +163,7 @@ impl Options {
             &native_build::Options {
                 backend,
                 destination: Path::new(destination),
-                runtime_directory: Path::new(runtime_directory),
-                runtime_requirement: Path::new(runtime_requirement),
+                runtime,
                 dump_ssa: self.dump_ssa.as_deref().map(Path::new),
                 source_root: root.as_deref(),
                 linker: self.linker,

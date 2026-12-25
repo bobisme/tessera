@@ -82,6 +82,26 @@ To check the helper against clang, build with `--clang`, which keeps the clang
 of the same release. Set `TESSERA_LLVM_PARITY` to its path and run the library
 tests: each object that they compile must equal the one from clang.
 
+## Build with the runtime inside `tessera`
+
+On x86-64 GNU/Linux, `tessera` contains the launchers. A native build needs
+nothing else: no runtime package, C compiler, linker or Rust.
+
+```sh
+tessera build main.tes -o app --backend cranelift
+```
+
+It always uses the [builtin linker](#choose-the-linker). Two things need a
+runtime package, named with `--runtime-dir` and `--runtime-requirement`:
+`--backend llvm`, and `--linker mold` or `system`. The next section makes one.
+
+To compile `tessera` itself, Cargo builds the launchers too. That needs `cc` and
+GNU binutils, and access to crates.io the first time. It happens again only if
+one of their sources changes. For quick work on other parts of the compiler,
+`cargo build --no-default-features` leaves out native builds with Cranelift and
+the launchers; `--no-default-features --features native-cranelift` leaves out
+only the launchers, and native builds then need a package.
+
 ## Prepare a fresh local distribution
 
 Run from the repository root. This creates a new temporary directory and does
@@ -116,12 +136,13 @@ and trust limitations.
 `--linker` selects what connects a program to its launcher:
 
 - `auto`, the default, uses [mold](https://github.com/rui314/mold) if `ld.mold`
-  is on `PATH` and `cc` can run it, and otherwise the system linker.
+  is on `PATH` and `cc` can run it, and otherwise the system linker. Without a
+  runtime package it means `builtin`.
 - `mold` requires mold. If `cc` cannot run it, the build fails and writes
   nothing.
 - `system` uses the linker that `cc` uses by default.
-- `builtin` runs no other program. The compiler finishes one of the package's
-  [launcher images](native-runtime-package.md#launcher-images) itself, so a host
+- `builtin` runs no other program. The compiler finishes a
+  [launcher image](native-runtime-package.md#launcher-images) itself, so a host
   needs no C compiler, linker, startup files or link libraries.
 
 With `builtin`:

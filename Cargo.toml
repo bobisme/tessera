@@ -5,8 +5,13 @@ edition = "2024"
 publish = false
 
 [features]
+# Native builds without a runtime package. For quick work on tessera itself,
+# --no-default-features compiles neither Cranelift nor the launchers.
+default = ["native-cranelift", "native-images"]
 native-ir-trial = []
 native-cranelift = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-module", "dep:cranelift-object"]
+# The binary contains the launcher images, which are made when it is compiled.
+native-images = ["dep:tessera-native-images"]
 durable-sqlite = ["dep:rusqlite"]
 durable-postgres = []
 
@@ -43,6 +48,7 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] 
 sha2 = "=0.10.9"
 similar = "2.7"
 tempfile = "3.27.0"
+tessera-native-images = { path = "runtime/native_images", optional = true }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 toml_edit = "0.25"
 ureq-proto = "=0.7.2"

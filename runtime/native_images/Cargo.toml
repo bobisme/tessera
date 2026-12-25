@@ -1,0 +1,14 @@
+[package]
+name = "tessera-native-images"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The launcher images that tessera contains"
+# Tells tessera's build script which sources the images were made from.
+links = "tessera_native_images"
+
+[build-dependencies]
+blake3 = "1.8.9"
+object = { version = "=0.36.7", default-features = false, features = ["elf", "read_core", "unaligned", "write_core"] }
+sha2 = "=0.10.9"
+tempfile = "3.27.0"

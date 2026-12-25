@@ -14,6 +14,7 @@ use crate::{
     },
 };
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     fs,
     path::Path,
@@ -21,6 +22,7 @@ use std::{
 };
 
 const CORE: &str = "cpu-core-v1";
+pub const ABI: &str = "tessera-native-cpu-v1.0";
 /// The packaged program that compiles LLVM IR, and the feature of a package
 /// that has it. Only `--backend llvm` reads or runs it.
 pub const LLVM_HELPER: &str = "tessera-llvm";
@@ -90,8 +92,58 @@ pub const TASK_EFFECT_FEATURE: &str =
     crate::native_ssa::launcher::provider_wire::TASK_EFFECT_FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
 pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
+/// What the runtime of this source tree can do, in a package or contained.
+pub const RUNTIME_FEATURES: &[&str] = &[
+    "base",
+    "array",
+    "scalar",
+    "text",
+    "snapshot",
+    ARRAY_MAPS_FEATURE,
+    FLOAT_MATH_FEATURE,
+    ENTRY_AXES_FEATURE,
+    ARRAY_BOUNDS_FEATURE,
+    FLAT_COLLECTION_FEATURE,
+    FLAT_STRUCTURED_FEATURE,
+    FLAT_TEXT_FEATURE,
+    FLAT_VALUES_FEATURE,
+    FLAT_NESTED_FEATURE,
+    FLAT_MOVES_FEATURE,
+    FLAT_BYTES_FEATURE,
+    BYTES_EXTEND_FEATURE,
+    TOKENS_FEATURE,
+    FROM_RUNES_FEATURE,
+    COMPOSITE_KEY_FEATURE,
+    JOIN_BYTES_FEATURE,
+    PACK_FEATURE,
+    LOSSY_FEATURE,
+    FIND_FEATURE,
+    SHA256_FEATURE,
+    TIMESTAMP_TEXT_FEATURE,
+    RANDOM_FEATURE,
+    SHOW_FEATURE,
+    MATCH_FEATURE,
+    SCHEMA_FEATURE,
+    TEXT_EXTEND_FEATURE,
+    ROWS_GROW_FEATURE,
+    BOXED_FEATURE,
+    BYTE_ROWS_FEATURE,
+    TIMESTAMP_FEATURE,
+    DURATION_FEATURE,
+    EXTENT_FEATURE,
+    ARRAY_FEATURE,
+    SHAPE_FEATURE,
+    EFFECTS_FEATURE,
+    ERROR_SET_FEATURE,
+    LAUNCHER_IMAGE_FEATURE,
+    LAUNCHER_PARTS_FEATURE,
+    LAUNCHER_WARNINGS_FEATURE,
+    TASK_STACK_FEATURE,
+    TASK_EFFECT_FEATURE,
+];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
+mod contained;
 pub mod refusal;
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 mod task_probe;
@@ -139,11 +191,22 @@ impl Backend {
     }
 }
 
+/// Where the launchers come from.
+#[derive(Clone, Copy)]
+pub enum Runtime<'a> {
+    /// This binary, which has images and nothing else.
+    Contained,
+    /// A package, and the requirement that says which one to trust.
+    Package {
+        directory: &'a Path,
+        requirement: &'a Path,
+    },
+}
+
 pub struct Options<'a> {
     pub backend: Backend,
     pub destination: &'a Path,
-    pub runtime_directory: &'a Path,
-    pub runtime_requirement: &'a Path,
+    pub runtime: Runtime<'a>,
     pub dump_ssa: Option<&'a Path>,
     pub source_root: Option<&'a Path>,
     pub linker: LinkerChoice,
@@ -219,6 +282,10 @@ fn build_entry(
 ) -> Result<(LinkReport, Timings), ExecutionFailure> {
     let backend = options.backend;
     backend.check()?;
+    let linker = match options.runtime {
+        Runtime::Contained => contained::check(backend, options.linker)?,
+        Runtime::Package { .. } => options.linker,
+    };
     let mut timings = Timings::default();
     let start = Instant::now();
     let emit = |module: Verified<'_>, launcher: Launcher, barriers: &[FusionBarrier]| {
@@ -227,8 +294,12 @@ fn build_entry(
             format!("{} backend {name}: {error}", backend.name())
         };
         let start = Instant::now();
-        let mut requirement =
-            load_requirement(options.runtime_requirement).map_err(|e| stage("runtime", &e))?;
+        let mut requirement = match options.runtime {
+            Runtime::Contained => contained::requirement(),
+            Runtime::Package { requirement, .. } => {
+                load_requirement(requirement).map_err(|e| stage("runtime", &e))?
+            }
+        };
         for (used, feature, message) in [
             (
                 true,
@@ -455,14 +526,16 @@ fn build_entry(
             LAUNCHER_COMPONENT
         };
         requirement.components = BTreeSet::from([launcher_component.into()]);
-        let mut launcher_objects = match options.linker {
-            LinkerChoice::Builtin => Vec::new(),
-            _ => runtime_package::verified_components(options.runtime_directory, &requirement)
-                .map_err(|e| stage("runtime", &e))?,
+        let mut launcher_objects = match options.runtime {
+            Runtime::Package { directory, .. } if linker != LinkerChoice::Builtin => {
+                runtime_package::verified_components(directory, &requirement)
+                    .map_err(|e| stage("runtime", &e))?
+            }
+            _ => Vec::new(),
         };
         requirement.components = BTreeSet::from([CORE.into()]);
         // The builtin linker reads one image instead of the objects.
-        let image = if options.linker == LinkerChoice::Builtin {
+        let image = if linker == LinkerChoice::Builtin {
             if !requirement
                 .identity
                 .features
@@ -472,11 +545,13 @@ fn build_entry(
                     "the runtime package has no launcher images, which --linker builtin needs; use a package that includes them, or another linker",
                 ));
             }
-            let image = runtime_package::verified_bytes(
-                options.runtime_directory,
-                &requirement,
-                &launcher_image(launcher_component),
-            );
+            let image = match options.runtime {
+                Runtime::Contained => contained::image(launcher_component).map(Cow::Borrowed),
+                Runtime::Package { directory, .. } => {
+                    let name = launcher_image(launcher_component);
+                    runtime_package::verified_bytes(directory, &requirement, &name).map(Cow::Owned)
+                }
+            };
             Some(image.map_err(|e| stage("runtime", &e))?)
         } else {
             None
@@ -484,22 +559,18 @@ fn build_entry(
         timings.runtime_validate = start.elapsed();
 
         let start = Instant::now();
-        let helper = match backend {
-            Backend::Llvm => {
+        let helper = match (backend, options.runtime) {
+            (Backend::Llvm, Runtime::Package { directory, .. }) => {
                 if !requirement.identity.features.contains(LLVM_HELPER_FEATURE) {
                     return Err(backend.unavailable(format!(
                         "the runtime package has no {LLVM_HELPER}; use a package that includes it, or --backend cranelift"
                     )));
                 }
-                let program = runtime_package::verified_tool(
-                    options.runtime_directory,
-                    &requirement,
-                    LLVM_HELPER,
-                )
-                .map_err(|e| stage("runtime", &e))?;
+                let program = runtime_package::verified_tool(directory, &requirement, LLVM_HELPER)
+                    .map_err(|e| stage("runtime", &e))?;
                 Some(llvm::toolchain::Helper::new(program))
             }
-            Backend::Cranelift => None,
+            _ => None,
         };
         timings.toolchain_probe = start.elapsed();
         if let Some(path) = options.dump_ssa {
@@ -568,26 +639,27 @@ fn build_entry(
         timings.metadata_write = start.elapsed();
 
         let start = Instant::now();
-        let report = match &image {
-            Some(image) => native_link::finish(&FinishRequest {
+        let report = match (&image, options.runtime) {
+            (Some(image), _) => native_link::finish(&FinishRequest {
                 image,
                 emitter_object: &kernel,
                 metadata_object: &metadata_object,
                 runtime_requirement: &requirement,
                 destination: options.destination,
             }),
-            None => {
+            (None, Runtime::Contained) => unreachable!("a contained runtime has only images"),
+            (None, Runtime::Package { directory, .. }) => {
                 launcher_objects.push(metadata_object);
                 native_link::link(&LinkRequest {
                     target: TARGET,
                     cpu_policy: CpuPolicy::X86_64Baseline,
                     emitter_object: &kernel,
                     launcher_objects: &launcher_objects,
-                    runtime_directory: options.runtime_directory,
+                    runtime_directory: directory,
                     runtime_requirement: &requirement,
                     destination: options.destination,
                     cc: Path::new("cc"),
-                    linker: options.linker,
+                    linker,
                 })
             }
         };
@@ -660,7 +732,7 @@ fn load_requirement(path: &Path) -> Result<runtime_package::Requirement, String>
     let identity = &requirement.identity;
     let prefix = concat!("tessera-build:", env!("TESSERA_BUILD_ID"), ";");
     if identity.target != TARGET
-        || identity.abi != "tessera-native-cpu-v1.0"
+        || identity.abi != ABI
         || !identity.features.contains("scalar")
         || !identity.features.contains("array")
         || !identity.toolchain.starts_with(prefix)
