@@ -5,8 +5,9 @@
 #[path = "support/packaged.rs"]
 mod packaged;
 
-use packaged::{Packaged, Program, distribution::llvm_helper};
+use packaged::{Packaged, Program, distribution::llvm_helper, limited};
 use std::{
+    collections::VecDeque,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::Path,
@@ -38,13 +39,52 @@ enum Engine<'a> {
 /// The lines of a running program.
 struct Lines {
     next: mpsc::Receiver<String>,
+    /// Lines that came while the peer waited for something else.
+    early: VecDeque<String>,
     seen: Vec<String>,
 }
 
 impl Lines {
+    fn new(next: mpsc::Receiver<String>) -> Self {
+        let (early, seen) = (VecDeque::new(), Vec::new());
+        Self { next, early, seen }
+    }
+
+    fn next(&mut self) -> Result<String, mpsc::RecvTimeoutError> {
+        let early = self.early.pop_front();
+        early.map_or_else(|| self.next.recv_timeout(PATIENCE), Ok)
+    }
+
+    /// The next connection of the program. If it ends without one, the test
+    /// fails here, and the program has said why.
+    fn accept(&mut self, listener: &TcpListener) -> TcpStream {
+        listener.set_nonblocking(true).unwrap();
+        let start = Instant::now();
+        loop {
+            // Look for a connection once more after the program has ended.
+            let ended = loop {
+                match self.next.try_recv() {
+                    Ok(line) => self.early.push_back(line),
+                    Err(error) => break error == mpsc::TryRecvError::Disconnected,
+                }
+            };
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    return patient(stream);
+                }
+                Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{error}"),
+            }
+            let lines = (&self.seen, &self.early);
+            assert!(!ended, "the program ended without a connection: {lines:?}");
+            assert!(start.elapsed() < PATIENCE, "no connection: {lines:?}");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn wait_for(&mut self, line: &str) {
         while self.seen.last().is_none_or(|last| last != line) {
-            let next = self.next.recv_timeout(PATIENCE);
+            let next = self.next();
             self.seen
                 .push(next.unwrap_or_else(|_| panic!("no {line:?} after {:?}", self.seen)));
         }
@@ -52,7 +92,7 @@ impl Lines {
 
     fn end(mut self) -> String {
         loop {
-            match self.next.recv_timeout(PATIENCE) {
+            match self.next() {
                 Ok(line) => self.seen.push(line),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return self.seen.join(" / "),
                 Err(mpsc::RecvTimeoutError::Timeout) => panic!("no end after {:?}", self.seen),
@@ -132,8 +172,7 @@ fn check_at(
             Engine::Interpreter => interpret(&input, address, printed),
             Engine::Built(binary) => run_built(binary, &input, address, printed),
         });
-        let seen = Vec::new();
-        let mut lines = Lines { next, seen };
+        let mut lines = Lines::new(next);
         peer(&mut lines, address);
         assert_eq!(lines.end(), expected, "{scenario}, owner {owner}");
     });
@@ -174,7 +213,7 @@ fn run_built(binary: &Path, input: &str, address: SocketAddr, printed: Printed) 
 }
 
 fn launch(binary: &Path, input: &str, address: SocketAddr, flags: &[String], mut printed: Printed) {
-    let mut command = Command::new(binary);
+    let mut command = limited(binary);
     command
         .args(["--stdout", "--network"])
         .arg(format!("--net-listen={address}"))
@@ -199,8 +238,13 @@ fn launch(binary: &Path, input: &str, address: SocketAddr, flags: &[String], mut
 }
 
 fn dial(address: SocketAddr) -> TcpStream {
-    let stream = TcpStream::connect(address).unwrap();
+    patient(TcpStream::connect(address).unwrap())
+}
+
+/// No read or write of a peer waits forever.
+fn patient(stream: TcpStream) -> TcpStream {
     stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    stream.set_write_timeout(Some(PATIENCE)).unwrap();
     stream
 }
 
@@ -269,10 +313,10 @@ fn others_run_during_an_http_exchange(engine: Engine) {
 fn requests_overlap(engine: Engine) {
     let listener = listener();
     let address = listener.local_addr().unwrap();
-    let peer = |_: &mut Lines, _| {
+    let peer = |lines: &mut Lines, _| {
         let mut waiting = Vec::new();
         for _ in 0..4 {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = lines.accept(&listener);
             let mut request = [0; 1024];
             let count = stream.read(&mut request).unwrap();
             let request = std::str::from_utf8(&request[..count]).unwrap();
@@ -382,7 +426,6 @@ fn a_deadline_ends_reads_that_never_wait(engine: Engine) {
     let peer = |lines: &mut Lines, address| {
         lines.wait_for("waiting for accept");
         let mut stream = dial(address);
-        stream.set_write_timeout(Some(PATIENCE)).unwrap();
         let start = Instant::now();
         while stream.write_all(&[b'x'; 4096]).is_ok() {
             assert!(start.elapsed() < Duration::from_secs(8), "it reads on");
@@ -509,7 +552,7 @@ fn sockets_that_are_ready_together_keep_their_order(engine: Engine) {
     let peer = |lines: &mut Lines, _| {
         let mut streams = Vec::new();
         for n in b'1'..=b'3' {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = lines.accept(&listener);
             let mut name = [0];
             stream.read_exact(&mut name).unwrap();
             assert_eq!(name, [n]);
@@ -540,8 +583,7 @@ fn others_run_without_a_clock() {
         let input = serde_json::json!([address.to_string()]).to_string();
         thread::scope(|scope| {
             scope.spawn(|| run(&input, address, printed));
-            let seen = Vec::new();
-            let mut lines = Lines { next, seen };
+            let mut lines = Lines::new(next);
             lines.wait_for("others run");
             let _stream = dial(address);
             assert_eq!(lines.end(), "others run / accepted");
