@@ -9,15 +9,46 @@ baseline for `bn-2c08`.
 ```sh
 rustc --edition 2024 -O performance/tstat/tstat.rs -o /tmp/tstat-rust
 tessera build examples/packages/tstat -o /tmp/tstat-native --native-effects \
-  --backend cranelift --runtime-dir DIR --runtime-requirement FILE
+  --backend llvm --runtime-dir DIR --runtime-requirement FILE
 python3 performance/tstat/run.py --rust /tmp/tstat-rust \
-  --tessera cranelift=/tmp/tstat-native
+  --tessera llvm=/tmp/tstat-native
 ```
 
 `run.py` generates four kinds of file, runs on one core and stops if the tables
 differ.
 
-## Results
+## Latest results
+
+2026-12-25, commit 91379428, Threadripper 9970X, summary command, 400,000 rows.
+User cycles per row, the least of 25 interleaved runs. The machine was very busy
+(load about 250), so treat differences below about 10% as noise. Instructions
+per row hardly depend on the load.
+
+| File | Rust | LLVM | Times Rust | Cranelift | Times Rust |
+|---|---|---|---|---|---|
+| plain: 50 groups | 383 | 493 | 1.3 | 690 | 1.8 |
+| quoted: doubled quotes and a comma in the group | 496 | 709 | 1.4 | 1,099 | 2.2 |
+| simple: quotes around every field | 455 | 592 | 1.3 | 868 | 1.9 |
+| comma: one quoted field with a comma | 433 | 579 | 1.3 | 930 | 2.1 |
+| wide: ten more columns | 1,032 | 1,043 | 1.0 | 1,881 | 1.8 |
+| groups: nearly every row its own | 2,243 | 2,714 | 1.2 | 2,824 | 1.3 |
+
+| Instructions per row | Rust | LLVM | Cranelift |
+|---|---|---|---|
+| plain | 1,552 | 1,962 | 2,592 |
+| quoted | 1,934 | 2,855 | 4,000 |
+| simple | 1,787 | 2,301 | 3,216 |
+| comma | 1,864 | 2,403 | 3,266 |
+| wide | 4,069 | 4,199 | 6,266 |
+| groups | 3,598 | 6,752 | 7,585 |
+
+Replace these tables when `tstat` or native builds get faster or slower. The
+comments of `bn-1gsm` say what each change did.
+
+## History
+
+These tables are for Cranelift only. The load on the machine differed, so compare
+within a table, not between them.
 
 2026-12-22, commit 8eaa3b6f, Threadripper 9970X, summary command. Median CPU
 time of 11 runs, or 5 for `groups`. Other jobs were running, so treat
