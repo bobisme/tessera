@@ -20,10 +20,12 @@ const matrices = [
   ["80 × 95 × 112", "61.9", "46.5", "0.75"],
 ] as const;
 const tstat = [
-  ["50 groups", "400,000", "0.025", "0.178", "7.0"],
-  ["Quoted fields", "400,000", "0.030", "0.655", "22"],
-  ["Ten more columns", "400,000", "0.064", "0.242", "3.8"],
-  ["Nearly every row its own group", "200,000", "0.078", "0.223", "2.9"],
+  ["50 groups (plain)", "383", "493", "1.3", "690", "1.8"],
+  ["Quoted fields", "496", "709", "1.4", "1,099", "2.2"],
+  ["All fields quoted (simple)", "455", "592", "1.3", "868", "1.9"],
+  ["One quoted comma (comma)", "433", "579", "1.3", "930", "2.1"],
+  ["Ten more columns (wide)", "1,032", "1,043", "1.0", "1,881", "1.8"],
+  ["Nearly every row its own group", "2,243", "2,714", "1.2", "2,824", "1.3"],
 ] as const;
 ---
 
@@ -31,7 +33,7 @@ const tstat = [
   <div class="wrap article">
     <header class="page-head">
       <h1>Benchmarks against Rust</h1>
-      <p class="lede">Tessera aims to match or beat hand-optimized Rust on the same hardware. On small single-core kernels, it wins on a regression suite and trails on unseen programs; on the first full application measured so far, it is still well behind.</p>
+      <p class="lede">Tessera aims to match or beat hand-optimized Rust on the same hardware. On small single-core kernels, it wins on a regression suite and trails on unseen programs; on the first full application measured so far, the opt-in LLVM backend runs at 1.0×–1.4× an untuned Rust baseline.</p>
     </header>
 
     <h2 id="fifty">50-kernel regression suite</h2>
@@ -57,16 +59,16 @@ const tstat = [
     <p>Wins require a ratio below 0.95 and losses above 1.05. Recorded in the <a href="https://github.com/bobisme/tessera/blob/main/performance/discovery/followup.md">held-out follow-up</a> at revision <code>084fb26</code>; not rerun since.</p>
 
     <h2 id="application">Full application: tstat</h2>
-    <p><a href="https://github.com/bobisme/tessera/tree/main/examples/packages/tstat">tstat</a> reads a CSV file and prints per-group summary statistics. The Rust baseline uses only the standard library and is untuned. Times are single-core CPU seconds.</p>
+    <p><a href="https://github.com/bobisme/tessera/tree/main/examples/packages/tstat">tstat</a> reads a CSV file and prints per-group summary statistics. The Rust baseline uses only the standard library and is untuned. Figures are user cycles per row (best of 25 interleaved single-core runs on 400,000 rows, compiled with the opt-in LLVM and Cranelift backends).</p>
     <div class="scroll">
       <table class="numbers">
-        <thead><tr><th>File</th><th>Rows</th><th>Rust</th><th>Tessera</th><th>Time vs Rust</th></tr></thead>
+        <thead><tr><th>File</th><th>Rust</th><th>LLVM</th><th>vs Rust</th><th>Cranelift</th><th>vs Rust</th></tr></thead>
         <tbody>
-          {tstat.map(([file, rows, rust, tessera, ratio]) => <tr><th>{file}</th><td>{rows}</td><td>{rust}</td><td>{tessera}</td><td>{ratio}×</td></tr>)}
+          {tstat.map(([file, rust, llvm, llvmRatio, cranelift, clRatio]) => <tr><th>{file}</th><td>{rust}</td><td>{llvm}</td><td>{llvmRatio}×</td><td>{cranelift}</td><td>{clRatio}×</td></tr>)}
         </tbody>
       </table>
     </div>
-    <p>From the <a href="https://github.com/bobisme/tessera/blob/main/performance/tstat/README.md">tstat comparison</a> on December 22, 2026, compiled with the opt-in Cranelift backend at revision <code>3945563d</code>.</p>
+    <p>From the <a href="https://github.com/bobisme/tessera/blob/main/performance/tstat/README.md">tstat comparison</a> on December 25, 2026 at revision <code>91379428</code> (down from 7×–22× on December 22). The machine was heavily loaded (~250), so treat differences under ~10% as noise; instruction counts per row are also recorded in the report.</p>
 
     <h2 id="matrices">Matrix multiplication</h2>
     <p>A single shape-polymorphic <code>sum (a @ b)</code> binary across seven shapes, measured against a handwritten Rust loop with no explicit SIMD or cache blocking. Times are in microseconds.</p>

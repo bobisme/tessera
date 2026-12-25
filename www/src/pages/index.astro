@@ -96,7 +96,7 @@ const schema = {
         <div><dt>median runtime vs. Rust on that suite</dt><dd>{d.median}×</dd></div>
         <div><dt>wins on 48 unseen kernels (1.23× median vs. Rust)</dt><dd>10 of 48</dd></div>
       </dl>
-      <p>The 50-kernel suite guided compiler development, so treat it as a regression bar rather than a general claim; on the one full application measured so far, Tessera is still behind Rust. <a href="/benchmarks/">Read the full benchmarks, including the losses</a></p>
+      <p>The 50-kernel suite guided compiler development, so treat it as a regression bar rather than a general claim; on <code>tstat</code>, the first full application measured, the opt-in LLVM backend runs at 1.0×–1.4× an untuned Rust baseline. <a href="/benchmarks/">Read the full benchmarks, including the losses</a></p>
     </section>
 
     <section class="band">
@@ -114,7 +114,7 @@ const schema = {
         <div class="is-doing">
           <h3>In progress</h3>
           <ul>
-            <li>Standalone native compiler without a <code>rustc</code> dependency (opt-in today)</li>
+            <li>Standalone native compiler without a <code>rustc</code> dependency (opt-in today; launchers now embedded in <code>tessera</code>)</li>
             <li>Bringing <code>check</code> to full parity with <code>run</code></li>
             <li>Closing the performance gap with Rust on <code>tstat</code>, the first real Tessera application</li>
           </ul>

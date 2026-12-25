@@ -22,7 +22,7 @@ echo '61 58 64 57 60' | ./podium
 
 Compiled binaries execute the optimized plan while preserving the same checked failures as the interpreter, and print compiler warnings to stderr on exit just like `tessera run`.
 
-Full applications compile as well: [tstat](https://github.com/bobisme/tessera/tree/main/examples/packages/tstat) is a standalone CSV summary and diff CLI written in Tessera. It currently trails an untuned Rust baseline; see the [benchmarks](/benchmarks/#application) for exact numbers.
+Full applications compile as well: [tstat](https://github.com/bobisme/tessera/tree/main/examples/packages/tstat) is a standalone CSV summary and diff CLI written in Tessera, running at 1.0×–1.4× an untuned Rust baseline with the opt-in LLVM backend. See the [benchmarks](/benchmarks/#application) for both LLVM and Cranelift figures.
 
 Native builds require no external runtime package—`tessera` embeds the launchers and selects the build mode automatically from the program. Stock Rust builds support `task.bracket`, `task.serve`, and `clock.every`. Packaged native builds cover TCP sockets and the HTTP server, cooperative socket waits in tasks, `task.bracket` with signal handling (unless the body or release uses an open file), monotonic clock, durations, sleep, task deadlines, streaming word counts, `std.schema` codecs, SHA-256, random keys, `Bytes` literals and packing, bounded array inputs (`U8`), segment loops, composite-key tables/sets/groups/joins, `serializeSorted`, recursive types (including comparison, hashing, map/set keys, and tasks), and tuple/array comparisons—while the builtin linker strips unused runtime components. `task.serve` and `task.requestStop()` remain stock-only.
 
