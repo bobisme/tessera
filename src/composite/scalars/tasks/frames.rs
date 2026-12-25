@@ -500,8 +500,10 @@ impl Plan {
             })
         };
         let result = loop {
-            let shield =
-                matches!(control.phase, Phase::Releasing(_)).then(|| run.tasks.raise_shield());
+            let shield = match &control.phase {
+                Phase::Releasing(ended) => Some(run.tasks.raise_shield(ended.first)),
+                _ => None,
+            };
             let intake = match control.phase {
                 Phase::Intake(id, _) => Some(run.tasks.enter_intake(id)),
                 _ => None,

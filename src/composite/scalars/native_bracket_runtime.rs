@@ -17,9 +17,10 @@ pub(super) fn is_cancelled(failure: &NativeFailure) -> bool {
 
 impl Scheduler<'_> {
     /// Ignore cancellation from outside, and inherited deadlines. Scopes
-    /// opened from now on still cancel their own children.
-    pub(super) fn raise_shield(&mut self) -> Shield {
-        let previous = self.actor.shield.replace(self.next_scope);
+    /// opened since `first` still cancel their own children: the number of the
+    /// next scope when the release began, also after its task was parked.
+    pub(super) fn raise_shield(&mut self, first: u64) -> Shield {
+        let previous = self.actor.shield.replace(first);
         self.actor.releases += 1;
         let deadline = self.deadline.take();
         if previous.is_none() {
@@ -183,7 +184,8 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 Err(failure) if is_cancelled(&failure) => {
                     // The owner stops, but not before its children.
                     state.scopes.get_mut(&id).unwrap().cancel_all();
-                    shield.get_or_insert_with(|| state.raise_shield());
+                    let first = state.next_scope;
+                    shield.get_or_insert_with(|| state.raise_shield(first));
                     cancelled = true;
                     None
                 }
@@ -243,9 +245,10 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             Ok(value) => Ok(value.clone().into()),
             Err(failure) => Err(Scalar::Bool(is_cancelled(failure)).into()),
         }));
+        let first = runtime.scheduler.borrow().next_scope;
         let mut release = pin!(release);
         let released = poll_fn(|context| {
-            let shield = runtime.scheduler.borrow_mut().raise_shield();
+            let shield = runtime.scheduler.borrow_mut().raise_shield(first);
             let polled = release.as_mut().poll(context);
             let mut state = runtime.scheduler.borrow_mut();
             if polled.is_pending() {

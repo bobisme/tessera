@@ -350,6 +350,28 @@ main() : () → Option Int ← task.scope(run)
     );
 }
 
+/// The second item starts when the release has waited before. It still belongs
+/// to the release, whose limit cancels it.
+#[test]
+fn a_limit_of_a_release_reaches_tasks_that_start_after_a_wait() {
+    check(
+        r#"
+nap(n) : Int → Int ←
+  _ ← pause(2)
+  n
+limited(name, outcome) ←
+  start ← clock.monotonicNow()
+  limit ← clock.after(start, clock.nanoseconds(3000))
+  v ← task.mapConcurrentUntil(1, nap, [1, 2, 3], RIGHTS, limit)
+  took ← clock.asNanoseconds(clock.since(clock.monotonicNow(), start))
+  print(f"{name} released after {took}, {v}")
+held(unit) : Unit → Int ← task.bracket("a", name ↦ 1, limited)
+main() : () → Int ← task.both(held, unit ↦ 1, RIGHTS).0
+"#,
+        "a released after 3000, None / ⟨result: 1⟩",
+    );
+}
+
 #[test]
 fn a_release_that_can_never_go_on_is_a_deadlock() {
     check_failure(

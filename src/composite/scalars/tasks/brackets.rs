@@ -12,6 +12,8 @@ use crate::observe::coverage::ScalarEvent;
 pub(super) struct Ended {
     result: Result<Scalar, Exit>,
     cancelled_at: Option<usize>,
+    /// The first scope that the release can open.
+    pub(super) first: u64,
     _held: Option<Held>,
 }
 
@@ -20,6 +22,7 @@ impl Default for Ended {
         Self {
             result: Ok(Scalar::Unit),
             cancelled_at: None,
+            first: 0,
             _held: None,
         }
     }
@@ -34,9 +37,10 @@ pub(super) struct Shield {
 
 impl Tasks {
     /// Ignore cancellation from outside, and inherited deadlines. Scopes
-    /// opened from now on still cancel their own children.
-    pub(super) fn raise_shield(&mut self) -> Shield {
-        let previous = self.actor.shield.replace(self.next_scope);
+    /// opened since `first` still cancel their own children: the number of the
+    /// next scope when the release began, also after its task was parked.
+    pub(super) fn raise_shield(&mut self, first: u64) -> Shield {
+        let previous = self.actor.shield.replace(first);
         self.actor.releases += 1;
         let network_deadline = self.network_deadline.take();
         if previous.is_none() {
@@ -185,7 +189,7 @@ impl Plan {
         let held = stop::hold();
         let result = self.eval_boundary::<RECORD>(body, run, record);
         let ended = Self::begin_release(bracket, held, result, run)?;
-        let shield = run.tasks.raise_shield();
+        let shield = run.tasks.raise_shield(ended.first);
         let released = self.eval_boundary::<RECORD>(release, run, record);
         run.tasks.lower_shield(shield);
         Self::end_release(ended, released, run)
@@ -214,6 +218,7 @@ impl Plan {
         Ok(Ended {
             result,
             cancelled_at: run.tasks.cancelled_at.take(),
+            first: run.tasks.next_scope,
             _held: Some(held),
         })
     }
@@ -268,7 +273,8 @@ impl Plan {
                 Err(Exit::Cancelled) => {
                     // The owner stops, but not before its children.
                     run.tasks.scopes.get_mut(&id).unwrap().cancel_all();
-                    shield.get_or_insert_with(|| run.tasks.raise_shield());
+                    let first = run.tasks.next_scope;
+                    shield.get_or_insert_with(|| run.tasks.raise_shield(first));
                     cancelled = true;
                     None
                 }
