@@ -329,14 +329,14 @@ fn fields_fail_in_evaluation_order_not_publication_order() {
     ];
     // Bindings evaluate the last field first.
     compare(
-        "main(xs, ys) : Seq Int × Seq Int → ⟨a: Seq Int ∥ b: Seq Int ∥ n: Int⟩ ←\n  b ← map(y ↦ y + 1, ys)\n  a ← map(x ↦ quotient(6, x), xs)\n  ⟨a: a ∥ b: b ∥ n: quotient(8, length(ys))⟩\n",
+        "main(xs, ys) : Seq I64 × Seq I64 → ⟨a: Seq I64 ∥ b: Seq I64 ∥ n: Int⟩ ←\n  b ← map(y ↦ y + 1, ys)\n  a ← map(x ↦ quotient(6, x), xs)\n  ⟨a: a ∥ b: b ∥ n: quotient(8, length(ys))⟩\n",
         false,
         &[Span, Span, Int],
         &cases,
     );
     // Inline fields evaluate in source order.
     compare(
-        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → ⟨a: Seq Int ∥ n: Int ∥ b: Seq Int ∥ s: Option (Seq Int)⟩ ← ⟨a: map(x ↦ quotient(6, x), xs) ∥ n: quotient(8, length(ys)) ∥ b: slice(1, 2, map(y ↦ y + 1, ys)) ∥ s: seq.set(0, xs[1], ys)⟩\n",
+        "use std.seq as seq\nmain(xs, ys) : Seq I64 × Seq I64 → ⟨a: Seq I64 ∥ n: Int ∥ b: Seq I64 ∥ s: Option (Seq I64)⟩ ← ⟨a: map(x ↦ quotient(6, x), xs) ∥ n: quotient(8, length(ys)) ∥ b: slice(1, 2, map(y ↦ y + 1, ys)) ∥ s: seq.set(0, xs[1], ys)⟩\n",
         false,
         &[Span, Int, Span, OptionSpan],
         &cases,

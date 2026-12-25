@@ -2,7 +2,7 @@ use std.fs (tryReadText)
 use std.io (printOrFail)
 
 constant() ← if true then 6 × 7 else quotient(1, 0)
-step(base, n) ← if n < 0 then quotient(base, 0) else base + n
+step(base, n) ← if n < 0 then quotient(base, 0) else toInt(toI64(base) + toI64(n))
 
 main(ns) : Seq Int → Seq Int ←
   base ← constant()

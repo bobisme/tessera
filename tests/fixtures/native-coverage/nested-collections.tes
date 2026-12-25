@@ -38,3 +38,12 @@ totals(rows) : Seq Row → Seq ⟨name: String ∥ sum: Int⟩ ←
 grouped(xs) : Seq String → ⟨groups: Map Int (Seq String) ∥ rows: Seq (Int, Seq String)⟩ ←
   groups ← collections.groupBy(x ↦ length x, xs)
   ⟨groups: groups ∥ rows: collections.mapEntries(groups)⟩
+
+# `totals` on I64, for a row that needs a sum that fails.
+type Sized ← ⟨name: String ∥ cells: Seq I64⟩
+
+total64(row) : Sized → ⟨name: String ∥ sum: I64⟩ ← ⟨name: row.name ∥ sum: sum(row.cells)⟩
+
+totals64(rows) : Seq Sized → Seq ⟨name: String ∥ sum: I64⟩ ←
+  sums ← map(total64, rows)
+  sums → filter(map(row ↦ row.sum > 0, sums))

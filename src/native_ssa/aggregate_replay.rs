@@ -185,12 +185,12 @@ fn aggregate_records_named_alternatives_and_lazy_arm_failures() {
     use Constant::{Bool as B, I64 as I};
     replay(
         "\
-type Choice ← Left(Int) | Right(Bool)
-pick(x) : Choice → (Int, Bool) ← match x
+type Choice ← Left(I64) | Right(Bool)
+pick(x) : Choice → (I64, Bool) ← match x
   Left(x) if x > 0 → (x, true)
   Left(x) → (0 - x, false)
   Right(x) → (42, x)
-main(x) : Int → ⟨chosen: Int ∥ info: (Bool, Option Int)⟩ ←
+main(x) : I64 → ⟨chosen: I64 ∥ info: (Bool, Option I64)⟩ ←
   pair ← pick(if x = 0 then Right(true) else Left(x))
   base ← ⟨chosen: pair.0 ∥ ok: false⟩
   record ← ⟨base ∥ ok: pair.1⟩

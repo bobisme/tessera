@@ -53,6 +53,16 @@ pub(crate) struct Launcher {
     bytes: Vec<u8>,
 }
 
+#[cfg(test)]
+impl Launcher {
+    /// Whether the metadata has this text.
+    pub(crate) fn mentions(&self, text: &str) -> bool {
+        self.bytes
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+    }
+}
+
 impl Launcher {
     pub(crate) fn new(
         module: Verified<'_>,

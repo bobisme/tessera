@@ -122,7 +122,7 @@ fn failure_records_match_the_production_rust_oracle() {
         r#"use std.io (printOrFail)
 over(n) ← n + 1
 zero(n) ← quotient(1, n - n)
-main(n) : Int → ⟨first: Int ∥ second: Int ∥ later: Unit⟩ ←
+main(n) : I64 → ⟨first: I64 ∥ second: I64 ∥ later: Unit⟩ ←
   _ ← printOrFail("committed")
   ⟨first: over(n) ∥ second: zero(n) ∥ later: printOrFail("never")⟩
 "#,
@@ -161,7 +161,7 @@ run(n, unit) ←
   _ ← task.spawn(failing(n), [])
   _ ← task.spawn(unit ↦ quotient(1, n - n), [])
   task.yield()
-main(n) : Int → Unit ← task.scope(run(n))
+main(n) : I64 → Unit ← task.scope(run(n))
 "#,
         "9223372036854775807",
     );

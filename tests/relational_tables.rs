@@ -218,17 +218,17 @@ fn optimizations_inside_workers_match_reference() {
 use std.text as text
 
 places() : () → Seq Int ← [0, 1, 2, 3]
-large(width) : Int → Seq Int ← [9223372036854775805, width]
-nested(width) : Int → Seq (Seq Int) ← [slice(0, width, places()), large(width)]
+large(width) : Int → Seq I64 ← [9223372036854775805, toI64(width)]
+nested(width) : Int → Seq (Seq I64) ← [map(toI64, slice(0, width, places())), large(width)]
 
-one(source, width) : String × Int → Result (Int, String, Seq Int) text.Error ←
+one(source, width) : String × Int → Result (Int, String, Seq I64) text.Error ←
   lines ← text.split(source, ",")?
   found ← map(line ↦ text.find(line, "b") ≠ None(), lines)
   picked ← map(i ↦ source[i], slice(0, width, places()))
   groups ← segmented.fromNested(nested(width))
   Ok((length(filter(found, lines)), fromRunes(picked), segmented.reduce((a, b) ↦ a + b, 0, groups)))
 
-main(sources, width) : Seq String × Int → Seq (Result (Int, String, Seq Int) text.Error) ←
+main(sources, width) : Seq String × Int → Seq (Result (Int, String, Seq I64) text.Error) ←
   parMap(source ↦ one(source, width), sources)
 "#,
     )

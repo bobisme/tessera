@@ -277,8 +277,9 @@ impl<'a> NativeArray<'a> {
             .zip(reasons)
             .filter(|(_, reason)| !reason.is_empty())
             .map(|(site, reason)| {
-                let error = TensorFailure::arithmetic(reason);
-                (site, self.array_failure(index, error))
+                let error = TensorFailure::arithmetic(self.beyond_says(index, reason));
+                let failure = self.array_failure(index, error);
+                (site, self.beyond_class(index, failure))
             })
             .chain(sites.token.map(|site| (site, self.token_failure(index))))
             .collect();

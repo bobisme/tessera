@@ -9,8 +9,15 @@
         {"args": [], "input": "6 2"},
         {"args": [], "input": "-7 0"},
         {"args": [], "input": "1 0", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 1, "start": 54, "end": 62}}}},
-        {"args": [], "input": "9223372036854775807 0", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "add", "message": "integer overflow", "declaration": {"file": "$SOURCE", "line": 1, "start": 65, "end": 66}}}},
         {"args": [], "input": "not-a-number 1", "failure": true}
+      ]
+    },
+    {
+      "name": "scalar-i64",
+      "source": "f(x, y) : I64 × I64 → I64 ← if x < 0 then x else quotient(x + 1, y)\n",
+      "cases": [
+        {"args": [], "input": "6 2"},
+        {"args": [], "input": "9223372036854775807 0", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "add", "message": "integer overflow", "declaration": {"file": "$SOURCE", "line": 1, "start": 65, "end": 66}}}}
       ]
     },
     {

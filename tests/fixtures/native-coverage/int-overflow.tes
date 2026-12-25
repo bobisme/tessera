@@ -1,0 +1,49 @@
+# An Int that needs more than 64 bits, where a row tests what happens around a
+# failure. `run` gives the exact value once Int is unbounded (bn-1rkna), and
+# native builds stop with an error that names the limit.
+use std.io (printOrFail as print)
+use std.seq as seq
+use std.task as task
+
+over(n) ← n + 1
+
+pub type Row ← ⟨name: String ∥ cells: Seq Int⟩
+
+pub scanned(xs) : Seq Int → Seq Int ← seq.scanAfter((total, x) ↦ total + x, 100, xs)
+
+pub totals(rows) : Seq Row → Seq ⟨name: String ∥ sum: Int⟩ ←
+  map(row ↦ ⟨name: row.name ∥ sum: sum(row.cells)⟩, rows)
+
+pub ordered(n) : Int → Unit ←
+  _ ← print("committed")
+  _ ← over(n)
+  _ ← quotient(1, n - n)
+  print("later")
+
+positive(n) : Int → Bool ← quotient(12, n) > 0
+
+checked(n) : Int → Int
+  spec
+    requires positive(n + 1)
+  ← 7
+
+pub contract(n) : Int → Int ← checked(n)
+
+waiting(unit) : Unit → Int ←
+  _ ← task.yield()
+  7
+
+owner(n, unit) ←
+  text ← f"kept {n}"
+  child ← task.spawn(unit ↦ over(n), [])
+  _ ← task.spawn(waiting, [])
+  _ ← task.join(child)
+  length(text)
+
+pub oneTask(n) : Int → Int ← task.scope(owner(n))
+
+both(n, unit) ←
+  pair ← task.both(unit ↦ over(n), waiting, [])
+  pair.0 + pair.1
+
+pub group(n) : Int → Int ← task.scope(both(n))

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::composite::arrays::ArrayCall;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
+use crate::composite::beyond::Beyond;
 use crate::modules::{HostOp, Linked, ProcessOp, TIME_OVERFLOW, TimeOp};
 use crate::native_ssa::{
     Compare, Constant, FailureSite, FunctionId, Math, Metadata, Module, Origin, Signature, SiteId,
@@ -84,7 +85,7 @@ enum Operation<'a> {
     /// An exact Int, or a failure.
     FloatToI64,
     Sqrt,
-    Negate(Type),
+    Negate(Type, Beyond),
     Not,
     Binary {
         rhs: usize,
@@ -137,6 +138,7 @@ enum BinaryOp {
         promote: [bool; 2],
         /// Whether the result has to be a U8.
         narrow: bool,
+        beyond: Beyond,
     },
 }
 
@@ -918,6 +920,10 @@ impl Plan {
                 can_fail |= failure.is_some() || divide_by_zero.is_some();
                 let failure = failure.map(&mut site).transpose()?;
                 let divide_by_zero = divide_by_zero.map(&mut site).transpose()?;
+                if let (Some(site), Some(beyond)) = (failure, op.beyond()) {
+                    let class = &mut module.failure_sites[site.0].class;
+                    *class = beyond.class(*class);
+                }
                 if let (Some(site), &Operation::Contract { postcondition, .. }) = (failure, &op) {
                     module.failure_sites[site.0].class = if postcondition {
                         crate::FailureClass::Postcondition
@@ -1560,7 +1566,7 @@ impl Plan {
             {
                 Operation::Alias
             }
-            ScalarOp::Unary(Unary::Neg) => Operation::Negate(result()?),
+            ScalarOp::Unary(Unary::Neg) => Operation::Negate(result()?, kind.beyond()),
             ScalarOp::Unary(Unary::Not) => Operation::Not,
             ScalarOp::Unary(Unary::ToReal) if source.whole() => Operation::I64ToF64,
             ScalarOp::Unary(Unary::ToReal) if *source == Kind::Real => Operation::Alias,
@@ -1654,6 +1660,7 @@ impl Plan {
                             ty,
                             promote,
                             narrow: *kind == Kind::U8 && math != Math::Div,
+                            beyond: kind.beyond(),
                         },
                     }
                 }
@@ -1691,10 +1698,29 @@ impl Plan {
     }
 }
 
+impl Kind {
+    /// Which number leaves 64 bits where arithmetic with this result stops.
+    fn beyond(&self) -> Beyond {
+        Beyond::sized(!self.cell().integer())
+    }
+}
+
 impl Operation<'_> {
+    /// Which number can leave 64 bits here, if it is arithmetic on words.
+    fn beyond(&self) -> Option<Beyond> {
+        match *self {
+            Self::Negate(Type::I64, beyond) => Some(beyond),
+            Self::Binary {
+                op: BinaryOp::Math { ty: Type::I64, beyond, .. },
+                ..
+            } => Some(beyond),
+            _ => None,
+        }
+    }
+
     fn failures(&self) -> (Option<&'static str>, Option<&'static str>) {
         match *self {
-            Self::Negate(Type::I64) => (Some("integer overflow"), None),
+            Self::Negate(Type::I64, beyond) => (Some(beyond.says("integer overflow")), None),
             Self::Nanoseconds(..) => (Some(TIME_OVERFLOW), None),
             Self::FloatToI64 => (Some(super::runtime::NOT_INTEGRAL), None),
             Self::Sqrt => (Some(super::runtime::NEGATIVE_ROOT), None),
@@ -1707,12 +1733,19 @@ impl Operation<'_> {
                 None,
             ),
             Self::Binary {
-                op: BinaryOp::Math { op, ty, narrow, .. },
+                op:
+                    BinaryOp::Math {
+                        op,
+                        ty,
+                        narrow,
+                        beyond,
+                        ..
+                    },
                 ..
             } => {
                 let message = match ty {
                     _ if narrow => u8_overflow(op),
-                    Type::I64 => "integer overflow",
+                    Type::I64 => beyond.says("integer overflow"),
                     Type::F32 => "non-finite F32 value",
                     Type::F64 => "non-finite F64 value",
                     _ => unreachable!("typed arithmetic result"),

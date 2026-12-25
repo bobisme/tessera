@@ -691,12 +691,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.tes");
         let grants = EffectGrants::default();
-        let (mut planned, mut failures, mut both) = (0, 0, 0);
+        let (mut planned, mut failures, mut both, mut sized) = (0, 0, 0, 0);
         TAKEN.with(|n| n.set(0));
         for seed in seeds {
             let mut rng = Rng(seed);
+            // An I64 keeps its overflow when Int has none (bn-1rkna).
+            let number = ["Int", "I64"][seed as usize % 2];
             let source = format!(
-                "main(xs, ys, k) : Seq Int × Seq Int × Int → Seq Int ←\n  \
+                "main(xs, ys, k) : Seq {number} × Seq {number} × {number} → Seq {number} ←\n  \
                  map(x ↦ fold((s, y) ↦ {}, {}, ys), xs)\n",
                 rng.step(),
                 ["0", "k", "x"][rng.below(3) as usize]
@@ -720,6 +722,7 @@ mod tests {
                 let taken = TAKEN.with(Cell::get) - before;
                 let slow = plan.reference(&raw, false, &mut bindings);
                 failures += usize::from(slow.is_err());
+                sized += usize::from(slow.is_err() && number == "I64");
                 both += usize::from(slow.is_err() && taken > 0);
                 assert_eq!(format!("{fast:?}"), format!("{slow:?}"), "{source}{raw}");
             }
@@ -729,6 +732,6 @@ mod tests {
             "{planned} planned, {taken} fast folds, {failures} failures, {both} after a fast fold"
         );
         // Guard against passing only because everything fell back.
-        assert!(planned > 300 && taken > 10_000 && failures > 500 && both > 20);
+        assert!(planned > 300 && taken > 10_000 && sized > 250 && both > 8);
     }
 }

@@ -285,7 +285,7 @@ impl<'a> Lowering<'a> {
         let step = slot.checked_sub(1)?;
         match self.steps[step].op {
             Operation::Constant(Constant::I64(value)) => Some(value),
-            Operation::Negate(_) => self.constant_int(self.plan.steps[step].src)?.checked_neg(),
+            Operation::Negate(..) => self.constant_int(self.plan.steps[step].src)?.checked_neg(),
             _ => None,
         }
     }
@@ -357,7 +357,7 @@ impl<'a> Lowering<'a> {
                 | Operation::I64ToF32
                 | Operation::FloatToI64
                 | Operation::Sqrt
-                | Operation::Negate(_)
+                | Operation::Negate(..)
                 | Operation::Not
                 | Operation::Binary { .. }
                 | Operation::Select { .. }

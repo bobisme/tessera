@@ -774,8 +774,14 @@ fn ingestion_cases(isolated: bool) {
             &[
                 (r#"[[{"device":"a","amount":2,"accepted":true},{"device":"b","amount":3,"accepted":true},{"device":"a","amount":99,"accepted":false},{"device":"missing","amount":100,"accepted":true},{"device":"a","amount":4,"accepted":true}],[["a","west"],["b","east"],["a","east"]]]"#, None),
                 ("[[],[]]", None),
-                (r#"[[{"device":"a","amount":9223372036854775807,"accepted":true},{"device":"a","amount":1,"accepted":true}],[["a","west"]]]"#, Some("add")),
             ][..],
+        ),
+        (
+            "tests/fixtures/native-coverage/ingest-events-i64.tes",
+            &[],
+            &[
+                (r#"[[{"device":"a","amount":9223372036854775807,"accepted":true},{"device":"a","amount":1,"accepted":true}],[["a","west"]]]"#, Some("add")),
+            ],
         ),
         (
             "tests/fixtures/relational-table.tes",

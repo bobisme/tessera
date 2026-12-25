@@ -1,7 +1,7 @@
 use std.task as task
 use std.io (printOrFail as print)
 
-failing(x) : Int → Int ← 9223372036854775807 + x
+failing(x) : Int → Int ← toInt(9223372036854775807 + toI64(x))
 
 waiting(unit) : Unit → Int ←
   _ ← task.yield()

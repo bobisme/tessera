@@ -545,7 +545,7 @@ mod tests {
     fn integer_failures_keep_source_order_and_distinguish_zero_from_overflow() {
         use Constant::I64 as I;
         let program =
-            Program::parse("f : Int × Int → Int\nf(x, y) ←\n  sum ← x + 1\n  quotient(sum, y)\n")
+            Program::parse("f : I64 × I64 → I64\nf(x, y) ←\n  sum ← x + 1\n  quotient(sum, y)\n")
                 .unwrap();
         for (args, operation, message) in [
             ([I(i64::MAX), I(0)], "add", "integer overflow"),
@@ -559,10 +559,10 @@ mod tests {
             differential(&program, None, &[I(i64::MAX - 1), I(1)]),
             Ok(I(i64::MAX))
         );
-        let quotient = Program::parse("f : Int × Int → Int\nf(x, y) ← quotient(x, y)\n").unwrap();
+        let quotient = Program::parse("f : I64 × I64 → I64\nf(x, y) ← quotient(x, y)\n").unwrap();
         let overflow = differential(&quotient, None, &[I(i64::MIN), I(-1)]).unwrap_err();
         assert_eq!(overflow.message, "integer overflow");
-        let negate = Program::parse("f : Int → Int\nf(x) ← -x\n").unwrap();
+        let negate = Program::parse("f : I64 → I64\nf(x) ← -x\n").unwrap();
         assert_eq!(
             differential(&negate, None, &[I(i64::MAX)]),
             Ok(I(-i64::MAX))
@@ -716,10 +716,10 @@ mod tests {
         let helper = root.join("helper.tes");
         fs::write(
             &main,
-            "use helper (double)\nmain(x) : Int → Int ← double(x)\n",
+            "use helper (double)\nmain(x) : I64 → I64 ← double(x)\n",
         )
         .unwrap();
-        fs::write(&helper, "pub double(x) : Int → Int ← x + x\n").unwrap();
+        fs::write(&helper, "pub double(x) : I64 → I64 ← x + x\n").unwrap();
         let linked = Project::load(&main).unwrap().link().unwrap();
         let program = linked.composite_program().unwrap();
         assert_eq!(

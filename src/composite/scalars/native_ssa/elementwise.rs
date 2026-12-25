@@ -154,7 +154,7 @@ pub(super) fn operation(
     let narrow = *result.cell() == Kind::U8;
     let failure = match ty {
         _ if narrow => super::u8_overflow(math),
-        Type::I64 => "integer overflow",
+        Type::I64 => result.beyond().says("integer overflow"),
         Type::F32 => "non-finite F32 value",
         _ => "non-finite F64 value",
     };
@@ -172,7 +172,10 @@ pub(super) fn operation(
                 Some(Compare::Compiler(site))
             }
         },
-        failure: site(class, &format!("{failure}{item}"))?,
+        failure: site(
+            if ty == Type::I64 { result.beyond().class(class) } else { class },
+            &format!("{failure}{item}"),
+        )?,
         divide_by_zero: (math == Math::Div)
             .then(|| site(class, &format!("division by zero{item}")))
             .transpose()?,

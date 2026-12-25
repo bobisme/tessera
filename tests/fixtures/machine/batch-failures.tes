@@ -5,7 +5,7 @@ use std.seq (append)
 type Change ← ⟨state: Int ∥ commands: Seq Int⟩
 
 step(state, event) : Int × Int → Result (Option Change) String ←
-  next ← if event < 0 then quotient(state, event + 1) else state + event
+  next ← if event < 0 then quotient(state, event + 1) else toInt(toI64(state) + toI64(event))
   Ok(Some(⟨state: next ∥ commands: []⟩))
 
 batch(parts) : Seq (Seq Int) → Int ←

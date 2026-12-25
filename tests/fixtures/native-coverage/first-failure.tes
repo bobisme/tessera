@@ -1,4 +1,4 @@
 main(x) : Int → Int ←
-  a ← x + 1
+  a ← toInt(toI64(x) + 1)
   b ← quotient(1, x - x)
   a + b

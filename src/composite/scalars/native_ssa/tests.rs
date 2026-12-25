@@ -8,7 +8,7 @@ mod closures;
 
 const EXPANDED_HELPERS: &str = "over(x) ← x + 1\nzero(x) ← quotient(1, x - x)\n\
      combine(a, b) ← a + b\n\
-     main(x) : Int → Int ← if x = 0 then 42 else combine(over(x), zero(x))\n";
+     main(x) : I64 → I64 ← if x = 0 then 42 else combine(over(x), zero(x))\n";
 
 #[test]
 fn expanded_helpers_preserve_order_and_failure_origins() {
@@ -260,8 +260,8 @@ fn retained_ranked_source_preserves_arguments_priority_lanes_and_authored_spans(
     fs::write(
         &library,
         "\
-total(xs) : Vec Int k → Int ← sum(xs)
-pub measure(xs, ys) : Matrix Int 1 n × Vec Int n → Int ← total(xs → flatten) - total(ys)
+total(xs) : Vec I64 k → I64 ← sum(xs)
+pub measure(xs, ys) : Matrix I64 1 n × Vec I64 n → I64 ← total(xs → flatten) - total(ys)
 ",
     )
     .unwrap();
@@ -270,7 +270,7 @@ pub measure(xs, ys) : Matrix Int 1 n × Vec Int n → Int ← total(xs → flatt
         "\
 use array (measure)
 relay(xs,ys) ← measure(xs,ys)
-main(xs, ys, mode, mask) : Matrix Int 1 3 × Vec Int 3 × Int × Vec Bool 1 → Int ←
+main(xs, ys, mode, mask) : Matrix I64 1 3 × Vec I64 3 × I64 × Vec Bool 1 → I64 ←
   if mode = 0 then 42 else
     quotient(1, mode - 4) + relay(xs, ys)
 ",

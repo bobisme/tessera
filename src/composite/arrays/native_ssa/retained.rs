@@ -1,6 +1,6 @@
 //! Specialize read-only ranked plans for calls inside a verified scalar body.
 //! No materialized intermediate or escaping dense result is needed here.
-use super::{Kernel, kernel, ranked_kernel};
+use super::{Beyond, Kernel, kernel, ranked_kernel};
 use crate::composite::arrays::{
     ArrayCall, ArrayOp, ArrayPrecision, Step, TensorFailure, volume_checked,
 };
@@ -196,11 +196,18 @@ impl<'a> RankedAdapter<'a> {
                             } else {
                                 1
                             };
+                            let reason = operation.indexed_failure_reason();
+                            let (mut prefix, mut words) = (failure, reason);
+                            if element == Scalar::I64 {
+                                let beyond = Beyond::sized(plan.inputs[0].sized);
+                                prefix.class = beyond.class(prefix.class);
+                                words = beyond.says(reason);
+                            }
                             self.failures.0.insert(
                                 sites.arithmetic.expect("checked operation"),
                                 IndexedFailure {
-                                    prefix: failure,
-                                    reason: operation.indexed_failure_reason(),
+                                    prefix,
+                                    reason: words,
                                     len,
                                 },
                             );

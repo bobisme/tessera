@@ -3,7 +3,7 @@ use std.task as task
 turns(steps) : Seq Int → Unit ← fold((_, _) ↦ task.yield(), (), steps)
 
 # Which of these fails tells how far a task came.
-stage(at, x) : Int × Int → Int ← if at = x then 9223372036854775807 + at else at
+stage(at, x) : Int × Int → I64 ← if at = x then 9223372036854775807 + toI64(at) else toI64(at)
 
 quiet(x, unit) ←
   _ ← task.yield()
@@ -23,7 +23,7 @@ body(steps, x, at, unit) ←
   _ ← turns(steps)
   _ ← task.cancel(h)
   text ← f"{x}{at}"
-  a ← stage(1, at) + length(text)
+  a ← stage(1, at) + toI64(length(text))
   _ ← task.yield()
   b ← a + stage(2, at)
   task.join(h)
@@ -35,8 +35,8 @@ outside(steps, late, x, at, unit) ←
   _ ← task.cancel(h)
   task.join(h)
 
-pub inner(steps, x, at) : Seq Int × Int × Int → Option (Option (Option Int)) ←
+pub inner(steps, x, at) : Seq Int × Int × Int → Option (Option (Option I64)) ←
   task.scope(outside(steps, [0,0,0,0,0,0,0,0,0,0,0,0], x, at))
 
-pub outer(steps, late, x, at) : Seq Int × Seq Int × Int × Int → Option (Option (Option Int)) ←
+pub outer(steps, late, x, at) : Seq Int × Seq Int × Int × Int → Option (Option (Option I64)) ←
   task.scope(outside(steps, late, x, at))

@@ -39,6 +39,17 @@ pub(super) fn arithmetic(op: Binary, left: &Integer, right: &Integer) -> Result<
     op.checked_int(left.0, right.0).map(Integer)
 }
 
+/// The same for an I64, which stops beyond 64 bits.
+#[inline(always)]
+pub(super) fn sized_arithmetic(
+    op: Binary,
+    left: &Integer,
+    right: &Integer,
+) -> Result<Integer, String> {
+    let (left, right) = (left.word_or_error()?, right.word_or_error()?);
+    op.checked_int(left, right).map(Integer)
+}
+
 pub(super) fn negated(value: &Integer) -> Option<Integer> {
     value.0.checked_neg().map(Integer)
 }

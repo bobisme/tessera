@@ -5,7 +5,7 @@ pub checked(n) : Int → Result Int String
   spec
     requires n ≥ 0
     requires n ≠ 2
-    requires positive(n + 1)
+    requires positive(toInt(toI64(n) + 1))
     ensures isOk(result)
     ensures positive(n - 4)
     ensures n = 6 ∨ positive(n - 6)

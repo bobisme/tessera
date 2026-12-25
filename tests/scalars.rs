@@ -265,21 +265,23 @@ fn typed_scalar_errors_and_explicit_conversions() {
             .0,
         "⟨result: ()⟩"
     );
-    let source = "f(x) : Int → Int ← quotient(x, -1)";
-    let dir = tempfile::tempdir().unwrap();
-    let (_, executable) = build(dir.path(), source);
-    let input = "-9223372036854775808";
-    assert!(
-        parse_typed(source)
-            .unwrap()
-            .run_scalars(input, false)
-            .unwrap_err()
-            .to_string()
-            .contains("integer overflow")
-    );
-    let out = run(&mut Command::new(executable), input);
-    assert!(!out.status.success());
-    assert!(text(&out.stderr).contains("integer overflow"));
+    for number in ["Int", "I64"] {
+        let source = format!("f(x) : {number} → {number} ← quotient(x, -1)");
+        let dir = tempfile::tempdir().unwrap();
+        let (_, executable) = build(dir.path(), &source);
+        let input = "-9223372036854775808";
+        assert!(
+            parse_typed(&source)
+                .unwrap()
+                .run_scalars(input, false)
+                .unwrap_err()
+                .to_string()
+                .contains("integer overflow")
+        );
+        let out = run(&mut Command::new(executable), input);
+        assert!(!out.status.success());
+        assert!(text(&out.stderr).contains("integer overflow"));
+    }
 }
 
 #[test]
@@ -555,7 +557,7 @@ fn optional_folding_and_budget_fallback_agree_with_reference_and_generated_cpu()
 fn folding_does_not_drop_checked_work_from_selected_or_strict_arms() {
     for body in ["if true then bad(x) else 0", "where(false, bad(x), 0)"] {
         let source =
-            format!("bad(x) ←\n  _ ← 9223372036854775807 + 1\n  7\nf(x) : Int → Int ← {body}");
+            format!("bad(x) ←\n  _ ← toI64(9223372036854775807) + 1\n  7\nf(x) : Int → Int ← {body}");
         let dir = tempfile::tempdir().unwrap();
         let (file, kernel) = build(dir.path(), &source);
         for out in [

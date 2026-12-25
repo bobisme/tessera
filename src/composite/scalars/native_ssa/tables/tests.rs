@@ -56,7 +56,7 @@ fn replacement_keeps_position_and_reinsert_moves_it() {
         &cases,
     );
     compare(
-        "main(table, key) : Map Int Int × Int → Int ←\n  changed ← mapInsert(key, 99, table)\n  mapGet(key + 1, changed)\n",
+        "main(table, key) : Map I64 Int × I64 → Int ←\n  changed ← mapInsert(key, 99, table)\n  mapGet(key + 1, changed)\n",
         &[
             json!([[[7, 23], [-3, 4]], 7]),
             json!([[[7, 23], [8, 4]], 7]),

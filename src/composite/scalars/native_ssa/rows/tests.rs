@@ -210,7 +210,7 @@ type Leaf = (&'static str, &'static str);
 fn widths(ty: &str) -> usize {
     usize::from(ty.starts_with('?'))
         + match ty.trim_start_matches('?') {
-            "Int" | "Bool" | "Rune" => 1,
+            "Int" | "I64" | "Bool" | "Rune" => 1,
             _ => 2,
         }
 }
@@ -222,7 +222,7 @@ fn span(ty: &str) -> bool {
 
 fn field(name: &str) -> u64 {
     match name {
-        "Int" => 1,
+        "Int" | "I64" => 1,
         "Rune" => 2,
         "String" => 3,
         _ => panic!("{name}"),
@@ -254,7 +254,7 @@ fn arguments(fixture: &mut String, params: &[&str], inputs: &Value) {
     fixture.push_str("let mut args = Vec::<u64>::new();\n");
     for (n, (&ty, input)) in params.iter().zip(inputs.as_array().unwrap()).enumerate() {
         match ty {
-            "Int" => writeln!(fixture, "let input{n} = (); args.push({input}i64 as u64);"),
+            "Int" | "I64" => writeln!(fixture, "let input{n} = (); args.push({input}i64 as u64);"),
             "String" => writeln!(
                 fixture,
                 "let input{n} = String::from({:?}); args.extend(if input{n}.is_empty() {{ [0, 0] }} else {{ [input{n}.as_ptr() as u64, input{n}.len() as u64] }});",

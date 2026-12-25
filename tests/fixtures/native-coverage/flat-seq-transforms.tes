@@ -45,3 +45,18 @@ ordered(xs, start, end) : Seq Int × Int × Int → ⟨part: Seq Int ∥ rest: I
   ⟨part: slice(start, end, map(x ↦ quotient(6, x), xs)) ∥ rest: quotient(1, start)⟩
 
 masked(xs, ys) : Seq Int × Seq Int → Seq Int ← filter(map(y ↦ y > 0, ys), xs)
+
+# The same on I64, for rows that need a step that fails.
+type Sized ← ⟨get: Option I64 ∥ updated: Option (Seq I64) ∥ parts: (Seq I64, Seq I64) ∥ interleaved: Seq I64 ∥ scanned: Seq I64 ∥ seeded: Seq I64⟩
+
+indexed64(xs) : Seq I64 → Seq I64 ← seq.mapIndexed((i, x) ↦ toI64(i) × 10 + x, xs)
+
+scanned64(xs) : Seq I64 → Seq I64 ← seq.scanAfter((total, x) ↦ total + x, 100, xs)
+
+transforms64(xs, ys, index) : Seq I64 × Seq I64 × Int → Sized ←
+  ⟨ get: seq.get(index, xs)
+    ∥ updated: seq.set(index, 9, xs)
+    ∥ parts: seq.partition(x ↦ x > 0, xs)
+    ∥ interleaved: seq.interleave(xs, ys)
+    ∥ scanned: seq.scanAfter((total, x) ↦ total + x, 100, xs)
+    ∥ seeded: seq.scanWithSeed((total, x) ↦ total + x, 100, xs) ⟩

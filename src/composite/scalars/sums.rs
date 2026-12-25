@@ -12,16 +12,16 @@ thread_local! {
 #[test]
 fn mapped_accumulators_reuse_only_unretained_states() {
     for (op, ty, expected, reused) in [
-        ("fold", "Seq Int", "[11, 12]", 2),
+        ("fold", "Seq I64", "[11, 12]", 2),
         (
             "scan",
-            "Seq (Seq Int)",
+            "Seq (Seq I64)",
             "[[2, 3], [4, 5], [7, 8], [11, 12]]",
             0,
         ),
     ] {
         let source = format!(
-            "main : Seq Int × Seq Int → {ty}\nadvance(state, amount) ← state → map(x ↦ x + amount)\nmain(seed, xs) ← {op}(advance, seed, xs)"
+            "main : Seq I64 × Seq I64 → {ty}\nadvance(state, amount) ← state → map(x ↦ x + amount)\nmain(seed, xs) ← {op}(advance, seed, xs)"
         );
         let mut program = crate::composite::Program::parse(&source).unwrap();
         let plan = program.scalars.as_mut().unwrap();

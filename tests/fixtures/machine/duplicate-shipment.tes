@@ -66,7 +66,7 @@ monitorEvents() : () → Seq Event ←
 fewerThanSeven(start, events, decisions) : State × Seq Event × Seq Decision → Bool ← length(events) < 7
 
 failedAlphabet() : () → Seq Event ←
-  if length(duplicateEvents()) + 9223372036854775807 > 0 then duplicateEvents() else []
+  if toI64(length(duplicateEvents())) + 9223372036854775807 > 0 then duplicateEvents() else []
 
 type BitEvent ← SetDuplicate(Bool)
 

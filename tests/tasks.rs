@@ -438,7 +438,7 @@ fn checked_child_failure_cancels_pending_and_running_siblings() {
     let (result, output) = execute(
         r#"use std.task as task
 use std.io (printOrFail as print)
-failing(unit) : Unit → Int ← 9223372036854775807 + 1
+failing(unit) : Unit → Int ← toInt(toI64(9223372036854775807) + 1)
 running(unit) : Unit → Unit ←
   _ ← print("started")
   _ ← task.yield()
@@ -694,7 +694,7 @@ run(unit) : Unit → Unit ←
     for (tail, class, message) in [
         ("  ()", FailureClass::Diagnostic, "no runnable tasks"),
         (
-            "  _ ← 9223372036854775807 + 1\n  ()",
+            "  _ ← toI64(9223372036854775807) + 1\n  ()",
             FailureClass::Arithmetic,
             "overflow",
         ),

@@ -571,14 +571,15 @@ fn properties_explain_what_they_cannot_draw() {
 fn a_seed_repeats_a_failure() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("seed.tes");
-    fs::write(
-        &file,
-        "property \"sum\"\n  for a : Int, b : Int\n    assert a + b = b + a\n",
-    )
-    .unwrap();
-    let first = run(&file, &["--seed", "7"]);
-    assert!(first.1.contains("integer overflow"), "{}", first.1);
-    assert_eq!(run(&file, &["--seed", "7"]), first);
+    for number in ["Int", "I64"] {
+        let source = format!(
+            "property \"sum\"\n  for a : {number}, b : {number}\n    assert a + b = b + a\n"
+        );
+        fs::write(&file, source).unwrap();
+        let first = run(&file, &["--seed", "7"]);
+        assert!(first.1.contains("integer overflow"), "{}", first.1);
+        assert_eq!(run(&file, &["--seed", "7"]), first);
+    }
 }
 
 #[test]

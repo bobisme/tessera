@@ -60,12 +60,12 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-captured-map",
-        "main(xs, delta) : Seq Int × Int → Seq Int ← map(x ↦ x + delta, xs)\n",
+        "main(xs, delta) : Seq I64 × I64 → Seq I64 ← map(x ↦ x + delta, xs)\n",
         &["[[],1]", "[[1,2,3],-4]", "[[0,1],9223372036854775807]"],
     ),
     (
         "flat-scan",
-        "use std.seq as seq\nmain(xs) : Seq Int → Seq Int ← seq.scanAfter((total, x) ↦ total + x, 100, xs)\n",
+        "use std.seq as seq\nmain(xs) : Seq I64 → Seq I64 ← seq.scanAfter((total, x) ↦ total + x, 100, xs)\n",
         &[
             "[[]]",
             "[[1,2,3]]",
@@ -75,7 +75,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-scan-seed",
-        "use std.seq as seq\nmain(xs) : Seq Int → Seq Int ← seq.scanWithSeed((total, x) ↦ total + x, 100, xs)\n",
+        "use std.seq as seq\nmain(xs) : Seq I64 → Seq I64 ← seq.scanWithSeed((total, x) ↦ total + x, 100, xs)\n",
         &["[[]]", "[[1,2,3]]", "[[9223372036854775807]]"],
     ),
     (
@@ -101,7 +101,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-map-indexed",
-        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Seq Int ← seq.mapIndexed((i, x) ↦ if i = k then 9 else i × 10 + x, xs)\n",
+        "use std.seq as seq\nmain(xs, k) : Seq I64 × Int → Seq I64 ← seq.mapIndexed((i, x) ↦ if i = k then 9 else toI64(i) × 10 + x, xs)\n",
         &[
             "[[],0]",
             "[[5,6,7],1]",
@@ -145,7 +145,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     // even if a later loop fails at an earlier item.
     (
         "flat-joined-positions",
-        "main(xs) : Seq Int → Seq Int ←\n  sums ← scan((t, x) ↦ t + x, 0, xs)\n  places ← scan((at, _) ↦ at + 1, -1, xs)\n  filter(at ↦ quotient(12, xs[at]) > 2 and sums[at] ≥ 0, places)\n",
+        "main(xs) : Seq I64 → Seq Int ←\n  sums ← scan((t, x) ↦ t + x, 0, xs)\n  places ← scan((at, _) ↦ at + 1, -1, xs)\n  filter(at ↦ quotient(12, xs[at]) > 2 and sums[at] ≥ 0, places)\n",
         &[
             "[[]]",
             "[[1,2,3]]",
@@ -168,7 +168,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-joined-stored",
-        "use std.seq as seq\nmain(xs) : Seq Int → Seq Int ←\n  twice ← map(x ↦ x × 2, xs)\n  large ← filter(x ↦ x > 4, twice)\n  total ← fold((t, x) ↦ t + x, 0, twice)\n  seq.concat([twice, large, [total]])\n",
+        "use std.seq as seq\nmain(xs) : Seq I64 → Seq I64 ←\n  twice ← map(x ↦ x × 2, xs)\n  large ← filter(x ↦ x > 4, twice)\n  total ← fold((t, x) ↦ t + x, 0, twice)\n  seq.concat([twice, large, [total]])\n",
         &["[[]]", "[[1,2,3,4]]", "[[1,4611686018427387904]]"],
     ),
     (
@@ -192,7 +192,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     // Bindings evaluate `b` first; the inline quotient fails last.
     (
         "flat-record-order",
-        "main(xs, ys) : Seq Int × Seq Int → ⟨a: Seq Int ∥ p: (Seq Int, Bool) ∥ n: Int⟩ ←\n  b ← map(y ↦ y + 1, ys)\n  a ← map(x ↦ quotient(6, x), xs)\n  ⟨a: a ∥ p: (b, length(xs) > 1) ∥ n: quotient(8, length(ys))⟩\n",
+        "main(xs, ys) : Seq Int × Seq I64 → ⟨a: Seq Int ∥ p: (Seq I64, Bool) ∥ n: Int⟩ ←\n  b ← map(y ↦ y + 1, ys)\n  a ← map(x ↦ quotient(6, x), xs)\n  ⟨a: a ∥ p: (b, length(xs) > 1) ∥ n: quotient(8, length(ys))⟩\n",
         &[
             "[[1,2],[3]]",
             "[[1,0],[9223372036854775807]]",
@@ -338,7 +338,7 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-map",
-            "step(x) : Int → Int ← if x < 0 then quotient(1, x + 1) else x + 1\nmain(xs) : Seq Int → Seq Int ← map(step, xs)\n",
+            "step(x) : I64 → I64 ← if x < 0 then quotient(1, x + 1) else x + 1\nmain(xs) : Seq I64 → Seq I64 ← map(step, xs)\n",
             &[
                 "[[]]",
                 "[[1,2,3]]",
@@ -348,7 +348,7 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-fold",
-            "main(xs, seed) : Seq Int × Int → Int ← fold((state, item) ↦ state × 10 + item, seed, xs)\n",
+            "main(xs, seed) : Seq I64 × I64 → I64 ← fold((state, item) ↦ state × 10 + item, seed, xs)\n",
             &[
                 "[[],9]",
                 "[[1,2,3],0]",

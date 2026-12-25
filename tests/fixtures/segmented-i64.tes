@@ -1,0 +1,18 @@
+use std.segmented as ragged
+
+type Report ← ⟨offsets: Seq Int ∥ count: Int ∥ scanned: Seq I64 ∥ totals: Seq I64 ∥ labels: Seq Int ∥ empty: Option (Seq I64) ∥ missing: Option (Seq I64)⟩
+
+main(histories, labels) : Seq (Seq I64) × Seq (Seq String) → Report ←
+  events ← ragged.fromNested(histories)
+  names ← ragged.fromNested(labels)
+  scanned ← ragged.scanAfter(advance, 10, events)
+  lengths ← ragged.mapValues(length, names)
+  ⟨ offsets: ragged.offsets(events)
+    ∥ count: ragged.count(events)
+    ∥ scanned: ragged.values(scanned)
+    ∥ totals: ragged.reduce(advance, 10, events)
+    ∥ labels: ragged.values(lengths)
+    ∥ empty: ragged.get(1, events)
+    ∥ missing: ragged.get(-1, events) ⟩
+
+advance(state, event) : I64 × I64 → I64 ← state - event

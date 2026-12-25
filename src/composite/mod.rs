@@ -7,6 +7,7 @@ pub(crate) mod arrays;
 #[path = "../../performance/native-ir/src/ir.rs"]
 pub mod trial;
 pub use arrays::{ArrayOutput, RealOutput};
+pub(crate) mod beyond;
 mod circuit;
 pub use circuit::CircuitLibrary;
 

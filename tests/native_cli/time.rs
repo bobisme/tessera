@@ -169,10 +169,10 @@ step(seen, x) : Seq Timestamp × Int → Seq Timestamp ←
     // A conversion and arithmetic can fail after the reading.
     (
         "converted",
-        "main(n) : Int → Result Timestamp String ←
-  now ← unixNanoseconds(wallNow())
+        "main(n) : I64 → Result Timestamp String ←
+  now ← toI64(unixNanoseconds(wallNow()))
   _ ← printOrFail(\"read\")
-  if n = 0 then Err(\"none\") else Ok(fromUnixNanoseconds(now + n))
+  if n = 0 then Err(\"none\") else Ok(fromUnixNanoseconds(toInt(now + n)))
 ",
         &["1", "0", "9223372036854775807", "-9223372036854775808"],
         "rw",
@@ -329,7 +329,7 @@ pub fn verify_clock(
     fs::write(files.join("data"), "abc").unwrap();
     let grant = format!("--fs-root={}", files.display());
     let scoped = "use std.fs as fs
-main() : () → Result Int IOError ←
+main() : () → Result I64 IOError ←
   fs.withFile(\"data\", ReadOnly, file ↦ body(file))
 
 body(file) ←
@@ -337,7 +337,7 @@ body(file) ←
   a ← wallNow()
   b ← wallNow()
   rest ← fs.readUpTo(2, file)?
-  Ok(length(first) + length(rest) + unixNanoseconds(b) - unixNanoseconds(a))
+  Ok(toI64(length(first) + length(rest)) + toI64(unixNanoseconds(b)) - toI64(unixNanoseconds(a)))
 ";
     let (source, binary) = compile("scoped", scoped);
     for (time, _) in TIMES {
@@ -420,7 +420,7 @@ main(n) : Int → (Option Timestamp, Option Timestamp) ← task.scope(unit ↦ r
 run(unit, n) ←
   at ← fromUnixNanoseconds(n)
   a ← task.spawn(unit ↦ at, [])
-  b ← task.spawn(unit ↦ fromUnixNanoseconds(unixNanoseconds(at) + 1), [])
+  b ← task.spawn(unit ↦ fromUnixNanoseconds(toInt(toI64(unixNanoseconds(at)) + 1)), [])
   (task.join(a), task.join(b))
 ";
     fs::write(&source, body).unwrap();

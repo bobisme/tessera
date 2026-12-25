@@ -124,8 +124,14 @@ fn error_sets_preserve_unknown_outcomes_without_catching_host_failures() {
 
 #[test]
 fn parallel_sum_keeps_original_checked_integer_prefixes() {
-    for (argument, expression) in [("Seq Int", "parSum(xs)"), ("Vec Int _", "xs → parSum")] {
-        let plan = Program::parse(&format!("f : {argument} → Int\nf(xs) ← {expression}")).unwrap();
+    for (argument, expression, number) in [
+        ("Seq Int", "parSum(xs)", "Int"),
+        ("Vec Int _", "xs → parSum", "Int"),
+        ("Seq I64", "parSum(xs)", "I64"),
+        ("Vec I64 _", "xs → parSum", "I64"),
+    ] {
+        let source = format!("f : {argument} → {number}\nf(xs) ← {expression}");
+        let plan = Program::parse(&source).unwrap();
         for inspect in [false, true] {
             let failure = plan
                 .run_scalars("[[9223372036854775807,1,-1]]", inspect)

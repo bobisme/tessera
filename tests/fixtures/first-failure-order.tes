@@ -1,6 +1,6 @@
 use std.io (printOrFail as print)
 
-over(n) ← n + 1
+over(n) ← toInt(toI64(n) + 1)
 zero(n) ← quotient(1, n - n)
 combine(a, b) ← a + b
 

@@ -178,7 +178,7 @@ fn cli(args: &[&str], input: &str) -> Output {
 
 #[test]
 fn strict_cli_explains_its_refusal_and_matches_ordered_fusion_outcomes() {
-    let fixture = "tests/fixtures/segmented-offsets.tes";
+    let fixture = "tests/fixtures/segmented-offsets-i64.tes";
     let normal = cli(&["plan", fixture, "--explain"], "");
     assert!(
         String::from_utf8(normal.stdout)

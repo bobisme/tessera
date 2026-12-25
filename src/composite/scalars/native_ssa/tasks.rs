@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, fmt::Write};
 #[derive(Clone, Copy)]
 enum Kernel {
     Length,
-    Checked(Math, usize),
+    Checked(Math, usize, Beyond),
 }
 
 struct Call {
@@ -61,12 +61,13 @@ impl Plan {
                                 ty: Type::I64,
                                 promote: [false, false],
                                 narrow: false,
+                                beyond,
                             },
                     }) = self.native_step(index, step, false, false, false, false)
                     else {
                         continue;
                     };
-                    Kernel::Checked(op, rhs)
+                    Kernel::Checked(op, rhs, beyond)
                 }
                 _ => continue,
             };
@@ -100,12 +101,12 @@ impl TaskKernels {
                 crate::FailureClass::Precondition,
                 "invalid UTF-8 runtime input",
             ),
-            Kernel::Checked(..) => (
+            Kernel::Checked(_, _, beyond) => (
                 vec![Type::I64; 2],
                 vec![Param::Scalar; 2],
                 Default::default(),
-                step.op.failure_class(),
-                "integer overflow",
+                beyond.class(step.op.failure_class()),
+                beyond.says("integer overflow"),
             ),
         };
         let helper = match kernel {
@@ -157,7 +158,7 @@ impl TaskKernels {
                 lower::guard(builder, &mut block, invalid, failure, &metadata)?;
                 result[0]
             } else {
-                let Kernel::Checked(op, _) = kernel else {
+                let Kernel::Checked(op, ..) = kernel else {
                     unreachable!()
                 };
                 let result =
@@ -215,7 +216,7 @@ impl TaskKernels {
         code.push_str("{ ");
         match call.kernel {
             Kernel::Length => write!(code, "let Scalar::String(text) = &v{source} else {{ unreachable!() }}; let args = [text.as_ptr() as u64, text.len() as u64]; ").unwrap(),
-            Kernel::Checked(_, rhs) => write!(code, "let (Scalar::Int(lhs), Scalar::Int(rhs)) = (&v{source}, &v{rhs}) else {{ unreachable!() }}; let args = [*lhs as u64, *rhs as u64]; ").unwrap(),
+            Kernel::Checked(_, rhs, _) => write!(code, "let (Scalar::Int(lhs), Scalar::Int(rhs)) = (&v{source}, &v{rhs}) else {{ unreachable!() }}; let args = [*lhs as u64, *rhs as u64]; ").unwrap(),
         }
         writeln!(code, "let mut out = 0; let mut failure = [0; 3];
             match unsafe {{ tessera_fn_{id}(args.as_ptr(), &mut out, failure.as_mut_ptr()) }} {{

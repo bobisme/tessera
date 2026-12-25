@@ -4,7 +4,7 @@ use std.io (printOrFail as print)
 
 checked(x) ←
   _ ← clock.sleep(clock.nanoseconds(5))
-  x + 1
+  toInt(toI64(x) + 1)
 
 work(x) ←
   _ ← print(f"before {x}")

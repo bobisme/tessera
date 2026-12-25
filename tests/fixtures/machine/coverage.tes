@@ -59,7 +59,7 @@ sampleEvents() : () → Seq Event ← [Submit(1),Submit(-1),Finish()]
 
 stepOverflow(state, event) : State × Event → Decision ←
   match (state, event)
-    (Ready, Submit(n)) → change(Payload(n + 1))
+    (Ready, Submit(n)) → change(Payload(toInt(toI64(n) + 1)))
     _ → Err(Refused())
 
 overflowEvents() : () → Seq Event ← [Submit(9223372036854775807)]

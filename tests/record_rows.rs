@@ -110,7 +110,7 @@ fn checks_replacements_and_preserves_base_and_evaluation_order() {
     let source = "\
 main : Int → (Int, Int, Int)
 main(x) ←
-  base ← ⟨price: x ∥ count: x + 1⟩
+  base ← ⟨price: x ∥ count: toInt(toI64(x) + 1)⟩
   updated ← ⟨base ∥ count: base.count + 1 ∥ price: base.price + 2⟩
   (base.price, updated.price, updated.count)
 ";

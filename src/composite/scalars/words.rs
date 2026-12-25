@@ -1,6 +1,6 @@
 //! Arithmetic on two whole numbers without copying them out of their slots.
 //! Copying two operands costs more than adding them.
-use super::{Binary, Kind, Scalar};
+use super::{Binary, Kind, Scalar, Unary};
 
 impl Binary {
     /// The result for two whole numbers, or None if `apply` has to give it:
@@ -21,6 +21,17 @@ impl Binary {
             Self::Quotient => Scalar::int(left.checked_div(right)?),
             Self::Div | Self::QuotientResult => return None,
         })
+    }
+}
+
+impl Unary {
+    /// As `apply`. Negation needs the type of its result: an I64 stops beyond
+    /// 64 bits, also when an Int does not (diff 5 of bn-1rkna).
+    pub(super) fn apply_as(self, value: Scalar, result: &Kind) -> Result<Scalar, String> {
+        match (self, result) {
+            (Self::Neg, Kind::I64) => Binary::Sub.apply(Scalar::int(0), value, Kind::I64, |_| {}),
+            _ => self.apply(value),
+        }
     }
 }
 

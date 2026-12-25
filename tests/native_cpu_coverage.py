@@ -104,6 +104,9 @@ def inventory():
             or any(type(n) is not int or n < 0 for n in row["native_staging"])
         ):
             raise ValueError(f"expected [allocations, retained bytes] in {name}")
+        if "int_limit" in row and (row["expected"] not in ("arithmetic", "predicate_evaluation")
+                                   or not re.fullmatch(r"bn-[a-z0-9]+", row["int_limit"])):
+            raise ValueError(f"expected a failure of an Int and a bone in {name}")
         if row.get("require_first_failure", True) is not True:
             raise ValueError(f"invalid first-failure requirement in {name}")
         if "target" in row and ("control" not in row or row["target"] != "cuda"):

@@ -7,7 +7,7 @@ producer(sender, text, n, mode, unit) ←
   _ ← print("offer")
   offered ← task.send(sender, text)
   _ ← print("resumed")
-  _ ← if mode = 2 then n + length(text) else 0
+  _ ← if mode = 2 then toInt(toI64(n) + length(text)) else 0
   offered
 
 reader(receiver, unit) ←

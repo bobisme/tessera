@@ -85,13 +85,13 @@ impl<'a> NativeArray<'a> {
         let uses = graph.use_counts();
         let (kernel, shape) = match &node.op {
             Op::Abs => {
-                plain("absolute value overflow");
+                plain(self.beyond_says(index, "absolute value overflow"));
                 (Vector::Abs, same)
             }
             Op::Sign => (Vector::Sign, same),
             Op::Reverse => (Vector::Reverse, same),
             Op::Product => {
-                plain("product overflow (i64)");
+                plain(self.beyond_says(index, "product overflow (i64)"));
                 (Vector::Product, vec![])
             }
             Op::Sum if node.ty == Ty::Real => {
@@ -99,7 +99,9 @@ impl<'a> NativeArray<'a> {
                 (Vector::RealSum, vec![])
             }
             Op::Stage(stage) => {
-                plain(&format!("{} overflow (i64)", stage.label()));
+                let overflow = format!("{} overflow (i64)", stage.label());
+                let instead = self.beyond(index).and_then(Beyond::instead);
+                plain(instead.map_or(&overflow, |(_, words)| words));
                 match *stage {
                     Pipeline::Lag(k) => (Vector::Lag(width(k)?), windows(k + 1, 1)),
                     Pipeline::Window(k) | Pipeline::Row(k) if k != 0 => {
@@ -134,10 +136,12 @@ impl<'a> NativeArray<'a> {
                 let reduction = program.reduction();
                 let steps = reduction.operations.len();
                 for at in 0..steps {
-                    let reason = format!("integer overflow at %{at} ({DETAIL})");
+                    let words = self.beyond_says(index, "integer overflow");
+                    let reason = format!("{words} at %{at} ({DETAIL})");
                     reasons.push((2, format!("{}: {reason}", reduction.name)));
                 }
-                let reason = format!("sum overflow at ({DETAIL})");
+                let words = self.beyond_says(index, "sum overflow");
+                let reason = format!("{words} at ({DETAIL})");
                 reasons.push((2, format!("{}: {reason}", reduction.name)));
                 (Vector::Indexed(program), vec![])
             }
@@ -248,10 +252,8 @@ impl<'a> NativeArray<'a> {
             .into_iter()
             .zip(reasons)
             .map(|(site, (_, reason))| {
-                (
-                    site,
-                    self.vector_failure(index, node.op.arithmetic_failure(reason)),
-                )
+                let failure = self.vector_failure(index, node.op.arithmetic_failure(reason));
+                (site, self.beyond_class(index, failure))
             })
             .collect();
         self.steps.push(StepAction::Layout(LayoutStage {

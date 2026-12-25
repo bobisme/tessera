@@ -8,6 +8,7 @@ use crate::native_ssa as ssa;
 use crate::native_ssa::launcher::array_wire::{
     Check, Extent, Layout, MAX_FIELDS, ViewAxis, ViewFactor,
 };
+use crate::composite::beyond::Beyond;
 use crate::native_ssa::storage::Contracts;
 
 mod bind;
@@ -580,6 +581,32 @@ impl<'a> NativeArray<'a> {
         self.remap(graph.operation_failure(node, failure))
     }
 
+    /// Which number can leave 64 bits in a step, if it computes with words.
+    fn beyond(&self, index: usize) -> Option<Beyond> {
+        match self.source {
+            Source::Ranked(plan) => {
+                (self.element == ssa::Scalar::I64).then(|| Beyond::sized(plan.inputs[0].sized))
+            }
+            Source::Vector(graph, _) => (!matches!(graph.nodes[index].ty, Ty::Real | Ty::Reals))
+                .then(|| Beyond::sized(graph.is_i64(index + 1))),
+        }
+    }
+
+    /// The words for the numbers of a step whose arithmetic overflows. What
+    /// follows them in a message, such as an index, stays.
+    fn beyond_says(&self, index: usize, overflow: &'static str) -> &'static str {
+        self.beyond(index)
+            .map_or(overflow, |beyond| beyond.says(overflow))
+    }
+
+    /// The failure of arithmetic, with the class for its numbers.
+    fn beyond_class(&self, index: usize, mut failure: ExecutionFailure) -> ExecutionFailure {
+        if let Some(beyond) = self.beyond(index) {
+            failure.class = beyond.class(failure.class);
+        }
+        failure
+    }
+
     /// The located interpreter failure for `take count` on `len` elements.
     fn take_failure(&self, index: usize, count: usize, len: usize) -> ExecutionFailure {
         self.vector_failure(index, Op::take_failure(count, len))
@@ -597,7 +624,7 @@ impl<'a> NativeArray<'a> {
         lane: usize,
         accumulation: bool,
     ) -> ExecutionFailure {
-        match self.source {
+        let failure = match self.source {
             Source::Ranked(_) => {
                 if matches!(kernel, Kernel::Matmul) {
                     // The private reply includes the cell lane. The Rust
@@ -607,25 +634,31 @@ impl<'a> NativeArray<'a> {
                         (ssa::Scalar::I64, true) => "matmul sum overflow",
                         _ => "non-finite matrix product",
                     };
-                    return self.array_failure(index, TensorFailure::arithmetic(reason));
+                    let reason = self.beyond_says(index, reason);
+                    let failure = self.array_failure(index, TensorFailure::arithmetic(reason));
+                    return self.beyond_class(index, failure);
                 }
                 self.array_failure(
                     index,
                     TensorFailure::ArithmeticAt {
-                        reason: kernel.indexed_failure_reason(),
+                        reason: self.beyond_says(index, kernel.indexed_failure_reason()),
                         index: lane,
                     },
                 )
             }
             Source::Vector(graph, _) => {
                 let message = match kernel {
-                    Kernel::Sum => "sum overflow (i64)".into(),
-                    Kernel::Binary { .. } => format!("integer overflow at index {lane}"),
+                    Kernel::Sum => self.beyond_says(index, "sum overflow (i64)").into(),
+                    Kernel::Binary { .. } => {
+                        let words = self.beyond_says(index, "integer overflow");
+                        format!("{words} at index {lane}")
+                    }
                     _ => unreachable!("kernel has no arithmetic failure"),
                 };
                 self.vector_failure(index, graph.nodes[index].op.arithmetic_failure(message))
             }
-        }
+        };
+        self.beyond_class(index, failure)
     }
 
     fn prepare(

@@ -16,10 +16,10 @@ const PROGRAMS: &[Program] = &[
     (
         "numbers",
         "",
-        "helper(n: Int) → Int ←
+        "helper(n: I64) → I64 ←
   y ← Err(\"b\")
   n + 1
-main(n: Int) → Int ←
+main(n: I64) → I64 ←
   x ← None
   z ← Err(1)
   helper(n)
@@ -63,11 +63,11 @@ main(n: Int) → Int ←
         "native-effects",
         "use std.io (printOrFail as print)
 use std.task as task
-child(n: Int) → Int ←
+child(n: I64) → I64 ←
   y ← Err(\"b\")
   _ ← print(\"child\")
   n + 1
-main(n: Int) → (Int, Int) ←
+main(n: I64) → (I64, I64) ←
   x ← Err(\"a\")
   task.both(unit ↦ child(n), unit ↦ child(n + 1), [\"io.stdout\"])
 ",

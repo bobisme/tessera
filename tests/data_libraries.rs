@@ -196,14 +196,14 @@ fn segmented_optimization_preserves_results_and_exact_first_failure() {
             None,
         ),
         (
-            "segmented.tes",
+            "segmented-i64.tes",
             true,
             "[[[],[-9223372036854775808],[2]],[]]",
             Some("subtract"),
         ),
         ("segmented-offsets.tes", true, "[[0,2,2,3],[4,5,6]]", None),
         (
-            "segmented-offsets.tes",
+            "segmented-offsets-i64.tes",
             true,
             "[[0,2,2,3],[9223372036854775807,1,-1]]",
             Some("add"),

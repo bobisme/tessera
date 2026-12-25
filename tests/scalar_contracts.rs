@@ -136,14 +136,17 @@ fn a_body_that_always_fails_is_not_reported_as_passing() {
 
 #[test]
 fn inputs_without_a_verdict_are_counted_separately() {
-    passes(
-        &function("(n) : Int → Int", &["ensures result > n"], "n + 1"),
-        "f: no counterexample in 6 inputs; not proved; 1 more failed before returning, first n = 9223372036854775807 (integer overflow)",
-    );
-    passes(
-        &function("(n) : Int → Int", &["ensures result + 1 > n"], "n"),
-        "f: no counterexample in 6 inputs; not proved; 1 more could not be judged because a clause failed, first n = 9223372036854775807 (integer overflow)",
-    );
+    for number in ["Int", "I64"] {
+        let signature = format!("(n) : {number} → {number}");
+        passes(
+            &function(&signature, &["ensures result > n"], "n + 1"),
+            "f: no counterexample in 6 inputs; not proved; 1 more failed before returning, first n = 9223372036854775807 (integer overflow)",
+        );
+        passes(
+            &function(&signature, &["ensures result + 1 > n"], "n"),
+            "f: no counterexample in 6 inputs; not proved; 1 more could not be judged because a clause failed, first n = 9223372036854775807 (integer overflow)",
+        );
+    }
 }
 
 #[test]

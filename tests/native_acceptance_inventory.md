@@ -37,6 +37,11 @@ gate. The runner does not check effect ordering.
 
 ## Per-row CPU backend gate
 
+A row with `int_limit` stops because an Int needs more than 64 bits. The bone it
+names will change the row: `run` then gives the exact value, and native builds
+stop with an error that names their limit. Rows that need only some step that
+fails use I64, which keeps its failure.
+
 `native_cpu_coverage.py` executes the acceptance rows and the supplemental
 cases in `native_cpu_coverage.json` with the interpreter, production Rust,
 and the packaged Cranelift and LLVM emitters. Build the CLI and distribution

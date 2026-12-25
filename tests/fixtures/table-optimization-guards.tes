@@ -7,7 +7,7 @@ filterChecked(rows) ←
   table.filterRows(keep, rows, selected ↦ table.values(selected))
 
 keep(value) : Int → Bool ←
-  if value = 0 then quotient(1, value) > 0 else value + 1 > 0
+  if value = 0 then quotient(1, value) > 0 else toI64(value) + 1 > 0
 
 shared(items) : Seq Int → (Seq Int, Seq Int) ←
   table.withRows(items, rows ↦ selectTwice(rows))
@@ -26,10 +26,10 @@ projectBeforeSelection(rows) ←
   flags ← table.mask(value ↦ value > 0, rows)
   table.select(flags, projected, selected ↦ table.values(selected))
 
-grouped(items) : Seq (Int, Int) → Seq (Int, Int) ←
+grouped(items) : Seq (Int, Int) → Seq (Int, I64) ←
   table.withRows(items, rows ↦ table.groupAggregate(bucket, totalReading, 0, rows, table.values))
 
 bucket(row) : (Int, Int) → Int ← quotient(1, row.0)
 
-totalReading(total, row) : Int × (Int, Int) → Int ←
-  if row.1 < 0 then quotient(total, 0) else total + row.1
+totalReading(total, row) : I64 × (Int, Int) → I64 ←
+  if row.1 < 0 then quotient(total, 0) else total + toI64(row.1)

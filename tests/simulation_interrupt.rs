@@ -298,7 +298,7 @@ agree(output) : String → Bool ← not (has(output, "done") and has(output, "no
 #[test]
 fn a_failure_in_an_error_handler_is_reported() {
     let main = r#"
-recover(n) : Int → Int ← 9223372036854775807 + 1 - n
+recover(n) : Int → Int ← toInt(toI64(9223372036854775807) + 1 - toI64(n))
 
 main() : () → Int ←
   match io.print("a")

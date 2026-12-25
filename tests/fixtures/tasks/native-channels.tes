@@ -2,7 +2,7 @@ use std.task as task
 
 pub type Part ← Word(String) | Table(Seq (Seq String)) | Gap
 
-overflowAt(k, at) : Int × Int → Int ← if k = at then 9223372036854775807 + 1 else 0
+overflowAt(k, at) : Int × Int → Int ← if k = at then toInt(toI64(9223372036854775807) + 1) else 0
 
 ## Two producers share a queue of one, and the owner relays to a consumer.
 produce(s, name, unit) ←
@@ -88,7 +88,7 @@ fails(r, k, at, unit) ←
   _ ← (if k > at then task.yield() else ())
   got ← (if k = 7 then task.receive(r) else None)
   own ← [f"{at}", "kept"]
-  _ ← 9223372036854775807 + at + 1
+  _ ← 9223372036854775807 + toI64(at) + 1
   (got, own)
 
 contest(k, unit) ←

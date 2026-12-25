@@ -13,4 +13,4 @@ main(endpoint, maxBytes, value) : String × Int × Int → Result Int IOError
     listener ← listen(endpoint)?
     connection ← accept(listener)?
     request ← receive(connection, maxBytes)?
-    Ok(if request.method = "POST" then value + 1 else value)
+    Ok(if request.method = "POST" then toInt(toI64(value) + 1) else value)

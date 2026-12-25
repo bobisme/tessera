@@ -574,8 +574,12 @@ pub(super) fn operation<'a>(
                 && ty != Type::BOOL =>
         {
             let narrow = *input.cell() == Kind::U8;
-            let message =
-                narrow.then(|| super::super::value_ops::u8_total(*op, sequence::AT_INDEX));
+            let beyond = (ty == Type::I64 && !narrow).then(|| input.beyond().instead()).flatten();
+            let message = match beyond {
+                Some((_, words)) => Some(format!("{words}{}", sequence::AT_INDEX)),
+                None => narrow.then(|| super::super::value_ops::u8_total(*op, sequence::AT_INDEX)),
+            };
+            let class = beyond.map_or(step.op.failure_class(), |(class, _)| class);
             Operation::Reduce {
                 narrow,
                 cell,
@@ -584,7 +588,7 @@ pub(super) fn operation<'a>(
                     Binary::Mul => Math::Mul,
                     _ => Math::Add,
                 },
-                overflow: site(module, step.op.failure_class(), message.as_deref())?,
+                overflow: site(module, class, message.as_deref())?,
                 invalid: invalid(module)?,
             }
         }

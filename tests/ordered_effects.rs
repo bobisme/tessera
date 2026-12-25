@@ -391,7 +391,7 @@ fn parallel_map_keeps_capture_effects_and_the_first_callback_failure() {
 capture(base) ←
   _ ← print("capture")
   base
-step(base, n) ← if n < 0 then quotient(base, 0) else n + base
+step(base, n) ← if n < 0 then quotient(base, 0) else toInt(toI64(n) + toI64(base))
 main(ns) : Seq Int → Seq Int ←
   result ← parMap(step(capture(8)), ns)
   _ ← print("after")

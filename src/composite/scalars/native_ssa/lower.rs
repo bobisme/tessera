@@ -674,7 +674,7 @@ impl<'a> Lowering<'a> {
                     Op::Compare(Compare::Eq, self.value(source), no),
                 )
             }
-            Operation::Negate(ty) => {
+            Operation::Negate(ty, _) => {
                 // A negative zero minuend implements unary minus even for
                 // signed zeros: -0 - (+0) is -0; -0 - (-0) is +0.
                 let zero = emit(
@@ -715,6 +715,7 @@ impl<'a> Lowering<'a> {
                         ty,
                         promote,
                         narrow,
+                        ..
                     },
             } => {
                 let mut args = [self.value(source), self.value(rhs)];

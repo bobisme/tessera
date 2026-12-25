@@ -1,0 +1,31 @@
+# examples/ingest-events.tes with amounts that stop beyond 64 bits.
+use std.table as table
+use std.segmented as segmented
+use std.collections (multimapFromEntries)
+
+type Event ← ⟨device: String ∥ amount: I64 ∥ accepted: Bool⟩
+type Report ← ⟨sites: Seq String ∥ offsets: Seq Int ∥ running: Seq I64 ∥ totals: Seq I64⟩
+
+main(events, devices) : Seq Event × Seq (String, String) → Report ←
+  table.withRows(events, rows ↦ table.withRows(devices, registry ↦ ingest(rows, registry)))
+
+ingest(events, registry) ←
+  table.filterRows(event ↦ event.accepted, events, kept ↦ attachSites(kept, registry))
+
+attachSites(events, registry) ←
+  keyed ← table.project(event ↦ (event.device, event.amount), events)
+  table.innerJoin(keyed, registry, matched ↦ bySite(matched))
+
+bySite(rows) ←
+  readings ← table.project(row ↦ (row.2, row.1), rows)
+  summarize(mapEntries(multimapFromEntries(table.values(readings))))
+
+summarize(groups) : Seq (String, Seq I64) → Report ←
+  sites ← map(group ↦ group.0, groups)
+  histories ← map(group ↦ group.1, groups)
+  packed ← segmented.fromNested(histories)
+  step ← (total, amount) ↦ total + amount
+  ⟨ sites: sites
+    ∥ offsets: segmented.offsets(packed)
+    ∥ running: segmented.values(segmented.scanAfter(step, 0, packed))
+    ∥ totals: segmented.reduce(step, 0, packed) ⟩

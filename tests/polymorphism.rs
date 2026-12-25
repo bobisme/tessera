@@ -163,7 +163,8 @@ square(x) ← x²
 main(i,r) ← (square(i), square(r))";
     let direct = "main : Int × F64 → (Int, F64)
 main(i,r) ← (i², r²)";
-    for source in [source, direct] {
+    let sized = [source, direct].map(|source| source.replace("Int", "I64"));
+    for source in [source, direct, &sized[0], &sized[1]] {
         let program = Program::parse(source).unwrap();
         assert_eq!(
             program.run_scalars("7 2.5", false).unwrap().0,

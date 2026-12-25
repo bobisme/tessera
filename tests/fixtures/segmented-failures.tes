@@ -1,20 +1,20 @@
 use std.segmented as ragged
 use std.seq as seq
 
-main(histories) : Seq (Seq Int) → Seq Int ←
+main(histories) : Seq (Seq I64) → Seq I64 ←
   mapped ← ragged.mapValues(value ↦ value + 1, ragged.fromNested(histories))
   ragged.reduce(advance, 0, mapped)
 
-scanFlat(histories) : Seq (Seq Int) → Seq Int ←
+scanFlat(histories) : Seq (Seq I64) → Seq I64 ←
   ragged.values(ragged.scanAfter(advance, 0, ragged.fromNested(histories)))
 
-scanNested(histories) : Seq (Seq Int) → Seq Int ←
+scanNested(histories) : Seq (Seq I64) → Seq I64 ←
   seq.concat(map(history ↦ scan(advance, 0, history), histories))
 
-reduceFlat(histories) : Seq (Seq Int) → Seq Int ←
+reduceFlat(histories) : Seq (Seq I64) → Seq I64 ←
   ragged.reduce(advance, 0, ragged.fromNested(histories))
 
-reduceNested(histories) : Seq (Seq Int) → Seq Int ←
+reduceNested(histories) : Seq (Seq I64) → Seq I64 ←
   map(history ↦ fold(advance, 0, history), histories)
 
-advance(state, event) : Int × Int → Int ← if event = -1 then quotient(state, 0) else state + event
+advance(state, event) : I64 × I64 → I64 ← if event = -1 then quotient(state, 0) else state + event

@@ -4038,7 +4038,7 @@ impl Plan {
                 }
                 (value, _) => Unary::Assert.apply(value.clone()),
             },
-            ScalarOp::Unary(op) => op.apply(values[step.src].clone()),
+            ScalarOp::Unary(op) => op.apply_as(values[step.src].clone(), &self.slots[i + 1]),
             ScalarOp::Binary(op, rhs)
                 if op.is_order() && matches!(self.slots[i + 1], Kind::Dense(..)) =>
             {

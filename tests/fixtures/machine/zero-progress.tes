@@ -10,10 +10,10 @@ pub belowZero(n) : Int → Int ← loopDecreasing(s ↦ Continue(s - 1), n)
 pub stopImmediately(n) : Int → Int ← loopDecreasing(s ↦ Stop(s), n)
 
 pub fuelBeforeFailure(fuel) : Int → Result Int Int ←
-  loopFuel(n ↦ Continue(n + 1), fuel, 9223372036854775807)
+  loopFuel(n ↦ Continue(toInt(toI64(n) + 1)), fuel, 9223372036854775807)
 
 unprovedStep(n) : Int → Transition Int ←
-  _ ← n + 9223372036854775807
+  _ ← toI64(n) + 9223372036854775807
   if n > 0 then Continue(n - 1) else Stop(n)
 
 pub unproved(n) : Int → Int ← loopDecreasing(unprovedStep, n)

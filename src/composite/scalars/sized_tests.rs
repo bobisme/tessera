@@ -230,10 +230,10 @@ macro_rules! embedded_programs {
 }
 
 embedded_programs! {
-    native_programs_of_src_0: "src", 0 / 4, 30;
-    native_programs_of_src_1: "src", 1 / 4, 30;
-    native_programs_of_src_2: "src", 2 / 4, 30;
-    native_programs_of_src_3: "src", 3 / 4, 30;
+    native_programs_of_src_0: "src", 0 / 4, 25;
+    native_programs_of_src_1: "src", 1 / 4, 25;
+    native_programs_of_src_2: "src", 2 / 4, 25;
+    native_programs_of_src_3: "src", 3 / 4, 25;
     native_programs_of_tests_0: "tests", 0 / 4, 65;
     native_programs_of_tests_1: "tests", 1 / 4, 65;
     native_programs_of_tests_2: "tests", 2 / 4, 65;

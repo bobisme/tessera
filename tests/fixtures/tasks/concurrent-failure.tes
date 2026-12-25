@@ -5,7 +5,7 @@ use std.io (printOrFail as print)
 work(x) ←
   _ ← print(f"start {x}")
   _ ← clock.sleep(clock.nanoseconds(x))
-  (9223372036854775807 + x)
+  toInt(9223372036854775807 + toI64(x))
 
 main(items) : Seq Int → Seq Int ←
   task.mapConcurrent(2, work, items, ["io.stdout","time.timer"])

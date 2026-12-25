@@ -437,6 +437,7 @@ impl Plan {
             else {
                 unreachable!("checked Int segmented kernel");
             };
+            let sized = self.slots[site + 1] == Kind::I64;
             let mut start = 0;
             for end in offsets[1..].iter().map(|value| offset(value).unwrap()) {
                 let mut state = seed.clone();
@@ -445,8 +446,12 @@ impl Plan {
                     let Scalar::Int(item) = item else {
                         unreachable!("checked Int segment item");
                     };
-                    state = integer::arithmetic(op, &state, item)
-                        .map_err(|error| self.steps[site].failure(error))?;
+                    let next = if sized {
+                        integer::sized_arithmetic(op, &state, item)
+                    } else {
+                        integer::arithmetic(op, &state, item)
+                    };
+                    state = next.map_err(|error| self.steps[site].failure(error))?;
                     if repeat.kind == Repetition::SegmentScan {
                         prefixes.push(Scalar::Int(state.clone()));
                     }

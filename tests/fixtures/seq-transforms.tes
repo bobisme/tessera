@@ -13,5 +13,5 @@ main(xs, ys, labels, width, index) : Seq Int × Seq Int × Seq String × Int × 
     ∥ interleaved: seq.interleave(xs, ys)
     ∥ windows: seq.windows(width, xs)
     ∥ chunks: seq.chunks(width, xs)
-    ∥ scanned: seq.scanAfter((total, x) ↦ total + x, 100, xs)
-    ∥ seeded: seq.scanWithSeed((total, x) ↦ total + x, 100, xs) ⟩
+    ∥ scanned: seq.scanAfter((total, x) ↦ toInt(toI64(total) + toI64(x)), 100, xs)
+    ∥ seeded: seq.scanWithSeed((total, x) ↦ toInt(toI64(total) + toI64(x)), 100, xs) ⟩

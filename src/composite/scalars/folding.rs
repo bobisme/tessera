@@ -155,7 +155,7 @@ impl Folds {
             return Ok(None);
         };
         let value = match &step.op {
-            ScalarOp::Unary(op) => op.apply(left.into()),
+            ScalarOp::Unary(op) => op.apply_as(left.into(), &slots[id]),
             ScalarOp::Binary(op, rhs) => {
                 let Some(right) = known(*rhs) else {
                     return Ok(None);

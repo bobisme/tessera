@@ -544,7 +544,6 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
             &[
                 b"4 2" as &[u8],
                 b"4 0",
-                b"9223372036854775807 0",
                 b"",
                 b"1",
                 b"1 2 3",
@@ -556,6 +555,11 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
                 "１ 2".as_bytes(),
                 b"1 \xff",
             ][..],
+        ),
+        // An error for bad text calls an I64 an Int here (bn-im9li).
+        (
+            "use helper (over)\nmain(x, y) : I64 × I64 → I64 ← quotient(over(x), y)\n",
+            &[b"4 2" as &[u8], b"4 0", b"9223372036854775807 0"][..],
         ),
         (
             "main(x, y) : F32 × F32 → F32 ← -(x + y)\n",
@@ -595,7 +599,7 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
         fs::create_dir(&root).unwrap();
         let entry = root.join("main.tes");
         fs::write(&entry, source).unwrap();
-        fs::write(root.join("helper.tes"), "pub over(x) : Int → Int ← x + 1\n").unwrap();
+        fs::write(root.join("helper.tes"), "pub over(x) ← x + 1\n").unwrap();
         let linked = Project::load(&entry).unwrap().link().unwrap();
         let executables = application(&root, &launcher, &linked, helper.as_ref(), false);
         for executable in executables {

@@ -27,7 +27,7 @@ fn linked(source: &str) -> Linked {
     Project::load(&path).unwrap().link().unwrap()
 }
 
-const SCALAR: &str = "f(x, y) : Int × Int → Int ← (x + 1) * (y - 1)\n";
+const SCALAR: &str = "f(x, y) : I64 × I64 → I64 ← (x + 1) * (y - 1)\n";
 const SCALAR_GUARDS: [Guard; 2] = [
     Guard::Integer {
         parameter: 0,

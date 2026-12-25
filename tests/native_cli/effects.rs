@@ -258,13 +258,13 @@ both(read: Result Bytes IOError) → Result Int Error ←
     // The message of a failure in a clause needs an index or a range.
     (
         "clause-lanes",
-        "total(xs: Seq Int, i: Int) → Int
+        "total(xs: Seq I64, i: Int) → I64
   spec
     ensures result + xs[i] - xs[i] = sum(xs)
     ensures length(slice(0, i, xs)) = i
   ← fold((a, b) ↦ a + b, 0, xs)
 
-main(n: Int) → Result Int IOError ←
+main(n: Int) → Result I64 IOError ←
   _ ← print(\"start\")?
   Ok(total(if n = 5 then [9223372036854775807, -1, 1, 1] else [1, 2, 3], n))
 ",
