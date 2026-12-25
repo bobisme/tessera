@@ -10,8 +10,9 @@
  * sleep, and "w" for a write to stdout. A wait for descriptors with a limit is
  * a sleep if none is ready, as in programs that a signal can wake.
  *
- * SIGTERM comes when the monotonic clock has moved by FAKE_SIGNAL nanoseconds.
- * If that is during work, it comes when the work is done. */
+ * SIGTERM comes when the monotonic clock has moved by FAKE_SIGNAL nanoseconds,
+ * and again at each further number there. The numbers must not fall. A handler
+ * reads the time of its signal, also during work, which goes on afterwards. */
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <poll.h>
@@ -69,22 +70,30 @@ static int faked(void)
 }
 
 /* Let the monotonic clock run for the nanoseconds that are left. Stop early to
- * send the signal and return 1. */
+ * send a signal and return 1. */
 static int pass(long long *left, int sleeps)
 {
-    static int sent;
-    char text[64];
-    const char *signal = getenv("FAKE_SIGNAL");
+    /* The signals that have not come yet. */
+    static const char *next;
+    static int started;
+    char text[64], *rest = NULL;
     long long until = 0;
-    int comes = signal && !sent;
+    int comes;
+    if (!started) {
+        started = 1;
+        next = getenv("FAKE_SIGNAL");
+    }
+    if (next)
+        until = strtoll(next, &rest, 10);
+    comes = next && rest != next;
     if (comes) {
-        until = strtoll(signal, NULL, 10) - (long long)(monotonic.tv_sec - beginning.tv_sec) * SECOND
-            - (monotonic.tv_nsec - beginning.tv_nsec);
+        until -= (long long)(monotonic.tv_sec - beginning.tv_sec) * SECOND
+            + (monotonic.tv_nsec - beginning.tv_nsec);
         if (until < 0)
             until = 0;
         comes = until <= *left;
     }
-    if (!comes || !sleeps)
+    if (!comes)
         until = *left;
     if (sleeps && until) {
         snprintf(text, sizeof text, "s%lld", until);
@@ -93,7 +102,7 @@ static int pass(long long *left, int sleeps)
     advance(&monotonic, until / SECOND, until % SECOND);
     *left -= until;
     if (comes) {
-        sent = 1;
+        next = rest;
         raise(SIGTERM);
     }
     return comes;
@@ -118,7 +127,8 @@ int clock_gettime(clockid_t id, struct timespec *t)
     advance(t, 0, calls++);
     if (faked() && getenv("FAKE_WORK")) {
         long long work = strtoll(getenv("FAKE_WORK"), NULL, 10);
-        pass(&work, 0);
+        while (pass(&work, 0))
+            ;
     }
     return 0;
 }

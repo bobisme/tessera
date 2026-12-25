@@ -30,6 +30,15 @@ impl FakeClock {
         }
     }
 
+    /// The same clock with a log of its own, for a run beside others.
+    #[allow(dead_code)] // Only `same_clock.rs` needs it.
+    pub fn beside(&self, name: &str) -> Self {
+        Self {
+            library: self.library.clone(),
+            log: self.log.with_file_name(name),
+        }
+    }
+
     /// Start the clock of a command at `"SECONDS NANOS"` with an empty log.
     pub fn set(&self, command: &mut Command, time: &str) {
         fs::remove_file(&self.log).ok();
@@ -44,5 +53,13 @@ impl FakeClock {
     /// each reading, and `s` with the nanoseconds of each sleep.
     pub fn log(&self) -> String {
         fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    /// The same, and remove the file.
+    #[allow(dead_code)] // As above.
+    pub fn take_log(&self) -> String {
+        let log = self.log();
+        fs::remove_file(&self.log).ok();
+        log
     }
 }

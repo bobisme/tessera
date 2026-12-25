@@ -15,6 +15,7 @@ use std::{
     os::unix::process::ExitStatusExt as _,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
 /// How far the monotonic clock moves with each reading. The engines read it a
@@ -23,6 +24,17 @@ pub const STILL: &str = "5 0 0";
 pub const BACKWARDS: &str = "5 0 -1";
 /// Near the end of the range of an instant, each reading counts.
 pub const MOVING: &str = "5 0 1";
+
+/// A second signal within 100 ms counts as a repeat of the first. In programs
+/// with several signals, all times are in units of this many nanoseconds.
+pub const SLOW: i64 = 101_000_000;
+
+/// The program with its times in units of [`SLOW`].
+pub fn slowly(source: &str) -> String {
+    let slow = format!("clock.milliseconds({} * ", SLOW / 1_000_000);
+    assert!(source.contains("clock.nanoseconds("));
+    source.replace("clock.nanoseconds(", &slow)
+}
 
 pub struct Shipped {
     source: PathBuf,
@@ -33,8 +45,8 @@ pub struct Shipped {
     /// Compare how long a program waits, and not in how many pieces. `run`
     /// also stops at the end of a wait that an outer owner is in.
     pub merged: bool,
-    /// When SIGTERM comes, in nanoseconds.
-    pub signal: Option<i64>,
+    /// A nanosecond, or [`SLOW`].
+    pub unit: i64,
 }
 
 pub struct Seen {
@@ -50,6 +62,12 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// How long all sleeps took. This needs [`Shipped::merged`].
+    pub fn slept(&self) -> i64 {
+        let sleeps = self.log.split('w').filter(|nanos| !nanos.is_empty());
+        sleeps.map(|nanos| nanos.parse::<i64>().unwrap()).sum()
+    }
+
     /// The last line, which shows the result.
     pub fn stdout_result(&self) -> String {
         self.stdout.lines().last().unwrap_or_default().to_owned()
@@ -68,6 +86,11 @@ impl Shipped {
         Self::with(packaged, name, body, llvm_helper::backends())
     }
 
+    /// A stock build alone, for what native builds do not support.
+    pub fn stock(packaged: &Packaged, name: &str, body: &str) -> Self {
+        Self::with(packaged, name, body, vec!["rust"])
+    }
+
     fn with(packaged: &Packaged, name: &str, body: &str, backends: Vec<&'static str>) -> Self {
         let mut program = packaged.program(name, body);
         program.effects = true;
@@ -76,7 +99,7 @@ impl Shipped {
             assert!(built.status.success(), "{name} {backend}: {built:?}");
             (backend, binary)
         };
-        let builds: Vec<_> = backends.into_iter().map(build).collect();
+        let builds = packaged::spread(&backends, backends.len(), |backend| build(*backend));
         let source = program.source.clone();
         let root = source.with_extension("clock");
         fs::create_dir(&root).unwrap();
@@ -86,24 +109,36 @@ impl Shipped {
             builds,
             root,
             merged: false,
-            signal: None,
+            unit: 1,
         }
     }
 
-    fn on(&self, start: &str, mut command: Command, input: &str, flags: &[&str]) -> Seen {
+    fn on(
+        &self,
+        start: &str,
+        mut command: Command,
+        input: &str,
+        flags: &[&str],
+        signals: &[i64],
+    ) -> Seen {
+        static RUNS: AtomicUsize = AtomicUsize::new(0);
+        let run = RUNS.fetch_add(1, Relaxed);
+        let clock = self.clock.beside(&format!("{run}.log"));
         command.args(flags);
-        self.clock.set(&mut command, "7 0");
+        clock.set(&mut command, "7 0");
         command
             .env("FAKE_MONOTONIC", start)
-            .env("FAKE_WORK", "3")
+            .env("FAKE_WORK", (3 * self.unit).to_string())
             .current_dir(&self.root);
-        if let Some(signal) = self.signal {
-            command.env("FAKE_SIGNAL", signal.to_string());
+        if !signals.is_empty() {
+            let nanos = |signal: &i64| (signal * self.unit).to_string();
+            let signals: Vec<_> = signals.iter().map(nanos).collect();
+            command.env("FAKE_SIGNAL", signals.join(" "));
         }
         let output = call(&mut command, input);
         // Two programs that never end would look equal. See `limited`.
         assert_ne!(output.status.code(), Some(124), "no end: {command:?}");
-        let log = self.clock.log();
+        let log = clock.take_log();
         let read = log.contains('m');
         let mut log = log.replace(['m', 'r'], "");
         if self.merged {
@@ -123,15 +158,24 @@ impl Shipped {
 
     /// Compare every build with `tessera run`, and return what that did.
     pub fn compare(&self, start: &str, input: &str, flags: &[&str]) -> Seen {
+        self.compare_with(start, input, flags, &[])
+    }
+
+    /// The same if SIGTERM comes at each of these times, in units.
+    pub fn compare_stopped(&self, input: &str, signals: &[i64]) -> Seen {
+        self.compare_with(STILL, input, &GRANTS, signals)
+    }
+
+    fn compare_with(&self, start: &str, input: &str, flags: &[&str], signals: &[i64]) -> Seen {
         let json = flags.contains(&"--json");
         let mut reference = limited(Path::new(env!("CARGO_BIN_EXE_tessera")));
         reference.arg("run").arg(&self.source).arg("-");
-        let run = self.on(start, reference, input, flags);
+        let run = self.on(start, reference, input, flags, signals);
         for (backend, binary) in &self.builds {
-            let seen = self.on(start, limited(binary), input, flags);
+            let seen = self.on(start, limited(binary), input, flags, signals);
             let at = format!(
-                "{:?} {backend} {input} {start} {flags:?} {:?}",
-                self.source, self.signal
+                "{:?} {backend} {input} {start} {flags:?} {signals:?}",
+                self.source
             );
             assert_eq!(
                 (seen.ok, seen.stopped, seen.read, &seen.stdout, &seen.log),

@@ -6,28 +6,40 @@ mod network_launcher;
 mod same_clock;
 
 use same_clock::{
-    BACKWARDS, GRANTS, MOVING, STILL, Shipped,
+    BACKWARDS, GRANTS, MOVING, SLOW, STILL, Shipped,
     packaged::{self, Packaged},
-    parse,
+    parse, slowly,
 };
 use serde_json::Value;
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicI64, Ordering::Relaxed},
+};
 
 #[test]
 fn random_programs_wait_in_the_same_order() {
-    compare_random_programs(super::Features::UntimedTasks);
+    compare_random_programs(super::Features::UntimedTasks, 0..super::CASES);
 }
 
 /// The same programs, with the operations that have a deadline.
 #[test]
 fn random_programs_stop_at_the_same_deadlines() {
-    compare_random_programs(super::Features::Tasks);
+    compare_random_programs(super::Features::Tasks, 0..super::CASES);
 }
 
-/// And with brackets, some of which hold older tasks.
+/// And with brackets, some of which hold older tasks. A stock build of all of
+/// them takes too long for one test.
 #[test]
 fn random_programs_release_in_the_same_order() {
-    compare_random_programs(super::Features::Brackets);
+    compare_random_programs(super::Features::Brackets, 0..HALF);
 }
+
+#[test]
+fn more_random_programs_release_in_the_same_order() {
+    compare_random_programs(super::Features::Brackets, HALF..super::BRACKET_CASES);
+}
+
+const HALF: usize = super::BRACKET_CASES / 2;
 
 /// And on the launcher of programs with sockets.
 #[test]
@@ -36,38 +48,134 @@ fn the_network_launcher_stops_at_the_same_deadlines() {
     network_launcher::again(&["shipped::random_programs_stop"], variable);
 }
 
-/// Send SIGTERM at each moment of a program, or at a third of them.
-fn stop_random_program(shipped: &mut Shipped, cases: usize, search: bool) {
-    let (mut stopped, mut releases) = (0, 0);
-    for case in 0..cases {
-        for stop in (0..200).skip(case % 3).step_by(if search { 1 } else { 3 }) {
-            shipped.signal = Some(stop);
-            let run = shipped.compare(STILL, &case.to_string(), &GRANTS);
-            if run.stopped {
-                stopped += 1;
-                releases += run.stdout.matches(" cancelled\n").count();
-            } else if run.ok {
-                break; // It ended before that time.
-            }
+/// Runs that go on side by side. Each has a process and a clock of its own.
+const RUNS: usize = 8;
+
+/// Send SIGTERM at each moment of a program, or at a third of them. A second one
+/// comes soon after the first, while something may still be released.
+fn stop_random_program(shipped: &Shipped, cases: Range<usize>, search: bool) {
+    // No case ends later than when it was seen to end.
+    let ends: Vec<_> = (0..cases.end).map(|_| AtomicI64::new(i64::MAX)).collect();
+    let every = if search { 1 } else { 3 };
+    let moments = |case| {
+        (0..200)
+            .skip(case % 3)
+            .step_by(every)
+            .map(move |stop| (case, stop))
+    };
+    let moments: Vec<_> = cases.flat_map(moments).collect();
+    let runs = packaged::spread(&moments, RUNS, |&(case, stop)| {
+        if stop > ends[case].load(Relaxed) {
+            return [0; 3];
         }
-    }
-    shipped.signal = None;
-    println!("stopped {stopped} times, {releases} releases");
-    assert!(search || stopped > 30 && releases > 30);
+        let run = shipped.compare_stopped(&case.to_string(), &[stop]);
+        if !run.stopped {
+            if run.ok {
+                ends[case].fetch_min(stop, Relaxed);
+            }
+            return [0; 3];
+        }
+        let again = shipped.compare_stopped(&case.to_string(), &[stop, stop + 1 + stop % 5]);
+        assert!(again.stopped && run.stdout.starts_with(&again.stdout));
+        let releases = run.stdout.matches(" cancelled\n").count();
+        [1, releases, usize::from(again.log != run.log)]
+    });
+    let [stopped, releases, cut] = total(runs);
+    println!("stopped {stopped} times, {releases} releases, {cut} cut short");
+    assert!(search || stopped > 15 && releases > 15 && cut > 5);
 }
 
-fn compare_random_programs(features: super::Features) {
+fn total<const N: usize>(counts: Vec<[usize; N]>) -> [usize; N] {
+    let add = |all: [usize; N], one: [usize; N]| std::array::from_fn(|at| all[at] + one[at]);
+    counts.into_iter().fold([0; N], add)
+}
+
+#[test]
+fn random_programs_with_loops_take_the_same_signals() {
+    let [ended, stopped, _, releases, _] = signal_loops(0..HALF);
+    assert!(ended > 10 && stopped > 10 && releases > 5);
+}
+
+#[test]
+fn more_random_programs_with_loops_take_the_same_signals() {
+    let [ended, stopped, ..] = signal_loops(HALF..super::BRACKET_CASES);
+    assert!(ended > 10 && stopped > 5);
+}
+
+#[test]
+fn random_loops_lose_no_item_to_the_same_signals() {
+    let cases = super::BRACKET_CASES..super::BRACKET_CASES + super::ITEM_CASES;
+    let [_, _, items, releases, cut] = signal_loops(cases);
+    assert!(items > 20 && releases > 5 && cut > 1);
+}
+
+/// Serve loops with one, two and three signals. `task_cancellation.rs` asks both
+/// engines to stop from inside; here the same signals reach both processes, at
+/// a third of the moments, or at each if a seed is given. Count programs that
+/// ended after one signal and were stopped by two, items, releases after two
+/// signals, and those that a third one cut short.
+fn signal_loops(cases: Range<usize>) -> [usize; 5] {
+    let given = std::env::var("TESSERA_CANCEL_SEED").ok();
+    let seed = (given.as_ref()).map_or(super::SERVE_SEED, |seed| seed.parse().unwrap());
+    let packaged = Packaged::new();
+    let program = super::program_of(seed, super::Features::BracketsAndLoops, cases.clone());
+    // Native builds have no loops yet (bn-3irdr).
+    let mut shipped = Shipped::stock(&packaged, "loops", &slowly(&program));
+    (shipped.merged, shipped.unit) = (true, SLOW);
+    let every = if given.is_some() { 1 } else { 3 };
+    let moments = |case| {
+        let moments = (0..=super::LAST_STOP).skip(case % every).step_by(every);
+        moments.map(move |stop| (case, stop))
+    };
+    let moments: Vec<_> = cases.flat_map(moments).collect();
+    let runs = packaged::spread(&moments, RUNS, |&(case, stop)| {
+        let (later, last) = (stop + 1 + stop % 5, stop + 8 + stop % 7);
+        let signals = [&[stop][..], &[stop, later], &[stop, later, last]];
+        let runs = signals.map(|signals| shipped.compare_stopped(&case.to_string(), signals));
+        let mut items = 0;
+        if case >= super::BRACKET_CASES {
+            for run in runs.iter().filter(|run| run.ok) {
+                let [taken, worked] =
+                    ["taken\n", "worked\n"].map(|line| run.stdout.matches(line).count());
+                assert_eq!(taken, worked, "case {case}, stop at {stop}\n{}", run.stdout);
+                items += taken;
+            }
+        }
+        // A bracket still releases after the second signal, but not after the
+        // third.
+        let slept = runs.each_ref().map(|run| run.slept() / SLOW);
+        let released = usize::from(slept[1] > later);
+        let cut = usize::from(slept[2] < slept[1]);
+        let ended = usize::from(runs[0].ok);
+        [ended, usize::from(runs[1].stopped), items, released, cut]
+    });
+    let counts = total(runs);
+    let [ended, stopped, items, releases, cut] = counts;
+    println!("one signal: {ended} ended, {items} items");
+    println!("two: {stopped} stopped, {releases} releases; three: {cut} cut short");
+    // Another seed can have less of something.
+    if given.is_some() {
+        [usize::MAX; 5]
+    } else {
+        counts
+    }
+}
+
+fn compare_random_programs(features: super::Features, cases: Range<usize>) {
     let brackets = features == super::Features::Brackets;
     let timed = features != super::Features::UntimedTasks;
-    let (seed, cases) = if brackets {
-        (super::BRACKET_SEED, super::BRACKET_CASES)
+    let seed = if brackets {
+        super::BRACKET_SEED
     } else {
-        (super::DEFAULT_SEED, super::CASES)
+        super::DEFAULT_SEED
     };
     let given = std::env::var("TESSERA_CANCEL_SEED").ok();
     let seed = (given.as_ref()).map_or(seed, |seed| seed.parse().unwrap());
     let packaged = Packaged::new();
-    let program = super::program(seed, features);
+    let mut program = super::program_of(seed, features, cases.clone());
+    if brackets {
+        program = slowly(&program);
+    }
     let mut shipped = Shipped::new(
         &packaged,
         match features {
@@ -79,11 +187,16 @@ fn compare_random_programs(features: super::Features) {
     );
     shipped.merged = true;
     if brackets {
-        stop_random_program(&mut shipped, cases, given.is_some());
+        shipped.unit = SLOW;
+        stop_random_program(&shipped, cases.clone(), given.is_some());
     }
     let (mut finished, mut failed, mut waited, mut stopped) = (0, 0, 0, 0);
-    for case in 0..cases {
-        let run = shipped.compare(STILL, &case.to_string(), &GRANTS);
+    let first = cases.start; // A limit ends children only in the first half.
+    let cases: Vec<_> = cases.collect();
+    let runs = packaged::spread(&cases, RUNS, |case| {
+        shipped.compare(STILL, &case.to_string(), &GRANTS)
+    });
+    for run in runs {
         assert!(run.read);
         finished += usize::from(run.ok);
         failed += usize::from(!run.ok);
@@ -97,7 +210,7 @@ fn compare_random_programs(features: super::Features) {
     println!("{summary}");
     assert!(
         given.is_some()
-            || brackets && failed > 0 && stopped > 0
+            || brackets && failed > 0 && (stopped > 0 || first > 0)
             || finished > 4 && failed > 1 && waited > 50 && (!timed || stopped > 4),
         "{summary}"
     );

@@ -555,6 +555,11 @@ impl Generator {
 }
 
 fn program(seed: u64, features: Features) -> String {
+    program_of(seed, features, 0..usize::MAX)
+}
+
+/// The same with only some of the cases, which keep their numbers.
+fn program_of(seed: u64, features: Features, only: std::ops::Range<usize>) -> String {
     let serves = features == Features::BracketsAndLoops;
     let brackets = serves || features == Features::Brackets;
     let mut generator = Generator {
@@ -575,7 +580,8 @@ fn program(seed: u64, features: Features) -> String {
     if serves {
         names.extend((0..ITEM_CASES).map(|case| generator.item_loop(case % 3)));
     }
-    let select = generator.select(&names, 0);
+    let only = only.start..only.end.min(names.len());
+    let select = generator.select(&names[only.clone()], only.start);
     write!(
         generator.source,
         "\nmain(case) : Int → (Int, Int) ←\n  start ← clock.monotonicNow()\n  value ← {select}\n  \

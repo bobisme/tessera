@@ -600,12 +600,11 @@ fn check_stop(stop: i64, main: &str, stdout: &str, result: Result<&str, &str>) {
     }
     #[cfg(feature = "native-cranelift")]
     {
-        use same_clock::{GRANTS, STILL, Shipped, packaged::Packaged};
+        use same_clock::{Shipped, packaged::Packaged};
         let packaged = Packaged::new();
         let source = format!("{PROGRAM}{main}");
-        let mut program = Shipped::native(&packaged, "stopped", &source);
-        program.signal = Some(stop);
-        let run = program.compare(STILL, "", &GRANTS);
+        let program = Shipped::native(&packaged, "stopped", &source);
+        let run = program.compare_stopped("", &[stop]);
         assert_eq!(run.stopped, result == Err(STOPPED));
         let lines = run.stdout.lines().take(stdout.split(" / ").count());
         assert_eq!(lines.collect::<Vec<_>>().join(" / "), stdout);

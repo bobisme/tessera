@@ -12,8 +12,9 @@
 mod same_clock;
 
 use same_clock::{
-    GRANTS, STILL, Shipped,
+    GRANTS, SLOW, STILL, Shipped,
     packaged::{self, Packaged, call, text},
+    slowly,
 };
 use std::process::Command;
 
@@ -340,12 +341,76 @@ main(n) : Int → Int ←
   n
 "#
     );
-    let mut program = Shipped::native(&packaged, "outside", &body);
+    let program = Shipped::native(&packaged, "outside", &body);
     for (input, printed) in [("0", ""), ("1", "body\na ok\n")] {
-        program.signal = Some(2);
-        let run = program.compare(STILL, input, &GRANTS);
+        let run = program.compare_stopped(input, &[2]);
         assert!(run.stopped, "{input}");
         assert_eq!(run.stdout, printed, "{input}");
+    }
+}
+
+const SEVERAL: &str = r#"
+slow(name, outcome) ←
+  _ ← print(f"{name} {said(outcome)}")
+  _ ← rest(20)
+  print(f"{name} released")
+held(name, unit) : String × Unit → Int ← task.bracket(name, x ↦ nap(x, 50, ()), slow)
+main(n) : Int → Int ←
+  if n = 0 then held("a", ())
+  else if n = 1 then task.bracket("outer", x ↦ held("inner", ()), slow)
+  else task.both(held("left"), held("right"), RIGHTS).0
+"#;
+
+/// The first signal cancels, and the next ends the program at once, also in the
+/// middle of a release.
+#[test]
+fn a_second_signal_does_not_wait_for_a_release() {
+    let packaged = Packaged::new();
+    let body = format!("{HEAD}{SEVERAL}").replace("RIGHTS", RIGHTS);
+    let mut program = Shipped::native(&packaged, "several", &slowly(&body));
+    program.unit = SLOW;
+    for (input, signals, releases) in [
+        ("0", &[5][..], 1),
+        ("0", &[5, 24], 0),
+        ("0", &[5, 25], 0),
+        ("0", &[5, 26], 1),
+        ("0", &[5, 6, 7], 0),
+        ("1", &[5, 24], 0),
+        ("1", &[5, 26], 1),
+        ("1", &[5, 44, 45], 1),
+        ("1", &[5, 46], 2),
+        ("2", &[5, 6], 0),
+        ("2", &[5, 30], 2),
+    ] {
+        let run = program.compare_stopped(input, signals);
+        let seen = run.stdout.matches(" released\n").count();
+        assert!(run.stopped, "{input} {signals:?}");
+        assert_eq!(seen, releases, "{input} {signals:?}\n{}", run.stdout);
+    }
+}
+
+/// `timeout` and some script runners send one request twice. Less than 100 ms
+/// after the last signal, another one is a repeat.
+#[test]
+fn a_repeat_of_a_signal_is_no_second_one() {
+    let packaged = Packaged::new();
+    let body = format!("{HEAD}{SEVERAL}")
+        .replace("RIGHTS", RIGHTS)
+        .replace("clock.nanoseconds(", "clock.milliseconds(50 * ");
+    let mut program = Shipped::native(&packaged, "repeated", &body);
+    program.unit = 1_000_000;
+    // Each repeat counts from the one before it.
+    for (signals, released) in [
+        (&[200, 200][..], true),
+        (&[200, 299], true),
+        (&[200, 299, 398], true),
+        (&[200, 300], false),
+        (&[200, 299, 399], false),
+    ] {
+        let run = program.compare_stopped("0", signals);
+        assert!(run.stopped, "{signals:?}");
+        let seen = run.stdout.contains("a released\n");
+        assert_eq!(seen, released, "{signals:?}\n{}", run.stdout);
     }
 }
 
