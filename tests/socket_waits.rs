@@ -1,13 +1,18 @@
-//! Other tasks run while one waits for a socket, in `tessera run` and in a
-//! stock build. The other side of each connection acts only after a line that
-//! the program prints while it waits.
+//! Other tasks run while one waits for a socket, in `tessera run`, in a stock
+//! build and in packaged ones. The other side of each connection acts only after
+//! a line that the program prints while it waits.
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+#[path = "support/packaged.rs"]
+mod packaged;
+
+use packaged::{Packaged, Program, distribution::llvm_helper};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::Path,
     process::{self, Command, Stdio},
     sync::{
+        Mutex,
         atomic::{AtomicU8, Ordering::Relaxed},
         mpsc,
     },
@@ -27,7 +32,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 #[derive(Clone, Copy)]
 enum Engine<'a> {
     Interpreter,
-    Stock(&'a Path),
+    Built(&'a Path),
 }
 
 /// The lines of a running program.
@@ -77,16 +82,24 @@ impl Write for Printed {
     }
 }
 
-/// A free address for the program to bind later. Each call has an IP address of
-/// its own, because a connection of another process can take the port of
-/// 127.0.0.1 in the meantime.
+/// A program that starts holds copies of the sockets of this process for a
+/// moment. An address that was free would then be in use.
+static STARTING: Mutex<()> = Mutex::new(());
+
+/// A free address for the program to bind later.
 fn address() -> SocketAddr {
+    let _alone = STARTING.lock().unwrap();
+    listener().local_addr().unwrap()
+}
+
+/// Each call has an IP address of its own, because a connection of another
+/// process can take the port of 127.0.0.1 in the meantime.
+fn listener() -> TcpListener {
     static CALLS: AtomicU8 = AtomicU8::new(1);
     let [.., high, low] = process::id().to_be_bytes();
     let call = CALLS.fetch_add(1, Relaxed);
     assert!((1..255).contains(&call));
-    let listener = TcpListener::bind((Ipv4Addr::new(127, high, low, call), 0)).unwrap();
-    listener.local_addr().unwrap()
+    TcpListener::bind((Ipv4Addr::new(127, high, low, call), 0)).unwrap()
 }
 
 /// Run a scenario with `peer` on the other side.
@@ -97,7 +110,17 @@ fn check(
     peer: impl Fn(&mut Lines, SocketAddr),
     expected: &str,
 ) {
-    let address = address();
+    check_at(address(), engine, scenario, owner, peer, expected);
+}
+
+fn check_at(
+    address: SocketAddr,
+    engine: Engine,
+    scenario: &str,
+    owner: bool,
+    peer: impl Fn(&mut Lines, SocketAddr),
+    expected: &str,
+) {
     let input = serde_json::json!([scenario, owner, address.to_string()]).to_string();
     let (sender, next) = mpsc::channel();
     let printed = Printed {
@@ -107,7 +130,7 @@ fn check(
     thread::scope(|scope| {
         scope.spawn(move || match engine {
             Engine::Interpreter => interpret(&input, address, printed),
-            Engine::Stock(binary) => run_stock(binary, &input, address, printed),
+            Engine::Built(binary) => run_built(binary, &input, address, printed),
         });
         let seen = Vec::new();
         let mut lines = Lines { next, seen };
@@ -140,16 +163,28 @@ fn interpret(input: &str, address: SocketAddr, printed: Printed) {
     plan.run_entry(input, false, &mut bindings).unwrap();
 }
 
-fn run_stock(binary: &Path, input: &str, address: SocketAddr, mut printed: Printed) {
-    let mut child = Command::new(binary)
-        .args(["--stdout", "--clock-monotonic", "--timer", "--network"])
+fn run_built(binary: &Path, input: &str, address: SocketAddr, printed: Printed) {
+    let flags = [
+        "--clock-monotonic".into(),
+        "--timer".into(),
+        format!("--net-connect=http,{},{address}", address.ip()),
+        format!("--net-connect=tcp,{},{address}", address.ip()),
+    ];
+    launch(binary, input, address, &flags, printed);
+}
+
+fn launch(binary: &Path, input: &str, address: SocketAddr, flags: &[String], mut printed: Printed) {
+    let mut command = Command::new(binary);
+    command
+        .args(["--stdout", "--network"])
         .arg(format!("--net-listen={address}"))
-        .arg(format!("--net-connect=http,{},{address}", address.ip()))
-        .arg(format!("--net-connect=tcp,{},{address}", address.ip()))
+        .args(flags)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stdout(Stdio::piped());
+    let mut child = {
+        let _alone = STARTING.lock().unwrap();
+        command.spawn().unwrap()
+    };
     let mut stdin = child.stdin.take().unwrap();
     stdin.write_all(input.as_bytes()).unwrap();
     drop(stdin);
@@ -232,8 +267,9 @@ fn others_run_during_an_http_exchange(engine: Engine) {
 
 /// The server answers only when all four requests have arrived.
 fn requests_overlap(engine: Engine) {
-    let peer = |_: &mut Lines, address| {
-        let listener = TcpListener::bind(address).unwrap();
+    let listener = listener();
+    let address = listener.local_addr().unwrap();
+    let peer = |_: &mut Lines, _| {
         let mut waiting = Vec::new();
         for _ in 0..4 {
             let (mut stream, _) = listener.accept().unwrap();
@@ -252,7 +288,7 @@ fn requests_overlap(engine: Engine) {
             .unwrap();
         }
     };
-    check(engine, "fetch", false, peer, "[1, 2, 3, 4]");
+    check_at(address, engine, "fetch", false, peer, "[1, 2, 3, 4]");
 }
 
 fn a_deadline_ends_a_wait(engine: Engine) {
@@ -444,9 +480,12 @@ fn a_busy_task_does_not_starve_sockets(engine: Engine) {
     let peer = |lines: &mut Lines, address| {
         lines.wait_for("waiting for accept");
         let mut stream = dial(address);
+        let start = Instant::now();
         lines.wait_for("waiting for read");
         stream.write_all(b"hello").unwrap();
         assert_eq!(rest(&stream), b"hello");
+        // Otherwise each wait ends after 2 s, when what has arrived counts.
+        assert!(start.elapsed() < Duration::from_millis(1500));
     };
     let expected = "waiting for accept / waiting for read / Ok(5)";
     check(engine, "spin", true, peer, expected);
@@ -456,8 +495,9 @@ fn a_busy_task_does_not_starve_sockets(engine: Engine) {
 /// last one first. The tasks still go on in their order. The sleep comes first,
 /// because sockets are only looked at when nothing can run.
 fn sockets_that_are_ready_together_keep_their_order(engine: Engine) {
-    let peer = |lines: &mut Lines, address| {
-        let listener = TcpListener::bind(address).unwrap();
+    let listener = listener();
+    let address = listener.local_addr().unwrap();
+    let peer = |lines: &mut Lines, _| {
         let mut streams = Vec::new();
         for n in b'1'..=b'3' {
             let (mut stream, _) = listener.accept().unwrap();
@@ -473,80 +513,124 @@ fn sockets_that_are_ready_together_keep_their_order(engine: Engine) {
         lines.wait_for("task 3");
     };
     let expected = "work / nap / task 1 / task 2 / task 3";
-    check(engine, "order", false, peer, expected);
+    check_at(address, engine, "order", false, peer, expected);
 }
 
 /// The scheduler needs a clock for the limit of an operation. The program need
 /// not have one.
 #[test]
 fn others_run_without_a_clock() {
-    let address = address();
-    let (sender, next) = mpsc::channel();
-    let printed = Printed {
-        lines: sender,
-        rest: Vec::new(),
+    let source = Path::new("tests/fixtures/network/waits-without-clock.tes");
+    let without_clock = |run: &(dyn Fn(&str, SocketAddr, Printed) + Sync)| {
+        let address = address();
+        let (sender, next) = mpsc::channel();
+        let printed = Printed {
+            lines: sender,
+            rest: Vec::new(),
+        };
+        let input = serde_json::json!([address.to_string()]).to_string();
+        thread::scope(|scope| {
+            scope.spawn(|| run(&input, address, printed));
+            let seen = Vec::new();
+            let mut lines = Lines { next, seen };
+            lines.wait_for("others run");
+            let _stream = dial(address);
+            assert_eq!(lines.end(), "others run / accepted");
+        });
     };
-    let program = thread::spawn(move || {
-        let linked = Project::load("tests/fixtures/network/waits-without-clock.tes");
-        let linked = linked.unwrap().link().unwrap();
+    without_clock(&|input, address, printed| {
+        let linked = Project::load(source).unwrap().link().unwrap();
         let grants = EffectGrants::default().stdout().net_listen(address);
         let mut transport = LoopbackTransport::default();
         let mut provider = StreamProvider::new(Some(printed));
         let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants)
             .with_network(&mut transport);
-        let input = serde_json::json!([address.to_string()]).to_string();
         let plan = linked.scalar_plan().unwrap();
-        plan.run_entry(&input, false, &mut bindings).unwrap();
+        plan.run_entry(input, false, &mut bindings).unwrap();
     });
-    let seen = Vec::new();
-    let mut lines = Lines { next, seen };
-    lines.wait_for("others run");
-    let _stream = dial(address);
-    assert_eq!(lines.end(), "others run / accepted");
-    program.join().unwrap();
+    let packaged = Packaged::new();
+    for backend in ["rust"].into_iter().chain(llvm_helper::backends()) {
+        let binary = build(&packaged, "without-clock", source, "main", backend);
+        without_clock(&|input, address, printed| launch(&binary, input, address, &[], printed));
+    }
 }
 
+fn build(
+    packaged: &Packaged,
+    name: &str,
+    source: &Path,
+    entry: &str,
+    backend: &'static str,
+) -> std::path::PathBuf {
+    let program = Program {
+        name,
+        source: source.to_owned(),
+        only: Some(entry),
+        stock: true,
+        fusion: false,
+        effects: true,
+        flags: &[],
+        grants: &[],
+    };
+    let (output, binary) = packaged.build(&program, backend);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{backend}: {errors}");
+    binary
+}
+
+/// Each engine runs its scenarios in one test, because a stock build takes much
+/// longer than they do.
 macro_rules! scenarios {
-    ($($name:ident),* $(,)?) => {
+    (packaged: $($name:ident),* $(,)?; others: $($other:ident),* $(,)?) => {
         mod interpreter {
             $(#[test]
             fn $name() {
                 super::$name(super::Engine::Interpreter);
             })*
+            $(#[test]
+            fn $other() {
+                super::$other(super::Engine::Interpreter);
+            })*
         }
 
-        /// One test, because the build takes much longer than the scenarios.
         #[test]
         fn a_stock_build_does_the_same() {
-            let dir = tempfile::tempdir().unwrap();
-            let binary = &dir.path().join("waits");
-            let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
-                .args(["build", PROGRAM, "-o"])
-                .arg(binary)
-                .output()
-                .unwrap();
-            let errors = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "{errors}");
+            let packaged = Packaged::new();
+            let binary = &build(&packaged, "waits", Path::new(PROGRAM), "main", "rust");
             thread::scope(|scope| {
-                $(scope.spawn(move || $name(Engine::Stock(binary)));)*
+                $(scope.spawn(move || $name(Engine::Built(binary)));)*
+                $(scope.spawn(move || $other(Engine::Built(binary)));)*
             });
+        }
+
+        #[test]
+        fn packaged_builds_do_the_same() {
+            let packaged = Packaged::new();
+            for backend in llvm_helper::backends() {
+                let binary = &build(&packaged, "waits", Path::new(PROGRAM), "packaged", backend);
+                thread::scope(|scope| {
+                    $(scope.spawn(move || $name(Engine::Built(binary)));)*
+                });
+            }
         }
     };
 }
 
 scenarios!(
+    packaged:
     others_run_during_accept_and_read,
     others_run_during_a_write,
     others_run_during_an_http_exchange,
-    requests_overlap,
     a_deadline_ends_a_wait,
+    a_busy_task_does_not_starve_sockets,
+    sockets_that_are_ready_together_keep_their_order,
+    a_join_does_not_time_out_the_calls_of_others,
+    a_deadline_ends_reads_that_never_wait;
+    others:
+    requests_overlap,
     a_release_can_use_the_connection,
     a_stop_ends_a_wait_to_receive,
     a_stop_does_not_cut_a_message,
-    a_busy_task_does_not_starve_sockets,
-    sockets_that_are_ready_together_keep_their_order,
     nothing_follows_a_part_that_a_scope_sent,
     a_cancelled_receive_closes_its_connection_at_once,
-    a_join_does_not_time_out_the_calls_of_others,
-    a_deadline_ends_reads_that_never_wait,
 );

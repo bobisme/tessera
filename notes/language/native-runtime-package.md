@@ -29,7 +29,7 @@ the [native launchers](../../runtime/native_cpu/launcher-v1.md) into
 The builder prints a JSON consumer requirement. The manifest includes:
 
 - target `x86_64-unknown-linux-gnu`, ABI `tessera-native-cpu-v1.0`, and exact
-  package features, including `ordered-values-v10`, `task-stacks-v1`
+  package features, including `ordered-values-v12`, `task-stacks-v1`
   and `task-effects-v1`;
 - `TESSERA_BUILD_ID` from the compiler build metadata plus a digest over that
   ID, the distribution tools, their versions, runtime and launcher sources,
@@ -39,8 +39,8 @@ The builder prints a JSON consumer requirement. The manifest includes:
   `x86_64-linux-gnu-sysv` system requirement. The printed requirement selects
   the default components. The compiler selects the provider launcher for
   `--native-effects` and for `--native-tasks`, and the network launcher for a
-  program that uses sockets. That one takes 6.0 MB of the package: an object of
-  3.8 MB and an image of 2.2 MB.
+  program that uses sockets. That one takes 6.1 MB of the package: an object of
+  3.9 MB and an image of 2.2 MB.
 
 If a [LLVM helper](native-backend-guide.md#build-the-llvm-helper) has been
 built, the package also has the feature `llvm-helper-v1`, the program
@@ -152,7 +152,9 @@ The codecs of `std.schema` added 8.0 KB on average to 821 programs without them
 (median 9.5, most 17.5) with `builtin`. With mold, five programs changed by less
 than 0.5 KB. The place in `GROUPS` matters too, since it decides which pieces are
 neighbours: with the codecs at the end the average was 10.0 KB, so they come
-first. Measure this for a new group. `bn-2nk61` is about the unwinding tables.
+first. `nc_rows_json_v1` shares the group of the text of values, which cost 5.3 KB
+on average, against 9.4 in a group of its own. Measure this for a new function.
+`bn-2nk61` is about the unwinding tables.
 
 To make something optional that `main` calls, name it in the program as the
 launcher forms are, and give it a group.

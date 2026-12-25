@@ -48,10 +48,10 @@ pub(crate) fn launch(needed: u8, grants: u8) -> usize {
 /// and argument storage. Each operation on a named file says whether the name
 /// is a Path. Package ceilings list the keys to write after the keys to read.
 /// The preflight table has a row for each set of providers that the program
-/// needs. If tasks can sleep, every step that waits carries the failures of the
-/// clock. If the program uses sockets, the limits of each package end the
+/// needs. If tasks can sleep or wait for sockets, every step that waits carries
+/// the failures of the clock. If the program uses sockets, the limits of each package end the
 /// payload. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v10";
+pub(crate) const FEATURE: &str = "ordered-values-v12";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -411,7 +411,7 @@ impl Op {
                 | Self::ReplaceFileAtomic
                 | Self::WallNow
                 | Self::MonotonicNow
-        )
+        ) || self.uses_socket()
     }
 
     pub(crate) fn uses_socket(self) -> bool {
@@ -446,12 +446,15 @@ impl Op {
                 | Self::Both
                 | Self::Sleep
         ) || self.timed()
+            || self.uses_socket()
     }
 
     /// Whether a program with these operations can read the clock while it waits
-    /// for tasks: some task or owner of a scope can sleep, or has a deadline.
+    /// for tasks: some task or owner of a scope can sleep or wait for a socket,
+    /// or has a deadline.
     pub(crate) fn tasks_sleep(all: impl Iterator<Item = Self> + Clone) -> bool {
-        all.clone().any(|op| op.sleeps() || op.timed())
+        all.clone()
+            .any(|op| op.sleeps() || op.timed() || op.uses_socket())
             && all.clone().any(|op| !op.task_checks().is_empty())
     }
 

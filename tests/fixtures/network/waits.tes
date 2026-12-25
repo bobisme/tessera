@@ -183,7 +183,7 @@ turn(unit) ←
   _ ← task.yield()
   Continue(())
 
-spin(unit) ← discard(loopFuel(turn, 10000000, ()))
+spin(unit) ← discard(loopFuel(turn, 1000000000, ()))
 
 spinning(endpoint, notes, unit) ←
   other ← task.spawn(spin, [])
@@ -219,21 +219,26 @@ order(endpoint, unit) ←
   _ ← task.spawn(work, ["time.monotonic","io.stdout"])
   ()
 
-main(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
+# The scenarios that packaged builds support. They have no brackets (bn-1rutp),
+# no serve loops and no `http.get` (bn-19f2) yet.
+packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
   "echo" → task.scope(beside(owner, say, echoOne(endpoint)))
   "send" → task.scope(beside(owner, say, sendOne(endpoint)))
   "reply" → task.scope(beside(owner, say, replyOne(endpoint)))
-  "fetch" → task.scope(fetchAll(endpoint))
   "cut read" → task.scope(beside(true, say, cut(endpoint, echo)))
   "cut write" → task.scope(beside(true, say, cut(endpoint, sendAll)))
+  "cut steady" → task.scope(beside(true, say, cut(endpoint, steady)))
+  "beside a join" → task.scope(beside(true, say, joinBeside(endpoint)))
+  "spin" → task.scope(beside(true, say, spinning(endpoint)))
+  "order" → task.scope(order(endpoint))
+  _ → print("unknown scenario")
+
+main(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
+  "fetch" → task.scope(fetchAll(endpoint))
   "release after read" → task.scope(beside(true, say, cut(endpoint, held(echo))))
   "release after write" → task.scope(beside(true, say, cut(endpoint, held(sendAll))))
   "release after write in a scope" → task.scope(beside(true, say, cut(endpoint, held(owned(sendInScope)))))
   "release after receive" → task.scope(beside(true, say, cut(endpoint, receiving)))
-  "cut steady" → task.scope(beside(true, say, cut(endpoint, steady)))
-  "beside a join" → task.scope(beside(true, say, joinBeside(endpoint)))
   "stop accept" → task.scope(beside(owner, what ↦ stopAt("a connection", what), stopIdle(endpoint)))
   "stop write" → task.scope(beside(owner, what ↦ stopAt("write", what), stopBusy(endpoint)))
-  "spin" → task.scope(beside(true, say, spinning(endpoint)))
-  "order" → task.scope(order(endpoint))
-  _ → print("unknown scenario")
+  _ → packaged(scenario, owner, endpoint)

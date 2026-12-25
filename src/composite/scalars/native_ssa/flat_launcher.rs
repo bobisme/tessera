@@ -51,6 +51,8 @@ struct Layouts<'a> {
     /// Whether the program has effects. Without them no I/O error exists, and
     /// its type has no lanes.
     host: bool,
+    /// Keep an array of rank one apart from a `Seq`, which prints alike.
+    shapes: bool,
     /// The enclosing variants, from the innermost.
     variants: Option<&'a Enclosing<'a>>,
 }
@@ -117,7 +119,7 @@ impl Layouts<'_> {
                         plain.value(&Kind::seq(element), depth + 1)?
                     }
                 };
-                if !self.argument && shape.len() == 1 {
+                if !self.argument && !self.shapes && shape.len() == 1 {
                     return Ok(storage);
                 }
                 // The program compares the extents of a result.
@@ -158,6 +160,7 @@ impl Layouts<'_> {
         let payload = Layouts {
             argument: false,
             host: self.host,
+            shapes: self.shapes,
             variants: Some(&here),
             ..self
         };
@@ -211,9 +214,27 @@ pub(super) fn text_layout(
         boxes: &layouts.boxes,
         argument: false,
         host: layouts.host(),
+        shapes: false,
         variants: None,
     };
     layouts.value(kind, 0)
+}
+
+/// How the runtime writes the sorted JSON of a value of this kind, if it can.
+pub(super) fn sorted_layout(
+    kind: &Kind,
+    layouts: &super::layouts::Layouts<'_>,
+) -> Option<Value<'static>> {
+    let layouts = Layouts {
+        types: layouts.types(),
+        argument: false,
+        host: layouts.host(),
+        boxes: &layouts.boxes,
+        shapes: true,
+        variants: None,
+    };
+    let layout = layouts.value(kind, 0).ok()?;
+    layout.has_sorted_json().then_some(layout)
 }
 
 /// The extent of this axis of the array that these product fields lead to.
@@ -299,6 +320,7 @@ impl Plan {
             boxes,
             argument: false,
             host,
+            shapes: false,
             variants: None,
         };
         let mut kinds = self.output_kinds.iter();
@@ -412,6 +434,7 @@ impl Plan {
             boxes: &boxes,
             argument: true,
             host,
+            shapes: false,
             variants: None,
         };
         let mut params = self

@@ -114,6 +114,8 @@ pub(crate) enum Helper {
     SchemaRead,
     /// The lanes of a Result with the document of a record.
     SchemaPrint,
+    /// The sorted JSON of a table that [`Helper::Sorted`] does not write.
+    Json,
     /// Tables with any key, from entries that may have another layout. The
     /// second takes bare words, as below.
     Index,
@@ -129,7 +131,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 80] = [
+    const ALL: [Self; 81] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -203,6 +205,7 @@ impl Helper {
         Self::Show,
         Self::SchemaRead,
         Self::SchemaPrint,
+        Self::Json,
         Self::Index,
         Self::IndexSpan,
         Self::Count,
@@ -534,6 +537,12 @@ impl Helper {
             ),
             Self::Show => (
                 "nc_rows_show_v1",
+                &[LOAN, TEXT],
+                &[(Type::TEXT, OWNED_TEXT), FLAG],
+                BUILD,
+            ),
+            Self::Json => (
+                "nc_rows_json_v1",
                 &[LOAN, TEXT],
                 &[(Type::TEXT, OWNED_TEXT), FLAG],
                 BUILD,
@@ -978,6 +987,11 @@ pub(crate) fn uses_schema(module: Verified<'_>) -> bool {
 /// Whether the program formats a value with a layout.
 pub(crate) fn uses_show(module: Verified<'_>) -> bool {
     calls(module, &[Helper::Show.spec().0, "nc_effect_show_v1"])
+}
+
+/// Whether the program writes sorted JSON with a layout.
+pub(crate) fn uses_sorted(module: Verified<'_>) -> bool {
+    calls(module, &[Helper::Json.spec().0])
 }
 
 /// Whether the program makes text from runes.

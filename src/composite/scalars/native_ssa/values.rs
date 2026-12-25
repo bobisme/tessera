@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     FailureClass,
-    composite::scalars::{TextOp, origins},
+    composite::scalars::{TextOp, origins, tables::TableOp},
     native_ssa::rows::Helper as RowsHelper,
     native_ssa::text::Helper as TextHelper,
 };
@@ -578,7 +578,7 @@ pub(super) fn operation<'a>(
                 invalid: invalid(module)?,
             }
         }
-        ScalarOp::Text(TextOp::Schema(_), _) => {
+        ScalarOp::Text(TextOp::Schema(_) | TextOp::Table(TableOp::SerializeSorted), _) => {
             return Ok(
                 codecs::operation(plan, step, index, origin, layouts, module, contracts)?
                     .map(Operation::Codec),

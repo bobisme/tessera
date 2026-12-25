@@ -1116,7 +1116,7 @@ fn helpers_and_transports_agree_on_results() {
     assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
 }
 
-/// The provider section of `ordered-values-v10`, written out by hand so that a
+/// The provider section of `ordered-values-v12`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -1299,9 +1299,10 @@ fn provider_payload_layout_is_frozen() {
     );
 }
 
-/// If tasks can sleep, the failures of the clock follow for each step that waits.
+/// If tasks can sleep or wait for a socket, the failures of the clock follow for
+/// each step that waits.
 #[test]
-fn the_payload_has_clock_failures_only_for_sleeping_tasks() {
+fn the_payload_has_clock_failures_only_for_tasks_that_wait() {
     use crate::native_ssa::launcher::provider_wire as wire;
     fn text(bytes: &mut Vec<u8>, text: &str) {
         bytes.extend((text.len() as u32).to_le_bytes());
@@ -1356,6 +1357,12 @@ fn the_payload_has_clock_failures_only_for_sleeping_tasks() {
     checks(&mut join, "in scope", 2);
     checks(&mut join, "in join", 2);
     assert_eq!(clocks(&join), Some(vec![of("in scope"), of("in join")]));
+    // So does an operation on a socket. The limits of the packages come last.
+    let mut accept = payload(wire::Op::NetAccept as u8, 0, wire::NETWORK);
+    assert_eq!(clocks(&accept), None);
+    checks(&mut accept, "in scope", 2);
+    checks(&mut accept, "in accept", 2);
+    assert_eq!(clocks(&accept), Some(vec![of("in scope"), of("in accept")]));
     let now = payload(32, 2, wire::MONOTONIC);
     assert_eq!(clocks(&now), Some(vec![none.clone(), none]));
 }

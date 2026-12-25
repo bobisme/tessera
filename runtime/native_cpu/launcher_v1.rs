@@ -38,6 +38,7 @@ mod reuse;
 mod rows_v1;
 mod schema_v1;
 mod sequence_i64_v1;
+mod sorted_v1;
 mod timestamps_v1;
 /// The reference count of the shared JSON sources. No call keeps a value.
 mod shared {

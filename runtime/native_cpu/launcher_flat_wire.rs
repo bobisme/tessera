@@ -52,6 +52,8 @@ pub const JOIN_BYTES_FEATURE: &str = "bytes-join";
 pub const PACK_FEATURE: &str = "bytes-pack";
 /// The text of any value inside the program.
 pub const SHOW_FEATURE: &str = "value-text";
+/// `serializeSorted` of tables with composite keys or nested values.
+pub const SORTED_FEATURE: &str = "sorted-values";
 /// The helpers that join rows by key.
 pub const MATCH_FEATURE: &str = "rows-match";
 /// Recursive values, each in a block of its own that may have several owners.
@@ -405,6 +407,21 @@ impl<'a> Value<'a> {
             Self::Boxed(_) => lane(Some(Kind::Boxed)),
             Self::Recursive(_) => {}
         }
+    }
+
+    /// Whether `sorted_v1.rs` writes the JSON of this value.
+    pub fn has_sorted_json(&self) -> bool {
+        !self.any(|layout| match layout {
+            Self::Range(..)
+            | Self::Named(_)
+            | Self::Variant(_)
+            | Self::Boxed(_)
+            | Self::Recursive(_) => true,
+            Self::Leaf(kind) => {
+                matches!(kind, Kind::OptionalInt | Kind::IoError | Kind::Instant)
+            }
+            _ => false,
+        })
     }
 
     /// Whether `test` accepts this layout or one inside it.

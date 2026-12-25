@@ -18,8 +18,6 @@ use crate::native_ssa::launcher::{
 };
 
 const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement, sockets, http.receive and http.respond";
-/// Until a packaged task can wait for a socket while others run.
-const SOCKETS_WITH_TASKS: &str = "native builds do not support sockets in a program that opens a task scope or group yet (bn-3sz2x)";
 const REPEATED: &str = "a packaged file stream must be made at most once, outside loops";
 
 /// In the order of `monotonic_clock::Fault`.
@@ -217,8 +215,6 @@ impl OrderedPlan<'_> {
                 UNSUPPORTED_TASKS
             } else if file && source.opens_task_scope() {
                 FILES_WITH_TASKS
-            } else if matches!(operation(source, step), Ok(Some(op)) if op.uses_socket()) {
-                SOCKETS_WITH_TASKS
             } else {
                 REFUSAL
             };

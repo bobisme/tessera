@@ -1,4 +1,5 @@
-//! What the codecs of `std.schema` do when the allocator refuses.
+//! What the codecs of `std.schema` and `serializeSorted` do when the allocator
+//! refuses.
 use super::growth_tests::fixture_with;
 use std::{collections::BTreeSet, path::Path};
 
@@ -100,9 +101,12 @@ fn modules() -> String {
         module("wire", "launcher_wire.rs"),
         module("flat_wire", "launcher_flat_wire.rs"),
         module("schema_v1", "schema_v1.rs"),
+        module("sorted_v1", "sorted_v1.rs"),
         r#"mod flat {
-    use super::flat_wire::Value;
+    use super::flat_wire::{Kind, Value};
     use std::cell::RefCell;
+    /// It needs serde, which is not here.
+    pub(super) fn serde_text(_: Kind, _: [u64; 2]) -> Option<String> { None }
     pub(super) fn known_layout(text: &str) -> Option<&'static Value<'static>> {
         thread_local! {
             static KNOWN: RefCell<Vec<(String, &'static Value<'static>)>> = const { RefCell::new(Vec::new()) };
@@ -123,20 +127,17 @@ fn modules() -> String {
     .concat()
 }
 
-#[test]
-fn refused_codecs_release_what_they_hold() {
-    let (printed, sites) = fixture_with(&modules(), BODY, MAIN, &[], |module| {
+/// The result of a program, the operations that report a refused allocation,
+/// and how many refusals end the process instead.
+fn refusals(body: &str) -> (i64, BTreeSet<String>, usize) {
+    let (printed, sites) = fixture_with(&modules(), body, MAIN, &[], |module| {
         let sites = module.failure_sites.iter();
         sites
             .map(|site| (site.class, site.operation.to_string()))
             .collect::<Vec<_>>()
     });
     let mut lines = printed.lines();
-    // One row that comes back, and two errors.
-    let errors = ["missing field 'y'", "expected codec version 3"].map(|e| 1000 * e.len());
-    let expected = 23 + "a text 20".len() + "a longer text on the heap".len();
-    let expected = format!("result {}", expected + errors.iter().sum::<usize>());
-    assert_eq!(lines.next(), Some(&*expected));
+    let result = lines.next().unwrap().strip_prefix("result ").unwrap();
     let mut refused = BTreeSet::new();
     let mut aborted = 0;
     for line in lines {
@@ -146,8 +147,18 @@ fn refused_codecs_release_what_they_hold() {
         };
         let (class, operation) = &sites[site.parse::<usize>().unwrap()];
         assert_eq!(*class, crate::FailureClass::HostAbort, "{operation}");
-        refused.insert(operation.as_str());
+        refused.insert(operation.clone());
     }
+    (result.parse().unwrap(), refused, aborted)
+}
+
+#[test]
+fn refused_codecs_release_what_they_hold() {
+    let (result, refused, aborted) = refusals(BODY);
+    // One row that comes back, and two errors.
+    let errors = ["missing field 'y'", "expected codec version 3"].map(|e| 1000 * e.len());
+    let expected = 23 + "a text 20".len() + "a longer text on the heap".len();
+    assert_eq!(result, (expected + errors.iter().sum::<usize>()) as i64);
     for operation in [
         "schemaIngest",
         "schemaParse",
@@ -157,6 +168,26 @@ fn refused_codecs_release_what_they_hold() {
         assert!(refused.contains(operation), "{refused:?}");
     }
     assert!(aborted > 0, "the JSON reader allocates");
+}
+
+#[test]
+fn refused_sorted_json_releases_what_it_holds() {
+    let (result, refused, _) = refusals(
+        r#"use std.collections as c
+texts(i, n) : Int × Int → Seq String ← [f"{i}", f"{n}"]
+row(i, n) ← ((n - i, f"key {i}"), ⟨z: texts(i, n) ∥ a: Some(f"a longer text on the heap {i}") ∥ m: c.setFromItems([(i, true), (0, false)])⟩)
+main(n) : Int → Int ← length(c.serializeSorted(c.mapFromEntries([row(1, n), row(2, n), row(3, n)])))
+"#,
+    );
+    let row = |i: i64| {
+        format!(
+            r#"[[{},"key {i}"],{{"a":{{"some":"a longer text on the heap {i}"}},"m":[[0,false],[{i},true]],"z":["{i}","20"]}}]"#,
+            20 - i
+        )
+    };
+    let expected = format!("[{},{},{}]", row(3), row(2), row(1));
+    assert_eq!(result, expected.len() as i64);
+    assert!(refused.contains("serializeSorted"), "{refused:?}");
 }
 
 /// A conditional lends a slice of a text that later steps only read, and a codec

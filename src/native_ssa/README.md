@@ -606,9 +606,13 @@ store a String, but never read them as text. Joining those Bytes needs
 `bytes-join`. A `Seq U8` holds one row for each byte, so converting it to
 Bytes or back copies, and needs `bytes-pack`.
 
-`serializeSorted` of keys other than Int, Rune and String, and of values that
-own more than one String, is refused, and so are recursive keys. The packaged
-runtime must advertise `flat-values`.
+`serializeSorted` of any other table than one of Int, Rune and String calls
+`nc_rows_json_v1` with a layout that is a constant of the program, as text of a
+value does (`codecs.rs`). It needs `sorted-values`. That layout keeps an array
+of rank one apart from a `Seq`, since its JSON has a shape. A value that holds an
+IOError, in a program with effects, or an error of `std.random` is refused by the name of the operation.
+
+Recursive keys are refused. The packaged runtime must advertise `flat-values`.
 
 ### Composite keys
 

@@ -10,16 +10,19 @@
 use super::{
     Failure, effects,
     modules::IoError,
-    provider::{Refused, Success, TaskPath, read_bytes, read_text, row_schema},
+    provider::{Caller, Refused, Success, TaskPath, read_bytes, read_text, row_schema},
     provider_wire::Op,
     rows_v1::{Block, Cell},
     wire::Cursor,
 };
 use effects::wire::{CONTROL, HTTP_RECEIVE, HTTP_RESPOND, NET_READ, NET_WRITE, TEXT};
-use network::{Halt, Handle, LoopbackTransport, SocketOwner, SocketScope};
+pub(super) use network::SocketWait as Waiting;
+use network::{
+    Halt, Handle, LoopbackTransport, SocketDeadline, SocketOwner, SocketScope, remaining,
+};
 use network_grants::NetworkGrants;
 use network_state::{NetworkGrant, NetworkState};
-use std::{mem::ManuallyDrop, time::Duration};
+use std::{collections::BTreeMap, mem::ManuallyDrop, time::Duration};
 
 macro_rules! network_provider_contract {
     () => {};
@@ -27,7 +30,7 @@ macro_rules! network_provider_contract {
 #[path = "../../src/modules/http.rs"]
 mod http;
 #[path = "../../src/modules/network.rs"]
-#[allow(dead_code)] // Used by name lookups (bn-19f2) and tasks (bn-3sz2x).
+#[allow(dead_code)] // Used by name lookups (bn-19f2).
 mod network;
 #[path = "../../src/modules/network_grants.rs"]
 mod network_grants;
@@ -59,22 +62,25 @@ mod stop {
     }
 }
 
+/// If some task can always run, the sockets of waiting tasks are looked at after
+/// this many turns. The interpreter does the same.
+const TURNS_PER_LOOK: u32 = 64;
+
 enum Capability {
     NetConnect,
     NetListen,
 }
 
-/// What the deadline of a task is made of. No packaged task uses a socket yet,
-/// so nothing makes one (bn-3sz2x).
+/// Nanoseconds of the monotonic clock.
 #[derive(Clone)]
 struct Instant(i64);
 
-#[allow(dead_code)]
 impl Instant {
     fn reached(&self, other: &Self) -> Result<bool, crate::ExecutionFailure> {
         Ok(self.0 >= other.0)
     }
 
+    /// The time since an earlier instant.
     fn since(&self, other: &Self) -> Result<Duration, crate::ExecutionFailure> {
         Ok(Duration::from_nanos(self.0.abs_diff(other.0)))
     }
@@ -86,6 +92,11 @@ pub(super) struct Sockets {
     packages: Vec<NetworkGrants>,
     transport: Option<LoopbackTransport>,
     sockets: SocketScope,
+    /// The sockets that tasks wait for, by the timer that ends the wait at the
+    /// latest. If that is no longer pending, the wait has ended.
+    waits: BTreeMap<u64, Waiting>,
+    /// How often tasks took turns since the last look.
+    turns: u32,
 }
 
 fn packages(limits: &[u8]) -> Option<Vec<NetworkGrants>> {
@@ -141,6 +152,8 @@ impl Sockets {
             grants,
             packages: packages(limits).ok_or_else(super::invalid)?,
             sockets: SocketScope::default(),
+            waits: BTreeMap::new(),
+            turns: 0,
         }))
     }
 
@@ -149,9 +162,7 @@ impl Sockets {
         self.transport.is_some()
     }
 
-    /// Attempt an operation until it has a result. A wait blocks the program:
-    /// one that opens a task scope or a group is refused, so there is nothing
-    /// else to run (bn-3sz2x).
+    /// Attempt an operation for a task.
     ///
     /// # Safety
     /// `args` are the words that the helper of this transport passes.
@@ -160,28 +171,98 @@ impl Sockets {
         op: Op,
         transport: u64,
         args: *const u64,
+        caller: Caller<'_>,
     ) -> Result<Success, Refused> {
+        let deadline = match caller.deadline {
+            Some(deadline) => {
+                let host = std::time::Instant::now();
+                let now = caller.clock.now().map_err(Refused::Clock)?;
+                let deadline = SocketDeadline::new(Instant(deadline), &Instant(now), host)
+                    .map_err(|_| Refused::Invalid)?;
+                // A task whose socket is always ready never waits, so nothing
+                // else would end it.
+                if !caller.again {
+                    remaining(deadline.host).map_err(IoError::from)?;
+                }
+                Some(deadline.host)
+            }
+            None => None,
+        };
+        // The rights of the task were checked before this call. Only the task
+        // that opened a socket can use it, and its rights never change.
         let allowed = |_: Capability, grant: NetworkGrant<'_>| {
             self.grants.allows(&grant) && self.packages.iter().all(|package| package.allows(&grant))
         };
+        let owner = SocketOwner {
+            path: caller.path.clone(),
+            scope: caller.scope,
+        };
         let binding = self.transport.as_mut().ok_or(Refused::Invalid)?;
-        let mut again = false;
-        loop {
-            let owner = SocketOwner {
-                path: TaskPath::default(),
-                scope: None,
-            };
-            let sockets = &mut self.sockets;
-            let mut state = NetworkState::new(binding, sockets, &allowed, owner, None, again);
-            // SAFETY: the caller's.
-            match unsafe { attempt(&mut state, op, transport, args) } {
-                Ok(value) => return Ok(value),
-                Err(Ended::Invalid) => return Err(Refused::Invalid),
-                Err(Ended::Halt(Halt::Error(error))) => return Err(error.into()),
-                Err(Ended::Halt(Halt::Wait(wait))) => network::block(wait, None)?,
-            }
-            again = true;
-        }
+        let sockets = &mut self.sockets;
+        let mut state =
+            NetworkState::new(binding, sockets, &allowed, owner, deadline, caller.again);
+        // SAFETY: the caller's.
+        unsafe { attempt(&mut state, op, transport, args) }.map_err(|ended| match ended {
+            Ended::Halt(Halt::Error(error)) => error.into(),
+            Ended::Halt(Halt::Wait(wait)) => Refused::Wait(wait),
+            Ended::Invalid => Refused::Invalid,
+        })
+    }
+
+    /// Block the program, which has no other task to run. The next attempt says
+    /// whether the operation gives up.
+    pub(super) fn block(wait: Waiting) {
+        // Only the deadline of a task or a signal is an error here.
+        let _ = network::block(wait, None);
+    }
+
+    /// How long an operation goes on waiting, in nanoseconds.
+    pub(super) fn left(wait: &Waiting) -> i64 {
+        let left = wait
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        left.as_nanos().try_into().unwrap_or(i64::MAX)
+    }
+
+    /// Look at this socket until the timer is no longer pending.
+    pub(super) fn watch(&mut self, timer: u64, wait: Waiting) {
+        self.waits.insert(timer, wait);
+    }
+
+    /// Whether tasks have taken so many turns that it is time to look.
+    pub(super) fn count_turn(&mut self) -> bool {
+        self.turns += u32::from(!self.waits.is_empty());
+        self.turns >= TURNS_PER_LOOK
+    }
+
+    /// Whether a task waits for a socket.
+    pub(super) fn watches(&mut self, pending: impl Fn(u64) -> bool) -> bool {
+        self.turns = 0;
+        self.waits.retain(|&timer, _| pending(timer));
+        !self.waits.is_empty()
+    }
+
+    /// Wait until a socket is ready, but not longer than `limit`. Return the
+    /// timers of those that are.
+    pub(super) fn look(&mut self, limit: Duration) -> Vec<u64> {
+        let mut ready = network::wait_for(self.waits.values(), limit).into_iter();
+        let ready = self
+            .waits
+            .extract_if(.., |_, _| ready.next().expect("one answer per socket"));
+        ready.map(|(timer, _)| timer).collect()
+    }
+
+    /// The task will not attempt the operation again that it was waiting in.
+    pub(super) fn abandon(&mut self, path: &TaskPath) {
+        self.sockets.abandon(path);
+    }
+
+    pub(super) fn close_task(&mut self, path: &TaskPath) {
+        self.sockets.close_owner(path);
+    }
+
+    pub(super) fn close_scope(&mut self, scope: u64) {
+        self.sockets.close_scope(scope);
     }
 }
 

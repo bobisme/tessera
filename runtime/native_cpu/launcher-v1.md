@@ -85,9 +85,8 @@ the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,
 `printError`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`, `cli.args`,
 `cli.decode`, `wallNow`, `monotonicNow`, `sleep`, `sleepUntil` and the task
 operations with a deadline, if the package
-has the feature `task-effects-v1`. `withFile`, file streams and
-[sockets](#sockets-and-http) are refused in an entry that opens a scope or a
-group.
+has the feature `task-effects-v1`, and [sockets](#sockets-and-http). `withFile`
+and file streams are refused in an entry that opens a scope or a group.
 
 - Each task has its own stack and one task runs at a time, in the order that
   `tessera run` uses. Output, failures and task paths are therefore the same.
@@ -110,8 +109,9 @@ group.
   without its right gives `Denied`, as one without a grant does. The rights
   belong to the task, so they hold again after a scope that it opened ends.
 - An effect runs to its end before another task runs. A task that waits for a
-  full pipe stops the others too. A sleep in a task or in the owner of a scope
-  lets the others run.
+  full pipe stops the others too. A sleep, or a wait for a
+  [socket](#sockets-and-http), in a task or in the owner of a scope lets the
+  others run.
 - A task that has less than 64 KiB of its stack left cannot start an effect. It
   fails with `resource_limit`, which releases everything and can be reported as
   usual. A read of a 4000-byte path takes 14 KB of stack in the packaged
@@ -427,6 +427,14 @@ layout they take is that of the result. `nc_rows_distinct_v1` keeps the first of
 each item. Those with `span` in their name take bare words. In the last argument
 of a join, the bits after the first hold the number of lanes of such a key.
 
+The `sorted-values` feature adds `nc_rows_json_v1` (`sorted_v1.rs`), which takes a
+table and its layout, as text like that of `value-text`. It returns the JSON that
+`sorted_json` in `src/composite/scalars/tables.rs` gives. Tables at any depth are
+ordered by all lanes of their key: signed words, false before true, texts by
+UTF-8 bytes, and items of a sequence before its length. The fields of a record are
+written by name. The depth of the recursion is that of the type.
+`nc_rows_sorted_v1` stays for rows of one or two Ints, Runes or Strings.
+
 The `flat-moves` feature adds `nc_rows_swap_v1` and `nc_rows_swap_span_v1`,
 which exchange an owned collection with the one in a lane of a block. They
 take both owners and return both, also when they refuse. A lane may afterwards
@@ -683,7 +691,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v10` and carries
+`--native-effects`. The distribution advertises `ordered-values-v12` and carries
 the separately verified `native-provider-v1` launcher. A program that uses
 [sockets](#sockets-and-http) gets `native-network-v1` instead. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
@@ -799,13 +807,20 @@ refused by name (`bn-19f2`).
   diagnostics are those of a stock program (`network_grants.rs`); `tessera run`
   has none, and only an embedding binds a transport there. Without `--network`,
   the program fails before it reads its input. A missing grant gives `Denied`.
-- A program that uses a socket and also opens a task scope or a group, wherever
-  the two stand, is refused by name: other tasks would have to run while one
-  waits for a socket, as in the interpreter (`bn-3sz2x`).
+- A task needs the right `net.listen`, `net.connect` or `net.stream`. It alone
+  can use its sockets, and they close when it ends or is cancelled, or when the
+  scope closes that it was in.
 - The number of a socket is never used again, so an old handle gives `NotFound`,
   also when there are new sockets. A program has at most 64 at a time.
-- A call that waits for a socket blocks the program. It gives `TimedOut` after
-  2 s.
+- A call that waits for a socket gives `TimedOut` after 2 s. Other tasks run
+  meanwhile, by the rules in
+  [expansion.md](../../notes/language/expansion.md#waiting-for-sockets). `connect`
+  and a program without tasks block instead.
+- The wait is a sleep that ends early. Its timer is when the operation gives up,
+  and the same operation is then attempted again. `Invocation::wait_until` is
+  the only place where the scheduler blocks: it polls the sockets that tasks
+  wait for. It may return early for any reason, because `Runtime::admit` looks
+  at the clock and at the tasks again.
 - Ctrl-C and SIGTERM end the process at once, also during a call (`bn-2fj2g`).
 
 The code is in a launcher of its own, `native-network-v1`, which has everything
@@ -817,6 +832,11 @@ linker and 32 KB with the builtin one.
 Against `96780316c`, a program without sockets grew by 104 bytes with the system
 linker when sockets came (`bn-19f2`). With the builtin one, a program without
 effects grew by 120 bytes and one with effects shrank by 8,088.
+
+Letting tasks wait for sockets (`bn-3sz2x`) made a program with sockets 28 to 32 KB
+larger, against `efd03d7c7`. With the system linker, one with effects and no
+sockets grew by 1.0 KB, or by 5.1 KB with tasks and LLVM. With the builtin one it
+shrank by 11 to 15 KB. A program without effects did not change.
 
 An entry with effects uses the same general value profile as an entry without
 them. Variants, `Result`, `Option`, `String`, records, tuples and flat

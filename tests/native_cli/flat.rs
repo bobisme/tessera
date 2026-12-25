@@ -444,12 +444,12 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
     let cases: Vec<_> = flat.chain(compared).collect();
     compare(root, backend, tools, build, &cases);
 
-    // Sorted text of nested values still refuses before any artifact is
-    // published.
+    // A refusal comes before any artifact is published.
     for (name, source, fragment) in [
+        // Only a program with effects can hold an I/O error.
         (
-            "nested-sort",
-            "main(m) : Map String (Seq Int) → String ← serializeSorted(m)\n",
+            "sorted-io-error",
+            "use std.io as io\nabsent(n) : Int → Option IOError ← None()\nmain(n) : Int → Result Unit IOError ← io.print(serializeSorted(mapFromEntries([(n, absent(n))])))\n",
             "native builds do not support the operation 'serializeSorted'",
         ),
         // Unlike `[]`, these arms hold an element, which has to change.

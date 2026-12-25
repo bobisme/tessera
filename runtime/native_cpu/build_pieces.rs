@@ -166,7 +166,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_rows_format_f64_v1",
         ],
     ),
-    ("values as text", &["nc_rows_show_v1"]),
+    ("values as text", &["nc_rows_show_v1", "nc_rows_json_v1"]),
     (
         "bytes",
         &[

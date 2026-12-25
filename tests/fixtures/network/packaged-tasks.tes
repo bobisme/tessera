@@ -1,5 +1,4 @@
-# Sockets with tasks, for tests/native_network.rs. Packaged builds refuse this
-# program until their tasks can wait for sockets (bn-3sz2x).
+# Sockets with tasks, for tests/native_network.rs.
 use std.net (accept, close, connect, listen, read, write)
 use std.http as http
 use std.io (printOrFail as print)

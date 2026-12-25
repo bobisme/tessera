@@ -28,6 +28,16 @@ impl<'a> Lowering<'a> {
                 let same = Op::Const(Constant::Bool(*same));
                 Ok(vec![one(builder, *block, same, metadata)?])
             }
+            Operation::Sorted {
+                callee,
+                table,
+                layout,
+                refused,
+            } => {
+                let layout = constant(builder, *block, layout)?;
+                let call = Op::Call(*callee, vec![self.value(*table), layout]);
+                self.build(builder, block, call, Type::TEXT, *refused, metadata)
+            }
             Operation::Read {
                 callee,
                 mode,

@@ -63,12 +63,11 @@ fixture checkout's `revision` and `dirty` flag (including untracked, non-ignored
 files). The checkout fields do not certify where either executable was built.
 Keep the report outside the checkout to avoid counting it as untracked.
 
-Rows cannot serve requests, because `tessera run` binds no transport. The row
-`sockets-unbound` covers only the build and the missing grant. `app-http-worker`
-is a gap: packaged builds refuse a program with sockets and tasks until
-`bn-3sz2x`. `native_network.rs` covers the socket operations. Its test
-`the_http_service_answers` sends requests to `worker.tes` of the example package,
-now in the interpreter and stock only.
+Rows cannot serve requests, because `tessera run` binds no transport. The rows
+`sockets-unbound` and `app-http-worker` cover only the build and the missing
+grant. `native_network.rs` covers the socket operations. Its test
+`the_http_service_answers` sends requests to `worker.tes` of the example package.
+`socket_waits.rs` covers what other tasks do while one waits for a socket.
 
 `--validate` checks the mapping without running it. Repeat `--row ID` for a
 smaller replay. Exit 0 with `gate: "partial"` means only the selected cases

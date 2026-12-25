@@ -68,7 +68,7 @@
 use super::{sequence_i64_v1, utf8_v1};
 use std::{
     alloc,
-    cmp::Ordering::Equal,
+    cmp::Ordering::{self, Equal},
     fmt,
     hash::{BuildHasher, DefaultHasher, Hasher, RandomState},
     marker::PhantomData,
@@ -958,6 +958,17 @@ impl<'a> Rows<'a> {
                 _ => [self.word(row, lane.at), 0],
             };
             (lane.kind, words)
+        })
+    }
+
+    /// One of [`Self::lanes`], or `None` after the last.
+    #[allow(dead_code)] // Only the writer of nested values reads so.
+    pub(super) fn lane_words(self, row: usize, index: usize) -> Option<[u64; 2]> {
+        let lane = self.lane(row, index)?;
+        Some(match lane.kind {
+            STRING | BYTES => loan(self.bytes(row, lane.at)),
+            kind if nested(kind) => self.handle(row, lane.at),
+            _ => [self.word(row, lane.at), 0],
         })
     }
 
@@ -3530,12 +3541,60 @@ fn picked(order: &[u64]) -> impl Iterator<Item = usize> + Clone {
     order.iter().map(|&row| row as usize)
 }
 
+/// The order of one lane: signed words, texts by their UTF-8 bytes, and items of
+/// a sequence before its length. Its depth is that of the type.
+#[inline]
+fn compare_lane(rows: Rows<'_>, a: usize, others: Rows<'_>, b: usize, lane: Lane) -> Ordering {
+    let words = || [rows.word(a, lane.at), others.word(b, lane.at)];
+    match lane.kind {
+        STRING | BYTES => rows.bytes(a, lane.at).cmp(others.bytes(b, lane.at)),
+        // F64 values are finite, and the two zeros are equal.
+        F64 => {
+            let [a, b] = words().map(f64::from_bits);
+            a.partial_cmp(&b).unwrap_or(Equal)
+        }
+        F32 => {
+            let [a, b] = words().map(|word| f32::from_bits(word as u32));
+            a.partial_cmp(&b).unwrap_or(Equal)
+        }
+        SPAN | SEQUENCE => compare_items(rows, a, others, b, lane),
+        // An order of addresses would differ from run to run.
+        kind if nested(kind) => unreachable!("the language does not order such a lane"),
+        _ => {
+            let [a, b] = words().map(|word| word as i64);
+            a.cmp(&b)
+        }
+    }
+}
+
+fn compare_items(rows: Rows<'_>, a: usize, others: Rows<'_>, b: usize, lane: Lane) -> Ordering {
+    let handles = [rows.handle(a, lane.at), others.handle(b, lane.at)];
+    if lane.kind == SPAN {
+        let [a, b] = handles.map(|[address, count]| unsafe { words(address, count) });
+        return a.cmp(b);
+    }
+    let [a, b] = handles.map(|[address, count]| unsafe { Rows::read(address, count) });
+    let items = 0..a.len.min(b.len);
+    items
+        .flat_map(|row| lanes(a.schema).map(move |lane| compare_lane(a, row, b, row, lane)))
+        .find(|order| *order != Equal)
+        .unwrap_or(a.len.cmp(&b.len))
+}
+
 /// The row numbers in ascending order of their lanes, the first lane first.
 /// Equal rows keep their order.
 fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
-    let lanes: Vec<_> = lanes(keys.schema).collect();
-    // An order of addresses would differ from run to run.
-    assert!(!lanes.iter().any(|lane| shared(lane.kind)));
+    order_by(keys, lane_count(keys.schema))
+}
+
+/// The row numbers of a table in ascending order of its keys.
+pub(super) fn order_of_keys(table: Rows<'_>) -> Option<Vec<u64>> {
+    order_by(table, key_lanes(table.schema))
+}
+
+/// [`order`] by the first `count` lanes.
+fn order_by(keys: Rows<'_>, count: usize) -> Option<Vec<u64>> {
+    let lanes: Vec<_> = lanes(keys.schema).take(count).collect();
     if let &[
         Lane {
             kind: STRING, at, ..
@@ -3544,7 +3603,9 @@ fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
     {
         return order_texts(keys, at);
     }
-    if let &[Lane { kind, at, .. }] = &lanes[..] {
+    if let &[Lane { kind, at, .. }] = &lanes[..]
+        && cell_width(kind) == 1
+    {
         let mut pairs: Vec<(u64, u64)> = Vec::new();
         pairs.try_reserve_exact(keys.len).ok()?;
         let key = |row| (sortable(kind, keys.word(row, at)), row as u64);
@@ -3556,31 +3617,9 @@ fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
         return Some(order);
     }
     let compare = |a: usize, b: usize| {
-        let lane = |lane: &Lane| {
-            let [a, b] = [a, b].map(|row| {
-                let word = if lane.kind == STRING {
-                    0
-                } else {
-                    keys.word(row, lane.at)
-                };
-                (row, word)
-            });
-            match lane.kind {
-                STRING => keys.bytes(a.0, lane.at).cmp(keys.bytes(b.0, lane.at)),
-                BYTES => unreachable!("the language does not order Bytes"),
-                // F64 values are finite, and the two zeros are equal.
-                F64 => f64::from_bits(a.1)
-                    .partial_cmp(&f64::from_bits(b.1))
-                    .unwrap_or(Equal),
-                F32 => f32::from_bits(a.1 as u32)
-                    .partial_cmp(&f32::from_bits(b.1 as u32))
-                    .unwrap_or(Equal),
-                _ => (a.1 as i64).cmp(&(b.1 as i64)),
-            }
-        };
         lanes
             .iter()
-            .map(lane)
+            .map(|&lane| compare_lane(keys, a, keys, b, lane))
             .find(|order| *order != Equal)
             .unwrap_or(Equal)
     };
@@ -3734,7 +3773,9 @@ pub unsafe extern "C" fn nc_rows_pick_span_v1(
     0
 }
 
-struct Json(String);
+/// Text of JSON, whose memory can be refused.
+#[derive(Default)]
+pub(super) struct Json(pub(super) String);
 
 impl fmt::Write for Json {
     fn write_str(&mut self, text: &str) -> fmt::Result {
@@ -3746,7 +3787,7 @@ impl fmt::Write for Json {
 
 impl Json {
     /// The compact escapes of `serde_json`.
-    fn string(&mut self, text: &str) -> fmt::Result {
+    pub(super) fn string(&mut self, text: &str) -> fmt::Result {
         use fmt::Write;
         self.write_str("\"")?;
         for ch in text.chars() {
@@ -3779,12 +3820,14 @@ impl Json {
         }
     }
 
-    fn sorted(schema: u64, entries: &[Row<'_>]) -> Result<String, fmt::Error> {
+    fn sorted(table: Rows<'_>) -> Result<String, fmt::Error> {
         use fmt::Write;
-        let kinds = kinds(schema);
+        let kinds = kinds(table.schema);
+        let order = order_of_keys(table).ok_or(fmt::Error)?;
         let mut json = Self(String::new());
         json.write_str("[")?;
-        for (at, &[key, value]) in entries.iter().enumerate() {
+        for (at, row) in picked(&order).enumerate() {
+            let [key, value] = table.row(row);
             if at != 0 {
                 json.write_str(",")?;
             }
@@ -3808,18 +3851,11 @@ impl Json {
 pub unsafe extern "C" fn nc_rows_sorted_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
     let table = unsafe { Rows::read(address, count) };
-    let mut entries: Vec<Row<'_>> = Vec::new();
     let mut result = [0, 0, 1];
-    if entries.try_reserve_exact(table.len).is_ok() {
-        entries.extend(table.rows());
-        entries.sort_unstable_by_key(|row| row[0]);
-        if let Ok(json) = Json::sorted(table.schema, &entries) {
-            let words = [json.as_ptr() as u64, json.len() as u64];
-            unsafe {
-                utf8_v1::nc_utf8_copy_v1(words.as_ptr(), result.as_mut_ptr(), ptr::null_mut())
-            };
-            result[2] = u64::from(result[2] != 0);
-        }
+    if let Ok(json) = Json::sorted(table) {
+        let words = [json.as_ptr() as u64, json.len() as u64];
+        unsafe { utf8_v1::nc_utf8_copy_v1(words.as_ptr(), result.as_mut_ptr(), ptr::null_mut()) };
+        result[2] = u64::from(result[2] != 0);
     }
     unsafe { out.cast::<[u64; 3]>().write(result) };
     0

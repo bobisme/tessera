@@ -1,16 +1,18 @@
-//! The codecs of `std.schema`. The runtime reads a document into a row that
+//! Operations whose layout is a constant of the program: the codecs of
+//! `std.schema`, and `serializeSorted` of composite keys and nested values. The runtime reads a document into a row that
 //! holds the whole Result, and prints a record from a copy in a row of its own.
-//! The layout is a constant of the program; the revision is a value.
+//! The revision is a value.
 use super::{
     super::schema::{SchemaOp, revision_kind, same_layout},
     concurrency::{self, Message},
     layouts::Layouts,
-    sequence::{self, REFUSED},
+    sequence::{self, Cell, REFUSED},
     *,
 };
 use crate::{
-    FailureClass, composite::scalars::TextOp, native_ssa::launcher::flat::Value,
-    native_ssa::rows::Helper,
+    FailureClass,
+    composite::scalars::{TextOp, tables::TableOp},
+    native_ssa::{launcher::flat::Value, rows::Helper},
 };
 
 #[derive(Clone)]
@@ -34,6 +36,13 @@ pub(super) enum Operation {
     },
     /// Whether two revisions have one layout.
     Same(bool),
+    /// The sorted JSON of a table.
+    Sorted {
+        callee: FunctionId,
+        table: usize,
+        layout: String,
+        refused: SiteId,
+    },
 }
 
 /// The layout of a value as a constant of the program, unless it has too many
@@ -42,6 +51,32 @@ pub(super) fn constant(layout: &Value<'_>) -> Option<String> {
     let layout = layout.encode_text();
     let bytes = Value::text_bytes(&layout)?;
     Value::read(&bytes).is_some().then_some(layout)
+}
+
+/// `rows.rs` takes the tables whose rows are one or two Ints, Runes or Strings.
+fn sorted(
+    plan: &Plan,
+    step: &Step,
+    origin: &Origin,
+    layouts: &Layouts<'_>,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<Option<Operation>, ExecutionFailure> {
+    let table = &plan.slots[step.src];
+    if !matches!(layouts.cell(table), Some(Cell::Row(_))) {
+        return Ok(None);
+    }
+    let layout = super::flat_launcher::sorted_layout(table, layouts);
+    let Some(layout) = layout.and_then(|layout| constant(&layout)) else {
+        return Ok(None);
+    };
+    let (class, name) = (FailureClass::HostAbort, step.op.name());
+    Ok(Some(Operation::Sorted {
+        callee: super::rows::declare(Helper::Json, module, contracts)?,
+        table: step.src,
+        layout,
+        refused: sequence::site(module, origin, class, name, Some(REFUSED))?,
+    }))
 }
 
 pub(super) fn operation(
@@ -53,6 +88,9 @@ pub(super) fn operation(
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation>, ExecutionFailure> {
+    if let ScalarOp::Text(TextOp::Table(TableOp::SerializeSorted), _) = &step.op {
+        return sorted(plan, step, origin, layouts, module, contracts);
+    }
     let &ScalarOp::Text(TextOp::Schema(op), [arg, _]) = &step.op else {
         return Ok(None);
     };

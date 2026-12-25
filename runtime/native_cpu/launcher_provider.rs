@@ -43,7 +43,7 @@ mod monotonic_clock;
 mod tasks;
 #[path = "../../src/modules/wall_clock.rs"]
 mod wall_clock;
-use super::network::Sockets;
+use super::network::{Sockets, Waiting};
 use monotonic_clock::MonotonicClock;
 pub(crate) use tasks::Path as TaskPath;
 use tasks::{Runtime, Stop, Tasks};
@@ -54,10 +54,25 @@ unsafe extern "C" {
     fn signal(signal: c_int, handler: usize) -> usize;
 }
 
-/// Why a socket operation has no result.
+/// The task that uses a socket.
+#[cfg_attr(not(feature = "ordered-network"), allow(dead_code))]
+pub(super) struct Caller<'a> {
+    pub(super) path: &'a TaskPath,
+    /// The scope that the socket closes with.
+    pub(super) scope: Option<u64>,
+    /// The earliest deadline around the task.
+    pub(super) deadline: Option<i64>,
+    pub(super) clock: &'a mut MonotonicClock,
+    /// Whether the last attempt at the operation had to wait.
+    pub(super) again: bool,
+}
+
+/// Why an attempt at a socket operation has no result.
 #[cfg_attr(not(feature = "ordered-network"), allow(dead_code))]
 pub(super) enum Refused {
     Io(IoError),
+    Wait(Waiting),
+    Clock(monotonic_clock::Fault),
     Invalid,
 }
 
@@ -375,6 +390,8 @@ impl Errors {
 enum Exit {
     Modeled(IoFailure),
     Abort(Report),
+    /// Attempt the same operation again after this wait.
+    Wait(Waiting),
 }
 
 impl From<IoFailure> for Exit {
@@ -772,8 +789,20 @@ impl Invocation {
         now.map_err(|fault| self.clock_failed(index, fault))
     }
 
-    /// Block the process until this time.
+    /// Block the process until this time, or until a socket is ready that a
+    /// task waits for. The scheduler blocks nowhere else. It looks at the clock
+    /// and at its tasks again after each wait, so one may end early.
     pub(super) fn wait_until(&mut self, index: usize, time: i64) -> Result<(), Report> {
+        let tasks = &self.tasks;
+        if let Some(network) = &mut self.network
+            && network.watches(|timer| tasks.pending(timer))
+        {
+            let left = time.saturating_sub(self.now(index)?).max(0);
+            let network = self.network.as_mut().expect("the same sockets");
+            let ready = network.look(Duration::from_nanos(left as u64));
+            self.tasks.wake_sockets(ready);
+            return Ok(());
+        }
         let waited = self.host.clock.sleep_until(time, sleep);
         waited.map_err(|fault| self.clock_failed(index, fault))
     }
@@ -812,11 +841,15 @@ impl Invocation {
         if delay && time < 0 {
             return Err(Report::check(site.checks[0]));
         }
-        let now = self.now(index)?;
         if !delay {
-            return Ok(time);
+            return self.now(index).map(|_| time);
         }
-        let end = now.checked_add(time);
+        self.time_after(index, time)
+    }
+
+    /// The time on the clock after this many nanoseconds.
+    pub(super) fn time_after(&mut self, index: usize, delay: i64) -> Result<i64, Report> {
+        let end = self.now(index)?.checked_add(delay);
         end.ok_or_else(|| self.clock_failed(index, monotonic_clock::Fault::Overflow))
     }
 
@@ -869,7 +902,19 @@ impl Invocation {
             let owned = text.and_then(|text| bytes_v1::own_text(text.into()));
             return owned.map_or([2, 0, 0, 0], |[address, len]| [0, 0, address, len]);
         }
-        match unsafe { self.call(index, transport, args) } {
+        let result = unsafe { self.call(index, transport, args, false) };
+        unsafe { self.answer(index, transport, args, result) }
+    }
+
+    /// The words that generated code gets for the outcome of a call.
+    unsafe fn answer(
+        &mut self,
+        index: usize,
+        transport: u64,
+        args: *const u64,
+        result: Result<Success, Exit>,
+    ) -> [u64; 4] {
+        match result {
             Ok(Success::Word(word)) => [0, word, 0, 0],
             Ok(Success::Value([address, len])) => [0, 0, address, len],
             Ok(Success::Both((word, [address, len]))) => [0, word, address, len],
@@ -884,15 +929,19 @@ impl Invocation {
                 Err(report) => self.stop(index, Stop::Failed(report)),
             },
             Err(Exit::Abort(report)) => self.stop(index, Stop::Failed(report)),
+            // Only `socket_call` attempts an operation that can wait.
+            Err(Exit::Wait(_)) => self.stop(index, Stop::Failed(Report::protocol())),
         }
     }
 
-    /// Each selector comes from one typed site in the verified module.
+    /// Each selector comes from one typed site in the verified module. `again`
+    /// says that this is the same call as before a wait.
     unsafe fn call(
         &mut self,
         index: usize,
         transport: u64,
         args: *const u64,
+        again: bool,
     ) -> Result<Success, Exit> {
         let Self {
             metadata,
@@ -1131,9 +1180,19 @@ impl Invocation {
             }
             (op, _) if Sockets::EXIST && op.uses_socket() => {
                 let network = network.as_mut().ok_or_else(invalid)?;
-                let result = unsafe { network.call(op, transport, args) };
+                let caller = Caller {
+                    path: tasks.path(),
+                    scope: tasks.current(),
+                    deadline: tasks.budget(),
+                    clock: &mut host.clock,
+                    again,
+                };
+                let result = unsafe { network.call(op, transport, args, caller) };
                 result.map_err(|refused| match refused {
                     Refused::Io(error) => host_error(error),
+                    Refused::Wait(wait) => Exit::Wait(wait),
+                    Refused::Clock(fault) => (current.clock.get(fault as usize))
+                        .map_or_else(invalid, |&fault| Exit::Abort(Report::check(fault))),
                     Refused::Invalid => invalid(),
                 })
             }
@@ -1235,6 +1294,7 @@ fn finish_file<T>(
                 primary.at_entry = true;
             }
             Err(Exit::Abort(primary)) => primary.cleanup.push(Report::io(sites, at, error)),
+            Err(Exit::Wait(_)) => unreachable!("operations on files do not wait for sockets"),
         }
     }
     outcome
@@ -1332,14 +1392,59 @@ unsafe fn task_call(state: *mut Invocation, op: Op, transport: u64, args: *const
     }
 }
 
+/// Attempt a socket operation until it has a result. Other tasks may run
+/// between two attempts, so nothing is borrowed then. An operation that fails
+/// or is cancelled ends before its task releases anything.
+unsafe fn socket_call(state: *mut Invocation, transport: u64, args: *const u64) -> [u64; 4] {
+    let runtime = Runtime(state);
+    let index = unsafe { args.read() } as usize;
+    let args = unsafe { args.add(1) };
+    let mut again = false;
+    loop {
+        let result = unsafe { (*state).call(index, transport, args, again) };
+        let failed = result.is_err();
+        let stopped = match result {
+            Err(Exit::Wait(wait)) => match runtime.wait_for_socket(index, wait) {
+                Ok(()) => {
+                    again = true;
+                    continue;
+                }
+                Err(stop) => Err(stop),
+            },
+            result => Ok(result),
+        };
+        let invocation = unsafe { &mut *state };
+        if failed && let Some(network) = &mut invocation.network {
+            network.abandon(invocation.tasks.path());
+        }
+        return match stopped {
+            Ok(result) => unsafe { invocation.answer(index, transport, args, result) },
+            Err(stop) => invocation.stop(index, stop),
+        };
+    }
+}
+
+/// Whether this step is an operation on a socket.
+fn uses_socket(invocation: &Invocation, index: usize) -> bool {
+    let site = invocation
+        .metadata
+        .sites
+        .get(index)
+        .and_then(Option::as_ref);
+    Sockets::EXIST && site.is_some_and(|site| site.op.uses_socket())
+}
+
 unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u64, out: *mut u64) {
     let state = state.cast::<Invocation>();
     let result = unsafe {
-        let task = task_op(&*state, args.read() as usize);
-        task.map_or_else(
-            || (*state).dispatch(transport, args),
-            |op| task_call(state, op, transport, args),
-        )
+        let index = args.read() as usize;
+        if uses_socket(&*state, index) && !matches!(transport, ERROR_TEXT | SHOW) {
+            socket_call(state, transport, args)
+        } else if let Some(op) = task_op(&*state, index) {
+            task_call(state, op, transport, args)
+        } else {
+            (*state).dispatch(transport, args)
+        }
     };
     let [status, payload, address, len] = result;
     unsafe {

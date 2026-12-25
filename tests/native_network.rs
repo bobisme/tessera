@@ -29,10 +29,6 @@ use tessera::modules::{
 
 const PROGRAM: &str = "tests/fixtures/network/packaged.tes";
 const WITH_TASKS: &str = "tests/fixtures/network/packaged-tasks.tes";
-/// Packaged builds refuse a program that has sockets and tasks. This is the end
-/// of the message; without the refusal, they join the comparison again.
-const NO_TASKS: &str =
-    "do not support sockets in a program that opens a task scope or group yet (bn-3sz2x)";
 const POST: &str = "POST /work HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\nhi";
 const FLAGS: [&str; 6] = [
     "--network",
@@ -231,8 +227,7 @@ struct Built {
 }
 
 impl Built {
-    /// `refused` says that packaged builds must refuse the program.
-    fn new(packaged: &Packaged, name: &str, source: &Path, refused: bool) -> Self {
+    fn new(packaged: &Packaged, name: &str, source: &Path) -> Self {
         let program = Program {
             name,
             source: source.to_owned(),
@@ -247,17 +242,12 @@ impl Built {
         let backends = ["rust"].into_iter().chain(llvm_helper::backends());
         let build = |backend| {
             let (built, binary) = packaged.build(&program, backend);
-            if refused && backend != "rust" {
-                assert!(!built.status.success() && !binary.exists(), "{name}");
-                assert!(text(&built.stderr).contains(NO_TASKS), "{name}: {built:?}");
-                return None;
-            }
             assert!(built.status.success(), "{name} {backend}: {built:?}");
-            Some((backend, binary))
+            (backend, binary)
         };
         Self {
             linked,
-            binaries: backends.filter_map(build).collect(),
+            binaries: backends.map(build).collect(),
         }
     }
 
@@ -349,17 +339,18 @@ impl Built {
 #[test]
 fn sockets_do_the_same_as_in_run() {
     let packaged = Packaged::new();
-    let built = Built::new(&packaged, "sockets", Path::new(PROGRAM), false);
+    let built = Built::new(&packaged, "sockets", Path::new(PROGRAM));
     let cases = [clients(), servers(), names()].concat();
     built.compare(&cases, &FLAGS);
     flags(&built);
 }
 
-/// The interpreter and stock agree, and packaged builds say what is missing.
+/// Which sockets a task may use, and when they close. What other tasks do while
+/// one waits is in `socket_waits.rs`.
 #[test]
 fn sockets_and_tasks_do_the_same_as_in_run() {
     let packaged = Packaged::new();
-    let built = Built::new(&packaged, "tasks", Path::new(WITH_TASKS), true);
+    let built = Built::new(&packaged, "tasks", Path::new(WITH_TASKS));
     built.compare(&endings(), &FLAGS);
 }
 
@@ -677,8 +668,7 @@ fn flags(built: &Built) {
     }
 }
 
-/// The example package answers a request, and stops at its deadline. Packaged
-/// builds refuse it for now, because it runs a task.
+/// The example package answers a request, and stops at its deadline.
 #[test]
 fn the_http_service_answers() {
     let packaged = Packaged::new();
@@ -688,12 +678,7 @@ fn the_http_service_answers() {
         let source = Path::new("examples/packages/http-service/src").join(file);
         fs::copy(source, folder.path().join(file)).unwrap();
     }
-    let built = Built::new(
-        &packaged,
-        "http-service",
-        &folder.path().join("worker.tes"),
-        true,
-    );
+    let built = Built::new(&packaged, "http-service", &folder.path().join("worker.tes"));
     let flags = [
         "--network",
         "--net-listen=AT",
@@ -757,7 +742,7 @@ use std.seq (concat)
         ),
     )
     .unwrap();
-    let built = Built::new(&packaged, "limits", folder.path(), false);
+    let built = Built::new(&packaged, "limits", folder.path());
     let listener = TcpListener::bind(allowed).unwrap();
     let flags: Vec<_> = [allowed, refused]
         .iter()

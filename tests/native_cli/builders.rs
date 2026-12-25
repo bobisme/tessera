@@ -275,6 +275,12 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "value-text", &programs);
 
+    let sorted = "main(m) : Map Int (Seq Int) → String ← serializeSorted(m)\n";
+    let unused = "main(m) : Map Int Int → String ← serializeSorted(m)\n";
+    let missing = "does not advertise serializeSorted of composite keys and nested values";
+    let programs = [("sorted", sorted, "", missing), ("small", unused, "", "")];
+    bytes::older_package(root, backend, tools, "sorted-values", &programs);
+
     let uses = "use std.table as table\nmain(a) : Seq (Int, Int) → ";
     let joined = format!(
         "{uses}Int ← table.withRows(a, l ↦ table.innerJoin(l, l, m ↦ length(table.values(m))))\n"

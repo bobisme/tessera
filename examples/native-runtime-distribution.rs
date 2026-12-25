@@ -97,6 +97,7 @@ fn build_in(
         source.with_file_name("sequence_i64_v1.rs"),
         source.with_file_name("rows_v1.rs"),
         source.with_file_name("schema_v1.rs"),
+        source.with_file_name("sorted_v1.rs"),
         runtime_dir.join("../../src/composite/scalars/schema/codec.rs"),
         runtime_dir.join("../../src/composite/scalars/json/native_input.rs"),
         source.with_file_name("launcher_snapshot.rs"),

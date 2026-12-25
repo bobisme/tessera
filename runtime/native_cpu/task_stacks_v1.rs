@@ -8,7 +8,7 @@
 //! it resumes the call it waits in, which reports the cancellation; the body
 //! then leaves through its own failure path and releases what it owns.
 use super::{
-    Invocation, Report, Success,
+    Invocation, Report, Sockets, Success, Waiting,
     flat_wire::FAILURE_WORDS,
     rows_v1::{self, Block},
     wire::{Diagnostic, Op},
@@ -82,9 +82,10 @@ const GUARD: usize = 64 << 10;
 /// one about that large.
 const SPACE: usize = 1 << 20;
 /// Stack that a task must have left to start a provider call. The call can then
-/// not run out halfway, which would cut a line of output in two. The deepest
-/// call, a read of a 4000-byte path, takes 14 KB from the base of its stack in
-/// the packaged launcher and 23 KB in one without optimization.
+/// not run out halfway, which would cut a line of output in two. From the base
+/// of its stack, a read of a 4000-byte path takes 14 KB in the packaged launcher
+/// and 23 KB in one without optimization. A task that receives and answers a
+/// 90 KB HTTP request touches 20 KB in the packaged launcher.
 const RESERVE: usize = 64 << 10;
 /// Bits of a ticket that hold the child's position in its scope.
 const SLOT: u32 = 20;
@@ -277,6 +278,8 @@ enum Idle {
     NextTimer,
     /// Wait until the limit, even if no task sleeps.
     Limit,
+    /// The same, but only until this timer of the owner is due.
+    Timer(u64),
 }
 
 /// The tasks of one `mapConcurrent` or `both`. They live in a scope of their
@@ -375,8 +378,16 @@ pub(super) struct Tasks {
     next_channel: u64,
     channels: BTreeMap<u64, Channel>,
     next_timer: u64,
-    /// When each sleeping task goes on.
+    /// When each sleeping task goes on, and when each wait for a socket ends at
+    /// the latest.
     timers: BTreeMap<u64, i64>,
+    /// Timers whose sockets are ready.
+    woken: Vec<u64>,
+    /// Scopes whose owners wait for a socket.
+    at_sockets: Vec<u64>,
+    /// The earliest deadline around the running task. It limits calls that
+    /// block. A task that waits is cancelled at its deadline instead.
+    budget: Option<i64>,
     /// Operations with a deadline on the call stack, outermost first.
     timed: Vec<TimedWait>,
     /// The deadline of the next group, and whether it has passed already.
@@ -426,17 +437,65 @@ impl Tasks {
         self.actor.owned.last().map(|&(scope, _)| scope)
     }
 
-    fn current(&self) -> Option<u64> {
+    pub(super) fn path(&self) -> &Path {
+        &self.actor.path
+    }
+
+    pub(super) fn budget(&self) -> Option<i64> {
+        self.budget
+    }
+
+    /// The budget of a child that the running task runs while it waits in the
+    /// scope `root`.
+    fn child_budget(&self, root: u64, child: Ticket) -> Option<i64> {
+        let mut budget = None;
+        let mut ticket = child;
+        loop {
+            let group = self.groups.get(&ticket.0);
+            budget = earliest(budget, group.and_then(|group| group.deadline));
+            if ticket.0 == root {
+                let joins = self.timed.iter();
+                let joins = joins.filter(|wait| wait.target == Some(ticket));
+                let join = joins.map(|wait| wait.deadline).min();
+                return earliest(earliest(budget, join), self.budget);
+            }
+            match group.and_then(|group| group.owner) {
+                Some(owner) => ticket = owner,
+                None => return budget,
+            }
+        }
+    }
+
+    /// Whether this timer is not due yet.
+    pub(super) fn pending(&self, timer: u64) -> bool {
+        self.timers.contains_key(&timer)
+    }
+
+    /// The sockets of these timers are ready.
+    pub(super) fn wake_sockets(&mut self, timers: impl IntoIterator<Item = u64>) {
+        self.woken.extend(timers);
+    }
+
+    fn start_timer(&mut self, end: i64) -> u64 {
+        let timer = self.next_timer;
+        self.next_timer += 1;
+        self.timers.insert(timer, end);
+        timer
+    }
+
+    /// The scope that the running task owns or is in.
+    pub(super) fn current(&self) -> Option<u64> {
         self.owned().or(self.actor.running.map(|ticket| ticket.0))
     }
 
     /// Whether the running task owns no scope, and is an item of a group or a
-    /// child of an owner that waits with a deadline.
+    /// child of an owner that waits with a deadline or for a socket.
     fn steps_aside(&self) -> bool {
         self.actor.owned.is_empty()
             && self.actor.running.is_some_and(|Ticket(scope, _)| {
                 self.groups.contains_key(&scope)
                     || self.timed.iter().any(|wait| wait.scope == scope)
+                    || self.at_sockets.contains(&scope)
             })
     }
 
@@ -611,10 +670,10 @@ impl Tasks {
             .wake(ready);
     }
 
-    /// Wake every task whose timer is due, except later than `limit`: by their
-    /// position in each scope, and behind those that are ready. Then wake the
-    /// owners of groups whose deadlines are due. Return the next time to look,
-    /// up to the limit.
+    /// Wake every task whose timer is due, except later than `limit`, or whose
+    /// socket is ready: by their position in each scope, and behind those that
+    /// are ready. Then wake the owners of groups whose deadlines are due. Return
+    /// the next time to look, up to the limit.
     fn wake_due(&mut self, now: i64, limit: Option<i64>) -> Option<i64> {
         let mut next = limit;
         let mut due = |end: i64| {
@@ -627,8 +686,9 @@ impl Tasks {
             end <= now
         };
         let mut arrived = Vec::new();
+        let woken = std::mem::take(&mut self.woken);
         self.timers.retain(|&timer, &mut end| {
-            let due = due(end);
+            let due = due(end) || woken.contains(&timer);
             if due {
                 arrived.push(timer);
             }
@@ -677,6 +737,10 @@ fn combined(failures: impl IntoIterator<Item = Report>) -> Option<Report> {
     Some(first)
 }
 
+fn earliest(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    a.into_iter().chain(b).min()
+}
+
 fn ended(timed_out: bool, tied: bool) -> u64 {
     u64::from(timed_out) * Op::TIMED_OUT + u64::from(tied) * Op::TIED
 }
@@ -703,6 +767,12 @@ impl Runtime {
         // SAFETY: the invocation outlives every task, one of which runs at a
         // time, and `call` does not switch.
         call(unsafe { &mut (*self.0).tasks })
+    }
+
+    /// Use the sockets of a program that has any.
+    fn sockets<T>(self, call: impl FnOnce(&mut Sockets) -> T) -> Option<T> {
+        // SAFETY: as for `with`. Nothing that closes a socket runs the program.
+        unsafe { &mut (*self.0).network }.as_mut().map(call)
     }
 
     fn check(self, site: usize, message: &'static str) -> Stop {
@@ -756,6 +826,10 @@ impl Runtime {
             return Err(self.with(|tasks| tasks.expire_join(index)));
         }
         let limit = join.map(|(_, deadline)| deadline).or(until);
+        // If some task can always run, look at the sockets now and then.
+        if self.sockets(|network| network.count_turn()) == Some(true) {
+            wait(now()?)?;
+        }
         loop {
             // A program that never sleeps and has no deadline never reads the
             // clock here.
@@ -771,11 +845,14 @@ impl Runtime {
                     Idle::Return => false,
                     Idle::NextTimer => (tasks.below(root).iter())
                         .any(|id| tasks.scopes[id].sleeping() || timed(id)),
-                    Idle::Limit => true,
+                    Idle::Limit | Idle::Timer(_) => true,
                 };
                 let next = tasks.wake_due(now, limit);
                 if tasks.running_cancelled() {
                     return Err(Stop::Cancelled);
+                }
+                if matches!(idle, Idle::Timer(timer) if !tasks.pending(timer)) {
+                    return Ok(None);
                 }
                 let scopes = tasks.below(root);
                 let ready = scopes.iter().any(|id| tasks.scopes[id].has_runnable());
@@ -833,7 +910,12 @@ impl Runtime {
             yielder: started.yielder,
             ..Actor::default()
         };
+        let outer = self.with(|tasks| {
+            let budget = tasks.child_budget(root, Ticket(id, slot));
+            std::mem::replace(&mut tasks.budget, budget)
+        });
         let (left, ended) = self.resume(site, started, actor);
+        self.with(|tasks| tasks.budget = outer);
         match ended {
             Err(started) => {
                 let job = Job {
@@ -853,7 +935,10 @@ impl Runtime {
                     }
                 });
             }
-            Ok(outcome) => self.finish(Ticket(id, slot), outcome),
+            Ok(outcome) => {
+                self.sockets(|network| network.close_task(&left.path));
+                self.finish(Ticket(id, slot), outcome);
+            }
         }
         Ok(true)
     }
@@ -864,12 +949,7 @@ impl Runtime {
         // SAFETY: neither call switches.
         let end = unsafe { (*self.0).sleep_end(site, time) }.map_err(Stop::Failed)?;
         let Some(scope) = self.with(|tasks| tasks.owned()) else {
-            let timer = self.with(|tasks| {
-                let timer = tasks.next_timer;
-                tasks.next_timer += 1;
-                tasks.timers.insert(timer, end);
-                timer
-            });
+            let timer = self.with(|tasks| tasks.start_timer(end));
             self.suspend(Park::Sleep(timer));
             return self.with(|tasks| tasks.check_cancelled());
         };
@@ -883,6 +963,49 @@ impl Runtime {
                 self.with(|tasks| tasks.check_cancelled())?;
             } else {
                 self.admit(scope, Idle::Limit, Some(end), site)?;
+            }
+        }
+    }
+
+    /// Wait until a socket is ready or its operation gives up. A child parks,
+    /// and the owner of a scope runs its children meanwhile. Without tasks, the
+    /// wait blocks the program.
+    pub(super) fn wait_for_socket(self, site: usize, wait: Waiting) -> Result<(), Stop> {
+        let Some(scope) = self.with(|tasks| tasks.current()) else {
+            Sockets::block(wait);
+            return Ok(());
+        };
+        // SAFETY: this does not switch.
+        let end = unsafe { (*self.0).time_after(site, Sockets::left(&wait)) };
+        let end = end.map_err(Stop::Failed)?;
+        let timer = self.with(|tasks| tasks.start_timer(end));
+        self.sockets(|network| network.watch(timer, wait));
+        if self.with(|tasks| tasks.owned()).is_some() {
+            self.with(|tasks| tasks.at_sockets.push(scope));
+            let waited = self.run_until(scope, timer, end, site);
+            self.with(|tasks| {
+                tasks.at_sockets.pop();
+                tasks.timers.remove(&timer);
+            });
+            waited?;
+        } else {
+            self.suspend(Park::Sleep(timer));
+        }
+        self.with(|tasks| tasks.check_cancelled())
+    }
+
+    /// Run the children of `scope` until `timer` is due at `end`, or earlier
+    /// because of its socket.
+    fn run_until(self, scope: u64, timer: u64, end: i64, site: usize) -> Result<(), Stop> {
+        loop {
+            self.admit(scope, Idle::Return, Some(end), site)?;
+            if !self.with(|tasks| tasks.pending(timer)) {
+                return Ok(());
+            }
+            if self.turn(scope, Idle::Return, Some(end), site)? {
+                self.with(|tasks| tasks.check_cancelled())?;
+            } else {
+                self.admit(scope, Idle::Timer(timer), Some(end), site)?;
             }
         }
     }
@@ -1155,6 +1278,7 @@ impl Runtime {
             (tasks.scopes.remove(&id), closed)
         });
         drop(channels);
+        self.sockets(|network| network.close_scope(id));
         self.settle(site, scope, failures)?;
         if stopped {
             Err(Stop::Cancelled)
@@ -1172,6 +1296,7 @@ impl Runtime {
             (tasks.scopes.remove(&id), tasks.groups.remove(&id))
         });
         drop(group);
+        self.sockets(|network| network.close_scope(id));
         self.settle(site, scope, failures)
     }
 
@@ -1271,7 +1396,8 @@ impl Runtime {
                     cancelled: true,
                     ..Actor::default()
                 };
-                let (_, ended) = self.resume(job.site, started, actor);
+                let (left, ended) = self.resume(job.site, started, actor);
+                self.sockets(|network| network.close_task(&left.path));
                 let Ok(outcome) = ended else {
                     panic!("a cancelled task leaves without waiting")
                 };

@@ -430,7 +430,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/unsupported.tes"),
-        "f(n) : Int → String ← serializeSorted(mapFromEntries([(n, [n])]))\n",
+        "main(n) : Int → Transition Int Int ← if n > 0 then Continue(n) else Stop(n)\n",
     )
     .unwrap();
     fs::write(
@@ -971,7 +971,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                 .exists()
         );
         assert!(
-            String::from_utf8_lossy(&rejected.stderr).contains("'serializeSorted'"),
+            String::from_utf8_lossy(&rejected.stderr).contains("the type Transition Int"),
             "{rejected:?}"
         );
     }
@@ -981,7 +981,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     no_provider["identity"]["features"]
         .as_array_mut()
         .unwrap()
-        .retain(|feature| feature != "ordered-values-v10");
+        .retain(|feature| feature != "ordered-values-v12");
     fs::write(&requirement_path, serde_json::to_vec(&no_provider).unwrap()).unwrap();
     for backend in ["cranelift", "llvm"] {
         let binary = format!("{backend}-missing-provider");

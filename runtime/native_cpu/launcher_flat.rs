@@ -1643,6 +1643,19 @@ pub(super) fn show_value(rows: Rows<'_>, layout: &str, show: Show<'_>) -> Option
     (lanes.is_empty() || layout.words() == 0).then_some(out)
 }
 
+/// The JSON of a number with a fraction or of a random key, for `sorted_v1.rs`.
+pub(super) fn serde_text(kind: Kind, words: [u64; 2]) -> Option<String> {
+    let value = match kind {
+        // Adding zero makes the negative zero positive.
+        Kind::Scalar(wire::Kind::F64) => Value::from(f64::from_bits(words[0]) + 0.0),
+        Kind::Scalar(wire::Kind::F32) => Value::from(f32::from_bits(words[0] as u32) + 0.0),
+        // Printed in the order of the type, and here by name.
+        Kind::Key => serde_json::from_str(&keys::print(text_bytes(words))?).ok()?,
+        _ => return None,
+    };
+    Some(value.to_string())
+}
+
 /// `(address, bytes, refused)`: the text of a value in a row of its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_show_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {

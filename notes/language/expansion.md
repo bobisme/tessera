@@ -222,7 +222,8 @@ because a task cannot give a connection to another one; `net.serve` will
   process has no descriptors left, the others return an error.
 
 `tests/socket_waits.rs` runs each case on real connections, in `tessera run`
-and in an ordinary build.
+and in an ordinary build. Packaged native builds run those that need no
+bracket, serve loop or `get`.
 
 ### Release
 
