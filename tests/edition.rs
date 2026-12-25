@@ -36,7 +36,16 @@ fn edition_program_from_an_unrelated_directory() {
     assert_eq!(interpreted.trim(), "⟨result: 9⟩");
     cli(
         root,
-        &["build", "sample", "--target", "cpu", "-o", "sample-cpu"],
+        &[
+            "build",
+            "--backend",
+            "rust",
+            "sample",
+            "--target",
+            "cpu",
+            "-o",
+            "sample-cpu",
+        ],
     );
     let compiled = Command::new(root.join("sample-cpu"))
         .current_dir(root)

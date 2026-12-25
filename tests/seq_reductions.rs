@@ -52,7 +52,7 @@ fn sequences_match_vectors_and_native_code() {
     ok(tessera(&["check", "--no-lean"], &file).output().unwrap());
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("reductions");
-    ok(tessera(&["build"], &file)
+    ok(tessera(&["build", "--backend", "rust"], &file)
         .arg("-o")
         .arg(&binary)
         .output()

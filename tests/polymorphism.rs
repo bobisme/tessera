@@ -46,10 +46,7 @@ fn imported_specializations_match_monomorphic_helpers() {
             );
         }
         let (success, output) = cli("type", &entry, "");
-        assert!(
-            success && output.contains("Int × F64 × String"),
-            "{output}"
-        );
+        assert!(success && output.contains("Int × F64 × String"), "{output}");
     }
 }
 
@@ -89,7 +86,7 @@ fn nested_symbolic_calls_compile_to_native_scalar_code() {
     assert!(success, "{interpreted}");
     assert_eq!(interpreted.trim(), "⟨result: (7, 2.5)⟩");
     let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&entry)
         .arg("-o")
         .arg(&executable)

@@ -145,7 +145,11 @@ fn check(
                 let binary = root.join(format!("{file}-{entry}-{backend}{linker}"));
                 let mut command = if backend == "rust" {
                     let mut command = Command::new(TESSERA);
-                    command.arg("build").arg(&source).arg("-o").arg(&binary);
+                    command
+                        .args(["build", "--backend", "rust"])
+                        .arg(&source)
+                        .arg("-o")
+                        .arg(&binary);
                     command
                 } else {
                     let path = packaged.tools(backend).unwrap();

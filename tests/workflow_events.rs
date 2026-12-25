@@ -477,7 +477,7 @@ fn tessera_wait_descriptors_and_invalid_argument() {
 
     let binary = directory.path().join("waits");
     let built = Command::new(cli)
-        .args(["build", "--target", "cpu"])
+        .args(["build", "--backend", "rust", "--target", "cpu"])
         .arg(&fixture)
         .arg("-o")
         .arg(&binary)

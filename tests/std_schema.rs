@@ -43,7 +43,7 @@ fn success(output: Output) -> String {
 fn build(source: &Path, executable: &Path) {
     success(
         Command::new(CLI)
-            .args(["build", "--target", "cpu"])
+            .args(["build", "--backend", "rust", "--target", "cpu"])
             .arg(source)
             .arg("-o")
             .arg(executable)

@@ -142,7 +142,7 @@ def probe(bin_path, fixture, work):
         "interpreter": ["run", path, "-", *dims, *interpreter_flags, "--json"],
         "plan": ["plan", path],
         "check": ["check", path, "--no-lean"],
-        "cpu_build": ["build", path, "--target", "cpu", "-o", work / "cpu", "--json"],
+        "cpu_build": ["build", "--backend", "rust", path, "--target", "cpu", "-o", work / "cpu", "--json"],
         "gpu_lowering": ["build", path, "--target", "cuda-tree", "-o", work / "gpu", "--json"],
     }
     results = {}

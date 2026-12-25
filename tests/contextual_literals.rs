@@ -54,7 +54,11 @@ fn native_programs_agree_on_contextual_types() {
     let entry = dir.path().join("main.tes");
     let program = dir.path().join("program");
     fs::write(&entry, include_str!("fixtures/contextual.tes")).unwrap();
-    let (built, message) = cli("build", &entry, &["-o", program.to_str().unwrap()]);
+    let (built, message) = cli(
+        "build",
+        &entry,
+        &["--backend", "rust", "-o", program.to_str().unwrap()],
+    );
     assert!(built, "{message}");
     for (input, expected) in CASES {
         let file = dir.path().join("input");
@@ -166,7 +170,11 @@ fn list_literals_need_no_helper_to_state_their_type() {
             (true, expected.clone()),
             "{source}"
         );
-        let (built, message) = cli("build", &entry, &["-o", program.to_str().unwrap()]);
+        let (built, message) = cli(
+            "build",
+            &entry,
+            &["--backend", "rust", "-o", program.to_str().unwrap()],
+        );
         assert!(built, "{source}: {message}");
         let output = Command::new(&program)
             .stdin(fs::File::open(&input).unwrap())
@@ -304,7 +312,11 @@ fn same_result(source: &str, input: &str, expected: &str) {
     fs::write(&file, input).unwrap();
     let ran = cli("run", &entry, &[file.to_str().unwrap()]);
     assert_eq!(ran, (true, expected.to_owned()), "{source}");
-    let (built, message) = cli("build", &entry, &["-o", program.to_str().unwrap()]);
+    let (built, message) = cli(
+        "build",
+        &entry,
+        &["--backend", "rust", "-o", program.to_str().unwrap()],
+    );
     assert!(built, "{source}: {message}");
     let output = Command::new(&program)
         .stdin(fs::File::open(&file).unwrap())

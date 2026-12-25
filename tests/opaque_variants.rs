@@ -138,7 +138,12 @@ fn native_build_preserves_the_opaque_display_of_a_phantom_variant() {
     .unwrap();
     let output = cli(dir.path(), &["run", "main.tes"], "7").unwrap();
     assert_eq!(output.trim(), "⟨result: <opaque Coin>⟩");
-    cli(dir.path(), &["build", "main.tes", "-o", "program"], "").unwrap();
+    cli(
+        dir.path(),
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+        "",
+    )
+    .unwrap();
     let mut child = Command::new(dir.path().join("program"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

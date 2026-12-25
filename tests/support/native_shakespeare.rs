@@ -73,7 +73,7 @@ fn corpus_cases(pinned: Option<&Path>) {
 
     let report: Value = serde_json::from_str(&success(
         tessera()
-            .arg("build")
+            .args(["build", "--backend", "rust"])
             .arg(&source)
             .args(["--dependency-inventory", "-o"])
             .arg(&app)

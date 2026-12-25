@@ -296,7 +296,7 @@ fn signals_stop_a_stock_build() {
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("main");
     let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(source(dir.path(), MAIN))
         .arg("-o")
         .arg(&binary)

@@ -21,7 +21,7 @@ mod clean_cpu;
 
 fn build(source: &Path, binary: &Path) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(source)
         .arg("-o")
         .arg(binary)
@@ -105,7 +105,7 @@ fn scoped_file_and_structured_tasks_fail_before_codegen() {
     );
 
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&source)
         .arg("-o")
         .arg(&binary)
@@ -207,7 +207,10 @@ fn against_reference(source: &str, entry: &str, inputs: &[Value]) -> Vec<(bool, 
     let (binary, file) = (dir.path().join("app"), dir.path().join("input"));
     let tessera = || Command::new(env!("CARGO_BIN_EXE_tessera"));
     let mut command = tessera();
-    command.arg("build").arg(&source).args(["--only", entry]);
+    command
+        .args(["build", "--backend", "rust"])
+        .arg(&source)
+        .args(["--only", entry]);
     let built = command.arg("-o").arg(&binary).output().unwrap();
     assert!(built.status.success(), "{built:?}");
     let observe = |command: &mut Command| {

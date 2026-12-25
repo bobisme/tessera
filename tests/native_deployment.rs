@@ -54,7 +54,15 @@ fn inventory(root: &Path, source: &str, name: &str) -> Value {
 fn inventory_for(root: &Path, source: &str, name: &str, selection: &[&str]) -> Value {
     let output = cli(
         root,
-        &["build", source, "-o", name, "--dependency-inventory"],
+        &[
+            "build",
+            "--backend",
+            "rust",
+            source,
+            "-o",
+            name,
+            "--dependency-inventory",
+        ],
     )
     .args(selection)
     .output()
@@ -340,6 +348,8 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
             root,
             &[
                 "build",
+                "--backend",
+                "rust",
                 "effects.tes",
                 "-o",
                 "app",
@@ -384,6 +394,8 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
             project,
             &[
                 "build",
+                "--backend",
+                "rust",
                 source,
                 "-o",
                 binary.to_str().unwrap(),
@@ -416,9 +428,19 @@ fn native_byte_builders_keep_earlier_snapshots() {
     let source = "tests/fixtures/text-builder.tes";
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("builder");
-    let built = cli(project, &["build", source, "-o", binary.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let built = cli(
+        project,
+        &[
+            "build",
+            "--backend",
+            "rust",
+            source,
+            "-o",
+            binary.to_str().unwrap(),
+        ],
+    )
+    .output()
+    .unwrap();
     assert!(built.status.success(), "{built:?}");
     for input in [
         r#"[50, "é", "left", "right", -3]"#,

@@ -33,7 +33,8 @@ fn values_become_bytes() {
         command.current_dir(dir.path());
         command
     };
-    let (built, message) = run(tessera().args(["build", "main.tes", "-o", "program"]));
+    let (built, message) =
+        run(tessera().args(["build", "--backend", "rust", "main.tes", "-o", "program"]));
     assert!(built, "{message}");
     for (input, succeeds, expected) in [
         (

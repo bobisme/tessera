@@ -385,7 +385,7 @@ fn cli_diagnostics_reject_classified_input_without_opening_it_or_exporting() {
         assert!(!diagnostic.to_string().contains(SENTINEL));
     }
     let output = tessera()
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&entry)
         .arg("-o")
         .arg(&executable)

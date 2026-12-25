@@ -116,7 +116,11 @@ fn an_array_is_read_as_a_sequence() {
         let found = cli("run", &entry, &[input.to_str().unwrap()]);
         assert_eq!(found, (true, expected.clone()), "{source}");
         let program = dir.path().join(format!("program-{index}"));
-        let (built, message) = cli("build", &entry, &["-o", program.to_str().unwrap()]);
+        let (built, message) = cli(
+            "build",
+            &entry,
+            &["--backend", "rust", "-o", program.to_str().unwrap()],
+        );
         assert!(built, "{source}: {message}");
         let output = Command::new(&program)
             .stdin(fs::File::open(&input).unwrap())

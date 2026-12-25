@@ -33,7 +33,7 @@ fn assert_all(imports: &str, cases: &[(&str, &str)]) {
         .collect();
     let expected = format!("⟨result: [{}]⟩", expected.join(", "));
     assert_eq!(tessera(&["run", "main.tes", "input"]), expected);
-    tessera(&["build", "main.tes", "-o", "program"]);
+    tessera(&["build", "--backend", "rust", "main.tes", "-o", "program"]);
     let input = fs::File::open(dir.path().join("input")).unwrap();
     let native = run(Command::new(dir.path().join("program")).stdin(input));
     assert_eq!(native, expected);
@@ -258,7 +258,7 @@ main(n: Int) → Seq String ←
         found.contains("true") && !found.contains("false"),
         "{found}"
     );
-    tessera(&["build", "main.tes", "-o", "program"]);
+    tessera(&["build", "--backend", "rust", "main.tes", "-o", "program"]);
     let input = fs::File::open(dir.join("input")).unwrap();
     let native = run(Command::new(dir.join("program")).stdin(input));
     assert_eq!(native, found);

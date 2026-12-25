@@ -187,7 +187,10 @@ fn what_recursion_does_not_support_is_refused() {
 
     let source = "len(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] → 1 + len(rest)\n\nmain(n: Int) → Int ← len([n, n]) + 1\n\ntest main\n  \"two\": 5 ⇒ 3\n";
     fs::write(dir.join("main.tes"), source).unwrap();
-    let (ok, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    let (ok, text) = tessera(
+        dir,
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(
         !ok && text.contains("'len' calls itself, and native builds"),
         "{text}"

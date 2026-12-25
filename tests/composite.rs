@@ -46,7 +46,7 @@ fn build_and_run() {
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("report");
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["build", "examples/analyze.tes", "-o"])
+        .args(["build", "--backend", "rust", "examples/analyze.tes", "-o"])
         .arg(&binary)
         .output()
         .unwrap();

@@ -72,7 +72,11 @@ fn ways(root: &Path, source: &Path, packaged: Command) -> Vec<(&'static str, Vec
     let name = source.file_stem().unwrap().to_str().unwrap();
     let stock = root.join(format!("{name}-stock"));
     let mut build = Command::new(TESSERA);
-    build.arg("build").arg(source).arg("-o").arg(&stock);
+    build
+        .args(["build", "--backend", "rust"])
+        .arg(source)
+        .arg("-o")
+        .arg(&stock);
     success(&build.output().unwrap());
     let mut packaged = packaged;
     success(&packaged.arg("--native-effects").output().unwrap());

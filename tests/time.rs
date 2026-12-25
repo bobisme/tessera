@@ -598,6 +598,8 @@ fn cli_reports_time_signatures_effects_and_native_target() {
         &entry,
         "build",
         &[
+            "--backend",
+            "rust",
             "-o",
             entry.with_extension("bin").to_str().unwrap(),
             "--json",

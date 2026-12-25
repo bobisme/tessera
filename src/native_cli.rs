@@ -1,14 +1,17 @@
 use std::{path::Path, time::Duration};
 use tessera::{
     ExecutionFailure,
-    modules::Linked,
+    modules::{BuildBackend, Linked},
     native_build::{self, Backend, Runtime, refusal},
     native_link::LinkerChoice,
 };
 mod tasks;
 
 pub(super) struct Options {
+    /// A native backend, or none for Rust.
     pub(super) backend: Option<Backend>,
+    /// Whether an option names the backend: `--backend`, Rust too, or `--release`.
+    named: bool,
     /// `--release`, which chose the backend.
     release: bool,
     pub(super) timings: bool,
@@ -19,7 +22,8 @@ pub(super) struct Options {
     runtime_dir: Option<String>,
     runtime_requirement: Option<String>,
     dump_ssa: Option<String>,
-    linker: LinkerChoice,
+    /// The default if it is not given.
+    linker: Option<LinkerChoice>,
 }
 
 impl Options {
@@ -47,20 +51,17 @@ impl Options {
                 .into());
             }
         };
-        let tasks = tasks::take(args, backend)?;
+        let tasks = tasks::take(args)?;
         let runtime_dir = super::build_option(args, "--runtime-dir")?;
         let runtime_requirement = super::build_option(args, "--runtime-requirement")?;
         let dump_ssa = super::build_option(args, "--dump-ssa")?;
         let linker = super::build_option(args, "--linker")?;
-        if linker.is_some() && backend.is_none() {
-            return Err("--linker requires --backend cranelift or llvm".into());
-        }
         let linker = match linker.as_deref() {
-            None => LinkerChoice::default(),
-            Some("auto") => LinkerChoice::Auto,
-            Some("mold") => LinkerChoice::Mold,
-            Some("system") => LinkerChoice::System,
-            Some("builtin") => LinkerChoice::Builtin,
+            None => None,
+            Some("auto") => Some(LinkerChoice::Auto),
+            Some("mold") => Some(LinkerChoice::Mold),
+            Some("system") => Some(LinkerChoice::System),
+            Some("builtin") => Some(LinkerChoice::Builtin),
             Some(name) => {
                 return Err(format!(
                     "unknown linker {name:?}; expected auto, mold, system or builtin"
@@ -77,9 +78,6 @@ impl Options {
         if effects > 1 {
             return Err("duplicate --native-effects".into());
         }
-        if effects != 0 && backend.is_none() {
-            return Err("--native-effects requires --backend cranelift or llvm".into());
-        }
         if effects != 0 && (fuse != 0 || snapshots != 0) {
             return Err(
                 "--native-effects cannot be combined with --native-fusion or --native-snapshots"
@@ -89,28 +87,18 @@ impl Options {
         if snapshots > 1 {
             return Err("duplicate --native-snapshots".into());
         }
-        if snapshots != 0 && backend.is_none() {
-            return Err("--native-snapshots requires --backend cranelift or llvm".into());
-        }
         if snapshots != 0 && fuse != 0 {
             return Err("--native-snapshots and --native-fusion cannot be combined".into());
         }
         if fuse > 1 {
             return Err("duplicate --native-fusion".into());
         }
-        if fuse != 0 && backend.is_none() {
-            return Err("--native-fusion requires --backend cranelift or llvm".into());
-        }
         if timings > 1 {
             return Err("duplicate --build-timings".into());
         }
-        if backend.is_none()
-            && (runtime_dir.is_some() || runtime_requirement.is_some() || dump_ssa.is_some())
-        {
-            return Err("--runtime-dir, --runtime-requirement and --dump-ssa require --backend cranelift or llvm".into());
-        }
         Ok(Self {
             backend,
+            named: release == 1 || named.is_some(),
             release: release == 1,
             runtime_dir,
             runtime_requirement,
@@ -130,6 +118,42 @@ impl Options {
             "--release".into()
         } else {
             format!("--backend {}", backend.name())
+        }
+    }
+
+    /// Take the backend that the package asks for, unless an option names one.
+    pub(super) fn prefer(&mut self, setting: Option<BuildBackend>) {
+        if self.named {
+            return;
+        }
+        self.backend = match setting {
+            None | Some(BuildBackend::Rust) => None,
+            Some(BuildBackend::Cranelift) => Some(Backend::Cranelift),
+            Some(BuildBackend::Llvm) => Some(Backend::Llvm),
+        };
+    }
+
+    /// Refuse options that the Rust backend does not have.
+    pub(super) fn check(&self) -> Result<(), ExecutionFailure> {
+        if self.backend.is_some() {
+            return Ok(());
+        }
+        let native = [
+            (self.tasks, "--native-tasks requires"),
+            (self.linker.is_some(), "--linker requires"),
+            (self.effects, "--native-effects requires"),
+            (self.snapshots, "--native-snapshots requires"),
+            (self.fuse, "--native-fusion requires"),
+            (
+                self.runtime_dir.is_some()
+                    || self.runtime_requirement.is_some()
+                    || self.dump_ssa.is_some(),
+                "--runtime-dir, --runtime-requirement and --dump-ssa require",
+            ),
+        ];
+        match native.into_iter().find(|(given, _)| *given) {
+            Some((_, option)) => Err(format!("{option} --backend cranelift or llvm").into()),
+            None => Ok(()),
         }
     }
 
@@ -190,7 +214,7 @@ impl Options {
                 runtime,
                 dump_ssa: self.dump_ssa.as_deref().map(Path::new),
                 source_root: root.as_deref(),
-                linker: self.linker,
+                linker: self.linker.unwrap_or_default(),
             },
         )
         .map_err(|failure| {

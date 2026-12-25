@@ -26,7 +26,11 @@ fn specializes_rows_at_each_call_and_builds_the_same_cpu_result() {
         interpreted.trim(),
         "⟨sale: ⟨price: 11 ∥ label: \"sale\"⟩, quote: ⟨active: true ∥ price: 13⟩⟩"
     );
-    cli(dir.path(), &["build", "main.tes", "-o", "main"]).unwrap();
+    cli(
+        dir.path(),
+        &["build", "--backend", "rust", "main.tes", "-o", "main"],
+    )
+    .unwrap();
     let output = Command::new(dir.path().join("main"))
         .stdin(fs::File::open(dir.path().join("input")).unwrap())
         .output()

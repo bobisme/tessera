@@ -42,7 +42,7 @@ fn tessera() -> Command {
 
 fn build(source: &Path, binary: &Path, profile: &str) -> Value {
     let output = tessera()
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(source)
         .arg("-o")
         .arg(binary)

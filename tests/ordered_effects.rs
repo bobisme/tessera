@@ -918,6 +918,8 @@ fn cli_explains_provider_plans_and_requires_dispatch_at_setup() {
     assert_eq!(error["target"], "provider", "{error}");
     let native = cli(&[
         "build",
+        "--backend",
+        "rust",
         "-o",
         entry.with_extension("bin").to_str().unwrap(),
         "--json",

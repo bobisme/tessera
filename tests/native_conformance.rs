@@ -113,10 +113,14 @@ fn backends() -> Vec<&'static str> {
 
 fn build(source: &Path, output_path: &Path, backend: &str, runtime: &Path, requirement: &Path) {
     let mut command = Command::new(TESSERA);
-    command.arg("build").arg(source).arg("-o").arg(output_path);
+    command
+        .args(["build", "--backend", backend])
+        .arg(source)
+        .arg("-o")
+        .arg(output_path);
     if backend != "rust" {
         command
-            .args(["--backend", backend, "--runtime-dir"])
+            .arg("--runtime-dir")
             .arg(runtime)
             .arg("--runtime-requirement")
             .arg(requirement);

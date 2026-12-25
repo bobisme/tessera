@@ -52,6 +52,23 @@ struct Manifest {
     #[serde(default)]
     dependencies: BTreeMap<String, Dependency>,
     grants: Option<EffectGrants>,
+    build: Option<Build>,
+}
+
+/// How `tessera build` builds this package when no option says so.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Build {
+    backend: BuildBackend,
+}
+
+/// The names that `--backend` takes.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BuildBackend {
+    Rust,
+    Cranelift,
+    Llvm,
 }
 
 #[derive(Deserialize)]
@@ -223,6 +240,20 @@ impl Workspace {
         }
         Ok(owning.is_some())
     }
+    /// The `[build]` backend of the package that has this source, or nothing if
+    /// its manifest cannot be read, which loading the package then reports.
+    pub fn build_backend(input: &Path) -> Option<BuildBackend> {
+        let path = canonical(input).ok()?;
+        let folder = if path.is_dir() {
+            &*path
+        } else {
+            path.parent()?
+        };
+        let root = owner(folder).ok()??;
+        let manifest = read_manifest(root, &root.join(MANIFEST)).ok()?;
+        manifest.build.map(|build| build.backend)
+    }
+
     pub fn discover(input: impl AsRef<Path>) -> Result<Self, String> {
         Self::resolve(input.as_ref(), None, false, false)
     }

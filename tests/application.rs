@@ -26,7 +26,11 @@ fn nullary_cpu_entry_matches_interpreter_for_products_and_variants() {
         String::from_utf8_lossy(&plain.stdout).trim(),
         "⟨result: (49, Both(7, 42))⟩"
     );
-    let build = cli(root, &["build", "main.tes", "-o", "native"], "");
+    let build = cli(
+        root,
+        &["build", "--backend", "rust", "main.tes", "-o", "native"],
+        "",
+    );
     assert!(build.status.success(), "{build:?}");
     let native = run(&mut Command::new(root.join("native")), "");
     assert!(native.status.success(), "{native:?}");
@@ -66,7 +70,19 @@ fn host_text_crosses_into_a_checked_ranked_helper() {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(world.stdout(), "measured 10\n");
     }
-    let build = cli(root, &["build", "main.tes", "-o", "native", "--json"], "");
+    let build = cli(
+        root,
+        &[
+            "build",
+            "--backend",
+            "rust",
+            "main.tes",
+            "-o",
+            "native",
+            "--json",
+        ],
+        "",
+    );
     if cfg!(all(
         target_os = "linux",
         target_env = "gnu",
@@ -148,7 +164,11 @@ fn pure_text_to_array_pipeline_matches_native_cpu() {
         include_str!("fixtures/application/text-array.tes"),
     )
     .unwrap();
-    let build = cli(root, &["build", "main.tes", "-o", "native"], "");
+    let build = cli(
+        root,
+        &["build", "--backend", "rust", "main.tes", "-o", "native"],
+        "",
+    );
     assert!(build.status.success(), "{build:?}");
     for (input, expected) in [
         (r#"["one two"]"#, "⟨result: ([9, 1], 10)⟩"),
@@ -188,7 +208,11 @@ fn pure_mixed_native_preserves_dynamic_shape_failure() {
            values → pairSum\n",
     )
     .unwrap();
-    let build = cli(root, &["build", "main.tes", "-o", "native"], "");
+    let build = cli(
+        root,
+        &["build", "--backend", "rust", "main.tes", "-o", "native"],
+        "",
+    );
     assert!(build.status.success(), "{build:?}");
     let input = r#"[""]"#;
     let outputs = [
@@ -416,7 +440,11 @@ fn linked_applications_reach_the_interpreter_and_cpu_build() {
                 "{plan}"
             );
         }
-        let output = cli(root, &["build", "main.tes", "-o", kernel], "");
+        let output = cli(
+            root,
+            &["build", "--backend", "rust", "main.tes", "-o", kernel],
+            "",
+        );
         assert!(
             output.status.success(),
             "{}",
@@ -535,7 +563,11 @@ fn cpu_specializes_code_independently_of_captured_and_repeated_values() {
     assert_eq!(rust.matches("fn helper_").count(), 2);
     assert_eq!(rust.matches("=helper_").count(), 4);
 
-    let output = cli(root, &["build", "main.tes", "-o", "kernel"], "");
+    let output = cli(
+        root,
+        &["build", "--backend", "rust", "main.tes", "-o", "kernel"],
+        "",
+    );
     assert!(output.status.success(), "{output:?}");
     let input = "2 3 5";
     let baseline = cli(root, &["run", "main.tes"], input);

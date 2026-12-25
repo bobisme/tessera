@@ -75,7 +75,10 @@ fn quantiles_match_numpy_exactly() {
     let file = fixture("quantiles.tes");
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("quantiles");
-    let built = tessera("build", &file).arg("-o").arg(&binary).output();
+    let built = tessera("build", &file)
+        .args(["--backend", "rust", "-o"])
+        .arg(&binary)
+        .output();
     assert!(built.unwrap().status.success());
     for (backend, output) in [
         ("interpreter", pipe(tessera("run", &file).arg("-"), &input)),

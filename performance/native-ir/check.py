@@ -99,7 +99,7 @@ def check(folder):
     for i, (name, dims, width) in enumerate(cases):
         if name not in stock:
             stock[name] = folder/f"stock-{name}"
-            sp.run([TESS,"build",SOURCES[name],"-o",stock[name]],check=True,stdout=sp.DEVNULL)
+            sp.run([TESS,"build","--backend","rust",SOURCES[name],"-o",stock[name]],check=True,stdout=sp.DEVNULL)
         prefix = folder/f"case{i}"
         sp.run([COMPILER,"both",SOURCES[name],prefix,*([dims] if dims else [])], check=True)
         assert all(prefix.with_suffix(ext).stat().st_size for ext in (".ssa",".clif.txt",".ll"))

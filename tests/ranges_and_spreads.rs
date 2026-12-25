@@ -151,7 +151,10 @@ fn expressions_continue_over_lines() {
 fn stock_builds_agree() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("p.tes"), PROGRAM).unwrap();
-    let (ok, text) = tessera(dir.path(), &["build", "p.tes", "-o", "p"]);
+    let (ok, text) = tessera(
+        dir.path(),
+        &["build", "--backend", "rust", "p.tes", "-o", "p"],
+    );
     assert!(ok, "{text}");
     for input in INPUTS {
         let mut built = Command::new(dir.path().join("p"));

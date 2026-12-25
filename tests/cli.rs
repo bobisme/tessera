@@ -221,7 +221,7 @@ fn structured_planning_rejection_and_array_size_limit() {
     assert_eq!(error["declaration"]["line"], 1);
 
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&source)
         .args(["--target", "invalid", "-o"])
         .arg(&artifact)
@@ -248,7 +248,7 @@ fn structured_build_failure_reports_aborted_compiler() {
     let artifact = dir.path().join("native");
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .env("PATH", dir.path())
-        .args(["build", "examples/day1.tes", "-o"])
+        .args(["build", "--backend", "rust", "examples/day1.tes", "-o"])
         .arg(&artifact)
         .arg("--json")
         .output()

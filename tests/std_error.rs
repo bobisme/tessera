@@ -17,7 +17,7 @@ fn context_keeps_the_cause_when_run_and_when_built() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/error-context.tes");
     let binary = dir.path().join("app");
     let built = Command::new(TESSERA)
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&source)
         .arg("-o")
         .arg(&binary)

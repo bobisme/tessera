@@ -692,7 +692,7 @@ main(x,y) : Seq Int × Seq Int → Result Int String
 
     let binary = dir.path().join("native");
     let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["build", "--json"])
+        .args(["build", "--backend", "rust", "--json"])
         .arg(path)
         .arg("-o")
         .arg(&binary)

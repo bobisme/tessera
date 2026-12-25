@@ -62,7 +62,10 @@ impl Counts {
         if stock {
             let app = self.root.join(format!("{entry}-stock"));
             let mut command = Command::new(TESSERA);
-            command.arg("build").arg(&path).args(["--only", entry]);
+            command
+                .args(["build", "--backend", "rust"])
+                .arg(&path)
+                .args(["--only", entry]);
             success(&command.arg("-o").arg(&app).output().unwrap());
             programs.push(vec![app.into()]);
         }

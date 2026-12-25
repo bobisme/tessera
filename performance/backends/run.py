@@ -106,7 +106,7 @@ def trial(tmp, name, path):
             dest = tmp / f"{name}-{engine}-{i}"
             bins[engine] = dest
             if engine == "stock":
-                emit, mem = build_step([TESS, "build", path, "-o", dest])
+                emit, mem = build_step([TESS, "build", "--backend", "rust", path, "-o", dest])
                 link = 0
             else:
                 obj = dest.with_suffix(".o")

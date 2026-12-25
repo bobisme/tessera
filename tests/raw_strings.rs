@@ -205,7 +205,10 @@ fn fmt_keeps_them_byte_for_byte() {
 fn stock_builds_agree() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("p.tes"), PROGRAM).unwrap();
-    let (ok, text) = tessera(dir.path(), &["build", "p.tes", "-o", "p"]);
+    let (ok, text) = tessera(
+        dir.path(),
+        &["build", "--backend", "rust", "p.tes", "-o", "p"],
+    );
     assert!(ok, "{text}");
     for input in INPUTS {
         fs::write(dir.path().join("in"), input).unwrap();

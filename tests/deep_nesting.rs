@@ -58,7 +58,7 @@ fn deep_programs_work_and_deeper_ones_are_refused() {
     }
     for (name, text) in shapes(3000) {
         fs::write(dir.path().join("p.tes"), text + main).unwrap();
-        for command in commands.iter().chain(&["build p.tes -o p"]) {
+        for command in commands.iter().chain(&["build --backend rust p.tes -o p"]) {
             let (ok, text) = tessera(&dir, command);
             assert!(
                 !ok && text.contains("expressions are nested more than 1000 deep here"),

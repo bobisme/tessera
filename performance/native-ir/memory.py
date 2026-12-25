@@ -92,7 +92,7 @@ def built(engine, entry):
         return [stock, "run", source]
     app = OUT / f"{entry}-{engine}"
     app.unlink(missing_ok=True)
-    command = [stock, "build", source, "-o", app]
+    command = [stock, "build", "--backend", "rust", source, "-o", app]
     if engine != "rust":
         package = Path(get("PACKAGE", ROOT / "target/native-package"))
         command = [get("CLI", ROOT / "target/debug/tessera"), "build", source, "-o", app, "--backend", engine,

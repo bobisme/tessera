@@ -37,7 +37,7 @@ if args.execute:
             if row["expected"] in ("out-of-scope", "deployment-test"):
                 continue
             binary = Path(temp) / row["id"]
-            build = invoke([tess, "build", row["source"], "-o", binary])
+            build = invoke([tess, "build", "--backend", "rust", row["source"], "-o", binary])
             if "stock_build_reject" in row:
                 assert build["status"] == 1 and row["stock_build_reject"] in build["stderr"], (row["id"], build)
                 dims = ["--dims", row["dims"]] if "dims" in row else []

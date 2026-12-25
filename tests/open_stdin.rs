@@ -54,7 +54,9 @@ fn pure_programs_without_parameters_do_not_wait_for_a_terminal() {
     }
     let binary = dir.path().join("three");
     let built = Command::new(BIN)
-        .args(["build".as_ref(), file.as_os_str(), "-o".as_ref()])
+        .args(["build", "--backend", "rust"])
+        .arg(&file)
+        .arg("-o")
         .arg(&binary)
         .output()
         .unwrap();

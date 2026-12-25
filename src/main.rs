@@ -878,7 +878,7 @@ fn build_native(
 ) -> Result<String, tessera::ExecutionFailure> {
     use tessera::ExecutionFailure;
     let mut args = args.to_vec();
-    let native_options = native_cli::Options::take(&mut args)?;
+    let mut native_options = native_cli::Options::take(&mut args)?;
     let inventory = args
         .iter()
         .position(|arg| arg == "--dependency-inventory")
@@ -989,13 +989,18 @@ fn build_native(
             "target {target} cannot guarantee the first checked failure in source and logical index order; use --target cpu"
         )));
     }
+    let only_rust = target != "cpu"
+        || durable.is_some()
+        || simulation.is_some()
+        || train_input.is_some()
+        || grouped_training.is_some();
+    if !only_rust {
+        let source = std::path::Path::new(source);
+        native_options.prefer(tessera::modules::Workspace::build_backend(source));
+    }
+    native_options.check()?;
     if let Some(backend) = native_options.backend {
-        if target != "cpu"
-            || durable.is_some()
-            || simulation.is_some()
-            || train_input.is_some()
-            || grouped_training.is_some()
-        {
+        if only_rust {
             return Err(unsupported(format!(
                 "{} requires a production CPU build without training",
                 native_options.chosen_by(backend)

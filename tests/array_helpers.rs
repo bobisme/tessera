@@ -226,7 +226,11 @@ fn nested_sharing_matches_inline_cpu_gradient_and_finite_differences() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("score.tes"), source).unwrap();
-    let build = cli(root, &["build", "score.tes", "-o", "kernel"], "");
+    let build = cli(
+        root,
+        &["build", "--backend", "rust", "score.tes", "-o", "kernel"],
+        "",
+    );
     assert!(
         build.status.success(),
         "{}",
@@ -529,7 +533,11 @@ pub main(w,x,y) : Matrix F32 3 2 × Vec F32 q × Vec F32 2 → ⟨a: Matrix F32 
     assert_eq!(failure["call"]["line"], 4);
     assert_eq!(failure["related"].as_array().unwrap().len(), 2);
 
-    let output = cli(root, &["build", "app.tes", "-o", "kernel"], "");
+    let output = cli(
+        root,
+        &["build", "--backend", "rust", "app.tes", "-o", "kernel"],
+        "",
+    );
     assert!(
         output.status.success(),
         "{}",

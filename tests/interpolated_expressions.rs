@@ -45,7 +45,10 @@ fn expressions_run_the_same_in_a_native_build() {
     );
     let (_, found) = tessera(dir, &["run", "main.tes", "input"]);
     assert_eq!(found.trim(), expected);
-    let (built, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    let (built, text) = tessera(
+        dir,
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(built, "{text}");
     let native = Command::new(dir.join("program"))
         .stdin(fs::File::open(dir.join("input")).unwrap())

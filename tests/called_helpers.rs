@@ -108,7 +108,11 @@ fn results_and_failures_do_not_change() {
         let value: serde_json::Value = values.next().unwrap().unwrap();
         value.get("failure").unwrap_or(&value).clone()
     };
-    let (ok, text) = on(&["build", "p.tes", "-o", "p"], &large, "");
+    let (ok, text) = on(
+        &["build", "--backend", "rust", "p.tes", "-o", "p"],
+        &large,
+        "",
+    );
     assert!(
         !ok && text.contains("is compiled once and called"),
         "{text}"
@@ -173,7 +177,11 @@ fn what_cannot_be_called_says_what_multiplies() {
         "{text}"
     );
     // Native builds have no calls yet.
-    let (ok, text) = on(&["build", "p.tes", "-o", "p"], &source, "");
+    let (ok, text) = on(
+        &["build", "--backend", "rust", "p.tes", "-o", "p"],
+        &source,
+        "",
+    );
     assert!(
         !ok && text.contains("is compiled once and called") && text.contains("use tessera run"),
         "{text}"

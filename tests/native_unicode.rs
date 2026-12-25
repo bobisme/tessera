@@ -170,7 +170,7 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
         let tessera = env!("CARGO_BIN_EXE_tessera");
         ok(&run(
             Command::new(tessera)
-                .arg("build")
+                .args(["build", "--backend", "rust"])
                 .arg(&source)
                 .arg("-o")
                 .arg(&stock),

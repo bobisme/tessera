@@ -116,7 +116,7 @@ fn compile(dir: &Path, src: &str, target: &str) -> std::path::PathBuf {
     fs::write(&file, src).unwrap();
     let dest = dir.join(target);
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&file)
         .args(["--target", target, "-o"])
         .arg(&dest)

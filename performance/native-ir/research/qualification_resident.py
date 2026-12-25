@@ -53,7 +53,7 @@ def run(root):
             rs = root / f"{name}.rs"
             env = dict(os.environ, PATH=f"{HERE}/capture:" + os.environ["PATH"],
                        REAL_RUSTC=rustc, CAPTURE_RS=str(rs))
-            sp.run([TESS, "build", SOURCES[name], "-o", root / name],
+            sp.run([TESS, "build", "--backend", "rust", SOURCES[name], "-o", root / name],
                    env=env, check=True, stdout=sp.DEVNULL)
             rs.write_text(instrument(rs.read_text(), name))
             sp.run([rustc, "--edition", "2024", "-O", "-Ctarget-cpu=native", rs,

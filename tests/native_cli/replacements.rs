@@ -435,7 +435,7 @@ pub(super) fn devices(stock: bool, build: impl Fn(&Path, &Path) -> Command) {
         let app = files.directory.path().join("stock");
         let mut command = Command::new(TESSERA);
         command
-            .arg("build")
+            .args(["build", "--backend", "rust"])
             .arg(&one.source)
             .args(["--only", "one"]);
         success(&command.arg("-o").arg(&app).output().unwrap());

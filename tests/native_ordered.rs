@@ -57,6 +57,8 @@ fn ordered_native_build_rejects_file_channels_without_an_artifact() {
     let result = cli()
         .args([
             "build",
+            "--backend",
+            "rust",
             "tests/fixtures/tasks/concurrent-deadline.tes",
             "--json",
             "-o",
@@ -177,7 +179,7 @@ emit(row) : Int → Int ←
 fn build(source: &Path, binary: &Path, entry: Option<&str>) -> Value {
     let mut command = cli();
     command
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(source)
         .arg("-o")
         .arg(binary)

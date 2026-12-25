@@ -361,7 +361,7 @@ fn production_does_not_resolve_or_emit_test_code() {
     let checked = cli(root, &["check", ".", "--no-lean"]).unwrap_err();
     assert!(checked.contains("main.tes:6:18: unterminated string"));
     assert!(checked.contains("tests/broken.tes"), "{checked}");
-    cli(root, &["build", ".", "-o", "binary"]).unwrap();
+    cli(root, &["build", "--backend", "rust", ".", "-o", "binary"]).unwrap();
     assert!(
         cli(root, &["test", "--list"])
             .unwrap_err()

@@ -119,7 +119,7 @@ fn static_rejections_identify_foreign_origins_and_forgeries() {
             let mut cli = Command::new(env!("CARGO_BIN_EXE_tessera"));
             cli.current_dir(FIXTURES).args([subcommand, file]);
             if subcommand == "build" {
-                cli.arg("-o").arg(&binary);
+                cli.args(["--backend", "rust", "-o"]).arg(&binary);
             }
             let output = cli.output().unwrap();
             assert!(!output.status.success(), "{file}: {subcommand}");

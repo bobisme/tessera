@@ -195,7 +195,10 @@ fn native_builds_agree_with_run() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("p.tes"), source).unwrap();
     fs::write(dir.path().join("in"), "3").unwrap();
-    let (ok, text) = tessera(&["build", "p.tes", "-o", "p"], dir.path());
+    let (ok, text) = tessera(
+        &["build", "--backend", "rust", "p.tes", "-o", "p"],
+        dir.path(),
+    );
     assert!(ok, "{text}");
     let output = Command::new(dir.path().join("p"))
         .stdin(fs::File::open(dir.path().join("in")).unwrap())
@@ -279,7 +282,10 @@ fn a_native_build_expands_generic_helpers() {
         format!("{EACH}map(f, xs)\nmain(x: Int) → Seq Bool ← each(n ↦ n > 1, [x, 1])\n"),
     )
     .unwrap();
-    let (ok, text) = tessera(&["build", "p.tes", "-o", "program"], dir.path());
+    let (ok, text) = tessera(
+        &["build", "--backend", "rust", "p.tes", "-o", "program"],
+        dir.path(),
+    );
     assert!(ok, "{text}");
     fs::write(dir.path().join("in"), "3").unwrap();
     let output = Command::new(dir.path().join("program"))
@@ -332,7 +338,10 @@ fn a_declared_step_does_not_visit_the_whole_state() {
         ),
     ] {
         fs::write(dir.path().join("p.tes"), &source).unwrap();
-        let (ok, text) = tessera(&["build", "p.tes", "-o", name], dir.path());
+        let (ok, text) = tessera(
+            &["build", "--backend", "rust", "p.tes", "-o", name],
+            dir.path(),
+        );
         assert!(ok, "{text}");
         let expected = format!("⟨result: {}⟩\n", count * (count - 1) / 2);
         for program in [env!("CARGO_BIN_EXE_tessera").into(), dir.path().join(name)] {

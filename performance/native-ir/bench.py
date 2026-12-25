@@ -46,7 +46,7 @@ def run(folder):
             for mode in modes[i%3:]+modes[:i%3]:
                 dst=folder/f"{name}-{mode}-{i}"
                 stock=mode=="stock"
-                build=([TESS,"build",SOURCES[name],"-o",dst] if stock else
+                build=([TESS,"build","--backend","rust",SOURCES[name],"-o",dst] if stock else
                        [COMPILER,mode,SOURCES[name],dst,*([dims] if dims else [])])
                 elapsed,rss,_,log=measure(build)
                 phases=["-"]*4

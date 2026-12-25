@@ -271,6 +271,8 @@ fn packages_share_the_same_computation_as_one_file() {
         tmp.path(),
         &[
             "build",
+            "--backend",
+            "rust",
             examples.join("packages/analysis").to_str().unwrap(),
             "-o",
             "analysis",
@@ -483,7 +485,20 @@ fn standard_statistics_share_reductions_and_keep_cpu_precision() {
                 .contains("type checked")
         );
         let binary = format!("native-{file}");
-        cli(root, &["build", file, "--target", "cpu", "-o", &binary]).unwrap();
+        cli(
+            root,
+            &[
+                "build",
+                "--backend",
+                "rust",
+                file,
+                "--target",
+                "cpu",
+                "-o",
+                &binary,
+            ],
+        )
+        .unwrap();
         let native = |input: &str| {
             std::process::Command::new(root.join(&binary))
                 .stdin(fs::File::open(root.join(input)).unwrap())
@@ -1360,7 +1375,16 @@ fn native_import_keeps_checked_failure_and_sharing() {
     assert_eq!(witness(&split), witness(&inline));
     cli(
         root,
-        &["build", "split.tes", "--target", "cpu", "-o", "report"],
+        &[
+            "build",
+            "--backend",
+            "rust",
+            "split.tes",
+            "--target",
+            "cpu",
+            "-o",
+            "report",
+        ],
     )
     .unwrap();
     for (values, ok) in [("4 2", true), ("9223372036854775807 1", false)] {
@@ -1560,7 +1584,7 @@ fn completions_share_resolved_holes_across_aliases_and_graph_edits() {
 
     for args in [
         vec!["run", "app.tes", "values"],
-        vec!["build", "app.tes", "-o", "unresolved"],
+        vec!["build", "--backend", "rust", "app.tes", "-o", "unresolved"],
     ] {
         assert!(cli(root, &args).unwrap_err().contains("no implementation"));
     }
@@ -1881,7 +1905,10 @@ fn guarded_json_variants_execute_and_unguarded_cycles_are_rejected() {
             "type A ← B\ntype B ← Back(⟨child: A⟩)",
             "every value of type 'B' would contain another one",
         ),
-        ("type A ← A(Missing)", "tree.tes:1:14: unknown name 'Missing'"),
+        (
+            "type A ← A(Missing)",
+            "tree.tes:1:14: unknown name 'Missing'",
+        ),
     ] {
         write(source);
         let error = cli(root, &["type", "tree.tes"]).unwrap_err();

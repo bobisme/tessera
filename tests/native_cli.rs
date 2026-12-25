@@ -1367,7 +1367,7 @@ fn scalar_programs_and_snapshots() {
     let stock = root.join("stock");
     success(
         &Command::new(TESSERA)
-            .arg("build")
+            .args(["build", "--backend", "rust"])
             .arg(&source)
             .arg("-o")
             .arg(&stock)

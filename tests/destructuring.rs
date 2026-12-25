@@ -25,7 +25,11 @@ fn results(source: &str, input: &str) -> [String; 2] {
     fs::write(&file, input).unwrap();
     let (ran, found) = cli("run", &entry, &[file.to_str().unwrap()]);
     assert!(ran, "{source}: {found}");
-    let (built, message) = cli("build", &entry, &["-o", program.to_str().unwrap()]);
+    let (built, message) = cli(
+        "build",
+        &entry,
+        &["--backend", "rust", "-o", program.to_str().unwrap()],
+    );
     assert!(built, "{source}: {message}");
     let output = Command::new(&program)
         .stdin(fs::File::open(&file).unwrap())

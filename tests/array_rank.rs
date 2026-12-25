@@ -42,6 +42,8 @@ fn build(source: &Path, dir: &Path) -> PathBuf {
     stdout(cli(
         &[
             "build",
+            "--backend",
+            "rust",
             source.to_str().unwrap(),
             "-o",
             kernel.to_str().unwrap(),

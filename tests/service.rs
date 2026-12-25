@@ -592,7 +592,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
         let exe = dir.path().join(format!("native-{i}"));
         let mut cli = Command::new(env!("CARGO_BIN_EXE_tessera"));
         let build = cli
-            .args(["build"])
+            .args(["build", "--backend", "rust"])
             .arg(&entry)
             .arg("-o")
             .arg(&exe)

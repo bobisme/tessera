@@ -66,7 +66,15 @@ fn inventory(root: &Path, extra: &[&str]) -> Value {
     let report: Value = serde_json::from_str(&success(
         cli(
             root,
-            &["build", "main.tes", "-o", "app", "--dependency-inventory"],
+            &[
+                "build",
+                "--backend",
+                "rust",
+                "main.tes",
+                "-o",
+                "app",
+                "--dependency-inventory",
+            ],
         )
         .args(extra)
         .output()
@@ -497,10 +505,21 @@ fn rejects_ambiguous_policy_gpu_and_unsupported_objective_before_linking() {
         ),
     ] {
         let error = failure(
-            cli(root, &["build", "main.tes", "-o", "app", "--json"])
-                .args(args)
-                .output()
-                .unwrap(),
+            cli(
+                root,
+                &[
+                    "build",
+                    "--backend",
+                    "rust",
+                    "main.tes",
+                    "-o",
+                    "app",
+                    "--json",
+                ],
+            )
+            .args(args)
+            .output()
+            .unwrap(),
         );
         assert_eq!(error["class"], "unsupported_target");
         assert!(
@@ -515,10 +534,21 @@ fn rejects_ambiguous_policy_gpu_and_unsupported_objective_before_linking() {
     )
     .unwrap();
     let error = failure(
-        cli(root, &["build", "main.tes", "-o", "app", "--json"])
-            .args(OPTIONS)
-            .output()
-            .unwrap(),
+        cli(
+            root,
+            &[
+                "build",
+                "--backend",
+                "rust",
+                "main.tes",
+                "-o",
+                "app",
+                "--json",
+            ],
+        )
+        .args(OPTIONS)
+        .output()
+        .unwrap(),
     );
     assert_eq!(error["operation"], "grad");
     assert!(!root.join("app").exists());
@@ -534,10 +564,21 @@ fn ordered_build_rejects_training_before_loading_the_group_config() {
     )
     .unwrap();
     let error = failure(
-        cli(root, &["build", "main.tes", "-o", "app", "--json"])
-            .args(OPTIONS)
-            .output()
-            .unwrap(),
+        cli(
+            root,
+            &[
+                "build",
+                "--backend",
+                "rust",
+                "main.tes",
+                "-o",
+                "app",
+                "--json",
+            ],
+        )
+        .args(OPTIONS)
+        .output()
+        .unwrap(),
     );
     assert_eq!(error["class"], "unsupported_target", "{error}");
     assert!(error["message"].as_str().unwrap().contains("ordered CPU"));

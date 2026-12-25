@@ -63,7 +63,7 @@ def effect_cases(temp):
             raise AssertionError((backend, "trial effect build changed", rejection[backend]))
     for entry in ("bindings", "arguments", "pipeline", "fields"):
         stock = temp / ("effect-" + entry)
-        build = invoke([TESS, "build", source, "--only", entry,
+        build = invoke([TESS, "build", "--backend", "rust", source, "--only", entry,
                         "--require-first-failure", "-o", stock, "--json"])
         if build["status"]:
             raise RuntimeError((entry, build))
@@ -120,7 +120,7 @@ def main():
         temp = Path(temp)
         for name, source, dims, data, category in cases:
             stock = temp / ("stock-" + name)
-            build = invoke([TESS, "build", source, "--require-first-failure", "-o", stock])
+            build = invoke([TESS, "build", "--backend", "rust", source, "--require-first-failure", "-o", stock])
             if build["status"]:
                 raise RuntimeError((name, build))
             prefix = temp / name

@@ -47,7 +47,10 @@ main(n: Int) → (String, Seq (Int, Int), String, Bool, Int, String, Bool, Int) 
     let expected = r#"⟨result: ("05000000", [(1, 5), (3, 1)], "/a/c", true, 80, "101", true, 5)⟩"#;
     let run = tessera(dir, &["run", "main.tes", "input"]);
     assert_eq!(run, (true, expected.into()));
-    let (ok, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    let (ok, text) = tessera(
+        dir,
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(ok, "{text}");
     let input = fs::File::open(dir.join("input")).unwrap();
     let native = Command::new(dir.join("program")).stdin(input).output();

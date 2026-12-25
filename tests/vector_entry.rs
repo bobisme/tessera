@@ -22,7 +22,11 @@ fn results(source: &str, inputs: &[&str]) -> Vec<[String; 2]> {
     let file = dir.path().join("input");
     let program = dir.path().join("program");
     fs::write(&entry, source).unwrap();
-    let (built, message) = cli("build", &entry, &["-o", program.to_str().unwrap()]);
+    let (built, message) = cli(
+        "build",
+        &entry,
+        &["--backend", "rust", "-o", program.to_str().unwrap()],
+    );
     assert!(built, "{source}: {message}");
     let run = |input: &&str| {
         fs::write(&file, input).unwrap();

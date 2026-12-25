@@ -315,7 +315,11 @@ pub fn verify_packaged(root: &Path, backend: &str, tools: &Path, build: Build<'_
 pub fn verify_stock(root: &Path, tools: &Path) {
     let build = |source: &Path, binary: &Path| {
         let mut command = Command::new(TESSERA);
-        command.arg("build").arg(source).arg("-o").arg(binary);
+        command
+            .args(["build", "--backend", "rust"])
+            .arg(source)
+            .arg("-o")
+            .arg(binary);
         command
     };
     verify(root, "stock", tools, &build, false);

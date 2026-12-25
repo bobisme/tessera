@@ -2703,6 +2703,9 @@ impl Block {
         // Rows hold no pointers, so they and an equal index copy as they are.
         unsafe { ptr::copy_nonoverlapping(rows.cells, block.cells(), words) };
         block.write(|arena| unsafe { arena.bytes(rows.arena, rows.used) });
+        // The copy has the same waste, which `compact` must see. Only empty and
+        // nested collections do not know theirs.
+        block.header()[5] = rows.waste as u64;
         let index = rows.index();
         let [words, slots] = extents(rows.schema, capacity)?;
         if index.len() == slots {

@@ -60,7 +60,10 @@ fn types_continue_on_indented_lines() {
     fs::write(dir.join("input"), "5").unwrap();
     let found = tessera(dir, &["run", "main.tes", "input"]);
     assert_eq!(found, (true, "⟨result: 6⟩".into()));
-    let (built, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    let (built, text) = tessera(
+        dir,
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(built, "{text}");
 
     // Formatting keeps the lines and is stable.
@@ -145,7 +148,10 @@ main(n: Int) → Result Int String ←
         let (_, text) = tessera(dir, &["run", "main.tes", "input"]);
         assert!(text.contains(expected), "{input}: {text}");
     }
-    let (built, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    let (built, text) = tessera(
+        dir,
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(built, "{text}");
 
     fs::write(
@@ -182,7 +188,10 @@ main(n: Int) → Seq Item ← [days('M', Moment), apply(Moment, n), n → Moment
     let found = run(dir.path(), source, "5");
     let expected = "⟨result: [Moment(30), Moment(5), Moment(5)]⟩";
     assert_eq!(found, (true, expected.into()));
-    let (built, text) = tessera(dir.path(), &["build", "main.tes", "-o", "program"]);
+    let (built, text) = tessera(
+        dir.path(),
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(built, "{text}");
 
     let source = source.replace("days('M', Moment)", "days('M', Pair)");
@@ -234,7 +243,10 @@ main(n: Int) → Int ←
   better(total, Some(2)) + fold(better, 0, [Some(1), None])
 "#;
     assert_eq!(run(dir, several, "5"), (true, "⟨result: 11⟩".into()));
-    let (built, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    let (built, text) = tessera(
+        dir,
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(built, "{text}");
     assert!(tessera(dir, &["fmt", "main.tes"]).0);
     let (ok, text) = tessera(dir, &["rename", "main.tes", "wins", "score"]);
@@ -393,7 +405,10 @@ main(n: Int) → Int ←
     Add(_, _) → 7
 "#;
     assert_eq!(run(dir, matched, "5"), (true, "⟨result: 5⟩".into()));
-    let (ok, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    let (ok, text) = tessera(
+        dir,
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(ok, "{text}");
     let input = fs::File::open(dir.join("input")).unwrap();
     let native = Command::new(dir.join("program")).stdin(input).output();
@@ -441,7 +456,10 @@ main(n: Int) → Int ← pick(n).a
         assert_eq!(run(dir, source, "1"), (true, format!("⟨result: {one}⟩")));
         let expected = format!("⟨result: {five}⟩");
         assert_eq!(run(dir, source, "5"), (true, expected.clone()));
-        let (ok, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+        let (ok, text) = tessera(
+            dir,
+            &["build", "--backend", "rust", "main.tes", "-o", "program"],
+        );
         assert!(ok, "{text}");
         let input = fs::File::open(dir.join("input")).unwrap();
         let native = Command::new(dir.join("program")).stdin(input).output();
@@ -704,7 +722,10 @@ main(n: Int) → (Int, Int) ← (tagged(0x49, [1, 2]) + tagged(0, []), length(ma
 "#;
     let expected = (true, "⟨result: (75, 0)⟩".to_string());
     assert_eq!(run(dir, source, "5"), expected);
-    let (ok, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    let (ok, text) = tessera(
+        dir,
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(ok, "{text}");
     let input = fs::File::open(dir.join("input")).unwrap();
     let native = Command::new(dir.join("program")).stdin(input).output();

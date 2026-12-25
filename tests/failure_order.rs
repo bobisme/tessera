@@ -163,7 +163,7 @@ fn arrays_report_the_first_logical_index_in_each_cpu_execution_mode() {
         let path = fixture(&format!("backends/{name}.tes"));
         let kernel = output_dir.path().join(name);
         let built = Command::new(cli)
-            .arg("build")
+            .args(["build", "--backend", "rust"])
             .arg(&path)
             .args(["--require-first-failure", "-o"])
             .arg(&kernel)
@@ -302,7 +302,7 @@ fn stock_array_failures_keep_source_lines_across_helper_instances() {
         let kernel = work.path().join(format!("{index}"));
         std::fs::write(&path, &source).unwrap();
         let built = Command::new(cli)
-            .arg("build")
+            .args(["build", "--backend", "rust"])
             .arg(&path)
             .arg("-o")
             .arg(&kernel)
@@ -442,7 +442,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
         let binary = dir.path().join(format!("case{index}"));
         std::fs::write(&path, source).unwrap();
         let built = Command::new(cli)
-            .arg("build")
+            .args(["build", "--backend", "rust"])
             .arg(&path)
             .arg("-o")
             .arg(&binary)

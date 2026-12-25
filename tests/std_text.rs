@@ -437,7 +437,7 @@ fn numbers_match_rust_in_the_interpreter_and_native_code() {
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("numbers");
     let built = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(fixture("numbers"))
         .arg("-o")
         .arg(&binary)

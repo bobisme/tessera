@@ -188,7 +188,7 @@ fn invalid_keys_and_stale_masks_are_rejected_even_without_rows() {
             ("type", &[][..]),
             ("check", &["--no-lean"][..]),
             ("run", &[][..]),
-            ("build", &[][..]),
+            ("build", &["--backend", "rust"][..]),
         ] {
             let mut cli = Command::new(env!("CARGO_BIN_EXE_tessera"));
             cli.arg(command)

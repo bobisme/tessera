@@ -280,7 +280,7 @@ main() : () → Result (Seq Bytes) IOError ←
 
     let binary = root.path().join("stream");
     let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&program)
         .arg("-o")
         .arg(&binary)

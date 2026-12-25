@@ -89,7 +89,7 @@ def run(tmp):
         if not stock.exists():
             env=dict(os.environ,PATH=f"{HERE}/capture:"+os.environ["PATH"],
                      REAL_RUSTC=rustc,CAPTURE_RS=str(rs))
-            sp.run([TESS,"build",SOURCES[name],"-o",tmp/name],check=True,env=env,stdout=sp.DEVNULL)
+            sp.run([TESS,"build","--backend","rust",SOURCES[name],"-o",tmp/name],check=True,env=env,stdout=sp.DEVNULL)
             rs.write_text(instrument(rs.read_text(),name))
             sp.run([rustc,"--edition","2024","-O","-C","target-cpu=native",rs,"-o",stock],check=True)
         original=sp.check_output([tmp/name,*args],input=inp).decode().strip()

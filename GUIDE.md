@@ -1573,6 +1573,17 @@ It runs `tessera-llvm`, which [a checkout builds once](notes/language/native-bac
 Without that file the build stops and says how to get it. `--release` is not a
 `--profile`, and selects the production one.
 
+A package can choose the backend of its builds in `tessera.toml`:
+
+```toml
+[build]
+backend = "rust"
+```
+
+The names are those of `--backend`: `rust`, `cranelift` and `llvm`. An option
+wins over the setting. `--profile durable`, `simulation` and `replay`, training
+and CUDA targets always use Rust. The setting of a dependency is ignored.
+
 The register binary accepts admitted deliveries and checks the merge
 postcondition. Packet scheduling and fault injection remain in the simulation
 driver. Native CPU support does not extend to legacy vector contracts or to

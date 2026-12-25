@@ -23,7 +23,7 @@ def collect(root, program):
     env = dict(os.environ, PATH=f"{HERE}/capture:"+os.environ["PATH"],
                REAL_RUSTC=rustc, CAPTURE_RS=str(rs))
     cmd = [TESS, "build", SOURCES[program]]
-    sp.run([*cmd, "-o", root / "stock"], check=True, env=env, stdout=sp.DEVNULL)
+    sp.run([*cmd, "--backend", "rust", "-o", root / "stock"], check=True, env=env, stdout=sp.DEVNULL)
     for mode in ("cranelift", "llvm"):
         obj = root / f"{mode}.o"
         env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", COPY_OBJECT=str(obj))

@@ -18,7 +18,16 @@ const CLI: &str = env!("CARGO_BIN_EXE_tessera");
 fn build(source: &str, target: &str, work: &Path) -> Result<PathBuf, Output> {
     let path = work.join(target);
     let output = Command::new(CLI)
-        .args(["build", source, "--json", "--target", target, "-o"])
+        .args([
+            "build",
+            "--backend",
+            "rust",
+            source,
+            "--json",
+            "--target",
+            target,
+            "-o",
+        ])
         .arg(&path)
         .output()
         .unwrap();

@@ -38,7 +38,7 @@ fn build(dir: &Path, source: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let executable = dir.join("kernel");
     std::fs::write(&file, source).unwrap();
     let out = tessera()
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&file)
         .arg("-o")
         .arg(&executable)

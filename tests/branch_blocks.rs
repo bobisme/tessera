@@ -901,7 +901,10 @@ fn a_lambda_in_a_partial_application_keeps_its_parameter() {
     let source = "use std.task as task\n\none(unit) : Unit → Int ← 1\n\nrun(body, unit) ← body(())\n\nmain(n) : Int → Int ←\n  if n = 0 then task.scope(run(other ↦ task.scope(one)))\n  else 2\n";
     fs::write(dir.join("main.tes"), source).unwrap();
     check(dir, "tasks", &[("0", "1"), ("1", "2")]);
-    let (built, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    let (built, text) = tessera(
+        dir,
+        &["build", "--backend", "rust", "main.tes", "-o", "program"],
+    );
     assert!(built, "{text}");
     for (input, expected) in [("0", "⟨result: 1⟩"), ("1", "⟨result: 2⟩")] {
         fs::write(dir.join("input"), input).unwrap();

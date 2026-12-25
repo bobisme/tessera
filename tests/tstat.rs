@@ -241,7 +241,7 @@ fn native_build_prints_the_same_reports_and_errors() {
     let package = Path::new(ROOT).join("examples/packages/tstat");
     let tessera = env!("CARGO_BIN_EXE_tessera");
     let built = Command::new(tessera)
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&package)
         .arg("-o")
         .arg(&binary)

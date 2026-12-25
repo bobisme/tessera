@@ -1040,6 +1040,34 @@ fn indexed_tables_follow_production_through_every_change() {
     }
 }
 
+/// A loop that keeps the previous table copies it for each update. The copies
+/// must not collect the texts that all earlier updates replaced (bn-25bgh).
+#[test]
+fn copied_tables_drop_replaced_texts() {
+    const LONG: usize = 1000;
+    let schema = 1 | STRING << 2;
+    let texts = ["a", "b"].map(|text| text.repeat(LONG));
+    let entries = [0, 1].map(|key| [Cell::Word(key), Cell::Text(&texts[0])]);
+    let mut table = Block::table(schema, 2, entries.into_iter()).unwrap();
+    for step in 0..100 {
+        let mut args = table.handle().to_vec();
+        args.push(schema);
+        args.extend(lanes_of(Cell::Word(step % 2)));
+        args.extend(lanes_of(Cell::Text(&texts[step as usize % 2])));
+        args.push(1);
+        let [address, count, _] = call(rows_v1::nc_rows_change_v1, &args);
+        let changed = unsafe { Block::admit(schema, true, [address, count]) }.unwrap();
+        let [address, count, _] = call(rows_v1::nc_rows_copy_v1, &changed.handle());
+        table = unsafe { Block::admit(schema, true, [address, count]) }.unwrap();
+        // The third word of a block is the size of its arena in use.
+        let used = unsafe { (address as *const u64).add(2).read() } as usize;
+        assert!(used <= 5 * LONG, "{used} bytes after {step} updates");
+    }
+    for row in 0..2 {
+        assert_eq!(table.cell(row, 1), Some(Cell::Text(&texts[row])));
+    }
+}
+
 /// Sequence equality is ordered whether or not a block carries an index, and
 /// table equality is not.
 #[test]

@@ -160,6 +160,8 @@ fn build(target: &str, executable: &Path) {
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .args([
             "build",
+            "--backend",
+            "rust",
             "examples/batched-symbolic.tes",
             "--target",
             target,

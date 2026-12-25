@@ -141,7 +141,7 @@ fn native_unicode_lower_matches_interpreter_in_context() {
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(&source)
         .arg("-o")
         .arg(&binary)

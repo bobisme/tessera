@@ -261,7 +261,7 @@ fn native_builds_read_the_same_rows_and_errors() {
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("cases");
     let built = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
+        .args(["build", "--backend", "rust"])
         .arg(Path::new(ROOT).join("tests/fixtures/csv-cases.tes"))
         .arg("-o")
         .arg(&binary)

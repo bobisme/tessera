@@ -1,0 +1,184 @@
+//! Which backend `tessera build` uses: an option, else `[build]` in the
+//! package's `tessera.toml`, else the default. All other tests name theirs.
+#![cfg(all(
+    feature = "native-images",
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_env = "gnu",
+    target_arch = "x86_64"
+))]
+
+use std::{fs, path::Path, process::Command};
+
+const PROGRAM: &str = "main(n) : Int → Int ← n + 1\n";
+
+fn package(root: &Path, name: &str, more: &str, main: &str) {
+    fs::create_dir_all(root.join("src")).unwrap();
+    let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{more}");
+    fs::write(root.join("tessera.toml"), manifest).unwrap();
+    fs::write(root.join("src/main.tes"), main).unwrap();
+}
+
+fn tessera(folder: &Path, args: &[&str]) -> (bool, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(folder)
+        .args(args)
+        .output()
+        .unwrap();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    (output.status.success(), text)
+}
+
+/// The backend of a build, without waiting for rustc: Rust has no choice of
+/// linker, and says so before it does anything.
+fn chosen(folder: &Path, program: &str, flags: &[&str]) -> String {
+    let app = folder.join("output");
+    let build = ["build", program, "-o", app.to_str().unwrap()];
+    let ask = ["--linker", "builtin", "--dependency-inventory"];
+    let (built, text) = tessera(folder, &[&build[..], &ask, flags].concat());
+    if text.trim() == "--linker requires --backend cranelift or llvm" {
+        assert!(!built && !app.exists());
+        return "rust".into();
+    }
+    if !built {
+        assert!(!app.exists());
+        return text;
+    }
+    fs::remove_file(app).unwrap();
+    let inventory: serde_json::Value = serde_json::from_str(&text).unwrap();
+    inventory["backend"].as_str().unwrap().into()
+}
+
+/// The default itself. Only this test changes when the default does.
+#[test]
+fn a_plain_build_uses_rust() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("alone.tes"), PROGRAM).unwrap();
+    package(&root.join("p"), "p", "", PROGRAM);
+    for program in ["alone.tes", "p", "p/tessera.toml", "p/src/main.tes"] {
+        assert_eq!(chosen(root, program, &[]), "rust", "{program}");
+    }
+    let (built, text) = tessera(
+        root,
+        &["build", "alone.tes", "-o", "app", "--build-timings"],
+    );
+    assert!(built && text.contains(r#""backend":"rust""#), "{text}");
+}
+
+#[test]
+fn a_package_chooses_and_an_option_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let setting = |name: &str| format!("[build]\nbackend = \"{name}\"\n");
+    package(&root.join("r"), "r", &setting("rust"), PROGRAM);
+    package(&root.join("c"), "c", &setting("cranelift"), PROGRAM);
+    package(&root.join("l"), "l", &setting("llvm"), PROGRAM);
+    for (program, backend) in [
+        ("r", "rust"),
+        ("r/src/main.tes", "rust"),
+        ("c", "cranelift"),
+        ("c/tessera.toml", "cranelift"),
+        ("c/src/main.tes", "cranelift"),
+    ] {
+        assert_eq!(chosen(root, program, &[]), backend, "{program}");
+        for other in ["rust", "cranelift"] {
+            let named = chosen(root, program, &["--backend", other]);
+            assert_eq!(named, other, "{program}");
+        }
+    }
+    // LLVM builds, or is refused because the helper is not here. `--release` is
+    // an option that names it, so it wins too.
+    let llvm = chosen(root, "l", &[]);
+    assert!(llvm.starts_with("llvm"), "{llvm}");
+    for program in ["r", "c", "l"] {
+        assert_eq!(chosen(root, program, &["--release"]), llvm, "{program}");
+    }
+    // The one above the program decides, not that of the current directory.
+    fs::write(root.join("alone.tes"), PROGRAM).unwrap();
+    assert_eq!(chosen(&root.join("c"), "../alone.tes", &[]), "rust");
+    assert_eq!(chosen(&root.join("c"), "../r", &[]), "rust");
+}
+
+#[test]
+fn the_setting_of_a_dependency_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cranelift = "[build]\nbackend = \"cranelift\"\n";
+    package(&root.join("util"), "util", cranelift, PROGRAM);
+    fs::write(
+        root.join("util/src/lib.tes"),
+        "pub next(n) : Int → Int ← n + 1\n",
+    )
+    .unwrap();
+    let main = "use util (next)\nmain(n) : Int → Int ← next(n)\n";
+    let depends = "[dependencies]\nutil = { path = \"../util\" }\n";
+    package(&root.join("app"), "app", depends, main);
+    assert_eq!(chosen(root, "app", &[]), "rust");
+    let depends = format!("{depends}{cranelift}");
+    package(&root.join("app"), "app", &depends, main);
+    assert_eq!(chosen(root, "app", &[]), "cranelift");
+}
+
+/// A project that prefers a native backend can still use the options
+/// that only Rust has.
+#[test]
+fn the_setting_leaves_builds_alone_that_need_rust() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let prints = "use std.io (print)\nmain(s) : String → Result Unit IOError ← print(s)\n";
+    package(
+        &root.join("p"),
+        "p",
+        "[build]\nbackend = \"cranelift\"\n",
+        prints,
+    );
+    for (flags, message) in [
+        (&["--target", "cuda"][..], "print requires a CPU target"),
+        (
+            &["--train", "p/src/main.tes"],
+            "training does not support ordered CPU builds",
+        ),
+        (
+            &["--profile", "simulation", "--linker", "builtin"],
+            "--linker requires --backend cranelift or llvm",
+        ),
+    ] {
+        let build = ["build", "p", "-o", "app"];
+        let (built, text) = tessera(root, &[&build[..], flags].concat());
+        assert!(!built && text.contains(message), "{flags:?}: {text}");
+        let named = [&build[..], &["--backend", "cranelift"], flags].concat();
+        let (built, text) = tessera(root, &named);
+        let refused = "--backend cranelift requires a production CPU build without training";
+        assert!(!built && text.contains(refused), "{flags:?}: {text}");
+    }
+}
+
+#[test]
+fn a_setting_that_tessera_does_not_know_makes_the_manifest_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (more, message) in [
+        (
+            "[build]\nbackend = \"fast\"\n",
+            "unknown variant `fast`, expected one of `rust`, `cranelift`, `llvm`",
+        ),
+        ("[build]\n", "missing field `backend`"),
+        (
+            "[build]\nbackend = \"rust\"\nlinker = \"mold\"\n",
+            "unknown field `linker`",
+        ),
+    ] {
+        package(&root.join("p"), "p", more, PROGRAM);
+        for args in [
+            &["build", "p", "-o", "app"][..],
+            &["build", "p", "-o", "app", "--backend", "cranelift"],
+            &["type", "p"],
+        ] {
+            let (ok, text) = tessera(root, args);
+            assert!(!ok && text.contains(message), "{args:?}: {text}");
+            assert!(text.contains("tessera.toml"), "{args:?}: {text}");
+        }
+        assert!(!root.join("app").exists());
+    }
+}
