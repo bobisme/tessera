@@ -22,7 +22,7 @@ Add instructions like these to your agent's system prompt or `AGENTS.md`:
 - Run `tessera fmt FILE` before finishing (it also adds missing unambiguous `std.*` imports).
 ```
 
-`run`, `check`, and `build` report up to 20 independent errors in a single pass—matching the diagnostics in `tessera lsp`. With `--json`, the primary error is in `message`, remaining errors in `others`, and closing hints in `notes`.
+`run`, `check`, and `build` report up to 20 independent errors in a single pass—matching the diagnostics in `tessera lsp`. `check` also reports unknown names and malformed statements in `test`, `property`, and `bench` blocks, and an unknown module prefix (such as `option.mapSome`) names the missing `use std.option as option` import (which `tessera fmt` adds automatically when the name is unused elsewhere). With `--json`, the primary error is in `message`, remaining errors in `others`, and closing hints in `notes`.
 
 ## Stateful JSON-RPC sessions
 

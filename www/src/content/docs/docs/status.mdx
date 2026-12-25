@@ -13,7 +13,7 @@ Tessera is a research prototype. Syntax, CLI flags, and file formats may change 
 | Contracts, synthesis, and behavioral diffs | Integer-list pipelines: selections, rankings, and numeric reports | Strings, nominal variants, file I/O |
 | Lean proofs | The same integer-list fragment, over a mathematical graph model | The interpreter, Lean translator, and native compilers |
 | Model checking | State machines with finite event domains | Events carrying unbounded data |
-| Native CPU builds | Numeric reports, shaped arrays, `Bytes`/SHA-256/random keys, joins, recursive types, and selected applications (plus monotonic clock, sleep, and task deadlines in packaged builds) | Full language parity; `task.bracket`, `task.serve`, and `task.requestStop()` in packaged `--native-tasks` builds |
+| Native CPU builds | Numeric reports, shaped arrays, TCP/HTTP server, cooperative socket waits, `task.bracket` + signals (without open files), `std.schema` codecs, composite keys, recursive types as values/keys, `Bytes`/SHA-256/random keys, monotonic clock/sleep/deadlines, and selected applications (launchers embedded in `tessera`) | Full language parity; `task.serve` and `task.requestStop()` in packaged builds |
 | GPU builds | Numeric array graphs on NVIDIA GPUs | General-purpose code and non-NVIDIA targets |
 | Durable workflows | Timer persistence on Linux | Most other effect types |
 

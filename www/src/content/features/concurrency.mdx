@@ -4,8 +4,8 @@ summary: "Scoped tasks with deterministic output order, explicit cancellation po
 group: "run"
 order: 3
 limits:
-  - "Deadlines do not preempt tight CPU loops or blocking file and socket syscalls."
-  - "Full concurrency runs in the interpreter and stock Rust builds. Packaged `--native-tasks` builds support monotonic clock, durations, sleep, and task deadlines, but refuse `task.bracket`, `task.serve`, and `task.requestStop()`."
+  - "Deadlines do not preempt tight CPU loops, `connect`, name lookups, or blocking file syscalls."
+  - "Packaged native builds run tasks, socket waits, and `task.bracket` (unless the body or release uses an open file), with mode selection built into `tessera`. `task.serve` and `task.requestStop()` remain interpreter and stock Rust only."
 docs:
   - { label: "Run pure callbacks in parallel", href: "/docs/reference/guide/run-pure-callbacks-in-parallel/" }
   - { label: "Task pairs, concurrent maps and deadlines", href: "/docs/reference/guide/inspect-possible-effects/#run-a-task-pair-or-bounded-concurrent-map" }
@@ -22,7 +22,7 @@ Child tasks cannot outlive their parent scope. Results always return in input or
 
 ## Explicit cancellation boundaries
 
-A task can only be cancelled before it starts or at an explicit suspension point (sleep, blocked channel receive, or join). Straight-line code between suspension points runs atomically with respect to cancellation.
+A task can only be cancelled before it starts or at an explicit suspension point (sleep, blocked channel receive, join, or socket wait). Other tasks continue running while one waits on `accept`, `read`, `write`, `receive`, `respond`, or an HTTP `get` exchange. Straight-line code between suspension points runs atomically with respect to cancellation.
 
 Here, `perBox` divides by zero while order 7 is suspended before sending its email:
 

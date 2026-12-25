@@ -16,7 +16,7 @@ Records, tuples, nominal variants, and exhaustive `match` expressions model stru
 
 ## Explicit numeric types and local annotations
 
-Alongside `Int` (checked 64-bit) and `F32`, Tessera provides fixed-width `I64`, checked byte `U8` (0..255, replacing `Byte` and `UInt8`), and `F64` (replacing `Real`). Operations do not silently mix numeric widths—literals and lengths adapt where they always fit, and other conversions require `toInt`, `toI64`, `toU8`, or `toF64`:
+Alongside `Int` (checked 64-bit today, reserved for arbitrary precision) and `F32`, Tessera provides fixed-width `I64`, checked byte `U8` (0..255, replacing `Byte` and `UInt8`), and `F64` (replacing `Real`). Operations do not silently mix numeric widths—literals and lengths adapt where they always fit (and length-only arithmetic adapts between `I64` and `Int`), while other conversions require `toInt`, `toI64`, `toU8`, or `toF64`:
 
 ```tessera
 digit(b) : U8 → Int ← toInt(b) - 48
@@ -31,7 +31,7 @@ Local bindings, lambda parameters, and local functions can also carry type annot
 
 ## Catching unhandled cases
 
-Omit any reachable branch and the checker rejects the program with a concrete missing pattern:
+Omit any reachable branch and the checker rejects the program with a concrete missing pattern. Because `Int` has no maximum value, matching on an `Int` requires a catch-all arm such as `_` (even if every 64-bit value is listed); `I64`, `U8`, and bounded ranges like `Int[0..9]` can be matched exhaustively by value:
 
 <Example id="variants-missing" />
 

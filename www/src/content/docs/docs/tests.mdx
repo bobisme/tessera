@@ -51,7 +51,7 @@ FAIL src/lib::property "quoting round-trips"
   1 draws; 1 valid; 0 rejected
 ```
 
-Pass `--seed N` to replay a failing draw deterministically.
+Pass `--seed N` to replay a failing draw deterministically. When filtering inputs, `requires CONDITION` must be the first line of the property—`if` and `match` cannot wrap `assert`.
 
 ## Examples from a file
 
@@ -61,7 +61,7 @@ Pass `--seed N` to replay a failing draw deterministically.
 [{"name": "one room", "input": "hall 3\n", "output": "hall     3"}]
 ```
 
-A `property` over the same input types then runs on 1,000 inputs made by varying the examples: lines, words and numbers change, so most inputs still look like the format that the tool reads. A failure shows the reduced input and what the function returns for it.
+A `property` over the same input types then runs on 1,000 inputs made by varying the examples: lines, words, and numbers change—while numbers, times (`08:05`), and dates (`2024-03-04`) that grow across lines stay monotonic in three quarters of draws—so most inputs still match the format the tool reads. A failure shows the reduced input and what the function returns for it, and the report lists uncovered `if`/`match` branches. Use `--seed N` and `--inputs N` to control the run (default cap: 10 seconds when `--inputs` is omitted).
 
 See [Compare with given examples](/docs/reference/guide/run-native-tests/#compare-with-given-examples).
 

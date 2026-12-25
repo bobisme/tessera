@@ -39,7 +39,7 @@ main(xs: Seq Int, limit: Int) → Int ←
   best → getOr(0)
 ```
 
-Built-in numeric types are `Int` (checked 64-bit), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`.
+Built-in numeric types are `Int` (checked 64-bit today, reserved for arbitrary precision), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`. Arithmetic purely on `length` values adapts between `I64` and `Int` based on context.
 
 ## Pipelines and function calls
 
@@ -121,7 +121,7 @@ See [Operations](/docs/primitives/) for every primitive's type, glyph, and failu
 
 <Example id="variants" />
 
-Every `match` expression must be exhaustive.
+Every `match` expression must be exhaustive. Matching on an `Int` always requires a catch-all arm such as `_`; `I64`, `U8`, and bounded ranges like `Int[0..9]` do not.
 
 Prefix a public type with `opaque` to keep its constructors private to the defining module. External modules can pass values around, but cannot construct or pattern-match them:
 
