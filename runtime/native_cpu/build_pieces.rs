@@ -222,6 +222,11 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         "tasks",
         &["nc_task_give_v1", "nc_task_take_v1", "nc_task_rights_v1"],
     ),
+    ("sockets", &["nc_net_read_v1", "nc_net_write_v1"]),
+    (
+        "HTTP serving",
+        &["nc_http_receive_v1", "nc_http_respond_v1"],
+    ),
 ];
 
 /// Groups as bits.

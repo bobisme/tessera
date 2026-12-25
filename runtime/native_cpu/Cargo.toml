@@ -19,9 +19,11 @@ blake3 = { version = "=1.8.9", default-features = false, features = ["pure"] }
 sha2 = { version = "=0.10.9", default-features = false }
 libc = { version = "=0.2.191", default-features = false, optional = true }
 corosensei = { version = "=0.3.4", default-features = false, optional = true }
+ureq-proto = { version = "=0.7.2", optional = true }
 
 [features]
 ordered-provider = ["dep:libc", "dep:corosensei"]
+ordered-network = ["ordered-provider", "dep:ureq-proto"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tessera_launcher_test_allocations)'] }

@@ -190,15 +190,13 @@ impl Lowering<'_> {
                 let [status, payload] =
                     call(builder, block, Op::Call(control, args), failure, metadata)?;
                 if matches!(shape, Shape::Tagged(_)) {
-                    result(
-                        builder,
-                        *block,
-                        shape,
-                        status,
-                        vec![payload],
-                        payload,
-                        metadata,
-                    )
+                    let ok = shape.alternative(&Case::Sum(SumCase::Ok)).1;
+                    let ok = if ok.width() == 0 {
+                        vec![]
+                    } else {
+                        vec![payload]
+                    };
+                    result(builder, *block, shape, status, ok, payload, metadata)
                 } else {
                     Ok(word(payload))
                 }

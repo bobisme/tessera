@@ -47,6 +47,9 @@ def provider_grants(row):
         # A refused build never launches, so it grants and reports nothing.
         return "run_args" not in row and "host_effects" not in row
     args, effects = row.get("run_args", []), row.get("host_effects", ["io.stdout"])
+    if any(name.startswith("net.") for name in effects):
+        # `tessera run` cannot bind a transport; tests/native_network.rs does.
+        return not args and row["expected"] == "missing_provider"
     if args[:1] != ["--stdout"]:
         return False
     if effects == ["io.stdout"]:
@@ -345,7 +348,9 @@ def build_backend(tessera, row, source, backend, destination, package):
                   and artifact_inventory.get("target") == "cpu"
                   and artifact_inventory.get("artifact") == str(destination))
     if identified and backend in PACKAGED:
-        launcher = "native-provider-v1" if provider or tasks else "native-launcher-v1"
+        sockets = any(name.startswith("net.") for name in row.get("host_effects", []))
+        launcher = ("native-network-v1" if sockets else
+                    "native-provider-v1" if provider or tasks else "native-launcher-v1")
         identified = (artifact_inventory.get("backend") == backend
                       and artifact_inventory.get("launcher") == launcher
                       and artifact_inventory.get("runtime_components") == ["cpu-core-v1"])

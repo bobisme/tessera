@@ -3,6 +3,8 @@
 //! waits, and by 3 ns with each reading of the wall clock, which stands for work.
 #[path = "fake_clock.rs"]
 mod fake_clock;
+#[path = "network_launcher.rs"]
+mod network_launcher;
 #[path = "packaged.rs"]
 mod packaged;
 
@@ -168,6 +170,13 @@ fn random_programs_wait_in_the_same_order() {
 #[test]
 fn random_programs_stop_at_the_same_deadlines() {
     compare_random_programs(true);
+}
+
+/// And on the launcher of programs with sockets.
+#[test]
+fn the_network_launcher_stops_at_the_same_deadlines() {
+    let variable = packaged::distribution::TEST_LAUNCHER;
+    network_launcher::again(&["shipped::random_programs_stop"], variable);
 }
 
 fn compare_random_programs(timed: bool) {

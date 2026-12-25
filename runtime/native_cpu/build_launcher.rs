@@ -46,6 +46,8 @@ pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_chunks_v1,-u,nc_effect_counts_v1,-u,nc_effect_own_text_v1,-u,nc_effect_decode_v1,-u,nc_effect_error_text_v1,-u,nc_effect_show_v1",
     "-Wl,-u,nc_task_give_v1,-u,nc_task_take_v1,-u,nc_task_rights_v1",
 ];
+pub(crate) const NETWORK_ROOTS: &[&str] =
+    &["-Wl,-u,nc_net_read_v1,-u,nc_net_write_v1,-u,nc_http_receive_v1,-u,nc_http_respond_v1"];
 
 pub(crate) fn cargo() -> std::ffi::OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
@@ -57,14 +59,11 @@ pub(crate) fn shared() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-launcher")
 }
 
-pub(crate) fn archive(source: &Path, target_dir: &Path) -> (Command, PathBuf) {
-    archive_with_provider(source, target_dir, false)
-}
-
-pub(crate) fn archive_with_provider(
+/// The command that builds one variant of the launcher, and what it writes.
+pub(crate) fn archive(
     source: &Path,
     target_dir: &Path,
-    provider: bool,
+    feature: Option<&str>,
 ) -> (Command, PathBuf) {
     let mut command = Command::new(cargo());
     command
@@ -73,8 +72,8 @@ pub(crate) fn archive_with_provider(
         .arg(source.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(target_dir);
-    if provider {
-        command.args(["--features", "ordered-provider"]);
+    if let Some(feature) = feature {
+        command.args(["--features", feature]);
     }
     command
         .arg("--")

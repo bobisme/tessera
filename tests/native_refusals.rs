@@ -40,7 +40,19 @@ const RUST: &[(&str, &[&str], &str, &str)] = &[
         include_str!("fixtures/network/get.tes"),
         &["--native-effects"],
         "7",
-        "network operations ('get')",
+        "HTTP requests to a server ('get')",
+    ),
+    (
+        "use std.net (resolve)\nmain(host) : String → Result (Seq String) IOError ← resolve(host, 80)\n",
+        &["--native-effects"],
+        "2",
+        "looking up host names ('resolve')",
+    ),
+    (
+        "use std.net (listen)\nuse std.task (both)\n\nopen(at, unit) : String × Unit → Bool ←\n  match listen(at)\n    Ok(_) → true\n    Err(_) → false\n\nmain(at) : String → (Bool, Int) ← both(open(at), unit ↦ 1, [\"net.listen\"])\n",
+        &["--native-effects"],
+        "5",
+        "sockets in a program that opens a task scope or group yet (bn-3sz2x)",
     ),
     (
         "\nmain(n) : Int → Transition Int Int ← if n > 0 then Continue(n) else Stop(n)\n",

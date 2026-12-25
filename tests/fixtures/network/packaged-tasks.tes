@@ -1,0 +1,108 @@
+# Sockets with tasks, for tests/native_network.rs. Packaged builds refuse this
+# program until their tasks can wait for sockets (bn-3sz2x).
+use std.net (accept, close, connect, listen, read, write)
+use std.http as http
+use std.io (printOrFail as print)
+use std.task as task
+use std.time (after, milliseconds, monotonicNow, sleep)
+
+call(peer, limit) : String × Int → Result Bytes IOError ←
+  socket ← connect(peer)?
+  _ ← write(socket, encodeUtf8("ping"))?
+  answer ← read(socket, limit)?
+  _ ← close(socket)?
+  Ok(answer)
+
+said(result) ←
+  match result
+    Ok(_) → Ok(())
+    Err(error) → Err(error)
+
+# A child and a scope leave their listeners open. Both close at the end.
+ends(at) : String → Seq String ←
+  inner ← task.scope(unit ↦ inside(at))
+  [inner, f"{said(listen(at))}"]
+inside(at) : String → String ←
+  child ← task.join(task.spawn(unit ↦ said(listen(at)), ["net.listen", "net.stream"]))
+  own ← said(listen(at))
+  taken ← task.join(task.spawn(unit ↦ said(listen(at)), ["net.listen", "net.stream"]))
+  f"{child} {own} {taken}"
+
+# A child that sleeps has an address. Cancelling the child frees it at once, while
+# the scope goes on.
+cancelled(at) : String → Seq String ← task.scope(unit ↦ leaving(at))
+leaving(at) : String → Seq String ←
+  child ← task.spawn(unit ↦ parked(at), ["net.listen", "net.stream", "io.stdout", "time.timer"])
+  _ ← sleep(milliseconds(50))
+  before ← said(listen(at))
+  _ ← task.cancel(child)
+  [f"{before}", f"{said(listen(at))}"]
+parked(at) : String → Result Unit IOError ←
+  listener ← listen(at)?
+  _ ← print("parked")
+  _ ← sleep(milliseconds(10_000))
+  close(listener)
+
+# A deadline around a wait for a connection, a request or bytes.
+waits(at, ms) : String × Int → Seq String ←
+  a ← task.scope(unit ↦ timed(at, ms))
+  [a, f"{said(listen(at))}"]
+timed(at, ms) : String × Int → String ←
+  child ← task.spawn(unit ↦ serving(at), ["net.listen", "net.stream", "io.stdout"])
+  ended ← task.joinUntil(child, after(monotonicNow(), milliseconds(ms)))
+  f"{ended} {said(listen(at))}"
+serving(at) : String → Result Unit IOError ←
+  listener ← listen(at)?
+  _ ← print("waiting")
+  connection ← accept(listener)?
+  _ ← print("accepted")
+  request ← http.receive(connection, 64)?
+  _ ← print("received")
+  Ok(())
+
+# The same, where a group of two, a map and an inner scope have the deadline.
+groups(at, ms) : String × Int → Seq String ←
+  rights ← ["net.listen", "net.stream", "io.stdout"]
+  soon ← unit ↦ after(monotonicNow(), milliseconds(ms))
+  a ← task.bothUntil(unit ↦ serving(at), unit ↦ 1, rights, soon(()))
+  b ← task.mapConcurrentUntil(1, serving, [at], rights, soon(()))
+  c ← task.scope(unit ↦ nested(at, ms))
+  [f"{a = None()}", f"{b = None()}", c, f"{said(listen(at))}"]
+nested(at, ms) : String × Int → String ←
+  child ← task.spawn(unit ↦ task.scope(unit ↦ deeper(at)), ["net.listen", "net.stream", "io.stdout"])
+  f"{task.joinUntil(child, after(monotonicNow(), milliseconds(ms))).timedOut}"
+deeper(at) : String → Int ←
+  child ← task.join(task.spawn(unit ↦ serving(at), ["net.listen", "net.stream", "io.stdout"]))
+  length(f"{child}")
+
+# A group inside a task, where either deadline may be the earlier one. A sibling
+# of the task makes the owner drive the group in turns.
+inner(at, outer, ms) : String × Int × Int → String ← task.scope(unit ↦ outside(at, outer, ms))
+outside(at, outer, ms) : String × Int × Int → String ←
+  end ← after(monotonicNow(), milliseconds(outer))
+  rights ← ["net.listen", "net.stream", "io.stdout", "time.monotonic", "time.timer"]
+  beside ← task.spawn(unit ↦ sleep(milliseconds(1)), rights)
+  child ← task.spawn(unit ↦ grouped(at, ms, rights), rights)
+  ended ← task.joinUntil(child, end)
+  f"{ended} {task.join(beside)} {said(listen(at))}"
+grouped(at, ms, rights) : String × Int × Seq String → String ←
+  both ← task.bothUntil(unit ↦ serving(at), unit ↦ sleep(milliseconds(2)), rights, after(monotonicNow(), milliseconds(ms)))
+  _ ← print("group ended")
+  f"{both = None()} {said(listen(at))}"
+
+# A child without a right. The operation returns its error.
+denied(at, peer) : String × String → Seq String ← task.scope(unit ↦ children(at, peer))
+children(at, peer) : String × String → Seq String ←
+  a ← task.join(task.spawn(unit ↦ f"{said(listen(at))}", ["net.stream", "net.connect"]))
+  b ← task.join(task.spawn(unit ↦ f"{said(connect(peer))}", ["net.listen", "net.stream"]))
+  c ← task.join(task.spawn(unit ↦ f"{call(peer, 4)}", ["net.connect"]))
+  [f"{a}", f"{b}", f"{c}"]
+
+main(step, at, peer, n) : String × String × String × Int → String ←
+  if step = "ends" then f"{ends(at)}"
+  else if step = "cancelled" then f"{cancelled(at)}"
+  else if step = "waits" then f"{waits(at, n)}"
+  else if step = "groups" then f"{groups(at, n)}"
+  else if step = "inner" then inner(at, n, 700 - n)
+  else if step = "denied" then f"{denied(at, peer)}"
+  else "no such step"

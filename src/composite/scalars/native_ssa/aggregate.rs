@@ -203,6 +203,8 @@ impl Shape {
             Kind::IoError if values => Self::Empty,
             // Numbers that only the scheduler resolves.
             Kind::Task(_) | Kind::Sender(_) | Kind::Receiver(_) if host => Self::Leaf(Type::I64),
+            // A number that only the table of sockets resolves.
+            Kind::NetHandle if host => Self::Leaf(Type::I64),
             Kind::Tuple(fields) => {
                 Self::Product(fields.iter().map(child).collect::<Result<_, _>>()?)
             }

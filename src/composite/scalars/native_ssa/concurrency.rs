@@ -10,7 +10,7 @@ use super::{
     *,
 };
 use crate::FailureClass;
-use crate::modules::{ChannelOp, TaskOp};
+use crate::modules::{ChannelOp, HostOp, NetworkOp, TaskOp};
 
 /// The phases of the control helper for `scope`.
 pub(super) const OPEN: u64 = 0;
@@ -167,6 +167,13 @@ pub(super) enum Operation<'a> {
         width: usize,
         collect: Collect,
     },
+    /// `http.receive`: its result crosses from the provider as a message does.
+    Request {
+        receive: FunctionId,
+        limit: usize,
+        message: Message,
+        failure: SiteId,
+    },
     /// An operation on one word, or on none for `yield`.
     Word {
         control: FunctionId,
@@ -223,7 +230,11 @@ pub(super) fn operation<'a>(
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Result<Operation<'a>, &'static str>>, ExecutionFailure> {
-    let (ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)) = step.op else {
+    let (ScalarOp::Task(..)
+    | ScalarOp::TaskGroup(_)
+    | ScalarOp::Channel(..)
+    | ScalarOp::Host(HostOp::Network(NetworkOp::Receive), _)) = step.op
+    else {
         return Ok(None);
     };
     let failure = module.add_origin(origin.clone());
@@ -421,6 +432,17 @@ pub(super) fn operation<'a>(
                     message,
                     failure,
                 }
+            }
+        }
+        ScalarOp::Host(HostOp::Network(_), [Some(limit), _]) => {
+            let Kind::Result(request, _) = &plan.slots[index + 1] else {
+                unreachable!("typed network operation")
+            };
+            Operation::Request {
+                receive: Helper::HttpReceive.declare(module, contracts)?,
+                limit: *limit,
+                message: admitted!(message(std::slice::from_ref(request), module)?),
+                failure,
             }
         }
         op => Operation::Word {

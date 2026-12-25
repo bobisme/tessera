@@ -2127,20 +2127,20 @@ impl Block {
     }
 
     /// Copy `rows` into one block with an exact arena.
-    pub(super) fn collect<'a>(
+    pub(super) fn collect<'a, const N: usize>(
         schema: u64,
         count: usize,
-        rows: impl Iterator<Item = Row<'a>> + Clone,
+        rows: impl Iterator<Item = [Cell<'a>; N]> + Clone,
     ) -> Option<Self> {
-        let bytes = rows
-            .clone()
-            .try_fold(0usize, |n, [a, b]| n.checked_add(a.bytes() + b.bytes()))?;
+        let bytes = rows.clone().try_fold(0usize, |n, row| {
+            n.checked_add(row.iter().map(|cell| cell.bytes()).sum())
+        })?;
         let mut block = Self::with_room(schema, count, count, bytes)?;
         if count == 0 {
             return Some(block);
         }
         let width = row_width(schema);
-        let lanes = [0, 1].map(|index| lane(schema, index));
+        let lanes: [_; N] = std::array::from_fn(|index| lane(schema, index));
         let cells = block.cells();
         let stored = block.write(|arena| {
             rows.enumerate().all(|(at, row)| {

@@ -416,7 +416,12 @@ fn each_function_comes_with_what_it_needs() {
     let pair = Path::new(ROOT).join("tests/fixtures/tasks/concurrent-pair.tes");
     let source = package.source("fallible.tes", FALLIBLE);
     let mut tried = BTreeSet::new();
-    for (source, flags) in [(&source, &[][..]), (&pair, &["--native-tasks"])] {
+    let serve = Path::new(ROOT).join("tests/fixtures/network/serve.tes");
+    for (source, flags) in [
+        (&source, &[][..]),
+        (&pair, &["--native-tasks"]),
+        (&serve, &["--native-effects"]),
+    ] {
         let captured = package.capture(source, flags, "system", "cranelift");
         let image = package.image(&captured.launcher);
         let launcher = read(package.path("runtime").join(&captured.launcher));
@@ -429,7 +434,7 @@ fn each_function_comes_with_what_it_needs() {
         for (group, name) in (0..GROUPS.len()).flat_map(|g| GROUPS[g].1.iter().map(move |n| (g, n)))
         {
             let Some(needed) = reached(&launcher, name) else {
-                continue; // Only the other launcher has it.
+                continue; // Only another launcher has it.
             };
             let text = format!("extern int {name}(void); int extra(void) {{ return {name}(); }}");
             let extra = compile(&package, &text, &[]);

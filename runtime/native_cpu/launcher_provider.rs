@@ -6,8 +6,8 @@
 use super::bytes_v1;
 use super::effects_wire::{
     ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTED, COUNTS, Context, DECODE, ERROR_TEXT, GIVE,
-    OWN_TEXT, RIGHTS, SHOW, STEP, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TOO_MANY_KEYS, WORD_TOO_LONG,
-    returns_value,
+    HTTP_RECEIVE, OWN_TEXT, RIGHTS, SHOW, STEP, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TOO_MANY_KEYS,
+    WORD_TOO_LONG, returns_value,
 };
 use super::io_errors::{LIMIT, Words, full, place};
 use super::modules::{
@@ -43,13 +43,28 @@ mod monotonic_clock;
 mod tasks;
 #[path = "../../src/modules/wall_clock.rs"]
 mod wall_clock;
+use super::network::Sockets;
 use monotonic_clock::MonotonicClock;
+pub(crate) use tasks::Path as TaskPath;
 use tasks::{Runtime, Stop, Tasks};
 
 type Rejected = Rejection<'static>;
 
 unsafe extern "C" {
     fn signal(signal: c_int, handler: usize) -> usize;
+}
+
+/// Why a socket operation has no result.
+#[cfg_attr(not(feature = "ordered-network"), allow(dead_code))]
+pub(super) enum Refused {
+    Io(IoError),
+    Invalid,
+}
+
+impl From<IoError> for Refused {
+    fn from(error: IoError) -> Self {
+        Self::Io(error)
+    }
 }
 
 /// Authority named on the command line. Nothing is bound by default.
@@ -62,6 +77,8 @@ pub(super) struct Grants<'a> {
     writes: BTreeSet<&'a OsStr>,
     /// The words after `--`, once `--args` grants them.
     pub(super) args: Option<Vec<&'a OsStr>>,
+    /// The flags that name sockets, as they are.
+    network: Vec<&'a [u8]>,
 }
 
 impl<'a> Grants<'a> {
@@ -74,13 +91,14 @@ impl<'a> Grants<'a> {
         (flags, words.collect())
     }
 
-    /// Remove the file flags, whose operands need not be Unicode.
+    /// Remove the flags for files and sockets. A file name need not be Unicode.
     pub(super) fn split(args: &[&'a CStr]) -> (Vec<&'a CStr>, Vec<&'a CStr>) {
         args.iter().partition(|arg| {
             let arg = arg.to_bytes();
             [&b"--fs-root="[..], b"--read=", b"--write="]
                 .iter()
                 .any(|flag| arg.starts_with(flag))
+                || Sockets::takes(arg)
         })
     }
 
@@ -121,6 +139,8 @@ impl<'a> Grants<'a> {
                         "duplicate write grant {name:?}"
                     )));
                 }
+            } else {
+                self.network.push(flag);
             }
         }
         if self.root.is_none() {
@@ -554,6 +574,7 @@ pub(super) struct Invocation {
     failure: Option<(usize, Stop)>,
     context: Context,
     tasks: Tasks,
+    network: Option<Sockets>,
     /// Whether failures are reported as JSON.
     json: bool,
     /// The entry's failure sites, while it runs.
@@ -590,8 +611,11 @@ impl Invocation {
         } else {
             root
         };
+        let network = Sockets::open(&grants.network, metadata.network)?;
+        let connected = network.as_ref().is_some_and(Sockets::bound);
         let bound = grants.flags
             | if root.is_some() { wire::FILES } else { 0 }
+            | if connected { wire::NETWORK } else { 0 }
             | if grants.args.is_some() { wire::ARGS } else { 0 };
         let (message, json) = metadata.preflight[wire::launch(metadata.needed, bound)];
         if !json.is_empty() {
@@ -626,6 +650,7 @@ impl Invocation {
                 dispatch,
             },
             tasks: Tasks::default(),
+            network,
             json: options.json,
             diagnostics: std::ptr::null(),
         }))
@@ -849,6 +874,12 @@ impl Invocation {
             Ok(Success::Value([address, len])) => [0, 0, address, len],
             Ok(Success::Both((word, [address, len]))) => [0, word, address, len],
             Err(Exit::Modeled(failure)) => match self.errors.word(failure, &self.metadata.sites) {
+                // Generated code reads the lanes of the row before it knows
+                // that they are inert. The layout follows three words.
+                Ok(word) if Sockets::EXIST && transport == HTTP_RECEIVE => {
+                    let [address, len] = zeroed_row(unsafe { row_schema(args.add(3)) });
+                    [1, word, address, len]
+                }
                 Ok(word) => [1, word, 0, 0],
                 Err(report) => self.stop(index, Stop::Failed(report)),
             },
@@ -871,6 +902,7 @@ impl Invocation {
             values,
             live,
             tasks,
+            network,
             ..
         } = self;
         let packages = &metadata.packages;
@@ -1097,12 +1129,20 @@ impl Invocation {
                     Counts::WordTooLong => (WORD_TOO_LONG, [0; 2]),
                 }))
             }
+            (op, _) if Sockets::EXIST && op.uses_socket() => {
+                let network = network.as_mut().ok_or_else(invalid)?;
+                let result = unsafe { network.call(op, transport, args) };
+                result.map_err(|refused| match refused {
+                    Refused::Io(error) => host_error(error),
+                    Refused::Invalid => invalid(),
+                })
+            }
             _ => Err(invalid()),
         }
     }
 }
 
-enum Success {
+pub(super) enum Success {
     /// Nothing, a number or a handle.
     Word(u64),
     /// The words of an owner, or of a view of the argument.
@@ -1214,11 +1254,30 @@ fn invalid() -> Exit {
     Exit::Abort(Report::protocol())
 }
 
-unsafe fn read_text<'a>(words: *const u64) -> Option<&'a str> {
+/// The schema of a row: a descriptor and an entry in it. A small schema has no
+/// descriptor.
+pub(super) unsafe fn row_schema(words: *const u64) -> u64 {
+    let [descriptor, bytes, entry] = unsafe { words.cast::<[u64; 3]>().read() };
+    if bytes == 0 {
+        entry
+    } else {
+        descriptor + entry
+    }
+}
+
+/// An owner of one zero row, which reads as inert lanes.
+fn zeroed_row(schema: u64) -> [u64; 2] {
+    // The interpreter's allocations also end the process.
+    let row = Block::allocate(schema, 1)
+        .unwrap_or_else(|| std::alloc::handle_alloc_error(std::alloc::Layout::new::<u64>()));
+    ManuallyDrop::new(row).handle()
+}
+
+pub(super) unsafe fn read_text<'a>(words: *const u64) -> Option<&'a str> {
     std::str::from_utf8(unsafe { read_bytes(words) }?).ok()
 }
 
-unsafe fn read_bytes<'a>(words: *const u64) -> Option<&'a [u8]> {
+pub(super) unsafe fn read_bytes<'a>(words: *const u64) -> Option<&'a [u8]> {
     let [address, len] = unsafe { words.cast::<[u64; 2]>().read() };
     if len == 0 {
         return Some(&[]);
@@ -1260,13 +1319,7 @@ unsafe fn task_call(state: *mut Invocation, op: Op, transport: u64, args: *const
             }
         }
         TAKE => {
-            let [word, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 4]>().read() };
-            // A small schema has no descriptor.
-            let schema = if bytes == 0 {
-                entry
-            } else {
-                descriptor + entry
-            };
+            let (word, schema) = unsafe { (args.read(), row_schema(args.add(1))) };
             runtime.take(op, site, word, schema).map(Success::Both)
         }
         _ => Err(Stop::Failed(Report::protocol())),

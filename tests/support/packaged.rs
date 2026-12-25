@@ -11,7 +11,7 @@ use std::{
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -19,13 +19,21 @@ const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
 const HEAP_CHECK: &str = "/usr/lib/libc_malloc_debug.so";
 
 pub fn call(command: &mut Command, input: &str) -> Output {
-    let mut child = command
+    finish(start(command), input)
+}
+
+/// This returns when the program runs, which then has no open file of ours.
+pub fn start(command: &mut Command) -> Child {
+    command
         .env("CUDA_VISIBLE_DEVICES", "")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .unwrap();
+        .unwrap()
+}
+
+pub fn finish(mut child: Child, input: &str) -> Output {
     if let Err(error) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
         assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{error}");
     }

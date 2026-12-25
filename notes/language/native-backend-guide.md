@@ -228,7 +228,8 @@ lists the required host effects. The CLI conformance test also runs the
 fixture's `bindings`, `arguments`, and `pipeline` entries. File reads need
 `--fs-root=DIR` and `--read=NAME`, `replaceFileAtomic` needs `--write=NAME`,
 and command-line arguments need
-`--args -- WORD...`, as with `tessera run`. See the
+`--args -- WORD...`, as with `tessera run`. Sockets need `--network` and a
+`--net-listen` or `--net-connect` for each address, as in a stock program. See the
 [provider profile](../../runtime/native_cpu/launcher-v1.md#ordered-streams-file-reads-and-arguments)
 for other admitted operations and explicit refusals.
 
@@ -249,7 +250,7 @@ When a native build refuses a program, the message has the line, the reason and,
 if the Rust backend can translate the program, the command for it:
 
 ```text
-app.tes:7: native builds do not support network operations ('get'). To build with Rust instead, which needs rustc: tessera build app.tes -o app --backend rust
+app.tes:7: native builds do not support HTTP requests to a server ('get'). To build with Rust instead, which needs rustc: tessera build app.tes -o app --backend rust
 ```
 
 Omitting `--backend` also selects Rust. Do not pass native-only runtime or SSA

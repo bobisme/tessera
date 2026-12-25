@@ -36,6 +36,15 @@ pub(crate) const COUNTS: u64 = 14;
 /// A row that holds a value, and its layout in; two status words and an owner
 /// of its text out.
 pub(crate) const SHOW: u64 = 15;
+/// A socket and a limit in; two status words and an owner of bytes out.
+pub(crate) const NET_READ: u64 = 16;
+/// A socket and bytes in.
+pub(crate) const NET_WRITE: u64 = 17;
+/// The address of the operation, a connection, a limit and a row schema in; two
+/// status words and an owner of one row out.
+pub(crate) const HTTP_RECEIVE: u64 = 18;
+/// The address of the operation, a pending reply, a status and bytes in.
+pub(crate) const HTTP_RESPOND: u64 = 19;
 /// The second word of [`COUNTS`].
 pub(crate) const COUNTED: u64 = 0;
 pub(crate) const TOO_MANY_KEYS: u64 = 1;
@@ -46,9 +55,11 @@ pub(crate) const WORD_TOO_LONG: u64 = 2;
 /// is: generated code relies on them, and no verifier can see the host.
 pub(crate) fn returns_value(transport: u64) -> bool {
     match transport {
-        TEXT | TWO_TEXTS | CONTROL | TEXT_WORD | TEXT_BYTES | RIGHTS => false,
+        TEXT | TWO_TEXTS | CONTROL | TEXT_WORD | TEXT_BYTES | RIGHTS | NET_WRITE | HTTP_RESPOND => {
+            false
+        }
         BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE | CHUNKS | OWN_TEXT | COUNTS
-        | SHOW => true,
+        | SHOW | NET_READ | HTTP_RECEIVE => true,
         _ => unreachable!("undeclared effect transport {transport}"),
     }
 }

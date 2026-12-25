@@ -310,6 +310,12 @@ impl Launcher {
         self.provider.is_some()
     }
 
+    pub(crate) fn uses_network(&self) -> bool {
+        self.host_effects()
+            .iter()
+            .any(|name| name.starts_with("net."))
+    }
+
     pub(crate) fn with_tasks(self, tasks: Option<Vec<usize>>) -> Self {
         Self { tasks, ..self }
     }

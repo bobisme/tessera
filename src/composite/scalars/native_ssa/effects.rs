@@ -4,7 +4,7 @@ use super::{
     super::{HostOp, streams::StreamOp},
     *,
 };
-use crate::modules::{DEFAULT_READ_LIMIT, EffectBindings, OrderedPlan, ProcessOp};
+use crate::modules::{DEFAULT_READ_LIMIT, EffectBindings, NetworkOp, OrderedPlan, ProcessOp};
 use crate::native_ssa::{Effect, Verified, storage::StorageVerified};
 
 #[path = "../../../../runtime/native_cpu/bytes_layout.rs"]
@@ -25,7 +25,7 @@ mod tests;
 pub(crate) use runtime::Invocation;
 
 /// The slots a transport passes after the context and the site.
-type Arguments = [Option<usize>; 2];
+type Arguments = [Option<usize>; 3];
 
 #[derive(Clone, Copy)]
 pub(super) enum Action {
@@ -111,10 +111,14 @@ pub(super) enum Helper {
     /// Take the result of a task, or a message.
     Take,
     Rights,
+    NetRead,
+    NetWrite,
+    HttpReceive,
+    HttpRespond,
 }
 
 impl Helper {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 20] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -131,6 +135,10 @@ impl Helper {
         Self::Give,
         Self::Take,
         Self::Rights,
+        Self::NetRead,
+        Self::NetWrite,
+        Self::HttpReceive,
+        Self::HttpRespond,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -189,6 +197,18 @@ impl Helper {
                 Some((Type::ROWS, rows::OWNED)),
             ),
             Self::Rights => ("nc_task_rights_v1", &[Type::ROWS], None),
+            Self::NetRead => (
+                "nc_net_read_v1",
+                &[WORD; 2],
+                Some((Type::BYTES, crate::native_ssa::bytes::OWNED)),
+            ),
+            Self::NetWrite => ("nc_net_write_v1", &[WORD, Type::BYTES], None),
+            Self::HttpReceive => (
+                "nc_http_receive_v1",
+                &[WORD, WORD, Type::TEXT, WORD],
+                Some((Type::ROWS, rows::OWNED)),
+            ),
+            Self::HttpRespond => ("nc_http_respond_v1", &[WORD, WORD, Type::BYTES], None),
         };
         // Every call starts with the invocation context and the step.
         let params: Vec<_> = [WORD, WORD].iter().chain(params).copied().collect();
@@ -300,7 +320,7 @@ impl<'a> EffectPlan<'a> {
                     contracts: &mut Contracts| {
             Ok::<_, ExecutionFailure>(Action::Host {
                 function: helper.declare(module, contracts)?,
-                args: [Some(step.src), second],
+                args: [Some(step.src), second, None],
                 modeled,
                 failure: site(module)?,
             })
@@ -328,7 +348,7 @@ impl<'a> EffectPlan<'a> {
                 [Some(limit), None],
             ) if text => Action::Acquire {
                 function: Helper::Bytes.declare(module, contracts)?,
-                args: [Some(step.src), Some(limit)],
+                args: [Some(step.src), Some(limit), None],
                 owner: Type::BYTES,
                 scoped: false,
                 implied: None,
@@ -341,7 +361,7 @@ impl<'a> EffectPlan<'a> {
             {
                 Action::Acquire {
                     function: Helper::OwnText.declare(module, contracts)?,
-                    args: [Some(step.src), limit],
+                    args: [Some(step.src), limit, None],
                     owner: Type::TEXT,
                     scoped: false,
                     implied: limit.is_none().then_some(DEFAULT_READ_LIMIT),
@@ -359,7 +379,7 @@ impl<'a> EffectPlan<'a> {
             ScalarOp::Host(HostOp::Process(ProcessOp::Args), _) if !self.metered => {
                 Action::Acquire {
                     function: Helper::Arguments.declare(module, contracts)?,
-                    args: [None; 2],
+                    args: [None; 3],
                     owner: Type::ROWS,
                     scoped: false,
                     implied: None,
@@ -387,6 +407,36 @@ impl<'a> EffectPlan<'a> {
                 word: matches!(op, TimeOp::Sleep | TimeOp::SleepUntil).then_some(step.src),
                 failure: site(module)?,
             },
+            // Only the packaged provider has sockets. `receive` returns a row,
+            // whose layout `concurrency::operation` knows.
+            ScalarOp::Host(HostOp::Network(op), args) if !self.metered => match (op, args) {
+                (NetworkOp::Connect | NetworkOp::Listen, _) => {
+                    host(Helper::Text, None, true, module, contracts)?
+                }
+                (NetworkOp::Accept | NetworkOp::Close, _) => Action::Control {
+                    control: Helper::Control.declare(module, contracts)?,
+                    failure: site(module)?,
+                },
+                (NetworkOp::Read, [Some(limit), _]) => Action::Acquire {
+                    function: Helper::NetRead.declare(module, contracts)?,
+                    args: [Some(step.src), Some(limit), None],
+                    owner: Type::BYTES,
+                    scoped: false,
+                    implied: None,
+                    modeled: true,
+                    failure: site(module)?,
+                },
+                (NetworkOp::Write, [Some(bytes), _]) => {
+                    host(Helper::NetWrite, Some(bytes), true, module, contracts)?
+                }
+                (NetworkOp::Respond, [Some(status), Some(body)]) => Action::Host {
+                    function: Helper::HttpRespond.declare(module, contracts)?,
+                    args: [Some(step.src), Some(status), Some(body)],
+                    modeled: true,
+                    failure: site(module)?,
+                },
+                _ => return Ok(None),
+            },
             ScalarOp::WithFile { .. } if text => Action::Open {
                 function: Helper::Text.declare(module, contracts)?,
                 control: Helper::Control.declare(module, contracts)?,
@@ -394,7 +444,7 @@ impl<'a> EffectPlan<'a> {
             },
             ScalarOp::ReadUpTo { .. } => Action::Acquire {
                 function: Helper::Bytes.declare(module, contracts)?,
-                args: [Some(step.src), None],
+                args: [Some(step.src), None, None],
                 owner: Type::BYTES,
                 scoped: true,
                 implied: None,
@@ -406,7 +456,7 @@ impl<'a> EffectPlan<'a> {
             }
             ScalarOp::Stream(StreamOp::Take(bound)) if file_stream(input) => Action::Acquire {
                 function: Helper::Chunks.declare(module, contracts)?,
-                args: [Some(step.src), Some(bound)],
+                args: [Some(step.src), Some(bound), None],
                 owner: Type::ROWS,
                 scoped: false,
                 implied: None,

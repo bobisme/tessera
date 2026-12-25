@@ -12,11 +12,14 @@ pub(crate) const FILES: u8 = 8;
 pub(crate) const WALL: u8 = 16;
 pub(crate) const MONOTONIC: u8 = 32;
 pub(crate) const TIMER: u8 = 64;
+/// A transport for sockets. The targets have limits of their own, which only
+/// the network launcher reads.
+pub(crate) const NETWORK: u8 = 128;
 /// One provider serves every clock, so a grant of one binds all of them. The
 /// others then fail when they are called, as they do in `tessera run`.
 pub(crate) const CLOCKS: u8 = WALL | MONOTONIC | TIMER;
 /// What a launch binds independently.
-const PROVIDERS: [u8; 5] = [STDOUT, STDERR, ARGS, FILES, CLOCKS];
+const PROVIDERS: [u8; 6] = [STDOUT, STDERR, ARGS, FILES, CLOCKS, NETWORK];
 
 fn providers(needed: u8) -> impl Iterator<Item = u8> {
     PROVIDERS.into_iter().filter(move |all| needed & all != 0)
@@ -46,8 +49,9 @@ pub(crate) fn launch(needed: u8, grants: u8) -> usize {
 /// is a Path. Package ceilings list the keys to write after the keys to read.
 /// The preflight table has a row for each set of providers that the program
 /// needs. If tasks can sleep, every step that waits carries the failures of the
-/// clock. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v9";
+/// clock. If the program uses sockets, the limits of each package end the
+/// payload. No earlier provider payload is decoded.
+pub(crate) const FEATURE: &str = "ordered-values-v10";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -72,6 +76,9 @@ pub(crate) enum IoError {
     BrokenPipe,
     InvalidText,
     DiskFull,
+    InvalidName,
+    Protocol,
+    TimedOut,
 }
 
 impl fmt::Display for IoError {
@@ -158,6 +165,14 @@ pub(crate) enum Op {
     DrainUntil,
     BothUntil,
     MapConcurrentUntil,
+    NetConnect,
+    NetListen,
+    NetAccept,
+    NetRead,
+    NetWrite,
+    NetClose,
+    HttpReceive,
+    HttpRespond,
 }
 
 /// The class of a static check of a task operation.
@@ -357,6 +372,14 @@ impl Op {
             DrainUntil,
             BothUntil,
             MapConcurrentUntil,
+            NetConnect,
+            NetListen,
+            NetAccept,
+            NetRead,
+            NetWrite,
+            NetClose,
+            HttpReceive,
+            HttpRespond,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -388,6 +411,20 @@ impl Op {
                 | Self::ReplaceFileAtomic
                 | Self::WallNow
                 | Self::MonotonicNow
+        )
+    }
+
+    pub(crate) fn uses_socket(self) -> bool {
+        matches!(
+            self,
+            Self::NetConnect
+                | Self::NetListen
+                | Self::NetAccept
+                | Self::NetRead
+                | Self::NetWrite
+                | Self::NetClose
+                | Self::HttpReceive
+                | Self::HttpRespond
         )
     }
 
@@ -450,6 +487,7 @@ impl Op {
             Self::MonotonicNow => MONOTONIC,
             Self::Sleep | Self::SleepUntil => TIMER,
             op if op.timed() => TIMER,
+            op if op.uses_socket() => NETWORK,
             _ => 0,
         }
     }
@@ -467,6 +505,9 @@ impl Op {
             Self::MonotonicNow => "time.monotonic",
             Self::Sleep | Self::SleepUntil => "time.timer",
             op if op.timed() => "time.timer",
+            Self::NetConnect => "net.connect",
+            Self::NetListen | Self::NetAccept => "net.listen",
+            op if op.uses_socket() => "net.stream",
             _ => return None,
         })
     }
@@ -492,7 +533,7 @@ impl Op {
             | Self::CountWords => &[""],
             Self::WithFile => &["acquire", "join", "release"],
             Self::StreamFile => &["acquire", "read", "join", "release"],
-            op if op.timed() => &[""],
+            op if op.timed() || op.uses_socket() => &[""],
             _ => &[],
         }
     }
@@ -565,6 +606,8 @@ pub(crate) struct Provider<'a> {
     pub(crate) sites: Vec<Option<Site<'a>>>,
     /// Every capability that a task may be given, if some step spawns one.
     pub(crate) capabilities: Vec<&'a str>,
+    /// The sockets that each package may use, if the program uses any.
+    pub(crate) network: Option<&'a [u8]>,
 }
 
 fn diagnostic<'a>(cursor: &mut Cursor<'a>) -> Option<Diagnostic<'a>> {
@@ -594,6 +637,9 @@ impl<'a> Provider<'a> {
             "time.wall",
             "time.monotonic",
             "time.timer",
+            "net.connect",
+            "net.listen",
+            "net.stream",
         ]
         .into_iter()
         .filter(|&name| {
@@ -706,6 +752,7 @@ impl<'a> Provider<'a> {
                 }
             }
         }
+        let network = (needed & NETWORK != 0).then(|| std::mem::take(&mut cursor.0));
         cursor.0.is_empty().then_some(Self {
             allowed,
             packages,
@@ -714,6 +761,7 @@ impl<'a> Provider<'a> {
             entry_error,
             sites,
             capabilities,
+            network,
         })
     }
 }

@@ -1,0 +1,97 @@
+# One program for tests/native_network.rs, because each stock build takes long.
+# Those that need tasks are in packaged-tasks.tes.
+use std.net (accept, close, connect, listen, read, write)
+use std.http as http
+use std.io (printOrFail as print)
+use std.time (milliseconds, sleep)
+
+type Seen ← ⟨method: String ∥ target: String ∥ body: Bytes ∥ sent: Result Unit IOError⟩
+
+# One HTTP exchange that answers with the body and a status.
+exchange(at, limit, status) : String × Int × Int → Result Seen IOError ←
+  listener ← listen(at)?
+  connection ← accept(listener)?
+  _ ← print("accepted")
+  request ← http.receive(connection, limit)?
+  _ ← print("received")
+  sent ← http.respond(request.reply, status, request.body)
+  Ok(⟨method: request.method ∥ target: request.target ∥ body: request.body ∥ sent: sent⟩)
+
+# Answer only after the client had time to leave.
+late(at, wait) : String × Int → Result Unit IOError ←
+  listener ← listen(at)?
+  connection ← accept(listener)?
+  request ← http.receive(connection, 64)?
+  _ ← sleep(milliseconds(wait))
+  http.respond(request.reply, 200, request.body)
+
+# Read in two parts and answer.
+echo(at, limit) : String × Int → Result (Seq Bytes) IOError ←
+  listener ← listen(at)?
+  connection ← accept(listener)?
+  first ← read(connection, limit)?
+  _ ← write(connection, first)?
+  second ← read(connection, limit)?
+  _ ← write(connection, second)?
+  _ ← close(connection)?
+  Ok([first, second])
+
+call(peer, limit) : String × Int → Result Bytes IOError ←
+  socket ← connect(peer)?
+  _ ← write(socket, encodeUtf8("ping"))?
+  answer ← read(socket, limit)?
+  _ ← close(socket)?
+  Ok(answer)
+
+# A write that fails ends its connection. The old handle must stay unusable, also
+# when another connection has come since.
+stale(peer) : String → Result (Seq String) IOError ←
+  first ← connect(peer)?
+  reset ← read(first, 4)
+  broken ← write(first, encodeUtf8("ping"))
+  gone ← read(first, 4)
+  second ← connect(peer)?
+  old ← read(first, 4)
+  lost ← write(first, encodeUtf8("ping"))
+  fresh ← read(second, 4)
+  closed ← close(first)
+  Ok([f"{reset}", f"{broken}", f"{gone}", f"{old}", f"{lost}", f"{fresh}", f"{closed}"])
+
+said(result) ←
+  match result
+    Ok(_) → Ok(())
+    Err(error) → Err(error)
+
+# Operations on the wrong kind of socket, and limits.
+kinds(at, peer) : String × String → Result (Seq String) IOError ←
+  listener ← listen(at)?
+  socket ← connect(peer)?
+  negative ← read(socket, -1)
+  empty ← read(socket, 0)
+  a ← read(listener, 4)
+  b ← write(listener, encodeUtf8("x"))
+  c ← said(accept(socket))
+  d ← said(http.receive(listener, 4))
+  e ← said(http.receive(socket, 4))
+  Ok([f"{negative}", f"{empty}", f"{a}", f"{b}", f"{c}", f"{d}", f"{e}"])
+
+names(at) : String → Seq String ← [f"{said(listen(at))}", f"{said(connect(at))}"]
+
+opened(at) : String → Int ←
+  match connect(at)
+    Ok(_) → 0
+    Err(error) → if f"{error}" = "LimitExceeded" then 1 else 1000
+
+# More sockets than one program may have.
+many(peer, n) : String × Int → Int ← fold((t, i) ↦ t + opened(peer), 0, 1..=n)
+
+main(step, at, peer, n) : String × String × String × Int → String ←
+  if step = "exchange" then f"{exchange(at, 64, n)}"
+  else if step = "late" then f"{late(at, n)}"
+  else if step = "echo" then f"{echo(at, n)}"
+  else if step = "call" then f"{call(peer, n)}"
+  else if step = "stale" then f"{stale(peer)}"
+  else if step = "kinds" then f"{kinds(at, peer)}"
+  else if step = "names" then f"{names(at)}"
+  else if step = "many" then f"{many(peer, n)}"
+  else "no such step"

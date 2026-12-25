@@ -2,8 +2,8 @@
 #[path = "effects_wire.rs"]
 pub(crate) mod wire;
 use wire::{
-    ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTS, Context, DECODE, ERROR_TEXT, GIVE, OWN_TEXT, RIGHTS,
-    SHOW, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TWO_TEXTS,
+    ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTS, Context, DECODE, ERROR_TEXT, GIVE, NET_READ,
+    NET_WRITE, OWN_TEXT, RIGHTS, SHOW, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TWO_TEXTS,
 };
 
 // The generated call's first word is a live invocation context. All word
@@ -64,6 +64,37 @@ pub(super) unsafe fn counts(a: *const u64, r: *mut u64, start: u64) -> u32 {
     let [context, site, stream, bytes, word, keys] = unsafe { a.cast::<[u64; 6]>().read() };
     let args = [context, site, stream, bytes, word, keys, start];
     unsafe { forward(COUNTS, args.as_ptr(), r) }
+}
+
+/// `launcher_network.rs` exports the helpers of HTTP, which pass the address of
+/// their operation before their `N` arguments: a program with sockets and no
+/// HTTP then links none of it. `M` is `N` and the context, the site and the
+/// address.
+#[allow(dead_code)] // The private fixtures have no sockets.
+pub(super) unsafe fn with_address<const N: usize, const M: usize>(
+    kind: u64,
+    a: *const u64,
+    r: *mut u64,
+    address: u64,
+) -> u32 {
+    const { assert!(M == N + 3) };
+    let mut args = [0; M];
+    unsafe {
+        args[..2].copy_from_slice(&a.cast::<[u64; 2]>().read());
+        args[2] = address;
+        args[3..].copy_from_slice(&a.add(2).cast::<[u64; N]>().read());
+        forward(kind, args.as_ptr(), r)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_net_read_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(NET_READ, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_net_write_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(NET_WRITE, a, r) }
 }
 
 #[unsafe(no_mangle)]

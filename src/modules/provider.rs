@@ -563,6 +563,13 @@ fn native_keys<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeSet<Os
         .collect())
 }
 
+/// What a package may connect to, listen at and resolve.
+pub(crate) type NetworkCeiling<'a> = (
+    &'a BTreeSet<ConnectTarget>,
+    &'a BTreeSet<SocketAddr>,
+    &'a BTreeSet<ResolveTarget>,
+);
+
 impl EffectGrants {
     pub(crate) fn native_ceiling(&self) -> (&BTreeSet<OsString>, &BTreeSet<OsString>, bool, bool) {
         (&self.reads, &self.writes, self.args, self.stdout)
@@ -570,13 +577,7 @@ impl EffectGrants {
     pub(crate) fn native_clock_ceiling(&self) -> (bool, bool, bool) {
         (self.monotonic_clock, self.wall_clock, self.timer)
     }
-    pub(crate) fn native_network_ceiling(
-        &self,
-    ) -> (
-        &BTreeSet<ConnectTarget>,
-        &BTreeSet<SocketAddr>,
-        &BTreeSet<ResolveTarget>,
-    ) {
+    pub(crate) fn native_network_ceiling(&self) -> NetworkCeiling<'_> {
         (&self.net_connect, &self.net_listen, &self.net_resolve)
     }
     pub fn read(mut self, path: impl Into<String>) -> Self {

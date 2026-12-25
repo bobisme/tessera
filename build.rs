@@ -38,6 +38,8 @@ fn main() {
         "runtime/native_cpu/launcher_arrays.rs",
         "runtime/native_cpu/launcher_views.rs",
         "runtime/native_cpu/launcher_reuse.rs",
+        "runtime/native_cpu/launcher_network.rs",
+        "runtime/native_cpu/launcher_no_network.rs",
         "runtime/native_cpu/launcher_provider.rs",
         "runtime/native_cpu/launcher_files.rs",
         "runtime/native_cpu/launcher_words.rs",

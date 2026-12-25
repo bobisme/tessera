@@ -24,21 +24,23 @@ The distribution builder accepts an optional third argument naming the C
 compiler (default `cc`). It validates the compiler target, builds
 `cpu-core-v1.o` with fixed freestanding, position-independent flags, compiles
 the [native launchers](../../runtime/native_cpu/launcher-v1.md) into
-`launcher-v1.o` and `provider-launcher-v1.o`, links an
+`launcher-v1.o`, `provider-launcher-v1.o` and `network-launcher-v1.o`, links an
 [image](#launcher-images) of each, and creates `runtime-manifest.json`. It refuses an existing object or manifest.
 The builder prints a JSON consumer requirement. The manifest includes:
 
 - target `x86_64-unknown-linux-gnu`, ABI `tessera-native-cpu-v1.0`, and exact
-  package features, including `ordered-values-v9`, `task-stacks-v1`
+  package features, including `ordered-values-v10`, `task-stacks-v1`
   and `task-effects-v1`;
 - `TESSERA_BUILD_ID` from the compiler build metadata plus a digest over that
   ID, the distribution tools, their versions, runtime and launcher sources,
   compiler target and fixed flags;
-- components `cpu-core-v1`, `native-launcher-v1` and `native-provider-v1`,
-  their sizes and SHA-256 digests, and their
+- components `cpu-core-v1`, `native-launcher-v1`, `native-provider-v1` and
+  `native-network-v1`, their sizes and SHA-256 digests, and their
   `x86_64-linux-gnu-sysv` system requirement. The printed requirement selects
   the default components. The compiler selects the provider launcher for
-  `--native-effects` and for `--native-tasks`.
+  `--native-effects` and for `--native-tasks`, and the network launcher for a
+  program that uses sockets. That one takes 6.0 MB of the package: an object of
+  3.8 MB and an image of 2.2 MB.
 
 If a [LLVM helper](native-backend-guide.md#build-the-llvm-helper) has been
 built, the package also has the feature `llvm-helper-v1`, the program
@@ -81,8 +83,8 @@ warnings needs it, and any other has the same metadata as before.
 
 ### Launcher images
 
-The feature `launcher-images-v2` means that the package has `launcher-v1.image`
-and `provider-launcher-v1.image`, for
+The feature `launcher-images-v2` means that the package has `launcher-v1.image`,
+`provider-launcher-v1.image` and `network-launcher-v1.image`, for
 [`--linker builtin`](native-backend-guide.md#choose-the-linker). An image is a
 position-independent executable that lacks only the program. The distribution
 links it once with `cc` and its default linker

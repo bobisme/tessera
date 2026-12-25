@@ -9,21 +9,24 @@ use crate::composite::scalars::{
     streams::{CONSUMED_STREAM, WORD_LIMITS},
 };
 use crate::modules::{
-    CLOCK_REGRESSED, Capability, ChannelOp, EffectGrants, EffectProvider, IoError, NEGATIVE_SLEEP,
-    TIME_OVERFLOW, TaskOp,
+    CLOCK_REGRESSED, Capability, ChannelOp, EffectGrants, EffectProvider, IoError,
+    LoopbackTransport, NEGATIVE_SLEEP, NetworkOp, NetworkScheme, TIME_OVERFLOW, TaskOp,
+    network_grants::NetworkGrants,
 };
 use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement";
+const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement, sockets, http.receive and http.respond";
+/// Until a packaged task can wait for a socket while others run.
+const SOCKETS_WITH_TASKS: &str = "native builds do not support sockets in a program that opens a task scope or group yet (bn-3sz2x)";
 const REPEATED: &str = "a packaged file stream must be made at most once, outside loops";
 
 /// In the order of `monotonic_clock::Fault`.
 const CLOCK_FAULTS: [&str; 2] = [TIME_OVERFLOW, CLOCK_REGRESSED];
 
 /// Every modeled error the packaged provider can return, in both spellings.
-const ERRORS: [(IoError, wire::IoError); 12] = [
+const ERRORS: [(IoError, wire::IoError); 15] = [
     (IoError::Denied, wire::IoError::Denied),
     (IoError::NotFound, wire::IoError::NotFound),
     (IoError::Unavailable, wire::IoError::Unavailable),
@@ -39,6 +42,9 @@ const ERRORS: [(IoError, wire::IoError); 12] = [
     (IoError::BrokenPipe, wire::IoError::BrokenPipe),
     (IoError::InvalidText, wire::IoError::InvalidText),
     (IoError::DiskFull, wire::IoError::DiskFull),
+    (IoError::InvalidName, wire::IoError::InvalidName),
+    (IoError::Protocol, wire::IoError::Protocol),
+    (IoError::TimedOut, wire::IoError::TimedOut),
 ];
 
 const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, mapConcurrent, both, their forms with a deadline, and channels of values";
@@ -92,6 +98,17 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::Time(TimeOp::SleepUntil) => wire::Op::SleepUntil,
             // Arithmetic and text of words, without a provider.
             HostOp::Time(_) => return Ok(None),
+            HostOp::Network(op) => match op {
+                NetworkOp::Connect => wire::Op::NetConnect,
+                NetworkOp::Listen => wire::Op::NetListen,
+                NetworkOp::Accept => wire::Op::NetAccept,
+                NetworkOp::Read => wire::Op::NetRead,
+                NetworkOp::Write => wire::Op::NetWrite,
+                NetworkOp::Close => wire::Op::NetClose,
+                NetworkOp::Receive => wire::Op::HttpReceive,
+                NetworkOp::Respond => wire::Op::HttpRespond,
+                NetworkOp::Resolve | NetworkOp::HttpGet => return Err(()),
+            },
             _ => return Err(()),
         },
         ScalarOp::WithFile { .. } if named => wire::Op::WithFile,
@@ -200,6 +217,8 @@ impl OrderedPlan<'_> {
                 UNSUPPORTED_TASKS
             } else if file && source.opens_task_scope() {
                 FILES_WITH_TASKS
+            } else if matches!(operation(source, step), Ok(Some(op)) if op.uses_socket()) {
+                SOCKETS_WITH_TASKS
             } else {
                 REFUSAL
             };
@@ -420,6 +439,9 @@ impl OrderedPlan<'_> {
                     }
                 }
             }
+            if needed & wire::NETWORK != 0 {
+                self.append_network_limits(&mut payload)?;
+            }
             let provided = Provided {
                 payload: &payload,
                 slots,
@@ -429,6 +451,37 @@ impl OrderedPlan<'_> {
             let launcher = source.flat_launcher(linked, verified, entry, Some(provided))?;
             Ok(consume(module, launcher))
         })?
+    }
+}
+
+impl OrderedPlan<'_> {
+    /// The sockets that each package may use, as the flags that would grant
+    /// them. No flag can name a target outside loopback or one for HTTPS, so
+    /// the launch grants none of those and the limits leave them out.
+    fn append_network_limits(&self, payload: &mut Vec<u8>) -> Result<(), ExecutionFailure> {
+        let packages = self.network_ceilings();
+        append_count(payload, packages.len())?;
+        for (connect, listen, _) in packages {
+            let connect = connect.iter().map(|target| {
+                let scheme = match target.scheme {
+                    NetworkScheme::Tcp => "tcp",
+                    NetworkScheme::Http => "http",
+                    NetworkScheme::Https => "https",
+                };
+                format!("--net-connect={scheme},{},{}", target.host, target.endpoint)
+            });
+            let listen = listen.iter().map(|at| format!("--net-listen={at}"));
+            let flags = connect.chain(listen).filter(|flag| {
+                let mut grants = NetworkGrants::default();
+                grants.parse(flag.as_bytes()).is_ok()
+            });
+            let flags: Vec<_> = flags.collect();
+            append_count(payload, flags.len())?;
+            for flag in flags {
+                append_text(payload, &flag)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -465,12 +518,13 @@ fn with_bindings<T>(mask: u8, use_bindings: impl FnOnce(&mut EffectBindings<'_>)
     if mask & wire::TIMER != 0 {
         grants = grants.timer();
     }
-    use_bindings(&mut EffectBindings::new(
-        &mut Bound(mask),
-        &grants,
-        &grants,
-        &grants,
-    ))
+    let (mut bound, mut transport) = (Bound(mask), LoopbackTransport::default());
+    let bindings = EffectBindings::new(&mut bound, &grants, &grants, &grants);
+    if mask & wire::NETWORK != 0 {
+        use_bindings(&mut bindings.with_network(&mut transport))
+    } else {
+        use_bindings(&mut { bindings })
+    }
 }
 
 /// Find a step that could make a second stream. The provider holds a stream

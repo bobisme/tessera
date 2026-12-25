@@ -18,7 +18,8 @@ use corosensei::{
     stack::{Stack, StackPointer},
 };
 use fifo::{Fifo, Receive, Send};
-use scope::{Path, Scope, Ticket, Wait};
+pub(crate) use scope::Path;
+use scope::{Scope, Ticket, Wait};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -1601,11 +1602,8 @@ impl Runtime {
             _ => return Err(Stop::Failed(Report::protocol())),
         };
         let present = value.is_some().into();
-        let value = value.or_else(|| Block::allocate(schema, 1));
-        // The interpreter's allocations also end the process.
-        let value = value
-            .unwrap_or_else(|| std::alloc::handle_alloc_error(std::alloc::Layout::new::<u64>()));
-        Ok((present, ManuallyDrop::new(value).handle()))
+        let value = value.map(|value| ManuallyDrop::new(value).handle());
+        Ok((present, value.unwrap_or_else(|| super::zeroed_row(schema))))
     }
 
     /// The rights of the next task. Each must name a capability. A task cannot

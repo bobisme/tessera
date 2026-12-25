@@ -38,6 +38,9 @@ pub fn launcher_image(component: &str) -> String {
 }
 pub const LAUNCHER_COMPONENT: &str = "native-launcher-v1";
 pub const PROVIDER_COMPONENT: &str = "native-provider-v1";
+/// The provider launcher with sockets. Only programs that use them select it,
+/// because parts of the code would stay in the others.
+pub const NETWORK_COMPONENT: &str = "native-network-v1";
 pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
 pub const FLAT_STRUCTURED_FEATURE: &str = crate::native_ssa::launcher::flat::STRUCTURED_FEATURE;
 pub const FLAT_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_FEATURE;
@@ -437,7 +440,11 @@ fn build_entry(
                     "the packaged runtime does not advertise ordered effects with general values",
                 ));
             }
-            PROVIDER_COMPONENT
+            if launcher.uses_network() {
+                NETWORK_COMPONENT
+            } else {
+                PROVIDER_COMPONENT
+            }
         } else {
             LAUNCHER_COMPONENT
         };

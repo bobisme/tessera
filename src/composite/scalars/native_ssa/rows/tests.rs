@@ -1172,7 +1172,7 @@ fn bytes_lanes_follow_a_vector() {
     }
 
     // What the provider appends, starting from nothing.
-    let mut chunks = Block::collect(0, 0, std::iter::empty()).unwrap();
+    let mut chunks = Block::collect::<2>(0, 0, std::iter::empty()).unwrap();
     let pieces = [&b"\xff"[..], b"", b"\xc3", b"0123456789"];
     for piece in pieces {
         assert!(chunks.push_bytes(piece));

@@ -132,10 +132,6 @@ fn without_paths(message: &str) -> String {
     text
 }
 
-const NETWORK: [&str; 10] = [
-    "resolve", "connect", "listen", "accept", "read", "write", "close", "get", "receive", "respond",
-];
-
 /// What native builds do not support, from the message of the lowering.
 fn sentence(operation: &str, message: &str, entry: &str) -> String {
     // A record type has colons too, and the reason after it has none.
@@ -145,10 +141,11 @@ fn sentence(operation: &str, message: &str, entry: &str) -> String {
         return message.to_owned();
     }
     let reason = if message.starts_with("standalone native effects support") {
-        if NETWORK.contains(&operation) {
-            format!("network operations ('{operation}')")
-        } else {
-            format!("the operation '{operation}'")
+        // Other operations on sockets and HTTP do build (bn-19f2).
+        match operation {
+            "resolve" => "looking up host names ('resolve')".to_owned(),
+            "get" => "HTTP requests to a server ('get')".to_owned(),
+            _ => format!("the operation '{operation}'"),
         }
     } else if message.starts_with("packaged tasks support") {
         format!("the operation '{operation}'")

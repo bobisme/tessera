@@ -166,6 +166,25 @@ impl<'a> Lowering<'a> {
                 let ended = self.control(builder, block, index, control, ended, count, failure)?;
                 Ok([vec![results], how(builder, *block, ended, metadata)?].concat())
             }
+            Operation::Request {
+                receive,
+                limit,
+                message,
+                failure,
+            } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let words = [self.value(source), self.value(*limit)];
+                let mut args = vec![self.context(), site, words[0], words[1]];
+                args.extend(self.schema(builder, *block, message.item, metadata)?);
+                let taken = builder.emit(*block, Op::Call(*receive, args), metadata.clone())?;
+                aborted(builder, block, taken[0], *failure, metadata)?;
+                self.collection_owners.push((Type::ROWS, taken[2]));
+                // The tag, the lanes of the request and the error. An Err comes
+                // with a zero row, and an Ok with a zero error.
+                let width = shape.width() - 2;
+                let value = self.row(builder, block, taken[2], *message, width, metadata)?;
+                Ok([vec![taken[0]], value, vec![taken[1]]].concat())
+            }
             Operation::Word {
                 control,
                 operand,

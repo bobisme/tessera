@@ -23,6 +23,12 @@ mod io_errors;
 #[cfg(feature = "ordered-provider")]
 #[path = "launcher_files.rs"]
 mod modules;
+#[cfg(feature = "ordered-network")]
+#[path = "launcher_network.rs"]
+mod network;
+#[cfg(all(feature = "ordered-provider", not(feature = "ordered-network")))]
+#[path = "launcher_no_network.rs"]
+mod network;
 #[cfg(feature = "ordered-provider")]
 #[path = "launcher_provider.rs"]
 mod provider;
@@ -78,6 +84,15 @@ unsafe extern "C" {
     static tessera_launcher_parts_v1: i32;
     fn tessera_launcher_entry_v1(args: *const u64, results: *mut u64, failure: *mut u64) -> u32;
 }
+
+/// Names that the shared network sources import from their crate.
+#[cfg(feature = "ordered-network")]
+mod task {
+    pub(crate) use crate::provider::TaskPath as Path;
+}
+/// Never made: comparing two times of the packaged clock cannot fail.
+#[cfg(feature = "ordered-network")]
+enum ExecutionFailure {}
 
 struct Failure<'a> {
     class: &'static str,
@@ -307,7 +322,9 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
             continue;
         }
         if arg.starts_with("--") || options.input.replace(arg).is_some() {
-            return Err(Failure::diagnostic(if cfg!(feature = "ordered-provider") {
+            return Err(Failure::diagnostic(if cfg!(feature = "ordered-network") {
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdout] [--stderr] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [--network] [--net-listen=ADDR]... [--net-connect=tcp,IP,ADDR]... [-- WORD...]"
+            } else if cfg!(feature = "ordered-provider") {
                 "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdout] [--stderr] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [-- WORD...]"
             } else {
                 "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]"

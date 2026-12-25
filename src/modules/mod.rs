@@ -79,9 +79,9 @@ macro_rules! network_provider_contract {
 }
 mod network;
 mod network_client;
-// Built programs include this file.
-#[cfg(test)]
-mod network_grants;
+// Built programs include this file. A packaged build only parses with it.
+#[allow(dead_code)]
+pub(crate) mod network_grants;
 mod network_state;
 #[cfg(target_os = "linux")]
 mod poll;
@@ -107,8 +107,8 @@ pub use provider::{
     Release, ReleaseAudit, StreamProvider, VirtualProvider, finish_stopped,
 };
 pub(crate) use provider::{
-    ChannelOp, CryptoOp, HostOp, NetworkOp, ProcessOp, STOPPED, TaskOp, TimeOp, flow_failure,
-    provider_grant_denied,
+    ChannelOp, CryptoOp, HostOp, NetworkCeiling, NetworkOp, ProcessOp, STOPPED, TaskOp, TimeOp,
+    flow_failure, provider_grant_denied,
 };
 pub(crate) use stop_request::Held;
 pub use stop_request::{Interrupt, Stop, StopReason};

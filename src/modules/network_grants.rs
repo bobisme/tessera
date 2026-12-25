@@ -29,7 +29,7 @@ impl NetworkGrants {
         })
     }
 
-    pub(super) fn parse(&mut self, flag: &[u8]) -> Result<(), &'static str> {
+    pub(crate) fn parse(&mut self, flag: &[u8]) -> Result<(), &'static str> {
         const USAGE: &str = "expected --network, --net-listen=ADDR, --net-connect=SCHEME,HOST,ADDR, --net-resolve=HOST,PORT, or --net-host=HOST,IP";
         let flag = std::str::from_utf8(flag).map_err(|_| USAGE)?;
         if flag == "--network" {

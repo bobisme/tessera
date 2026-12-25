@@ -2,8 +2,8 @@
 //! Replace only resolved references, never parameters, fields or comments.
 use super::variants::LinkedTypes;
 use super::{
-    Definition, EffectBindings, EffectGrants, Fragment, HostOp, Project, Reference, Target, forms,
-    stdlib,
+    Definition, EffectBindings, EffectGrants, Fragment, HostOp, NetworkCeiling, Project, Reference,
+    Target, forms, stdlib,
 };
 use crate::composite::evaluator::{Evaluator, Refusal};
 use crate::composite::scalars::{self, TypeNames, recursion::Function};
@@ -245,6 +245,13 @@ impl OrderedPlan<'_> {
             let (reads, writes, ..) = grants.native_ceiling();
             [reads, writes]
         })
+    }
+
+    /// The sockets each reachable package manifest lets it use: to connect to,
+    /// to listen at, and hosts to resolve.
+    pub(crate) fn network_ceilings(&self) -> impl ExactSizeIterator<Item = NetworkCeiling<'_>> {
+        let grants = self.linked.package_grants.iter();
+        grants.map(EffectGrants::native_network_ceiling)
     }
 
     pub(crate) fn run_machine<const TRACE: bool>(

@@ -82,8 +82,9 @@ the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,
 `printError`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`, `cli.args`,
 `cli.decode`, `wallNow`, `monotonicNow`, `sleep`, `sleepUntil` and the task
 operations with a deadline, if the package
-has the feature `task-effects-v1`. `withFile` and file streams are
-refused in an entry that opens a scope or a group.
+has the feature `task-effects-v1`. `withFile`, file streams and
+[sockets](#sockets-and-http) are refused in an entry that opens a scope or a
+group.
 
 - Each task has its own stack and one task runs at a time, in the order that
   `tessera run` uses. Output, failures and task paths are therefore the same.
@@ -110,8 +111,8 @@ refused in an entry that opens a scope or a group.
   lets the others run.
 - A task that has less than 64 KiB of its stack left cannot start an effect. It
   fails with `resource_limit`, which releases everything and can be reported as
-  usual. The deepest effect, a read of a 4000-byte path, takes 14 KB of stack
-  in the packaged launcher and 23 KB in one built without optimization.
+  usual. A read of a 4000-byte path takes 14 KB of stack in the packaged
+  launcher and 23 KB in one built without optimization.
 - A task that uses up its stack ends the process at once, after the failure is
   written. Nothing else is cleaned up. The reserve above keeps this from
   happening during an effect, so each line that was written is whole.
@@ -679,8 +680,9 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v9` and carries
-the separately verified `native-provider-v1` launcher. Pure builds still
+`--native-effects`. The distribution advertises `ordered-values-v10` and carries
+the separately verified `native-provider-v1` launcher. A program that uses
+[sockets](#sockets-and-http) gets `native-network-v1` instead. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
 
@@ -778,7 +780,40 @@ grant. Without tasks a sleep blocks the process. It never ends early.
 - `formatTimestamp` is refused.
 
 The payload holds what preflight reports for every set of providers that the
-program needs: one row for a program that needs none, and at most 32.
+program needs: one row for a program that needs none, and at most 64.
+
+### Sockets and HTTP
+
+`connect`, `listen`, `accept`, `read`, `write` and `close` of `std.net`, and
+`receive` and `respond` of `std.http`, run the same sources as in the
+interpreter and stock programs (`src/modules/network.rs`, `network_state.rs`,
+`http.rs`). `launcher_network.rs` connects them. `resolve` and `http.get` are
+refused by name (`bn-19f2`).
+
+- `--network` binds the loopback transport. `--net-listen=ADDR` and
+  `--net-connect=tcp,IP,ADDR` each grant one address, which must also appear in
+  every reachable package's `net_listen` or `net_connect`. The flags and their
+  diagnostics are those of a stock program (`network_grants.rs`); `tessera run`
+  has none, and only an embedding binds a transport there. Without `--network`,
+  the program fails before it reads its input. A missing grant gives `Denied`.
+- A program that uses a socket and also opens a task scope or a group, wherever
+  the two stand, is refused by name: other tasks would have to run while one
+  waits for a socket, as in the interpreter (`bn-3sz2x`).
+- The number of a socket is never used again, so an old handle gives `NotFound`,
+  also when there are new sockets. A program has at most 64 at a time.
+- A call that waits for a socket blocks the program. It gives `TimedOut` after
+  2 s.
+- Ctrl-C and SIGTERM end the process at once, also during a call (`bn-2fj2g`).
+
+The code is in a launcher of its own, `native-network-v1`, which has everything
+that `native-provider-v1` has. The compiler selects it for a program that uses
+sockets. In one shared launcher, constants, relocations and unwinding tables of
+the socket code would stay in every program with effects: 9 KB with the system
+linker and 32 KB with the builtin one.
+
+Against `96780316c`, a program without sockets grew by 104 bytes with the system
+linker when sockets came (`bn-19f2`). With the builtin one, a program without
+effects grew by 120 bytes and one with effects shrank by 8,088.
 
 An entry with effects uses the same general value profile as an entry without
 them. Variants, `Result`, `Option`, `String`, records, tuples and flat

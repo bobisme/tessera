@@ -17,14 +17,60 @@ use std::{
     process::{Command, ExitCode},
 };
 use tessera::native_build::{
-    LAUNCHER_COMPONENT as LAUNCHER, LLVM_HELPER, LLVM_HELPER_FEATURE,
-    PROVIDER_COMPONENT as PROVIDER,
+    LAUNCHER_COMPONENT as LAUNCHER, LLVM_HELPER, LLVM_HELPER_FEATURE, NETWORK_COMPONENT,
+    PROVIDER_COMPONENT,
 };
 
-const LAUNCHER_FILE: &str = "launcher-v1.o";
-const PROVIDER_FILE: &str = "provider-launcher-v1.o";
-const IMAGE_FILE: &str = "launcher-v1.image";
-const PROVIDER_IMAGE_FILE: &str = "provider-launcher-v1.image";
+/// If this is set, a test package has the network launcher in the place of the
+/// provider launcher too. Tests of tasks, clocks, files and stdio then run on it,
+/// although no program without sockets selects it.
+#[allow(dead_code)]
+pub(crate) const TEST_LAUNCHER: &str = "TESSERA_TEST_NETWORK_LAUNCHER";
+
+struct Launcher {
+    component: &'static str,
+    object: &'static str,
+    image: &'static str,
+    /// The part of the build directory that is its own.
+    directory: &'static str,
+    feature: Option<&'static str>,
+    roots: &'static [&'static [&'static str]],
+    /// Functions of the program that it calls.
+    openings: &'static [&'static str],
+}
+
+const LAUNCHERS: &[Launcher] = &[
+    Launcher {
+        component: LAUNCHER,
+        object: "launcher-v1.o",
+        image: "launcher-v1.image",
+        directory: "plain",
+        feature: None,
+        roots: &[],
+        openings: &["tessera_launcher_entry_v1"],
+    },
+    Launcher {
+        component: PROVIDER_COMPONENT,
+        object: "provider-launcher-v1.o",
+        image: "provider-launcher-v1.image",
+        directory: "provider",
+        feature: Some("ordered-provider"),
+        roots: &[launcher_build::PROVIDER_ROOTS],
+        openings: &["tessera_launcher_entry_v1", "tessera_task_entry_v1"],
+    },
+    Launcher {
+        component: NETWORK_COMPONENT,
+        object: "network-launcher-v1.o",
+        image: "network-launcher-v1.image",
+        directory: "network",
+        feature: Some("ordered-network"),
+        roots: &[
+            launcher_build::PROVIDER_ROOTS,
+            launcher_build::NETWORK_ROOTS,
+        ],
+        openings: &["tessera_launcher_entry_v1", "tessera_task_entry_v1"],
+    },
+];
 /// Licenses of the code inside the helper.
 const LLVM_NOTICES_FILE: &str = "tessera-llvm-NOTICES.txt";
 const STRIP_FLAGS: &[&str] = &["--strip-debug"];
@@ -159,6 +205,13 @@ fn build_in(
         source.with_file_name("launcher_arrays.rs"),
         source.with_file_name("launcher_views.rs"),
         source.with_file_name("launcher_reuse.rs"),
+        source.with_file_name("launcher_network.rs"),
+        source.with_file_name("launcher_no_network.rs"),
+        runtime_dir.join("../../src/modules/network.rs"),
+        runtime_dir.join("../../src/modules/network_state.rs"),
+        runtime_dir.join("../../src/modules/network_grants.rs"),
+        runtime_dir.join("../../src/modules/http.rs"),
+        runtime_dir.join("../../src/modules/poll.rs"),
         source.with_file_name("launcher_provider.rs"),
         source.with_file_name("launcher_files.rs"),
         source.with_file_name("launcher_words.rs"),
@@ -221,6 +274,7 @@ fn build_in(
         .chain(launcher_build::FLAGS)
         .chain(launcher_build::ROOTS)
         .chain(launcher_build::PROVIDER_ROOTS)
+        .chain(launcher_build::NETWORK_ROOTS)
         .chain(STRIP_FLAGS)
         .chain(image_build::FLAGS)
     {
@@ -295,14 +349,8 @@ fn build_in(
             digest.finalize()
         ),
     };
-    let mut files = vec![
-        "cpu-core-v1.o",
-        LAUNCHER_FILE,
-        PROVIDER_FILE,
-        IMAGE_FILE,
-        PROVIDER_IMAGE_FILE,
-        "runtime-manifest.json",
-    ];
+    let mut files = vec!["cpu-core-v1.o", "runtime-manifest.json"];
+    files.extend(LAUNCHERS.iter().flat_map(|it| [it.object, it.image]));
     if helper.is_some() {
         identity.features.insert(LLVM_HELPER_FEATURE.into());
         files.extend([LLVM_HELPER, LLVM_NOTICES_FILE]);
@@ -343,55 +391,55 @@ fn build_in(
     }
     // Each variant writes the same archive name, so each has its own directory.
     let launcher_target = shared.map_or_else(|| stage.join("launcher-target"), Path::to_path_buf);
-    let (mut command, archive) =
-        launcher_build::archive(runtime_dir, &launcher_target.join("plain"));
-    checked(&mut command)?;
-    let launcher_object = stage.join(LAUNCHER_FILE);
-    checked(
-        Command::new(&cc)
-            .arg("-r")
-            .args(launcher_build::ROOTS)
-            .arg("-o")
-            .arg(&launcher_object)
-            .arg(&archive),
-    )?;
-    checked(Command::new(&strip).args(STRIP_FLAGS).arg(&launcher_object))?;
-    let provider_object = stage.join(PROVIDER_FILE);
-    let (mut command, archive) =
-        launcher_build::archive_with_provider(runtime_dir, &launcher_target.join("provider"), true);
-    checked(&mut command)?;
-    checked(
-        Command::new(&cc)
-            .arg("-r")
-            .args(launcher_build::ROOTS)
-            .args(launcher_build::PROVIDER_ROOTS)
-            .arg("-o")
-            .arg(&provider_object)
-            .arg(&archive),
-    )?;
-    checked(Command::new(strip).args(STRIP_FLAGS).arg(&provider_object))?;
+    let swapped = shared.is_some() && env::var_os(TEST_LAUNCHER).is_some();
+    let network = LAUNCHERS.last().expect("launchers");
+    let link = |launcher: &Launcher| {
+        let object = stage.join(launcher.object);
+        let launcher = match launcher.component {
+            PROVIDER_COMPONENT if swapped => network,
+            _ => launcher,
+        };
+        let (mut command, archive) = launcher_build::archive(
+            runtime_dir,
+            &launcher_target.join(launcher.directory),
+            launcher.feature,
+        );
+        checked(&mut command)?;
+        checked(
+            Command::new(&cc)
+                .arg("-r")
+                .args(launcher_build::ROOTS)
+                .args(launcher.roots.iter().copied().flatten())
+                .arg("-o")
+                .arg(&object)
+                .arg(&archive),
+        )?;
+        checked(Command::new(&strip).args(STRIP_FLAGS).arg(&object))
+    };
+    // Each release build is mostly one thread that optimizes the whole launcher.
+    std::thread::scope(|scope| {
+        let builds: Vec<_> = LAUNCHERS
+            .iter()
+            .map(|launcher| scope.spawn(|| link(launcher)))
+            .collect();
+        builds
+            .into_iter()
+            .try_for_each(|build| build.join().expect("launcher build").map(drop))
+    })?;
     let mut tools = BTreeMap::new();
-    let entry = "tessera_launcher_entry_v1";
-    for (component, file, output, openings) in [
-        (LAUNCHER, LAUNCHER_FILE, IMAGE_FILE, &[entry][..]),
-        (
-            PROVIDER,
-            PROVIDER_FILE,
-            PROVIDER_IMAGE_FILE,
-            &[entry, "tessera_task_entry_v1"],
-        ),
-    ] {
+    for launcher in LAUNCHERS {
+        let output = launcher.image;
         let image = image_build::Image {
-            launcher: &stage.join(file),
+            launcher: &stage.join(launcher.object),
             core: &object,
-            openings,
+            openings: launcher.openings,
             output: &stage.join(output),
         };
         image_build::link(&image, &cc, stage, &checked)?;
         let data = fs::read(image.output).map_err(|e| format!("read {output}: {e}"))?;
         tessera::native_link::check_image(&data).map_err(|e| format!("{output}: {e}"))?;
         tools.insert(
-            tessera::native_build::launcher_image(component),
+            tessera::native_build::launcher_image(launcher.component),
             output.into(),
         );
     }
@@ -407,20 +455,22 @@ fn build_in(
         tools.insert(LLVM_HELPER.into(), LLVM_HELPER.into());
     }
     let system = BTreeSet::from(["x86_64-linux-gnu-sysv".to_string()]);
+    let launchers = LAUNCHERS.iter().map(|it| (it.component, it.object));
+    let components: Vec<_> = launchers
+        .chain([("cpu-core-v1", "cpu-core-v1.o")])
+        .collect();
     package::create(
         stage,
         Spec {
             identity,
-            components: BTreeMap::from([
-                ("cpu-core-v1".into(), "cpu-core-v1.o".into()),
-                (LAUNCHER.into(), LAUNCHER_FILE.into()),
-                (PROVIDER.into(), PROVIDER_FILE.into()),
-            ]),
-            component_requirements: BTreeMap::from([
-                ("cpu-core-v1".into(), system.clone()),
-                (LAUNCHER.into(), system.clone()),
-                (PROVIDER.into(), system.clone()),
-            ]),
+            components: components
+                .iter()
+                .map(|&(name, file)| (name.into(), file.into()))
+                .collect(),
+            component_requirements: components
+                .iter()
+                .map(|&(name, _)| (name.into(), system.clone()))
+                .collect(),
             component_dependencies: BTreeMap::new(),
             tools,
         },

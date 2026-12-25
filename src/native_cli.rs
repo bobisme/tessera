@@ -221,7 +221,11 @@ impl Options {
             "storage": [],
         });
         // `--native-tasks` admits no effects.
-        if report.launcher == native_build::PROVIDER_COMPONENT && !self.tasks {
+        let effects = [
+            native_build::PROVIDER_COMPONENT,
+            native_build::NETWORK_COMPONENT,
+        ];
+        if effects.contains(&report.launcher) && !self.tasks {
             inventory["host_effects"] = serde_json::json!(report.host_effects);
         }
         Ok(serde_json::to_string_pretty(&inventory)

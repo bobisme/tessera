@@ -31,6 +31,8 @@ mod monotonic;
 mod moves;
 #[path = "native_cli/nested.rs"]
 mod nested;
+#[path = "native_cli/network_launcher.rs"]
+mod network_launcher;
 #[path = "support/older_kernel.rs"]
 mod older_kernel;
 #[path = "native_cli/older_kernels.rs"]
