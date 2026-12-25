@@ -258,6 +258,7 @@ impl<'a> Lowering<'a> {
             }
             Operation::Find {
                 callee,
+                refused,
                 item,
                 key,
                 value,
@@ -268,6 +269,9 @@ impl<'a> Lowering<'a> {
                 }
                 args.extend(self.key(builder, *block, index, item, key, metadata)?);
                 let found = builder.emit(*block, Op::Call(callee, args), metadata.clone())?;
+                if let Some(refused) = refused {
+                    guard(builder, block, found[2], refused, metadata)?;
+                }
                 self.found_row(found[0], key);
                 let Some(absent) = value else {
                     return Ok(vec![found[1]]);

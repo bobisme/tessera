@@ -312,6 +312,18 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "rows-boxed", &programs);
 
+    let list = "pub type L ← End | Cons(Int, L)\nmain(n) : Int → ";
+    let equal = format!("{list}Bool ← Cons(n, End()) = End()\n");
+    let key = format!("{list}Int ← length(setFromItems([Cons(n, End())]))\n");
+    let unused = format!("{list}L ← Cons(n, End())\n");
+    let refused = "does not advertise comparisons of recursive values";
+    let programs = [
+        ("deep-equal", equal.as_str(), "", refused),
+        ("deep-key", key.as_str(), "", refused),
+        ("deep-unused", unused.as_str(), "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "rows-deep", &programs);
+
     let uses = "use std.schema\npub type Row ← ⟨x: Int⟩\n  codec 1\nmain(s) : String → ";
     let bodies = [
         "Result Row String ← schema.ingest(Row(), s)\n",

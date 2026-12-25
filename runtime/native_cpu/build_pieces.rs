@@ -113,6 +113,9 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         "composite keys",
         &[
             "nc_rows_find_key_v1",
+            "nc_rows_seek_key_v1",
+            "nc_rows_same_deep_v1",
+            "nc_rows_equal_deep_v1",
             "nc_rows_place_key_v1",
             "nc_rows_remove_key_v1",
             "nc_rows_index_v1",

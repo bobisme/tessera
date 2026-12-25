@@ -67,7 +67,7 @@
 //! the owner always suffices. Every helper returns transport status zero.
 use super::{sequence_i64_v1, utf8_v1};
 use std::{
-    alloc,
+    alloc, cell,
     cmp::Ordering::{self, Equal},
     fmt,
     hash::{BuildHasher, DefaultHasher, Hasher, RandomState},
@@ -174,6 +174,16 @@ fn shared(kind: u64) -> bool {
 /// Whether a lane holds the handle of a collection or box.
 fn nested(kind: u64) -> bool {
     matches!(kind, SPAN | SEQUENCE | INDEXED) || shared(kind)
+}
+
+/// Whether a lane holds rows, whose values may lie deep.
+fn walked(kind: u64) -> bool {
+    matches!(kind, SEQUENCE | INDEXED) || shared(kind)
+}
+
+/// Whether such a lane holds a table.
+fn tables(kind: u64) -> bool {
+    matches!(kind, INDEXED | SHARED_INDEXED)
 }
 
 /// [`COUNTED`] and [`BOXED`] of these rows.
@@ -515,8 +525,8 @@ impl State for Fast {
 }
 
 /// Add one lane of a key. Equal keys give the same words wherever their rows
-/// lie. The recursion follows the type, whose depth the compiler limits.
-fn hash_lane(rows: Rows<'_>, row: usize, lane: Lane, state: &mut dyn State) {
+/// lie. `depth` collections and boxes are around it.
+fn hash_lane(rows: Rows<'_>, row: usize, lane: Lane, state: &mut dyn State, depth: usize) {
     match lane.kind {
         INT | RUNE => state.word(rows.word(row, lane.at)),
         STRING | BYTES => state.bytes(rows.bytes(row, lane.at)),
@@ -527,16 +537,19 @@ fn hash_lane(rows: Rows<'_>, row: usize, lane: Lane, state: &mut dyn State) {
                 state.word(word as u64);
             }
         }
-        SEQUENCE => {
+        SEQUENCE | SHARED | BOX => {
+            if depth == NESTING {
+                return hash_deep(rows.handle(row, lane.at), state);
+            }
             let items = rows.child(row, lane.at);
             state.word(items.len as u64);
             for item in 0..items.len {
                 for lane in lanes(items.schema) {
-                    hash_lane(items, item, lane, state);
+                    hash_lane(items, item, lane, state, depth + 1);
                 }
             }
         }
-        // Floats, failures, tables and recursive values are no keys.
+        // Floats, failures and tables are no keys.
         _ => unreachable!("a lane that no key has"),
     }
 }
@@ -614,7 +627,7 @@ impl Key for Lanes<'_, '_> {
             &mut fast
         };
         for lane in self.of.lanes() {
-            hash_lane(self.of.rows, self.row, lane, state);
+            hash_lane(self.of.rows, self.row, lane, state, 0);
         }
         state.end()
     }
@@ -1113,8 +1126,9 @@ impl<'a> Rows<'a> {
     }
 
     /// Equality of one lane. The schema decides how nested collections
-    /// compare: tables by key, sequences in order.
-    fn same_lane(self, row: usize, other: Self, at: usize, lane: Lane) -> bool {
+    /// compare: tables by key, sequences in order. `count` is that of
+    /// [`Self::same_lanes`].
+    fn same_lane(self, row: usize, other: Self, at: usize, lane: Lane, count: usize) -> bool {
         let cells = [self.word(row, lane.at), other.word(at, lane.at)];
         match lane.kind {
             STRING | BYTES => self.bytes(row, lane.at) == other.bytes(at, lane.at),
@@ -1132,18 +1146,41 @@ impl<'a> Rows<'a> {
                 let span = |[address, count]: [u64; 2]| unsafe { words(address, count) };
                 span(self.handle(row, lane.at)) == span(other.handle(at, lane.at))
             }
-            SEQUENCE | INDEXED => {
+            SEQUENCE | INDEXED if !(FLAT..=WHOLE - NESTING).contains(&count) => {
                 let table = lane.kind == INDEXED;
-                self.child(row, lane.at)
-                    .same(other.child(at, lane.at), table)
+                let depth = depth(count);
+                self.child(row, lane.at).same_lanes(
+                    other.child(at, lane.at),
+                    table,
+                    WHOLE - depth - 1,
+                )
             }
-            kind if shared(kind) => unreachable!("shared lanes need a walk without recursion"),
+            kind if walked(kind) => {
+                count == FLAT || {
+                    let sides = [self.handle(row, lane.at), other.handle(at, lane.at)];
+                    same_walked(sides, kind, depth(count))
+                }
+            }
             _ => cells[0] == cells[1],
         }
     }
 
     fn same(self, other: Self, table: bool) -> bool {
-        self.same_lanes(other, table, usize::MAX)
+        ptr::eq(self.cells, other.cells) && self.len == other.len
+            || self.same_lanes(other, table, WHOLE)
+    }
+
+    /// The row of `other` that this row has to equal: the one with the same
+    /// number, or in a table with the same key.
+    #[inline(never)]
+    fn partner(self, row: usize, other: Self, table: bool) -> Option<usize> {
+        if !table {
+            Some(row)
+        } else if composite(self.schema) {
+            other.find_lanes(self.keys(key_lanes(self.schema)).at(row))
+        } else {
+            other.find(self.key(row))
+        }
     }
 
     /// One row as a sequence of its own.
@@ -1156,7 +1193,7 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// Equality of the first `count` lanes of each row. The only function that
+    /// Equality of the first `count` lanes of each row, or of [`WHOLE`] ones. The only function that
     /// compares lanes, since it contains the code for each kind.
     fn same_lanes(self, other: Self, table: bool, count: usize) -> bool {
         if self.len != other.len {
@@ -1174,56 +1211,354 @@ impl<'a> Rows<'a> {
             };
             at.is_some_and(|at| {
                 let mut lanes = lanes(self.schema).take(count);
-                lanes.all(|lane| self.same_lane(row, other, at, lane))
+                lanes.all(|lane| self.same_lane(row, other, at, lane, count))
             })
         })
     }
 }
 
-/// Equality of rows that may have shared lanes, or `None` if memory for the
-/// pairs still to compare is refused. The depth of a value costs no stack. One
-/// block is equal to itself, as no value of the language is unequal to itself.
-///
-/// For tests, until the walk that also gives order and hash exists (bn-11b26).
-#[cfg(test)]
-pub(super) fn alike(a: [u64; 2], b: [u64; 2], table: bool) -> Option<bool> {
-    let mut pairs = vec![(a, b, table)];
-    while let Some((a, b, table)) = pairs.pop() {
-        if a == b {
-            continue;
-        }
-        let [a, b] = [a, b].map(|[address, count]| unsafe { Rows::read(address, count) });
-        if a.len != b.len {
-            return Some(false);
-        }
-        let keys = a.keys(key_lanes(a.schema));
-        for row in 0..a.len {
-            let at = if table && composite(a.schema) {
-                b.find_lanes(keys.at(row))
-            } else if table {
-                b.find(a.key(row))
-            } else {
-                Some(row)
-            };
-            let Some(at) = at else {
-                return Some(false);
-            };
-            for lane in lanes(a.schema) {
-                if !shared(lane.kind) {
-                    if !a.same_lane(row, b, at, lane) {
-                        return Some(false);
-                    }
-                    continue;
-                }
-                if pairs.len() == pairs.capacity() && (denied() || pairs.try_reserve(1).is_err()) {
-                    return None;
-                }
-                let table = lane.kind == SHARED_INDEXED;
-                pairs.push((a.handle(row, lane.at), b.handle(at, lane.at), table));
-            }
+/// How many collections and boxes inside each other are compared or hashed by
+/// recursion. The depth of a value may be anything, but a task has a small
+/// stack. What lies deeper has its place on a list in the heap. The compiler
+/// knows this number (`layouts::NESTING`): only types that nest deeper can meet
+/// a refusal here.
+const NESTING: usize = 16;
+
+/// What the walks over deep values keep between calls.
+struct Walks {
+    /// Whether memory for a deep value was refused. Its comparison or hash then
+    /// gave some answer, so every helper that looks up such keys or compares such
+    /// values takes this and reports it, which ends the program. A copy of a table
+    /// may leave it to the next one of them, because nothing else reads an index.
+    refused: cell::Cell<bool>,
+    entered: cell::Cell<Entered>,
+}
+
+impl Walks {
+    const fn new() -> Self {
+        Self {
+            refused: cell::Cell::new(false),
+            entered: cell::Cell::new(Entered {
+                places: Vec::new(),
+                count: 0,
+            }),
         }
     }
-    Some(true)
+}
+
+/// The pairs of shared blocks that a comparison has entered. It ends at the first
+/// difference, so it need not enter a pair again. Without this, equal values made
+/// by `t ← Node(t, t)` take twice the time for each level.
+///
+/// Only a pair of which one block has a second owner is kept. Any other is held by
+/// one lane on each side, so it is met again only if the pair around it is, and
+/// the outermost pair that is met again has a block with two owners.
+#[derive(Default)]
+struct Entered {
+    /// Open addressing; at most half of the places are used.
+    places: Vec<[u64; 2]>,
+    count: usize,
+}
+
+impl Entered {
+    /// The place of this pair, or a free one.
+    fn place(&self, pair: [u64; 2]) -> usize {
+        let mask = self.places.len() - 1;
+        let mut at = mix(pair[0] ^ random_keys().1[0], pair[1] | 1) as usize & mask;
+        while self.places[at] != [0; 2] && self.places[at] != pair {
+            at = (at + 1) & mask;
+        }
+        at
+    }
+
+    /// Whether the comparison has entered this pair. If not, it does now.
+    fn enter(&mut self, pair: [u64; 2]) -> bool {
+        #[cfg(test)]
+        ENTERED.set(ENTERED.get() + 1);
+        if self.count * 2 >= self.places.len() && !self.grow() {
+            // Only time depends on this, so a refusal is no failure.
+            return false;
+        }
+        let at = self.place(pair);
+        let known = self.places[at] == pair;
+        self.places[at] = pair;
+        self.count += usize::from(!known);
+        known
+    }
+
+    fn grow(&mut self) -> bool {
+        let count = (self.places.len() * 2).max(16);
+        let mut places = Vec::new();
+        #[cfg(test)]
+        if FORGETFUL.get() {
+            return false;
+        }
+        if places.try_reserve_exact(count).is_err() {
+            return false;
+        }
+        places.resize(count, [0; 2]);
+        let old = std::mem::replace(&mut self.places, places);
+        for pair in old.into_iter().filter(|pair| *pair != [0; 2]) {
+            let at = self.place(pair);
+            self.places[at] = pair;
+        }
+        true
+    }
+}
+
+/// All tasks run on one thread.
+#[cfg(not(test))]
+fn walks<R>(with: impl FnOnce(&Walks) -> R) -> R {
+    struct Single(Walks);
+    unsafe impl Sync for Single {}
+    static WALKS: Single = Single(Walks::new());
+    with(&WALKS.0)
+}
+
+/// Each test has a thread of its own.
+#[cfg(test)]
+fn walks<R>(with: impl FnOnce(&Walks) -> R) -> R {
+    thread_local! {
+        static WALKS: Walks = const { Walks::new() };
+    }
+    WALKS.with(with)
+}
+
+#[cfg(test)]
+thread_local! {
+    static ENTERED: cell::Cell<usize> = const { cell::Cell::new(0) };
+    /// Whether every set of pairs is refused. This is no failure, so it is apart
+    /// from the refusals that tests count.
+    pub(super) static FORGETFUL: cell::Cell<bool> = const { cell::Cell::new(false) };
+}
+
+/// How often a pair was looked up.
+#[cfg(test)]
+pub(super) fn walks_entered() -> usize {
+    ENTERED.get()
+}
+
+fn refuse() {
+    walks(|walks| walks.refused.set(true));
+}
+
+fn refused() -> bool {
+    walks(|walks| walks.refused.replace(false))
+}
+
+/// What is left of a collection or box, or of two that are equal so far.
+struct Left {
+    sides: [[u64; 2]; 2],
+    /// Whether they are tables.
+    table: bool,
+    row: usize,
+    lane: usize,
+}
+
+impl Left {
+    fn all(sides: [[u64; 2]; 2], table: bool) -> Self {
+        let (row, lane) = (0, 0);
+        Self {
+            sides,
+            table,
+            row,
+            lane,
+        }
+    }
+
+    /// The next lane that holds rows, with the number of its row. Rows without
+    /// one are passed over, and `enter` sees each row before its first lane.
+    #[inline(never)]
+    fn next(
+        &mut self,
+        rows: Rows<'_>,
+        enter: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<Result<(usize, Lane), ()>> {
+        while self.row < rows.len {
+            if self.lane == 0 && !enter(self.row) {
+                return Some(Err(()));
+            }
+            while let Some(lane) = rows.lane(self.row, self.lane) {
+                self.lane += 1;
+                if walked(lane.kind) {
+                    return Some(Ok((self.row, lane)));
+                }
+            }
+            self.row += 1;
+            self.lane = 0;
+        }
+        None
+    }
+
+    /// Put this on the list, unless its last lane was entered. So a chain through
+    /// the last lanes needs one place, whatever its length.
+    #[inline(never)]
+    fn keep(self, open: &mut Vec<Self>, rows: Rows<'_>) -> bool {
+        if self.row + 1 == rows.len && self.lane == lane_count(rows.schema) {
+            return true;
+        }
+        if open.len() == open.capacity() && (denied() || open.try_reserve(1).is_err()) {
+            refuse();
+            return false;
+        }
+        open.push(self);
+        true
+    }
+}
+
+/// How many rows are around the lanes of [`Rows::same_lanes`]. The lanes of a key
+/// are few, and begin at the top.
+fn depth(count: usize) -> usize {
+    if count < FLAT { 0 } else { WHOLE - count }
+}
+
+/// Equality of two shared collections or boxes, or of any at the limit.
+#[inline(never)]
+fn same_walked(sides: [[u64; 2]; 2], kind: u64, depth: usize) -> bool {
+    // A key may differ while the comparison around it goes on, so each has pairs
+    // of its own. Whatever holds a shared lane is in one itself.
+    let outer = (depth == 0).then(|| walks(|walks| walks.entered.take()));
+    let same = known(sides, kind) || {
+        if depth == NESTING {
+            same_deep(sides, tables(kind))
+        } else {
+            let [a, b] = sides.map(|[address, count]| unsafe { Rows::read(address, count) });
+            a.same_lanes(b, tables(kind), WHOLE - depth - 1)
+        }
+    };
+    if let Some(outer) = outer {
+        walks(|walks| walks.entered.set(outer));
+    }
+    same
+}
+
+/// Whether two collections or boxes need no look: one block is equal to itself,
+/// as no value of the language is unequal to itself, and a pair is entered once.
+fn known(sides: [[u64; 2]; 2], kind: u64) -> bool {
+    let [[a, count], [b, other]] = sides;
+    if a == b && count == other {
+        return true;
+    }
+    if !shared(kind) || count == 0 || count != other {
+        return false;
+    }
+    let shared = unsafe { *owners(a) != 0 || *owners(b) != 0 };
+    shared && enter([a | u64::from(tables(kind)), b])
+}
+
+/// A block is compared as a table or as a sequence, never as both, but the number
+/// tells them apart anyway.
+#[inline(never)]
+fn enter(pair: [u64; 2]) -> bool {
+    walks(|walks| {
+        let mut entered = walks.entered.take();
+        let known = entered.enter(pair);
+        walks.entered.set(entered);
+        known
+    })
+}
+
+/// All lanes of a row, for [`Rows::same_lanes`]. Inside other rows the number is
+/// less by their depth, which saves an argument in the innermost loop.
+const WHOLE: usize = usize::MAX;
+/// All lanes but those that hold rows.
+const FLAT: usize = WHOLE - NESTING - 1;
+
+/// Equality of two collections or boxes at any depth.
+#[cold]
+#[inline(never)]
+fn same_deep(sides: [[u64; 2]; 2], table: bool) -> bool {
+    let mut open = vec![];
+    let mut left = Left::all(sides, table);
+    loop {
+        let [a, b] = left
+            .sides
+            .map(|[address, count]| unsafe { Rows::read(address, count) });
+        if a.len != b.len {
+            return false;
+        }
+        let table = left.table;
+        // Tables are looked up again after each lane that was entered.
+        let next = left.next(a, &mut |row| {
+            a.partner(row, b, table)
+                .is_some_and(|other| a.only(row).same_lanes(b.only(other), false, FLAT))
+        });
+        match next {
+            None => {}
+            Some(Err(())) => return false,
+            Some(Ok((row, lane))) => {
+                let Some(other) = a.partner(row, b, table) else {
+                    return false;
+                };
+                let sides = [a.handle(row, lane.at), b.handle(other, lane.at)];
+                if !known(sides, lane.kind) {
+                    if !left.keep(&mut open, a) {
+                        return false;
+                    }
+                    left = Left::all(sides, tables(lane.kind));
+                }
+                continue;
+            }
+        }
+        match open.pop() {
+            Some(last) => left = last,
+            None => return true,
+        }
+    }
+}
+
+/// Add a sequence or box at any depth to a hash: of each row the lanes that hold
+/// no rows, and then the others.
+#[cold]
+#[inline(never)]
+fn hash_deep(value: [u64; 2], state: &mut dyn State) {
+    let mut open = vec![];
+    let start = |value| Left::all([value, [0, 0]], false);
+    state.word(value[1]);
+    let mut left = start(value);
+    loop {
+        let [address, count] = left.sides[0];
+        let rows = unsafe { Rows::read(address, count) };
+        let next = left.next(rows, &mut |row| {
+            for lane in lanes(rows.schema).filter(|lane| !walked(lane.kind)) {
+                hash_lane(rows, row, lane, state, 0);
+            }
+            true
+        });
+        if let Some(Ok((row, lane))) = next {
+            let value = rows.handle(row, lane.at);
+            state.word(value[1]);
+            if value[1] != 0 {
+                if !left.keep(&mut open, rows) {
+                    return;
+                }
+                left = start(value);
+            }
+            continue;
+        }
+        match open.pop() {
+            Some(last) => left = last,
+            None => return,
+        }
+    }
+}
+
+/// Equality of two values as their handles, or `None` after a refusal.
+#[cfg(test)]
+pub(super) fn alike(a: [u64; 2], b: [u64; 2], table: bool) -> Option<bool> {
+    let [a, b] = [a, b].map(|[address, count]| unsafe { Rows::read(address, count) });
+    let same = a.same(b, table);
+    (!refused()).then_some(same)
+}
+
+/// Both hashes of the first `lanes` lanes of each row, or `None` after a
+/// refusal.
+#[cfg(test)]
+pub(super) fn hashes([address, count]: [u64; 2], lanes: usize) -> Option<Vec<[u64; 2]>> {
+    let keys = unsafe { Rows::read(address, count) }.keys(lanes);
+    let hash = |row| [false, true].map(|strong| keys.at(row).hash(strong));
+    let all = (0..count as usize).map(hash).collect();
+    (!refused()).then_some(all)
 }
 
 unsafe fn release_nested(kind: u64, handle: [u64; 2]) {
@@ -2363,17 +2698,25 @@ impl Block {
             let cells = unsafe { block.cells().add(row * row_width(schema)) };
             block.reserve(bytes) && {
                 block.write(|arena| {
-                    for lane in keys.lanes() {
+                    for lane in keys.lanes().filter(|lane| lane.kind != SHARED) {
                         unsafe { arena.lane(cells.add(lane.at), lane, keys.rows, from, lane.at) };
                     }
                 });
+                // The program may go on to change a sequence that it passes.
+                for (index, lane) in keys.lanes().enumerate() {
+                    let value = || keys.rows.handle(from, lane.at);
+                    if lane.kind == SHARED && !block.set_shared(row, index, SHARED, value()) {
+                        refuse();
+                    }
+                }
                 true
             }
         };
         self.place_by(schema, bytes, find, store)
     }
 
-    /// `store` cannot fail once the bytes of the key are reserved.
+    /// `store` cannot fail once the bytes of the key are reserved, except as
+    /// [`refused`] says.
     #[inline(always)]
     fn place_by(
         &mut self,
@@ -3101,6 +3444,12 @@ pub(super) unsafe fn publish(block: Option<Block>, out: *mut u64) -> u32 {
     0
 }
 
+/// [`publish`] for a block that comes from looking up keys of any type.
+unsafe fn publish_keyed(block: Option<Block>, out: *mut u64) -> u32 {
+    let refused = refused();
+    unsafe { publish(block.filter(|_| !refused), out) }
+}
+
 unsafe fn raw<'a>(address: u64, bytes: u64) -> &'a [u8] {
     if bytes == 0 {
         &[]
@@ -3374,6 +3723,31 @@ pub unsafe extern "C" fn nc_rows_equal_v1(args: *const u64, out: *mut u64, _: *m
     let [a, a_count, b, b_count] = unsafe { args.cast::<[u64; 4]>().read() };
     let (a, b) = unsafe { (Rows::read(a, a_count), Rows::read(b, b_count)) };
     unsafe { out.write(a.same(b, true).into()) };
+    0
+}
+
+/// `(equal, refused)` for sequences or boxes of any depth. The two helpers above
+/// are for types that nest at most [`NESTING`] collections.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_same_deep_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    unsafe { equal_deep::<false>(args, out) }
+}
+
+/// The same for tables.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_equal_deep_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    unsafe { equal_deep::<true>(args, out) }
+}
+
+unsafe fn equal_deep<const TABLES: bool>(args: *const u64, out: *mut u64) -> u32 {
+    let [a, a_count, b, b_count] = unsafe { args.cast::<[u64; 4]>().read() };
+    let (a, b) = unsafe { (Rows::read(a, a_count), Rows::read(b, b_count)) };
+    let same = a.same(b, TABLES).into();
+    unsafe { out.cast::<[u64; 2]>().write([same, refused().into()]) };
     0
 }
 
@@ -4285,7 +4659,7 @@ pub unsafe extern "C" fn nc_rows_group_v1(args: *const u64, out: *mut u64, _: *m
     let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
     let entries = unsafe { Rows::read(address, count) };
     let block = Block::group(schema(descriptor, bytes, entry), entries);
-    unsafe { publish(block, out) }
+    unsafe { publish_keyed(block, out) }
 }
 
 /// [`nc_rows_group_v1`] for a span of interleaved Int keys and values.
@@ -4323,7 +4697,7 @@ unsafe fn match_rows<const LEFT: bool, const RIGHT: bool>(args: *const u64, out:
     let schema = schema(descriptor, bytes, entry);
     let lanes = (options >> 1) as usize;
     let block = Block::matched(schema, sides.0, sides.1, lanes, options & 1 != 0);
-    unsafe { publish(block, out) }
+    unsafe { publish_keyed(block, out) }
 }
 
 /// `(left, right, descriptor, entry, options)`: the rows of a join. The lowest
@@ -4397,6 +4771,16 @@ pub unsafe extern "C" fn nc_rows_find_key_v1(args: *const u64, out: *mut u64, _:
     0
 }
 
+/// [`nc_rows_find_key_v1`] for keys of any depth, to `(row, present, refused)`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_seek_key_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    unsafe {
+        nc_rows_find_key_v1(args, out, ptr::null_mut());
+        out.add(2).write(refused().into());
+    }
+    0
+}
+
 /// [`nc_rows_place_v1`] for such keys, which are the last arguments.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_place_key_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
@@ -4408,8 +4792,9 @@ pub unsafe extern "C" fn nc_rows_place_key_v1(args: *const u64, out: *mut u64, _
     let row = block
         .compact()
         .then(|| block.place_lanes(schema, keys.at(0)))
-        .flatten()
-        .map(|row| row as u64);
+        .flatten();
+    let refused = refused();
+    let row = row.filter(|_| !refused).map(|row| row as u64);
     let [address, count] = block.0;
     let result = [address, count, row.unwrap_or(0), row.is_none().into()];
     unsafe { out.cast::<[u64; 4]>().write(result) };
@@ -4433,6 +4818,7 @@ pub unsafe extern "C" fn nc_rows_remove_key_v1(
         block.remove(row);
         block.compact()
     });
+    let stored = !refused() && stored;
     let [address, count] = block.0;
     unsafe {
         out.cast::<[u64; 3]>()
@@ -4454,7 +4840,7 @@ pub unsafe extern "C" fn nc_rows_index_v1(args: *const u64, out: *mut u64, _: *m
     let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
     let entries = unsafe { Rows::read(address, count) };
     unsafe {
-        publish(
+        publish_keyed(
             Block::index_lanes(schema(descriptor, bytes, entry), entries),
             out,
         )
@@ -4479,7 +4865,7 @@ pub unsafe extern "C" fn nc_rows_index_span_v1(
 pub unsafe extern "C" fn nc_rows_count_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
     let items = unsafe { Rows::read(address, count) };
-    unsafe { publish(Block::count(schema(descriptor, bytes, entry), items), out) }
+    unsafe { publish_keyed(Block::count(schema(descriptor, bytes, entry), items), out) }
 }
 
 /// [`nc_rows_count_v1`] for items that are bare words.
@@ -4517,7 +4903,7 @@ pub unsafe extern "C" fn nc_rows_distinct_v1(args: *const u64, out: *mut u64, _:
     let items = unsafe { Rows::read(address, count) };
     let block = firsts(items)
         .and_then(|firsts| Block::gather(items.schema & !TABLE, items, firsts.iter().copied()));
-    unsafe { publish(block, out) }
+    unsafe { publish_keyed(block, out) }
 }
 
 /// `(words, width)`: the same for items of one or two bare words.

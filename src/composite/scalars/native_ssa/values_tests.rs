@@ -292,6 +292,71 @@ main(names, ids, n) : Seq (String, Int) × Seq (String, Int) × Int → ⟨a: Se
     );
 }
 
+/// The same for keys that hold boxes and sequences, deep enough that a lookup
+/// needs memory too.
+#[test]
+fn recursive_keys_are_released_after_every_refusal() {
+    let program = "use std.collections as c
+use std.seq as seq
+use std.table as table
+type T ← Leaf(String) | Node(T, Seq T, Int)
+make(s, n) : String × Int → T ← fold((t, i) ↦ Node(t, [Leaf(s)], i), Leaf(s), seq.range(0, n))
+main(names, n) : Seq String × Int → ⟨a: Int ∥ b: Seq Int ∥ c: Seq Int ∥ d: Bool ∥ e: Int⟩ ←
+  keys ← map(s ↦ make(s, n), names)
+  entries ← map(k ↦ (k, [n, 1]), keys)
+  t ← c.mapInsert(make(\"new\", n), [n, 2], c.mapFromEntries(entries))
+  u ← c.mapRemove(make(\"a\", n), t)
+  s ← c.setInsert([make(\"\", 1)], c.setFromItems(map(k ↦ [k], keys)))
+  g ← c.multimapFromEntries(map(k ↦ (k, n), keys))
+  counts ← c.frequencies(keys)
+  joined ← table.withRows(entries, l ↦ table.innerJoin(l, l, m ↦ map(row ↦ row.2[0], table.values(m))))
+  first ← distinct(keys)
+  nested ← c.mapFromEntries([(1, t), (2, u)])
+  ⟨a: length(c.mapGet(make(\"new\", n), t)) + length(s) ∥ b: map(e ↦ e.1 + length(c.mapGet(e.0, g)), c.mapEntries(counts)) ∥ c: joined ∥ d: map(s ↦ make(s, n), names) = keys and make(\"a\", n) ≠ make(\"b\", n) or nested = c.mapInsert(2, t, nested) ∥ e: length(u) + length(first)⟩
+";
+    compare_in(
+        true,
+        program,
+        &["Seq String", "Int"],
+        &[
+            ("⟨a: ", "Int"),
+            (", b: ", "Seq Int"),
+            (", c: ", "Seq Int"),
+            (", d: ", "Bool"),
+            (", e: ", "Int"),
+        ],
+        "⟩",
+        &[
+            json!([[], 1]),
+            json!([["a"], 18]),
+            json!([["a", "é", "a", ""], 18]),
+        ],
+    );
+}
+
+/// The compiler and the runtime agree on the depth from which a comparison needs
+/// memory, also for a type that is not recursive.
+#[test]
+fn deeply_nested_types_report_a_refused_comparison() {
+    for depth in [15, 16, 17] {
+        let mut body = String::from("  v1 ← [[s], [], [s]]\n");
+        for level in 2..=depth {
+            body += &format!("  v{level} ← [v{}, []]\n", level - 1);
+        }
+        let program = format!(
+            "use std.collections as c\nmake(s) ←\n{body}  v{depth}\nmain(s, t) : String × String → ⟨a: Bool ∥ b: Bool ∥ c: Bool⟩ ← ⟨a: make(s) = make(t) ∥ b: c.containsKey(make(t), c.setFromItems([make(s)])) ∥ c: c.mapFromEntries([(1, make(s))]) = c.mapFromEntries([(1, make(t))])⟩\n"
+        );
+        compare_in(
+            true,
+            &program,
+            &["String", "String"],
+            &[("⟨a: ", "Bool"), (", b: ", "Bool"), (", c: ", "Bool")],
+            "⟩",
+            &[json!(["a", "b"]), json!(["a", "a"])],
+        );
+    }
+}
+
 /// Tables, sets, groups and joins by a key of several lanes own copies of it,
 /// which are released once after every refused allocation.
 #[test]

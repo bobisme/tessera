@@ -341,6 +341,8 @@ pub(super) enum Operation<'a> {
     /// Whether the key is present, or its value with the site of its absence.
     Find {
         callee: FunctionId,
+        /// For a key of any depth, whose lookup may need memory.
+        refused: Option<SiteId>,
         item: usize,
         key: usize,
         value: Option<SiteId>,
@@ -502,8 +504,8 @@ pub(super) fn operation<'a>(
         &ScalarOp::Binary(op @ (Binary::Equal | Binary::Unequal), rhs)
             if table
                 && *input == plan.slots[rhs]
-                // Refused by name where every other comparison is.
-                && !layouts.holds_box(input) =>
+                // Another helper compares deep values (`values.rs`).
+                && layouts.shape(input).is_ok_and(|shape| !layouts.deep(&shape)) =>
         {
             Some(Operation::Equal {
                 callee: declare(Helper::Equal, module, contracts)?,
@@ -637,9 +639,16 @@ pub(super) fn operation<'a>(
                     let key = composite.as_deref().expect("a composite key");
                     helper.declare(key, module, contracts).map_err(invalid_ssa)
                 };
-                let find = |module: &mut Module, contracts: &mut Contracts| match composite {
-                    Some(_) => keyed(Keyed::Find, module, contracts),
-                    None => declare(Helper::Find, module, contracts),
+                let find = |key: usize, module: &mut Module, contracts: &mut Contracts| {
+                    if composite.is_none() {
+                        return Ok((declare(Helper::Find, module, contracts)?, None));
+                    }
+                    let shape = layouts.shape(&plan.slots[key]);
+                    if !shape.is_ok_and(|shape| layouts.deep(&shape)) {
+                        return Ok((keyed(Keyed::Find, module, contracts)?, None));
+                    }
+                    let callee = keyed(Keyed::Seek, module, contracts)?;
+                    Ok::<_, ExecutionFailure>((callee, Some(refused(module)?)))
                 };
                 match (op, args) {
                     (TextOp::Length, _) => Some(Operation::Length),
@@ -714,23 +723,29 @@ pub(super) fn operation<'a>(
                             build(Helper::Sorted, Type::TEXT, module, contracts)?
                         }
                         (TableOp::ContainsKey, [Some(key), None]) if table => {
+                            let (callee, refused) = find(key, module, contracts)?;
                             Some(Operation::Find {
-                                callee: find(module, contracts)?,
+                                callee,
+                                refused,
                                 item,
                                 key,
                                 value: None,
                             })
                         }
-                        (TableOp::MapGet, [Some(key), None]) if table => Some(Operation::Find {
-                            callee: find(module, contracts)?,
-                            item,
-                            key,
-                            value: Some(site(
-                                module,
-                                FailureClass::Precondition,
-                                Some("map key is absent"),
-                            )?),
-                        }),
+                        (TableOp::MapGet, [Some(key), None]) if table => {
+                            let (callee, refused) = find(key, module, contracts)?;
+                            Some(Operation::Find {
+                                callee,
+                                refused,
+                                item,
+                                key,
+                                value: Some(site(
+                                    module,
+                                    FailureClass::Precondition,
+                                    Some("map key is absent"),
+                                )?),
+                            })
+                        }
                         (op, [Some(key), value]) if table => {
                             let update = match (op, value) {
                                 (TableOp::MapInsert, Some(value)) => {

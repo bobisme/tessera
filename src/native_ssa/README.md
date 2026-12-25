@@ -612,7 +612,14 @@ value does (`codecs.rs`). It needs `sorted-values`. That layout keeps an array
 of rank one apart from a `Seq`, since its JSON has a shape. A value that holds an
 IOError, in a program with effects, or an error of `std.random` is refused by the name of the operation.
 
-Recursive keys are refused. The packaged runtime must advertise `flat-values`.
+Values of recursive types are compared and used as keys like any other. Their
+depth costs no stack: below 16 collections and boxes the runtime keeps a list in
+the heap, and memory for it can be refused. If the row layouts of a type nest
+deeper than that, which includes every recursive type, `Layouts::deep` says so.
+`=` then calls `nc_rows_same_deep_v1` or `nc_rows_equal_deep_v1`, and a lookup
+`nc_rows_seek_key_LANES_v1`, whose last result is the refusal. The other helpers
+for keys report it like every refused allocation. These programs need
+`rows-deep`. The packaged runtime must advertise `flat-values`.
 
 ### Composite keys
 

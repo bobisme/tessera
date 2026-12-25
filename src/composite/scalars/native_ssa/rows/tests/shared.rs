@@ -385,10 +385,218 @@ fn a_copied_box_is_the_same_block() {
     });
 }
 
+/// `Node(tag, "", next, [last], [])`, so that what is left of each node has to
+/// be kept.
+fn first_chain(depth: u64, end: u64) -> Handle {
+    let kid = node(50, EMPTY).unwrap();
+    let mut last = node(end, EMPTY).unwrap();
+    for tag in 0..depth {
+        let next = node(tag, last).unwrap();
+        let kids = nodes(&[kid]).unwrap();
+        assert!(set_child(next, 0, 3, kids));
+        release(kids);
+        release(last);
+        last = next;
+    }
+    release(kid);
+    last
+}
+
+/// Equal keys have equal hashes wherever they lie, and a refusal is no hash.
+#[test]
+fn hashes_follow_the_value_at_any_depth() {
+    balanced(|| {
+        let mut seen = std::collections::BTreeSet::new();
+        for depth in [1, 2, 15, 16, 17, 18, 40, 1000] {
+            let [a, b] = [first_chain(depth, 99), first_chain(depth, 99)];
+            let all = nodes(&[a, b, a]).unwrap();
+            let found = hashes(all, 1).unwrap();
+            assert!(found.iter().all(|hash| *hash == found[0]), "{depth}");
+            assert!(seen.insert(found[0]), "{depth}");
+            // The last value alone changes both.
+            let other = first_chain(depth, 98);
+            let last = nodes(&[other]).unwrap();
+            let changed = hashes(last, 1).unwrap()[0];
+            assert!(
+                changed[0] != found[0][0] && changed[1] != found[0][1],
+                "{depth}"
+            );
+            blocks::deny_next();
+            assert_eq!(hashes(all, 1).is_none(), depth > 16, "{depth}");
+            allow();
+            for owner in [a, b, all, other, last] {
+                release(owner);
+            }
+        }
+    });
+}
+
+/// Sequences below the limit differ in length alone.
+#[test]
+fn a_deep_prefix_is_not_equal() {
+    balanced(|| {
+        for depth in [1, 15, 16, 17, 30] {
+            let kid = node(1, EMPTY).unwrap();
+            let deep = |kids: usize| {
+                let mut last = node(2, EMPTY).unwrap();
+                let all = nodes(&vec![kid; kids]).unwrap();
+                assert!(set_child(last, 0, 3, all));
+                release(all);
+                for tag in 0..depth {
+                    let next = node(tag, last).unwrap();
+                    release(last);
+                    last = next;
+                }
+                last
+            };
+            let [a, b, c] = [2, 3, 2].map(deep);
+            assert_eq!(alike(a, b, false), Some(false), "{depth}");
+            assert_eq!(alike(b, a, false), Some(false), "{depth}");
+            assert_eq!(alike(a, c, false), Some(true), "{depth}");
+            for owner in [kid, a, b, c] {
+                release(owner);
+            }
+        }
+    });
+}
+
+/// A test whose time would double with each level fails instead of going on.
+fn within_a_minute(test: fn()) {
+    let (done, wait) = std::sync::mpsc::channel();
+    let test = std::thread::spawn(move || {
+        test();
+        done.send(()).unwrap();
+    });
+    let result = wait.recv_timeout(std::time::Duration::from_secs(60));
+    assert_ne!(
+        result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+        "still comparing"
+    );
+    test.join().unwrap();
+}
+
+/// Each level holds the level below three times.
+fn doubled(depth: u64, end: u64) -> Handle {
+    let mut last = node(end, EMPTY).unwrap();
+    for tag in 0..depth {
+        let next = node(tag, last).unwrap();
+        let kids = nodes(&[last, last]).unwrap();
+        assert!(set_child(next, 0, 3, kids));
+        release(kids);
+        release(last);
+        last = next;
+    }
+    last
+}
+
+/// On one side both children of a node are one block, and on the other they are
+/// two blocks that share theirs. So a pair that is met again can have one block
+/// with a single owner.
+#[test]
+fn either_block_of_a_pair_may_be_shared() {
+    fn test() {
+        balanced(|| {
+            let tree = |end: u64, one: bool| {
+                let mut last = node(end, EMPTY).unwrap();
+                for tag in 0..60 {
+                    let left = node(tag, last).unwrap();
+                    let right = if one { left } else { node(tag, last).unwrap() };
+                    let pair = nodes(&[left, right]).unwrap();
+                    let next = node(tag, EMPTY).unwrap();
+                    assert!(set_child(next, 0, 3, pair));
+                    release(pair);
+                    if !one {
+                        release(right);
+                    }
+                    release(left);
+                    release(last);
+                    last = next;
+                }
+                last
+            };
+            let [one, two, other] = [(0, true), (0, false), (1, false)].map(|(e, o)| tree(e, o));
+            for (a, b, same) in [(one, two, true), (two, one, true), (one, other, false)] {
+                assert_eq!(alike(a, b, false), Some(same));
+            }
+            for owner in [one, two, other] {
+                release(owner);
+            }
+        });
+    }
+    within_a_minute(test);
+}
+
+/// A difference is found wherever it is, and a comparison knows nothing of the
+/// last one, whose blocks are gone.
+#[test]
+fn shared_parts_are_entered_once() {
+    fn test() {
+        balanced(|| {
+            for depth in [3, 14, 15, 16, 17, 60, 1000] {
+                for _ in 0..5 {
+                    let [a, b, c] = [0, 0, 1].map(|end| doubled(depth, end));
+                    let before = walks_entered();
+                    assert_eq!(alike(a, b, false), Some(true));
+                    // Four lanes lead from each level to the next, and nothing
+                    // is forgotten when the set grows. The lanes of the outer row
+                    // have a set each.
+                    let looked = walks_entered() - before;
+                    assert!(looked <= 8 * depth as usize, "{depth}: {looked}");
+                    assert_eq!(alike(a, c, false), Some(false));
+                    assert_eq!(alike(b, a, false), Some(true));
+                    release(c);
+                    let c = doubled(depth, 2);
+                    assert_eq!(alike(b, c, false), Some(false));
+                    for owner in [a, b, c] {
+                        release(owner);
+                    }
+                }
+            }
+        });
+    }
+    within_a_minute(test);
+}
+
+/// The pairs are only an aid: without memory for them the answer is the same.
+/// Values whose blocks have one owner each never ask for any.
+#[test]
+fn entered_pairs_need_no_memory() {
+    balanced(|| {
+        let [a, b, c] = [0, 0, 1].map(|end| doubled(9, end));
+        FORGETFUL.set(true);
+        assert_eq!(alike(a, b, false), Some(true));
+        assert_eq!(alike(a, c, false), Some(false));
+        FORGETFUL.set(false);
+        for owner in [a, b, c] {
+            release(owner);
+        }
+        let [a, b] = [chain(12), chain(12)];
+        let before = walks_entered();
+        assert_eq!(alike(a, b, false), Some(true));
+        assert_eq!(walks_entered(), before);
+        let [c, d] = [doubled(9, 0), doubled(9, 0)];
+        assert_eq!(alike(c, d, false), Some(true));
+        assert!(walks_entered() > before);
+        for owner in [a, b, c, d] {
+            release(owner);
+        }
+    });
+}
+
 #[test]
 fn refused_equality_is_not_an_answer() {
     balanced(|| {
         let [a, b] = [chain(3), chain(3)];
+        let [many, others] = [a, b].map(|node| nodes(&[node; 9]).unwrap());
+        // This depth needs no memory.
+        blocks::deny_next();
+        assert_eq!(alike(many, others, false), Some(true));
+        allow();
+        for owner in [a, b, many, others] {
+            release(owner);
+        }
+        let [a, b] = [first_chain(30, 99), first_chain(30, 99)];
         let [many, others] = [a, b].map(|node| nodes(&[node; 9]).unwrap());
         blocks::deny_next();
         assert_eq!(alike(many, others, false), None);

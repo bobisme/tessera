@@ -58,6 +58,8 @@ pub const SORTED_FEATURE: &str = "sorted-values";
 pub const MATCH_FEATURE: &str = "rows-match";
 /// Recursive values, each in a block of its own that may have several owners.
 pub const BOXED_FEATURE: &str = "rows-boxed";
+/// Equality of values of any depth, and keys that hold boxes.
+pub const DEEP_FEATURE: &str = "rows-deep";
 /// The codecs of `std.schema`.
 pub const SCHEMA_FEATURE: &str = "schema-codecs";
 /// Tables whose key is not one word or String, the helpers for them, and sets
@@ -1282,7 +1284,16 @@ pub mod descriptor {
     const CONTINUES: usize = 16;
     /// The kinds of lanes that a key can have, and how a helper's name spells
     /// them.
-    const LETTERS: [(usize, char); 5] = [(1, 'w'), (3, 't'), (10, 'b'), (6, 's'), (7, 'r')];
+    const LETTERS: [(usize, char); 7] = [
+        (1, 'w'),
+        (3, 't'),
+        (10, 'b'),
+        (6, 's'),
+        (7, 'r'),
+        // A box, and a sequence that holds some.
+        (11, 'r'),
+        (12, 'r'),
+    ];
 
     fn letter(kind: usize) -> Option<char> {
         let found = LETTERS.iter().find(|(known, _)| *known == kind);

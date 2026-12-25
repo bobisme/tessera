@@ -1772,22 +1772,232 @@ main(n) : Int → Int ← fold((s, i) ↦ s + task.scope(once(i)), 0, seq.range(
     }
 }
 
-/// Each of these runs in the interpreter. A build names what is missing.
+/// Every operation that compares, hashes or looks up values, for types that
+/// contain themselves directly, only in a sequence, or both.
 #[test]
-fn unsupported_uses_are_refused_by_name() {
-    const KEYS: &str =
-        "values of a recursive type cannot be compared or used as keys yet (bn-11b26)";
-    const ERRORS: &str = "a recursive error cannot be passed into an error set yet (bn-23smp)";
+fn values_are_compared_and_used_as_keys() {
+    let ops = "rev(v) ← map(i ↦ v[length(v) - 1 - i], seq.range(0, length(v)))
+main(xs, ys) : Seq Int × Seq Int → (Seq Bool, Seq Bool, Int, Seq Int, Seq Bool, Seq Int, Seq Int, Seq Int) ←
+  a ← map(t, xs)
+  b ← map(t, ys)
+  eq ← map(p ↦ p.0 = p.1, zip(a, b))
+  whole ← [a = b, a ≠ b, a = a, [a] = [b], Some(a) = Some(b), (1, a) ≠ (1, b)]
+  counts ← c.frequencies(a)
+  set ← c.setFromItems(a)
+  m ← c.mapFromEntries(zip(a, xs))
+  grown ← fold((m, y) ↦ c.mapInsert(t(y), y × 10, m), m, ys)
+  less ← fold((m, y) ↦ c.mapRemove(t(y), m), grown, seq.take(1, ys))
+  tables ← [m = grown, grown = c.mapFromEntries(rev(c.mapEntries(grown))), set = c.setFromItems(rev(a)), c.setInsert(t(9), set) = set, c.mapFromEntries([(1, m)]) = c.mapFromEntries([(1, grown)]), c.mapFromEntries([(1, a)]) = c.mapFromEntries([(1, b)])]
+  hits ← map(y ↦ if c.containsKey(t(y), m) then c.mapGet(t(y), m) else -1, ys)
+  groups ← c.mapEntries(c.multimapFromEntries(zip(a, xs)))
+  below ← c.setFromItems(map(p ↦ ([p.0], p.1), zip(a, map(x ↦ remainder(x, 2), xs))))
+  (seq.concat([eq, whole]), tables, length(distinct(a)) + 100 × length(below), map(p ↦ p.1, c.mapEntries(counts)), map(y ↦ contains(t(y), a) or indexOf(t(y), a) = Some(1), ys), seq.concat([hits, map(p ↦ p.1, c.mapEntries(less))]), map(p ↦ sum(p.1), groups), map(p ↦ length(p.1), c.mapEntries(c.groupBy(x ↦ t(remainder(x, 4)), xs))))
+";
+    let types = [
+        (
+            "tree",
+            "pub type T ← Leaf | Node(T, Int, T)
+one(i) : Int → T ← Node(Leaf(), i, Leaf())
+t(i) : Int → T ← if i = 0 then Leaf() else if i = 1 then one(1) else if i = 2 then Node(one(1), 2, Leaf()) else if i = 3 then Node(Leaf(), 2, one(1)) else Node(one(i), i, Node(one(1), 0, one(i)))
+",
+        ),
+        (
+            "json",
+            "pub type T ← Null | Num(Int) | Text(String) | Arr(Seq T) | Obj(Seq (String, T))
+wrap(j) : T → T ← Arr([Num(1), j, Text(\"a\")])
+t(i) : Int → T ← if i = 0 then Null() else if i = 1 then Arr([]) else if i = 2 then Arr([Null()]) else if i = 3 then Obj([(\"a\", Num(1)), (\"b\", Arr([Text(\"x\")]))]) else fold((j, k) ↦ wrap(j), Num(i), seq.range(0, i))
+",
+        ),
+        (
+            "mixed",
+            "pub type T ← End(Bool) | Pair(T, T) | Kids(Seq T) | Opt(Seq T, String) | Rec(⟨a: T ∥ b: Seq (Int, T)⟩) | Raw(Bytes, Rune)
+two(i) : Int → T ← Pair(End(i > 3), Opt([End(true)], f\"{i}\"))
+t(i) : Int → T ← if i = 0 then End(false) else if i = 1 then Kids([]) else if i = 2 then Kids([two(1), two(4), End(true)]) else if i = 3 then Rec(⟨a: two(2) ∥ b: [(1, two(3)), (2, Kids([two(3)]))]⟩) else if i = 4 then Raw(encodeUtf8(f\"é{i}\"), 'x') else Opt([], f\"{i}\")
+",
+        ),
+    ];
+    const INPUTS: &[&str] = &[
+        "[[0,1,2,3,4,5,4,3,1,0,2],[0,1,3,2,4,5,6,1,1,0,2]]",
+        "[[],[]]",
+        // Sequences around the depth where the comparison leaves the stack.
+        "[[7,7,7,20,16,17,18,15],[7,8,7,20,16,17,18,15]]",
+        "[[33,40,33],[33,40,34]]",
+    ];
     let packaged = Packaged::new();
-    let cases: [(&str, &str, &str, &str); 11] = [
+    each(&types, |&(name, source)| {
+        let source = format!("{USE}{source}{ops}");
+        let program = packaged.program(name, &source);
+        let cases: Vec<_> = INPUTS.iter().map(|input| ("", *input)).collect();
+        let runs = packaged.compare(&program, &cases);
+        assert!(
+            runs.iter().all(|run| run.status.success()),
+            "{name}: {runs:?}"
+        );
+    });
+}
+
+/// Tables with keys that are compared themselves lie between the shared parts.
+/// The interpreter would not end here either.
+#[test]
+fn shared_parts_below_tables_are_compared_once() {
+    let packaged = Packaged::new();
+    let source = "use std.seq as seq
+use std.collections as c
+pub type K ← End(Int) | Two(K, K)
+pub type V ← Num(Int) | Dict(Map K V)
+key(i) : Int → K ← Two(Two(End(i), End(0)), End(1))
+make(n, end) : Int × Int → V ← fold((t, i) ↦ Dict(c.mapFromEntries([(key(1), t), (key(2), t), (key(3), Num(i))])), Num(end), seq.range(0, n))
+main(n) : Int → Seq Bool ← [make(n, 0) = make(n, 0), make(n, 0) = make(n, 1), make(n, 0) = make(n + 1, 0)]
+";
+    let program = packaged.program("tables", source);
+    for backend in packaged::backends() {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        for (n, expected) in [
+            ("3", "[true, false, false]"),
+            ("60", "[true, false, false]"),
+        ] {
+            let mut command = Command::new("sh");
+            let output = call(
+                command
+                    .args(["-c", "exec timeout 60 \"$0\" -"])
+                    .arg(&binary),
+                n,
+            );
+            let expected = format!("⟨result: {expected}⟩\n");
+            assert_eq!(text(&output.stdout), expected, "{backend} {n}: {output:?}");
+        }
+    }
+}
+
+const USE: &str = "use std.seq as seq
+use std.collections as c
+use std.seq (zipShortest as zip, contains, indexOf)
+use std.math (remainder)
+";
+
+/// Tables in a value compare by key, at any depth.
+#[test]
+fn tables_in_recursive_values_ignore_their_order() {
+    matches(&[(
+        "tables",
+        "use std.seq as seq
+use std.collections as c
+use std.math (remainder)
+pub type V ← Num(Int) | Dict(Map String V) | Any(Map (Seq Int) V, Set (Int, String)) | Kids(Seq V) | Two(V, V)
+step(v, k, turn) : V × Int × Bool → V ←
+  a ← (\"z\", Num(k))
+  b ← (\"k\", v)
+  if remainder(k, 3) = 0 then Dict(c.mapFromEntries(if turn then [a, b] else [b, a]))
+  else if remainder(k, 3) = 1 then Any(c.mapFromEntries(if turn then [([k], v), ([], Num(3))] else [([], Num(3)), ([k], v)]), c.setFromItems(if turn then [(1, \"x\"), (2, \"y\")] else [(2, \"y\"), (1, \"x\")]))
+  else Two(Kids([v, Num(k)]), Num(1))
+make(n, end, turn) : Int × Int × Bool → V ← fold((v, k) ↦ step(v, k, turn), Num(end), seq.range(0, n))
+main(n) : Int → Seq Bool ←
+  a ← make(n, 0, true)
+  b ← make(n, 0, false)
+  d ← make(n, 1, false)
+  [a = b, a = d, a = a, [a, d] = [b, d], c.mapFromEntries([(1, a), (2, d)]) = c.mapFromEntries([(2, d), (1, b)]), Dict(c.mapFromEntries([(\"k\", a)])) = Dict(c.mapFromEntries([(\"l\", a)]))]
+",
+        &["0", "1", "2", "3", "15", "16", "17", "18", "19", "40"],
+        10,
+    )]);
+}
+
+/// Equality enters each pair of shared parts once. A hash takes time for each
+/// path to them, as in the interpreter, but no memory.
+#[test]
+fn values_that_share_their_parts_are_compared() {
+    let shared = "use std.seq as seq
+use std.collections as c
+pub type T ← Leaf | Low | Node(T, T)
+make(n) : Int → T ← fold((t, i) ↦ Node(t, t), Leaf(), seq.range(0, n))
+other(n) : Int → T ← fold((t, i) ↦ Node(t, t), Low(), seq.range(0, n))
+";
+    let source = format!(
+        "{shared}main(n) : Int → (Bool, Bool, Bool, Int, Bool) ←
+  t ← make(n)
+  (t = make(n), t = Node(t, t), t = t, length(distinct([t, make(n), Node(t, Leaf())])), c.containsKey(make(n), c.setFromItems([Leaf(), t])))
+"
+    );
+    matches(&[("few", source.leak(), &["0", "3", "14"], 3)]);
+    // The interpreter would not end: 2 to the power of 60 paths.
+    let packaged = Packaged::new();
+    let source = format!(
+        "{shared}main(n) : Int → Seq Bool ←
+  t ← make(n)
+  u ← Node(t, Leaf())
+  v ← make(n)
+  [t = t, [t] = [t], [(1, u)] = [(1, u)], u = Node(t, Leaf()), u = Node(t, t), u = Node(Node(t, t), Leaf()), t = v, [t, u] = [v, u], Node(t, u) = Node(v, t), t = other(n)]
+"
+    );
+    let program = packaged.program("many", &source);
+    for backend in packaged::backends() {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        let mut command = Command::new("sh");
+        let output = call(
+            command
+                .args(["-c", "exec timeout 60 \"$0\" -"])
+                .arg(&binary),
+            "60",
+        );
+        let expected =
+            "⟨result: [true, true, true, true, false, false, true, true, false, false]⟩\n";
+        assert_eq!(text(&output.stdout), expected, "{backend}: {output:?}");
+    }
+}
+
+/// Small uses of each operation, of which some compare or hash only what lies
+/// below a collection.
+#[test]
+fn recursive_values_below_others_are_keys() {
+    matches(&[
+        // While tables are compared, a lookup meets keys that differ from the one
+        // it looks for, and whose parts occur again in the values.
+        (
+            "keys-that-differ",
+            "use std.seq as seq
+use std.collections as c
+pub type T ← Leaf(Int) | Node(T, T)
+pub type K ← End(Int) | Two(K, K)
+key(i) : Int → K ← Two(Two(End(i), End(i)), End(quotient(i, 2)))
+table(ks, x) : Seq K × Int → Map K (Seq K) ← c.mapFromEntries(map(k ↦ (k, [k, ks[0], ks[x]]), ks))
+main(n) : Int → Seq Bool ←
+  ks ← map(i ↦ key(i), seq.range(0, n + 2))
+  ls ← map(i ↦ key(n + 1 - i), seq.range(0, n + 2))
+  a ← table(ks, 1)
+  b ← c.mapFromEntries(map(k ↦ (k, c.mapGet(k, a)), ls))
+  [a = b, a = table(ks, 0), a = c.mapInsert(key(n), [key(n)], b), [(1, a)] = [(1, b)], c.setFromItems(ks) = c.setFromItems(ls)]
+",
+            &["0", "1", "5", "300"],
+            4,
+        ),
+        // The table has a sequence of its own, which later updates in place do
+        // not reach.
+        (
+            "updated-after-insert",
+            "use std.seq as seq
+use std.collections as c
+pub type T ← Leaf(Int) | Node(T, T)
+turn((items, all), i) : (Seq T, Set (Seq T)) × Int → (Seq T, Set (Seq T)) ←
+  more ← seq.append(items, [Node(Leaf(i), Leaf(0))])
+  kept ← c.setInsert(more, all)
+  (more, kept)
+main(n) : Int → (Int, Seq (Seq T), Seq Bool) ←
+  (last, all) ← fold((s, i) ↦ turn(s, i), ([Leaf(7)], c.setFromItems([])), seq.range(0, n))
+  (length(all) + length(last), c.setItems(all), map(k ↦ c.containsKey(k, all), c.setItems(all)))
+",
+            &["0", "1", "5", "40"],
+            4,
+        ),
         (
             "equality",
             "use std.seq as seq
 pub type Tree ← Leaf | Node(Tree, Int, Tree)
 main(n) : Int → (Bool, Bool) ← (Node(Leaf(), n, Leaf()) = Node(Leaf(), 3, Leaf()), Leaf() ≠ Leaf())
 ",
-            "equality",
-            KEYS,
+            &["0", "3", "1"],
+            3,
         ),
         (
             "equality-below",
@@ -1795,8 +2005,8 @@ main(n) : Int → (Bool, Bool) ← (Node(Leaf(), n, Leaf()) = Node(Leaf(), 3, Le
 pub type Tree ← Leaf | Node(Tree, Int, Tree)
 main(n) : Int → Bool ← [(n, Some(Leaf()))] = [(n, Some(Node(Leaf(), n, Leaf())))]
 ",
-            "equality",
-            KEYS,
+            &["0", "3", "1"],
+            3,
         ),
         (
             "postcondition",
@@ -1808,8 +2018,8 @@ pub main(n) : Int → Tree
     ensures result = make(n)
   ← make(n)
 ",
-            "equality",
-            KEYS,
+            &["0", "3", "1"],
+            3,
         ),
         (
             "distinct",
@@ -1817,8 +2027,8 @@ pub main(n) : Int → Tree
 pub type Tree ← Leaf | Node(Tree, Int, Tree)
 main(n) : Int → Seq Tree ← distinct([Leaf(), Node(Leaf(), n, Leaf()), Leaf()])
 ",
-            "distinct",
-            KEYS,
+            &["0", "3", "1"],
+            3,
         ),
         (
             "map-key",
@@ -1827,9 +2037,54 @@ pub type Tree ← Leaf | Node(Tree, Int, Tree)
 use std.collections as c
 main(n) : Int → Int ← length(c.mapFromEntries([(Leaf(), n), (Node(Leaf(), n, Leaf()), n)]))
 ",
-            "mapFromEntries",
-            KEYS,
+            &["0", "3", "1"],
+            3,
         ),
+        (
+            "equal-tables",
+            "use std.collections as c
+pub type T ← Leaf | Node(T, Int, T)
+main(n) : Int → Bool ← c.mapFromEntries([(1, Leaf())]) = c.mapFromEntries([(n, Leaf())])
+",
+            &["0", "3", "1"],
+            3,
+        ),
+        (
+            "distinct-below",
+            "use std.collections as c
+pub type T ← Leaf | Node(T, Int, T)
+main(n) : Int → Int ← length(distinct([[Node(Leaf(), n, Leaf())], []]))
+",
+            &["0", "3", "1"],
+            3,
+        ),
+        (
+            "key-below",
+            "use std.collections as c
+pub type T ← Leaf | Node(T, Int, T)
+main(n) : Int → Int ← length(setFromItems([(n, [Leaf()])]))
+",
+            &["0", "3", "1"],
+            3,
+        ),
+        (
+            "group-below",
+            "use std.collections as c
+pub type T ← Leaf | Node(T, Int, T)
+main(n) : Int → Int ← length(c.groupBy(t ↦ [t], [Leaf(), Node(Leaf(), n, Leaf())]))
+",
+            &["0", "3", "1"],
+            3,
+        ),
+    ]);
+}
+
+/// Each of these runs in the interpreter. A build names what is missing.
+#[test]
+fn unsupported_uses_are_refused_by_name() {
+    const ERRORS: &str = "a recursive error cannot be passed into an error set yet (bn-23smp)";
+    let packaged = Packaged::new();
+    let cases: [(&str, &str, &str, &str); 2] = [
         (
             "error-set-matched",
             "pub type E ← Bad(Int) | In(E)
@@ -1847,42 +2102,6 @@ main(n) : Int → Int ←
 ",
             "type ascription",
             ERRORS,
-        ),
-        (
-            "equal-tables",
-            "use std.collections as c
-pub type T ← Leaf | Node(T, Int, T)
-main(n) : Int → Bool ← c.mapFromEntries([(1, Leaf())]) = c.mapFromEntries([(n, Leaf())])
-",
-            "equality",
-            KEYS,
-        ),
-        (
-            "distinct-below",
-            "use std.collections as c
-pub type T ← Leaf | Node(T, Int, T)
-main(n) : Int → Int ← length(distinct([[Node(Leaf(), n, Leaf())], []]))
-",
-            "distinct",
-            KEYS,
-        ),
-        (
-            "key-below",
-            "use std.collections as c
-pub type T ← Leaf | Node(T, Int, T)
-main(n) : Int → Int ← length(setFromItems([(n, [Leaf()])]))
-",
-            "setFromItems",
-            KEYS,
-        ),
-        (
-            "group-below",
-            "use std.collections as c
-pub type T ← Leaf | Node(T, Int, T)
-main(n) : Int → Int ← length(c.groupBy(t ↦ [t], [Leaf(), Node(Leaf(), n, Leaf())]))
-",
-            "groupEntries",
-            KEYS,
         ),
         // Its instances never end, and each is twice as large as the last.
         (
@@ -2000,6 +2219,36 @@ fn deep_values_fit_in_a_small_stack() {
         "]), Null())".repeat(n)
     );
     run("left", left.into(), n, expected);
+    // Equality, and a hash, from the last field and from the first.
+    let ask = "main(n) : Int → (Bool, Bool, Int, Bool) ← (make(n, 0) = make(n, 0), make(n, 0) = make(n, 1), length(distinct([make(n, 0), make(n, 1), make(n, 0)])), c.containsKey(make(n, 1), c.setFromItems([make(n, 0), make(n, 1)])))\n";
+    for (name, case, step, end) in [
+        ("compared", "Cons(Int, L)", "Cons(i, l)", "Cons(end, End())"),
+        (
+            "compared-first",
+            "Cons(L, Int)",
+            "Cons(l, i)",
+            "Cons(End(), end)",
+        ),
+    ] {
+        let source = format!(
+            "use std.seq as seq\nuse std.collections as c\npub type L ← End | {case}\nmake(n, end) : Int × Int → L ← fold((l, i) ↦ {step}, {end}, seq.range(0, n))\n{ask}"
+        );
+        run(
+            name,
+            source,
+            million,
+            "⟨result: (true, false, 2, true)⟩\n".into(),
+        );
+    }
+    let source = format!(
+        "use std.seq as seq\nuse std.collections as c\npub type J ← Num(Int) | Arr(Seq J)\nmake(n, end) : Int × Int → J ← fold((l, i) ↦ Arr([l, Num(i)]), Num(end), seq.range(0, n))\n{ask}"
+    );
+    run(
+        "compared-below",
+        source,
+        1_600,
+        "⟨result: (true, false, 2, true)⟩\n".into(),
+    );
     // The type contains itself only in a Seq. Making such a value still needs a
     // stack for its depth (bn-26it5), so this one is not as deep.
     let below = "use std.seq as seq\npub type J ← Null | Arr(Seq J)\nmain(n) : Int → J ← fold((l, i) ↦ Arr([l]), Null(), seq.range(0, n))\n";

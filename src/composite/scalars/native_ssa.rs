@@ -601,11 +601,6 @@ impl Plan {
                 if concurrency::uncompared(&self.slots[index + 1]) {
                     return Err(refuse(concurrency::UNCOMPARED));
                 }
-                if matches!(step.op, ScalarOp::Text(super::TextOp::Distinct, _))
-                    && layouts.holds_box(&self.slots[step.src])
-                {
-                    return Err(refuse(layouts::UNCOMPARED));
-                }
                 if self.array_reads.contains(&index)
                     && super::joined_operands(step, index, &self.slots)
                         .any(|(kind, id)| !values::shares_cells(&kind, &self.slots[id]))

@@ -518,11 +518,19 @@ pub(in crate::composite::scalars::native_ssa) fn compare_linked(
     take(&out, layout);
     let attempts = [made[0] - start[0], made[3] - start[3]];
     for class in 0..2 {{
-        for allowed in 0..attempts[class] {{
+        for allowed in 0.. {{
             let before = counts();
             if class == 0 {{ blocks::deny_after(allowed) }} else {{ texts::deny_after(allowed) }}
             let mut out = [71u64; {words}]; let mut failure = [91,92,93,94];
-            assert_eq!(invoke(&args, &mut out, &mut failure), 1, "denied allocation {{class}}/{{allowed}}");
+            let failed = invoke(&args, &mut out, &mut failure);
+            if class == 0 {{ blocks::deny_after(usize::MAX) }} else {{ texts::deny_after(usize::MAX) }}
+            // Lists for deep values are refused too, but not counted.
+            if failed == 0 && allowed >= attempts[class] {{
+                take(&out, layout);
+                balanced(before);
+                break;
+            }}
+            assert_eq!(failed, 1, "denied allocation {{class}}/{{allowed}}");
             assert_eq!(out, [71; {words}]);
             assert!(aborts.contains(&failure[0]), "{{failure:?}}");
             assert_eq!(failure[1..], [0,0,94]);

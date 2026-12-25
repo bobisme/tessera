@@ -3,7 +3,7 @@
 use super::{
     super::{Interpolation, Sum, repetition::Repetition},
     aggregate::Lane,
-    layouts::{self, Layouts},
+    layouts::Layouts,
     sequence::{self, Cell, REFUSED},
     *,
 };
@@ -122,6 +122,9 @@ pub(super) enum Same {
     Text(FunctionId, SiteId),
     /// Sequences in order, or tables by key.
     Buffer(FunctionId),
+    /// The same for values of any depth, whose comparison may need memory. The
+    /// site reports a refusal.
+    Deep(FunctionId, SiteId),
     /// The errors of two I/O failures, which may differ in their places.
     Error,
 }
@@ -511,10 +514,8 @@ pub(super) fn operation<'a>(
             let Some(common) = input.joined(other) else {
                 return Ok(None);
             };
-            if layouts.holds_box(&common) {
-                return Err(refuse(layouts::UNCOMPARED));
-            }
             let shape = shape_of(&common).map_err(refuse)?;
+            let deep = layouts.deep(&shape);
             let mut lanes = Vec::new();
             shape.lanes(&mut |ty, lane| lanes.push((ty, lane)));
             let lanes = lanes
@@ -531,12 +532,21 @@ pub(super) fn operation<'a>(
                                 .map_err(invalid_ssa)?,
                         ),
                         Type::ROWS => {
-                            let helper = if matches!(lane, Lane::Rows { table: true, .. }) {
-                                RowsHelper::Equal
-                            } else {
-                                RowsHelper::Same
+                            let table = matches!(lane, Lane::Rows { table: true, .. });
+                            let helper = match (table, deep) {
+                                (true, false) => RowsHelper::Equal,
+                                (false, false) => RowsHelper::Same,
+                                (true, true) => RowsHelper::EqualDeep,
+                                (false, true) => RowsHelper::SameDeep,
                             };
-                            Same::Buffer(rows::declare(helper, module, contracts)?)
+                            let callee = rows::declare(helper, module, contracts)?;
+                            if deep {
+                                let refused =
+                                    site(module, FailureClass::HostAbort, Some(sequence::REFUSED))?;
+                                Same::Deep(callee, refused)
+                            } else {
+                                Same::Buffer(callee)
+                            }
                         }
                         Type::TEXT => Same::Text(
                             text(TextHelper::Compare, module, contracts)?,

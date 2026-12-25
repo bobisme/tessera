@@ -37,6 +37,10 @@ pub(crate) enum Helper {
     Equal,
     /// Sequences in order.
     Same,
+    /// [`Self::Equal`] and [`Self::Same`] for values of any depth, which may need
+    /// memory: whether they are equal, and whether it was refused.
+    EqualDeep,
+    SameDeep,
     Frequencies,
     RuneFrequencies,
     Runes,
@@ -131,7 +135,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 81] = [
+    const ALL: [Self; 83] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -213,6 +217,8 @@ impl Helper {
         Self::Distinct,
         Self::DistinctSpan,
         Self::Items,
+        Self::EqualDeep,
+        Self::SameDeep,
     ];
 
     /// Helpers with a `LaneAccess` end with the words of a row and the first
@@ -282,6 +288,8 @@ impl Helper {
             Self::Find => ("nc_rows_find_v1", &[LOAN, TEXT, INT], &[NUMBER, FLAG], READ),
             Self::Equal => ("nc_rows_equal_v1", &[LOAN, LOAN], &[FLAG], BUILD),
             Self::Same => ("nc_rows_same_v1", &[LOAN, LOAN], &[FLAG], READ),
+            Self::EqualDeep => ("nc_rows_equal_deep_v1", &[LOAN, LOAN], &[FLAG, FLAG], BUILD),
+            Self::SameDeep => ("nc_rows_same_deep_v1", &[LOAN, LOAN], &[FLAG, FLAG], BUILD),
             Self::Frequencies => ("nc_rows_frequencies_v1", &[LOAN], &[OWNER, FLAG], BUILD),
             Self::RuneFrequencies => (
                 "nc_rows_rune_frequencies_v1",
@@ -644,6 +652,8 @@ impl Helper {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Keyed {
     Find,
+    /// [`Self::Find`] for a key of any depth, whose lookup can be refused.
+    Seek,
     Place,
     Remove,
 }
@@ -652,11 +662,12 @@ pub(crate) enum Keyed {
 const LAYOUT: [usize; 2] = [1, 2];
 
 impl Keyed {
-    const ALL: [Self; 3] = [Self::Find, Self::Place, Self::Remove];
+    const ALL: [Self; 4] = [Self::Find, Self::Seek, Self::Place, Self::Remove];
 
     fn stem(self) -> &'static str {
         match self {
             Self::Find => "nc_rows_find_key",
+            Self::Seek => "nc_rows_seek_key",
             Self::Place => "nc_rows_place_key",
             Self::Remove => "nc_rows_remove_key",
         }
@@ -665,6 +676,7 @@ impl Keyed {
     fn symbol(self) -> &'static str {
         match self {
             Self::Find => "nc_rows_find_key_v1",
+            Self::Seek => "nc_rows_seek_key_v1",
             Self::Place => "nc_rows_place_key_v1",
             Self::Remove => "nc_rows_remove_key_v1",
         }
@@ -682,7 +694,7 @@ impl Keyed {
     fn spec(self, key: &str) -> Option<(Signature, Contract)> {
         let mut params = vec![
             match self {
-                Self::Find => (Type::ROWS, Param::Read),
+                Self::Find | Self::Seek => (Type::ROWS, Param::Read),
                 Self::Place | Self::Remove => (Type::ROWS, Param::Take(Owner::Unique)),
             },
             (Type::TEXT, Param::Read),
@@ -709,6 +721,10 @@ impl Keyed {
         let owner = (Type::ROWS, OWNED);
         let (results, effects) = match self {
             Self::Find => (vec![number, flag], vec![Effect::ReadMemory]),
+            Self::Seek => (
+                vec![number, flag, flag],
+                vec![Effect::ReadMemory, Effect::Host],
+            ),
             Self::Place => (vec![owner, number, flag], WRITES.to_vec()),
             Self::Remove => (vec![owner, flag], WRITES.to_vec()),
         };
@@ -992,6 +1008,17 @@ pub(crate) fn uses_show(module: Verified<'_>) -> bool {
 /// Whether the program writes sorted JSON with a layout.
 pub(crate) fn uses_sorted(module: Verified<'_>) -> bool {
     calls(module, &[Helper::Json.spec().0])
+}
+
+/// Whether the module compares values of any depth, or looks up keys that hold
+/// boxes. Packages without `rows-deep` cannot.
+pub(crate) fn uses_deep(module: Verified<'_>) -> bool {
+    let seeks = |name: &str| matches!(Keyed::parse(name), Some((Keyed::Seek, _)));
+    calls(
+        module,
+        &[Helper::SameDeep, Helper::EqualDeep].map(|h| h.spec().0),
+    ) || module.functions.iter().any(|f| seeks(&f.name))
+        || module.shared_rows && uses_composite_keys(module)
 }
 
 /// Whether the program makes text from runes.

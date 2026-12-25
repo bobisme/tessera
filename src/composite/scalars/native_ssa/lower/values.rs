@@ -101,6 +101,12 @@ impl<'a> Lowering<'a> {
                             let call = Op::Call(callee, vec![left, right]);
                             one(builder, *block, call, metadata)?
                         }
+                        Same::Deep(callee, refused) => {
+                            let call = Op::Call(callee, vec![left, right]);
+                            let result = builder.emit(*block, call, metadata.clone())?;
+                            guard(builder, block, result[1], refused, metadata)?;
+                            result[0]
+                        }
                         Same::Text(callee, invalid) => {
                             let texts = [left, right];
                             self.same_text(builder, block, callee, texts, invalid, metadata)?

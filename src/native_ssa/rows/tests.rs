@@ -217,7 +217,7 @@ fn signatures_and_loans_are_exact() {
         };
         assert_eq!(verify(contract.clone()), Ok(()));
         let mut taken = contract.clone();
-        taken.params[0] = if helper == Keyed::Find {
+        taken.params[0] = if matches!(helper, Keyed::Find | Keyed::Seek) {
             Param::Release(Owner::Unique)
         } else {
             Param::Read

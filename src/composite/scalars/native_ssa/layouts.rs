@@ -14,7 +14,7 @@ use super::{
     tables,
 };
 use crate::native_ssa::launcher::flat::descriptor;
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeSet};
 
 /// Why a value cannot take a collection type that its rows do not have.
 pub(super) const CONVERT: &str =
@@ -24,9 +24,9 @@ pub(super) const CONVERT: &str =
 pub(super) const ERROR_SET: &str =
     "a recursive error cannot be passed into an error set yet (bn-23smp)";
 
-/// Why two values that hold a box are not compared.
-pub(super) const UNCOMPARED: &str =
-    "values of a recursive type cannot be compared or used as keys yet (bn-11b26)";
+/// How many collections and boxes inside each other the runtime compares and
+/// hashes without memory that can be refused (`NESTING` in `rows_v1.rs`).
+const NESTING: usize = 16;
 
 /// How many types below a variant are searched for that variant itself, and how
 /// many parts each may have.
@@ -268,10 +268,6 @@ impl<'a> Layouts<'a> {
         if !self.values() {
             return Err(super::COLLECTIONS);
         }
-        // The runtime hashes and compares keys, but not shared lanes.
-        if self.holds_box(kind) {
-            return Err(UNCOMPARED);
-        }
         let item = Item {
             small: None,
             shape: self.shape(&canonical(kind))?,
@@ -310,11 +306,29 @@ impl<'a> Layouts<'a> {
         self.layout((variant.clone(), 0), None)
     }
 
-    /// Whether a value of this type can hold a box, at any depth and also below
-    /// a collection. The type decides, because the layout of a type that is
-    /// being laid out is not known yet.
-    pub(super) fn holds_box(&self, kind: &Kind) -> bool {
-        kind.contains_resource(self.types, |kind| self.boxes.is_boxed(kind))
+    /// Whether values of this shape can nest more than [`NESTING`] collections
+    /// and boxes. Those of a recursive type can. To compare them or look them up
+    /// can then be refused.
+    pub(super) fn deep(&self, shape: &Shape) -> bool {
+        let below = |shape: &Shape| {
+            let mut rows = BTreeSet::new();
+            shape.lanes(&mut |_, lane| match lane {
+                Lane::Rows { item, .. } | Lane::Boxed(item) => {
+                    rows.insert(item);
+                }
+                _ => {}
+            });
+            rows
+        };
+        let mut level = below(shape);
+        for _ in 0..NESTING {
+            level = level
+                .iter()
+                .filter_map(|&item| self.row_shape(item))
+                .flat_map(|shape| below(&shape))
+                .collect();
+        }
+        !level.is_empty()
     }
 
     /// The layout of the row that carries these values, side by side, from one
