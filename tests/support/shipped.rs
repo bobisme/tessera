@@ -357,6 +357,33 @@ inner(unit) ←
         "s4s1wws6",
         "inner,outer,last,⟨result: 15⟩",
     ),
+    // The limit passes while the only child yields, on top of the owner. The
+    // owner stops too, at the end of its scope.
+    (
+        "limit in a yield",
+        r#"run(unit) ←
+  soon ← after(monotonicNow(), nanoseconds(4))
+  late ← task.bothUntil(owner, unit ↦ 1, ALL, soon)
+  child ← task.spawn(owner, ALL)
+  join ← task.joinUntil(child, after(monotonicNow(), nanoseconds(4)))
+  _ ← print(f"{late = None()} {join.timedOut}")
+  7
+owner(unit) : Unit → Int ←
+  n ← task.scope(works)
+  _ ← print("owner goes on")
+  quotient(n, n - 1)
+works(unit) : Unit → Int ←
+  _ ← task.spawn(working, ALL)
+  1
+working(unit) : Unit → Int ←
+  _ ← fold((t, i) ↦ t + unixNanoseconds(wallNow()), 0, [1, 2])
+  _ ← print("worked")
+  _ ← task.yield()
+  _ ← print("child goes on")
+  1"#,
+        "",
+        "worked,worked,true true,⟨result: 7⟩",
+    ),
     // Yielding wakes a task whose time has come and never waits for one.
     (
         "yield",

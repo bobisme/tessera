@@ -220,20 +220,25 @@ type Body = Coroutine<(), (), Ended, Memory>;
 struct Job {
     /// The step that spawned it.
     site: usize,
-    next_child: u64,
     rights: Rights,
-    /// The group that it waits for.
-    group: Option<(u64, usize)>,
+    kept: Kept,
     state: Progress,
+}
+
+/// What a task keeps while it is parked. Its stack has everything else.
+#[derive(Default)]
+struct Kept {
+    next_child: u64,
+    /// The group this task has open, inside every scope of its own.
+    group: Option<(u64, usize)>,
 }
 
 impl Job {
     fn new(site: usize, rights: Rights, body: u64, captures: Block) -> Self {
         Self {
             site,
-            next_child: 0,
             rights,
-            group: None,
+            kept: Kept::default(),
             state: Progress::Fresh(body, captures),
         }
     }
@@ -333,14 +338,12 @@ struct Channel {
 
 struct Actor {
     path: Path,
-    next_child: u64,
+    kept: Kept,
     rights: Rights,
     /// The child that runs, unless it is the entry.
     running: Option<Ticket>,
     /// Scopes this task has open, and the steps that opened them.
     owned: Vec<(u64, usize)>,
-    /// The group this task has open, inside every scope above.
-    group: Option<(u64, usize)>,
     park: Option<Park>,
     yielder: *const Yielder<(), ()>,
     /// Set to resume a suspended task that must leave.
@@ -351,11 +354,10 @@ impl Default for Actor {
     fn default() -> Self {
         Self {
             path: Path::default(),
-            next_child: 0,
+            kept: Kept::default(),
             rights: Rights::ALL,
             running: None,
             owned: Vec::new(),
-            group: None,
             park: None,
             yielder: ptr::null(),
             cancelled: false,
@@ -406,7 +408,7 @@ pub(super) struct Tasks {
 
 impl Tasks {
     pub(super) fn idle(&self) -> bool {
-        self.actor.owned.is_empty() && self.actor.group.is_none()
+        self.actor.owned.is_empty() && self.actor.kept.group.is_none()
     }
 
     /// Whether a task runs, or the entry owns a scope.
@@ -582,7 +584,7 @@ impl Tasks {
             // A cancelled caller closes its group before anything else runs.
             let caller = self.scopes[&scope].suspended(slot);
             assert!(
-                caller.is_some_and(|job| job.group.is_some_and(|(open, _)| open == id)),
+                caller.is_some_and(|job| job.kept.group.is_some_and(|(open, _)| open == id)),
                 "the caller of a group waits for it while its tasks run"
             );
             scopes.push(id);
@@ -619,9 +621,9 @@ impl Tasks {
 
     /// Start a child of the running task.
     fn start(&mut self, id: u64, job: Job) -> Result<Ticket, Fault> {
-        let path = self.actor.path.child(self.actor.next_child);
+        let path = self.actor.path.child(self.actor.kept.next_child);
         let path = path.ok_or(Fault::Check(Op::TOO_DEEP))?;
-        self.actor.next_child += 1;
+        self.actor.kept.next_child += 1;
         self.scope(id).spawn(path, job)
     }
 
@@ -876,9 +878,8 @@ impl Runtime {
         };
         let Job {
             site,
-            next_child,
             rights,
-            group,
+            kept,
             state,
         } = job;
         let started = match state {
@@ -903,10 +904,9 @@ impl Runtime {
         };
         let actor = Actor {
             path,
-            next_child,
+            kept,
             rights,
             running: Some(Ticket(id, slot)),
-            group,
             yielder: started.yielder,
             ..Actor::default()
         };
@@ -920,9 +920,8 @@ impl Runtime {
             Err(started) => {
                 let job = Job {
                     site,
-                    next_child: left.next_child,
                     rights,
-                    group: left.group,
+                    kept: left.kept,
                     state: Progress::Suspended(started),
                 };
                 self.with(|tasks| {
@@ -1215,23 +1214,25 @@ impl Runtime {
             1 => unsafe { (*self.0).stopped(failure) },
             _ => Stop::Failed(Report::protocol()),
         };
-        match self.unwind(stop) {
+        match self.unwind(stop, 0) {
             Stop::Cancelled => Ok(None),
             Stop::Failed(report) => Err(report),
         }
     }
 
     /// Close the group and the scopes that a stopped task left open, from the
-    /// innermost.
-    pub(super) fn unwind(self, mut stop: Stop) -> Stop {
-        if let Some((id, site)) = self.with(|tasks| tasks.actor.group) {
+    /// innermost, until `floor` scopes are left.
+    pub(super) fn unwind(self, mut stop: Stop, floor: usize) -> Stop {
+        if let Some((id, site)) = self.with(|tasks| tasks.actor.kept.group) {
             self.with(|tasks| tasks.stop(id, stop));
             stop = match self.close_group(id, site) {
                 Err(stop) => stop,
                 Ok(()) => Stop::Cancelled,
             };
         }
-        while let Some((_, site)) = self.with(|tasks| tasks.actor.owned.last().copied()) {
+        while let Some((_, site)) =
+            self.with(|tasks| tasks.actor.owned.get(floor..)?.last().copied())
+        {
             stop = match self.close(site, Some(stop)) {
                 Err(stop) => stop,
                 Ok(()) => unreachable!("a stopped scope stays stopped"),
@@ -1240,28 +1241,35 @@ impl Runtime {
         stop
     }
 
-    /// Run every child of the innermost scope to its end and close it.
-    fn close(self, site: usize, stop: Option<Stop>) -> Result<(), Stop> {
-        let id = self.owned(site)?;
-        let mut stopped = stop.is_some();
-        let mut failures = Vec::new();
-        if let Some(stop) = stop {
-            self.with(|tasks| tasks.stop(id, stop));
-            // A cancelled child may wait for a group. Close that group before the
-            // next turn, which would run its tasks.
-            failures = self.drain(id);
-        }
+    /// Run the children of a scope or a group until none is left. Return the
+    /// failures that cancelled children left, and whether the owner was cancelled
+    /// meanwhile, as by a deadline.
+    fn finish_children(self, id: u64, site: usize) -> (Vec<Report>, bool) {
+        let mut cancelled = false;
+        // A cancelled child may wait for a group. Close that group before the
+        // next turn, which would run its tasks.
+        let mut failures = self.drain(id);
         while self.with(|tasks| tasks.scope(id).unfinished()) {
             let stop = match self.turn(id, Idle::NextTimer, None, site) {
                 Ok(true) => continue,
                 Ok(false) => self.check(site, Op::DEADLOCK),
                 Err(stop) => stop,
             };
-            // A deadline can cancel the owner while it leaves.
-            stopped |= matches!(stop, Stop::Cancelled);
+            cancelled |= matches!(stop, Stop::Cancelled);
             self.with(|tasks| tasks.stop(id, stop));
             failures.extend(self.drain(id));
         }
+        (failures, cancelled)
+    }
+
+    /// Run every child of the innermost scope to its end and close it.
+    fn close(self, site: usize, stop: Option<Stop>) -> Result<(), Stop> {
+        let id = self.owned(site)?;
+        let stopped = stop.is_some();
+        if let Some(stop) = stop {
+            self.with(|tasks| tasks.stop(id, stop));
+        }
+        let (failures, cancelled) = self.finish_children(id, site);
         let (scope, channels) = self.with(|tasks| {
             tasks.parents.remove(&id);
             let mut closed = Vec::new();
@@ -1280,7 +1288,7 @@ impl Runtime {
         drop(channels);
         self.sockets(|network| network.close_scope(id));
         self.settle(site, scope, failures)?;
-        if stopped {
+        if stopped || cancelled {
             Err(Stop::Cancelled)
         } else {
             Ok(())
@@ -1289,15 +1297,20 @@ impl Runtime {
 
     /// Close a group, whose tasks have ended or are cancelled.
     fn close_group(self, id: u64, site: usize) -> Result<(), Stop> {
-        let failures = self.drain(id);
+        let (failures, cancelled) = self.finish_children(id, site);
         let (scope, group) = self.with(|tasks| {
             tasks.parents.remove(&id);
-            tasks.actor.group = None;
+            tasks.actor.kept.group = None;
             (tasks.scopes.remove(&id), tasks.groups.remove(&id))
         });
         drop(group);
         self.sockets(|network| network.close_scope(id));
-        self.settle(site, scope, failures)
+        self.settle(site, scope, failures)?;
+        if cancelled {
+            Err(Stop::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 
     /// The outcome of a closed scope, with the failures that its cancelled
@@ -1320,7 +1333,7 @@ impl Runtime {
     /// something: `n` starts item `n - 1`, `-n` collects the result of item
     /// `n - 1`, and zero ends the group.
     fn advance(self, op: Op, site: usize) -> Result<i64, Stop> {
-        let Some((id, _)) = self.with(|tasks| tasks.actor.group) else {
+        let Some((id, _)) = self.with(|tasks| tasks.actor.kept.group) else {
             // Its deadline had passed before it opened.
             return match self.with(|tasks| tasks.deadline.take()) {
                 Some((_, true)) if op.timed() => Ok(Op::LATE),
@@ -1388,10 +1401,9 @@ impl Runtime {
             if let Progress::Suspended(started) = job.state {
                 let actor = Actor {
                     path,
-                    next_child: job.next_child,
+                    kept: job.kept,
                     rights: job.rights,
                     running: Some(ticket),
-                    group: job.group,
                     yielder: started.yielder,
                     cancelled: true,
                     ..Actor::default()
@@ -1467,6 +1479,9 @@ impl Runtime {
             }
             (Op::Scope, 1) => {
                 self.close(site, None)?;
+                // A deadline around the owner can pass while the last child
+                // yields. Then only that child has noticed.
+                self.with(|tasks| tasks.check_cancelled())?;
                 0
             }
             (Op::Spawn, 0) => {
@@ -1520,7 +1535,7 @@ impl Runtime {
                         result: None,
                     };
                     tasks.groups.insert(id, group);
-                    tasks.actor.group = Some((id, site));
+                    tasks.actor.kept.group = Some((id, site));
                     Some(())
                 })
                 .ok_or_else(|| Stop::Failed(Report::protocol()))?;
@@ -1632,7 +1647,7 @@ impl Runtime {
             }
             op if op.is_group() => {
                 let started = self.with(|tasks| {
-                    let (id, _) = tasks.actor.group?;
+                    let (id, _) = tasks.actor.kept.group?;
                     let job = Job::new(site, tasks.groups[&id].rights, word, value);
                     Some(tasks.start(id, job).map(|ticket| {
                         let group = tasks.groups.get_mut(&id).expect("an open group");
@@ -1691,7 +1706,7 @@ impl Runtime {
             }
             op if op.is_group() => {
                 let result = self.with(|tasks| {
-                    let (id, _) = tasks.actor.group?;
+                    let (id, _) = tasks.actor.kept.group?;
                     tasks.groups.get_mut(&id)?.result.take()
                 });
                 if result.is_none() {

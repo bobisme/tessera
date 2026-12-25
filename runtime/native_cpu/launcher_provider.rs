@@ -698,7 +698,7 @@ impl Host for Invocation {
             None => Stop::Failed(Report::fixed(primary)),
         };
         // Children of an open scope run on their own stacks and call back.
-        let primary = match Runtime(&raw mut *self).unwind(stop) {
+        let primary = match Runtime(&raw mut *self).unwind(stop, 0) {
             Stop::Failed(report) => report,
             // Only a scope cancels the entry, and closing it names the cause.
             Stop::Cancelled => Report::protocol(),
