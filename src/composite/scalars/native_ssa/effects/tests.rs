@@ -782,7 +782,7 @@ undo(n, outcome) ← ()
             "readUpTo",
             "withFile(\"data\", ReadOnly, file ↦ task.bracket(n, i ↦ size(file), undo))",
         ),
-        ("streamFile", "Ok(task.bracket(n, i ↦ words(4), undo))"),
+        ("", "Ok(task.bracket(n, i ↦ words(4), undo))"),
         (
             "",
             "withFile(\"data\", ReadOnly, file ↦ around(size(file)?))",

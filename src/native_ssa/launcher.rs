@@ -51,6 +51,8 @@ pub(crate) struct Launcher {
     tasks: Option<Vec<usize>>,
     /// The entry returns an error set that may wrap an I/O error.
     error_set: bool,
+    /// Some step makes a file stream.
+    streams: bool,
     warnings: Vec<String>,
     bytes: Vec<u8>,
 }
@@ -256,6 +258,7 @@ impl Launcher {
             provider: None,
             tasks: None,
             error_set: false,
+            streams: false,
             warnings: admission.warnings,
         })
     }
@@ -283,6 +286,7 @@ impl Launcher {
             provider: None,
             tasks: None,
             error_set: false,
+            streams: false,
             // The interpreter has none for these entries either.
             warnings: Vec::new(),
         })
@@ -351,6 +355,11 @@ impl Launcher {
 
     pub(crate) fn uses_tasks(&self) -> bool {
         self.tasks.is_some()
+    }
+
+    /// Whether a bracket, a serve loop or a task may read a file stream.
+    pub(crate) fn uses_task_streams(&self) -> bool {
+        self.streams && self.uses_tasks()
     }
 
     pub(crate) fn host_effects(&self) -> Vec<&'static str> {

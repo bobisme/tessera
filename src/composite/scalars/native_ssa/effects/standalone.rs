@@ -45,11 +45,10 @@ const ERRORS: [(IoError, wire::IoError); 15] = [
 ];
 
 const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, bracket, serve, requestStop, mapConcurrent, both, their forms with a deadline, and channels of values";
-/// The values of the functions of a bracket or a serve loop cross in rows
-/// (bn-2pwjv).
-const FILES_WITH_BRACKETS: &str = "a packaged bracket cannot use withFile, an open file or a file stream; read a file with readBytes, or use it outside the bracket";
-const FILES_WITH_LOOPS: &str = "the next and work functions of a packaged serve loop cannot use withFile, an open file or a file stream; read a file with readBytes, or use it outside the loop";
-const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope or group cannot use withFile or file streams; read a file with readBytes";
+/// Open files are kept for the program, and not yet for the task (bn-2pwjv).
+const FILES_WITH_BRACKETS: &str = "a packaged bracket cannot use withFile or an open file; read a file with readBytes or streamFile, or use it outside the bracket";
+const FILES_WITH_LOOPS: &str = "the next and work functions of a packaged serve loop cannot use withFile or an open file; read a file with readBytes or streamFile, or use it outside the loop";
+const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope or group cannot use withFile; read a file with readBytes or streamFile";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
 struct Bound(u8);
@@ -222,7 +221,7 @@ impl OrderedPlan<'_> {
             };
             let file = matches!(
                 step.op,
-                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Stream(_)
+                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. }
             );
             let why = if let Some(serves) = source.in_pair(step).filter(|_| file) {
                 if serves {

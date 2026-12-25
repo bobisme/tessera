@@ -145,7 +145,9 @@ fn sentence(operation: &str, message: &str, entry: &str) -> String {
     } else if message.starts_with("packaged tasks support") {
         format!("the operation '{operation}'")
     } else if message.starts_with("a packaged program that opens a task scope") {
-        format!("'{operation}' in a program that opens a task scope; read files with 'readBytes'")
+        format!(
+            "'{operation}' in a program that opens a task scope; read files with 'readBytes' or 'streamFile'"
+        )
     } else if let Some((name, why)) = (message
         .strip_prefix("native SSA does not support scalar operation '"))
     .and_then(|rest| rest.split_once("': "))

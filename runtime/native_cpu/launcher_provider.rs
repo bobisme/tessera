@@ -578,6 +578,8 @@ struct Stream<'a> {
     count: u64,
     /// The `streamFile` that made it, which names its failures.
     site: usize,
+    /// Whether the running task has the right to open it.
+    allowed: bool,
 }
 
 pub(super) struct Invocation {
@@ -983,7 +985,9 @@ impl Invocation {
             };
             Exit::Abort(Report::io(sites, at, error))
         };
+        // A stream needs the right only when it is read.
         if let Some(effect) = current.op.effect()
+            && current.op != Op::StreamFile
             && !tasks.allows(effect, &metadata.capabilities)
         {
             return Err(match current.op {
@@ -997,6 +1001,10 @@ impl Invocation {
                 _ => host_error(IoError::Denied),
             });
         }
+        let may_open = || {
+            let effect = Op::StreamFile.effect();
+            effect.is_some_and(|effect| tasks.allows(effect, &metadata.capabilities))
+        };
         match (current.op, transport) {
             (op @ (Op::PrintOrFail | Op::Print | Op::PrintError), TEXT) => {
                 let text = unsafe { read_text(args) }.ok_or_else(invalid)?;
@@ -1117,14 +1125,16 @@ impl Invocation {
                 Ok(Success::Word(0))
             }
             (Op::TakeUpTo, CHUNKS) => {
-                let stream = unsafe { stream(sites, args) }?;
+                let mut stream = unsafe { stream(sites, args) }?;
+                stream.allowed = may_open();
                 let bound = unsafe { args.add(STREAM_WORDS).read() } as i64;
                 let bound = usize::try_from(bound).map_err(|_| check(current, 0))?;
                 let chunks = take(host, packages, sites, &stream, bound)?;
                 Ok(Success::Value(ManuallyDrop::new(chunks).handle()))
             }
             (Op::CountWords, COUNTS) => {
-                let stream = unsafe { stream(sites, args) }?;
+                let mut stream = unsafe { stream(sites, args) }?;
+                stream.allowed = may_open();
                 let [bytes, word, keys, start] =
                     unsafe { args.add(STREAM_WORDS).cast::<[u64; 4]>().read() };
                 let limits = [bytes, word, keys];
@@ -1188,7 +1198,12 @@ unsafe fn stream<'a>(sites: &Sites, args: *const u64) -> Result<Stream<'a>, Exit
     let words = unsafe { args.add(2).cast::<[u64; 2]>().read() };
     let (site, made, count) = wire::stream_words(sites, words).ok_or_else(invalid)?;
     let path = unsafe { file_name(made, args) }?;
-    Ok(Stream { path, count, site })
+    Ok(Stream {
+        path,
+        count,
+        site,
+        allowed: false,
+    })
 }
 
 /// Pull at most `bound` chunks into a `Seq Bytes`.
@@ -1230,6 +1245,7 @@ fn consume<T>(
     let outcome = body(&mut || {
         let file = match &mut open {
             Some(file) => file,
+            None if !stream.allowed => return Err(failed(0, IoError::Denied).into()),
             None => open.insert(
                 host.open(packages, &stream.path)
                     .map_err(|error| failed(0, error))?,

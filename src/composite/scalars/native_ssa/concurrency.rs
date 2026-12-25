@@ -243,12 +243,12 @@ impl Plan {
         pairs.flat_map(|(blocks, serves)| blocks.iter().map(move |block| (block, serves)))
     }
 
-    /// The first step inside one of them that opens or uses a file or a stream.
+    /// The first step inside one of them that opens or uses a file.
     pub(super) fn file_in_pair(&self) -> Option<&Step> {
         let file = |step: &&Step| {
             matches!(
                 step.op,
-                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Stream(_)
+                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. }
             )
         };
         self.pairs()

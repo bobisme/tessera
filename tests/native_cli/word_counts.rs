@@ -249,13 +249,11 @@ pub(super) fn grants(root: &Path, stock: bool, build: impl Fn(&Path, &Path) -> C
         counts.compare(&looped, &every, &[], limit);
     }
 
-    // Streams beside tasks wait for bn-2pwjv.
-    let mut command = counts.command(SOURCE, "tasked", &build);
-    let output = command.args(["--native-effects", "--json"]).output();
-    let failed = failure(&output.unwrap());
-    assert_eq!(failed["class"], "unsupported_target", "{failed}");
-    assert_eq!(failed["operation"], "streamFile", "{failed}");
-    assert!(!counts.root.join("tasked").exists());
+    // A child counts too.
+    let tasked = counts.built(SOURCE, "tasked", stock, &build);
+    for name in ["[\"data\"]", "[\"absent\"]", "[\"other\"]"] {
+        counts.compare(&tasked, &every, &[], name);
+    }
 }
 
 /// The example program, whose arguments name the file.

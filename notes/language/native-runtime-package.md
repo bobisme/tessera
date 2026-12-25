@@ -63,7 +63,9 @@ installs the handlers of `src/modules/stop.rs` first. Only this form refers to
 that code, through the table in `runtime/native_cpu/launcher_stop.rs`. In any
 other program, a signal ends the process at once, as before. The feature is
 `launcher-signals-v1`. Programs with `task.bracket` need it, and
-`task-brackets-v1`. So do programs with `task.serve`, and `serve-loops-v1`.
+`task-brackets-v1`. So do programs with `task.serve`, and `serve-loops-v1`. If
+they also make file streams, they need `task-streams-v1`, as do programs with
+tasks.
 
 - The compiler writes the constant `tessera_launcher_parts_v1` next to the
   metadata: the signed 32-bit distance from the constant to the form.

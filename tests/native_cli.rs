@@ -528,6 +528,7 @@ on_each_backend! {
     word_count_devices,
     task_pipes,
     task_reserve,
+    task_stream_reserve,
     task_release_reserve,
     task_exhausted_output,
     task_group_turns,
@@ -1064,6 +1065,15 @@ fn task_reserve(packaged: &Packaged, backend: &str, path: &Path) {
         command
     };
     task_effects::reserve(packaged.root(), path, build);
+}
+
+fn task_stream_reserve(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| {
+        let mut command = packaged.build_with_cc(backend, source, dest, path);
+        command.args(["--linker", "auto"]);
+        command
+    };
+    task_effects::stream_reserve(packaged.root(), path, build);
 }
 
 fn task_exhausted_output(packaged: &Packaged, backend: &str, path: &Path) {

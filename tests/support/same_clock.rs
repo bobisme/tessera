@@ -177,7 +177,7 @@ impl Shipped {
         self.compare_with(STILL, input, &GRANTS, signals)
     }
 
-    fn compare_with(&self, start: &str, input: &str, flags: &[&str], signals: &[i64]) -> Seen {
+    pub fn compare_with(&self, start: &str, input: &str, flags: &[&str], signals: &[i64]) -> Seen {
         let json = flags.contains(&"--json");
         let mut reference = limited(Path::new(env!("CARGO_BIN_EXE_tessera")));
         reference.arg("run").arg(&self.source).arg("-");

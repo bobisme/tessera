@@ -488,6 +488,44 @@ pub(super) fn reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> 
     );
 }
 
+/// The same for a task that reads a stream. It does not open the file.
+pub(super) fn stream_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> Command) {
+    const SOURCE: &str = r#"use std.fs (streamFile)
+use std.task as task
+child(unit) : Unit → Int ← match takeUpTo(1, streamFile(1, "data"))
+  Ok(chunks) → length(chunks)
+  Err(_) → 100
+main(n) : Int → Int ← task.both(child, unit ↦ n, ["fs.readFile"]).0
+"#;
+    let source = root.join("stream-reserve.tes");
+    fs::write(&source, SOURCE).unwrap();
+    fs::write(root.join("data"), "text").unwrap();
+    let app = deepened(root, path, build, "nc_effect_chunks_v1", |build| {
+        let app = root.join("stream-reserve");
+        let built = build(&source, &app).arg("--native-effects").output();
+        success(&built.unwrap());
+        app
+    });
+    let mut refused = 0;
+    for deep in (840 << 10..956 << 10).step_by(4 << 10) {
+        let mut command = limited(&app);
+        command.env_clear().env("DEEP", deep.to_string());
+        checked_heap(&mut command);
+        command.arg(format!("--fs-root={}", root.display()));
+        command.args(["--read=data", "--json"]);
+        let output = call(&mut command, Path::new(""), "1");
+        if output.status.success() {
+            assert_eq!((text(&output), refused), ("⟨result: 1⟩\n", 0), "{deep}");
+            continue;
+        }
+        refused += 1;
+        let failure = failure(&output);
+        assert_eq!(failure["message"], format!("{MESSAGE} [task root/0]"));
+        assert_eq!(failure["operation"], "takeUpTo");
+    }
+    assert!((12..20).contains(&refused), "{refused}");
+}
+
 /// Output of a task that then runs out of stack is complete, in a pipe and in
 /// a file.
 pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
@@ -518,7 +556,8 @@ pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
 /// What tasks cannot do in packaged programs is refused before anything is
 /// written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    const FILES: &str = "in a program that opens a task scope; read files with 'readBytes'";
+    const FILES: &str =
+        "in a program that opens a task scope; read files with 'readBytes' or 'streamFile'";
     let app = root.join("refused-effect");
     let program = |head: &str, body: &str, result: &str| {
         format!("use std.task as task\n{head}\n{body}\nmain() : () → {result} ← task.scope(run)\n")
@@ -531,15 +570,6 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
                 "Result Int IOError",
             ),
             "withFile",
-            FILES,
-        ),
-        (
-            program(
-                "use std.fs (streamFile)",
-                "run(unit) ← takeUpTo(1, streamFile(1, \"data\"))",
-                "Result (Seq Bytes) IOError",
-            ),
-            "streamFile",
             FILES,
         ),
         (

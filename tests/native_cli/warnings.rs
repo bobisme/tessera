@@ -143,6 +143,26 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     let loud = "main(n: Int) → Int ←\n  x ← Err(1)\n  n\n";
     let programs = [("quiet", quiet, "", ""), ("loud", loud, "", missing)];
     bytes::older_package(root, backend, tools, "launcher-warnings-v1", &programs);
+    let streams = "does not advertise file streams in brackets, serve loops or beside tasks";
+    let read = "use std.fs (streamFile)\nuse std.task as task\nn(r) : Result (Seq Bytes) IOError → Int ← match r\n  Ok(all) → length(all)\n  Err(_) → 0\n";
+    let plain = format!("{read}main(p) : String → Int ← n(takeUpTo(1, streamFile(1, p)))\n");
+    let bracket = format!(
+        "{read}main(p) : String → Int ← task.bracket(p, p ↦ n(takeUpTo(1, streamFile(1, p))), (p, o) ↦ ())\n"
+    );
+    let tasks = format!(
+        "{read}main(p) : String → (Int, Int) ← task.both(u ↦ n(takeUpTo(1, streamFile(1, p))), u ↦ 1, [])\n"
+    );
+    let serve = format!(
+        "{read}main(p) : String → Unit ← task.serve(u ↦ n(takeUpTo(1, streamFile(1, p))), n ↦ task.requestStop(), r ↦ ())\n"
+    );
+    let programs = [
+        ("holds", HELD, "native-effects", ""),
+        ("plain", &plain, "native-effects", ""),
+        ("bracket", &bracket, "native-effects", streams),
+        ("tasks", &tasks, "native-effects", streams),
+        ("serve", &serve, "native-effects", streams),
+    ];
+    bytes::older_package(root, backend, tools, "task-streams-v1", &programs);
     for (feature, program, missing) in [
         (
             "launcher-signals-v1",

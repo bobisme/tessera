@@ -322,7 +322,9 @@ impl Launcher {
                     .map(|provider| {
                         let wraps =
                             matches!(provider.entry_error, provider_wire::EntryError::Wrapped);
-                        (provider.effects(), wraps)
+                        let sites = &mut provider.sites.iter().flatten();
+                        let streams = sites.any(|site| site.op == provider_wire::Op::StreamFile);
+                        (provider.effects(), wraps, streams)
                     })
                     .ok_or_else(|| unsupported("invalid standalone provider metadata"))
             })
@@ -341,8 +343,9 @@ impl Launcher {
                 || details
                     .iter()
                     .any(|detail| !matches!(detail, Detail::Static | Detail::Index)),
-            error_set: host_effects.as_ref().is_some_and(|&(_, wraps)| wraps),
-            provider: host_effects.map(|(effects, _)| effects),
+            error_set: host_effects.as_ref().is_some_and(|&(_, wraps, _)| wraps),
+            streams: host_effects.as_ref().is_some_and(|&(.., streams)| streams),
+            provider: host_effects.map(|(effects, ..)| effects),
             tasks: None,
             warnings: admission.warnings,
             bytes,

@@ -361,8 +361,7 @@ impl<'a> Layouts<'a> {
         let shape = match key {
             0 => Shape::of_box(&kind, self.types, self.leaves, self),
             _ => self.shape(&kind),
-        }
-        .and_then(storable);
+        };
         let slot = match &shape {
             Ok(shape) => Slot::Known(Item {
                 small,
@@ -438,19 +437,6 @@ impl<'a> Layouts<'a> {
             items,
             descriptor: text,
         })
-    }
-}
-
-/// Rows hold and compare plain storage, and a stream is used once. The word of
-/// an I/O error names a failure that the invocation keeps to its end, so any row
-/// can hold it and any task can read it.
-fn storable(shape: Shape) -> Result<Shape, &'static str> {
-    let mut plain = true;
-    shape.lanes(&mut |_, lane| plain &= lane != Lane::Stream);
-    if plain {
-        Ok(shape)
-    } else {
-        Err("native collections and tasks cannot hold streams")
     }
 }
 

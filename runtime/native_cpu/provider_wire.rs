@@ -63,6 +63,9 @@ pub(crate) const BRACKET_FEATURE: &str = "task-brackets-v1";
 /// `task.serve` and `task.requestStop`, through helpers of their own.
 #[allow(dead_code)] // Only the compiler and the package name it.
 pub(crate) const LOOPS_FEATURE: &str = "serve-loops-v1";
+/// File streams in brackets, in serve loops and beside tasks. The right to read
+/// is checked when a stream is read, and these sites too carry [`Op::NO_ROOM`].
+pub(crate) const TASK_STREAM_FEATURE: &str = "task-streams-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -418,8 +421,8 @@ impl Op {
 
     /// Whether this is one provider call that leaves nothing open. Only these
     /// may appear in a program with tasks: a task cannot wait while it holds a
-    /// file, and streams wait for the same change (bn-2pwjv). A sleep
-    /// lets other tasks run, so it is not one; see [`Self::sleeps`].
+    /// file (bn-2pwjv). A sleep lets other tasks run, so it is not one; see
+    /// [`Self::sleeps`].
     pub(crate) fn single_call(self) -> bool {
         matches!(
             self,
@@ -434,6 +437,9 @@ impl Op {
                 | Self::Decode
                 | Self::PathFromText
                 | Self::ReplaceFileAtomic
+                | Self::StreamFile
+                | Self::TakeUpTo
+                | Self::CountWords
                 | Self::WallNow
                 | Self::MonotonicNow
         ) || self.uses_socket()

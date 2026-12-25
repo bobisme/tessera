@@ -87,8 +87,9 @@ the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,
 `printError`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`, `cli.args`,
 `cli.decode`, `wallNow`, `monotonicNow`, `sleep`, `sleepUntil` and the task
 operations with a deadline, if the package
-has the feature `task-effects-v1`, and [sockets](#sockets-and-http). `withFile`
-and file streams are refused in an entry that opens a scope or a group.
+has the feature `task-effects-v1`, and [sockets](#sockets-and-http). File streams
+beside tasks or in a bracket need the feature `task-streams-v1`. `withFile` is
+refused in an entry that opens a scope or a group.
 
 - Each task has its own stack and one task runs at a time, in the order that
   `tessera run` uses. Output, failures and task paths are therefore the same.
@@ -207,9 +208,11 @@ random programs of `tests/task_cancellation.rs` compare both. The code is in
 - A body that fails because its task has too little stack left is released like
   any other. The release may use 32 KiB of the 64 KiB that the body could not. If
   it needs more, its own effects fail too, and that is reported.
-- **Files.** A file handle or a file stream cannot be used in the body or the
-  release, because their values cross in rows (`bn-2pwjv`). The compiler names
-  the operation. The same program can use files outside its brackets.
+- **Files.** A file stream may be the resource, or be captured or made by the
+  body or the release. It crosses in a row as its path, its chunk size and its
+  step, and the row owns the path. `withFile` and an open file are refused in the
+  body and the release (`bn-2pwjv`). The compiler names the operation. The same
+  program can use them outside its brackets.
 
 A program with a bracket or a serve loop handles SIGINT, SIGTERM and SIGHUP by
 [the rules for signals](../../notes/language/expansion.md#signals), with the same
@@ -246,8 +249,9 @@ programs of `tests/task_cancellation.rs` compare both. The code is in
   helper installs. Linkers leave the code out of a program that names neither helper.
   These two call the scheduler directly, and not through `dispatch`, which is in every
   program with effects.
-- **Files.** `next` and `work` cannot use a file handle or a file stream, like the
-  functions of a bracket (`bn-2pwjv`). `shutdown` can.
+- **Files.** `next`, `work` and `shutdown` may make and read file streams.
+  `next` and `work` cannot use `withFile` or an open file, like the functions of
+  a bracket (`bn-2pwjv`). `shutdown` can.
 
 Checked child failures preserve the source location and logical task path.
 A build without mode options picks this launcher for a program that performs
@@ -945,7 +949,7 @@ order around the effects. The provider adds two kinds of value:
   that made it. It holds no open file, and its path is a text like any other, so
   a stream that nothing reads ends with the turn of the loop that made it. The
   provider keeps nothing for it. It checks the chunk size at `streamFile`, and
-  the grant and the path at the first pull, as `run` does. The `Seq U8s` that
+  the right of the task, the grant and the path at the first pull, as `run` does. The `Seq U8s` that
   `takeUpTo` returns is an owner of rows like any other.
 
 **Release rule.** An owner made in an iteration ends with it unless the next
