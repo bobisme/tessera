@@ -378,7 +378,9 @@ impl Pattern {
         match (self, value) {
             (Self::Any, _) | (Self::Unit, Scalar::Unit) => true,
             (Self::Bool(a), Scalar::Bool(b)) => a == b,
-            (Self::Int(lo, hi), Scalar::Int(x)) => (lo..=hi).contains(&x),
+            (Self::Int(lo, hi), Scalar::Int(x)) => {
+                x.word_or_error().is_ok_and(|x| (*lo..=*hi).contains(&x))
+            }
             (Self::Case(ctor, patterns), Scalar::Variant(id, case, items)) => {
                 &ctor.nominal == id
                     && ctor.case.as_str() == case.as_ref()

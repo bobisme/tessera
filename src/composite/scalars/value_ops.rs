@@ -1,6 +1,8 @@
 // Checked collection and text operations shared with generated CPU code.
 use super::runtime::{Binary, Kind, Scalar};
 use super::{items::LONG, table_storage::Key};
+#[allow(unused_imports)]
+use crate::integer::prelude::*;
 use crate::shared::Arc;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -11,7 +13,7 @@ impl TryFrom<&Scalar> for Key {
 
     fn try_from(value: &Scalar) -> Result<Self, Self::Error> {
         Ok(match value {
-            Scalar::Int(x) => Self::Int(*x),
+            Scalar::Int(x) => Self::Int(x.clone()),
             Scalar::Bool(x) => Self::Bool(*x),
             Scalar::Rune(x) => Self::Rune(*x),
             Scalar::String(x) => Self::String(x.clone()),
@@ -92,7 +94,7 @@ pub(super) fn segment_offset(value: &Scalar) -> Option<usize> {
     let Scalar::Int(value) = value else {
         unreachable!("checked Int offset");
     };
-    usize::try_from(*value).ok()
+    usize::try_from(value.word_or_error().ok()?).ok()
 }
 
 /// An empty offset buffer and a wrong final offset are checked separately.
@@ -399,7 +401,7 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
     let start = match cell {
         Kind::Real => Scalar::Real(f64::from(start)),
         Kind::F32 => Scalar::F32(start as f32),
-        _ => Scalar::Int(i64::from(start)),
+        _ => Scalar::int(i64::from(start)),
     };
     if let Some(numbers) = range_numbers(value) {
         let mut total = i64::from(op == Binary::Mul);
@@ -410,7 +412,7 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
             let next = op.checked_int(total, number);
             total = next.map_err(|_| overflow_message(name, index))?;
         }
-        return Ok(Scalar::Int(total));
+        return Ok(Scalar::int(total));
     }
     linear_items(value)
         .iter()
@@ -428,14 +430,16 @@ pub(super) fn offset(value: &Scalar) -> Result<usize, String> {
     let Scalar::Int(i) = value else {
         unreachable!("checked Int offset");
     };
-    usize::try_from(*i).map_err(|_| index_bounds_message(*i))
+    let word = i.word_or_error();
+    let word = word.map_err(|_| format!("index {i} is out of bounds"))?;
+    usize::try_from(word).map_err(|_| index_bounds_message(word))
 }
 
 pub(super) fn byte_offsets(starts: impl Iterator<Item = usize>, end: usize) -> Scalar {
     Scalar::Seq(
         starts
             .chain([end])
-            .map(|at| Scalar::Int(at as i64))
+            .map(|at| Scalar::int(at as i64))
             .collect(),
     )
 }
@@ -524,7 +528,7 @@ pub(super) fn index(value: &Scalar, index: &Scalar) -> Result<Scalar, String> {
     let index = offset(index)?;
     match value {
         Scalar::String(s) => s.chars().nth(index).map(Scalar::Rune),
-        Scalar::Bytes(b) => b.get(index).map(|&byte| Scalar::Int(i64::from(byte))),
+        Scalar::Bytes(b) => b.get(index).map(|&byte| Scalar::int(i64::from(byte))),
         _ => major_item(value, index),
     }
     .ok_or_else(|| index_bounds_message(index as i64))
@@ -593,7 +597,7 @@ pub(super) fn from_runes(runes: &[Scalar]) -> Scalar {
 pub(super) fn utf8_error_offset(value: &Scalar) -> Result<Scalar, String> {
     match value {
         Scalar::Result(Err(error)) => match error.as_ref() {
-            Scalar::Utf8Error(offset) => Ok(Scalar::Int(*offset as i64)),
+            Scalar::Utf8Error(offset) => Ok(Scalar::int(*offset as i64)),
             _ => unreachable!("checked Utf8Error"),
         },
         Scalar::Result(Ok(_)) => Err("successful UTF-8 decode has no error offset".into()),
@@ -612,8 +616,8 @@ pub(super) fn rune_ids(text: &str, alphabet: &str) -> Scalar {
         .map(|(offset, rune)| {
             ids.get(&rune)
                 .copied()
-                .map(Scalar::Int)
-                .ok_or(Scalar::Int(offset as i64))
+                .map(Scalar::int)
+                .ok_or(Scalar::int(offset as i64))
         })
         .collect::<Result<_, _>>();
     Scalar::Result(

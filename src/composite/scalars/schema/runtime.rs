@@ -1,5 +1,8 @@
 // Shared by the scalar interpreter and generated standalone CPU programs.
 use super::runtime::Scalar;
+#[allow(unused_imports)]
+use crate::integer::prelude::*;
+use crate::integer::{Integer, OutsideWord};
 use crate::shared::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,28 +17,40 @@ pub(crate) enum SchemaOp {
 impl SchemaOp {
     pub(super) fn apply(self, input: &Scalar, mut args: impl Iterator<Item = Scalar>) -> Scalar {
         if matches!(self, Self::WireVersion) {
-            return result(wire_version(text(input)).map(Scalar::Int));
+            return result(wire_version(text(input)).map(Scalar::int));
         }
         let arg = args.next().expect("checked schema primitive arity");
-        let (version, row) = revision(input);
+        let row = revision(input).1;
+        if matches!(self, Self::SameLayout) {
+            return Scalar::Bool(same_layout(row, revision(&arg).1));
+        }
+        // No wire format has a larger version.
+        let version = match revision(input).0.word_or_error() {
+            Ok(version) => version,
+            Err(outside) => return result(Err(outside.into())),
+        };
         let mut parts = Parts(Vec::new());
         result(match self {
-            Self::SameLayout => return Scalar::Bool(same_layout(row, revision(&arg).1)),
             Self::Parse => parse(version, row, text(&arg), &mut parts).map(|()| parts.whole()),
             Self::Ingest => ingest(version, row, text(&arg), &mut parts).map(|()| parts.whole()),
             Self::Print => {
-                print(version, &arg, &mut Itself).map(|text| Scalar::String(text.into()))
+                let mut itself = Itself(Ok(()));
+                let text = print(version, &arg, &mut itself);
+                text.and_then(|text| {
+                    itself.0?;
+                    Ok(Scalar::String(text.into()))
+                })
             }
-            Self::WireVersion => unreachable!(),
+            Self::WireVersion | Self::SameLayout => unreachable!(),
         })
     }
 }
 
-fn revision(value: &Scalar) -> (i64, &Scalar) {
+fn revision(value: &Scalar) -> (&Integer, &Scalar) {
     if let Scalar::Tuple(parts) = value
         && let [Scalar::Int(version), row @ Scalar::Record(_)] = parts.as_ref()
     {
-        return (*version, row);
+        return (version, row);
     }
     unreachable!("checked schema revision descriptor");
 }
@@ -88,7 +103,7 @@ impl Parts {
 
 impl Sink<Scalar> for Parts {
     fn int(&mut self, n: i64) {
-        self.0.push(Scalar::Int(n));
+        self.0.push(Scalar::int(n));
     }
 
     fn real(&mut self, n: f64) {
@@ -122,13 +137,17 @@ impl Sink<Scalar> for Parts {
     }
 }
 
-/// A printed value is its own layout.
-struct Itself;
+/// A printed value is its own layout. A number that needs more than one word
+/// is an error, which is here once the printing is done.
+struct Itself(Result<(), OutsideWord>);
 
 impl<'a> Source<'a, Scalar> for Itself {
     fn int(&mut self, at: &'a Scalar) -> i64 {
         let Scalar::Int(n) = at else { unreachable!() };
-        *n
+        n.word_or_error().unwrap_or_else(|outside| {
+            self.0 = Err(outside);
+            0
+        })
     }
 
     fn real(&mut self, at: &'a Scalar) -> f64 {

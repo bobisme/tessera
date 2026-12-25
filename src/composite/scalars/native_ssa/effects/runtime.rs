@@ -59,7 +59,7 @@ impl Invocation<'_> {
             let mut args = Vec::new();
             for input in &inputs {
                 match input {
-                    Scalar::Int(i) => args.push(*i as u64),
+                    Scalar::Int(i) => args.push(i.word_or_error()? as u64),
                     Scalar::Bool(b) => args.push(u64::from(*b)),
                     Scalar::Real(x) => args.push(x.to_bits()),
                     Scalar::F32(x) => args.push(x.to_bits().into()),
@@ -368,7 +368,7 @@ impl Run<'_, '_, '_> {
     fn payload(&mut self, index: usize, value: &Scalar) -> [u64; 2] {
         match value {
             Scalar::Stream(_) => [0, self.remember(value.clone())],
-            Scalar::Int(value) => [0, *value as u64],
+            Scalar::Int(value) if let Ok(value) = value.word_or_error() => [0, value as u64],
             Scalar::Unit => [0, 0],
             _ => {
                 self.failure = Some((index, protocol("unexpected native effect payload")));
@@ -615,7 +615,7 @@ fn decode(
     };
     let value = match kind {
         Kind::Unit => Scalar::Unit,
-        Kind::Int(_) | Kind::I64 | Kind::U8 => Scalar::Int(word()? as i64),
+        Kind::Int(_) | Kind::I64 | Kind::U8 => Scalar::int(word()? as i64),
         Kind::F32 => Scalar::F32(f32::from_bits(word()? as u32)),
         Kind::Real => Scalar::Real(f64::from_bits(word()?)),
         Kind::Bool => match word()? {

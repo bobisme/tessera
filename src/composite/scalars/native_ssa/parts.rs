@@ -186,8 +186,8 @@ fn chooses(plan: &Plan, step: &Step) -> bool {
 }
 
 fn constant(plan: &Plan, slot: usize) -> Option<i64> {
-    match plan.steps[slot.checked_sub(1)?].op {
-        ScalarOp::Constant(Scalar::Int(value), _) => Some(value),
+    match &plan.steps[slot.checked_sub(1)?].op {
+        ScalarOp::Constant(Scalar::Int(value), _) => value.word_or_error().ok(),
         _ => None,
     }
 }

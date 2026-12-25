@@ -42,10 +42,16 @@ impl TimeOp {
         use TimeOp::*;
         let binding = || provider.expect("explicit clock provider");
         Ok(match (self, args) {
-            (Nanoseconds, [Scalar::Int(n), ..]) => Scalar::Duration(Duration::from_nanos(*n)),
-            (Milliseconds, [Scalar::Int(n), ..]) => Scalar::Duration(Duration::from_millis(*n)?),
-            (Seconds, [Scalar::Int(n), ..]) => Scalar::Duration(Duration::from_seconds(*n)?),
-            (AsNanoseconds, [Scalar::Duration(d), ..]) => Scalar::Int(d.as_nanos()),
+            (Nanoseconds, [Scalar::Int(n), ..]) => {
+                Scalar::Duration(Duration::from_nanos(n.word_or_error()?))
+            }
+            (Milliseconds, [Scalar::Int(n), ..]) => {
+                Scalar::Duration(Duration::from_millis(n.word_or_error()?)?)
+            }
+            (Seconds, [Scalar::Int(n), ..]) => {
+                Scalar::Duration(Duration::from_seconds(n.word_or_error()?)?)
+            }
+            (AsNanoseconds, [Scalar::Duration(d), ..]) => Scalar::int(d.as_nanos()),
             (AddDuration, [Scalar::Duration(a), Scalar::Duration(b), _]) => {
                 Scalar::Duration(a.checked_add(*b)?)
             }
@@ -62,9 +68,9 @@ impl TimeOp {
                 Scalar::Bool(now.reached(deadline)?)
             }
             (FromUnixNanoseconds, [Scalar::Int(n), ..]) => {
-                Scalar::Timestamp(Timestamp::from_unix_nanos(*n))
+                Scalar::Timestamp(Timestamp::from_unix_nanos(n.word_or_error()?))
             }
-            (UnixNanoseconds, [Scalar::Timestamp(stamp), ..]) => Scalar::Int(stamp.unix_nanos()),
+            (UnixNanoseconds, [Scalar::Timestamp(stamp), ..]) => Scalar::int(stamp.unix_nanos()),
             (
                 FormatTimestamp,
                 [

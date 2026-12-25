@@ -372,7 +372,7 @@ fn samples(kind: &Kind, literals: &[Scalar]) -> Option<Samples> {
             let (lo, hi) = kind.interval().unwrap_or((i64::MIN, i64::MAX));
             exhaustive = i128::from(hi) - i128::from(lo) < MAX_RANGE;
             let literals = literals.iter().filter_map(|value| match value {
-                Scalar::Int(n) => Some(*n),
+                Scalar::Int(n) => n.word_or_error().ok(),
                 _ => None,
             });
             adequacy::INTS
@@ -381,7 +381,7 @@ fn samples(kind: &Kind, literals: &[Scalar]) -> Option<Samples> {
                 .chain(literals.flat_map(|n| [n, n.saturating_sub(1), n.saturating_add(1)]))
                 .chain(exhaustive.then_some(lo..=hi).into_iter().flatten())
                 .filter(|n| (lo..=hi).contains(n))
-                .for_each(|n| add(Scalar::Int(n)));
+                .for_each(|n| add(Scalar::int(n)));
         }
         Kind::Real | Kind::F32 => {
             let real = |x: f64| match kind {
@@ -395,7 +395,7 @@ fn samples(kind: &Kind, literals: &[Scalar]) -> Option<Samples> {
                 match value {
                     Scalar::Real(x) => add(real(*x)),
                     Scalar::F32(x) => add(real(f64::from(*x))),
-                    Scalar::Int(n) => add(real(*n as f64)),
+                    Scalar::Int(n) if let Ok(n) = n.word_or_error() => add(real(n as f64)),
                     _ => {}
                 }
             }

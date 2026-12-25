@@ -526,7 +526,9 @@ impl<'a> Analysis<'a> {
             }
             ScalarOp::Ascribe(..) => return self.slot(step.src, next),
             ScalarOp::Constant(Scalar::Bool(b), _) => Form::Bool(*b),
-            ScalarOp::Constant(Scalar::Int(n), _) => Form::Int(*n),
+            ScalarOp::Constant(Scalar::Int(n), _) => {
+                n.word_or_error().map_or(Form::Unknown, Form::Int)
+            }
             ScalarOp::Constant(Scalar::Unit, _) => Form::Unit,
             ScalarOp::Unary(Unary::Not) => {
                 boolean(self.slot(step.src, next)).map_or(Form::Unknown, |b| Form::Bool(!b))

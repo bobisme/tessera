@@ -408,7 +408,7 @@ impl TextOp {
                 let Some(Int(a)) = extra.next() else {
                     unreachable!("checked whole numbers");
                 };
-                Int(a & b)
+                Scalar::int(a.word_or_error()? & b.word_or_error()?)
             }
             (Self::Words, String(_)) => {
                 let whitespace = CodePointSetData::new::<WhiteSpace>();
@@ -422,7 +422,7 @@ impl TextOp {
                 let Some(Int(form)) = extra.next() else {
                     unreachable!("checked normalization form type");
                 };
-                let normalized: std::string::String = match form {
+                let normalized: std::string::String = match form.word_or_error()? {
                     0 => s.nfc().collect(),
                     1 => s.nfd().collect(),
                     2 => s.nfkc().collect(),
@@ -458,7 +458,7 @@ impl TextOp {
                 let (Some(Int(limit)), Some(String(pattern))) = (extra.next(), extra.next()) else {
                     unreachable!("checked regular expression");
                 };
-                super::regex::spans(&pattern, s, limit)?
+                super::regex::spans(&pattern, s, &limit)?
             }
             (Self::RealFromDecimal, String(s)) => value_ops::real_from_decimal(s),
             (Self::Reduce(op), _) => value_ops::reduce(op, value, kind)?,
@@ -486,7 +486,7 @@ impl TextOp {
                 };
                 Scalar::Option(
                     value_ops::invalid_segment_offset(&offsets, items.len())
-                        .map(|index| Int(index as i64).into()),
+                        .map(|index| Scalar::int(index as i64).into()),
                 )
             }
             (Self::ConcatSeq, Seq(parts)) if *kind == Kind::Bytes => {
@@ -532,12 +532,12 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
         Kind::Int(range) if value.is_i64() => value
             .as_i64()
             .filter(|n| range.is_none_or(|(lo, hi)| (lo..=hi).contains(n)))
-            .map(Scalar::Int),
-        Kind::I64 if value.is_i64() => value.as_i64().map(Scalar::Int),
+            .map(Scalar::int),
+        Kind::I64 if value.is_i64() => value.as_i64().map(Scalar::int),
         Kind::U8 if value.is_i64() => value
             .as_i64()
             .filter(|n| (0..=255).contains(n))
-            .map(Scalar::Int),
+            .map(Scalar::int),
         Kind::String => value.as_str().map(|s| Scalar::String(s.into())),
         Kind::Rune => rune(value).map(Scalar::Rune),
         Kind::Bytes => value.as_array().and_then(|items| {

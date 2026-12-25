@@ -56,7 +56,7 @@ impl CryptoOp {
             (Self::SecureBytes, Scalar::Int(n), None, None) => {
                 let outcome = bindings
                     .expect("preflighted crypto provider")
-                    .secure_bytes(*n)?;
+                    .secure_bytes(n.word_or_error()?)?;
                 entropy_value(outcome, |value| Scalar::SecretBytes(Opaque::new(value)))
             }
             (Self::GenerateSigningKey, _, None, None) => {

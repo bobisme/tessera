@@ -1,4 +1,5 @@
-use super::{Kind, Nominal, Scalar};
+use super::integer::Integer;
+use super::{IoError, Kind, Nominal, Scalar};
 use crate::modules::variants::LinkedTypes;
 use crate::modules::{
     EffectBindings, NetworkOp, ProviderError, SocketDeadline, SocketOwner, SocketWait,
@@ -166,7 +167,7 @@ impl NetworkOp {
             Ok(match (self, args) {
                 (Self::Resolve, [Scalar::String(host), Scalar::Int(port), _]) => Scalar::Seq(
                     network
-                        .resolve(host, *port)?
+                        .resolve(host, one_word(port, IoError::InvalidName)?)?
                         .into_iter()
                         .map(|endpoint| Scalar::String(endpoint.to_string().into()))
                         .collect(),
@@ -180,9 +181,11 @@ impl NetworkOp {
                 (Self::Accept, [Scalar::NetHandle(handle), ..]) => {
                     Scalar::NetHandle(network.accept(*handle)?)
                 }
-                (Self::Read, [Scalar::NetHandle(handle), Scalar::Int(limit), _]) => {
-                    Scalar::Bytes(network.read(*handle, *limit)?.into())
-                }
+                (Self::Read, [Scalar::NetHandle(handle), Scalar::Int(limit), _]) => Scalar::Bytes(
+                    network
+                        .read(*handle, one_word(limit, IoError::InvalidLimit)?)?
+                        .into(),
+                ),
                 (Self::Write, [Scalar::NetHandle(handle), Scalar::Bytes(bytes), _]) => {
                     network.write(*handle, bytes)?;
                     Scalar::Unit
@@ -192,17 +195,18 @@ impl NetworkOp {
                     Scalar::Unit
                 }
                 (Self::HttpGet, [Scalar::String(url), Scalar::Int(limit), _]) => {
-                    let response = network.get(url, *limit)?;
+                    let response = network.get(url, one_word(limit, IoError::InvalidLimit)?)?;
                     Scalar::Record(
                         [
-                            ("status".into(), Scalar::Int(response.status.into())),
+                            ("status".into(), Scalar::int(response.status.into())),
                             ("body".into(), Scalar::Bytes(response.body.into())),
                         ]
                         .into(),
                     )
                 }
                 (Self::Receive, [Scalar::NetHandle(handle), Scalar::Int(limit), _]) => {
-                    let (request, reply) = network.receive(*handle, *limit)?;
+                    let (request, reply) =
+                        network.receive(*handle, one_word(limit, IoError::InvalidLimit)?)?;
                     Scalar::Record(
                         [
                             ("method".into(), Scalar::String(request.method.into())),
@@ -221,11 +225,16 @@ impl NetworkOp {
                         Scalar::Bytes(bytes),
                     ],
                 ) => {
-                    network.respond(*handle, *status, bytes)?;
+                    network.respond(*handle, one_word(status, IoError::Protocol)?, bytes)?;
                     Scalar::Unit
                 }
                 _ => unreachable!("checked network operation"),
             })
         })
     }
+}
+
+/// A larger number gets the error of any other number that is out of range.
+fn one_word(value: &Integer, error: IoError) -> Result<i64, IoError> {
+    value.word_or_error().map_err(|_| error)
 }

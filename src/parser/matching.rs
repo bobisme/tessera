@@ -316,7 +316,7 @@ impl<'a> Parser<'a> {
         index: usize,
         span: &SourceSpan,
     ) -> Result<Operand, String> {
-        let index = self.constant(Scalar::Int(index as i64), span)?;
+        let index = self.constant(Scalar::int(index as i64), span)?;
         let op = ScalarOp::Text(TextOp::Index, [Some(index), None]);
         self.scalar(list, op, span.clone())
     }
@@ -342,10 +342,10 @@ impl<'a> Parser<'a> {
                 return self.compare(value, "=", expected, span).map(Some);
             }
             Node::Rune(lo, hi) => (Scalar::Rune(*lo), Scalar::Rune(*hi)),
-            Node::Leaf(Pattern::Int(lo, hi)) => (Scalar::Int(*lo), Scalar::Int(*hi)),
+            Node::Leaf(Pattern::Int(lo, hi)) => (Scalar::int(*lo), Scalar::int(*hi)),
             Node::List(items, rest) => {
                 let length = self.list_length(value, span)?;
-                let count = Scalar::Int(items.len() as i64);
+                let count = Scalar::int(items.len() as i64);
                 let exact = matches!(rest, Rest::None);
                 let token = if exact { "=" } else { "≥" };
                 let mut test = Some(self.compare(length, token, count, span)?);
@@ -477,7 +477,7 @@ impl<'a> Parser<'a> {
                     self.bind_match(part, item, None)?;
                 }
                 if let Rest::Bound(name) = rest {
-                    let from = self.constant(Scalar::Int(items.len() as i64), &tree.span)?;
+                    let from = self.constant(Scalar::int(items.len() as i64), &tree.span)?;
                     let to = self.list_length(value, &tree.span)?.slot(tree.span.line)?;
                     let op = ScalarOp::Text(TextOp::Slice, [Some(from), Some(to)]);
                     let rest = self.scalar(value, op, tree.span.clone())?;

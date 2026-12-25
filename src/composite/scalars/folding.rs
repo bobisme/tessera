@@ -36,7 +36,7 @@ pub(super) enum Value {
 impl Value {
     fn from_scalar(value: &Scalar) -> Option<Self> {
         Some(match *value {
-            Scalar::Int(x) => Self::Int(x),
+            Scalar::Int(ref x) => Self::Int(x.word_or_error().ok()?),
             Scalar::Bool(x) => Self::Bool(x),
             Scalar::Unit => Self::Unit,
             _ => return None,
@@ -47,7 +47,7 @@ impl Value {
 impl From<Value> for Scalar {
     fn from(value: Value) -> Self {
         match value {
-            Value::Int(x) => Self::Int(x),
+            Value::Int(x) => Self::int(x),
             Value::Bool(x) => Self::Bool(x),
             Value::Unit => Self::Unit,
         }

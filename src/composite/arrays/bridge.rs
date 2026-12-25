@@ -2,6 +2,7 @@
 use super::{Bindings, Element, Input, Plan, Tensor, TensorFailure};
 use crate::composite::evaluator::Refusal;
 use crate::composite::scalars::{Kind, Scalar, product_value};
+use crate::integer::OutsideWord;
 use crate::modules::Linked;
 use crate::{ExecutionFailure, SourceSpan};
 include!("bridge_runtime.rs");
@@ -211,7 +212,7 @@ impl ArrayCall {
                 &dims,
                 fast,
                 |cell| match cell {
-                    Scalar::F32(value) => *value,
+                    Scalar::F32(value) => Ok(*value),
                     _ => unreachable!("checked F32 cell"),
                 },
                 Scalar::F32,
@@ -221,7 +222,7 @@ impl ArrayCall {
                 &dims,
                 fast,
                 |cell| match cell {
-                    Scalar::Real(value) => *value,
+                    Scalar::Real(value) => Ok(*value),
                     _ => unreachable!("checked F64 cell"),
                 },
                 Scalar::Real,
@@ -231,10 +232,10 @@ impl ArrayCall {
                 &dims,
                 fast,
                 |cell| match cell {
-                    Scalar::Int(value) => *value,
+                    Scalar::Int(value) => value.word_or_error(),
                     _ => unreachable!("checked Int cell"),
                 },
-                Scalar::Int,
+                Scalar::int,
             ),
         }
         .map_err(|failure| self.linked.remap_execution_failure(failure))
@@ -245,12 +246,13 @@ impl ArrayCall {
         args: &[(&[usize], &[Scalar])],
         dims: &Bindings,
         fast: bool,
-        read: impl Fn(&Scalar) -> T,
+        read: impl Fn(&Scalar) -> Result<T, OutsideWord>,
         write: impl Fn(T) -> Scalar,
     ) -> Result<Scalar, ExecutionFailure> {
         let (slots, _) = self.plan.execute_bound(dims, fast, false, &mut (), |i| {
             let (shape, cells) = args[i];
-            let cells: Vec<_> = cells.iter().map(&read).collect();
+            let cells: Vec<_> = (cells.iter().map(&read).collect::<Result<_, _>>())
+                .map_err(|outside| TensorFailure::precondition(outside.to_string()))?;
             T::validate(&cells, self.plan.inputs[i].range)?;
             Tensor::new(shape.to_vec(), cells)
         })?;

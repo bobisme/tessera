@@ -48,7 +48,7 @@ fn native(chunk: &[u8], carry: &[u8]) -> Scalar {
     unsafe { bytes_v1::nc_bytes_release_v1(owner.as_ptr(), null, null) };
     if tag == 1 {
         assert!(text.is_empty() && pending.is_empty());
-        return Scalar::Result(Err(Scalar::Int(offset as i64).into()));
+        return Scalar::Result(Err(Scalar::int(offset as i64).into()));
     }
     assert_eq!((tag, offset), (0, 0));
     let text = Scalar::String(String::from_utf8(text).unwrap().into());

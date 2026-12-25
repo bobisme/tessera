@@ -2,6 +2,9 @@
 // and standalone CPU builds.
 
 use super::runtime::{Chunks, Scalar};
+use crate::integer::Integer;
+#[allow(unused_imports)]
+use crate::integer::prelude::*;
 
 pub(super) fn push(fragments: &Scalar, chunk: &Scalar) -> Scalar {
     let Scalar::Variant(id, _, payload) = fragments else {
@@ -24,9 +27,11 @@ pub(super) fn join(fragments: &Scalar, used: &Scalar) -> Scalar {
     let (Scalar::Variant(_, _, payload), Scalar::Int(used)) = (fragments, used) else {
         unreachable!("checked byte fragments")
     };
+    // The count of bytes in memory. Of a larger number nothing is reserved.
+    let used = used.word_or_error().map_or(0, |used| used as usize);
     match payload.as_ref() {
-        [] => join_items(&[], *used as usize),
-        [Scalar::Fragments(chunks)] => join_items(&chunks.0, *used as usize),
+        [] => join_items(&[], used),
+        [Scalar::Fragments(chunks)] => join_items(&chunks.0, used),
         _ => unreachable!("internal byte fragments"),
     }
 }
@@ -40,7 +45,7 @@ pub(super) fn decode(chunk: &Scalar, carry: &Scalar) -> Scalar {
             .map(|(text, pending)| {
                 Scalar::Tuple([Scalar::String(text), Scalar::Bytes(pending)].into()).into()
             })
-            .map_err(|offset| Scalar::Int(offset as i64).into()),
+            .map_err(|offset| Scalar::int(offset as i64).into()),
     )
 }
 
@@ -123,12 +128,13 @@ pub(super) fn found(
     else {
         unreachable!("checked byte view fields")
     };
-    let found = usize::try_from(*start)
-        .ok()
-        .zip(usize::try_from(*end).ok())
+    // No part of the bytes starts or ends at a larger number.
+    let place = |at: &Integer| usize::try_from(at.word_or_error().ok()?).ok();
+    let found = place(start)
+        .zip(place(end))
         .and_then(|(start, end)| source.get(start..end))
         .and_then(|view| search(view, needle));
-    Scalar::Option(found.map(|offset| Scalar::Int(offset as i64).into()))
+    Scalar::Option(found.map(|offset| Scalar::int(offset as i64).into()))
 }
 
 /// `Bytes` with the values of a `Seq U8`.
@@ -137,7 +143,7 @@ pub(super) fn pack(values: &Scalar) -> Scalar {
         unreachable!("checked byte sequence")
     };
     let byte = |value: &Scalar| match value {
-        Scalar::Int(byte) => *byte as u8,
+        Scalar::Int(byte) if let Ok(byte) = byte.word_or_error() => byte as u8,
         _ => unreachable!("checked byte"),
     };
     Scalar::Bytes(values.iter().map(byte).collect())
@@ -148,5 +154,5 @@ pub(super) fn unpack(bytes: &Scalar) -> Scalar {
     let Scalar::Bytes(bytes) = bytes else {
         unreachable!("checked bytes")
     };
-    Scalar::Seq(bytes.iter().map(|&byte| Scalar::Int(byte.into())).collect())
+    Scalar::Seq(bytes.iter().map(|&byte| Scalar::int(byte.into())).collect())
 }

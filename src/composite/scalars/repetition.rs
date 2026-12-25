@@ -1,3 +1,4 @@
+use super::integer::{self, Integer};
 use super::value_ops::{segment_offset as offset, valid_segment_offsets};
 use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, collections};
 use crate::{ExecutionFailure, FailureClass, observe::coverage::ScalarEvent};
@@ -154,7 +155,7 @@ pub(super) struct Cursor {
     index: u64,
     count: u64,
     segment: usize,
-    measure: Option<i64>,
+    measure: Option<Integer>,
     output: Vec<Scalar>,
 }
 
@@ -178,7 +179,7 @@ impl Cursor {
         }
         let count = match &values[step.src] {
             Scalar::Int(n) => {
-                let n = u64::try_from(*n).map_err(|_| {
+                let n = u64::try_from(n.word_or_error()?).map_err(|_| {
                     let what = match repeat.kind {
                         Repetition::LoopFuel => "loopFuel budget",
                         Repetition::LoopDecreasing => "loopDecreasing initial measure",
@@ -244,11 +245,11 @@ impl Cursor {
         } else {
             (next, false)
         };
-        if let Some(previous) = self.measure
+        if let Some(previous) = &self.measure
             && !stop
         {
             let value = measure(next);
-            if !(0..previous).contains(&value) {
+            if value < 0.into() || value >= *previous {
                 return Err(failure(
                     step,
                     format!(
@@ -378,11 +379,11 @@ pub(super) fn seed(repeat: &Repeat, values: &[Scalar]) -> Scalar {
     repeat.seed.map_or(Scalar::Unit, |id| values[id].clone())
 }
 
-fn measure(state: &Scalar) -> i64 {
+fn measure(state: &Scalar) -> Integer {
     let Scalar::Int(value) = state else {
         unreachable!("checked integer measure");
     };
-    *value
+    value.clone()
 }
 
 fn failure(step: &super::Step, message: String) -> ExecutionFailure {
@@ -419,7 +420,7 @@ impl Plan {
             if let Some(total) =
                 kernel.evaluate(i, source, seed, &run.values, &mut run.fold_indexes)
             {
-                return Ok(Scalar::Int(total));
+                return Ok(Scalar::int(total));
             }
         }
         if let Some(found) = self.range_contains(i, run) {
@@ -438,17 +439,16 @@ impl Plan {
             };
             let mut start = 0;
             for end in offsets[1..].iter().map(|value| offset(value).unwrap()) {
-                let mut state = seed;
+                let mut state = seed.clone();
                 for item in &items[start..end] {
                     run.tasks.check_cancelled()?;
                     let Scalar::Int(item) = item else {
                         unreachable!("checked Int segment item");
                     };
-                    state = op
-                        .checked_int(state, *item)
+                    state = integer::arithmetic(op, &state, item)
                         .map_err(|error| self.steps[site].failure(error))?;
                     if repeat.kind == Repetition::SegmentScan {
-                        prefixes.push(Scalar::Int(state));
+                        prefixes.push(Scalar::Int(state.clone()));
                     }
                 }
                 if repeat.kind == Repetition::SegmentReduce {

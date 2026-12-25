@@ -1520,7 +1520,12 @@ impl Plan {
                 return Err("native aggregate match requires an unguarded final arm");
             }
             ScalarOp::Argument(index) => Operation::Argument(*index),
-            ScalarOp::Constant(Scalar::Int(value), _) => Operation::Constant(Constant::I64(*value)),
+            ScalarOp::Constant(Scalar::Int(value), _) => {
+                let value = value.word_or_error();
+                Operation::Constant(Constant::I64(
+                    value.map_err(|_| super::integer::OUTSIDE_WORD)?,
+                ))
+            }
             ScalarOp::Constant(Scalar::String(text), _) if with_rows => Operation::Literal(text),
             ScalarOp::Constant(Scalar::Bytes(bytes), _) if with_rows => {
                 Operation::BytesLiteral(bytes)

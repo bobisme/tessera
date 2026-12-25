@@ -337,7 +337,9 @@ impl Program<'_> {
                 .flatten()
         };
         match &step.op {
-            ScalarOp::Constant(Scalar::Int(value), _) => Some((*value, *value)),
+            ScalarOp::Constant(Scalar::Int(value), _) => {
+                value.word_or_error().ok().map(|value| (value, value))
+            }
             ScalarOp::Text(TextOp::Length, _) => Some(exact::LENGTH),
             // A declared Int may have any value, whatever this call passes.
             ScalarOp::Ascribe(_, Some(boundary)) if !boundary.declares_int() => any(&[step.src]),

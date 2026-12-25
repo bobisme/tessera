@@ -102,7 +102,7 @@ pub(in crate::composite::scalars) fn count(text: &str, separator: &str) -> Scala
     let whitespace = CodePointSetData::new::<WhiteSpace>();
     // Trimming leaves a nonempty string iff some scalar is not whitespace.
     // Count is bounded by the input byte length plus one.
-    Scalar::Int(
+    Scalar::int(
         text.split(separator)
             .filter(|field| field.chars().any(|c| !whitespace.contains(c)))
             .count() as i64,

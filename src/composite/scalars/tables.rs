@@ -200,7 +200,11 @@ pub(super) fn set_input(key: &Kind, value: &Value) -> Result<Scalar, String> {
 pub(super) fn sorted_json(value: &Scalar) -> Value {
     use Scalar::*;
     match value {
-        Int(n) => json!(n),
+        // Readers of JSON lose digits of a larger number.
+        Int(n) => match n.word_or_error() {
+            Ok(n) => json!(n),
+            Err(_) => json!(n.to_string()),
+        },
         Real(x) => json!(if *x == 0.0 { 0.0 } else { *x }),
         F32(x) => json!(if *x == 0.0 { 0.0 } else { *x }),
         Bool(b) => json!(b),

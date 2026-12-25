@@ -47,6 +47,7 @@ pub(crate) mod generate;
 pub(crate) mod reach;
 mod grows;
 pub use folding::FoldBudget;
+pub(crate) mod integer;
 mod items;
 mod json;
 pub(crate) use json::JsonOp;
@@ -1242,7 +1243,7 @@ impl ScalarOp {
         let (scalar, single) = if source::int_literal(word) {
             let x = source::signed_int(&signed)?;
             let single = if negative && x == 0 { -0.0 } else { x as f32 };
-            (Scalar::Int(x), single)
+            (Scalar::int(x), single)
         } else {
             let x = source::real(word, negative)?;
             let single = signed
@@ -2227,7 +2228,8 @@ fn arithmetic_kinds(op: Binary, ids: [usize; 2], steps: &[Step], slots: &[Kind])
 // operand's F64 type, provided the literal survives conversion exactly.
 fn specialize_real_literal(id: usize, uses: &[usize], steps: &mut [Step], slots: &mut [Kind]) {
     if let Some(step) = id.checked_sub(1).and_then(|i| steps.get_mut(i))
-        && let ScalarOp::Constant(Scalar::Int(value), _) = step.op
+        && let ScalarOp::Constant(Scalar::Int(value), _) = &step.op
+        && let Ok(value) = value.word_or_error()
         && uses[id] == 1
         && (value as f64) as i128 == i128::from(value)
     {
@@ -4053,8 +4055,9 @@ impl Plan {
                 Ok(Scalar::Bool((left == right) == matches!(op, Binary::Equal)))
             }
             ScalarOp::Binary(op, rhs)
-                if let (&Scalar::Int(left), &Scalar::Int(right)) =
+                if let (Scalar::Int(left), Scalar::Int(right)) =
                     (&values[step.src], &values[*rhs])
+                    && let (Ok(left), Ok(right)) = (left.word_or_error(), right.word_or_error())
                     && let Some(value) = op.words(left, right, &self.slots[i + 1]) =>
             {
                 Ok(value)
@@ -4238,9 +4241,10 @@ impl Plan {
                                 } else {
                                     (Some(path(step.src)), args[0].expect("explicit byte limit"))
                                 };
-                                let Scalar::Int(limit) = values[limit] else {
+                                let Scalar::Int(limit) = &values[limit] else {
                                     unreachable!("checked Int limit")
                                 };
+                                let limit = limit.word_or_error()?;
                                 host_value(
                                     *op,
                                     provider.read_bounded(path, limit, op.read_is_text().unwrap()),
@@ -4468,7 +4472,7 @@ impl Plan {
                 let add = |(at, sum): (usize, i64), n| sum.checked_add(n).map(|sum| (at + 1, sum)).ok_or(at);
                 numbers
                     .try_fold((0, 0), add)
-                    .map(|(_, sum)| Scalar::Int(sum))
+                    .map(|(_, sum)| Scalar::int(sum))
                     .map_err(|index| format!("integer overflow at index {index}"))
             }
             ScalarOp::ParSum => {
@@ -4482,9 +4486,9 @@ impl Plan {
                         let Scalar::Int(integer) = value else {
                             unreachable!("checked parSum element");
                         };
-                        *integer
+                        integer.word_or_error().ok()
                     })
-                    .map(Scalar::Int)
+                    .map(Scalar::int)
                     .map_err(|index| format!("integer overflow at index {index}"))
             }
             ScalarOp::TryFold { .. } => {
@@ -5489,11 +5493,14 @@ impl Plan {
     }
 
     fn arithmetic_value(&self, values: &[Scalar], id: usize, step: usize) -> Scalar {
-        match values[id] {
-            Scalar::Int(x) if self.length_as_f32(id, &self.slots[step + 1]) => {
+        match &values[id] {
+            Scalar::Int(x)
+                if self.length_as_f32(id, &self.slots[step + 1])
+                    && let Ok(x) = x.word_or_error() =>
+            {
                 Scalar::F32(x as f32)
             }
-            ref value => value.clone(),
+            value => value.clone(),
         }
     }
 
@@ -6057,7 +6064,8 @@ Ok(started.elapsed().as_nanos() as u64)
         let site = sites.site("input", self.signature.clone(), None);
         writeln!(
             code,
-            "const INPUT_SITE: Site = {site};\nmod table_storage {{"
+            "const INPUT_SITE: Site = {site};\nmod integer {{\n{}}}\nmod table_storage {{",
+            include_str!("scalars/integer_word.rs")
         )
         .unwrap();
         artifact.include(

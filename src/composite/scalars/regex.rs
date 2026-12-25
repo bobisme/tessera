@@ -1,5 +1,6 @@
 //! The search behind `std.regex`.
 use super::Scalar;
+use super::integer::Integer;
 use regex::Regex;
 use std::{cell::RefCell, collections::HashMap};
 
@@ -31,15 +32,16 @@ fn compiled(pattern: &str) -> Result<Regex, String> {
 }
 
 /// The byte span of each match and of its groups. A limit of 0 finds all.
-pub(super) fn spans(pattern: &str, text: &str, limit: i64) -> Result<Scalar, String> {
+pub(super) fn spans(pattern: &str, text: &str, limit: &Integer) -> Result<Scalar, String> {
     let regex = compiled(pattern)?;
-    let limit = match usize::try_from(limit) {
-        Ok(0) | Err(_) => usize::MAX,
-        Ok(limit) => limit,
+    // A larger number is above any count, so it finds all as well.
+    let limit = match limit.word_or_error().map(usize::try_from) {
+        Ok(Ok(limit @ 1..)) => limit,
+        _ => usize::MAX,
     };
     let span = |found: Option<regex::Match>| {
         Scalar::Option(found.map(|found| {
-            let ends = [found.start(), found.end()].map(|at| Scalar::Int(at as i64));
+            let ends = [found.start(), found.end()].map(|at| Scalar::int(at as i64));
             Scalar::Tuple(ends.into()).into()
         }))
     };

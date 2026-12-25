@@ -218,7 +218,7 @@ fn atoms(kind: &Kind) -> Option<Samples> {
                 .chain(exhaustive.then_some(lo..=hi).into_iter().flatten())
                 .chain([lo, hi])
             {
-                let n = Scalar::Int(n);
+                let n = Scalar::int(n);
                 if !values.contains(&n) {
                     values.push(n);
                 }
@@ -301,7 +301,10 @@ fn as_json(value: &Scalar) -> Value {
     match value {
         Scalar::Unit => Value::Null,
         Scalar::Bool(value) => json!(value),
-        Scalar::Int(value) => json!(value),
+        Scalar::Int(value) => match value.word_or_error() {
+            Ok(value) => json!(value),
+            Err(_) => json!(value.to_string()),
+        },
         Scalar::String(value) => json!(value.as_ref()),
         Scalar::Record(fields) => Value::Object(
             fields

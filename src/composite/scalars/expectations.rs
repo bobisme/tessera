@@ -14,19 +14,20 @@ pub(super) fn near_kind(actual: &Kind, expected: &Kind) -> Result<(), String> {
     ))
 }
 
-fn number(value: &Scalar) -> Value {
-    match value {
-        Scalar::Int(n) => Value::Int(*n),
+fn number(value: &Scalar) -> Result<Value, String> {
+    Ok(match value {
+        Scalar::Int(n) => Value::Int(n.word_or_error()?),
         Scalar::Real(n) => Value::Real(*n),
         Scalar::F32(n) => Value::Real(f64::from(*n)),
         _ => unreachable!("checked number"),
-    }
+    })
 }
 
-fn numbers(value: &Scalar) -> Value {
+fn numbers(value: &Scalar) -> Result<Value, String> {
     match value {
         Scalar::Seq(_) | Scalar::Dense { .. } => {
-            Value::Tuple(linear_items(value).iter().map(number).collect())
+            let items: Result<_, _> = linear_items(value).iter().map(number).collect();
+            items.map(Value::Tuple)
         }
         value => number(value),
     }
@@ -50,7 +51,7 @@ pub(super) fn near(
     {
         return Err(format!("lists have {a} and {b} items"));
     }
-    crate::testing::near(&numbers(actual), &numbers(expected), absolute, relative)
+    crate::testing::near(&numbers(actual)?, &numbers(expected)?, absolute, relative)
         .map(|()| Scalar::Unit)
 }
 

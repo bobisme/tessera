@@ -256,7 +256,7 @@ impl Plan {
     /// Why a serve loop ended; see `stopReason` in `std.task`.
     pub(super) fn stop_reason(run: &Evaluation<'_, '_, '_>) -> Scalar {
         let reason = run.tasks.stop_requested.expect("a request to stop");
-        Scalar::Int(reason as i64)
+        Scalar::int(reason as i64)
     }
 
     pub(in crate::composite::scalars) fn eval_pair<const RECORD: bool>(

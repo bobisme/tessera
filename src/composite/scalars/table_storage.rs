@@ -19,7 +19,7 @@ pub(super) fn increment_frequency(count: &mut i64) -> Result<(), &'static str> {
 /// Immutable exact key identity. Ordering is used only when explicitly sorting.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Key {
-    Int(i64),
+    Int(crate::integer::Integer),
     Bool(bool),
     Rune(char),
     String(Arc<str>),
@@ -488,6 +488,10 @@ pub(crate) mod copies {
 mod tests {
     use super::*;
 
+    fn int(value: i64) -> Key {
+        Key::Int(value.into())
+    }
+
     #[test]
     fn frequency_increment_keeps_the_last_valid_count_on_overflow() {
         let mut count = i64::MAX - 1;
@@ -500,18 +504,18 @@ mod tests {
     fn independent_hash_seeds_and_insertions_do_not_affect_equality_or_sorting() {
         let mut left = Table::default();
         let mut right = Table::default();
-        left.insert(Key::Int(7), "seven");
-        left.insert(Key::Int(1), "one");
-        right.insert(Key::Int(1), "one");
-        right.insert(Key::Int(7), "seven");
+        left.insert(int(7), "seven");
+        left.insert(int(1), "one");
+        right.insert(int(1), "one");
+        right.insert(int(7), "seven");
         assert_eq!(left, right);
         assert!(!left.iter().eq(right.iter()));
         assert_eq!(left.sorted(), right.sorted());
-        left.insert(Key::Int(7), "changed");
+        left.insert(int(7), "changed");
         assert_ne!(left, right);
-        assert_eq!(left.iter().next(), Some((&Key::Int(7), &"changed")));
-        left.remove(&Key::Int(7));
-        left.insert(Key::Int(7), "seven");
+        assert_eq!(left.iter().next(), Some((&int(7), &"changed")));
+        left.remove(&int(7));
+        left.insert(int(7), "seven");
         assert_eq!(left, right);
         assert!(left.iter().eq(right.iter()));
     }
@@ -524,13 +528,13 @@ mod tests {
         fn check(table: &Table<i64>, model: &Model, keys: i64) {
             assert_eq!(table.len(), model.len());
             let held = table.iter().map(|(key, value)| match key {
-                Key::Int(key) => (*key, *value),
+                Key::Int(key) => (key.word_or_error().unwrap(), *value),
                 _ => unreachable!(),
             });
             assert!(held.eq(model.iter().copied()));
             for key in 0..keys {
                 let value = model.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
-                assert_eq!(table.get(&Key::Int(key)), value);
+                assert_eq!(table.get(&int(key)), value);
             }
         }
         let mut seed = 1_u64;
@@ -560,18 +564,18 @@ mod tests {
                 let changed = Arc::make_mut(&mut table);
                 match below(if round % 3 == 0 { 3 } else { 9 }) {
                     0 => {
-                        changed.remove(&Key::Int(key));
+                        changed.remove(&int(key));
                         place.map(|at| model.remove(at));
                     }
                     1 => {
-                        *changed.get_or_insert(Key::Int(key), 0) += 1;
+                        *changed.get_or_insert(int(key), 0) += 1;
                         match place {
                             Some(at) => model[at].1 += 1,
                             None => model.push((key, 1)),
                         }
                     }
                     _ => {
-                        changed.insert(Key::Int(key), step);
+                        changed.insert(int(key), step);
                         match place {
                             Some(at) => model[at].1 = step,
                             None => model.push((key, step)),
@@ -618,7 +622,7 @@ mod tests {
         let mut line = vec![Arc::new(Table::default())];
         for i in 0..count {
             let mut next = line[line.len() - 1].clone();
-            Arc::make_mut(&mut next).insert(Key::Int(i), i);
+            Arc::make_mut(&mut next).insert(int(i), i);
             line.push(next);
         }
         assert!(line.iter().enumerate().all(|(i, table)| table.len() == i));
@@ -628,12 +632,12 @@ mod tests {
         // A table that changes between its copies becomes a tree only once.
         let mut table = Table::default();
         for i in 0..1000 {
-            table.insert(Key::Int(i), i);
+            table.insert(int(i), i);
         }
         for i in 0..1000 {
             let mut other = table.clone();
-            other.insert(Key::Int(-1), i);
-            table.insert(Key::Int(i), -i);
+            other.insert(int(-1), i);
+            table.insert(int(i), -i);
             assert_eq!((other.len(), table.len()), (1001, 1000));
         }
         assert_eq!(copies::take(), 2000);

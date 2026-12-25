@@ -72,11 +72,12 @@ impl Workers {
     }
 
     /// A checked left sum with parallel prefix validation. An error carries the
-    /// index at which the original left-to-right sum would first overflow.
+    /// index at which the original left-to-right sum would first overflow, or
+    /// meet an item that is no 64-bit integer.
     pub(crate) fn checked_sum<T: Sync>(
         &self,
         input: &[T],
-        integer: impl Fn(&T) -> i64 + Sync,
+        integer: impl Fn(&T) -> Option<i64> + Sync,
     ) -> Result<i64, usize> {
         if self.0.get() == 1 || input.len() <= 1 {
             return ordered_sum(0, 0, input, &integer);
@@ -86,6 +87,11 @@ impl Workers {
             let mut min = 0;
             let mut max = 0;
             for value in chunk.iter().map(&integer) {
+                let Some(value) = value else {
+                    // Below every offset, so the partition is replayed.
+                    min = i128::MIN / 2;
+                    break;
+                };
                 // Every prefix of a slice of i64s fits i128 on supported
                 // targets: it has at most usize::MAX terms of magnitude 2^63.
                 total += i128::from(value);
@@ -113,10 +119,12 @@ fn ordered_sum<T>(
     mut sum: i64,
     start: usize,
     input: &[T],
-    integer: impl Fn(&T) -> i64,
+    integer: impl Fn(&T) -> Option<i64>,
 ) -> Result<i64, usize> {
     for (offset, value) in input.iter().map(integer).enumerate() {
-        sum = sum.checked_add(value).ok_or(start + offset)?;
+        sum = value
+            .and_then(|value| sum.checked_add(value))
+            .ok_or(start + offset)?;
     }
     Ok(sum)
 }
@@ -209,7 +217,7 @@ mod tests {
         ] {
             for count in [1, 2, 3, 8] {
                 assert_eq!(
-                    workers(count).checked_sum(input, |value| *value),
+                    workers(count).checked_sum(input, |value| Some(*value)),
                     expected,
                     "{input:?}"
                 );

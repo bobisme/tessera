@@ -9,6 +9,7 @@ use std::{
 };
 
 mod words;
+use super::integer::Integer;
 use super::items::Items;
 use super::table_storage::{Key, Table};
 
@@ -671,10 +672,15 @@ impl Plan {
                 cursor: 0,
             }),
             StreamOp::File { count } => {
-                let Scalar::Int(count) = run.values[*count] else {
+                let Scalar::Int(count) = &run.values[*count] else {
                     unreachable!("checked streamFile size");
                 };
-                Scalar::Stream(Stream::file(step, index, input.clone(), count)?)
+                Scalar::Stream(Stream::file(
+                    step,
+                    index,
+                    input.clone(),
+                    count.word_or_error()?,
+                )?)
             }
             StreamOp::Unfold(region) => stream(Source::Unfold {
                 state: input.clone(),
@@ -696,10 +702,10 @@ impl Plan {
                 stream.cancel(step)?
             }
             StreamOp::Take(bound) => {
-                let Scalar::Int(bound) = run.values[*bound] else {
+                let Scalar::Int(bound) = &run.values[*bound] else {
                     unreachable!("checked stream bound");
                 };
-                let bound = take_bound(step, bound)?;
+                let bound = take_bound(step, bound.word_or_error()?)?;
                 return self.consume_stream::<RECORD>(step, take()?, run, record, |pull| {
                     collect_items(bound, pull)
                 });
@@ -712,9 +718,13 @@ impl Plan {
                 else {
                     unreachable!("checked word frequency limit fields");
                 };
-                let limit = |value| usize::try_from(value).map_err(|_| failure(WORD_LIMITS.into()));
+                let limit = |value: &Integer| {
+                    let value = value.word_or_error().ok();
+                    (value.and_then(|value| usize::try_from(value).ok()))
+                        .ok_or_else(|| failure(WORD_LIMITS.into()))
+                };
                 let mut counter =
-                    words::WordCounter::new(limit(*bytes)?, limit(*word)?, limit(*keys)?);
+                    words::WordCounter::new(limit(bytes)?, limit(word)?, limit(keys)?);
                 return self.consume_stream::<RECORD>(step, take()?, run, record, |pull| {
                     let invalid =
                         |error: crate::modules::IoError| file_error(step, op.name(), error.into());

@@ -967,7 +967,7 @@ fn indexed_tables_follow_production_through_every_change() {
         let name = |n: usize| match key {
             STRING => Key::String(texts[n].as_str().into()),
             RUNE => Key::Rune(char::from_u32(0x3b1 + n as u32).unwrap()),
-            _ => Key::Int((n as i64 - 5) << 32),
+            _ => Key::Int(((n as i64 - 5) << 32).into()),
         };
         let empty = || Block::table(schema, 0, std::iter::empty()).unwrap();
         let (mut table, mut model) = (empty(), Table::default());

@@ -383,18 +383,19 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<Option<Group>, Exit> {
         let limit = if let Some(slot) = spec.limit {
-            let Scalar::Int(limit) = run.values[slot] else {
+            let Scalar::Int(limit) = &run.values[slot] else {
                 unreachable!("typed limit")
             };
             let max = crate::task::MAX_CHILDREN;
-            if !(1..=max as i64).contains(&limit) {
+            let limit = limit.word_or_error().ok();
+            let Some(limit) = limit.filter(|limit| (1..=max as i64).contains(limit)) else {
                 return Err(ExecutionFailure::new(
                     FailureClass::Precondition,
                     spec.op.name(),
                     format!("task concurrency limit must be between 1 and {max}"),
                 )
                 .into());
-            }
+            };
             limit as usize
         } else {
             2

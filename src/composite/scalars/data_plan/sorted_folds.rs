@@ -127,7 +127,9 @@ impl Compiler<'_> {
         Some(match &step.op {
             ScalarOp::LoopInput { .. } if self.repeat.state == Some(slot) => (Node::State, 0),
             ScalarOp::LoopInput { .. } if self.repeat.item == Some(slot) => (Node::Item, 1),
-            ScalarOp::Constant(Scalar::Int(n), _) => (Node::Constant(*n), 0),
+            ScalarOp::Constant(Scalar::Int(n), _) => {
+                (Node::Constant(n.word_or_error().ok()?), 0)
+            }
             // Only identity ascriptions between exact Int or Bool kinds.
             ScalarOp::Ascribe(..) if self.plan.slots[step.src] == self.plan.slots[slot] => {
                 let (a, degree) = self.input(step.src)?;
@@ -242,14 +244,15 @@ pub(super) fn recognize(plan: &Plan) -> BTreeMap<usize, Kernel> {
 }
 
 impl Index {
-    fn new(source: Items<Scalar>, kernel: &Kernel) -> Self {
+    /// None if an item needs more than one word.
+    fn new(source: Items<Scalar>, kernel: &Kernel) -> Option<Self> {
         let mut sorted: Vec<_> = source
             .values()
             .map(|value| match value {
-                Scalar::Int(y) => y,
+                Scalar::Int(y) => y.word_or_error().ok(),
                 _ => unreachable!("checked Int sequence"),
             })
-            .collect();
+            .collect::<Option<_>>()?;
         sorted.sort_unstable();
         let powers = (1..=kernel.degree as u32)
             .map(|j| {
@@ -262,14 +265,14 @@ impl Index {
                     .collect()
             })
             .collect();
-        Self {
+        Some(Self {
             source,
             sorted,
             powers,
             registers: vec![Value::Bool(false); kernel.registers],
             declined: 0,
             parts: false,
-        }
+        })
     }
 }
 
@@ -302,29 +305,30 @@ impl Number {
 }
 
 impl Walk<'_> {
-    fn get(&self, input: Input) -> Value {
-        match input {
+    /// None if a captured Int needs more than one word.
+    fn get(&self, input: Input) -> Option<Value> {
+        Some(match input {
             Input::Register(i) => self.registers[i],
             Input::Capture(slot) => match &self.values[slot] {
-                Scalar::Int(n) => Value::Number(Number::constant(*n)),
+                Scalar::Int(n) => Value::Number(Number::constant(n.word_or_error().ok()?)),
                 Scalar::Bool(b) => Value::Bool(*b),
                 _ => unreachable!("checked fold capture"),
             },
-        }
+        })
     }
 
-    fn number(&self, input: Input) -> Number {
-        let Value::Number(n) = self.get(input) else {
+    fn number(&self, input: Input) -> Option<Number> {
+        let Value::Number(n) = self.get(input)? else {
             unreachable!("checked Int operand")
         };
-        n
+        Some(n)
     }
 
-    fn boolean(&self, input: Input) -> bool {
-        let Value::Bool(b) = self.get(input) else {
+    fn boolean(&self, input: Input) -> Option<bool> {
+        let Value::Bool(b) = self.get(input)? else {
             unreachable!("checked Bool operand")
         };
-        b
+        Some(b)
     }
 
     /// Tighten a line's bound from its ends, then require it to fit in Int.
@@ -426,14 +430,14 @@ impl Walk<'_> {
                     state: 1,
                     ..Number::constant(0)
                 }),
-                Node::Copy(a) => self.get(*a),
+                Node::Copy(a) => self.get(*a)?,
                 Node::Neg(a) => {
-                    let a = self.number(*a);
+                    let a = self.number(*a)?;
                     Value::Number(self.arithmetic(Binary::Sub, Number::constant(0), a)?)
                 }
-                Node::Not(a) => Value::Bool(!self.boolean(*a)),
+                Node::Not(a) => Value::Bool(!self.boolean(*a)?),
                 Node::Binary(op, a, b) => {
-                    let (a, b) = (self.number(*a), self.number(*b));
+                    let (a, b) = (self.number(*a)?, self.number(*b)?);
                     if matches!(op, Binary::Add | Binary::Sub | Binary::Mul) {
                         Value::Number(self.arithmetic(*op, a, b)?)
                     } else {
@@ -441,15 +445,15 @@ impl Walk<'_> {
                     }
                 }
                 Node::Select(condition, arms) => {
-                    let (nodes, result) = &arms[usize::from(!self.boolean(*condition))];
+                    let (nodes, result) = &arms[usize::from(!self.boolean(*condition)?)];
                     self.run(nodes)?;
-                    self.get(*result)
+                    self.get(*result)?
                 }
                 Node::Logical(left, and, nodes, result) => {
-                    let left = self.boolean(*left);
+                    let left = self.boolean(*left)?;
                     if left == *and {
                         self.run(nodes)?;
-                        self.get(*result)
+                        self.get(*result)?
                     } else {
                         Value::Bool(left)
                     }
@@ -474,6 +478,7 @@ impl Kernel {
         let Scalar::Int(seed) = seed else {
             unreachable!("checked Int seed")
         };
+        let seed = seed.word_or_error().ok()?;
         let items = sums::snapshot(source);
         if items.len() < 8 {
             return None;
@@ -481,7 +486,7 @@ impl Kernel {
         if items.len() > PART && items.as_range().is_some() {
             let again = (indexes.get(&site)).is_some_and(|index| index.source.same(&items));
             if !again || items.len() > INDEXED {
-                return self.sum_parts(site, *seed, items, values, indexes);
+                return self.sum_parts(site, seed, items, values, indexes);
             }
         }
         let index = match indexes.entry(site) {
@@ -493,20 +498,20 @@ impl Kernel {
                     } else {
                         0
                     };
-                    *index = Index::new(items, self);
+                    *index = Index::new(items, self)?;
                     index.declined = declined;
                 }
                 index
             }
             std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Index::new(items, self))
+                entry.insert(Index::new(items, self)?)
             }
         };
         if index.declined == ATTEMPTS {
             return None;
         }
         index.declined += 1;
-        let total = self.sum(*seed, values, index)?;
+        let total = self.sum(seed, values, index)?;
         index.declined = 0;
         Some(total)
     }
@@ -530,7 +535,7 @@ impl Kernel {
             {
                 let end = items.len().min(start + PART);
                 let part = items.part(start..end).expect("part of the range");
-                total = self.sum(state, values, &mut Index::new(part, self));
+                total = self.sum(state, values, &mut Index::new(part, self)?);
                 start = end;
             }
             declined = if total.is_some() { 0 } else { declined + 1 };
@@ -542,7 +547,7 @@ impl Kernel {
             source: items,
             declined,
             parts: true,
-            ..Index::new(empty, self)
+            ..Index::new(empty, self)?
         };
         indexes.insert(site, index);
         total
@@ -563,7 +568,7 @@ impl Kernel {
         for _ in 0..RANGES {
             walk.end = walk.sorted.len();
             walk.run(&self.nodes)?;
-            let added = walk.number(self.result);
+            let added = walk.number(self.result)?;
             if added.state != 1 {
                 return None;
             }

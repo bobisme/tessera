@@ -273,7 +273,9 @@ impl LocalTypes {
                 let step = id.checked_sub(1).map(|step| &steps[step].op);
                 let value = match step {
                     Some(ScalarOp::Constant(super::Scalar::Int(value), _))
-                        if u8::try_from(*value).is_err()
+                        if !value
+                            .word_or_error()
+                            .is_ok_and(|value| u8::try_from(value).is_ok())
                             && checked.expected.leaf() == Some(&Kind::U8) =>
                     {
                         value.to_string()

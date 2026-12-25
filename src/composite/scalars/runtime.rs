@@ -5,6 +5,9 @@ use super::random::KeyValue;
 use super::streams::Stream;
 use super::table_storage::{Key, Table};
 use super::time_values::{Duration, Instant, Timestamp};
+#[allow(unused_imports)]
+use crate::integer::prelude::*;
+use crate::integer::{self, Integer, OutsideWord};
 use crate::crypto::{EntropyError, SecretBytes, SigningKey};
 use crate::random::RandomError;
 use crate::shared::Arc;
@@ -542,7 +545,7 @@ impl fmt::Display for Kind {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Scalar {
-    Int(i64),
+    Int(Integer),
     Real(f64),
     F32(f32),
     Bool(bool),
@@ -636,6 +639,12 @@ impl<T> PartialEq for Opaque<T> {
 }
 
 impl Scalar {
+    /// An Int, or a value of a sized integer type.
+    #[inline(always)]
+    pub(crate) fn int(value: i64) -> Self {
+        Self::Int(value.into())
+    }
+
     pub(super) fn length(&self) -> Self {
         let length = match self {
             Self::String(text) => text.chars().count(),
@@ -646,7 +655,7 @@ impl Scalar {
             Self::Set(items) => items.len(),
             _ => unreachable!("checked length operand"),
         };
-        Self::Int(length as i64)
+        Self::int(length as i64)
     }
 
     pub(super) fn words(&self, whitespace: impl FnMut(char) -> bool) -> Self {
@@ -711,7 +720,7 @@ impl Scalar {
 impl From<&Key> for Scalar {
     fn from(key: &Key) -> Self {
         match key {
-            Key::Int(x) => Self::Int(*x),
+            Key::Int(x) => Self::Int(x.clone()),
             Key::Bool(x) => Self::Bool(*x),
             Key::Rune(x) => Self::Rune(*x),
             Key::String(x) => Self::String(x.clone()),
@@ -910,10 +919,10 @@ pub(super) fn input(kind: Kind, word: &str) -> Result<Scalar, String> {
             {
                 return Err(expected());
             }
-            Ok(Scalar::Int(value))
+            Ok(Scalar::int(value))
         }
-        Kind::I64 => word.parse().map(Scalar::Int).map_err(|_| expected()),
-        Kind::U8 => word.parse::<u8>().map(|x| Scalar::Int(x.into())).map_err(|_| expected()),
+        Kind::I64 => word.parse().map(Scalar::int).map_err(|_| expected()),
+        Kind::U8 => word.parse::<u8>().map(|x| Scalar::int(x.into())).map_err(|_| expected()),
         Kind::Real => finite_real(word.parse().map_err(|_| expected())?),
         Kind::F32 => finite_f32(word.parse().map_err(|_| expected())?),
         Kind::Bool => word
@@ -937,8 +946,6 @@ pub(crate) enum Unary {
     /// Ends a benchmark's measured expression.
     Measure,
     ToInt,
-    /// Cannot fail for an Int while Int has 64 bits. Once Int is unbounded
-    /// (bn-1rkna), `apply` has to check the range here.
     ToI64,
     ToU8,
     /// The scalar with a number. `std.text` checks for surrogates first.
@@ -953,7 +960,7 @@ impl Unary {
     pub(super) fn apply(self, value: Scalar) -> Result<Scalar, String> {
         use Scalar::*;
         match (self, value) {
-            (Self::Neg, Int(x)) => x.checked_neg().map(Int).ok_or_else(overflow),
+            (Self::Neg, Int(x)) => integer::negated(&x).map(Int).ok_or_else(overflow),
             (Self::Neg, Real(x)) => Ok(Real(-x)),
             (Self::Neg, F32(x)) => Ok(F32(-x)),
             (Self::Not, Bool(x)) => Ok(Bool(!x)),
@@ -962,32 +969,36 @@ impl Unary {
             (Self::Require, Bool(true)) => Ok(Unit),
             (Self::Require, Bool(false)) => Err("requirement was false".into()),
             (Self::Measure, _) => Ok(Unit),
-            (Self::ToInt | Self::ToI64, Int(x)) => Ok(Int(x)),
-            (Self::ToInt | Self::ToI64, Real(x)) => float_to_int(x).map(Int),
-            (Self::ToInt | Self::ToI64, F32(x)) => float_to_int(f64::from(x)).map(Int),
-            (Self::ToRune, Int(x)) => u32::try_from(x)
-                .ok()
+            (Self::ToInt, Int(x)) => Ok(Int(x)),
+            (Self::ToI64, Int(x)) => match x.word_or_error() {
+                Ok(x) => Ok(Scalar::int(x)),
+                Err(_) => Err(OUTSIDE_I64.into()),
+            },
+            (Self::ToInt | Self::ToI64, Real(x)) => float_to_int(x).map(Scalar::int),
+            (Self::ToInt | Self::ToI64, F32(x)) => float_to_int(f64::from(x)).map(Scalar::int),
+            (Self::ToRune, Int(x)) => (x.word_or_error().ok())
+                .and_then(|x| u32::try_from(x).ok())
                 .and_then(char::from_u32)
                 .map(Rune)
                 .ok_or_else(|| range_message(SCALARS)),
             (Self::ToU8, value) => match Self::ToInt.apply(value)? {
-                Int(x) if x == x & 255 => Ok(Int(x)),
+                Int(x) if x.word_or_error().is_ok_and(|x| x == x & 255) => Ok(Int(x)),
                 _ => Err(OUTSIDE_U8.into()),
             },
             (Self::ToRange(lo, hi), value) => {
                 let Int(x) = Self::ToInt.apply(value)? else {
                     unreachable!()
                 };
-                if (lo..=hi).contains(&x) {
+                if x.word_or_error().is_ok_and(|x| (lo..=hi).contains(&x)) {
                     Ok(Int(x))
                 } else {
                     Err(range_message((lo, hi)))
                 }
             }
-            (Self::ToReal, Int(x)) => Ok(Real(x as f64)),
+            (Self::ToReal, Int(x)) => Ok(Real(x.word_or_error()? as f64)),
             (Self::ToReal, Real(x)) => Ok(Real(x)),
             (Self::ToReal, F32(x)) => Ok(Real(f64::from(x))),
-            (Self::ToF32, Int(x)) => Ok(F32(x as f32)),
+            (Self::ToF32, Int(x)) => Ok(F32(x.word_or_error()? as f32)),
             (Self::ToF32, Real(x)) => finite_f32(x as f32),
             (Self::ToF32, F32(x)) => Ok(F32(x)),
             (Self::Sqrt, Real(x)) if x >= 0.0 => Ok(Real(x.sqrt())),
@@ -1004,6 +1015,8 @@ pub(super) fn range_message((lo, hi): (i64, i64)) -> String {
 
 pub(super) const U8_RANGE: (i64, i64) = (0, 255);
 pub(super) const OUTSIDE_U8: &str = "value outside U8 range 0..255";
+const OUTSIDE_I64: &str =
+    "value outside I64 range -9223372036854775808..9223372036854775807";
 
 pub(super) const NOT_INTEGRAL: &str = "expected an integral value in Int range";
 pub(super) const NEGATIVE_ROOT: &str = "sqrt of a negative number";
@@ -1100,14 +1113,22 @@ impl Binary {
         let zero = || "division by zero".into();
         match (result, left, right) {
             (Kind::Result(..), Int(x), Int(y)) if matches!(self, Self::QuotientResult) => {
+                let (x, y) = (x.word_or_error()?, y.word_or_error()?);
                 Ok(match x.checked_div(y) {
-                    Some(value) => Scalar::ok(Int(value)),
+                    Some(value) => Scalar::ok(Scalar::int(value)),
                     None if y == 0 => Scalar::Result(Err(String(DIVISION_BY_ZERO.into()).into())),
                     None => Scalar::Result(Err(String(OVERFLOW.into()).into())),
                 })
             }
-            (Kind::INT | Kind::I64, Int(x), Int(y)) => self.checked_int(x, y).map(Int),
-            (Kind::U8, Int(x), Int(y)) => self.checked_u8(x, y).map(Int),
+            (Kind::INT, Int(x), Int(y)) => integer::arithmetic(self, &x, &y).map(Int),
+            (Kind::I64, Int(x), Int(y)) => {
+                let (x, y) = (x.word_or_error()?, y.word_or_error()?);
+                self.checked_int(x, y).map(Scalar::int)
+            }
+            (Kind::U8, Int(x), Int(y)) => {
+                let (x, y) = (x.word_or_error()?, y.word_or_error()?);
+                self.checked_u8(x, y).map(Scalar::int)
+            }
             (Kind::F32, F32(x), F32(y)) => finite_f32(match self {
                 Self::Add => x + y,
                 Self::Sub => x - y,
@@ -1118,16 +1139,17 @@ impl Binary {
             }),
             (Kind::Real, left, right) => {
                 let mut real = |v| match v {
-                    Real(x) => x,
+                    Real(x) => Ok(x),
                     Int(x) => {
+                        let x = x.word_or_error()?;
                         if x.unsigned_abs() > 1_u64 << 53 {
                             warning(x);
                         }
-                        x as f64
+                        Ok::<_, OutsideWord>(x as f64)
                     }
                     _ => unreachable!("F64 arithmetic operands"),
                 };
-                let (x, y) = (real(left), real(right));
+                let (x, y) = (real(left)?, real(right)?);
                 finite_real(match self {
                     Self::Add => x + y,
                     Self::Sub => x - y,

@@ -44,6 +44,7 @@ pub mod native_build;
 pub mod native_link;
 mod native_ssa;
 mod numeric;
+pub(crate) use composite::scalars::integer;
 pub mod observe;
 mod parallel;
 mod parser;

@@ -118,8 +118,11 @@ impl Plan {
                         words.push(word);
                     }
                 }
-                ScalarOp::Constant(Scalar::Int(value), _) if !ints.contains(value) => {
-                    ints.push(*value);
+                ScalarOp::Constant(Scalar::Int(value), _)
+                    if let Ok(value) = value.word_or_error()
+                        && !ints.contains(&value) =>
+                {
+                    ints.push(value);
                 }
                 _ => {}
             }
@@ -285,8 +288,8 @@ impl Domain<'_> {
     /// grows on the way down, so a type that holds itself ends.
     fn simplest_without(&self, kind: &Kind, avoid: &mut Vec<Kind>) -> Scalar {
         match kind {
-            Kind::I64 | Kind::U8 => Scalar::Int(0),
-            Kind::Int(range) => Scalar::Int(range.map_or(0, |(low, high)| 0.clamp(low, high))),
+            Kind::I64 | Kind::U8 => Scalar::int(0),
+            Kind::Int(range) => Scalar::int(range.map_or(0, |(low, high)| 0.clamp(low, high))),
             Kind::Real => Scalar::Real(0.0),
             Kind::F32 => Scalar::F32(0.0),
             Kind::Bool => Scalar::Bool(false),
@@ -346,7 +349,7 @@ impl Domain<'_> {
             source.below(most + 1)
         };
         match kind {
-            Kind::Int(_) | Kind::I64 | Kind::U8 => Scalar::Int(self.int(source, kind.interval())),
+            Kind::Int(_) | Kind::I64 | Kind::U8 => Scalar::int(self.int(source, kind.interval())),
             Kind::Real if !self.reals.is_empty() && source.below(4) == 0 => {
                 let value = source.pick(&self.reals);
                 Scalar::Real(if source.below(2) == 0 { value } else { -value })
@@ -495,8 +498,11 @@ impl Domain<'_> {
         }
         let deeper = depth + 1;
         match (kind, value) {
-            (Kind::Int(None) | Kind::I64, &Scalar::Int(x)) if source.below(2) == 0 => {
-                Scalar::Int(x.saturating_add(source.pick(&[-1, 1])))
+            (Kind::Int(None) | Kind::I64, Scalar::Int(x))
+                if let Ok(x) = x.word_or_error()
+                    && source.below(2) == 0 =>
+            {
+                Scalar::int(x.saturating_add(source.pick(&[-1, 1])))
             }
             (_, Scalar::String(text)) => {
                 let runes: Vec<_> = text.chars().collect();
@@ -633,18 +639,22 @@ impl Domain<'_> {
     fn simpler(&self, kind: &Kind, value: &Scalar) -> Vec<Scalar> {
         let mut found = vec![self.simplest(kind)];
         match (kind, value) {
-            (Kind::Int(_) | Kind::I64 | Kind::U8, &Scalar::Int(x)) => found.extend(
-                // Halve the distance removed each time, to land on a boundary.
-                (1..63)
-                    .map(|k| x - x / (1 << k))
-                    .take_while(|&closer| closer != x)
-                    .chain([x - x.signum(), x.saturating_neg()])
-                    .filter(|x| {
-                        kind.interval()
-                            .is_none_or(|(low, high)| (low..=high).contains(x))
-                    })
-                    .map(Scalar::Int),
-            ),
+            (Kind::Int(_) | Kind::I64 | Kind::U8, Scalar::Int(x))
+                if let Ok(x) = x.word_or_error() =>
+            {
+                found.extend(
+                    // Halve the distance removed each time, to land on a boundary.
+                    (1..63)
+                        .map(move |k| x - x / (1 << k))
+                        .take_while(move |&closer| closer != x)
+                        .chain([x - x.signum(), x.saturating_neg()])
+                        .filter(|x| {
+                            kind.interval()
+                                .is_none_or(|(low, high)| (low..=high).contains(x))
+                        })
+                        .map(Scalar::int),
+                )
+            }
             (Kind::Real, &Scalar::Real(x)) => {
                 found.extend(simpler_real(x).map(Scalar::Real));
             }
@@ -816,7 +826,10 @@ fn cost(value: &Scalar) -> (usize, u128) {
         }
     }
     match value {
-        Scalar::Int(x) => (0, u128::from(x.unsigned_abs()) * 2 + u128::from(*x < 0)),
+        Scalar::Int(x) => match x.word_or_error() {
+            Ok(x) => (0, u128::from(x.unsigned_abs()) * 2 + u128::from(x < 0)),
+            Err(_) => (0, u128::MAX),
+        },
         Scalar::Real(x) => number(*x),
         Scalar::F32(x) => number(f64::from(*x)),
         Scalar::Bool(x) => (0, u128::from(*x)),

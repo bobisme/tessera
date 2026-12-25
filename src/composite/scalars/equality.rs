@@ -124,13 +124,13 @@ mod tests {
     fn record(fields: &[(&str, i64)]) -> Scalar {
         let fields = fields
             .iter()
-            .map(|&(name, n)| (Arc::from(name), Scalar::Int(n)));
+            .map(|&(name, n)| (Arc::from(name), Scalar::int(n)));
         Scalar::Record(fields.collect())
     }
 
     #[test]
     fn every_field_counts() {
-        let int = Scalar::Int;
+        let int = Scalar::int;
         let some = |value| Scalar::Option(Some(Arc::new(value)));
         let ok = |value| Scalar::Result(Ok(Arc::new(value)));
         let err = |value| Scalar::Result(Err(Arc::new(value)));

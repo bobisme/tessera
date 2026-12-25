@@ -1,4 +1,7 @@
 use super::runtime::{Kind, Scalar};
+use crate::integer::Integer;
+#[allow(unused_imports)]
+use crate::integer::prelude::*;
 use crate::random::{Distribution, FloatDistribution, Key, Label};
 use crate::shared::Arc;
 use std::fmt;
@@ -111,22 +114,28 @@ impl RandomOp {
         use Scalar::*;
         let first = extra.next();
         let second = extra.next();
-        let index = |value| u64::try_from(value).map_err(|_| "random index must be nonnegative");
+        let index = |value: Integer| {
+            let index = u64::try_from(value.word_or_error()?);
+            index.map_err(|_| std::string::String::from("random index must be nonnegative"))
+        };
         Ok(match (self, key, first, second) {
             (Self::Key, Int(seed), None, None) => RandomKey(
-                Key::new(u64::try_from(*seed).map_err(|_| "random seed must be nonnegative")?)
-                    .into(),
+                Key::new(
+                    u64::try_from(seed.word_or_error()?)
+                        .map_err(|_| "random seed must be nonnegative")?,
+                )
+                .into(),
             ),
             (Self::Derive, RandomKey(key), Some(label), None) => {
                 let label = match label {
-                    Int(value) => Label::Int(value),
+                    Int(value) => Label::Int(value.word_or_error()?),
                     String(value) => Label::Text(value.to_string()),
                     _ => unreachable!("checked label"),
                 };
                 RandomKey(key.0.derive(label).into())
             }
             (Self::Split, RandomKey(key), Some(Int(count)), None) => {
-                let count = u64::try_from(count)
+                let count = u64::try_from(count.word_or_error()?)
                     .ok()
                     .filter(|&n| n <= 1_000_000)
                     .ok_or("split count must be in 0..=1000000")?;
@@ -138,15 +147,17 @@ impl RandomOp {
                     .collect())
             }
             (Self::Int, RandomKey(key), Some(Int(i)), Some(Tuple(bounds))) => {
-                let &[Int(lower), Int(upper)] = bounds.as_ref() else {
+                let [Int(lower), Int(upper)] = bounds.as_ref() else {
                     unreachable!("checked bounds")
                 };
+                let (lower, upper) = (lower.word_or_error()?, upper.word_or_error()?);
                 let i = index(i)?;
-                Int(key
-                    .0
-                    .prepare(Distribution::UniformI64 { lower, upper })
-                    .and_then(|draw| draw.at(i))
-                    .map_err(|error| error.to_string())?)
+                Scalar::int(
+                    key.0
+                        .prepare(Distribution::UniformI64 { lower, upper })
+                        .and_then(|draw| draw.at(i))
+                        .map_err(|error| error.to_string())?,
+                )
             }
             (Self::UnitReal, RandomKey(key), Some(Int(i)), None) => Real(
                 key.0

@@ -184,7 +184,7 @@ impl Plan {
             };
             self.slots[i + 1].whole()
                 && rhs.checked_sub(1).is_some_and(|rhs| {
-                    matches!(self.steps[rhs].op, ScalarOp::Constant(Scalar::Int(0), _))
+                    matches!(&self.steps[rhs].op, ScalarOp::Constant(Scalar::Int(n), _) if n.word_or_error() == Ok(0))
                 })
         })
     }

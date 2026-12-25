@@ -291,10 +291,10 @@ impl Plan {
                 if !provider.task_allows(Capability::ReadFile) {
                     return resources::provider_error(step, "readFile", IoError::Denied.into());
                 }
-                let Scalar::Int(count) = run.values[second.unwrap()] else {
+                let Scalar::Int(count) = &run.values[second.unwrap()] else {
                     unreachable!("typed count")
                 };
-                let count = u64::try_from(count).map_err(|_| {
+                let count = u64::try_from(count.word_or_error()?).map_err(|_| {
                     ExecutionFailure::new(
                         FailureClass::Precondition,
                         "readFile",
@@ -353,7 +353,7 @@ impl Plan {
             let Scalar::Int(capacity) = first else {
                 unreachable!("typed capacity")
             };
-            return Ok(run.tasks.channels.open(scope, *capacity)?);
+            return Ok(run.tasks.channels.open(scope, capacity.word_or_error()?)?);
         }
         let (Scalar::Sender(id) | Scalar::Receiver(id)) = *first else {
             unreachable!("typed channel endpoint");

@@ -188,10 +188,10 @@ pub(super) fn eval_read(
     scope: usize,
     run: &mut Evaluation<'_, '_, '_>,
 ) -> Result<Scalar, Exit> {
-    let Scalar::Int(count) = run.values[step.src] else {
+    let Scalar::Int(count) = &run.values[step.src] else {
         unreachable!("checked readUpTo count")
     };
-    let limit = read_count(step, count)?;
+    let limit = read_count(step, count.word_or_error()?)?;
     let provider = run.provider.as_deref_mut().expect("explicit provider");
     let file = run.tasks.file(scope);
     match provider.read_file(file, limit) {

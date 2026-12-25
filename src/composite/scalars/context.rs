@@ -122,7 +122,7 @@ pub(super) fn byte_literal(
     hint: Option<&Kind>,
 ) -> Option<Kind> {
     let byte = |op: &ScalarOp| match op {
-        ScalarOp::Constant(Scalar::Int(value), _) => u8::try_from(*value).ok(),
+        ScalarOp::Constant(Scalar::Int(value), _) => u8::try_from(value.word_or_error().ok()?).ok(),
         _ => None,
     };
     match (&*op, hint?) {

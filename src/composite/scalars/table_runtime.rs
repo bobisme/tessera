@@ -1,4 +1,6 @@
 // Shared ordered map and set primitives.
+#[allow(unused_imports)]
+use crate::integer::prelude::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TableOp {
     MapFromEntries,
@@ -122,10 +124,12 @@ impl TableOp {
 }
 
 fn count(table: &mut Table<Scalar>, key: Key) -> Result<(), String> {
-    let Scalar::Int(count) = table.get_or_insert(key, Scalar::Int(0)) else {
+    let Scalar::Int(count) = table.get_or_insert(key, Scalar::int(0)) else {
         unreachable!("frequency count")
     };
-    super::table_storage::increment_frequency(count)?;
+    let mut next = count.word_or_error()?;
+    super::table_storage::increment_frequency(&mut next)?;
+    *count = next.into();
     Ok(())
 }
 

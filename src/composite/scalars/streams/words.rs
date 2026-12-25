@@ -120,7 +120,7 @@ impl WordCounter {
             self.limit_error = Some(LimitError::TooManyKeys);
             return;
         }
-        let Scalar::Int(count) = self.counts.get_or_insert(key, Scalar::Int(0)) else {
+        let Scalar::Int(count) = self.counts.get_or_insert(key, Scalar::Int(0.into())) else {
             unreachable!("word frequency count")
         };
         // The byte limit is supplied as a Tessera Int. Each token costs at

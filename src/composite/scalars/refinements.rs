@@ -302,8 +302,8 @@ impl Plan {
     }
 
     fn integer_literal(&self, slot: usize) -> Option<i128> {
-        match self.definition(self.unascribed(slot))?.op {
-            ScalarOp::Constant(Scalar::Int(value), _) => Some(value.into()),
+        match &self.definition(self.unascribed(slot))?.op {
+            ScalarOp::Constant(Scalar::Int(value), _) => value.word_or_error().ok().map(Into::into),
             _ => None,
         }
     }

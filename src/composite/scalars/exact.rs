@@ -34,7 +34,9 @@ fn range(slot: usize, steps: &[Step], slots: &[Kind], depth: usize) -> Option<Ra
         let step = steps.get(slot.checked_sub(1)?)?;
         let of = |slot| range(slot, steps, slots, depth);
         match step.op {
-            ScalarOp::Constant(Scalar::Int(value), _) => Some((value, value)),
+            ScalarOp::Constant(Scalar::Int(ref value), _) => {
+                value.word_or_error().ok().map(|value| (value, value))
+            }
             ScalarOp::Text(TextOp::Length, _) => Some(LENGTH),
             ScalarOp::Ascribe(..) => of(step.src),
             ScalarOp::Binary(op, rhs) => arithmetic(op, of(step.src)?, of(rhs)?),

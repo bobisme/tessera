@@ -15,10 +15,10 @@ impl Binary {
             Self::Greater => Scalar::Bool(left > right),
             Self::GreaterEqual => Scalar::Bool(left >= right),
             _ if !result.unbounded() => return None,
-            Self::Add => Scalar::Int(left.checked_add(right)?),
-            Self::Sub => Scalar::Int(left.checked_sub(right)?),
-            Self::Mul => Scalar::Int(left.checked_mul(right)?),
-            Self::Quotient => Scalar::Int(left.checked_div(right)?),
+            Self::Add => Scalar::int(left.checked_add(right)?),
+            Self::Sub => Scalar::int(left.checked_sub(right)?),
+            Self::Mul => Scalar::int(left.checked_mul(right)?),
+            Self::Quotient => Scalar::int(left.checked_div(right)?),
             Self::Div | Self::QuotientResult => return None,
         })
     }
@@ -49,7 +49,7 @@ mod tests {
         for a in numbers {
             for b in numbers {
                 let apply = |op: Binary, kind: &Kind| {
-                    op.apply(Scalar::Int(a), Scalar::Int(b), kind.clone(), |_| {})
+                    op.apply(Scalar::int(a), Scalar::int(b), kind.clone(), |_| {})
                 };
                 for op in [Equal, Unequal, Less, LessEqual, Greater, GreaterEqual] {
                     assert_eq!(

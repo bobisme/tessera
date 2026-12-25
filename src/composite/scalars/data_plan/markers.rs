@@ -283,7 +283,7 @@ fn comparison(steps: &[Step], base: usize, item: usize, query: usize) -> Option<
         || src(4) != base + 3
         || !matches!(op(5), ScalarOp::Text(TextOp::Encode, _))
         || src(5) != base + 2
-        || !matches!(op(7), ScalarOp::Constant(Scalar::Int(0), _))
+        || !matches!(op(7), ScalarOp::Constant(Scalar::Int(n), _) if n.word_or_error() == Ok(0))
         || !matches!(op(8), ScalarOp::Text(TextOp::Length, _))
         || src(8) != base + 6
         || !record(12, &[("source", 9), ("at", 10), ("end", 11)])
@@ -423,7 +423,7 @@ fn scan(
     }
 
     if count_only {
-        Ok((select.map(|s| s + 2), Scalar::Int(count)))
+        Ok((select.map(|s| s + 2), Scalar::int(count)))
     } else {
         Ok((select.map(|s| s + 1), Scalar::Seq(output.into())))
     }

@@ -1,6 +1,8 @@
 //! Runtime witnesses and stable row operations shared by the evaluator and CPU builds.
 use super::runtime::{Opaque, Scalar};
 use super::table_storage::{Key, Table};
+#[allow(unused_imports)]
+use crate::integer::prelude::*;
 
 pub(super) fn mint(value: &Scalar) -> Scalar {
     let value = match value {
@@ -77,7 +79,9 @@ impl DenseIndex {
         let Scalar::Int(key) = key else {
             unreachable!("checked integer join key");
         };
-        usize::try_from(i128::from(*key) - i128::from(min)).ok()
+        // The index has only keys of one word, so a larger one is not in it.
+        let key = key.word_or_error().ok()?;
+        usize::try_from(i128::from(key) - i128::from(min)).ok()
     }
 
     fn build(min: i64, width: usize, right: &[Scalar]) -> Option<Self> {
@@ -188,7 +192,7 @@ mod tests {
 
     #[test]
     fn alignment_requires_the_same_live_witness_even_for_equal_lengths() {
-        let rows = mint(&Scalar::Seq([Scalar::Int(1)].into()));
+        let rows = mint(&Scalar::Seq([Scalar::int(1)].into()));
         let mask = Scalar::Seq([Scalar::Bool(true)].into());
         let foreign = mint(&mask);
         let local = derive(&mask, &rows);

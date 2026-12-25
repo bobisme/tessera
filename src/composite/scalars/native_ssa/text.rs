@@ -218,7 +218,7 @@ impl<'a> Plan<'a> {
 
     fn constant_int(&self, slot: usize) -> Option<i64> {
         match &self.source.steps.get(slot.checked_sub(1)?)?.op {
-            ScalarOp::Constant(Scalar::Int(value), _) => Some(*value),
+            ScalarOp::Constant(Scalar::Int(value), _) => value.word_or_error().ok(),
             ScalarOp::Unary(Unary::Neg) => self
                 .constant_int(self.source.steps[slot - 1].src)?
                 .checked_neg(),

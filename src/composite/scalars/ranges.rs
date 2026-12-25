@@ -373,9 +373,11 @@ impl Plan {
         else {
             return None;
         };
+        // The loop itself answers for a larger number.
+        let value = value.word_or_error().ok()?;
         let (start, len) = items.as_range()?;
         let observed = !run.optimize && len <= SHOWN;
-        (!observed).then(|| len > 0 && (start..=start + (len - 1) as i64).contains(value))
+        (!observed).then(|| len > 0 && (start..=start + (len - 1) as i64).contains(&value))
     }
 
     /// Whether `enter_noted` has something to do at step `i`.
@@ -411,16 +413,19 @@ impl Plan {
             _ => return Ok(None),
         };
         let number = |slot: Option<usize>| match slot.map(|slot| &run.values[slot]) {
-            None => 0,
-            Some(&Scalar::Int(value)) => value,
+            None => Some(0),
+            Some(Scalar::Int(value)) => value.word_or_error().ok(),
             Some(_) => unreachable!("checked Int range"),
         };
-        let start = number(low);
-        // The library reports a count that is no length.
-        let Ok(len) = usize::try_from(number(Some(count))) else {
+        // The library makes a list that starts at a larger number, and
+        // reports a count that is no length.
+        let (Some(start), Some(count)) = (number(low), number(Some(count))) else {
             return Ok(None);
         };
-        let Some(items) = Items::range(start, len, Scalar::Int) else {
+        let Ok(len) = usize::try_from(count) else {
+            return Ok(None);
+        };
+        let Some(items) = Items::range(start, len, Scalar::int) else {
             return Ok(None);
         };
         if !run.optimize && len <= SHOWN {

@@ -79,7 +79,7 @@ mod tests {
                         [
                             Scalar::String("λ".into()),
                             Scalar::Bytes([1, 2].into()),
-                            Scalar::Int(42),
+                            Scalar::int(42),
                         ]
                         .into(),
                     ),
