@@ -758,6 +758,17 @@ unsafe fn owned_text(result: [u64; 2]) -> Option<String> {
     value
 }
 
+/// The panic hook of std calls this instead of printing a backtrace. A
+/// distribution redirects it (`build_backtraces.rs`), so the signature is that of
+/// `Display::fmt`.
+#[unsafe(no_mangle)]
+pub fn tessera_no_backtrace_v1(
+    _: &(),
+    f: &mut std::fmt::Formatter<'_>,
+) -> std::fmt::Result {
+    f.write_str("native Tessera programs print no backtrace")
+}
+
 /// The SysV C runtime supplies `argc` and `argv`. Rust/Cargo are not needed
 /// when linking a generated application against the prebuilt launcher object.
 #[unsafe(no_mangle)]

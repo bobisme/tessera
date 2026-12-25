@@ -8,6 +8,7 @@ use super::{
 };
 use crate::native_ssa::Compare;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 #[derive(Clone)]
 pub(in super::super) struct Parts<'a> {
@@ -100,12 +101,11 @@ impl<'a> Parts<'a> {
                     .map(|&value| {
                         let chosen = Choice {
                             plan,
+                            body: &body.steps,
                             item: *item,
                             value: constant(plan, value)?,
                         };
-                        let slot = chosen.slot(body.result)?;
-                        // Only values from outside the callback exist here.
-                        (slot <= body.steps.start).then_some(slot)
+                        chosen.slot(body.result)
                     })
                     .collect::<Option<_>>()?
             }
@@ -195,26 +195,24 @@ fn constant(plan: &Plan, slot: usize) -> Option<i64> {
 /// The callback evaluated for one item.
 struct Choice<'a> {
     plan: &'a Plan,
+    body: &'a Range<usize>,
     item: usize,
     value: i64,
 }
 
 impl Choice<'_> {
+    /// The value from outside the callback that a slot of it holds.
     fn slot(&self, slot: usize) -> Option<usize> {
-        let step = &self.plan.steps[..slot].last();
-        let Some(Step {
-            op: ScalarOp::Select { arms, .. },
-            src,
-            ..
-        }) = step
-        else {
+        // A selection outside is a value like any other. Its arms are not: they
+        // exist only inside it, even if its condition is known.
+        let step = slot.checked_sub(1).filter(|step| self.body.contains(step));
+        let Some(step) = step else {
             return Some(slot);
         };
-        // A selection outside the callback is an ordinary value; its
-        // condition is then rarely constant, and it is chosen as it is.
-        let Some(holds) = self.condition(*src) else {
-            return Some(slot);
+        let ScalarOp::Select { arms, .. } = &self.plan.steps[step].op else {
+            return None;
         };
+        let holds = self.condition(self.plan.steps[step].src)?;
         self.slot(arms[usize::from(!holds)].result)
     }
 

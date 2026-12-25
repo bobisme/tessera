@@ -166,6 +166,7 @@ fn link_with_launchers(
         destination: &root.join("app"),
         cc: Path::new("cc"),
         linker,
+        symbols: false,
     })
 }
 
@@ -459,6 +460,7 @@ fn rejects_unwanted_dynamic_search_paths_before_install(linker: LinkerChoice) {
         destination: &root.join("app"),
         cc: &driver,
         linker,
+        symbols: false,
     })
     .unwrap_err();
     assert!(error.contains("dynamic entry"), "{error}");

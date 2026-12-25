@@ -1,0 +1,84 @@
+{'stopped': 569, 'signal 6': 12681}
+   12664 signal 6 memory allocation of # bytes failed note: run with `RUST_BACKTRACE=#` environment variable to display a backtrace timeout: the mon
+   569 stopped timeout: memory exhausted 
+   17 signal 6 Fatal glibc error: failed to register TLS destructor: out of memory timeout: the monitored command dumped core 
+big14 {'same': 597, 'rejected': 100, 'refused': 3}
+   61 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/big#/s#.tes:line #: storeOptionalEntry ex
+   39 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/big#/s#.tes:line #: ambiguous equality (E
+   3 refused {'class': 'unsupported_target', 'operation': 'native SSA', 'message': '/home/bob/src/tessera/.maw/workspaces/native-revi
+big30 {'same': 199, 'rejected': 96, 'refused': 5}
+   84 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/big#/s#.tes:line #: storeOptionalEntry ex
+   12 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/big#/s#.tes:line #: ambiguous equality (E
+   5 refused {'class': 'unsupported_target', 'operation': 'native SSA', 'message': '/home/bob/src/tessera/.maw/workspaces/native-revi
+DONE
+{'signal 6': 9647, 'stopped': 1601, 'ok': 2}
+   9633 signal 6 memory allocation of # bytes failed note: run with `RUST_BACKTRACE=#` environment variable to display a backtrace timeout: the mon
+   1260 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration"
+   95 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration
+   77 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaratio
+   41 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,,
+   28 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,"file":"tessera-std:/#.#.#/#/seq.tes
+   28 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,
+   15 stopped {"class":"host_abort","declaration":{"end":#,,"line":#,"start":#},"messa
+   15 stopped {"class":"diagnostic","message":"input -: out of memory"} GUARD: live # bytes # total # 
+   14 signal 6 Fatal glibc error: failed to register TLS destructor: out of memory timeout: the monitored command dumped core 
+tasks8 {'same': 473, 'rejected': 26, 'refused': 1}
+   16 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/tasks#/s#.tes:line #: storeOptionalEntry ex
+   5 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/tasks#/s#.tes:line #: ambiguous equality (E
+   2 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/tasks#/s#.tes:line #: storeOptionalEntry exp
+   2 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/tasks#/s#.tes:line #: ambiguous equality (Eq
+   1 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/tasks#/s#.tes:line #: ambiguous equality (Eq)
+   1 refused #: native builds do not support this program: a collection would need every element converted to a wider element type. T
+{'signal 6': 6092, 'stopped': 1396, 'ok': 12}
+   6084 signal 6 memory allocation of # bytes failed note: run with `RUST_BACKTRACE=#` environment variable to display a backtrace timeout: the mon
+   973 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration"
+   283 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration
+   32 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,
+   26 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,"file":"/home/bob/src/tessera/.maw/w
+   17 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,,
+   12 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,"file":"/home/bob/src/tessera/.maw/wo
+   10 stopped {"class":"host_abort","declaration":{"end":#,,"line":#,"start":#},"messa
+   10 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,"file":"tessera-std:/#.#.#/#/seq.tes
+   9 ok GUARD: live # bytes # total # 
+DONE
+wide8 {'same': 387, 'rejected': 113}
+   80 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: serializeSorted does n
+   15 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: serializeSorted does no
+   8 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: ambiguous equality (Eq
+   5 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: storeOptionalEntry exp
+   2 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: serializeSorted does not
+   2 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: storeOptionalEntry expe
+   1 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: ambiguous equality (Eq)
+wide16 {'same': 169, 'rejected': 130, 'refused': 1}
+   103 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: serializeSorted does
+   20 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: storeOptionalEntry e
+   7 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/wide#/s#.tes:line #: ambiguous equality (
+   1 refused #: native builds do not support this program: a collection would need every element converted to a wider element type. T
+{'signal 6': 4164, 'stopped': 584, 'ok': 2}
+   4161 signal 6 memory allocation of # bytes failed note: run with `RUST_BACKTRACE=#` environment variable to display a backtrace timeout: the mon
+   410 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration"
+   34 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,
+   33 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,,
+   19 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration
+   19 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,"file":"tessera-std:/#.#.#/#/seq.tes
+   17 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,"file":"/home/bob/src/tessera/.maw/w
+   10 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaratio
+   8 stopped {"class":"host_abort","declaration":{"end":#,,"line":#,"start":#},"mes
+   7 stopped {"call":{"end":#,,"line":#,"start":#},"class":"host_abort","declaration":{"end":#,"file":"/home/bob/src/tessera/.maw/wo
+DONE
+share-a {'same': 635, 'refused': 45, 'rejected': 20} functions per program 2.02 programs with more than one 479
+   45 refused #: native builds do not support the operation 'literal' here: nested Seq Int values are admitted only as the operand of 
+   10 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-a/s#.tes:line #: length does not acc
+   3 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-a/s#.tes:line #: fold state type mus
+   2 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-a/s#.tes:line #: reverse expects a S
+   2 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-a/s#.tes:line #: concatSeq does not 
+   2 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-a/s#.tes:line #: slice does not acce
+   1 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-a/s#.tes:line #: map expects a seque
+share-b {'same': 254, 'refused': 38, 'rejected': 8} functions per program 2.52 programs with more than one 215
+   38 refused #: native builds do not support the operation 'literal' here: nested Seq Int values are admitted only as the operand of 
+   2 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-b/s#.tes:line #: reverse expects a S
+   2 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-b/s#.tes:line #: length does not acc
+   1 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-b/s#.tes:line #: concatSeq does not 
+   1 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-b/s#.tes:line #: map expects a seque
+   1 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-b/s#.tes:line #: slice does not acce
+   1 rejected /home/bob/src/tessera/.maw/workspaces/native-review/target/fuzz/share-b/s#.tes:line #: getOr expects a fal

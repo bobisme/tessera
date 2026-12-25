@@ -182,3 +182,44 @@ fn a_setting_that_tessera_does_not_know_makes_the_manifest_invalid() {
         assert!(!root.join("app").exists());
     }
 }
+
+/// `--symbols` is about native programs. It goes with every native backend and is
+/// never ignored.
+#[test]
+fn symbols_need_a_native_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("alone.tes"), PROGRAM).unwrap();
+    let build = |name: &str, flags: &[&str]| {
+        let build = ["build", "alone.tes", "-o", name];
+        tessera(root, &[&build[..], flags].concat())
+    };
+    let needs = "--symbols requires --backend cranelift or llvm";
+    for flags in [
+        &["--symbols"][..],
+        &["--symbols", "--backend", "rust"],
+        &["--symbols", "--profile", "simulation"],
+        &["--symbols", "--target", "cuda"],
+    ] {
+        let (built, text) = build("app", flags);
+        assert!(!built && text.trim() == needs, "{flags:?}: {text}");
+    }
+    let (built, text) = build("app", &["--backend", "cranelift", "--symbols", "--symbols"]);
+    assert!(!built && text.trim() == "duplicate --symbols", "{text}");
+    assert!(!root.join("app").exists());
+    let size = |name: &str, flags: &[&str]| {
+        let (built, text) = build(name, flags);
+        assert!(built, "{text}");
+        fs::metadata(root.join(name)).unwrap().len()
+    };
+    let small = size("small", &["--backend", "cranelift"]);
+    let large = size("large", &["--backend", "cranelift", "--symbols"]);
+    assert!(large > small + 50_000, "{small} {large}");
+    // Built, or refused because the helper is not here.
+    let (built, text) = build("release", &["--release", "--symbols"]);
+    assert!(built || text.contains("no tessera-llvm"), "{text}");
+    if built {
+        let release = fs::metadata(root.join("release")).unwrap().len();
+        assert!(release > small + 50_000, "{small} {release}");
+    }
+}

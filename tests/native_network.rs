@@ -1262,8 +1262,8 @@ main(host) : String → Result (Seq String) IOError ← resolve(host, 80)
             .flat_map(|backend| [(backend, "system"), (backend, "builtin")])
         {
             program.flags = match linker {
-                "system" => &["--linker", "system"],
-                _ => &["--linker", "builtin"],
+                "system" => &["--linker", "system", "--symbols"],
+                _ => &["--linker", "builtin", "--symbols"],
             };
             let (built, binary) = packaged.build(&program, backend);
             assert!(built.status.success(), "{name} {backend}: {built:?}");

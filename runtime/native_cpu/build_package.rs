@@ -1,6 +1,8 @@
 //! Build the runtime's objects and images: for a package, which
 //! `examples/native-runtime-distribution.rs` writes, and for the `tessera`
 //! binary, which contains the images (`runtime/native_images`).
+#[path = "build_backtraces.rs"]
+pub(crate) mod backtraces;
 #[path = "build_images.rs"]
 pub(crate) mod image_build;
 #[path = "build_launcher.rs"]
@@ -81,7 +83,8 @@ pub(crate) fn compiler(name: &str) -> Result<(PathBuf, String), String> {
 
 /// Write the core object, and an object and an image of each launcher, into
 /// `stage`. Cargo builds the launchers in `launcher_target`. For some tests the
-/// network launcher is `swapped` in for the provider launcher.
+/// network launcher is `swapped` in for the provider launcher. If the compiler is
+/// one whose backtraces cannot be left out, `larger` hears why and decides.
 pub(crate) fn build(
     runtime: &Path,
     core: &Path,
@@ -89,6 +92,7 @@ pub(crate) fn build(
     launcher_target: &Path,
     stage: &Path,
     swapped: bool,
+    larger: &(dyn Fn(String) -> Result<(), String> + Sync),
 ) -> Result<(), String> {
     let strip = executable("strip")?;
     let object = stage.join(CORE_FILE);
@@ -133,6 +137,19 @@ pub(crate) fn build(
                 .arg(&archive),
         )?;
         checked(Command::new(&strip).args(STRIP_FLAGS).arg(&linked))?;
+        let list = |more: &[&str]| {
+            let mut nm = Command::new("nm");
+            let nm = nm.args(["--no-sort", "--format=posix"]).args(more);
+            let listed = checked(nm.arg(&linked))?;
+            String::from_utf8(listed).map_err(|e| e.to_string())
+        };
+        let data = fs::read(&linked).map_err(|e| format!("read the launcher: {e}"))?;
+        match backtraces::silence(&data, &list(&[])?, &list(&["--demangle"])?) {
+            Ok(data) => {
+                fs::write(&linked, data).map_err(|e| format!("write the launcher: {e}"))?;
+            }
+            Err(why) => larger(why)?,
+        }
         let image = image_build::Image {
             launcher: &linked,
             core: &object,

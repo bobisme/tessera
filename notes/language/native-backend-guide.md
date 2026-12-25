@@ -177,9 +177,6 @@ With `builtin`:
   other linker is tried.
 - The file has the whole runtime and not only the functions that the program
   uses, so it is larger than with mold.
-- Tools such as `nm`, `objdump` and debuggers show the program's functions. A
-  debugger cannot walk the stack past an LLVM kernel, whose unwind table is left
-  out (`bn-3lop7`).
 
 mold links a small program in about half the time. On a heavily overloaded
 machine its slowest links can take longer than the system linker's.
@@ -197,6 +194,38 @@ the `linker` field of `--dependency-inventory` name the linker that was used.
 Both give the same program behavior, but the files differ, and GNU ld lists
 `ld-linux-x86-64.so.2` as a direct library where mold does not. Pass an explicit
 choice where a build must be reproducible on another host.
+
+## Look into a program with `--symbols`
+
+A native program contains the runtime, but by default not what only debuggers and
+profilers read about it. That saves 340 to 570 KB: a program that only computes is
+about 330 KB instead of 720, one that prints 830 instead of 1,320, and one with
+`http.get` 1,310 instead of 1,880 (`--linker builtin`).
+
+| | Default | With `--symbols` |
+|---|---|---|
+| Names of the program's functions and of the runtime's interface (`nc_*`) | yes | yes |
+| Names of the runtime's inner functions | no | yes |
+| Unwind tables of the runtime | no | yes |
+| Backtrace after a panic in the runtime | no | no |
+
+**The program does the same either way:** output, failure messages, places, exit
+status and `--json`. They come from the program's own metadata. Nothing in a
+native program unwinds a stack.
+
+```sh
+tessera build main.tes -o app --release --symbols
+perf record --call-graph=dwarf ./app
+```
+
+- `--symbols` works with both backends, with every `--linker`, with `--release`,
+  and with or without a runtime package. The Rust backend refuses it.
+- It covers the runtime. A program's own functions have names, but mostly no unwind
+  tables: Cranelift writes none, and `--linker builtin` leaves out those of LLVM
+  (`bn-3lop7`). So a debugger may not see past them.
+- A panic in the runtime is a bug in Tessera. It prints its message and its place in
+  the runtime's source, and ends the program with SIGABRT. `RUST_BACKTRACE=1` adds
+  only the line that native programs print no backtrace.
 
 ## Build, inspect, compare
 

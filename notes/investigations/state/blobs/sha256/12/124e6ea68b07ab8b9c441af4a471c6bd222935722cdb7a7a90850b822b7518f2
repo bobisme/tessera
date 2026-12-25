@@ -1,0 +1,234 @@
+## Random programs, kit from 0b30297b4 (big, tasks, wide, share, vec: compared with run; the unnamed lines: refused allocations)
+{'stopped': 569, 'signal 6': 12681}
+big14 {'same': 597, 'rejected': 100, 'refused': 3}
+big30 {'same': 199, 'rejected': 96, 'refused': 5}
+{'signal 6': 9647, 'stopped': 1601, 'ok': 2}
+tasks8 {'same': 473, 'rejected': 26, 'refused': 1}
+{'signal 6': 6092, 'stopped': 1396, 'ok': 12}
+wide8 {'same': 387, 'rejected': 113}
+wide16 {'same': 169, 'rejected': 130, 'refused': 1}
+{'signal 6': 4164, 'stopped': 584, 'ok': 2}
+share-a {'same': 635, 'refused': 45, 'rejected': 20} functions per program 2.02 programs with more than one 479
+share-b {'same': 254, 'refused': 38, 'rejected': 8} functions per program 2.52 programs with more than one 215
+vec5 {'rejected': 128, 'same': 423, 'refused': 149} functions per program 1.34 programs with more than one 132
+{'signal 6': 1235, 'stopped': 615}
+tasks-b {'same': 289, 'rejected': 11} functions per program 4.25 programs with more than one 289
+## Planted faults, values below a collection, 326d348a0
+no fault 0 Summary [ 347.033s] 119 tests run: 119 passed (11 slow), 622 skipped [] 431 s
+whole-noshare-b MINE: ["fault-whole-noshare-b {'DIFFERS': 38, 'same': 10, 'rejected': 12} functions per program 1.15 programs with more than one 7"]
+whole-noshare-b PROJECT: caught Summary [ 383.094s] 119 tests run: 108 passed (15 slow), 11 failed, 622 skipped 11 ['( 23/119) tessera composite::scalars::native_ssa::growth_tests::json_is_read_and_written_in_linear_time', '( 32/119) tessera composite::scalars::native_ssa::growth_tests::lists_in_rec
+part-noshare MINE: ["fault-part-noshare {'same': 38, 'rejected': 12, 'DIFFERS': 10} functions per program 1.15 programs with more than one 7"]
+part-noshare MINE: ["fault-part-noshare {'same': 38, 'rejected': 12, 'DIFFERS': 10} functions per program 1.15 programs with more than one 7"]
+part-noshare PROJECT: caught Summary [ 149.899s] 107/119 tests run: 106 passed (4 slow), 1 failed, 622 skipped 1 ['(100/119) tessera composite::scalars::native_ssa::growth_tests::values_recursive_below_a_collection_share_what_they_hold'] 332 s
+skip-words-only MINE: ["fault-skip-words-only {'same': 45, 'rejected': 12, 'LEAK': 3} functions per program 1.15 programs with more than one 7"]
+skip-words-only PROJECT: caught Summary [ 163.560s] 92/119 tests run: 91 passed (4 slow), 1 failed, 622 skipped 1 ['( 85/119) tessera composite::scalars::native_ssa::growth_tests::values_recursive_below_a_collection_share_what_they_hold'] 580 s
+no-self-cycle MINE: ["fault-no-self-cycle {'same': 48, 'rejected': 12} functions per program 1.15 programs with more than one 7"]
+no-self-cycle PROJECT: caught Summary [ 410.763s] 119 tests run: 118 passed (15 slow), 1 failed, 622 skipped 1 ['(117/119) tessera::native_recursive deep_values_fit_in_a_small_stack'] 756 s
+release-keeps MINE: ["fault-release-keeps {'LEAK': 48, 'rejected': 12} functions per program 1.15 programs with more than one 7"]
+release-keeps PROJECT: caught Summary [  61.397s] 30/119 tests run: 28 passed, 2 failed, 622 skipped 2 ['( 23/119) tessera composite::scalars::native_ssa::growth_tests::json_is_read_and_written_in_linear_time', '( 27/119) tessera composite::scalars::native_ssa::growth_tests::lists_in_recursive_value
+swap-ignores-owners MINE: ["fault-swap-ignores-owners {'same': 48, 'rejected': 12} functions per program 1.15 programs with more than one 7"]
+swap-ignores-owners PROJECT: caught Summary [  49.125s] 36/119 tests run: 35 passed, 1 failed, 622 skipped 1 ['( 29/119) tessera composite::scalars::native_ssa::growth_tests::lists_in_recursive_values_grow_in_place'] 476 s
+DONE
+## Planted faults, builtin linker, 326d348a0
+no fault 0 Summary [  19.670s] 43 tests run: 43 passed, 718 skipped [] 67 s
+gaps-over-needed PROJECT: caught Summary [   3.753s] 8/43 tests run: 7 passed, 1 failed, 718 skipped 1 ['( 1/43) tessera native_build::contained::tests::contained_images_are_whole_and_fit_every_launcher'] 156 s
+gap-not-rounded PROJECT: caught Summary [   3.701s] 9/43 tests run: 7 passed, 2 failed, 718 skipped 2 ['( 2/43) tessera native_build::contained::tests::contained_images_are_whole_and_fit_every_launcher', '( 6/43) tessera::native_finish a_form_that_does_not_fit_the_metadata_never_runs'] 187 s
+groups-forgotten MINE: ["fault-groups-forgotten {'DIFFERS': 48, 'rejected': 12} functions per program 1.15 programs with more than one 7"]
+groups-forgotten PROJECT: caught Summary [   6.081s] 13/43 tests run: 9 passed, 4 failed, 718 skipped 4 ['( 6/43) tessera::native_finish a_form_that_does_not_fit_the_metadata_never_runs', '( 7/43) tessera::native_finish a_panic_prints_its_message', '(10/43) tessera::native_finish each_function_comes
+libm-always-dropped MINE: ["fault-libm-always-dropped {'same': 48, 'rejected': 12} functions per program 1.15 programs with more than one 7"]
+libm-always-dropped PROJECT: caught Summary [  43.608s] 15/43 tests run: 12 passed, 3 failed, 718 skipped 3 ['( 8/43) tessera::native_finish a_form_that_does_not_fit_the_metadata_never_runs', '(10/43) tessera::native_finish f32_math_binds_the_functions_of_the_interpreter', '(12/43) tessera::native_f
+duplicates-accepted MINE: ["fault-duplicates-accepted {'same': 48, 'rejected': 12} functions per program 1.15 programs with more than one 7"]
+duplicates-accepted PROJECT: caught Summary [  40.378s] 23/43 tests run: 22 passed, 1 failed, 718 skipped 1 ['(16/43) tessera::native_finish unknown_input_is_refused'] 1038 s
+got-any-instruction MINE: ["fault-got-any-instruction {'same': 48, 'rejected': 12} functions per program 1.15 programs with more than one 7"]
+got-any-instruction PROJECT: NOT CAUGHT Summary [  31.579s] 43 tests run: 43 passed, 718 skipped 0 [] 694 s
+DONE
+## Planted faults, helper sharing, 326d348a0
+no fault 0 Summary [ 123.854s] 81 tests run: 81 passed (4 slow), 660 skipped [] 209 s
+same-ignores-join MINE: ["fault-same-ignores-join {'same': 54, 'refused': 4, 'rejected': 2} functions per program 2.06 programs with more than one 37"]
+same-ignores-join PROJECT: NOT CAUGHT Summary [  98.182s] 81 tests run: 81 passed (4 slow), 660 skipped 0 [] 411 s
+same-ignores-sites MINE: ["fault-same-ignores-sites {'same': 54, 'refused': 4, 'rejected': 2} functions per program 2.06 programs with more than one 37"]
+same-ignores-sites PROJECT: NOT CAUGHT Summary [ 101.084s] 81 tests run: 81 passed (4 slow), 660 skipped 0 [] 281 s
+same-ignores-meaning MINE: ["fault-same-ignores-meaning {'same': 54, 'refused': 4, 'rejected': 2} functions per program 2.06 programs with more than one 37"]
+same-ignores-meaning PROJECT: caught Summary [ 161.249s] 80/81 tests run: 78 passed (10 slow), 2 failed, 660 skipped 2 ['(73/81) tessera::shared_bodies tasks_and_contracts_use_shared_bodies', '(76/81) tessera::shared_contexts generated_tasks_match'] 426 s
+aliases-joined MINE: ["fault-aliases-joined {'same': 54, 'refused': 4, 'rejected': 2} functions per program 2.06 programs with more than one 37"]
+aliases-joined PROJECT: caught Summary [ 116.561s] 19/81 tests run: 18 passed (3 slow), 1 failed, 660 skipped 1 ['(12/81) tessera composite::scalars::native_ssa::growth_tests::shared_bodies_do_not_copy_two_views_of_one_text'] 384 s
+aliases-taken MINE: ["fault-aliases-taken {'same': 54, 'refused': 4, 'rejected': 2} functions per program 2.06 programs with more than one 37"]
+aliases-taken PROJECT: NOT CAUGHT Summary [  80.135s] 81 tests run: 81 passed (2 slow), 660 skipped 0 [] 259 s
+view-outlives MINE: ["fault-view-outlives {'same': 54, 'refused': 4, 'rejected': 2} functions per program 2.06 programs with more than one 37"]
+view-outlives PROJECT: NOT CAUGHT Summary [ 107.816s] 81 tests run: 81 passed (4 slow), 660 skipped 0 [] 332 s
+lengths-of-another-call MINE: ["fault-lengths-of-another-call {'same': 54, 'refused': 4, 'rejected': 2} functions per program 2.06 programs with more than one 37"]
+lengths-of-another-call PROJECT: NOT CAUGHT Summary [ 215.926s] 81 tests run: 81 passed (10 slow), 660 skipped 0 [] 518 s
+sites-not-renamed MINE: ["fault-sites-not-renamed {'same': 47, 'refused': 4, 'DIFFERS': 7, 'rejected': 2} functions per program 2.06 programs with more than one 37"]
+sites-not-renamed PROJECT: caught Summary [ 120.420s] 70/81 tests run: 69 passed (5 slow), 1 failed, 660 skipped 1 ['(63/81) tessera::shared_bodies a_shared_body_does_not_answer_for_the_lengths_of_another_call'] 346 s
+DONE
+## How often the untested sharing checks decide, 326d348a0
+235 gen4 built
+2 gen4 join built
+15 gen4 not built
+131 gen5 built
+1 gen5 join built
+119 gen5 not built
+236 gent built
+14 gent not built
+185 genw built
+65 genw not built
+join [('gen4', 10019), ('gen4', 10089), ('gen5', 10208)]
+## Current main 5b781a8ed: reachability of pieces, dangling references, linkers, random programs
+target/kits/main
+target/kits/main/runtime/launcher-v1.image instructions 264243 references 49714 sections 185
+relative pointers 811 data objects reached 26287
+direct: {'target in no section': 1}
+through data: 0
+pointers from data to pieces: 105
+target/kits/main/runtime/provider-launcher-v1.image instructions 326797 references 62243 sections 191
+relative pointers 1138 data objects reached 33044
+direct: {'code to a piece that can be missing': 1}
+through data: 0
+pointers from data to pieces: 252
+target/kits/main/runtime/network-launcher-v1.image instructions 409883 references 79075 sections 218
+relative pointers 1800 data objects reached 42312
+direct: {'code to a piece that can be missing': 1}
+through data: 0
+pointers from data to pieces: 594
+control: changed 14 pieces
+target/kits/main/runtime/network-launcher-v1.image instructions 409883 references 79075 sections 218
+relative pointers 1800 data objects reached 42312
+direct: {'code to a piece that can be missing': 71}
+BAD tests/fixtures/tasks/native-cancel-point.tes 41420 references, 8 segments [('1b807e', 'call   5b058082 <tessera_task_entry_v1+0x5aea003a>'), ('1b8083', 'jmp    6058087 <tessera_task_entry_v1+0x5ea003f>')]
+BAD examples/stats.tes 25652 references, 8 segments [('15726f', 'add    %dh,0x3a000000(%rip)        # 3a157275 <tessera_launcher_entry_')]
+BAD examples/trends.tes 25707 references, 8 segments [('157ad7', 'add    %dh,0x3a000000(%rip)        # 3a157add <tessera_launcher_entry_')]
+{'fine': 178, 'BAD': 3} references checked 5623777
+{'same': 368, 'equal files': 21, 'NOT AS RUN': 2, 'neither': 2}
+m3 {'same': 128, 'rejected': 22} functions per program 1.16 programs with more than one 20
+mw {'same': 104, 'rejected': 46} functions per program 1.12 programs with more than one 13
+mt {'same': 93, 'rejected': 7} functions per program 4.48 programs with more than one 93
+m4 {'same': 140, 'rejected': 4, 'refused': 6} functions per program 2.05 programs with more than one 104
+m5 {'refused': 37, 'same': 88, 'rejected': 25} functions per program 1.3 programs with more than one 23
+ALL-DONE
+## Unusual C objects, builtin against cc, kit from 0b30297b4
+aligned constants: refused REFUSED unsupported relocation type 11 -O2 -fno-pic
+align 8192: refused REFUSED unsupported oversized section .rodata -O2
+align 8192: refused REFUSED unsupported oversized section .rodata.t -O2 -ffunction-sections -fdata-sections
+extern through GOT: refused REFUSED unsupported relocation type 11 -O2 -fno-pic
+GOT compare: refused REFUSED unsupported relocation type 42 -O2
+GOT compare: refused REFUSED unsupported relocation type 9 -O2 -Wa,-mrelax-relocations=no
+GOT add: refused REFUSED unsupported relocation type 42 -O2
+GOT add: refused REFUSED unsupported relocation type 9 -O2 -Wa,-mrelax-relocations=no
+GOT load: refused REFUSED unsupported relocation type 42 -O2
+GOT load: refused REFUSED unsupported relocation type 11 -O2 -fno-pic
+GOT load: refused REFUSED unsupported relocation type 9 -O2 -Wa,-mrelax-relocations=no
+jmp GOT: refused REFUSED unsupported relocation type 41 -O2
+jmp GOT: refused REFUSED unsupported relocation type 9 -O2 -Wa,-mrelax-relocations=no
+call GOT: refused REFUSED unsupported relocation type 9 -O2 -Wa,-mrelax-relocations=no
+switch: refused REFUSED unsupported relocation type 11 -O2 -fno-pic
+table of pointers: refused REFUSED unsupported writable section .data.rel.ro.local -O2
+table of pointers: refused REFUSED unsupported writable section .data.rel.ro.local.t -O2 -ffunction-sections -fdata-sections
+table of pointers: refused REFUSED unsupported relocation type 11 -O2 -fno-pic
+table of strings: refused REFUSED unsupported writable section .data.rel.ro.local -O2
+table of strings: refused REFUSED unsupported writable section .data.rel.ro.local.t -O2 -ffunction-sections -fdata-sections
+table of strings: refused REFUSED unsupported relocation type 11 -O2 -fno-pic
+static data: refused REFUSED unsupported writable section .data -O2
+static data: refused REFUSED unsupported writable section .data.n -O2 -ffunction-sections -fdata-sections
+zeroed data: refused REFUSED unsupported writable section .bss -O2
+zeroed data: refused REFUSED unsupported writable section .bss.n -O2 -ffunction-sections -fdata-sections
+common: refused REFUSED unsupported symbol n of type 1 in section 65522 -O2
+thread local: refused REFUSED unsupported thread-local section .tdata -O2
+thread local: refused REFUSED unsupported thread-local section .tdata.n -O2 -ffunction-sections -fdata-sections
+constructor: refused REFUSED unsupported writable section .init_array -O2
+weak definition: refused REFUSED unsupported weak or unique symbol w -O2
+weak reference: refused REFUSED unsupported weak reference absent -O2
+ifunc: refused REFUSED unsupported symbol i of type 10 in section 1 -O2
+ifunc: refused REFUSED unsupported symbol i of type 10 in section 5 -O2 -ffunction-sections -fdata-sections
+same name as libc: refused REFUSED duplicate symbol malloc -O2
+same name as the runtime: refused REFUSED duplicate symbol nc_negotiate_v1 -O2
+same name as a helper: refused REFUSED duplicate symbol tessera_import_memcpy -O2
+exp and memcpy: refused REFUSED undefined symbol __stack_chk_fail: the builtin linker supplies only Tessera's runtime; a program that needs other C code n -O2
+expf logf hypot: refused REFUSED undefined symbol __stack_chk_fail: the builtin linker supplies only Tessera's runtime; a program that needs other C code n -O0
+floor: refused REFUSED undefined symbol trunc: the builtin linker supplies only Tessera's runtime; a program that needs other C code needs cc, wi -O2
+fmod: refused REFUSED undefined symbol fmod: the builtin linker supplies only Tessera's runtime; a program that needs other C code needs cc, wit -O2
+strlen: refused REFUSED undefined symbol strlen: the builtin linker supplies only Tessera's runtime; a program that needs other C code needs cc, w -O2
+section rodatax: refused REFUSED unsupported loaded section .rodatax -O2
+note: refused REFUSED unsupported loaded section .note.mine -O2
+comdat: refused REFUSED unsupported type 0x11 in section .group -O2
+absolute symbol: refused REFUSED unsupported symbol k of type 0 in section 65521 -O2
+32-bit absolute: refused REFUSED unsupported relocation type 11 -O0
+big constants: refused REFUSED unsupported loaded section .lrodata -Os -fno-asynchronous-unwind-tables -mcmodel=medium
+big constants: refused REFUSED unsupported relocation type 11 -O2 -fno-pic
+dynamic stack: refused REFUSED undefined symbol __stack_chk_fail: the builtin linker supplies only Tessera's runtime; a program that needs other C code n -O2
+{'same': 92, 'refused': 250}
+## Damaged images, 5b781a8ed
+0x40 1 cranelift backend runtime: "native-launcher-v1-image" ("launcher-v1.image") is not the one this package requires: size or SHA-256 differs
+0xc5820 1 cranelift backend runtime: "native-launcher-v1-image" ("launcher-v1.image") is not the one this package requires: size or SHA-256 differs
+0x18b03f 1 cranelift backend runtime: "native-launcher-v1-image" ("launcher-v1.image") is not the one this package requires: size or SHA-256 differs
+short 1 cranelift backend runtime: "native-launcher-v1-image" ("launcher-v1.image") is not the one this package requires: size or SHA-256 differs
+whole 0 Built target/tmp/bad with the builtin linker
+## Aimed programs: compiler that reports the check, then without the alias check, 326d348a0
+alias-append     fires                   cranelift  functions 3 ['aliases'] same
+alias-append     fires                   llvm       functions 3 ['aliases'] same
+alias-append     aliases-taken           cranelift  NOT BUILT [] 'd with Rust instead, which needs rustc: tessera build target/tmp/aimed/alias-append.tes -o target/tmp/aimed/exe --backend rust'
+alias-append     aliases-taken           llvm       NOT BUILT [] 'd with Rust instead, which needs rustc: tessera build target/tmp/aimed/alias-append.tes -o target/tmp/aimed/exe --backend rust'
+alias-set        fires                   cranelift  functions 3 [] same
+alias-set        fires                   llvm       functions 3 [] same
+alias-set        aliases-taken           cranelift  functions 3 [] same
+alias-set        aliases-taken           llvm       functions 3 [] same
+alias-map        fires                   cranelift  functions 3 ['aliases'] same
+alias-map        fires                   llvm       functions 3 ['aliases'] same
+alias-map        aliases-taken           cranelift  NOT BUILT [] 'uild with Rust instead, which needs rustc: tessera build target/tmp/aimed/alias-map.tes -o target/tmp/aimed/exe --backend rust'
+alias-map        aliases-taken           llvm       NOT BUILT [] 'uild with Rust instead, which needs rustc: tessera build target/tmp/aimed/alias-map.tes -o target/tmp/aimed/exe --backend rust'
+alias-view       fires                   cranelift  functions 3 [] same
+alias-view       fires                   llvm       functions 3 [] same
+alias-view       aliases-taken           cranelift  functions 3 [] same
+alias-view       aliases-taken           llvm       functions 3 [] same
+view-then-update fires                   cranelift  functions 2 [] same
+view-then-update fires                   llvm       functions 2 [] same
+view-then-update aliases-taken           cranelift  functions 2 [] same
+view-then-update aliases-taken           llvm       functions 2 [] same
+view-of-text     fires                   cranelift  functions 2 [] same
+view-of-text     fires                   llvm       functions 2 [] same
+view-of-text     aliases-taken           cranelift  functions 2 [] same
+view-of-text     aliases-taken           llvm       functions 2 [] same
+join-differs     fires                   cranelift  functions 3 [] same
+join-differs     fires                   llvm       functions 3 [] same
+join-differs     aliases-taken           cranelift  functions 3 [] same
+join-differs     aliases-taken           llvm       functions 3 [] same
+join-returned    fires                   cranelift  functions 3 [] same
+join-returned    fires                   llvm       functions 3 [] same
+join-returned    aliases-taken           cranelift  functions 3 [] same
+join-returned    aliases-taken           llvm       functions 3 [] same
+lengths REJECTED {"class":"diagnostic","message":"target/tmp/aimed/lengths.tes:line 4: 'm' is declared Matrix Int 2 _, but its value is Seq (Seq Int)"}
+## Programs where the join check decides, with and without it
+gen4 10019 clean cranelift functions 2 same live/total [('1', '42'), ('1', '40'), ('1', '46'), ('1', '40'), ('1', '40'), ('1', '41')]
+gen4 10019 clean llvm functions 2 same live/total [('1', '42'), ('1', '40'), ('1', '46'), ('1', '40'), ('1', '40'), ('1', '41')]
+gen4 10019 same-ignores-join cranelift functions 2 same live/total [('1', '42'), ('1', '40'), ('1', '46'), ('1', '40'), ('1', '40'), ('1', '41')]
+gen4 10019 same-ignores-join llvm functions 2 same live/total [('1', '42'), ('1', '40'), ('1', '46'), ('1', '40'), ('1', '40'), ('1', '41')]
+gen4 10089 clean cranelift functions 3 same live/total [('1', '66'), ('1', '89'), ('1', '95'), ('1', '87'), ('1', '89'), ('1', '90')]
+gen4 10089 clean llvm functions 3 same live/total [('1', '66'), ('1', '89'), ('1', '95'), ('1', '87'), ('1', '89'), ('1', '90')]
+gen4 10089 same-ignores-join cranelift functions 3 same live/total [('1', '66'), ('1', '89'), ('1', '95'), ('1', '87'), ('1', '89'), ('1', '90')]
+gen4 10089 same-ignores-join llvm functions 3 same live/total [('1', '66'), ('1', '89'), ('1', '95'), ('1', '87'), ('1', '89'), ('1', '90')]
+gen5 10208 clean cranelift functions 1 same live/total [('1', '122'), ('1', '111'), ('1', '96'), ('1', '95'), ('1', '95'), ('1', '120')]
+gen5 10208 clean llvm functions 1 same live/total [('1', '122'), ('1', '111'), ('1', '96'), ('1', '95'), ('1', '95'), ('1', '120')]
+gen5 10208 same-ignores-join cranelift functions 1 same live/total [('1', '122'), ('1', '111'), ('1', '96'), ('1', '95'), ('1', '95'), ('1', '120')]
+gen5 10208 same-ignores-join llvm functions 1 same live/total [('1', '122'), ('1', '111'), ('1', '96'), ('1', '95'), ('1', '95'), ('1', '120')]
+## Memory growth, 6963f3dba
+map of text               old kept     2000:   14952 KB 0.01s   8000:   14952 KB 0.05s  flat  same
+map of text               old dropped  2000:   14952 KB 0.01s   8000:   14952 KB 0.05s  flat  same
+map of J text             old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+map of J text             old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+map of J list             old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+map of J list             old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.0s  flat  same
+map of J, text and list   old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+map of J, text and list   old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+list of J text            old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+list of J text            old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+list of J, text and list  old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+list of J, text and list  old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+row of text and J         old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+row of text and J         old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+map in J                  old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+map in J                  old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+list in J in map          old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+list in J in map          old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+remove and insert         old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+remove and insert         old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+append and cut            old kept     2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same
+append and cut            old dropped  2000:   14952 KB 0.0s   8000:   14952 KB 0.01s  flat  same

@@ -136,7 +136,7 @@ the crate and for packages. A new one needs only an entry there.
 ### Pieces of an image
 
 An image has every function of the runtime, but a program gets only those that
-it needs. A pure program is about 730 KB instead of 1,470.
+it needs. A pure program is about 330 KB; the image is 1,360 KB.
 
 - `GROUPS` in `runtime/native_cpu/build_pieces.rs` lists the functions that
   programs call, in groups that are used together. **A new function needs a
@@ -147,7 +147,8 @@ it needs. A pure program is about 730 KB instead of 1,470.
   What `main`, the loader or the C library can reach is in no piece.
 - It then checks every relocation of loaded sections with one rule: whoever has
   a section also has what it refers to. Unwinding tables are the exception:
-  they name every function, but an unwinder looks up only those that run.
+  they name every function, but an unwinder looks up only those that run. A build
+  leaves the tables out as one more gap, unless it has `--symbols`.
 - `--linker builtin` leaves out whole pages of the pieces whose groups the
   program does not use, and their names and symbols. Addresses stay as they
   are, so nothing is relocated, and nothing is mapped in the gaps.
@@ -171,6 +172,22 @@ program (`bn-2nk61`).
 
 To make something optional that `main` calls, name it in the program as the
 launcher forms are, and give it a group.
+
+### Backtraces
+
+The panic hook of Rust's standard library can print a backtrace. The code for that
+takes about 260 KB in every image and cannot be switched off with a stable compiler.
+All of it hangs on one private function, `DisplayBacktrace::fmt`. The distribution
+points the references to that function at `tessera_no_backtrace_v1` in
+`launcher_v1.rs`, and the linker drops the rest
+(`runtime/native_cpu/build_backtraces.rs`).
+
+The function is found by its full path without hashes. It must be there exactly
+once, in a section of its own, and be used only by relocations that are known.
+**Otherwise a package is not made,** and the message says what is different.
+Compiling `tessera` goes on, warns once, and its programs are larger. After an
+update of the compiler, look at `PRINTER` in that file, and check that the signature
+of our function is still that of `Display::fmt`.
 
 The consumer must supply an independently trusted expected identity and its
 available system requirements. A requirement copied blindly from an

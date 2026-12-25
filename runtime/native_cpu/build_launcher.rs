@@ -10,7 +10,7 @@ pub(crate) const CARGO_ARGS: &[&str] =
     &["rustc", "--release", "--locked", "--target", TARGET, "-j4"];
 pub(crate) const FLAGS: &[&str] = &["-Crelocation-model=pic", "-Ctarget-cpu=x86-64"];
 pub(crate) const ROOTS: &[&str] = &[
-    "-Wl,--gc-sections,-u,main",
+    "-Wl,--gc-sections,-u,main,-u,tessera_no_backtrace_v1",
     "-Wl,-u,tessera_launcher_form_scalar_v1,-u,tessera_launcher_form_arrays_v1,-u,tessera_launcher_form_flat_v1",
     "-Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1,-u,nc_utf8_extend_v1",
     "-Wl,-u,nc_unicode_lower_v1",

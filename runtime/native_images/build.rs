@@ -49,7 +49,25 @@ fn build(out: &Path) -> Result<String, String> {
 
     let (cc, _) = build_package::compiler("cc")?;
     let stage = tempfile::tempdir_in(out).map_err(|e| format!("stage images: {e}"))?;
-    build_package::build(&runtime, &core, &cc, &launchers, stage.path(), false)?;
+    // Another compiler than ours still gives a working `tessera`.
+    let said = std::sync::Once::new();
+    let larger = |why| {
+        said.call_once(|| {
+            println!(
+                "cargo::warning=native programs of this tessera are about 200 KB larger than they could be, because its compiler prints backtraces in a way that cannot be left out: {why}"
+            );
+        });
+        Ok(())
+    };
+    build_package::build(
+        &runtime,
+        &core,
+        &cc,
+        &launchers,
+        stage.path(),
+        false,
+        &larger,
+    )?;
 
     // The compiler lists what it read, so no source can be forgotten here.
     let mut used = sources(&runtime, &launchers)?;
@@ -59,7 +77,7 @@ fn build(out: &Path) -> Result<String, String> {
     used.insert(core);
     let files = ["Cargo.toml", "Cargo.lock"];
     used.extend(files.map(|name| runtime.join(name)));
-    let builders = ["package", "launcher", "images", "pieces"];
+    let builders = ["package", "launcher", "images", "pieces", "backtraces"];
     used.extend(builders.map(|name| runtime.join(format!("build_{name}.rs"))));
     let mut listed = String::new();
     for path in &used {

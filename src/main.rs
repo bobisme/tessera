@@ -910,7 +910,7 @@ fn build_native(
     };
     let [_, source, flag, dest] = args else {
         return Err(
-            "usage: tessera build PROGRAM.tes -o OUTPUT [--release | --backend rust|cranelift|llvm] [--runtime-dir DIR --runtime-requirement FILE] [--linker auto|mold|system|builtin] [--native-fusion|--native-snapshots|--native-effects|--native-tasks] [--dump-ssa FILE] [--build-timings] [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
+            "usage: tessera build PROGRAM.tes -o OUTPUT [--release | --backend rust|cranelift|llvm] [--runtime-dir DIR --runtime-requirement FILE] [--linker auto|mold|system|builtin] [--symbols] [--native-fusion|--native-snapshots|--native-effects|--native-tasks] [--dump-ssa FILE] [--build-timings] [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
                 .into(),
         );
     };

@@ -127,13 +127,15 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
                 .arg("--runtime-requirement")
                 .arg(&requirement)
                 // An image for the builtin linker has the whole runtime.
-                .args(["--linker", "auto"]),
+                .args(["--linker", "auto", "--symbols"]),
             "",
         ));
         let size = fs::metadata(&exe).unwrap().len();
         let symbols = Command::new("nm").arg(&exe).output().unwrap();
         ok(&symbols);
         let symbol_text = String::from_utf8_lossy(&symbols.stdout);
+        // Without names there would be nothing to find.
+        assert!(symbol_text.contains("tessera_native_launcher"));
         let has_lower = symbol_text.contains("nc_unicode_lower_v1");
         eprintln!("ordinary scalar {backend}: {size} bytes, unicode lower symbol: {has_lower}");
         assert!(
@@ -318,12 +320,13 @@ fn only_programs_that_count_words_link_the_counter() {
             build.arg("build").arg(source).arg("-o").arg(&exe);
             build.args(["--native-effects", "--backend", backend]);
             // An image for the builtin linker has the whole runtime.
-            build.args(["--linker", "auto", "--runtime-dir"]);
+            build.args(["--linker", "auto", "--symbols", "--runtime-dir"]);
             build.arg(&runtime).arg("--runtime-requirement");
             ok(&run(build.arg(&requirement), ""));
             let symbols = Command::new("nm").arg(&exe).output().unwrap();
             ok(&symbols);
             let symbols = String::from_utf8_lossy(&symbols.stdout);
+            assert!(symbols.contains("tessera_native_launcher"));
             for part in ["icu_casemap", "WordCounter"] {
                 assert_eq!(symbols.contains(part), counts, "{backend} {part}");
             }

@@ -18,6 +18,10 @@
 //! the pieces that its program does not need. Addresses stay as they are, so
 //! such a file has gaps, and nothing is mapped there.
 //!
+//! Unless a build asks for them, the unwinding tables of the runtime and the names
+//! of its inner functions go too. Only debuggers and profilers read them: a panic
+//! aborts, and nothing else walks a stack.
+//!
 //! Only what Tessera's own emitters write is accepted. Everything else, such
 //! as writable data or constructors, is an error, never a different program.
 use crate::native_ssa::launcher::wire::{self, Form};
@@ -66,6 +70,13 @@ const FUNCTIONS: &[u8] = b".tessera.functions";
 const PIECE: &[u8] = b"tessera.";
 /// Notes that only reserve program headers.
 const SPARE: &[u8] = b".note.tessera.";
+/// Unwinding tables, which lie side by side.
+const TABLES: [&[u8]; 4] = [
+    b".eh_frame_hdr",
+    b".eh_frame",
+    b".sframe",
+    b".gcc_except_table",
+];
 /// `jmp rel32` before its target is known.
 const OPENING: [u8; 5] = [0xe9, 0, 0, 0, 0];
 
@@ -159,6 +170,8 @@ struct Image<'a> {
     functions: HashMap<&'a [u8], u32>,
     /// Section and groups.
     pieces: Vec<(usize, u32)>,
+    /// The sections of [`TABLES`].
+    tables: Vec<usize>,
 }
 
 /// The groups of functions that a program uses, as bits.
@@ -214,6 +227,7 @@ impl<'a> Image<'a> {
         let names = names.and_then(|s| Some(&data[place(s, data)?]));
         let names = names.ok_or_else(|| bad_image("it has no section names"))?;
         let (mut functions, mut pieces) = (HashMap::new(), Vec::new());
+        let mut tables = Vec::new();
         for (index, section) in sections.iter().enumerate() {
             let name = string(names, section.sh_name(LE)).unwrap_or_default();
             if name == FUNCTIONS {
@@ -229,6 +243,8 @@ impl<'a> Image<'a> {
                 let groups = name.rsplit(|&byte| byte == b'.').next().and_then(hex);
                 let groups = groups.ok_or_else(|| bad_image("a piece names no groups"))?;
                 pieces.push((index, groups));
+            } else if TABLES.contains(&name) {
+                tables.push(index);
             }
         }
         Ok(Self {
@@ -238,6 +254,7 @@ impl<'a> Image<'a> {
             sections,
             functions,
             pieces,
+            tables,
             loaded,
             end,
             symbols,
@@ -294,10 +311,19 @@ impl<'a> Image<'a> {
     }
 
     /// What a program that uses these groups does not need: the sections, and
-    /// at most `count` ranges of whole pages in the file, the largest ones.
-    fn unused(&self, used: Groups, count: usize) -> Result<(BTreeSet<usize>, Vec<Range<usize>>)> {
+    /// at most `count` ranges of whole pages in the file, the largest ones. The
+    /// unwinding tables are among them if it does not keep `symbols`.
+    fn unused(
+        &self,
+        used: Groups,
+        symbols: bool,
+        count: usize,
+    ) -> Result<(BTreeSet<usize>, Vec<Range<usize>>)> {
         let unused = self.pieces.iter().filter(|(_, groups)| groups & used == 0);
-        let unused: BTreeSet<_> = unused.map(|&(index, _)| index).collect();
+        let mut unused: BTreeSet<_> = unused.map(|&(index, _)| index).collect();
+        if !symbols {
+            unused.extend(&self.tables);
+        }
         let mut ranges = Vec::new();
         for &index in &unused {
             let section = &self.sections[index];
@@ -349,12 +375,21 @@ fn spare(segment: &ProgramHeader64<LE>) -> bool {
     kind == elf::PT_NULL || kind == elf::PT_NOTE
 }
 
+/// Where an unwinder looks for its tables.
+fn describes_tables(segment: &ProgramHeader64<LE>) -> bool {
+    const PT_GNU_SFRAME: u32 = 0x6474_e554;
+    let kind = segment.p_type(LE);
+    kind == elf::PT_GNU_EH_FRAME || kind == PT_GNU_SFRAME
+}
+
 /// What a finished file leaves out of its image.
 struct Cut {
     /// Sections whose names and symbols go.
     sections: BTreeSet<usize>,
     /// Ranges of the image, in order.
     gaps: Vec<Range<usize>>,
+    /// Whether the unwinding tables and the names of inner functions stay.
+    symbols: bool,
 }
 
 impl Cut {
@@ -705,8 +740,10 @@ fn supplied(image: &Image<'_>, name: &[u8]) -> Result<(u64, Groups)> {
         })
 }
 
-/// Connect a launcher image and a program's objects into an executable.
-pub fn finish(image: &[u8], objects: &[&[u8]]) -> Result<Vec<u8>> {
+/// Connect a launcher image and a program's objects into an executable, with the
+/// unwinding tables and the names of all functions of the runtime if it keeps
+/// `symbols`. The program's own functions always have names.
+pub fn finish(image: &[u8], objects: &[&[u8]], symbols: bool) -> Result<Vec<u8>> {
     let image = Image::parse(image)?;
     let size = image.data.len() + objects.iter().map(|o| o.len()).sum::<usize>();
     let mut out = Vec::with_capacity(size + 4096);
@@ -718,10 +755,11 @@ pub fn finish(image: &[u8], objects: &[&[u8]]) -> Result<Vec<u8>> {
     drop_libraries(&image, &mut out, &mut sections, math)?;
     let room = image.spare().checked_sub(program.segments.len());
     let room = room.ok_or_else(|| bad_image("it has no room for the program's segments"))?;
-    let (sections_left_out, gaps) = image.unused(used, room)?;
+    let (sections_left_out, gaps) = image.unused(used, symbols, room)?;
     let mut cut = Cut {
         sections: sections_left_out,
         gaps,
+        symbols,
     };
     for gap in cut.gaps.iter().rev() {
         out.drain(gap.clone());
@@ -942,7 +980,7 @@ fn write_segments(
             }
             let memory = segment.p_memsz(LE) - (from - start) as u64;
             part(from, end, memory);
-        } else if !spare(segment) {
+        } else if !spare(segment) && (cut.symbols || !describes_tables(segment)) {
             let mut header = *segment;
             header.p_offset = word(cut.moved(start) as u64);
             headers.push(header);
@@ -1077,7 +1115,12 @@ fn symbols(
     let mut strings = Vec::with_capacity(image.strings.len());
     strings.push(0);
     let (mut locals, mut globals) = (Vec::new(), Vec::new());
-    for symbol in image.symbols {
+    for (index, symbol) in image.symbols.iter().enumerate() {
+        // A table starts with an empty symbol. The global names are those that
+        // programs and the C library use.
+        if !cut.symbols && index > 0 && symbol.st_bind() == elf::STB_LOCAL {
+            continue;
+        }
         let name = string(image.strings, symbol.st_name(LE)).unwrap_or_default();
         let supplied = program.defined.contains_key(name) && symbol.st_bind() != elf::STB_LOCAL;
         if supplied && symbol.st_shndx(LE) == elf::SHN_UNDEF {
@@ -1193,8 +1236,9 @@ pub fn check_image(data: &[u8]) -> Result<()> {
     // A program with one group of functions keeps every section that names it,
     // and everything that is not a piece.
     let groups: BTreeSet<_> = image.functions.values().copied().collect();
-    for groups in groups {
-        let (unused, gaps) = image.unused(groups, usize::MAX)?;
+    let groups = groups.into_iter();
+    for (groups, symbols) in groups.flat_map(|groups| [(groups, true), (groups, false)]) {
+        let (unused, gaps) = image.unused(groups, symbols, usize::MAX)?;
         for (index, section) in image.sections.iter().enumerate() {
             let loaded = section.sh_flags(LE) & u64::from(elf::SHF_ALLOC) != 0;
             let needed = loaded && section.sh_type(LE) != elf::SHT_NOBITS;
@@ -1210,8 +1254,11 @@ pub fn check_image(data: &[u8]) -> Result<()> {
         }
     }
     let [kernel, metadata] = sample()?;
-    let finished = finish(data, &[&kernel, &metadata])?;
-    super::executable::inspect(&finished).map(|_| ())
+    for symbols in [true, false] {
+        let finished = finish(data, &[&kernel, &metadata], symbols)?;
+        super::executable::inspect(&finished)?;
+    }
+    Ok(())
 }
 
 /// The objects of a program with one function that only returns.

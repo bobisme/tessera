@@ -84,6 +84,8 @@ pub struct LinkRequest<'a> {
     /// A trusted host C linker driver, such as `cc`.
     pub cc: &'a Path,
     pub linker: LinkerChoice,
+    /// Keep the unwinding tables and all names of the runtime.
+    pub symbols: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,6 +345,8 @@ pub struct FinishRequest<'a> {
     pub metadata_object: &'a Path,
     pub runtime_requirement: &'a runtime_package::Requirement,
     pub destination: &'a Path,
+    /// Keep the unwinding tables and all names of the runtime.
+    pub symbols: bool,
 }
 
 /// Connect one program to a verified launcher image. On success the new
@@ -358,7 +362,7 @@ pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
         read(request.emitter_object)?,
         read(request.metadata_object)?,
     );
-    let data = finish::finish(request.image, &[&kernel, &metadata])?;
+    let data = finish::finish(request.image, &[&kernel, &metadata], request.symbols)?;
     let found = executable::inspect(&data)?;
     let parent = staging_parent(request.destination);
     let staged = tempfile::Builder::new()
@@ -399,6 +403,29 @@ fn install_error(destination: &Path, error: &std::io::Error) -> String {
         "cannot install {} without replacing an existing file: {error}",
         destination.display()
     )
+}
+
+/// The object without its unwinding tables: the headers of those sections, and of
+/// their relocations, become empty ones. (mold keeps the tables of sections that are
+/// only marked as excluded.)
+fn without_tables(mut data: Vec<u8>) -> Result<Vec<u8>, String> {
+    use object::{LittleEndian as LE, elf, read::elf::FileHeader};
+    let bad = |e: object::Error| format!("invalid object: {e}");
+    let mut places = Vec::new();
+    let header = elf::FileHeader64::<LE>::parse(&*data).map_err(bad)?;
+    let sections = header.sections(LE, &*data).map_err(bad)?;
+    for (index, section) in sections.iter().enumerate() {
+        let name = sections.section_name(LE, section).map_err(bad)?;
+        let name = name.strip_prefix(b".rela").unwrap_or(name);
+        if name.starts_with(b".eh_frame") {
+            let at = header.e_shoff.get(LE) as usize + index * size_of_val(section);
+            places.push(at..at + size_of_val(section));
+        }
+    }
+    for place in places {
+        data[place].fill(0);
+    }
+    Ok(data)
 }
 
 /// Link one emitter object, caller-selected launchers and validated runtime.
@@ -475,8 +502,23 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
     let binary = tmp.path().join("app");
     // Absolute operands cannot be mistaken for linker-driver flags, even if
     // a caller supplied a relative filename beginning with '-'.
+    let copies = std::cell::Cell::new(0);
     let absolute = |path: &Path| {
-        fs::canonicalize(path).map_err(|e| format!("cannot resolve object {}: {e}", path.display()))
+        if request.symbols {
+            return fs::canonicalize(path)
+                .map_err(|e| format!("cannot resolve object {}: {e}", path.display()));
+        }
+        let data = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        // A linker names the object in its messages, so the copy keeps the name.
+        let name = path.file_name().ok_or("an object has no file name")?;
+        let folder = tmp
+            .path()
+            .join(copies.replace(copies.get() + 1).to_string());
+        let copy = folder.join(name);
+        let staged = |e: std::io::Error| format!("stage object {}: {e}", path.display());
+        fs::create_dir(&folder).map_err(staged)?;
+        fs::write(&copy, without_tables(data)?).map_err(staged)?;
+        fs::canonicalize(&copy).map_err(staged)
     };
     let emitter = absolute(request.emitter_object)?;
     let launchers = request
@@ -504,6 +546,11 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
     .map(OsString::from)
     .into();
     arguments.push(binary.clone().into());
+    if !request.symbols {
+        // The names of local functions go. What is left of the unwinding tables
+        // is that of the C startup files, which needs no index.
+        arguments.extend(["-Wl,--discard-all", "-Wl,--no-eh-frame-hdr"].map(OsString::from));
+    }
     arguments.push(emitter.into());
     arguments.extend(launchers.into_iter().chain(runtime).map(OsString::from));
     arguments.extend(math.iter().map(OsString::from));

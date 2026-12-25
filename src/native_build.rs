@@ -220,6 +220,8 @@ pub struct Options<'a> {
     pub dump_ssa: Option<&'a Path>,
     pub source_root: Option<&'a Path>,
     pub linker: LinkerChoice,
+    /// Keep what debuggers and profilers read about the runtime.
+    pub symbols: bool,
 }
 
 #[derive(Default)]
@@ -680,6 +682,7 @@ fn build_entry(
                 metadata_object: &metadata_object,
                 runtime_requirement: &requirement,
                 destination: options.destination,
+                symbols: options.symbols,
             }),
             (None, Runtime::Contained) => unreachable!("a contained runtime has only images"),
             (None, Runtime::Package { directory, .. }) => {
@@ -694,6 +697,7 @@ fn build_entry(
                     destination: options.destination,
                     cc: Path::new("cc"),
                     linker,
+                    symbols: options.symbols,
                 })
             }
         };

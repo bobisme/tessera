@@ -24,6 +24,7 @@ pub(super) struct Options {
     dump_ssa: Option<String>,
     /// The default if it is not given.
     linker: Option<LinkerChoice>,
+    symbols: bool,
 }
 
 impl Options {
@@ -93,6 +94,10 @@ impl Options {
         if fuse > 1 {
             return Err("duplicate --native-fusion".into());
         }
+        let symbols = args.extract_if(.., |arg| arg == "--symbols").count();
+        if symbols > 1 {
+            return Err("duplicate --symbols".into());
+        }
         if timings > 1 {
             return Err("duplicate --build-timings".into());
         }
@@ -104,6 +109,7 @@ impl Options {
             runtime_requirement,
             dump_ssa,
             linker,
+            symbols: symbols == 1,
             timings: timings == 1,
             fuse: fuse == 1,
             snapshots: snapshots == 1,
@@ -141,6 +147,7 @@ impl Options {
         let native = [
             (self.tasks, "--native-tasks requires"),
             (self.linker.is_some(), "--linker requires"),
+            (self.symbols, "--symbols requires"),
             (self.effects, "--native-effects requires"),
             (self.snapshots, "--native-snapshots requires"),
             (self.fuse, "--native-fusion requires"),
@@ -215,6 +222,7 @@ impl Options {
                 dump_ssa: self.dump_ssa.as_deref().map(Path::new),
                 source_root: root.as_deref(),
                 linker: self.linker.unwrap_or_default(),
+                symbols: self.symbols,
             },
         )
         .map_err(|failure| {

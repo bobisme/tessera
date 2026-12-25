@@ -305,6 +305,48 @@ fn native_builds_agree() {
     assert_eq!(failed, [false, false, true, false]);
 }
 
+/// A piece that is an `if` on constants. The pieces are known before the
+/// program runs, and so is the arm, but a value of an arm exists only in it
+/// (bn-2faoo).
+#[cfg(all(
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[test]
+fn a_piece_can_be_a_choice_between_constants() {
+    const CHOICES: &str = r#"limit ← 5
+
+kept(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← [..if limit > 3 then s else [("c", 2)], ("a", i)]
+fresh(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← [..if limit < 3 then s else [("c", i)], ("a", i)]
+last(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← [("a", i), ..if limit ≠ 5 then [("c", 2)] else s]
+alone(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← [..if limit = 5 then s else [("c", i)]]
+nested(s, i) : Seq (String, Int) × Int → Seq (String, Int) ←
+  x ← 5
+  [..if limit ≥ 3 then if x > x then [("d", i)] else s else [("c", 2)], ("a", i), ..if x ≤ x then s else []]
+inArm(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← if i > 1 then fresh(kept(s, i), i) else kept(s, i)
+twice(s, i) : Seq Int × Int → Seq Int ← [..if limit > 3 then s else [2], i, ..if limit > 3 then [i] else s]
+
+main(n) : Int → (Seq Seq (String, Int), Seq Int) ←
+  start ← [("b", 1)]
+  chosen ← [
+    fold(kept, start, 0..<n),
+    fold(fresh, start, 0..<n),
+    fold(last, start, 0..<n),
+    fold(alone, start, 0..<n),
+    fold(nested, start, 0..<n),
+    fold(inArm, start, 0..<n),
+    kept(start, n),
+  ]
+  (chosen, fold(twice, [1], 0..<n))
+"#;
+    let packaged = packaged::Packaged::new();
+    let program = packaged.program("choices", CHOICES);
+    let runs = packaged.compare(&program, &[("", "0"), ("", "1"), ("", "4")]);
+    assert!(runs.iter().all(|run| run.status.success()));
+}
+
 /// The native graph behind documentation tests does not take the signatures
 /// of `std.seq` yet, whichever way a program calls it.
 #[test]

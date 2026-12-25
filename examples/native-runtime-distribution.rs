@@ -6,6 +6,8 @@ mod build_package;
 pub(crate) mod llvm_helper;
 #[path = "../src/native_runtime_package.rs"]
 mod package;
+#[allow(unused_imports)] // A test refuses what it does not expect.
+pub(crate) use build_package::backtraces;
 pub(crate) use build_package::image_build;
 use build_package::{
     CORE_FILE, CORE_FLAGS, STRIP_FLAGS, executable, launcher_build, launcher_build::LAUNCHERS,
@@ -82,6 +84,7 @@ fn build_in(
         source.with_file_name("build_launcher.rs"),
         source.with_file_name("build_images.rs"),
         source.with_file_name("build_pieces.rs"),
+        source.with_file_name("build_backtraces.rs"),
         source.with_file_name("Cargo.toml"),
         source.with_file_name("Cargo.lock"),
         source.with_file_name("utf8_v1.rs"),
@@ -228,7 +231,15 @@ fn build_in(
     let stage = scratch.path();
     let launcher_target = shared.map_or_else(|| stage.join("launcher-target"), Path::to_path_buf);
     let swapped = shared.is_some() && env::var_os(TEST_LAUNCHER).is_some();
-    build_package::build(runtime_dir, source, &cc, &launcher_target, stage, swapped)?;
+    build_package::build(
+        runtime_dir,
+        source,
+        &cc,
+        &launcher_target,
+        stage,
+        swapped,
+        &|why| Err(format!("cannot leave out backtraces: {why}")),
+    )?;
     let mut tools = BTreeMap::new();
     for launcher in LAUNCHERS {
         let file = launcher.image;

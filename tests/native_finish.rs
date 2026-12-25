@@ -17,11 +17,11 @@ use std::{
     collections::BTreeSet,
     fs,
     io::{Read as _, Write},
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::ExitStatusExt},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
-use tessera::native_link::{check_image, finish_image};
+use tessera::native_link::check_image;
 
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
@@ -62,7 +62,15 @@ impl Package {
         path
     }
 
+    /// With all names, which most tests here read.
     fn build(&self, source: &Path, to: &Path, linker: &str, backend: &str) -> Command {
+        let mut command = self.plain(source, to, linker, backend);
+        command.arg("--symbols");
+        command
+    }
+
+    /// As programs are built by default.
+    fn plain(&self, source: &Path, to: &Path, linker: &str, backend: &str) -> Command {
         let mut command = Command::new(TESSERA);
         command.arg("build").arg(source).arg("-o").arg(to);
         command.args(["--backend", backend, "--linker", linker]);
@@ -191,6 +199,11 @@ const FORMS: [(&str, &str); 3] = [
     ("tessera_launcher_form_flat_v1", "4flat7integer"),
 ];
 
+/// Finish with all names.
+fn finish_image(image: &[u8], objects: &[&[u8]]) -> Result<Vec<u8>, String> {
+    tessera::native_link::finish_image(image, objects, true)
+}
+
 /// Functions and constants of a finished file by name.
 fn addresses(program: &[u8]) -> Vec<(String, u64)> {
     use object::{Object, ObjectSymbol};
@@ -274,8 +287,8 @@ fn programs_carry_only_the_form_that_they_name() {
         };
         // In thousands of bytes, about a tenth above today's files.
         let limit = match flag {
-            "--native-effects" | "--native-tasks" => 1250,
-            _ => [680, 890, 1000][form],
+            "--native-effects" | "--native-tasks" => 990,
+            _ => [420, 630, 740][form],
         };
         let source = package.source("program.tes", source);
         for backend in distribution::llvm_helper::backends() {
@@ -303,8 +316,8 @@ fn programs_carry_only_the_form_that_they_name() {
                 }
                 let limit = if *linker == "builtin" {
                     match flag {
-                        "--native-effects" | "--native-tasks" => 1450,
-                        _ => [800, 1010, 1130][form],
+                        "--native-effects" | "--native-tasks" => 1190,
+                        _ => [540, 750, 870][form],
                     }
                 } else {
                     limit
@@ -530,9 +543,9 @@ fn gaps_are_not_mapped() {
     success(&child.wait_with_output().unwrap());
 }
 
-/// A panic in the launcher prints its message and its callers, although much
-/// of the launcher is missing. The program's function is replaced by one that
-/// calls a panicking function of the standard library.
+/// A panic prints its message and place and aborts. Backtraces are left out of
+/// every program, with names or without. The program's function is replaced by one
+/// that calls a panicking function of the standard library.
 #[test]
 fn a_panic_prints_its_message() {
     let package = Package::new();
@@ -540,62 +553,277 @@ fn a_panic_prints_its_message() {
     let mut linkers = vec!["system", "builtin"];
     linkers.extend(mold().then_some("mold"));
     for linker in linkers {
-        let program = package.path(linker);
-        let mut build = package.build(&source, &program, linker, "cranelift");
-        success(&build.output().unwrap());
-        let mut data = read(&program);
-        let names = addresses(&data);
-        let start = address(&names, "tessera_fn_0");
+        let [named, plain] =
+            ["named", "plain"].map(|kind| package.path(&format!("{linker}-{kind}")));
+        success(
+            &package
+                .build(&source, &named, linker, "cranelift")
+                .output()
+                .unwrap(),
+        );
+        success(
+            &package
+                .plain(&source, &plain, linker, "cranelift")
+                .output()
+                .unwrap(),
+        );
+        let names = addresses(&read(&named));
         let panic = names
             .iter()
             .find(|(name, _)| name.contains("6option13unwrap_failed"));
-        let mut code = Vec::new();
-        code.extend([0x48, 0x83, 0xec, 0x28]); // sub $40,%rsp
-        code.extend([0x48, 0x8d, 0x05, 0x26, 0, 0, 0]); // lea text(%rip),%rax
-        code.extend([0x48, 0x89, 0x04, 0x24]); // mov %rax,(%rsp)
-        code.extend([0x48, 0xc7, 0x44, 0x24, 8, 4, 0, 0, 0]); // movq $4,8(%rsp)
-        code.extend([0x48, 0xb8, 7, 0, 0, 0, 1, 0, 0, 0]); // movabs $line and column,%rax
-        code.extend([0x48, 0x89, 0x44, 0x24, 0x10]); // mov %rax,16(%rsp)
-        code.extend([0x48, 0x89, 0xe7]); // mov %rsp,%rdi
-        code.push(0xe8); // call unwrap_failed
-        let next = start + code.len() as u64 + 4;
-        code.extend((panic.unwrap().1.wrapping_sub(next) as i32).to_le_bytes());
-        code.extend([0x0f, 0x0b]); // ud2
-        assert_eq!(code.len(), 49);
-        code.extend(b"here");
-        let place = {
+        let panic = panic.unwrap().1;
+        let code = |data: &[u8], address: u64| {
             use object::{Object, ObjectSegment};
-            let file = object::File::parse(&data[..]).unwrap();
+            let file = object::File::parse(data).unwrap();
             let mut segments = file.segments();
-            let segment = segments.find(|s| (s.address()..s.address() + s.size()).contains(&start));
+            let segment =
+                segments.find(|s| (s.address()..s.address() + s.size()).contains(&address));
             let segment = segment.unwrap();
-            assert!(start + 53 <= segment.address() + segment.size());
-            (segment.file_range().0 + start - segment.address()) as usize
+            let place = (segment.file_range().0 + address - segment.address()) as usize;
+            (place, segment.address() + segment.size() - address)
         };
-        data[place..place + code.len()].copy_from_slice(&code);
-        fs::write(&program, data).unwrap();
-        for backtrace in ["0", "1"] {
-            let mut child = Command::new(&program)
-                .arg("-")
-                .env("RUST_BACKTRACE", backtrace)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(b"7").unwrap();
-            let output = child.wait_with_output().unwrap();
-            let error = String::from_utf8_lossy(&output.stderr);
-            assert!(!output.status.success() && output.stdout.is_empty());
-            assert!(error.contains("panicked at here:7:1"), "{linker}: {error}");
-            assert!(error.contains("on a `None` value"), "{linker}: {error}");
-            assert_eq!(
-                error.contains("unwrap_failed") && error.contains("tessera_fn_0"),
-                backtrace == "1",
-                "{linker}: {error}"
-            );
+        // Without names it is at the same place in the same code. mold puts the
+        // tables before the code, which moves it.
+        let text = [&named, &plain].map(|program| {
+            use object::{Object, ObjectSection};
+            let data = read(program);
+            let file = object::File::parse(&data[..]).unwrap();
+            file.section_by_name(".text").unwrap().address()
+        });
+        let places = text.map(|start| panic - text[0] + start);
+        let functions = [(&named, places[0]), (&plain, places[1])].map(|(program, panic)| {
+            let data = read(program);
+            let (place, _) = code(&data, panic);
+            data[place..place + 8].to_vec()
+        });
+        assert_eq!(functions[0], functions[1], "{linker}: another function");
+        for (program, panic) in [(&named, places[0]), (&plain, places[1])] {
+            let mut data = read(program);
+            let start = address(&addresses(&data), "tessera_fn_0");
+            let (place, room) = code(&data, start);
+            assert!(room >= 53);
+            let patch = call_with_place(start, panic);
+            data[place..place + patch.len()].copy_from_slice(&patch);
+            fs::write(program, data).unwrap();
+            for backtrace in [None, Some("0"), Some("1"), Some("full")] {
+                let mut command = Command::new(program);
+                command.arg("-").env_remove("RUST_BACKTRACE");
+                if let Some(value) = backtrace {
+                    command.env("RUST_BACKTRACE", value);
+                }
+                let output = run(&mut command, "7");
+                let error = String::from_utf8_lossy(&output.stderr);
+                let label = format!("{program:?} {backtrace:?}: {error}");
+                assert_eq!(output.status.signal(), Some(6), "{label}");
+                assert!(output.stdout.is_empty(), "{label}");
+                assert!(error.contains("panicked at here:7:1"), "{label}");
+                assert!(error.contains("on a `None` value"), "{label}");
+                assert_eq!(
+                    error.contains("native Tessera programs print no backtrace"),
+                    matches!(backtrace, Some("1" | "full")),
+                    "{label}"
+                );
+                assert!(!error.contains("stack backtrace"), "{label}");
+                assert!(!error.contains("unwrap_failed"), "{label}");
+            }
         }
     }
+}
+
+/// Code at `start` that calls `panic` with the place `here:7:1`.
+fn call_with_place(start: u64, panic: u64) -> Vec<u8> {
+    let mut code = Vec::new();
+    code.extend([0x48, 0x83, 0xec, 0x28]); // sub $40,%rsp
+    code.extend([0x48, 0x8d, 0x05, 0x26, 0, 0, 0]); // lea text(%rip),%rax
+    code.extend([0x48, 0x89, 0x04, 0x24]); // mov %rax,(%rsp)
+    code.extend([0x48, 0xc7, 0x44, 0x24, 8, 4, 0, 0, 0]); // movq $4,8(%rsp)
+    code.extend([0x48, 0xb8, 7, 0, 0, 0, 1, 0, 0, 0]); // movabs $line and column,%rax
+    code.extend([0x48, 0x89, 0x44, 0x24, 0x10]); // mov %rax,16(%rsp)
+    code.extend([0x48, 0x89, 0xe7]); // mov %rsp,%rdi
+    code.push(0xe8); // call unwrap_failed
+    let next = start + code.len() as u64 + 4;
+    code.extend((panic.wrapping_sub(next) as i32).to_le_bytes());
+    code.extend([0x0f, 0x0b]); // ud2
+    assert_eq!(code.len(), 49);
+    code.extend(b"here");
+    code
+}
+
+/// What a debugger reads is the only difference that `--symbols` makes: the same
+/// output, failures, places and status, plain and as JSON, for every launcher,
+/// backend and linker.
+#[test]
+fn programs_do_the_same_with_and_without_symbols() {
+    const FAILS: &str = r#"use std.task as task
+use std.io (printOrFail as print)
+item(n, x) : Int × Int → Int ← quotient(x, n - x)
+held(n) : Int → Int ← sum(task.mapConcurrent(2, x ↦ item(n, x), [1, 2, 3, 4], []))
+main(n) : Int → Int ←
+  _ ← print("start")
+  task.bracket(n, held, (n, how) ↦ print("released"))
+"#;
+    let package = Package::new();
+    let fallible = package.source("fallible.tes", FALLIBLE);
+    let array = package.source("array.tes", "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n");
+    let fails = package.source("fails.tes", FAILS);
+    let requests = package.source("requests.tes", include_str!("fixtures/network/get.tes"));
+    let mut linkers = vec!["system", "builtin"];
+    linkers.extend(mold().then_some("mold"));
+    for (name, source, grants, inputs) in [
+        ("scalar", &fallible, &[][..], &["7", "0", "x"][..]),
+        ("array", &array, &[], &["[[1,0]]", "[[1e999]]", "[1"]),
+        ("tasks", &fails, &["--stdout"], &["9", "3", "x"]),
+        ("ungranted", &fails, &[], &["9"]),
+        (
+            "requests",
+            &requests,
+            &[
+                "--net-connect=http,127.0.0.1,127.0.0.1:1",
+                "--net-connect=http,here,127.0.0.1:1",
+                "--net-resolve=here,1",
+                "--net-host=here,127.0.0.1",
+            ],
+            &[
+                r#"["http://127.0.0.1:1/", 9]"#,
+                r#"["http://here:1/", 9]"#,
+                r#"["https://127.0.0.1/", 9]"#,
+                "0",
+            ],
+        ),
+    ] {
+        for backend in distribution::llvm_helper::backends() {
+            for linker in &linkers {
+                let label = format!("{name}-{backend}-{linker}");
+                let [named, plain] =
+                    ["named", "plain"].map(|kind| package.path(&format!("{label}-{kind}")));
+                let [first, second] = [
+                    package.build(source, &named, linker, backend),
+                    package.plain(source, &plain, linker, backend),
+                ]
+                .map(|mut build| {
+                    let built = build.arg("--dependency-inventory").output().unwrap();
+                    success(&built);
+                    let mut report: serde_json::Value =
+                        serde_json::from_slice(&built.stdout).unwrap();
+                    report["artifact"] = "".into();
+                    report
+                });
+                assert_eq!(first, second, "{label}");
+                let mut failed = 0;
+                for input in inputs {
+                    for json in [None, Some("--json")] {
+                        let outputs = [&named, &plain].map(|program| {
+                            let mut command = Command::new(program);
+                            command.args(grants).args(json).arg("-");
+                            command.env("RUST_BACKTRACE", "1");
+                            run(&mut command, input)
+                        });
+                        assert_eq!(outputs[0], outputs[1], "{label} {input}");
+                        failed += usize::from(!outputs[0].status.success());
+                    }
+                }
+                assert!(failed > 0, "{label}: no failure was compared");
+
+                let (named, plain) = (read(&named), read(&plain));
+                let saved = named.len() - plain.len();
+                assert!(saved > 40_000, "{label}: only {saved} bytes");
+                let [all, few] = [&named, &plain].map(|data| addresses(data));
+                let runtime = |names: &[(String, u64)]| {
+                    let inner = names
+                        .iter()
+                        .filter(|(name, _)| name.contains("tessera_native_launcher"));
+                    inner.count()
+                };
+                assert!(runtime(&all) > 50, "{label}: {}", runtime(&all));
+                assert_eq!(runtime(&few), 0, "{label}");
+                for names in [&all, &few] {
+                    address(names, "main");
+                    address(names, "tessera_fn_0");
+                }
+                let (tables, left) = (unwinding(&named), unwinding(&plain));
+                assert!(tables > 20_000, "{label}: {tables}");
+                assert!(left < 1000, "{label}: {left}");
+                // Without the tables nothing may point at them.
+                let index = |data: &[u8]| {
+                    use object::{
+                        LittleEndian, elf,
+                        read::elf::{FileHeader, ProgramHeader},
+                    };
+                    let header = elf::FileHeader64::<LittleEndian>::parse(data).unwrap();
+                    let segments = header.program_headers(LittleEndian, data).unwrap();
+                    let mut kinds = segments.iter().map(|segment| segment.p_type(LittleEndian));
+                    kinds.any(|kind| kind == elf::PT_GNU_EH_FRAME)
+                };
+                assert!(index(&named) && !index(&plain), "{label}");
+            }
+        }
+    }
+}
+
+/// The bytes of unwinding tables in a file.
+fn unwinding(program: &[u8]) -> u64 {
+    use object::{Object, ObjectSection};
+    let file = object::File::parse(program).unwrap();
+    let tables = file.sections().filter(|section| {
+        let name = section.name().unwrap_or_default();
+        name.starts_with(".eh_frame") || name == ".gcc_except_table"
+    });
+    tables.map(|section| section.size()).sum()
+}
+
+fn run(command: &mut Command, input: &str) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).ok();
+    child.wait_with_output().unwrap()
+}
+
+/// The function of std that prints backtraces is found by its path. If it is not
+/// there exactly once, or used in a way that is not known, nothing is changed.
+#[test]
+fn a_launcher_that_is_not_as_expected_is_left_alone() {
+    use distribution::backtraces::{PRINTER, silence};
+    let package = Package::new();
+    let object = read(package.path("runtime").join("launcher-v1.o"));
+    let line = |name: &str| format!("{name} t 0 10\n");
+    let refused = |mangled: &str, readable: &str| silence(&object, mangled, readable).unwrap_err();
+    let other = line("core::fmt::Display");
+    assert_eq!(
+        refused(&other, &other),
+        format!("the launcher has 0 functions {PRINTER}, not one")
+    );
+    let twice = line(PRINTER).repeat(2);
+    assert_eq!(
+        refused(&twice, &twice),
+        format!("the launcher has 2 functions {PRINTER}, not one")
+    );
+    // A longer name is another function.
+    let longer = line(&format!("{PRINTER}::{{closure#0}}"));
+    assert!(refused(&longer, &longer).contains("has 0 functions"));
+    let readable = line(PRINTER);
+    assert_eq!(
+        refused(&line("missing"), &readable),
+        "the launcher does not define missing once"
+    );
+    // Nothing refers to it any more, because the package has redirected it.
+    let names = addresses(&object);
+    let printer = names
+        .iter()
+        .find(|(name, _)| name.contains("16DisplayBacktrace"));
+    let printer = &printer
+        .expect("the function itself is still in the object")
+        .0;
+    assert_eq!(
+        refused(&line(printer), &readable),
+        format!("nothing refers to {printer}")
+    );
+    // One that programs call directly can be redirected, and once only.
+    let main = silence(&object, &line("tessera_no_backtrace_v1"), &readable).unwrap();
+    assert_eq!(main.len(), object.len());
 }
 
 /// The F32 functions of libm that a program binds, with their versions.
@@ -1090,7 +1318,6 @@ uint32_t __wrap_nc_effect_text_v1(const uint64_t *a, uint64_t *r, uint64_t *f)
 /// before, but now by way of the handler.
 #[test]
 fn the_form_for_signals_handles_them_on_a_stack_of_its_own() {
-    use std::os::unix::process::ExitStatusExt as _;
     let package = Package::new();
     let source = package.source("switching.tes", SWITCHING);
     // Two frames of the kernel and the handlers fit on the launcher's 64 KiB.
