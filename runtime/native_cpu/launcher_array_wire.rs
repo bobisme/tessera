@@ -10,6 +10,8 @@ pub const ENTRY_AXES_FEATURE: &str = "entry-axes";
 /// Advertised by a launcher that knows [`Layout::TOKEN`] and whose image has
 /// `expf` and `logf`.
 pub const FLOAT_MATH_FEATURE: &str = "f32-math";
+/// Advertised by a launcher that knows [`AROUND`].
+pub const NESTED_FEATURE: &str = "nested-results";
 pub const DETAIL: &str = "\u{1f}native-launch-detail\u{1f}";
 pub const FUSION: &[u8; 4] = b"FUSE";
 /// Optional trailing section: a flat named record of published slots in
@@ -17,8 +19,11 @@ pub const FUSION: &[u8; 4] = b"FUSE";
 pub const FIELDS: &[u8; 4] = b"FLDS";
 /// Bound the published record so formatting cannot be amplified by metadata.
 pub const MAX_FIELDS: usize = 64;
-/// Optional last trailing section, after `FUSION` and `FIELDS`: top-level
-/// contract clauses in declaration order.
+/// Optional trailing section after `FIELDS`: the text before each published
+/// slot and after the last one, if the result has nested records or tuples.
+pub const AROUND: &[u8; 4] = b"TEXT";
+/// Optional last trailing section, after the others: top-level contract clauses
+/// in declaration order.
 pub const CONTRACTS: &[u8; 4] = b"CTRS";
 
 /// Encode the count as the same nonnegative value returned by SSA `len`.
@@ -405,6 +410,8 @@ pub struct Array<'a> {
     /// Published `(name, slot)` pairs in source order. A single field is the
     /// header's `(label, result)`; more require the `FIELDS` section.
     pub fields: Vec<(&'a str, usize)>,
+    /// What to print around the fields of a nested result.
+    pub around: Option<Vec<&'a str>>,
     pub limit_message: &'a str,
     pub limit_json: &'a str,
     pub shape_error: Diagnostic<'a>,
@@ -788,6 +795,15 @@ impl<'a> Array<'a> {
                 return None;
             }
         }
+        let mut around = None;
+        if let Some(rest) = cursor.0.strip_prefix(AROUND) {
+            cursor.0 = rest;
+            if cursor.number()? != fields.len() + 1 {
+                return None;
+            }
+            let texts = (0..=fields.len()).map(|_| cursor.text().filter(|text| !text.is_empty()));
+            around = Some(texts.collect::<Option<Vec<_>>>()?);
+        }
         // Slots strictly inside a fused region have no materialized value.
         if fields.iter().any(|&(_, slot)| {
             fusions
@@ -846,6 +862,7 @@ impl<'a> Array<'a> {
             result,
             label,
             fields,
+            around,
             limit_message,
             limit_json,
             shape_error,

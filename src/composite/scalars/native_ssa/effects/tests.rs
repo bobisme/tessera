@@ -763,25 +763,6 @@ main(n) : Int → Int ←
     }
 }
 
-/// Without them, a program that relies on its shutdown would not run it.
-#[test]
-fn packaged_builds_refuse_serve_loops() {
-    for (operation, body) in [
-        ("serve", "task.serve(unit ↦ n, i ↦ (), reason ↦ ())"),
-        ("requestStop", "task.requestStop()"),
-    ] {
-        let (_dir, linked) = source(&format!(
-            "use std.task as task\nmain(n) : Int → Int ←\n  _ ← {body}\n  n\n"
-        ));
-        let plan = linked.ordered_plan().unwrap().unwrap();
-        let error = plan
-            .with_standalone_provider(|_, _| panic!("{operation} reached the emitter"))
-            .unwrap_err();
-        assert_eq!(error.class, FailureClass::UnsupportedTarget);
-        assert_eq!(error.operation.as_deref(), Some(operation), "{error}");
-    }
-}
-
 /// A handle cannot go into the row of a body or a release (bn-2pwjv). A file
 /// beside a bracket, or around one, does not matter.
 #[test]
@@ -1150,6 +1131,8 @@ fn helpers_and_transports_agree_on_results() {
             Helper::Take => shims::nc_task_take_v1,
             Helper::Rights => shims::nc_task_rights_v1,
             Helper::Outcome => shims::nc_task_outcome_v1,
+            // These call the scheduler, and not `dispatch`.
+            Helper::Serve | Helper::RequestStop => continue,
             Helper::NetRead => shims::nc_net_read_v1,
             Helper::NetWrite => shims::nc_net_write_v1,
             Helper::HttpReceive => receive,
@@ -1170,7 +1153,7 @@ fn helpers_and_transports_agree_on_results() {
         transports.push(transport);
     }
     transports.sort_unstable();
-    assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
+    assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64 - 2));
 }
 
 /// The provider section of `ordered-values-v17`, written out by hand so that a

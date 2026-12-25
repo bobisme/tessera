@@ -130,12 +130,14 @@ pub(super) enum Operation<'a> {
         invalid_cursor: SiteId,
     },
     Slice {
+        cell: Cell,
         range: [usize; 2],
         bounds: SiteId,
         allocation: (FunctionId, SiteId),
         invalid_cursor: SiteId,
     },
     Filter {
+        cell: Cell,
         mask: usize,
         mismatch: SiteId,
         allocation: (FunctionId, SiteId),
@@ -413,9 +415,10 @@ pub(super) fn operation<'a>(
             })));
         }
         ScalarOp::Text(TextOp::Slice, [Some(start), Some(end)])
-            if is_sequence(result) && is_sequence(&plan.slots[step.src]) =>
+            if let Some(cell) = words(result, &plan.slots[step.src], layouts) =>
         {
             return Ok(Some(Operation::Slice {
+                cell,
                 range: [*start, *end],
                 bounds: site(module, origin, FailureClass::Bounds, step.op.name(), None)?,
                 allocation: allocation(step, origin, module, contracts)?,
@@ -423,12 +426,11 @@ pub(super) fn operation<'a>(
             }));
         }
         ScalarOp::Text(TextOp::Filter, [Some(mask), None])
-            if [result, &plan.slots[step.src]]
-                .iter()
-                .all(|kind| is_flat(kind) || is_mask(kind))
-                && is_mask(&plan.slots[*mask]) =>
+            if is_mask(&plan.slots[*mask])
+                && let Some(cell) = words(result, &plan.slots[step.src], layouts) =>
         {
             return Ok(Some(Operation::Filter {
+                cell,
                 mask: *mask,
                 mismatch: site(
                     module,
@@ -601,6 +603,12 @@ fn regroups_items(
     old == new
         && layouts.small(from) == layouts.small(to)
         && all.is_some_and(|all| all.iter().copied().eq(0..old.len()))
+}
+
+/// The storage of the items of a source and its copy, if both are spans.
+fn words(result: &Kind, source: &Kind, layouts: &Layouts<'_>) -> Option<Cell> {
+    let cell = layouts.cell(source).filter(|cell| cell.is_words())?;
+    (layouts.cell(result) == Some(cell)).then_some(cell)
 }
 
 /// Whether a nested Int sequence is stored as its concatenation: a flattened

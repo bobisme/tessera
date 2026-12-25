@@ -821,6 +821,9 @@ fn same_code(
             if inside {
                 site.0 = site.0 - to.start + from.start;
             }
+            // The lowering never gets past this today: a step fails only at the
+            // sites that were prepared for it, and `admit` refuses a body with a
+            // loop that joins one outside. A call could not rename another site.
             inside || site.0 < common
         });
         let reason = |one: &Metadata, other: &Metadata| one.reason == other.reason;
@@ -839,3 +842,6 @@ fn same_code(
                 })
     })
 }
+
+#[cfg(test)]
+mod tests;

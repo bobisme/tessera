@@ -483,6 +483,21 @@ impl FunctionEmitter<'_, '_> {
                 }
             )
             .unwrap(),
+            Op::F32ToF64(value) => {
+                let (result, value) = (Name(results[0]), Name(*value));
+                writeln!(self.ir, "  {result} = fpext float {value} to double").unwrap();
+            }
+            Op::CheckedF64ToF32(argument) => {
+                let [value, failed] = [Name(results[0]), Name(results[1])];
+                let x = Name(*argument);
+                writeln!(self.ir, "  {value}.raw = fptrunc double {x} to float").unwrap();
+                self.nonfinite(&value, &failed, Type::F32);
+                writeln!(
+                    self.ir,
+                    "  {value} = select i1 {failed}, float 0.0, float {value}.raw"
+                )
+                .unwrap();
+            }
             Op::WrapAdd(lhs, rhs) | Op::WrapSub(lhs, rhs) | Op::WrapMul(lhs, rhs) => {
                 let mnemonic = match instruction.op {
                     Op::WrapAdd(..) => "add",

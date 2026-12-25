@@ -355,6 +355,8 @@ impl<'a> Lowering<'a> {
                 | Operation::Alias
                 | Operation::I64ToF64
                 | Operation::I64ToF32
+                | Operation::F32ToF64
+                | Operation::F64ToF32
                 | Operation::FloatToI64
                 | Operation::Sqrt
                 | Operation::Negate(..)

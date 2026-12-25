@@ -39,6 +39,8 @@ pub(crate) struct Launcher {
     entry_axes: bool,
     /// An input of an array program has items with bounds.
     array_bounds: bool,
+    /// The result of an array program has nested records or tuples.
+    nested_results: bool,
     text: bool,
     snapshots: bool,
     flat: bool,
@@ -246,6 +248,7 @@ impl Launcher {
             array_maps: false,
             entry_axes: false,
             array_bounds: false,
+            nested_results: false,
             text,
             snapshots,
             flat: false,
@@ -259,7 +262,7 @@ impl Launcher {
 
     pub(crate) fn array(
         functions: usize,
-        [maps, entry_axes, array_bounds]: [bool; 3],
+        [maps, entry_axes, array_bounds, nested_results]: [bool; 4],
         bytes: Vec<u8>,
     ) -> Result<Self, ExecutionFailure> {
         if bytes.len() > wire::MAX_METADATA_BYTES {
@@ -271,6 +274,7 @@ impl Launcher {
             array_maps: maps,
             entry_axes,
             array_bounds,
+            nested_results,
             bytes,
             text: false,
             snapshots: false,
@@ -290,6 +294,10 @@ impl Launcher {
 
     pub(crate) fn uses_entry_axes(&self) -> bool {
         self.entry_axes
+    }
+
+    pub(crate) fn uses_nested_results(&self) -> bool {
+        self.nested_results
     }
 
     pub(crate) fn uses_text(&self) -> bool {

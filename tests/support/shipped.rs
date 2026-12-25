@@ -119,8 +119,7 @@ fn signal_loops(cases: Range<usize>) -> [usize; 5] {
     let seed = (given.as_ref()).map_or(super::SERVE_SEED, |seed| seed.parse().unwrap());
     let packaged = Packaged::new();
     let program = super::program_of(seed, super::Features::BracketsAndLoops, cases.clone());
-    // Native builds have no loops yet (bn-3irdr).
-    let mut shipped = Shipped::stock(&packaged, "loops", &slowly(&program));
+    let mut shipped = Shipped::new(&packaged, "loops", &slowly(&program));
     (shipped.merged, shipped.unit) = (true, SLOW);
     let every = if given.is_some() { 1 } else { 3 };
     let moments = |case| {

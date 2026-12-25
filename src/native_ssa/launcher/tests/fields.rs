@@ -98,6 +98,75 @@ fn flat_record_fields_are_strict_source_ordered_metadata() {
         .unwrap();
 }
 
+/// A nested result has the text around its values, one more than the values.
+#[test]
+fn nested_results_are_strict_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("nested.tes");
+    let check = |source: &str, test: &dyn Fn(&[u8])| {
+        fs::write(&entry, source).unwrap();
+        let linked = Project::load(&entry).unwrap().link().unwrap();
+        linked
+            .with_native_launcher(false, false, |_, launcher, _| {
+                assert_eq!(
+                    launcher.uses_nested_results(),
+                    launcher.mentions(str::from_utf8(array_wire::AROUND).unwrap())
+                );
+                test(&launcher.bytes);
+            })
+            .unwrap();
+    };
+    let source = "main(a) : Vec Int n → (⟨s: Int ∥ x: Vec Int n⟩, Int) ←\n  s ← sum a\n  (⟨s: s ∥ x: a⟩, s)\n";
+    check(source, &|bytes| {
+        let program = array_wire::Array::decode(bytes).unwrap();
+        let names: Vec<_> = program.fields.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["result.0.s", "result.0.x", "result.1"]);
+        assert_eq!(program.fields[0].1, program.fields[2].1);
+        let texts = ["⟨result: (⟨s: ", " ∥ x: ", "⟩, ", ")⟩"];
+        assert_eq!(program.around.as_deref(), Some(&texts[..]));
+        let at = bytes
+            .windows(4)
+            .rposition(|w| w == array_wire::AROUND)
+            .unwrap();
+        let with = |count: usize, texts: &[&str]| {
+            let mut out = bytes[..at].to_vec();
+            out.extend_from_slice(array_wire::AROUND);
+            out.extend_from_slice(&(count as u32).to_le_bytes());
+            for text in texts {
+                out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                out.extend_from_slice(text.as_bytes());
+            }
+            out
+        };
+        assert_eq!(with(4, &texts), bytes);
+        let refused = |bytes: &[u8]| array_wire::Array::decode(bytes).is_none();
+        assert!(
+            refused(&with(3, &texts[..3])) && refused(&with(5, &[&texts[..], &["x"]].concat()))
+        );
+        assert!(refused(&with(4, &texts[..3])) && refused(&with(3, &texts)));
+        assert!(refused(&with(4, &[texts[0], "", texts[2], texts[3]])));
+        assert!(refused(&[bytes, &bytes[at..]].concat()));
+        // It follows the fields.
+        let fields = bytes
+            .windows(4)
+            .rposition(|w| w == array_wire::FIELDS)
+            .unwrap();
+        assert!(fields < at);
+        let swapped = [&bytes[..fields], &bytes[at..], &bytes[fields..at]].concat();
+        assert!(refused(&swapped));
+        assert!((at..bytes.len()).all(|end| end == at || refused(&bytes[..end])));
+    });
+    // One value has no list of fields.
+    check("main(a) : Vec Int n → (Int,) ← (sum a,)\n", &|bytes| {
+        let program = array_wire::Array::decode(bytes).unwrap();
+        assert_eq!(program.fields, [("result.0", 1)]);
+        assert_eq!(program.around, Some(vec!["⟨result: (", ",)⟩"]));
+    });
+    check("main(a) : Vec Int n → Int ← sum a\n", &|bytes| {
+        assert_eq!(array_wire::Array::decode(bytes).unwrap().around, None);
+    });
+}
+
 #[test]
 fn fused_regions_keep_published_fields_materialized() {
     let dir = tempfile::tempdir().unwrap();

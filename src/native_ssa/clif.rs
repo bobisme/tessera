@@ -690,6 +690,13 @@ impl<'a, 'b> Lowering<'a, 'b> {
             }
             Op::I64ToF64(value) => self.builder.ins().fcvt_from_sint(F64, scalar(value)),
             Op::I64ToF32(value) => self.builder.ins().fcvt_from_sint(F32, scalar(value)),
+            Op::F32ToF64(value) => self.builder.ins().fpromote(F64, scalar(value)),
+            Op::CheckedF64ToF32(value) => {
+                let raw = self.builder.ins().fdemote(F32, scalar(value));
+                let failed = nonfinite(&mut self.builder, raw);
+                flag = Some(failed);
+                unless(&mut self.builder, failed, raw)
+            }
             Op::WrapAdd(lhs, rhs) => self.builder.ins().iadd(scalar(lhs), scalar(rhs)),
             Op::WrapSub(lhs, rhs) => self.builder.ins().isub(scalar(lhs), scalar(rhs)),
             Op::WrapMul(lhs, rhs) => self.builder.ins().imul(scalar(lhs), scalar(rhs)),

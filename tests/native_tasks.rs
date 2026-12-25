@@ -18,6 +18,9 @@ use tessera::random::{Distribution, Key, Label};
 
 #[path = "support/clean_cpu.rs"]
 mod clean_cpu;
+#[cfg(feature = "native-cranelift")]
+#[path = "support/packaged.rs"]
+mod packaged;
 
 fn build(source: &Path, binary: &Path) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -655,7 +658,27 @@ fn a_release_replies_after_the_deadline_of_its_group() {
 fn a_server_replies_before_it_stops() {
     let deploy = tempfile::tempdir().unwrap();
     let binary = deploy.path().join("serve");
-    build(Path::new("tests/fixtures/network/task-serve.tes"), &binary);
+    build(Path::new(SERVER), &binary);
+    replies_before_it_stops(&binary);
+}
+
+#[cfg(feature = "native-cranelift")]
+#[test]
+fn a_packaged_server_replies_before_it_stops() {
+    let packaged = packaged::Packaged::new();
+    let mut program = packaged.program("serve", &fs::read_to_string(SERVER).unwrap());
+    program.effects = true;
+    for backend in packaged::backends() {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        replies_before_it_stops(&binary);
+    }
+}
+
+const SERVER: &str = "tests/fixtures/network/task-serve.tes";
+
+fn replies_before_it_stops(binary: &Path) {
+    let deploy = tempfile::tempdir().unwrap();
     let stop = |child: &WorkerChild| {
         let pid = child.0.as_ref().unwrap().id().try_into().unwrap();
         assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
@@ -668,7 +691,7 @@ fn a_server_replies_before_it_stops() {
     };
 
     let listen = endpoint();
-    let (child, mut stdout) = network_program(&binary, listen);
+    let (child, mut stdout) = network_program(binary, listen);
     wait_for(&mut stdout, "accept");
     let post = "POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\nhi";
     let client = std::thread::spawn(move || String::from_utf8(request(listen, post)).unwrap());
@@ -689,7 +712,7 @@ fn a_server_replies_before_it_stops() {
     assert!(output.status.success(), "{output:?}");
     let listen = endpoint();
     let (child, stdout) =
-        start_network_program(deployed(&binary).env("LD_PRELOAD", &library), listen);
+        start_network_program(deployed(binary).env("LD_PRELOAD", &library), listen);
     let reply = String::from_utf8(request(listen, post)).unwrap();
     assert!(reply.ends_with("\r\n\r\nhi"), "{reply}");
     end(
@@ -698,7 +721,7 @@ fn a_server_replies_before_it_stops() {
         "accept\nwork\nreplied true\nstopped\n⟨result: Ok(1)⟩\n",
     );
 
-    let (child, mut stdout) = network_program(&binary, endpoint());
+    let (child, mut stdout) = network_program(binary, endpoint());
     wait_for(&mut stdout, "accept");
     std::thread::sleep(Duration::from_millis(50)); // Now it waits.
     let start = Instant::now();

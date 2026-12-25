@@ -376,6 +376,10 @@ fn evaluate(
         Op::I64ToF32(value) => {
             Results::One(Constant::F32((integer(get(*value)) as f32).to_bits()).into())
         }
+        Op::F32ToF64(value) => {
+            Results::One(Constant::F64(f64::from(single(get(*value))).to_bits()).into())
+        }
+        Op::CheckedF64ToF32(value) => checked_single(real(get(*value)) as f32),
         Op::WrapAdd(lhs, rhs) => {
             Results::One(Constant::I64(integer(get(*lhs)).wrapping_add(integer(get(*rhs)))).into())
         }
@@ -428,11 +432,21 @@ fn real(value: Value) -> f64 {
     f64::from_bits(bits)
 }
 
+fn single(value: Value) -> f32 {
+    let Value::Scalar(Constant::F32(bits)) = value else {
+        unreachable!("verified binary32 operand")
+    };
+    f32::from_bits(bits)
+}
+
 fn checked_float(value: Value, single: fn(f32) -> f32, double: fn(f64) -> f64) -> Results {
     let Value::Scalar(Constant::F32(bits)) = value else {
         return checked_real(double(real(value)));
     };
-    let result = single(f32::from_bits(bits));
+    checked_single(single(f32::from_bits(bits)))
+}
+
+fn checked_single(result: f32) -> Results {
     let failed = !result.is_finite();
     let result = if failed { 0.0 } else { result };
     Results::Checked(Constant::F32(result.to_bits()).into(), failed)

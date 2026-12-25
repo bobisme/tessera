@@ -33,9 +33,9 @@ pub(super) struct Hooks {
     pub(super) finish_group: fn(Runtime, u64, usize) -> (Vec<Report>, bool),
     pub(super) resumed: fn(Runtime) -> Result<(), Stop>,
     pub(super) outcome: fn(Runtime, u64) -> [u64; 4],
-    pub(super) interruptible: fn(&Tasks) -> bool,
+    pub(super) stopped: fn(&Tasks) -> bool,
     pub(super) see_stop: fn(Runtime),
-    pub(super) begin_wait: fn(Runtime),
+    pub(super) begin_wait: fn(Runtime, bool),
 }
 
 static HOOKS: AtomicPtr<Hooks> = AtomicPtr::new(ptr::null_mut());
@@ -61,7 +61,7 @@ pub(crate) fn install() {
         finish_group: Runtime::finish_group,
         resumed: Runtime::resumed,
         outcome: Runtime::ended_body,
-        interruptible: Tasks::interruptible,
+        stopped: Tasks::stopped,
         see_stop: Runtime::look_for_stop,
         begin_wait: Runtime::choose_interrupt,
     };
@@ -70,6 +70,12 @@ pub(crate) fn install() {
 }
 
 impl Tasks {
+    /// Whether the stop that a wait has seen ends the current operation.
+    fn stopped(&self) -> bool {
+        self.all_cancelled && self.interruptible()
+            || self.loops().is_some_and(|loops| (loops.ended)(self))
+    }
+
     /// Whether cancelling the whole program stops the current operation.
     fn interruptible(&self) -> bool {
         self.actor.kept.shield.is_none()
@@ -80,26 +86,28 @@ impl Tasks {
     /// Ignore cancellation from outside, and deadlines around the task. Scopes
     /// that it opens from now on still cancel their own children.
     fn raise_shield(&mut self) -> Shield {
-        let previous = self.actor.kept.shield.replace(self.next_scope);
+        let previous = self.actor.kept.shield.replace(Since::new(self.next_scope));
         self.actor.kept.releases += 1;
         let budget = self.budget.take();
         if previous.is_none() {
             self.actor.suspended = budget;
         }
-        Shield(previous)
+        Shield(previous, self.actor.kept.intake.take())
     }
 
-    fn lower_shield(&mut self, Shield(previous): Shield) {
+    fn lower_shield(&mut self, Shield(previous, intake): Shield) {
         self.actor.kept.shield = previous;
+        self.actor.kept.intake = intake;
         self.actor.kept.releases -= 1;
         if previous.is_none() {
             self.budget = self.actor.suspended.take();
         }
         // Tasks that the release started and did not join are ordinary now.
         if let Some(id) = self.owned() {
-            let protects = previous.is_some_and(|first| id < first);
-            let releases = self.actor.kept.releases;
-            self.scope(id).end_release(releases, protects, None);
+            let protects = previous.is_some_and(|since| since.is_older(id));
+            let releases = self.actor.kept.releases as usize;
+            let intake = intake.map(Intake::get);
+            self.scope(id).end_release(releases, protects, intake);
         }
     }
 
@@ -108,7 +116,11 @@ impl Tasks {
     /// can also run a scope that its task does not own.
     fn has_older(&self, scope: u64) -> bool {
         self.owned() == Some(scope)
-            && self.actor.kept.shield.is_some_and(|first| scope < first)
+            && self
+                .actor
+                .kept
+                .shield
+                .is_some_and(|since| since.is_older(scope))
             && self.scopes[&scope].has_older()
     }
 
@@ -168,17 +180,25 @@ impl Tasks {
 }
 
 impl Runtime {
-    /// Look for a signal that cancels the program.
+    /// Look for a signal that cancels the program or ends its loops.
     fn look_for_stop(self) {
         let stop = stop::interrupt_waits(stop_request::Interrupt::Never);
-        if matches!(stop, stop_request::Stop::Cancelled(_)) {
-            self.with(|tasks| tasks.stopped = true);
-        }
+        self.with(|tasks| {
+            tasks.all_cancelled |= matches!(stop, stop_request::Stop::Cancelled(_));
+            tasks.stopped |= tasks.all_cancelled;
+            if let Some(loops) = tasks.loops() {
+                (loops.see_stop)(tasks, stop);
+            }
+        });
     }
 
     /// Say which signals end the wait that comes next.
-    fn choose_interrupt(self) {
-        let interrupt = if self.with(|tasks| tasks.interruptible()) {
+    fn choose_interrupt(self, shared: bool) {
+        let loops = self.with(|tasks| tasks.loops());
+        let requested = |loops: &loops::Loops| self.with(|tasks| (loops.interrupt)(tasks, shared));
+        let interrupt = if loops.is_some_and(requested) {
+            stop_request::Interrupt::Requested
+        } else if self.with(|tasks| tasks.interruptible()) {
             stop_request::Interrupt::Cancelled
         } else {
             stop_request::Interrupt::Never
@@ -190,7 +210,8 @@ impl Runtime {
     ///
     /// If the owner of `root` is releasing something, then a cancellation from
     /// outside does not end the wait. It does reach the children that are older
-    /// than the release, even while they are parked.
+    /// than the release, even while they are parked. If the owner runs an intake
+    /// in the release, a request to stop still ends that.
     fn admit_releasing(
         self,
         root: u64,
@@ -201,11 +222,20 @@ impl Runtime {
         if !self.with(|tasks| tasks.has_older(root)) {
             return self.admit_due(root, idle, until, site).map(|()| false);
         }
-        let shield = self.with(|tasks| tasks.actor.kept.shield.take());
+        let (shield, goes_on) = self.with(|tasks| {
+            let kept = &mut tasks.actor.kept;
+            let goes_on = kept.goes_on;
+            kept.goes_on |= kept.intake.is_none();
+            (kept.shield.take(), goes_on)
+        });
         let result = self.admit_due(root, idle, until, site);
         let cancelled = self.with(|tasks| {
+            // The end of an intake alone is no cancellation.
+            let intake = tasks.actor.kept.intake.take();
             let cancelled = tasks.running_cancelled();
+            tasks.actor.kept.intake = intake;
             tasks.actor.kept.shield = shield;
+            tasks.actor.kept.goes_on = goes_on;
             cancelled
         });
         if !matches!(result, Err(Stop::Cancelled)) || !cancelled {
@@ -218,13 +248,15 @@ impl Runtime {
             }
         });
         self.settle_cancelled();
-        self.notice_stop().map(|()| true)
+        self.with(|tasks| tasks.check_running()).map(|()| true)
     }
 
     /// See [`Runtime::finish_children`]. Cancelled children may still have to
-    /// release what they hold.
+    /// release what they hold. A request to stop does not end this wait, because
+    /// the owner may have an item. It does cancel the children of an intake.
     fn finish_releasing(self, id: u64, site: usize) -> (Vec<Report>, bool) {
         let mut shield = None;
+        let goes_on = self.goes_on(true);
         // A cancelled child may wait for a group. Close that group before the
         // next turn, which would run its tasks.
         let mut failures = self.drain(id);
@@ -258,6 +290,7 @@ impl Runtime {
             });
             failures.extend(self.drain(id));
         }
+        self.with(|tasks| tasks.actor.kept.goes_on = goes_on);
         let cancelled = shield.is_some();
         if let Some(shield) = shield {
             self.with(|tasks| tasks.lower_shield(shield));
@@ -279,8 +312,10 @@ impl Runtime {
             if self.with(|tasks| tasks.groups[&id].owner.is_some()) {
                 self.drain_into(id);
                 if self.with(|tasks| tasks.scope(id).unfinished()) {
+                    let goes_on = self.goes_on(true);
                     // Only a task that waits for a channel can be stuck.
                     self.suspend(Park::Group(id)).ok();
+                    self.with(|tasks| tasks.actor.kept.goes_on = goes_on);
                     cancelled |= self.with(|tasks| tasks.cancelled());
                 }
                 continue;

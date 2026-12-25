@@ -102,21 +102,56 @@ pub(crate) fn render_outputs(
     format!("⟨{}⟩", parts.join(", "))
 }
 
-/// The `(name, leaf)` pairs that `render_outputs` prints when every printed
-/// field is a leaf, in the same order. `None` for nested or tuple results.
-pub(crate) fn flat_outputs<T: Clone>(
-    fields: &[(String, T)],
-    layout: Option<&Layout<T>>,
-) -> Option<Vec<(String, T)>> {
-    match layout {
-        Some(Layout::Record(fields)) => fields
-            .iter()
-            .map(|(name, field)| Some((name.clone(), field.leaf()?.clone())))
-            .collect(),
-        Some(Layout::Leaf(value)) => Some(vec![("result".into(), value.clone())]),
-        Some(Layout::Tuple(_)) => None,
-        None => Some(fields.to_vec()),
+/// What `render_outputs` prints, for a launcher that has only the values.
+pub(crate) struct Printed {
+    /// The values in the order in which they are printed. The name of a nested
+    /// one is its path, such as `stats.total` or `result.0`.
+    pub(crate) values: Vec<(String, usize)>,
+    /// The text before each value and after the last one, if the result is
+    /// more than a record of values.
+    pub(crate) around: Option<Vec<String>>,
+}
+
+pub(crate) fn printed(fields: &[(String, usize)], layout: Option<&Layout<usize>>) -> Printed {
+    fn walk(name: String, layout: &Layout<usize>, values: &mut Vec<(String, usize)>) {
+        match layout {
+            Layout::Leaf(value) => values.push((name, *value)),
+            Layout::Record(fields) => {
+                for (key, field) in fields {
+                    walk(format!("{name}.{key}"), field, values);
+                }
+            }
+            Layout::Tuple(items) => {
+                for (at, item) in items.iter().enumerate() {
+                    walk(format!("{name}.{at}"), item, values);
+                }
+            }
+        }
     }
+    let mut values = Vec::new();
+    let flat = match layout {
+        Some(Layout::Record(fields)) => {
+            for (name, field) in fields {
+                walk(name.clone(), field, &mut values);
+            }
+            fields.iter().all(|(_, field)| field.leaf().is_some())
+        }
+        Some(layout) => {
+            walk("result".into(), layout, &mut values);
+            layout.leaf().is_some()
+        }
+        None => {
+            values = fields.to_vec();
+            true
+        }
+    };
+    // No name can contain it.
+    const VALUE: char = '\u{1f}';
+    let around = (!flat).then(|| {
+        let text = render_outputs(fields, layout, |_| VALUE.into());
+        text.split(VALUE).map(String::from).collect()
+    });
+    Printed { values, around }
 }
 
 pub(crate) fn tuple(values: impl Iterator<Item = String>) -> String {

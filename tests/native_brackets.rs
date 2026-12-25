@@ -491,7 +491,7 @@ main(n) : Int → Int ← fold((s, i) ↦ s + task.scope(once(i)), 0, seq.range(
         let mut command = Command::new("sh");
         command.args([
             "-c",
-            "ulimit -v 200000 && exec timeout 120 \"$0\" --stdout --timer",
+            "ulimit -v 200000 && exec timeout -k 5 120 \"$0\" --stdout --timer",
         ]);
         let output = call(command.arg(&binary), "20000");
         assert!(output.status.success(), "{backend}: {output:?}");
@@ -539,7 +539,7 @@ ssize_t write(int file, const void *bytes, size_t n) {
 #[test]
 fn a_refused_allocation_does_not_lose_a_release() {
     let packaged = Packaged::new();
-    let library = preload(&packaged, "refuse", REFUSE);
+    let library = packaged.preload("refuse", REFUSE);
     let body = r#"
 held(n, xs) ←
   _ ← print("body")
@@ -617,7 +617,7 @@ ssize_t write(int file, const void *bytes, size_t n) {
 #[test]
 fn an_overflow_is_reported_on_top_of_a_signal_handler() {
     let packaged = Packaged::new();
-    let library = preload(&packaged, "overflow", OVERFLOW);
+    let library = packaged.preload("overflow", OVERFLOW);
     let body = r#"
 work(name) : String → Int ←
   _ ← print("works")
@@ -641,18 +641,4 @@ main(n) : Int → Int ← task.both(held, unit ↦ n, RIGHTS).0
         let message = "this task used all of its 1 MiB stack\n";
         assert_eq!(text(&output.stderr), message, "{backend}");
     }
-}
-
-fn preload(packaged: &Packaged, name: &str, code: &str) -> std::path::PathBuf {
-    let root = packaged.dir.path();
-    let (source, library) = (
-        root.join(format!("{name}.c")),
-        root.join(format!("{name}.so")),
-    );
-    std::fs::write(&source, code).unwrap();
-    let mut cc = Command::new("cc");
-    cc.args(["-O1", "-w", "-shared", "-fPIC", "-o"]);
-    let compiled = call(cc.arg(&library).arg(&source), "");
-    assert!(compiled.status.success(), "{compiled:?}");
-    library
 }

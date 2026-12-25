@@ -82,6 +82,9 @@ enum Operation<'a> {
     Alias,
     I64ToF64,
     I64ToF32,
+    F32ToF64,
+    /// The nearest F32, or a failure beyond the largest one.
+    F64ToF32,
     /// An exact Int, or a failure.
     FloatToI64,
     Sqrt,
@@ -1570,8 +1573,10 @@ impl Plan {
             ScalarOp::Unary(Unary::Not) => Operation::Not,
             ScalarOp::Unary(Unary::ToReal) if source.whole() => Operation::I64ToF64,
             ScalarOp::Unary(Unary::ToReal) if *source == Kind::Real => Operation::Alias,
+            ScalarOp::Unary(Unary::ToReal) if *source == Kind::F32 => Operation::F32ToF64,
             ScalarOp::Unary(Unary::ToF32) if source.whole() => Operation::I64ToF32,
             ScalarOp::Unary(Unary::ToF32) if *source == Kind::F32 => Operation::Alias,
+            ScalarOp::Unary(Unary::ToF32) if *source == Kind::Real => Operation::F64ToF32,
             ScalarOp::Unary(Unary::ToInt | Unary::ToI64) if source.whole() => Operation::Alias,
             ScalarOp::Host(HostOp::Time(op), args) if aggregates => {
                 let second = Nanoseconds::Slot(args[0].unwrap_or_default());
@@ -1722,6 +1727,7 @@ impl Operation<'_> {
         match *self {
             Self::Negate(Type::I64, beyond) => (Some(beyond.says("integer overflow")), None),
             Self::Nanoseconds(..) => (Some(TIME_OVERFLOW), None),
+            Self::F64ToF32 => (Some("non-finite F32 value"), None),
             Self::FloatToI64 => (Some(super::runtime::NOT_INTEGRAL), None),
             Self::Sqrt => (Some(super::runtime::NEGATIVE_ROOT), None),
             Self::Contract { postcondition, .. } => (

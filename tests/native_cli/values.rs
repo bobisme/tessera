@@ -122,15 +122,7 @@ fn matrix() -> Vec<(String, String, Vec<String>)> {
                         "c.setInsert(k, t)"
                     },
                 )
-                // Slices of Int pairs are refused.
-                .replace(
-                    "{cut}",
-                    if item == "(Int, Int)" {
-                        "x"
-                    } else {
-                        "slice(k, length(x), x)"
-                    },
-                )
+                .replace("{cut}", "slice(k, length(x), x)")
                 .replace("{from}", from)
                 .replace("{items}", entries)
                 .replace("{update}", update)

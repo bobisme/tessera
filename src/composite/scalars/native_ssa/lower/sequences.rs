@@ -62,6 +62,7 @@ impl Lowering<'_> {
                 Ok(self.collection_owners[output].1)
             }
             Operation::Slice {
+                cell,
                 range,
                 bounds,
                 allocation,
@@ -72,7 +73,7 @@ impl Lowering<'_> {
                 self.slice(
                     builder,
                     block,
-                    source_slot,
+                    (source_slot, cell),
                     range,
                     bounds,
                     allocation,
@@ -81,6 +82,7 @@ impl Lowering<'_> {
                 )
             }
             Operation::Filter {
+                cell,
                 mask,
                 mismatch,
                 allocation,
@@ -90,7 +92,7 @@ impl Lowering<'_> {
                 self.filter(
                     builder,
                     block,
-                    source_slot,
+                    (source_slot, cell),
                     mask,
                     mismatch,
                     allocation,
@@ -620,7 +622,7 @@ impl Lowering<'_> {
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
-        source: usize,
+        (source, cell): (usize, Cell),
         [start, end]: [ValueId; 2],
         bounds: SiteId,
         (allocate, refused): (FunctionId, SiteId),
@@ -637,7 +639,7 @@ impl Lowering<'_> {
             )?;
             guard_with_lane(builder, block, negative, bounds, Some(endpoint), metadata)?;
         }
-        let len = one(builder, *block, Op::Len(self.value(source)), metadata)?;
+        let len = self.item_count(builder, *block, source, cell, metadata)?;
         for (lhs, rhs) in [(end, start), (len, end)] {
             let outside = one(
                 builder,
@@ -648,7 +650,14 @@ impl Lowering<'_> {
             guard_pair(builder, block, outside, bounds, [start, end], metadata)?;
         }
         // Both endpoints are nonnegative and ordered.
-        let count = one(builder, *block, Op::WrapSub(end, start), metadata)?;
+        let mut count = one(builder, *block, Op::WrapSub(end, start), metadata)?;
+        let mut start = start;
+        if cell == Cell::Pair {
+            // The span holds twice as many words as items, so neither wraps.
+            for items in [&mut start, &mut count] {
+                *items = one(builder, *block, Op::WrapAdd(*items, *items), metadata)?;
+            }
+        }
         let allocation = (allocate, refused);
         self.copy_range(
             builder, block, source, start, count, allocation, invalid, metadata,
@@ -695,7 +704,7 @@ impl Lowering<'_> {
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
-        source: usize,
+        (source, cell): (usize, Cell),
         mask: usize,
         mismatch: SiteId,
         (allocate, refused): (FunctionId, SiteId),
@@ -704,7 +713,7 @@ impl Lowering<'_> {
     ) -> Result<ValueId, Error> {
         let lengths = [
             one(builder, *block, Op::Len(self.value(mask)), metadata)?,
-            one(builder, *block, Op::Len(self.value(source)), metadata)?,
+            self.item_count(builder, *block, source, cell, metadata)?,
         ];
         let differ = one(
             builder,
@@ -732,7 +741,8 @@ impl Lowering<'_> {
                 )?])
             },
         )?[0];
-        let output = self.allocate(builder, block, allocate, refused, kept, metadata)?;
+        let storage = (cell, allocate, refused);
+        let output = self.allocate_items(builder, block, storage, kept, metadata)?;
         self.counted_loop(
             builder,
             block,
@@ -757,11 +767,18 @@ impl Lowering<'_> {
                     metadata.clone(),
                 )?;
                 let input = this.value(source);
-                in_bounds(builder, &mut copy, input, lane, invalid, metadata)?;
-                let value = one(builder, copy, Op::Load(input, lane), metadata)?;
-                this.store(
-                    builder, &mut copy, output, state[0], value, invalid, metadata,
-                )?;
+                let (from, to) = if cell == Cell::Pair {
+                    let from = pair_offsets(builder, copy, lane, metadata)?;
+                    let to = pair_offsets(builder, copy, state[0], metadata)?;
+                    (from.to_vec(), to.to_vec())
+                } else {
+                    (vec![lane], vec![state[0]])
+                };
+                for (from, to) in from.into_iter().zip(to) {
+                    in_bounds(builder, &mut copy, input, from, invalid, metadata)?;
+                    let word = one(builder, copy, Op::Load(input, from), metadata)?;
+                    this.store(builder, &mut copy, output, to, word, invalid, metadata)?;
+                }
                 let unit = constant(builder, copy, 1, metadata)?;
                 let at = one(builder, copy, Op::WrapAdd(state[0], unit), metadata)?;
                 builder.terminate(

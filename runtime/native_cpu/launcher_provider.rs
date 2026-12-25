@@ -1418,7 +1418,7 @@ unsafe fn sleep_stopped(state: *mut Invocation, index: usize, begins: bool) -> O
         return Some(unsafe { (*state).stop(index, stop) });
     }
     if begins {
-        runtime.begin_wait();
+        runtime.begin_wait(false);
     }
     None
 }

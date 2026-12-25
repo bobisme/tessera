@@ -1,10 +1,13 @@
 //! `task.serve` and `clock.every` end when the program is asked to stop. All
-//! times are in nanoseconds on an exact clock, in `tessera run` and in a stock
-//! build. `signals.rs` sends real signals.
+//! times are in nanoseconds on an exact clock, in `tessera run`, in a stock build
+//! and in packaged ones. `signals.rs` sends real signals.
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
 #[path = "support/engines.rs"]
 mod engines;
+#[cfg(feature = "native-cranelift")]
+#[path = "support/same_clock.rs"]
+mod same_clock;
 
 use engines::{Engines, Outcome, STOPPED};
 use tessera::modules::{OrderedPlan, Project};
@@ -53,7 +56,69 @@ const RIGHTS: &str = r#"["io.stdout", "time.timer", "time.monotonic", "time.wall
 /// that SIGTERM ends it.
 struct Cases<'a> {
     engines: Engines,
+    #[cfg(feature = "native-cranelift")]
+    native: Native,
     names: Vec<&'a str>,
+}
+
+/// The packaged builds of a program.
+#[cfg(feature = "native-cranelift")]
+struct Native {
+    program: same_clock::Shipped,
+    /// The same with times that several signals need; see [`same_clock::SLOW`].
+    slow: std::cell::OnceCell<same_clock::Shipped>,
+    source: String,
+    packaged: same_clock::packaged::Packaged,
+}
+
+#[cfg(feature = "native-cranelift")]
+impl Native {
+    fn build(source: String) -> Self {
+        let packaged = same_clock::packaged::Packaged::new();
+        Self {
+            program: same_clock::Shipped::native(&packaged, "serve", &source),
+            slow: Default::default(),
+            source,
+            packaged,
+        }
+    }
+
+    fn run_until(&self, input: &str, signals: &[i64]) -> Vec<(&'static str, Outcome)> {
+        let program = if signals.len() < 2 {
+            &self.program
+        } else {
+            self.slow.get_or_init(|| {
+                let source = same_clock::slowly(&self.source);
+                let mut slow = same_clock::Shipped::native(&self.packaged, "slow", &source);
+                slow.unit = same_clock::SLOW;
+                slow
+            })
+        };
+        let runs = program.runs(input, signals).into_iter();
+        runs.map(|(backend, seen)| (backend, seen.outcome()))
+            .collect()
+    }
+}
+
+#[cfg(feature = "native-cranelift")]
+impl same_clock::Seen {
+    fn outcome(self) -> Outcome {
+        let mut stdout = self.stdout;
+        let result = if self.ok {
+            // The result is the last line that the program prints.
+            let start = stdout.trim_end().rfind('\n').map_or(0, |end| end + 1);
+            Ok(stdout.split_off(start).trim_end().to_owned())
+        } else if self.stopped {
+            Err(STOPPED.into())
+        } else {
+            Err(engines::without_lines(&self.stderr))
+        };
+        Outcome {
+            stdout,
+            result,
+            printed: Vec::new(),
+        }
+    }
 }
 
 impl<'a> Cases<'a> {
@@ -64,26 +129,36 @@ impl<'a> Cases<'a> {
         }
         source += "  print(\"no such case\")\n\nmain(case) : Int → Int ←\n";
         source += "  _ ← run(case)\n  _ ← print(\"end\")\n  0\n";
+        let source = source.replace("RIGHTS", RIGHTS);
         Self {
-            engines: Engines::build(&source.replace("RIGHTS", RIGHTS)),
+            engines: Engines::build(&source),
+            #[cfg(feature = "native-cranelift")]
+            native: Native::build(source),
             names: cases.iter().map(|(name, _)| *name).collect(),
         }
     }
 
-    /// What `tessera run` and a stock build do.
-    fn outputs(&self, plan: &OrderedPlan<'_>, case: usize, signals: &[i64]) -> [Outcome; 2] {
+    /// What `tessera run`, a stock build and the packaged ones do.
+    fn outputs(
+        &self,
+        plan: &OrderedPlan<'_>,
+        case: usize,
+        signals: &[i64],
+    ) -> (Outcome, Vec<(&'static str, Outcome)>) {
         let input = case.to_string();
-        [
-            Engines::run_until(plan, &input, signals),
-            self.engines.stock_until(&input, signals),
-        ]
+        let run = Engines::run_until(plan, &input, signals);
+        #[allow(unused_mut)] // It is alone without the packaged builds.
+        let mut builds = vec![("stock", self.engines.stock_until(&input, signals))];
+        #[cfg(feature = "native-cranelift")]
+        builds.extend(self.native.run_until(&input, signals));
+        (run, builds)
     }
 
     #[track_caller]
     fn check(&self, name: &str, signals: &[i64], expected: &str) {
         let case = self.names.iter().position(|case| *case == name).unwrap();
-        let [run, stock] = self.outputs(&self.engines.plan(), case, signals);
-        for (engine, outcome) in [("run", run), ("stock", stock)] {
+        let (run, builds) = self.outputs(&self.engines.plan(), case, signals);
+        for (engine, outcome) in std::iter::once(("run", run)).chain(builds) {
             let mut text = outcome.stdout.trim_end().replace('\n', " / ");
             match outcome.result {
                 Err(failure) if failure == STOPPED => text += " !",
@@ -887,10 +962,12 @@ takes(body, link, unit) ←
     for (index, body) in bodies.iter().enumerate() {
         // Something happens every 5 ns, and also after 18.
         for stop in [0, 5, 10, 11, 15, 16, 18, 19, 20, 25, 30, 35, 40] {
-            let [run, stock] = cases.outputs(&plan, index, &[stop]);
+            let (run, builds) = cases.outputs(&plan, index, &[stop]);
             let program = format!("{body}, stop at {stop}");
-            assert_eq!(run.stdout, stock.stdout, "{program}");
-            assert_eq!(run.result, stock.result, "{program}");
+            for (engine, build) in builds {
+                assert_eq!(run.stdout, build.stdout, "{engine}: {program}");
+                assert_eq!(run.result, build.result, "{engine}: {program}");
+            }
             let count = |text| run.stdout.matches(text).count();
             assert_eq!(
                 count("has it"),
@@ -1092,6 +1169,49 @@ serving(unit) ←
     cases.check("ticket", &[], "joined true / a requested / end");
 }
 
+/// Each item is the ticket of a task that `next` started. `work` waits, starts
+/// others in the same scope, and joins it only then. After 300 rounds the scope
+/// has forgotten many tasks, but never one that the loop still asks for. A stop
+/// comes at each part of a round.
+#[test]
+fn a_ticket_outlives_the_tasks_that_a_scope_forgets() {
+    let cases = Cases::new(
+        r#"
+answer(unit) : Unit → Int ←
+  _ ← rest(1)
+  7
+quick(unit) : Unit → Unit ← ()
+unread(unit) ←
+  _ ← task.spawn(quick, [])
+  ()
+starts(unit) ←
+  _ ← unread(())
+  ticket ← task.spawn(answer, RIGHTS)
+  _ ← rest(2)
+  _ ← unread(())
+  ticket
+joins(ticket) ←
+  _ ← task.yield()
+  _ ← unread(())
+  _ ← unread(())
+  _ ← rest(1)
+  _ ← unread(())
+  value ← task.join(ticket)
+  if value = Some(7) then () else print("lost")
+serving(unit) ← task.serve(starts, joins, bye("a"))
+held(name) : String → Unit ← task.scope(serving)
+"#,
+        &[
+            ("scope", "task.scope(serving)"),
+            ("bracket", r#"hold("t", held)"#),
+        ],
+    );
+    for stop in [0, 1, 2, 3, 4, 5, 900, 901, 902, 903] {
+        cases.check("scope", &[stop], "a terminated / end");
+    }
+    cases.check("bracket", &[901], "a terminated / t ok / end");
+}
+
 #[test]
 fn other_ends_of_a_loop() {
     let cases = Cases::new(
@@ -1113,6 +1233,12 @@ cancels(unit) ←
   _ ← task.cancel(t)
   print("cancelled")
 
+# The program goes on without the loop, so a signal ends it at once.
+outlived(unit) : Unit → Unit ← task.scope(outlives)
+outlives(unit) ←
+  _ ← cancels(())
+  rest(20)
+
 # A release is not cancelled, but its loop ends.
 endsWith(name, outcome) ← loop(name, 10, 5, ())
 inRelease(unit) : Unit → Int ← task.bracket("r", waits, endsWith)
@@ -1127,6 +1253,7 @@ released(unit) : Unit → Unit ←
             ("asks", "asking(())"),
             ("asks beside another loop", "besideAsking(())"),
             ("is cancelled", "cancelled(())"),
+            ("is outlived", "outlived(())"),
             ("in a release", "released(())"),
         ],
     );
@@ -1139,6 +1266,8 @@ released(unit) : Unit → Unit ←
         "a begins 10 / a ends 10 / a requested / b requested / end",
     );
     cases.check("is cancelled", &[], "t begins 10 / cancelled / end");
+    cases.check("is outlived", &[], "t begins 10 / cancelled / end");
+    cases.check("is outlived", &[20], "t begins 10 / cancelled !");
     cases.check(
         "in a release",
         &[15],
@@ -1220,6 +1349,12 @@ hasOne(unit) : Unit → Int ←
   _ ← task.spawn(u ↦ task.bracket("late", one, undone), RIGHTS)
   task.bracket("r", one, asksAndRests)
 one(name) : String → Int ← 1
+# The same if the first thing that the task would do is no wait.
+silent(unit) : Unit → Unit ← task.scope(startsSilent)
+startsSilent(unit) ← task.serve(hasOneToo, work("a", 5), bye("a"))
+hasOneToo(unit) : Unit → Int ←
+  _ ← task.spawn(u ↦ print("it lives"), RIGHTS)
+  task.bracket("r", one, asksAndRests)
 asksAndRests(name, outcome) ←
   _ ← task.requestStop()
   rest(50)
@@ -1332,6 +1467,7 @@ joins(unit) ←
             ("expiring", "expiring(())"),
             ("unborn", "unborn(())"),
             ("late", "late(())"),
+            ("silent", "silent(())"),
             ("unyielding", "unyielding(())"),
             ("yielding", "yielding(())"),
             ("releasing", "releasing(plain, ())"),
@@ -1352,6 +1488,7 @@ joins(unit) ←
     cases.check("unborn", &[], "a requested / end");
     let late = "a begins 1 / a ends 1 / a requested / end";
     cases.check("late", &[], late);
+    cases.check("silent", &[], late);
     cases.check("unyielding", &[], "a requested / other turn / end");
     cases.check("yielding", &[1], "a terminated / end");
     let released = "released after 20 / outer ok / a begins 1 / a ends 1 / a terminated / end";

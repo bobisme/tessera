@@ -137,7 +137,9 @@ impl Shipped {
         }
         let output = call(&mut command, input);
         // Two programs that never end would look equal. See `limited`.
-        assert_ne!(output.status.code(), Some(124), "no end: {command:?}");
+        let status = output.status;
+        let killed = status.signal() == Some(libc::SIGKILL);
+        assert!(status.code() != Some(124) && !killed, "no end: {command:?}");
         let log = clock.take_log();
         let read = log.contains('m');
         let mut log = log.replace(['m', 'r'], "");
@@ -154,6 +156,15 @@ impl Shipped {
             stdout: text(&output.stdout).to_owned(),
             stderr: text(&output.stderr).to_owned(),
         }
+    }
+
+    /// What each build does if SIGTERM comes at each of these times, in units.
+    pub fn runs(&self, input: &str, signals: &[i64]) -> Vec<(&'static str, Seen)> {
+        let run = |(backend, binary): &(&'static str, PathBuf)| {
+            let seen = self.on(STILL, limited(binary), input, &GRANTS, signals);
+            (*backend, seen)
+        };
+        self.builds.iter().map(run).collect()
     }
 
     /// Compare every build with `tessera run`, and return what that did.

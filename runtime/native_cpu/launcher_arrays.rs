@@ -931,7 +931,7 @@ fn evaluate<T: Cell>(
     })?;
     // Format all fields, in source order, before returning anything for
     // publication; a protocol error publishes none.
-    let mut rendered = String::from("⟨");
+    let mut rendered = String::new();
     for (position, &(name, slot)) in program.fields.iter().enumerate() {
         let result = roots
             .get(*slots.get(slot).ok_or_else(protocol)?)
@@ -945,10 +945,13 @@ fn evaluate<T: Cell>(
         if view_ops::cell_count(shape, program.vector).ok() != Some(cells.len()) {
             return Err(protocol());
         }
-        if position != 0 {
-            rendered.push_str(", ");
+        match &program.around {
+            Some(around) => rendered.push_str(around[position]),
+            None => {
+                let open = if position == 0 { "⟨" } else { ", " };
+                write!(rendered, "{open}{name}: ").unwrap();
+            }
         }
-        write!(rendered, "{name}: ").unwrap();
         match result.kind {
             _ if cells.is_empty() => rendered.push_str("[]"),
             Cells::Element => render(&mut rendered, shape, &mut cells.iter().copied()),
@@ -977,7 +980,9 @@ fn evaluate<T: Cell>(
             }
         }
     }
-    rendered.push_str("⟩\n");
+    let last = program.around.as_ref().and_then(|around| around.last());
+    rendered.push_str(last.unwrap_or(&"⟩"));
+    rendered.push('\n');
     if std::env::var_os("TESSERA_NATIVE_REUSE_STATS").as_deref() == Some("1".as_ref()) {
         if let Some(reason) = refusal {
             eprintln!("native-array-reuse refused={reason:?}");

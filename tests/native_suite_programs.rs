@@ -555,6 +555,16 @@ project(w,x) : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1 ← x @ w
 
 /// Programs from `collections.rs` and `record_rows.rs`.
 const COLLECTIONS: &[Case] = &[
+    // The mask counts pairs, not the words that hold them.
+    (
+        "pair-filter",
+        "f(xs) : Seq (Int, Int) → Seq (Int, Int) ← xs → filter([true, false])\n",
+        &[
+            ("", "[[[1,2],[3,4]]]"),
+            ("", "[[[1,2]]]"),
+            ("", "[[[1,2],[3,4],[5,6],[7,8]]]"),
+        ],
+    ),
     (
         "retained-runes",
         include_str!("fixtures/retained-runes.tes"),
@@ -752,12 +762,12 @@ const ENTRIES: &[(&str, &[Input])] = &[
     ),
 ];
 
-/// `filter` on pairs of Int is bn-2jge.
+/// The operations on bits are bn-yz57o.
 const REFUSED: &[Refusal] = &[(
-    "pair-filter",
-    "f(xs) : Seq (Int, Int) → Seq (Int, Int) ← xs → filter([true, false])\n",
-    ("", "[[[1,2],[3,4]]]"),
-    ("filter", OUTSIDE),
+    "bit-and",
+    "use std.bits (bitAnd)\nf(n) : Int → Int ← bitAnd(n, 5)\n",
+    ("", "6"),
+    ("intAnd", OUTSIDE),
 )];
 const OUTSIDE: &str = "native builds do not support the operation '";
 

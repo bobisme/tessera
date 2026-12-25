@@ -4,6 +4,7 @@
 use super::*;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
+use crate::products::Printed;
 use crate::native_ssa as ssa;
 use crate::native_ssa::launcher::array_wire::{
     Check, Extent, Layout, MAX_FIELDS, ViewAxis, ViewFactor,
@@ -127,6 +128,8 @@ pub(crate) struct NativeArray<'a> {
     result: usize,
     /// Published `(name, slot)` pairs in stock rendering order.
     fields: Vec<(String, usize)>,
+    /// The text around the fields of a nested result.
+    around: Option<Vec<String>>,
     /// Top-level clauses checked by the packaged launcher at the entry
     /// boundary: preconditions after input admission, before any stage,
     /// and promises on published slots before anything is published.
@@ -136,27 +139,21 @@ pub(crate) struct NativeArray<'a> {
     kernels: shared::Kernels<'a>,
 }
 
-/// Stock output fields when every printed field is a whole slot. Nested
-/// products and tuples refuse before any kernel is compiled.
+/// The values that stock output prints, each of them a whole slot.
 fn published_fields(
     outputs: &[(String, usize)],
     layout: Option<&crate::products::Layout<usize>>,
     kind: &str,
-) -> Result<Vec<(String, usize)>, ExecutionFailure> {
-    crate::products::flat_outputs(outputs, layout)
-        .filter(|fields| {
-            (1..=MAX_FIELDS).contains(&fields.len())
-                && fields.iter().all(|(name, _)| !name.is_empty())
-        })
-        .ok_or_else(|| {
-            unsupported(
-                "entry",
-                format!(
-                    "native {kind} require one flat result or a flat named record \
-                     of at most {MAX_FIELDS} array or scalar fields"
-                ),
-            )
-        })
+) -> Result<Printed, ExecutionFailure> {
+    let printed = crate::products::printed(outputs, layout);
+    let named = printed.values.iter().all(|(name, _)| !name.is_empty());
+    if !named || !(1..=MAX_FIELDS).contains(&printed.values.len()) {
+        return Err(unsupported(
+            "entry",
+            format!("the result of a program over {kind} needs 1 to {MAX_FIELDS} arrays or numbers"),
+        ));
+    }
+    Ok(printed)
 }
 
 pub(crate) struct BoundArray<'entry, 'plan> {
@@ -356,8 +353,12 @@ impl<'a> NativeArray<'a> {
         source: Source<'a>,
         linked: Option<&'a Linked>,
         element: ssa::Scalar,
-        fields: Vec<(String, usize)>,
+        printed: Printed,
     ) -> Self {
+        let Printed {
+            values: fields,
+            around,
+        } = printed;
         Self {
             source,
             linked,
@@ -366,6 +367,7 @@ impl<'a> NativeArray<'a> {
             steps: Vec::new(),
             result: fields[0].1,
             fields,
+            around,
             contracts: Vec::new(),
             storage: Contracts::new(),
             kernels: shared::Kernels::default(),

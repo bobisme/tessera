@@ -85,6 +85,13 @@ main(n: Int) → (F64, Int) ←
   (a, task.bracket(n, k ↦ quotient(12, k), (k, outcome) ↦ print(\"released\")))
 ";
 
+const LOOP: &str = "use std.task as task
+main(n: Int) → Int ←
+  _ ← task.requestStop()
+  _ ← task.serve(unit ↦ n, k ↦ (), reason ↦ ())
+  n
+";
+
 pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>) {
     let script = "exec \"$@\" 2>&1";
     for &(name, flag, body, inputs) in PROGRAMS {
@@ -137,16 +144,22 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     let loud = "main(n: Int) → Int ←\n  x ← Err(1)\n  n\n";
     let programs = [("quiet", quiet, "", ""), ("loud", loud, "", missing)];
     bytes::older_package(root, backend, tools, "launcher-warnings-v1", &programs);
-    for (feature, missing) in [
+    for (feature, program, missing) in [
         (
             "launcher-signals-v1",
+            HELD,
             "does not advertise programs that handle signals",
         ),
-        ("task-brackets-v1", "does not advertise task.bracket"),
+        ("task-brackets-v1", HELD, "does not advertise task.bracket"),
+        (
+            "serve-loops-v1",
+            LOOP,
+            "does not advertise task.serve and task.requestStop",
+        ),
     ] {
         let programs = [
             ("quiet", quiet, "", ""),
-            ("held", HELD, "native-effects", missing),
+            ("held", program, "native-effects", missing),
         ];
         bytes::older_package(root, backend, tools, feature, &programs);
     }

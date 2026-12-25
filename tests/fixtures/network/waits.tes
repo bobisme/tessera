@@ -305,9 +305,7 @@ readHeld(notes, connection) ←
   bytes ← task.bracket(connection, readPlain, muchLater)?
   Ok(length(bytes))
 
-# The scenarios that packaged builds support. They have no serve loops yet
-# (bn-3irdr).
-packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
+main(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
   "echo" → task.scope(beside(owner, say, echoOne(endpoint)))
   "send" → task.scope(beside(owner, say, sendOne(endpoint)))
   "reply" → task.scope(beside(owner, say, replyOne(endpoint)))
@@ -328,9 +326,6 @@ packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← matc
   "fetch" → task.scope(fetchAll(endpoint))
   "cut fetch" → task.scope(cutFetch(endpoint))
   "release after fetch" → task.scope(releaseFetch(endpoint))
-  _ → print("unknown scenario")
-
-main(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
   "stop accept" → task.scope(beside(owner, what ↦ stopAt("a connection", what), stopIdle(endpoint)))
   "stop write" → task.scope(beside(owner, what ↦ stopAt("write", what), stopBusy(endpoint)))
-  _ → packaged(scenario, owner, endpoint)
+  _ → print("unknown scenario")

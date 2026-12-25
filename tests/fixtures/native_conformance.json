@@ -211,6 +211,6 @@
     }
   ],
   "unsupported": [
-    {"name": "reachable-nested-record", "source": "unselected(xs) ← frequencies xs\n\nmain(xs) ← ⟨a: ⟨b: xs → take 3⟩⟩\n", "reason": "native vectors require one flat result"}
+    {"name": "reachable-wide-result", "source": "unselected(xs) ← frequencies xs\n\neight(n) ← ((n, n, n, n), (n, n, n, n))\nmain(xs) ←\n  e ← eight(sum xs)\n  (e, e, e, e, e, e, e, e, xs → take 3)\n", "reason": "the result of a program over vectors needs 1 to 64 arrays or numbers"}
   ]
 }

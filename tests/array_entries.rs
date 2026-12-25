@@ -182,6 +182,84 @@ fn sequences_and_shared_extents_match() {
     ]);
 }
 
+/// `toF32` of an F64 rounds to the nearest F32, ties to even, and fails beyond
+/// the largest one. `toF64` of an F32 is exact.
+#[test]
+fn float_conversions_match() {
+    const BEYOND: Result<&str, &str> = Err("non-finite F32 value");
+    verify(&[
+        (
+            "narrow",
+            "main(x) : F64 → F32 ← toF32(x)\n",
+            &[
+                ("[0.1]", Ok("⟨result: 0.1⟩")),
+                ("[-0.0]", Ok("⟨result: -0⟩")),
+                ("[-1e-46]", Ok("⟨result: -0⟩")),
+                ("[16777217]", Ok("⟨result: 16777216⟩")),
+                ("[16777219]", Ok("⟨result: 16777220⟩")),
+                (
+                    "[1.401298464324817e-45]",
+                    Ok("⟨result: 0.000000000000000000000000000000000000000000001⟩"),
+                ),
+                (
+                    "[3.4028235677973362e38]",
+                    Ok("⟨result: 340282350000000000000000000000000000000⟩"),
+                ),
+                ("[3.4028235677973366e38]", BEYOND),
+                ("[-1e39]", BEYOND),
+            ],
+        ),
+        (
+            "widen",
+            "main(x) : F32 → F64 ← toF64(x)\n",
+            &[
+                ("[0.1]", Ok("⟨result: 0.10000000149011612⟩")),
+                ("[-0.0]", Ok("⟨result: -0⟩")),
+            ],
+        ),
+        (
+            "each",
+            "main(xs) : Seq F64 → Seq F32 ← map(x ↦ toF32(x), xs)\n",
+            &[
+                (
+                    "[[0.1,16777217,-1e-50]]",
+                    Ok("⟨result: [0.1, 16777216, -0]⟩"),
+                ),
+                ("[[]]", Ok("⟨result: []⟩")),
+                ("[[1,2,3,4,5,6,7,8,1e39]]", BEYOND),
+            ],
+        ),
+        (
+            // A step that the program does not take cannot fail.
+            "guarded",
+            "main(x, y) : F64 × F32 → F32 ← if x > 1e30 then y else toF32(x * 2) + y\n",
+            &[
+                ("[1e39,2]", Ok("⟨result: 2⟩")),
+                ("[1.5,2]", Ok("⟨result: 5⟩")),
+            ],
+        ),
+        (
+            "narrow-sum",
+            "main(xs) : Vec F64 n → F32 ← toF32(sum(xs))\n",
+            &[("[[0.1,2]]", Ok("⟨result: 2.1⟩")), ("[[1e39,0]]", BEYOND)],
+        ),
+        (
+            "widen-sum",
+            "main(xs) : Vec F32 n → F64 ← toF64(sum(xs))\n",
+            &[("[[0.1,0]]", Ok("⟨result: 0.10000000149011612⟩"))],
+        ),
+        (
+            "folded",
+            "main(xs) : Seq F64 → F32 ← fold((s, x) ↦ s + toF32(x), toF32(0), xs)\n",
+            &[
+                ("[[0.1,0.2,0.3]]", Ok("⟨result: 0.6⟩")),
+                ("[[1,1e39]]", BEYOND),
+                ("[[3e38,3e38]]", BEYOND),
+            ],
+        ),
+    ]);
+}
+
 /// A program that leaves the array evaluators, with items that are converted.
 #[test]
 fn int_and_real_vectors_combine() {
@@ -198,4 +276,118 @@ fn int_and_real_vectors_combine() {
     let large = "[[9007199254740993,-9007199254740995],[1,2]]";
     let found = packaged.compare(&program, &[("", large)]);
     assert!(text(&found[0].stderr).contains("Int 9007199254740993 may lose precision"));
+}
+
+/// Records and tuples inside the result, at any depth and with any value more
+/// than once. The array launcher prints the text around each value.
+#[test]
+fn nested_results_match() {
+    verify(&[
+        (
+            "pair",
+            "main(xs) : Vec Int n → (Int, Int) ← (sum xs, length xs)\n",
+            &[
+                ("[[1,2,3]]", Ok("⟨result: (6, 3)⟩")),
+                ("[[]]", Ok("⟨result: (0, 0)⟩")),
+                ("[[9223372036854775807,1]]", Err("overflow")),
+            ],
+        ),
+        (
+            "one-member",
+            "main(xs) : Vec Int n → (Int,) ← (sum xs,)\n",
+            &[("[[1,2,3]]", Ok("⟨result: (6,)⟩"))],
+        ),
+        (
+            "one-value",
+            "main(xs) : Vec Int n → ⟨a: ⟨b: Int⟩⟩ ← ⟨a: ⟨b: sum xs⟩⟩\n",
+            &[("[[1,2,3]]", Ok("⟨a: ⟨b: 6⟩⟩"))],
+        ),
+        (
+            // The example in TYPES.md.
+            "stats",
+            "type Stats ← ⟨total: Int ∥ count: Int⟩
+main(xs) : Vec Int n → (Stats, Int) ←
+  stats ← ⟨total: sum xs ∥ count: length xs⟩
+  ⟨total: total ∥ count: _⟩ ← stats
+  (_, count) ← (total, stats.count)
+  (stats, count)\n",
+            &[("[[4,5]]", Ok("⟨result: (⟨total: 9 ∥ count: 2⟩, 2)⟩"))],
+        ),
+        (
+            // Fields of the record are separated by a comma, inner ones by a bar.
+            "arrays",
+            "main(xs) : Vec Int n → ⟨a: (Vec Int n, (Int, Vec Int n)) ∥ b: Int ∥ c: ⟨d: Vec Int n⟩⟩ ←
+  ys ← xs * xs
+  ⟨a: (ys, (sum ys, xs)) ∥ b: length xs ∥ c: ⟨d: ys⟩⟩\n",
+            &[
+                (
+                    "[[3,-2]]",
+                    Ok("⟨a: ([9, 4], (13, [3, -2])), b: 2, c: ⟨d: [9, 4]⟩⟩"),
+                ),
+                ("[[]]", Ok("⟨a: ([], (0, [])), b: 0, c: ⟨d: []⟩⟩")),
+                ("[[3037000500]]", Err("overflow")),
+            ],
+        ),
+        (
+            "reals",
+            "main(xs) : Vec F64 n → ((F64, Vec F64 n), F64) ← ((sum xs, xs), sum (xs + xs))\n",
+            &[
+                ("[[1.5,-0.0,0.1]]", Ok("⟨result: ((1.6, [1.5, -0, 0.1]), 3.2)⟩")),
+                ("[[2,1]]", Ok("⟨result: ((3, [2, 1]), 6)⟩")),
+                ("[[1e308,1e308]]", Err("sum overflow at logical index 1")),
+            ],
+        ),
+        (
+            "tables",
+            "main(xs) ← ⟨t: (frequencies xs, xs → positive)⟩\n",
+            &[
+                ("[[2,-1,2]]", Ok("⟨t: ([(2, 2), (-1, 1)], [2, 2])⟩")),
+                ("[[]]", Ok("⟨t: ([], [])⟩")),
+            ],
+        ),
+        (
+            "two-inputs",
+            "main(a, b) : Vec Int n × Vec Int m → ⟨p: ⟨q: Vec Int n⟩ ∥ r: (Vec Int m, Vec Int n)⟩ ← ⟨p: ⟨q: a⟩ ∥ r: (b, a)⟩\n",
+            &[
+                ("[[1,2],[3]]", Ok("⟨p: ⟨q: [1, 2]⟩, r: ([3], [1, 2])⟩")),
+                ("[[],[3]]", Ok("⟨p: ⟨q: []⟩, r: ([3], [])⟩")),
+            ],
+        ),
+        (
+            "matrices",
+            "main(x) : Matrix F32 m n → (Matrix F32 n m, ⟨s: F32 ∥ row: Vec F32 m⟩) ← (x → swapAxes 0 1, ⟨s: sum x ∥ row: x → sumAxis 1⟩)\n",
+            &[(
+                "[[[1,2],[3,4.5]]]",
+                Ok("⟨result: ([[1, 3], [2, 4.5]], ⟨s: 10.5 ∥ row: [3, 7.5]⟩)⟩"),
+            )],
+        ),
+    ]);
+}
+
+/// Fused loops keep every value that a nested result names, and a promise
+/// about one of them is checked before anything is printed.
+#[test]
+fn nested_results_match_with_fusion() {
+    let packaged = Packaged::new();
+    let source = "main(a) : Vec Int n → ((Vec Int n, Int), Vec Int n)
+  spec
+    requires a distinct
+  ←
+    b ← (a + a) * a
+    ((b, sum (b + a)), b + a)\n";
+    let mut program = packaged.program("fused", source);
+    program.fusion = true;
+    let cases = [
+        ("", "[[1,2,3]]"),
+        ("", "[[]]"),
+        ("", "[[1,1]]"),
+        ("", "[[4611686018427387904]]"),
+    ];
+    let runs = packaged.compare(&program, &cases);
+    let good: Vec<_> = runs.iter().map(|run| run.status.success()).collect();
+    assert_eq!(good, [true, true, false, false]);
+    assert_eq!(
+        text(&runs[0].stdout),
+        "⟨result: (([2, 8, 18], 34), [3, 10, 21])⟩\n"
+    );
 }

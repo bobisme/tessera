@@ -267,27 +267,17 @@ const TEXT_CASES: &[TextCase<'_>] = &[
     ),
 ];
 
-/// Nested products and tuples still refuse before publication.
+/// Results with too many values are refused before publication.
 const REFUSED_PRODUCTS: &[(&str, &str, &str)] = &[
     (
-        "nested-vector",
-        "main(xs) ←\n  ⟨outer: ⟨total: sum xs ∥ size: length xs⟩ ∥ n: length xs⟩\n",
-        "native vectors require one flat result or a flat named record",
+        "wide-vector",
+        "sixteen(n) ← ((n, n, n, n), (n, n, n, n), (n, n, n, n), (n, n, n, n))\nmain(xs) ←\n  s ← sixteen(sum xs)\n  (s, s, s, s, length xs)\n",
+        "the result of a program over vectors needs 1 to 64 arrays or numbers",
     ),
     (
-        "tuple-vector",
-        "main(xs) ← (sum xs, length xs)\n",
-        "native vectors require one flat result or a flat named record",
-    ),
-    (
-        "nested-array",
-        "main(a,b) : Vec Int n × Vec Int m → ⟨p: ⟨q: Vec Int n⟩ ∥ r: Vec Int m⟩\n  ← ⟨p: ⟨q: a⟩ ∥ r: b⟩\n",
-        "native arrays require one flat result or a flat named record",
-    ),
-    (
-        "tuple-array",
-        "main(a,b) : Vec Int n × Vec Int m → (Vec Int n, Vec Int m) ← (a, b)\n",
-        "native arrays require one flat result or a flat named record",
+        "wide-array",
+        "type Four ← (F64, F64, F64, F64)\ntype All ← (Four, Four, Four, Four)\nmain(a, b) : Vec F64 n × Vec F64 m → (All, All, All, All, F64) ←\n  t ← sum a\n  f ← (t, t, t, t)\n  s ← (f, f, f, f)\n  (s, s, s, s, sum b)\n",
+        "the result of a program over arrays needs 1 to 64 arrays or numbers",
     ),
 ];
 
@@ -825,6 +815,11 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
     let refused = "does not advertise reshapes to a factor of an input axis";
     let programs = [("factor", factor, "", refused), ("direct", direct, "", "")];
     bytes::older_package(packaged.root(), backend, path, "entry-axes", &programs);
+    let nested = "main(xs) : Vec Int n → (Int, Int) ← (sum xs, length xs)\n";
+    let flat = "main(xs) : Vec Int n → ⟨a: Int ∥ b: Int⟩ ← ⟨a: sum xs ∥ b: length xs⟩\n";
+    let refused = "does not advertise nested results of array programs";
+    let programs = [("nested", nested, "", refused), ("flat", flat, "", "")];
+    bytes::older_package(packaged.root(), backend, path, "nested-results", &programs);
     let ranked = "f(x) : Matrix Int[0..255] m n → Vec Int m ← x → sumAxis 1\n";
     let vector = "main(a, s) : Vec U8 _ × String → Int ← length(a)\n";
     let nested = "main(r, s) : ⟨m: Matrix Int[0..9] _ _⟩ × String → Int ← length(r.m)\n";

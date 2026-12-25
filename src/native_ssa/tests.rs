@@ -220,6 +220,15 @@ pub(super) fn real_ops_fixture() -> (Module, Vec<FunctionId>, String) {
     let sign32 = define("sign32", vec![Type::F32], vec![Type::BOOL], |p| {
         Op::SignBit(p[0])
     });
+    let narrow = define(
+        "narrow",
+        vec![Type::F64],
+        vec![Type::F32, Type::BOOL],
+        |p| Op::CheckedF64ToF32(p[0]),
+    );
+    let widen = define("widen", vec![Type::F32], vec![Type::F64], |p| {
+        Op::F32ToF64(p[0])
+    });
     let verified = module.verify().unwrap();
     let mut main = String::from("int main(void) { uint64_t in[2], out[2], failure[3];\n");
     let mut case = |id: FunctionId, args: &[Constant], expected: &[u64]| {
@@ -289,6 +298,46 @@ pub(super) fn real_ops_fixture() -> (Module, Vec<FunctionId>, String) {
         let expected = expected.map_or([0, 1], |value: i64| [value as u64, 0]);
         case(whole, &[Constant::F64(f64::to_bits(x))], &expected);
     }
+    // Each F32 and the points halfway to its neighbours, and what is next to
+    // those. A half goes to the neighbour whose last bit is zero.
+    let half = |x: f32| (f64::from(x) + f64::from(x.next_up())) / 2.0;
+    let least = f64::from(f32::from_bits(1));
+    // Halfway from the largest F32 to the power of two after it.
+    let beyond = f64::from(f32::MAX) + 2f64.powi(103);
+    for (x, expected) in [
+        (0.0, Some(0.0)),
+        (0.1, Some(0.1)),
+        (half(1.0), Some(1.0)),
+        (half(1.0).next_up(), Some(1f32.next_up())),
+        (half(1f32.next_up()), Some(1f32.next_up().next_up())),
+        (half(1f32.next_up()).next_down(), Some(1f32.next_up())),
+        (16_777_217.0, Some(16_777_216.0)),
+        (16_777_219.0, Some(16_777_220.0)),
+        // Subnormal results, and the least one.
+        (f32::MIN_POSITIVE.into(), Some(f32::MIN_POSITIVE)),
+        (half(f32::MIN_POSITIVE.next_down()), Some(f32::MIN_POSITIVE)),
+        (least * 2.5, Some(f32::from_bits(2))),
+        (least * 3.5, Some(f32::from_bits(4))),
+        (least * 1.5, Some(f32::from_bits(2))),
+        (least, Some(f32::from_bits(1))),
+        ((least / 2.0).next_up(), Some(f32::from_bits(1))),
+        (least / 2.0, Some(0.0)),
+        (f64::from_bits(1), Some(0.0)),
+        // The largest ones.
+        (f32::MAX.into(), Some(f32::MAX)),
+        (beyond.next_down(), Some(f32::MAX)),
+        (beyond, None),
+        (f64::MAX, None),
+    ] {
+        for (x, expected) in [(x, expected), (-x, expected.map(|value: f32| -value))] {
+            let bits = expected.map_or([0, 1], |value| [value.to_bits().into(), 0]);
+            case(narrow, &[Constant::F64(x.to_bits())], &bits);
+            if let Some(value) = expected {
+                let wide = f64::from(value).to_bits();
+                case(widen, &[Constant::F32(value.to_bits())], &[wide]);
+            }
+        }
+    }
     for x in values {
         let constant = Constant::F64(x.to_bits());
         case(sqrt, &[constant], &expect(x.sqrt()));
@@ -307,10 +356,15 @@ pub(super) fn real_ops_fixture() -> (Module, Vec<FunctionId>, String) {
             case(hypot, &args, &expect(x.hypot(y)));
         }
     }
+    // No checked program has these, but the flag must not depend on that.
+    for x in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN] {
+        let (id, bits) = (narrow.0, x.to_bits());
+        writeln!(main, "in[0] = UINT64_C({bits}); assert(tessera_fn_{id}(in, out, failure) == 0); assert(out[0] == 0 && out[1] == 1);").unwrap();
+    }
     main.push_str("return 0; }\n");
     (
         module,
-        vec![sqrt, sqrt32, whole, hypot, sign64, sign32],
+        vec![sqrt, sqrt32, whole, hypot, sign64, sign32, narrow, widen],
         main,
     )
 }
@@ -1450,4 +1504,150 @@ fn dumps_show_shared_calls() {
     ] {
         assert!(dump.lines().any(|one| one == line), "{line}\n{dump}");
     }
+}
+
+/// The structure of a call that can fail, one mistake at a time.
+#[test]
+fn every_rule_for_a_checked_call_is_enforced() {
+    let effect = Effect::Host;
+    let build = |edit: &dyn Fn(&mut Module)| {
+        let mut module = Module::default();
+        let signature = Signature {
+            params: vec![Type::I64, Type::BOOL],
+            results: vec![Type::I64, Type::BOOL],
+            effects: [effect].into(),
+            can_fail: true,
+        };
+        let callee = module.declare("callee", signature.clone()).unwrap();
+        let caller = module.declare("caller", signature.clone()).unwrap();
+        module.declare("external", signature).unwrap();
+        module
+            .define(callee, plain(), |b| {
+                let entry = b.entry();
+                end(b, entry, Terminator::Return(b.params(entry)?.to_vec()))
+            })
+            .unwrap();
+        module
+            .define(caller, plain(), |b| {
+                let entry = b.entry();
+                let success = b.block(&[Type::I64, Type::BOOL], plain())?;
+                let term = Terminator::TryCall {
+                    callee,
+                    args: b.params(entry)?.to_vec(),
+                    success,
+                    cleanup: None,
+                    sites: None,
+                };
+                end(b, entry, term)?;
+                end(b, success, Terminator::Return(b.params(success)?.to_vec()))
+            })
+            .unwrap();
+        edit(&mut module);
+        module.verify().map(drop).map_err(|error| error.kind)
+    };
+    assert_eq!(build(&|_| ()), Ok(()));
+
+    let [callee, caller, external] = [0, 1, 2].map(FunctionId);
+    let value = |at| ValueId(caller, at);
+    let call = |edit: &dyn Fn(&mut FunctionId, &mut Vec<ValueId>, &mut BlockId)| {
+        build(&|module| {
+            let body = module.functions[caller.0].body.as_mut().unwrap();
+            let Terminator::TryCall {
+                callee,
+                args,
+                success,
+                ..
+            } = &mut body.blocks[0].exit.as_mut().unwrap().term
+            else {
+                unreachable!()
+            };
+            edit(callee, args, success);
+        })
+    };
+    let arity = |role, actual| {
+        Err(Problem::Arity {
+            role,
+            expected: 2,
+            actual,
+        })
+    };
+    let wrong = |at, expected, actual| {
+        Err(Problem::Type {
+            value: value(at),
+            expected,
+            actual,
+        })
+    };
+
+    // Arguments.
+    let missing = call(&|_, args, _| args.truncate(1));
+    assert_eq!(missing, arity("call arguments", 1));
+    let extra = call(&|_, args, _| args.push(value(0)));
+    assert_eq!(extra, arity("call arguments", 3));
+    let swapped = call(&|_, args, _| args.swap(0, 1));
+    assert_eq!(swapped, wrong(1, Type::I64, Type::BOOL));
+    // A result of the call does not exist before it.
+    let early = call(&|_, args, _| args[0] = value(2));
+    assert_eq!(early, Err(Problem::DoesNotDominate(value(2))));
+
+    // Results.
+    let results = |edit: &dyn Fn(&mut Vec<Type>)| {
+        build(&|module| {
+            let body = &mut module.functions[callee.0];
+            edit(&mut body.signature.results);
+            // The body returns what its signature says.
+            let count = body.signature.results.len();
+            let exit = body.body.as_mut().unwrap().blocks[0].exit.as_mut();
+            let term = &mut exit.unwrap().term;
+            let first = ValueId(callee, 0);
+            *term = Terminator::Return(vec![first; count]);
+        })
+    };
+    let fewer = results(&|all| all.truncate(1));
+    let role = "call success parameters";
+    assert_eq!(
+        fewer,
+        Err(Problem::Arity {
+            role,
+            expected: 1,
+            actual: 2
+        })
+    );
+    let other = results(&|all| all[1] = Type::I64);
+    assert_eq!(other, wrong(3, Type::I64, Type::BOOL));
+
+    // The block after the call.
+    let absent = BlockId(caller, 7);
+    let target = |to| call(&|_, _, success| *success = to);
+    assert_eq!(target(absent), Err(Problem::MissingBlock(absent)));
+    let elsewhere = BlockId(callee, 0);
+    assert_eq!(target(elsewhere), Err(Problem::MissingBlock(elsewhere)));
+    assert_eq!(target(BlockId(caller, 0)), Err(Problem::EntryPredecessor));
+
+    // The function.
+    let unknown = FunctionId(9);
+    let calls = |to| call(&|callee, _, _| *callee = to);
+    assert_eq!(calls(unknown), Err(Problem::MissingFunction(unknown)));
+    assert_eq!(calls(external), Err(Problem::ExternalTryCall(external)));
+    assert_eq!(calls(caller), Err(Problem::RecursiveCall));
+
+    // What the signature of the caller has to admit.
+    let silent = build(&|m| m.functions[caller.0].signature.can_fail = false);
+    assert_eq!(silent, Err(Problem::UndeclaredFailure));
+    let pure = build(&|m| m.functions[caller.0].signature.effects.clear());
+    assert_eq!(pure, Err(Problem::UndeclaredEffect(effect)));
+    // An ordinary call has no edge for the failure.
+    let plainly = build(&|module| {
+        let body = module.functions[caller.0].body.as_mut().unwrap();
+        let args = body.blocks[0].params.clone();
+        let results = std::mem::take(&mut body.blocks[1].params);
+        body.blocks[0].instructions.push(Instruction {
+            op: Op::Call(callee, args),
+            results,
+            metadata: plain(),
+        });
+        let next = Edge::new(BlockId(caller, 1), []);
+        body.blocks[0].exit.as_mut().unwrap().term = Terminator::Jump(next);
+    });
+    assert_eq!(plainly, Err(Problem::FallibleCall(callee)));
 }

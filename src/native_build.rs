@@ -82,6 +82,8 @@ pub const ARRAY_MAPS_FEATURE: &str = crate::native_ssa::launcher::array_wire::MA
 /// Advertised by a launcher that can reshape to a dimension which only occurs
 /// in a product, such as `b` in `Vec F32 b*c`.
 pub const ENTRY_AXES_FEATURE: &str = crate::native_ssa::launcher::array_wire::ENTRY_AXES_FEATURE;
+/// Advertised by a launcher that prints nested records and tuples of arrays.
+pub const NESTED_RESULTS_FEATURE: &str = crate::native_ssa::launcher::array_wire::NESTED_FEATURE;
 /// Advertised by a launcher that compares the items of an array argument with
 /// the bounds of their type, such as `Int[0..9]`.
 pub const ARRAY_BOUNDS_FEATURE: &str = crate::native_ssa::launcher::wire::BOUNDS_FEATURE;
@@ -96,6 +98,8 @@ pub const TASK_EFFECT_FEATURE: &str =
     crate::native_ssa::launcher::provider_wire::TASK_EFFECT_FEATURE;
 /// `task.bracket`.
 pub const TASK_BRACKET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::BRACKET_FEATURE;
+/// `task.serve`, `clock.every` and `task.requestStop`.
+pub const SERVE_LOOPS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::LOOPS_FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
 pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
 /// What the runtime of this source tree can do, in a package or contained.
@@ -108,6 +112,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     ARRAY_MAPS_FEATURE,
     FLOAT_MATH_FEATURE,
     ENTRY_AXES_FEATURE,
+    NESTED_RESULTS_FEATURE,
     ARRAY_BOUNDS_FEATURE,
     FLAT_COLLECTION_FEATURE,
     FLAT_STRUCTURED_FEATURE,
@@ -150,6 +155,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     TASK_STACK_FEATURE,
     TASK_EFFECT_FEATURE,
     TASK_BRACKET_FEATURE,
+    SERVE_LOOPS_FEATURE,
 ];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
@@ -329,6 +335,11 @@ fn build_entry(
                 "task.bracket",
             ),
             (
+                crate::composite::scalars::uses_loops(module),
+                SERVE_LOOPS_FEATURE,
+                "task.serve and task.requestStop",
+            ),
+            (
                 launcher.uses_warnings(),
                 LAUNCHER_WARNINGS_FEATURE,
                 "programs with warnings",
@@ -344,6 +355,11 @@ fn build_entry(
                 launcher.uses_entry_axes(),
                 ENTRY_AXES_FEATURE,
                 "reshapes to a factor of an input axis",
+            ),
+            (
+                launcher.uses_nested_results(),
+                NESTED_RESULTS_FEATURE,
+                "nested results of array programs",
             ),
             (
                 module

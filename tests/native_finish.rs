@@ -1112,6 +1112,15 @@ fn unknown_input_is_refused() {
             ".text\ncmpq nc_utf8_len_v1@GOTPCREL(%rip), %rax\nx:\n",
             "unsupported relocation type",
         ),
+        // The instruction would load the word after the address.
+        (
+            ".text\nmovq nc_utf8_len_v1@GOTPCREL+4(%rip), %rax\nx:\n",
+            "unsupported relocation type",
+        ),
+        (
+            ".text\ncall *nc_utf8_len_v1@GOTPCREL+4(%rip)\nx:\n",
+            "unsupported relocation type",
+        ),
     ] {
         let error = link(&compile(&package, text, &["-fno-common"])).unwrap_err();
         assert!(error.contains(expected), "{text}\n{error}");

@@ -52,7 +52,10 @@ a fractional, non-finite or out-of-range input sets `failed` with a zero
 payload. It needs no rounding instruction or libcall.
 `i64.to_f64` rounds a signed integer to binary64 (nearest, ties to even).
 `i64.to_f32` does the same to binary32.
-It has no warning side effect; use it for an explicit conversion or when
+`f32.to_f64` is exact. `checked.f64_to_f32` rounds in the same way and produces
+`(value, failed)`; a result beyond the largest finite `f32` sets `failed` with a
+zero payload. A small one becomes subnormal or a zero of the same sign.
+The conversions of integers never warn; use them for an explicit conversion or when
 an implicit operation cannot require a warning.
 
 `load` returns `(value, failed)` and `store` returns `failed`. A negative or
@@ -747,7 +750,7 @@ stage; a failed invocation never publishes it. `positive` returns the valid
 prefix count, and its consumers see only that prefix. Public ABI negotiation,
 pointer byte/address checks, storage and final publication stay in the
 launcher. A public boundary without dynamic result support must refuse
-variable-sized outputs there. An entry may publish a flat named record of
+variable-sized outputs there. An entry may publish records and tuples of
 whole slots in stock rendering order; the fusion planner treats each field
 as observed after the last stage, so a published value is never internal to
 a fused region. A result that aliases an input still needs

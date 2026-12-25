@@ -238,6 +238,10 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         "signals and brackets",
         &["tessera_launcher_form_flat_stop_v1", "nc_task_outcome_v1"],
     ),
+    (
+        "serve loops",
+        &["nc_task_serve_v1", "nc_task_request_stop_v1"],
+    ),
 ];
 
 /// Groups that typical programs use together, and about how many of 50 do. A
@@ -397,6 +401,17 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "effects",
             "tasks",
             "signals and brackets",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "effects",
+            "tasks",
+            "signals and brackets",
+            "serve loops",
         ],
     ),
     (

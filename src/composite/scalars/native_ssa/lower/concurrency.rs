@@ -104,6 +104,29 @@ impl<'a> Lowering<'a> {
                 let width = shape.width();
                 self.row(builder, block, value, body.result, width, metadata)
             }
+            Operation::Serve {
+                serve,
+                number,
+                parts,
+                failure,
+            } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let mut args = vec![self.context(), site];
+                for (at, body) in parts.iter().enumerate() {
+                    let row = self.capture_row(builder, block, index, body)?;
+                    args.push(integer(builder, *block, number + at, metadata)?);
+                    args.push(self.collection_owners[row].1);
+                }
+                let served = builder.emit(*block, Op::Call(*serve, args), metadata.clone())?;
+                aborted(builder, block, served[0], *failure, metadata)?;
+                Ok(vec![served[1]])
+            }
+            Operation::RequestStop { request, failure } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let args = vec![self.context(), site];
+                call(builder, block, Op::Call(*request, args), *failure, metadata)?;
+                Ok(vec![])
+            }
             Operation::Outcome {
                 outcome,
                 message,
@@ -115,6 +138,10 @@ impl<'a> Lowering<'a> {
                 args.extend(self.schema(builder, *block, message.item, metadata)?);
                 let ended = builder.emit(*block, Op::Call(*outcome, args), metadata.clone())?;
                 aborted(builder, block, ended[0], *failure, metadata)?;
+                if matches!(self.plan.steps[index].op, ScalarOp::PairInput(op) if op.serves()) {
+                    let width = shape.width();
+                    return self.row(builder, block, ended[2], *message, width, metadata);
+                }
                 // The tag, the lanes of the value and whether it was cancelled.
                 // Without a value the row is zero, and its lanes are inert.
                 let width = shape.width() - 2;

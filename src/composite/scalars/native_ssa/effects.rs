@@ -123,8 +123,12 @@ pub(super) enum Helper {
     /// Take the result of a task, or a message.
     Take,
     Rights,
-    /// How the body of a bracket ended.
+    /// How the body of a bracket ended, or the item of a serve loop.
     Outcome,
+    /// Run a serve loop: the number and the captured values of each function. It
+    /// reads those in every round, so the caller keeps them.
+    Serve,
+    RequestStop,
     NetRead,
     NetWrite,
     HttpReceive,
@@ -133,8 +137,19 @@ pub(super) enum Helper {
     HttpGet,
 }
 
+const SERVE: &str = "nc_task_serve_v1";
+const REQUEST_STOP: &str = "nc_task_request_stop_v1";
+
+/// Whether the program has a serve loop, or asks itself to stop.
+pub(crate) fn uses_loops(module: crate::native_ssa::Verified<'_>) -> bool {
+    let functions = &module.functions;
+    functions
+        .iter()
+        .any(|f| [SERVE, REQUEST_STOP].contains(&f.name.as_str()))
+}
+
 impl Helper {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 25] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -152,6 +167,8 @@ impl Helper {
         Self::Take,
         Self::Rights,
         Self::Outcome,
+        Self::Serve,
+        Self::RequestStop,
         Self::NetRead,
         Self::NetWrite,
         Self::HttpReceive,
@@ -223,6 +240,8 @@ impl Helper {
                 &[Type::ROWS, Type::TEXT, WORD],
                 Some((Type::ROWS, ResultMode::View(2))),
             ),
+            Self::Serve => (SERVE, &[WORD, Type::ROWS, WORD, Type::ROWS], None),
+            Self::RequestStop => (REQUEST_STOP, &[], None),
             Self::NetRead => (
                 "nc_net_read_v1",
                 &[WORD; 2],

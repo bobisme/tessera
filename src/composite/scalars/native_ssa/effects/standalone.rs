@@ -44,9 +44,11 @@ const ERRORS: [(IoError, wire::IoError); 15] = [
     (IoError::TimedOut, wire::IoError::TimedOut),
 ];
 
-const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, bracket, mapConcurrent, both, their forms with a deadline, and channels of values";
-/// The values of a bracket's functions cross in rows (bn-2pwjv).
+const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, bracket, serve, requestStop, mapConcurrent, both, their forms with a deadline, and channels of values";
+/// The values of the functions of a bracket or a serve loop cross in rows
+/// (bn-2pwjv).
 const FILES_WITH_BRACKETS: &str = "a packaged bracket cannot use withFile, an open file or a file stream; read a file with readBytes, or use it outside the bracket";
+const FILES_WITH_LOOPS: &str = "the next and work functions of a packaged serve loop cannot use withFile, an open file or a file stream; read a file with readBytes, or use it outside the loop";
 const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope or group cannot use withFile or file streams; read a file with readBytes";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
@@ -136,6 +138,7 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             TaskOp::Join => wire::Op::Join,
             TaskOp::Cancel => wire::Op::Cancel,
             TaskOp::Yield => wire::Op::Yield,
+            TaskOp::RequestStop => wire::Op::RequestStop,
             _ => return Err(()),
         },
         ScalarOp::Channel(op, _) => match op {
@@ -156,12 +159,10 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             TaskOp::BothUntil => wire::Op::BothUntil,
             _ => return Err(()),
         },
-        ScalarOp::TaskPair(ref pair) if !pair.op.serves() => wire::Op::Bracket,
-        ScalarOp::PairInput(op) if !op.serves() => wire::Op::Outcome,
-        ScalarOp::WithFile { .. }
-        | ScalarOp::Stream(_)
-        | ScalarOp::TaskPair(_)
-        | ScalarOp::PairInput(_) => return Err(()),
+        ScalarOp::TaskPair(ref pair) if pair.op.serves() => wire::Op::Serve,
+        ScalarOp::TaskPair(_) => wire::Op::Bracket,
+        ScalarOp::PairInput(_) => wire::Op::Outcome,
+        ScalarOp::WithFile { .. } | ScalarOp::Stream(_) => return Err(()),
         // Origins of parameters. Those of tenants lack a provider, which the
         // build reports by itself.
         ScalarOp::Origin(origins::Op::Scope { intrinsic, .. })
@@ -223,8 +224,12 @@ impl OrderedPlan<'_> {
                 step.op,
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Stream(_)
             );
-            let why = if source.in_bracket(step) && file {
-                FILES_WITH_BRACKETS
+            let why = if let Some(serves) = source.in_pair(step).filter(|_| file) {
+                if serves {
+                    FILES_WITH_LOOPS
+                } else {
+                    FILES_WITH_BRACKETS
+                }
             } else if concurrent {
                 UNSUPPORTED_TASKS
             } else if file && source.opens_task_scope() {
@@ -242,12 +247,13 @@ impl OrderedPlan<'_> {
             .iter()
             .map(|step| operation(source, step).map_err(|()| refuse(step)))
             .collect::<Result<Vec<_>, _>>()?;
-        let concurrent = |op: &Option<wire::Op>| op.is_some_and(|op| !op.task_checks().is_empty());
+        let concurrent =
+            |op: &Option<wire::Op>| op.is_some_and(|op| op.loops() || !op.task_checks().is_empty());
         let beside_tasks = |op: &wire::Op| {
-            let other = op.sleeps() || *op == wire::Op::Outcome;
+            let other = op.sleeps() || op.loops() || *op == wire::Op::Outcome;
             op.single_call() || other || !op.task_checks().is_empty()
         };
-        if let Some(step) = source.file_in_bracket() {
+        if let Some(step) = source.file_in_pair() {
             return Err(refuse(step));
         }
         if source.opens_task_scope()

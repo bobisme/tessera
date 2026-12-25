@@ -658,6 +658,11 @@ impl<'a> Lowering<'a> {
             Operation::Alias => Ok(self.value(source)),
             Operation::I64ToF64 => emit(builder, *block, Op::I64ToF64(self.value(source))),
             Operation::I64ToF32 => emit(builder, *block, Op::I64ToF32(self.value(source))),
+            Operation::F32ToF64 => emit(builder, *block, Op::F32ToF64(self.value(source))),
+            Operation::F64ToF32 => {
+                let op = Op::CheckedF64ToF32(self.value(source));
+                checked_op(builder, block, op, step)
+            }
             Operation::FloatToI64 => {
                 let op = Op::CheckedFloatToI64(self.value(source));
                 checked_op(builder, block, op, step)

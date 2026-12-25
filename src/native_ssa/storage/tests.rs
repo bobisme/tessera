@@ -1301,3 +1301,292 @@ fn a_body_shows_which_argument_its_result_views() {
     let refused = f.verify().map(drop).map_err(|error| error.kind);
     assert!(invalid(refused));
 }
+
+/// The caller of a shared body, with every block that a test can change:
+///
+/// ```text
+/// entry(p: Read)  x, y ← owners; w ← view of x; call body(x, y)
+/// done(r, v)      r is new and v views y: read both, then release r and y
+/// clean()         the call failed: release y
+/// ```
+struct Caller {
+    f: Fixture,
+    body: FunctionId,
+    id: FunctionId,
+    release: FunctionId,
+    /// `[p, x, y, w, r, v]`
+    values: [ValueId; 6],
+}
+
+impl Caller {
+    fn new() -> Self {
+        let mut f = Fixture::default();
+        let owned = ResultMode::Allocate {
+            owner: Owner::Unique,
+            length: None,
+        };
+        let alloc = f.alloc(Owner::Unique);
+        let release = f.release(Owner::Unique);
+        let view = f.view();
+        // It uses up the first argument and returns a view of the second.
+        let body = f.declare(
+            "shared body",
+            vec![BUFFER; 2],
+            vec![BUFFER; 2],
+            vec![Param::Take(Owner::Unique), Param::Read],
+            vec![owned, ResultMode::View(1)],
+            true,
+        );
+        f.module
+            .define(body, plain(), |b| {
+                let entry = b.entry();
+                end(b, entry, Terminator::Return(b.params(entry)?.to_vec()))
+            })
+            .unwrap();
+        let id = f.declare(
+            "caller",
+            vec![BUFFER],
+            vec![],
+            vec![Param::Read],
+            vec![],
+            true,
+        );
+        let mut values = None;
+        f.module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let p = b.params(entry)?[0];
+                let two = one(b, entry, Op::Const(Constant::I64(2)))?;
+                let [x, y] = [
+                    one(b, entry, Op::Call(alloc, vec![two]))?,
+                    one(b, entry, Op::Call(alloc, vec![two]))?,
+                ];
+                let w = one(b, entry, Op::Call(view, vec![x]))?;
+                let done = b.block(&[BUFFER; 2], plain())?;
+                let clean = b.block(&[], plain())?;
+                let term = Terminator::TryCall {
+                    callee: body,
+                    args: vec![x, y],
+                    success: done,
+                    cleanup: Some(Edge::new(clean, [])),
+                    sites: None,
+                };
+                end(b, entry, term)?;
+                let [r, v] = *b.params(done)? else {
+                    unreachable!()
+                };
+                one(b, done, Op::Len(r))?;
+                one(b, done, Op::Len(v))?;
+                for owner in [r, y] {
+                    b.emit(done, Op::Call(release, vec![owner]), plain())?;
+                }
+                end(b, done, Terminator::Return(vec![]))?;
+                b.emit(clean, Op::Call(release, vec![y]), plain())?;
+                end(b, clean, Terminator::Resume)?;
+                values = Some([p, x, y, w, r, v]);
+                Ok(())
+            })
+            .unwrap();
+        Self {
+            f,
+            body,
+            id,
+            release,
+            values: values.unwrap(),
+        }
+    }
+
+    fn block(&mut self, at: usize) -> &mut Block {
+        &mut self.f.body(self.id).blocks[at]
+    }
+
+    fn pass(&mut self, args: [ValueId; 2]) {
+        let Terminator::TryCall { args: old, .. } = &mut self.block(0).exit.as_mut().unwrap().term
+        else {
+            unreachable!()
+        };
+        *old = args.into();
+    }
+
+    /// Release a value before the other steps of a block.
+    fn end_early(&mut self, block: usize, value: ValueId) {
+        let step = Instruction {
+            op: Op::Call(self.release, vec![value]),
+            results: vec![],
+            metadata: plain(),
+        };
+        let steps = &mut self.block(block).instructions;
+        let at = if block == 0 { steps.len() } else { 0 };
+        steps.insert(at, step);
+    }
+
+    fn contract(&mut self) -> &mut Contract {
+        self.f.contracts.get_mut(&self.body).unwrap()
+    }
+}
+
+/// Each edit makes one mistake around the call of a shared body. The verifier
+/// has to name it, since the lowering could make any of them.
+#[test]
+fn every_rule_for_the_call_of_a_shared_body_is_enforced() {
+    use StorageProblem::{
+        Aliasing, DeadBuffer, DuplicateTransfer, EscapingView, InvalidContract, LeakedOwner,
+        MissingContract, NotOwner, WrongOwner,
+    };
+    Caller::new().f.verify().unwrap();
+    type Edit = fn(&mut Caller, [ValueId; 6]);
+    let expect = |what: &str, edit: Edit, kind: fn([ValueId; 6]) -> StorageProblem| {
+        let mut caller = Caller::new();
+        let values = caller.values;
+        edit(&mut caller, values);
+        let found = caller.f.verify().map(drop).map_err(|error| error.kind);
+        assert_eq!(found, Err(kind(values)), "{what}");
+    };
+
+    // Arguments.
+    expect(
+        "the taken value is passed twice",
+        |c, [_, x, ..]| c.pass([x, x]),
+        |[_, x, ..]| Aliasing(x),
+    );
+    expect(
+        "a value is taken twice",
+        |c, [_, x, ..]| {
+            let owned = c.contract().results[0];
+            *c.contract() = Contract {
+                params: vec![Param::Take(Owner::Unique); 2],
+                results: vec![owned; 2],
+            };
+            c.pass([x, x]);
+        },
+        |[_, x, ..]| DuplicateTransfer(x),
+    );
+    expect(
+        "a view of the taken value is passed too",
+        |c, [_, x, _, w, ..]| c.pass([x, w]),
+        |[_, _, _, w, ..]| Aliasing(w),
+    );
+    expect(
+        "a view is taken",
+        |c, [_, _, y, w, ..]| c.pass([w, y]),
+        |[_, _, _, w, ..]| NotOwner(w),
+    );
+    expect(
+        "a borrowed argument of the caller is taken",
+        |c, [p, _, y, ..]| c.pass([p, y]),
+        |[p, ..]| NotOwner(p),
+    );
+    expect(
+        "an owner of another class is taken",
+        |c, _| {
+            c.contract().params[0] = Param::Take(Owner::Shared);
+            let shared = ResultMode::Allocate {
+                owner: Owner::Shared,
+                length: None,
+            };
+            c.contract().results[0] = shared;
+        },
+        |[_, x, ..]| WrongOwner(x),
+    );
+
+    // State before the call.
+    expect(
+        "the taken value has ended",
+        |c, [_, x, ..]| c.end_early(0, x),
+        |[_, x, ..]| DeadBuffer(x),
+    );
+    expect(
+        "the value that is only read has ended",
+        |c, [_, _, y, ..]| c.end_early(0, y),
+        |[_, _, y, ..]| DeadBuffer(y),
+    );
+
+    // State after it.
+    expect(
+        "the taken value is read later",
+        |c, [_, x, ..]| c.block(1).instructions[0].op = Op::Len(x),
+        |[_, x, ..]| DeadBuffer(x),
+    );
+    expect(
+        "a view of the taken value is read later",
+        |c, [_, _, _, w, ..]| c.block(1).instructions[0].op = Op::Len(w),
+        |[_, _, _, w, ..]| DeadBuffer(w),
+    );
+    expect(
+        "the taken value is released again",
+        |c, [_, x, ..]| c.end_early(1, x),
+        |[_, x, ..]| DeadBuffer(x),
+    );
+
+    // Results.
+    expect(
+        "a new result is lost",
+        |c, _| drop(c.block(1).instructions.remove(2)),
+        |[_, _, _, _, r, _]| LeakedOwner(r),
+    );
+    expect(
+        "a returned view is released",
+        |c, [.., v]| c.end_early(1, v),
+        |[.., v]| NotOwner(v),
+    );
+    expect(
+        "a returned view outlives its owner",
+        |c, [_, _, y, ..]| {
+            c.block(1).instructions.pop();
+            c.end_early(1, y);
+        },
+        |[.., v]| DeadBuffer(v),
+    );
+
+    // The failure edge.
+    expect(
+        "a failed call loses what the caller owns",
+        |c, _| c.block(2).instructions.clear(),
+        |[_, _, y, ..]| LeakedOwner(y),
+    );
+    expect(
+        "a failed call releases what the body took",
+        |c, [_, x, ..]| c.end_early(2, x),
+        |[_, x, ..]| DeadBuffer(x),
+    );
+
+    // The body and its contract.
+    expect(
+        "the contract is missing",
+        |c, _| {
+            let body = c.body;
+            c.f.contracts.remove(&body);
+        },
+        |_| MissingContract(FunctionId(3)),
+    );
+    let body = Caller::new().body;
+    let [a, b] = [0, 1].map(|at| ValueId(body, at));
+    let returns = |values: [ValueId; 2]| {
+        let mut caller = Caller::new();
+        let block = &mut caller.f.body(body).blocks[0];
+        block.exit.as_mut().unwrap().term = Terminator::Return(values.into());
+        caller.f.verify().map(drop).map_err(|error| error.kind)
+    };
+    assert_eq!(returns([a, b]), Ok(()));
+    // A view as a new value, and views of the wrong argument.
+    assert_eq!(returns([b, b]), Err(EscapingView(b)));
+    assert_eq!(returns([a, a]), Err(EscapingView(a)));
+    // The view is right, but it is also returned as new, and the taken value
+    // is lost.
+    let mut caller = Caller::new();
+    caller.contract().results[0] = ResultMode::View(1);
+    let block = &mut caller.f.body(body).blocks[0];
+    block.exit.as_mut().unwrap().term = Terminator::Return(vec![b, b]);
+    let lost = caller.f.verify().unwrap_err().kind;
+    assert_eq!(lost, LeakedOwner(a));
+    // One mode for each argument and result.
+    for lane in ["argument", "result"] {
+        let mut caller = Caller::new();
+        match lane {
+            "argument" => drop(caller.contract().params.pop()),
+            _ => drop(caller.contract().results.pop()),
+        }
+        let kind = caller.f.verify().unwrap_err().kind;
+        assert!(matches!(kind, InvalidContract(_)), "{lane}: {kind:?}");
+    }
+}

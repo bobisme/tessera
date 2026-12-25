@@ -76,9 +76,10 @@ machine code and a data object; the launcher and the task runtime are prebuilt.
 `cancel`, `yield`, channels, `mapConcurrent` and `both`, with any arguments an
 entry may have. Captured values, items, messages and results may be of any type
 that a native collection can hold, which includes `IOError` and `Bytes`. A
-callback that calls itself is refused, and so are `serve` and `clock.every`
-(`bn-3irdr`). `task.bracket` needs the feature `task-brackets-v1`; see
-[below](#brackets-and-signals). The operations with a deadline are effects.
+callback that calls itself is refused. `task.bracket` needs the feature
+`task-brackets-v1`; see [below](#brackets-and-signals). `task.serve`, `clock.every`
+and `task.requestStop` need `serve-loops-v1`; see [below](#serve-loops). The
+operations with a deadline are effects.
 
 `--native-tasks` promises a program without effects, whose entry opens a scope
 or a group. With `--native-effects`,
@@ -162,7 +163,7 @@ order.
   sleep fails, although the same sleep elsewhere would begin. A clock that fails
   during a wait is reported at the step that waits.
 - A signal ends the process at once, also while it waits, unless the program
-  has a [bracket](#brackets-and-signals).
+  has a [bracket](#brackets-and-signals) or a [serve loop](#serve-loops).
 
 **Deadlines.** `joinUntil`, `receiveUntil`, `drainUntil`, `bothUntil` and
 `mapConcurrentUntil` need the rights to the timer and to the monotonic clock, at
@@ -210,13 +211,43 @@ random programs of `tests/task_cancellation.rs` compare both. The code is in
   release, because their values cross in rows (`bn-2pwjv`). The compiler names
   the operation. The same program can use files outside its brackets.
 
-A program with a bracket handles SIGINT, SIGTERM and SIGHUP by
+A program with a bracket or a serve loop handles SIGINT, SIGTERM and SIGHUP by
 [the rules for signals](../../notes/language/expansion.md#signals), with the same
 source as `tessera run` (`src/modules/stop.rs`). It names the
 [launcher form](../../notes/language/native-runtime-package.md#launcher-forms) for
 that, `launcher-signals-v1`. The handler runs on a stack of its own, which it
 shares with the report of a task that used up its stack. In any other program, a
 signal ends the process at once.
+
+### Serve loops
+
+`task.serve(next, work, shutdown)` follows
+[the rules of `tessera run`](../../notes/language/expansion.md#loops-that-run-until-the-program-stops),
+and `clock.every` is library code on top of it. `tests/task_serve.rs`,
+`tests/native_loops.rs`, `tests/signals.rs`, `tests/socket_waits.rs` and the random
+programs of `tests/task_cancellation.rs` compare both. The code is in
+`loop_stacks_v1.rs`.
+
+- `next` and `work` are functions of their own, as in a bracket. The program makes
+  one call, `nc_task_serve_v1`, and the runtime runs the loop on the stack of the
+  task that made it. It returns the reason, and `shutdown` is ordinary code after
+  that call.
+- **Who releases what.** The program keeps the values that `next` and `work` capture.
+  The runtime only borrows them, in every round, and the program releases them after
+  the call, however that ended. The runtime owns the item from the end of `next` to
+  the end of `work`, which reads it in place.
+- Nothing is allocated between `next` and `work`. So an item that `next` has
+  returned reaches `work`, also if memory runs out. If the memory for the item itself
+  is refused, `next` fails, as does any function whose result has no room.
+- No signal is lost while a loop begins. Until the loop counts, a signal ends the
+  process, or cancels the program in a bracket. After that it asks the loop to stop.
+  Each round looks for both before `next`.
+- The scheduler has a table of functions for loops, which the first call of either
+  helper installs. Linkers leave the code out of a program that names neither helper.
+  These two call the scheduler directly, and not through `dispatch`, which is in every
+  program with effects.
+- **Files.** `next` and `work` cannot use a file handle or a file stream, like the
+  functions of a bracket (`bn-2pwjv`). `shutdown` can.
 
 Checked child failures preserve the source location and logical task path.
 A build without mode options picks this launcher for a program that performs
@@ -641,6 +672,10 @@ its block runs again through the ordinary stages, one item at a time. With
 `TESSERA_NATIVE_REUSE_STATS=1`, `native-array-maps blocks=N reruns=M` counts
 the lifted blocks and the maps that fell back.
 
+The `nested-results` feature adds a `TEXT` section after `FLDS`. It has the text
+before each published value and after the last one, for a result with a tuple or
+a record inside. The name of such a value is its path, such as `result.0.total`.
+
 ## Execution profile
 
 `application [INPUT|-] [--dims m=2,n=3] [--json]` uses stock UTF-8
@@ -650,9 +685,9 @@ Unicode scalar decoding follow the stock interpreter. `--dims` applies to ranked
 arrays only. Scalars check arity before values; arrays parse the entire
 input before shape binding and apply finite-value checks at input admission.
 Results use stock scalar and dense formatting, including `[]` for any empty
-array, and publish stdout only after success. A flat named record is listed
-in an optional trailing `FLDS` section of `TSLAUN02` (after any `FUSE`
-section) as source-ordered `(name, slot)` pairs; the first pair must repeat
+array, and publish stdout only after success. A result of several values is
+listed in an optional trailing `FLDS` section of `TSLAUN02` (after any `FUSE`
+section) as `(name, slot)` pairs in the order of printing; the first pair must repeat
 the header's result slot and label. Names must be distinct and non-empty,
 slots must be materialized (not internal to a fused region), and every field
 is kept from scratch reuse. The launcher formats all fields only after the
@@ -673,9 +708,8 @@ return the same structured admission refusal as stock.
 Limits of the pure launcher:
 
 - Scalar and array operation support is bounded by their checked native
-  lowering. Arrays and vectors return one result or a flat named record of
-  at most 64 array or scalar fields; nested products and tuples are refused
-  before code generation. Arrays require homogeneous numeric
+  lowering. The result of arrays and vectors has at most 64 arrays or numbers,
+  in records and tuples of any depth. Arrays require homogeneous numeric
   inputs and rank at most eight. The items of an input may have bounds. F64 `exp` (dense or after a reduction)
   is admitted and calls the C library `exp` that the interpreter's
   `f64::exp` binds, so its executable links `libm`; F32 `exp`
@@ -866,8 +900,9 @@ interpreter and stock programs (`src/modules/network.rs`, `network_state.rs`,
   wait for. It may return early for any reason, because `Runtime::admit` looks
   at the clock and at the tasks again.
 - Ctrl-C and SIGTERM end the process at once, also during a call. In a program
-  with a [bracket](#brackets-and-signals), they end a wait to accept, read,
-  receive or get, but not one to write. What has arrived is never lost: the signal is
+  with a [bracket](#brackets-and-signals) or a [serve loop](#serve-loops), they end
+  a wait to accept, read, receive or get, but not one to write. In a loop, the
+  first one ends only waits of `next`. What has arrived is never lost: the signal is
   only looked at before an attempt.
 
 The code is in a launcher of its own, `native-network-v1`, which has everything

@@ -50,9 +50,35 @@ const TABLE_OPERATIONS: &[Case] = &[
         "main(xs, key) : Seq Int × Int → Int ← mapGet(key, frequencies(xs))\n",
         &["[[],0]", "[[7,-4,7],0]", "[[7,-4,7],7]"],
     ),
+    // A list literal is an array with a fixed length (bn-26lx7).
+    (
+        "integer-literal-tables",
+        "main(n) : Int → (Bool, Set Int, Vec Int _, Map Int Int) ← (containsKey(n, setFromItems([1, 5])), setFromItems([5, n, 5]), distinct([5, n, 1, n]), frequencies([n, 5, n]))\n",
+        &["1", "5", "-9223372036854775808"],
+    ),
+    (
+        "integer-literal-filter",
+        "main(xs) : Seq Int → Seq Int ← filter(x ↦ containsKey(x, setFromItems([1, 5])), xs)\n",
+        &["[[]]", "[[5,2,1,5,-1]]"],
+    ),
+    (
+        "integer-literal-local",
+        "main(n) : Int → (Int, Bool) ←\n  known ← setFromItems([n, 1, n])\n  (length(known), containsKey(2, known))\n",
+        &["1", "2"],
+    ),
+    (
+        "i64-literal-tables",
+        "main(n) : I64 → (Set I64, Vec I64 _, Map I64 Int) ← (setFromItems([n, n]), distinct([n, toI64(2), n]), frequencies([n, toI64(2), n]))\n",
+        &["2", "-9223372036854775808"],
+    ),
 ];
 
 const SEQUENCE_OPERATIONS: &[Case] = &[
+    (
+        "integer-mapped-literal-tables",
+        "main(n) : Int → (Seq Int, Map Int Int) ←\n  parts ← map(k ↦ quotient(n, k), [1, 2, n])\n  (distinct(parts), frequencies(parts))\n",
+        &["2", "7", "0"],
+    ),
     (
         "flat-literal",
         "main(x) : Int → Seq Int ← [1, x, -3]\n",
@@ -123,6 +149,58 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
         "flat-set-option",
         "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Option (Seq Int) ← seq.set(k, 9, xs)\n",
         &["[[],0]", "[[5,6,7],1]", "[[5,6,7],-1]", "[[5,6,7],3]"],
+    ),
+    // Bool and (Int, Int) items lie in a span of words, as Int items do
+    // (bn-2ussc). A pair has two words, and the errors count items.
+    (
+        "pair-slice",
+        "main(xs, a, b) : Seq (Int, Int) × Int × Int → Seq (Int, Int) ← slice(a, b, xs)\n",
+        &[
+            "[[],0,0]",
+            "[[[1,2],[3,4],[5,6]],0,3]",
+            "[[[1,2],[3,4],[5,6]],1,2]",
+            "[[[1,2],[3,4],[5,6]],3,3]",
+            "[[[1,2],[3,4],[5,6]],1,4]",
+            "[[[1,2],[3,4],[5,6]],2,1]",
+            "[[[1,2]],-1,1]",
+            "[[[1,2]],0,9223372036854775807]",
+        ],
+    ),
+    (
+        "bool-slice",
+        "main(xs, a, b) : Seq Bool × Int × Int → (Seq Bool, Int) ←\n  part ← slice(a, b, xs)\n  (part, length(filter(x ↦ x, part)))\n",
+        &[
+            "[[],0,0]",
+            "[[true,false,true],1,3]",
+            "[[true,false,true],1,4]",
+            "[[true],-1,0]",
+        ],
+    ),
+    (
+        "pair-filter",
+        "main(xs, ys, k) : Seq (Int, Int) × Seq Int × Int → (Seq (Int, Int), Seq (Int, Int)) ← (filter(((a, b)) ↦ quotient(b, a) > k, xs), filter(p ↦ containsKey(p.0, setFromItems(ys)), xs))\n",
+        &[
+            "[[],[],0]",
+            "[[[1,5],[2,-9],[1,7]],[2],0]",
+            "[[[1,5],[2,-9],[1,7]],[1,2],100]",
+            "[[[9223372036854775807,-9223372036854775808],[3,4]],[3],-3]",
+            "[[[1,5],[0,1]],[1],0]",
+        ],
+    ),
+    (
+        "pair-windows",
+        "use std.seq as seq\nmain(xs, n) : Seq (Int, Int) × Int → (Result (Seq (Seq (Int, Int))) Int, Seq (Int, Seq (Int, Int)), Seq (Int, Int)) ← (seq.windows(n, xs), seq.chunkBy(p ↦ p.0, xs), seq.dropLast(1, xs))\n",
+        &["[[],1]", "[[[1,2],[1,4],[5,6]],2]", "[[[1,2],[1,4],[5,6]],4]"],
+    ),
+    (
+        "bool-windows",
+        "use std.seq as seq\nmain(xs, n) : Seq Bool × Int → (Result (Seq (Seq Bool)) Int, Seq (Bool, Seq Bool), Option (Seq Bool)) ← (seq.windows(n, xs), seq.chunkBy(x ↦ x, xs), seq.removeAt(0, xs))\n",
+        &["[[true],1]", "[[true,true,false],2]"],
+    ),
+    (
+        "distinct-by",
+        "use std.seq as seq\nuse std.math (remainder)\nmain(xs, k) : Seq Int × Int → Seq Int ← seq.distinctBy(x ↦ remainder(x, k), xs)\n",
+        &["[[],3]", "[[1,4,2,7,-1],3]", "[[1],0]"],
     ),
     (
         "flat-slice",

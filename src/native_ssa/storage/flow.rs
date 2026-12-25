@@ -568,6 +568,8 @@ impl Flow<'_> {
             | Op::SignBit(_)
             | Op::I64ToF64(_)
             | Op::I64ToF32(_)
+            | Op::F32ToF64(_)
+            | Op::CheckedF64ToF32(_)
             | Op::CheckedFloatToI64(_)
             | Op::WrapAdd(..)
             | Op::WrapSub(..)

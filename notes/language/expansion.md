@@ -331,7 +331,7 @@ while `work` runs is skipped.
 ### Signals
 
 Ctrl-C (SIGINT), SIGTERM and SIGHUP ask the program to stop, in `tessera run`
-and in ordinary builds on Linux. What they do depends on what is running:
+and in native builds on Linux. What they do depends on what is running:
 
 | Running | First signal | Second | Third |
 | --- | --- | --- | --- |

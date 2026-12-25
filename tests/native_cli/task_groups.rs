@@ -301,6 +301,7 @@ pub(super) fn deadline_left(root: &Path, build: impl Fn(&Path, &Path) -> Command
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     const FILES: &str = "'withFile' in a program that opens a task scope";
     const HELD: &str = "a packaged bracket cannot use";
+    const LOOP: &str = "the next and work functions of a packaged serve loop cannot use";
     let app = root.join("refused-group");
     for (body, operation, why) in [
         (
@@ -312,6 +313,16 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             "main() : () → Result Int IOError ← task.bracket(1, n ↦ fs.withFile(\"data\", ReadOnly, f ↦ Ok(n)), (n, ended) ↦ ())",
             "withFile",
             HELD,
+        ),
+        (
+            "work(n) ← match fs.withFile(\"data\", ReadOnly, f ↦ Ok(n))\n  Ok(n) → ()\n  Err(error) → ()\nmain() : () → Unit ← task.serve(unit ↦ 1, work, reason ↦ ())",
+            "withFile",
+            LOOP,
+        ),
+        (
+            "next(unit) ← match fs.withFile(\"data\", ReadOnly, f ↦ Ok(1))\n  Ok(n) → n\n  Err(error) → 0\nmain() : () → Unit ← task.serve(next, n ↦ (), reason ↦ ())",
+            "withFile",
+            LOOP,
         ),
     ] {
         let path = root.join("refused-group.tes");

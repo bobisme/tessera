@@ -269,6 +269,12 @@ pub(crate) enum Op {
     SignBit(ValueId),
     I64ToF64(ValueId),
     I64ToF32(ValueId),
+    /// Exact, since every binary32 value is also a binary64 value.
+    F32ToF64(ValueId),
+    /// Round binary64 to binary32, ties to even. Results are `(value, failed)`;
+    /// a result beyond the largest finite value sets `failed` with a zero
+    /// payload. A small one becomes subnormal or a zero of the same sign.
+    CheckedF64ToF32(ValueId),
     /// Exact conversion of a binary32 or binary64 value to `i64`. Results are
     /// `(value, failed)`; a fractional, non-finite or unrepresentable input
     /// sets `failed` with a zero payload. Either signed zero converts to 0.

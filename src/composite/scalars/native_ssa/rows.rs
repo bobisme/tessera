@@ -596,20 +596,27 @@ pub(super) fn operation<'a>(
             (TextOp::Table(TableOp::Frequencies), _) if *input == Kind::String => {
                 build(Helper::RuneFrequencies, Type::ROWS, module, contracts)?
             }
-            (TextOp::Table(TableOp::Frequencies), _) if sequence::is_sequence(input) => {
+            // An array of numbers, such as a list literal, is the same span as
+            // a Seq of them.
+            (TextOp::Table(TableOp::Frequencies), _)
+                if sequence::is_flat(input) && row(result).is_some() =>
+            {
                 build(Helper::IntFrequencies, Type::ROWS, module, contracts)?
             }
             (TextOp::Table(TableOp::MapFromEntries | TableOp::SetFromItems), _)
-                if tables::is_pairs(input) || sequence::is_sequence(input) =>
+                if (tables::is_pairs(input) || sequence::is_flat(input))
+                    && let Some(row) = row(result) =>
             {
                 Some(Operation::Build {
                     callee: declare(Helper::FromInts, module, contracts)?,
-                    schema: Some(row(result).expect("a table has rows").schema()),
+                    schema: Some(row.schema()),
                     result: Type::ROWS,
                     refused: refused(module)?,
                 })
             }
-            (TextOp::Distinct, _) if sequence::is_sequence(input) => {
+            (TextOp::Distinct, _)
+                if sequence::is_flat(input) && layouts.cell(result) == Some(Cell::Int) =>
+            {
                 let set = Kind::Set(Kind::INT.into());
                 Some(Operation::DistinctInts {
                     table: declare(Helper::FromInts, module, contracts)?,

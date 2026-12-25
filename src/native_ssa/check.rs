@@ -204,6 +204,14 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 self.expect(*value, Type::I64)?;
                 vec![Type::F32]
             }
+            Op::F32ToF64(value) => {
+                self.expect(*value, Type::F32)?;
+                vec![Type::F64]
+            }
+            Op::CheckedF64ToF32(value) => {
+                self.expect(*value, Type::F64)?;
+                vec![Type::F32, Type::BOOL]
+            }
             Op::WrapAdd(lhs, rhs) | Op::WrapSub(lhs, rhs) | Op::WrapMul(lhs, rhs) => {
                 self.expect(*lhs, Type::I64)?;
                 self.expect(*rhs, Type::I64)?;

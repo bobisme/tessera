@@ -332,7 +332,7 @@ impl ExactClock {
 }
 
 /// A stock build puts `line N: ` before each failure.
-fn without_lines(stderr: &str) -> String {
+pub fn without_lines(stderr: &str) -> String {
     let mut parts = stderr.trim_end().split("line ");
     let mut text = parts.next().unwrap().to_owned();
     for part in parts {

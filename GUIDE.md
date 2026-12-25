@@ -5252,8 +5252,8 @@ A second Ctrl-C does not wait for `work` or `shutdown`.
 [Its rules](notes/language/expansion.md#loops-that-run-until-the-program-stops)
 say which waits end and what a second signal does.
 
-Packaged native builds run brackets, unless the body or the release uses an open
-file. They refuse these loops; ordinary builds run them.
+Packaged native builds run brackets and these loops, unless one of their functions
+uses an open file.
 
 `tessera run`, simulations and native builds cancel a program at the same
 points. The one exception is a `sleep` inside a `withFile` callback, which

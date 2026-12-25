@@ -35,6 +35,8 @@ pub(crate) mod brackets;
 #[path = "../../src/task/fifo.rs"]
 #[allow(dead_code)]
 mod fifo;
+#[path = "loop_stacks_v1.rs"]
+mod loops;
 #[allow(dead_code)] // Also serves simulations.
 mod scope {
     use super::Fault as ExecutionFailure;
@@ -240,10 +242,36 @@ struct Kept {
     /// The brackets that it is in, from the outermost.
     brackets: Vec<Bracket>,
     /// Set while the task releases something: the first scope opened since.
-    shield: Option<u64>,
+    shield: Option<Since>,
     /// How many releases of the task are running, one inside the other.
-    releases: usize,
+    releases: u16,
+    /// A request to stop the program does not end the current wait: part of a
+    /// message is sent, or only children have to end.
+    goes_on: bool,
+    /// The run of the `next` function of a serve loop that it is in.
+    intake: Option<Intake>,
 }
+
+/// The scopes opened since a release began. This is one more than the number of
+/// the first, so that a task, which moves at each turn, stays small.
+#[derive(Clone, Copy)]
+struct Since(std::num::NonZeroU64);
+
+impl Since {
+    fn new(first: u64) -> Self {
+        Self(std::num::NonZeroU64::MIN.saturating_add(first))
+    }
+
+    fn is_older(self, scope: u64) -> bool {
+        scope < self.0.get() - 1
+    }
+}
+
+/// The number of an intake. They begin at one for the same reason.
+type Intake = std::num::NonZeroU64;
+
+/// A server that runs for long starts more than 2^32 tasks. No test does.
+const _: fn(&Kept) -> &u64 = |kept| &kept.next_child;
 
 impl Kept {
     fn releasing(&self) -> bool {
@@ -257,7 +285,7 @@ struct Bracket {
 }
 
 /// The shield that was there before.
-struct Shield(Option<u64>);
+struct Shield(Option<Since>, Option<Intake>);
 
 impl Job {
     fn new(site: usize, rights: Rights, body: u64, captures: Block) -> Self {
@@ -454,8 +482,12 @@ pub(super) struct Tasks {
     outcome: (u64, [u64; 2]),
     /// The task whose wait must fail, because nothing can end it.
     stuck: Option<Ticket>,
-    /// A wait has seen that a signal cancelled the whole program.
+    /// A wait has seen a request to stop the program.
     stopped: bool,
+    /// A wait has seen that a signal cancelled the whole program.
+    all_cancelled: bool,
+    /// Present since the first serve loop, or since the program asked to stop.
+    loops: Option<ptr::NonNull<loops::Loops>>,
 }
 
 impl Tasks {
@@ -514,7 +546,11 @@ impl Tasks {
                 budget = earliest(earliest(budget, join), self.budget);
                 // A deadline still reaches a child that is older than the
                 // release which its owner is in.
-                let older = self.actor.kept.shield.is_some_and(|first| root < first);
+                let older = self
+                    .actor
+                    .kept
+                    .shield
+                    .is_some_and(|since| since.is_older(root));
                 let older = older && !self.scopes[&root].shielded(ticket.1);
                 return earliest(budget, self.actor.suspended.filter(|_| older));
             }
@@ -551,11 +587,14 @@ impl Tasks {
     }
 
     /// Whether the running task owns no scope, and is an item of a group or a
-    /// child of an owner that waits with a deadline or for a socket.
+    /// child of an owner that waits with a deadline or for a socket. So does a
+    /// serve loop, which yields each time: a sibling on top of it that never
+    /// waits would never return to it.
     fn steps_aside(&self) -> bool {
         self.actor.owned.is_empty()
             && self.actor.running.is_some_and(|Ticket(scope, _)| {
-                self.groups.contains_key(&scope)
+                self.actor.kept.intake.is_some()
+                    || self.groups.contains_key(&scope)
                     || self.timed.iter().any(|wait| wait.scope == scope)
                     || self.at_sockets.contains(&scope)
             })
@@ -597,10 +636,11 @@ impl Tasks {
         }
     }
 
-    /// Whether the running task or a task that waits for it was cancelled.
+    /// Whether the running task or a task that waits for it was cancelled, or a
+    /// request to stop has ended the intake that it runs.
     fn running_cancelled(&self) -> bool {
         self.actor.cancelled
-            || self.stopped && brackets::hooks().is_some_and(|hooks| (hooks.interruptible)(self))
+            || self.stopped && brackets::hooks().is_some_and(|hooks| (hooks.stopped)(self))
             || self.ancestors().any(|Ticket(scope, slot)| {
                 let group = self.groups.get(&scope);
                 self.scopes[&scope].cancelled(slot) || group.is_some_and(|group| group.expired)
@@ -633,11 +673,27 @@ impl Tasks {
         Stop::Cancelled
     }
 
+    /// The table of serve loops, if the program has begun one.
+    fn loops(&self) -> Option<&'static loops::Loops> {
+        // SAFETY: it is never freed. Its functions do not change.
+        self.loops.map(|loops| unsafe { loops.as_ref() })
+    }
+
+    fn check_running(&self) -> Result<(), Stop> {
+        if self.running_cancelled() {
+            Err(Stop::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
     fn cancelled(&self) -> bool {
         self.running_cancelled()
             || self
                 .owned()
-                .filter(|scope| self.actor.kept.shield.is_none_or(|first| *scope >= first))
+                .filter(|scope| {
+                    !(self.actor.kept.shield).is_some_and(|since| since.is_older(*scope))
+                })
                 .is_some_and(|scope| self.scopes[&scope].failed())
     }
 
@@ -720,9 +776,13 @@ impl Tasks {
         let path = path.ok_or(Fault::Check(Op::TOO_DEEP))?;
         self.actor.kept.next_child += 1;
         let ticket = self.scope(id).spawn(path, job)?;
-        if let Some(first) = self.actor.kept.shield {
-            let releases = self.actor.kept.releases;
-            self.scope(id).shield(ticket.1, releases, id < first);
+        if let Some(since) = self.actor.kept.shield {
+            let releases = self.actor.kept.releases as usize;
+            self.scope(id)
+                .shield(ticket.1, releases, since.is_older(id));
+        }
+        if let Some(intake) = self.actor.kept.intake {
+            self.scope(id).start_in(ticket.1, Some(intake.get()));
         }
         Ok(ticket)
     }
@@ -739,7 +799,7 @@ impl Tasks {
                     group.result = result;
                     return Ok(match group.result {
                         Some(_) => Step::Collect(item),
-                        None => Step::Leave,
+                        None => Step::Leave(ticket),
                     });
                 }
             }
@@ -814,6 +874,9 @@ impl Tasks {
 
     /// Nothing can receive what a finished receiver left in its channels.
     fn receiver_exit(&mut self, ticket: Ticket) {
+        if let Some(loops) = self.loops() {
+            (loops.closing)(self, loops::Closed::By(ticket));
+        }
         let channels = self.channels.values_mut();
         for channel in channels.filter(|channel| channel.receiver == Some(ticket)) {
             drop(channel.fifo.close_receive());
@@ -827,8 +890,8 @@ enum Step {
     Collect(u64),
     Wait,
     Finish,
-    /// An item failed or was cancelled, so the group is cancelled too.
-    Leave,
+    /// This item failed or was cancelled, so the group is cancelled too.
+    Leave(Ticket),
 }
 
 /// The first failure, with the others attached.
@@ -910,37 +973,62 @@ impl Runtime {
         scope.ok_or_else(|| self.check(site, Op::NOT_OWNED))
     }
 
-    /// Look for a signal that cancels the program.
+    /// Look for a request to stop the program. A wait begins here, or has ended
+    /// without a result: in the intake of a serve loop, such a request ends it.
     fn see_stop(self) {
         if let Some(hooks) = brackets::hooks() {
             (hooks.see_stop)(self);
         }
     }
 
-    /// Say which signals end the wait that comes next.
-    pub(super) fn begin_wait(self) {
+    /// Say which signals end the wait that comes next. Other tasks wait at the
+    /// same time if it is `shared`.
+    pub(super) fn begin_wait(self, shared: bool) {
         if let Some(hooks) = brackets::hooks() {
-            (hooks.begin_wait)(self);
+            (hooks.begin_wait)(self, shared);
         }
+    }
+
+    /// The child was cancelled, which is an answer unless a stop did it.
+    #[inline(never)]
+    fn end_join(self, ticket: Ticket) -> Result<(), Stop> {
+        self.with(|tasks| match tasks.loops() {
+            Some(loops) => (loops.end_join)(tasks, ticket),
+            None => Ok(()),
+        })
+    }
+
+    /// The channel has no message, or no receiver for the one of a sender that
+    /// has `waited` or not. That is an answer unless a stop closed it.
+    #[inline(never)]
+    fn end_channel(self, channel: u64, waited: Option<bool>) -> Result<(), Stop> {
+        self.with(|tasks| match tasks.loops() {
+            Some(loops) => (loops.end_channel)(tasks, channel, waited),
+            None => Ok(()),
+        })
+    }
+
+    /// Say whether the task that closes a channel does so because of a stop.
+    #[inline(never)]
+    fn closing(self, channel: u64) {
+        self.with(|tasks| {
+            if let Some(loops) = tasks.loops() {
+                (loops.closing)(tasks, loops::Closed::One(channel));
+            }
+        });
     }
 
     /// Cancel the current operation if a signal does that. This belongs where a
     /// task can be cancelled, never between two waits.
     pub(super) fn notice_stop(self) -> Result<(), Stop> {
         self.see_stop();
-        self.with(|tasks| {
-            if tasks.running_cancelled() {
-                Err(Stop::Cancelled)
-            } else {
-                Ok(())
-            }
-        })
+        self.with(|tasks| tasks.check_running())
     }
 
     /// Run a wait outside all tasks, which a signal can end.
     fn interruptible<T>(self, wait: impl FnOnce() -> T) -> Result<T, Stop> {
         self.notice_stop()?;
-        self.begin_wait();
+        self.begin_wait(false);
         let result = wait();
         self.notice_stop()?;
         Ok(result)
@@ -982,7 +1070,13 @@ impl Runtime {
             let pending = self
                 .with(|tasks| !tasks.timers.is_empty() || tasks.groups.values().any(Group::timed));
             if idle != Idle::Limit && !pending {
-                return Ok(());
+                // A stop can have cancelled the last task that slept.
+                let stopped = self.with(|tasks| tasks.stopped);
+                return if stopped {
+                    self.with(|tasks| tasks.check_running())
+                } else {
+                    Ok(())
+                };
             }
             let now = now()?;
             let next = self.with(|tasks| {
@@ -994,9 +1088,7 @@ impl Runtime {
                     Idle::Limit | Idle::Timer(_) => true,
                 };
                 let next = tasks.wake_due(now, limit);
-                if tasks.running_cancelled() {
-                    return Err(Stop::Cancelled);
-                }
+                tasks.check_running()?;
                 if matches!(idle, Idle::Timer(timer) if !tasks.pending(timer)) {
                     return Ok(None);
                 }
@@ -1009,7 +1101,7 @@ impl Runtime {
                 }
             })?;
             let Some(next) = next else { return Ok(()) };
-            self.begin_wait();
+            self.begin_wait(true);
             let waited = wait(next);
             self.see_stop();
             waited?;
@@ -1084,8 +1176,12 @@ impl Runtime {
                 };
                 self.with(|tasks| {
                     let guard = tasks.guard(&job.kept);
+                    let on_stop = match tasks.loops {
+                        Some(_) => job.kept.on_stop(),
+                        None => OnStop::default(),
+                    };
                     let scope = tasks.scope(id);
-                    scope.guard(slot, guard, OnStop::default());
+                    scope.guard(slot, guard, on_stop);
                     match left.park.expect("a suspended task names what it waits for") {
                         Park::Channel(wait) => scope.park(slot, job, wait),
                         Park::Yield => scope.yield_ready(slot, job),
@@ -1141,19 +1237,35 @@ impl Runtime {
         let end = unsafe { (*self.0).time_after(site, Sockets::left(&wait)) };
         let end = end.map_err(Stop::Failed)?;
         let timer = self.with(|tasks| tasks.start_timer(end));
+        let sends = Sockets::sends(&wait);
         self.sockets(|network| network.watch(timer, wait));
+        // The first request to stop does not end a write that has begun.
+        let goes_on = self.goes_on(sends);
         if self.with(|tasks| tasks.owned()).is_some() {
             self.with(|tasks| tasks.at_sockets.push(scope));
             let waited = self.run_until(scope, timer, end, site);
             self.with(|tasks| {
                 tasks.at_sockets.pop();
                 tasks.timers.remove(&timer);
+                tasks.actor.kept.goes_on = goes_on;
             });
             waited?;
         } else {
-            self.suspend(Park::Sleep(timer))?;
+            let resumed = self.suspend(Park::Sleep(timer));
+            self.with(|tasks| tasks.actor.kept.goes_on = goes_on);
+            resumed?;
         }
         self.with(|tasks| tasks.check_cancelled())
+    }
+
+    /// Whether a request to stop spared the waits of the task before. If
+    /// `also`, it does from now on.
+    fn goes_on(self, also: bool) -> bool {
+        self.with(|tasks| {
+            let before = tasks.actor.kept.goes_on;
+            tasks.actor.kept.goes_on |= also;
+            before
+        })
     }
 
     /// Run the children of `scope` until `timer` is due at `end`, or earlier
@@ -1195,6 +1307,7 @@ impl Runtime {
         self.with(|tasks| tasks.taken.clear());
         let mut time = self.sample(site, deadline)?;
         if op == Op::DrainUntil {
+            self.closing(word);
             self.fifo(id, word, Fifo::close_send);
             let pending = || self.with(|tasks| tasks.channels[&word].fifo.pending());
             while time.is_lt() && pending() {
@@ -1235,11 +1348,17 @@ impl Runtime {
                         });
                         let value = value.map_err(self.fault(site))?;
                         stopped?;
+                        if value.is_none() && !expired {
+                            self.end_join(ticket(id, word))?;
+                        }
                         value.filter(|_| winner)
                     }
                     Some(channel) if winner => match self.fifo(id, channel, Fifo::receive) {
                         Receive::Value(value) => Some(value),
-                        _ => None,
+                        _ => {
+                            self.end_channel(channel, None)?;
+                            None
+                        }
                     },
                     Some(_) => None,
                 };
@@ -1360,6 +1479,10 @@ impl Runtime {
 
     /// The whole life of a task on its own stack.
     fn body(self, body: u64, captures: Block) -> Ended {
+        // A request to stop can cancel a task that has not begun.
+        if self.with(|tasks| tasks.loops.is_some() && tasks.running_cancelled()) {
+            return Ok(None);
+        }
         let stop = match self.call(body, captures) {
             Ok(value) => return Ok(Some(value)),
             Err(stop) => stop,
@@ -1372,6 +1495,11 @@ impl Runtime {
 
     /// Run a function of the program with the values that it captured.
     fn call(self, body: u64, captures: Block) -> Result<Block, Stop> {
+        self.call_with(body, &captures)
+    }
+
+    /// The same if the function may run again with them.
+    fn call_with(self, body: u64, captures: &Block) -> Result<Block, Stop> {
         let context = unsafe { &raw const (*self.0).context } as u64;
         let [address, count] = captures.handle();
         let args = [body, context, address, count];
@@ -1380,7 +1508,6 @@ impl Runtime {
         let status = unsafe {
             tessera_task_entry_v1(args.as_ptr(), value.as_mut_ptr(), failure.as_mut_ptr())
         };
-        drop(captures);
         match status {
             0 => (unsafe { Block::admit(0, false, value) })
                 .ok_or_else(|| Stop::Failed(Report::protocol())),
@@ -1539,7 +1666,10 @@ impl Runtime {
                 Step::Start(item) => return Ok(item as i64 + 1),
                 Step::Collect(item) => return Ok(-1 - item as i64),
                 Step::Finish => return self.close_group(id, site).map(|()| 0),
-                Step::Leave => return Err(Stop::Cancelled),
+                Step::Leave(ticket) => {
+                    self.end_join(ticket)?;
+                    return Err(Stop::Cancelled);
+                }
                 Step::Wait => {}
             }
             if self.with(|tasks| tasks.groups[&id].owner.is_some()) {
@@ -1604,16 +1734,18 @@ impl Runtime {
     }
 
     /// Wait for a channel. An owner runs its children meanwhile; any other
-    /// task suspends.
-    fn wait(self, site: usize, scope: u64, wait: Wait) -> Result<(), Stop> {
+    /// task suspends. Return whether it had to wait.
+    fn wait(self, site: usize, scope: u64, wait: Wait) -> Result<bool, Stop> {
+        let mut waited = false;
         loop {
             let (ready, owner) = self.with(|tasks| {
                 let fifo = &tasks.channels[&wait.channel].fifo;
                 (ready(fifo, wait), !tasks.actor.owned.is_empty())
             });
             if ready {
-                return Ok(());
+                return Ok(waited);
             }
+            waited = true;
             if !owner {
                 self.suspend(Park::Channel(wait))?;
             } else if !self.turn(scope, Idle::NextTimer, None, site)? {
@@ -1764,6 +1896,11 @@ impl Runtime {
                         return Err(self.check(site, Op::TOO_MANY_ACTIVE));
                     }
                     self.turn(id, Idle::Return, None, site)?;
+                    // In an intake, this wait has ended without a result.
+                    let intake = |loops: &loops::Loops| self.with(|tasks| (loops.in_intake)(tasks));
+                    if self.with(|tasks| tasks.loops()).is_some_and(intake) {
+                        self.see_stop();
+                    }
                     self.with(|tasks| tasks.check_cancelled())?;
                 }
                 0
@@ -1796,11 +1933,13 @@ impl Runtime {
             }
             (Op::CloseSend, 0) => {
                 let scope = self.endpoint(site, word)?;
+                self.closing(word);
                 self.fifo(scope, word, Fifo::close_send);
                 0
             }
             (Op::CloseReceive, 0) => {
                 let scope = self.endpoint(site, word)?;
+                self.closing(word);
                 self.fifo(scope, word, |fifo| drop(fifo.close_receive()));
                 0
             }
@@ -1870,10 +2009,13 @@ impl Runtime {
                     channel: word,
                     send: true,
                 };
-                self.wait(site, scope, wait)?;
+                let waited = self.wait(site, scope, wait)?;
                 match self.fifo(scope, word, |fifo| fifo.send(value)) {
                     Send::Committed => Ok((0, [0; 2])),
-                    Send::Closed(value) => Ok((1, ManuallyDrop::new(value).handle())),
+                    Send::Closed(value) => {
+                        self.end_channel(word, Some(waited))?;
+                        Ok((1, ManuallyDrop::new(value).handle()))
+                    }
                     Send::Full(_) => unreachable!("a ready channel has room"),
                 }
             }
@@ -1899,6 +2041,9 @@ impl Runtime {
                         tasks.scope(id).join(&path, ticket(id, word))
                     });
                     if let Some(value) = joined.map_err(self.fault(site))? {
+                        if value.is_none() {
+                            self.end_join(ticket(id, word))?;
+                        }
                         break value;
                     }
                     if !self.turn(id, Idle::NextTimer, None, site)? {
@@ -1939,7 +2084,10 @@ impl Runtime {
                 self.wait(site, scope, wait)?;
                 match self.fifo(scope, word, Fifo::receive) {
                     Receive::Value(value) => Some(value),
-                    Receive::End => None,
+                    Receive::End => {
+                        self.end_channel(word, None)?;
+                        None
+                    }
                     Receive::Empty => unreachable!("a ready channel has a message or an end"),
                 }
             }

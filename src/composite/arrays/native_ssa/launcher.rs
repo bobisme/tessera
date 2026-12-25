@@ -331,6 +331,13 @@ impl NativeArray<'_> {
                 append_count(&mut bytes, *slot)?;
             }
         }
+        if let Some(around) = &self.around {
+            bytes.extend_from_slice(array_wire::AROUND);
+            append_count(&mut bytes, around.len())?;
+            for text in around {
+                append_text(&mut bytes, text)?;
+            }
+        }
         if !self.contracts.is_empty() {
             bytes.extend_from_slice(array_wire::CONTRACTS);
             append_count(&mut bytes, self.contracts.len())?;
@@ -369,7 +376,8 @@ impl NativeArray<'_> {
             _ => false,
         });
         let functions = self.module.functions.len();
-        Launcher::array(functions, [maps, entry, bounded], bytes)
+        let nested = self.around.is_some();
+        Launcher::array(functions, [maps, entry, bounded, nested], bytes)
     }
 }
 

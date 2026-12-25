@@ -1,6 +1,6 @@
 //! Ctrl-C, SIGTERM and SIGHUP end serve loops, and cancel a program that holds
 //! something, so that it is released, in `tessera run`, in stock builds and in
-//! packaged ones. Those have no serve loops yet (bn-3irdr).
+//! packaged ones.
 //! `task_serve.rs` and `task_cancellation.rs` stop many more programs, on an
 //! exact clock.
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
@@ -99,22 +99,12 @@ fn source(dir: &Path, main: &str) -> PathBuf {
     path
 }
 
-/// `MAIN` without the serve loops.
-#[cfg(feature = "native-cranelift")]
-fn without_loops() -> String {
-    let (before, rest) = MAIN.split_once("served(idle, ms, name)").unwrap();
-    let (_, after) = rest.split_once("\nmain(case)").unwrap();
-    let main = format!("{before}\nmain(case){after}");
-    let lines = main.lines().filter(|line| !line.contains("served("));
-    lines.map(|line| format!("{line}\n")).collect()
-}
-
 /// `MAIN` in each packaged build.
 #[cfg(feature = "native-cranelift")]
 fn packaged_builds() -> (same_clock::packaged::Packaged, Vec<PathBuf>) {
     use same_clock::packaged::{self, Packaged};
     let packaged = Packaged::new();
-    let mut program = packaged.program("main", &format!("{PROGRAM}{}", without_loops()));
+    let mut program = packaged.program("main", &format!("{PROGRAM}{MAIN}"));
     program.effects = true;
     let build = |backend| {
         let (built, binary) = packaged.build(&program, backend);
@@ -197,9 +187,8 @@ impl Running {
     }
 }
 
-/// Send signals to `MAIN`, which `command` starts. `serves` says whether it has
-/// the serve loops.
-fn check_signals(serves: bool, command: impl Fn() -> Command) {
+/// Send signals to `MAIN`, which `command` starts.
+fn check_signals(command: impl Fn() -> Command) {
     let start = |case: &str, line| {
         let mut running = Running::new(&mut command(), case);
         running.wait_for(line);
@@ -254,9 +243,6 @@ fn check_signals(serves: bool, command: impl Fn() -> Command) {
     let whole = "short works / short ok / short released / ⟨result: 1⟩";
     assert_eq!(program.end(), (whole.to_owned(), None));
 
-    if !serves {
-        return;
-    }
     // A serve loop finishes its work, and the program ends normally.
     let program = start("5", "loop begins");
     program.send(libc::SIGINT);
@@ -284,7 +270,7 @@ fn check_signals(serves: bool, command: impl Fn() -> Command) {
 fn signals_stop_tessera_run() {
     let dir = tempfile::tempdir().unwrap();
     let path = source(dir.path(), MAIN);
-    check_signals(true, || {
+    check_signals(|| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
         command.arg("run").arg(&path).arg("-");
         command
@@ -303,7 +289,7 @@ fn signals_stop_a_stock_build() {
         .output()
         .unwrap();
     assert!(build.status.success(), "{build:?}");
-    check_signals(true, || Command::new(&binary));
+    check_signals(|| Command::new(&binary));
 }
 
 #[cfg(feature = "native-cranelift")]
@@ -311,7 +297,7 @@ fn signals_stop_a_stock_build() {
 fn signals_stop_packaged_builds() {
     let (_packaged, binaries) = packaged_builds();
     for binary in &binaries {
-        check_signals(false, || {
+        check_signals(|| {
             let mut command = Command::new(binary);
             command.arg("-");
             command

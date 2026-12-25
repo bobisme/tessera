@@ -807,15 +807,11 @@ fn a_signal_ends_a_request() {
 /// Each engine runs its scenarios in one test, because a stock build takes much
 /// longer than they do.
 macro_rules! scenarios {
-    (packaged: $($name:ident),* $(,)?; others: $($other:ident),* $(,)?) => {
+    ($($name:ident),* $(,)?) => {
         mod interpreter {
             $(#[test]
             fn $name() {
                 super::$name(super::Engine::Interpreter);
-            })*
-            $(#[test]
-            fn $other() {
-                super::$other(super::Engine::Interpreter);
             })*
         }
 
@@ -825,7 +821,6 @@ macro_rules! scenarios {
             let binary = &build(&packaged, "waits", Path::new(PROGRAM), "main", "rust");
             thread::scope(|scope| {
                 $(scope.spawn(move || $name(Engine::Built(binary)));)*
-                $(scope.spawn(move || $other(Engine::Built(binary)));)*
             });
         }
 
@@ -833,7 +828,7 @@ macro_rules! scenarios {
         fn packaged_builds_do_the_same() {
             let packaged = Packaged::new();
             for backend in llvm_helper::backends() {
-                let binary = &build(&packaged, "waits", Path::new(PROGRAM), "packaged", backend);
+                let binary = &build(&packaged, "waits", Path::new(PROGRAM), "main", backend);
                 thread::scope(|scope| {
                     $(scope.spawn(move || $name(Engine::Built(binary)));)*
                 });
@@ -843,7 +838,6 @@ macro_rules! scenarios {
 }
 
 scenarios!(
-    packaged:
     others_run_during_accept_and_read,
     others_run_during_a_write,
     others_run_during_an_http_exchange,
@@ -855,12 +849,11 @@ scenarios!(
     a_release_can_use_the_connection,
     nothing_follows_a_part_that_a_scope_sent,
     a_cancelled_receive_closes_its_connection_at_once,
+    a_stop_ends_a_wait_to_receive,
+    a_stop_does_not_cut_a_message,
     tasks_start_beside_a_wait,
     tasks_start_after_a_cancelled_wait,
     requests_overlap,
     a_deadline_ends_a_request,
-    a_cancelled_request_closes_its_connection_at_once;
-    others:
-    a_stop_ends_a_wait_to_receive,
-    a_stop_does_not_cut_a_message,
+    a_cancelled_request_closes_its_connection_at_once,
 );

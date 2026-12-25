@@ -148,7 +148,18 @@ pub(super) enum Operation<'a> {
         parts: Box<[Body<'a>; 2]>,
         failure: SiteId,
     },
-    /// What the release of a bracket gets.
+    /// The functions of a serve loop: `next` and `work`.
+    Serve {
+        serve: FunctionId,
+        number: usize,
+        parts: Box<[Body<'a>; 2]>,
+        failure: SiteId,
+    },
+    RequestStop {
+        request: FunctionId,
+        failure: SiteId,
+    },
+    /// What the release of a bracket gets, or an item of a serve loop.
     Outcome {
         outcome: FunctionId,
         message: Message,
@@ -206,7 +217,7 @@ impl<'a> Operation<'a> {
         match self {
             Self::Spawn { body, .. } => std::slice::from_ref(body),
             Self::Group(group) => &group.bodies,
-            Self::Bracket { parts, .. } => parts.as_slice(),
+            Self::Bracket { parts, .. } | Self::Serve { parts, .. } => parts.as_slice(),
             _ => &[],
         }
     }
@@ -223,32 +234,34 @@ impl Plan {
         })
     }
 
-    fn brackets(&self) -> impl Iterator<Item = &Block> {
+    /// The functions of brackets and serve loops, and whether it is a loop.
+    fn pairs(&self) -> impl Iterator<Item = (&Block, bool)> {
         let pairs = self.steps.iter().filter_map(|step| match &step.op {
-            ScalarOp::TaskPair(pair) if !pair.op.serves() => Some(&pair.blocks),
+            ScalarOp::TaskPair(pair) => Some((&pair.blocks, pair.op.serves())),
             _ => None,
         });
-        pairs.flatten()
+        pairs.flat_map(|(blocks, serves)| blocks.iter().map(move |block| (block, serves)))
     }
 
-    /// The first step inside a bracket that opens or uses a file or a stream.
-    pub(super) fn file_in_bracket(&self) -> Option<&Step> {
+    /// The first step inside one of them that opens or uses a file or a stream.
+    pub(super) fn file_in_pair(&self) -> Option<&Step> {
         let file = |step: &&Step| {
             matches!(
                 step.op,
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Stream(_)
             )
         };
-        self.brackets()
-            .find_map(|block| self.steps[block.steps.clone()].iter().find(file))
+        self.pairs()
+            .find_map(|(block, _)| self.steps[block.steps.clone()].iter().find(file))
     }
 
-    /// Whether the body or the release of a bracket has this step.
-    pub(super) fn in_bracket(&self, step: &Step) -> bool {
-        self.brackets().any(|block| {
-            self.steps[block.steps.clone()]
-                .iter()
-                .any(|at| std::ptr::eq(at, step))
+    /// Whether a function of a bracket (`false`) or of a serve loop (`true`) has
+    /// this step.
+    pub(super) fn in_pair(&self, step: &Step) -> Option<bool> {
+        self.pairs().find_map(|(block, serves)| {
+            let steps = &self.steps[block.steps.clone()];
+            let has = steps.iter().any(|at| std::ptr::eq(at, step));
+            has.then_some(serves)
         })
     }
 
@@ -265,8 +278,8 @@ impl Plan {
     }
 }
 
-/// Lower a task operation. Serve loops and file handles are refused before this,
-/// where the packaged provider is described.
+/// Lower a task operation. File handles are refused before this, where the
+/// packaged provider is described.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn operation<'a>(
     plan: &'a Plan,
@@ -438,13 +451,27 @@ pub(super) fn operation<'a>(
             let name = |at| format!("{BODY}{}.{at}", index + 1);
             let first = admitted!(body(first, None, name(0), module, contracts)?);
             let second = admitted!(body(second, None, name(1), module, contracts)?);
-            Operation::Bracket {
-                give: Helper::Give.declare(module, contracts)?,
-                number,
-                parts: Box::new([first, second]),
-                failure,
+            let parts = Box::new([first, second]);
+            if pair.op.serves() {
+                Operation::Serve {
+                    serve: Helper::Serve.declare(module, contracts)?,
+                    number,
+                    parts,
+                    failure,
+                }
+            } else {
+                Operation::Bracket {
+                    give: Helper::Give.declare(module, contracts)?,
+                    number,
+                    parts,
+                    failure,
+                }
             }
         }
+        ScalarOp::Task(TaskOp::RequestStop, _) => Operation::RequestStop {
+            request: Helper::RequestStop.declare(module, contracts)?,
+            failure,
+        },
         ScalarOp::PairInput(_) => Operation::Outcome {
             outcome: Helper::Outcome.declare(module, contracts)?,
             message: admitted!(message(

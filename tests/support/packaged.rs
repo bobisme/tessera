@@ -40,10 +40,11 @@ pub fn finish(mut child: Child, input: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
-/// Run a program with 4 GiB of address space and two minutes.
+/// Run a program with 4 GiB of address space and two minutes. A loop or a
+/// bracket can outlast SIGTERM, so SIGKILL follows.
 pub fn limited(program: &Path) -> Command {
     let mut command = Command::new("sh");
-    let limits = "ulimit -v 4194304 && exec timeout 120 \"$0\" \"$@\"";
+    let limits = "ulimit -v 4194304 && exec timeout -k 5 120 \"$0\" \"$@\"";
     command.args(["-c", limits]).arg(program);
     command
 }
@@ -230,6 +231,18 @@ impl Packaged {
             let message = failure["message"].as_str().unwrap();
             assert!(message.contains(expected.1), "{name}: {message}");
         }
+    }
+
+    /// A library to preload into a program.
+    pub fn preload(&self, name: &str, code: &str) -> PathBuf {
+        let root = self.dir.path();
+        let [source, library] = ["c", "so"].map(|end| root.join(format!("{name}.{end}")));
+        fs::write(&source, code).unwrap();
+        let mut cc = Command::new("cc");
+        cc.args(["-O1", "-w", "-shared", "-fPIC", "-o"]);
+        let compiled = call(cc.arg(&library).arg(&source), "");
+        assert!(compiled.status.success(), "{compiled:?}");
+        library
     }
 
     pub fn program<'a>(&self, name: &'a str, text: &str) -> Program<'a> {

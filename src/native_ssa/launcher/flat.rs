@@ -333,6 +333,7 @@ impl Launcher {
             array_maps: false,
             entry_axes: false,
             array_bounds: false,
+            nested_results: false,
             text: false,
             snapshots: false,
             flat: true,

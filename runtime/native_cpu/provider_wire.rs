@@ -60,6 +60,9 @@ pub(crate) const TASK_EFFECT_FEATURE: &str = "task-effects-v1";
 /// `task.bracket`, whose body and release are functions that the runtime calls.
 /// Such a program also handles signals (`Form::FlatStop`).
 pub(crate) const BRACKET_FEATURE: &str = "task-brackets-v1";
+/// `task.serve` and `task.requestStop`, through helpers of their own.
+#[allow(dead_code)] // Only the compiler and the package name it.
+pub(crate) const LOOPS_FEATURE: &str = "serve-loops-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -178,8 +181,11 @@ pub(crate) enum Op {
     NetResolve,
     HttpGet,
     Bracket = 64,
-    /// How the body of a bracket ended, for its release.
+    /// How the body of a bracket ended, for its release, or the item that the
+    /// next function of a serve loop returned, for its work.
     Outcome,
+    Serve,
+    RequestStop,
 }
 
 /// The class of a static check of a task operation.
@@ -403,6 +409,8 @@ impl Op {
             HttpGet,
             Bracket,
             Outcome,
+            Serve,
+            RequestStop,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -445,6 +453,12 @@ impl Op {
                 | Self::NetResolve
                 | Self::HttpGet
         )
+    }
+
+    /// Whether a helper runs this without the provider.
+    #[allow(dead_code)] // Only the compiler asks.
+    pub(crate) fn loops(self) -> bool {
+        matches!(self, Self::Serve | Self::RequestStop)
     }
 
     /// Whether a request to stop the program ends this operation while it waits.

@@ -37,7 +37,6 @@ pub(crate) enum Guard {
 
 /// What a request to stop the program does to a parked child.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)] // Packaged builds do not run serve loops (bn-3irdr).
 pub(crate) enum OnStop {
     /// Cancel it, if it is part of a running intake.
     #[default]
@@ -151,7 +150,6 @@ impl<J, V> Child<J, V> {
     }
 }
 
-#[allow(dead_code)] // Packaged builds do not run serve loops (bn-3irdr).
 impl<J, V> Scope<J, V> {
     /// Say what cancelling `slot` does from now on, and what a stop does. Call
     /// this before parking it.
@@ -223,15 +221,20 @@ impl<J, V> Scope<J, V> {
     /// the `outer` one of the same task, if any. If a stop ended it, they are
     /// cancelled.
     pub(crate) fn leave_intake(&mut self, id: u64, outer: Option<u64>, stopped: bool) {
-        for slot in self.slots() {
-            let child = self.child(slot);
+        // Without a stop, the loop holds an item that `work` has not seen yet. So
+        // this must not allocate then, which could end the process.
+        let mut left = Vec::new();
+        for (slot, child) in self.children.iter_mut() {
             if child.started_in == Some(id) {
                 child.started_in = outer;
                 if stopped {
                     child.stopped = true;
-                    self.request_cancel(slot);
+                    left.push(slot);
                 }
             }
+        }
+        for slot in left {
+            self.request_cancel(slot);
         }
     }
 
