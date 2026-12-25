@@ -255,6 +255,85 @@ main(n) : Int → Int ← value(fold((t, i) ↦ {step}, Leaf(), seq.range(0, n))
     }
 }
 
+const BELOW: &str = "pub type J ← Null | Num(Int) | Arr(Seq J) | Obj(Map Int J)
+size(v) : J → Int ←
+  match v
+    Arr(xs) → length(xs)
+    Obj(m) → length(m)
+    _ → 0
+push(v, i) : J × Int → J ←
+  match v
+    Arr(xs) → Arr(seq.append(xs, [Num(i)]))
+    _ → Arr([v])
+";
+
+/// The same for types that contain themselves only below a collection: a new
+/// level costs one block, however large the values in it are.
+#[test]
+fn values_recursive_below_a_collection_share_what_they_hold() {
+    for (step, size) in [
+        ("Arr([t, Num(i)])", 2),
+        // 2^n paths lead to the first value.
+        ("Arr([t, t, t])", 3),
+        ("Obj(c.mapFromEntries([(1, t), (2, Arr([t]))]))", 2),
+    ] {
+        linear(
+            &format!(
+                "{BELOW}main(n) : Int → Int ← size(fold((t, i) ↦ {step}, Null(), seq.range(0, n)))\n"
+            ),
+            700,
+            |_| size,
+        );
+    }
+    // Joined rows share them too, those of the key as well.
+    for key in ["i", "Arr([Num(i)])"] {
+        linear(
+            &format!(
+                "use std.table as table
+pub type J ← Null | Num(Int) | Arr(Seq J)
+main(n) : Int → Int ←
+  rows ← map(i ↦ ({key}, Arr([Num(i), Null()])), seq.range(0, n))
+  table.withRows(rows, l ↦ table.leftJoin(l, l, m ↦ length(table.values(m))))
+"
+            ),
+            700,
+            |n| n,
+        );
+    }
+}
+
+/// A list in such a value grows in place, at the top and where a map holds it.
+/// If another value still has it, the first append copies its rows once.
+#[test]
+fn lists_in_recursive_values_grow_in_place() {
+    linear(
+        &format!(
+            "{BELOW}main(n) : Int → Int ← size(fold((v, i) ↦ push(v, i), Arr([Null()]), seq.range(0, n)))\n"
+        ),
+        300,
+        |n| n + 1,
+    );
+    linear(
+        &format!(
+            "{BELOW}main(n) : Int → Int ← size(c.mapGet(7, fold((m, i) ↦ c.mapInsert(7, push(c.mapGet(7, m), i), m), c.mapFromEntries([(7, Arr([Null()]))]), seq.range(0, n))))\n"
+        ),
+        300,
+        |n| n + 1,
+    );
+    // `old` holds the list too, and is read at the end.
+    linear(
+        &format!(
+            "{BELOW}main(n) : Int → Int ←
+  old ← c.mapFromEntries([(7, Arr(map(i ↦ Num(i), seq.range(0, n))))])
+  new ← fold((m, i) ↦ c.mapInsert(7, push(c.mapGet(7, m), i), m), old, seq.range(0, n))
+  1000 × size(c.mapGet(7, new)) + size(c.mapGet(7, old))
+"
+        ),
+        500,
+        |n| 2000 * n + n,
+    );
+}
+
 #[test]
 fn unchanged_state_fields_are_not_copied() {
     // Fields `a`, `b` and `c` hold 1,000 items and never change.

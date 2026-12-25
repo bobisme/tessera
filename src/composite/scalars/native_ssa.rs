@@ -949,7 +949,7 @@ impl Plan {
         let layouts = layouts
             .finish()
             .ok_or_else(|| signature_error("a row layout exceeds the descriptor limits".into()))?;
-        module.shared_rows = layouts.boxes;
+        module.shared_rows = layouts.shared;
         let uses_text = params.contains(&Type::TEXT)
             || result_types.contains(&Type::TEXT)
             || steps

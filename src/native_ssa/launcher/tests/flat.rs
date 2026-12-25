@@ -776,6 +776,75 @@ fn bytes_in_a_collection_argument_have_their_own_lane_kind() {
     assert_eq!(kinds, [vec![1, 10, 1, 7], vec![8], vec![3, 10]]);
 }
 
+/// A collection whose rows can hold such a collection again is shared, and so
+/// is whatever holds a shared one. Nothing else changes.
+#[test]
+fn collections_that_contain_themselves_are_shared() {
+    use crate::native_ssa::launcher::flat::metadata::descriptor::{
+        self, Child::Entry, Lane, Lane::Rows, Row,
+    };
+    let row = |lanes: &[Lane]| Row {
+        lanes: lanes.to_vec(),
+        key: 0,
+    };
+    let kinds = |rows: &[Row]| {
+        let mut rows = rows.to_vec();
+        descriptor::recursive(&mut rows);
+        let (text, offsets) = descriptor::encode(&mut rows).unwrap();
+        let entries = offsets.iter().map(|&at| &text.as_bytes()[at..]);
+        entries
+            .map(|entry| {
+                let lanes = entry[4..].chunks(6).take(entry[0].into());
+                lanes.map(|lane| lane[0]).collect()
+            })
+            .collect::<Vec<Vec<u8>>>()
+    };
+    // Seq (Seq (Seq String)), and a table of them.
+    let plain = [
+        row(&[Rows(false, Entry(1))]),
+        row(&[Rows(false, Entry(2)), Lane::Word]),
+        row(&[Lane::Text]),
+        row(&[Rows(true, Entry(1))]),
+    ];
+    assert_eq!(kinds(&plain), [vec![7], vec![7, 1], vec![3], vec![8]]);
+    // J ← Text(String) | Arr(Seq J) | Obj(Map String J), a sequence of J in a
+    // row, a sequence of that, and one that J holds but that ends.
+    let json = [
+        row(&[Rows(false, Entry(2)), Lane::Word]),
+        row(&[Rows(false, Entry(0))]),
+        row(&[
+            Lane::Word,
+            Lane::Text,
+            Rows(false, Entry(2)),
+            Rows(true, Entry(3)),
+            Rows(false, Entry(4)),
+        ]),
+        row(&[
+            Lane::Text,
+            Lane::Word,
+            Lane::Text,
+            Rows(false, Entry(2)),
+            Rows(true, Entry(3)),
+            Rows(false, Entry(4)),
+        ]),
+        row(&[Lane::Bytes]),
+    ];
+    let marked = [
+        vec![64 | 12, 1],
+        vec![64 | 12],
+        vec![64 | 1, 3, 12, 13, 7],
+        vec![64 | 3, 1, 3, 12, 13, 7],
+        vec![10],
+    ];
+    assert_eq!(kinds(&json), marked);
+    // Two types that lead to each other, listed from either end.
+    let ring = [row(&[Rows(true, Entry(1))]), row(&[Rows(false, Entry(0))])];
+    assert_eq!(kinds(&ring), [vec![64 | 13], vec![64 | 12]]);
+    // Without `recursive`, a cycle alone is no reason.
+    let (text, _) = descriptor::encode(&mut ring.to_vec()).unwrap();
+    assert_eq!(text.as_bytes()[4], 8);
+}
+
 /// A box is one lane of a result, and only a launcher that knows boxes decodes
 /// it. The rows of an argument that could hold one count their owners.
 #[test]

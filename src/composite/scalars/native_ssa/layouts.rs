@@ -416,7 +416,14 @@ impl<'a> Layouts<'a> {
             .iter()
             .map(|&id| items[id].as_ref().expect("described layout").row(child))
             .collect::<Option<_>>()?;
+        descriptor::recursive(&mut rows);
         let (text, offsets) = descriptor::encode(&mut rows)?;
+        let shared = |lane: &descriptor::Lane| {
+            matches!(
+                lane,
+                descriptor::Lane::Boxed(_) | descriptor::Lane::Shared(..)
+            )
+        };
         Some(Table {
             schemas: items
                 .iter()
@@ -427,7 +434,7 @@ impl<'a> Layouts<'a> {
                     _ => Schema::Small(0),
                 })
                 .collect(),
-            boxes: items.iter().flatten().any(|item| item.key == 0),
+            shared: rows.iter().flat_map(|row| &row.lanes).any(shared),
             items,
             descriptor: text,
         })
@@ -478,8 +485,8 @@ pub(super) struct Table {
     items: Vec<Option<Item>>,
     schemas: Vec<Schema>,
     pub(super) descriptor: String,
-    /// Whether some value is a box.
-    pub(super) boxes: bool,
+    /// Whether some rows have shared lanes.
+    pub(super) shared: bool,
 }
 
 impl Table {

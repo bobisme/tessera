@@ -1952,6 +1952,45 @@ other(n) : Int → T ← fold((t, i) ↦ Node(t, t), Low(), seq.range(0, n))
 #[test]
 fn recursive_values_below_others_are_keys() {
     matches(&[
+        // Joined rows with such values on both sides, and as the key.
+        (
+            "joined",
+            "use std.seq as seq
+use std.math (remainder)
+use std.table as table
+pub type J ← Null | Num(Int) | Arr(Seq J)
+inner(a, b) ← table.withRows(a, l ↦ table.withRows(b, r ↦ table.innerJoin(l, r, m ↦ table.values(m))))
+outer(a, b) ← table.withRows(a, l ↦ table.withRows(b, r ↦ table.leftJoin(l, r, m ↦ table.values(m))))
+j(i) : Int → J ← if remainder(i, 3) = 0 then Null() else Arr([Num(i), Arr([Num(i)])])
+main(n) : Int → (Seq (Int, J, J), Seq (Int, J, Option J), Seq (J, String, Seq J), Seq (J, String, Option (Seq J))) ←
+  left ← map(i ↦ (remainder(i, 4), j(i)), seq.range(0, n))
+  right ← map(i ↦ (remainder(i, 5), j(i + 1)), seq.range(1, n + 1))
+  names ← map(i ↦ (j(i), f\"l{i}\"), seq.range(0, n))
+  lists ← map(i ↦ (j(i), [j(i), j(i + 1)]), seq.range(2, n + 2))
+  (inner(left, right), outer(left, right), inner(names, lists), outer(names, lists))
+",
+            &["0", "1", "5", "13"],
+            4,
+        ),
+        // More lanes than the copy of whole rows has places for, and just as many.
+        (
+            "many-shared-lanes",
+            "use std.seq as seq
+use std.collections as c
+pub type W ← Leaf(Int) | Wide(Seq W, Seq W, Seq W, Seq W, Seq W, Seq W, Seq W, Seq W, String, Seq W)
+pub type V ← End(Int) | Full(Seq V, Seq V, Seq V, Seq V, Seq V, Seq V, Seq V, String, Seq V)
+w(i, x) : Int × W → W ← Wide([x], [], [Leaf(i)], [x, x], [], [], [Leaf(1)], [], f\"{i}\", [x, Leaf(9)])
+v(i, x) : Int × V → V ← Full([x], [], [End(i)], [x, x], [], [], [End(1)], f\"{i}\", [x, End(9)])
+main(n) : Int → (Bool, Seq W, Seq V, Int) ←
+  a ← map(i ↦ w(i, w(1, Leaf(i))), seq.range(0, n))
+  b ← map(i ↦ v(i, v(1, End(i))), seq.range(0, n))
+  twice ← seq.append(seq.append(a, b2(a)), a)
+  (seq.append(a, a) = seq.take(2 × n, twice), slice(0, quotient(n, 2), a), seq.append(slice(0, quotient(n, 2), b), slice(quotient(n, 2), n, b)), length(distinct(twice)) + length(distinct(seq.append(b, b))))
+b2(xs) : Seq W → Seq W ← map(x ↦ x, xs)
+",
+            &["0", "1", "3"],
+            3,
+        ),
         // While tables are compared, a lookup meets keys that differ from the one
         // it looks for, and whose parts occur again in the values.
         (
@@ -2240,21 +2279,53 @@ fn deep_values_fit_in_a_small_stack() {
             "⟨result: (true, false, 2, true)⟩\n".into(),
         );
     }
+    // Types that contain themselves only in a Seq or a Map.
     let source = format!(
         "use std.seq as seq\nuse std.collections as c\npub type J ← Num(Int) | Arr(Seq J)\nmake(n, end) : Int × Int → J ← fold((l, i) ↦ Arr([l, Num(i)]), Num(end), seq.range(0, n))\n{ask}"
     );
     run(
         "compared-below",
         source,
-        1_600,
+        million,
         "⟨result: (true, false, 2, true)⟩\n".into(),
     );
-    // The type contains itself only in a Seq. Making such a value still needs a
-    // stack for its depth (bn-26it5), so this one is not as deep.
     let below = "use std.seq as seq\npub type J ← Null | Arr(Seq J)\nmain(n) : Int → J ← fold((l, i) ↦ Arr([l]), Null(), seq.range(0, n))\n";
-    let n = 1_600;
     let expected = format!("⟨result: {}Null(){}⟩\n", "Arr([".repeat(n), "])".repeat(n));
     run("below", below.into(), n, expected);
     let hidden = "use std.seq as seq\npub opaque type O ← Low | Up(Seq O)\nmain(n) : Int → O ← fold((l, i) ↦ Up([l]), Low(), seq.range(0, n))\n";
-    run("hidden", hidden.into(), n, "⟨result: <opaque O>⟩\n".into());
+    run(
+        "hidden",
+        hidden.into(),
+        million,
+        "⟨result: <opaque O>⟩\n".into(),
+    );
+    let maps = "use std.seq as seq
+use std.collections as c
+pub type J ← Null | Num(Int) | Obj(Map String J)
+down(v) : J → J ←
+  match v
+    Obj(m) → c.mapGet(\"k\", m)
+    _ → v
+main(n) : Int → (J, Int, Bool) ←
+  t ← fold((l, i) ↦ Obj(c.mapFromEntries([(\"k\", l), (\"i\", Num(i))])), Num(7), seq.range(0, n))
+  copies ← map(i ↦ (i, t, [t]), seq.range(0, n))
+  (fold((v, i) ↦ down(v), t, seq.range(0, n)), length(copies), down(t) = down(copies[n - 1].1))
+";
+    let expected = "⟨result: (Num(7), 1000000, true)⟩\n".into();
+    run("maps", maps.into(), million, expected);
+    let tasks = "use std.seq as seq
+use std.task as task
+pub type J ← Null | Num(Int) | Arr(Seq J)
+make(n) : Int → J ← fold((l, i) ↦ Arr([Num(i), l]), Null(), seq.range(0, n))
+run(n, unit) ←
+  ch ← task.channel(2, Null())
+  v ← make(n)
+  _ ← discard(task.send(ch.sender, v))
+  child ← task.spawn(unit ↦ Arr([v]), [])
+  got ← task.receive(ch.receiver)
+  (got = Some(v), task.join(child) = Some(Arr([make(n)])))
+main(n) : Int → (Bool, Bool) ← task.scope(run(n))
+";
+    let expected = "⟨result: (true, true)⟩\n".into();
+    run("tasks", tasks.into(), million, expected);
 }

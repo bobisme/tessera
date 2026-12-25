@@ -612,6 +612,12 @@ value does (`codecs.rs`). It needs `sorted-values`. That layout keeps an array
 of rank one apart from a `Seq`, since its JSON has a shape. A value that holds an
 IOError, in a program with effects, or an error of `std.random` is refused by the name of the operation.
 
+A type can contain itself directly, in a box, or below a Seq, Map or Set. Then
+the lanes of its boxes and collections are shared: each has a block of its own
+that counts its owners. `Layouts::finish` marks them from the type alone, before
+the launcher knows any value. All other types keep their collections in the arena
+of the block around them. Programs with shared lanes need `rows-boxed`.
+
 Values of recursive types are compared and used as keys like any other. Their
 depth costs no stack: below 16 collections and boxes the runtime keeps a list in
 the heap, and memory for it can be refused. If the row layouts of a type nest

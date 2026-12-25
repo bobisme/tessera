@@ -369,6 +369,73 @@ fn a_swap_copies_what_another_lane_has() {
     });
 }
 
+/// A copy adds its owners after its last allocation, so a refused one leaves
+/// none behind: `balanced` would find their blocks.
+#[test]
+fn a_refused_copy_adds_no_owner() {
+    balanced(|| {
+        let leaf = node(1, EMPTY).unwrap();
+        let kids = nodes(&[leaf, leaf]).unwrap();
+        // Too long for the block itself, so a copy has two allocations.
+        let text = "x".repeat(3000);
+        let named = |count: u64| {
+            let all = make(TABLE, count).unwrap();
+            for row in 0..count {
+                let (at, bytes) = (text.as_ptr() as u64, text.len() as u64);
+                let args = [all[0], all[1], row, 0, at, bytes, 4, 0];
+                assert_eq!(call::<1>(nc_rows_set_text_v1, &args), [1]);
+                // An empty lane has no block, and gets no owner.
+                if row != 1 {
+                    assert!(set_child(all, row as usize, 1, kids));
+                }
+            }
+            all
+        };
+        let all = named(3);
+        let slice = |[a, n]: Handle| published(call(nc_rows_slice_v1, &[a, n, 0, 2]));
+        let extended = |[a, n]: Handle| {
+            let [a, n] = copy([a, n]).unwrap();
+            let [a, n, refused] = call(nc_rows_extend_v1, &[a, n, all[0], all[1]]);
+            // The first part stays with its owner.
+            if refused != 0 {
+                release([a, n]);
+                return None;
+            }
+            Some([a, n])
+        };
+        type Operation<'a> = &'a dyn Fn(Handle) -> Option<Handle>;
+        let operations: [(Operation<'_>, bool); 3] =
+            [(&copy, false), (&slice, false), (&extended, true)];
+        for (operation, copies) in operations {
+            let made = |before: (usize, usize, usize)| blocks::counts().0 - before.0;
+            let before = blocks::counts();
+            let done = operation(all).unwrap();
+            assert_eq!(
+                done[1],
+                if copies {
+                    6
+                } else if done[1] == 2 {
+                    2
+                } else {
+                    3
+                }
+            );
+            let count = made(before);
+            release(done);
+            assert!(count >= 2, "{count}");
+            // The copy that `extended` starts from is not refused.
+            for allowed in if copies { 2 } else { 0 }..count {
+                blocks::deny_after(allowed);
+                assert_eq!(operation(all), None, "{allowed} of {count}");
+                allow();
+            }
+        }
+        for owner in [leaf, kids, all] {
+            release(owner);
+        }
+    });
+}
+
 /// A box never changes, so its copy is another owner and cannot be refused.
 #[test]
 fn a_copied_box_is_the_same_block() {

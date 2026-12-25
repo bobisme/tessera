@@ -1359,8 +1359,51 @@ pub mod descriptor {
     /// The same: this is the row of a box.
     const ONLY_ROW: usize = 32;
 
-    /// Mark every collection whose rows hold a box at some depth. Returns the
-    /// flags of each entry.
+    /// Mark every collection whose rows can hold such a collection again, at any
+    /// depth, as in `Array(Seq Json)`: each has a block of its own, so that
+    /// neither a copy nor a release follows the depth of a value. Only the
+    /// compiler calls this, before [`encode`]: an argument holds no variant, so
+    /// the launcher describes no type that contains itself.
+    #[allow(dead_code)]
+    pub fn recursive(entries: &mut [Row]) {
+        let below = |row: &Row| {
+            let child = |lane: &Lane| match *lane {
+                Lane::Rows(_, Child::Entry(to)) | Lane::Shared(_, Child::Entry(to)) => Some(to),
+                Lane::Boxed(Child::Entry(to)) => Some(to),
+                _ => None,
+            };
+            row.lanes.iter().filter_map(child).collect::<Vec<_>>()
+        };
+        let below: Vec<_> = entries.iter().map(below).collect();
+        // Every cycle has a lane that leads back.
+        let back = |(at, below): (usize, &Vec<usize>)| below.iter().any(|&to| to <= at);
+        if !below.iter().enumerate().any(back) {
+            return;
+        }
+        let again = |from: usize| {
+            let mut seen = vec![false; below.len()];
+            let mut waiting = vec![from];
+            while let Some(at) = waiting.pop() {
+                for &to in &below[at] {
+                    if !std::mem::replace(&mut seen[to], true) {
+                        waiting.push(to);
+                    }
+                }
+            }
+            seen[from]
+        };
+        let again: Vec<_> = (0..below.len()).map(again).collect();
+        for lane in entries.iter_mut().flat_map(|row| &mut row.lanes) {
+            if let Lane::Rows(table, child @ Child::Entry(to)) = *lane
+                && again[to]
+            {
+                *lane = Lane::Shared(table, child);
+            }
+        }
+    }
+
+    /// Mark every collection whose rows hold a box or a shared collection at some
+    /// depth. Returns the flags of each entry.
     fn share(entries: &mut [Row]) -> Vec<usize> {
         let mut flags = vec![0; entries.len()];
         loop {

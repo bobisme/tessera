@@ -303,12 +303,15 @@ main(s) : String → Result Bytes bytes.Error ←
     let inside = format!(
         "{list}main(n) : Int → Int ←\n  match Cons(n, End())\n    Cons(v, _) → v\n    End() → 0\n"
     );
-    let unused = "pub type J ← Null | Arr(Seq J)\nmain(n) : Int → J ← Arr([Null()])\n";
+    let below = "pub type J ← Null | Arr(Seq J)\nmain(n) : Int → J ← Arr([Null()])\n";
+    let unused =
+        "pub type J ← Null | Arr(Seq (Seq String))\nmain(n) : Int → J ← Arr([[], [f\"{n}\"]])\n";
     let refused = "does not advertise recursive types";
     let programs = [
         ("boxed", result.as_str(), "", refused),
         ("boxed-inside", inside.as_str(), "", refused),
-        ("below-a-seq", unused, "", ""),
+        ("below-a-seq", below, "", refused),
+        ("nested", unused, "", ""),
     ];
     bytes::older_package(root, backend, tools, "rows-boxed", &programs);
 

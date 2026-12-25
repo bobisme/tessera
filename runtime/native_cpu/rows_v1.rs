@@ -26,13 +26,17 @@
 //!
 //! Values of recursive types are the exception. A variant that can reach itself
 //! without a collection between is a *box*: a block of one row, whose lane is
-//! [`BOX`]. A collection whose rows have such a lane, at any depth, is never
-//! laid out in an arena either; its lanes are [`SHARED`] and [`SHARED_INDEXED`].
+//! [`BOX`]. A collection whose rows can hold such a collection again, as in
+//! `Array(Seq Json)`, is never laid out in an arena either; its lanes are
+//! [`SHARED`] and [`SHARED_INDEXED`]. Neither is one whose rows have any of these
+//! three lanes, at any depth. The type alone decides this
+//! (`descriptor::recursive` and `descriptor::encode`).
 //! All three hold a marked address and a count of rows, like a lane apart, and
 //! blocks with such lanes in their own rows count their owners ([`owners`]). So
 //! an arena never holds a counted address, and bytes in it need no visit.
 //!
-//! - Lane to lane, a copy adds an owner.
+//! - Lane to lane, a copy adds an owner, after the last allocation of the copy:
+//!   a refused one adds none.
 //! - A box is never updated after its construction, so a copy of one adds an
 //!   owner wherever it goes.
 //! - An owner of a *collection* outside a lane is always the only one, because
@@ -40,8 +44,9 @@
 //!   not what its lanes share, and [`nc_rows_swap_v1`] takes a block out of a
 //!   lane only if no other lane has it, and otherwise a copy.
 //!
-//! All tasks run on one thread, so the count is an ordinary word. Each owner
-//! takes at least one word of memory, so 64 bits cannot overflow.
+//! All tasks run on one thread, so the count is an ordinary word. Each owner is
+//! a lane of two words or a handle that a task holds. Memory ends long before
+//! 64 bits do, so the count needs no check.
 //!
 //! Generated code reads any lane, and writes a word lane, without a call. A
 //! change of the headers or lanes also changes `LaneAccess` in
@@ -277,11 +282,16 @@ fn lanes(schema: u64) -> impl Iterator<Item = Lane> {
     (0..lane_count(schema)).filter_map(move |index| lane(schema, index))
 }
 
-/// Where the texts and bytes of a row are, if it has few and no nested
-/// collections.
+/// Where the texts and bytes of a row are, and its shared lanes, if it has few
+/// and no collections in the arena. Such rows are copied as they are. Then each
+/// text gets its new place, and each shared block one more owner.
 struct Texts {
-    at: [usize; 8],
+    /// Words of the row. A descriptor has 14 bits for them, and most copies are
+    /// so small that making this counts.
+    at: [u16; 8],
     count: usize,
+    shared: [u16; 8],
+    owned: usize,
 }
 
 impl Texts {
@@ -289,12 +299,18 @@ impl Texts {
         let mut texts = Self {
             at: [0; 8],
             count: 0,
+            shared: [0; 8],
+            owned: 0,
         };
         for lane in lanes(schema) {
             match lane.kind {
                 STRING | BYTES => {
-                    *texts.at.get_mut(texts.count)? = lane.at;
+                    *texts.at.get_mut(texts.count)? = lane.at as u16;
                     texts.count += 1;
+                }
+                kind if shared(kind) => {
+                    *texts.shared.get_mut(texts.owned)? = lane.at as u16;
+                    texts.owned += 1;
                 }
                 kind if nested(kind) => return None,
                 _ => {}
@@ -303,14 +319,39 @@ impl Texts {
         Some(texts)
     }
 
-    fn places(&self) -> &[usize] {
-        &self.at[..self.count]
+    fn places(&self) -> impl Iterator<Item = usize> {
+        self.at[..self.count].iter().map(|&at| usize::from(at))
+    }
+
+    /// Forget the lanes before this word of the row.
+    fn skip(&mut self, words: usize) {
+        for (places, count) in [
+            (&mut self.at, &mut self.count),
+            (&mut self.shared, &mut self.owned),
+        ] {
+            let before = places[..*count]
+                .iter()
+                .filter(|&&at| usize::from(at) < words)
+                .count();
+            places.copy_within(before.., 0);
+            *count -= before;
+        }
+    }
+
+    /// Add an owner to each shared block of a copied row that starts here. The
+    /// caller has reserved all memory for its copy: nothing may fail afterwards,
+    /// or the owners would stay.
+    #[inline]
+    unsafe fn share(&self, cells: *const u64) {
+        for &at in &self.shared[..self.owned] {
+            unsafe { share(cells.add(usize::from(at)).cast::<[u64; 2]>().read()) };
+        }
     }
 
     /// The bytes of the texts in the row that starts here.
     unsafe fn bytes(&self, cells: *const u64) -> usize {
-        let bytes = |&at: &usize| unsafe { cells.add(at + 1).read() } as usize;
-        self.places().iter().map(bytes).sum()
+        let bytes = |at: usize| unsafe { cells.add(at + 1).read() } as usize;
+        self.places().map(bytes).sum()
     }
 }
 
@@ -1106,7 +1147,7 @@ impl<'a> Rows<'a> {
     }
 
     /// Arena bytes that a copy of these rows may need. `texts` are the lanes
-    /// of rows without nested collections.
+    /// of rows without collections in the arena.
     fn picked_bytes(
         self,
         mut picks: impl Iterator<Item = usize>,
@@ -1716,8 +1757,8 @@ impl Arena {
         }
     }
 
-    /// Copy rows without nested collections: the words of each row, then the
-    /// bytes of its texts.
+    /// Copy rows without collections in the arena: the words of each row, then
+    /// the bytes of its texts, and an owner for each shared block.
     unsafe fn flat(
         &mut self,
         cells: *mut u64,
@@ -1732,11 +1773,12 @@ impl Arena {
                 ptr::copy_nonoverlapping(from, to, width);
                 #[cfg(test)]
                 accounting::copied((width - texts.count * 2) * 8);
-                for &at in texts.places() {
+                for at in texts.places() {
                     let text = source.arena.wrapping_add(from.add(at).read() as usize);
                     let start = self.bytes(text, from.add(at + 1).read() as usize);
                     to.add(at).write(start);
                 }
+                texts.share(to);
             }
         }
     }
@@ -1759,9 +1801,14 @@ impl Arena {
             accounting::copied((width - texts.count * 2) * 8 * picks.len());
             if start != 0 {
                 for row in 0..picks.len() {
-                    for &at in texts.places() {
+                    for at in texts.places() {
                         *cells.add(row * width + at) += start;
                     }
+                }
+            }
+            if texts.owned != 0 {
+                for row in 0..picks.len() {
+                    texts.share(cells.add(row * width));
                 }
             }
         }
@@ -1787,9 +1834,7 @@ impl<'a> Part<'a> {
     fn of(rows: Rows<'a>, skip: usize) -> Self {
         let mut texts = Texts::of(rows.schema);
         if let Some(texts) = &mut texts {
-            let before = texts.places().iter().filter(|&&at| at < skip).count();
-            texts.at.copy_within(before.., 0);
-            texts.count -= before;
+            texts.skip(skip);
         }
         Self {
             rows,
@@ -1838,11 +1883,12 @@ impl Arena {
             }
             #[cfg(test)]
             accounting::copied((part.width - texts.count * 2) * 8);
-            for &at in texts.places() {
+            for at in texts.places() {
                 let text = part.rows.arena.wrapping_add(from.add(at).read() as usize);
                 let start = self.bytes(text, from.add(at + 1).read() as usize);
                 to.add(at - part.skip).write(start);
             }
+            texts.share(from);
         }
     }
 }
@@ -3589,8 +3635,15 @@ unsafe fn release_counted(address: u64, count: u64) {
         let [_, _, count, _, _, next] = unsafe { block.cast::<[u64; HEADER]>().read() };
         let rows = unsafe { Rows::read(ended, count) };
         ended = next;
-        for lane in lanes(rows.schema) {
-            for row in (0..rows.len).filter(|&row| rows.apart(row, lane)) {
+        let width = row_width(rows.schema);
+        for lane in lanes(rows.schema).filter(|lane| nested(lane.kind)) {
+            // Most rows of a variant leave most of these lanes empty, and one
+            // word of each says so.
+            let first = unsafe { rows.cells.add(lane.at) };
+            for row in 0..rows.len {
+                if unsafe { first.add(row * width).read() } & APART == 0 {
+                    continue;
+                }
                 let [address, count] = rows.handle(row, lane.at);
                 if shared(lane.kind) {
                     end(address, count, &mut ended);
