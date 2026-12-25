@@ -4,20 +4,41 @@ Rules for deciding what to add to the language, the standard library and the
 compiler (`bn-3b6i`). They come from the
 [consolidation note](../misc/2026-12-21-consolidation-direction.md).
 
-## A language feature needs two real uses
+## Build ahead only where the design is settled
 
-Before adding one, show on its bone:
+Do not wait for a program to ask for something we can already anticipate.
+Before adding a feature, ask two questions (`bn-3la55`):
+
+- **Do we already know the right design?**
+- **What does a wrong guess cost?**
+
+| | When | Examples |
+|---|---|---|
+| **Build ahead** | Comparable languages have settled the design, or it is small and easy to undo | Everyday library functions, computing constants once, trying every case of a small property |
+| **Wait for real uses** | The design is new, or it is large and hard to undo | Shape-generic types, array modifiers, most of the hold list in `bn-2rkg` |
+
+If you are unsure which row applies, wait.
+
+**To build ahead**, say on the bone where the design comes from, who will use
+it, and show the code it makes possible. A feature nobody is expected to use
+stays out, however settled its design. Work already under way still comes first.
+
+**To add something that waits**, show on its bone:
 
 1. **A real program that needs it.** `tstat` (`bn-2h1n`) is the main source.
    A test written for the feature does not count.
 2. **A second use** elsewhere in the repository.
 3. **The code we want to write and the code we have to write today.**
 
-Then build the general form. Third-party packages must be able to use it the
-same way the standard library does. Do not add Rust, an intrinsic or a
-compiler rewrite that serves one application.
-
 Large ideas waiting for a use are listed in `bn-2rkg`. Add evidence there.
+
+Library code written in Tessera is the cheapest to add, because it usually needs
+no compiler work. New syntax is the most expensive: it has to work in `check`,
+`run`, the editor and native builds.
+
+Either way, build the general form. Third-party packages must be able to use it
+the same way the standard library does. Do not add Rust, an intrinsic or a
+compiler rewrite that serves one application.
 
 ## An intrinsic needs a reason
 

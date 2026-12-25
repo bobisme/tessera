@@ -18,7 +18,7 @@ Tessera is an experimental **array programming language for AI agents**. Write a
 
 - Use bones (`bn --help`) to track all tasks, goals, and bugs.
 - Before adding a language feature, intrinsic or optimization, read [the rules](notes/language/adding-features.md). In short:
-  - A language feature needs two real uses, one of them in a real program such as `tstat`. Build the general form, with no application-specific Rust.
+  - Build ahead what we can anticipate, if comparable languages have settled the design or it is small and easy to undo. New or large designs wait for two real uses, one of them in a real program such as `tstat`. Build the general form, with no application-specific Rust.
   - Every workaround gets a bone, and a comment in the code naming it.
   - New special-case optimizations are paused unless a profile of a real program justifies one. Work already in progress may finish.
 - For synthesis research, see `bn show bn-2gs6` and `bn list -l research-frontier --state open,doing -n 0`. At a pivot, record the evidence and resume condition on the outgoing bone and mark the recommended experiment `research-next`.
