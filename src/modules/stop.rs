@@ -151,10 +151,18 @@ pub(crate) fn install() -> io::Result<()> {
             stage.wake[1].store(ends[1], SeqCst);
         }
         TERMINAL.store(libc::isatty(2) == 1, SeqCst);
-        let handler = handle as extern "C" fn(libc::c_int) as *const () as usize;
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = handle as extern "C" fn(libc::c_int) as *const () as usize;
+        // A task of a packaged program has a small stack, so the handler runs
+        // on the one that the thread has for this, if any.
+        action.sa_flags = libc::SA_RESTART | libc::SA_ONSTACK;
         for signal in SIGNALS {
-            if libc::signal(signal, handler) == libc::SIG_IGN {
-                libc::signal(signal, libc::SIG_IGN);
+            let mut before: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(signal, std::ptr::null(), &mut before) != 0
+                || before.sa_sigaction != libc::SIG_IGN
+                    && libc::sigaction(signal, &action, std::ptr::null_mut()) != 0
+            {
+                return Err(io::Error::last_os_error());
             }
         }
     }

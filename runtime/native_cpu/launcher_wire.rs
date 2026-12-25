@@ -6,6 +6,10 @@ pub const TEXT_MAGIC: &[u8; 8] = b"TSLAUNT1";
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"TSLAUNS1";
 /// The payloads of `provider_wire` and then of `launcher_flat_wire`.
 pub const PROVIDER_MAGIC: &[u8; 8] = b"TSLAUNE2";
+/// The same, for a program that handles signals.
+pub const STOP_MAGIC: &[u8; 8] = b"TSLAUNG2";
+/// Advertised by launchers that have [`Form::FlatStop`].
+pub const STOP_FEATURE: &str = "launcher-signals-v1";
 pub const ARRAY_MAGIC: &[u8; 8] = b"TSLAUN02";
 pub const FLAT_MAGIC: &[u8; 8] = b"TSLAUNF1";
 /// Warnings of the compiler, and then the metadata of any form. A program
@@ -28,9 +32,13 @@ pub enum Form {
     Arrays,
     /// Texts, records and collections, and everything with a provider.
     Flat,
+    /// A provider program with something to finish or release when a signal
+    /// comes. Only the provider launchers have this.
+    FlatStop,
 }
 
 impl Form {
+    /// The forms of every launcher.
     pub const ALL: [Self; 3] = [Self::Scalar, Self::Arrays, Self::Flat];
 
     /// The form that metadata needs. The compiler names it and the launcher
@@ -41,6 +49,7 @@ impl Form {
             MAGIC | TEXT_MAGIC | SNAPSHOT_MAGIC => Self::Scalar,
             ARRAY_MAGIC => Self::Arrays,
             FLAT_MAGIC | PROVIDER_MAGIC => Self::Flat,
+            STOP_MAGIC => Self::FlatStop,
             _ => return None,
         })
     }
@@ -50,6 +59,7 @@ impl Form {
             Self::Scalar => "tessera_launcher_form_scalar_v1",
             Self::Arrays => "tessera_launcher_form_arrays_v1",
             Self::Flat => "tessera_launcher_form_flat_v1",
+            Self::FlatStop => "tessera_launcher_form_flat_stop_v1",
         }
     }
 
@@ -60,6 +70,7 @@ impl Form {
             Self::Scalar => b"TSFORMS1",
             Self::Arrays => b"TSFORMA1",
             Self::Flat => b"TSFORMF1",
+            Self::FlatStop => b"TSFORMG1",
         })
     }
 }
@@ -233,7 +244,8 @@ pub fn split_provider(bytes: &[u8]) -> Option<(usize, &[u8], &[u8])> {
     if bytes.len() > MAX_METADATA_BYTES {
         return None;
     }
-    let mut cursor = Cursor(bytes.strip_prefix(PROVIDER_MAGIC)?);
+    let payload = bytes.strip_prefix(PROVIDER_MAGIC);
+    let mut cursor = Cursor(payload.or_else(|| bytes.strip_prefix(STOP_MAGIC))?);
     let slots = cursor.number().filter(|&slots| slots != 0)?;
     let len = cursor.number()?;
     Some((slots, cursor.take(len)?, cursor.0))

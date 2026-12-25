@@ -1187,6 +1187,9 @@ pub fn check_image(data: &[u8]) -> Result<()> {
     for form in Form::ALL {
         supplied(&image, form.symbol().as_bytes()).map_err(bad_image)?;
     }
+    if supplied(&image, b"nc_effect_text_v1").is_ok() {
+        supplied(&image, Form::FlatStop.symbol().as_bytes()).map_err(bad_image)?;
+    }
     // A program with one group of functions keeps every section that names it,
     // and everything that is not a piece.
     let groups: BTreeSet<_> = image.functions.values().copied().collect();

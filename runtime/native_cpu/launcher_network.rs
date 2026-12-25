@@ -10,9 +10,11 @@
 use super::{
     Failure, effects,
     modules::IoError,
+    poll,
     provider::{Caller, Refused, Success, TaskPath, read_bytes, read_text, row_schema},
     provider_wire::Op,
     rows_v1::{Block, Cell},
+    stop,
     wire::Cursor,
 };
 use effects::wire::{CONTROL, HTTP_RECEIVE, HTTP_RESPOND, NET_READ, NET_WRITE, TEXT};
@@ -37,29 +39,10 @@ mod network_grants;
 #[path = "../../src/modules/network_state.rs"]
 #[allow(dead_code)]
 mod network_state;
-#[path = "../../src/modules/poll.rs"]
-mod poll;
 
 /// `http.get` is not packaged yet (bn-19f2), so nothing is ever fetched.
 mod network_client {
     pub(super) enum Fetched {}
-}
-
-/// A signal ends a packaged program at once (bn-2fj2g), so none ends a wait.
-mod stop {
-    use std::io;
-
-    pub(super) fn interrupted() -> bool {
-        false
-    }
-
-    pub(super) fn interrupted_error() -> io::Error {
-        io::ErrorKind::ConnectionAborted.into()
-    }
-
-    pub(super) fn wake_descriptor() -> i32 {
-        -1
-    }
 }
 
 /// If some task can always run, the sockets of waiting tasks are looked at after

@@ -16,7 +16,7 @@ mod link_audit;
 use std::{
     collections::BTreeSet,
     fs,
-    io::Write,
+    io::{Read as _, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -1021,4 +1021,198 @@ fn images_are_checked_when_packaged_and_when_used() {
     }
     fs::remove_file(&output).unwrap();
     refuse("the runtime package has no launcher images, which --linker builtin needs");
+}
+
+/// Tasks that switch all the time, and one that prints on a stack of its own.
+const SWITCHING: &str = r#"use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+turns(n, unit) : Int × Unit → Int ← iterate(turn, n, 0)
+turn(n) : Int → Int ←
+  _ ← task.yield()
+  _ ← clock.sleep(clock.nanoseconds(1000))
+  n + 1
+line(unit) : Unit → Int ←
+  _ ← print("in a task")
+  1
+main(n) : Int → Int ←
+  both ← task.both(line, turns(3), ["io.stdout", "time.timer"])
+  _ ← print("switching")
+  more ← task.both(turns(n), turns(n), ["time.timer"])
+  both.0 + more.1
+"#;
+
+/// Prints, but first uses up the stack of a task and sends a signal there.
+const DEEP: &str = r#"
+#include <alloca.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+extern char **environ;
+uint32_t __real_nc_effect_text_v1(const uint64_t *, uint64_t *, uint64_t *);
+uint32_t __wrap_nc_effect_text_v1(const uint64_t *a, uint64_t *r, uint64_t *f)
+{
+    char here, line[512];
+    uintptr_t at = (uintptr_t)&here, away = (uintptr_t)environ - at;
+    unsigned long low = 0, high = 0;
+    if (!getenv("DEEP") || away < (64 << 20))
+        return __real_nc_effect_text_v1(a, r, f);
+    FILE *maps = fopen("/proc/self/maps", "r");
+    while (fgets(line, sizeof line, maps))
+        if (sscanf(line, "%lx-%lx", &low, &high) == 2 && low <= at && at < high)
+            break;
+    fclose(maps);
+    /* The mapping begins above the guard. */
+    size_t size = (uintptr_t)alloca(16) - low - 512;
+    volatile char *space = alloca(size);
+    for (size_t page = size; page > 4096; page -= 4096)
+        space[page - 1] = 1;
+    space[0] = 1;
+    register long number __asm__("rax") = 39, id;
+    __asm__ volatile("syscall" : "+a"(number) : : "rcx", "r11", "memory");
+    id = number;
+    __asm__ volatile("syscall" : : "a"(62L), "D"(id), "S"((long)SIGTERM) : "rcx", "r11", "memory");
+    _exit(77);
+}
+"#;
+
+/// The form for programs that handle signals. No program can name it yet
+/// (bn-1rutp), so this puts it into one that names the other. Nothing is held,
+/// so a signal ends the process as before, but now by way of the handler.
+#[test]
+fn the_form_for_signals_handles_them_on_a_stack_of_its_own() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let package = Package::new();
+    let source = package.source("switching.tes", SWITCHING);
+    // Two frames of the kernel and the handlers fit on the launcher's 64 KiB.
+    let frame = unsafe { libc::getauxval(51) }; // AT_MINSIGSTKSZ
+    assert!(2 * frame + (16 << 10) <= 64 << 10, "{frame}");
+    let args = ["--stdout", "--timer", "-"];
+    let whole = "in a task\nswitching\n⟨result: 21⟩\n";
+    let deep = compile(&package, DEEP, &["-fno-stack-protector", "-Wno-all"]);
+    for backend in distribution::llvm_helper::backends() {
+        let captured = package.capture(&source, &["--native-effects"], "system", backend);
+        let own = [&captured.kernel[..], &captured.metadata];
+        let metadata = for_signals(&package, &captured.metadata);
+        let objects = [&captured.kernel[..], &metadata];
+        let image = package.image(&captured.launcher);
+        let finished = finish_image(&image, &objects).unwrap();
+        // Only this program has the code that handles signals.
+        let names = [&finish_image(&image, &own).unwrap(), &finished].map(|p| addresses(p));
+        let handles = |names: &[(String, u64)]| {
+            let parts = ["7signals6handle", "7signals5sleep", "form_flat_stop"];
+            let has = |part| names.iter().any(|(name, _)| name.contains(part));
+            parts.map(has)
+        };
+        let [without, with] = names.each_ref().map(|names| handles(names));
+        assert_eq!([without, with], [[false; 3], [true; 3]]);
+
+        let launcher = package.path("runtime").join(&captured.launcher);
+        let link = |name: &str, extra: &[&[u8]], flags: &[&str]| {
+            let program = package.path(&format!("{name}-{backend}"));
+            let mut cc = Command::new("cc");
+            for (index, object) in objects.iter().chain(extra).enumerate() {
+                let path = package.path(&format!("{name}-{backend}-{index}.o"));
+                fs::write(&path, object).unwrap();
+                cc.arg(path);
+            }
+            let cc = cc.arg(&launcher).args(flags).arg("-Wl,--gc-sections");
+            success(&cc.arg("-o").arg(&program).output().unwrap());
+            program
+        };
+        let builtin = package.path(&format!("builtin-{backend}"));
+        fs::write(&builtin, &finished).unwrap();
+        fs::set_permissions(&builtin, fs::Permissions::from_mode(0o755)).unwrap();
+        for program in [&builtin, &link("system", &[], &[])] {
+            let run = execute(program, &args, "20");
+            success(&run);
+            assert_eq!(String::from_utf8(run.stdout).unwrap(), whole);
+            assert!(run.stderr.is_empty());
+            // Wherever the program is, also between two stacks.
+            for moment in 0..40 {
+                let mut child = Command::new(program)
+                    .args(args)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                child.stdin.take().unwrap().write_all(b"1000000").unwrap();
+                let mut line = [0; 20];
+                child
+                    .stdout
+                    .as_mut()
+                    .unwrap()
+                    .read_exact(&mut line)
+                    .unwrap();
+                assert_eq!(caught(&child), [true; 3]);
+                std::thread::sleep(std::time::Duration::from_micros(moment * 37));
+                let signal = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP][moment as usize % 3];
+                assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
+                let output = child.wait_with_output().unwrap();
+                assert_eq!(output.status.signal(), Some(signal), "{output:?}");
+                assert!(output.stderr.is_empty(), "{output:?}");
+            }
+        }
+        // The metadata says which form it needs.
+        for (kernel, metadata, form) in [
+            (&captured.kernel, &metadata, "tessera_launcher_form_flat_v1"),
+            (
+                &captured.kernel,
+                &captured.metadata,
+                "tessera_launcher_form_flat_stop_v1",
+            ),
+        ] {
+            let metadata = named(&package, metadata, form);
+            let program = package.path(&format!("misnamed-{backend}"));
+            fs::write(
+                &program,
+                finish_image(&image, &[&kernel[..], &metadata]).unwrap(),
+            )
+            .unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            let run = execute(&program, &args, "20");
+            assert_eq!(run.status.code(), Some(1), "{run:?}");
+            let error = "the program does not name the launcher form that its metadata needs\n";
+            assert_eq!(String::from_utf8(run.stderr).unwrap(), error);
+        }
+        let program = link("deep", &[&deep], &["-Wl,--wrap=nc_effect_text_v1"]);
+        success(&execute(&program, &args, "20"));
+        let deep = [&["DEEP=1", program.to_str().unwrap()], &args[..]].concat();
+        let output = execute(Path::new("/usr/bin/env"), &deep, "20");
+        assert_eq!(output.status.signal(), Some(libc::SIGTERM), "{output:?}");
+    }
+}
+
+/// Whether a process handles SIGHUP, SIGINT and SIGTERM.
+fn caught(child: &std::process::Child) -> [bool; 3] {
+    let status = fs::read_to_string(format!("/proc/{}/status", child.id())).unwrap();
+    let mask = status.lines().find_map(|line| line.strip_prefix("SigCgt:"));
+    let mask = u64::from_str_radix(mask.unwrap().trim(), 16).unwrap();
+    [libc::SIGHUP, libc::SIGINT, libc::SIGTERM].map(|signal| mask >> (signal - 1) & 1 != 0)
+}
+
+/// The metadata object of a provider program, for the form that handles
+/// signals.
+fn for_signals(package: &Package, metadata: &[u8]) -> Vec<u8> {
+    let (old, new) = (b"TSLAUNE2", b"TSLAUNG2");
+    let at = metadata.windows(8).position(|bytes| bytes == old).unwrap();
+    let mut metadata = metadata.to_vec();
+    metadata[at..at + 8].copy_from_slice(new);
+    named(package, &metadata, "tessera_launcher_form_flat_stop_v1")
+}
+
+/// The same metadata object, but it names this form.
+fn named(package: &Package, metadata: &[u8], form: &str) -> Vec<u8> {
+    let path = package.path("named.o");
+    fs::write(&path, metadata).unwrap();
+    let mut objcopy = Command::new("objcopy");
+    for old in ["flat", "flat_stop"].map(|old| format!("tessera_launcher_form_{old}_v1")) {
+        if old != form {
+            objcopy.arg(format!("--redefine-sym={old}={form}"));
+        }
+    }
+    success(&objcopy.arg(&path).output().unwrap());
+    read(path)
 }

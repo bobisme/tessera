@@ -254,13 +254,20 @@ fn emit_libc(code: &mut String) {
     }
     constants!(c_int; O_DIRECTORY, O_CLOEXEC, O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_PATH,
         ENOENT, EACCES, EPERM, EXDEV, ELOOP, EAGAIN, EISDIR, ENOTDIR, EBUSY, EIO, EEXIST,
-        EINVAL, ENOSYS, O_NONBLOCK, SIGINT, SIGTERM, SIGHUP, CLOCK_MONOTONIC);
+        EINVAL, ENOSYS, O_NONBLOCK, SIGINT, SIGTERM, SIGHUP, SA_RESTART, SA_ONSTACK,
+        CLOCK_MONOTONIC);
     constants!(c_short; POLLIN, POLLOUT);
     constants!(usize; SIG_DFL, SIG_IGN);
     constants!(u64; RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, RESOLVE_NO_XDEV);
     constants!(c_long; SYS_openat2, SYS_getrandom, PROC_SUPER_MAGIC);
     constants!(c_ulong; FS_IOC_GETFLAGS);
     assert_eq!(offset_of!(libc::statfs, f_type), 0);
+    // The struct `sigaction` below.
+    assert_eq!(size_of::<libc::sigset_t>(), 128);
+    assert_eq!(offset_of!(libc::sigaction, sa_sigaction), 0);
+    assert_eq!(offset_of!(libc::sigaction, sa_mask), 8);
+    assert_eq!(offset_of!(libc::sigaction, sa_flags), 136);
+    assert_eq!(size_of::<libc::sigaction>(), 152);
     writeln!(
         code,
         "
@@ -279,6 +286,10 @@ fn emit_libc(code: &mut String) {
         struct pollfd { pub fd: c_int, pub events: c_short, pub revents: c_short }
         #[repr(C)]
         struct timespec { pub tv_sec: i64, pub tv_nsec: c_long }
+        #[repr(C)]
+        struct sigaction {
+            pub sa_sigaction: usize, pub sa_mask: [u64; 16], pub sa_flags: c_int, pub sa_restorer: usize,
+        }
         unsafe extern "C" {
             fn syscall(number: c_long, ...) -> c_long;
             fn close(fd: c_int) -> c_int;
@@ -290,6 +301,7 @@ fn emit_libc(code: &mut String) {
                         to_fd: c_int, to: *const std::ffi::c_char) -> c_int;
             fn unlinkat(fd: c_int, name: *const std::ffi::c_char, flags: c_int) -> c_int;
             fn signal(signal: c_int, handler: usize) -> usize;
+            fn sigaction(signal: c_int, new: *const sigaction, old: *mut sigaction) -> c_int;
             fn raise(signal: c_int) -> c_int;
             fn getpid() -> c_int;
             fn _exit(status: c_int) -> !;

@@ -320,6 +320,17 @@ impl Launcher {
         Self { tasks, ..self }
     }
 
+    /// The same program in a launcher that handles signals.
+    pub(crate) fn with_signals(mut self) -> Self {
+        assert!(self.bytes.starts_with(wire::PROVIDER_MAGIC));
+        self.bytes[..wire::STOP_MAGIC.len()].copy_from_slice(wire::STOP_MAGIC);
+        self
+    }
+
+    pub(crate) fn uses_signals(&self) -> bool {
+        self.bytes.starts_with(wire::STOP_MAGIC)
+    }
+
     pub(crate) fn uses_tasks(&self) -> bool {
         self.tasks.is_some()
     }

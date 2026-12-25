@@ -46,6 +46,7 @@ mod wall_clock;
 use super::network::{Sockets, Waiting};
 use monotonic_clock::MonotonicClock;
 pub(crate) use tasks::Path as TaskPath;
+pub(super) use tasks::handler_stack;
 use tasks::{Runtime, Stop, Tasks};
 
 type Rejected = Rejection<'static>;
@@ -1057,7 +1058,7 @@ impl Invocation {
                     Op::WallNow => wall_clock::unix_nanos().ok_or_else(|| check(current, 0))?,
                     Op::Sleep => {
                         let delay = u64::try_from(time).map_err(|_| check(current, 0))?;
-                        std::thread::sleep(Duration::from_nanos(delay));
+                        sleep(Duration::from_nanos(delay));
                         0
                     }
                     Op::SleepUntil => (host.clock.sleep_until(time, sleep))
@@ -1349,10 +1350,10 @@ pub(super) unsafe fn read_bytes<'a>(words: *const u64) -> Option<&'a [u8]> {
     Some(unsafe { slice::from_raw_parts(address as *const u8, len as usize) })
 }
 
-/// Sleep to the end of a wait for the clock.
+/// Sleep to the end of a wait for the clock. False: a signal ended it early.
 fn sleep(left: Duration) -> bool {
-    std::thread::sleep(left);
-    true
+    super::stop::sleep(left);
+    !super::stop::interrupted()
 }
 
 /// The operation, if other tasks may run during it.

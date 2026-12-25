@@ -30,6 +30,9 @@ mod network;
 #[path = "launcher_no_network.rs"]
 mod network;
 #[cfg(feature = "ordered-provider")]
+#[path = "../../src/modules/poll.rs"]
+mod poll;
+#[cfg(feature = "ordered-provider")]
 #[path = "launcher_provider.rs"]
 mod provider;
 mod random_v1;
@@ -65,9 +68,21 @@ use effects::wire as effects_wire;
 #[cfg(feature = "ordered-provider")]
 #[path = "provider_wire.rs"]
 mod provider_wire;
+/// Only `stop` may name this.
+#[cfg(feature = "ordered-provider")]
+#[path = "../../src/modules/stop.rs"]
+#[allow(dead_code, unused_imports)] // Brackets use the rest (bn-1rutp).
+mod signals;
 #[cfg(feature = "ordered-provider")]
 #[path = "stdio_v1.rs"]
 mod stdio;
+#[cfg(feature = "ordered-provider")]
+#[path = "launcher_stop.rs"]
+mod stop;
+#[cfg(feature = "ordered-provider")]
+#[path = "../../src/modules/stop_request.rs"]
+#[allow(dead_code)] // Brackets use the rest (bn-1rutp).
+mod stop_request;
 
 use std::{
     ffi::{CStr, c_char, c_int},
@@ -437,6 +452,10 @@ forms! {
     tessera_launcher_form_arrays_v1 Arrays arrays_form;
     tessera_launcher_form_flat_v1 Flat flat_form;
 }
+#[cfg(feature = "ordered-provider")]
+forms! {
+    tessera_launcher_form_flat_stop_v1 FlatStop flat_stop_form;
+}
 
 type Start = extern "C" fn(&mut Call<'_>);
 
@@ -492,16 +511,37 @@ fn arrays_form(bytes: &'static [u8], options: Options<'_>) -> Outcome {
 }
 
 fn flat_form(bytes: &'static [u8], options: Options<'_>) -> Outcome {
+    flat_with(bytes, options, None)
+}
+
+/// The same, but signals can cancel the program.
+#[cfg(feature = "ordered-provider")]
+fn flat_stop_form(bytes: &'static [u8], options: Options<'_>) -> Outcome {
+    flat_with(bytes, options, Some(stop::install))
+}
+
+/// `install` runs after the launch has been checked and before any input is
+/// read, as in `tessera run`.
+fn flat_with(
+    bytes: &'static [u8],
+    options: Options<'_>,
+    install: Option<fn() -> io::Result<()>>,
+) -> Outcome {
     let flat = |bytes| flat_wire::Metadata::decode(bytes).ok_or_else(invalid);
     #[cfg(feature = "ordered-provider")]
     if let Some((slots, provider, bytes)) = wire::split_provider(bytes) {
         let metadata = flat(bytes)?;
         let sites = metadata.site_count();
         let mut invocation = provider::Invocation::prepare(provider, slots, sites, &options)?;
+        if let Some(install) = install {
+            let failed =
+                |error: io::Error| Failure::new("host_operation", "signals", error.to_string());
+            install().map_err(failed)?;
+        }
         return flat::run(metadata, options, Some(&mut *invocation));
     }
     let metadata = flat(bytes)?;
-    if metadata.needs_host() != [false; 2] {
+    if install.is_some() || metadata.needs_host() != [false; 2] {
         return Err(invalid().into());
     }
     flat::run(metadata, options, None)

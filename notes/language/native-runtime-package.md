@@ -52,10 +52,18 @@ once per build, just before it runs the program.
 
 ### Launcher forms
 
-A launcher has three forms: one for scalar entries, one for arrays, and one for
+Every launcher has three forms: one for scalar entries, one for arrays, and one for
 texts, records, collections and everything with a provider. The feature
 `launcher-parts-v1` means that a program names the one it needs, and every
 build requires it.
+
+The provider and network launchers have a fourth form, for programs with
+something to finish or release when a signal comes. It is the third one, but it
+installs the handlers of `src/modules/stop.rs` first. Only this form refers to
+that code, through the table in `runtime/native_cpu/launcher_stop.rs`. In any
+other program, a signal ends the process at once, as before. The feature is
+`launcher-signals-v1`. No program needs it until `task.bracket` is packaged
+(`bn-1rutp`).
 
 - The compiler writes the constant `tessera_launcher_parts_v1` next to the
   metadata: the signed 32-bit distance from the constant to the form.

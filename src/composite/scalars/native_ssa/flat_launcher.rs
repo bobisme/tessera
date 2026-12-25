@@ -462,6 +462,11 @@ impl Plan {
             memory_refusal,
             provided.map(|provided| (provided.payload, provided.slots)),
         )?;
-        Ok(launcher.with_tasks(tasks))
+        let launcher = launcher.with_tasks(tasks);
+        Ok(if self.handles_stop() {
+            launcher.with_signals()
+        } else {
+            launcher
+        })
     }
 }

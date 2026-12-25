@@ -31,6 +31,8 @@ pub const LLVM_HELPER_FEATURE: &str = "llvm-helper-v1";
 pub const LAUNCHER_IMAGE_FEATURE: &str = "launcher-images-v2";
 /// Every program names the form of the launcher that it needs.
 pub const LAUNCHER_PARTS_FEATURE: &str = crate::native_ssa::launcher::wire::PARTS_FEATURE;
+/// A launcher that lets a signal cancel the program.
+pub const LAUNCHER_SIGNALS_FEATURE: &str = crate::native_ssa::launcher::wire::STOP_FEATURE;
 /// Of a package whose launchers print the warnings of the compiler.
 pub const LAUNCHER_WARNINGS_FEATURE: &str = crate::native_ssa::launcher::wire::WARNINGS_FEATURE;
 
@@ -139,6 +141,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     ERROR_SET_FEATURE,
     LAUNCHER_IMAGE_FEATURE,
     LAUNCHER_PARTS_FEATURE,
+    LAUNCHER_SIGNALS_FEATURE,
     LAUNCHER_WARNINGS_FEATURE,
     TASK_STACK_FEATURE,
     TASK_EFFECT_FEATURE,
@@ -307,6 +310,11 @@ fn build_entry(
                 true,
                 LAUNCHER_PARTS_FEATURE,
                 "launchers whose form a program names",
+            ),
+            (
+                launcher.uses_signals(),
+                LAUNCHER_SIGNALS_FEATURE,
+                "programs that handle signals",
             ),
             (
                 launcher.uses_warnings(),

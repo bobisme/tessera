@@ -190,7 +190,11 @@ fn has_room() -> bool {
     low == 0 || (&raw const here).addr() >= low + GUARD + RESERVE
 }
 
-fn catch_exhaustion() {
+/// Make the stack that signal handlers run on, and report a task that uses up
+/// its own. A handler can interrupt a task that has almost no stack left, and the
+/// report can come on top of that handler. So there is room for two frames of the
+/// kernel, which can need some 11 KiB each on processors with large registers.
+pub(crate) fn handler_stack() {
     static HANDLER_STACK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
     if !HANDLER_STACK.load(Relaxed).is_null() {
         return;
@@ -1149,7 +1153,7 @@ impl Runtime {
         mut started: Started,
         actor: Actor,
     ) -> (Actor, Result<Ended, Started>) {
-        catch_exhaustion();
+        handler_stack();
         let (message, json) = self
             .diagnostic(site, Op::EXHAUSTED)
             .unwrap_or(("a task ran out of stack", ""));
