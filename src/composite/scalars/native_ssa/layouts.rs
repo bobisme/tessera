@@ -20,6 +20,109 @@ use std::cell::RefCell;
 pub(super) const CONVERT: &str =
     "a collection would need every element converted to a wider element type";
 
+/// The box of a recursive error would have to be opened where `?` passes it on.
+pub(super) const ERROR_SET: &str =
+    "a recursive error cannot be passed into an error set yet (bn-23smp)";
+
+/// Why two values that hold a box are not compared.
+pub(super) const UNCOMPARED: &str =
+    "values of a recursive type cannot be compared or used as keys yet (bn-11b26)";
+
+/// How many types below a variant are searched for that variant itself, and how
+/// many parts each may have.
+const TYPES: usize = 512;
+const NODES: usize = 512;
+
+/// Whether a kind has at most this many parts.
+fn small(kind: &Kind, left: &mut usize) -> bool {
+    if *left == 0 {
+        return false;
+    }
+    *left -= 1;
+    match kind {
+        Kind::Seq(item)
+        | Kind::Set(item)
+        | Kind::Option(item)
+        | Kind::Dense(item, _)
+        | Kind::Branded(_, _, item)
+        | Kind::Secret(item)
+        | Kind::Task(item)
+        | Kind::Sender(item)
+        | Kind::Receiver(item) => small(item, left),
+        Kind::Map(a, b) | Kind::Result(a, b) | Kind::Stream(a, b) | Kind::Transition(a, b) => {
+            small(a, left) && small(b, left)
+        }
+        Kind::Tuple(items) | Kind::Applied(_, items) => items.iter().all(|k| small(k, left)),
+        Kind::Record(fields) => fields.iter().all(|(_, k)| small(k, left)),
+        _ => true,
+    }
+}
+
+/// The variants whose values each have a block of their own.
+pub(super) struct Boxes<'a> {
+    types: &'a LinkedTypes,
+    known: RefCell<Vec<(Kind, bool)>>,
+}
+
+impl<'a> Boxes<'a> {
+    pub(super) fn new(types: &'a LinkedTypes) -> Self {
+        Self {
+            types,
+            known: RefCell::default(),
+        }
+    }
+
+    /// Whether a value of this variant contains another one without a
+    /// collection between. Each such value has a block of its own.
+    pub(super) fn is_boxed(&self, variant: &Kind) -> bool {
+        let known = |(kind, boxed): &(Kind, bool)| (kind == variant).then_some(*boxed);
+        let known = self.known.borrow().iter().find_map(known);
+        known.unwrap_or_else(|| {
+            let mut seen = Vec::new();
+            let boxed = self.reaches(variant, variant, &mut seen);
+            self.known.borrow_mut().push((variant.clone(), boxed));
+            boxed
+        })
+    }
+
+    /// Whether a payload of `from` holds `target`, at any depth.
+    fn reaches(&self, from: &Kind, target: &Kind, seen: &mut Vec<Kind>) -> bool {
+        let (Kind::Nominal(id) | Kind::Applied(id, _)) = from else {
+            return false;
+        };
+        let mut work: Vec<Kind> = Vec::new();
+        for ctor in self.types.cases.get(id).into_iter().flatten() {
+            // The layout refuses a payload without a kind.
+            let fields = ctor.payload_kinds(from, &self.types.names);
+            work.extend(fields.iter().flat_map(|fields| fields.iter().cloned()));
+        }
+        while let Some(kind) = work.pop() {
+            match &kind {
+                Kind::Tuple(items) => work.extend(items.iter().cloned()),
+                Kind::Record(fields) => work.extend(fields.iter().map(|(_, kind)| kind.clone())),
+                Kind::Option(item) => work.push((**item).clone()),
+                Kind::Result(ok, error) => work.extend([(**ok).clone(), (**error).clone()]),
+                Kind::ErrorSet(ids) => work.extend(ids.iter().map(|id| Kind::Nominal(id.clone()))),
+                Kind::Nominal(_) | Kind::Applied(..) => {
+                    if kind == *target {
+                        return true;
+                    }
+                    // The instances of a type that grows as it recurses never
+                    // end. Its layout is refused as too complex.
+                    if seen.len() < TYPES && small(&kind, &mut { NODES }) && !seen.contains(&kind) {
+                        seen.push(kind.clone());
+                        if self.reaches(&kind, target, seen) {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
 pub(super) struct Item {
     /// The schema number of one or two Int, Rune or String fields. Others use
     /// an entry of the module's descriptor.
@@ -27,6 +130,7 @@ pub(super) struct Item {
     pub(super) shape: Shape,
     /// How many of its lanes, from the first, are the key of a table. One for
     /// a sequence, which has the rows of a table with a key of one lane.
+    /// None for the only row of a box.
     key: usize,
 }
 
@@ -50,7 +154,7 @@ impl Item {
 }
 
 enum Slot {
-    /// Its element kind contains itself, as in `Array(Seq Json)`.
+    /// Its element kind contains itself, as in `Array(Seq Json)` or `Node(Tree)`.
     Open,
     Known(Item),
     Refused(&'static str),
@@ -59,8 +163,9 @@ enum Slot {
 pub(super) struct Layouts<'a> {
     types: &'a LinkedTypes,
     leaves: Leaves,
-    /// By element and the lanes of its key.
+    /// By element and the lanes of its key. The row of a box has no key.
     items: RefCell<Vec<((Kind, usize), Slot)>>,
+    pub(super) boxes: Boxes<'a>,
     /// The readers of each slot, which decide how a nested value is stored.
     pub(super) readers: Readers,
 }
@@ -71,6 +176,7 @@ impl<'a> Layouts<'a> {
             types,
             leaves,
             items: RefCell::default(),
+            boxes: Boxes::new(types),
             readers: Readers::new(plan),
         }
     }
@@ -162,6 +268,10 @@ impl<'a> Layouts<'a> {
         if !self.values() {
             return Err(super::COLLECTIONS);
         }
+        // The runtime hashes and compares keys, but not shared lanes.
+        if self.holds_box(kind) {
+            return Err(UNCOMPARED);
+        }
         let item = Item {
             small: None,
             shape: self.shape(&canonical(kind))?,
@@ -195,6 +305,18 @@ impl<'a> Layouts<'a> {
         composite(item)
     }
 
+    /// The layout of the row of a box.
+    pub(super) fn boxed(&self, variant: &Kind) -> Result<usize, &'static str> {
+        self.layout((variant.clone(), 0), None)
+    }
+
+    /// Whether a value of this type can hold a box, at any depth and also below
+    /// a collection. The type decides, because the layout of a type that is
+    /// being laid out is not known yet.
+    pub(super) fn holds_box(&self, kind: &Kind) -> bool {
+        kind.contains_resource(self.types, |kind| self.boxes.is_boxed(kind))
+    }
+
     /// The layout of the row that carries these values, side by side, from one
     /// task to another.
     pub(super) fn crossing(&self, kinds: &[Kind]) -> Result<usize, &'static str> {
@@ -222,7 +344,11 @@ impl<'a> Layouts<'a> {
         let open = (element.clone(), Slot::Open);
         self.items.borrow_mut().push(open);
         let (kind, key) = element;
-        let shape = self.shape(&kind).and_then(storable);
+        let shape = match key {
+            0 => Shape::of_box(&kind, self.types, self.leaves, self),
+            _ => self.shape(&kind),
+        }
+        .and_then(storable);
         let slot = match &shape {
             Ok(shape) => Slot::Known(Item {
                 small,
@@ -272,11 +398,11 @@ impl<'a> Layouts<'a> {
             (Some(small), _) => Some(descriptor::Child::Small(small as usize)),
             (None, entry) => entry.map(descriptor::Child::Entry),
         };
-        let rows: Vec<_> = described
+        let mut rows: Vec<_> = described
             .iter()
             .map(|&id| items[id].as_ref().expect("described layout").row(child))
             .collect::<Option<_>>()?;
-        let (text, offsets) = descriptor::encode(&rows)?;
+        let (text, offsets) = descriptor::encode(&mut rows)?;
         Some(Table {
             schemas: items
                 .iter()
@@ -287,6 +413,7 @@ impl<'a> Layouts<'a> {
                     _ => Schema::Small(0),
                 })
                 .collect(),
+            boxes: items.iter().flatten().any(|item| item.key == 0),
             items,
             descriptor: text,
         })
@@ -314,6 +441,7 @@ fn lane(
     use descriptor::Lane as Stored;
     Some(match (ty, lane) {
         (_, Lane::Rows { table, item }) => Stored::Rows(table, child(item)?),
+        (_, Lane::Boxed(item)) => Stored::Boxed(child(item)?),
         (_, Lane::Error) => Stored::Error,
         (Type::TEXT, _) => Stored::Text,
         (Type::BYTES, _) => Stored::Bytes,
@@ -336,6 +464,8 @@ pub(super) struct Table {
     items: Vec<Option<Item>>,
     schemas: Vec<Schema>,
     pub(super) descriptor: String,
+    /// Whether some value is a box.
+    pub(super) boxes: bool,
 }
 
 impl Table {

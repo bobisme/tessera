@@ -54,6 +54,8 @@ pub const PACK_FEATURE: &str = "bytes-pack";
 pub const SHOW_FEATURE: &str = "value-text";
 /// The helpers that join rows by key.
 pub const MATCH_FEATURE: &str = "rows-match";
+/// Recursive values, each in a block of its own that may have several owners.
+pub const BOXED_FEATURE: &str = "rows-boxed";
 /// The codecs of `std.schema`.
 pub const SCHEMA_FEATURE: &str = "schema-codecs";
 /// Tables whose key is not one word or String, the helpers for them, and sets
@@ -107,6 +109,7 @@ const ARRAY: u8 = 33;
 const KEY: u8 = 34;
 const DURATION: u8 = 35;
 const INSTANT: u8 = 36;
+const BOXED: u8 = 37;
 const MAX_NODES: usize = 4096;
 const MAX_RANK: usize = 8;
 const MAX_DEPTH: usize = 80;
@@ -163,6 +166,8 @@ pub enum Kind {
     Rows(Container, RowField, Option<RowField>),
     /// The lane of a [`Value::Collection`], which has no tag of its own.
     Nested(bool),
+    /// The lane of a [`Value::Boxed`], which has no tag of its own either.
+    Boxed,
     /// One owner of raw bytes.
     Bytes,
     /// A random key: one owner of the bytes that `random_keys.rs` describes.
@@ -191,6 +196,7 @@ impl Kind {
             Self::Rune => RUNE,
             Self::Mask => MASK,
             Self::Nested(_) => COLLECTION,
+            Self::Boxed => BOXED,
             Self::Bytes => BYTES,
             Self::Key => KEY,
             Self::IoError => IO_ERROR,
@@ -259,6 +265,7 @@ impl Kind {
             Self::OptionalInt => "Option Int",
             Self::Mask => "Seq Bool",
             Self::Nested(_) => "Seq",
+            Self::Boxed => "variant",
             Self::Bytes => "Bytes",
             Self::Key => "RandomKey",
             Self::IoError => "IOError",
@@ -281,7 +288,12 @@ impl Kind {
     pub fn is_span(self) -> bool {
         matches!(
             self,
-            Self::Sequence | Self::Pairs | Self::Mask | Self::Rows(..) | Self::Nested(_)
+            Self::Sequence
+                | Self::Pairs
+                | Self::Mask
+                | Self::Rows(..)
+                | Self::Nested(_)
+                | Self::Boxed
         )
     }
 
@@ -337,9 +349,12 @@ pub enum Value<'a> {
     /// `buffer<rows>` whose rows hold the lanes of this element, with a
     /// descriptor. A map's element is the pair of its key and value.
     Collection(Container, Box<Self>),
-    /// The variant this many variants further out. A collection lies between,
-    /// so the lanes of a value stay finite.
+    /// The variant this many variants further out. A collection or a box lies
+    /// between, so the lanes of a value stay finite.
     Recursive(usize),
+    /// `buffer<rows>` whose only row holds the lanes of this variant, which
+    /// contains itself without a collection between.
+    Boxed(Box<Self>),
     /// The source type of an argument, which its diagnostics name.
     Typed(Cow<'a, str>, Box<Self>),
 }
@@ -354,7 +369,7 @@ pub struct Case<'a> {
 
 impl<'a> Value<'a> {
     /// Every lane in order; `None` is a tag word. A recursive reference occurs
-    /// only below a collection, which is one lane.
+    /// only below a collection or a box, which is one lane.
     pub fn lanes(&self, lane: &mut dyn FnMut(Option<Kind>)) {
         match self {
             Self::Unit => {}
@@ -387,6 +402,7 @@ impl<'a> Value<'a> {
             Self::Collection(container, _) => {
                 lane(Some(Kind::Nested(*container != Container::Sequence)));
             }
+            Self::Boxed(_) => lane(Some(Kind::Boxed)),
             Self::Recursive(_) => {}
         }
     }
@@ -403,9 +419,10 @@ impl<'a> Value<'a> {
                 | Self::Recursive(_) => false,
                 Self::Tuple(items) => items.iter().any(|item| item.any(test)),
                 Self::Record(fields) => fields.iter().any(|(_, field)| field.any(test)),
-                Self::Collection(_, item) | Self::Option(item) | Self::Typed(_, item) => {
-                    item.any(test)
-                }
+                Self::Collection(_, item)
+                | Self::Boxed(item)
+                | Self::Option(item)
+                | Self::Typed(_, item) => item.any(test),
                 Self::Array(extents, storage) => {
                     extents.iter().any(|extent| extent.any(test)) || storage.any(test)
                 }
@@ -575,6 +592,10 @@ impl<'a> Value<'a> {
                 bytes.extend([COLLECTION, *container as u8]);
                 item.encode_nested(bytes);
             }
+            Self::Boxed(variant) => {
+                bytes.push(BOXED);
+                variant.encode_nested(bytes);
+            }
             Self::Recursive(up) => {
                 bytes.push(RECURSIVE);
                 count(bytes, *up);
@@ -676,6 +697,14 @@ impl<'a> Value<'a> {
                     return None;
                 }
                 Self::Collection(container, item.into())
+            }
+            BOXED => {
+                let outer = budget.variants.clone();
+                budget.variants.iter_mut().for_each(|below| *below = true);
+                let variant = Self::decode_nested(cursor, depth + 1, budget)?;
+                budget.variants = outer;
+                matches!(variant, Self::Variant(_) | Self::Recursive(_))
+                    .then_some(Self::Boxed(variant.into()))?
             }
             RECURSIVE => {
                 let up = cursor.number()?;
@@ -1147,6 +1176,12 @@ impl<'a> Metadata<'a> {
                 .any(|site| matches!(site.detail, Detail::Shape | Detail::Overflow))
     }
 
+    /// Whether a launcher without [`BOXED_FEATURE`] would reject it.
+    pub fn needs_boxes(&self) -> bool {
+        let boxed = |value: &Value<'_>| matches!(value, Value::Boxed(_));
+        (self.params.iter().chain(self.result.values())).any(|value| value.any(boxed))
+    }
+
     /// Whether a launcher without [`NESTED_FEATURE`] would reject it.
     pub fn needs_nested(&self) -> bool {
         self.params.iter().any(Value::needs_nested)
@@ -1210,6 +1245,11 @@ pub mod descriptor {
         Bytes,
         /// Whether the rows are a table, and their layout.
         Rows(bool, Child),
+        /// The same, in a block with a count of its owners, because its rows
+        /// hold a box at some depth.
+        Shared(bool, Child),
+        /// The only row of a recursive value, in such a block.
+        Boxed(Child),
     }
 
     /// The lanes of one row.
@@ -1271,6 +1311,9 @@ pub mod descriptor {
                 Self::Rows(true, _) => 8,
                 Self::Error => 9,
                 Self::Bytes => 10,
+                Self::Boxed(_) => 11,
+                Self::Shared(false, _) => 12,
+                Self::Shared(true, _) => 13,
             }
         }
 
@@ -1282,13 +1325,48 @@ pub mod descriptor {
         }
     }
 
+    /// Set in the kind of the first lane of an entry: a lane is shared, so the
+    /// blocks of these rows count their owners.
+    const COUNTED: usize = 64;
+    /// The same: this is the row of a box.
+    const ONLY_ROW: usize = 32;
+
+    /// Mark every collection whose rows hold a box at some depth. Returns the
+    /// flags of each entry.
+    fn share(entries: &mut [Row]) -> Vec<usize> {
+        let mut flags = vec![0; entries.len()];
+        loop {
+            let mut changed = false;
+            for at in 0..entries.len() {
+                for lane in &mut entries[at].lanes {
+                    match *lane {
+                        Lane::Rows(table, child @ Child::Entry(entry))
+                            if flags[entry] & COUNTED != 0 =>
+                        {
+                            *lane = Lane::Shared(table, child);
+                        }
+                        Lane::Boxed(Child::Entry(entry)) => flags[entry] |= ONLY_ROW,
+                        Lane::Shared(..) => {}
+                        _ => continue,
+                    }
+                    changed |= flags[at] & COUNTED == 0;
+                    flags[at] |= COUNTED;
+                }
+            }
+            if !changed {
+                return flags;
+            }
+        }
+    }
+
     /// The small schema number of these fields.
     pub fn schema(key: RowField, value: Option<RowField>) -> u64 {
         key as u64 | value.map_or(0, |value| (value as u64) << 2)
     }
 
     /// Add the row layout of an element of a container, and of every
-    /// collection inside it.
+    /// collection inside it. An argument never holds a value of a variant, so
+    /// the row of a box needs no lanes of its own.
     pub fn describe(container: Container, item: &Value<'_>, entries: &mut Vec<Row>) -> usize {
         let at = entries.len();
         entries.push(Row::default());
@@ -1318,6 +1396,14 @@ pub mod descriptor {
             Value::Collection(container, item) => {
                 let child = Child::Entry(describe(*container, item, entries));
                 lanes.push(Lane::Rows(*container != Container::Sequence, child));
+            }
+            Value::Boxed(_) => {
+                let entry = entries.len();
+                entries.push(Row {
+                    lanes: vec![Lane::Boxed(Child::Entry(entry))],
+                    key: 0,
+                });
+                lanes.push(Lane::Boxed(Child::Entry(entry)));
             }
             Value::Tuple(items) => {
                 for item in items {
@@ -1366,33 +1452,44 @@ pub mod descriptor {
 
     const BIAS: usize = 1 << 20;
 
+    /// Append a number in groups of seven bits. One copy, because every launcher
+    /// with collections has it.
+    #[inline(never)]
+    fn push(text: &mut String, value: usize, groups: usize) -> Option<()> {
+        text.extend((0..groups).map(|i| char::from((value >> (7 * i) & 127) as u8)));
+        (value >> (7 * groups) == 0).then_some(())
+    }
+
     /// The descriptor and the offset of each entry. Its bytes are ASCII, so it
     /// can be a text constant. `None` if a number does not fit.
-    pub fn encode(entries: &[Row]) -> Option<(String, Vec<usize>)> {
+    pub fn encode(entries: &mut [Row]) -> Option<(String, Vec<usize>)> {
+        let flags = share(entries);
         let mut offsets = Vec::with_capacity(entries.len());
         let mut size = 0;
-        for row in entries {
+        for row in &*entries {
             offsets.push(size);
             size += 4 + row.lanes.len() * 6;
         }
         let mut text = String::with_capacity(size);
-        let mut push = |value: usize, groups: usize| {
-            text.extend((0..groups).map(|i| char::from((value >> (7 * i) & 127) as u8)));
-            (value >> (7 * groups) == 0).then_some(())
-        };
-        for (Row { lanes, key }, &start) in entries.iter().zip(&offsets) {
-            push(lanes.len(), 2)?;
-            push(lanes.iter().map(|lane| lane.words()).sum(), 2)?;
+        for ((Row { lanes, key }, &start), mut flags) in entries.iter().zip(&offsets).zip(flags) {
+            push(&mut text, lanes.len(), 2)?;
+            push(&mut text, lanes.iter().map(|lane| lane.words()).sum(), 2)?;
             let mut at = 0;
             for (index, lane) in lanes.iter().enumerate() {
                 let continues = if index + 1 < *key { CONTINUES } else { 0 };
-                push(lane.kind() | continues, 1)?;
-                push(at, 2)?;
+                let kind = lane.kind() | continues | std::mem::take(&mut flags);
+                push(&mut text, kind, 1)?;
+                push(&mut text, at, 2)?;
                 push(
+                    &mut text,
                     match lane {
-                        Lane::Rows(_, Child::Small(schema)) => *schema,
-                        Lane::Rows(_, Child::Entry(entry)) => {
-                            (BIAS + offsets[*entry]).checked_sub(start)?
+                        Lane::Rows(_, child) | Lane::Shared(_, child) | Lane::Boxed(child) => {
+                            match child {
+                                Child::Small(schema) => *schema,
+                                Child::Entry(entry) => {
+                                    (BIAS + offsets[*entry]).checked_sub(start)?
+                                }
+                            }
                         }
                         _ => 0,
                     },

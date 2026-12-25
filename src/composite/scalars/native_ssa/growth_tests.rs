@@ -225,6 +225,36 @@ fn table_updates_are_linear() {
     );
 }
 
+/// A constructor allocates one block for its own fields, however large the
+/// values below it are, and a value that is used twice is not copied.
+#[test]
+fn recursive_values_share_what_they_hold() {
+    let head = "pub type T ← Leaf | Node(T, Int, T)
+value(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+";
+    for step in [
+        "Node(t, i, Leaf())",
+        // 2^n paths lead to the first value.
+        "Node(t, i, t)",
+        // The root changes, and its children stay.
+        "root(t, i)",
+    ] {
+        let body = format!(
+            "{head}root(t, i) : T × Int → T ←
+  match t
+    Leaf() → Node(Node(Leaf(), 7, Leaf()), i, Leaf())
+    Node(l, _, r) if value(l) = 7 → Node(l, i, Node(r, i, l))
+    Node(l, _, r) → Node(r, i, l)
+main(n) : Int → Int ← value(fold((t, i) ↦ {step}, Leaf(), seq.range(0, n)))
+"
+        );
+        linear(&body, 200, |n| n - 1);
+    }
+}
+
 #[test]
 fn unchanged_state_fields_are_not_copied() {
     // Fields `a`, `b` and `c` hold 1,000 items and never change.

@@ -274,9 +274,9 @@ impl<'a> Lowering<'a> {
                 };
                 let bad = not(builder, *block, found[1], metadata)?;
                 guard(builder, block, bad, absent, metadata)?;
-                let first = self.layouts().key(item);
+                let value = self.layouts().key(item)..self.layouts().shape(item).width();
                 self.read_lanes(
-                    builder, block, source, item, first, found[0], absent, metadata,
+                    builder, block, source, item, value, found[0], absent, metadata,
                 )
             }
             Operation::Equal {
@@ -449,27 +449,29 @@ impl<'a> Lowering<'a> {
         invalid: SiteId,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
-        self.read_lanes(builder, block, rows, item, 0, at, invalid, metadata)
+        let lanes = 0..self.layouts().shape(item).width();
+        self.read_lanes(builder, block, rows, item, lanes, at, invalid, metadata)
     }
 
-    /// Read the lanes of row `at` from the lane `first` on.
+    /// Read some lanes of row `at`.
     #[allow(clippy::too_many_arguments)]
-    fn read_lanes(
+    pub(super) fn read_lanes(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         rows: ValueId,
         item: usize,
-        first: usize,
+        range: std::ops::Range<usize>,
         at: ValueId,
         invalid: SiteId,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
         let access = self.access();
         let types = self.layouts().shape(item).types();
-        let mut lanes = Vec::with_capacity(types.len() - first);
+        let mut lanes = Vec::with_capacity(range.len());
         let places = places(&types);
-        for (position, ty) in types.into_iter().enumerate().skip(first) {
+        for position in range {
+            let ty = types[position];
             let callee = match ty {
                 Type::TEXT => access.text,
                 Type::ROWS => self.nested().child,

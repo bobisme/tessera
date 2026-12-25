@@ -285,7 +285,8 @@ impl Inputs {
         }
         let mut entries = Vec::new();
         descriptor::describe(container, item, &mut entries);
-        let (text, offsets) = descriptor::encode(&entries).ok_or("a row layout is too large")?;
+        let (text, offsets) =
+            descriptor::encode(&mut entries).ok_or("a row layout is too large")?;
         let bytes: &'static mut [u64] = vec![0; text.len().div_ceil(8) + 2].leak();
         let start = bytes.as_mut_ptr().cast::<u8>();
         unsafe { ptr::copy_nonoverlapping(text.as_ptr(), start, text.len()) };
@@ -838,7 +839,7 @@ fn admit_value(
         (Layout::Collection(container, item), value) => {
             admit_collection(*container, item, value, args, spans, expected)?;
         }
-        (Layout::Variant(_), _) => {
+        (Layout::Variant(_) | Layout::Boxed(_), _) => {
             return Err(format!(
                 "{name} must be constructed inside a Tessera program"
             ));
@@ -1228,8 +1229,8 @@ fn structured(output: &Output<'_>, result: &[u64], show: Show<'_>) -> Option<Str
             continue;
         };
         let count = words.next()?;
-        // Two fields never share one owner.
-        let distinct = count == 0 || addresses.insert(word);
+        // Two fields never share one owner. A box counts its owners.
+        let distinct = count == 0 || kind == Kind::Boxed || addresses.insert(word);
         let handle = distinct.then_some([word, count]);
         let mut hold = |owner: Option<Held>| {
             owner.map_or(Leaf::Invalid, |owner| {
@@ -1254,6 +1255,11 @@ fn structured(output: &Output<'_>, result: &[u64], show: Show<'_>) -> Option<Str
                     .and_then(|words| unsafe { Block::admit(0, table, words) })
                     .map(Held::Rows),
             ),
+            Kind::Boxed => hold(
+                handle
+                    .and_then(|words| unsafe { Block::admit(0, false, words) })
+                    .map(Held::Rows),
+            ),
             Kind::STRING => hold(handle.and_then(TextOwner::admit).map(Held::Text)),
             Kind::Bytes | Kind::Key => hold(handle.and_then(BytesOwner::admit).map(Held::Bytes)),
             _ => hold(handle.and_then(Owner::admit).map(Held::Span)),
@@ -1265,17 +1271,11 @@ fn structured(output: &Output<'_>, result: &[u64], show: Show<'_>) -> Option<Str
         for (i, (name, value)) in fields.iter().enumerate() {
             let separator = if i == 0 { "" } else { ", " };
             write!(out, "{separator}{name}: ").unwrap();
-            render(value, &mut leaves, show, &mut Vec::new(), &mut out)?;
+            write_value(value, &mut leaves, show, &mut out)?;
         }
     } else {
         out.push_str("result: ");
-        render(
-            output.values().next()?,
-            &mut leaves,
-            show,
-            &mut Vec::new(),
-            &mut out,
-        )?;
+        write_value(output.values().next()?, &mut leaves, show, &mut out)?;
     }
     Some(out)
 }
@@ -1285,6 +1285,76 @@ type Show<'s> = &'s dyn Fn(Kind, u64) -> Option<String>;
 
 /// The variants around a layout, from the outermost one.
 type Scope<'a> = Vec<&'a Layout<'a>>;
+
+/// A row whose text is still missing: the boxes in a value are written one
+/// after the other, so that a deep value needs no stack.
+struct Pending<'a> {
+    /// Where its text goes, in the text of what holds it.
+    at: usize,
+    layout: &'a Layout<'a>,
+    row: [u64; 2],
+    scope: Scope<'a>,
+}
+
+/// The text of a value, without that of the boxes in it.
+#[derive(Default)]
+struct Text<'a> {
+    text: String,
+    pending: Vec<Pending<'a>>,
+}
+
+impl std::ops::Deref for Text<'_> {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.text
+    }
+}
+
+impl std::ops::DerefMut for Text<'_> {
+    fn deref_mut(&mut self) -> &mut String {
+        &mut self.text
+    }
+}
+
+/// Append the text of a value and of every box in it.
+fn write_value<'a>(
+    layout: &'a Layout<'a>,
+    leaves: &mut &[Leaf],
+    show: Show<'_>,
+    out: &mut String,
+) -> Option<()> {
+    let mut text = Text::default();
+    render(layout, leaves, show, &mut Vec::new(), &mut text)?;
+    // Each text with what is left of it: its start, and its boxes from the last.
+    let mut open = Vec::new();
+    let enter = |mut text: Text<'a>, open: &mut Vec<_>| {
+        text.pending.reverse();
+        open.push((text, 0));
+    };
+    enter(text, &mut open);
+    while let Some((text, from)) = open.last_mut() {
+        let Some(next) = text.pending.pop() else {
+            out.push_str(&text.text[*from..]);
+            open.pop();
+            continue;
+        };
+        out.push_str(&text.text[*from..next.at]);
+        *from = next.at;
+        // The end of a text needs no place while its last box is written.
+        if text.pending.is_empty() && *from == text.text.len() {
+            open.pop();
+        }
+        let rows = unsafe { Rows::read(next.row[0], next.row[1]) };
+        if rows.len() != 1 {
+            return None;
+        }
+        let (mut scope, mut inner) = (next.scope, Text::default());
+        render_row(next.layout, rows, 0, show, &mut scope, &mut inner)?;
+        enter(inner, &mut open);
+    }
+    Some(())
+}
 
 /// The variant that a recursive reference names.
 fn recursive<'a>(up: usize, scope: &[&'a Layout<'a>]) -> Option<(usize, &'a Layout<'a>)> {
@@ -1340,7 +1410,7 @@ fn render<'a>(
     leaves: &mut &[Leaf],
     show: Show<'_>,
     scope: &mut Scope<'a>,
-    out: &mut String,
+    out: &mut Text<'a>,
 ) -> Option<()> {
     let tag = |leaves: &mut &[Leaf]| match next(leaves)? {
         Leaf::Word(tag) => usize::try_from(*tag).ok(),
@@ -1427,7 +1497,7 @@ fn render<'a>(
                     }
                 } else if case.opaque {
                     // Read the hidden fields, but publish only the type.
-                    render_list(&case.fields, leaves, show, scope, &mut String::new())?;
+                    render_list(&case.fields, leaves, show, scope, &mut Text::default())?;
                     write!(out, "<opaque {}>", case.name).unwrap();
                 } else {
                     out.push_str(&case.name);
@@ -1444,6 +1514,17 @@ fn render<'a>(
             let inner = scope.split_off(at);
             render(layout, leaves, show, scope, out)?;
             scope.extend(inner);
+        }
+        Layout::Boxed(variant) => {
+            let Leaf::Rows(row) = *next(leaves)? else {
+                return None;
+            };
+            out.pending.push(Pending {
+                at: out.text.len(),
+                layout: variant,
+                row,
+                scope: scope.clone(),
+            });
         }
         Layout::Collection(container, item) => {
             let Leaf::Rows([address, count]) = *next(leaves)? else {
@@ -1474,7 +1555,7 @@ fn render_row<'a>(
     row: usize,
     show: Show<'_>,
     scope: &mut Scope<'a>,
-    out: &mut String,
+    out: &mut Text<'a>,
 ) -> Option<()> {
     let lanes = row_leaves(rows, row, show);
     let mut lanes = lanes.as_slice();
@@ -1482,12 +1563,15 @@ fn render_row<'a>(
     lanes.is_empty().then_some(())
 }
 
+/// One copy for its three callers, because every launcher with collections has it.
+#[inline(never)]
 fn row_leaves(rows: Rows<'_>, row: usize, show: Show<'_>) -> Vec<Leaf> {
     rows.lanes(row)
         .map(|(kind, words)| match kind {
             rows_v1::STRING | rows_v1::BYTES => Leaf::Text(words),
             rows_v1::SPAN => Leaf::Span(words),
             rows_v1::SEQUENCE | rows_v1::INDEXED => Leaf::Rows(words),
+            rows_v1::BOX | rows_v1::SHARED | rows_v1::SHARED_INDEXED => Leaf::Rows(words),
             rows_v1::ERROR if words[0] != 0 => Leaf::Shown(show(Kind::IoError, words[0])),
             _ => Leaf::Word(words[0]),
         })
@@ -1525,7 +1609,7 @@ pub(super) fn show_value(rows: Rows<'_>, layout: &str, show: Show<'_>) -> Option
     let leaves = row_leaves(rows, 0, show);
     let mut lanes = leaves.as_slice();
     let mut out = String::new();
-    render(layout, &mut lanes, show, &mut Vec::new(), &mut out)?;
+    write_value(layout, &mut lanes, show, &mut out)?;
     (lanes.is_empty() || layout.words() == 0).then_some(out)
 }
 
@@ -1569,7 +1653,11 @@ fn cells_of<'a>(storage: &'a Layout<'a>, cells: &'a Leaf) -> Option<(usize, Writ
             let rows = unsafe { Rows::read(*address, *count) };
             // The cells are numbers, which need no host.
             let write = move |at, out: &mut String| {
-                render_row(item, rows, at, &|_, _| None, &mut Vec::new(), out)
+                // A number holds no box.
+                let mut text = Text::default();
+                render_row(item, rows, at, &|_, _| None, &mut Vec::new(), &mut text)?;
+                out.push_str(&text);
+                Some(())
             };
             Some((rows.len(), Box::new(write)))
         }
@@ -1605,7 +1693,7 @@ fn render_list<'a>(
     leaves: &mut &[Leaf],
     show: Show<'_>,
     scope: &mut Scope<'a>,
-    out: &mut String,
+    out: &mut Text<'a>,
 ) -> Option<()> {
     for (i, layout) in layouts.iter().enumerate() {
         if i != 0 {

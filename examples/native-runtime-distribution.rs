@@ -325,6 +325,7 @@ fn build_in(
             tessera::native_build::RANDOM_FEATURE.into(),
             tessera::native_build::SHOW_FEATURE.into(),
             tessera::native_build::MATCH_FEATURE.into(),
+            tessera::native_build::BOXED_FEATURE.into(),
             tessera::native_build::SCHEMA_FEATURE.into(),
             tessera::native_build::TEXT_EXTEND_FEATURE.into(),
             tessera::native_build::ROWS_GROW_FEATURE.into(),

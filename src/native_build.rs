@@ -60,6 +60,7 @@ pub const TIMESTAMP_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TIME
 pub const RANDOM_FEATURE: &str = crate::native_ssa::launcher::flat::RANDOM_FEATURE;
 pub const SHOW_FEATURE: &str = crate::native_ssa::launcher::flat::SHOW_FEATURE;
 pub const MATCH_FEATURE: &str = crate::native_ssa::launcher::flat::MATCH_FEATURE;
+pub const BOXED_FEATURE: &str = crate::native_ssa::launcher::flat::BOXED_FEATURE;
 pub const SCHEMA_FEATURE: &str = crate::native_ssa::launcher::flat::SCHEMA_FEATURE;
 pub const COMPOSITE_KEY_FEATURE: &str = crate::native_ssa::launcher::flat::COMPOSITE_KEY_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
@@ -356,6 +357,11 @@ fn build_entry(
                 crate::native_ssa::rows::uses_match(module),
                 MATCH_FEATURE,
                 "joins of rows by key",
+            ),
+            (
+                launcher.uses_boxes() || module.shared_rows,
+                BOXED_FEATURE,
+                "recursive types",
             ),
             (
                 crate::native_ssa::rows::uses_schema(module),

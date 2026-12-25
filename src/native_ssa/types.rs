@@ -485,6 +485,9 @@ pub(crate) struct Module {
     /// others keep a record of four words, so only a module that sets this may
     /// have a site with holes.
     pub(crate) wide_failures: bool,
+    /// Some rows hold values that may have several owners. Only a runtime with
+    /// `rows-boxed` has them.
+    pub(crate) shared_rows: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

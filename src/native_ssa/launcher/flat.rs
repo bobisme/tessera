@@ -14,12 +14,12 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    ARRAY_FEATURE, BUILDER_FEATURE, BYTE_ROWS_FEATURE, BYTES_FEATURE, COMPOSITE_KEY_FEATURE, Case,
-    Container, DURATION_FEATURE, EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE,
-    FIND_FEATURE, FROM_RUNES_FEATURE, HOLE, JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MATCH_FEATURE,
-    MAX_FIELDS, MOVES_FEATURE, NESTED_FEATURE, Output, PACK_FEATURE, RANDOM_FEATURE,
-    ROWS_GROW_FEATURE, RowField, SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE,
-    STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE,
+    ARRAY_FEATURE, BOXED_FEATURE, BUILDER_FEATURE, BYTE_ROWS_FEATURE, BYTES_FEATURE,
+    COMPOSITE_KEY_FEATURE, Case, Container, DURATION_FEATURE, EXTENT_FEATURE, FAILURE_LANES,
+    FAILURE_WORDS, FEATURE, FIND_FEATURE, FROM_RUNES_FEATURE, HOLE, JOIN_BYTES_FEATURE, Kind,
+    LOSSY_FEATURE, MATCH_FEATURE, MAX_FIELDS, MOVES_FEATURE, NESTED_FEATURE, Output, PACK_FEATURE,
+    RANDOM_FEATURE, ROWS_GROW_FEATURE, RowField, SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE,
+    SHOW_FEATURE, STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE,
     TIMESTAMP_TEXT_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor, fill,
 };
 
@@ -43,7 +43,7 @@ fn abi(kind: Kind) -> Type {
         Kind::Rune | Kind::IoError | Kind::Utf8Error => Type::I64,
         Kind::Timestamp | Kind::Duration | Kind::Instant => Type::I64,
         Kind::Bytes | Kind::Key => Type::BYTES,
-        Kind::Rows(..) | Kind::Nested(_) => Type::ROWS,
+        Kind::Rows(..) | Kind::Nested(_) | Kind::Boxed => Type::ROWS,
         _ => sequence::BUFFER,
     }
 }
@@ -121,6 +121,10 @@ impl Launcher {
     pub(crate) fn uses_byte_rows(&self) -> bool {
         self.flat_metadata()
             .is_some_and(|flat| flat.needs_byte_rows())
+    }
+
+    pub(crate) fn uses_boxes(&self) -> bool {
+        self.flat_metadata().is_some_and(|flat| flat.needs_boxes())
     }
 
     pub(crate) fn uses_composite_keys(&self) -> bool {

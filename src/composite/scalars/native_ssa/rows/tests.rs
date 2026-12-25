@@ -726,6 +726,47 @@ main(names, at) : Seq String × Int → ⟨a: Seq String ∥ b: Int⟩ ←
     );
 }
 
+/// Boxes that share their children, and hold texts and collections, are
+/// released once after every refused allocation: of a box, and of a copy that
+/// goes into it.
+#[test]
+fn recursive_values_are_released_after_every_refusal() {
+    let program =
+        "pub type T ← Leaf | Node(T, String, T) | Many(Seq T, ⟨tags: Seq String ∥ next: Option T⟩)
+grow(t, s) : T × String → T ←
+  match t
+    Leaf() → Node(t, s, t)
+    Node(Node(_, \"b\", _), a, _) → Many([t, t], ⟨tags: [a, s] ∥ next: Some(t)⟩)
+    Node(l, a, _) → Node(t, a, l)
+    Many(ts, r) → Many([..ts, t], ⟨r ∥ tags: [..r.tags, s]⟩)
+tags(t) : T → Seq String ←
+  match t
+    Leaf() → []
+    Node(Many(_, r), s, _) → [..r.tags, s]
+    Node(_, s, _) → [s, s]
+    Many(ts, ⟨tags: tags ∥ next: Some(Node(_, s, _))⟩) → [..tags, s]
+    Many(ts, r) → r.tags
+main(words, at) : Seq String × Int → ⟨a: Seq String ∥ b: Int⟩ ←
+  all ← map(w ↦ grow(grow(Leaf(), w), w), words)
+  t ← fold((t, w) ↦ grow(t, w), Leaf(), words)
+  byWord ← c.mapInsert(\"b\", t, c.mapFromEntries([(\"a\", all[at])]))
+  ⟨a: tags(c.mapGet(\"b\", byWord)) ∥ b: length(byWord)⟩
+";
+    compare_in(
+        true,
+        &format!("{HEAD}{program}"),
+        &["Seq String", "Int"],
+        &[("⟨a: ", "Seq String"), (", b: ", "Int")],
+        "⟩",
+        &[
+            json!([[], 0]),
+            json!([["a"], 1]),
+            json!([["é"], 0]),
+            json!([["b", "", "日本", "x"], 2]),
+        ],
+    );
+}
+
 /// A text that a map makes for each row is written into the rows. `kept` holds
 /// another owner while that is refused. Matches grow, shrink and are absent,
 /// and the last text is too long for the path of short ones.
@@ -1352,7 +1393,7 @@ fn joins_of_chosen_keys_keep_every_bit() {
         let mut lanes = vec![Lane::Text, Lane::Word];
         lanes.extend(optional.then_some(Lane::Word));
         lanes.push(Lane::F64);
-        let (text, entries) = encode(&[Row { lanes, key: 1 }]).unwrap();
+        let (text, entries) = encode(&mut [Row { lanes, key: 1 }]).unwrap();
         let ([a, n], [b, m]) = (left.handle(), right.handle());
         let layout = [text.as_ptr() as u64, text.len() as u64, entries[0] as u64];
         let args = [a, n, b, m, layout[0], layout[1], layout[2], optional.into()];

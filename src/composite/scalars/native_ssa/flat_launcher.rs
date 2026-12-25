@@ -1,7 +1,7 @@
 //! Keep source kinds at the packaged boundary: the verified word signature
 //! alone cannot distinguish a sequence from interleaved map entries.
 use super::super::{LinkedTypes, Nominal};
-use super::*;
+use super::{layouts::Boxes, *};
 use crate::native_ssa::{
     Verified,
     launcher::{
@@ -44,6 +44,8 @@ fn extent(extent: Option<usize>) -> Result<Value<'static>, ExecutionFailure> {
 #[derive(Clone, Copy)]
 struct Layouts<'a> {
     types: &'a LinkedTypes,
+    /// Which variants are boxed.
+    boxes: &'a Boxes<'a>,
     /// Arguments name their source types and check refined bounds.
     argument: bool,
     /// Whether the program has effects. Without them no I/O error exists, and
@@ -89,7 +91,12 @@ impl Layouts<'_> {
             Kind::Option(item) => Value::Option(child(item)?.into()),
             Kind::Result(ok, error) => Value::Result([child(ok)?, child(error)?].into()),
             Kind::Nominal(id) | Kind::Applied(id, _) => {
-                self.variant(kind, std::slice::from_ref(id), depth)?
+                let variant = self.variant(kind, std::slice::from_ref(id), depth)?;
+                if self.boxes.is_boxed(kind) {
+                    Value::Boxed(variant.into())
+                } else {
+                    variant
+                }
             }
             Kind::ErrorSet(ids) => self.variant(kind, ids, depth)?,
             Kind::Seq(item) => Value::Collection(Container::Sequence, child(item)?.into()),
@@ -149,10 +156,10 @@ impl Layouts<'_> {
         };
         // A variant argument is refused before its payload is read.
         let payload = Layouts {
-            types: self.types,
             argument: false,
             host: self.host,
             variants: Some(&here),
+            ..self
         };
         let mut cases = Vec::new();
         for id in ids {
@@ -201,6 +208,7 @@ pub(super) fn text_layout(
 ) -> Result<Value<'static>, ExecutionFailure> {
     let layouts = Layouts {
         types: layouts.types(),
+        boxes: &layouts.boxes,
         argument: false,
         host: layouts.host(),
         variants: None,
@@ -280,9 +288,15 @@ impl Plan {
     }
 
     /// Describe the published words in rendering order.
-    fn flat_output(&self, types: &LinkedTypes, host: bool) -> Result<Output<'_>, ExecutionFailure> {
+    fn flat_output(
+        &self,
+        types: &LinkedTypes,
+        boxes: &Boxes<'_>,
+        host: bool,
+    ) -> Result<Output<'_>, ExecutionFailure> {
         let layouts = Layouts {
             types,
+            boxes,
             argument: false,
             host,
             variants: None,
@@ -391,9 +405,11 @@ impl Plan {
         let types = linked.linked_types.as_ref().unwrap_or(&empty);
         let admission = self.launcher_admission(linked);
         let host = provided.is_some();
-        let result = self.flat_output(types, host)?;
+        let boxes = Boxes::new(types);
+        let result = self.flat_output(types, &boxes, host)?;
         let layouts = Layouts {
             types,
+            boxes: &boxes,
             argument: true,
             host,
             variants: None,

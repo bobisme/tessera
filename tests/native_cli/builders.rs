@@ -291,6 +291,21 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "rows-match", &programs);
 
+    // Boxes at the entry, and only inside the program.
+    let list = "pub type L ← End | Cons(Int, L)\n";
+    let result = format!("{list}main(n) : Int → L ← Cons(n, End())\n");
+    let inside = format!(
+        "{list}main(n) : Int → Int ←\n  match Cons(n, End())\n    Cons(v, _) → v\n    End() → 0\n"
+    );
+    let unused = "pub type J ← Null | Arr(Seq J)\nmain(n) : Int → J ← Arr([Null()])\n";
+    let refused = "does not advertise recursive types";
+    let programs = [
+        ("boxed", result.as_str(), "", refused),
+        ("boxed-inside", inside.as_str(), "", refused),
+        ("below-a-seq", unused, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "rows-boxed", &programs);
+
     let uses = "use std.schema\npub type Row ← ⟨x: Int⟩\n  codec 1\nmain(s) : String → ";
     let bodies = [
         "Result Row String ← schema.ingest(Row(), s)\n",

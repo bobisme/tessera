@@ -3,7 +3,7 @@
 use super::{
     super::{Interpolation, Sum, repetition::Repetition},
     aggregate::Lane,
-    layouts::Layouts,
+    layouts::{self, Layouts},
     sequence::{self, Cell, REFUSED},
     *,
 };
@@ -511,6 +511,9 @@ pub(super) fn operation<'a>(
             let Some(common) = input.joined(other) else {
                 return Ok(None);
             };
+            if layouts.holds_box(&common) {
+                return Err(refuse(layouts::UNCOMPARED));
+            }
             let shape = shape_of(&common).map_err(refuse)?;
             let mut lanes = Vec::new();
             shape.lanes(&mut |ty, lane| lanes.push((ty, lane)));

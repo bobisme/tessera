@@ -500,7 +500,10 @@ pub(super) fn operation<'a>(
             })
         }
         &ScalarOp::Binary(op @ (Binary::Equal | Binary::Unequal), rhs)
-            if table && *input == plan.slots[rhs] =>
+            if table
+                && *input == plan.slots[rhs]
+                // Refused by name where every other comparison is.
+                && !layouts.holds_box(input) =>
         {
             Some(Operation::Equal {
                 callee: declare(Helper::Equal, module, contracts)?,

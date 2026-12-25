@@ -72,6 +72,9 @@ pub(super) enum Shape {
         /// Its element type has no values, as in the type of `[]`.
         empty: bool,
     },
+    /// One owner of a block whose only row, of this layout, holds a value of a
+    /// type that contains itself. The block never changes, and copies share it.
+    Boxed(usize),
     /// An interned I/O failure. Equality compares its error, not its site.
     Error,
     /// A stream or byte sequence held by the invocation. It has no equality.
@@ -107,11 +110,60 @@ pub(super) enum Lane {
         table: bool,
         item: usize,
     },
+    Boxed(usize),
     Error,
     Handle,
 }
 
 impl Shape {
+    /// The row of a box: the tag and payloads of its variant.
+    pub(super) fn of_box(
+        kind: &Kind,
+        types: &LinkedTypes,
+        leaves: Leaves,
+        layouts: &Layouts<'_>,
+    ) -> Result<Self, &'static str> {
+        let (Kind::Nominal(id) | Kind::Applied(id, _)) = kind else {
+            unreachable!("only a variant contains itself")
+        };
+        let child =
+            |kind: &Kind| Self::for_kind(kind, types, 1, &Cell::new(512), leaves, Some(layouts));
+        let shape = Self::cases(kind, std::slice::from_ref(id), types, true, &child)?;
+        if shape.width() > 256 {
+            return Err("aggregate layout exceeds 256 SSA values");
+        }
+        Ok(shape)
+    }
+
+    /// The alternatives of a variant or of a set of errors.
+    fn cases(
+        kind: &Kind,
+        ids: &[Nominal],
+        types: &LinkedTypes,
+        values: bool,
+        payload: &dyn Fn(&Kind) -> Result<Self, &'static str>,
+    ) -> Result<Self, &'static str> {
+        let mut cases = Vec::new();
+        for id in ids {
+            if id.secret || id.opaque && !values {
+                return Err("opaque variants are outside the native aggregate subset");
+            }
+            for ctor in types.cases.get(id).ok_or("missing linked variant layout")? {
+                let fields = ctor
+                    .payload_kinds(kind, &types.names)
+                    .map_err(|_| "cannot specialize linked variant payload")?;
+                cases.push((
+                    Case::Named(id.clone(), ctor.case.clone()),
+                    Self::Product(fields.iter().map(payload).collect::<Result<_, _>>()?),
+                ));
+                if cases.len() > 256 {
+                    return Err("aggregate layout has too many alternatives");
+                }
+            }
+        }
+        Ok(Self::Tagged(cases))
+    }
+
     pub(super) fn of_profile(
         kind: &Kind,
         types: &LinkedTypes,
@@ -150,25 +202,24 @@ impl Shape {
         let payload =
             |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, payload_leaves, layouts);
         let nominal = |ids: &[Nominal]| {
-            let mut cases = Vec::new();
-            for id in ids {
-                if id.secret || id.opaque && !values {
-                    return Err("opaque variants are outside the native aggregate subset");
-                }
-                for ctor in types.cases.get(id).ok_or("missing linked variant layout")? {
-                    let fields = ctor
-                        .payload_kinds(kind, &types.names)
-                        .map_err(|_| "cannot specialize linked variant payload")?;
-                    cases.push((
-                        Case::Named(id.clone(), ctor.case.clone()),
-                        Self::Product(fields.iter().map(payload).collect::<Result<_, _>>()?),
-                    ));
-                    if cases.len() > 256 {
-                        return Err("aggregate layout has too many alternatives");
+            let boxes = layouts.filter(|_| values);
+            if let Some(layouts) = boxes {
+                match kind {
+                    Kind::ErrorSet(_)
+                        if ids
+                            .iter()
+                            .any(|id| layouts.boxes.is_boxed(&Kind::Nominal(id.clone()))) =>
+                    {
+                        return Err(super::layouts::ERROR_SET);
                     }
+                    Kind::ErrorSet(_) => {}
+                    kind if layouts.boxes.is_boxed(kind) => {
+                        return layouts.boxed(kind).map(Self::Boxed);
+                    }
+                    _ => {}
                 }
             }
-            Ok(Self::Tagged(cases))
+            Self::cases(kind, ids, types, values, &payload)
         };
         Ok(match kind {
             Kind::Unit | Kind::Bottom => Self::Empty,
@@ -240,10 +291,17 @@ impl Shape {
     pub(super) fn width(&self) -> usize {
         match self {
             Self::Empty => 0,
-            Self::Leaf(_) | Self::Rows { .. } | Self::Error | Self::Handle => 1,
+            Self::Leaf(_) | Self::Rows { .. } | Self::Boxed(_) | Self::Error | Self::Handle => 1,
             Self::Product(fields) => fields.iter().map(Self::width).sum(),
             Self::Tagged(cases) => 1 + cases.iter().map(|(_, s)| s.width()).sum::<usize>(),
         }
+    }
+
+    /// Which lanes are boxes.
+    pub(super) fn boxes(&self) -> Vec<bool> {
+        let mut boxes = Vec::with_capacity(self.width());
+        self.lanes(&mut |_, lane| boxes.push(matches!(lane, Lane::Boxed(_))));
+        boxes
     }
 
     pub(super) fn has_span(&self) -> bool {
@@ -312,6 +370,7 @@ impl Shape {
                 let (table, item) = (*table, *item);
                 lane(Type::ROWS, Lane::Rows { table, item });
             }
+            Self::Boxed(item) => lane(Type::ROWS, Lane::Boxed(*item)),
             Self::Error => lane(Type::I64, Lane::Error),
             Self::Handle => lane(Type::I64, Lane::Handle),
             Self::Product(fields) => fields.iter().for_each(|field| field.lanes(lane)),

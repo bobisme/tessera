@@ -70,7 +70,7 @@ fn layout(lanes: &[Lane], key: usize) -> (String, i64) {
         key: 3,
     };
     let lanes = lanes.to_vec();
-    let (text, entries) = descriptor::encode(&[first, Row { lanes, key }]).unwrap();
+    let (text, entries) = descriptor::encode(&mut [first, Row { lanes, key }]).unwrap();
     (text, entries[1] as i64)
 }
 

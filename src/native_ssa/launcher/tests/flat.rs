@@ -762,7 +762,7 @@ fn bytes_in_a_collection_argument_have_their_own_lane_kind() {
     };
     let mut entries = Vec::new();
     descriptor::describe(Container::Sequence, item, &mut entries);
-    let (text, offsets) = descriptor::encode(&entries).unwrap();
+    let (text, offsets) = descriptor::encode(&mut entries).unwrap();
     // The count of lanes and of words, two bytes each. Then for each lane its
     // kind, and five bytes for its place and rows.
     let kinds: Vec<Vec<u8>> = offsets
@@ -774,4 +774,61 @@ fn bytes_in_a_collection_argument_have_their_own_lane_kind() {
         })
         .collect();
     assert_eq!(kinds, [vec![1, 10, 1, 7], vec![8], vec![3, 10]]);
+}
+
+/// A box is one lane of a result, and only a launcher that knows boxes decodes
+/// it. The rows of an argument that could hold one count their owners.
+#[test]
+fn boxes_are_strict_metadata() {
+    use crate::native_ssa::launcher::flat::metadata::descriptor;
+    const BOXED: u8 = 37;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let head = "pub type T ← Leaf | Node(T, Int)\npub type J ← Null | Arr(Seq J)\n";
+    let source = |rest| format!("{head}{rest}\n");
+    let bytes = metadata(root, &source("main(n) : Int → Option T ← Some(Leaf())"));
+    let decoded = Metadata::decode(&bytes).unwrap();
+    assert!(decoded.needs_boxes());
+    let mut lanes = 0;
+    (decoded.result.values()).for_each(|value| value.lanes(&mut |_| lanes += 1));
+    assert_eq!(lanes, 2, "the tag of the Option, and the box");
+    let boxes: Vec<_> = (0..bytes.len()).filter(|&at| bytes[at] == BOXED).collect();
+    let [_, at] = boxes[..] else {
+        panic!("{boxes:?}")
+    };
+    // The field of Node. Only a variant has a box, and it cannot be left out,
+    // because the lanes of the value would never end.
+    for replaced in [&[BOXED, BOXED][..], &[BOXED, 0], &[]] {
+        let mut wrong = bytes.clone();
+        wrong.splice(at..=at, replaced.iter().copied());
+        assert!(Metadata::decode(&wrong).is_none(), "{replaced:?}");
+    }
+    // A collection already lies between these values.
+    let bytes = metadata(root, &source("main(n) : Int → J ← Arr([Null()])"));
+    assert!(!Metadata::decode(&bytes).unwrap().needs_boxes());
+
+    let bytes = metadata(
+        root,
+        &source("main(xs) : Seq (Int, Seq T) → Int ← length(xs)"),
+    );
+    let params = Metadata::decode(&bytes).unwrap().params;
+    let mut layout = &params[0];
+    while let Value::Typed(_, inner) = layout {
+        layout = inner;
+    }
+    let Value::Collection(Container::Sequence, item) = layout else {
+        panic!("{layout:?}");
+    };
+    let mut entries = Vec::new();
+    descriptor::describe(Container::Sequence, item, &mut entries);
+    let (text, offsets) = descriptor::encode(&mut entries).unwrap();
+    let kinds: Vec<Vec<u8>> = (offsets.iter())
+        .map(|&at| {
+            let entry = &text.as_bytes()[at..];
+            let lanes = entry[4..].chunks(6).take(entry[0].into());
+            lanes.map(|lane| lane[0]).collect()
+        })
+        .collect();
+    // An Int and a shared sequence; a box; the row of the box.
+    assert_eq!(kinds, [vec![64 | 1, 12], vec![64 | 11], vec![64 | 32 | 11]]);
 }

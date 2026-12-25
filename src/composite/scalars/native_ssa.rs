@@ -154,6 +154,9 @@ struct Prepared<'a> {
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
     warn: Option<Warn>,
+    /// Report a refused box, and one without a row, if the step makes or reads
+    /// a box.
+    boxed: Option<[SiteId; 2]>,
 }
 
 /// Reports an Int that may lose precision as an F64, and where it is.
@@ -598,6 +601,11 @@ impl Plan {
                 if concurrency::uncompared(&self.slots[index + 1]) {
                     return Err(refuse(concurrency::UNCOMPARED));
                 }
+                if matches!(step.op, ScalarOp::Text(super::TextOp::Distinct, _))
+                    && layouts.holds_box(&self.slots[step.src])
+                {
+                    return Err(refuse(layouts::UNCOMPARED));
+                }
                 if self.array_reads.contains(&index)
                     && super::joined_operands(step, index, &self.slots)
                         .any(|(kind, id)| !values::shares_cells(&kind, &self.slots[id]))
@@ -876,6 +884,26 @@ impl Plan {
                         }
                         failure
                     })?;
+                let boxes = match &step.op {
+                    ScalarOp::Construct(..) => matches!(shape, Shape::Boxed(_)),
+                    ScalarOp::Match(_) | ScalarOp::MatchProject(_) if with_values => {
+                        shape_of(&self.slots[step.src])
+                            .is_ok_and(|shape| shape.boxes().contains(&true))
+                    }
+                    _ => false,
+                };
+                let boxed = if boxes {
+                    let mut site = |class, message| {
+                        let name = step.op.name();
+                        sequence::site(&mut module, &origin, class, name, Some(message))
+                    };
+                    Some([
+                        site(crate::FailureClass::HostAbort, sequence::REFUSED)?,
+                        site(crate::FailureClass::Diagnostic, sequence::INVALID_CURSOR)?,
+                    ])
+                } else {
+                    None
+                };
                 let origin = module.add_origin(origin);
                 let meter = host
                     .filter(|host| host.metered)
@@ -919,12 +947,14 @@ impl Plan {
                     failure,
                     divide_by_zero,
                     warn,
+                    boxed,
                 })
             })
             .collect::<Result<Vec<_>, ExecutionFailure>>()?;
         let layouts = layouts
             .finish()
             .ok_or_else(|| signature_error("a row layout exceeds the descriptor limits".into()))?;
+        module.shared_rows = layouts.boxes;
         let uses_text = params.contains(&Type::TEXT)
             || result_types.contains(&Type::TEXT)
             || steps

@@ -345,6 +345,9 @@ impl Walk<'_> {
             for slot in outer(step) {
                 self.read_whole(slot, region, Some(index));
             }
+            if let Some(lanes) = opened(step, self.shape) {
+                self.read(step.src, lanes, region, Some(index));
+            }
             self.uses.entry[index] = self.tick(region);
             for (at, block) in blocks.iter().enumerate() {
                 self.uses.regions.push(Region {
@@ -476,7 +479,11 @@ fn regrouped<'a>(
     slot: usize,
     lane: usize,
 ) -> Option<Vec<usize>> {
+    // A box is opened or made, so its lane is no lane of the other side.
+    let boxed = |slot| matches!(shape(slot), Shape::Boxed(_));
     let regroups = match &plan.steps[index].op {
+        ScalarOp::MatchProject(_) if boxed(plan.steps[index].src) => false,
+        ScalarOp::Construct(..) if boxed(index + 1) => false,
         ScalarOp::Field(_)
         | ScalarOp::MatchProject(_)
         | ScalarOp::Product(..)
@@ -526,6 +533,14 @@ fn outer(step: &Step) -> Vec<usize> {
         }
         _ => vec![step.src],
     }
+}
+
+/// The boxes that the patterns of a match may open. Their tags lie in memory,
+/// so testing them reads the owner.
+/// `needed` has every lane of the matched value already: the last arm has no
+/// guard, so the result of its bindings is that value.
+fn opened<'a>(step: &Step, shape: &dyn Fn(usize) -> &'a Shape) -> Option<Vec<bool>> {
+    matches!(step.op, ScalarOp::Match(_)).then(|| shape(step.src).boxes())
 }
 
 /// The lanes of its operands that a step without regions reads. A comparison
@@ -580,6 +595,9 @@ fn reads<'a>(
             let (field, _) = plan.slots[source].field(key).expect("typed product field");
             within(shape(source).field(field).1)
         }
+        ScalarOp::MatchProject(_) if matches!(shape(source), Shape::Boxed(_)) => {
+            vec![all(source)]
+        }
         ScalarOp::MatchProject(Projection::Payload(ctor, at)) => {
             let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());
             let (_, payload, range) = shape(source).alternative(&case);
@@ -620,7 +638,9 @@ fn reads<'a>(
             });
             found
         }
-        ScalarOp::Construct(ctor, args) if ctor.checked_payload.is_empty() => {
+        ScalarOp::Construct(ctor, args)
+            if ctor.checked_payload.is_empty() && !matches!(result, Shape::Boxed(_)) =>
+        {
             let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());
             let (_, payload, range) = result.alternative(&case);
             let field = |(at, &slot): (usize, &usize)| {
