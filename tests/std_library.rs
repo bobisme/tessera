@@ -81,3 +81,74 @@ fn modules_print_no_warnings() {
     let run = tessera(dir.path(), &["run", "main.tes", "input"]);
     assert_eq!(run, (true, "⟨result: 5⟩".into()));
 }
+
+/// Loops that end with their work, not after a fixed number of steps.
+#[test]
+fn whole_numbers_of_every_length() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    std::fs::write(
+        &file,
+        "use std.math (gcd, powerInt)
+use std.text (formatIntBase, parseIntBase)
+main(a: Int, b: Int) → (Int, Int) ← (gcd(a, b), gcd(b, a))
+pub power(a: Int, b: Int) → Int ← powerInt(a, b)
+pub sized(a: I64, b: I64) → I64 ← powerInt(a, b)
+pub base(a: Int, b: Int) → (String, Bool) ←
+  written ← formatIntBase(a, b)
+  (written, parseIntBase(written, b) = Ok(a))
+",
+    )
+    .unwrap();
+    let run = |entry: &str, input: &str| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
+        let data = dir.path().join("input");
+        std::fs::write(&data, input).unwrap();
+        command.arg("run").arg(&file).arg(&data);
+        let output = command.args(["--only", entry]).output().unwrap();
+        let text = if output.status.success() {
+            output.stdout
+        } else {
+            output.stderr
+        };
+        String::from_utf8(text).unwrap().trim().to_owned()
+    };
+    for (input, result) in [
+        // Two neighbors in the Fibonacci numbers need the most steps.
+        ("7540113804746346429 4660046610375530309", "(1, 1)"),
+        ("0 0", "(0, 0)"),
+        ("-12 18", "(6, 6)"),
+        ("9223372036854775807 49", "(49, 49)"),
+    ] {
+        assert_eq!(run("main", input), format!("⟨result: {result}⟩"), "{input}");
+    }
+    for entry in ["power", "sized"] {
+        for (input, result) in [
+            ("3 39", Some("4052555153018976267")),
+            ("-2 63", Some("-9223372036854775808")),
+            ("7 0", Some("1")),
+            ("0 0", Some("1")),
+            ("-1 9223372036854775807", Some("-1")),
+            ("1 9223372036854775807", Some("1")),
+            ("2 63", None),
+            ("2 64", None),
+            ("-3 1000", None),
+            ("2 9223372036854775807", None),
+        ] {
+            let found = run(entry, input);
+            match result {
+                Some(result) => assert_eq!(found, format!("⟨result: {result}⟩"), "{input}"),
+                None => assert!(found.contains("integer overflow"), "{input}: {found}"),
+            }
+        }
+    }
+    for (input, written) in [
+        ("0 2", "0".into()),
+        ("-9223372036854775808 2", format!("-1{}", "0".repeat(63))),
+        ("9223372036854775807 2", "1".repeat(63)),
+        ("-255 16", "-ff".into()),
+    ] {
+        assert_eq!(run("base", input), format!("⟨result: ({written:?}, true)⟩"));
+    }
+    assert!(run("base", "5 1").contains("out of bounds"));
+}

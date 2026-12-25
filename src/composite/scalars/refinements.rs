@@ -84,11 +84,8 @@ impl Plan {
             };
             match step.op {
                 ScalarOp::Repeat(ref repeat) if repeat.kind == Repetition::LoopDecreasing => {
-                    let nonnegative = self.proof(
-                        self.integer_subject(src),
-                        (0, i128::from(i64::MAX)),
-                        &active,
-                    );
+                    let nonnegative =
+                        self.proof(self.integer_subject(src), (0, i128::MAX), &active);
                     let (status, reason, guards) = evidence(
                         nonnegative.clone(),
                         "initial integer bounds imply nonnegativity",
@@ -399,7 +396,10 @@ impl Plan {
             Subject::Integer(slot) => match self.slots[slot] {
                 Kind::Int(Some((lo, hi))) => (lo.into(), hi.into()),
                 Kind::U8 => (0, 255),
-                Kind::Int(None) | Kind::I64 => self
+                Kind::Int(None) => self
+                    .integer_literal(slot)
+                    .map_or((i128::MIN, i128::MAX), |n| (n, n)),
+                Kind::I64 => self
                     .integer_literal(slot)
                     .map_or((i128::from(i64::MIN), max_int), |n| (n, n)),
                 _ => return None,

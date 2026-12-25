@@ -233,3 +233,32 @@ fn lean() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("unsolved goals"));
 }
+
+/// Bounds that a type states are shown, also those of all 64-bit numbers. An
+/// Int without bounds gets none from an operation that keeps its elements.
+#[test]
+fn the_bounds_of_64_bits_are_shown() {
+    let all = "Int[-9223372036854775808..9223372036854775807]";
+    for (source, shown) in [
+        (format!("f(x) : Vec {all} n → Int ← sum x"), Some(all)),
+        ("f(x) : Vec Int n → Int ← sum x".into(), None),
+        (
+            "f(x) : Vec Int n → Vec Int _ ← x → windowSum 1".into(),
+            None,
+        ),
+        ("f(x) : Vec Int 1 → Vec Int 1 ← x → scanSum".into(), None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.tes");
+        std::fs::write(&file, format!("{source}\n")).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .arg("type")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{source}: {output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text.contains("Int["), shown.is_some(), "{source}: {text}");
+        assert!(shown.is_none_or(|shown| text.contains(shown)), "{text}");
+    }
+}

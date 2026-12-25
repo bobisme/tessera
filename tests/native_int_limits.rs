@@ -76,6 +76,7 @@ const PAIRS: &[Operation] = &[
     ),
     Operation(&["square"], "math.square(a)"),
     Operation(&["powerInt"], "math.powerInt(a, if b > 3 then 3 else b)"),
+    Operation(&["powerInt"], "math.powerInt(math.remainder(a, 4), b)"),
     Operation(&["daysInMonth"], "date.daysInMonth(a, 2)"),
     Operation(
         &["toDays", "weekday", "dayOfYear"],

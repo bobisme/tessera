@@ -462,6 +462,8 @@ fn infer(g: &Graph, input: Input) -> Result<Report, String> {
                     }
                 };
                 range = match (i64::try_from(bounds.0), i64::try_from(bounds.1)) {
+                    // One element of an Int without bounds has none either.
+                    (Ok(i64::MIN), Ok(i64::MAX)) if range.is_none() => None,
                     (Ok(l), Ok(h)) => Some((l, h)),
                     _ => {
                         require("checked integer arithmetic".into());
@@ -672,7 +674,10 @@ pub(crate) fn bindings_of(
                         return label;
                     }
                     let bounds = match s.range {
-                        None | Some((i64::MIN, i64::MAX)) => return label,
+                        None => return label,
+                        Some((i64::MIN, i64::MAX)) => {
+                            format!("Int[{}..{}]", i64::MIN, i64::MAX)
+                        }
                         Some((i64::MIN, h)) => format!("Int[..{h}]"),
                         Some((l, i64::MAX)) => format!("Int[{l}..]"),
                         Some((l, h)) => format!("Int[{l}..{h}]"),

@@ -145,3 +145,52 @@ fn branch_evidence_cannot_escape_its_arm_or_apply_to_a_different_value() {
         ]
     );
 }
+
+/// An Int has no bounds of its own, so its type proves nothing. An I64, a U8,
+/// a guard and a length do.
+#[test]
+fn only_a_bound_proves_a_range() {
+    let status = |signature: &str, body: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.tes");
+        std::fs::write(&file, format!("main({signature}) → Int ←\n{body}\n")).unwrap();
+        let rows: Vec<Value> = serde_json::from_str(&success(cli(
+            "obligations",
+            file.to_str().unwrap(),
+            "",
+            &[],
+        )))
+        .unwrap();
+        let row = rows.iter().find(|row| row["operation"] == "toInt");
+        row.unwrap_or_else(|| panic!("{rows:#?}"))["status"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let all = "toInt[-9223372036854775808..9223372036854775807]";
+    let from_zero = "toInt[0..9223372036854775807]";
+    for (signature, body, expected) in [
+        ("n: Int", format!("  {all}(n)"), "runtime_checked"),
+        ("n: I64", format!("  {all}(n)"), "proved"),
+        ("n: U8", format!("  {all}(n)"), "proved"),
+        ("n: Int[0..9]", format!("  {all}(n)"), "proved"),
+        (
+            "n: Int",
+            format!("  if n ≥ 0 then {from_zero}(n) else 0"),
+            "runtime_checked",
+        ),
+        (
+            "n: Int",
+            format!("  if n ≥ 0 and n ≤ 9 then {from_zero}(n) else 0"),
+            "proved",
+        ),
+        (
+            "n: I64",
+            format!("  if n ≥ 0 then {from_zero}(n) else 0"),
+            "proved",
+        ),
+        ("n: Int", format!("  {all}(-7)"), "proved"),
+    ] {
+        assert_eq!(status(signature, &body), expected, "{signature}: {body}");
+    }
+}

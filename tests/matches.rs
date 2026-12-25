@@ -173,7 +173,7 @@ main(x) : Bool → Int ←
 #[test]
 fn full_integer_ranges_do_not_enumerate_or_overflow() {
     let source = "\
-main(x) : Int → Int ←
+main(x) : I64 → Int ←
   match x
     -9223372036854775808..-1 → -1
     0..9223372036854775807 → 1
@@ -186,4 +186,40 @@ main(x) : Int → Int ←
         cli(source, "9223372036854775807", "run").unwrap().trim(),
         "⟨result: 1⟩"
     );
+}
+
+/// An Int will have any size (bn-1rkna), so all numbers of 64 bits do not
+/// cover it. Its bounds do, and so does a last arm for the rest.
+#[test]
+fn numbers_alone_do_not_cover_an_int() {
+    let all = "-9223372036854775808..-1 → -1\n    0..9223372036854775807 → 1\n";
+    let fix =
+        "an Int has no largest value, so numbers alone cannot cover it: end with an arm `_ → …`";
+    for (ty, arms, missing) in [
+        ("Int", all.to_owned(), "missing _;"),
+        (
+            "Option Int",
+            "None → 0\n    Some(-9223372036854775808..9223372036854775807) → 1\n".into(),
+            "missing Some(_);",
+        ),
+        (
+            "Seq (Int, Bool)",
+            "[(-9223372036854775808..9223372036854775807, _), ..] → 1\n    [] → 0\n".into(),
+            "missing [(_, false)];",
+        ),
+    ] {
+        let source = format!("main(x) : {ty} → Int ←\n  match x\n    {arms}");
+        let error = cli(&source, "", "type").unwrap_err();
+        assert!(error.contains(missing) && error.contains(fix), "{error}");
+        let fixed = format!("{source}    _ → 2\n");
+        cli(&fixed, "", "type").unwrap();
+    }
+    // A number that is missing is still named, and needs no advice.
+    let error = cli("main(x) : Int → Int ←\n  match x\n    0 → 1\n", "", "type").unwrap_err();
+    assert!(error.contains("missing -9223372036854775808"), "{error}");
+    assert!(!error.contains(fix), "{error}");
+    for ty in ["Int[-9223372036854775808..9223372036854775807]", "I64"] {
+        let source = format!("main(x) : {ty} → Int ←\n  match x\n    {all}");
+        cli(&source, "", "type").unwrap();
+    }
 }

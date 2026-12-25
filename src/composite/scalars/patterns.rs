@@ -455,6 +455,10 @@ impl Match {
     }
 }
 
+/// Stands for `Head::Beyond` in a witness. Texts and runes are shown escaped, so
+/// they cannot contain it.
+const BEYOND: &str = "\u{1}";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Head {
     Other,
@@ -467,6 +471,8 @@ enum Head {
     Sum(SumCase),
     Text(String),
     Rune(char),
+    /// An Int outside every number that an arm names.
+    Beyond,
     /// Lists of one length, or of at least that length.
     List(usize, bool),
 }
@@ -502,6 +508,7 @@ impl Head {
     fn witness(&self, fields: &[String], qualify_case: bool) -> String {
         match self {
             Self::Other => "_".into(),
+            Self::Beyond => BEYOND.into(),
             Self::Bool(x) => x.to_string(),
             Self::Int(x) => x.to_string(),
             Self::Unit => "()".into(),
@@ -581,10 +588,12 @@ impl Space<'_> {
             ],
             Kind::Bool => vec![(Head::Bool(false), vec![]), (Head::Bool(true), vec![])],
             Kind::Int(_) | Kind::I64 | Kind::U8 => {
+                let mut numbers = false;
                 let (min, max) = ty.interval().unwrap_or((i64::MIN, i64::MAX));
                 let mut points = vec![min];
                 for p in patterns {
                     if let Pattern::Int(lo, hi) = *p {
+                        numbers = true;
                         if lo > min && lo <= max {
                             points.push(lo);
                         }
@@ -595,7 +604,15 @@ impl Space<'_> {
                 }
                 points.sort_unstable();
                 points.dedup();
-                points.into_iter().map(|x| (Head::Int(x), vec![])).collect()
+                // An Int has no first or last number, so no list of numbers and
+                // ranges covers it.
+                let beyond = (numbers && *ty == Kind::INT).then_some(Head::Beyond);
+                points
+                    .into_iter()
+                    .map(Head::Int)
+                    .chain(beyond)
+                    .map(|head| (head, vec![]))
+                    .collect()
             }
             Kind::String => {
                 let mut texts = BTreeSet::new();
@@ -857,9 +874,14 @@ impl Space<'_> {
             .witness(kinds, &rows, &[&Pattern::Any], &mut budget, 0)
             .map_err(|e| format!("line {line}: {e}"))?
         {
+            let missing = witness[0].replace(BEYOND, "_");
+            let fix = if missing == witness[0] {
+                ""
+            } else {
+                "; an Int has no largest value, so numbers alone cannot cover it: end with an arm `_ → …`"
+            };
             return Err(format!(
-                "line {line}: non-exhaustive match; missing {}",
-                witness[0]
+                "line {line}: non-exhaustive match; missing {missing}{fix}"
             ));
         }
         Ok(())

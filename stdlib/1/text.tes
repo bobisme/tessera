@@ -370,12 +370,15 @@ pub formatIntBase(value: Int, base: Int) → String ←
   symbols ← slice(0, base, slice(0, if base < 2 then 0 else 36, digitRunes()))
   # Digits are taken from a negative number, which has the larger range.
   from ← if value < 0 then value else 0 - value
-  made ← iterate(((rest, runes)) ↦ nextDigit(rest, runes, base, symbols), 64, (from, []))
-  body ← if value = 0 then "0" else fromRunes(reverse(made.1))
+  step ← ((rest, runes)) ↦ if rest = 0 then Stop((rest, runes)) else Continue(nextDigit(rest, runes, base, symbols))
+  digits ← match loopFuel(step, 9223372036854775807, (from, []))
+    Ok(last) → last.1
+    Err(last) → last.1
+  body ← if value = 0 then "0" else fromRunes(reverse(digits))
   if value < 0 then f"-{body}" else body
 
 nextDigit(rest: Int, runes: Seq Rune, base: Int, symbols: String) → (Int, Seq Rune) ←
-  if rest = 0 then (rest, runes) else (quotient(rest, base), seq.append(runes, [symbols[0-remainder(rest,base)]]))
+  (quotient(rest, base), seq.append(runes, [symbols[0-remainder(rest,base)]]))
 
 ## Read `[+-]?([0-9]+(.[0-9]*)?|.[0-9]+)([eE][+-]?[0-9]+)?` as the nearest F64,
 ## ties to even. The whole text must match. A value that rounds past the largest F64

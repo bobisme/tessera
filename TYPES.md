@@ -1116,6 +1116,8 @@ type must be covered by an unguarded arm, and a preceding set of unguarded
 arms must not make a later arm unreachable. An uncovered value is reported
 as a witness; `_` in a witness denotes an uninspected value. Outside an
 opaque variant's defining module, use a binder or wildcard for that value.
+An `Int` has no largest value, so a `match` on one needs an arm such as `_`,
+even after every number of 64 bits. `I64`, `U8` and `Int[0..9]` do not.
 
 Put the subject and each arm header on their own lines. An arm body can
 follow `→` or be an indented suite. Parenthesize a guard pipeline so its
