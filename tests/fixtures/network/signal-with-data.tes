@@ -1,0 +1,39 @@
+use std.net (listen, accept, read)
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+# The peer sends five bytes and a signal while the body waits for them, or works
+# before it reads. Either the body or its release gets them. See tests/socket_waits.rs.
+
+take(name, connection) ← match read(connection, 100)
+  Ok(bytes) → print(f"{name} got {length(bytes)}")
+  Err(error) → print(f"{name} {error}")
+
+until(end, unit) ← if clock.reached(clock.monotonicNow(), end) then Stop(()) else Continue(())
+
+work(unit) ←
+  end ← clock.after(clock.monotonicNow(), clock.milliseconds(500))
+  discard(loopFuel(until(end), 1000000000, ()))
+
+body(works, connection) ←
+  _ ← print("reading")
+  _ ← if works then work(()) else ()
+  _ ← take("body", connection)
+  _ ← task.yield()
+  print("went on")
+
+after(connection, outcome) ← take("release", connection)
+
+serve(works, endpoint) : Bool × String → Result Unit IOError ←
+  listener ← listen(endpoint)?
+  connection ← accept(listener)?
+  Ok(task.bracket(connection, body(works), after))
+
+inTask(works, endpoint, unit) : Bool × String × Unit → Unit ← print(f"{serve(works, endpoint)}")
+
+ignore(both) : (Unit, Int) → Unit ← ()
+
+main(child, works, endpoint) : Bool × Bool × String → Unit ←
+  if child then ignore(task.both(inTask(works, endpoint), unit ↦ 1, ["net.listen","net.stream","io.stdout","time.monotonic"]))
+  else inTask(works, endpoint, ())

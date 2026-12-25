@@ -45,6 +45,9 @@ pub(crate) const NET_WRITE: u64 = 17;
 pub(crate) const HTTP_RECEIVE: u64 = 18;
 /// The address of the operation, a pending reply, a status and bytes in.
 pub(crate) const HTTP_RESPOND: u64 = 19;
+/// The captured values of a release and a row schema in; two status words and a
+/// view of one row out. The view lasts as long as the captured values.
+pub(crate) const OUTCOME: u64 = 20;
 /// The second word of [`COUNTS`].
 pub(crate) const COUNTED: u64 = 0;
 pub(crate) const TOO_MANY_KEYS: u64 = 1;
@@ -59,7 +62,7 @@ pub(crate) fn returns_value(transport: u64) -> bool {
             false
         }
         BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE | CHUNKS | OWN_TEXT | COUNTS
-        | SHOW | NET_READ | HTTP_RECEIVE => true,
+        | SHOW | NET_READ | HTTP_RECEIVE | OUTCOME => true,
         _ => unreachable!("undeclared effect transport {transport}"),
     }
 }

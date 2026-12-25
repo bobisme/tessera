@@ -21,7 +21,6 @@ enum State<J, V> {
 
 /// What cancelling a parked child does to its job.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)] // Packaged builds do not run brackets (bn-1rutp).
 pub(crate) enum Guard {
     /// Hand the job back at once.
     #[default]
@@ -34,7 +33,7 @@ pub(crate) enum Guard {
 
 /// What a request to stop the program does to a parked child.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)] // Packaged builds do not run serve loops (bn-1rutp).
+#[allow(dead_code)] // Packaged builds do not run serve loops (bn-3irdr).
 pub(crate) enum OnStop {
     /// Cancel it, if it is part of a running intake.
     #[default]
@@ -99,7 +98,7 @@ impl<J, V> Child<J, V> {
     }
 }
 
-#[allow(dead_code)] // Packaged builds do not run brackets (bn-1rutp).
+#[allow(dead_code)] // Packaged builds do not run serve loops (bn-3irdr).
 impl<J, V> Scope<J, V> {
     /// Say what cancelling `slot` does from now on, and what a stop does. Call
     /// this before parking it.

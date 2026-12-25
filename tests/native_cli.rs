@@ -537,6 +537,7 @@ on_each_backend! {
     word_count_devices,
     task_pipes,
     task_reserve,
+    task_release_reserve,
     task_exhausted_output,
     task_group_turns,
     task_group_results,
@@ -1052,6 +1053,15 @@ fn word_count_devices(packaged: &Packaged, backend: &str, path: &Path) {
 fn task_pipes(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     task_effects::pipes(packaged.root(), build);
+}
+
+fn task_release_reserve(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| {
+        let mut command = packaged.build_with_cc(backend, source, dest, path);
+        command.args(["--linker", "auto"]);
+        command
+    };
+    task_effects::release_reserve(packaged.root(), path, build);
 }
 
 fn task_reserve(packaged: &Packaged, backend: &str, path: &Path) {

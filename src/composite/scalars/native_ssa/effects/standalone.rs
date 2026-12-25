@@ -45,7 +45,9 @@ const ERRORS: [(IoError, wire::IoError); 15] = [
     (IoError::TimedOut, wire::IoError::TimedOut),
 ];
 
-const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, mapConcurrent, both, their forms with a deadline, and channels of values";
+const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, bracket, mapConcurrent, both, their forms with a deadline, and channels of values";
+/// The values of a bracket's functions cross in rows (bn-2pwjv).
+const FILES_WITH_BRACKETS: &str = "a packaged bracket cannot use withFile, an open file or a file stream; read a file with readBytes, or use it outside the bracket";
 const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope or group cannot use withFile or file streams; read a file with readBytes";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
@@ -149,7 +151,12 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             TaskOp::BothUntil => wire::Op::BothUntil,
             _ => return Err(()),
         },
-        ScalarOp::WithFile { .. } | ScalarOp::Stream(_) | ScalarOp::TaskPair(_) => return Err(()),
+        ScalarOp::TaskPair(ref pair) if !pair.op.serves() => wire::Op::Bracket,
+        ScalarOp::PairInput(op) if !op.serves() => wire::Op::Outcome,
+        ScalarOp::WithFile { .. }
+        | ScalarOp::Stream(_)
+        | ScalarOp::TaskPair(_)
+        | ScalarOp::PairInput(_) => return Err(()),
         // Origins of parameters. Those of tenants lack a provider, which the
         // build reports by itself.
         ScalarOp::Origin(origins::Op::Scope { intrinsic, .. })
@@ -202,7 +209,7 @@ impl OrderedPlan<'_> {
         let source = self.scalar_plan();
         let refuse = |step: &Step| {
             let concurrent = match step.op {
-                ScalarOp::TaskGroup(_) | ScalarOp::TaskPair(_) => true,
+                ScalarOp::TaskGroup(_) | ScalarOp::TaskPair(_) | ScalarOp::PairInput(_) => true,
                 // Opening a file is a task operation that needs no scope.
                 ScalarOp::Task(..) | ScalarOp::Channel(..) => source.opens_task_scope(),
                 _ => false,
@@ -211,7 +218,9 @@ impl OrderedPlan<'_> {
                 step.op,
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Stream(_)
             );
-            let why = if concurrent {
+            let why = if source.in_bracket(step) && file {
+                FILES_WITH_BRACKETS
+            } else if concurrent {
                 UNSUPPORTED_TASKS
             } else if file && source.opens_task_scope() {
                 FILES_WITH_TASKS
@@ -229,9 +238,14 @@ impl OrderedPlan<'_> {
             .map(|step| operation(source, step).map_err(|()| refuse(step)))
             .collect::<Result<Vec<_>, _>>()?;
         let concurrent = |op: &Option<wire::Op>| op.is_some_and(|op| !op.task_checks().is_empty());
-        let beside_tasks =
-            |op: &wire::Op| op.single_call() || op.sleeps() || !op.task_checks().is_empty();
-        if operations.iter().any(concurrent)
+        let beside_tasks = |op: &wire::Op| {
+            let other = op.sleeps() || *op == wire::Op::Outcome;
+            op.single_call() || other || !op.task_checks().is_empty()
+        };
+        if let Some(step) = source.file_in_bracket() {
+            return Err(refuse(step));
+        }
+        if source.opens_task_scope()
             && let Some((step, _)) = (source.steps.iter().zip(&operations))
                 .find(|(_, op)| op.is_some_and(|op| !beside_tasks(&op)))
         {
@@ -386,7 +400,14 @@ impl OrderedPlan<'_> {
                         message.into()
                     };
                     let failure = ExecutionFailure::new(class, step.op.name(), message);
-                    let failure = linked.execution_failure(at(step, step.op.name(), failure));
+                    // The wait that is stuck is somewhere in the release, so
+                    // `run` names no place either.
+                    let failure = if op == wire::Op::Bracket {
+                        failure
+                    } else {
+                        at(step, step.op.name(), failure)
+                    };
+                    let failure = linked.execution_failure(failure);
                     append_diagnostic(&mut payload, Some(&failure))?;
                 }
                 if !op.task_checks().is_empty() {

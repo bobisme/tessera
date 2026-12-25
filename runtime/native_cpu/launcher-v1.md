@@ -75,9 +75,10 @@ machine code and a data object; the launcher and the task runtime are prebuilt.
 `native-provider-v1` runs an entry that uses `task.scope`, `spawn`, `join`,
 `cancel`, `yield`, channels, `mapConcurrent` and `both`, with any arguments an
 entry may have. Captured values, items, messages and results may be of any type
-that a native collection can hold, which includes `IOError` and `Bytes`.
-`bracket` is refused, and so is a callback that calls itself. The operations with
-a deadline are effects; see below.
+that a native collection can hold, which includes `IOError` and `Bytes`. A
+callback that calls itself is refused, and so are `serve` and `clock.every`
+(`bn-3irdr`). `task.bracket` needs the feature `task-brackets-v1`; see
+[below](#brackets-and-signals). The operations with a deadline are effects.
 
 `--native-tasks` promises a program without effects, whose entry opens a scope
 or a group. With `--native-effects`,
@@ -112,12 +113,13 @@ and file streams are refused in an entry that opens a scope or a group.
   full pipe stops the others too. A sleep, or a wait for a
   [socket](#sockets-and-http), in a task or in the owner of a scope lets the
   others run.
-- A task that has less than 64 KiB of its stack left cannot start an effect. It
+- A task that has less than 64 KiB of its stack left (32 KiB during a release)
+  cannot start an effect. It
   fails with `resource_limit`, which releases everything and can be reported as
   usual. A read of a 4000-byte path takes 14 KB of stack in the packaged
   launcher and 23 KB in one built without optimization.
 - A task that uses up its stack ends the process at once, after the failure is
-  written. Nothing else is cleaned up. The reserve above keeps this from
+  written. Nothing else is cleaned up, and no bracket releases. The reserve above keeps this from
   happening during an effect, so each line that was written is whole.
 - The entry itself runs on the stack of the process, which has no such check.
   Native source nests at most 64 calls, so with frames of up to 14 KiB it needs
@@ -159,7 +161,8 @@ order.
 - Inside a scope or a task, a sleep ends at a time. If that is out of range, the
   sleep fails, although the same sleep elsewhere would begin. A clock that fails
   during a wait is reported at the step that waits.
-- A signal ends the process at once, also while it waits (`bn-2fj2g`).
+- A signal ends the process at once, also while it waits, unless the program
+  has a [bracket](#brackets-and-signals).
 
 **Deadlines.** `joinUntil`, `receiveUntil`, `drainUntil`, `bothUntil` and
 `mapConcurrentUntil` need the rights to the timer and to the monotonic clock, at
@@ -178,6 +181,42 @@ each reading.
   the receiving end. A sender that waits gets its message back.
 - Without a wait in between, a task that yields lets an owner with a deadline
   look at the clock.
+
+### Brackets and signals
+
+`task.bracket(resource, body, release)` follows
+[the rules of `tessera run`](../../notes/language/expansion.md#release).
+`tests/native_brackets.rs`, `tests/task_bracket.rs`, `tests/signals.rs` and the
+random programs of `tests/task_cancellation.rs` compare both. The code is in
+`bracket_stacks_v1.rs`.
+
+- The body and the release are functions of their own, which the runtime calls on
+  the stack of the task that opened the bracket. A failure ends only the function
+  that it is in, so the release can run after it.
+- The program makes two calls. The first gives the runtime the release and the
+  values that it captures. The second does the same with the body, runs both and
+  returns the value of the body. The release reads the outcome in place, so
+  nothing between the body and the release can run out of memory.
+- If the memory for the values of the release is refused, the bracket fails
+  before its body, and **nothing is released**. If the memory for the values of
+  the body is refused, the release runs with `Err(Failed())`. Both are failures
+  that `tessera run` does not have. The runtime also needs a few small blocks of
+  its own, some of them just before the body. If one of those is refused, the
+  process ends at once, as anywhere else in the launcher, and nothing is released.
+- A body that fails because its task has too little stack left is released like
+  any other. The release may use 32 KiB of the 64 KiB that the body could not. If
+  it needs more, its own effects fail too, and that is reported.
+- **Files.** A file handle or a file stream cannot be used in the body or the
+  release, because their values cross in rows (`bn-2pwjv`). The compiler names
+  the operation. The same program can use files outside its brackets.
+
+A program with a bracket handles SIGINT, SIGTERM and SIGHUP by
+[the rules for signals](../../notes/language/expansion.md#signals), with the same
+source as `tessera run` (`src/modules/stop.rs`). It names the
+[launcher form](../../notes/language/native-runtime-package.md#launcher-forms) for
+that, `launcher-signals-v1`. The handler runs on a stack of its own, which it
+shares with the report of a task that used up its stack. In any other program, a
+signal ends the process at once.
 
 Checked child failures preserve the source location and logical task path.
 A build without mode options picks this launcher for a program that performs
@@ -821,7 +860,10 @@ refused by name (`bn-19f2`).
   the only place where the scheduler blocks: it polls the sockets that tasks
   wait for. It may return early for any reason, because `Runtime::admit` looks
   at the clock and at the tasks again.
-- Ctrl-C and SIGTERM end the process at once, also during a call (`bn-2fj2g`).
+- Ctrl-C and SIGTERM end the process at once, also during a call. In a program
+  with a [bracket](#brackets-and-signals), they end a wait to accept, read or
+  receive, but not one to write. What has arrived is never lost: the signal is
+  only looked at before an attempt.
 
 The code is in a launcher of its own, `native-network-v1`, which has everything
 that `native-provider-v1` has. The compiler selects it for a program that uses

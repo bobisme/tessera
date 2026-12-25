@@ -3,6 +3,14 @@
 #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 #[path = "support/engines.rs"]
 mod engines;
+#[cfg(all(
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_env = "gnu",
+    target_arch = "x86_64"
+))]
+#[path = "support/same_clock.rs"]
+mod same_clock;
 
 use std::process::{Command, Output};
 
@@ -88,7 +96,7 @@ sim "s"
     }
 }
 
-/// `tessera run` and a stock build both print this, on an exact clock.
+/// `tessera run`, a stock build and packaged builds print this, on an exact clock.
 #[track_caller]
 fn check_engines(source: &str, expected: &str) {
     #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
@@ -98,6 +106,14 @@ fn check_engines(source: &str, expected: &str) {
         for (engine, outcome) in [("run", run), ("stock", engines.stock(""))] {
             let text = outcome.stdout + &outcome.result.unwrap_or_else(|failure| failure);
             assert_eq!(text.trim_end().replace('\n', " / "), expected, "{engine}");
+        }
+        #[cfg(feature = "native-cranelift")]
+        {
+            use same_clock::{GRANTS, STILL, Shipped, packaged::Packaged};
+            let packaged = Packaged::new();
+            let program = Shipped::native(&packaged, "bracket", &complete(source));
+            program.compare(STILL, "", &GRANTS);
+            program.compare(STILL, "", &[&GRANTS[..], &["--json"]].concat());
         }
     }
 }

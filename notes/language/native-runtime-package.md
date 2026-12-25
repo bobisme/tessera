@@ -62,8 +62,8 @@ something to finish or release when a signal comes. It is the third one, but it
 installs the handlers of `src/modules/stop.rs` first. Only this form refers to
 that code, through the table in `runtime/native_cpu/launcher_stop.rs`. In any
 other program, a signal ends the process at once, as before. The feature is
-`launcher-signals-v1`. No program needs it until `task.bracket` is packaged
-(`bn-1rutp`).
+`launcher-signals-v1`. Programs with `task.bracket` need it, and
+`task-brackets-v1`.
 
 - The compiler writes the constant `tessera_launcher_parts_v1` next to the
   metadata: the signed 32-bit distance from the constant to the form.

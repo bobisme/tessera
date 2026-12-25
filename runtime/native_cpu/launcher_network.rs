@@ -199,6 +199,11 @@ impl Sockets {
         let _ = network::block(wait, None);
     }
 
+    /// Whether the operation sends. The first request to stop does not end it.
+    pub(super) fn sends(wait: &Waiting) -> bool {
+        wait.sends
+    }
+
     /// How long an operation goes on waiting, in nanoseconds.
     pub(super) fn left(wait: &Waiting) -> i64 {
         let left = wait

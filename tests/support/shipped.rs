@@ -1,175 +1,32 @@
 //! Tasks that sleep and read clocks: `tessera run`, a stock build and packaged
-//! builds as they ship, all on one preloaded clock. It moves only when a program
-//! waits, and by 3 ns with each reading of the wall clock, which stands for work.
-#[path = "fake_clock.rs"]
-mod fake_clock;
+//! builds as they ship, all on one preloaded clock.
 #[path = "network_launcher.rs"]
 mod network_launcher;
-#[path = "packaged.rs"]
-mod packaged;
+#[path = "same_clock.rs"]
+mod same_clock;
 
-use fake_clock::FakeClock;
-use packaged::{Packaged, call, distribution::llvm_helper, limited, text};
-use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
+use same_clock::{
+    BACKWARDS, GRANTS, MOVING, STILL, Shipped,
+    packaged::{self, Packaged},
+    parse,
 };
-
-/// How far the monotonic clock moves with each reading. The engines read it a
-/// different number of times, so it stands still, or fails at the second one.
-const STILL: &str = "5 0 0";
-const BACKWARDS: &str = "5 0 -1";
-/// Near the end of the range of an instant, each reading counts.
-const MOVING: &str = "5 0 1";
-
-struct Shipped {
-    source: PathBuf,
-    /// The backend and the executable.
-    builds: Vec<(&'static str, PathBuf)>,
-    clock: FakeClock,
-    root: PathBuf,
-    /// Compare how long a program waits, and not in how many pieces. `run`
-    /// also stops at the end of a wait that an outer owner is in.
-    merged: bool,
-}
-
-struct Seen {
-    ok: bool,
-    /// Whether the program read the monotonic clock, which it does only here.
-    read: bool,
-    /// Sleeps with their nanoseconds, and lines written, in order.
-    log: String,
-    stdout: String,
-    stderr: String,
-}
-
-impl Seen {
-    /// The last line, which shows the result.
-    fn stdout_result(&self) -> String {
-        self.stdout.lines().last().unwrap_or_default().to_owned()
-    }
-}
-
-impl Shipped {
-    fn new(packaged: &Packaged, name: &str, body: &str) -> Self {
-        let mut program = packaged.program(name, body);
-        program.effects = true;
-        let backends = ["rust"].into_iter().chain(llvm_helper::backends());
-        let build = |backend| {
-            let (built, binary) = packaged.build(&program, backend);
-            assert!(built.status.success(), "{name} {backend}: {built:?}");
-            (backend, binary)
-        };
-        let builds: Vec<_> = backends.map(build).collect();
-        let source = program.source.clone();
-        let root = source.with_extension("clock");
-        fs::create_dir(&root).unwrap();
-        Self {
-            clock: FakeClock::new(&root),
-            source,
-            builds,
-            root,
-            merged: false,
-        }
-    }
-
-    fn on(&self, start: &str, mut command: Command, input: &str, flags: &[&str]) -> Seen {
-        command.args(flags);
-        self.clock.set(&mut command, "7 0");
-        command
-            .env("FAKE_MONOTONIC", start)
-            .env("FAKE_WORK", "3")
-            .current_dir(&self.root);
-        let output = call(&mut command, input);
-        let log = self.clock.log();
-        let read = log.contains('m');
-        let mut log = log.replace(['m', 'r'], "");
-        if self.merged {
-            log = merged(&log);
-        } else if start == MOVING {
-            log.clear(); // How long a sleep takes depends on the readings.
-        }
-        Seen {
-            ok: output.status.success(),
-            read,
-            log: log.trim_end_matches('w').to_owned(),
-            stdout: text(&output.stdout).to_owned(),
-            stderr: text(&output.stderr).to_owned(),
-        }
-    }
-
-    /// Compare every build with `tessera run`, and return what that did.
-    fn compare(&self, start: &str, input: &str, flags: &[&str]) -> Seen {
-        let json = flags.contains(&"--json");
-        let mut reference = limited(Path::new(env!("CARGO_BIN_EXE_tessera")));
-        reference.arg("run").arg(&self.source).arg("-");
-        let run = self.on(start, reference, input, flags);
-        for (backend, binary) in &self.builds {
-            let seen = self.on(start, limited(binary), input, flags);
-            let at = format!("{:?} {backend} {input} {start} {flags:?}", self.source);
-            assert_eq!(
-                (seen.ok, seen.read, &seen.stdout, &seen.log),
-                (run.ok, run.read, &run.stdout, &run.log),
-                "{at}\n{}\n{}",
-                seen.stderr,
-                run.stderr
-            );
-            if *backend != "rust" {
-                assert_eq!(seen.stderr, run.stderr, "{at}");
-            } else if json && !run.ok {
-                // Stock text names lines, and stock always names the operation
-                // that waits when the clock fails (bn-382g0).
-                let [mut seen, mut run] = [&seen, &run].map(|seen| parse(&seen.stderr));
-                let message = run["message"].as_str().unwrap();
-                if message.contains("regressed") || run["operation"].is_null() {
-                    seen["operation"].take();
-                    run["operation"].take();
-                }
-                // Stock does not read the clock when a child calls `sleepUntil`,
-                // so it reports the next wait here (bn-382g0).
-                if start == BACKWARDS && self.source.ends_with("until-in-a-child.tes") {
-                    assert_eq!(seen["class"], run["class"], "{at}");
-                    continue;
-                }
-                assert_eq!(seen, run, "{at}");
-            }
-        }
-        run
-    }
-}
-
-/// Add up sleeps with nothing between them.
-fn merged(log: &str) -> String {
-    let pieces = log.split_inclusive('w').map(|piece| {
-        let (sleeps, line) = match piece.strip_suffix('w') {
-            Some(sleeps) => (sleeps, "w"),
-            None => (piece, ""),
-        };
-        let total: i64 = (sleeps.split('s').skip(1))
-            .map(|nanos| nanos.parse::<i64>().unwrap())
-            .sum();
-        format!("{total}{line}")
-    });
-    pieces.collect()
-}
-
-fn parse(json: &str) -> Value {
-    serde_json::from_str(json).unwrap_or_else(|error| panic!("{error}: {json}"))
-}
-
-const GRANTS: [&str; 4] = ["--stdout", "--timer", "--clock-monotonic", "--clock-wall"];
+use serde_json::Value;
 
 #[test]
 fn random_programs_wait_in_the_same_order() {
-    compare_random_programs(false);
+    compare_random_programs(super::Features::UntimedTasks);
 }
 
 /// The same programs, with the operations that have a deadline.
 #[test]
 fn random_programs_stop_at_the_same_deadlines() {
-    compare_random_programs(true);
+    compare_random_programs(super::Features::Tasks);
+}
+
+/// And with brackets, some of which hold older tasks.
+#[test]
+fn random_programs_release_in_the_same_order() {
+    compare_random_programs(super::Features::Brackets);
 }
 
 /// And on the launcher of programs with sockets.
@@ -179,20 +36,53 @@ fn the_network_launcher_stops_at_the_same_deadlines() {
     network_launcher::again(&["shipped::random_programs_stop"], variable);
 }
 
-fn compare_random_programs(timed: bool) {
-    let given = std::env::var("TESSERA_CANCEL_SEED").ok();
-    let seed = (given.as_ref()).map_or(super::DEFAULT_SEED, |seed| seed.parse().unwrap());
-    let packaged = Packaged::new();
-    let features = if timed {
-        super::Features::Tasks
+/// Send SIGTERM at each moment of a program, or at a third of them.
+fn stop_random_program(shipped: &mut Shipped, cases: usize, search: bool) {
+    let (mut stopped, mut releases) = (0, 0);
+    for case in 0..cases {
+        for stop in (0..200).skip(case % 3).step_by(if search { 1 } else { 3 }) {
+            shipped.signal = Some(stop);
+            let run = shipped.compare(STILL, &case.to_string(), &GRANTS);
+            if run.stopped {
+                stopped += 1;
+                releases += run.stdout.matches(" cancelled\n").count();
+            } else if run.ok {
+                break; // It ended before that time.
+            }
+        }
+    }
+    shipped.signal = None;
+    println!("stopped {stopped} times, {releases} releases");
+    assert!(search || stopped > 30 && releases > 30);
+}
+
+fn compare_random_programs(features: super::Features) {
+    let brackets = features == super::Features::Brackets;
+    let timed = features != super::Features::UntimedTasks;
+    let (seed, cases) = if brackets {
+        (super::BRACKET_SEED, super::BRACKET_CASES)
     } else {
-        super::Features::UntimedTasks
+        (super::DEFAULT_SEED, super::CASES)
     };
+    let given = std::env::var("TESSERA_CANCEL_SEED").ok();
+    let seed = (given.as_ref()).map_or(seed, |seed| seed.parse().unwrap());
+    let packaged = Packaged::new();
     let program = super::program(seed, features);
-    let mut shipped = Shipped::new(&packaged, if timed { "timed" } else { "random" }, &program);
+    let mut shipped = Shipped::new(
+        &packaged,
+        match features {
+            super::Features::UntimedTasks => "random",
+            super::Features::Tasks => "timed",
+            _ => "brackets",
+        },
+        &program,
+    );
     shipped.merged = true;
+    if brackets {
+        stop_random_program(&mut shipped, cases, given.is_some());
+    }
     let (mut finished, mut failed, mut waited, mut stopped) = (0, 0, 0, 0);
-    for case in 0..super::CASES {
+    for case in 0..cases {
         let run = shipped.compare(STILL, &case.to_string(), &GRANTS);
         assert!(run.read);
         finished += usize::from(run.ok);
@@ -206,7 +96,9 @@ fn compare_random_programs(timed: bool) {
         format!("{finished} finished, {failed} failed, {stopped} stopped, {waited} waits");
     println!("{summary}");
     assert!(
-        given.is_some() || finished > 4 && failed > 1 && waited > 50 && (!timed || stopped > 4),
+        given.is_some()
+            || brackets && failed > 0 && stopped > 0
+            || finished > 4 && failed > 1 && waited > 50 && (!timed || stopped > 4),
         "{summary}"
     );
 }

@@ -19,7 +19,7 @@ use corosensei::{
 };
 use fifo::{Fifo, Receive, Send};
 pub(crate) use scope::Path;
-use scope::{Scope, Ticket, Wait};
+use scope::{Guard, OnStop, Scope, Ticket, Wait};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -30,6 +30,8 @@ use std::{
     sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Relaxed},
 };
 
+#[path = "bracket_stacks_v1.rs"]
+pub(crate) mod brackets;
 #[path = "../../src/task/fifo.rs"]
 #[allow(dead_code)]
 mod fifo;
@@ -184,10 +186,13 @@ unsafe extern "C" fn fault(_: i32, info: *mut libc::siginfo_t, _: *mut c_void) {
 
 /// Whether the running task can start a provider call. The entry runs on the
 /// stack of the process, which this does not measure; see `launcher-v1.md`.
-fn has_room() -> bool {
+/// A release may use half of the reserve, so it can still do something after a
+/// body that stopped here.
+fn has_room(releasing: bool) -> bool {
     let low = RUNNING.load(Relaxed);
     let here = 0u8;
-    low == 0 || (&raw const here).addr() >= low + GUARD + RESERVE
+    let reserve = if releasing { RESERVE / 2 } else { RESERVE };
+    low == 0 || (&raw const here).addr() >= low + GUARD + reserve
 }
 
 /// Make the stack that signal handlers run on, and report a task that uses up
@@ -235,7 +240,27 @@ struct Kept {
     next_child: u64,
     /// The group this task has open, inside every scope of its own.
     group: Option<(u64, usize)>,
+    /// The brackets that it is in, from the outermost.
+    brackets: Vec<Bracket>,
+    /// Set while the task releases something: the first scope opened since.
+    shield: Option<u64>,
+    /// How many releases of the task are running, one inside the other.
+    releases: usize,
 }
+
+impl Kept {
+    fn releasing(&self) -> bool {
+        self.brackets.iter().any(|bracket| bracket.releasing)
+    }
+}
+
+struct Bracket {
+    site: usize,
+    releasing: bool,
+}
+
+/// The shield that was there before.
+struct Shield(Option<u64>);
 
 impl Job {
     fn new(site: usize, rights: Rights, body: u64, captures: Block) -> Self {
@@ -307,6 +332,10 @@ struct Group {
     /// The deadline has passed. Nothing of the group runs any more, until its
     /// owner has cancelled it.
     expired: bool,
+    /// It has its result, and only tasks that release something are left.
+    closing: bool,
+    /// Whether its tasks can have something to release.
+    brackets: bool,
     /// Whether to look at the clock before the next step, as after each wait.
     look: bool,
     /// Unfinished and uncollected items, in the order of their start.
@@ -320,7 +349,12 @@ struct Group {
 impl Group {
     /// Whether the deadline is still ahead.
     fn timed(&self) -> bool {
-        self.deadline.is_some() && !self.expired
+        self.deadline.is_some() && !self.expired && !self.closing
+    }
+
+    /// An expired group runs nothing until its owner has cancelled it.
+    fn stopped(&self) -> bool {
+        self.expired && !self.closing
     }
 }
 
@@ -352,6 +386,10 @@ struct Actor {
     yielder: *const Yielder<(), ()>,
     /// Set to resume a suspended task that must leave.
     cancelled: bool,
+    /// The wait that the task was resumed from can never end.
+    stuck: bool,
+    /// The budget that does not apply while the task releases something.
+    suspended: Option<i64>,
 }
 
 impl Default for Actor {
@@ -365,6 +403,8 @@ impl Default for Actor {
             park: None,
             yielder: ptr::null(),
             cancelled: false,
+            stuck: false,
+            suspended: None,
         }
     }
 }
@@ -408,6 +448,16 @@ pub(super) struct Tasks {
     delegated: Option<Rights>,
     /// Stacks of finished tasks, for the next ones.
     stacks: Vec<Memory>,
+    /// Whether the next group can have something to release.
+    holds: bool,
+    /// The bracket whose body comes next. Nothing switches before that.
+    armed: Option<brackets::Armed>,
+    /// How the body ended whose release begins, and its value.
+    outcome: (u64, [u64; 2]),
+    /// The task whose wait must fail, because nothing can end it.
+    stuck: Option<Ticket>,
+    /// A wait has seen that a signal cancelled the whole program.
+    stopped: bool,
 }
 
 impl Tasks {
@@ -436,7 +486,7 @@ impl Tasks {
         if self.cancelled() {
             return Err(());
         }
-        Ok(has_room())
+        Ok(has_room(self.actor.kept.releasing()))
     }
 
     fn owned(&self) -> Option<u64> {
@@ -463,7 +513,15 @@ impl Tasks {
                 let joins = self.timed.iter();
                 let joins = joins.filter(|wait| wait.target == Some(ticket));
                 let join = joins.map(|wait| wait.deadline).min();
-                return earliest(earliest(budget, join), self.budget);
+                budget = earliest(earliest(budget, join), self.budget);
+                // A deadline still reaches a child that is older than the
+                // release which its owner is in.
+                let older = self.actor.kept.shield.is_some_and(|first| root < first);
+                let older = older && !self.scopes[&root].shielded(ticket.1);
+                return earliest(budget, self.actor.suspended.filter(|_| older));
+            }
+            if self.scopes[&ticket.0].shielded(ticket.1) {
+                return budget;
             }
             match group.and_then(|group| group.owner) {
                 Some(owner) => ticket = owner,
@@ -509,20 +567,42 @@ impl Tasks {
     fn stop(&mut self, id: u64, stop: Stop) {
         match stop {
             Stop::Failed(report) => self.scope(id).owner_failed(Fault::Report(report)),
-            Stop::Cancelled => self.scope(id).cancel_all(),
+            Stop::Cancelled => {}
         }
+        // If the scope had failed before, a release may have started more
+        // children since.
+        self.scope(id).cancel_all();
     }
 
-    /// The running task and the tasks that wait for it, innermost first.
+    /// The running task and the tasks that wait for it, innermost first, as far
+    /// as cancelling one stops the current operation.
     fn ancestors(&self) -> impl Iterator<Item = Ticket> + '_ {
-        std::iter::successors(self.actor.running, |Ticket(scope, _)| {
+        let first = self.actor.running;
+        let first = first.filter(|_| self.actor.kept.shield.is_none());
+        std::iter::successors(first, |Ticket(scope, slot)| {
+            if self.scopes[scope].shielded(*slot) {
+                return None;
+            }
             self.parents.get(scope).copied()
         })
+    }
+
+    /// What cancelling a task does while it is parked with this.
+    fn guard(&self, kept: &Kept) -> Guard {
+        let group = kept.group.and_then(|(id, _)| self.groups.get(&id));
+        if kept.releasing() {
+            Guard::Releasing
+        } else if !kept.brackets.is_empty() || group.is_some_and(|group| group.brackets) {
+            Guard::Open
+        } else {
+            Guard::None
+        }
     }
 
     /// Whether the running task or a task that waits for it was cancelled.
     fn running_cancelled(&self) -> bool {
         self.actor.cancelled
+            || self.stopped && brackets::hooks().is_some_and(|hooks| (hooks.interruptible)(self))
             || self.ancestors().any(|Ticket(scope, slot)| {
                 let group = self.groups.get(&scope);
                 self.scopes[&scope].cancelled(slot) || group.is_some_and(|group| group.expired)
@@ -559,6 +639,7 @@ impl Tasks {
         self.running_cancelled()
             || self
                 .owned()
+                .filter(|scope| self.actor.kept.shield.is_none_or(|first| *scope >= first))
                 .is_some_and(|scope| self.scopes[&scope].failed())
     }
 
@@ -573,22 +654,23 @@ impl Tasks {
     /// The scopes whose tasks a wait in `root` may run: itself, and the groups
     /// below it whose owners step aside. Scopes are numbered from the outermost.
     fn below(&self, root: u64) -> Vec<u64> {
-        if self.groups.get(&root).is_some_and(|group| group.expired) {
+        if self.groups.get(&root).is_some_and(Group::stopped) {
             return Vec::new();
         }
         let mut scopes = vec![root];
         for (&id, group) in self.groups.range(root..) {
-            if group.expired {
+            if group.stopped() {
                 continue;
             }
             let below = |owner: &Ticket| scopes.binary_search(&owner.0).is_ok();
             let Some(Ticket(scope, slot)) = group.owner.filter(below) else {
                 continue;
             };
-            // A cancelled caller closes its group before anything else runs.
+            // A cancelled caller is drained before anything else runs, unless
+            // a task of its group is on the call stack.
             let caller = self.scopes[&scope].suspended(slot);
             assert!(
-                caller.is_some_and(|job| job.kept.group.is_some_and(|(open, _)| open == id)),
+                caller.is_none_or(|job| job.kept.group.is_some_and(|(open, _)| open == id)),
                 "the caller of a group waits for it while its tasks run"
             );
             scopes.push(id);
@@ -598,6 +680,8 @@ impl Tasks {
 
     /// Take the next task that a wait in `root` may run. Scopes take turns,
     /// from the first one after the one that ran last.
+    /// Inlined into `turn`, this took 8 KB: the copy of the job fell into bits.
+    #[inline(never)]
     fn next(&mut self, root: u64) -> Option<(u64, (usize, Path, Job))> {
         let mut scopes = self.below(root);
         let after = self
@@ -628,7 +712,12 @@ impl Tasks {
         let path = self.actor.path.child(self.actor.kept.next_child);
         let path = path.ok_or(Fault::Check(Op::TOO_DEEP))?;
         self.actor.kept.next_child += 1;
-        self.scope(id).spawn(path, job)
+        let ticket = self.scope(id).spawn(path, job)?;
+        if let Some(first) = self.actor.kept.shield {
+            let releases = self.actor.kept.releases;
+            self.scope(id).shield(ticket.1, releases, id < first);
+        }
+        Ok(ticket)
     }
 
     /// Find a result of a group to collect, or else an item to start.
@@ -813,19 +902,62 @@ impl Runtime {
         scope.ok_or_else(|| self.check(site, Op::NOT_OWNED))
     }
 
+    /// Look for a signal that cancels the program.
+    fn see_stop(self) {
+        if let Some(hooks) = brackets::hooks() {
+            (hooks.see_stop)(self);
+        }
+    }
+
+    /// Say which signals end the wait that comes next.
+    pub(super) fn begin_wait(self) {
+        if let Some(hooks) = brackets::hooks() {
+            (hooks.begin_wait)(self);
+        }
+    }
+
+    /// Cancel the current operation if a signal does that. This belongs where a
+    /// task can be cancelled, never between two waits.
+    pub(super) fn notice_stop(self) -> Result<(), Stop> {
+        self.see_stop();
+        self.with(|tasks| {
+            if tasks.running_cancelled() {
+                Err(Stop::Cancelled)
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    /// Run a wait outside all tasks, which a signal can end.
+    fn interruptible<T>(self, wait: impl FnOnce() -> T) -> Result<T, Stop> {
+        self.notice_stop()?;
+        self.begin_wait();
+        let result = wait();
+        self.notice_stop()?;
+        Ok(result)
+    }
+
     /// Wake the tasks whose timers are due. If none below this wait is ready
     /// then, wait for the clock as `idle` says, but not past `until`. A task
     /// stops here when a `joinUntil` around it has reached its deadline.
-    fn admit(self, root: u64, idle: Idle, until: Option<i64>, site: usize) -> Result<(), Stop> {
+    ///
+    /// Return whether children were cancelled that are older than the release
+    /// which their owner is in, because a join may then have its answer.
+    fn admit(self, root: u64, idle: Idle, until: Option<i64>, site: usize) -> Result<bool, Stop> {
+        match brackets::hooks() {
+            Some(hooks) => (hooks.admit)(self, root, idle, until, site),
+            None => self.admit_due(root, idle, until, site).map(|()| false),
+        }
+    }
+
+    fn admit_due(self, root: u64, idle: Idle, until: Option<i64>, site: usize) -> Result<(), Stop> {
         // SAFETY: neither call switches.
         let now = || unsafe { (*self.0).now(site) }.map_err(Stop::Failed);
         let wait = |time| unsafe { (*self.0).wait_until(site, time) }.map_err(Stop::Failed);
-        let join = self.with(|tasks| {
-            if tasks.running_cancelled() {
-                return Err(Stop::Cancelled);
-            }
-            Ok(tasks.enclosing_join(until))
-        })?;
+        // A signal comes before the end of a join, also at the same moment.
+        self.notice_stop()?;
+        let join = self.with(|tasks| tasks.enclosing_join(until));
         if let Some((index, deadline)) = join
             && now()? >= deadline
         {
@@ -869,14 +1001,22 @@ impl Runtime {
                 }
             })?;
             let Some(next) = next else { return Ok(()) };
-            wait(next)?;
+            self.begin_wait();
+            let waited = wait(next);
+            self.see_stop();
+            waited?;
         }
     }
 
     /// Run the next ready task that a wait in this scope may run, until it
     /// waits or ends. See [`Self::admit`] for a scope without one.
     fn turn(self, root: u64, idle: Idle, until: Option<i64>, site: usize) -> Result<bool, Stop> {
-        self.admit(root, idle, until, site)?;
+        if let Some(hooks) = brackets::hooks() {
+            (hooks.settle)(self);
+        }
+        if self.admit(root, idle, until, site)? {
+            return Ok(true);
+        }
         let Some((id, (slot, path, job))) = self.with(|tasks| tasks.next(root)) else {
             return Ok(false);
         };
@@ -906,7 +1046,8 @@ impl Runtime {
                 }
             },
         };
-        let actor = Actor {
+        let shielded = kept.shield.is_some();
+        let mut actor = Actor {
             path,
             kept,
             rights,
@@ -915,7 +1056,12 @@ impl Runtime {
             ..Actor::default()
         };
         let outer = self.with(|tasks| {
-            let budget = tasks.child_budget(root, Ticket(id, slot));
+            let stuck = tasks.stuck.take_if(|stuck| *stuck == Ticket(id, slot));
+            actor.stuck = stuck.is_some();
+            let mut budget = tasks.child_budget(root, Ticket(id, slot));
+            if shielded {
+                actor.suspended = budget.take();
+            }
             std::mem::replace(&mut tasks.budget, budget)
         });
         let (left, ended) = self.resume(site, started, actor);
@@ -929,7 +1075,9 @@ impl Runtime {
                     state: Progress::Suspended(started),
                 };
                 self.with(|tasks| {
+                    let guard = tasks.guard(&job.kept);
                     let scope = tasks.scope(id);
+                    scope.guard(slot, guard, OnStop::default());
                     match left.park.expect("a suspended task names what it waits for") {
                         Park::Channel(wait) => scope.park(slot, job, wait),
                         Park::Yield => scope.yield_ready(slot, job),
@@ -953,7 +1101,7 @@ impl Runtime {
         let end = unsafe { (*self.0).sleep_end(site, time) }.map_err(Stop::Failed)?;
         let Some(scope) = self.with(|tasks| tasks.owned()) else {
             let timer = self.with(|tasks| tasks.start_timer(end));
-            self.suspend(Park::Sleep(timer));
+            self.suspend(Park::Sleep(timer))?;
             return self.with(|tasks| tasks.check_cancelled());
         };
         loop {
@@ -975,8 +1123,11 @@ impl Runtime {
     /// wait blocks the program.
     pub(super) fn wait_for_socket(self, site: usize, wait: Waiting) -> Result<(), Stop> {
         let Some(scope) = self.with(|tasks| tasks.current()) else {
-            Sockets::block(wait);
-            return Ok(());
+            if Sockets::sends(&wait) {
+                Sockets::block(wait);
+                return Ok(());
+            }
+            return self.interruptible(|| Sockets::block(wait));
         };
         // SAFETY: this does not switch.
         let end = unsafe { (*self.0).time_after(site, Sockets::left(&wait)) };
@@ -992,7 +1143,7 @@ impl Runtime {
             });
             waited?;
         } else {
-            self.suspend(Park::Sleep(timer));
+            self.suspend(Park::Sleep(timer))?;
         }
         self.with(|tasks| tasks.check_cancelled())
     }
@@ -1201,6 +1352,18 @@ impl Runtime {
 
     /// The whole life of a task on its own stack.
     fn body(self, body: u64, captures: Block) -> Ended {
+        let stop = match self.call(body, captures) {
+            Ok(value) => return Ok(Some(value)),
+            Err(stop) => stop,
+        };
+        match self.unwind(stop, 0) {
+            Stop::Cancelled => Ok(None),
+            Stop::Failed(report) => Err(report),
+        }
+    }
+
+    /// Run a function of the program with the values that it captured.
+    fn call(self, body: u64, captures: Block) -> Result<Block, Stop> {
         let context = unsafe { &raw const (*self.0).context } as u64;
         let [address, count] = captures.handle();
         let args = [body, context, address, count];
@@ -1210,23 +1373,23 @@ impl Runtime {
             tessera_task_entry_v1(args.as_ptr(), value.as_mut_ptr(), failure.as_mut_ptr())
         };
         drop(captures);
-        let stop = match status {
-            0 => match unsafe { Block::admit(0, false, value) } {
-                Some(value) => return Ok(Some(value)),
-                None => Stop::Failed(Report::protocol()),
-            },
-            1 => unsafe { (*self.0).stopped(failure) },
-            _ => Stop::Failed(Report::protocol()),
-        };
-        match self.unwind(stop, 0) {
-            Stop::Cancelled => Ok(None),
-            Stop::Failed(report) => Err(report),
+        match status {
+            0 => (unsafe { Block::admit(0, false, value) })
+                .ok_or_else(|| Stop::Failed(Report::protocol())),
+            1 => Err(unsafe { (*self.0).stopped(failure) }),
+            _ => Err(Stop::Failed(Report::protocol())),
         }
     }
 
     /// Close the group and the scopes that a stopped task left open, from the
-    /// innermost, until `floor` scopes are left.
+    /// innermost, until `floor` scopes are left. If the body of a bracket could
+    /// not begin, release first what that bracket holds.
     pub(super) fn unwind(self, mut stop: Stop, floor: usize) -> Stop {
+        if let Some(armed) = self.with(|tasks| tasks.armed.take())
+            && let Some(hooks) = brackets::hooks()
+        {
+            stop = (hooks.release)(self, armed, stop);
+        }
         if let Some((id, site)) = self.with(|tasks| tasks.actor.kept.group) {
             self.with(|tasks| tasks.stop(id, stop));
             stop = match self.close_group(id, site) {
@@ -1249,6 +1412,9 @@ impl Runtime {
     /// failures that cancelled children left, and whether the owner was cancelled
     /// meanwhile, as by a deadline.
     fn finish_children(self, id: u64, site: usize) -> (Vec<Report>, bool) {
+        if let Some(hooks) = brackets::hooks() {
+            return (hooks.finish_children)(self, id, site);
+        }
         let mut cancelled = false;
         // A cancelled child may wait for a group. Close that group before the
         // next turn, which would run its tasks.
@@ -1301,7 +1467,10 @@ impl Runtime {
 
     /// Close a group, whose tasks have ended or are cancelled.
     fn close_group(self, id: u64, site: usize) -> Result<(), Stop> {
-        let (failures, cancelled) = self.finish_children(id, site);
+        let (failures, cancelled) = match brackets::hooks() {
+            Some(hooks) => (hooks.finish_group)(self, id, site),
+            None => self.finish_children(id, site),
+        };
         let (scope, group) = self.with(|tasks| {
             tasks.parents.remove(&id);
             tasks.actor.kept.group = None;
@@ -1366,7 +1535,7 @@ impl Runtime {
                 Step::Wait => {}
             }
             if self.with(|tasks| tasks.groups[&id].owner.is_some()) {
-                self.suspend(Park::Group(id));
+                self.suspend(Park::Group(id))?;
             } else if !self.turn(id, Idle::NextTimer, None, site)?
                 && !self.with(|tasks| tasks.groups[&id].expired)
             {
@@ -1379,14 +1548,16 @@ impl Runtime {
         }
     }
 
-    /// Leave this stack until the task runs again.
-    fn suspend(self, park: Park) {
+    /// Leave this stack until the task runs again. That fails if nothing can end
+    /// the wait of a release.
+    fn suspend(self, park: Park) -> Result<(), Stop> {
         let yielder = self.with(|tasks| {
             tasks.actor.park = Some(park);
             tasks.actor.yielder
         });
         // SAFETY: the yielder lives in the first frame of this stack.
         unsafe { &*yielder }.suspend(());
+        brackets::hooks().map_or(Ok(()), |hooks| (hooks.resumed)(self))
     }
 
     /// Unwind each cancelled child that has started, and release the captured
@@ -1436,7 +1607,7 @@ impl Runtime {
                 return Ok(());
             }
             if !owner {
-                self.suspend(Park::Channel(wait));
+                self.suspend(Park::Channel(wait))?;
             } else if !self.turn(scope, Idle::NextTimer, None, site)? {
                 return Err(self.check(site, Op::DEADLOCK));
             }
@@ -1509,9 +1680,14 @@ impl Runtime {
                 self.with(|tasks| tasks.deadline = Some((deadline, late)));
                 0
             }
+            (op, Op::HOLDS) if op.is_group() => {
+                self.with(|tasks| tasks.holds = true);
+                0
+            }
             (op, Op::OPEN) if op.is_group() => {
                 self.with(|tasks| {
                     let rights = tasks.delegated.take()?;
+                    let brackets = std::mem::take(&mut tasks.holds);
                     // Another group may have left its deadline here, if there
                     // was no memory for its results.
                     let deadline = if op.timed() {
@@ -1533,6 +1709,8 @@ impl Runtime {
                         next: 0,
                         deadline,
                         expired: false,
+                        closing: false,
+                        brackets,
                         look: true,
                         active: Vec::new(),
                         ended: false,
@@ -1559,8 +1737,12 @@ impl Runtime {
             // A task of a group lets the others go first, and so does one whose
             // owner has a deadline to look at.
             (Op::Yield, 0) if self.with(|tasks| tasks.steps_aside()) => {
-                self.suspend(Park::Yield);
+                self.suspend(Park::Yield)?;
                 self.with(|tasks| tasks.check_cancelled())?;
+                0
+            }
+            (Op::Yield, 0) if self.with(|tasks| !tasks.active()) => {
+                self.notice_stop()?;
                 0
             }
             (Op::Yield, 0) => {
@@ -1624,6 +1806,10 @@ impl Runtime {
         value: Block,
     ) -> Result<(u64, [u64; 2]), Stop> {
         match op {
+            Op::Bracket => match brackets::hooks() {
+                Some(hooks) => (hooks.bracket)(self, site, word, value),
+                None => Err(Stop::Failed(Report::protocol())),
+            },
             Op::Spawn => {
                 let id = self.owned(site)?;
                 let receivers = self.with(|tasks| std::mem::take(&mut tasks.receivers));
@@ -1749,6 +1935,12 @@ impl Runtime {
         let present = value.is_some().into();
         let value = value.map(|value| ManuallyDrop::new(value).handle());
         Ok((present, value.unwrap_or_else(|| super::zeroed_row(schema))))
+    }
+
+    /// How the body of a bracket ended, and its value or a zero row of the same
+    /// schema.
+    pub(super) fn outcome(self, schema: u64) -> [u64; 4] {
+        brackets::hooks().map_or([0; 4], |hooks| (hooks.outcome)(self, schema))
     }
 
     /// The rights of the next task. Each must name a capability. A task cannot

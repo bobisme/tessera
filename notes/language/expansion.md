@@ -223,7 +223,7 @@ because a task cannot give a connection to another one; `net.serve` will
 
 `tests/socket_waits.rs` runs each case on real connections, in `tessera run`
 and in an ordinary build. Packaged native builds run those that need no
-bracket, serve loop or `get`.
+serve loop or `get`.
 
 ### Release
 
@@ -263,6 +263,10 @@ bracket. No wait separates the two, so no cancellation can.
 `release` does not run if the process is killed or crashes, or after a
 simulation has used up its budget. The body cannot return an owned file,
 because `release` may use it.
+
+Packaged native builds do the same, except that a body or a release cannot use an
+open file or a file stream
+([details](../../runtime/native_cpu/launcher-v1.md#brackets-and-signals)).
 
 A release function that is used by brackets with different result types must
 ignore the outcome, or be written once per type.

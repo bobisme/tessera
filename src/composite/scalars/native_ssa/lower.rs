@@ -120,6 +120,8 @@ pub(super) struct Lowering<'a> {
     params: Vec<Vec<ValueId>>,
     slots: Vec<Option<Vec<ValueId>>>,
     boundary: Option<ResultBoundary<'a>>,
+    /// The captured values, in the function of a task, a body or a release.
+    task: Option<ValueId>,
     calls: &'a BTreeMap<usize, Call>,
     outlined: Option<usize>,
     /// Bodies that are a function of their own, and the one that this is.
@@ -168,6 +170,7 @@ impl<'a> Lowering<'a> {
             params,
             slots,
             boundary: None,
+            task: None,
             calls,
             outlined: None,
             shared: None,
@@ -213,6 +216,7 @@ impl<'a> Lowering<'a> {
             params: vec![],
             slots,
             boundary: None,
+            task: None,
             text_presence: vec![None; plan.slots.len()],
             snapshots: None,
             collection_owners: vec![],

@@ -3,7 +3,10 @@
 //! form fills in the table here. Nothing else refers to the code behind it, so
 //! linkers leave it out of every other program, where a signal ends the process
 //! at once and no wait ends early.
-use super::{provider, signals, stop_request};
+use super::{
+    provider, signals,
+    stop_request::{Interrupt, Stop},
+};
 use std::{
     hint::black_box,
     io, ptr,
@@ -12,6 +15,8 @@ use std::{
 };
 
 struct Table {
+    interrupt_waits: fn(Interrupt) -> Stop,
+    finish: fn() -> !,
     interrupted: fn() -> bool,
     sleep: fn(Duration),
     #[cfg_attr(not(feature = "ordered-network"), allow(dead_code))]
@@ -28,17 +33,41 @@ fn table() -> Option<&'static Table> {
 /// Handle signals from now on. Only `Form::FlatStop` may refer to this.
 pub(super) fn install() -> io::Result<()> {
     provider::handler_stack();
+    provider::brackets::install();
     static TABLE: Table = Table {
+        interrupt_waits: signals::interrupt_waits,
+        finish: signals::finish,
         interrupted: signals::interrupted,
         sleep: signals::sleep,
         wake_descriptor: signals::wake_descriptor,
     };
-    signals::interrupt_waits(stop_request::Interrupt::Never);
+    signals::interrupt_waits(Interrupt::Never);
     signals::install()?;
     // An optimizer that knows the only table calls its functions directly, and
     // then every program needs them.
     HANDLED.store(black_box(&raw const TABLE).cast_mut(), Relaxed);
     Ok(())
+}
+
+/// Whether this program handles signals.
+pub(super) fn handled() -> bool {
+    table().is_some()
+}
+
+/// Say which stop ends the waits that follow early. Return how far a request to
+/// stop the program has gone.
+pub(super) fn interrupt_waits(by: Interrupt) -> Stop {
+    table().map_or(Stop::Running, |table| (table.interrupt_waits)(by))
+}
+
+/// End the process as the signal that cancelled the program would have. Without
+/// one this returns.
+pub(super) fn finish() {
+    if let Some(table) = table()
+        && let Stop::Cancelled(_) = interrupt_waits(Interrupt::Never)
+    {
+        (table.finish)();
+    }
 }
 
 /// Whether the current wait must end now.

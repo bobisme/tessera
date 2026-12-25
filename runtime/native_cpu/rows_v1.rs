@@ -388,6 +388,27 @@ unsafe fn share([address, count]: [u64; 2]) -> [u64; 2] {
     [address | APART, count]
 }
 
+/// A view of one zero row, which reads as inert lanes. It needs no memory of
+/// its own and lasts until the next one: a release reads its lanes when it
+/// begins. The compiler allows at most 256 of them (`aggregate.rs`).
+#[allow(dead_code)] // Only launchers with tasks call it.
+pub(super) fn zero_view(schema: u64) -> [u64; 2] {
+    const WORDS: usize = HEADER + 2048;
+    struct Zero(std::cell::UnsafeCell<[u64; WORDS]>);
+    // SAFETY: a program has one thread, and nothing else writes to this.
+    unsafe impl Sync for Zero {}
+    static ZERO: Zero = Zero(std::cell::UnsafeCell::new([0; WORDS]));
+    if row_width(schema) > WORDS - HEADER {
+        return [0, 0];
+    }
+    let block = ZERO.0.get().cast::<u64>();
+    unsafe {
+        block.write(schema);
+        block.add(4).write(1);
+    }
+    [block as u64, 1]
+}
+
 /// Whether the arena of a block lies in this allocation of the block.
 fn inside(block: u64, arena: u64, layout: alloc::Layout) -> bool {
     arena.wrapping_sub(block) < layout.size() as u64

@@ -286,7 +286,7 @@ pub(super) fn deadline_left(root: &Path, build: impl Fn(&Path, &Path) -> Command
 /// written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     const FILES: &str = "'withFile' in a program that opens a task scope";
-    const TASKS: &str = "native builds do not support the operation 'bracket'";
+    const HELD: &str = "a packaged bracket cannot use";
     let app = root.join("refused-group");
     for (body, operation, why) in [
         (
@@ -295,9 +295,9 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             FILES,
         ),
         (
-            "main() : () → Int ← task.bracket(1, n ↦ n, (n, ended) ↦ ())",
-            "bracket",
-            TASKS,
+            "main() : () → Result Int IOError ← task.bracket(1, n ↦ fs.withFile(\"data\", ReadOnly, f ↦ Ok(n)), (n, ended) ↦ ())",
+            "withFile",
+            HELD,
         ),
     ] {
         let path = root.join("refused-group.tes");

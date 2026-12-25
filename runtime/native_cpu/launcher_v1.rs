@@ -71,7 +71,7 @@ mod provider_wire;
 /// Only `stop` may name this.
 #[cfg(feature = "ordered-provider")]
 #[path = "../../src/modules/stop.rs"]
-#[allow(dead_code, unused_imports)] // Brackets use the rest (bn-1rutp).
+#[allow(dead_code, unused_imports)] // Serve loops use the rest (bn-3irdr).
 mod signals;
 #[cfg(feature = "ordered-provider")]
 #[path = "stdio_v1.rs"]
@@ -81,7 +81,7 @@ mod stdio;
 mod stop;
 #[cfg(feature = "ordered-provider")]
 #[path = "../../src/modules/stop_request.rs"]
-#[allow(dead_code)] // Brackets use the rest (bn-1rutp).
+#[allow(dead_code)] // Serve loops use the rest (bn-3irdr).
 mod stop_request;
 
 use std::{

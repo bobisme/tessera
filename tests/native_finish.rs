@@ -1077,9 +1077,9 @@ uint32_t __wrap_nc_effect_text_v1(const uint64_t *a, uint64_t *r, uint64_t *f)
 }
 "#;
 
-/// The form for programs that handle signals. No program can name it yet
-/// (bn-1rutp), so this puts it into one that names the other. Nothing is held,
-/// so a signal ends the process as before, but now by way of the handler.
+/// The form for programs that handle signals, in a program without a bracket
+/// that names the other form. Nothing is held, so a signal ends the process as
+/// before, but now by way of the handler.
 #[test]
 fn the_form_for_signals_handles_them_on_a_stack_of_its_own() {
     use std::os::unix::process::ExitStatusExt as _;

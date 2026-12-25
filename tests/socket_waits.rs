@@ -326,6 +326,15 @@ fn a_release_can_use_the_connection(engine: Engine) {
         lines.wait_for("waiting for accept");
         let stream = dial(address);
         lines.wait_for("release");
+        assert_eq!(rest(&stream), b"bye");
+    };
+    let expected = "waiting for accept / waiting for read / release / Ok(()) / timed out true";
+    check(engine, "release after a limit", true, peer, expected);
+
+    let peer = |lines: &mut Lines, address| {
+        lines.wait_for("waiting for accept");
+        let stream = dial(address);
+        lines.wait_for("release");
         let bytes = rest(&stream);
         assert!(bytes.len() < 8 * MIB);
         assert!(!bytes.ends_with(b"bye"));
@@ -578,6 +587,72 @@ fn build(
     binary
 }
 
+/// A signal ends a wait to read. If the data came at the same moment, the body
+/// or its release still gets it. If both were there before the read, the body
+/// does not read, and its release gets the data.
+#[test]
+fn a_signal_that_comes_with_data_loses_nothing() {
+    let source = Path::new("tests/fixtures/network/signal-with-data.tes");
+    let packaged = Packaged::new();
+    let mut programs = Vec::new();
+    for backend in ["rust"].into_iter().chain(llvm_helper::backends()) {
+        let binary = build(&packaged, "with-data", source, "main", backend);
+        programs.push(binary);
+    }
+    for (child, works) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut seen: Vec<String> = Vec::new();
+        for binary in &programs {
+            let address = address();
+            let mut command = Command::new(binary);
+            command
+                .args(["--stdout", "--network", "--clock-monotonic"])
+                .arg(format!("--net-listen={address}"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped());
+            let mut program = {
+                let _alone = STARTING.lock().unwrap();
+                command.spawn().unwrap()
+            };
+            let mut stdin = program.stdin.take().unwrap();
+            let input = serde_json::json!([child, works, address.to_string()]).to_string();
+            stdin.write_all(input.as_bytes()).unwrap();
+            drop(stdin);
+            let start = Instant::now();
+            let mut stream = loop {
+                match TcpStream::connect(address) {
+                    Ok(stream) => break stream,
+                    Err(error) => assert!(start.elapsed() < PATIENCE, "{error}"),
+                }
+                thread::sleep(Duration::from_millis(1));
+            };
+            let mut output = BufReader::new(program.stdout.take().unwrap());
+            let mut lines = String::new();
+            output.read_line(&mut lines).unwrap();
+            assert_eq!(lines, "reading\n");
+            if !works {
+                thread::sleep(Duration::from_millis(50)); // Now it waits.
+            }
+            let send = |signal| {
+                let sent = unsafe { libc::kill(program.id() as i32, signal) };
+                assert_eq!(sent, 0);
+            };
+            send(libc::SIGSTOP);
+            stream.write_all(b"hello").unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            send(libc::SIGTERM);
+            send(libc::SIGCONT);
+            output.read_to_string(&mut lines).unwrap();
+            let status = program.wait().unwrap();
+            let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+            assert_eq!(signal, Some(libc::SIGTERM), "{lines}");
+            assert_eq!(lines.matches(" got 5\n").count(), 1, "{lines}");
+            assert!(!lines.contains("went on"), "{lines}");
+            seen.push(lines);
+        }
+        assert!(seen.iter().all(|lines| *lines == seen[0]), "{seen:?}");
+    }
+}
+
 /// Each engine runs its scenarios in one test, because a stock build takes much
 /// longer than they do.
 macro_rules! scenarios {
@@ -625,12 +700,12 @@ scenarios!(
     a_busy_task_does_not_starve_sockets,
     sockets_that_are_ready_together_keep_their_order,
     a_join_does_not_time_out_the_calls_of_others,
-    a_deadline_ends_reads_that_never_wait;
+    a_deadline_ends_reads_that_never_wait,
+    a_release_can_use_the_connection,
+    nothing_follows_a_part_that_a_scope_sent,
+    a_cancelled_receive_closes_its_connection_at_once;
     others:
     requests_overlap,
-    a_release_can_use_the_connection,
     a_stop_ends_a_wait_to_receive,
     a_stop_does_not_cut_a_message,
-    nothing_follows_a_part_that_a_scope_sent,
-    a_cancelled_receive_closes_its_connection_at_once,
 );

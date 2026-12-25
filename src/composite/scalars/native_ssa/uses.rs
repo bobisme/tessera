@@ -531,6 +531,7 @@ fn outer(step: &Step) -> Vec<usize> {
             let operands = [items, group.limit, Some(group.rights), group.deadline];
             operands.into_iter().flatten().collect()
         }
+        ScalarOp::TaskPair(_) => vec![],
         _ => vec![step.src],
     }
 }
@@ -590,7 +591,8 @@ fn reads<'a>(
         | ScalarOp::LoopInput { .. }
         | ScalarOp::MapErrInput
         | ScalarOp::FoldItem
-        | ScalarOp::FoldState => vec![],
+        | ScalarOp::FoldState
+        | ScalarOp::PairInput(_) => vec![],
         ScalarOp::Field(key) | ScalarOp::MatchProject(Projection::Field(key)) => {
             let (field, _) = plan.slots[source].field(key).expect("typed product field");
             within(shape(source).field(field).1)

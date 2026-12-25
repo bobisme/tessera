@@ -40,6 +40,10 @@ impl Sockets {
         match wait {}
     }
 
+    pub(super) fn sends(wait: &Waiting) -> bool {
+        match *wait {}
+    }
+
     pub(super) fn left(wait: &Waiting) -> i64 {
         match *wait {}
     }

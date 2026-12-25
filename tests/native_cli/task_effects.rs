@@ -283,36 +283,42 @@ pub(super) fn pipes(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     }
 }
 
-/// Uses `DEEP` bytes of a task's stack before the last print of `reserve`.
+/// Uses `DEEP` bytes of a task's stack before it calls a helper of the runtime.
 const DEEP: &str = r#"
 #include <alloca.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 extern char **environ;
-uint32_t __real_nc_effect_text_v1(const uint64_t *, uint64_t *, uint64_t *);
+uint32_t __real_HELPER(const uint64_t *, uint64_t *, uint64_t *);
 __attribute__((noinline))
 static uint32_t below(size_t n, const uint64_t *a, uint64_t *r, uint64_t *f) {
     volatile char *space = alloca(n);
     for (size_t at = n; at > 4096; at -= 4096) space[at - 1] = 1;
-    uint32_t status = __real_nc_effect_text_v1(a, r, f);
+    uint32_t status = __real_HELPER(a, r, f);
     return status + (space[n - 1] & 0);
 }
-uint32_t __wrap_nc_effect_text_v1(const uint64_t *a, uint64_t *r, uint64_t *f) {
+uint32_t __wrap_HELPER(const uint64_t *a, uint64_t *r, uint64_t *f) {
     char here;
     intptr_t away = (char *)environ - &here;
     const char *deep = getenv("DEEP");
     int task = away > (64 << 20) || away < -(64 << 20);
-    return task && deep ? below(strtoul(deep, 0, 10), a, r, f) : __real_nc_effect_text_v1(a, r, f);
+    return task && deep ? below(strtoul(deep, 0, 10), a, r, f) : __real_HELPER(a, r, f);
 }
 "#;
 
 const MESSAGE: &str = "this task has too little of its 1 MiB stack left to start this operation";
 
-/// A task near the end of its stack prints a whole line or fails as usual.
-pub(super) fn reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> Command) {
+/// Build a program whose tasks go `DEEP` before they call `helper`.
+fn deepened(
+    root: &Path,
+    path: &Path,
+    build: impl Fn(&Path, &Path) -> Command,
+    helper: &str,
+    built: impl Fn(&dyn Fn(&Path, &Path) -> Command) -> PathBuf,
+) -> PathBuf {
     let (code, object) = (root.join("deep.c"), root.join("deep.o"));
-    fs::write(&code, DEEP).unwrap();
+    fs::write(&code, DEEP.replace("HELPER", helper)).unwrap();
     let compiled = Command::new("cc")
         .args(["-O1", "-fstack-clash-protection", "-fPIC", "-c"])
         .arg(&code)
@@ -334,7 +340,7 @@ pub(super) fn reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> 
     fs::write(
         &wrapper,
         format!(
-            "#!/bin/sh\ncase \" $* \" in *kernel.o*) echo linked >> {}; exec {} \"$@\" {} -Wl,--wrap=nc_effect_text_v1;; esac\nexec {} \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *kernel.o*) echo linked >> {}; exec {} \"$@\" {} -Wl,--wrap={helper};; esac\nexec {} \"$@\"\n",
             linked.display(),
             real.display(),
             object.display(),
@@ -343,12 +349,103 @@ pub(super) fn reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> 
     )
     .unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    let app = built(root, "reserve", |source, dest| {
+    let app = built(&|source, dest| {
         let mut command = build(source, dest);
         command.env("PATH", &tools);
         command
     });
     assert!(linked.exists(), "the program was built without the helper");
+    app
+}
+
+/// A release after a body that had too little stack. It has half of the reserve
+/// to work with, enough to call functions and to print. The task goes `DEEP`
+/// just before the call that runs the body and the release.
+pub(super) fn release_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> Command) {
+    const SOURCE: &str = r#"use std.task as task
+use std.task (Failed, Cancelled)
+use std.io (printOrFail as print)
+said(outcome) ← match outcome
+  Ok(_) → "ok"
+  Err(Failed) → "failed"
+  Err(Cancelled) → "cancelled"
+count(name, n) : String × Int → Int ← fold((s, i) ↦ s + i, n, [1, 2, length(name)])
+line(name, n) : String × Int → String ← f"{name} {count(name, n)}"
+undo(name, outcome) ←
+  _ ← print(f"{line(name, 7)} {said(outcome)}")
+  print(line("released", 1))
+work(name) : String → Int ←
+  _ ← print(line("body", 2))
+  3
+held(unit) : Unit → Int ← task.bracket("held", work, undo)
+main(n) : Int → Int ← task.both(held, unit ↦ n, ["io.stdout"]).0
+"#;
+    let source = root.join("release-reserve.tes");
+    fs::write(&source, SOURCE).unwrap();
+    let app = deepened(root, path, build, "nc_task_give_v1", |build| {
+        let app = root.join("release-reserve");
+        success(
+            &build(&source, &app)
+                .arg("--native-effects")
+                .output()
+                .unwrap(),
+        );
+        app
+    });
+    let run = |deep: Option<usize>, json: bool| {
+        let mut command = limited(&app);
+        command.env_clear().arg("--stdout");
+        checked_heap(&mut command);
+        if let Some(deep) = deep {
+            command.env("DEEP", deep.to_string());
+        }
+        call(command.args(json.then_some("--json")), Path::new(""), "1")
+    };
+    let whole = "body 9\nheld 14 ok\nreleased 12\n⟨result: 3⟩\n";
+    let released = "held 14 failed\nreleased 12\n";
+    let mut stages: Vec<(usize, usize, String)> = Vec::new();
+    for deep in (840 << 10..1012 << 10).step_by(1 << 10) {
+        let output = run(Some(deep), true);
+        let stage = if output.status.success() {
+            assert_eq!(text(&output), whole, "{deep}");
+            "whole".to_owned()
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{deep}: {output:?}");
+            let failure = failure(&output);
+            assert_eq!(failure["class"], "resource_limit", "{deep}: {failure}");
+            let message = failure["message"].as_str().unwrap();
+            format!("{:?} {message} {}", text(&output), failure["cleanup"])
+        };
+        match stages.last_mut() {
+            Some(last) if last.2 == stage => last.1 = deep >> 10,
+            _ => stages.push((deep >> 10, deep >> 10, stage)),
+        }
+    }
+    println!("{stages:#?}");
+    let [first, second, ..] = &stages[..] else {
+        panic!("{stages:?}");
+    };
+    assert_eq!(first.2, "whole");
+    assert!(
+        second.2.starts_with(&format!("{released:?} {MESSAGE}")),
+        "{second:?}"
+    );
+    // 32 KiB, less what differs between the two places.
+    assert!((26..=34).contains(&(second.1 - second.0)), "{second:?}");
+    // From then on a release may be cut short, but a report always comes.
+    for stage in &stages[2..] {
+        assert!(!stage.2.contains("body"), "{stage:?}");
+    }
+    let plain = run(Some((second.0 + 4) << 10), false);
+    let expected = format!("{MESSAGE} [task root/0]\n");
+    assert_eq!(String::from_utf8(plain.stderr).unwrap(), expected);
+}
+
+/// A task near the end of its stack prints a whole line or fails as usual.
+pub(super) fn reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> Command) {
+    let app = deepened(root, path, build, "nc_effect_text_v1", |build| {
+        built(root, "reserve", build)
+    });
     let run = |deep: Option<usize>, json: bool| {
         let mut command = limited(&app);
         command.env_clear().arg("--stdout");

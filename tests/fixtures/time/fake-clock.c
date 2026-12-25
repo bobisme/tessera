@@ -7,9 +7,15 @@
  *
  * Each event appends to the file FAKE_LOG: "r" for a reading of the wall
  * clock, "m" for one of the monotonic clock, "s" and the nanoseconds for a
- * sleep, and "w" for a write to stdout. */
+ * sleep, and "w" for a write to stdout. A wait for descriptors with a limit is
+ * a sleep if none is ready, as in programs that a signal can wake.
+ *
+ * SIGTERM comes when the monotonic clock has moved by FAKE_SIGNAL nanoseconds.
+ * If that is during work, it comes when the work is done. */
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,7 +47,7 @@ static void advance(struct timespec *t, long long seconds, long long nanos)
     }
 }
 
-static struct timespec monotonic;
+static struct timespec monotonic, beginning;
 static long long step;
 
 /* Whether the monotonic clock is faked. */
@@ -57,8 +63,40 @@ static int faked(void)
         monotonic.tv_sec = strtoll(text, &end, 10);
         monotonic.tv_nsec = strtol(end, &end, 10);
         step = strtoll(end, NULL, 10);
+        beginning = monotonic;
     }
     return 1;
+}
+
+/* Let the monotonic clock run for the nanoseconds that are left. Stop early to
+ * send the signal and return 1. */
+static int pass(long long *left, int sleeps)
+{
+    static int sent;
+    char text[64];
+    const char *signal = getenv("FAKE_SIGNAL");
+    long long until = 0;
+    int comes = signal && !sent;
+    if (comes) {
+        until = strtoll(signal, NULL, 10) - (long long)(monotonic.tv_sec - beginning.tv_sec) * SECOND
+            - (monotonic.tv_nsec - beginning.tv_nsec);
+        if (until < 0)
+            until = 0;
+        comes = until <= *left;
+    }
+    if (!comes || !sleeps)
+        until = *left;
+    if (sleeps && until) {
+        snprintf(text, sizeof text, "s%lld", until);
+        note(text);
+    }
+    advance(&monotonic, until / SECOND, until % SECOND);
+    *left -= until;
+    if (comes) {
+        sent = 1;
+        raise(SIGTERM);
+    }
+    return comes;
 }
 
 int clock_gettime(clockid_t id, struct timespec *t)
@@ -78,26 +116,46 @@ int clock_gettime(clockid_t id, struct timespec *t)
     t->tv_sec = strtoll(text, &end, 10);
     t->tv_nsec = strtol(end, NULL, 10);
     advance(t, 0, calls++);
-    if (faked() && getenv("FAKE_WORK"))
-        advance(&monotonic, 0, strtoll(getenv("FAKE_WORK"), NULL, 10));
+    if (faked() && getenv("FAKE_WORK")) {
+        long long work = strtoll(getenv("FAKE_WORK"), NULL, 10);
+        pass(&work, 0);
+    }
     return 0;
 }
 
 int clock_nanosleep(clockid_t id, int flags, const struct timespec *t, struct timespec *left)
 {
-    char text[64];
+    long long nanos = (long long)t->tv_sec * SECOND + t->tv_nsec;
     /* Rust sleeps for a duration, never until a time of its own choice. */
     if (!faked() || flags)
         return syscall(SYS_clock_nanosleep, id, flags, t, left) ? 22 : 0;
-    snprintf(text, sizeof text, "s%lld", (long long)t->tv_sec * SECOND + t->tv_nsec);
-    note(text);
-    advance(&monotonic, t->tv_sec, t->tv_nsec);
+    if (!nanos)
+        note("s0");
+    while (pass(&nanos, 1))
+        ;
     return 0;
 }
 
 int nanosleep(const struct timespec *t, struct timespec *left)
 {
     return clock_nanosleep(CLOCK_MONOTONIC, 0, t, left);
+}
+
+int ppoll(struct pollfd *watched, nfds_t count, const struct timespec *limit, const sigset_t *mask)
+{
+    /* The kernel writes to the limit, and its signal sets have 8 bytes. */
+    struct timespec given = {0, 0};
+    int ready;
+    long long nanos = limit ? (long long)limit->tv_sec * SECOND + limit->tv_nsec : 0;
+    if (limit && !faked())
+        given = *limit;
+    ready = (int)syscall(SYS_ppoll, watched, count, limit ? &given : NULL, mask, 8);
+    /* A handler can have made a descriptor ready. */
+    while (ready == 0 && limit && faked() && pass(&nanos, 1)) {
+        struct timespec none = {0, 0};
+        ready = (int)syscall(SYS_ppoll, watched, count, &none, mask, 8);
+    }
+    return ready;
 }
 
 ssize_t write(int file, const void *bytes, size_t count)

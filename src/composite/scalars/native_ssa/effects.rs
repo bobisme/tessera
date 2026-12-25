@@ -111,6 +111,8 @@ pub(super) enum Helper {
     /// Take the result of a task, or a message.
     Take,
     Rights,
+    /// How the body of a bracket ended.
+    Outcome,
     NetRead,
     NetWrite,
     HttpReceive,
@@ -118,7 +120,7 @@ pub(super) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 21] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -135,6 +137,7 @@ impl Helper {
         Self::Give,
         Self::Take,
         Self::Rights,
+        Self::Outcome,
         Self::NetRead,
         Self::NetWrite,
         Self::HttpReceive,
@@ -197,6 +200,13 @@ impl Helper {
                 Some((Type::ROWS, rows::OWNED)),
             ),
             Self::Rights => ("nc_task_rights_v1", &[Type::ROWS], None),
+            // The runtime keeps the value as long as the captured values of the
+            // release, so it counts as a part of them.
+            Self::Outcome => (
+                "nc_task_outcome_v1",
+                &[Type::ROWS, Type::TEXT, WORD],
+                Some((Type::ROWS, ResultMode::View(2))),
+            ),
             Self::NetRead => (
                 "nc_net_read_v1",
                 &[WORD; 2],

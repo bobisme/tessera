@@ -107,6 +107,28 @@ release(connection, outcome) ←
 
 held(act, notes, connection) ← task.bracket(connection, act(notes), release)
 
+# The limit around the task passes while the body reads. The release waits, and
+# then its call has the time that any other call has.
+later(connection, outcome) ←
+  _ ← print("release")
+  _ ← clock.sleep(clock.milliseconds(50))
+  sent ← write(connection, encodeUtf8("bye"))
+  print(f"{sent}")
+readPlain(connection) ←
+  _ ← say("read")
+  read(connection, 100)
+acceptHeld(endpoint) ←
+  listener ← listen(endpoint)?
+  _ ← say("accept")
+  connection ← accept(listener)?
+  bytes ← task.bracket(connection, readPlain, later)?
+  Ok(length(bytes))
+# A group cannot capture the channel for notes.
+limited(endpoint, unit) ←
+  end ← clock.after(clock.monotonicNow(), clock.milliseconds(600))
+  both ← task.bothUntil(unit ↦ says(acceptHeld(endpoint)), unit ↦ (), ["net.listen","net.stream","io.stdout","time.timer"], end)
+  print(f"timed out {both = None()}")
+
 # The body waits as the owner of a scope of its own.
 owned(act, notes, connection) ← task.scope(act(notes, connection))
 sendInScope(notes, connection, unit) ←
@@ -219,8 +241,8 @@ order(endpoint, unit) ←
   _ ← task.spawn(work, ["time.monotonic","io.stdout"])
   ()
 
-# The scenarios that packaged builds support. They have no brackets (bn-1rutp),
-# no serve loops and no `http.get` (bn-19f2) yet.
+# The scenarios that packaged builds support. They have no serve loops (bn-3irdr)
+# and no `http.get` (bn-19f2) yet.
 packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
   "echo" → task.scope(beside(owner, say, echoOne(endpoint)))
   "send" → task.scope(beside(owner, say, sendOne(endpoint)))
@@ -228,6 +250,11 @@ packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← matc
   "cut read" → task.scope(beside(true, say, cut(endpoint, echo)))
   "cut write" → task.scope(beside(true, say, cut(endpoint, sendAll)))
   "cut steady" → task.scope(beside(true, say, cut(endpoint, steady)))
+  "release after read" → task.scope(beside(true, say, cut(endpoint, held(echo))))
+  "release after write" → task.scope(beside(true, say, cut(endpoint, held(sendAll))))
+  "release after write in a scope" → task.scope(beside(true, say, cut(endpoint, held(owned(sendInScope)))))
+  "release after a limit" → limited(endpoint, ())
+  "release after receive" → task.scope(beside(true, say, cut(endpoint, receiving)))
   "beside a join" → task.scope(beside(true, say, joinBeside(endpoint)))
   "spin" → task.scope(beside(true, say, spinning(endpoint)))
   "order" → task.scope(order(endpoint))
@@ -235,10 +262,6 @@ packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← matc
 
 main(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
   "fetch" → task.scope(fetchAll(endpoint))
-  "release after read" → task.scope(beside(true, say, cut(endpoint, held(echo))))
-  "release after write" → task.scope(beside(true, say, cut(endpoint, held(sendAll))))
-  "release after write in a scope" → task.scope(beside(true, say, cut(endpoint, held(owned(sendInScope)))))
-  "release after receive" → task.scope(beside(true, say, cut(endpoint, receiving)))
   "stop accept" → task.scope(beside(owner, what ↦ stopAt("a connection", what), stopIdle(endpoint)))
   "stop write" → task.scope(beside(owner, what ↦ stopAt("write", what), stopBusy(endpoint)))
   _ → packaged(scenario, owner, endpoint)

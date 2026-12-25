@@ -94,6 +94,8 @@ pub const TASK_STACK_FEATURE: &str = crate::native_ssa::launcher::provider_wire:
 /// Advertised by a provider launcher whose tasks can print and read files.
 pub const TASK_EFFECT_FEATURE: &str =
     crate::native_ssa::launcher::provider_wire::TASK_EFFECT_FEATURE;
+/// `task.bracket`.
+pub const TASK_BRACKET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::BRACKET_FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
 pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
 /// What the runtime of this source tree can do, in a package or contained.
@@ -147,6 +149,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     LAUNCHER_WARNINGS_FEATURE,
     TASK_STACK_FEATURE,
     TASK_EFFECT_FEATURE,
+    TASK_BRACKET_FEATURE,
 ];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
@@ -317,6 +320,11 @@ fn build_entry(
                 launcher.uses_signals(),
                 LAUNCHER_SIGNALS_FEATURE,
                 "programs that handle signals",
+            ),
+            (
+                launcher.uses_signals(),
+                TASK_BRACKET_FEATURE,
+                "task.bracket",
             ),
             (
                 launcher.uses_warnings(),

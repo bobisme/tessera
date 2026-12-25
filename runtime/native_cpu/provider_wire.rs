@@ -57,6 +57,9 @@ pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
 /// site then carries the diagnostic [`Op::NO_ROOM`].
 pub(crate) const TASK_EFFECT_FEATURE: &str = "task-effects-v1";
+/// `task.bracket`, whose body and release are functions that the runtime calls.
+/// Such a program also handles signals (`Form::FlatStop`).
+pub(crate) const BRACKET_FEATURE: &str = "task-brackets-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -173,6 +176,9 @@ pub(crate) enum Op {
     NetClose,
     HttpReceive,
     HttpRespond,
+    Bracket = 64,
+    /// How the body of a bracket ended, for its release.
+    Outcome,
 }
 
 /// The class of a static check of a task operation.
@@ -223,6 +229,14 @@ impl Op {
     pub(crate) const NEXT: u64 = 2;
     /// A group with a deadline looks at it once before it opens.
     pub(crate) const DEADLINE: u64 = 3;
+    /// Said before [`Self::OPEN`] if a task of the group can have something to
+    /// release when it is cancelled.
+    pub(crate) const HOLDS: u64 = 4;
+    /// How the body of a bracket ended: with a value, with a failure, or because
+    /// it was cancelled.
+    pub(crate) const RETURNED: u64 = 0;
+    pub(crate) const FAILED: u64 = 1;
+    pub(crate) const STOPPED: u64 = 2;
     /// [`Self::NEXT`] for a group whose deadline has passed.
     pub(crate) const LATE: i64 = i64::MIN;
 
@@ -272,6 +286,7 @@ impl Op {
                 (Precondition, Self::OTHER_TICKET),
             ],
             Self::Yield => &[(Resource, Self::TOO_MANY_ACTIVE)],
+            Self::Bracket => &[(Diagnostic, Self::DEADLOCK)],
             Self::Channel => &[
                 (Precondition, Self::NOT_OWNED),
                 (Precondition, Self::CAPACITY),
@@ -380,6 +395,8 @@ impl Op {
             NetClose,
             HttpReceive,
             HttpRespond,
+            Bracket,
+            Outcome,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -426,6 +443,12 @@ impl Op {
                 | Self::HttpReceive
                 | Self::HttpRespond
         )
+    }
+
+    /// Whether a request to stop the program ends this operation while it waits.
+    /// See `NetworkOp::receives`.
+    pub(crate) fn receives(self) -> bool {
+        matches!(self, Self::NetAccept | Self::NetRead | Self::HttpReceive)
     }
 
     pub(crate) fn sleeps(self) -> bool {

@@ -1,11 +1,15 @@
 //! Ctrl-C, SIGTERM and SIGHUP end serve loops, and cancel a program that holds
-//! something, so that it is released, in `tessera run` and in stock builds.
+//! something, so that it is released, in `tessera run`, in stock builds and in
+//! packaged ones. Those have no serve loops yet (bn-3irdr).
 //! `task_serve.rs` and `task_cancellation.rs` stop many more programs, on an
 //! exact clock.
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
 #[path = "support/engines.rs"]
 mod engines;
+#[cfg(feature = "native-cranelift")]
+#[path = "support/same_clock.rs"]
+mod same_clock;
 
 use engines::{Engines, STOPPED};
 use std::{
@@ -95,6 +99,32 @@ fn source(dir: &Path, main: &str) -> PathBuf {
     path
 }
 
+/// `MAIN` without the serve loops.
+#[cfg(feature = "native-cranelift")]
+fn without_loops() -> String {
+    let (before, rest) = MAIN.split_once("served(idle, ms, name)").unwrap();
+    let (_, after) = rest.split_once("\nmain(case)").unwrap();
+    let main = format!("{before}\nmain(case){after}");
+    let lines = main.lines().filter(|line| !line.contains("served("));
+    lines.map(|line| format!("{line}\n")).collect()
+}
+
+/// `MAIN` in each packaged build.
+#[cfg(feature = "native-cranelift")]
+fn packaged_builds() -> (same_clock::packaged::Packaged, Vec<PathBuf>) {
+    use same_clock::packaged::{self, Packaged};
+    let packaged = Packaged::new();
+    let mut program = packaged.program("main", &format!("{PROGRAM}{}", without_loops()));
+    program.effects = true;
+    let build = |backend| {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        binary
+    };
+    let binaries = packaged::backends().into_iter().map(build).collect();
+    (packaged, binaries)
+}
+
 /// A program that runs until it is sent a signal.
 struct Running {
     child: Child,
@@ -167,8 +197,9 @@ impl Running {
     }
 }
 
-/// Send signals to `MAIN`, which `command` starts.
-fn check_signals(command: impl Fn() -> Command) {
+/// Send signals to `MAIN`, which `command` starts. `serves` says whether it has
+/// the serve loops.
+fn check_signals(serves: bool, command: impl Fn() -> Command) {
     let start = |case: &str, line| {
         let mut running = Running::new(&mut command(), case);
         running.wait_for(line);
@@ -213,6 +244,19 @@ fn check_signals(command: impl Fn() -> Command) {
     let unreleased = "slow works / slow cancelled";
     assert_eq!(program.end(), ended(unreleased, libc::SIGINT));
 
+    // `nohup` starts a program with SIGHUP ignored.
+    let inner = command();
+    let mut nohup = Command::new("nohup");
+    nohup.arg(inner.get_program()).args(inner.get_args());
+    let mut program = Running::new(&mut nohup, "4");
+    program.wait_for("short works");
+    program.send(libc::SIGHUP);
+    let whole = "short works / short ok / short released / ⟨result: 1⟩";
+    assert_eq!(program.end(), (whole.to_owned(), None));
+
+    if !serves {
+        return;
+    }
     // A serve loop finishes its work, and the program ends normally.
     let program = start("5", "loop begins");
     program.send(libc::SIGINT);
@@ -234,23 +278,13 @@ fn check_signals(command: impl Fn() -> Command) {
     program.send(libc::SIGTERM);
     let released = "long waits / long begins / long cancelled / long released";
     assert_eq!(program.end(), ended(released, libc::SIGTERM));
-
-    // `nohup` starts a program with SIGHUP ignored.
-    let inner = command();
-    let mut nohup = Command::new("nohup");
-    nohup.arg(inner.get_program()).args(inner.get_args());
-    let mut program = Running::new(&mut nohup, "4");
-    program.wait_for("short works");
-    program.send(libc::SIGHUP);
-    let whole = "short works / short ok / short released / ⟨result: 1⟩";
-    assert_eq!(program.end(), (whole.to_owned(), None));
 }
 
 #[test]
 fn signals_stop_tessera_run() {
     let dir = tempfile::tempdir().unwrap();
     let path = source(dir.path(), MAIN);
-    check_signals(|| {
+    check_signals(true, || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
         command.arg("run").arg(&path).arg("-");
         command
@@ -269,7 +303,141 @@ fn signals_stop_a_stock_build() {
         .output()
         .unwrap();
     assert!(build.status.success(), "{build:?}");
-    check_signals(|| Command::new(&binary));
+    check_signals(true, || Command::new(&binary));
+}
+
+#[cfg(feature = "native-cranelift")]
+#[test]
+fn signals_stop_packaged_builds() {
+    let (_packaged, binaries) = packaged_builds();
+    for binary in &binaries {
+        check_signals(false, || {
+            let mut command = Command::new(binary);
+            command.arg("-");
+            command
+        });
+    }
+}
+
+/// Tasks open and close brackets all the time. Wherever the signal comes, each
+/// thing that a task holds is released once, and nothing else is printed.
+#[cfg(feature = "native-cranelift")]
+#[test]
+fn a_signal_at_any_moment_releases_everything_once() {
+    const SWITCHING: &str = r#"
+turns(n) : Int → Int ← iterate(turn, n, 0)
+turn(n) : Int → Int ←
+  _ ← task.yield()
+  n + 1
+use1(i, name) ←
+  _ ← print(f"+{name}")
+  _ ← turns(remainder(i, 5))
+  if remainder(i, 3) = 0 then clock.sleep(clock.nanoseconds(20000)) else ()
+free(name, outcome) ←
+  _ ← turns(2)
+  print(f"-{name}")
+round(name, n, i) : String × Int × Int → Int ←
+  _ ← task.bracket(f"{name}{i}", use1(i), free)
+  n + 1
+rounds(name) : String → Int ← fold(round(name), 0, range(0, 3000))
+main(n) : Int → Seq Int ← task.mapConcurrent(4, rounds, ["a", "b", "c", "d"], ["io.stdout", "time.timer"])
+"#;
+    use same_clock::packaged::{self, Packaged};
+    let packaged = Packaged::new();
+    let text = format!("use std.seq (range)\n{PROGRAM}{SWITCHING}");
+    let mut program = packaged.program("switching", &text);
+    program.effects = true;
+    let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    run.arg("run").arg(&program.source);
+    let mut commands = vec![run];
+    for backend in packaged::backends() {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        commands.push(Command::new(binary));
+    }
+    for (index, command) in commands.iter_mut().enumerate() {
+        command.arg("-").stderr(Stdio::piped());
+        let mut held = 0;
+        for moment in 0..if index == 0 { 10 } else { 60 } {
+            let mut program = Running::new(command_like(command).stderr(Stdio::piped()), "1");
+            program.wait_for("+a0");
+            std::thread::sleep(Duration::from_micros(moment * 97));
+            let signal = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP][moment as usize % 3];
+            program.send(signal);
+            let mut errors = program.child.stderr.take().unwrap();
+            let (text, ended) = program.end();
+            assert_eq!(ended, Some(signal), "{command:?} {moment}: {text}");
+            let mut message = String::new();
+            errors.read_to_string(&mut message).unwrap();
+            assert_eq!(message, "", "{command:?} {moment}");
+            let mut open = std::collections::BTreeSet::new();
+            let mut most = 0;
+            for line in text.split(" / ") {
+                let (sign, name) = line.split_at(1);
+                match sign {
+                    "+" => assert!(open.insert(name), "{line}"),
+                    _ => assert!(open.remove(name), "{line}"),
+                }
+                most = most.max(open.len());
+            }
+            assert!(open.is_empty(), "{command:?} {moment}: {open:?}");
+            held += usize::from(most > 1);
+        }
+        assert!(held > 5, "{held}");
+    }
+}
+
+#[cfg(feature = "native-cranelift")]
+fn command_like(command: &Command) -> Command {
+    let mut same = Command::new(command.get_program());
+    same.args(command.get_args());
+    same
+}
+
+/// Warnings are part of another launcher form unless a program handles signals.
+#[cfg(feature = "native-cranelift")]
+#[test]
+fn a_program_with_warnings_handles_signals() {
+    use same_clock::packaged::{self, Packaged, start};
+    const WARNED: &str = r#"
+main(n) : Int → (F64, Int) ←
+  x ← Err("a")
+  a ← n + 0.5
+  (a, hold("a", ()))
+"#;
+    let packaged = Packaged::new();
+    let mut program = packaged.program("warned", &format!("{PROGRAM}{WARNED}"));
+    program.effects = true;
+    let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    run.arg("run").arg(&program.source);
+    let mut commands = vec![run];
+    for backend in packaged::backends() {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        commands.push(Command::new(binary));
+    }
+    let ends = commands.iter_mut().map(|command| {
+        let mut child = start(command.args(["-", "--stdout", "--timer"]));
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"9007199254740993").unwrap();
+        drop(stdin);
+        let mut first = [0; 8];
+        child
+            .stdout
+            .as_mut()
+            .unwrap()
+            .read_exact(&mut first)
+            .unwrap();
+        assert_eq!(&first, b"a works\n");
+        assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+        let output = child.wait_with_output().unwrap();
+        let texts = [output.stdout, output.stderr].map(|text| String::from_utf8(text).unwrap());
+        (output.status.signal(), texts)
+    });
+    let ends: Vec<_> = ends.collect();
+    assert_eq!(ends[0].0, Some(libc::SIGTERM), "{ends:?}");
+    assert_eq!(ends[0].1[0], "a cancelled\na released\n");
+    assert!(ends.iter().all(|end| *end == ends[0]), "{ends:#?}");
 }
 
 /// The kernel ignores default actions for the first process of a container.
@@ -277,11 +445,19 @@ fn signals_stop_a_stock_build() {
 fn signals_end_the_first_process_of_a_container() {
     let dir = tempfile::tempdir().unwrap();
     let path = source(dir.path(), MAIN);
-    let start = |case: &str, line| {
+    let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    run.arg("run").arg(&path);
+    #[allow(unused_mut)] // Without the feature, there are no packaged builds.
+    let mut programs = vec![run];
+    #[cfg(feature = "native-cranelift")]
+    let (_packaged, binaries) = packaged_builds();
+    #[cfg(feature = "native-cranelift")]
+    programs.extend(binaries.iter().map(Command::new));
+    let start = |inner: &Command, case: &str, line| {
         let mut command = Command::new("unshare");
         command.args(["--user", "--map-root-user", "--pid", "--fork"]);
-        command.arg(env!("CARGO_BIN_EXE_tessera"));
-        let mut program = Running::new(command.arg("run").arg(&path).arg("-"), case);
+        command.arg(inner.get_program()).args(inner.get_args());
+        let mut program = Running::new(command.arg("-"), case);
         program.wait_for(line);
         program
     };
@@ -289,10 +465,12 @@ fn signals_end_the_first_process_of_a_container() {
         ("0", "nothing works", "nothing works"),
         ("1", "a works", "a works / a cancelled / a released"),
     ] {
-        let program = start(case, line);
-        assert_eq!(unsafe { libc::kill(program.inner(), libc::SIGTERM) }, 0);
-        let (text, status) = program.status();
-        assert_eq!((text.as_str(), status.code()), (released, Some(143)));
+        for inner in &programs {
+            let program = start(inner, case, line);
+            assert_eq!(unsafe { libc::kill(program.inner(), libc::SIGTERM) }, 0);
+            let (text, status) = program.status();
+            assert_eq!((text.as_str(), status.code()), (released, Some(143)));
+        }
     }
 }
 
@@ -338,10 +516,21 @@ fn ctrl_c_in_a_terminal_says_what_the_program_does() {
     let path = source(dir.path(), MAIN);
     let cleaning = "\r\ncleaning up; press Ctrl-C again to quit now\r\n";
     let finishing = "\r\nfinishing current work; press Ctrl-C again to cancel it\r\n";
-    for (case, line, messages) in [
-        ("1", "a works", &[cleaning][..]),
-        ("7", "long begins", &[finishing, cleaning]),
-    ] {
+    let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    run.arg("run").arg(&path);
+    let (one, two) = ([cleaning], [finishing, cleaning]);
+    #[allow(unused_mut)] // As above.
+    let mut programs = vec![(run, "7", "long begins", &two[..])];
+    let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    run.arg("run").arg(&path);
+    programs.push((run, "1", "a works", &one));
+    #[cfg(feature = "native-cranelift")]
+    let (_packaged, binaries) = packaged_builds();
+    #[cfg(feature = "native-cranelift")]
+    for binary in &binaries {
+        programs.push((Command::new(binary), "1", "a works", &one));
+    }
+    for (mut command, case, line, messages) in programs {
         let (mut terminal, mut stderr) = (-1, -1);
         let opened = unsafe {
             libc::openpty(
@@ -354,8 +543,7 @@ fn ctrl_c_in_a_terminal_says_what_the_program_does() {
         };
         assert_eq!(opened, 0);
         let mut terminal = unsafe { fs::File::from_raw_fd(terminal) };
-        let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
-        command.arg("run").arg(&path).arg("-");
+        command.arg("-");
         command.stderr(unsafe { Stdio::from_raw_fd(stderr) });
         let mut program = Running::new(&mut command, case);
         program.wait_for(line);
@@ -398,7 +586,7 @@ fn a_stream_of_signals_is_one_request() {
 /// `support/engines.rs`. This is a moment during that work.
 const AT_WORK: i64 = 2;
 
-/// Both engines do this if SIGTERM comes at `stop`, in nanoseconds.
+/// Every engine does this if SIGTERM comes at `stop`, in nanoseconds.
 #[track_caller]
 fn check_stop(stop: i64, main: &str, stdout: &str, result: Result<&str, &str>) {
     let engines = Engines::build(&format!("{PROGRAM}{main}"));
@@ -409,6 +597,18 @@ fn check_stop(stop: i64, main: &str, stdout: &str, result: Result<&str, &str>) {
         assert_eq!(text, stdout, "{engine}");
         let result = result.map(str::to_owned).map_err(str::to_owned);
         assert_eq!(outcome.result, result, "{engine}");
+    }
+    #[cfg(feature = "native-cranelift")]
+    {
+        use same_clock::{GRANTS, STILL, Shipped, packaged::Packaged};
+        let packaged = Packaged::new();
+        let source = format!("{PROGRAM}{main}");
+        let mut program = Shipped::native(&packaged, "stopped", &source);
+        program.signal = Some(stop);
+        let run = program.compare(STILL, "", &GRANTS);
+        assert_eq!(run.stopped, result == Err(STOPPED));
+        let lines = run.stdout.lines().take(stdout.split(" / ").count());
+        assert_eq!(lines.collect::<Vec<_>>().join(" / "), stdout);
     }
 }
 

@@ -230,7 +230,10 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         "HTTP serving",
         &["nc_http_receive_v1", "nc_http_respond_v1"],
     ),
-    ("signals", &["tessera_launcher_form_flat_stop_v1"]),
+    (
+        "signals and brackets",
+        &["tessera_launcher_form_flat_stop_v1", "nc_task_outcome_v1"],
+    ),
 ];
 
 /// Groups as bits.

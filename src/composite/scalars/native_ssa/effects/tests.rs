@@ -769,7 +769,6 @@ fn packaged_builds_refuse_serve_loops() {
     for (operation, body) in [
         ("serve", "task.serve(unit ↦ n, i ↦ (), reason ↦ ())"),
         ("requestStop", "task.requestStop()"),
-        ("bracket", "task.bracket(n, i ↦ (), (i, outcome) ↦ ())"),
     ] {
         let (_dir, linked) = source(&format!(
             "use std.task as task\nmain(n) : Int → Int ←\n  _ ← {body}\n  n\n"
@@ -780,6 +779,55 @@ fn packaged_builds_refuse_serve_loops() {
             .unwrap_err();
         assert_eq!(error.class, FailureClass::UnsupportedTarget);
         assert_eq!(error.operation.as_deref(), Some(operation), "{error}");
+    }
+}
+
+/// A handle cannot go into the row of a body or a release (bn-2pwjv). A file
+/// beside a bracket, or around one, does not matter.
+#[test]
+fn packaged_brackets_refuse_files_inside() {
+    const HEAD: &str = "use std.task as task
+use std.fs (withFile, readUpTo, streamFile)
+use std.text (countUtf8Words)
+size(file) ← Ok(length(readUpTo(4, file)?))
+undo(n, outcome) ← ()
+";
+    for (operation, body) in [
+        (
+            "withFile",
+            "task.bracket(n, i ↦ withFile(\"data\", ReadOnly, file ↦ Ok(i)), undo)",
+        ),
+        (
+            "readUpTo",
+            "withFile(\"data\", ReadOnly, file ↦ task.bracket(n, i ↦ size(file), undo))",
+        ),
+        ("streamFile", "Ok(task.bracket(n, i ↦ words(4), undo))"),
+        (
+            "",
+            "withFile(\"data\", ReadOnly, file ↦ around(size(file)?))",
+        ),
+        (
+            "",
+            "Ok(task.bracket(n, i ↦ i, undo) + withFile(\"data\", ReadOnly, size)?)",
+        ),
+    ] {
+        let words = "words(n) ← match countUtf8Words((n, n, n), streamFile(4, \"data\"))
+  Ok(_) → 2
+  Err(_) → 3
+around(n) ← Ok(task.bracket(n, i ↦ i, undo))
+";
+        let main = format!("main(n) : Int → Result Int IOError ← {body}\n");
+        let (_dir, linked) = source(&format!("{HEAD}{words}{main}"));
+        let plan = linked.ordered_plan().unwrap().unwrap();
+        let built = plan.with_standalone_provider(|_, _| ());
+        if operation.is_empty() {
+            built.unwrap_or_else(|error| panic!("{body}: {error}"));
+            continue;
+        }
+        let error = built.unwrap_err();
+        assert_eq!(error.class, FailureClass::UnsupportedTarget, "{body}");
+        assert_eq!(error.operation.as_deref(), Some(operation), "{error}");
+        assert!(error.message.contains("a packaged bracket cannot use"));
     }
 }
 
@@ -1095,6 +1143,7 @@ fn helpers_and_transports_agree_on_results() {
             Helper::Give => shims::nc_task_give_v1,
             Helper::Take => shims::nc_task_take_v1,
             Helper::Rights => shims::nc_task_rights_v1,
+            Helper::Outcome => shims::nc_task_outcome_v1,
             Helper::NetRead => shims::nc_net_read_v1,
             Helper::NetWrite => shims::nc_net_write_v1,
             Helper::HttpReceive => receive,

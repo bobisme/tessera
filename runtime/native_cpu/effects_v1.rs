@@ -3,7 +3,7 @@
 pub(crate) mod wire;
 use wire::{
     ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTS, Context, DECODE, ERROR_TEXT, GIVE, NET_READ,
-    NET_WRITE, OWN_TEXT, RIGHTS, SHOW, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TWO_TEXTS,
+    NET_WRITE, OUTCOME, OWN_TEXT, RIGHTS, SHOW, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TWO_TEXTS,
 };
 
 // The generated call's first word is a live invocation context. All word
@@ -125,6 +125,11 @@ pub unsafe extern "C" fn nc_task_give_v1(a: *const u64, r: *mut u64, _: *mut u64
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_task_take_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
     unsafe { forward(TAKE, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_task_outcome_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(OUTCOME, a, r) }
 }
 
 #[unsafe(no_mangle)]

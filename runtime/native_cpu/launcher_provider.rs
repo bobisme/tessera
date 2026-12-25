@@ -6,8 +6,8 @@
 use super::bytes_v1;
 use super::effects_wire::{
     ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTED, COUNTS, Context, DECODE, ERROR_TEXT, GIVE,
-    HTTP_RECEIVE, OWN_TEXT, RIGHTS, SHOW, STEP, TAKE, TEXT, TEXT_BYTES, TEXT_WORD, TOO_MANY_KEYS,
-    WORD_TOO_LONG, returns_value,
+    HTTP_RECEIVE, OUTCOME, OWN_TEXT, RIGHTS, SHOW, STEP, TAKE, TEXT, TEXT_BYTES, TEXT_WORD,
+    TOO_MANY_KEYS, WORD_TOO_LONG, returns_value,
 };
 use super::io_errors::{LIMIT, Words, full, place};
 use super::modules::{
@@ -46,8 +46,8 @@ mod wall_clock;
 use super::network::{Sockets, Waiting};
 use monotonic_clock::MonotonicClock;
 pub(crate) use tasks::Path as TaskPath;
-pub(super) use tasks::handler_stack;
 use tasks::{Runtime, Stop, Tasks};
+pub(super) use tasks::{brackets, handler_stack};
 
 type Rejected = Rejection<'static>;
 
@@ -701,8 +701,12 @@ impl Host for Invocation {
         // Children of an open scope run on their own stacks and call back.
         let primary = match Runtime(&raw mut *self).unwind(stop, 0) {
             Stop::Failed(report) => report,
-            // Only a scope cancels the entry, and closing it names the cause.
-            Stop::Cancelled => Report::protocol(),
+            // Only a signal cancels the entry, or a scope, whose end names the
+            // cause. Everything is released by now.
+            Stop::Cancelled => {
+                super::stop::finish();
+                Report::protocol()
+            }
         };
         self.unwind(primary).render()
     }
@@ -893,6 +897,11 @@ impl Invocation {
                 let [address, len] = bytes_v1::take_text(text);
                 [0, 0, address, len]
             });
+        }
+        if transport == OUTCOME {
+            // The captured values come before the schema.
+            let schema = unsafe { row_schema(args.add(2)) };
+            return Runtime(self).outcome(schema);
         }
         if transport == SHOW {
             let [rows, count, layout, bytes] = unsafe { args.cast::<[u64; 4]>().read() };
@@ -1400,19 +1409,26 @@ unsafe fn socket_call(state: *mut Invocation, transport: u64, args: *const u64) 
     let runtime = Runtime(state);
     let index = unsafe { args.read() } as usize;
     let args = unsafe { args.add(1) };
+    let receives = site_op(unsafe { &*state }, index).is_some_and(Op::receives);
     let mut again = false;
     loop {
-        let result = unsafe { (*state).call(index, transport, args, again) };
-        let failed = result.is_err();
+        // A result that is there already is not lost: a signal is noticed only
+        // before an attempt.
+        let result = match receives.then(|| runtime.notice_stop()) {
+            Some(Err(stop)) => Err(stop),
+            _ => Ok(unsafe { (*state).call(index, transport, args, again) }),
+        };
+        let failed = !matches!(result, Ok(Ok(_)));
         let stopped = match result {
-            Err(Exit::Wait(wait)) => match runtime.wait_for_socket(index, wait) {
+            Err(stop) => Err(stop),
+            Ok(Err(Exit::Wait(wait))) => match runtime.wait_for_socket(index, wait) {
                 Ok(()) => {
                     again = true;
                     continue;
                 }
                 Err(stop) => Err(stop),
             },
-            result => Ok(result),
+            Ok(result) => Ok(result),
         };
         let invocation = unsafe { &mut *state };
         if failed && let Some(network) = &mut invocation.network {
@@ -1427,12 +1443,27 @@ unsafe fn socket_call(state: *mut Invocation, transport: u64, args: *const u64) 
 
 /// Whether this step is an operation on a socket.
 fn uses_socket(invocation: &Invocation, index: usize) -> bool {
-    let site = invocation
-        .metadata
-        .sites
-        .get(index)
-        .and_then(Option::as_ref);
-    Sockets::EXIST && site.is_some_and(|site| site.op.uses_socket())
+    Sockets::EXIST && site_op(invocation, index).is_some_and(Op::uses_socket)
+}
+
+fn site_op(invocation: &Invocation, index: usize) -> Option<Op> {
+    let site = invocation.metadata.sites.get(index)?.as_ref()?;
+    Some(site.op)
+}
+
+/// A sleep outside all tasks blocks the program, and a signal can end it. This
+/// runs before and after it, and returns the result if a signal has come. Its
+/// frame must not take stack from other calls.
+#[inline(never)]
+unsafe fn sleep_stopped(state: *mut Invocation, index: usize, begins: bool) -> Option<[u64; 4]> {
+    let runtime = Runtime(state);
+    if let Err(stop) = runtime.notice_stop() {
+        return Some(unsafe { (*state).stop(index, stop) });
+    }
+    if begins {
+        runtime.begin_wait();
+    }
+    None
 }
 
 unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u64, out: *mut u64) {
@@ -1444,7 +1475,17 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
         } else if let Some(op) = task_op(&*state, index) {
             task_call(state, op, transport, args)
         } else {
-            (*state).dispatch(transport, args)
+            let sleeps = super::stop::handled() && site_op(&*state, index).is_some_and(Op::sleeps);
+            let stopped = |begins| {
+                sleeps
+                    .then(|| sleep_stopped(state, index, begins))
+                    .flatten()
+            };
+            stopped(true).unwrap_or_else(|| {
+                // The only call, so that it shares this frame.
+                let result = (*state).dispatch(transport, args);
+                stopped(false).unwrap_or(result)
+            })
         }
     };
     let [status, payload, address, len] = result;

@@ -75,6 +75,47 @@ impl<'a> Lowering<'a> {
                 Ok(vec![ticket])
             }
             Operation::Group(group) => self.group(builder, block, index, group),
+            Operation::Bracket {
+                give,
+                number,
+                parts,
+                failure,
+            } => {
+                // The release takes its values first. If the row for the body is
+                // then refused, the runtime releases as after a failed body.
+                let [body, release] = parts.as_ref();
+                self.start(builder, block, index, *give, number + 1, release, *failure)?;
+                let row = self.capture_row(builder, block, index, body)?;
+                let number = integer(builder, *block, *number, metadata)?;
+                self.give(builder, block, index, *give, number, row, *failure)?;
+                let value = self.collection_owners[row].1;
+                let width = shape.width();
+                self.row(builder, block, value, body.result, width, metadata)
+            }
+            Operation::Outcome {
+                outcome,
+                message,
+                failure,
+            } => {
+                let captured = self.task.expect("a release is a function of its own");
+                let site = integer(builder, *block, index, metadata)?;
+                let mut args = vec![self.context(), site, captured];
+                args.extend(self.schema(builder, *block, message.item, metadata)?);
+                let ended = builder.emit(*block, Op::Call(*outcome, args), metadata.clone())?;
+                aborted(builder, block, ended[0], *failure, metadata)?;
+                // The tag, the lanes of the value and whether it was cancelled.
+                // Without a value the row is zero, and its lanes are inert.
+                let width = shape.width() - 2;
+                let value = self.row(builder, block, ended[2], *message, width, metadata)?;
+                let [no, yes, stopped] = [0, 1, Wire::STOPPED as usize]
+                    .map(|word| integer(builder, *block, word, metadata));
+                let (no, yes, stopped) = (no?, yes?, stopped?);
+                let mut emit = |op| one(builder, *block, op, metadata);
+                let returned = emit(Op::Compare(Compare::Eq, ended[1], no))?;
+                let tag = emit(Op::Select(returned, no, yes))?;
+                let stopped = emit(Op::Compare(Compare::Eq, ended[1], stopped))?;
+                Ok([vec![tag], value, vec![stopped]].concat())
+            }
             Operation::Send {
                 give,
                 value,
@@ -283,6 +324,10 @@ impl<'a> Lowering<'a> {
             self.control(builder, block, index, control, check, deadline, failure)?;
         }
         let results = self.places(builder, block, group.output, count, metadata)?;
+        if group.brackets {
+            let holds = Wire::HOLDS;
+            self.control(builder, block, index, control, holds, limit, failure)?;
+        }
         let open = [limit, count];
         self.phase(builder, block, index, control, Wire::OPEN, open, failure)?;
 
@@ -505,11 +550,24 @@ impl<'a> Lowering<'a> {
         failure: SiteId,
     ) -> Result<ValueId, Error> {
         let metadata = &self.steps[index].metadata;
-        let slots = body.captures.iter();
-        let captured: Vec<_> = slots.flat_map(|&slot| self.values(slot)).copied().collect();
-        let row = self.message(builder, block, body.captured, &captured, metadata)?;
+        let row = self.capture_row(builder, block, index, body)?;
         let number = integer(builder, *block, number, metadata)?;
         self.give(builder, block, index, give, number, row, failure)
+    }
+
+    /// Copy what a body captures into one row and return the position of its
+    /// owner.
+    fn capture_row(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        body: &Body<'_>,
+    ) -> Result<usize, Error> {
+        let metadata = &self.steps[index].metadata;
+        let slots = body.captures.iter();
+        let captured: Vec<_> = slots.flat_map(|&slot| self.values(slot)).copied().collect();
+        self.message(builder, block, body.captured, &captured, metadata)
     }
 
     /// Take a message: whether there is one, and the lanes of its value.
@@ -651,6 +709,10 @@ impl<'a> Lowering<'a> {
     ) -> Result<(), Error> {
         let mut block = builder.entry();
         let captured = builder.params(block)?[1];
+        self.task = Some(captured);
+        // So a `match` lends what it reads from this row. A release must not need
+        // memory for the outcome before it does anything.
+        self.ownership.borrowed.push(captured);
         let widths: Vec<_> = (body.captures.iter())
             .map(|&slot| self.shape(slot).width())
             .collect();

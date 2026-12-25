@@ -82,6 +82,8 @@ pub(super) struct Group<'a> {
     /// The number of the first body. The next body has the next number.
     pub(super) number: usize,
     pub(super) bodies: Vec<Body<'a>>,
+    /// Whether one of them can have something to release.
+    pub(super) brackets: bool,
     /// The slot of the deadline. The result is then an Option.
     pub(super) deadline: Option<usize>,
     pub(super) output: Output,
@@ -137,6 +139,19 @@ pub(super) enum Operation<'a> {
         failure: SiteId,
     },
     Group(Box<Group<'a>>),
+    /// The functions of a bracket: its body and its release.
+    Bracket {
+        give: FunctionId,
+        number: usize,
+        parts: Box<[Body<'a>; 2]>,
+        failure: SiteId,
+    },
+    /// What the release of a bracket gets.
+    Outcome {
+        outcome: FunctionId,
+        message: Message,
+        failure: SiteId,
+    },
     Send {
         give: FunctionId,
         value: usize,
@@ -188,6 +203,7 @@ impl<'a> Operation<'a> {
         match self {
             Self::Spawn { body, .. } => std::slice::from_ref(body),
             Self::Group(group) => &group.bodies,
+            Self::Bracket { parts, .. } => parts.as_slice(),
             _ => &[],
         }
     }
@@ -204,6 +220,35 @@ impl Plan {
         })
     }
 
+    fn brackets(&self) -> impl Iterator<Item = &Block> {
+        let pairs = self.steps.iter().filter_map(|step| match &step.op {
+            ScalarOp::TaskPair(pair) if !pair.op.serves() => Some(&pair.blocks),
+            _ => None,
+        });
+        pairs.flatten()
+    }
+
+    /// The first step inside a bracket that opens or uses a file or a stream.
+    pub(super) fn file_in_bracket(&self) -> Option<&Step> {
+        let file = |step: &&Step| {
+            matches!(
+                step.op,
+                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Stream(_)
+            )
+        };
+        self.brackets()
+            .find_map(|block| self.steps[block.steps.clone()].iter().find(file))
+    }
+
+    /// Whether the body or the release of a bracket has this step.
+    pub(super) fn in_bracket(&self, step: &Step) -> bool {
+        self.brackets().any(|block| {
+            self.steps[block.steps.clone()]
+                .iter()
+                .any(|at| std::ptr::eq(at, step))
+        })
+    }
+
     /// The first step that calls a provider, as a refusal without a message.
     pub(crate) fn first_effect(&self) -> Option<ExecutionFailure> {
         let step = self
@@ -217,7 +262,7 @@ impl Plan {
     }
 }
 
-/// Lower a task operation. Brackets and file handles are refused before this,
+/// Lower a task operation. Serve loops and file handles are refused before this,
 /// where the packaged provider is described.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn operation<'a>(
@@ -232,6 +277,8 @@ pub(super) fn operation<'a>(
 ) -> Result<Option<Result<Operation<'a>, &'static str>>, ExecutionFailure> {
     let (ScalarOp::Task(..)
     | ScalarOp::TaskGroup(_)
+    | ScalarOp::TaskPair(_)
+    | ScalarOp::PairInput(_)
     | ScalarOp::Channel(..)
     | ScalarOp::Host(HostOp::Network(NetworkOp::Receive), _)) = step.op
     else {
@@ -291,6 +338,7 @@ pub(super) fn operation<'a>(
     let number = plan.steps[..index].iter().map(|step| match &step.op {
         ScalarOp::Task(TaskOp::Spawn, _) => 1,
         ScalarOp::TaskGroup(group) => group.bodies.len(),
+        ScalarOp::TaskPair(pair) => pair.blocks.len(),
         _ => 0,
     });
     let number = number.sum::<usize>();
@@ -373,6 +421,7 @@ pub(super) fn operation<'a>(
                 named: group.rights,
                 item,
                 number,
+                brackets: (group.bodies.iter()).any(|body| plan.brackets_in(body.steps.clone())),
                 bodies,
                 deadline: group.deadline,
                 output,
@@ -380,6 +429,26 @@ pub(super) fn operation<'a>(
                 invalid: sequence::invalid_cursor(step, origin, module)?,
             }))
         }
+        ScalarOp::TaskPair(pair) => {
+            let [first, second] = &pair.blocks;
+            let name = |at| format!("{BODY}{}.{at}", index + 1);
+            let first = admitted!(body(first, None, name(0), module, contracts)?);
+            let second = admitted!(body(second, None, name(1), module, contracts)?);
+            Operation::Bracket {
+                give: Helper::Give.declare(module, contracts)?,
+                number,
+                parts: Box::new([first, second]),
+                failure,
+            }
+        }
+        ScalarOp::PairInput(_) => Operation::Outcome {
+            outcome: Helper::Outcome.declare(module, contracts)?,
+            message: admitted!(message(
+                std::slice::from_ref(&plan.slots[step.src]),
+                module
+            )?),
+            failure,
+        },
         ScalarOp::Channel(ChannelOp::Send, Some(value)) => {
             let Kind::Sender(kind) = &plan.slots[step.src] else {
                 unreachable!("typed channel endpoint")
