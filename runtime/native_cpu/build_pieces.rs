@@ -20,7 +20,8 @@ use object::{
 use std::{collections::BTreeMap, fmt::Write};
 
 /// Functions that programs use together. A program that calls one of a group
-/// keeps what all of them need. A new function needs a place here.
+/// keeps what all of them need. A new function needs a place here, and a new
+/// group one in [`TYPICAL`]. The order of the groups has no effect on sizes.
 pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     (
         "schema codecs",
@@ -169,7 +170,8 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_rows_format_f64_v1",
         ],
     ),
-    ("values as text", &["nc_rows_show_v1", "nc_rows_json_v1"]),
+    ("values as text", &["nc_rows_show_v1"]),
+    ("sorted JSON", &["nc_rows_json_v1"]),
     (
         "bytes",
         &[
@@ -236,8 +238,193 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Groups that typical programs use together, and about how many of 50 do. A
+/// program leaves out whole pages, so what the same programs need should lie
+/// together: this decides the order of the pieces ([`order`]).
+///
+/// **When you add a group,** name it in a set here, or the distribution stops.
+/// Copy the set of a program that uses it, with a weight of one, or add it to a
+/// set whose programs mostly use it. The sets need not be complete. Then build all
+/// programs of the repository before and after: if one grows by more than two
+/// pages, its set is missing.
+///
+/// The counts are those of the programs of this repository on 2026-12-25. An
+/// order made from half of them was as good for the other half (`bn-2nk61`).
+const TYPICAL: &[(u32, &[&str])] = &[
+    (4, &["scalar form"]),
+    (14, &["array form"]),
+    (1, &["array form", "snapshots"]),
+    (18, &["flat form"]),
+    (8, &["flat form", "texts"]),
+    (2, &["flat form", "bytes"]),
+    (16, &["flat form", "sequences and tables"]),
+    (12, &["flat form", "sequences and tables", "texts"]),
+    (3, &["flat form", "sequences and tables", "texts", "bytes"]),
+    (
+        3,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "numbers and texts",
+        ],
+    ),
+    (
+        2,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "bytes",
+            "sort and group",
+        ],
+    ),
+    (
+        2,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "bytes",
+            "words and frequencies",
+        ],
+    ),
+    (
+        2,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "bytes",
+            "numbers and texts",
+            "sort and group",
+            "JSON",
+        ],
+    ),
+    (
+        2,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "bytes",
+            "numbers and texts",
+            "words and frequencies",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "words and frequencies",
+            "lower case",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "sort and group",
+            "composite keys",
+            "joins",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "values as text",
+        ],
+    ),
+    (
+        1,
+        &["flat form", "sequences and tables", "texts", "sorted JSON"],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "schema codecs",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "bytes",
+            "sha256",
+            "random keys",
+            "timestamp texts",
+        ],
+    ),
+    (4, &["flat form", "effects"]),
+    (3, &["flat form", "texts", "effects"]),
+    (
+        3,
+        &["flat form", "sequences and tables", "texts", "effects"],
+    ),
+    (1, &["flat form", "bytes", "effects"]),
+    (
+        3,
+        &["flat form", "sequences and tables", "effects", "tasks"],
+    ),
+    (
+        3,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "numbers and texts",
+            "effects",
+            "tasks",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "effects",
+            "tasks",
+            "signals and brackets",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "effects",
+            "sockets",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "effects",
+            "HTTP serving",
+        ],
+    ),
+];
+/// A program that uses this group has another launcher than one that does not.
+const EFFECTS: &str = "effects";
+
 /// Groups as bits.
 type Owners = u32;
+/// The last bit would make [`EVERYBODY`] ambiguous.
+const _: () = assert!(GROUPS.len() < Owners::BITS as usize);
 const EVERYBODY: Owners = Owners::MAX;
 
 /// What programs start from, or the loader, the C library or an unwinder does.
@@ -425,6 +612,66 @@ impl<'a> Launcher<'a> {
     }
 }
 
+/// The weights and groups of the typical programs that have this launcher, which
+/// offers the groups `offered`.
+fn typical(offered: Owners) -> Result<Vec<(u32, Owners)>, String> {
+    let bit = |name: &str| {
+        let group = GROUPS.iter().position(|(group, _)| *group == name);
+        let group = group.ok_or_else(|| {
+            format!("TYPICAL in build_pieces.rs names {name:?}, which is no group")
+        })?;
+        Ok::<_, String>(1 << group)
+    };
+    let mut sets = Vec::new();
+    for (weight, names) in TYPICAL {
+        let mut set = 0;
+        for name in *names {
+            set |= bit(name)?;
+        }
+        sets.push((*weight, set));
+    }
+    let named = sets.iter().fold(0, |all, (_, set)| all | set);
+    let missing = (0..GROUPS.len()).find(|group| named & 1 << group == 0);
+    if let Some(group) = missing {
+        return Err(format!(
+            "the group {:?} is in no typical set; add it to TYPICAL in build_pieces.rs",
+            GROUPS[group].0
+        ));
+    }
+    let effects = bit(EFFECTS)?;
+    sets.retain(|(_, set)| set & !offered == 0 && set & effects == offered & effects);
+    Ok(sets)
+}
+
+/// The order of pieces with these owners and sizes: each is followed by the one
+/// that differs in the fewest typical programs. The result depends on nothing
+/// else. It only saves space; any order is correct.
+fn order(pieces: &BTreeMap<Owners, u64>, typical: &[(u32, Owners)]) -> Vec<Owners> {
+    let need = |piece: Owners| typical.iter().map(move |&(w, set)| (w, piece & set != 0));
+    let apart = |a: Owners, b: Owners| -> u32 {
+        let pairs = need(a).zip(need(b));
+        pairs
+            .filter(|((_, a), (_, b))| a != b)
+            .map(|((w, _), _)| w)
+            .sum()
+    };
+    let users = |a: Owners| -> u32 { need(a).filter(|(_, has)| *has).map(|(w, _)| w).sum() };
+    let mut left = pieces.clone();
+    let mut order: Vec<Owners> = Vec::new();
+    // The most used first. The larger one decides a tie, and then the number.
+    while let Some((&next, _)) = left.iter().min_by_key(|&(&piece, &size)| {
+        let distance = match order.last() {
+            Some(&last) => apart(piece, last),
+            None => u32::MAX - users(piece),
+        };
+        (distance, u64::MAX - size, piece)
+    }) {
+        left.remove(&next);
+        order.push(next);
+    }
+    order
+}
+
 pub(crate) struct Pieces {
     /// The launcher object with a new name for each section of a piece.
     pub(crate) object: Vec<u8>,
@@ -468,18 +715,28 @@ pub(crate) fn divide(data: &[u8]) -> Result<Pieces, String> {
     object[start..start + size_of_val(&section)].copy_from_slice(bytes_of(&section));
     object.extend(names);
 
+    let callable = launcher.callable()?;
+    let offered = callable.iter().fold(0, |all, (_, group, _)| all | group);
+    let typical = typical(offered)?;
     let mut script = String::new();
     for (kind, after) in [("code", ".text"), ("rodata", ".rodata")] {
         script += "SECTIONS\n{\n";
-        // Similar owners are neighbours, so that fewer, larger gaps arise.
         let prefix = format!("tessera.{kind}.");
-        for piece in sizes.keys().filter(|piece| piece.starts_with(&prefix)) {
+        let mut of_kind = BTreeMap::new();
+        for (piece, size) in &sizes {
+            if let Some(owners) = piece.strip_prefix(&prefix) {
+                let owners = Owners::from_str_radix(owners, 16).map_err(|e| e.to_string())?;
+                of_kind.insert(owners, *size);
+            }
+        }
+        for owners in order(&of_kind, &typical) {
+            let piece = format!("{prefix}{owners:08x}");
             writeln!(script, "  {piece} : {{ *({piece}) }}").unwrap();
         }
         writeln!(script, "}}\nINSERT AFTER {after};").unwrap();
     }
     let mut functions = String::new();
-    for (name, group, _) in launcher.callable()? {
+    for (name, group, _) in callable {
         writeln!(functions, "{name} {group:08x}").unwrap();
     }
     Ok(Pieces {
@@ -531,6 +788,69 @@ pub(crate) mod tests {
         }
         let pieces = seen.iter().filter_map(|&at| launcher.piece(at, owners[at]));
         Some(pieces.collect())
+    }
+
+    /// Pieces that the same programs need are neighbours, whatever their numbers
+    /// and sizes are, and every group counts.
+    pub(crate) fn typical_programs_decide_the_order() {
+        let sets = typical(Owners::MAX >> 1).unwrap();
+        assert!(!sets.is_empty() && sets.len() < TYPICAL.len());
+        let bit = |name| 1 << GROUPS.iter().position(|(group, _)| *group == name).unwrap();
+        let effects = bit(EFFECTS);
+        assert!(sets.iter().all(|(_, set)| set & effects != 0));
+        let pure = typical((Owners::MAX >> 1) & !effects).unwrap();
+        assert!(pure.iter().all(|(_, set)| set & effects == 0));
+        assert_eq!(sets.len() + pure.len(), TYPICAL.len());
+        // A launcher without a group has no set with it.
+        let tables = bit("sequences and tables");
+        let fewer = typical((Owners::MAX >> 1) & !effects & !tables).unwrap();
+        assert!(!fewer.is_empty() && fewer.iter().all(|(_, set)| set & tables == 0));
+
+        let sets = [(5, 0b001), (3, 0b011), (2, 0b100)];
+        let pieces = BTreeMap::from([
+            (0b001, 9),
+            (0b010, 500),
+            (0b011, 7),
+            (0b100, 900),
+            (0b111, 1),
+        ]);
+        // All programs need the last piece, 8 of 10 the first and the third.
+        assert_eq!(order(&pieces, &sets), [0b111, 0b001, 0b011, 0b010, 0b100]);
+        assert!(order(&BTreeMap::new(), &sets).is_empty());
+        assert_eq!(order(&pieces, &[]).len(), pieces.len());
+    }
+
+    /// The linker follows the script, and making it again gives the same.
+    pub(crate) fn pieces_are_in_order(data: &[u8], image: &[u8]) {
+        let [first, again] = [divide(data), divide(data)].map(|pieces| pieces.unwrap());
+        assert!(first.script == again.script && first.object == again.object);
+        let lines = first.script.lines().map(str::trim);
+        let listed: Vec<_> = lines
+            .filter(|line| line.starts_with("tessera."))
+            .map(|line| line.split(' ').next().unwrap())
+            .collect();
+        let image = Launcher::parse(image).unwrap();
+        for kind in ["code", "rodata"] {
+            let prefix = format!("tessera.{kind}.");
+            let mut placed: Vec<_> = image.sections.iter().zip(&image.names).collect();
+            placed.retain(|(_, name)| name.starts_with(prefix.as_bytes()));
+            placed.sort_by_key(|(section, _)| section.sh_addr(LE));
+            let placed: Vec<_> = placed
+                .iter()
+                .map(|(_, name)| str::from_utf8(name).unwrap())
+                .collect();
+            let listed: Vec<_> = listed
+                .iter()
+                .copied()
+                .filter(|name| name.starts_with(&prefix))
+                .collect();
+            // The numbers of the groups say nothing about who needs a piece.
+            assert!(!listed.is_sorted(), "{listed:?}");
+            assert!(
+                !placed.is_empty() && placed == listed,
+                "{placed:?} {listed:?}"
+            );
+        }
     }
 
     /// A function without a group, and a linker that places pieces differently.

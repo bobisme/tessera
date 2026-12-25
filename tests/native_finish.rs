@@ -405,13 +405,20 @@ fn loaded(program: &[u8]) -> Vec<std::ops::Range<u64>> {
         .collect()
 }
 
+#[test]
+fn typical_programs_decide_the_order_of_pieces() {
+    distribution::image_build::pieces::tests::typical_programs_decide_the_order();
+}
+
 /// For each function of the runtime, a program that calls only this one has
 /// everything that the function can reach, and no piece of other groups.
 #[test]
 fn each_function_comes_with_what_it_needs() {
     use distribution::image_build::pieces;
     use pieces::GROUPS;
-    use pieces::tests::{faults_are_noticed, reached, wrong_owners_are_noticed};
+    use pieces::tests::{
+        faults_are_noticed, pieces_are_in_order, reached, wrong_owners_are_noticed,
+    };
     let package = Package::new();
     let pair = Path::new(ROOT).join("tests/fixtures/tasks/concurrent-pair.tes");
     let source = package.source("fallible.tes", FALLIBLE);
@@ -427,6 +434,7 @@ fn each_function_comes_with_what_it_needs() {
         let launcher = read(package.path("runtime").join(&captured.launcher));
         wrong_owners_are_noticed(&launcher);
         faults_are_noticed(&launcher, &image);
+        pieces_are_in_order(&launcher, &image);
         let program = [&captured.kernel[..], &captured.metadata];
         let own = pieces_of(&finish_image(&image, &program).unwrap());
         let all = pieces_of(&image);

@@ -217,7 +217,8 @@ fn leaf(layout: &Layout<'_>, words: [u64; 2], out: &mut Json) -> std::result::Re
                 unreachable!("the compiler refuses this layout")
             }
         },
-        layout => unreachable!("{layout:?} is no lane"),
+        // Without the layout: its `Debug` would add 10 KB to these programs.
+        _ => unreachable!("the layout is no lane"),
     }?;
     Ok(1)
 }

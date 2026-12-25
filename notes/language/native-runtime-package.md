@@ -158,11 +158,16 @@ A group costs something in programs that do not use it: names and unwinding
 tables of its functions, section headers, and pages that two pieces now share.
 The codecs of `std.schema` added 8.0 KB on average to 821 programs without them
 (median 9.5, most 17.5) with `builtin`. With mold, five programs changed by less
-than 0.5 KB. The place in `GROUPS` matters too, since it decides which pieces are
-neighbours: with the codecs at the end the average was 10.0 KB, so they come
-first. `nc_rows_json_v1` shares the group of the text of values, which cost 5.3 KB
-on average, against 9.4 in a group of its own. Measure this for a new function.
-`bn-2nk61` is about the unwinding tables.
+than 0.5 KB. These figures are from before the order below. `bn-2nk61` is about
+the unwinding tables.
+
+Pages are shared least if pieces that the same programs need are neighbours.
+`TYPICAL` in `build_pieces.rs` lists sets of groups that programs use together,
+with weights. The distribution starts with the piece that most of them need, and
+always goes on with the one that differs in the fewest. The result depends only
+on that list and the pieces, so it is the same everywhere. **A new group needs a
+place in a set;** the comment there says which. This took 36 KB off the average
+program (`bn-2nk61`).
 
 To make something optional that `main` calls, name it in the program as the
 launcher forms are, and give it a group.
