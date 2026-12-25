@@ -99,6 +99,7 @@ mod tasks;
 mod text;
 mod time;
 mod value_ops;
+mod words;
 pub(crate) use repetition::{Repeat, Repetition};
 use runtime::Binary;
 pub use runtime::IoError;
@@ -4050,6 +4051,13 @@ impl Plan {
                 let [left, right] =
                     [step.src, *rhs].map(|id| collections::to_seq(&values[id], &kind));
                 Ok(Scalar::Bool((left == right) == matches!(op, Binary::Equal)))
+            }
+            ScalarOp::Binary(op, rhs)
+                if let (&Scalar::Int(left), &Scalar::Int(right)) =
+                    (&values[step.src], &values[*rhs])
+                    && let Some(value) = op.words(left, right, &self.slots[i + 1]) =>
+            {
+                Ok(value)
             }
             ScalarOp::Binary(op, rhs) => op.apply(
                 self.arithmetic_value(values, step.src, i),
