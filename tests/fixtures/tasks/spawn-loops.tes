@@ -1,0 +1,73 @@
+use std.math (remainder)
+use std.seq (range)
+use std.task as task
+
+# Each case starts its tasks in another way, for every item of a long loop. The
+# loop lets them end before the next item.
+work(item, unit) : Int × Unit → Unit ← ()
+double(item, unit) ← item * 2
+started(item) ← task.spawn(double(item), [])
+got(value) ← match value
+  Some(number) → number
+  None() → 0
+
+# Nothing reads these tickets.
+dropped(seen, item) ←
+  _ ← task.spawn(work(item), [])
+  _ ← task.yield()
+  seen + 1
+
+named(seen, item) ←
+  ticket ← started(item)
+  _ ← task.yield()
+  seen + 1
+
+branches(seen, item) ←
+  _ ← if remainder(item, 2) = 0 then started(item) else started(0)
+  _ ← match remainder(item, 3)
+    0 → started(1)
+    rest → started(rest)
+  _ ← task.yield()
+  _ ← task.yield()
+  seen + 1
+
+mapped(seen, item) ←
+  _ ← map(started, [item])
+  _ ← task.yield()
+  seen + 1
+
+# These tasks are joined.
+joined(seen, item) ← seen + got(task.join(started(item)))
+
+joinedLater(seen, item) ←
+  tickets ← map(started, [item,1])
+  fold((so, ticket) ↦ so + got(task.join(ticket)), seen, tickets)
+
+cancelled(seen, item) ←
+  ticket ← started(item)
+  _ ← task.cancel(ticket)
+  seen + got(task.join(ticket))
+
+# Tasks that are joined and tasks that are not take turns.
+mixed(seen, item) ← dropped(joined(seen, item), item)
+
+# The first task is joined after all others. Its ticket stays valid.
+patient(count, unit) ←
+  first ← started(21)
+  seen ← fold(mixed, 0, range(0, count))
+  seen + got(task.join(first))
+
+run(which, count, unit) ←
+  items ← range(0, count)
+  match which
+    "dropped" → fold(dropped, 0, items)
+    "named" → fold(named, 0, items)
+    "branches" → fold(branches, 0, items)
+    "mapped" → fold(mapped, 0, items)
+    "joined" → fold(joined, 0, items)
+    "joined later" → fold(joinedLater, 0, items)
+    "cancelled" → fold(cancelled, 0, items)
+    "patient" → patient(count, ())
+    other → 0 - 1
+
+main(which, count) : String × Int → Int ← task.scope(run(which, count))

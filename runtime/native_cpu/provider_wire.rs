@@ -51,7 +51,7 @@ pub(crate) fn launch(needed: u8, grants: u8) -> usize {
 /// needs. If tasks can sleep or wait for sockets, every step that waits carries
 /// the failures of the clock. If the program uses sockets, the limits of each package end the
 /// payload. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v15";
+pub(crate) const FEATURE: &str = "ordered-values-v16";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -202,7 +202,8 @@ impl Op {
     pub(crate) const DEADLOCK: &'static str = "task scope cannot make progress: no runnable tasks";
     pub(crate) const UNKNOWN_CAPABILITY: &'static str = "unknown task capability '\u{1}'";
     pub(crate) const TOO_DEEP: &'static str = "task path exceeds depth 64";
-    pub(crate) const TOO_MANY_SPAWNS: &'static str = "task scope permits at most 256 spawns";
+    pub(crate) const TOO_MANY_TASKS: &'static str = "task scope permits at most 256 tasks at a time; \
+         one that has ended counts until its ticket is joined";
     pub(crate) const RECEIVER_TAKEN: &'static str =
         "channel receiver already has an owner or belongs to a different scope";
     /// The next two have no counterpart in the interpreter.
@@ -223,6 +224,9 @@ impl Op {
     pub(crate) const OWN_RECEIVER: &'static str =
         "deadline operation requires the scope's own receiver";
     pub(crate) const CONCURRENCY: &'static str = "task concurrency limit must be between 1 and 256";
+
+    /// The second phase of `spawn`: nothing reads the ticket.
+    pub(crate) const DETACH: u64 = 1;
 
     /// The phases of a task group: check the limit, open it with the rights
     /// that were named, and say what to do next.
@@ -265,7 +269,7 @@ impl Op {
                 (Precondition, Self::NOT_OWNED),
                 (Precondition, Self::UNKNOWN_CAPABILITY),
                 (Resource, Self::TOO_DEEP),
-                (Resource, Self::TOO_MANY_SPAWNS),
+                (Resource, Self::TOO_MANY_TASKS),
                 (Precondition, Self::RECEIVER_TAKEN),
                 (Resource, Self::NO_STACK),
                 (Resource, Self::EXHAUSTED),

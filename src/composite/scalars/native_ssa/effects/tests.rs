@@ -1173,7 +1173,7 @@ fn helpers_and_transports_agree_on_results() {
     assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
 }
 
-/// The provider section of `ordered-values-v15`, written out by hand so that a
+/// The provider section of `ordered-values-v16`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {

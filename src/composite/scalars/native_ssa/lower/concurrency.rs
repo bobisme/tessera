@@ -59,6 +59,7 @@ impl<'a> Lowering<'a> {
                 rights,
                 give,
                 number,
+                unread,
                 receivers,
                 body,
                 failure,
@@ -72,6 +73,17 @@ impl<'a> Lowering<'a> {
                     self.control(builder, block, index, *control, 0, receiver, *failure)?;
                 }
                 let ticket = self.start(builder, block, index, *give, *number, body, *failure)?;
+                if *unread {
+                    self.control(
+                        builder,
+                        block,
+                        index,
+                        *control,
+                        Wire::DETACH,
+                        ticket,
+                        *failure,
+                    )?;
+                }
                 Ok(vec![ticket])
             }
             Operation::Group(group) => self.group(builder, block, index, group),

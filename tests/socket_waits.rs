@@ -474,6 +474,37 @@ fn a_join_does_not_time_out_the_calls_of_others(engine: Engine) {
     check(engine, "beside a join", true, peer, expected);
 }
 
+/// A scope forgets tasks that have ended, and starts others, while one waits
+/// that nothing joins.
+fn tasks_start_beside_a_wait(engine: Engine) {
+    let peer = |lines: &mut Lines, address| {
+        lines.wait_for("started 300");
+        let mut stream = dial(address);
+        lines.wait_for("waiting for read");
+        // Meanwhile the owner starts more tasks.
+        thread::sleep(Duration::from_millis(100));
+        stream.write_all(b"hello").unwrap();
+        assert_eq!(rest(&stream), b"hello");
+    };
+    let expected = "waiting for accept / started 300 / waiting for read / Ok(5)";
+    check(engine, "start beside", true, peer, expected);
+}
+
+/// The scope forgets others while a task was cancelled at its socket, and while
+/// it still releases its connection.
+fn tasks_start_after_a_cancelled_wait(engine: Engine) {
+    let expected = "waiting for accept / started 300 / cancelled true 300 / the address is free";
+    check(engine, "start after accept", true, |_, _| {}, expected);
+    let peer = |lines: &mut Lines, address| {
+        lines.wait_for("waiting for accept");
+        let stream = dial(address);
+        assert_eq!(rest(&stream), b"bye");
+    };
+    let expected = "waiting for accept / waiting for read / release / started 300 / Ok(()) / \
+                    cancelled true 300 / the address is free";
+    check(engine, "start in a release", true, peer, expected);
+}
+
 /// An embedder may return an ordinary stream of the standard library, which
 /// blocks. It keeps its limit.
 #[test]
@@ -824,6 +855,8 @@ scenarios!(
     a_release_can_use_the_connection,
     nothing_follows_a_part_that_a_scope_sent,
     a_cancelled_receive_closes_its_connection_at_once,
+    tasks_start_beside_a_wait,
+    tasks_start_after_a_cancelled_wait,
     requests_overlap,
     a_deadline_ends_a_request,
     a_cancelled_request_closes_its_connection_at_once;

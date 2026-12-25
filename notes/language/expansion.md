@@ -57,6 +57,13 @@ remaining work. A returned `Err` is an ordinary child value. The interpreter
 starts ready tasks in spawn order at `yield`, a waiting `join`, or scope exit,
 and does not interrupt pure operations between scheduling points.
 
+A scope can start any number of tasks, but it has at most 256 at a time. The
+next `spawn` is then a checked failure. A task counts until it has ended and
+has been joined. If the program never reads its ticket, as in
+`_ ← task.spawn(...)`, it counts only until it has ended. `cancel` reads the
+ticket, so join a task that you have cancelled. To limit how many run at once,
+use `mapConcurrent`, or start a fixed number of tasks that each run a loop.
+
 A scope inside another scope or a group holds up all tasks outside it until it
 ends, also while it only waits (bn-79tl9). So does a group such as `both`, if the
 function that was given to `scope` calls it itself. A group in a child task does
@@ -306,9 +313,8 @@ program is [asked to stop](#signals), the loop ends the wait in `next`, or lets
   it too, also in its `work`, and its `shutdown` does not run.
 * Before each item, the loop gives the other tasks in its scope a turn, as
   `task.yield()` does.
-* A scope permits 256 spawns, including tasks that have ended. A loop that
-  spawns a task for each item therefore fails in the end (bn-9endk). Start a
-  fixed number of tasks that each run a loop instead.
+* `work` can spawn a task for each item. If more than 256 of them run at a time,
+  the next `spawn` fails.
 * `next` cannot receive from a channel that was opened outside it. Messages
   would be lost on a stop, and the loop would not end when the channel closes.
 * If the task that runs a loop is cancelled, `shutdown` does not run. Use a

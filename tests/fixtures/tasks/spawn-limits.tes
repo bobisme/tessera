@@ -1,0 +1,62 @@
+use std.seq (range)
+use std.task as task
+
+answer(item, unit) ← item
+started(item) ← task.spawn(answer(item), [])
+again(seen, item) ←
+  _ ← task.join(started(item))
+  seen + 1
+
+# Each task has ended when the next one starts. But the program could still join
+# it, as far as anyone can tell before the loop runs.
+keep(seen, item) ←
+  ticket ← started(item)
+  _ ← task.yield()
+  _ ← if item < 0 then task.join(ticket) else None()
+  seen + 1
+
+kept(count) ← fold(keep, 0, range(0, count))
+
+# All of these tasks still run, although nothing reads their tickets.
+running(count) ←
+  _ ← map(started, range(0, count))
+  count
+
+# Many other tasks come between two uses of a ticket.
+twice(count) ←
+  ticket ← started(1)
+  _ ← task.join(ticket)
+  _ ← fold(again, 0, range(0, count))
+  _ ← task.join(ticket)
+  0
+
+# A ticket of the outer scope, with as many tasks in the inner one.
+inner(ticket, count, unit) ←
+  _ ← fold(again, 0, range(0, count))
+  _ ← task.join(ticket)
+  0
+
+outer(count) ←
+  ticket ← started(1)
+  task.scope(inner(ticket, count))
+
+# The inner scope has a task of its own, which has not been joined yet.
+own(ticket, unit) ←
+  mine ← started(5)
+  _ ← task.join(ticket)
+  _ ← task.join(mine)
+  0
+
+beside(count) ←
+  ticket ← started(count)
+  task.scope(own(ticket))
+
+run(which, count, unit) ← match which
+  "kept" → kept(count)
+  "running" → running(count)
+  "twice" → twice(count)
+  "outer" → outer(count)
+  "beside" → beside(count)
+  other → 0 - 1
+
+main(which, count) : String × Int → Int ← task.scope(run(which, count))

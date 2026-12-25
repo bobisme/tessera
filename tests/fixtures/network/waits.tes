@@ -262,6 +262,49 @@ order(endpoint, unit) ←
   _ ← task.spawn(work, ["time.monotonic","io.stdout"])
   ()
 
+# The scope starts more tasks than fit at a time, and forgets them, while another
+# task waits for its socket or was cancelled there.
+number(n, unit) : Int × Unit → Int ← n
+
+oneTurn(seen, n) ←
+  _ ← task.spawn(number(n), [])
+  match task.join(task.spawn(number(1), []))
+    Some(one) → seen + one
+    None → seen
+
+turns(count) : Int → Int ← fold(oneTurn, 0, range(0, count))
+
+pauseAndTurn(seen, n) ←
+  _ ← clock.sleep(clock.milliseconds(10))
+  seen + turns(20)
+
+# Nothing reads the ticket of the task that waits.
+startBeside(endpoint, notes, unit) ←
+  _ ← task.spawn(once(endpoint, echo, notes), ["net.listen","net.stream","io.stdout","time.timer"])
+  _ ← print(f"started {turns(300)}")
+  _ ← fold(pauseAndTurn, 0, range(0, 40))
+  ()
+
+startAfterCancel(endpoint, act, notes, unit) ←
+  child ← task.spawn(once(endpoint, act, notes), ["net.listen","net.stream","io.stdout","time.timer"])
+  _ ← clock.sleep(clock.milliseconds(600))
+  _ ← task.cancel(child)
+  _ ← print(f"started {turns(300)}")
+  joined ← task.join(child)
+  _ ← print(f"cancelled {joined = None()} {turns(300)}")
+  match listen(endpoint)
+    Ok(listener) → print("the address is free")
+    Err(error) → print("the address is in use")
+
+muchLater(connection, outcome) ←
+  _ ← print("release")
+  _ ← clock.sleep(clock.milliseconds(3000))
+  sent ← write(connection, encodeUtf8("bye"))
+  print(f"{sent}")
+readHeld(notes, connection) ←
+  bytes ← task.bracket(connection, readPlain, muchLater)?
+  Ok(length(bytes))
+
 # The scenarios that packaged builds support. They have no serve loops yet
 # (bn-3irdr).
 packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
@@ -278,6 +321,9 @@ packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← matc
   "release after receive" → task.scope(beside(true, say, cut(endpoint, receiving)))
   "beside a join" → task.scope(beside(true, say, joinBeside(endpoint)))
   "spin" → task.scope(beside(true, say, spinning(endpoint)))
+  "start beside" → task.scope(beside(true, say, startBeside(endpoint)))
+  "start after accept" → task.scope(beside(true, say, startAfterCancel(endpoint, echo)))
+  "start in a release" → task.scope(beside(true, say, startAfterCancel(endpoint, readHeld)))
   "order" → task.scope(order(endpoint))
   "fetch" → task.scope(fetchAll(endpoint))
   "cut fetch" → task.scope(cutFetch(endpoint))

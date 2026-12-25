@@ -478,13 +478,14 @@ impl Plan {
 
     pub(super) fn eval_task<const RECORD: bool>(
         &self,
+        index: usize,
         op: TaskOp,
         body: Option<&Block>,
-        step: &Step,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
-        self.task_operation::<RECORD>(op, body, step, run, record)
+        let step = &self.steps[index];
+        self.task_operation::<RECORD>(index, op, body, run, record)
             .map_err(|exit| match exit {
                 Exit::Failure(mut failure) => {
                     if failure.declaration.is_none() {
@@ -499,12 +500,13 @@ impl Plan {
 
     fn task_operation<const RECORD: bool>(
         &self,
+        index: usize,
         op: TaskOp,
         body: Option<&Block>,
-        step: &Step,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
+        let step = &self.steps[index];
         let src = step.src;
         match op {
             TaskOp::Scope => self.task_scope::<RECORD>(body.unwrap(), run, record),
@@ -540,6 +542,9 @@ impl Plan {
                 let ticket @ Ticket(scope, slot) =
                     run.tasks.spawn(id, rights, body.clone(), captured)?;
                 run.tasks.channels.assign_receivers(ticket, receivers)?;
+                if self.continuations.unread(index) {
+                    run.tasks.scopes.get_mut(&scope).unwrap().detach(ticket);
+                }
                 Ok(Scalar::Task(scope, slot))
             }
             TaskOp::Join | TaskOp::Cancel => {

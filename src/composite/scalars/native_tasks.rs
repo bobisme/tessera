@@ -80,7 +80,8 @@ impl Plan {
                 }
                 writeln!(
                     code,
-                    "host.spawn(rights, &receives, {site}, async move {{ let host = child;"
+                    "host.spawn(rights, &receives, {}, {site}, async move {{ let host = child;",
+                    self.continuations.unread(i)
                 )
                 .unwrap();
                 self.rust_task_body(i, body, code, functions, sites);

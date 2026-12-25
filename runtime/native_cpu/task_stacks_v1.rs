@@ -89,9 +89,6 @@ const SPACE: usize = 1 << 20;
 /// and 23 KB in one without optimization. A task that receives and answers a
 /// 90 KB HTTP request touches 20 KB in the packaged launcher.
 const RESERVE: usize = 64 << 10;
-/// Bits of a ticket that hold the child's position in its scope.
-const SLOT: u32 = 20;
-
 /// Why a task stops before its result.
 pub(super) enum Stop {
     /// A failure elsewhere, or its owner, cancelled it. Nothing to report.
@@ -415,6 +412,7 @@ pub(super) struct Tasks {
     /// Open scopes and running tasks, each of which holds a stack frame.
     active: usize,
     next_scope: u64,
+    next_ticket: usize,
     scopes: BTreeMap<u64, Scope<Job, Block>>,
     groups: BTreeMap<u64, Group>,
     /// The scope whose child ran last.
@@ -707,7 +705,16 @@ impl Tasks {
         id
     }
 
-    /// Start a child of the running task.
+    /// Start a child of the running task. Its number is new in the whole run,
+    /// so that a ticket is one word.
+    fn spawn(&mut self, id: u64, job: Job) -> Result<Ticket, Fault> {
+        let next = self.next_ticket;
+        self.scope(id).number_from(next);
+        let ticket = self.start(id, job)?;
+        self.next_ticket = ticket.1 + 1;
+        Ok(ticket)
+    }
+
     fn start(&mut self, id: u64, job: Job) -> Result<Ticket, Fault> {
         let path = self.actor.path.child(self.actor.kept.next_child);
         let path = path.ok_or(Fault::Check(Op::TOO_DEEP))?;
@@ -848,8 +855,9 @@ fn ready(fifo: &Fifo<Block>, wait: Wait) -> bool {
     }
 }
 
-fn ticket(word: u64) -> Ticket {
-    Ticket(word >> SLOT, (word & ((1 << SLOT) - 1)) as usize)
+/// The ticket for a task in the scope that uses it.
+fn ticket(scope: u64, word: u64) -> Ticket {
+    Ticket(scope, word as usize)
 }
 
 /// Another task may run inside a call, and it calls the same invocation. Every
@@ -1207,7 +1215,7 @@ impl Runtime {
                 }
                 None => self.with(|tasks| {
                     let path = tasks.actor.path.clone();
-                    tasks.scope(id).join_ready(&path, ticket(word))
+                    tasks.scope(id).join_ready(&path, ticket(id, word))
                 }),
             };
             let ready = ready.map_err(self.fault(site))?;
@@ -1219,11 +1227,11 @@ impl Runtime {
                         let stopped = if ready && !expired {
                             Ok(())
                         } else {
-                            self.cancel(site, id, ticket(word))
+                            self.cancel(site, id, ticket(id, word))
                         };
                         let value = self.with(|tasks| {
                             let path = tasks.actor.path.clone();
-                            tasks.scope(id).settle(&path, ticket(word))
+                            tasks.scope(id).settle(&path, ticket(id, word))
                         });
                         let value = value.map_err(self.fault(site))?;
                         stopped?;
@@ -1241,7 +1249,7 @@ impl Runtime {
             self.with(|tasks| {
                 tasks.timed.push(TimedWait {
                     scope: id,
-                    target: channel.is_none().then(|| ticket(word)),
+                    target: channel.is_none().then(|| ticket(id, word)),
                     deadline,
                     expired: false,
                 });
@@ -1663,9 +1671,14 @@ impl Runtime {
                 self.with(|tasks| tasks.receivers.insert(word));
                 0
             }
+            (Op::Spawn, Op::DETACH) => {
+                let id = self.owned(site)?;
+                self.with(|tasks| tasks.scope(id).detach(ticket(id, word)));
+                0
+            }
             (Op::Cancel, 0) => {
                 let id = self.owned(site)?;
-                self.cancel(site, id, ticket(word))?;
+                self.cancel(site, id, ticket(id, word))?;
                 0
             }
             (Op::MapConcurrent | Op::MapConcurrentUntil, Op::CHECK) => {
@@ -1819,7 +1832,7 @@ impl Runtime {
                 };
                 let job = Job::new(site, rights, word, value);
                 let ticket = self
-                    .with(|tasks| tasks.start(id, job))
+                    .with(|tasks| tasks.spawn(id, job))
                     .map_err(self.fault(site))?;
                 let assigned = self.with(|tasks| {
                     receivers.into_iter().all(|receiver| {
@@ -1833,7 +1846,7 @@ impl Runtime {
                 if !assigned {
                     return Err(self.check(site, Op::RECEIVER_TAKEN));
                 }
-                Ok((ticket.0 << SLOT | ticket.1 as u64, [0; 2]))
+                Ok((ticket.1 as u64, [0; 2]))
             }
             op if op.is_group() => {
                 let started = self.with(|tasks| {
@@ -1883,7 +1896,7 @@ impl Runtime {
                 loop {
                     let joined = self.with(|tasks| {
                         let path = tasks.actor.path.clone();
-                        tasks.scope(id).join(&path, ticket(word))
+                        tasks.scope(id).join(&path, ticket(id, word))
                     });
                     if let Some(value) = joined.map_err(self.fault(site))? {
                         break value;

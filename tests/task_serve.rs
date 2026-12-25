@@ -995,6 +995,103 @@ owning(unit) ←
     cases.check("owner", &[], "asker / a requested / end");
 }
 
+/// After a stop, the failure of a sibling cancels a task. A release then joins
+/// it, and starts another one before the scope has cleaned up the first.
+#[test]
+fn a_release_can_join_a_cancelled_task_and_start_another() {
+    let cases = Cases::new(
+        r#"
+quick(unit) : Unit → Unit ← ()
+fails(unit) : Unit → Int ←
+  _ ← task.requestStop()
+  quotient(1, 0)
+pair(unit) : Unit → Unit ←
+  _ ← task.both(fails, wait(20), RIGHTS)
+  ()
+next(unit) : Unit → Unit ←
+  _ ← task.spawn(pair, RIGHTS)
+  rest(5)
+ignore(unit) : Unit → Unit ← ()
+
+release(ticket, outcome) ←
+  _ ← task.serve(next, ignore, bye("a"))
+  _ ← task.yield()
+  gone ← task.join(ticket)
+  _ ← print(f"cancelled {gone = None()}")
+  _ ← task.spawn(quick, [])
+  _ ← task.yield()
+  print("released")
+body(ticket) ← ()
+owner(unit) ←
+  ticket ← task.spawn(wait(10), RIGHTS)
+  task.bracket(ticket, body, release)
+"#,
+        &[("release", "task.scope(owner)")],
+    );
+    let expected = "a requested / cancelled true / released ! \
+                    division by zero [task root/1/0] [task root]";
+    cases.check("release", &[], expected);
+}
+
+/// About a thousand items, with a task for each. The scope has room for 256 at a
+/// time, so tasks that have ended must not count.
+#[test]
+fn a_loop_can_spawn_a_task_for_each_item() {
+    let cases = Cases::new(
+        r#"
+answer(item, unit) : Int × Unit → Int ←
+  _ ← rest(3)
+  item
+handle(item) : Int → Unit ←
+  _ ← task.spawn(answer(item), RIGHTS)
+  ()
+stuck(item) : Int → Unit ←
+  _ ← task.spawn(wait(5000), RIGHTS)
+  ()
+
+asker(unit) : Unit → Unit ←
+  _ ← rest(1000)
+  _ ← print("asker")
+  task.requestStop()
+
+serving(work, unit) ←
+  _ ← task.spawn(asker, RIGHTS)
+  task.serve(wait(1), work, bye("a"))
+"#,
+        &[
+            ("quick", "task.scope(serving(handle))"),
+            ("stuck", "task.scope(serving(stuck))"),
+        ],
+    );
+    cases.check("quick", &[], "asker / a requested / end");
+    let full = "task scope permits at most 256 tasks at a time; \
+                one that has ended counts until its ticket is joined [task root]";
+    cases.check("stuck", &[], &format!("! {full}"));
+}
+
+/// Only `work` reads the ticket, which reaches it as the item of the loop. Nothing
+/// reads the result of the loop.
+#[test]
+fn an_item_can_be_a_ticket() {
+    let cases = Cases::new(
+        r#"
+answer(item, unit) : Int × Unit → Int ←
+  _ ← rest(3)
+  item
+starts(unit) ← task.spawn(answer(7), RIGHTS)
+joins(ticket) ←
+  value ← task.join(ticket)
+  _ ← print(f"joined {value = Some(7)}")
+  task.requestStop()
+serving(unit) ←
+  _ ← task.serve(starts, joins, bye("a"))
+  ()
+"#,
+        &[("ticket", "task.scope(serving)")],
+    );
+    cases.check("ticket", &[], "joined true / a requested / end");
+}
+
 #[test]
 fn other_ends_of_a_loop() {
     let cases = Cases::new(

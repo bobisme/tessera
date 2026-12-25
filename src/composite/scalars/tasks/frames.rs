@@ -2,7 +2,9 @@
 //! statement indices belong to this plan only; a durable schema must assign
 //! logical identities and validate types and resources independently.
 use super::super::{
-    Block, Evaluation, Exit, Plan, Scalar, ScalarOp, Step, check_from, origins, ranges,
+    Block, Evaluation, Exit, Plan, Scalar, ScalarOp, Step, check_from,
+    native_ssa::readers::Readers,
+    origins, ranges,
     repetition::{Advance, Cursor, seed},
     resources,
     value_ops::{linear_item, linear_len},
@@ -23,6 +25,8 @@ pub(in crate::composite::scalars) struct Lowering {
     controls: Vec<bool>,
     /// Whether the program has brackets or serve loops.
     pub(super) pairs: bool,
+    /// The spawns whose tickets nothing reads.
+    unread: BTreeSet<usize>,
 }
 
 impl Lowering {
@@ -88,6 +92,39 @@ impl Lowering {
             );
         }
         lowering
+    }
+
+    /// Find the tickets that nothing reads. A branch or the body of a call only
+    /// passes its result on, and `map` collects them.
+    pub(in crate::composite::scalars) fn find_unread(&mut self, plan: &Plan) {
+        let spawns = |step: &Step| matches!(step.op, ScalarOp::Task(TaskOp::Spawn, _));
+        if !plan.steps.iter().any(spawns) {
+            return;
+        }
+        let readers = Readers::new(plan);
+        let mut unread = vec![false; plan.slots.len()];
+        for (index, step) in plan.steps.iter().enumerate().rev() {
+            let slot = index + 1;
+            unread[slot] = readers.all(slot, |reader| {
+                let step = &plan.steps[reader];
+                let passes = match step.op {
+                    ScalarOp::Boundary(_) => true,
+                    ScalarOp::Select { .. } | ScalarOp::Match(_) | ScalarOp::Map { .. } => {
+                        step.src != slot
+                    }
+                    _ => false,
+                };
+                passes && unread[reader + 1]
+            });
+            if unread[slot] && spawns(step) {
+                self.unread.insert(index);
+            }
+        }
+    }
+
+    /// Whether nothing reads the ticket of this spawn.
+    pub(in crate::composite::scalars) fn unread(&self, index: usize) -> bool {
+        self.unread.contains(&index)
     }
 
     fn statements(&mut self, steps: &[Step], block: &Block) -> &[usize] {

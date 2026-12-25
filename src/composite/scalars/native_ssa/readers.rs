@@ -29,7 +29,7 @@ impl Readers {
 
     /// Whether nothing but such steps reads a slot. The program's result is
     /// read by its caller.
-    pub(super) fn all(&self, slot: usize, reader: impl Fn(usize) -> bool) -> bool {
+    pub(in super::super) fn all(&self, slot: usize, reader: impl Fn(usize) -> bool) -> bool {
         let (published, readers) = &self.slots[slot];
         !published && readers.iter().all(|&index| reader(index))
     }

@@ -3373,6 +3373,9 @@ impl Plan {
         if hosts.is_some() || plan.steps.iter().any(|step| step.op.repeats_region()) {
             plan.ordering = Some(order::Ordering::new(&plan.steps));
         }
+        let mut continuations = std::mem::take(&mut plan.continuations);
+        continuations.find_unread(&plan);
+        plan.continuations = continuations;
         plan.data = data_plan::DataPlan::plan(&plan);
         plan.ranges = plan.range_notes(linked);
         plan.growing = plan.growing(linked);
@@ -4321,7 +4324,7 @@ impl Plan {
                 Ok(scalar)
             }
             ScalarOp::Task(op, body) => {
-                return self.eval_task::<RECORD>(*op, body.as_ref(), step, run, record);
+                return self.eval_task::<RECORD>(i, *op, body.as_ref(), run, record);
             }
             ScalarOp::TaskPair(pair) => {
                 return self.eval_pair::<RECORD>(pair, step, run, record);

@@ -1,0 +1,145 @@
+use std.math (remainder)
+use std.seq (range)
+use std.task as task
+use std.task (Failed, Cancelled)
+use std.time as clock
+use std.io (printOrFail as print)
+
+# A scope forgets tasks that have ended while brackets around them, below them or
+# beside them are still open. Each loop starts more tasks than fit at a time.
+rest(n) : Int → Unit ← clock.sleep(clock.nanoseconds(n))
+
+got(value) : Option Int → Int ← match value
+  Some(n) → n
+  None → 1000
+
+quick(n, unit) : Int × Unit → Int ← n
+
+nap(n, unit) : Int × Unit → Int ←
+  _ ← rest(n)
+  n
+
+started(n) ← task.spawn(quick(n), [])
+
+# One task that is joined and one that nothing reads.
+turn(seen, n) ←
+  _ ← task.spawn(quick(n), [])
+  seen + got(task.join(started(1)))
+
+turns(count) : Int → Int ← fold(turn, 0, range(0, count))
+
+said(name, outcome) ← match outcome
+  Ok(_) → print(f"{name} ok")
+  Err(Failed) → print(f"{name} failed")
+  Err(Cancelled) → print(f"{name} cancelled")
+
+# The release joins one task, cancels another and starts a third. The bracket
+# captures both tickets, and nothing else reads them.
+end(tickets, outcome) ←
+  first ← task.join(tickets.0)
+  _ ← task.cancel(tickets.1)
+  second ← task.join(tickets.1)
+  _ ← task.spawn(quick(5), [])
+  _ ← task.yield()
+  if got(first) = 7 ∧ got(second) = 1000 then () else print(f"wrong {first} {second}")
+
+each(seen, item) ←
+  tickets ← (started(7), task.spawn(nap(9), ["time.timer"]))
+  seen + task.bracket(tickets, held ↦ remainder(item, 2), end)
+
+releases(count) ← fold(each, 0, range(0, count))
+
+# The release starts many tasks, while older ones of the same scope still wait.
+# Their tickets stay valid.
+many(count, held, outcome) ←
+  _ ← said("many", outcome)
+  before ← turns(count)
+  _ ← rest(2)
+  first ← got(task.join(held.0))
+  print(f"released {before} {first} {turns(count)}")
+
+inRelease(count, by) ←
+  held ← (task.spawn(nap(1), ["time.timer"]), 0)
+  late ← task.spawn(nap(30), ["time.timer"])
+  body ← task.bracket(held, both ↦ quotient(6, by), many(count))
+  body + got(task.join(late))
+
+# A cancelled task still releases something while the scope forgets others. One
+# is joined during that, one after it, and nothing reads the third.
+slowly(name, outcome) ←
+  _ ← said(name, outcome)
+  _ ← rest(5)
+  print(f"{name} released")
+
+hold(name, n, unit) ← task.bracket(name, name ↦ nap(n, ()), slowly)
+
+beside(count) ←
+  a ← task.spawn(hold("a", 50), ["io.stdout", "time.timer"])
+  b ← task.spawn(hold("b", 50), ["io.stdout", "time.timer"])
+  _ ← task.spawn(hold("c", 2), ["io.stdout", "time.timer"])
+  _ ← rest(1)
+  _ ← task.cancel(a)
+  _ ← task.cancel(b)
+  before ← turns(count)
+  first ← got(task.join(a))
+  _ ← print(f"joined a {before}")
+  after ← turns(count)
+  first + got(task.join(b)) + after
+
+# The time to join runs out, so its ticket is used up, but its release goes on.
+expired(count) ←
+  a ← task.spawn(hold("a", 50), ["io.stdout", "time.timer"])
+  joined ← task.joinUntil(a, clock.after(clock.monotonicNow(), clock.nanoseconds(3)))
+  _ ← print(f"late {joined.timedOut}")
+  before ← turns(count)
+  _ ← rest(9)
+  before + turns(count)
+
+# The body is cancelled by the failure of a sibling, and its release starts tasks
+# in the scope that has failed.
+fails(n, unit) : Int × Unit → Int ← quotient(1, nap(n, ()) - n)
+
+failing(count) ←
+  _ ← task.spawn(fails(3), ["time.timer"])
+  held ← (task.spawn(nap(1), ["time.timer"]), 0)
+  task.bracket(held, both ↦ nap(50, ()), many(count))
+
+# A task stays while it runs, also if nothing reads its ticket.
+twice(count) ←
+  ticket ← started(7)
+  _ ← task.bracket(ticket, t ↦ 0, (t, outcome) ↦ discardJoin(t))
+  _ ← turns(count)
+  got(task.join(ticket))
+
+discardJoin(ticket) ←
+  _ ← task.join(ticket)
+  ()
+
+# Only the release reads the ticket, and nothing reads the result of the bracket.
+sayJoined(ticket, outcome) ← print(f"joined {got(task.join(ticket))}")
+
+heldOnly(count) ←
+  ticket ← started(7)
+  _ ← task.bracket(ticket, t ↦ 0, sayJoined)
+  turns(count)
+
+# A ticket stays used after its time ran out, also while its task still releases.
+expiredTwice(count) ←
+  a ← task.spawn(hold("a", 50), ["io.stdout", "time.timer"])
+  joined ← task.joinUntil(a, clock.after(clock.monotonicNow(), clock.nanoseconds(3)))
+  _ ← print(f"late {joined.timedOut}")
+  got(task.join(a)) + turns(count)
+
+run(which, count, unit) ← match which
+  "releases" → releases(count)
+  "in a release" → inRelease(count, 2)
+  "after a failure" → inRelease(count, 0)
+  "beside" → beside(count)
+  "expired" → expired(count)
+  "failing" → failing(count)
+  "twice" → twice(count)
+  "held only" → heldOnly(count)
+  "expired twice" → expiredTwice(count)
+  other → 0 - 1
+
+main(which, count) : String × Int → Int ← task.scope(run(which, count))

@@ -352,6 +352,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         &self,
         rights: &Scalar,
         receiver_values: &[&Scalar],
+        unread: bool,
         site: Site,
         body: impl Future<Output = Result<Scalar>> + 'a,
     ) -> Result<Scalar> {
@@ -381,6 +382,9 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         let ticket = state.start_child(id, ceiling, Box::pin(body), site)?;
         for receiver in receivers {
             state.channels.get_mut(&receiver).unwrap().receiver = Some(ticket);
+        }
+        if unread {
+            state.scopes.get_mut(&id).unwrap().detach(ticket);
         }
         Ok(Scalar::Task(ticket.0, ticket.1))
     }

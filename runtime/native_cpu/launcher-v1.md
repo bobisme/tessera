@@ -730,7 +730,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v15` and carries
+`--native-effects`. The distribution advertises `ordered-values-v16` and carries
 the separately verified `native-provider-v1` launcher. A program that uses
 [sockets](#sockets-and-http) gets `native-network-v1` instead. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are

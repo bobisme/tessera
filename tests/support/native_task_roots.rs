@@ -36,14 +36,15 @@ pub(super) fn verify_task_roots() -> std::process::ExitCode {
                     let parked_root = ProbeArc::downgrade(&parked);
 
                     let child_host = host.clone();
-                    let child = host.spawn(&Scalar::Seq([].into()), &[], site, async move {
-                        child_host
-                            .exchange(&sender, Some(Scalar::String(queued)), site)
-                            .await?;
-                        child_host
-                            .exchange(&sender, Some(Scalar::String(parked)), site)
-                            .await
-                    })?;
+                    let child =
+                        host.spawn(&Scalar::Seq([].into()), &[], false, site, async move {
+                            child_host
+                                .exchange(&sender, Some(Scalar::String(queued)), site)
+                                .await?;
+                            child_host
+                                .exchange(&sender, Some(Scalar::String(parked)), site)
+                                .await
+                        })?;
                     host.yield_now(site).await?;
                     assert_eq!(queued_root.strong_count(), 1);
                     assert_eq!(parked_root.strong_count(), 1);

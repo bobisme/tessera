@@ -133,6 +133,8 @@ pub(super) enum Operation<'a> {
         give: FunctionId,
         /// The number by which the runtime calls the body.
         number: usize,
+        /// Whether nothing reads the ticket.
+        unread: bool,
         /// Captured slots that hold a receiver, which the task then owns.
         receivers: Vec<usize>,
         body: Box<Body<'a>>,
@@ -379,6 +381,7 @@ pub(super) fn operation<'a>(
                 rights: Helper::Rights.declare(module, contracts)?,
                 give: Helper::Give.declare(module, contracts)?,
                 number,
+                unread: plan.continuations.unread(index),
                 receivers: (body.captures.iter().copied())
                     .filter(|&slot| matches!(plan.slots[slot], Kind::Receiver(_)))
                     .collect(),
