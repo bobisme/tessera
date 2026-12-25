@@ -42,11 +42,11 @@ fn ok(result: &Output) {
     );
 }
 
-/// `TESSERA_TEST_LINKER` selects `auto` (the default), `mold`, `system`,
-/// `builtin` with no tools at all, or with `absent` a build namespace whose
+/// `TESSERA_TEST_LINKER` selects `builtin` (the default) with no tools at all,
+/// `auto`, `mold`, `system`, or with `absent` a build namespace whose
 /// tools do not include mold.
 fn linker() -> String {
-    std::env::var("TESSERA_TEST_LINKER").unwrap_or_else(|_| "auto".into())
+    std::env::var("TESSERA_TEST_LINKER").unwrap_or_else(|_| "builtin".into())
 }
 
 /// The value of `--linker`, and the linker that must run.

@@ -47,8 +47,8 @@ built, the package also has the feature `llvm-helper-v1`, the program
 `tessera-llvm`, and `tessera-llvm-NOTICES.txt` with the licenses of the code
 inside it. The manifest lists the program under `tools` with its size and
 digest, and the requirement pins the same digest. A tool is not a component:
-nothing links it, and `verify` does not read it. Only `--backend llvm` does,
-once per build, just before it runs the program.
+nothing links it, and `verify` does not read it. Only an LLVM build does, once,
+just before it runs the program.
 
 ### Launcher forms
 

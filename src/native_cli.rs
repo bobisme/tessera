@@ -9,6 +9,8 @@ mod tasks;
 
 pub(super) struct Options {
     pub(super) backend: Option<Backend>,
+    /// `--release`, which chose the backend.
+    release: bool,
     pub(super) timings: bool,
     fuse: bool,
     snapshots: bool,
@@ -22,7 +24,19 @@ pub(super) struct Options {
 
 impl Options {
     pub(super) fn take(args: &mut Vec<String>) -> Result<Self, ExecutionFailure> {
-        let backend = match super::build_option(args, "--backend")?.as_deref() {
+        let release = args.extract_if(.., |arg| arg == "--release").count();
+        if release > 1 {
+            return Err("duplicate --release".into());
+        }
+        let named = super::build_option(args, "--backend")?;
+        let backend = match named.as_deref() {
+            None if release == 1 => Some(Backend::Llvm),
+            Some(name @ ("rust" | "cranelift")) if release == 1 => {
+                return Err(format!(
+                    "--release builds with LLVM and cannot be combined with --backend {name}"
+                )
+                .into());
+            }
             None | Some("rust") => None,
             Some("cranelift") => Some(Backend::Cranelift),
             Some("llvm") => Some(Backend::Llvm),
@@ -97,6 +111,7 @@ impl Options {
         }
         Ok(Self {
             backend,
+            release: release == 1,
             runtime_dir,
             runtime_requirement,
             dump_ssa,
@@ -107,6 +122,15 @@ impl Options {
             effects: effects == 1,
             tasks,
         })
+    }
+
+    /// The option that chose this backend, for messages.
+    pub(super) fn chosen_by(&self, backend: Backend) -> String {
+        if self.release {
+            "--release".into()
+        } else {
+            format!("--backend {}", backend.name())
+        }
     }
 
     pub(super) fn build(

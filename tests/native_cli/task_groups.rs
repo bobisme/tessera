@@ -241,20 +241,34 @@ pub(super) fn crowded(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     let app = Entry::new(root, "native-groups", "crowded", &build);
     let input = json!(["é", 256, (0..300).collect::<Vec<_>>()]).to_string();
     success(&app.run(&input));
-    let mut command = Command::new(tool("sh").unwrap());
-    command
-        .args(["-c", "ulimit -v 100000; exec \"$0\" 60 \"$1\" --json"])
-        .arg(tool("timeout").unwrap())
-        .arg(&app.app);
-    checked_heap(&mut command);
-    let output = call(&mut command, Path::new(""), &input);
-    let refused = failure(&output);
-    assert_eq!(refused["class"], "resource_limit", "{refused}");
-    assert_eq!(refused["operation"], "mapConcurrent");
-    let message = refused["message"].as_str().unwrap();
-    let why = "no memory for the stack of another task [task root/";
-    assert!(message.starts_with(why), "{message}");
-    assert!(output.stdout.is_empty());
+    // In about 128 KB of every MiB the program aborts, because nothing is left
+    // to report with (bn-85nop). Its size decides where, so try a whole MiB: at
+    // most one of these limits is there.
+    let mut aborted = 0;
+    for limit in (0..4).map(|part| 100_000 + 256 * part) {
+        let mut command = Command::new(tool("sh").unwrap());
+        command
+            .arg("-c")
+            .arg(format!(
+                "ulimit -c 0; ulimit -v {limit}; exec \"$0\" 60 \"$1\" --json"
+            ))
+            .arg(tool("timeout").unwrap())
+            .arg(&app.app);
+        checked_heap(&mut command);
+        let output = call(&mut command, Path::new(""), &input);
+        assert!(output.stdout.is_empty());
+        if output.stderr.starts_with(b"memory allocation of ") {
+            aborted += 1;
+            continue;
+        }
+        let refused = failure(&output);
+        assert_eq!(refused["class"], "resource_limit", "{refused}");
+        assert_eq!(refused["operation"], "mapConcurrent");
+        let message = refused["message"].as_str().unwrap();
+        let why = "no memory for the stack of another task [task root/";
+        assert!(message.starts_with(why), "{message}");
+    }
+    assert!(aborted <= 1, "{aborted} limits");
 }
 
 /// A group with a deadline whose results do not fit in memory leaves nothing

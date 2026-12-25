@@ -77,6 +77,7 @@ fn main() {
         "runtime/native_cpu/Cargo.toml",
         "runtime/native_cpu/Cargo.lock",
         "runtime/native_cpu/build_launcher.rs",
+        "runtime/native_llvm/helper.sha256",
         "stdlib",
         "verification/StableTop.lean",
         "verification/Worker.lean",

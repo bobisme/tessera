@@ -135,18 +135,6 @@ fn a_contained_runtime_refuses_what_it_does_not_have() {
         refused(&["--runtime-requirement", "requirement.json"]),
         "--runtime-requirement needs --runtime-dir DIR"
     );
-    let output = Command::new(TESSERA)
-        .current_dir(folder.path())
-        .args(["build", "main.tes", "-o", "app", "--backend", "llvm"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap().trim(),
-        format!(
-            "llvm backend unavailable: this tessera does not contain tessera-llvm; name a package that has it with {PACKAGE}, or use --backend cranelift"
-        )
-    );
 }
 
 /// Change one byte of each image inside a copy of the compiler.
@@ -194,4 +182,213 @@ fn a_damaged_image_is_refused_and_the_others_work() {
             ("sockets.tes", message("native-network-v1")),
         ]
     );
+}
+
+#[cfg(feature = "native-images")]
+fn release(tessera: &Path, folder: &Path, flags: &[&str]) -> Output {
+    Command::new(tessera)
+        .current_dir(folder)
+        .env_clear()
+        // It must not look there.
+        .env("PATH", folder)
+        .args(["build", "main.tes", "-o", "app"])
+        .args(flags)
+        .output()
+        .unwrap()
+}
+
+/// `--release` is LLVM, with the helper of this `tessera` and nothing else.
+#[cfg(feature = "native-images")]
+#[test]
+fn a_release_build_finds_the_helper_that_belongs_to_tessera() {
+    use packaged::distribution::llvm_helper;
+    use sha2::{Digest, Sha256};
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let pinned = fs::read_to_string(repository.join("runtime/native_llvm/helper.sha256")).unwrap();
+    let (sha256, place) = pinned.trim_end().split_once("  ").unwrap();
+    assert_eq!(
+        place,
+        format!("{}/tessera-llvm", llvm_helper::key(repository).unwrap()),
+        "runtime/native_llvm changed: build the helper and write its new digest into helper.sha256"
+    );
+
+    // Outside every checkout, whose helper this `tessera` would find.
+    let installed = tempfile::tempdir_in("/tmp").unwrap();
+    let root = fs::canonicalize(installed.path()).unwrap();
+    let (bin, folder) = (root.join("bin"), root.join("work"));
+    let lib = root.join("lib/tessera").join(place);
+    for path in [&bin, &folder, lib.parent().unwrap()] {
+        fs::create_dir_all(path).unwrap();
+    }
+    fs::write(folder.join("main.tes"), "main(n) : Int → Int ← n + 1\n").unwrap();
+    let tessera = bin.join("tessera");
+    fs::copy(TESSERA, &tessera).unwrap();
+    // A name that another program could have on PATH or beside the source.
+    fs::write(folder.join("tessera-llvm"), "#!/bin/sh\ntouch started\n").unwrap();
+    let refused = |flags: &[&str], why: &str| {
+        let output = release(&tessera, &folder, flags);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap().trim(),
+            format!(
+                "llvm backend unavailable: {why}. To get it, run `python3 runtime/native_llvm/build.py` in a checkout of the same version, which downloads 1.2 GB, and copy the file that it names to {}. Or build with --backend cranelift, which does not need it",
+                bin.display()
+            )
+        );
+        assert!(!folder.join("app").exists() && !folder.join("started").exists());
+    };
+    let missing =
+        "this tessera has no tessera-llvm, the program that --release and --backend llvm need";
+    refused(&["--release"], missing);
+    refused(&["--backend", "llvm"], missing);
+
+    let Some(helper) = llvm_helper::for_tests(repository) else {
+        return;
+    };
+    let mut bytes = fs::read(&helper).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&bytes)),
+        sha256,
+        "the helper is not the pinned one: {}",
+        helper.display()
+    );
+    let mut results = Vec::new();
+    for beside in [&bin.join("tessera-llvm"), &lib] {
+        fs::copy(&helper, beside).unwrap();
+        for flags in [
+            &["--release"][..],
+            &["--backend", "llvm"],
+            &["--release", "--backend", "llvm"],
+        ] {
+            let output = release(&tessera, &folder, flags);
+            assert!(output.status.success(), "{output:?}");
+            results.push(fs::read(folder.join("app")).unwrap());
+            fs::remove_file(folder.join("app")).unwrap();
+        }
+        fs::remove_file(beside).unwrap();
+    }
+    assert!(results.iter().all(|app| *app == results[0]));
+
+    // One changed byte, and a helper that cannot run.
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(&lib, &bytes).unwrap();
+    let not = |why| {
+        format!(
+            "{} is not the tessera-llvm of this tessera: {why}",
+            lib.display()
+        )
+    };
+    refused(
+        &["--release"],
+        &not("tool \"tessera-llvm\" is not executable"),
+    );
+    fs::remove_file(&lib).unwrap();
+    fs::copy(&helper, &lib).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&lib, mode).unwrap();
+    fs::write(&lib, &bytes).unwrap();
+    refused(&["--release"], &not("its SHA-256 differs"));
+    // A wrong one does not hide the right one, which can be a link.
+    fs::rename(&lib, bin.join("tessera-llvm")).unwrap();
+    std::os::unix::fs::symlink(&helper, &lib).unwrap();
+    let output = release(&tessera, &folder, &["--release"]);
+    assert!(output.status.success(), "{output:?}");
+}
+
+/// The same program as with a package, and the same result and failure as with
+/// Cranelift.
+#[cfg(feature = "native-images")]
+#[test]
+fn a_release_build_is_what_llvm_builds_from_a_package() {
+    if !packaged::backends().contains(&"llvm") {
+        return;
+    }
+    let packaged = packaged::Packaged::new();
+    let root = packaged.dir.path();
+    fs::write(
+        root.join("main.tes"),
+        "use std.io (print)\nmain(n) : Int → Result Int IOError ←\n  _ ← print(f\"got {n}\\n\")?\n  Ok(quotient(12, n))\n",
+    )
+    .unwrap();
+    let build = |name: &str, flags: &[&str]| {
+        let output = Command::new(TESSERA)
+            .current_dir(root)
+            .args(["build", "main.tes", "-o", name])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        fs::read(root.join(name)).unwrap()
+    };
+    let package = [
+        "--runtime-dir",
+        "runtime",
+        "--runtime-requirement",
+        "requirement.json",
+    ];
+    let release = build("release", &["--release", "--profile", "production"]);
+    let builtin = ["--backend", "llvm", "--linker", "builtin"];
+    assert!(release == build("packaged", &[&builtin[..], &package].concat()));
+    assert!(
+        release
+            == build(
+                "both",
+                &[&["--release", "--linker", "builtin"][..], &package].concat()
+            )
+    );
+    assert!(release != build("quick", &["--backend", "cranelift"]));
+    for (input, status) in [("3", 0), ("0", 1)] {
+        let run = |name: &str| {
+            let mut command = Command::new(root.join(name));
+            packaged::call(command.args(["--stdout", "-"]), input)
+        };
+        let (release, quick) = (run("release"), run("quick"));
+        assert_eq!(release.status.code(), Some(status), "{release:?}");
+        assert_eq!(release, quick);
+    }
+}
+
+#[test]
+fn release_is_no_profile_and_goes_with_no_other_backend() {
+    let folder = folder();
+    let refused = |flags: &[&str]| {
+        let output = Command::new(TESSERA)
+            .current_dir(folder.path())
+            .args(["build", "main.tes", "-o", "app"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{flags:?}: {output:?}");
+        assert!(!folder.path().join("app").exists(), "{flags:?}");
+        String::from_utf8(output.stderr).unwrap().trim().to_owned()
+    };
+    for backend in ["rust", "cranelift"] {
+        assert_eq!(
+            refused(&["--release", "--backend", backend]),
+            format!("--release builds with LLVM and cannot be combined with --backend {backend}")
+        );
+    }
+    assert_eq!(refused(&["--release", "--release"]), "duplicate --release");
+    let durable = [
+        "--profile",
+        "durable",
+        "--workflow",
+        "w",
+        "--schema-version",
+        "1",
+    ];
+    for other in [
+        &["--profile", "simulation"][..],
+        &["--profile", "replay"],
+        &durable,
+        &["--target", "cuda"],
+        &["--train", "main.tes"],
+    ] {
+        assert_eq!(
+            refused(&[&["--release"], other].concat()),
+            "--release requires a production CPU build without training",
+            "{other:?}"
+        );
+    }
 }

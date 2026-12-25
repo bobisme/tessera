@@ -599,10 +599,14 @@ pub(crate) struct SocketDeadline {
 }
 
 impl SocketDeadline {
+    /// `now` is the time on the clock of the program. The host clock is read
+    /// here, so always after that one. If the thread is paused in between, the
+    /// socket gives up later than `logical`, which only makes a result late. In
+    /// the other order it would give up earlier, and an operation that waits
+    /// until `logical` would take the timeout for a result in time (bn-2l1ts).
     pub fn new(
         logical: super::Instant,
         now: &super::Instant,
-        host: Instant,
     ) -> Result<Self, crate::ExecutionFailure> {
         let remaining = if now.reached(&logical)? {
             0
@@ -611,6 +615,7 @@ impl SocketDeadline {
                 .since(now)
                 .map_or(u64::MAX, |left| left.as_nanos() as u64)
         };
+        let host = Instant::now();
         let host = host
             .checked_add(Duration::from_nanos(remaining))
             .unwrap_or_else(|| host + TIMEOUT);

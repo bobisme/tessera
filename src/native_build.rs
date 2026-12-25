@@ -23,8 +23,8 @@ use std::{
 
 const CORE: &str = "cpu-core-v1";
 pub const ABI: &str = "tessera-native-cpu-v1.0";
-/// The packaged program that compiles LLVM IR, and the feature of a package
-/// that has it. Only `--backend llvm` reads or runs it.
+/// The program that compiles LLVM IR, and the feature of a package that has it.
+/// Only `--release` and `--backend llvm` read or run it.
 pub const LLVM_HELPER: &str = "tessera-llvm";
 pub const LLVM_HELPER_FEATURE: &str = "llvm-helper-v1";
 /// The package has an image of each launcher for the builtin linker.
@@ -600,7 +600,11 @@ fn build_entry(
                     .map_err(|e| stage("runtime", &e))?;
                 Some(llvm::toolchain::Helper::new(program))
             }
-            _ => None,
+            (Backend::Llvm, Runtime::Contained) => {
+                let program = contained::helper().map_err(|why| backend.unavailable(why))?;
+                Some(llvm::toolchain::Helper::new(program))
+            }
+            (Backend::Cranelift, _) => None,
         };
         timings.toolchain_probe = start.elapsed();
         if let Some(path) = options.dump_ssa {

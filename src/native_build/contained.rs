@@ -1,6 +1,8 @@
 //! The runtime inside this binary: an image of each launcher
-//! (`runtime/native_images`). It has no objects for other linkers and no LLVM.
+//! (`runtime/native_images`). It has no objects for other linkers. The helper for
+//! LLVM is a file of its own, whose digest is compiled in.
 use super::*;
+use std::path::PathBuf;
 #[cfg(feature = "native-images")]
 use tessera_native_images::{IMAGES, Image};
 
@@ -25,11 +27,6 @@ pub(super) fn check(
             "this tessera was compiled without the native-images feature, so it contains no runtime; name a package with {PACKAGE}, or compile tessera with its default features"
         )));
     }
-    if backend == Backend::Llvm {
-        return Err(backend.unavailable(format!(
-            "this tessera does not contain {LLVM_HELPER}; name a package that has it with {PACKAGE}, or use --backend cranelift"
-        )));
-    }
     let name = match linker {
         LinkerChoice::Auto | LinkerChoice::Builtin => return Ok(LinkerChoice::Builtin),
         LinkerChoice::Mold => "mold",
@@ -38,6 +35,54 @@ pub(super) fn check(
     Err(backend.unavailable(format!(
         "--linker {name} needs the objects of a package, which this tessera does not contain; leave --linker out, or name a package with {PACKAGE}"
     )))
+}
+
+/// The SHA-256 of the helper and its place below `target/tessera-llvm`, as
+/// `sha256sum` writes them. Its directory is the key of what it is made from.
+/// `build.py` uses pinned tools only, so everybody's helper has this digest.
+const PINNED: &str = include_str!("../../runtime/native_llvm/helper.sha256");
+
+/// Where this `tessera` can have its helper: beside it, in `lib` of an
+/// installation, or in the checkout that it was compiled in, which may contain
+/// it in a workspace. Never on `PATH` or in the working directory.
+fn helper_places(tessera: &Path, place: &str) -> Vec<PathBuf> {
+    let Some(folder) = tessera.parent() else {
+        return vec![];
+    };
+    let mut places = vec![folder.join(LLVM_HELPER)];
+    places.extend(
+        folder
+            .parent()
+            .map(|root| root.join("lib/tessera").join(place)),
+    );
+    let checkouts = folder.ancestors();
+    places.extend(checkouts.map(|root| root.join("target/tessera-llvm").join(place)));
+    places
+}
+
+/// The LLVM helper that belongs to this `tessera`.
+pub(super) fn helper() -> Result<PathBuf, String> {
+    let tessera = std::env::current_exe().and_then(fs::canonicalize);
+    let tessera = tessera.map_err(|e| format!("cannot find the file of this tessera: {e}"))?;
+    let (sha256, place) = PINNED.trim_end().split_once("  ").expect("a pinned helper");
+    let mut other = None;
+    for path in helper_places(&tessera, place) {
+        if !path.exists() {
+            continue;
+        }
+        match runtime_package::check_program(&path, sha256) {
+            Ok(()) => return Ok(path),
+            Err(why) => _ = other.get_or_insert((path, why)),
+        }
+    }
+    let found = other.map_or_else(
+        || format!("this tessera has no {LLVM_HELPER}, the program that --release and --backend llvm need"),
+        |(path, why)| format!("{} is not the {LLVM_HELPER} of this tessera: {why}", path.display()),
+    );
+    let folder = tessera.parent().unwrap_or(&tessera).display();
+    Err(format!(
+        "{found}. To get it, run `python3 runtime/native_llvm/build.py` in a checkout of the same version, which downloads 1.2 GB, and copy the file that it names to {folder}. Or build with --backend cranelift, which does not need it"
+    ))
 }
 
 /// The requirement that this runtime meets. Both come from one source tree.

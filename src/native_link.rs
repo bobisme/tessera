@@ -43,13 +43,13 @@ pub enum CpuPolicy {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LinkerChoice {
     /// mold if the driver can run it, otherwise the driver's own linker.
-    #[default]
     Auto,
     /// mold, or an error if the driver cannot run it.
     Mold,
     /// The driver's own linker.
     System,
     /// This compiler, from the package's launcher images, with no driver.
+    #[default]
     Builtin,
 }
 

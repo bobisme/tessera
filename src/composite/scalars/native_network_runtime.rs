@@ -44,12 +44,11 @@ impl Bindings<'_> {
             return Ok(Err(IoError::Denied.into()));
         }
         let deadline = if let Some(deadline) = deadline {
-            let host = std::time::Instant::now();
             let now = self
                 .provider
                 .monotonic_now()
                 .map_err(|failure| failure.at_site(site))?;
-            let deadline = SocketDeadline::new(deadline, &now, host)
+            let deadline = SocketDeadline::new(deadline, &now)
                 .map_err(|failure| failure.at_site(site))?;
             // A task whose socket is always ready never waits, so nothing else
             // would end it.

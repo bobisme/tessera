@@ -169,9 +169,8 @@ impl Sockets {
     ) -> Result<Success, Refused> {
         let deadline = match caller.deadline {
             Some(deadline) => {
-                let host = std::time::Instant::now();
                 let now = caller.clock.now().map_err(Refused::Clock)?;
-                let deadline = SocketDeadline::new(Instant(deadline), &Instant(now), host)
+                let deadline = SocketDeadline::new(Instant(deadline), &Instant(now))
                     .map_err(|_| Refused::Invalid)?;
                 // A task whose socket is always ready never waits, so nothing
                 // else would end it.

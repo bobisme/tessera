@@ -90,7 +90,7 @@ fn tool(name: &str) -> Option<PathBuf> {
 
 /// `TESSERA_TEST_LINKER` passes `auto`, `mold`, `system` or `builtin` to every packaged
 /// build here, or with `absent` runs `auto` as on a host without mold. Without
-/// it they use the default linker.
+/// it they use the default, `builtin`.
 fn test_linker() -> &'static str {
     match std::env::var("TESSERA_TEST_LINKER").as_deref() {
         Err(_) => "default",
@@ -668,15 +668,12 @@ fn linkers(packaged: &Packaged, backend: &str, path: &Path) {
     default
         .arg(root.join("runtime"))
         .arg("--runtime-requirement");
-    default.arg(root.join("requirement.json")).env("PATH", path);
+    default
+        .arg(root.join("requirement.json"))
+        .env("PATH", &nothing);
     let result = default.output().unwrap();
     success(&result);
-    let used = if path.join("ld.mold").exists() {
-        "mold"
-    } else {
-        "system"
-    };
-    let text = format!("Built {} with the {used} linker\n", output.display());
+    let text = format!("Built {} with the builtin linker\n", output.display());
     assert_eq!(String::from_utf8_lossy(&result.stdout), text);
     for (linker, flags, message) in [
         ("mold", &[][..], "the mold linker is unavailable: "),
@@ -1399,8 +1396,8 @@ fn scalar_programs_and_snapshots() {
         assert_eq!(inventory["backend"], backend);
         let expected = match test_linker() {
             "mold" => "mold",
-            "builtin" => "builtin",
-            "default" | "auto" if path.join("ld.mold").exists() => "mold",
+            "default" | "builtin" => "builtin",
+            "auto" if path.join("ld.mold").exists() => "mold",
             _ => "system",
         };
         assert_eq!(inventory["linker"], expected);
@@ -1932,7 +1929,7 @@ fn unavailable_backends_and_altered_packages() {
     );
 
     let file = match test_linker() {
-        "builtin" => "launcher-v1.image",
+        "default" | "builtin" => "launcher-v1.image",
         _ => "launcher-v1.o",
     };
     let launcher = runtime.join(file);

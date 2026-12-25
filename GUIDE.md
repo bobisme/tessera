@@ -1562,6 +1562,17 @@ key order and number spelling and reports a returned `Err` with exit status 1.
 `--json` reports checked failures with operation and source spans. Malformed
 launcher JSON can have less detailed diagnostics than `tessera run`.
 
+Add `--release` for a native build with LLVM. It needs no `rustc`, and refuses by
+name what native builds do not support:
+
+```sh
+tessera build examples/std-json.tes -o target/json-release --release
+```
+
+It runs `tessera-llvm`, which [a checkout builds once](notes/language/native-backend-guide.md#build-the-llvm-helper).
+Without that file the build stops and says how to get it. `--release` is not a
+`--profile`, and selects the production one.
+
 The register binary accepts admitted deliveries and checks the merge
 postcondition. Packet scheduling and fault injection remain in the simulation
 driver. Native CPU support does not extend to legacy vector contracts or to

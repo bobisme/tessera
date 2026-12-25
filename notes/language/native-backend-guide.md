@@ -45,14 +45,23 @@ preparing the compiler; `--locked` uses the checked-in lockfile.
 
 ## Build the LLVM helper
 
-`--backend llvm` writes LLVM IR and runs `tessera-llvm`, a small program linked
-to one pinned LLVM release, to compile it. The helper is part of the runtime
-package. Tessera runs that file and no other: it does not search `PATH`, and a
-helper that is missing, altered, killed or too slow fails the build. It never
-falls back to clang or to Cranelift.
+`tessera build --release` compiles with LLVM. It takes longer to build than
+Cranelift and gives faster programs, with the same results and failures.
+`--backend llvm` is the same choice. Both write LLVM IR and run `tessera-llvm`, a
+small program linked to one pinned LLVM release.
 
-People who install a runtime package have the helper already. In a source
-checkout, build it once:
+Tessera runs only the helper that belongs to it. It checks the SHA-256 that was
+compiled in, and looks in these places, relative to its own file:
+
+1. `tessera-llvm` in the same directory.
+2. `../lib/tessera/KEY/tessera-llvm`, for an installation with `bin` and `lib`.
+3. `target/tessera-llvm/KEY/tessera-llvm` in the checkout that it is in.
+
+With `--runtime-dir` it uses the helper of that package instead. It does not
+search `PATH`, and a helper that is missing, altered, killed or too slow fails
+the build. It never falls back to clang or to Cranelift.
+
+In a source checkout, build the helper once:
 
 ```sh
 python3 runtime/native_llvm/build.py
@@ -63,9 +72,21 @@ checks their SHA-256 digests, and links the helper into
 `target/tessera-llvm/KEY/`. It needs Python 3, `tar` and `zstd`, but no LLVM or
 clang. The key covers the script and the helper's source, so the helper is
 rebuilt only when they change. A maw workspace uses the helper of the checkout
-that contains it. Set `TESSERA_LLVM_HELPER` to use a helper from elsewhere.
+that contains it.
 
-You need this only to work on LLVM output. Without a helper:
+`cargo install` installs `tessera` alone. To use `--release` with it, copy the
+helper beside it:
+
+```sh
+cp "$(python3 runtime/native_llvm/build.py)" ~/.cargo/bin/
+```
+
+The helper is made from pinned tools, so its digest is the same everywhere.
+`runtime/native_llvm/helper.sha256` has it. Whoever changes the helper or its
+build script writes the new digest there; a test compares them.
+
+Tests and package writers also accept a helper from `TESSERA_LLVM_HELPER`.
+Without a helper:
 
 - `native-runtime-distribution` prints a note and writes a package without
   LLVM. `--backend llvm` with that package explains what is missing.
@@ -91,9 +112,10 @@ nothing else: no runtime package, C compiler, linker or Rust.
 tessera build main.tes -o app --backend cranelift
 ```
 
-It always uses the [builtin linker](#choose-the-linker). Two things need a
-runtime package, named with `--runtime-dir` and `--runtime-requirement`:
-`--backend llvm`, and `--linker mold` or `system`. The next section makes one.
+It always uses the [builtin linker](#choose-the-linker). `--release` also needs
+the [LLVM helper](#build-the-llvm-helper). Only `--linker mold` and `system` need
+a runtime package, named with `--runtime-dir` and `--runtime-requirement`. The
+next section makes one.
 
 To compile `tessera` itself, Cargo builds the launchers too. That needs `cc` and
 GNU binutils, and access to crates.io the first time. It happens again only if
@@ -135,15 +157,14 @@ and trust limitations.
 
 `--linker` selects what connects a program to its launcher:
 
-- `auto`, the default, uses [mold](https://github.com/rui314/mold) if `ld.mold`
-  is on `PATH` and `cc` can run it, and otherwise the system linker. Without a
-  runtime package it means `builtin`.
-- `mold` requires mold. If `cc` cannot run it, the build fails and writes
-  nothing.
-- `system` uses the linker that `cc` uses by default.
-- `builtin` runs no other program. The compiler finishes a
+- `builtin`, the default, runs no other program. The compiler finishes a
   [launcher image](native-runtime-package.md#launcher-images) itself, so a host
   needs no C compiler, linker, startup files or link libraries.
+- `mold` requires [mold](https://github.com/rui314/mold). If `cc` cannot run it, the build fails and writes
+  nothing.
+- `system` uses the linker that `cc` uses by default.
+- `auto` uses mold if `ld.mold` is on `PATH` and `cc` can run it, and otherwise
+  the system linker. Without a runtime package it means `builtin`.
 
 With `builtin`:
 

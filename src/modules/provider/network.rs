@@ -5,7 +5,6 @@ use crate::modules::{
     network_state::{NetworkGrant, NetworkState},
 };
 use crate::task::Path;
-use std::time::Instant;
 
 impl EffectBindings<'_> {
     /// Attempt an operation, `again` if its last attempt had to wait. Return
@@ -20,11 +19,10 @@ impl EffectBindings<'_> {
     ) -> Result<Result<T, SocketWait>, ProviderError> {
         let allowed = self.task_allows(capability);
         let deadline = if let Some(deadline) = task_deadline.filter(|_| allowed) {
-            let host = Instant::now();
             // The enclosing deadline already authorized the clock. This
             // internal check does not hand clock authority to the child.
             let now = self.provider.monotonic_now()?;
-            let mut refreshed = SocketDeadline::new(deadline.logical.clone(), &now, host)?;
+            let mut refreshed = SocketDeadline::new(deadline.logical.clone(), &now)?;
             refreshed.intersect(deadline)?;
             Some(refreshed.host)
         } else {
@@ -102,5 +100,25 @@ impl EffectBindings<'_> {
 
     pub(crate) fn close_scope_sockets(&mut self, scope: u64) {
         self.sockets.close_scope(scope);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SocketDeadline;
+    use crate::modules::{Duration, Timestamp, VirtualClock};
+    use std::{thread, time};
+
+    /// If the thread is paused after it has read the clock of the program, the
+    /// socket must not give up before the deadline.
+    #[test]
+    fn a_pause_between_the_clocks_does_not_shorten_a_deadline() {
+        let clock = VirtualClock::new(Timestamp::from_unix_nanos(0));
+        let now = clock.monotonic_now();
+        let read = time::Instant::now();
+        let deadline = now.checked_add(Duration::from_nanos(50_000_000)).unwrap();
+        thread::sleep(time::Duration::from_millis(20));
+        let socket = SocketDeadline::new(deadline, &now).unwrap();
+        assert!(socket.host >= read + time::Duration::from_millis(50));
     }
 }

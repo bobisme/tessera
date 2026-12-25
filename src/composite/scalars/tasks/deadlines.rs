@@ -4,7 +4,7 @@ use crate::modules::{ChannelOp, EffectBindings, Instant, ProviderError, SocketDe
 use crate::observe::coverage::ScalarEvent;
 use crate::task::Ticket;
 use crate::{ExecutionFailure, FailureClass};
-use std::{cmp::Ordering, time};
+use std::cmp::Ordering;
 
 impl ChannelOp {
     pub(super) fn deadline_kind(self, input: &Kind, deadline: &Kind) -> Result<Kind, String> {
@@ -54,7 +54,6 @@ pub(super) fn sample(
     provider
         .require_task_timer()
         .map_err(|error| timer_error(step, error))?;
-    let host_sample = (!provider.schedules_tasks()).then(time::Instant::now);
     let now = provider
         .monotonic_now()
         .map_err(|error| timer_error(step, error))?;
@@ -69,8 +68,8 @@ pub(super) fn sample(
     } else {
         Ordering::Greater
     };
-    let io_deadline = host_sample
-        .map(|sample| SocketDeadline::new(deadline.clone(), &now, sample))
+    let io_deadline = (!provider.schedules_tasks())
+        .then(|| SocketDeadline::new(deadline.clone(), &now))
         .transpose()
         .map_err(|error| resources::at(step, step.op.name(), error))?;
     Ok((ordering, io_deadline))

@@ -276,6 +276,22 @@ pub fn verified_tool(root: &Path, expected: &Requirement, name: &str) -> Result<
     Ok(root.join(&object.file))
 }
 
+/// Check that this file is the program with this SHA-256, and executable.
+#[allow(dead_code)] // Package writers include this module but run nothing.
+pub fn check_program(path: &Path, sha256: &str) -> Result<(), String> {
+    let path = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (Some(root), Some(name)) = (
+        path.parent(),
+        path.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return Err("it has no readable name".into());
+    };
+    if tool_file(root, name)?.1 != sha256 {
+        return Err("its SHA-256 differs".into());
+    }
+    Ok(())
+}
+
 /// Read one tool that a build uses as data, and check exactly those bytes.
 #[allow(dead_code)] // Package writers include this module but link nothing.
 pub fn verified_bytes(root: &Path, expected: &Requirement, name: &str) -> Result<Vec<u8>, String> {

@@ -910,7 +910,7 @@ fn build_native(
     };
     let [_, source, flag, dest] = args else {
         return Err(
-            "usage: tessera build PROGRAM.tes -o OUTPUT [--backend rust|cranelift|llvm] [--runtime-dir DIR --runtime-requirement FILE] [--linker auto|mold|system|builtin] [--native-fusion|--native-snapshots|--native-effects|--native-tasks] [--dump-ssa FILE] [--build-timings] [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
+            "usage: tessera build PROGRAM.tes -o OUTPUT [--release | --backend rust|cranelift|llvm] [--runtime-dir DIR --runtime-requirement FILE] [--linker auto|mold|system|builtin] [--native-fusion|--native-snapshots|--native-effects|--native-tasks] [--dump-ssa FILE] [--build-timings] [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
                 .into(),
         );
     };
@@ -997,8 +997,8 @@ fn build_native(
             || grouped_training.is_some()
         {
             return Err(unsupported(format!(
-                "--backend {} requires a production CPU build without training",
-                backend.name()
+                "{} requires a production CPU build without training",
+                native_options.chosen_by(backend)
             )));
         }
         // The refusal of a platform names the program, which is not loaded yet.
