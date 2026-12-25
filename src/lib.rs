@@ -428,6 +428,8 @@ pub struct Graph {
     outputs: Vec<(String, usize)>,
     // Present for non-flat results; outputs still register every leaf use.
     output_layout: Option<products::Layout<usize>>,
+    /// Which slots are I64; see [`Graph::is_i64`]. Empty if none is.
+    i64_slots: Vec<bool>,
     record_result: bool,
     // Source names and the slots they denote: (name, one-based line of the
     // declaration, slot). A helper inlined at several calls has several.
@@ -562,10 +564,11 @@ impl Graph {
                         op => format!("{op:?} %{}", n.source),
                     }
                 };
+                let whole = if self.is_i64(id) { "I64" } else { "Int" };
                 let ty = match value {
-                    Value::Vector(xs) => format!("Int[{}]", xs.len()),
+                    Value::Vector(xs) => format!("{whole}[{}]", xs.len()),
                     Value::Counts(cs) => format!("OrderedCounts[{}]", cs.len()),
-                    Value::Int(_) => "Int".into(),
+                    Value::Int(_) => whole.into(),
                     Value::Real(_) => "F64".into(),
                     Value::Reals(xs) => format!("F64[{}]", xs.len()),
                     Value::Bool(_) => "Bool".into(),

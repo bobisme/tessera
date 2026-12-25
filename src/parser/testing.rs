@@ -126,6 +126,9 @@ pub(crate) fn lower_test(
         );
     }
     parser.graph.set_source_spans(source);
+    if property.is_some_and(|generators| generators.sized) {
+        parser.graph.state_i64_inputs(&Parser::PROPERTY_NUMBERS);
+    }
     Ok(Program {
         coverage_lost: parser.test.as_ref().unwrap().coverage_lost,
         graph: parser.graph,

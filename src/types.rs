@@ -89,6 +89,73 @@ pub(crate) fn signature(source: &str) -> Option<(usize, &str, &str)> {
     Some((i + 1, name.trim(), ty.trim()))
 }
 
+impl Graph {
+    /// Whether arithmetic in a slot is on I64 and so must stop beyond 64 bits.
+    /// A length is an Int, also beside I64 numbers, and always fits. Arithmetic
+    /// on lengths is on I64 where its result is used as one.
+    pub(crate) fn is_i64(&self, slot: usize) -> bool {
+        self.i64_slots.get(slot).copied().unwrap_or(false)
+    }
+
+    /// Record the slots of I64, given the declared result. No later step sees
+    /// the signature: the linker leaves out that of a `Vec Int n`.
+    pub(crate) fn state_numbers(&mut self, input: Input, result: &str) -> Result<(), String> {
+        let mut report = infer(self, input)?;
+        let slots = &report.slots;
+        let expected = products::parse_type(result)?;
+        let mut sized: Vec<_> = slots.iter().map(|s| s.number == Number::I64).collect();
+        let layout = self.result_layout();
+        layout.matches(&expected, &mut |id, ty| {
+            sized[*id] |= *ty == "I64";
+            true
+        });
+        for (at, node) in self.nodes.iter().enumerate().rev() {
+            match node.op {
+                Op::Length => sized[at + 1] = false,
+                Op::Binary(Binary::Add | Binary::Sub | Binary::Mul, rhs)
+                    if sized[at + 1] && matches!(node.ty, Ty::Int | Ty::Vector) =>
+                {
+                    for id in [node.source, rhs] {
+                        sized[id] |= slots[id].number == Number::Length;
+                    }
+                }
+                _ => {}
+            }
+        }
+        // As for single values, one number cannot be both an Int and an I64.
+        let one_type = layout.matches(&expected, &mut |id, ty| *ty != "Int" || !sized[*id]);
+        self.i64_slots = sized;
+        if !one_type {
+            report.state(self);
+            let inferred = report.result(self);
+            return Err(format!(
+                "expected {result}, inferred {inferred}; write toInt(…) around the Int"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Record the slots of I64 in a test, whose graph has no declared type:
+    /// everything computed from these inputs, except lengths.
+    pub(crate) fn state_i64_inputs(&mut self, inputs: &[usize]) {
+        let mut sized = vec![inputs.contains(&0)];
+        for (at, node) in self.nodes.iter().enumerate() {
+            let from = match &node.op {
+                Op::Length => false,
+                Op::Test(op) => match op.as_ref() {
+                    testing::Node::Vector(slots) => slots.iter().any(|&slot| sized[slot]),
+                    _ => false,
+                },
+                Op::Binary(_, rhs) => sized[node.source] || sized[*rhs],
+                _ => sized[node.source],
+            };
+            let whole = matches!(node.ty, Ty::Vector | Ty::Int | Ty::Counts);
+            sized.push(whole && from || inputs.contains(&(at + 1)));
+        }
+        self.i64_slots = sized;
+    }
+}
+
 /// Whether the input of a program is a Vec I64.
 pub fn sized_vector(source: &str) -> bool {
     parse(source).is_ok_and(|(_, input)| input.sized)
@@ -150,6 +217,9 @@ pub(crate) fn parse_calls(
     let report = infer(&graph, input)?;
     report
         .check(&graph, result.trim())
+        .map_err(|e| format!("line {line}: {e}"))?;
+    graph
+        .state_numbers(input, result.trim())
         .map_err(|e| format!("line {line}: {e}"))?;
     Ok((graph, input))
 }
@@ -246,6 +316,14 @@ struct Report {
     checks: Vec<String>,
 }
 impl Report {
+    fn state(&mut self, g: &Graph) {
+        for (id, slot) in self.slots.iter_mut().enumerate() {
+            if g.is_i64(id) {
+                slot.number = Number::I64;
+            }
+        }
+    }
+
     fn result(&self, g: &Graph) -> String {
         g.result_layout().label(&|id| self.slots[*id].label())
     }
@@ -406,7 +484,7 @@ fn infer(g: &Graph, input: Input) -> Result<Report, String> {
             Op::Abs => {
                 let (lo, hi) = range.unwrap_or((i64::MIN, i64::MAX));
                 if lo == i64::MIN {
-                    require(format!("%{a} excludes Int.min"))
+                    require(format!("%{a} excludes {}.min", x.whole()))
                 }
                 range = Some((0, lo.saturating_abs().max(hi.saturating_abs())));
             }
@@ -529,6 +607,13 @@ fn infer(g: &Graph, input: Input) -> Result<Report, String> {
     Ok(Report { slots, checks })
 }
 
+/// The report to print, where arithmetic on lengths has the type of its use.
+fn stated(g: &Graph, input: Input) -> Result<Report, String> {
+    let mut report = infer(g, input)?;
+    report.state(g);
+    Ok(report)
+}
+
 /// Specialization reads exactly the facts exposed by `type`. If the
 /// unannotated graph has an impossible shape, leave it to checked execution.
 pub(crate) fn domain(g: &Graph, input: Input) -> Option<(usize, i128, i128, String)> {
@@ -575,7 +660,7 @@ pub(crate) fn bindings_of(
             } else {
                 (crate::parse(source)?, Input::default())
             };
-            let report = infer(&g, input)?;
+            let report = stated(&g, input)?;
             let labels = report
                 .slots
                 .iter()
@@ -791,7 +876,7 @@ fn vector_type_report(source: &str) -> Result<(String, Report), String> {
     } else {
         (crate::parse(source)?, Input::default())
     };
-    let report = infer(&g, input)?;
+    let report = stated(&g, input)?;
     let signature = format!(
         "Vec {} {} → {}",
         input.element(),
@@ -810,8 +895,8 @@ pub(crate) fn interface_type(source: &str) -> Result<(String, BTreeSet<String>),
         .iter()
         .filter_map(|line| {
             let (_, check) = line.split_once(": ")?;
-            if check == "%0 excludes Int.min" {
-                return Some("input excludes Int.min".into());
+            if let Some(least) = check.strip_prefix("%0 excludes ") {
+                return Some(format!("input excludes {least}"));
             }
             let (op, value) = check.strip_prefix("n ")?.split_once(' ')?;
             if !matches!(op, ">" | "≥" | "=") {

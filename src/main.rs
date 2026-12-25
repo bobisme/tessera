@@ -44,7 +44,7 @@ fn read_source(path: &str) -> Result<String, String> {
 
 fn load(path: &str) -> Result<tessera::Graph, String> {
     let linked = program_source(path, None, None, false).map_err(|e| e.to_string())?;
-    tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))
+    linked.graph().map_err(|e| linked.diagnostic(e))
 }
 
 /// What `check` runs on each program: its label, graph, whether it is the
@@ -2345,7 +2345,7 @@ fn execute_source(
     }
     let timing = (args[0] == "plan" && args.get(2).is_some_and(|flag| flag == "--costs"))
         .then(std::time::Instant::now);
-    let graph = tessera::parse(source).map_err(&diagnostic)?;
+    let graph = linked.graph().map_err(&diagnostic)?;
     if let Some(start) = timing {
         return Ok(
             serde_json::to_string_pretty(&graph.explain_costs(start.elapsed()))

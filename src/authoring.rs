@@ -76,7 +76,9 @@ impl RevisionView {
             project.link_entry(None, false)?
         };
         let graph = crate::parse_graph(&linked.source, None, Some(Default::default()))
-            .map_err(|error| linked.diagnostic(error.into()))?;
+            .map_err(String::from)
+            .and_then(|graph| linked.state_numbers(graph))
+            .map_err(|error| linked.diagnostic(error))?;
         let dictionary = Dictionary::for_linked_revision(&graph, source, entry, &linked)?;
         let holes = graph
             .nodes

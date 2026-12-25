@@ -120,7 +120,7 @@ impl PublicSource {
                     BTreeMap::from([(path, self.source.clone())]),
                 )?;
                 let linked = project.link_entry(Some("main"), false)?;
-                let graph = crate::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+                let graph = linked.graph().map_err(|e| linked.diagnostic(e))?;
                 Ok(CaseGraph {
                     graph,
                     linked: Some(linked),

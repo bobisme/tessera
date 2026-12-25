@@ -308,6 +308,17 @@ impl Program {
         })
     }
 
+    /// Complete the types of a program whose source lacks its signature.
+    pub(crate) fn state_numbers(
+        &mut self,
+        state: impl FnOnce(Graph) -> Result<Graph, String>,
+    ) -> Result<(), String> {
+        if self.arrays.is_none() && self.scalars.is_none() {
+            self.graph = state(std::mem::take(&mut self.graph))?;
+        }
+        Ok(())
+    }
+
     /// Whether evaluation must check top-level contract clauses.
     pub(crate) fn has_contracts(&self) -> bool {
         !self.graph.contracts.is_empty()

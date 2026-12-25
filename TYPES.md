@@ -220,6 +220,10 @@ in their signature, such as `std.time.seconds`, need `toInt(x)`. `range`, `modul
 `remainder`, `gcd` and `powerInt` take either type and return the same one. An
 index can have either type. `I64` has no form with bounds. CUDA programs do not accept `I64`.
 
+Arithmetic on lengths alone, such as `length(xs) × length(xs)`, is an `I64` where
+its result is used as one, and an `Int` elsewhere. One such number cannot be a
+result of both types; write `toInt(…)` around the `Int`.
+
 ### U8
 
 `U8` is a whole number from 0 to 255. The items of `Bytes` are `U8`. Its

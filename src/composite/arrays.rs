@@ -1456,7 +1456,7 @@ impl Plan {
                         .map_or("input", Step::operation);
                     json!({
                         "expression":expression,
-                        "type":format!("{}{:?}", T::NAME, slot.shape),
+                        "type":format!("{}{:?}", self.inputs[0].element(), slot.shape),
                         "value":slot.to_string(),
                     })
                 })
@@ -1526,7 +1526,8 @@ impl Plan {
             ];
         let mut out = String::new();
         if trace {
-            writeln!(out, "%0 : {}{:?} = {}", T::NAME, slots[0].shape, slots[0]).unwrap()
+            let element = self.inputs[0].element();
+            writeln!(out, "%0 : {element}{:?} = {}", slots[0].shape, slots[0]).unwrap()
         }
         self.execute_steps(
             &mut slots,
@@ -1633,7 +1634,7 @@ impl Plan {
                         out,
                         "%{} : {}{:?} = {mapped}",
                         slots.len(),
-                        T::NAME,
+                        self.inputs[0].element(),
                         mapped.shape
                     )
                     .unwrap();
@@ -1694,7 +1695,8 @@ impl Plan {
                 result.map_err(|e| step.failure(e))
             })?;
             if let Some(out) = trace.as_deref_mut() {
-                writeln!(out, "%{} : {}{:?} = {v}", slots.len(), T::NAME, v.shape).unwrap()
+                let element = self.inputs[0].element();
+                writeln!(out, "%{} : {element}{:?} = {v}", slots.len(), v.shape).unwrap()
             }
             slots.push(v);
             index += 1;

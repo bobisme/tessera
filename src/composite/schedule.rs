@@ -134,12 +134,15 @@ impl Schedule {
             .unwrap();
         }
         for (i, node) in g.nodes.iter().enumerate() {
+            let ty = match node.ty {
+                Ty::Int if g.is_i64(i + 1) => "I64".into(),
+                ty => format!("{ty:?}"),
+            };
             writeln!(
                 out,
-                "%{} = {} : {:?}  {:?}",
+                "%{} = {} : {ty}  {:?}",
                 i + 1,
                 node.pipeline(),
-                node.ty,
                 self.routes[i]
             )
             .unwrap();

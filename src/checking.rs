@@ -401,7 +401,8 @@ impl Checking<'_> {
                 .checked(&linked, Checked::Composite(&program));
             return Ok(());
         }
-        let graph = tessera::parse(&linked.source)
+        let graph = linked
+            .graph()
             .map_err(|e| format!("{label}: {}", linked.diagnostic(e)))?;
         self.call_sites.checked(&linked, Checked::Vector(&graph));
         if self.quiet {

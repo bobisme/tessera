@@ -83,6 +83,9 @@ impl LinkedOrigin {
 pub struct Linked {
     helpers: BTreeMap<String, LinkedDefinition>,
     pub source: String,
+    /// The declared result of a `Vec Int n` entry that mentions I64, which only
+    /// lengths can give there. `source` has no signature for such an entry.
+    i64_result: Option<String>,
     pub(super) origins: Vec<LinkedOrigin>,
     standalone: Option<PathBuf>,
     pub(crate) entry_name: Option<String>,
@@ -491,6 +494,7 @@ impl Linked {
             evaluator: Evaluator::of(&source),
             local_types: vec![],
             source,
+            i64_result: None,
             origins: vec![],
             standalone: Some(file.into()),
             entry_name: None,
@@ -622,6 +626,20 @@ impl Linked {
         self.program_with_origins()
     }
 
+    /// The graph of an entry on one integer vector.
+    pub fn graph(&self) -> Result<crate::Graph, String> {
+        let graph = crate::parse(&self.source)?;
+        self.state_numbers(graph)
+    }
+
+    /// Tell a graph parsed from `source` what its signature says about I64.
+    pub(crate) fn state_numbers(&self, mut graph: crate::Graph) -> Result<crate::Graph, String> {
+        if let Some(result) = &self.i64_result {
+            graph.state_numbers(crate::types::Input::default(), result)?;
+        }
+        Ok(graph)
+    }
+
     /// The program of an entry without host calls or with only row origins.
     pub(crate) fn program_with_origins(
         &self,
@@ -635,7 +653,13 @@ impl Linked {
                     .unwrap_or(&LinkedTypes::default()),
                 scalars::FoldBudget::default(),
             ),
-            evaluator => crate::composite::Program::parse_routed(&self.source, evaluator),
+            evaluator => {
+                let mut program = crate::composite::Program::parse_routed(&self.source, evaluator)?;
+                if self.i64_result.is_some() {
+                    program.state_numbers(|graph| self.state_numbers(graph))?;
+                }
+                Ok(program)
+            }
         }
     }
 
@@ -1010,7 +1034,7 @@ impl Project {
         let graph = main.claims_header().and_then(|header| {
             let declaration = declared(&header)?;
             let linked = self.link_definition(entry, main)?;
-            let graph = crate::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+            let graph = linked.graph().map_err(|e| linked.diagnostic(e))?;
             Ok((graph, declaration))
         });
         match graph {
@@ -1072,7 +1096,7 @@ impl Project {
             .definition(target)
             .ok_or("missing learning definition")?;
         let linked = self.link_definition(&target.module, def)?;
-        let graph = crate::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+        let graph = linked.graph().map_err(|e| linked.diagnostic(e))?;
         graph
             .validate_promises(false)
             .map_err(|e| format!("{}:{}: {e}", target.module.display(), def.name.text))?;
@@ -1906,6 +1930,13 @@ impl Project {
                 .collect(),
             standalone: None,
             source: String::new(),
+            i64_result: if vector {
+                main.vector_signature()?
+                    .map(|(_, result)| result)
+                    .filter(|result| result.contains("I64"))
+            } else {
+                None
+            },
             origins: vec![],
             entry_name,
             completion_sites: BTreeMap::new(),
@@ -2117,6 +2148,9 @@ impl Project {
                 )
             };
             main.validate_candidate(&graph)
+                .map_err(|e| format!("{}:{}: {e}", entry.display(), main.name.line + 1))?;
+            let graph = out
+                .state_numbers(graph)
                 .map_err(|e| format!("{}:{}: {e}", entry.display(), main.name.line + 1))?;
             let mut inputs = BTreeMap::new();
             for t in typed_helpers {

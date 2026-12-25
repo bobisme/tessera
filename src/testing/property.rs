@@ -18,6 +18,8 @@ pub(crate) struct Generators<'a> {
     pub vector: &'a str,
     pub length: &'a str,
     pub index: &'a str,
+    /// Whether the numbers are I64 instead of Int.
+    pub sized: bool,
     dependent_index: bool,
 }
 
@@ -60,6 +62,7 @@ impl<'a> Generators<'a> {
             vector,
             length,
             index: name,
+            sized: *element == "I64",
             dependent_index,
         })
     }
@@ -457,4 +460,29 @@ fn toward_zero(value: i64) -> impl Iterator<Item = i64> {
                 && (index != 2 || x != 0 && x != value.signum()))
             .then_some(x)
         })
+}
+
+/// The graph of a test has no signature, so the generators give the type.
+#[test]
+fn an_i64_property_marks_what_it_computes() {
+    let source = "tesTest ←\n  assert sum(xs) + k = length(xs)\n  assert xs → sort = [k]\n";
+    for sized in [false, true] {
+        let generators = Generators {
+            vector: "xs",
+            length: "n",
+            index: "k",
+            sized,
+            dependent_index: false,
+        };
+        let program =
+            crate::parser::lower_test(source, &Default::default(), Some(&generators), false)
+                .unwrap();
+        // The vector, its length, k, the sum, its sum with k, the length, the
+        // sorted vector and the list of k.
+        let found: Vec<_> = (0..=program.graph.nodes.len())
+            .map(|slot| program.graph.is_i64(slot))
+            .collect();
+        let expected = [true, false, true, true, true, false, true, true];
+        assert_eq!(found, expected.map(|i64| i64 && sized));
+    }
 }

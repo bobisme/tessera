@@ -12,6 +12,9 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// The slots of the vector and the index, as [`Self::property_inputs`] orders them.
+    pub(super) const PROPERTY_NUMBERS: [usize; 2] = [0, 2];
+
     pub(super) fn property_requirement(&mut self, steps: &mut Vec<Step>) -> Result<(), String> {
         let (_, line) = self.current();
         self.pos += 1;
