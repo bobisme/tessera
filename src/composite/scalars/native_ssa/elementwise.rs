@@ -10,13 +10,18 @@ use std::{borrow::Cow, cell::OnceCell};
 
 #[derive(Clone, Copy)]
 pub(super) enum Operand {
-    Items(usize, Cell),
-    /// One value for every item. An exact Int may stand for an F64, and a length
-    /// for an F32.
-    Scalar {
-        slot: usize,
-        promote: bool,
-    },
+    Items(usize, Cell, Convert),
+    /// One value for every item.
+    Scalar(usize, Convert),
+}
+
+/// Whether an operand is an Int that the operation converts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Convert {
+    No,
+    Exact,
+    /// It may lose precision, which the step reports once.
+    Inexact,
 }
 
 /// The lengths of a plan, computed when the first step asks for them.
@@ -92,24 +97,24 @@ pub(super) fn operation(
     };
     let operand = |slot: usize| {
         let kind = &plan.slots[slot];
-        if let Some(cell) = scalar_type(kind) {
-            let promote = cell == Type::I64 && ty != Type::I64;
-            if cell != ty && !(promote && (ty == Type::F32 || plan.exact_real_promotion(slot))) {
-                return Err(convert(plan, [step.src, rhs]));
-            }
-            return Ok(Operand::Scalar { slot, promote });
-        }
-        if scalar_type(kind.cell()) != Some(ty) {
-            return Err(convert(plan, [step.src, rhs]));
+        let convert = match scalar_type(kind.cell()) {
+            Some(cell) if cell == ty => Convert::No,
+            // The checker lets only a length stand for an F32.
+            Some(Type::I64) if ty == Type::F32 || plan.exact_real_promotion(slot) => Convert::Exact,
+            Some(Type::I64) => Convert::Inexact,
+            _ => return Err("elementwise arithmetic needs numbers"),
+        };
+        if scalar_type(kind).is_some() {
+            return Ok(Operand::Scalar(slot, convert));
         }
         let cell = layouts
             .cell(kind)
             .ok_or("elementwise arithmetic needs sequences or rank-one arrays")?;
-        Ok(Operand::Items(slot, cell))
+        Ok(Operand::Items(slot, cell, convert))
     };
     let operands = [operand(step.src)?, operand(rhs)?];
     let mut compare = None;
-    if let [Operand::Items(a, _), Operand::Items(b, _)] = operands
+    if let [Operand::Items(a, ..), Operand::Items(b, ..)] = operands
         && a != b
     {
         match [a, b].map(|slot| &plan.slots[slot]) {
@@ -176,28 +181,6 @@ pub(super) fn operation(
         allocate: sequence::declare(sequence::Helper::Allocate, module, contracts)
             .map_err(|_| "the span allocator was refused")?,
     }))
-}
-
-/// Say how to write each operand that is not converted. Only an Int that is
-/// always exact is, so that no conversion needs a warning.
-fn convert(plan: &Plan, operands: [usize; 2]) -> Cow<'static, str> {
-    let sides = operands.into_iter().zip(["left", "right"]);
-    let repairs: Vec<_> = sides
-        .filter(|&(slot, _)| plan.slots[slot].cell().whole() && !plan.exact_real_promotion(slot))
-        .map(|(slot, side)| {
-            let repair = match plan.slots[slot] {
-                Kind::Seq(_) => "map(toF64, xs)",
-                Kind::Dense(..) => "stack(map(toF64, xs))",
-                _ => "toF64(x)",
-            };
-            format!("`{repair}` on the {side}")
-        })
-        .collect();
-    format!(
-        "elementwise arithmetic converts an Int to F64 only if it is one number that is known to be at most 2^53 in size; write {}",
-        repairs.join(" and ")
-    )
-    .into()
 }
 
 /// `run` has no such failure, so the message must not look like one of the

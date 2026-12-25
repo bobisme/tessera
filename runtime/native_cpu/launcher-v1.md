@@ -361,6 +361,11 @@ owner of the digest as 64 lowercase hexadecimal digits. It compiles the source
 of the interpreter's `sha256Hex` and the same version of the `sha2` crate, which
 uses the SHA instructions of a processor that has them.
 
+The `timestamp-text` feature adds `nc_timestamp_text_v1`, which returns an
+independent owner of the text of a timestamp in a fixed zone, or the number of
+the reason why there is none. It compiles `src/modules/timestamp_text.rs`, which
+the interpreter's `formatTimestamp` uses too.
+
 The `random-keys` feature adds RandomKey on either side of an entry,
 `nc_random_derive_int_v1`, `nc_random_derive_text_v1` and `nc_random_int_v1`. A
 key is one owner of bytes with a single encoding, which `random_keys.rs`

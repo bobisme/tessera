@@ -16,6 +16,7 @@ use super::{
     aggregate::{Case, Shape},
     extents,
 };
+use crate::modules::HostOp;
 use std::{collections::BTreeMap, ops::Range};
 
 /// A moment of one evaluation. Every read has its own time.
@@ -405,6 +406,7 @@ fn views(plan: &Plan, index: usize, slot: usize) -> bool {
         ),
         ScalarOp::Unary(_)
         | ScalarOp::Binary(..)
+        | ScalarOp::Host(HostOp::Time(_), _)
         | ScalarOp::Map { .. }
         | ScalarOp::Origin(origins::Op::ZipAligned(_) | origins::Op::Join(..)) => true,
         ScalarOp::TryFold { seed, .. } => *seed != slot,

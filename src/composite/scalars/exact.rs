@@ -19,12 +19,14 @@ pub(super) fn converts_exactly(slot: usize, steps: &[Step], slots: &[Kind]) -> b
     range(slot, steps, slots, DEPTH).is_some_and(|(low, high)| low >= -EXACT && high <= EXACT)
 }
 
-/// Bounds of an Int that hold in every run, if the type or the step gives any.
+/// Bounds of an Int, or of every item of a collection, that hold in every run,
+/// if the type or the step gives any.
 fn range(slot: usize, steps: &[Step], slots: &[Kind], depth: usize) -> Option<Range> {
-    let declared = match slots[slot] {
+    let kind = slots[slot].cell();
+    let declared = match *kind {
         Kind::Int(declared) => declared,
         Kind::I64 => None,
-        Kind::U8 => slots[slot].interval(),
+        Kind::U8 => kind.interval(),
         _ => return None,
     };
     declared.or_else(|| {

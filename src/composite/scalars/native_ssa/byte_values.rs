@@ -1,10 +1,11 @@
 //! Admit operations between String and Bytes, and the elements and slices of
-//! both, and random keys, which are stored as Bytes. A String counts characters
+//! both, random keys, which are stored as Bytes, and the text of a time. A String counts characters
 //! and Bytes counts bytes.
 use super::{sequence, *};
 use crate::{
     FailureClass,
     composite::scalars::{ByteOp, JsonOp, RandomOp, TextOp},
+    modules::timestamp_text::REFUSALS,
     native_ssa::{HOLE, bytes::Helper, text::Helper as TextHelper},
 };
 
@@ -44,6 +45,15 @@ pub(super) enum Operation {
         /// reports the index.
         failures: [SiteId; 3],
     },
+    /// The text of a time in a zone.
+    Timestamp {
+        callee: FunctionId,
+        zone: usize,
+        rules: usize,
+        /// The helper numbers its failures from one, in this order. The first
+        /// is an allocation that was refused.
+        failures: [SiteId; 4],
+    },
     Length,
     Index {
         callee: FunctionId,
@@ -69,13 +79,31 @@ pub(super) fn operation(
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation>, ExecutionFailure> {
+    let site = |module: &mut Module, class, message: Option<&str>| {
+        sequence::site(module, origin, class, step.op.name(), message)
+    };
+    if let ScalarOp::Host(HostOp::Time(TimeOp::FormatTimestamp), [Some(zone), Some(rules)]) =
+        step.op
+    {
+        let [first, second, third] = REFUSALS.map(|why| (FailureClass::Precondition, why));
+        let refused = (FailureClass::HostAbort, sequence::REFUSED);
+        let mut failures = Vec::new();
+        for (class, message) in [refused, first, second, third] {
+            failures.push(site(module, class, Some(message))?);
+        }
+        return Ok(Some(Operation::Timestamp {
+            callee: Helper::TimestampText
+                .declare(module, contracts)
+                .map_err(invalid_ssa)?,
+            zone,
+            rules,
+            failures: failures.try_into().expect("one for each reason"),
+        }));
+    }
     let ScalarOp::Text(op, args) = step.op else {
         return Ok(None);
     };
     let input = &plan.slots[step.src];
-    let site = |module: &mut Module, class, message: Option<&str>| {
-        sequence::site(module, origin, class, step.op.name(), message)
-    };
     let mut declare = |helper: Helper, module: &mut Module| {
         helper.declare(module, contracts).map_err(invalid_ssa)
     };

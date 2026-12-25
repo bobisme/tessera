@@ -11,7 +11,10 @@
 mod packaged;
 
 use packaged::{Packaged, Program, call, each, text};
-use std::{path::Path, process::Command};
+use std::{
+    path::Path,
+    process::{Command, Output},
+};
 
 fn vector(ty: &str, body: &str) -> String {
     format!("main(x) : Vec {ty} n → Vec {ty} n ← {body}\n")
@@ -75,25 +78,110 @@ fn constants_are_exact() {
     });
 }
 
-/// Arrays would build these and give a wrong result.
+/// Items, and one number that can be above 2^53, are converted like constants,
+/// and the first that may lose precision is reported.
 #[test]
-fn native_refuses_what_it_would_get_wrong() {
+fn other_ints_are_converted_with_one_warning() {
+    const BIG: i64 = (1 << 53) + 1;
     let packaged = Packaged::new();
     let length = "x * (length(x) * 9007199254740993 - 18014398509481985)";
-    let program = |name, body: &str| Program {
-        stock: false,
-        ..packaged.program(name, &vector("F64", body))
-    };
-    let why = "converts an Int to F64 only if it is one number that is known to be at most 2^53 in size; write `toF64(x)` on the right";
-    let input = ("", "[[1.5,2]]");
-    packaged.refuses(&program("length", length), input, ("multiply", why));
-    // What the message asks for, and an overflow, on both backends.
-    let converted = length.replace("(length(x) *", "toF64(length(x) *");
-    let found = packaged.compare(&program("converted", &converted), &[input]);
-    assert_eq!(text(&found[0].stdout).trim(), "⟨result: [1.5, 2]⟩");
-    let overflow = "x * toF64(9223372036854775807 + 1)";
-    let found = packaged.compare(&program("overflow", overflow), &[input]);
-    assert!(text(&found[0].stderr).contains("integer overflow"));
+    let large = length.replace(" - 18014398509481985", "");
+    let operations = "main(ns, xs, n, x) : Seq Int × Seq F64 × Int × F64 → (Seq F64, Seq F64, Seq F64, Seq F64) ←
+  (ns - x, x * ns, xs + n, n ÷ xs)
+";
+    let pairs =
+        "main(a, b, c, xs) : Seq Int × Seq Int × Vec Int _ × Seq F64 → (Seq F64, Seq F64, F64) ←
+  (a ÷ b, xs - a, sum(c * 0.5))
+";
+    let loops = "use std.stats as stats
+use std.io (printOrFail as print)
+main(all) : Seq (Seq Int) → Seq F64 ←
+  _ ← print(\"first\")
+  map(xs ↦ stats.stddev(xs) + sum(xs - 0.5), all)
+";
+    let cases = [
+        (
+            "length",
+            vector("F64", length),
+            vec!["[[1.5,2]]".into(), "[[0,1,2]]".into()],
+            1,
+        ),
+        (
+            "large",
+            vector("F64", &large),
+            vec!["[[]]".into(), "[[1.5,2]]".into()],
+            1,
+        ),
+        (
+            "overflow",
+            vector(
+                "F64",
+                &large.replace("9007199254740993", "9223372036854775807"),
+            ),
+            vec!["[[]]".into(), "[[1]]".into(), "[[1,2]]".into()],
+            1,
+        ),
+        (
+            "operations",
+            operations.into(),
+            vec![
+                "[[9007199254740992,-9007199254740992],[1.5,2],9007199254740992,0.5]".into(),
+                format!("[[1,{BIG},-{BIG}],[1.5,2],{BIG},0.5]"),
+                format!("[[],[],{BIG},0.5]"),
+                format!("[[{BIG}],[0.0],1,0.5]"),
+                format!("[[{BIG}],[1e308],{BIG},1e308]"),
+                "[[1],[2],3,0.0]".into(),
+            ],
+            4,
+        ),
+        (
+            "pairs",
+            pairs.into(),
+            vec![
+                "[[1,2],[4,5],[7],[0.5,1]]".into(),
+                format!("[[{BIG},1],[1,-{BIG}],[2,{BIG}],[1,2]]"),
+                format!("[[1,{BIG}],[-{BIG},{BIG}],[],[1,2]]"),
+                format!("[[{BIG}],[0],[1],[1]]"),
+                "[[1,2],[1],[1],[1,2]]".into(),
+                "[[9223372036854775807],[-9223372036854775808],[1],[1]]".into(),
+            ],
+            3,
+        ),
+        (
+            "loops",
+            loops.into(),
+            vec![
+                "[[[1,2,5],[3]]]".into(),
+                format!("[[[1,2],[{BIG},{BIG}],[-{BIG}]]]"),
+                "[[[1],[]]]".into(),
+            ],
+            9,
+        ),
+    ];
+    each(&cases, |(name, source, inputs, most)| {
+        let effects = *name == "loops";
+        let program = Program {
+            effects,
+            // Stock names no file in a warning, and another line.
+            stock: false,
+            ..packaged.program(name, source)
+        };
+        let inputs: Vec<_> = inputs
+            .iter()
+            .map(|input: &String| ("", input.as_str()))
+            .collect();
+        let warnings = |output: &Output| text(&output.stderr).matches("may lose precision").count();
+        let found: Vec<_> = packaged
+            .compare(&program, &inputs)
+            .iter()
+            .map(warnings)
+            .collect();
+        assert_eq!(found[0], 0, "{name}: {found:?}");
+        assert!(
+            found.iter().any(|&count| 0 < count && count <= *most),
+            "{name}: {found:?}"
+        );
+    });
 }
 
 /// No evaluator can run these, so every command refuses them.
@@ -156,6 +244,11 @@ fn a_helper_follows_the_same_rule() {
         assert!(!found.status.success(), "{name}");
         let message = text(&found.stderr);
         assert!(message.contains("integer overflow"), "{name}: {message}");
-        assert!(!packaged.build(&program, "cranelift").0.status.success());
+        // No command accepts the F32 program. The other fails when it runs.
+        if ty == "F32" {
+            assert!(!packaged.build(&program, "cranelift").0.status.success());
+        } else {
+            packaged.compare(&program, &[("", "[[1.5,2],\"s\"]")]);
+        }
     }
 }

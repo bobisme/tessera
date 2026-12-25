@@ -53,6 +53,7 @@ pub const PACK_FEATURE: &str = crate::native_ssa::launcher::flat::PACK_FEATURE;
 pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
 pub const FIND_FEATURE: &str = crate::native_ssa::launcher::flat::FIND_FEATURE;
 pub const SHA256_FEATURE: &str = crate::native_ssa::launcher::flat::SHA256_FEATURE;
+pub const TIMESTAMP_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TIMESTAMP_TEXT_FEATURE;
 pub const RANDOM_FEATURE: &str = crate::native_ssa::launcher::flat::RANDOM_FEATURE;
 pub const SHOW_FEATURE: &str = crate::native_ssa::launcher::flat::SHOW_FEATURE;
 pub const MATCH_FEATURE: &str = crate::native_ssa::launcher::flat::MATCH_FEATURE;
@@ -332,6 +333,11 @@ fn build_entry(
                 crate::native_ssa::bytes::uses_sha256(module),
                 SHA256_FEATURE,
                 "SHA-256 digests",
+            ),
+            (
+                crate::native_ssa::bytes::uses_timestamp_text(module),
+                TIMESTAMP_TEXT_FEATURE,
+                "the text of a Timestamp",
             ),
             (
                 launcher.uses_keys() || crate::native_ssa::bytes::uses_random(module),

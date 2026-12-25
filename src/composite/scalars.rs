@@ -6065,6 +6065,8 @@ Ok(started.elapsed().as_nanos() as u64)
                 if host_types { include_str!("../modules/wall_clock.rs") } else { "" },
                 if host_types { "\n}\nmod monotonic_clock {\n" } else { "" },
                 if host_types { include_str!("../modules/monotonic_clock.rs") } else { "" },
+                if host_types { "\n}\nmod timestamp_text {\n" } else { "" },
+                if host_types { include_str!("../modules/timestamp_text.rs") } else { "" },
                 if host_types { "\n}\nmod clock {\n" } else { "" },
                 if host_types { include_str!("../modules/time.rs") } else { "" },
                 if host_types {

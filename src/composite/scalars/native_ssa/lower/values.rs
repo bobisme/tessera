@@ -293,7 +293,10 @@ impl<'a> Lowering<'a> {
                 self.bad_segment_offset(builder, block, index, spec, metadata)
             }
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
-            &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
+            &Operation::Elementwise(spec) => {
+                let warn = self.steps[index].warn.as_ref();
+                self.elementwise(builder, block, spec, warn, metadata)
+            }
             Operation::Order(spec) => self.order(builder, block, source, spec, metadata),
             Operation::Mask(spec) => self.mask(builder, block, spec, metadata),
             Operation::Codec(op) => self.codec(builder, block, index, op, metadata),

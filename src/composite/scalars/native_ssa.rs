@@ -153,9 +153,11 @@ struct Prepared<'a> {
     checks: Vec<extents::Check>,
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
-    /// Reports an Int that may lose precision as an F64, and where it is.
-    warn: Option<(FunctionId, std::sync::Arc<str>)>,
+    warn: Option<Warn>,
 }
+
+/// Reports an Int that may lose precision as an F64, and where it is.
+type Warn = (FunctionId, std::sync::Arc<str>);
 
 #[derive(Clone, Copy)]
 // Select a single entry ABI. Only general values combine with a provider
@@ -749,6 +751,13 @@ impl Plan {
                         ));
                     }
                 }
+                if with_values && !joined.unused.contains(&index) && self.may_warn(index, step) {
+                    let helper = rows::Helper::WarnInexact;
+                    let helper = rows::declare(helper, &mut module, &mut contracts)?;
+                    let place = format!("line {}: ", step.line);
+                    let place = linked.map_or(place.clone(), |map| map.diagnostic(place));
+                    warn = Some((helper, place.into()));
+                }
                 let op = if joined.unused.contains(&index) {
                     Operation::Text(text::Operation::Elided)
                 } else if let Some(op) = rows_op {
@@ -855,13 +864,6 @@ impl Plan {
                         can_fail: function.signature.can_fail,
                     }
                 } else {
-                    if with_values && self.may_warn(index, step) {
-                        let helper = rows::Helper::WarnInexact;
-                        let helper = rows::declare(helper, &mut module, &mut contracts)?;
-                        let place = format!("line {}: ", step.line);
-                        let place = linked.map_or(place.clone(), |map| map.diagnostic(place));
-                        warn = Some((helper, place.into()));
-                    }
                     self.native_step(index, step, with_text, aggregates, with_rows, warn.is_some())
                         .map_err(refuse)?
                 };
@@ -1646,11 +1648,11 @@ impl Plan {
 
     /// Whether arithmetic converts an Int to F64 that may be too large.
     fn may_warn(&self, index: usize, step: &Step) -> bool {
-        matches!(step.op, ScalarOp::Binary(op, rhs)
+        matches!(step.op, ScalarOp::Binary(op, rhs) | ScalarOp::Elementwise(op, rhs)
         if comparison(op).is_none()
-            && self.slots[index + 1] == Kind::Real
+            && *self.slots[index + 1].cell() == Kind::Real
             && [step.src, rhs].into_iter().any(|slot| {
-                self.slots[slot].whole() && !self.exact_real_promotion(slot)
+                self.slots[slot].cell().whole() && !self.exact_real_promotion(slot)
             }))
     }
 

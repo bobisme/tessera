@@ -86,6 +86,13 @@ impl<'a> Lowering<'a> {
             }
             return Ok(vec![self.collection_owners[owner].1]);
         }
+        // Its items, if it is a literal, are never computed.
+        if let Operation::Vacant = op {
+            let types = self.steps[index].shape.types().into_iter();
+            return types
+                .map(|ty| one(builder, *block, super::joins::empty(ty), metadata))
+                .collect();
+        }
         // Its source is a split that was not built.
         if let Operation::Replace {
             callee,
@@ -119,7 +126,7 @@ impl<'a> Lowering<'a> {
                 }
                 self.read_row(builder, block, source, row, at, invalid, metadata)
             }
-            Operation::Literal { .. } | Operation::Replace { .. } => {
+            Operation::Literal { .. } | Operation::Vacant | Operation::Replace { .. } => {
                 unreachable!("handled above")
             }
             Operation::Build {

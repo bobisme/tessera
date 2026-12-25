@@ -112,22 +112,11 @@ const fn unicode(
     }
 }
 
-const fn spread(function: &'static str, call: &'static str) -> Refusal {
-    Refusal {
-        function,
-        entry: ("x: Seq Int", "F64", "[[1,2,4]]"),
-        call,
-        operation: "subtract",
-        message: "converts an Int to F64 only if",
-        bone: "bn-264m9",
-    }
-}
-
 const STRING: (&str, &str, &str) = ("x: String", "String", r#"["aé"]"#);
 const RUNE: (&str, &str, &str) = ("x: Rune", "Bool", r#"["a"]"#);
 
 /// When one of these builds, move it to a program above.
-const REFUSED: [Refusal; 10] = [
+const REFUSED: [Refusal; 8] = [
     unicode("text.upper", STRING, "text.upper(x)", "unicodeUpper"),
     unicode(
         "text.normalize",
@@ -151,9 +140,6 @@ const REFUSED: [Refusal; 10] = [
     unicode("text.isUpper", RUNE, "text.isUpper(x)", "unicodeIs"),
     unicode("text.isLower", RUNE, "text.isLower(x)", "unicodeIs"),
     unicode("text.isSpace", RUNE, "text.isSpace(x)", "unicodeIs"),
-    // F64 data builds, and is compared above.
-    spread("stats.variance", "stats.variance(x)"),
-    spread("stats.stddev", "stats.stddev(x)"),
 ];
 
 /// `countUtf8Words` needs a file, so `native_cli/word_counts.rs` compares it.

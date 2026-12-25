@@ -46,6 +46,9 @@ struct Layouts<'a> {
     types: &'a LinkedTypes,
     /// Arguments name their source types and check refined bounds.
     argument: bool,
+    /// Whether the program has effects. Without them no I/O error exists, and
+    /// its type has no lanes.
+    host: bool,
     /// The enclosing variants, from the innermost.
     variants: Option<&'a Enclosing<'a>>,
 }
@@ -60,6 +63,9 @@ impl Layouts<'_> {
         // The aggregate layout has already refused anything deeper.
         if depth > 32 {
             return Err(unsupported_type(kind));
+        }
+        if *kind == Kind::IoError && !self.host && !self.argument {
+            return Ok(Value::Unit);
         }
         if let Ok(leaf) = self::kind(kind)
             && leaf.is_leaf()
@@ -145,6 +151,7 @@ impl Layouts<'_> {
         let payload = Layouts {
             types: self.types,
             argument: false,
+            host: self.host,
             variants: Some(&here),
         };
         let mut cases = Vec::new();
@@ -190,11 +197,12 @@ impl Layouts<'_> {
 /// How the runtime writes the text of a value of this kind.
 pub(super) fn text_layout(
     kind: &Kind,
-    types: &LinkedTypes,
+    layouts: &super::layouts::Layouts<'_>,
 ) -> Result<Value<'static>, ExecutionFailure> {
     let layouts = Layouts {
-        types,
+        types: layouts.types(),
         argument: false,
+        host: layouts.host(),
         variants: None,
     };
     layouts.value(kind, 0)
@@ -272,10 +280,11 @@ impl Plan {
     }
 
     /// Describe the published words in rendering order.
-    fn flat_output(&self, types: &LinkedTypes) -> Result<Output<'_>, ExecutionFailure> {
+    fn flat_output(&self, types: &LinkedTypes, host: bool) -> Result<Output<'_>, ExecutionFailure> {
         let layouts = Layouts {
             types,
             argument: false,
+            host,
             variants: None,
         };
         let mut kinds = self.output_kinds.iter();
@@ -381,10 +390,12 @@ impl Plan {
         let empty = LinkedTypes::default();
         let types = linked.linked_types.as_ref().unwrap_or(&empty);
         let admission = self.launcher_admission(linked);
-        let result = self.flat_output(types)?;
+        let host = provided.is_some();
+        let result = self.flat_output(types, host)?;
         let layouts = Layouts {
             types,
             argument: true,
+            host,
             variants: None,
         };
         let mut params = self

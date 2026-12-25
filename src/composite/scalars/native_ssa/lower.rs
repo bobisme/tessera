@@ -3,19 +3,18 @@ use super::aggregate_calls::Call;
 use super::aggregate_publish;
 use super::shared::Calls;
 use super::{
-    BinaryOp, Block, Nanoseconds, Operation, Plan, Prepared, extents::Check, sequence, text,
+    BinaryOp, Block, Nanoseconds, Operation, Plan, Prepared, Warn, extents::Check, sequence, text,
     uses::Point,
 };
 use crate::native_ssa::builder::Builder;
 use crate::native_ssa::snapshot::Collectors;
 use crate::native_ssa::{
-    BlockId, Compare, Constant, Edge, Error, FunctionId, Math, Metadata, Op, SiteId, Terminator,
-    Type, ValueId, storage::cleanup::ScopeEnds,
+    BlockId, Compare, Constant, Edge, Error, Math, Metadata, Op, SiteId, Terminator, Type, ValueId,
+    storage::cleanup::ScopeEnds,
 };
 use crate::products::Layout;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::sync::Arc;
 
 mod aggregates;
 mod byte_values;
@@ -718,7 +717,8 @@ impl<'a> Lowering<'a> {
                 for (arg, promote) in args.iter_mut().zip(promote) {
                     if promote {
                         if let Some(warn) = &step.warn {
-                            warn_inexact(builder, block, warn, *arg, metadata)?;
+                            let large = inexact(builder, *block, *arg, metadata)?;
+                            report_inexact(builder, block, warn, *arg, large, metadata)?;
                         }
                         *arg = emit(builder, *block, from_int(ty, *arg))?;
                     }
@@ -925,27 +925,32 @@ fn from_int(ty: Type, value: ValueId) -> Op {
     }
 }
 
-/// Report an Int whose conversion to F64 may lose precision.
-fn warn_inexact(
+/// Whether converting an Int to F64 may lose precision.
+fn inexact(
     builder: &mut Builder<'_>,
-    block: &mut BlockId,
-    (warn, place): &(FunctionId, Arc<str>),
+    block: BlockId,
     value: ValueId,
     metadata: &Metadata,
-) -> Result<(), Error> {
+) -> Result<ValueId, Error> {
     const LIMIT: i64 = 1 << 53;
     let mut bound = |compare, bound| {
-        let bound = one(builder, *block, Op::Const(Constant::I64(bound)), metadata)?;
-        one(
-            builder,
-            *block,
-            Op::Compare(compare, value, bound),
-            metadata,
-        )
+        let bound = one(builder, block, Op::Const(Constant::I64(bound)), metadata)?;
+        one(builder, block, Op::Compare(compare, value, bound), metadata)
     };
     let below = bound(Compare::Lt, -LIMIT)?;
     let above = bound(Compare::Gt, LIMIT)?;
-    let large = one(builder, *block, Op::Select(below, below, above), metadata)?;
+    one(builder, block, Op::Select(below, below, above), metadata)
+}
+
+/// Report an Int if it is `large`.
+fn report_inexact(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    (warn, place): &Warn,
+    value: ValueId,
+    large: ValueId,
+    metadata: &Metadata,
+) -> Result<(), Error> {
     let report = builder.block(&[], Metadata::default())?;
     let next = builder.block(&[], Metadata::default())?;
     builder.terminate(

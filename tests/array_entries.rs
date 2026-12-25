@@ -11,7 +11,7 @@
 #[path = "support/packaged.rs"]
 mod packaged;
 
-use packaged::{Packaged, diagnostic, each, text};
+use packaged::{Packaged, Program, diagnostic, each, text};
 
 /// A name, a program, and per input its printed result or part of its failure.
 type Case = (
@@ -182,18 +182,20 @@ fn sequences_and_shared_extents_match() {
     ]);
 }
 
-/// A program that leaves the array evaluators must not end in a message about
-/// the inside of the compiler.
+/// A program that leaves the array evaluators, with items that are converted.
 #[test]
-fn native_refusals_say_what_to_write() {
+fn int_and_real_vectors_combine() {
     let packaged = Packaged::new();
-    let program = packaged.program(
-        "mixed",
-        "main(a, b) : Vec Int n × Vec F64 n → Bool ← sum(a + b) > 1.0\n",
-    );
-    packaged.refuses(
-        &program,
-        ("", "[[1,2],[3,4]]"),
-        ("add", "write `stack(map(toF64, xs))` on the left"),
-    );
+    let source = "main(a, b) : Vec Int n × Vec F64 n → Bool ← sum(a + b) > 1.0\n";
+    let program = packaged.program("mixed", source);
+    packaged.compare(&program, &[("", "[[1,2],[3,4]]"), ("", "[[1],[-1]]")]);
+    // `run` rounds an Int above 2^53 and warns. Stock words the warning
+    // differently.
+    let program = Program {
+        stock: false,
+        ..packaged.program("mixed-large", source)
+    };
+    let large = "[[9007199254740993,-9007199254740995],[1,2]]";
+    let found = packaged.compare(&program, &[("", large)]);
+    assert!(text(&found[0].stderr).contains("Int 9007199254740993 may lose precision"));
 }

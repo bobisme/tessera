@@ -338,6 +338,19 @@ main(s) : String → Result Bytes bytes.Error ←
         ),
     ];
     bytes::older_package(root, backend, tools, "composite-keys", &programs);
+
+    let uses = "use std.time as time\nmain(n, zone) : Int × String → ";
+    let bodies = [
+        "String ← time.formatTimestamp(time.fromUnixNanoseconds(n), zone, \"fixed-offset-v1\")\n",
+        "(Timestamp, String) ← (time.fromUnixNanoseconds(n), zone)\n",
+    ]
+    .map(|body| format!("{uses}{body}"));
+    let refused = "does not advertise the text of a Timestamp";
+    let programs = [
+        ("formatted", bodies[0].as_str(), "native-effects", refused),
+        ("returned", bodies[1].as_str(), "native-effects", ""),
+    ];
+    bytes::older_package(root, backend, tools, "timestamp-text", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

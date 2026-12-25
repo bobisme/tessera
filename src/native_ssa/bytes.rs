@@ -56,6 +56,8 @@ pub(crate) enum Helper {
     Find,
     /// The owner of the digest as hexadecimal digits.
     Sha256,
+    /// The owner of the text of a timestamp, and why there is none.
+    TimestampText,
     /// The owner of a random key with one more label.
     DeriveInt,
     DeriveText,
@@ -64,7 +66,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Copy,
         Self::Release,
         Self::Same,
@@ -81,6 +83,7 @@ impl Helper {
         Self::DecodeLossy,
         Self::Find,
         Self::Sha256,
+        Self::TimestampText,
         Self::DeriveInt,
         Self::DeriveText,
         Self::RandomInt,
@@ -190,6 +193,13 @@ impl Helper {
                 &[MADE, FLAG],
                 &[Effect::ReadMemory, Effect::Host],
             ),
+            // The time, its zone and the rules.
+            Self::TimestampText => (
+                "nc_timestamp_text_v1",
+                &[INT, TEXT, TEXT],
+                &[MADE, WORD],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
             Self::DeriveInt => (
                 "nc_random_derive_int_v1",
                 &[LOAN, INT],
@@ -260,6 +270,10 @@ pub(crate) fn uses_find(module: Verified<'_>) -> bool {
 
 pub(crate) fn uses_sha256(module: Verified<'_>) -> bool {
     uses(module, &[Helper::Sha256])
+}
+
+pub(crate) fn uses_timestamp_text(module: Verified<'_>) -> bool {
+    uses(module, &[Helper::TimestampText])
 }
 
 pub(crate) fn uses_random(module: Verified<'_>) -> bool {

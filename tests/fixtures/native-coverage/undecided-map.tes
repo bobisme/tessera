@@ -1,0 +1,3 @@
+main(names) : Seq String → (Map String Int, Int) ←
+  longest ← if length(names) > 1 then Some(mapFromEntries([(names[0], 1)])) else None()
+  (mapInsert("end", 2, getOr(longest, mapFromEntries([]))), length(getOr(None(), mapFromEntries([]))))

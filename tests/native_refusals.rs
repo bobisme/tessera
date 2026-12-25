@@ -35,16 +35,18 @@ fn refuse(packaged: &Packaged, backend: &str, source: &str, flags: &[&str]) -> S
 }
 
 /// Programs that Rust builds too, each with its line and reason.
-const RUST: &[(&str, &str, &str)] = &[
+const RUST: &[(&str, &[&str], &str, &str)] = &[
     (
         include_str!("fixtures/network/get.tes"),
+        &["--native-effects"],
         "7",
         "network operations ('get')",
     ),
     (
-        "use std.time (formatTimestamp, wallNow)\nmain() : () → String ← formatTimestamp(wallNow(), \"UTC\", \"fixed-offset-v1\")\n",
+        "\nmain(n) : Int → Transition Int Int ← if n > 0 then Continue(n) else Stop(n)\n",
+        &[],
         "2",
-        "the operation 'formatTimestamp'",
+        "the type Transition Int as input or result of main",
     ),
 ];
 
@@ -55,10 +57,10 @@ fn a_refusal_names_the_place_the_reason_and_the_command_for_rust() {
     let folder = packaged.dir.path().join("my apps");
     fs::create_dir(&folder).unwrap();
     for backend in backends() {
-        for (source, line, reason) in RUST {
+        for (source, flags, line, reason) in RUST {
             fs::write(folder.join("app.tes"), source).unwrap();
             assert_eq!(
-                refuse(&packaged, backend, "app.tes", &["--native-effects"]),
+                refuse(&packaged, backend, "app.tes", flags),
                 format!(
                     "app.tes:{line}: native builds do not support {reason}. To build with Rust instead, which needs rustc: tessera build app.tes -o app --backend rust"
                 )
@@ -85,23 +87,21 @@ fn the_command_for_rust_builds_the_same_entry(packaged: &Packaged) {
     fs::create_dir_all(folder.join("it's")).unwrap();
     fs::write(
         folder.join("it's/shown.tes"),
-        "use std.time (formatTimestamp, fromUnixNanoseconds)\n\npub shown(n) : Int → String ←\n  formatTimestamp(fromUnixNanoseconds(n), \"UTC\", \"fixed-offset-v1\")\n",
+        "double(xs) : Vec Int n → Vec Int n ← xs + xs\n\npub shown(xs) : Vec Int n → String ←\n  f\"{sum(double(xs))}\"\n",
     )
     .unwrap();
     fs::write(
         folder.join("it's/app.tes"),
-        "use shown (shown)\nother(n) : Int → Int ← n\nfirst(n) : Int → String ← shown(n)\n",
+        "use shown (shown)\nother(n) : Int → Int ← n\nfirst(xs) : Vec Int n → String ← shown(xs)\n",
     )
     .unwrap();
-    let flags = ["--native-effects", "--only", "first"];
+    let flags = ["--only", "first"];
     let message = refuse(packaged, "cranelift", "it's/app.tes", &flags);
     let (place, command) = message
         .split_once(". To build with Rust instead, which needs rustc: ")
         .unwrap();
-    assert_eq!(
-        place,
-        "it's/shown.tes:4: native builds do not support the operation 'formatTimestamp'"
-    );
+    let expected = "it's/shown.tes:4: native builds cannot call a helper that takes and returns only numeric arrays";
+    assert!(place.starts_with(expected), "{message}");
     assert_eq!(
         command,
         r"tessera build 'it'\''s/app.tes' -o app --backend rust --only first"

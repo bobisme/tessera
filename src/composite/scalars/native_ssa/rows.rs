@@ -1,6 +1,7 @@
 //! Admit tables, and sequences with String or Rune fields. Each is one
 //! `buffer<rows>` owner that holds copies of its elements, and a table's index; see `runtime/native_cpu/rows_v1.rs`.
 use super::{
+    aggregate::{uninhabited, vacant},
     layouts::Layouts,
     parts,
     sequence::{self, Cell, REFUSED},
@@ -93,6 +94,9 @@ pub(super) fn row(kind: &Kind) -> Option<Row> {
             item => one(item),
         }
         .filter(|row| row.fields().any(|field| field != Field::Int)),
+        // It never has a row, so any storage will do.
+        Kind::Set(_) if vacant(kind) => one(&Kind::INT),
+        Kind::Map(..) if vacant(kind) => pair(&Kind::INT, &Kind::INT),
         // Its text form does not keep the order of native strings.
         Kind::Map(key, _) | Kind::Set(key) if **key == Kind::NativeString => None,
         Kind::Map(_, value) if matches!(**value, Kind::NativeString | Kind::Path) => None,
@@ -243,6 +247,8 @@ pub(super) fn declare(
 pub(super) enum Operation<'a> {
     /// The same rows under another collection type.
     Alias,
+    /// A collection that has no items, or is never built.
+    Vacant,
     Length,
     Index {
         offset: usize,
@@ -413,6 +419,15 @@ pub(super) fn operation<'a>(
     {
         // The split already gave the count.
         return Ok(Some(Operation::Alias));
+    }
+    let makes = match &step.op {
+        ScalarOp::Text(TextOp::Table(_), _) => vacant(result),
+        // An item without values is never computed, nor is a list of it.
+        ScalarOp::Collection(items) => items.iter().any(|&item| uninhabited(&plan.slots[item])),
+        _ => false,
+    };
+    if makes && values {
+        return Ok(Some(Operation::Vacant));
     }
     let table = is_table(input);
     let with_layout = |helper, item, module: &mut Module, contracts: &mut Contracts| {

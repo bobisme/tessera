@@ -378,7 +378,6 @@ body(file) ←
 
 /// Clock programs that packaged builds refuse, and what they report.
 pub fn verify_clock_refusals(root: &Path, backend: &str, build: &dyn Fn(&Path, &Path) -> Command) {
-    const OTHER: &str = "native builds do not support the operation 'formatTimestamp'";
     let refused = root.join(format!("{backend}-clock-refused"));
     let source = root.join("clock-refused.tes");
     let refuse = |body: &str, flags: &[&str], operation: &str, message: &str| {
@@ -397,15 +396,6 @@ pub fn verify_clock_refusals(root: &Path, backend: &str, build: &dyn Fn(&Path, &
         assert!(failure["declaration"]["line"].is_u64(), "{failure}");
         assert!(!refused.exists());
     };
-    let effects = &["--native-effects"][..];
-    refuse(
-        "use std.time (formatTimestamp, wallNow)
-main() : () → String ← formatTimestamp(wallNow(), \"UTC\", \"fixed-offset-v1\")
-",
-        effects,
-        "formatTimestamp",
-        OTHER,
-    );
     refuse(
         "use std.time (wallNow)\nmain() : () → Timestamp ← wallNow()\n",
         &["--native-fusion"],

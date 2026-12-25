@@ -6,7 +6,7 @@
 use super::{
     super::{LinkedTypes, Plan},
     Kind, Type,
-    aggregate::{Lane, Leaves, Shape},
+    aggregate::{Lane, Leaves, Shape, vacant},
     matrices,
     readers::Readers,
     rows,
@@ -80,6 +80,11 @@ impl<'a> Layouts<'a> {
         matches!(self.leaves, Leaves::Spans { values: true, .. })
     }
 
+    /// Whether the program can hold an I/O error.
+    pub(super) fn host(&self) -> bool {
+        matches!(self.leaves, Leaves::Spans { host: true, .. })
+    }
+
     pub(super) fn types(&self) -> &'a LinkedTypes {
         self.types
     }
@@ -133,6 +138,8 @@ impl<'a> Layouts<'a> {
         let (element, key) = match kind {
             Kind::Seq(item) => (canonical(item), 1),
             Kind::Dense(item, shape) if shape.len() == 1 => (canonical(item), 1),
+            Kind::Set(_) if vacant(kind) => (Kind::INT, 1),
+            Kind::Map(..) if vacant(kind) => (Kind::Tuple([Kind::INT, Kind::INT].into()), 1),
             Kind::Set(key) => (canonical(key), self.key_lanes(key)?),
             Kind::Map(key, value) => {
                 let lanes = self.key_lanes(key)?;

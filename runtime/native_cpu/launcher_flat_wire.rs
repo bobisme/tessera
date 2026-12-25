@@ -32,6 +32,8 @@ pub const LOSSY_FEATURE: &str = "utf8-lossy";
 pub const FIND_FEATURE: &str = "bytes-find";
 /// The helper that computes a SHA-256 digest.
 pub const SHA256_FEATURE: &str = "sha256";
+/// The helper that formats a timestamp.
+pub const TIMESTAMP_TEXT_FEATURE: &str = "timestamp-text";
 /// Random keys on either side of an entry, and the helpers that derive keys
 /// and draw from them.
 pub const RANDOM_FEATURE: &str = "random-keys";

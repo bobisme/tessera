@@ -1,0 +1,2 @@
+use std.stats as stats
+main(ns, unit) : Seq Int × F64 → (F64, F64, Seq F64) ← (stats.variance(ns), stats.stddev(ns), ns ÷ unit)

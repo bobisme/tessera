@@ -1,0 +1,3 @@
+type LoadError ← Read(IOError) | Negative(Int)
+check(n) : Int → Result Int LoadError ← if n < 0 then Err(Negative(n)) else Ok(n)
+main(ns) : Seq Int → Result Int LoadError ← tryFold((sum, n) ↦ Ok(sum + check(n)?), 0, ns)

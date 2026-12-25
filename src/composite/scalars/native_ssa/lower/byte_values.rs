@@ -117,6 +117,25 @@ impl Lowering<'_> {
                 }
                 Ok(vec![drawn[0]])
             }
+            Operation::Timestamp {
+                callee,
+                zone,
+                rules,
+                failures,
+            } => {
+                let mut operands = vec![source];
+                operands.extend(self.values(zone));
+                operands.extend(self.values(rules));
+                let made = builder.emit(*block, Op::Call(callee, operands), metadata.clone())?;
+                for (code, site) in (1..).zip(failures) {
+                    let code = int(builder, *block, code)?;
+                    let failed = Op::Compare(Compare::Eq, made[1], code);
+                    let failed = one(builder, *block, failed, metadata)?;
+                    guard(builder, block, failed, site, metadata)?;
+                }
+                self.collection_owners.push((Type::TEXT, made[0]));
+                Ok(vec![made[0]])
+            }
             Operation::Length => Ok(vec![one(builder, *block, Op::Len(source), metadata)?]),
             Operation::Index {
                 callee,

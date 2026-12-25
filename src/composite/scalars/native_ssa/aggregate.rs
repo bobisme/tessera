@@ -185,7 +185,7 @@ impl Shape {
             Kind::Seq(_) | Kind::Dense(..) | Kind::Map(..) | Kind::Set(_) if rows => Self::Rows {
                 table: matches!(kind, Kind::Map(..) | Kind::Set(_)),
                 item: layouts.ok_or(super::COLLECTIONS)?.rows(kind)?,
-                empty: matches!(kind, Kind::Seq(item) if uninhabited(item)),
+                empty: vacant(kind),
             },
             Kind::Rune if rows => Self::Leaf(Type::I64),
             Kind::String => Self::Leaf(Type::TEXT),
@@ -199,6 +199,8 @@ impl Shape {
             // first reading of the only monotonic clock.
             Kind::Timestamp | Kind::Duration | Kind::Instant if values => Self::Leaf(Type::I64),
             Kind::IoError if host => Self::Error,
+            // Only an operation of the host makes one.
+            Kind::IoError if values => Self::Empty,
             // Numbers that only the scheduler resolves.
             Kind::Task(_) | Kind::Sender(_) | Kind::Receiver(_) if host => Self::Leaf(Type::I64),
             Kind::Tuple(fields) => {
@@ -356,11 +358,21 @@ pub(super) struct Emit<'a, 'b> {
 }
 
 /// Whether a type has no values, so that a sequence of it is empty.
-fn uninhabited(kind: &Kind) -> bool {
+pub(super) fn uninhabited(kind: &Kind) -> bool {
     match kind {
         Kind::Bottom => true,
         Kind::Tuple(fields) => fields.iter().any(uninhabited),
         Kind::Record(fields) => fields.iter().any(|(_, kind)| uninhabited(kind)),
+        _ => false,
+    }
+}
+
+/// Whether a type has only the empty collection, as `[]` and an empty map have
+/// before anything decides the type of their items.
+pub(super) fn vacant(kind: &Kind) -> bool {
+    match kind {
+        Kind::Seq(item) | Kind::Set(item) => uninhabited(item),
+        Kind::Map(key, value) => uninhabited(key) || uninhabited(value),
         _ => false,
     }
 }

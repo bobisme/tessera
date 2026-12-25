@@ -289,7 +289,7 @@ fn show(
         failure
     };
     let unshown = || refuse(&format!("the runtime cannot write the text of {kind}"));
-    let layout = super::flat_launcher::text_layout(kind, layouts.types()).map_err(|_| unshown())?;
+    let layout = super::flat_launcher::text_layout(kind, layouts).map_err(|_| unshown())?;
     let item = concurrency::item(layouts, std::slice::from_ref(kind)).map_err(refuse)?;
     let site = |module: &mut Module, class, message| {
         sequence::site(module, origin, class, name, Some(message))
@@ -623,7 +623,7 @@ pub(super) fn operation<'a>(
                         around = Some(["Timestamp(", "ns)"]);
                         RowsHelper::FormatInt
                     }
-                    Kind::IoError => {
+                    Kind::IoError if layouts.host() => {
                         let (callee, failure) =
                             effects::error_text(origin, step.op.name(), module, contracts)?;
                         shown.push(Part::Error(callee, failure, slot));

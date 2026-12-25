@@ -90,8 +90,7 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::Time(TimeOp::MonotonicNow) => wire::Op::MonotonicNow,
             HostOp::Time(TimeOp::Sleep) => wire::Op::Sleep,
             HostOp::Time(TimeOp::SleepUntil) => wire::Op::SleepUntil,
-            HostOp::Time(TimeOp::FormatTimestamp) => return Err(()),
-            // Arithmetic on words, without a provider.
+            // Arithmetic and text of words, without a provider.
             HostOp::Time(_) => return Ok(None),
             _ => return Err(()),
         },

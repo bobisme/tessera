@@ -594,7 +594,7 @@ impl<'a> Lowering<'a> {
 }
 
 /// A view of nothing.
-fn empty(ty: Type) -> Op {
+pub(super) fn empty(ty: Type) -> Op {
     match ty {
         Type::TEXT => Op::EmptyText,
         Type::ROWS => Op::EmptyRows,

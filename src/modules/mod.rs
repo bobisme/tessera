@@ -120,6 +120,7 @@ pub use time_values::{ClockDomain, Duration, Instant, Timestamp};
 mod monotonic_clock;
 mod resolve;
 mod stdlib;
+pub(crate) mod timestamp_text;
 mod wall_clock;
 pub(crate) use stdlib::{in_library, std_alternative};
 mod syntax;

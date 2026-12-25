@@ -69,7 +69,7 @@ pub(super) fn operation(
         revision_kind(&plan.slots[slot]).ok_or_else(|| refuse("the revision has no record"))
     };
     let layout = |slot| {
-        let layout = super::flat_launcher::text_layout(&row(slot)?, layouts.types())?;
+        let layout = super::flat_launcher::text_layout(&row(slot)?, layouts)?;
         constant(&layout).ok_or_else(|| refuse("the record has too many parts"))
     };
     let mut message = |kind: &Kind| {
