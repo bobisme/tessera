@@ -52,6 +52,18 @@ main(input: String) → String ←
 test parseLine
   "good": "heron marsh 4" ⇒ Ok(⟨bird: "heron" ∥ place: "marsh" ∥ count: 4⟩)
   "short": "heron marsh" ⇒ Err("expected 3 words, got 2")
+
+table(report: String) → Seq String ← filter(l ↦ not text.startsWith(l, "line "), text.lines(report))
+
+property "the order of the lines does not change the table"
+  for input: String
+    turned ← text.joinWith("\n", reverse(text.lines(input)))
+    assert table(main(turned)) = table(main(input))
+
+property "each line that is not blank is counted or reported"
+  for input: String
+    read ← fold(readLine, ⟨good: [] ∥ problems: []⟩, seq.enumerate(text.lines(input)))
+    assert length(read.good) + length(read.problems) = seq.count(l ↦ not text.isBlank(l), text.lines(input))
 ```
 
 For the lines `owl forest 2`, `heron marsh 4`, `heron lake 11` and `owl desert 1` it returns
@@ -67,10 +79,10 @@ line 4: unknown place desert
 
 ```sh
 tessera run p.tes --text < in.txt  # main takes one String; prints its text
-tessera test p.tes --examples cases.json  # compares main with given examples
+tessera test p.tes --examples cases.json  # examples, and properties on variations of them
 tessera check p.tes --no-lean  # all errors at once
 tessera fmt p.tes  # adds missing std imports
-tessera test p.tes  # test and property blocks
+tessera test p.tes  # test blocks, and properties on random values
 ```
 
 `main` can also return `Result String e`: an `Err` goes to stderr with exit status 1. For other types,
@@ -83,29 +95,30 @@ tessera test p.tes  # test and property blocks
 [{"input": "owl lake 2\n", "output": "bird    total   mean\nowl         2    2.0"}]
 ```
 
-Each failure shows the first line that differs. With several parameters, `input` is the list of
-arguments. An `output` that is not text is JSON. `--only NAME` calls another function.
+With several parameters, `input` is the list of arguments. An `output` that is not text is JSON.
+`--only NAME` calls another function.
+
+To check a tool:
+
+1. Run the examples you were given. Add short cases of your own for rules that meet, with outputs
+   worked out from the request, not copied from the program.
+2. Write 3 to 6 properties over `input: String`, as above. `--examples` runs them on 1,000 variations
+   of the examples and shows the shortest input that fails. Good ones: amounts add up; a change of the
+   input that must change nothing, or one known thing; one part computed again in a simple way.
+3. If the variations rarely reach a rule, let a property add lines to `input` that do.
+4. When a property fails, decide from the request whether it or the program is wrong.
+5. Run one large input.
 
 ```tessera
 use std.test (expectFailure)
 
-area(w: Int, h: Int) → Int ← w × h
-areaByRows(w: Int, h: Int) → Int ← sum(map(_ ↦ w, 0..<h))
 second(xs: Seq Int) → Int ← xs[1]
 
-test area
-  "square": 3, 3 ⇒ 9
-  2, 5 ⇒ 10
+test second
+  "two": [4, 5] ⇒ 5
 
-test "second needs two items"
-  assert second([4, 5]) = 5
+test "it needs two items"
   expectFailure(Bounds, second, () ↦ second([4]))
-
-# Compare a second version on 100 generated inputs; a failure shows the smallest one.
-property "both versions agree"
-  for w: Int, h: Int
-    requires 0 ≤ w < 50 and 0 ≤ h < 50
-    assert area(w, h) = areaByRows(w, h)
 ```
 
 Other failure classes: `Arithmetic`, `Precondition`. To compare with an older `old.tes` beside this file,
