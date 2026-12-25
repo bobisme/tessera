@@ -240,16 +240,25 @@ impl Plan {
         inputs: &[Scalar],
         work: usize,
     ) -> Result<(), ExecutionFailure> {
+        let limits = crate::ExecutionLimits {
+            work: Some(work),
+            ..Default::default()
+        };
+        self.run_within(inputs, limits)
+    }
+
+    pub(crate) fn run_within(
+        &self,
+        inputs: &[Scalar],
+        limits: crate::ExecutionLimits,
+    ) -> Result<(), ExecutionFailure> {
         self.run_evaluation::<false, _>(
             Input::Machine(inputs),
             false,
             None,
             EvaluationMode {
                 reference: true,
-                limits: crate::ExecutionLimits {
-                    work: Some(work),
-                    ..Default::default()
-                },
+                limits,
             },
             |_| {},
             |_| Ok(()),

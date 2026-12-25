@@ -1,10 +1,13 @@
 //! Random inputs for property tests over typed values, and their reduction.
 use super::{Kind, Plan, Scalar, ScalarOp, runtime::Nominal, table_storage::Table};
 use crate::{
+    SourceSpan,
     modules::variants::LinkedTypes,
     random::{Distribution, Key, Label},
 };
 use std::sync::Arc;
+
+mod lines;
 
 /// Names the drawing scheme. Change it when the same seed draws other values.
 pub(crate) const VERSION: &str = "typed-values/1";
@@ -32,6 +35,9 @@ pub(crate) struct Domain<'a> {
     /// Only a search uses these: adding them to properties would change what
     /// a seed draws.
     reals: Vec<f64>,
+    /// What given texts are made of, by input. Without it, texts vary by
+    /// character.
+    material: Vec<Option<lines::Material>>,
 }
 
 struct Source {
@@ -39,6 +45,8 @@ struct Source {
     next: u64,
     size: usize,
     words: Vec<Arc<str>>,
+    /// The input that is being varied.
+    input: usize,
 }
 
 impl Source {
@@ -62,6 +70,11 @@ impl Source {
 }
 
 impl Plan {
+    /// Whether both entries take the same inputs.
+    pub(crate) fn same_inputs(&self, other: &Self) -> bool {
+        self.inputs == other.inputs
+    }
+
     /// The inputs a property can draw, or why it cannot draw one of them.
     pub(crate) fn domain<'a>(&'a self, types: &'a LinkedTypes) -> Result<Domain<'a>, String> {
         if self.extent_signature.is_some() {
@@ -76,30 +89,41 @@ impl Plan {
             words: vec![],
             ints: vec![],
             reals: vec![],
+            material: vec![],
         };
         for kind in domain.kinds {
             domain.check(kind, &mut vec![])?;
         }
+        (domain.words, domain.ints) = self.constants(|_| true);
+        Ok(domain)
+    }
+
+    /// Texts and whole numbers in the source, each once.
+    fn constants(&self, own: impl Fn(&SourceSpan) -> bool) -> (Vec<Arc<str>>, Vec<i64>) {
+        let (mut words, mut ints) = (vec![], vec![]);
         for step in &self.steps {
+            if !step.origin.as_ref().is_none_or(&own) {
+                continue;
+            }
             match &step.op {
                 ScalarOp::Constant(Scalar::String(word), _)
-                    if (1..=LONGEST_WORD).contains(&word.len()) && !domain.words.contains(word) =>
+                    if (1..=LONGEST_WORD).contains(&word.len()) && !words.contains(word) =>
                 {
-                    domain.words.push(word.clone());
+                    words.push(word.clone());
                 }
                 ScalarOp::Constant(Scalar::Rune(rune), _) => {
                     let word = rune.to_string().into();
-                    if !domain.words.contains(&word) {
-                        domain.words.push(word);
+                    if !words.contains(&word) {
+                        words.push(word);
                     }
                 }
-                ScalarOp::Constant(Scalar::Int(value), _) if !domain.ints.contains(value) => {
-                    domain.ints.push(*value);
+                ScalarOp::Constant(Scalar::Int(value), _) if !ints.contains(value) => {
+                    ints.push(*value);
                 }
                 _ => {}
             }
         }
-        Ok(domain)
+        (words, ints)
     }
 
     /// As `domain`, and also draws the F64 constants of the program.
@@ -119,7 +143,39 @@ impl Plan {
     }
 }
 
+/// Every text inside a value.
+fn texts<'a>(value: &'a Scalar, found: &mut Vec<&'a str>) {
+    match value {
+        Scalar::String(text) => found.push(text),
+        Scalar::Seq(items) => items.iter().for_each(|item| texts(item, found)),
+        Scalar::Tuple(items) => items.iter().for_each(|item| texts(item, found)),
+        Scalar::Record(fields) => fields.iter().for_each(|(_, item)| texts(item, found)),
+        Scalar::Option(Some(item)) | Scalar::Result(Ok(item) | Err(item)) => texts(item, found),
+        _ => {}
+    }
+}
+
 impl Domain<'_> {
+    /// Vary texts by the lines, words and numbers of these inputs, and by the
+    /// constants that `own` says are in the source of the program itself.
+    pub(crate) fn learn(
+        &mut self,
+        examples: &[Vec<Scalar>],
+        plan: &Plan,
+        own: impl Fn(&SourceSpan) -> bool,
+    ) {
+        (self.words, self.ints) = plan.constants(own);
+        self.material = (0..self.kinds.len())
+            .map(|at| {
+                let mut found = vec![];
+                for inputs in examples {
+                    texts(&inputs[at], &mut found);
+                }
+                lines::Material::new(found.into_iter())
+            })
+            .collect();
+    }
+
     fn cases(&self, id: &Nominal, kind: &Kind) -> Result<Vec<Case>, String> {
         self.types
             .cases
@@ -189,6 +245,7 @@ impl Domain<'_> {
             next: 0,
             size: (1 + draw as usize / 8).min(LONGEST),
             words: vec![],
+            input: 0,
         };
         self.kinds
             .iter()
@@ -378,7 +435,21 @@ impl Domain<'_> {
         }
     }
 
-    /// Change one to three small parts of an input.
+    /// One of `count` inputs to vary for this draw.
+    pub(crate) fn pick(&self, seed: u64, draw: u32, count: usize) -> usize {
+        let mut source = Source {
+            key: Key::new(seed)
+                .derive(Label::Text("bases/1".into()))
+                .derive(Label::Int(draw.into())),
+            next: 0,
+            size: LONGEST,
+            words: vec![],
+            input: 0,
+        };
+        source.below(count)
+    }
+
+    /// Change some small parts of an input.
     pub(crate) fn vary(&self, seed: u64, draw: u32, inputs: &[Scalar]) -> Vec<Scalar> {
         let mut source = Source {
             key: Key::new(seed)
@@ -387,16 +458,32 @@ impl Domain<'_> {
             next: 0,
             size: LONGEST,
             words: vec![],
+            input: 0,
         };
         let mut inputs = inputs.to_vec();
-        for _ in 0..=source.below(3) {
+        let changes = if self.material.is_empty() {
+            1 + source.below(3)
+        } else if source.below(2) == 0 {
+            // A strict format refuses most texts with several changes.
+            1
+        } else {
+            2 + source.below(5)
+        };
+        for _ in 0..changes {
             let at = source.below(inputs.len());
+            source.input = at;
             inputs[at] = self.varied(&mut source, &self.kinds[at], &inputs[at], 0);
         }
         inputs
     }
 
     fn varied(&self, source: &mut Source, kind: &Kind, value: &Scalar, depth: usize) -> Scalar {
+        if let Scalar::String(text) = value
+            && let Some(Some(material)) = self.material.get(source.input)
+        {
+            let text = material.vary(source, text, (&self.words, &self.ints));
+            return Scalar::String(text.into());
+        }
         if depth > DEEPEST || source.below(8) == 0 {
             return self.value(source, kind, depth);
         }
@@ -506,7 +593,16 @@ impl Domain<'_> {
             for at in 0..inputs.len() {
                 // Reduce one input as far as it goes before the next.
                 'input: loop {
-                    for candidate in self.simpler(&self.kinds[at], &inputs[at]) {
+                    let candidates = match (&inputs[at], self.material.get(at)) {
+                        (Scalar::String(text), Some(Some(material))) => {
+                            lines::simpler(material, text)
+                                .into_iter()
+                                .map(|text| Scalar::String(text.into()))
+                                .collect()
+                        }
+                        (value, _) => self.simpler(&self.kinds[at], value),
+                    };
+                    for candidate in candidates {
                         if budget == 0 {
                             return inputs;
                         }
@@ -537,7 +633,10 @@ impl Domain<'_> {
                     .map(|k| x - x / (1 << k))
                     .take_while(|&closer| closer != x)
                     .chain([x - x.signum(), x.saturating_neg()])
-                    .filter(|x| kind.interval().is_none_or(|(low, high)| (low..=high).contains(x)))
+                    .filter(|x| {
+                        kind.interval()
+                            .is_none_or(|(low, high)| (low..=high).contains(x))
+                    })
                     .map(Scalar::Int),
             ),
             (Kind::Real, &Scalar::Real(x)) => {

@@ -16,7 +16,7 @@ use tessera::{
 
 pub const USAGE: &str = concat!(
     "tessera test [--list] [PATH] [--json] [--seed N]",
-    "\n       tessera test [PATH] --examples (FILE.json | -) [--only NAME] [--json]",
+    "\n       tessera test [PATH] --examples (FILE.json | -) [--only NAME] [--seed N] [--inputs N] [--json]",
     "\n       tessera test --sim PATH [simulation options]",
     "\n       tessera test --integration [PATH] [--json] (--list | --grants FILE)",
     "\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json | --reuse-proof REPORT.json]",

@@ -4,7 +4,7 @@ use super::{
     difference::{Entries, Search},
     property::BOUNDS,
     relative_message, relative_path,
-    value_property::{REJECTION_LIMIT, rejected},
+    value_property::{REJECTION_LIMIT, is_rejected},
 };
 use crate::{
     Binary, Computation, FailureClass, Op, Ty, Value,
@@ -320,7 +320,7 @@ impl NativeSuite {
                 }
                 let drawn = domain.draw(0, draw);
                 let outcome = plan.run_machine::<false>(&drawn, |_| {});
-                valid += u32::from(!outcome.is_err_and(|failure| rejected(&failure)));
+                valid += u32::from(!outcome.is_err_and(|failure| is_rejected(&failure)));
                 inputs.push(drawn);
             }
             inputs
@@ -350,7 +350,7 @@ impl NativeSuite {
             let Err(failure) = test.plan.run_budgeted(inputs, test.fuel) else {
                 continue;
             };
-            if rejected(&failure) {
+            if is_rejected(&failure) {
                 rejections += 1;
                 continue;
             }

@@ -61,6 +61,8 @@ Pass `--seed N` to replay a failing draw deterministically.
 [{"name": "one room", "input": "hall 3\n", "output": "hall     3"}]
 ```
 
+A `property` over the same input types then runs on 1,000 inputs made by varying the examples: lines, words and numbers change, so most inputs still look like the format that the tool reads. A failure shows the reduced input and what the function returns for it.
+
 See [Compare with given examples](/docs/reference/guide/run-native-tests/#compare-with-given-examples).
 
 ## Deterministic simulation

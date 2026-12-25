@@ -44,6 +44,7 @@ mod expectations;
 mod flow;
 mod folding;
 pub(crate) mod generate;
+pub(crate) mod reach;
 mod grows;
 pub use folding::FoldBudget;
 mod items;

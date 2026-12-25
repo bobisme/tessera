@@ -5,9 +5,9 @@ use super::{
     relative_message,
 };
 use crate::{
-    ExecutionFailure, FailureClass, SourceSpan,
-    composite::scalars::{Plan, REQUIRE, Scalar, shown},
-    modules::{NativeSuite, TestCase},
+    ExecutionFailure, ExecutionLimits, FailureClass, SourceSpan,
+    composite::scalars::{Plan, REQUIRE, Scalar, generate::Domain, shown},
+    modules::{Linked, NativeSuite, TestCase},
 };
 
 /// Rejected draws are cheap here, and a requirement such as
@@ -35,11 +35,7 @@ fn identity(failure: &ExecutionFailure) -> Identity {
     }
 }
 
-fn run(plan: &Plan, inputs: &[Scalar]) -> Result<(), ExecutionFailure> {
-    plan.run_machine::<false>(inputs, |_| {}).map(drop)
-}
-
-pub(super) fn rejected(failure: &ExecutionFailure) -> bool {
+pub(super) fn is_rejected(failure: &ExecutionFailure) -> bool {
     failure.class == FailureClass::Diagnostic && failure.operation.as_deref() == Some(REQUIRE)
 }
 
@@ -91,66 +87,151 @@ impl NativeSuite {
                 return;
             }
         };
-        let mut counts = TrialCounts::default();
-        let mut requirements = None;
-        let inconclusive = loop {
-            if counts.valid == BOUNDS.valid_trials {
-                break None;
+        let trial = Trial {
+            suite: self,
+            case,
+            linked: &linked,
+            plan: &plan,
+            domain: &domain,
+            limits: ExecutionLimits::default(),
+        };
+        let bounds = (BOUNDS.valid_trials, REJECTION_LIMIT);
+        let (counts, outcome) = trial.run(bounds, |draw| domain.draw(seed, draw));
+        match outcome {
+            Outcome::Passed => {}
+            Outcome::Inconclusive(reason) => {
+                result.status = Status::Inconclusive;
+                result.detail = Some(reason.into());
             }
-            if counts.rejected == REJECTION_LIMIT {
-                break Some(if counts.valid == 0 {
+            Outcome::Failed(inputs, failure) => {
+                let drawn: Vec<_> = generators
+                    .iter()
+                    .zip(&inputs)
+                    .map(|(generator, value)| format!("{} = {}", generator.name.text, shown(value)))
+                    .collect();
+                result.status = Status::Failed;
+                result.detail = Some(format!("fails for {}", drawn.join(", ")));
+                result.failure = Some(failure);
+            }
+        }
+        result.trials = Some(counts);
+    }
+}
+
+/// A compiled property.
+pub(super) struct Trial<'a> {
+    pub suite: &'a NativeSuite,
+    pub case: &'a TestCase,
+    pub linked: &'a Linked,
+    pub plan: &'a Plan,
+    pub domain: &'a Domain<'a>,
+    /// An input that needs more than this is not counted.
+    pub limits: ExecutionLimits,
+}
+
+/// What a property has done so far.
+#[derive(Default)]
+pub(super) struct Progress {
+    pub counts: TrialCounts,
+    /// The requirements alone, compiled at the first failure.
+    requirements: Option<Result<Plan, String>>,
+}
+
+pub(super) enum Outcome {
+    Passed,
+    Inconclusive(&'static str),
+    /// The reduced inputs and how they fail.
+    Failed(Vec<Scalar>, ExecutionFailure),
+}
+
+impl Trial<'_> {
+    fn check(&self, plan: &Plan, inputs: &[Scalar]) -> Result<(), ExecutionFailure> {
+        if self.limits.enabled() {
+            plan.run_within(inputs, self.limits)
+        } else {
+            plan.run_machine::<false>(inputs, |_| {}).map(drop)
+        }
+    }
+
+    /// Run on the inputs that `next` gives until `valid` of them are accepted
+    /// or `rejected` are refused.
+    fn run(
+        &self,
+        (valid, rejected): (u32, u32),
+        mut next: impl FnMut(u32) -> Vec<Scalar>,
+    ) -> (TrialCounts, Outcome) {
+        let mut state = Progress::default();
+        let outcome = loop {
+            if state.counts.valid == valid {
+                break Outcome::Passed;
+            }
+            if state.counts.rejected == rejected {
+                break Outcome::Inconclusive(if state.counts.valid == 0 {
                     "no valid property trials before the rejection limit"
                 } else {
                     "property rejection limit exhausted"
                 });
             }
-            let inputs = domain.draw(seed, counts.draws);
-            counts.draws += 1;
-            let Err(failure) = run(&plan, &inputs) else {
-                counts.valid += 1;
-                continue;
-            };
-            if rejected(&failure) {
-                counts.rejected += 1;
-                continue;
+            let inputs = next(state.counts.draws);
+            if let Some(outcome) = self.step(&mut state, inputs, &|| false) {
+                break outcome;
             }
-            // Run the requirements alone to see whether they caused the failure.
-            let requirements = requirements.get_or_insert_with(|| {
-                self.project
-                    .compile_values(case, true)
-                    .map(|(_, plan)| plan)
-            });
-            let valid = |inputs: &[Scalar]| {
-                requirements
-                    .as_ref()
-                    .is_ok_and(|plan| run(plan, inputs).is_ok())
-            };
-            if !valid(&inputs) {
-                break Some("property requirement could not be evaluated");
-            }
-            counts.valid += 1;
-            let original = identity(&failure);
-            let inputs = domain.shrink(inputs, SHRINK_CHECKS, |inputs| {
-                run(&plan, inputs).is_err_and(|failure| identity(&failure) == original)
-                    && valid(inputs)
-            });
-            let failure = run(&plan, &inputs).expect_err("reduction keeps the failure");
-            let mut failure = linked.execution_failure(failure);
-            make_failure_relative(&mut failure, root);
-            let drawn: Vec<_> = generators
-                .iter()
-                .zip(&inputs)
-                .map(|(generator, value)| format!("{} = {}", generator.name.text, shown(value)))
-                .collect();
-            result.status = Status::Failed;
-            result.detail = Some(format!("fails for {}", drawn.join(", ")));
-            result.failure = Some(failure);
-            break None;
         };
-        if let Some(reason) = inconclusive {
-            result.status = Status::Inconclusive;
-            result.detail = Some(reason.into());
+        (state.counts, outcome)
+    }
+
+    /// Run on one input. An outcome ends the property. `late` ends the
+    /// reduction of a failure early.
+    pub(super) fn step(
+        &self,
+        state: &mut Progress,
+        inputs: Vec<Scalar>,
+        late: &dyn Fn() -> bool,
+    ) -> Option<Outcome> {
+        let counts = &mut state.counts;
+        counts.draws += 1;
+        let Err(failure) = self.check(self.plan, &inputs) else {
+            counts.valid += 1;
+            return None;
+        };
+        if is_rejected(&failure) {
+            counts.rejected += 1;
+            return None;
         }
-        result.trials = Some(counts);
+        if self.limits.enabled() && failure.class == FailureClass::ResourceLimit {
+            return None;
+        }
+        // Run the requirements alone to see whether they caused the failure.
+        let requirements = state.requirements.get_or_insert_with(|| {
+            self.suite
+                .project
+                .compile_values(self.case, true)
+                .map(|(_, plan)| plan)
+        });
+        let valid = |inputs: &[Scalar]| {
+            requirements
+                .as_ref()
+                .is_ok_and(|plan| self.check(plan, inputs).is_ok())
+        };
+        if !valid(&inputs) {
+            return Some(Outcome::Inconclusive(
+                "property requirement could not be evaluated",
+            ));
+        }
+        counts.valid += 1;
+        let original = identity(&failure);
+        let inputs = self.domain.shrink(inputs, SHRINK_CHECKS, |inputs| {
+            !late()
+                && self
+                    .check(self.plan, inputs)
+                    .is_err_and(|failure| identity(&failure) == original)
+                && valid(inputs)
+        });
+        let failure = self
+            .check(self.plan, &inputs)
+            .expect_err("reduction keeps the failure");
+        let mut failure = self.linked.execution_failure(failure);
+        make_failure_relative(&mut failure, &self.suite.project.workspace.root);
+        Some(Outcome::Failed(inputs, failure))
     }
 }

@@ -33,7 +33,7 @@ fn readable(kind: &Kind) -> bool {
 }
 
 /// The JSON of a readable value, in the form that `run` reads as an argument.
-fn written(value: &Scalar) -> Value {
+pub(crate) fn written(value: &Scalar) -> Value {
     fn nested(shape: &[usize], cells: &[Scalar]) -> Value {
         match shape {
             [] => cells.first().map_or(Value::Null, written),
@@ -174,6 +174,12 @@ impl Plan {
 
     pub(crate) fn parameter_count(&self) -> usize {
         self.inputs.len()
+    }
+
+    /// The arguments of an example as values, if they have the right types.
+    pub(crate) fn example_inputs(&self, args: &[Value]) -> Option<Vec<Scalar>> {
+        let (inputs, _) = self.read_json_inputs(args, &Default::default()).ok()?;
+        Some(inputs)
     }
 
     /// Call the entry with JSON arguments and compare the result with `output`.

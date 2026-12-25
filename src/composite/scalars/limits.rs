@@ -116,7 +116,8 @@ impl Meter {
                 ScalarOp::Collection(items) => buffer(items.len()),
                 ScalarOp::Product(layout, _) => product_memory(layout),
                 ScalarOp::Construct(ctor, args) => buffer(args.len()) + buffer(ctor.case.len()),
-                ScalarOp::Map { .. } => buffer(super::sums::linear_items(&values[step.src]).len()),
+                // A range has a length without being a list.
+                ScalarOp::Map { .. } => buffer(super::value_ops::linear_len(&values[step.src])),
                 // Bound a full sparse capture/parked slot set and the dense
                 // working slots used on resume. The reservation is for the
                 // job's lifetime, even if it is cancelled without dispatch.

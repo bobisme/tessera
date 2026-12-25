@@ -2131,12 +2131,68 @@ examples of main: 1 passed; 1 failed; test blocks not run: 2
 If only the newline at the end, spaces at the ends of lines or the line endings
 differ, the report says so. The first 20 failures are shown in full and the
 others by number; `--json` gives all of them as data. The exit status is 1 if an
-example fails. `--examples` runs only the examples: the last line counts the
-`test` and `property` blocks that it left out, and `tessera test rooms.tes` runs
-those.
+example or a property fails.
+
+`--examples` also runs each `property` whose inputs have the same types as those
+of the function, on inputs made by [varying the examples](#properties-on-varied-examples).
+The last line counts the other `test` and `property` blocks, which it leaves out;
+`tessera test rooms.tes` runs those.
 
 Types that JSON cannot give, such as variants, are refused. So are a few
 functions over `Vec` that only the evaluator for arrays can run (`bn-281ph`).
+
+#### Properties on varied examples
+
+A `property` over `input: String` draws random text, which a tool that reads a
+small format nearly always refuses. The examples are inputs that it accepts. So
+with `--examples`, such a property runs on 1,000 inputs made from them: lines
+dropped, repeated, moved, added and mixed between examples; a word replaced by
+another one of the examples or the program; a number changed by one, doubled, set
+to zero or to a number near a constant of the program; and a few damaged lines.
+
+```tessera
+negative(result: Result String String) → Bool ← match result
+  Ok(shown) → text.contains(shown, " -")
+  Err(_) → false
+
+property "no stock is negative"
+  for input: String
+    assert not(negative(main(input)))
+```
+
+A failure shows the input, reduced by lines, then words, then numbers, and what
+the function returns for it:
+
+```text
+FAIL src/stock::property "no stock is negative"
+  input:
+    take nails 1
+  main returns:
+    nails -1
+  stock.tes:30: assertion was false
+branches that no input reached: stock.tes:16
+examples of main: 2 passed; 0 failed; properties on 1000 varied inputs (seed 0): 0 passed; 1 failed
+```
+
+- The property stands in the file of the function. Outside a package, it can also
+  stand in a file beside it that imports that file.
+- `--seed N` selects other inputs (default 0), and `--inputs N` more or fewer.
+- Without `--inputs`, the properties stop after 10 seconds together. All of them
+  have run on the same inputs then, and the last line says how many:
+  `properties on 212 of 1000 varied inputs (seed 0, stopped after 10 s; --inputs N runs all)`.
+  With `--inputs N` there is no time limit.
+- At most a quarter of the inputs are ones that the function refuses with an
+  `Err`, or whose result came up several times, unless too few others are found.
+- An input that needs far more work than the examples is left out. Inputs of
+  other types than text vary in their own shape, such as an item of a list.
+- `branches that no input reached` lists arms of `if` and `match` that neither the
+  examples nor the varied inputs used, at most five. An arm that is only a name,
+  as in `else state`, is not listed.
+- With `--json`, all of this is in the field `varied`.
+
+A property that passes is evidence from these inputs, not a proof. Mistakes that
+need two values in an exact relation, such as dates exactly 14 days apart, are
+often missed: give an example for those.
 
 ### Benchmark a function
 

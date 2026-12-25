@@ -28,6 +28,7 @@ pub(crate) mod property;
 pub mod roundtrip;
 mod spec;
 mod value_property;
+pub mod varied;
 pub use spec::{CheckedFailures, GuaranteeTrials, SpecReport};
 
 pub(crate) const MAX_NODES: usize = 16_384;

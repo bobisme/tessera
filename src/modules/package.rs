@@ -190,6 +190,11 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Workspace {
+    /// Whether the entry belongs to a package with a manifest.
+    pub(crate) fn packaged(&self) -> bool {
+        self.packages[&self.root].version.is_some()
+    }
+
     pub(crate) fn standalone(entry: PathBuf, root: PathBuf) -> Self {
         let package = Package {
             name: "standalone".into(),

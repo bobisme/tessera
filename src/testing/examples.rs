@@ -14,6 +14,17 @@ pub struct Example {
     output: Value,
 }
 
+impl Example {
+    /// The arguments, if `input` has the form of them.
+    pub(super) fn arguments(&self, one: bool) -> Option<&[Value]> {
+        match &self.input {
+            input if one => Some(std::slice::from_ref(input)),
+            Value::Array(args) => Some(args),
+            _ => None,
+        }
+    }
+}
+
 /// Read a list of `{"input": …, "output": …, "name": …}`.
 pub fn read(text: &str) -> Result<Vec<Example>, String> {
     const FORM: &str = r#"expected a JSON list of {"input": …, "output": …}"#;
@@ -155,14 +166,10 @@ pub fn run(linked: &Linked, examples: &[Example]) -> Result<Report, ExecutionFai
         warnings: BTreeSet::new(),
     };
     for (i, example) in examples.iter().enumerate() {
-        let args = match &example.input {
-            input if one => std::slice::from_ref(input),
-            Value::Array(args) => args,
-            _ => {
-                let message = "input must be the list of arguments".into();
-                report.fail(i, example, Reason::Example { message });
-                continue;
-            }
+        let Some(args) = example.arguments(one) else {
+            let message = "input must be the list of arguments".into();
+            report.fail(i, example, Reason::Example { message });
+            continue;
         };
         let reason = match plan.run_example(args, &example.output, &mut bindings) {
             Ok((mismatch, warnings)) => {
@@ -184,7 +191,7 @@ pub fn run(linked: &Linked, examples: &[Example]) -> Result<Report, ExecutionFai
 }
 
 /// The message of a failure with the line it came from.
-fn placed(failure: &ExecutionFailure) -> String {
+pub fn placed(failure: &ExecutionFailure) -> String {
     let place = failure
         .declaration
         .as_ref()
@@ -361,7 +368,7 @@ fn short(value: &Value) -> String {
 }
 
 /// Whether a line looks like another one unless it is quoted.
-fn unclear(line: &str) -> bool {
+pub fn unclear(line: &str) -> bool {
     line.ends_with(' ')
         || line
             .chars()
