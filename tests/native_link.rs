@@ -711,7 +711,7 @@ fn link_and_run_on_clean_cpu_host_without_rust_or_network() {
     let output = Command::new("bwrap")
         .args(["--die-with-parent", "--unshare-all", "--ro-bind", "/usr", "/usr",
                "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
-               "--symlink", "usr/lib", "/lib64", "--dev", "/dev",
+               "--symlink", "usr/lib64", "/lib64", "--dev", "/dev",
                "--ro-bind", "/dev/null", "/usr/bin/rustup",
                "--ro-bind", "/dev/null", "/usr/bin/nm", "--bind"])
         .arg(work.path()).arg("/work")

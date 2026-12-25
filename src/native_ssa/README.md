@@ -293,9 +293,9 @@ site and the invocation's dynamic diagnostic.
 
 The profile supports stdout/stderr, text writes, file byte reads, atomic
 replacement, read-only `withFile`/`readUpTo`, and `streamFile` consumed by
-`takeUpTo` or `cancelStream`. File streams open on the first pull and share
-the interpreter's one-shot continuation. A zero-item take or cancellation
-before a pull acquires no handle. `takeUpTo` preserves the actual byte
+`takeUpTo` or `cancelStream`, also in loops. A file stream is a value: its path,
+its chunk size and the step that made it. It opens on the first pull. A
+zero-item take or a cancellation opens nothing. `takeUpTo` preserves the actual byte
 chunks and finalizes the file before returning. Scopes join before release;
 checked failures unwind active scopes inside out and preserve the primary
 failure and cleanup diagnostics. Stream transforms and task scheduling

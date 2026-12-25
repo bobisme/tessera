@@ -1,0 +1,129 @@
+use std.fs (streamFile, withFile, readUpTo)
+use std.io (print, printOrFail)
+use std.seq (range)
+use std.task as task
+use std.text (countUtf8Words)
+
+# File streams that are made, read, dropped or kept in each kind of loop. Every
+# case returns a text, or the first I/O error.
+bytes(chunks) : Seq Bytes → Int ← fold((total, chunk) ↦ total + length(chunk), 0, chunks)
+
+# The path is a new text in every turn.
+opened(size, path) ← streamFile(size, f"{path}{if size > 5 then "/data" else ""}")
+
+# The first error ends the loop.
+pull(total, path) ←
+  chunks ← takeUpTo(3, streamFile(2, path))?
+  _ ← print(f"{path} {bytes(chunks)}")?
+  Ok(total + bytes(chunks))
+
+# Errors are values here, and the loop goes on. Two sites fail in turn.
+sizes(path) : String → Result Int IOError ← match takeUpTo(100, streamFile(3, path))
+  Ok(chunks) → Ok(bytes(chunks))
+  Err(first) → match takeUpTo(1, streamFile(4, f"{path}/data"))
+    Ok(chunks) → Ok(0 - bytes(chunks))
+    Err(second) → Err(second)
+
+words(path) : String → Int ← match countUtf8Words((100, 100, 100), streamFile(1, path))
+  Ok(Ok(counts)) → length(counts)
+  Ok(Err(long)) → 0 - 1
+  Err(_) → 0 - 2
+
+shown(size) : Result Int IOError → String ← match size
+  Ok(n) → f"{n}"
+  Err(error) → f"{error}"
+
+counted(text, path) ← f"{text}{shown(sizes(path))} {words(path)};"
+
+# Nothing reads this stream, and nothing opens its file.
+unread(path, seen) ←
+  s ← streamFile(seen + 1, f"{path} number {seen}")
+  seen + 1
+
+dropped(path, seen) ←
+  _ ← cancelStream(streamFile(seen + 1, f"{path} number {seen}"))
+  seen + 1
+
+# Either arm makes the stream, and one of the paths is shared.
+either(path, total, n) ←
+  s ← if n < 2 then streamFile(n + 1, path) else opened(n + 4, path)
+  match takeUpTo(2, s)
+    Ok(chunks) → total + bytes(chunks)
+    Err(_) → total + 1000
+
+# The loop stops while a stream of this turn is unread.
+until(paths, end, state) ←
+  path ← paths[state.0]
+  s ← streamFile(2, path)
+  if state.0 = end then Stop((state.0, state.1, f"before {path}")) else match takeUpTo(1, s)
+    Ok(chunks) → Continue((state.0 + 1, state.1 + bytes(chunks), ""))
+    Err(error) → Stop((state.0, state.1, f"{error}"))
+
+# This one fails after the stream was made and before it is read. The size of the
+# chunks is wrong in the last turn of another.
+divided(path, total, n) ←
+  s ← streamFile(2, path)
+  part ← quotient(12, n)
+  match takeUpTo(1, s)
+    Ok(chunks) → total + part + bytes(chunks)
+    Err(_) → total
+
+shrinking(path, total, n) ← match takeUpTo(1, streamFile(n, path))
+  Ok(chunks) → total + bytes(chunks)
+  Err(_) → total
+
+negative(path, total, n) ← match takeUpTo(n, streamFile(1, path))
+  Ok(chunks) → total + bytes(chunks)
+  Err(_) → total
+
+# A stream from outside is read after the loop, whose own read other files.
+around(paths, path) ←
+  s ← streamFile(3, f"{path}")
+  inside ← fold((total, p) ↦ total + words(p), 0, paths)
+  last ← takeUpTo(2, s)?
+  Ok(f"{inside} {bytes(last)}")
+
+# Streams inside a file that is open, and a file in each turn of a loop.
+within(paths, file) ←
+  first ← readUpTo(1, file)?
+  text ← fold(counted, "", paths)
+  rest ← readUpTo(100, file)?
+  Ok(f"{length(first)} {text} {length(rest)}")
+withinEach(paths, text, path) ← match withFile(path, ReadOnly, file ↦ within(paths, file))
+  Ok(more) → f"{text}{more}/"
+  Err(error) → f"{text}{error}/"
+
+# A bracket that does not touch the stream, between making and reading it.
+bracketed(text, path) ←
+  s ← streamFile(5, f"{path}")
+  size ← task.bracket(length(path), n ↦ quotient(60, n - 9), (n, outcome) ↦ printOrFail(f"released {n}"))
+  match takeUpTo(1, s)
+    Ok(chunks) → f"{text}{size} {bytes(chunks)};"
+    Err(error) → f"{text}{size} {error};"
+
+pulled(paths) ←
+  total ← tryFold(pull, 0, paths)?
+  Ok(f"{total}")
+
+grid(paths, total, n) ← fold((t, p) ↦ t × 3 + words(p) + n, total, paths)
+
+run(which, paths, n) : String × Seq String × Int → Result String IOError ← match which
+  "first error" → pulled(paths)
+  "values" → Ok(fold(counted, "", paths))
+  "mapped" → Ok(f"{map(path ↦ takeUpTo(2, streamFile(2, path)), paths)}")
+  "unread" → Ok(f"{iterate(unread(paths[0]), n, 0)}")
+  "dropped" → Ok(f"{iterate(dropped(paths[0]), n, 0)}")
+  "either" → Ok(f"{fold(either(paths[0]), 0, range(0, n))}")
+  "until" → match loopFuel(until(paths, n), length(paths), (0, 0, ""))
+    Ok(state) → Ok(f"{state.1} {state.2}")
+    Err(state) → Ok(f"no fuel {state.1}")
+  "divided" → Ok(f"{fold(divided(paths[0]), 0, range(0 - 3, n))}")
+  "shrinking" → Ok(f"{fold((t, k) ↦ shrinking(paths[0], t, n - k), 0, range(0, n + 1))}")
+  "negative" → Ok(f"{fold((t, k) ↦ negative(paths[0], t, n - k), 0, range(0, n + 2))}")
+  "around" → around(paths, paths[0])
+  "within" → Ok(fold(withinEach(paths), "", paths))
+  "bracketed" → Ok(fold(bracketed, "", paths))
+  "grid" → Ok(f"{fold(grid(paths), 0, range(0, n))}")
+  _ → Ok("no such case")
+
+main(which, paths, n) : String × Seq String × Int → Result String IOError ← run(which, paths, n)

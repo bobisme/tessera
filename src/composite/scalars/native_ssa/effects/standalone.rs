@@ -6,7 +6,7 @@ use crate::FailureClass;
 use crate::composite::scalars::{
     IoFailure, Scalar, host_value, native_effects, origins,
     resources::{at, modeled},
-    streams::{CONSUMED_STREAM, WORD_LIMITS},
+    streams::WORD_LIMITS,
 };
 use crate::modules::{
     CLOCK_REGRESSED, Capability, ChannelOp, EffectGrants, EffectProvider, IoError,
@@ -18,7 +18,6 @@ use crate::native_ssa::launcher::{
 };
 
 const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement, sockets and HTTP";
-const REPEATED: &str = "a packaged file stream must be made at most once, outside loops";
 
 /// In the order of `monotonic_clock::Fault`.
 const CLOCK_FAULTS: [&str; 2] = [TIME_OVERFLOW, CLOCK_REGRESSED];
@@ -122,8 +121,9 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
         ScalarOp::Stream(StreamOp::Take(_)) if file_stream(&source.slots[step.src]) => {
             wire::Op::TakeUpTo
         }
+        // It drops a value, and no file is open.
         ScalarOp::Stream(StreamOp::Cancel) if file_stream(&source.slots[step.src]) => {
-            wire::Op::CancelStream
+            return Ok(None);
         }
         ScalarOp::Stream(StreamOp::WordFrequencies(_)) if file_stream(&source.slots[step.src]) => {
             wire::Op::CountWords
@@ -334,16 +334,8 @@ impl OrderedPlan<'_> {
             }
             append_diagnostic(payload, Some(&linked.execution_failure(failure)))
         };
-        let last_uses = last_uses(source, &operations);
         self.lower_effects(false, |verified, entry| {
             let module = verified.ssa();
-            if let Some(index) = repeated_handle(&module, entry, |index| {
-                operations[index].is_some_and(wire::Op::makes_handle)
-            }) {
-                let mut failure = refuse(&source.steps[index]);
-                failure.message = failure.message.replace(REFUSAL, REPEATED);
-                return Err(failure);
-            }
             for (index, (step, op)) in source.steps.iter().zip(&operations).enumerate() {
                 let Some(op) = *op else {
                     payload.push(0);
@@ -371,9 +363,6 @@ impl OrderedPlan<'_> {
                 append_count(&mut payload, scope)?;
                 if op.takes_name() {
                     payload.push((source.slots[step.src] == Kind::Path).into());
-                }
-                if op.makes_handle() {
-                    append_count(&mut payload, last_uses[index])?;
                 }
                 for phase in op.io() {
                     let operation = match *phase {
@@ -421,12 +410,8 @@ impl OrderedPlan<'_> {
                 let checks: &[&str] = match op {
                     wire::Op::ReadUpTo => &["readUpTo expects a nonnegative byte count"],
                     wire::Op::StreamFile => &["streamFile needs a positive chunk size"],
-                    wire::Op::TakeUpTo => &[
-                        "takeUpTo needs a nonnegative bound in range",
-                        CONSUMED_STREAM,
-                    ],
-                    wire::Op::CountWords => &[WORD_LIMITS, CONSUMED_STREAM],
-                    wire::Op::CancelStream => &[CONSUMED_STREAM],
+                    wire::Op::TakeUpTo => &["takeUpTo needs a nonnegative bound in range"],
+                    wire::Op::CountWords => &[WORD_LIMITS],
                     wire::Op::WallNow => &[TIME_OVERFLOW],
                     wire::Op::MonotonicNow | wire::Op::SleepUntil => &CLOCK_FAULTS,
                     wire::Op::Sleep => &[NEGATIVE_SLEEP],
@@ -550,107 +535,6 @@ fn with_bindings<T>(mask: u8, use_bindings: impl FnOnce(&mut EffectBindings<'_>)
     } else {
         use_bindings(&mut { bindings })
     }
-}
-
-/// Find a step that could make a second stream. The provider holds a stream
-/// until a later step makes another, and `last_uses` orders steps
-/// once: each site must be in the entry, once, and on no cycle.
-pub(super) fn repeated_handle(
-    module: &Module,
-    entry: FunctionId,
-    makes_handle: impl Fn(usize) -> bool,
-) -> Option<usize> {
-    use crate::native_ssa::Op;
-    let mut seen = std::collections::BTreeSet::new();
-    for (index, function) in module.functions.iter().enumerate() {
-        let blocks = function.body.iter().flat_map(|body| &body.blocks);
-        let mut constants = std::collections::BTreeMap::new();
-        for (block, instruction) in blocks
-            .enumerate()
-            .flat_map(|(id, block)| block.instructions.iter().map(move |op| (id, op)))
-        {
-            match &instruction.op {
-                Op::Const(Constant::I64(value)) => {
-                    constants.insert(instruction.results[0], *value as usize);
-                }
-                Op::Call(callee, args)
-                    if Helper::ALL.iter().any(|helper| {
-                        let callee = &module.functions[callee.0];
-                        callee.body.is_none() && callee.name == helper.spec().0
-                    }) =>
-                {
-                    let Some(site) = constants.get(&args[1]).copied() else {
-                        continue;
-                    };
-                    if makes_handle(site)
-                        && (index != entry.0 || !seen.insert(site) || on_cycle(function, block))
-                    {
-                        return Some(site);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-/// Whether control can return to `block` after leaving it.
-fn on_cycle(function: &crate::native_ssa::Function, block: usize) -> bool {
-    let blocks = &function.body.as_ref().expect("function with blocks").blocks;
-    let mut seen = vec![false; blocks.len()];
-    let mut ready = vec![block];
-    while let Some(from) = ready.pop() {
-        let exit = blocks[from].exit.iter();
-        for target in exit.flat_map(|exit| exit.term.successors()) {
-            if target.1 == block {
-                return true;
-            }
-            if !std::mem::replace(&mut seen[target.1], true) {
-                ready.push(target.1);
-            }
-        }
-    }
-    false
-}
-
-/// The last step that can use each site's handle. A slot that can hold a
-/// handle carries every handle that its operands carry.
-fn last_uses(source: &Plan, operations: &[Option<wire::Op>]) -> Vec<usize> {
-    const FOREVER: usize = u32::MAX as usize;
-    let holds = |kind: &Kind| {
-        !matches!(kind, Kind::Unit | Kind::String | Kind::IoError) && plain_type(kind).is_none()
-    };
-    let mut last = vec![0; source.steps.len()];
-    let mut carried = vec![std::collections::BTreeSet::<usize>::new(); source.slots.len()];
-    for (index, step) in source.steps.iter().enumerate() {
-        // An early return carries its error past the block result.
-        let escapes = matches!(
-            step.op,
-            ScalarOp::Sum(crate::composite::scalars::Sum::Propagate)
-        ) && matches!(&source.slots[step.src], Kind::Result(_, error) if holds(error));
-        let mut values = std::collections::BTreeSet::new();
-        for slot in crate::composite::scalars::flow::operands(step) {
-            for &value in &carried[slot] {
-                last[value] = last[value].max(if escapes { FOREVER } else { index });
-                values.insert(value);
-            }
-        }
-        if operations[index].is_some_and(wire::Op::makes_handle) {
-            last[index] = index;
-            values.insert(index);
-        }
-        if holds(&source.slots[index + 1]) {
-            carried[index + 1] = values;
-        }
-    }
-    let _ = source.result_layout.try_map(&mut |&slot| {
-        for &value in &carried[slot] {
-            last[value] = FOREVER;
-        }
-        Ok::<_, ()>(())
-    });
-    last
 }
 
 /// Split a rendered failure around its I/O error, then check that the split

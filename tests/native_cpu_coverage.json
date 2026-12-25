@@ -133,6 +133,8 @@
     {"id":"file-stream", "source":"tests/fixtures/native-coverage/file-stream.tes", "native_effects":true, "run_args":["--stdout", "--fs-root=tests/fixtures/native-coverage/files", "--read=data"], "host_effects":["io.stdout", "fs.readFile"], "input":"[\"data\",3,2]", "expected":"success", "stdout":"before\nafter\n⟨result: Ok([[97, 98, 99], [100, 101, 102]])⟩\n", "owner":"bn-ify7"},
     {"id":"file-stream-denied", "source":"tests/fixtures/native-coverage/file-stream.tes", "native_effects":true, "run_args":["--stdout", "--fs-root=tests/fixtures/native-coverage/files"], "host_effects":["io.stdout", "fs.readFile"], "input":"[\"data\",3,2]", "expected":"host_operation", "operation":"streamFile.acquire", "message":"streamFile.acquire: Denied", "stdout":"before\n", "owner":"bn-ify7"},
     {"id":"file-stream-unpulled", "source":"tests/fixtures/native-coverage/file-stream.tes", "native_effects":true, "run_args":["--stdout", "--fs-root=tests/fixtures/native-coverage/files"], "host_effects":["io.stdout", "fs.readFile"], "input":"[\"data\",3,0]", "expected":"success", "stdout":"before\nafter\n⟨result: Ok([])⟩\n", "owner":"bn-ify7"},
+    {"id":"file-stream-loop", "source":"tests/fixtures/native-deployment/file-pulls.tes", "native_effects":true, "run_args":["--stdout", "--fs-root=tests/fixtures/native-coverage/files", "--read=data", "--read=absent"], "host_effects":["fs.readFile"], "input":"[[\"data\",\"data\",\"data\"]]", "expected":"success", "stdout":"⟨result: Ok(6)⟩\n", "owner":"bn-27205"},
+    {"id":"file-stream-loop-missing", "source":"tests/fixtures/native-deployment/file-pulls.tes", "native_effects":true, "run_args":["--stdout", "--fs-root=tests/fixtures/native-coverage/files", "--read=data", "--read=absent"], "host_effects":["fs.readFile"], "input":"[[\"data\",\"absent\",\"data\"]]", "expected":"host_operation", "operation":"streamFile.acquire", "message":"streamFile.acquire: NotFound", "owner":"bn-27205"},
     {"id":"file-bytes", "source":"tests/fixtures/native-coverage/file-bytes.tes", "native_effects":true, "run_args":["--stdout", "--fs-root=tests/fixtures/native-coverage/files", "--read=data"], "host_effects":["io.stdout", "fs.read"], "input":"[\"data\",8]", "expected":"success", "stdout":"before\n⟨result: Ok([97, 98, 99, 100, 101, 102, 103, 104])⟩\n", "owner":"bn-ify7"},
     {"id":"file-bytes-denied", "source":"tests/fixtures/native-coverage/file-bytes.tes", "native_effects":true, "run_args":["--stdout", "--fs-root=tests/fixtures/native-coverage/files"], "host_effects":["io.stdout", "fs.read"], "input":"[\"data\",8]", "expected":"host_operation", "operation":"result", "stdout":"before\n", "owner":"bn-ify7"},
     {"id": "text-copy", "source": "examples/std-file-to-text.tes", "native_effects": true, "run_args": ["--stdout", "--fs-root=tests/fixtures/native-coverage/files", "--read=words", "--args", "--", "words"], "host_effects": ["io.stdout", "fs.read", "cli.args"], "input": "", "expected": "success", "stdout": "Β β A\n⟨result: Ok(())⟩\n", "owner": "bn-1vfvn"},
@@ -406,6 +408,48 @@
     {"id": "result-extent-named", "source": "tests/fixtures/native-coverage/result-extent-named.tes", "input": "[[1,2],[[3]]]", "expected": "postcondition", "operation": "result", "owner": "bn-23zmk"},
     {"id": "map-value-extent", "source": "tests/fixtures/native-coverage/map-value-extent.tes", "input": "[[],[1]]", "expected": "precondition", "operation": "mapInsert", "owner": "bn-pcp6a"}
   ],
+  "parts": {
+    "ci": [
+      "axis-first-failure", "canonical-slice", "reshape-row-major", "shared-square-gradient",
+      "unicode-lower-context", "flat-fold-order", "flat-map-sequence", "flat-map-entry-order",
+      "flat-seq-seeded", "flat-seq-callback-failure", "flat-seq-record", "flat-seq-partitioned",
+      "flat-seq-interleaved", "flat-seq-replaced-none", "flat-seq-slice-source-first",
+      "flat-seq-slice-range", "flat-seq-filter-mismatch", "unicode-lower-table",
+      "flat-text-callback-failure", "flat-text-table-updated", "flat-text-record", "app-json",
+      "app-json-truncated", "text-builder", "app-text-values", "app-records",
+      "app-checked-payload", "app-ordered-collections", "app-http-oversized",
+      "effect-failure-order", "effect-arguments-later", "effect-pipeline-first", "tasks",
+      "task-overflow", "task-cancel", "helpers", "products", "products-overflow",
+      "products-empty", "nonfinite", "deployment", "effect-fields-success", "file-scope",
+      "file-scope-failure", "file-denied-ungranted", "file-denied-parent", "file-denied-symlink",
+      "file-unbound-root", "file-stream", "file-stream-denied", "file-bytes-denied",
+      "contract-effect-requires", "contract-effect-ensures",
+      "contract-effect-requires-evaluation", "contract-file-ensures", "contracts",
+      "contract-postcondition", "contract-evaluation", "helpers-first-overflow",
+      "helpers-second-overflow", "refuse-invalid-source", "refuse-file-streams", "abs-gradient",
+      "embedding-lookup", "embedding-before-overflow", "embedding-negative-id",
+      "embedding-id-too-large", "abs-gradient-at-zero", "unary-abs-overflow", "fit-gradient",
+      "fit-gradient-backward-overflow", "attention-step-seeded", "attention-step-no-keys",
+      "softmax-gradient-seeded", "transposed-sum-overflow", "energy-cross-block",
+      "view-shared-and-compacted", "view-slice-reshape", "view-call-bounds", "refuse-open-file",
+      "open-file-absent", "refuse-scoped-file-tasks", "scoped-file-absent",
+      "refuse-print-error-cuda", "refuse-restore-tenant", "analyze-mixed", "prefixes-mixed",
+      "prefixes-too-few-positives", "overlap-windows", "overlap-window-overflow",
+      "dispersion-pair-overflow", "stats-empty", "typed-rows", "typed-out-of-range"
+    ]
+  },
+  "accepted_for_switch": {
+    "providers": {
+      "missing": "Packaged rows cover the launcher's own stdout, clocks and exact file grants. No packaged build loads an external provider, so the suite's three-party authority has no packaged probe.",
+      "decision": "Bob, 2026-12-22: external C providers may follow the switch. The row must pass before the Rust backend is retired.",
+      "owner": "bn-ify7"
+    },
+    "durability": {
+      "missing": "No packaged SQLite recovery and replay probe.",
+      "decision": "Bob, 2026-12-22: native may become the default before durable workflows; --profile durable keeps the Rust backend and says so. The row must pass before the Rust backend is retired.",
+      "owner": "bn-qc8j"
+    }
+  },
   "suite_rows": {
     "array-differential": {"cases":["integer-reduction","empty-reduction","reduction-overflow","malformed-array-input","helpers-different-extents","helpers-empty-first","helpers-empty-second","helpers-empty-both","abs-gradient","abs-gradient-empty","abs-gradient-at-zero","energy-cross-block","energy-empty","energy-map-overflow","sum-f32-cancellation","sum-f32-ordered-overflow","embedding-lookup","embedding-before-overflow","embedding-negative-id","embedding-id-too-large"],"release_tests":[{"suite":"native_suite_programs","test":"generated_array_cases_match_in_packaged_builds","features":["native-cranelift"]}]},
     "views": {"cases":["canonical-flatten","canonical-slice","reshape-row-major","elementwise-first-failure","axis-first-failure","view-shared-and-compacted","view-slice-bounds","view-call-bounds","view-slice-reshape","view-transpose-reshape"]},

@@ -51,7 +51,7 @@ pub(crate) fn launch(needed: u8, grants: u8) -> usize {
 /// needs. If tasks can sleep or wait for sockets, every step that waits carries
 /// the failures of the clock. If the program uses sockets, the limits of each package end the
 /// payload. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v16";
+pub(crate) const FEATURE: &str = "ordered-values-v17";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -139,7 +139,6 @@ pub(crate) enum Op {
     TryReadBytes,
     StreamFile,
     TakeUpTo,
-    CancelStream,
     Args = 12,
     Decode,
     Scope,
@@ -364,7 +363,6 @@ impl Op {
             TryReadBytes,
             StreamFile,
             TakeUpTo,
-            CancelStream,
             Args,
             Decode,
             Scope,
@@ -410,15 +408,9 @@ impl Op {
         .find(|&op| op as u8 == tag)
     }
 
-    /// Whether a success returns a handle into the invocation's table. Such
-    /// a site runs at most once.
-    pub(crate) fn makes_handle(self) -> bool {
-        matches!(self, Self::StreamFile)
-    }
-
     /// Whether this is one provider call that leaves nothing open. Only these
     /// may appear in a program with tasks: a task cannot wait while it holds a
-    /// file, and stream handles have one last use in the whole program. A sleep
+    /// file, and streams wait for the same change (bn-2pwjv). A sleep
     /// lets other tasks run, so it is not one; see [`Self::sleeps`].
     pub(crate) fn single_call(self) -> bool {
         matches!(
@@ -590,11 +582,10 @@ impl Op {
         match self {
             Self::ReadUpTo
             | Self::StreamFile
-            | Self::CancelStream
+            | Self::TakeUpTo
+            | Self::CountWords
             | Self::WallNow
             | Self::Sleep => 1,
-            // The bound or the limits, then the consumed stream.
-            Self::TakeUpTo | Self::CountWords => 2,
             // In the order of `monotonic_clock::Fault`.
             Self::MonotonicNow | Self::SleepUntil => 2,
             _ => self.task_checks().len(),
@@ -610,10 +601,6 @@ pub(crate) struct Site<'a> {
     /// Whether the name of the file is a Path, which has a text form of its
     /// own, and not a String.
     pub(crate) path: bool,
-    /// Last step that can use this site's handle. A step that makes a handle
-    /// runs once, so the launcher frees the value when a later step makes
-    /// another.
-    pub(crate) last_use: usize,
     pub(crate) io: Vec<Template<'a>>,
     pub(crate) checks: Vec<Diagnostic<'a>>,
     /// [`Op::NO_ROOM`], if a spawned task may run this provider call.
@@ -622,6 +609,23 @@ pub(crate) struct Site<'a> {
     /// `monotonic_clock::Fault`, if [`Op::tasks_sleep`]. A `sleepUntil` has
     /// them in `checks`.
     pub(crate) clock: Vec<Diagnostic<'a>>,
+}
+
+/// The chunk size of a file stream, if `streamFile` accepts it.
+pub(crate) fn chunk_size(word: u64) -> Option<u64> {
+    (1..=i64::MAX as u64).contains(&word).then_some(word)
+}
+
+/// The step that made a stream, and its chunk size, from the words that a
+/// module passes. The compiler refuses a source that uses a stream twice; this
+/// guards against a malformed module.
+pub(crate) fn stream_words<'a, 'b>(
+    sites: &'b [Option<Site<'a>>],
+    [count, made]: [u64; 2],
+) -> Option<(usize, &'b Site<'a>, u64)> {
+    let index = usize::try_from(made).ok()?;
+    let site = sites.get(index)?.as_ref()?;
+    (site.op == Op::StreamFile).then_some((index, site, chunk_size(count)?))
 }
 
 /// How the launcher reports an error that the entry returns.
@@ -747,11 +751,6 @@ impl<'a> Provider<'a> {
                 Some(Some(1)) => true,
                 _ => return None,
             };
-            let last_use = if op.makes_handle() {
-                cursor.number()?
-            } else {
-                0
-            };
             let mut io = Vec::new();
             for _ in op.io() {
                 io.push(template(&mut cursor)?);
@@ -765,7 +764,6 @@ impl<'a> Provider<'a> {
                 failure,
                 scope,
                 path,
-                last_use,
                 io,
                 checks,
                 no_room: None,

@@ -571,16 +571,13 @@ struct Scope {
     file: Box<dyn ScopedFile>,
 }
 
-struct Stream {
-    path: Box<OsStr>,
+/// A stream that is consumed now. Generated code holds it as a value, so the
+/// provider keeps nothing for one that nobody reads.
+struct Stream<'a> {
+    path: Cow<'a, OsStr>,
     count: u64,
+    /// The `streamFile` that made it, which names its failures.
     site: usize,
-}
-
-/// Values behind an SSA handle. A stream's move cell empties once.
-enum Value {
-    Freed,
-    Stream(Option<Stream>),
 }
 
 pub(super) struct Invocation {
@@ -588,9 +585,6 @@ pub(super) struct Invocation {
     host: Bindings,
     scopes: Vec<Scope>,
     errors: Errors,
-    values: Vec<Value>,
-    /// Unfreed handles, each with the last step that can use it.
-    live: Vec<(usize, usize)>,
     failure: Option<(usize, Stop)>,
     context: Context,
     tasks: Tasks,
@@ -662,8 +656,6 @@ impl Invocation {
             },
             scopes: Vec::new(),
             errors: Errors::new(),
-            values: Vec::new(),
-            live: Vec::new(),
             failure: None,
             context: Context {
                 state: std::ptr::null_mut(),
@@ -961,8 +953,6 @@ impl Invocation {
             host,
             scopes,
             errors,
-            values,
-            live,
             tasks,
             network,
             ..
@@ -979,22 +969,6 @@ impl Invocation {
                 Err(()) => return Err(invalid()),
             }
         }
-        if current.op.makes_handle() {
-            // This step runs once, after every step before it has run for the
-            // last time. A handle last used earlier is unreachable.
-            live.retain(|&(id, last_use)| {
-                let keep = last_use >= index;
-                if !keep {
-                    values[id] = Value::Freed;
-                }
-                keep
-            });
-        }
-        let mut remember = |values: &mut Vec<Value>, value| {
-            live.push((values.len(), current.last_use));
-            values.push(value);
-            Ok(Success::Word(values.len() as u64))
-        };
         let in_scope = !scopes.is_empty();
         let host_error = |error| {
             Exit::Modeled(IoFailure {
@@ -1138,45 +1112,28 @@ impl Invocation {
                     .ok_or_else(invalid)
             }
             (Op::StreamFile, TEXT_WORD) => {
-                let path = unsafe { file_name(current, args) }?;
-                let count = unsafe { args.add(2).read() } as i64;
-                let count = u64::try_from(count)
-                    .ok()
-                    .filter(|&count| count > 0)
-                    .ok_or_else(|| check(current, 0))?;
-                let stream = Stream {
-                    path: path.into_owned().into(),
-                    count,
-                    site: index,
-                };
-                remember(values, Value::Stream(Some(stream)))
-            }
-            (Op::CancelStream, CONTROL) => {
-                let cell = stream(values, unsafe { args.add(1).read() })?;
-                cell.take().ok_or_else(|| check(current, 0))?;
+                // The path is looked at when the stream is read.
+                wire::chunk_size(unsafe { args.add(2).read() }).ok_or_else(|| check(current, 0))?;
                 Ok(Success::Word(0))
             }
             (Op::TakeUpTo, CHUNKS) => {
-                let [id, bound] = unsafe { args.cast::<[u64; 2]>().read() };
-                let cell = stream(values, id)?;
-                let bound = usize::try_from(bound as i64).map_err(|_| check(current, 0))?;
-                let stream = cell.take().ok_or_else(|| check(current, 1))?;
+                let stream = unsafe { stream(sites, args) }?;
+                let bound = unsafe { args.add(STREAM_WORDS).read() } as i64;
+                let bound = usize::try_from(bound).map_err(|_| check(current, 0))?;
                 let chunks = take(host, packages, sites, &stream, bound)?;
                 Ok(Success::Value(ManuallyDrop::new(chunks).handle()))
             }
             (Op::CountWords, COUNTS) => {
-                let [id, bytes, word, keys, start] = unsafe { args.cast::<[u64; 5]>().read() };
+                let stream = unsafe { stream(sites, args) }?;
+                let [bytes, word, keys, start] =
+                    unsafe { args.add(STREAM_WORDS).cast::<[u64; 4]>().read() };
                 let limits = [bytes, word, keys];
                 // SAFETY: only the helper sends this transport, with this address.
                 let start = unsafe { std::mem::transmute::<*const (), Start>(start as *const ()) };
-                let cell = stream(values, id)?;
                 let mut sizes = [0; 3];
                 for (size, limit) in sizes.iter_mut().zip(limits) {
                     *size = usize::try_from(limit as i64).map_err(|_| check(current, 0))?;
                 }
-                // The compiler refuses a source that uses a stream twice, so this
-                // guards only against a malformed module.
-                let stream = cell.take().ok_or_else(|| check(current, 1))?;
                 let invalid = |error| IoFailure::at(index, 0, error);
                 let counts = consume(host, packages, sites, &stream, |pull| {
                     let mut counter = start(sizes);
@@ -1223,13 +1180,15 @@ pub(super) enum Success {
     Both((u64, [u64; 2])),
 }
 
-/// The move cell of a stream.
-fn stream(values: &mut [Value], id: u64) -> Result<&mut Option<Stream>, Exit> {
-    let id = handle(id, values.len()).ok_or_else(invalid)?;
-    match &mut values[id] {
-        Value::Stream(cell) => Ok(cell),
-        Value::Freed => Err(invalid()),
-    }
+/// The words of a stream: its path, its chunk size and its site.
+const STREAM_WORDS: usize = 4;
+
+/// The stream that a call consumes.
+unsafe fn stream<'a>(sites: &Sites, args: *const u64) -> Result<Stream<'a>, Exit> {
+    let words = unsafe { args.add(2).cast::<[u64; 2]>().read() };
+    let (site, made, count) = wire::stream_words(sites, words).ok_or_else(invalid)?;
+    let path = unsafe { file_name(made, args) }?;
+    Ok(Stream { path, count, site })
 }
 
 /// Pull at most `bound` chunks into a `Seq Bytes`.
@@ -1237,7 +1196,7 @@ fn take(
     host: &mut Bindings,
     packages: &[Keys<'_>],
     sites: &Sites,
-    stream: &Stream,
+    stream: &Stream<'_>,
     bound: usize,
 ) -> Result<Block, Exit> {
     consume(host, packages, sites, stream, |pull| {
@@ -1263,7 +1222,7 @@ fn consume<T>(
     host: &mut Bindings,
     packages: &[Keys<'_>],
     sites: &Sites,
-    stream: &Stream,
+    stream: &Stream<'_>,
     body: impl FnOnce(&mut Pull<'_>) -> Result<T, Exit>,
 ) -> Result<T, Exit> {
     let failed = |phase, error| IoFailure::at(stream.site, phase, error);
@@ -1312,12 +1271,6 @@ fn finish_file<T>(
         }
     }
     outcome
-}
-
-/// Handles start at one, so inert aggregate padding never names a value.
-fn handle(word: u64, len: usize) -> Option<usize> {
-    let index = usize::try_from(word).ok()?.checked_sub(1)?;
-    (index < len).then_some(index)
 }
 
 fn check(site: &Site<'_>, index: usize) -> Exit {

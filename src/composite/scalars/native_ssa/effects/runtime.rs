@@ -53,7 +53,6 @@ impl Invocation<'_> {
                 scopes: vec![],
                 errors: vec![],
                 words: Words::new(limit()),
-                values: vec![],
                 failure: None,
             };
             let mut args = Vec::new();
@@ -250,7 +249,6 @@ struct Run<'plan, 'run, 'grants> {
     scopes: Vec<Scope>,
     errors: Vec<Arc<Scalar>>,
     words: Words<IoError>,
-    values: Vec<Scalar>,
     failure: Option<(usize, ExecutionFailure)>,
 }
 
@@ -347,27 +345,8 @@ impl Run<'_, '_, '_> {
         Ok(word)
     }
 
-    fn remember(&mut self, value: Scalar) -> u64 {
-        self.values.push(value);
-        self.values.len() as u64
-    }
-
-    fn value(&self, id: u64) -> Result<&Scalar, ExecutionFailure> {
-        id.checked_sub(1)
-            .and_then(|id| self.values.get(id as usize))
-            .ok_or_else(|| protocol("invalid native value reference"))
-    }
-
-    fn stream(&self, id: u64) -> Result<Stream, ExecutionFailure> {
-        match self.value(id)? {
-            Scalar::Stream(stream) => Ok(stream.clone()),
-            _ => Err(protocol("expected a native file stream")),
-        }
-    }
-
     fn payload(&mut self, index: usize, value: &Scalar) -> [u64; 2] {
         match value {
-            Scalar::Stream(_) => [0, self.remember(value.clone())],
             Scalar::Int(value) if let Ok(value) = value.word_or_error() => [0, value as u64],
             Scalar::Unit => [0, 0],
             _ => {
@@ -490,22 +469,26 @@ impl Run<'_, '_, '_> {
                 }
             }
             (ScalarOp::Stream(StreamOp::File { .. }), bridge::TEXT_WORD) => {
-                let path = unsafe { read_text(args) }?;
                 let count = unsafe { args.add(2).read() } as i64;
-                Ok(Scalar::Stream(Stream::file(
-                    step,
-                    index,
-                    Scalar::String(path.into()),
-                    count,
-                )?))
+                Stream::file(step, index, Scalar::Unit, count)?;
+                Ok(Scalar::Unit)
             }
             (ScalarOp::Stream(StreamOp::Take(_)), bridge::CHUNKS) => {
-                let [id, bound] = unsafe { args.cast::<[u64; 2]>().read() };
-                self.stream(id)?
-                    .take_file(self.source, step, bound as i64, self.provider)
-            }
-            (ScalarOp::Stream(StreamOp::Cancel), bridge::CONTROL) => {
-                self.stream(unsafe { args.add(1).read() })?.cancel(step)
+                let path = Scalar::String(unsafe { read_text(args) }?.into());
+                let [count, site, bound] = unsafe { args.add(2).cast::<[u64; 3]>().read() };
+                let site = site as usize;
+                let made = self
+                    .source
+                    .steps
+                    .get(site)
+                    .filter(|step| matches!(step.op, ScalarOp::Stream(StreamOp::File { .. })));
+                let made = made.ok_or_else(|| protocol("expected a native file stream"))?;
+                Stream::file(made, site, path, count as i64)?.take_file(
+                    self.source,
+                    step,
+                    bound as i64,
+                    self.provider,
+                )
             }
             _ => Err(protocol("native effect selector does not match its typed site").into()),
         }

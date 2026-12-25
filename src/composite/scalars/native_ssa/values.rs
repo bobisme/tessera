@@ -522,7 +522,7 @@ pub(super) fn operation<'a>(
                 .into_iter()
                 .map(|(ty, lane)| {
                     Ok(match ty {
-                        _ if lane == Lane::Handle => {
+                        _ if lane == Lane::Stream => {
                             return Err(refuse("streams are not compared"));
                         }
                         _ if lane == Lane::Error => Same::Error,

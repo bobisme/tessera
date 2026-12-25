@@ -101,7 +101,7 @@ fn compare_embedded(directory: &str, part: usize, parts: usize) -> usize {
 
 #[test]
 fn native_programs_of_src_keep_their_code() {
-    let types = compare_embedded("src", 0, 2);
+    let types = compare_embedded("src", 0, 1);
     println!("{types} types");
     assert!(types >= 10, "{types}");
 }

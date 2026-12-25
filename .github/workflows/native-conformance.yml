@@ -9,103 +9,114 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  CUDA_VISIBLE_DEVICES: ""
+  RUSTUP_TOOLCHAIN: "1.100.1"
+
+# Every step compiles tessera with its default features, as users get it: with
+# Cranelift, and with the launchers inside the binary.
 jobs:
-  four-way:
+  helper:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CUDA_VISIBLE_DEVICES: ""
+    outputs:
+      key: ${{ steps.helper.outputs.key }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust and build tools
-        run: |
-          rustup toolchain install 1.100.1 --profile minimal
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential binutils strace zstd
       # The key covers the pinned LLVM release and the helper's source. A miss
       # downloads 1.2 GB; a hit needs neither the download nor clang.
       - name: Find the LLVM helper
         id: helper
         run: echo "key=$(python3 runtime/native_llvm/build.py --key)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
+        id: cache
         with:
           path: target/tessera-llvm/${{ steps.helper.outputs.key }}
           key: tessera-llvm-clang-${{ steps.helper.outputs.key }}
       - name: Build the LLVM helper
+        if: steps.cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 runtime/native_llvm/build.py --clang --attest
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y zstd
+          python3 runtime/native_llvm/build.py --clang --attest
+
+  kernels:
+    needs: helper
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust and build tools
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y build-essential binutils
+      - uses: actions/cache/restore@v4
+        with:
+          path: target/tessera-llvm/${{ needs.helper.outputs.key }}
+          key: tessera-llvm-clang-${{ needs.helper.outputs.key }}
+          fail-on-cache-miss: true
       - name: Compare the helper's objects with clang's
-        shell: bash
         run: |
-          clang="$PWD/target/tessera-llvm/${{ steps.helper.outputs.key }}/llvm/bin/clang-23"
-          TESSERA_LLVM_PARITY="$clang" cargo +1.100.1 test --locked --no-default-features \
-            --features native-cranelift -j4 --lib native_ssa
+          export TESSERA_LLVM_PARITY="$PWD/target/tessera-llvm/${{ needs.helper.outputs.key }}/llvm/bin/clang-23"
+          cargo test --locked --lib native_ssa
+
+  programs:
+    needs: helper
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust, build tools and bubblewrap
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y build-essential binutils bubblewrap strace
+      - uses: actions/cache/restore@v4
+        with:
+          path: target/tessera-llvm/${{ needs.helper.outputs.key }}
+          key: tessera-llvm-clang-${{ needs.helper.outputs.key }}
+          fail-on-cache-miss: true
+      # Ubuntu 24.04 does not let bubblewrap make a namespace otherwise.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Compile tessera and the tests
+        run: |
+          cargo test --locked --no-run --bin tessera --example native-runtime-distribution \
+            --test native_contained --test build_backend --test native_refusals \
+            --test native_distribution_deploy --test native_cli --test directory_provider \
+            --test native_conformance --test native_suite_programs --test native_maps
+      # `tessera build` and `tessera build --release` without a runtime package.
+      - name: Build with the launchers inside tessera, and choose a backend
+        run: cargo test --locked --test native_contained --test build_backend --test native_refusals
+      # The compiler has no Rust, C compiler, linker or network there, and the
+      # programs have only their libraries.
+      - name: Build and run in sandboxes without tools
+        run: cargo test --locked --test native_distribution_deploy -- --include-ignored
       - name: Build and link with the helper and no clang
-        run: |
-          cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
-            -j4 --test native_cli llvm
+        run: cargo test --locked --test native_cli llvm
       - name: Open files on this kernel, and as on kernels before 7.2
-        run: |
-          cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
-            -j4 --test directory_provider
+        run: cargo test --locked --test directory_provider
       - name: Run the four-way gate
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/native-conformance"
           export TESSERA_CONFORMANCE_TOOL_RECORD="$RUNNER_TEMP/native-conformance/tools.json"
           export TESSERA_CONFORMANCE_FIXTURE_RECORD="$RUNNER_TEMP/native-conformance/fixtures.json"
-          cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
-            -j4 --test native_conformance -- --nocapture 2>&1 |
+          cargo test --locked --test native_conformance -- --nocapture 2>&1 |
             tee "$RUNNER_TEMP/native-conformance/test.log"
       - name: Compare suite programs as packaged executables
+        run: cargo test --locked --test native_suite_programs --test native_maps
+      # The rows of the part `ci` in tests/native_cpu_coverage.json.
+      - name: Replay packaged CPU rows (partial inventory)
         run: |
-          cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
-            -j4 --test native_suite_programs --test native_maps
-      - name: Replay supported packaged CPU rows (partial inventory)
-        shell: bash
-        env:
-          RUSTUP_TOOLCHAIN: "1.100.1"
-        run: |
-          cargo build --locked --no-default-features --features native-cranelift \
-            -j4 --bin tessera --example native-runtime-distribution
-          python3 -B tests/native_cpu_coverage.py \
-            --row axis-first-failure --row canonical-slice --row reshape-row-major \
-            --row shared-square-gradient --row unicode-lower-context \
-            --row flat-fold-order --row flat-map-sequence --row flat-map-entry-order \
-            --row flat-seq-seeded --row flat-seq-callback-failure \
-            --row flat-seq-record --row flat-seq-partitioned --row flat-seq-interleaved \
-            --row flat-seq-replaced-none --row flat-seq-slice-source-first \
-            --row flat-seq-slice-range --row flat-seq-filter-mismatch \
-            --row unicode-lower-table --row flat-text-callback-failure \
-            --row flat-text-table-updated --row flat-text-record \
-            --row app-json --row app-json-truncated --row text-builder \
-            --row app-text-values --row app-records --row app-checked-payload \
-            --row app-ordered-collections --row app-http-oversized \
-            --row effect-failure-order --row effect-arguments-later --row effect-pipeline-first \
-            --row tasks --row task-overflow --row task-cancel \
-            --row helpers --row products --row products-overflow --row products-empty \
-            --row nonfinite --row deployment --row effect-fields-success \
-            --row file-scope --row file-scope-failure --row file-denied-ungranted \
-            --row file-denied-parent --row file-denied-symlink --row file-unbound-root \
-            --row file-stream --row file-stream-denied --row file-bytes-denied \
-            --row contract-effect-requires --row contract-effect-ensures \
-            --row contract-effect-requires-evaluation --row contract-file-ensures \
-            --row contracts --row contract-postcondition --row contract-evaluation \
-            --row helpers-first-overflow --row helpers-second-overflow \
-            --row refuse-invalid-source --row refuse-file-streams \
-            --row abs-gradient --row embedding-lookup --row embedding-before-overflow --row embedding-negative-id --row embedding-id-too-large --row abs-gradient-at-zero --row unary-abs-overflow \
-            --row fit-gradient --row fit-gradient-backward-overflow --row attention-step-seeded \
-            --row attention-step-no-keys --row softmax-gradient-seeded \
-            --row transposed-sum-overflow --row energy-cross-block \
-            --row view-shared-and-compacted --row view-slice-reshape --row view-call-bounds \
-            --row refuse-open-file --row open-file-absent \
-            --row refuse-scoped-file-tasks --row scoped-file-absent \
-            --row refuse-print-error-cuda --row refuse-restore-tenant \
-            --row analyze-mixed --row prefixes-mixed --row prefixes-too-few-positives \
-            --row overlap-windows --row overlap-window-overflow --row dispersion-pair-overflow \
-            --row stats-empty --row typed-rows --row typed-out-of-range \
+          mkdir -p "$RUNNER_TEMP/native-conformance"
+          cargo build --locked --bin tessera --example native-runtime-distribution
+          python3 -B tests/native_cpu_coverage.py --part ci \
             > "$RUNNER_TEMP/native-conformance/packaged-subset.json"
       - name: Upload replay inputs and diagnostics
         if: always()

@@ -353,12 +353,6 @@ pub(super) fn verify(
             "mapStream",
             "use std.fs (streamFile)\nmain(path) : String → Result (Seq Int) IOError ←\n  takeUpTo(1, mapStream(chunk ↦ Ok(length(chunk)), streamFile(4, path)))\n",
         ),
-        // A repeated stream would outlive the launcher's release rule.
-        (
-            "loop",
-            "streamFile",
-            "use std.fs (streamFile)\nmain(n) : Int → Result Int IOError ← tryFold(step, 0, [1, n])\nstep(total, k) : Int × Int → Result Int IOError ←\n  chunks ← takeUpTo(k, streamFile(3, \"data\"))?\n  Ok(total + length(chunks))\n",
-        ),
     ] {
         let source = root.join(format!("refused-{name}.tes"));
         fs::write(&source, text).unwrap();
@@ -512,7 +506,7 @@ pub(super) fn verify(
     let original = fs::read(&requirement).unwrap();
     let mut older: Value = serde_json::from_slice(&original).unwrap();
     let features = older["identity"]["features"].as_array_mut().unwrap();
-    features.retain(|feature| feature != "ordered-values-v16");
+    features.retain(|feature| feature != "ordered-values-v17");
     features.extend([json!("ordered-stdio"), json!("ordered-files-v1")]);
     features.sort_by_key(Value::to_string);
     let old = root.join("old-runtime");

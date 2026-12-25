@@ -32,6 +32,7 @@ fn run(command: &mut Command, input: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+#[track_caller]
 fn ok(result: &Output) {
     assert!(
         result.status.success(),
@@ -96,7 +97,7 @@ fn build_sandbox(root: &Path) -> Command {
         "usr/lib",
         "/lib",
         "--symlink",
-        "usr/lib",
+        "usr/lib64",
         "/lib64",
         "--dev",
         "/dev",
@@ -105,10 +106,12 @@ fn build_sandbox(root: &Path) -> Command {
         "--tmpfs",
         "/usr/local",
     ]);
-    // Some hosts install these as symlinks to rustup, others as binaries.
+    // Some hosts install these as links, to rustup or to x86_64-linux-gnu-nm,
+    // others as binaries. A file outside /usr is not mounted anyway.
     for name in ["rustup", "rustc", "cargo", "nm"] {
-        let path = Path::new("/usr/bin").join(name);
-        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file()) {
+        if let Ok(path) = fs::canonicalize(Path::new("/usr/bin").join(name))
+            && path.starts_with("/usr")
+        {
             command.args(["--ro-bind", "/dev/null"]).arg(&path);
         }
     }
@@ -981,7 +984,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     no_provider["identity"]["features"]
         .as_array_mut()
         .unwrap()
-        .retain(|feature| feature != "ordered-values-v16");
+        .retain(|feature| feature != "ordered-values-v17");
     fs::write(&requirement_path, serde_json::to_vec(&no_provider).unwrap()).unwrap();
     for backend in ["cranelift", "llvm"] {
         let binary = format!("{backend}-missing-provider");

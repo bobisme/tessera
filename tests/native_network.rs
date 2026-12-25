@@ -564,12 +564,16 @@ fn servers() -> Vec<Case> {
         case("call", 0, answer, "Ok([])"),
         case("call", 100, hold, "Err(TimedOut)"),
         // The first connection ends with a reset. The second one is new, and
-        // nothing that the program does to the first may reach it.
+        // nothing that the program does to the first may reach it. The program
+        // writes first: a reset before it has seen its connection is an error of
+        // `connect`, and there is no second one.
         case(
             "stale",
             0,
             |_, server| {
-                reset(accepted(&server).expect("the first connection"));
+                let mut first = accepted(&server).expect("the first connection");
+                first.read_exact(&mut [0; 4]).unwrap();
+                reset(first);
                 let mut second = accepted(&server).expect("the second one");
                 second.write_all(b"new!").unwrap();
                 rest(second)

@@ -75,12 +75,25 @@ grant. `native_network.rs` covers the socket operations. Its test
 `socket_waits.rs` covers what other tasks do while one waits for a socket.
 
 `--validate` checks the mapping without running it. Repeat `--row ID` for a
-smaller replay. Exit 0 with `gate: "partial"` means only the selected cases
-had no blockers. A full parity pass requires `scope: "full-inventory"` and
+smaller replay, or give `--part ci` for the rows that CI replays, which are
+listed under `parts` in `native_cpu_coverage.json`. Exit 0 with `gate:
+"partial"` means only the selected cases had no blockers. A full parity pass requires `scope: "full-inventory"` and
 `gate: "pass"`. The full run also executes each required exact Rust test from
 the suite-level manifest, with its documented CPU-only features. These tests
 build under `native-coverage-suites` inside the Cargo target directory, so
 they cannot replace the CLI built with the Cranelift feature.
+
+Two suites are blocked because no packaged build can run them yet. Bob decided
+that they may stay so when native becomes the default. `accepted_for_switch`
+names each gap with the text of its `missing`, the decision and a bone. With
+`--for switch` the full run exits 0, with `gate: "pass-with-accepted-gaps"`, if
+nothing else blocks it, and lists the accepted gaps in `accepted_blockers` and
+on stderr. A gap is accepted only while it is the only fault of its suite: a
+failing Rust suite, a mapped case that no longer matches or a failing release
+test blocks as before. If the text of the gap changes or it closes, the runner
+refuses the list until there is another decision. A single case is never
+accepted. Without the option both suites block; that is what has to pass before
+the Rust backend is retired.
 
 The eight ordered-effect cases use `--native-effects` only for the two
 packaged emitters. They require the provider launcher and an inventory

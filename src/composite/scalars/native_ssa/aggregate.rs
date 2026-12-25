@@ -77,8 +77,9 @@ pub(super) enum Shape {
     Boxed(usize),
     /// An interned I/O failure. Equality compares its error, not its site.
     Error,
-    /// A stream or byte sequence held by the invocation. It has no equality.
-    Handle,
+    /// A file stream that was not read yet: its path, its chunk size and the
+    /// step that made it. It holds no open file. It has no equality.
+    Stream,
     Product(Vec<Self>),
     Tagged(Vec<(Case, Self)>),
 }
@@ -112,7 +113,7 @@ pub(super) enum Lane {
     },
     Boxed(usize),
     Error,
-    Handle,
+    Stream,
 }
 
 impl Shape {
@@ -226,7 +227,7 @@ impl Shape {
             _ if matches!(leaves, Leaves::Spans { tables, .. } if super::sequence::is_span(kind, tables)) => {
                 Self::Leaf(super::sequence::BUFFER)
             }
-            _ if host && super::effects::file_stream(kind) => Self::Handle,
+            _ if host && super::effects::file_stream(kind) => Self::Stream,
             // Row-major cells, then the extents.
             kind if values && let Some((cell, extents)) = super::matrices::parts(kind) => {
                 let mut lanes = vec![child(&super::matrices::cells(cell))?];
@@ -291,7 +292,8 @@ impl Shape {
     pub(super) fn width(&self) -> usize {
         match self {
             Self::Empty => 0,
-            Self::Leaf(_) | Self::Rows { .. } | Self::Boxed(_) | Self::Error | Self::Handle => 1,
+            Self::Leaf(_) | Self::Rows { .. } | Self::Boxed(_) | Self::Error => 1,
+            Self::Stream => 3,
             Self::Product(fields) => fields.iter().map(Self::width).sum(),
             Self::Tagged(cases) => 1 + cases.iter().map(|(_, s)| s.width()).sum::<usize>(),
         }
@@ -372,7 +374,11 @@ impl Shape {
             }
             Self::Boxed(item) => lane(Type::ROWS, Lane::Boxed(*item)),
             Self::Error => lane(Type::I64, Lane::Error),
-            Self::Handle => lane(Type::I64, Lane::Handle),
+            Self::Stream => {
+                lane(Type::TEXT, Lane::Stream);
+                lane(Type::I64, Lane::Stream);
+                lane(Type::I64, Lane::Stream);
+            }
             Self::Product(fields) => fields.iter().for_each(|field| field.lanes(lane)),
             Self::Tagged(cases) => {
                 lane(Type::I64, Lane::Tag);

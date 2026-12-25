@@ -242,15 +242,20 @@ pub(super) fn grants(root: &Path, stock: bool, build: impl Fn(&Path, &Path) -> C
         }
     }
 
-    // One stream, outside loops and not beside tasks.
-    for (entry, operation) in [("looped", "streamFile"), ("tasked", "streamFile")] {
-        let mut command = counts.command(SOURCE, entry, &build);
-        let output = command.args(["--native-effects", "--json"]).output();
-        let failed = failure(&output.unwrap());
-        assert_eq!(failed["class"], "unsupported_target", "{failed}");
-        assert_eq!(failed["operation"], operation, "{failed}");
-        assert!(!counts.root.join(entry).exists());
+    // A stream in each turn. The last turn has the limit of the input.
+    let looped = counts.built(SOURCE, "looped", stock, &build);
+    counts.write("data", "b a b c");
+    for limit in ["[1]", "[3]", "[2]", "[0]"] {
+        counts.compare(&looped, &every, &[], limit);
     }
+
+    // Streams beside tasks wait for bn-2pwjv.
+    let mut command = counts.command(SOURCE, "tasked", &build);
+    let output = command.args(["--native-effects", "--json"]).output();
+    let failed = failure(&output.unwrap());
+    assert_eq!(failed["class"], "unsupported_target", "{failed}");
+    assert_eq!(failed["operation"], "streamFile", "{failed}");
+    assert!(!counts.root.join("tasked").exists());
 }
 
 /// The example program, whose arguments name the file.

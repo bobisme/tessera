@@ -29,7 +29,7 @@ type Arguments = [Option<usize>; 3];
 
 #[derive(Clone, Copy)]
 pub(super) enum Action {
-    /// A call whose payload is a word: nothing, or a handle.
+    /// A call whose payload is a word, or nothing.
     Host {
         function: FunctionId,
         args: Arguments,
@@ -49,6 +49,15 @@ pub(super) enum Action {
         modeled: bool,
         failure: SiteId,
     },
+    /// Check a stream of a file. Its value is its path, its chunk size and this
+    /// step, so an unread one costs nothing but its path.
+    Stream {
+        function: FunctionId,
+        count: usize,
+        failure: SiteId,
+    },
+    /// Drop a stream that was not read.
+    CancelStream,
     /// Consume a stream of bytes. The payload says whether the owner holds the
     /// word counts, or which limit a word exceeded.
     Count {
@@ -86,7 +95,10 @@ pub(super) enum Action {
 impl Action {
     /// Whether the call does not reach a provider.
     pub(super) fn is_pure(self) -> bool {
-        matches!(self, Self::Decode { .. } | Self::Name { .. })
+        matches!(
+            self,
+            Self::Decode { .. } | Self::Name { .. } | Self::CancelStream
+        )
     }
 }
 
@@ -164,12 +176,12 @@ impl Helper {
             Self::Arguments => ("nc_effect_args_v1", &[], Some((Type::ROWS, rows::OWNED))),
             Self::Chunks => (
                 "nc_effect_chunks_v1",
-                &[WORD; 2],
+                &[Type::TEXT, WORD, WORD, WORD],
                 Some((Type::ROWS, rows::OWNED)),
             ),
             Self::Counts => (
                 "nc_effect_counts_v1",
-                &[WORD; 4],
+                &[Type::TEXT, WORD, WORD, WORD, WORD, WORD],
                 Some((Type::ROWS, rows::OWNED)),
             ),
             Self::OwnText => (
@@ -484,9 +496,11 @@ impl<'a> EffectPlan<'a> {
                 modeled: true,
                 failure: site(module)?,
             },
-            ScalarOp::Stream(StreamOp::File { count }) if text => {
-                host(Helper::TextWord, Some(count), false, module, contracts)?
-            }
+            ScalarOp::Stream(StreamOp::File { count }) if text => Action::Stream {
+                function: Helper::TextWord.declare(module, contracts)?,
+                count,
+                failure: site(module)?,
+            },
             ScalarOp::Stream(StreamOp::Take(bound)) if file_stream(input) => Action::Acquire {
                 function: Helper::Chunks.declare(module, contracts)?,
                 args: [Some(step.src), Some(bound), None],
@@ -506,10 +520,7 @@ impl<'a> EffectPlan<'a> {
                     failure: site(module)?,
                 }
             }
-            ScalarOp::Stream(StreamOp::Cancel) if file_stream(input) => Action::Control {
-                control: Helper::Control.declare(module, contracts)?,
-                failure: site(module)?,
-            },
+            ScalarOp::Stream(StreamOp::Cancel) if file_stream(input) => Action::CancelStream,
             _ => return Ok(None),
         }))
     }
@@ -541,7 +552,6 @@ pub(super) fn show(
     Ok((Helper::Show.declare(module, contracts)?, failure))
 }
 
-/// Streams stay in the invocation, behind a handle.
 pub(super) fn file_stream(kind: &Kind) -> bool {
     matches!(kind, Kind::Stream(item, error) if **item == Kind::Bytes && **error == Kind::IoError)
 }

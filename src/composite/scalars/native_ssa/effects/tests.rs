@@ -1173,7 +1173,7 @@ fn helpers_and_transports_agree_on_results() {
     assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
 }
 
-/// The provider section of `ordered-values-v16`, written out by hand so that a
+/// The provider section of `ordered-values-v17`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -1210,7 +1210,6 @@ fn provider_payload_layout_is_frozen() {
     payload.extend(0u32.to_le_bytes()); // No file scope.
     let path = payload.len();
     payload.push(1); // Its name is a Path.
-    payload.extend(2u32.to_le_bytes()); // Its handle's last use.
     for phase in ["acquire", "read", "join", "release"] {
         template(&mut payload, phase);
     }
@@ -1239,10 +1238,8 @@ fn provider_payload_layout_is_frozen() {
     payload.extend(1u32.to_le_bytes());
     payload.extend(0u32.to_le_bytes());
     template(&mut payload, "words");
-    for check in ["bad limits", "consumed"] {
-        text(&mut payload, check);
-        text(&mut payload, "{}");
-    }
+    text(&mut payload, "bad limits");
+    text(&mut payload, "{}");
     payload.push(32); // The monotonic clock at failure site zero.
     payload.extend([0; 8]);
     template(&mut payload, "instant");
@@ -1295,17 +1292,30 @@ fn provider_payload_layout_is_frozen() {
         assert_eq!(found, format!("set {row}"), "{grants}");
     }
     let sites: Vec<_> = decoded.sites.iter().flatten().collect();
-    assert_eq!((sites[0].op, sites[0].last_use), (wire::Op::StreamFile, 2));
+    assert_eq!((sites[0].op, sites[0].failure), (wire::Op::StreamFile, 0));
     assert_eq!((sites[1].op, sites[1].failure), (wire::Op::Args, 1));
     assert_eq!(sites[3].op, wire::Op::TryReadText);
     assert_eq!(sites[4].op, wire::Op::PathFromText);
     assert_eq!(sites[5].op, wire::Op::ReplaceFileAtomic);
+    // Only a step that is a `streamFile` made a stream, with a size it accepts.
+    let made = decoded.sites.iter().position(Option::is_some).unwrap() as u64;
+    let stream = |words| wire::stream_words(&decoded.sites, words).map(|(at, _, size)| (at, size));
+    assert_eq!(stream([4, made]), Some((made as usize, 4)));
+    for size in [0, -1, i64::MIN] {
+        assert_eq!(stream([size as u64, made]), None);
+    }
+    let others = (0..decoded.sites.len() as u64 + 2).filter(|&site| site != made);
+    assert!(
+        others
+            .chain([u64::MAX])
+            .all(|site| stream([4, site]).is_none())
+    );
     let paths: Vec<_> = sites.iter().map(|site| site.path).collect();
     assert_eq!(paths[..7], [true, false, false, false, false, true, false]);
     assert_eq!(paths[7..], [false; 3]);
     assert_eq!(sites[6].op, wire::Op::CountWords);
     let checks: Vec<_> = sites[6].checks.iter().map(|check| check.0).collect();
-    assert_eq!(checks, ["bad limits", "consumed"]);
+    assert_eq!(checks, ["bad limits"]);
     let times = [
         wire::Op::MonotonicNow,
         wire::Op::Sleep,
@@ -1422,62 +1432,6 @@ fn the_payload_has_clock_failures_only_for_tasks_that_wait() {
     assert_eq!(clocks(&accept), Some(vec![of("in scope"), of("in accept")]));
     let now = payload(32, 2, wire::MONOTONIC);
     assert_eq!(clocks(&now), Some(vec![none.clone(), none]));
-}
-
-/// The packaged launcher frees streams in step order, so a module that could
-/// make one twice must be refused whatever the lowering admits.
-#[test]
-fn packaged_streams_cannot_repeat() {
-    use super::standalone::repeated_handle;
-    use crate::native_ssa::{BlockId, Edge, Op, Terminator};
-    let (_dir, linked) = source(
-        "use std.fs (streamFile, tryReadBytes)\n\nmain(n) : Int → Result Int IOError ←\n  early ← tryReadBytes(\"data\", n)?\n  late ← takeUpTo(n, streamFile(2, \"data\"))?\n  if n > 2 then Ok(length(early)) else Ok(length(late))\n",
-    );
-    let ordered = linked.ordered_plan().unwrap().unwrap();
-    let steps = &ordered.scalar_plan().steps;
-    let is_stream =
-        |index: usize| matches!(steps[index].op, ScalarOp::Stream(StreamOp::File { .. }));
-    let (module, entry) = ordered
-        .lower_effects(false, |verified, entry| ((*verified.ssa()).clone(), entry))
-        .unwrap();
-    let repeated = |module: &Module| repeated_handle(module, entry, is_stream);
-    assert_eq!(repeated(&module), None);
-
-    // A back edge repeats every site after it.
-    let mut looped = module.clone();
-    let blocks = &mut looped.functions[entry.0].body.as_mut().unwrap().blocks;
-    let last = blocks
-        .iter_mut()
-        .rev()
-        .find_map(|block| {
-            block
-                .exit
-                .as_mut()
-                .filter(|exit| matches!(exit.term, Terminator::Return(_)))
-        })
-        .unwrap();
-    last.term = Terminator::Jump(Edge::new(BlockId(entry, 0), []));
-    assert!(repeated(&looped).is_some_and(is_stream));
-    // Straight-line code repeats a site if it is lowered twice.
-    let mut copied = module.clone();
-    let body = copied.functions[entry.0].body.as_mut().unwrap();
-    for block in &mut body.blocks {
-        let calls: Vec<_> = block
-            .instructions
-            .iter()
-            .filter(|instruction| matches!(instruction.op, Op::Call(..)))
-            .cloned()
-            .collect();
-        block.instructions.extend(calls);
-    }
-    assert!(repeated(&copied).is_some_and(is_stream));
-
-    // An outlined call could run more than once.
-    let mut outlined = module.clone();
-    let mut helper = outlined.functions[entry.0].clone();
-    helper.name = "helper".into();
-    outlined.functions.push(helper);
-    assert!(repeated(&outlined).is_some_and(is_stream));
 }
 
 /// How many bodies the native code of a program shares.

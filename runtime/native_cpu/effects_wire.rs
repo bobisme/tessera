@@ -24,7 +24,8 @@ pub(crate) const GIVE: u64 = 9;
 pub(crate) const TAKE: u64 = 10;
 /// The rights of the next task in; two status words out.
 pub(crate) const RIGHTS: u64 = 11;
-/// A stream and a bound in; two status words and an owner of rows out.
+/// A stream, which is a path, a chunk size and the site that made it, and a
+/// bound in; two status words and an owner of rows out.
 pub(crate) const CHUNKS: u64 = 12;
 /// A text and a word in; two status words and an owner of a text out.
 pub(crate) const OWN_TEXT: u64 = 13;

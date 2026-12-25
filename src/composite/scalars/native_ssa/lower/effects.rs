@@ -94,7 +94,12 @@ impl Lowering<'_> {
                 if scoped {
                     words.push(one(builder, *block, Op::EmptyText, metadata)?);
                 }
-                words.extend(args.into_iter().flatten().map(|slot| self.value(slot)));
+                // A stream has several lanes.
+                words.extend(
+                    args.into_iter()
+                        .flatten()
+                        .flat_map(|slot| self.values(slot)),
+                );
                 if let Some(word) = implied {
                     words.push(integer(builder, *block, word, metadata)?);
                 }
@@ -113,13 +118,26 @@ impl Lowering<'_> {
                     vec![value]
                 })
             }
+            Action::Stream {
+                function,
+                count,
+                failure,
+            } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let [path, count] = [source, count].map(|slot| self.value(slot));
+                let check = Op::Call(function, vec![context, site, path, count]);
+                call(builder, block, check, failure, metadata)?;
+                Ok(vec![path, count, site])
+            }
+            Action::CancelStream => Ok(vec![]),
             Action::Count {
                 function,
                 limits,
                 failure,
             } => {
                 let site = integer(builder, *block, index, metadata)?;
-                let mut words = vec![context, site, self.value(source)];
+                let mut words = vec![context, site];
+                words.extend(self.values(source));
                 words.extend(self.values(limits));
                 let call = Op::Call(function, words);
                 let [status, payload, counts] = builder

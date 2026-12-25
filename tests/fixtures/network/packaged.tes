@@ -47,6 +47,7 @@ call(peer, limit) : String × Int → Result Bytes IOError ←
 # when another connection has come since.
 stale(peer) : String → Result (Seq String) IOError ←
   first ← connect(peer)?
+  _ ← write(first, encodeUtf8("here"))?
   reset ← read(first, 4)
   broken ← write(first, encodeUtf8("ping"))
   gone ← read(first, 4)

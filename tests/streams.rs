@@ -325,3 +325,187 @@ fn repeated_constructor_calls_with_the_same_operand_are_independent() {
         "⟨result: Ok([1, 2])⟩"
     );
 }
+
+/// The native runtime keeps no record of the streams it has read, so nothing
+/// but the checker stops a second read. One case for each way to try it.
+#[test]
+fn a_stream_is_consumed_at_most_once() {
+    const MOVED: &str = "already moved";
+    const REPEATED: &str =
+        "cannot move an affine capture in a repeated callback, guard or contract";
+    const DATA: &str = "cannot use a Stream as ordinary data";
+    const LAST: &str = "  length(takeUpTo(1, s)?) → Ok\n";
+    let check = |helpers: &str, body: &str| {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("main.tes");
+        let source = format!(
+            "use std.fs (streamFile, withFile, readUpTo)\nuse std.seq (any)\nuse std.text (countUtf8Words)\n\
+             {helpers}main(p) : String → Result Int IOError ←\n  s ← streamFile(2, p)\n{body}"
+        );
+        std::fs::write(&file, &source).unwrap();
+        let planned = || -> Result<(), String> {
+            let project = Project::load(&file)?;
+            project.link_entry(None, false)?.scalar_plan()?;
+            Ok(())
+        };
+        planned().map_err(|error| format!("{source}{error}\n"))
+    };
+    let mut wrong = Vec::new();
+    for (helpers, body) in [
+        ("", LAST),
+        ("", "  Ok(length(p))\n"),
+        ("", "  c ← cancelStream(s)\n  Ok(1)\n"),
+        ("", "  c ← countUtf8Words((9, 9, 9), s)?\n  Ok(1)\n"),
+        ("", "  (t, n) ← (s, 1)\n  length(takeUpTo(n, t)?) → Ok\n"),
+        // Only one of two branches runs.
+        (
+            "",
+            "  a ← (if length(p) > 3 then takeUpTo(1, s) else takeUpTo(2, s))?\n  Ok(1)\n",
+        ),
+        (
+            "",
+            "  t ← if length(p) > 3 then s else streamFile(1, p)\n  length(takeUpTo(1, t)?) → Ok\n",
+        ),
+        (
+            "",
+            "  a ← match Some(length(p))\n    Some(n) → takeUpTo(n, s)\n    None → takeUpTo(1, s)\n  Ok(1)\n",
+        ),
+        ("f(t) ← takeUpTo(1, t)\n", "  length(f(s)?) → Ok\n"),
+        (
+            "",
+            "  a ← withFile(p, ReadOnly, f ↦ takeUpTo(1, s))?\n  Ok(1)\n",
+        ),
+        // Each turn makes a stream of its own.
+        (
+            "g(p, n) ← if isOk(takeUpTo(1, streamFile(2, p))) then n + 1 else n\n",
+            "  Ok(iterate(g(p), 3, 0))\n",
+        ),
+    ] {
+        if let Err(error) = check(helpers, body) {
+            wrong.push(error);
+        }
+    }
+    // The first use in `body`, and then a second one.
+    for (helpers, body) in [
+        ("", "  a ← takeUpTo(1, s)\n"),
+        ("", "  a ← takeUpTo(0, s)\n"),
+        ("", "  a ← cancelStream(s)\n"),
+        ("", "  a ← countUtf8Words((9, 9, 9), s)\n"),
+        ("", "  t ← s\n  a ← takeUpTo(1, t)\n"),
+        ("", "  t : Stream Bytes IOError ← s\n  a ← takeUpTo(1, t)\n"),
+        ("", "  t ← mapStream(x ↦ Ok(x), s)\n"),
+        ("", "  (t, n) ← (s, 1)\n  a ← takeUpTo(n, t)\n"),
+        ("f(t) ← takeUpTo(1, t)\n", "  a ← f(s)\n"),
+        ("f(t) ← t\n", "  a ← takeUpTo(1, f(s))\n"),
+        (
+            "",
+            "  a ← if length(p) > 3 then takeUpTo(1, s) else Ok([])\n",
+        ),
+        (
+            "",
+            "  t ← if length(p) > 3 then s else streamFile(1, p)\n  a ← takeUpTo(1, t)\n",
+        ),
+        (
+            "",
+            "  a ← match Some(length(p))\n    Some(n) → takeUpTo(n, s)\n    None → Ok([])\n",
+        ),
+        ("", "  a ← length(p) > 3 ∧ isOk(takeUpTo(1, s))\n"),
+        (
+            "",
+            "  a ← 0 < length(p) < (if isOk(takeUpTo(1, s)) then 9 else 8)\n",
+        ),
+        (
+            "",
+            "  a ← mapErr(e ↦ isOk(takeUpTo(1, s)), takeUpTo(1, streamFile(1, p)))\n",
+        ),
+        ("", "  a ← withFile(p, ReadOnly, f ↦ takeUpTo(1, s))\n"),
+    ] {
+        match check(helpers, &format!("{body}{LAST}")) {
+            Err(error) if error.contains(MOVED) => {}
+            other => wrong.push(format!("{body}{other:?}")),
+        }
+    }
+    for (helpers, body, message) in [
+        // Two uses that are not one after the other in `main`.
+        (
+            "",
+            "  (t, u) ← (s, s)\n  a ← takeUpTo(1, t)?\n  length(takeUpTo(1, u)?) → Ok\n",
+            MOVED,
+        ),
+        (
+            "f(t, u) ← isOk(takeUpTo(1, t)) ∧ isOk(takeUpTo(1, u))\n",
+            "  a ← f(s, s)\n  Ok(1)\n",
+            MOVED,
+        ),
+        // Within one turn of a loop.
+        (
+            "g(p, n) ←\n  t ← streamFile(2, p)\n  a ← isOk(takeUpTo(1, t))\n  if isOk(takeUpTo(1, t)) then n + 1 else n\n",
+            "  Ok(iterate(g(p), 3, 0))\n",
+            MOVED,
+        ),
+        // Code that runs more than once cannot use a stream from outside.
+        (
+            "",
+            "  a ← map(n ↦ isOk(takeUpTo(n, s)), [1,2])\n  Ok(1)\n",
+            REPEATED,
+        ),
+        (
+            "",
+            "  a ← filter(n ↦ isOk(takeUpTo(n, s)), [1,2])\n  Ok(1)\n",
+            REPEATED,
+        ),
+        (
+            "",
+            "  a ← any(n ↦ isOk(takeUpTo(n, s)), [1,2])\n  Ok(1)\n",
+            REPEATED,
+        ),
+        (
+            "",
+            "  a ← fold((t, n) ↦ if isOk(takeUpTo(n, s)) then t + 1 else t, 0, [1,2])\n  Ok(1)\n",
+            REPEATED,
+        ),
+        (
+            "",
+            "  a ← iterate(n ↦ if isOk(takeUpTo(n, s)) then n + 1 else n, 3, 0)\n  Ok(1)\n",
+            REPEATED,
+        ),
+        (
+            "",
+            "  a ← match Some(length(p))\n    Some(n) if isOk(takeUpTo(n, s)) → 1\n    _ → 2\n  Ok(a)\n",
+            REPEATED,
+        ),
+        // A stream cannot be kept in anything that copies it.
+        ("", "  t ← iterate(u ↦ u, 3, s)\n  Ok(1)\n", DATA),
+        ("", "  t ← scan((u, n) ↦ u, s, [1,2])\n  Ok(1)\n", DATA),
+        ("", "  t ← Some(s)\n  Ok(1)\n", DATA),
+        ("", "  t ← [s]\n  Ok(1)\n", DATA),
+        (
+            "",
+            "  t ← if length(p) > 3 then (s, 1) else (s, 2)\n  Ok(1)\n",
+            DATA,
+        ),
+        (
+            "type Box ← Box(Stream Bytes IOError)\n",
+            "  t ← Box(s)\n  Ok(1)\n",
+            DATA,
+        ),
+        (
+            "",
+            "  a ← withFile(p, ReadOnly, f ↦ Ok(s))?\n  Ok(1)\n",
+            DATA,
+        ),
+    ] {
+        match check(helpers, body) {
+            Err(error) if error.contains(message) => {}
+            other => wrong.push(format!("{body}{other:?}")),
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{}",
+        wrong.join(
+            "
+"
+        )
+    );
+}

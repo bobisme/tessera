@@ -441,12 +441,12 @@ impl<'a> Layouts<'a> {
     }
 }
 
-/// Rows hold and compare plain storage, and the handle of a stream is used
-/// once. The word of an I/O error names a failure that the invocation
-/// keeps to its end, so any row can hold it and any task can read it.
+/// Rows hold and compare plain storage, and a stream is used once. The word of
+/// an I/O error names a failure that the invocation keeps to its end, so any row
+/// can hold it and any task can read it.
 fn storable(shape: Shape) -> Result<Shape, &'static str> {
     let mut plain = true;
-    shape.lanes(&mut |_, lane| plain &= lane != Lane::Handle);
+    shape.lanes(&mut |_, lane| plain &= lane != Lane::Stream);
     if plain {
         Ok(shape)
     } else {

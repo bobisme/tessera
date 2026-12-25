@@ -282,6 +282,18 @@ fn generated_array_cases_match_in_packaged_builds() {
     });
 }
 
+/// A row that is renamed or removed must also go from the parts and gaps that
+/// name it. CI replays one of the parts.
+#[test]
+fn the_inventory_of_the_gate_is_valid() {
+    let output = std::process::Command::new("python3")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["-B", "tests/native_cpu_coverage.py", "--validate"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// Of the programs with effects under `unsupported-cpu-profiles` in
 /// native_cpu_coverage.json, only the one with `printError` builds.
 #[test]

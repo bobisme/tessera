@@ -730,7 +730,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v16` and carries
+`--native-effects`. The distribution advertises `ordered-values-v17` and carries
 the separately verified `native-provider-v1` launcher. A program that uses
 [sockets](#sockets-and-http) gets `native-network-v1` instead. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
@@ -906,18 +906,20 @@ order around the effects. The provider adds two kinds of value:
   half can count stops with `resource_limit`. An `InvalidUtf8` at another offset
   is another error, so a program that reads many malformed files keeps about 200
   bytes for each offset and place.
-- A file stream is a handle into the invocation. The `Seq U8s` that `takeUpTo`
-  returns is an owner of rows like any other.
+- A file stream is its path, its chunk size and the number of the `streamFile`
+  that made it. It holds no open file, and its path is a text like any other, so
+  a stream that nothing reads ends with the turn of the loop that made it. The
+  provider keeps nothing for it. It checks the chunk size at `streamFile`, and
+  the grant and the path at the first pull, as `run` does. The `Seq U8s` that
+  `takeUpTo` returns is an owner of rows like any other.
 
 **Release rule.** An owner made in an iteration ends with it unless the next
 state or the result of the loop takes it. Copies at joins and the release on
 every edge, including a failing one, enforce this, and the storage verifier
-checks it. Printing, reads, `withFile`, `cli.args` and `cli.decode` may
-therefore repeat, inside `loopFuel`, folds and `iterate`. Handles have no owner
-in the module: the compiler records the last step that can use each, and the
-launcher frees it before a later step makes another. That is sound only if
-such a step runs at most once, so `streamFile` is refused in a loop, by name and
-source line.
+checks it. Printing, reads, `withFile`, file streams, `cli.args` and
+`cli.decode` may therefore repeat, inside `loopFuel`, folds and `iterate`. Each
+reading of a stream closes its file before it returns, so at most one is open at
+a time, however many a loop reads. The checker refuses to use a stream twice.
 
 This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`,

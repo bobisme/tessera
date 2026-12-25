@@ -259,7 +259,7 @@ fn precompiled_v1_runtime_links_and_runs_in_clean_cpu_namespace() {
     let output = Command::new("bwrap")
         .args(["--die-with-parent", "--unshare-all", "--ro-bind", "/usr", "/usr",
                "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
-               "--symlink", "usr/lib", "/lib64", "--dev", "/dev",
+               "--symlink", "usr/lib64", "/lib64", "--dev", "/dev",
                "--ro-bind", "/dev/null", "/usr/bin/rustup",
                "--bind"])
         .arg(root).arg("/work")

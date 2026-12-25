@@ -69,8 +69,8 @@ def provider_grants(row):
         args = args[:args.index("--args")]
         if len(args) == 1:
             return False
-    elif effects not in (["fs.read"], ["fs.read", "fs.readFile"], ["io.stdout", "fs.read"],
-                         ["io.stdout", "fs.readFile"], *WRITES):
+    elif effects not in (["fs.read"], ["fs.readFile"], ["fs.read", "fs.readFile"],
+                         ["io.stdout", "fs.read"], ["io.stdout", "fs.readFile"], *WRITES):
         return False
     if len(args) == 1:
         return row["expected"] == "missing_provider"
@@ -501,10 +501,41 @@ def suite_evidence(row, mapping, cases, suite_env):
     passed = rust["kind"] == "rust-suite-pass" and all(
         cell["kind"] == "mapped" for cell in packaged.values()) and all(
         release["kind"] == "release-test-pass" for release in releases)
-    return {"kind": "mapped" if passed else "blocked", "rust": rust, **packaged,
+    # Whether the gap that the inventory names is all that is wrong here.
+    only_missing = (bool(mapping.get("missing")) and rust["kind"] == "rust-suite-pass" and all(
+        cell["kind"] == "missing" for cell in packaged.values()) and all(
+        release["kind"] == "release-test-pass" for release in releases))
+    return {"kind": "mapped" if passed else "blocked", "only_missing": only_missing,
+            "rust": rust, **packaged,
             **({"release_tests": releases} if releases else {}),
             **({"intended": mapping["intended"]} if "intended" in mapping else {}),
             "missing": mapping.get("missing") or ("No mapping recorded." if not mapped else None)}
+
+
+def check_accepted(accepted, mapping):
+    """Bob's decisions on gaps that may remain when native becomes the default."""
+    for name, entry in accepted.items():
+        if (set(entry) != {"missing", "decision", "owner"}
+                or not all(isinstance(value, str) and value for value in entry.values())
+                or not re.fullmatch(r"bn-[a-z0-9]+", entry["owner"])
+                or not re.match(r"Bob, \d{4}-\d{2}-\d{2}: ", entry["decision"])):
+            raise ValueError(f"expected missing, decision and owner in the accepted gap {name}")
+        # A gap that grows or closes needs another decision.
+        if entry["missing"] != mapping.get(name, {}).get("missing"):
+            raise ValueError(f"the accepted gap {name} is not the one of its suite")
+
+
+def split_blockers(blockers, suite_rows, accepted):
+    """The blockers of the switch, and those that a decision accepts for it.
+
+    Only a whole suite can be accepted, and only while the gap that the
+    decision names is its only fault. A case is never accepted.
+    """
+    may_stay = [f"suite:{name}" for name in accepted
+                if suite_rows.get(name, {}).get("kind") == "blocked"
+                and suite_rows[name]["only_missing"]]
+    return ([name for name in blockers if name not in may_stay],
+            [name for name in blockers if name in may_stay])
 
 
 def normalized(value, stage):
@@ -523,9 +554,26 @@ def main():
     parser.add_argument("--cli", type=Path, help="use an existing CLI executable")
     parser.add_argument("--distribution", type=Path, help="use an existing runtime stager executable")
     parser.add_argument("--row", action="append", help="run only a named case (exit 0 may be partial)")
+    parser.add_argument("--part", help="run only the cases of a named part, such as ci")
+    parser.add_argument("--for", dest="purpose", choices=("parity", "switch"), default="parity",
+                        help="switch: exit 0 if only gaps remain that were accepted for the switch "
+                             "of the default backend; the report lists them")
     parser.add_argument("--validate", action="store_true", help="check mapping without compiling")
     args = parser.parse_args()
     cases, suites, mapping = inventory()
+    inventoried = load("native_cpu_coverage")
+    parts, accepted = inventoried["parts"], inventoried["accepted_for_switch"]
+    check_accepted(accepted, mapping)
+    for name, rows in parts.items():
+        if len(set(rows)) != len(rows) or set(rows) - cases.keys():
+            raise ValueError(f"unknown or repeated rows in the part {name}: "
+                             f"{sorted(set(rows) - cases.keys())}")
+    if args.part is not None:
+        if args.part not in parts:
+            parser.error(f"unknown part: {args.part}")
+        args.row = [*(args.row or []), *parts[args.part]]
+    if args.purpose == "switch" and args.row:
+        parser.error("--for switch needs the full inventory")
     if args.validate:
         print(f"{len(cases)} cases and {len(suites)} suite rows validated")
         return 0
@@ -573,6 +621,9 @@ def main():
             blockers.append("provenance:source-unavailable")
         elif source_identity() != (revision, source_status):
             blockers.append("provenance:source-state-changed")
+        remaining, accepted_blockers = blockers, []
+        if args.purpose == "switch":
+            remaining, accepted_blockers = split_blockers(blockers, suite_rows, accepted)
         report = {
             "version": 1,
             "scope": "selected-cases" if args.row else "full-inventory",
@@ -581,15 +632,23 @@ def main():
             "executables": executables,
             "toolchains": {tool: run([tool, "--version"]) for tool in ("rustc", "cc")},
             "policy": "Required mismatches and missing evidence block parity. This report does not authorize rollout.",
-            "gate": "blocked" if blockers else "partial" if args.row else "pass",
-            "blockers": blockers,
+            "purpose": args.purpose,
+            "gate": ("blocked" if remaining else "partial" if args.row
+                     else "pass-with-accepted-gaps" if accepted_blockers else "pass"),
+            "blockers": remaining,
+            "accepted_blockers": {name: accepted[name.removeprefix("suite:")]
+                                  for name in accepted_blockers},
             "runtime_staging": staged,
             "case_counts": Counter(cell["kind"] for cell in observed.values()),
             "cases": {name: {**cases[name], **cell} for name, cell in observed.items()},
             "suites": suite_rows,
         }
         print(json.dumps(normalized(report, stage), indent=2, ensure_ascii=True))
-    return bool(blockers)
+    for name in accepted_blockers:
+        entry = accepted[name.removeprefix("suite:")]
+        print(f"accepted for the switch: {name} ({entry['owner']}): {entry['missing']}",
+              file=sys.stderr)
+    return bool(remaining)
 
 
 if __name__ == "__main__":

@@ -146,8 +146,6 @@ fn sentence(operation: &str, message: &str, entry: &str) -> String {
         format!("the operation '{operation}'")
     } else if message.starts_with("a packaged program that opens a task scope") {
         format!("'{operation}' in a program that opens a task scope; read files with 'readBytes'")
-    } else if message.starts_with("a packaged file stream must be made at most once") {
-        format!("a file stream that is made more than once or in a loop ('{operation}')")
     } else if let Some((name, why)) = (message
         .strip_prefix("native SSA does not support scalar operation '"))
     .and_then(|rest| rest.split_once("': "))
@@ -190,11 +188,6 @@ mod tests {
     #[test]
     fn messages_of_the_lowering_become_reasons() {
         for (operation, message, expected) in [
-            (
-                "streamFile",
-                "a packaged file stream must be made at most once, outside loops",
-                "native builds do not support a file stream that is made more than once or in a loop ('streamFile')",
-            ),
             (
                 "distinct",
                 "native SSA does not support scalar operation 'distinct': tables need: other keys",
