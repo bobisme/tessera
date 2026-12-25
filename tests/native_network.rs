@@ -24,7 +24,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tessera::modules::{
-    ConnectTarget, EffectBindings, EffectGrants, Linked, LoopbackTransport, Project, StreamProvider,
+    ConnectTarget, EffectBindings, EffectGrants, Linked, LoopbackTransport, NetworkScheme, Project,
+    ResolveTarget, StreamProvider,
 };
 
 const PROGRAM: &str = "tests/fixtures/network/packaged.tes";
@@ -45,8 +46,9 @@ type Peer = fn(SocketAddr, TcpListener) -> String;
 
 #[derive(Clone)]
 struct Case {
-    /// JSON, where AT and PEER stand for the two addresses. In a flag, HOST is
-    /// the IP address of PEER, and SELF that of AT.
+    /// JSON, where AT and PEER stand for the two addresses, and PORT for the
+    /// port of PEER. In a flag, HOST is the IP address of PEER, and SELF that of
+    /// AT.
     input: String,
     peer: Peer,
     /// What the output must contain, so that no case agrees by accident.
@@ -182,6 +184,7 @@ impl Write for Shared {
 fn interpret(linked: &Linked, input: &str, flags: &[String]) -> (bool, String, Value) {
     let mut grants = EffectGrants::default();
     let mut bound = false;
+    let mut transport = LoopbackTransport::default();
     for flag in flags {
         grants = match flag.split_once('=').unwrap_or((flag, "")) {
             ("--stdout", _) => grants.stdout(),
@@ -189,8 +192,25 @@ fn interpret(linked: &Linked, input: &str, flags: &[String]) -> (bool, String, V
             ("--timer", _) => grants.timer(),
             ("--net-listen", at) => grants.net_listen(at.parse().unwrap()),
             ("--net-connect", target) => {
-                let at = target.rsplit(',').next().unwrap();
-                grants.net_connect(ConnectTarget::tcp(at.parse().unwrap()))
+                let [scheme, host, at] = target.split(',').collect::<Vec<_>>()[..] else {
+                    panic!("{flag}")
+                };
+                let mut target = ConnectTarget::tcp(at.parse().unwrap());
+                if scheme == "http" {
+                    target.scheme = NetworkScheme::Http;
+                    target.host = host.into();
+                }
+                grants.net_connect(target)
+            }
+            ("--net-resolve", target) => {
+                let (host, port) = target.split_once(',').unwrap();
+                let (host, port) = (host.into(), port.parse().unwrap());
+                grants.net_resolve(ResolveTarget { host, port })
+            }
+            ("--net-host", name) => {
+                let (host, ip) = name.split_once(',').unwrap();
+                transport = transport.with_host(host, ip.parse().unwrap());
+                grants
             }
             ("--network", _) => {
                 bound = true;
@@ -201,7 +221,6 @@ fn interpret(linked: &Linked, input: &str, flags: &[String]) -> (bool, String, V
     }
     let out = Shared::default();
     let mut provider = StreamProvider::new(Some(out.clone())).with_system_clock();
-    let mut transport = LoopbackTransport::default();
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
     if bound {
         bindings = bindings.with_network(&mut transport);
@@ -258,12 +277,14 @@ impl Built {
         let named = |text: &str| {
             text.replace("PEER", &peer.to_string())
                 .replace("HOST", &peer.ip().to_string())
+                .replace("PORT", &peer.port().to_string())
                 .replace("SELF", &at.ip().to_string())
                 .replace("AT", &at.to_string())
         };
         let hidden = |text: &str| {
             text.replace(&peer.to_string(), "PEER")
                 .replace(&at.to_string(), "AT")
+                .replace(&peer.ip().to_string(), "HOST")
         };
         let flags: Vec<_> = flags.iter().map(|flag| named(flag)).collect();
         let input = named(&case.input);
@@ -293,7 +314,7 @@ impl Built {
             ok,
             stdout: hidden(&stdout),
             failure: serde_json::from_str(&hidden(&failure.to_string())).unwrap(),
-            peer: other.join().unwrap(),
+            peer: hidden(&other.join().unwrap()),
         }
     }
 
@@ -561,6 +582,378 @@ fn servers() -> Vec<Case> {
     ]
 }
 
+/// A launch that may use these names. `other.test` has an address, but no grant
+/// to connect to it. `missing.test` has a grant and no address.
+const CLIENT_FLAGS: [&str; 16] = [
+    "--network",
+    "--net-connect=http,HOST,PEER",
+    "--net-connect=http,fixture.test,PEER",
+    "--net-connect=http,xn--bcher-kva.test,PEER",
+    "--net-host=fixture.test,HOST",
+    "--net-host=xn--bcher-kva.test,HOST",
+    "--net-host=other.test,HOST",
+    "--net-host=other.test.,::1",
+    "--net-resolve=fixture.test,PORT",
+    "--net-resolve=fixture.test,1",
+    "--net-resolve=xn--bcher-kva.test,PORT",
+    "--net-resolve=other.test,PORT",
+    "--net-resolve=missing.test,PORT",
+    "--net-resolve=127.0.0.1,80",
+    "--net-resolve=::1,80",
+    "--net-resolve=192.0.2.1,80",
+];
+
+/// The next request, without the address in it.
+fn request(server: &TcpListener) -> Option<(TcpStream, String)> {
+    let mut stream = accepted(server)?;
+    let limit = Some(Duration::from_secs(20));
+    stream.set_read_timeout(limit).unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        match stream.read(&mut byte) {
+            Ok(1) => head.push(byte[0]),
+            end => return Some((stream, format!("{head:?} {end:?}"))),
+        }
+    }
+    let port = server.local_addr().unwrap().port().to_string();
+    let head = String::from_utf8(head).unwrap();
+    Some((stream, here(server, &head).replace(&port, "PORT")))
+}
+
+fn here(server: &TcpListener, text: &str) -> String {
+    text.replace(&server.local_addr().unwrap().to_string(), "PEER")
+}
+
+/// Answer one request after the other, each on a connection of its own. Say what
+/// they were, and whether another one came.
+fn answer(server: &TcpListener, replies: &[&str]) -> String {
+    let at = server.local_addr().unwrap();
+    let mut seen = Vec::new();
+    for reply in replies {
+        let Some((mut stream, head)) = request(server) else {
+            seen.push("no request".into());
+            break;
+        };
+        seen.push(head);
+        let reply = reply.replace("PEER", &at.to_string());
+        let reply = reply.replace("PORT", &at.port().to_string());
+        // A client that has read enough can be gone.
+        let _ = stream.write_all(reply.as_bytes());
+        let _ = stream.shutdown(Shutdown::Write);
+        closed(stream);
+    }
+    thread::sleep(Duration::from_millis(100));
+    seen.push(match server.accept() {
+        Ok(_) => "one more".into(),
+        Err(_) => "no more".into(),
+    });
+    seen.join(" ")
+}
+
+const FINE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+const AGAIN: &str = "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n";
+
+fn client(step: &str, at: &str, n: i64, peer: Peer, shows: &'static str) -> Case {
+    Case {
+        input: json!([step, at, n]).to_string(),
+        peer,
+        shows,
+        quick: false,
+    }
+}
+
+fn lookups() -> Vec<Case> {
+    let resolve = |host, port, shows| client("resolve", host, port, nobody, shows);
+    vec![
+        resolve("fixture.test", 1, ":1\"])"),
+        // The name is written in one form before anything is compared.
+        resolve("FIXTURE.test", 1, ":1\"])"),
+        resolve("127.0.0.1", 80, "Ok([\"127.0.0.1:80\"])"),
+        resolve("0:0:0:0:0:0:0:1", 80, "Ok([\"[::1]:80\"])"),
+        // Granted, but not of this machine.
+        resolve("192.0.2.1", 80, "Err(Denied)"),
+        resolve("fixture.test", 2, "Err(Denied)"),
+        resolve("elsewhere.test", 1, "Err(Denied)"),
+        resolve("fixture.test", 0, "Err(InvalidName)"),
+        resolve("fixture.test", 65_537, "Err(InvalidName)"),
+        resolve("fixture.test", -1, "Err(InvalidName)"),
+        resolve("", 80, "Err(InvalidName)"),
+        resolve("a b", 80, "Err(InvalidName)"),
+        resolve(&"a".repeat(254), 80, "Err(InvalidName)"),
+        client("resolve to resolve", "127.0.0.1", 80, nobody, ":80"),
+        client("resolve to connect", "127.0.0.1", 80, nobody, "Err(Denied)"),
+    ]
+}
+
+fn requests() -> Vec<Case> {
+    let get = |url, peer, shows| client("get", url, 8, peer, shows);
+    let fine: Peer = |_, server| answer(&server, &[FINE]);
+    vec![
+        get("http://PEER/a?b=c#d", fine, "body: [111, 107]"),
+        get("http://fixture.test:PORT", fine, "GET / HTTP/1.1"),
+        get("http://Bücher.test:PORT/ä", fine, "/%C3%A4"),
+        client(
+            "twice",
+            "http://PEER/",
+            8,
+            |_, server| {
+                answer(
+                    &server,
+                    &[FINE, "HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n"],
+                )
+            },
+            "status: 404",
+        ),
+        get("http://other.test:PORT/", nobody, "Err(Denied)"),
+        get("http://missing.test:PORT/", nobody, "Err(NotFound)"),
+        get("http://elsewhere.test:PORT/", nobody, "Err(Denied)"),
+        get("https://PEER/", nobody, "Err(Denied)"),
+        get("https://fixture.test:PORT/", nobody, "Err(Denied)"),
+        get("http://192.0.2.1/", nobody, "Err(Denied)"),
+        get("file:///etc/passwd", nobody, "Err(Denied)"),
+        get("http://user@PEER/", nobody, "Err(InvalidName)"),
+        get("nowhere", nobody, "Err(InvalidName)"),
+        get("", nobody, "Err(InvalidName)"),
+        get(
+            &format!("http://PEER/{}", "a".repeat(4100)),
+            nobody,
+            "Err(LimitExceeded)",
+        ),
+        // The limit is looked at before the URL.
+        client("get", "nowhere", -1, nobody, "Err(LimitExceeded)"),
+        client("get", "nowhere", 1 << 21, nobody, "Err(LimitExceeded)"),
+        client("get", "http://PEER/", 2, fine, "body: [111, 107]"),
+        client("get", "http://PEER/", 1, fine, "Err(LimitExceeded)"),
+        // Rights of a task.
+        client("get to connect", "http://PEER/", 8, fine, "status: 200"),
+        client("get to resolve", "http://PEER/", 8, nobody, "Err(Denied)"),
+        client(
+            "get to connect",
+            "http://fixture.test:PORT/",
+            8,
+            nobody,
+            "Err(Denied)",
+        ),
+        client(
+            "get with both",
+            "http://fixture.test:PORT/",
+            8,
+            fine,
+            "status: 200",
+        ),
+        client(
+            "get to connect",
+            "http://PEER/",
+            8,
+            |_, server| {
+                let to_name = "HTTP/1.1 302 Found\r\nLocation: http://fixture.test:PORT/\r\n\r\n";
+                answer(&server, &[to_name])
+            },
+            "Err(Denied)",
+        ),
+        // The server never answers, or stops in the middle.
+        get("http://PEER/", hold, "Err(TimedOut)"),
+        get(
+            "http://PEER/",
+            |_, server| {
+                let (mut stream, head) = request(&server).expect("a request");
+                stream
+                    .write_all(&FINE.as_bytes()[..FINE.len() - 1])
+                    .unwrap();
+                head + &rest(stream)
+            },
+            "Err(TimedOut)",
+        ),
+        // Three answers of 800 ms: the time is for all of them.
+        get(
+            "http://PEER/",
+            |_, server| {
+                for reply in [AGAIN, AGAIN, FINE] {
+                    let (mut stream, _) = request(&server).expect("a request");
+                    thread::sleep(Duration::from_millis(800));
+                    let _ = stream.write_all(reply.as_bytes());
+                    closed(stream);
+                }
+                String::new()
+            },
+            "Err(TimedOut)",
+        ),
+        // In pieces that split the head and the body.
+        get(
+            "http://PEER/",
+            |_, server| {
+                let (mut stream, head) = request(&server).expect("a request");
+                stream.set_nodelay(true).unwrap();
+                for piece in FINE.as_bytes().chunks(7) {
+                    stream.write_all(piece).unwrap();
+                    thread::sleep(Duration::from_millis(3));
+                }
+                head + &rest(stream)
+            },
+            "status: 200",
+        ),
+        get(
+            "http://PEER/",
+            |_, server| {
+                let long = "a".repeat(9000);
+                answer(
+                    &server,
+                    &[&format!("HTTP/1.1 200 OK\r\nLong: {long}\r\n\r\n")],
+                )
+            },
+            "Err(LimitExceeded)",
+        ),
+    ]
+}
+
+/// What a server may answer.
+fn answers() -> Vec<Case> {
+    let get = |peer, shows| client("get", "http://PEER/a/b", 8, peer, shows);
+    macro_rules! replies {
+        ($($reply:expr),*) => { |_, server| answer(&server, &[$($reply),*]) };
+    }
+    vec![
+        get(
+            replies!(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n1\r\nc\r\n0\r\n\r\n"
+            ),
+            "[97, 98, 99]",
+        ),
+        // The end of the connection ends the body.
+        get(replies!("HTTP/1.0 200 OK\r\n\r\nabc"), "[97, 98, 99]"),
+        get(replies!("HTTP/1.1 204 No\r\n\r\n"), "body: []"),
+        get(
+            replies!("HTTP/1.1 500 No\r\nContent-Length: 1\r\n\r\nx"),
+            "status: 500",
+        ),
+        get(
+            replies!("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n123456789"),
+            "Err(LimitExceeded)",
+        ),
+        get(
+            replies!("HTTP/1.0 200 OK\r\n\r\n123456789"),
+            "Err(LimitExceeded)",
+        ),
+        get(
+            replies!("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nab"),
+            "Err(Protocol)",
+        ),
+        get(
+            replies!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n"),
+            "Err(Protocol)",
+        ),
+        get(replies!(""), "Err(Protocol)"),
+        get(replies!("nonsense\r\n\r\n"), "Err(Protocol)"),
+        get(
+            replies!("HTTP/1.1 600 No\r\nContent-Length: 0\r\n\r\n"),
+            "Err(Protocol)",
+        ),
+        // Redirects: every status, four in a row, and one too many.
+        get(replies!(AGAIN, FINE), "GET /next"),
+        get(
+            replies!("HTTP/1.1 301 M\r\nLocation: c\r\n\r\n", FINE),
+            "GET /a/c",
+        ),
+        get(
+            replies!(
+                "HTTP/1.1 303 M\r\nLocation: http://fixture.test:PORT/x\r\n\r\n",
+                FINE
+            ),
+            "status: 200",
+        ),
+        get(
+            replies!("HTTP/1.1 307 M\r\nLocation: //PEER/y\r\n\r\n", FINE),
+            "GET /y",
+        ),
+        get(
+            replies!("HTTP/1.1 308 M\r\nLocation: ?z\r\n\r\n", FINE),
+            "GET /a/b?z",
+        ),
+        get(
+            replies!("HTTP/1.1 304 M\r\nLocation: /x\r\n\r\n"),
+            "status: 304",
+        ),
+        get(
+            replies!("HTTP/1.1 302 M\r\nContent-Length: 1\r\n\r\nx"),
+            "status: 302",
+        ),
+        get(replies!(AGAIN, AGAIN, AGAIN, AGAIN, FINE), "status: 200"),
+        get(
+            replies!(AGAIN, AGAIN, AGAIN, AGAIN, AGAIN),
+            "Err(LimitExceeded)",
+        ),
+        // Each target is checked again.
+        get(
+            replies!("HTTP/1.1 302 M\r\nLocation: http://other.test:PORT/\r\n\r\n"),
+            "Err(Denied)",
+        ),
+        get(
+            replies!("HTTP/1.1 302 M\r\nLocation: http://elsewhere.test:PORT/\r\n\r\n"),
+            "Err(Denied)",
+        ),
+        get(
+            replies!("HTTP/1.1 302 M\r\nLocation: http://192.0.2.1/\r\n\r\n"),
+            "Err(Denied)",
+        ),
+        get(
+            replies!("HTTP/1.1 302 M\r\nLocation: https://PEER/\r\n\r\n"),
+            "Err(Denied)",
+        ),
+        get(
+            replies!("HTTP/1.1 302 M\r\nLocation: file:///x\r\n\r\n"),
+            "Err(Denied)",
+        ),
+        get(
+            replies!("HTTP/1.1 302 M\r\nLocation: \r\n\r\n"),
+            "Err(Protocol)",
+        ),
+        get(
+            replies!("HTTP/1.1 302 M\r\nLocation: /a\r\nLocation: /b\r\n\r\n"),
+            "Err(Protocol)",
+        ),
+    ]
+}
+
+/// One stock build serves all cases, which run side by side.
+#[test]
+fn names_and_requests_do_the_same_as_in_run() {
+    let packaged = Packaged::new();
+    let source = Path::new("tests/fixtures/network/client.tes");
+    let built = Built::new(&packaged, "client", source);
+    built.compare(&[lookups(), requests(), answers()].concat(), &CLIENT_FLAGS);
+
+    let without = |missing: &str| -> Vec<_> {
+        let kept = CLIENT_FLAGS
+            .iter()
+            .filter(|flag| !flag.starts_with(missing));
+        kept.copied().collect()
+    };
+    let by_name = "http://fixture.test:PORT/";
+    let get = |url, peer, shows| client("get", url, 8, peer, shows);
+    let fine: Peer = |_, server| answer(&server, &[FINE]);
+    // The program starts without a grant for names. Only a name needs it.
+    let denied = [
+        get(by_name, nobody, "Err(Denied)"),
+        get("http://PEER/", fine, "status: 200"),
+        client("resolve", "fixture.test", 1, nobody, "Err(Denied)"),
+    ];
+    built.compare(&denied, &without("--net-resolve"));
+    let denied = [
+        get(by_name, nobody, "Err(Denied)"),
+        get("http://PEER/", nobody, "Err(Denied)"),
+    ];
+    built.compare(&denied, &without("--net-connect"));
+    let unknown = get(by_name, nobody, "Err(NotFound)");
+    built.compare(slice::from_ref(&unknown), &without("--net-host"));
+    // Without a transport, nothing runs, and the input is not looked at.
+    let unread = Case {
+        input: "not JSON".into(),
+        ..get("", nobody, "missing_provider")
+    };
+    built.compare(slice::from_ref(&unread), &without("--network"));
+}
+
 /// Sockets that a task, a scope or a deadline ends.
 fn endings() -> Vec<Case> {
     let quick = |step, n, peer, shows| Case {
@@ -719,13 +1112,15 @@ fn a_package_limits_its_sockets() {
     fs::create_dir(folder.path().join("src")).unwrap();
     fs::write(
         folder.path().join("src/main.tes"),
-        "use std.net (connect, listen)
+        "use std.net (connect, listen, resolve)
+use std.http (get)
 said(result) ←
   match result
     Ok(_) → \"fine\"
     Err(error) → f\"{error}\"
-main(listens, connects) : Seq String × Seq String → Seq String ←
-  concat([map(at ↦ said(listen(at)), listens), map(at ↦ said(connect(at)), connects)])
+main(listens, connects, names, urls) : Seq String × Seq String × Seq String × Seq String → Seq String ←
+  concat([map(at ↦ said(listen(at)), listens), map(at ↦ said(connect(at)), connects),
+    map(name ↦ said(resolve(name, 7)), names), map(url ↦ said(get(url, 1)), urls)])
 use std.seq (concat)
 ",
     )
@@ -738,7 +1133,10 @@ use std.seq (concat)
             "[package]\nname = \"limits\"\nversion = \"0.1.0\"\n[grants]\n\
              net_listen = [\"{allowed}\"]\n\
              net_connect = [{{ scheme = \"tcp\", host = \"{host}\", endpoint = \"{allowed}\" }}, \
-             {{ scheme = \"https\", host = \"example.org\", endpoint = \"192.0.2.1:443\" }}]\n"
+             {{ scheme = \"https\", host = \"example.org\", endpoint = \"192.0.2.1:443\" }}]\n\
+             net_resolve = [{{ host = \"allowed.test\", port = 7 }}, \
+             {{ host = \"allowed.test\", port = {} }}]\n",
+            allowed.port()
         ),
     )
     .unwrap();
@@ -751,24 +1149,66 @@ use std.seq (concat)
             [
                 format!("--net-listen={at}"),
                 format!("--net-connect=tcp,{ip},{at}"),
+                format!("--net-connect=http,allowed.test,{at}"),
             ]
         })
+        .chain(["allowed.test", "refused.test"].iter().flat_map(|name| {
+            let port = allowed.port();
+            [
+                format!("--net-host={name},{host}"),
+                format!("--net-resolve={name},7"),
+                format!("--net-resolve={name},{port}"),
+            ]
+        }))
         .chain(["--network".to_owned()])
         .collect();
     let flags: Vec<_> = flags.iter().map(String::as_str).collect();
     let case = Case {
-        input: json!([[allowed, refused], [allowed, refused]]).to_string(),
+        input: json!([
+            [allowed, refused],
+            [allowed, refused],
+            ["allowed.test", "refused.test"],
+            // The package does not allow this connection over HTTP.
+            [format!("http://allowed.test:{}/", allowed.port())]
+        ])
+        .to_string(),
         peer: nobody,
         // The address is in use here, so only a permitted `listen` gets that far.
-        shows: "[\"Unavailable\", \"Denied\", \"fine\", \"Denied\"]",
+        shows: "[\"Unavailable\", \"Denied\", \"fine\", \"Denied\", \"fine\", \"Denied\", \"Denied\"]",
         quick: false,
     };
     built.compare(&[case], &flags);
     drop(listener);
 }
 
-/// Programs without sockets, and those without HTTP, have none of that code,
-/// with either linker.
+/// Whether a program has functions of the code for host names, and the size of
+/// its constants. Those of Unicode are 80 KB or more and have no names.
+fn names_and_constants(binary: &Path) -> (bool, u64) {
+    use object::{Object, ObjectSection, ObjectSymbol};
+    let bytes = fs::read(binary).unwrap();
+    let file = object::File::parse(&*bytes).unwrap();
+    let symbols: Vec<_> = file
+        .symbols()
+        .filter_map(|symbol| symbol.name().ok())
+        .collect();
+    assert!(symbols.len() > 500, "the test needs symbols");
+    // The compiler can make a function of `std` for one of these crates. Such a
+    // name ends in the crate.
+    let own = |symbol: &str, name: &str| {
+        let rest = symbol.split_once(name).map(|(_, rest)| rest);
+        rest.is_some_and(|rest| !rest.is_empty())
+    };
+    let crates = ["_3url", "_4idna", "_14icu_normalizer", "14network_client"];
+    let found = crates.map(|name| symbols.iter().any(|symbol| own(symbol, name)));
+    assert!(found == [found[0]; 4], "{found:?}");
+    let constants = file
+        .sections()
+        .filter(|section| section.name().is_ok_and(|name| name.contains("rodata")));
+    (found[0], constants.map(|section| section.size()).sum())
+}
+
+/// Programs without sockets, without HTTP, or without host names and requests
+/// have none of that code, with either linker.
 #[test]
 fn only_programs_with_sockets_have_their_code() {
     let packaged = Packaged::new();
@@ -796,15 +1236,23 @@ main(at) : String → Result Unit IOError ←
   request ← receive(connection, 9)?
   respond(request.reply, 200, request.body)
 ";
+    let resolve = "use std.net (resolve)
+main(host) : String → Result (Seq String) IOError ← resolve(host, 80)
+";
+    let get = include_str!("fixtures/network/get.tes");
+    // The size of the constants, and whether those of Unicode are among them.
+    let mut constants: Vec<(String, bool, u64)> = Vec::new();
     let has = |binary: &Path, text: &str| {
         let bytes = fs::read(binary).unwrap();
         bytes.windows(text.len()).any(|at| at == text.as_bytes())
     };
-    for (name, body, sockets, http) in [
-        ("print", print, false, false),
-        ("tasks", tasks, false, false),
-        ("tcp", tcp, true, false),
-        ("serve", serve, true, true),
+    for (name, body, sockets, http, names) in [
+        ("print", print, false, false, false),
+        ("tasks", tasks, false, false, false),
+        ("tcp", tcp, true, false, false),
+        ("serve", serve, true, true, false),
+        ("resolve", resolve, true, false, true),
+        ("get", get, true, true, true),
     ] {
         let mut program = packaged.program(name, body);
         // Without the flag, the build chooses by the effects of the program.
@@ -825,13 +1273,21 @@ main(at) : String → Result Unit IOError ←
                 has(&binary, "transfer-encoding"),
             );
             assert_eq!(found, (sockets, http), "{name} {backend} {linker}");
+            let (found, size) = names_and_constants(&binary);
+            assert_eq!(found, names, "{name} {backend} {linker}");
+            constants.push((format!("{name} {backend} {linker}"), names, size));
             fs::remove_file(binary).unwrap();
         }
     }
+    let with = constants.iter().filter(|(_, names, _)| *names);
+    let least = with.map(|(_, _, size)| size).min().unwrap();
+    for (program, _, size) in constants.iter().filter(|(_, names, _)| !names) {
+        assert!(size + 50_000 < *least, "{program}: {constants:?}");
+    }
 }
 
-/// What needs names or URLs comes later. A package that has no launcher for
-/// sockets is refused too, and still builds everything else.
+/// A package that has no launcher for sockets is refused, and still builds
+/// everything else.
 #[test]
 fn refusals_name_what_is_missing() {
     let packaged = Packaged::new();
@@ -846,8 +1302,6 @@ fn refusals_name_what_is_missing() {
             assert!(stderr.contains(expected), "{fixture} {backend}: {stderr}");
         }
     };
-    refuse("network/tcp.tes", "\"operation\":\"resolve\"");
-    refuse("network/get.tes", "\"operation\":\"get\"");
     let manifest = packaged.dir.path().join("runtime/runtime-manifest.json");
     let mut parts: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     for (field, name) in [
@@ -860,6 +1314,7 @@ fn refusals_name_what_is_missing() {
     }
     fs::write(&manifest, serde_json::to_vec(&parts).unwrap()).unwrap();
     refuse("network/serve.tes", "native-network-v1");
+    refuse("network/get.tes", "native-network-v1");
     program.source = Path::new("tests/fixtures/native-coverage/task-deadlines.tes").into();
     for backend in packaged::backends() {
         let (built, _) = packaged.build(&program, backend);

@@ -66,9 +66,9 @@ pub(super) unsafe fn counts(a: *const u64, r: *mut u64, start: u64) -> u32 {
     unsafe { forward(COUNTS, args.as_ptr(), r) }
 }
 
-/// `launcher_network.rs` exports the helpers of HTTP, which pass the address of
-/// their operation before their `N` arguments: a program with sockets and no
-/// HTTP then links none of it. `M` is `N` and the context, the site and the
+/// `launcher_network.rs` exports the helpers of HTTP and host names, which pass
+/// the address of their operation before their `N` arguments: a program with
+/// sockets and neither of them then links none of it. `M` is `N` and the context, the site and the
 /// address.
 #[allow(dead_code)] // The private fixtures have no sockets.
 pub(super) unsafe fn with_address<const N: usize, const M: usize>(

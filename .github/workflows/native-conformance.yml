@@ -102,7 +102,7 @@ jobs:
             --row view-shared-and-compacted --row view-slice-reshape --row view-call-bounds \
             --row refuse-open-file --row open-file-absent \
             --row refuse-scoped-file-tasks --row scoped-file-absent \
-            --row refuse-print-error --row refuse-print-error-cuda --row refuse-restore-tenant \
+            --row refuse-print-error-cuda --row refuse-restore-tenant \
             --row analyze-mixed --row prefixes-mixed --row prefixes-too-few-positives \
             --row overlap-windows --row overlap-window-overflow --row dispersion-pair-overflow \
             --row stats-empty --row typed-rows --row typed-out-of-range \

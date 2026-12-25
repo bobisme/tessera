@@ -48,8 +48,9 @@ pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,tessera_launcher_form_flat_stop_v1",
     "-Wl,-u,nc_task_give_v1,-u,nc_task_take_v1,-u,nc_task_rights_v1,-u,nc_task_outcome_v1",
 ];
-pub(crate) const NETWORK_ROOTS: &[&str] =
-    &["-Wl,-u,nc_net_read_v1,-u,nc_net_write_v1,-u,nc_http_receive_v1,-u,nc_http_respond_v1"];
+pub(crate) const NETWORK_ROOTS: &[&str] = &[
+    "-Wl,-u,nc_net_read_v1,-u,nc_net_write_v1,-u,nc_http_receive_v1,-u,nc_http_respond_v1,-u,nc_net_resolve_v1,-u,nc_http_get_v1",
+];
 
 /// A variant of the launcher. A package has an object and an image of each, and
 /// `tessera` contains the images.

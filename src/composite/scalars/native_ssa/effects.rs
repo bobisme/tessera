@@ -117,10 +117,12 @@ pub(super) enum Helper {
     NetWrite,
     HttpReceive,
     HttpRespond,
+    NetResolve,
+    HttpGet,
 }
 
 impl Helper {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 23] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -142,6 +144,8 @@ impl Helper {
         Self::NetWrite,
         Self::HttpReceive,
         Self::HttpRespond,
+        Self::NetResolve,
+        Self::HttpGet,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -219,6 +223,16 @@ impl Helper {
                 Some((Type::ROWS, rows::OWNED)),
             ),
             Self::HttpRespond => ("nc_http_respond_v1", &[WORD, WORD, Type::BYTES], None),
+            Self::NetResolve => (
+                "nc_net_resolve_v1",
+                &[Type::TEXT, WORD],
+                Some((Type::ROWS, rows::OWNED)),
+            ),
+            Self::HttpGet => (
+                "nc_http_get_v1",
+                &[Type::TEXT, WORD, Type::TEXT, WORD],
+                Some((Type::ROWS, rows::OWNED)),
+            ),
         };
         // Every call starts with the invocation context and the step.
         let params: Vec<_> = [WORD, WORD].iter().chain(params).copied().collect();
@@ -417,8 +431,8 @@ impl<'a> EffectPlan<'a> {
                 word: matches!(op, TimeOp::Sleep | TimeOp::SleepUntil).then_some(step.src),
                 failure: site(module)?,
             },
-            // Only the packaged provider has sockets. `receive` returns a row,
-            // whose layout `concurrency::operation` knows.
+            // Only the packaged provider has sockets. `receive` and `get` return
+            // a row, whose layout `concurrency::operation` knows.
             ScalarOp::Host(HostOp::Network(op), args) if !self.metered => match (op, args) {
                 (NetworkOp::Connect | NetworkOp::Listen, _) => {
                     host(Helper::Text, None, true, module, contracts)?
@@ -431,6 +445,15 @@ impl<'a> EffectPlan<'a> {
                     function: Helper::NetRead.declare(module, contracts)?,
                     args: [Some(step.src), Some(limit), None],
                     owner: Type::BYTES,
+                    scoped: false,
+                    implied: None,
+                    modeled: true,
+                    failure: site(module)?,
+                },
+                (NetworkOp::Resolve, [Some(port), _]) => Action::Acquire {
+                    function: Helper::NetResolve.declare(module, contracts)?,
+                    args: [Some(step.src), Some(port), None],
+                    owner: Type::ROWS,
                     scoped: false,
                     implied: None,
                     modeled: true,

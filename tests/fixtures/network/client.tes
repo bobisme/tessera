@@ -1,0 +1,22 @@
+# Host names and HTTP requests, for tests/native_network.rs.
+use std.net (resolve)
+use std.http (get)
+use std.task as task
+
+resolved(host, port) : String × Int → String ← f"{resolve(host, port)}"
+fetched(url, limit) : String × Int → String ← f"{get(url, limit)}"
+
+# In a child that has only these rights.
+with(rights, work) ← task.scope(unit ↦ child(rights, work))
+child(rights, work) ← f"{task.join(task.spawn(work, rights))}"
+
+main(step, at, n) : String × String × Int → String ←
+  if step = "resolve" then resolved(at, n)
+  else if step = "get" then fetched(at, n)
+  else if step = "twice" then f"{fetched(at, n)} {fetched(at, n)}"
+  else if step = "get to connect" then with(["net.connect"], unit ↦ fetched(at, n))
+  else if step = "get to resolve" then with(["net.resolve"], unit ↦ fetched(at, n))
+  else if step = "get with both" then with(["net.resolve", "net.connect"], unit ↦ fetched(at, n))
+  else if step = "resolve to connect" then with(["net.connect"], unit ↦ resolved(at, n))
+  else if step = "resolve to resolve" then with(["net.resolve"], unit ↦ resolved(at, n))
+  else "no such step"

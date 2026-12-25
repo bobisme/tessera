@@ -335,6 +335,32 @@ fn requests_overlap(engine: Engine) {
     check_at(address, engine, "fetch", false, peer, "[1, 2, 3, 4]");
 }
 
+/// A server that reads a request and never answers. The connection must close
+/// soon after this line, although the program goes on for longer. Before that,
+/// the program makes some `other` connections.
+fn silent_server(engine: Engine, scenario: &str, other: usize, line: &str, expected: &str) {
+    let listener = listener();
+    let address = listener.local_addr().unwrap();
+    let peer = |lines: &mut Lines, _| {
+        let _others: Vec<_> = (0..other).map(|_| lines.accept(&listener)).collect();
+        let stream = lines.accept(&listener);
+        lines.wait_for(line);
+        let start = Instant::now();
+        assert!(rest(&stream).starts_with(b"GET /1 HTTP/1.1\r\n"));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    };
+    check_at(address, engine, scenario, false, peer, expected);
+}
+
+fn a_deadline_ends_a_request(engine: Engine) {
+    silent_server(engine, "cut fetch", 0, "timed out true", "timed out true");
+}
+
+fn a_cancelled_request_closes_its_connection_at_once(engine: Engine) {
+    let expected = "timed out true / release";
+    silent_server(engine, "release after fetch", 1, "release", expected);
+}
+
 fn a_deadline_ends_a_wait(engine: Engine) {
     let peer = |lines: &mut Lines, address| {
         lines.wait_for("waiting for accept");
@@ -695,6 +721,58 @@ fn a_signal_that_comes_with_data_loses_nothing() {
     }
 }
 
+/// The connection closes at the signal, and not when the server answers.
+#[test]
+fn a_signal_ends_a_request() {
+    let source = Path::new("tests/fixtures/network/signal-in-request.tes");
+    let packaged = Packaged::new();
+    for backend in ["rust"].into_iter().chain(llvm_helper::backends()) {
+        let binary = build(&packaged, "in-request", source, "main", backend);
+        let listener = listener();
+        let address = listener.local_addr().unwrap();
+        // Only the program itself may get the signal.
+        let mut command = Command::new(binary);
+        command
+            .args(["--stdout", "--network"])
+            .arg(format!("--net-connect=http,{},{address}", address.ip()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut program = {
+            let _alone = STARTING.lock().unwrap();
+            command.spawn().unwrap()
+        };
+        let mut stdin = program.stdin.take().unwrap();
+        let input = serde_json::json!([address.to_string()]).to_string();
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        listener.set_nonblocking(true).unwrap();
+        let start = Instant::now();
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) => assert!(start.elapsed() < PATIENCE, "{backend}: {error}"),
+            }
+            thread::sleep(Duration::from_millis(1));
+        };
+        stream.set_nonblocking(false).unwrap();
+        let mut stream = patient(stream);
+        let mut head = [0; 14];
+        stream.read_exact(&mut head).unwrap();
+        assert_eq!(&head, b"GET /1 HTTP/1.");
+        thread::sleep(Duration::from_millis(50)); // Now it waits.
+        let start = Instant::now();
+        let sent = unsafe { libc::kill(program.id() as i32, libc::SIGTERM) };
+        assert_eq!(sent, 0);
+        rest(&stream);
+        let output = program.wait_with_output().unwrap();
+        let took = start.elapsed();
+        assert!(took < Duration::from_millis(1500), "{backend}: {took:?}");
+        let signal = std::os::unix::process::ExitStatusExt::signal(&output.status);
+        assert_eq!(signal, Some(libc::SIGTERM), "{backend}: {output:?}");
+        assert_eq!(output.stdout, b"released\n", "{backend}: {output:?}");
+    }
+}
+
 /// Each engine runs its scenarios in one test, because a stock build takes much
 /// longer than they do.
 macro_rules! scenarios {
@@ -745,9 +823,11 @@ scenarios!(
     a_deadline_ends_reads_that_never_wait,
     a_release_can_use_the_connection,
     nothing_follows_a_part_that_a_scope_sent,
-    a_cancelled_receive_closes_its_connection_at_once;
-    others:
+    a_cancelled_receive_closes_its_connection_at_once,
     requests_overlap,
+    a_deadline_ends_a_request,
+    a_cancelled_request_closes_its_connection_at_once;
+    others:
     a_stop_ends_a_wait_to_receive,
     a_stop_does_not_cut_a_message,
 );

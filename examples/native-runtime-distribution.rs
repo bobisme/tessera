@@ -109,6 +109,7 @@ fn build_in(
         source.with_file_name("launcher_no_network.rs"),
         runtime_dir.join("../../src/modules/network.rs"),
         runtime_dir.join("../../src/modules/network_state.rs"),
+        runtime_dir.join("../../src/modules/network_client.rs"),
         runtime_dir.join("../../src/modules/network_grants.rs"),
         runtime_dir.join("../../src/modules/http.rs"),
         runtime_dir.join("../../src/modules/poll.rs"),

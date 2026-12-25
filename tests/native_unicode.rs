@@ -274,7 +274,16 @@ fn the_runtime_locks_the_same_crates_as_the_interpreter() {
         .iter()
         .filter_map(|(name, here)| Some((name.as_str(), here, interpreter.get(name)?)))
         .collect();
-    for name in ["icu_casemap", "icu_casemap_data", "serde_json"] {
+    for name in [
+        "icu_casemap",
+        "icu_casemap_data",
+        "icu_normalizer",
+        "icu_normalizer_data",
+        "idna",
+        "serde_json",
+        "smallvec",
+        "url",
+    ] {
         assert!(shared.iter().any(|(shared, ..)| *shared == name), "{name}");
     }
     for (name, runtime, interpreter) in shared {

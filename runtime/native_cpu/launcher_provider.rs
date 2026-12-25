@@ -6,8 +6,8 @@
 use super::bytes_v1;
 use super::effects_wire::{
     ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTED, COUNTS, Context, DECODE, ERROR_TEXT, GIVE,
-    HTTP_RECEIVE, OUTCOME, OWN_TEXT, RIGHTS, SHOW, STEP, TAKE, TEXT, TEXT_BYTES, TEXT_WORD,
-    TOO_MANY_KEYS, WORD_TOO_LONG, returns_value,
+    HTTP_GET, HTTP_RECEIVE, OUTCOME, OWN_TEXT, RIGHTS, SHOW, STEP, TAKE, TEXT, TEXT_BYTES,
+    TEXT_WORD, TOO_MANY_KEYS, WORD_TOO_LONG, returns_value,
 };
 use super::io_errors::{LIMIT, Words, full, place};
 use super::modules::{
@@ -64,6 +64,8 @@ pub(super) struct Caller<'a> {
     /// The earliest deadline around the task.
     pub(super) deadline: Option<i64>,
     pub(super) clock: &'a mut MonotonicClock,
+    /// Whether the task has the right to a capability.
+    pub(super) allows: &'a dyn Fn(&str) -> bool,
     /// Whether the last attempt at the operation had to wait.
     pub(super) again: bool,
 }
@@ -930,9 +932,10 @@ impl Invocation {
             Ok(Success::Both((word, [address, len]))) => [0, word, address, len],
             Err(Exit::Modeled(failure)) => match self.errors.word(failure, &self.metadata.sites) {
                 // Generated code reads the lanes of the row before it knows
-                // that they are inert. The layout follows three words.
-                Ok(word) if Sockets::EXIST && transport == HTTP_RECEIVE => {
-                    let [address, len] = zeroed_row(unsafe { row_schema(args.add(3)) });
+                // that they are inert. The layout follows the other words.
+                Ok(word) if Sockets::EXIST && matches!(transport, HTTP_RECEIVE | HTTP_GET) => {
+                    let before = if transport == HTTP_GET { 4 } else { 3 };
+                    let [address, len] = zeroed_row(unsafe { row_schema(args.add(before)) });
                     [1, word, address, len]
                 }
                 Ok(word) => [1, word, 0, 0],
@@ -1195,6 +1198,7 @@ impl Invocation {
                     scope: tasks.current(),
                     deadline: tasks.budget(),
                     clock: &mut host.clock,
+                    allows: &|capability| tasks.allows(capability, &metadata.capabilities),
                     again,
                 };
                 let result = unsafe { network.call(op, transport, args, caller) };

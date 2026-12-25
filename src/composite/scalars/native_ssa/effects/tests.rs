@@ -1117,12 +1117,18 @@ fn helpers_and_transports_agree_on_results() {
     unsafe extern "C" fn counts(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
         unsafe { shims::counts(args, out, 0) }
     }
-    // `launcher_network.rs` exports these two, with an address of its own.
+    // `launcher_network.rs` exports these four, with an address of its own.
     unsafe extern "C" fn receive(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
         unsafe { shims::with_address::<5, 8>(shims::wire::HTTP_RECEIVE, args, out, 0) }
     }
     unsafe extern "C" fn respond(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
         unsafe { shims::with_address::<4, 7>(shims::wire::HTTP_RESPOND, args, out, 0) }
+    }
+    unsafe extern "C" fn resolve(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+        unsafe { shims::with_address::<3, 6>(shims::wire::NET_RESOLVE, args, out, 0) }
+    }
+    unsafe extern "C" fn get(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+        unsafe { shims::with_address::<6, 9>(shims::wire::HTTP_GET, args, out, 0) }
     }
     let mut transports = Vec::new();
     for helper in Helper::ALL {
@@ -1148,13 +1154,15 @@ fn helpers_and_transports_agree_on_results() {
             Helper::NetWrite => shims::nc_net_write_v1,
             Helper::HttpReceive => receive,
             Helper::HttpRespond => respond,
+            Helper::NetResolve => resolve,
+            Helper::HttpGet => get,
         };
         let mut transport = u64::MAX;
         let context = shims::wire::Context {
             state: (&raw mut transport).cast(),
             dispatch: record,
         };
-        let args = [(&raw const context) as u64, 0, 0, 0, 0, 0, 0];
+        let args = [(&raw const context) as u64, 0, 0, 0, 0, 0, 0, 0];
         unsafe { shim(args.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()) };
         let (name, signature, _) = helper.spec();
         let value = shims::wire::returns_value(transport);
@@ -1165,7 +1173,7 @@ fn helpers_and_transports_agree_on_results() {
     assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
 }
 
-/// The provider section of `ordered-values-v12`, written out by hand so that a
+/// The provider section of `ordered-values-v15`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {

@@ -141,12 +141,7 @@ fn sentence(operation: &str, message: &str, entry: &str) -> String {
         return message.to_owned();
     }
     let reason = if message.starts_with("standalone native effects support") {
-        // Other operations on sockets and HTTP do build (bn-19f2).
-        match operation {
-            "resolve" => "looking up host names ('resolve')".to_owned(),
-            "get" => "HTTP requests to a server ('get')".to_owned(),
-            _ => format!("the operation '{operation}'"),
-        }
+        format!("the operation '{operation}'")
     } else if message.starts_with("packaged tasks support") {
         format!("the operation '{operation}'")
     } else if message.starts_with("a packaged program that opens a task scope") {

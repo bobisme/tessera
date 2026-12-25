@@ -232,6 +232,8 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         "HTTP serving",
         &["nc_http_receive_v1", "nc_http_respond_v1"],
     ),
+    ("host names", &["nc_net_resolve_v1"]),
+    ("HTTP requests", &["nc_http_get_v1"]),
     (
         "signals and brackets",
         &["tessera_launcher_form_flat_stop_v1", "nc_task_outcome_v1"],
@@ -415,6 +417,26 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "texts",
             "effects",
             "HTTP serving",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "effects",
+            "host names",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "effects",
+            "HTTP requests",
         ],
     ),
 ];

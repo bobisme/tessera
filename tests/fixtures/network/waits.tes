@@ -174,6 +174,27 @@ joinBeside(endpoint, notes, unit) ←
   joined ← task.joinUntil(target, deadline)
   print(f"timed out {joined.timedOut}")
 
+# The server never answers. The connection closes when the task is cancelled, not
+# when the program ends.
+getting(endpoint, unit) ← print(f"{fetch(endpoint, 1)}")
+
+cutFetch(endpoint, unit) ←
+  child ← task.spawn(getting(endpoint), ["net.connect","io.stdout"])
+  deadline ← clock.after(clock.monotonicNow(), clock.milliseconds(600))
+  joined ← task.joinUntil(child, deadline)
+  _ ← print(f"timed out {joined.timedOut}")
+  clock.sleep(clock.milliseconds(1500))
+
+# The same inside a bracket, where it closes before the release has ended.
+fetching(endpoint, unit) ← match connect(endpoint)
+  Ok(connection) → says(task.bracket(connection, held ↦ Ok(fetch(endpoint, 1)), napping))
+  Err(error) → print("no server")
+releaseFetch(endpoint, unit) ←
+  child ← task.spawn(fetching(endpoint), ["net.connect","io.stdout","time.timer"])
+  deadline ← clock.after(clock.monotonicNow(), clock.milliseconds(600))
+  joined ← task.joinUntil(child, deadline)
+  print(f"timed out {joined.timedOut}")
+
 # A request to stop comes while the task waits.
 stop(what) : String → Unit ←
   _ ← print(f"stop during {what}")
@@ -241,8 +262,8 @@ order(endpoint, unit) ←
   _ ← task.spawn(work, ["time.monotonic","io.stdout"])
   ()
 
-# The scenarios that packaged builds support. They have no serve loops (bn-3irdr)
-# and no `http.get` (bn-19f2) yet.
+# The scenarios that packaged builds support. They have no serve loops yet
+# (bn-3irdr).
 packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
   "echo" → task.scope(beside(owner, say, echoOne(endpoint)))
   "send" → task.scope(beside(owner, say, sendOne(endpoint)))
@@ -258,10 +279,12 @@ packaged(scenario, owner, endpoint) : String × Bool × String → Unit ← matc
   "beside a join" → task.scope(beside(true, say, joinBeside(endpoint)))
   "spin" → task.scope(beside(true, say, spinning(endpoint)))
   "order" → task.scope(order(endpoint))
+  "fetch" → task.scope(fetchAll(endpoint))
+  "cut fetch" → task.scope(cutFetch(endpoint))
+  "release after fetch" → task.scope(releaseFetch(endpoint))
   _ → print("unknown scenario")
 
 main(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
-  "fetch" → task.scope(fetchAll(endpoint))
   "stop accept" → task.scope(beside(owner, what ↦ stopAt("a connection", what), stopIdle(endpoint)))
   "stop write" → task.scope(beside(owner, what ↦ stopAt("write", what), stopBusy(endpoint)))
   _ → packaged(scenario, owner, endpoint)

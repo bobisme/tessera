@@ -730,7 +730,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v12` and carries
+`--native-effects`. The distribution advertises `ordered-values-v15` and carries
 the separately verified `native-provider-v1` launcher. A program that uses
 [sockets](#sockets-and-http) gets `native-network-v1` instead. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
@@ -834,11 +834,9 @@ program needs: one row for a program that needs none, and at most 64.
 
 ### Sockets and HTTP
 
-`connect`, `listen`, `accept`, `read`, `write` and `close` of `std.net`, and
-`receive` and `respond` of `std.http`, run the same sources as in the
+The operations of `std.net` and `std.http` run the same sources as in the
 interpreter and stock programs (`src/modules/network.rs`, `network_state.rs`,
-`http.rs`). `launcher_network.rs` connects them. `resolve` and `http.get` are
-refused by name (`bn-19f2`).
+`http.rs`, `network_client.rs`). `launcher_network.rs` connects them.
 
 - `--network` binds the loopback transport. `--net-listen=ADDR` and
   `--net-connect=tcp,IP,ADDR` each grant one address, which must also appear in
@@ -846,6 +844,13 @@ refused by name (`bn-19f2`).
   diagnostics are those of a stock program (`network_grants.rs`); `tessera run`
   has none, and only an embedding binds a transport there. Without `--network`,
   the program fails before it reads its input. A missing grant gives `Denied`.
+- `--net-host=NAME,IP` gives a name an address. No other names exist, so
+  `resolve` never waits. `--net-resolve=NAME,PORT` grants the lookup, and
+  `--net-connect=http,NAME,ADDR` the connection of an `http.get`. Manifests limit
+  both, as `net_resolve` and `net_connect`. There is no TLS: an `https` URL gives
+  an error, and nothing is sent.
+- `http.get` needs the right `net.connect`, and `net.resolve` if the URL or a
+  redirect has a name. The second is checked when it comes to that.
 - A task needs the right `net.listen`, `net.connect` or `net.stream`. It alone
   can use its sockets, and they close when it ends or is cancelled, or when the
   scope closes that it was in.
@@ -853,16 +858,16 @@ refused by name (`bn-19f2`).
   also when there are new sockets. A program has at most 64 at a time.
 - A call that waits for a socket gives `TimedOut` after 2 s. Other tasks run
   meanwhile, by the rules in
-  [expansion.md](../../notes/language/expansion.md#waiting-for-sockets). `connect`
-  and a program without tasks block instead.
+  [expansion.md](../../notes/language/expansion.md#waiting-for-sockets). `connect`,
+  also that of an `http.get`, and a program without tasks block instead.
 - The wait is a sleep that ends early. Its timer is when the operation gives up,
   and the same operation is then attempted again. `Invocation::wait_until` is
   the only place where the scheduler blocks: it polls the sockets that tasks
   wait for. It may return early for any reason, because `Runtime::admit` looks
   at the clock and at the tasks again.
 - Ctrl-C and SIGTERM end the process at once, also during a call. In a program
-  with a [bracket](#brackets-and-signals), they end a wait to accept, read or
-  receive, but not one to write. What has arrived is never lost: the signal is
+  with a [bracket](#brackets-and-signals), they end a wait to accept, read,
+  receive or get, but not one to write. What has arrived is never lost: the signal is
   only looked at before an attempt.
 
 The code is in a launcher of its own, `native-network-v1`, which has everything
@@ -879,6 +884,13 @@ Letting tasks wait for sockets (`bn-3sz2x`) made a program with sockets 28 to 32
 larger, against `efd03d7c7`. With the system linker, one with effects and no
 sockets grew by 1.0 KB, or by 5.1 KB with tasks and LLVM. With the builtin one it
 shrank by 11 to 15 KB. A program without effects did not change.
+
+With `resolve` and `http.get` (`bn-19f2`), against `b27b26cca`, a program with
+sockets and neither of them grew by 5 to 6 KB with the system linker and by 22 to
+27 KB with the builtin one. None of the code or tables for host names is in it,
+which `native_network.rs` checks. A program without sockets did not change. The
+two operations are groups of their own in `build_pieces.rs`: as one group, a
+program with only `resolve` would be 171 KB larger.
 
 An entry with effects uses the same general value profile as an entry without
 them. Variants, `Result`, `Option`, `String`, records, tuples and flat

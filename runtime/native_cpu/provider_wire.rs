@@ -51,7 +51,7 @@ pub(crate) fn launch(needed: u8, grants: u8) -> usize {
 /// needs. If tasks can sleep or wait for sockets, every step that waits carries
 /// the failures of the clock. If the program uses sockets, the limits of each package end the
 /// payload. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v12";
+pub(crate) const FEATURE: &str = "ordered-values-v15";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -176,6 +176,8 @@ pub(crate) enum Op {
     NetClose,
     HttpReceive,
     HttpRespond,
+    NetResolve,
+    HttpGet,
     Bracket = 64,
     /// How the body of a bracket ended, for its release.
     Outcome,
@@ -395,6 +397,8 @@ impl Op {
             NetClose,
             HttpReceive,
             HttpRespond,
+            NetResolve,
+            HttpGet,
             Bracket,
             Outcome,
         ]
@@ -442,13 +446,18 @@ impl Op {
                 | Self::NetClose
                 | Self::HttpReceive
                 | Self::HttpRespond
+                | Self::NetResolve
+                | Self::HttpGet
         )
     }
 
     /// Whether a request to stop the program ends this operation while it waits.
     /// See `NetworkOp::receives`.
     pub(crate) fn receives(self) -> bool {
-        matches!(self, Self::NetAccept | Self::NetRead | Self::HttpReceive)
+        matches!(
+            self,
+            Self::NetAccept | Self::NetRead | Self::HttpReceive | Self::HttpGet
+        )
     }
 
     pub(crate) fn sleeps(self) -> bool {
@@ -531,11 +540,19 @@ impl Op {
             Self::MonotonicNow => "time.monotonic",
             Self::Sleep | Self::SleepUntil => "time.timer",
             op if op.timed() => "time.timer",
-            Self::NetConnect => "net.connect",
+            Self::NetConnect | Self::HttpGet => "net.connect",
+            Self::NetResolve => "net.resolve",
             Self::NetListen | Self::NetAccept => "net.listen",
             op if op.uses_socket() => "net.stream",
             _ => return None,
         })
+    }
+
+    /// The capabilities this operation can use, that of the call first. The
+    /// others are checked when it comes to that.
+    pub(crate) fn effects(self) -> impl Iterator<Item = &'static str> {
+        let more = (self == Self::HttpGet).then_some("net.resolve");
+        self.effect().into_iter().chain(more)
     }
 
     /// Names of this operation's I/O diagnostics, in `Site::io` order.
@@ -664,13 +681,14 @@ impl<'a> Provider<'a> {
             "time.monotonic",
             "time.timer",
             "net.connect",
+            "net.resolve",
             "net.listen",
             "net.stream",
         ]
         .into_iter()
         .filter(|&name| {
             let mut sites = self.sites.iter().flatten();
-            sites.any(|site| site.op.effect() == Some(name))
+            sites.any(|site| site.op.effects().any(|effect| effect == name))
         })
         .collect()
     }

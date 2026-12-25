@@ -1,0 +1,11 @@
+# A signal comes while a request waits for its answer. The request ends, and the
+# bracket releases. For tests/socket_waits.rs.
+use std.http (get)
+use std.task as task
+use std.io (printOrFail as print)
+
+request(endpoint, resource) : String × Int → Unit ← print(f"{get(f"http://{endpoint}/1", 9)}")
+
+release(resource, outcome) ← print("released")
+
+main(endpoint) : String → Unit ← task.bracket(1, request(endpoint), release)

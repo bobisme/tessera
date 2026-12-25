@@ -17,7 +17,7 @@ use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement, sockets, http.receive and http.respond";
+const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement, sockets and HTTP";
 const REPEATED: &str = "a packaged file stream must be made at most once, outside loops";
 
 /// In the order of `monotonic_clock::Fault`.
@@ -98,17 +98,22 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::Time(TimeOp::SleepUntil) => wire::Op::SleepUntil,
             // Arithmetic and text of words, without a provider.
             HostOp::Time(_) => return Ok(None),
-            HostOp::Network(op) => match op {
-                NetworkOp::Connect => wire::Op::NetConnect,
-                NetworkOp::Listen => wire::Op::NetListen,
-                NetworkOp::Accept => wire::Op::NetAccept,
-                NetworkOp::Read => wire::Op::NetRead,
-                NetworkOp::Write => wire::Op::NetWrite,
-                NetworkOp::Close => wire::Op::NetClose,
-                NetworkOp::Receive => wire::Op::HttpReceive,
-                NetworkOp::Respond => wire::Op::HttpRespond,
-                NetworkOp::Resolve | NetworkOp::HttpGet => return Err(()),
-            },
+            HostOp::Network(op) => {
+                let found = match op {
+                    NetworkOp::Connect => wire::Op::NetConnect,
+                    NetworkOp::Listen => wire::Op::NetListen,
+                    NetworkOp::Accept => wire::Op::NetAccept,
+                    NetworkOp::Read => wire::Op::NetRead,
+                    NetworkOp::Write => wire::Op::NetWrite,
+                    NetworkOp::Close => wire::Op::NetClose,
+                    NetworkOp::Receive => wire::Op::HttpReceive,
+                    NetworkOp::Respond => wire::Op::HttpRespond,
+                    NetworkOp::Resolve => wire::Op::NetResolve,
+                    NetworkOp::HttpGet => wire::Op::HttpGet,
+                };
+                debug_assert_eq!(found.receives(), op.receives(), "{op:?}");
+                found
+            }
             _ => return Err(()),
         },
         ScalarOp::WithFile { .. } if named => wire::Op::WithFile,
@@ -478,7 +483,7 @@ impl OrderedPlan<'_> {
     fn append_network_limits(&self, payload: &mut Vec<u8>) -> Result<(), ExecutionFailure> {
         let packages = self.network_ceilings();
         append_count(payload, packages.len())?;
-        for (connect, listen, _) in packages {
+        for (connect, listen, resolve) in packages {
             let connect = connect.iter().map(|target| {
                 let scheme = match target.scheme {
                     NetworkScheme::Tcp => "tcp",
@@ -488,7 +493,10 @@ impl OrderedPlan<'_> {
                 format!("--net-connect={scheme},{},{}", target.host, target.endpoint)
             });
             let listen = listen.iter().map(|at| format!("--net-listen={at}"));
-            let flags = connect.chain(listen).filter(|flag| {
+            let resolve = resolve.iter();
+            let resolve =
+                resolve.map(|target| format!("--net-resolve={},{}", target.host, target.port));
+            let flags = connect.chain(listen).chain(resolve).filter(|flag| {
                 let mut grants = NetworkGrants::default();
                 grants.parse(flag.as_bytes()).is_ok()
             });

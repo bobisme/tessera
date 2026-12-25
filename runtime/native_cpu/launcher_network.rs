@@ -5,19 +5,22 @@
 //! Only the network launcher has this file. A program without sockets gets the
 //! provider launcher, whose `launcher_no_network.rs` has nothing: in one shared
 //! launcher, the constants and the unwinding tables of this code would stay in
-//! every program. Only the two HTTP helpers refer to `http.rs`, so a linker
-//! leaves that out of a program that uses no more than TCP.
+//! every program. Only the helpers of HTTP refer to `http.rs`, and only those of
+//! `resolve` and `get` to `network_client.rs` and `url`, so a linker leaves out
+//! what a program does not use.
 use super::{
     Failure, effects,
     modules::IoError,
     poll,
     provider::{Caller, Refused, Success, TaskPath, read_bytes, read_text, row_schema},
     provider_wire::Op,
-    rows_v1::{Block, Cell},
+    rows_v1::{self, Block, Cell},
     stop,
     wire::Cursor,
 };
-use effects::wire::{CONTROL, HTTP_RECEIVE, HTTP_RESPOND, NET_READ, NET_WRITE, TEXT};
+use effects::wire::{
+    CONTROL, HTTP_GET, HTTP_RECEIVE, HTTP_RESPOND, NET_READ, NET_RESOLVE, NET_WRITE, TEXT,
+};
 pub(super) use network::SocketWait as Waiting;
 use network::{
     Halt, Handle, LoopbackTransport, SocketDeadline, SocketOwner, SocketScope, remaining,
@@ -32,26 +35,34 @@ macro_rules! network_provider_contract {
 #[path = "../../src/modules/http.rs"]
 mod http;
 #[path = "../../src/modules/network.rs"]
-#[allow(dead_code)] // Used by name lookups (bn-19f2).
 mod network;
+#[path = "../../src/modules/network_client.rs"]
+mod network_client;
 #[path = "../../src/modules/network_grants.rs"]
 mod network_grants;
 #[path = "../../src/modules/network_state.rs"]
 #[allow(dead_code)]
 mod network_state;
 
-/// `http.get` is not packaged yet (bn-19f2), so nothing is ever fetched.
-mod network_client {
-    pub(super) enum Fetched {}
-}
-
 /// If some task can always run, the sockets of waiting tasks are looked at after
 /// this many turns. The interpreter does the same.
 const TURNS_PER_LOOK: u32 = 64;
 
+#[derive(Clone, Copy)]
 enum Capability {
+    NetResolve,
     NetConnect,
     NetListen,
+}
+
+impl Capability {
+    fn name(self) -> &'static str {
+        match self {
+            Self::NetResolve => "net.resolve",
+            Self::NetConnect => "net.connect",
+            Self::NetListen => "net.listen",
+        }
+    }
 }
 
 /// Nanoseconds of the monotonic clock.
@@ -106,8 +117,8 @@ fn handle(word: u64) -> Handle {
     (0, word.wrapping_sub(1))
 }
 
-/// An operation of `http.rs`, whose address its helper adds to the arguments.
-type Http = unsafe fn(&mut NetworkState<'_>, *const u64) -> Result<Success, Halt>;
+/// An operation whose address its helper adds to the arguments.
+type Added = unsafe fn(&mut NetworkState<'_>, *const u64) -> Result<Success, Halt>;
 
 impl Sockets {
     pub(super) const EXIST: bool = true;
@@ -171,10 +182,12 @@ impl Sockets {
             }
             None => None,
         };
-        // The rights of the task were checked before this call. Only the task
-        // that opened a socket can use it, and its rights never change.
-        let allowed = |_: Capability, grant: NetworkGrant<'_>| {
-            self.grants.allows(&grant) && self.packages.iter().all(|package| package.allows(&grant))
+        // One operation can need several rights: `get` looks up a name as well,
+        // also after a redirect.
+        let allowed = |capability: Capability, grant: NetworkGrant<'_>| {
+            (caller.allows)(capability.name())
+                && self.grants.allows(&grant)
+                && self.packages.iter().all(|package| package.allows(&grant))
         };
         let owner = SocketOwner {
             path: caller.path.clone(),
@@ -296,11 +309,14 @@ unsafe fn attempt(
             state.write(handle(word_at(0)), bytes)?;
             Success::Word(0)
         }
-        (Op::HttpReceive, HTTP_RECEIVE) | (Op::HttpRespond, HTTP_RESPOND) => {
-            // SAFETY: only the two helpers below use these transports, and
-            // each passes the address of its own function first.
+        (Op::HttpReceive, HTTP_RECEIVE)
+        | (Op::HttpRespond, HTTP_RESPOND)
+        | (Op::NetResolve, NET_RESOLVE)
+        | (Op::HttpGet, HTTP_GET) => {
+            // SAFETY: only the helpers below use these transports, and each
+            // passes the address of its own function first.
             unsafe {
-                let run = std::mem::transmute::<*const (), Http>(word_at(0) as *const ());
+                let run = std::mem::transmute::<*const (), Added>(word_at(0) as *const ());
                 run(state, args.add(1))?
             }
         }
@@ -320,11 +336,38 @@ unsafe fn receive(state: &mut NetworkState<'_>, args: *const u64) -> Result<Succ
         Cell::Bytes(&request.body),
         Cell::Word(word(reply) as i64),
     ];
+    Ok(owner(Block::collect(schema, 1, std::iter::once(row))))
+}
+
+fn owner(rows: Option<Block>) -> Success {
     // The interpreter's copy also ends the process without memory.
-    let row = Block::collect(schema, 1, std::iter::once(row)).unwrap_or_else(|| {
-        std::alloc::handle_alloc_error(std::alloc::Layout::for_value(&*request.body))
-    });
-    Ok(Success::Value(ManuallyDrop::new(row).handle()))
+    let rows =
+        rows.unwrap_or_else(|| std::alloc::handle_alloc_error(std::alloc::Layout::new::<u64>()));
+    Success::Value(ManuallyDrop::new(rows).handle())
+}
+
+/// A URL, a limit and the layout of the result in; one row with the status and
+/// the body out.
+unsafe fn get(state: &mut NetworkState<'_>, args: *const u64) -> Result<Success, Halt> {
+    let url = unsafe { read_text(args) }.ok_or(IoError::Unavailable)?;
+    let limit = unsafe { args.add(2).read() } as i64;
+    let schema = unsafe { row_schema(args.add(3)) };
+    let response = state.get(url, limit)?;
+    let row = [
+        Cell::Word(response.status.into()),
+        Cell::Bytes(&response.body),
+    ];
+    Ok(owner(Block::collect(schema, 1, std::iter::once(row))))
+}
+
+/// A host name and a port in; a sequence of addresses out.
+unsafe fn resolve(state: &mut NetworkState<'_>, args: *const u64) -> Result<Success, Halt> {
+    let host = unsafe { read_text(args) }.ok_or(IoError::Unavailable)?;
+    let port = unsafe { args.add(2).read() } as i64;
+    let found = state.resolve(host, port)?;
+    let found: Vec<_> = found.iter().map(ToString::to_string).collect();
+    let rows = found.iter().map(|at| [Cell::Text(at), Cell::Word(0)]);
+    Ok(owner(Block::collect(rows_v1::STRING, found.len(), rows)))
 }
 
 /// A pending reply, a status and a body in.
@@ -338,11 +381,23 @@ unsafe fn respond(state: &mut NetworkState<'_>, args: *const u64) -> Result<Succ
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_http_receive_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
     // The connection, the limit and the layout of the row.
-    unsafe { effects::with_address::<5, 8>(HTTP_RECEIVE, a, r, receive as Http as usize as u64) }
+    unsafe { effects::with_address::<5, 8>(HTTP_RECEIVE, a, r, receive as Added as usize as u64) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_http_respond_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
     // The reply, the status and the body.
-    unsafe { effects::with_address::<4, 7>(HTTP_RESPOND, a, r, respond as Http as usize as u64) }
+    unsafe { effects::with_address::<4, 7>(HTTP_RESPOND, a, r, respond as Added as usize as u64) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_http_get_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    // The URL, the limit and the layout of the row.
+    unsafe { effects::with_address::<6, 9>(HTTP_GET, a, r, get as Added as usize as u64) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_net_resolve_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    // The name and the port.
+    unsafe { effects::with_address::<3, 6>(NET_RESOLVE, a, r, resolve as Added as usize as u64) }
 }

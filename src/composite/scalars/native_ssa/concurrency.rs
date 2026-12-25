@@ -182,7 +182,8 @@ pub(super) enum Operation<'a> {
         width: usize,
         collect: Collect,
     },
-    /// `http.receive`: its result crosses from the provider as a message does.
+    /// `http.receive` and `http.get`: the result crosses from the provider as a
+    /// message does.
     Request {
         receive: FunctionId,
         limit: usize,
@@ -280,7 +281,7 @@ pub(super) fn operation<'a>(
     | ScalarOp::TaskPair(_)
     | ScalarOp::PairInput(_)
     | ScalarOp::Channel(..)
-    | ScalarOp::Host(HostOp::Network(NetworkOp::Receive), _)) = step.op
+    | ScalarOp::Host(HostOp::Network(NetworkOp::Receive | NetworkOp::HttpGet), _)) = step.op
     else {
         return Ok(None);
     };
@@ -503,12 +504,16 @@ pub(super) fn operation<'a>(
                 }
             }
         }
-        ScalarOp::Host(HostOp::Network(_), [Some(limit), _]) => {
+        ScalarOp::Host(HostOp::Network(op), [Some(limit), _]) => {
+            let helper = match op {
+                NetworkOp::HttpGet => Helper::HttpGet,
+                _ => Helper::HttpReceive,
+            };
             let Kind::Result(request, _) = &plan.slots[index + 1] else {
                 unreachable!("typed network operation")
             };
             Operation::Request {
-                receive: Helper::HttpReceive.declare(module, contracts)?,
+                receive: helper.declare(module, contracts)?,
                 limit: *limit,
                 message: admitted!(message(std::slice::from_ref(request), module)?),
                 failure,

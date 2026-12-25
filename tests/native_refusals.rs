@@ -35,26 +35,12 @@ fn refuse(packaged: &Packaged, backend: &str, source: &str, flags: &[&str]) -> S
 }
 
 /// Programs that Rust builds too, each with its line and reason.
-const RUST: &[(&str, &[&str], &str, &str)] = &[
-    (
-        include_str!("fixtures/network/get.tes"),
-        &["--native-effects"],
-        "7",
-        "HTTP requests to a server ('get')",
-    ),
-    (
-        "use std.net (resolve)\nmain(host) : String → Result (Seq String) IOError ← resolve(host, 80)\n",
-        &["--native-effects"],
-        "2",
-        "looking up host names ('resolve')",
-    ),
-    (
-        "\nmain(n) : Int → Transition Int Int ← if n > 0 then Continue(n) else Stop(n)\n",
-        &[],
-        "2",
-        "the type Transition Int as input or result of main",
-    ),
-];
+const RUST: &[(&str, &[&str], &str, &str)] = &[(
+    "\nmain(n) : Int → Transition Int Int ← if n > 0 then Continue(n) else Stop(n)\n",
+    &[],
+    "2",
+    "the type Transition Int as input or result of main",
+)];
 
 /// One test, because every test makes a runtime package of its own.
 #[test]
