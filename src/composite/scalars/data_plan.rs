@@ -2,7 +2,10 @@
 //! intact for native capability checks, reference execution and observation.
 use super::{Binary, Evaluation, Kind, Plan, ScalarOp, origins::Op, runtime::BrandRole};
 use crate::{ExecutionLimits, modules::EffectBindings};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 pub(super) mod fields;
 mod gather;
 mod markers;
@@ -24,6 +27,7 @@ pub(super) struct DataPlan {
     pub segments: BTreeMap<usize, (usize, Binary)>, // repeat step -> arithmetic site
     pub sorted_folds: BTreeMap<usize, sorted_folds::Kernel>, // fold step -> body
     pub owned_tables: BTreeMap<usize, owned_tables::Release>, // step that takes a value -> what to clear
+    pub owned_lists: OnceLock<BTreeMap<usize, owned_tables::Release>>, // the same for lists, planned when one is long
     pub enabled: bool,
 }
 

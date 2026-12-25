@@ -4116,10 +4116,9 @@ impl Plan {
                 return self.update_table(i, release, run);
             }
             ScalarOp::Text(TextOp::ConcatSeq, _)
-                if let Scalar::Seq(parts) = &values[step.src]
-                    && self.slots[i + 1] != Kind::Bytes =>
+                if self.slots[i + 1] != Kind::Bytes =>
             {
-                Ok(value_ops::concat_seq(parts, self.growing.get(&i).copied()))
+                return Ok(self.append(i, run));
             }
             ScalarOp::Text(op, args) => op.apply(
                 &values[step.src],

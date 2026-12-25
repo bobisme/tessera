@@ -1,4 +1,5 @@
-//! Lets a table update reuse the storage of a table that nobody reads again.
+//! Lets a table update reuse the storage of a table that nobody reads again,
+//! and an append that of a list that lost its last items.
 //!
 //! Slots keep their last value until they are written again, so an old table
 //! usually has several references that nobody will read. Clearing them first
@@ -21,9 +22,14 @@
 //! * no step left on the selected path reads it.
 //!
 //! The next iteration writes every body slot before reading it.
+//!
+//! A table that something still holds is copied (`table_storage.rs`). A list
+//! needs none of this to grow, only to grow after it got shorter, because the
+//! longer version is then what still holds the storage (`items.rs`). So an
+//! append clears nothing unless its list was cut short.
 use super::super::{
     Evaluation, Exit, Kind, Plan, Scalar, ScalarOp, Step, TextOp, Unary, collections, keys::Key,
-    patterns::Projection, tables::TableOp, tasks::step_reads,
+    patterns::Projection, tables::TableOp, tasks::step_reads, value_ops,
 };
 use std::{
     collections::{BTreeMap, btree_map::Entry},
@@ -42,6 +48,20 @@ fn holds_table(kind: &Kind) -> bool {
         }
         Kind::Tuple(kinds) => kinds.iter().any(holds_table),
         Kind::Record(fields) => fields.iter().any(|(_, kind)| holds_table(kind)),
+        _ => false,
+    }
+}
+
+/// Whether a value of this kind can hold a list.
+fn holds_list(kind: &Kind) -> bool {
+    match kind {
+        Kind::Seq(_) | Kind::Nominal(_) | Kind::Applied(..) => true,
+        Kind::Map(_, kind) | Kind::Option(kind) | Kind::Branded(_, _, kind) => holds_list(kind),
+        Kind::Result(ok, error) | Kind::Transition(ok, error) => {
+            holds_list(ok) || holds_list(error)
+        }
+        Kind::Tuple(kinds) => kinds.iter().any(holds_list),
+        Kind::Record(fields) => fields.iter().any(|(_, kind)| holds_list(kind)),
         _ => false,
     }
 }
@@ -69,6 +89,7 @@ fn taken(step: &Step) -> &[usize] {
         // Later segments start from the seed again.
         ScalarOp::Repeat(repeat) if !repeat.kind.segmented() => repeat.seed.as_slice(),
         ScalarOp::TryFold { seed, .. } => std::slice::from_ref(seed),
+        ScalarOp::Text(TextOp::ConcatSeq, _) => std::slice::from_ref(&step.src),
         op if updates(op).is_some() => std::slice::from_ref(&step.src),
         _ => &[],
     }
@@ -84,12 +105,31 @@ pub(in super::super) struct Release {
 
 /// The steps that take over a value, with what to clear before each one.
 pub(super) fn plan(plan: &Plan) -> BTreeMap<usize, Release> {
+    let updates = |op: &_| updates(op).is_some() || matches!(op, ScalarOp::Recurse(..));
+    releases(plan, updates, holds_table)
+}
+
+/// The same for lists.
+fn plan_lists(plan: &Plan) -> BTreeMap<usize, Release> {
+    let appends = |op: &_| {
+        matches!(
+            op,
+            ScalarOp::Text(TextOp::ConcatSeq, _) | ScalarOp::Recurse(..)
+        )
+    };
+    releases(plan, appends, holds_list)
+}
+
+fn releases(
+    plan: &Plan,
+    wanted: impl Fn(&ScalarOp) -> bool,
+    holds: fn(&Kind) -> bool,
+) -> BTreeMap<usize, Release> {
     let mut found = BTreeMap::new();
-    let updates = |op| updates(op).is_some() || matches!(op, ScalarOp::Recurse(..));
-    if !plan.steps.iter().any(|step| updates(&step.op)) {
+    if !plan.steps.iter().any(|step| wanted(&step.op)) {
         return found;
     }
-    let tables = Tables::new(plan);
+    let tables = Tables::new(plan, holds);
     for i in 0..plan.steps.len() {
         if let Some(release) = tables.release(i) {
             found.insert(i, release);
@@ -132,10 +172,17 @@ impl Need {
         }
     }
 
-    /// The paths to the tables in a value of this kind that are not needed.
-    fn unneeded(&self, kind: &Kind, path: &mut Vec<usize>, found: &mut Vec<Vec<usize>>) {
+    /// The paths to what `holds` finds in a value of this kind, where it is
+    /// not needed.
+    fn unneeded(
+        &self,
+        kind: &Kind,
+        holds: fn(&Kind) -> bool,
+        path: &mut Vec<usize>,
+        found: &mut Vec<Vec<usize>>,
+    ) {
         let Self::Fields(fields) = self else { return };
-        if !holds_table(kind) {
+        if !holds(kind) {
             return;
         }
         if fields.is_empty() {
@@ -149,16 +196,18 @@ impl Need {
         };
         for (at, kind) in kinds.into_iter().enumerate() {
             path.push(at);
-            self.field(at).unneeded(kind, path, found);
+            self.field(at).unneeded(kind, holds, path, found);
             path.pop();
         }
     }
 }
 
-/// Where a plan reads its tables. Building this once keeps planning linear in
-/// the steps, where a search from each update would be quadratic.
+/// Where a plan reads its tables, or its lists. Building this once keeps
+/// planning linear in the steps, where a search from each update would be
+/// quadratic.
 struct Tables<'a> {
     plan: &'a Plan,
+    holds: fn(&Kind) -> bool,
     /// The control around each step, and which of its blocks holds the step.
     around: Vec<Option<(usize, usize)>>,
     /// The slots that can hold a table, in order.
@@ -180,9 +229,16 @@ struct Rest {
 }
 
 impl<'a> Tables<'a> {
-    fn new(plan: &'a Plan) -> Self {
+    fn new(plan: &'a Plan, holds_kind: fn(&Kind) -> bool) -> Self {
         let mut around = vec![None; plan.steps.len()];
-        let holds: Vec<_> = plan.slots.iter().map(holds_table).collect();
+        let mut holds: Vec<_> = plan.slots.iter().map(holds_kind).collect();
+        for (i, step) in plan.steps.iter().enumerate() {
+            // `eval_map` writes over its last result if nothing else has it.
+            // No append made that list, so only its items can be in the way.
+            if let (ScalarOp::Map { .. }, Kind::Seq(item)) = (&step.op, &plan.slots[i + 1]) {
+                holds[i + 1] = holds_kind(item);
+            }
+        }
         let mut reads = vec![Vec::new(); plan.slots.len()];
         for (i, step) in plan.steps.iter().enumerate() {
             for (index, block) in step.op.nested().iter().enumerate() {
@@ -204,6 +260,7 @@ impl<'a> Tables<'a> {
         }
         let mut tables = Self {
             plan,
+            holds: holds_kind,
             around,
             holders: (0..holds.len()).filter(|&slot| holds[slot]).collect(),
             reads,
@@ -360,7 +417,7 @@ impl<'a> Tables<'a> {
         for &slot in &self.holders[first..last] {
             let mut paths = vec![];
             let need = self.need(i, &rest, slot);
-            need.unneeded(&self.plan.slots[slot], &mut vec![], &mut paths);
+            need.unneeded(&self.plan.slots[slot], self.holds, &mut vec![], &mut paths);
             for path in paths {
                 if path.is_empty() {
                     release.slots.push(slot);
@@ -370,6 +427,16 @@ impl<'a> Tables<'a> {
             }
         }
         Some(release)
+    }
+}
+
+/// Whether a value holds a long list, also in the fields of a record.
+fn has_long_list(value: &Scalar) -> bool {
+    match value {
+        Scalar::Seq(items) => items.is_long_and_shared(),
+        Scalar::Tuple(items) => items.iter().any(has_long_list),
+        Scalar::Record(fields) => fields.iter().any(|(_, value)| has_long_list(value)),
+        _ => false,
     }
 }
 
@@ -416,12 +483,51 @@ impl Plan {
     /// Clear what nobody reads once step `i` has started. The caller has its
     /// own reference to each value that the step takes over.
     pub(in super::super) fn release(&self, i: usize, run: &mut Evaluation<'_, '_, '_>) {
-        if self.data_optimizations(run)
-            && let Some(release) = self.data.owned_tables.get(&i)
+        if self.data_optimizations(run) {
+            let long = (taken(&self.steps[i]).iter()).any(|slot| has_long_list(&run.values[*slot]));
+            let lists = long.then(|| self.owned_lists());
+            for releases in std::iter::once(&self.data.owned_tables).chain(lists) {
+                if let Some(release) = releases.get(&i) {
+                    release.clear_slots(&mut run.values);
+                    release.clear_fields(&mut run.values);
+                }
+            }
+        }
+    }
+
+    /// Most programs never need this, so it is not planned with the rest.
+    fn owned_lists(&self) -> &BTreeMap<usize, Release> {
+        self.data.owned_lists.get_or_init(|| {
+            if self.has_secret_data {
+                BTreeMap::new()
+            } else {
+                plan_lists(self)
+            }
+        })
+    }
+
+    /// Join the parts of an append. If the first one was cut short, free its
+    /// storage from the longer versions that nobody reads.
+    pub(in super::super) fn append(&self, i: usize, run: &mut Evaluation<'_, '_, '_>) -> Scalar {
+        let mark = self.growing.get(&i).copied();
+        let src = self.steps[i].src;
+        let Scalar::Seq(parts) = &run.values[src] else {
+            unreachable!("checked parts")
+        };
+        if let Some(mark) = mark
+            && matches!(parts.first(), Some(Scalar::Seq(first)) if first.is_cut_short(mark))
+            && self.data_optimizations(run)
+            && let Some(release) = self.owned_lists().get(&i)
         {
+            let mut parts = parts.clone();
             release.clear_slots(&mut run.values);
             release.clear_fields(&mut run.values);
+            if let Some([Scalar::Seq(first), ..]) = parts.get_mut() {
+                first.cut();
+            }
+            return value_ops::concat_seq(&parts, Some(mark));
         }
+        value_ops::concat_seq(parts, mark)
     }
 
     pub(in super::super) fn update_table(
@@ -484,6 +590,7 @@ fn owned<T: Clone>(table: &mut Arc<T>) -> &mut T {
 mod tests {
     use super::super::super::{Block, Plan, ScalarOp, tasks::step_reads};
     use super::{holds_table, updates};
+    use crate::composite::scalars::{items::live, table_storage::copies};
     use crate::modules::{Capability, EffectBindings, EffectGrants, EffectProvider, Project};
     use std::cell::Cell;
     use std::collections::BTreeSet;
@@ -658,7 +765,7 @@ mod tests {
                 return old;
             }
             let inner = self.record(records, maps, depth - 1);
-            match self.below(14) {
+            match self.below(17) {
                 0 | 1 => format!("⟨{old} ∥ a: {}⟩", self.map(maps, depth)),
                 2 => format!("⟨{old} ∥ a: c.mapInsert({}, 1, {old}.a)⟩", self.key()),
                 3 => format!(
@@ -676,6 +783,8 @@ mod tests {
                 10 => format!("listed({old}, {inner})"),
                 11 => format!("later({inner}, ys)"),
                 12 => format!("paired({inner}, {})", self.key()),
+                13 | 14 => format!("popped({inner}, {})", self.key()),
+                15 => format!("refused({inner}, {})", self.key()),
                 _ => format!("tried({inner}, {})", self.key()),
             }
         }
@@ -757,6 +866,14 @@ mod tests {
                  paired(s, k) : S × Int → S ←\n  \
                    (old, new) ← (s, put(s, k))\n  \
                    ⟨new ∥ a: c.mapInsert(k, 5, old.b)⟩\n\
+                 popped(s, k) : S × Int → S ←\n  \
+                   ⟨s ∥ r: ⟨s.r ∥ xs: [..seq.dropLast(1, s.r.xs), k]⟩⟩\n\
+                 change(s, k) : S × Int → Option S ←\n  \
+                   next ← popped(put(put(s, k), k + 1), k)\n  \
+                   if c.containsKey(k + 1, s.a) then None() else Some(next)\n\
+                 refused(s, k) : S × Int → S ← match change(s, k)\n  \
+                   Some(t) → ⟨t ∥ n: t.n + length(s.r.xs)⟩\n  \
+                   None() → s\n\
                  attempt(s, k) : S × Int → Result S S ←\n  \
                    next ← put(s, k)\n  \
                    if c.containsKey(k, s.b) then Err(s) else Ok(next)\n\
@@ -785,6 +902,7 @@ mod tests {
         let grants = EffectGrants::default();
         let (mut planned, mut rejected, mut failures, mut runs) = (0, 0, 0, 0);
         REUSED.store(0, Relaxed);
+        live::take_work();
         let total = seeds.end - seeds.start;
         for seed in seeds {
             let mut rng = Rng(seed);
@@ -833,6 +951,8 @@ mod tests {
         let programs = total as usize;
         assert!(planned > programs / 4 && failures > programs / 8 && rejected == 0);
         assert!(reused as u64 > total * 5 / 2);
+        let [_, cut] = live::take_work();
+        assert!(in_workers || cut > programs, "{cut} lists were cut");
     }
 
     /// Run the same loop on several inputs, one per `parMap` item.
@@ -861,6 +981,8 @@ mod tests {
         let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
         let slow = plan.reference(input, false, &mut bindings);
         HERE.set([0; 2]);
+        copies::take();
+        live::take_work();
         let fast = plan.run(input, false, &mut bindings);
         let counts = HERE.get();
         assert_eq!(format!("{fast:?}"), format!("{slow:?}"), "{source}");
@@ -977,6 +1099,93 @@ sizes(s: S, old: S, t: T) → Seq Int ← match t
         }
     }
 
+    /// An event is applied or refused, and the old state is read either way.
+    /// Counts the entries copied with whole tables: all of them for each
+    /// update would be 45,000 for one table.
+    #[test]
+    fn a_kept_state_does_not_copy_its_tables() {
+        for (name, step) in [
+            ("none", "match apply(s, i)\n  Some(next) → next\n  None → s"),
+            (
+                "none, new record",
+                "match apply(s, i)\n  Some(next) → next\n  None → ⟨s ∥ k: s.k + 1⟩",
+            ),
+            (
+                "if",
+                "\n  next ← add(s, i)\n  if i < 0 then ⟨s ∥ k: 0⟩ else next",
+            ),
+            (
+                "set",
+                "\n  next ← ⟨s ∥ r: ⟨s.r ∥ ids: setInsert(i, s.r.ids)⟩⟩\n  if i < 0 then s else next",
+            ),
+            (
+                "both arms",
+                "match apply(s, i)\n  Some(next) → ⟨next ∥ k: length(s.m)⟩\n  None → s",
+            ),
+            (
+                "nested",
+                "match apply(s, i)\n  Some(a) →\n    match apply(a, i + 1000)\n      Some(b) → b\n      None → a\n  None → s",
+            ),
+            (
+                "question mark",
+                "match both(s, i)\n  Ok(next) → next\n  Err(_) → s",
+            ),
+            (
+                "called helper",
+                "\n  next ← visit(s, One(i))\n  if i < 0 then s else next",
+            ),
+            (
+                "often refused",
+                "\n  next ← add(s, i)\n  if i > 100 and i ≠ 9 × quotient(i, 9) then s else next",
+            ),
+        ] {
+            let source = format!(
+                "{STATE}apply(s: S, i: Int) → Option S ← if i < 0 then None() else Some(add(s, i))\n\
+                 checked(s: S, i: Int) → Result S String ← if i < 0 then Err(\"no\") else Ok(add(s, i))\n\
+                 both(s: S, i: Int) → Result S String ←\n  a ← checked(s, i)?\n  b ← checked(a, i + 1000)?\n  Ok(b)\n\
+                 step(s: S, i: Int) → S ← {step}\n\
+                 main(n: Int) → Int ← size(fold(step, start, 0..<n))\n"
+            );
+            let (output, _) = updates_of(&source, "[300]");
+            assert!(output.is_ok(), "{name}: {output:?}");
+            let copied = copies::take();
+            assert!(copied < 100, "{name}: {copied} entries");
+        }
+    }
+
+    /// Lists as stacks: 45,000 or more items would be copied if each step did.
+    #[test]
+    fn a_popped_list_is_not_copied_for_each_push() {
+        for (name, step) in [
+            (
+                "record",
+                "⟨s ∥ xs: [..seq.dropLast(1, s.xs), i] ∥ k: s.k + 1⟩",
+            ),
+            (
+                "two records",
+                "\n  popped ← ⟨s ∥ xs: slice(0, length(s.xs) - 1, s.xs)⟩\n  ⟨popped ∥ xs: [..popped.xs, s.xs[length(s.xs) - 1], i]⟩",
+            ),
+            (
+                "match",
+                "\n  popped ← ⟨s ∥ xs: seq.dropLast(1, s.xs)⟩\n  match s.xs[length(s.xs) - 1]\n    7 → popped\n    last → ⟨popped ∥ xs: [..popped.xs, last, i]⟩",
+            ),
+            ("called helper", "pop(s, One(i))"),
+        ] {
+            let source = format!(
+                "{STATE}pop(s: S, t: T) → S ← match t\n  One(i) → ⟨s ∥ xs: [..seq.dropLast(1, s.xs), i]⟩\n  Many(ts) → fold(pop, s, ts)\n\
+                 step(s: S, i: Int) → S ← {step}\n\
+                 main(n: Int) → Int ← sum(fold(step, ⟨start ∥ xs: [..0..<n, 1]⟩, 0..<n).xs)\n"
+            );
+            let (output, _) = updates_of(&source, "[300]");
+            assert!(output.is_ok(), "{name}: {output:?}");
+            let [copied, cut] = live::take_work();
+            assert!(
+                copied < 2500 && cut > 100,
+                "{name}: {copied} items, {cut} cuts"
+            );
+        }
+    }
+
     #[test]
     fn a_match_and_a_question_mark_hand_a_record_on() {
         let source = format!(
@@ -1055,6 +1264,11 @@ main(n: Int) → Int ←
                 "[1]",
             ),
             ("result of an arm", "  [size(unused(s)), size(s)]", "[1, 1]"),
+            (
+                "list cut short",
+                "  old ← ⟨s ∥ xs: [1, 2, 3, 4, 5]⟩\n  grown ← ⟨old ∥ xs: [..old.xs, 6]⟩\n  t ← ⟨grown ∥ xs: [..seq.dropLast(1, grown.xs), 7]⟩\n  [..grown.xs, ..t.xs, ..old.xs]",
+                "[1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 7, 1, 2, 3, 4, 5]",
+            ),
             (
                 "one field of two",
                 "  t ← ⟨s ∥ m: mapInsert(9, 9, s.m) ∥ k: length(s.m)⟩\n  [length(t.m), t.k]",

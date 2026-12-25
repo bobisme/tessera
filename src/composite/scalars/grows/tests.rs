@@ -117,7 +117,7 @@ fn a_stock_program_frees_every_storage() {
         .replace("#[cfg(test)]\npub(crate) mod live", "pub(crate) mod live");
     assert_eq!(
         code.len() - counted.len(),
-        4 * "#[cfg(test)]\n".len() + 3 * 8
+        5 * "#[cfg(test)]\n".len() + 4 * 8
     );
     let code = counted.replace("\nfn main() ", "\nfn program() ")
         + "\nfn main() { program(); eprintln!(\"live {}\", items::live::count()); }\n";

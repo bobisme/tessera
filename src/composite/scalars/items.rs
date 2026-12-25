@@ -1,6 +1,9 @@
 //! The items of a `Seq`. A sequence that was appended to shares storage with
 //! spare room, so appending to its newest version writes only the new items.
 //! Every version keeps its own length and never sees items added after it.
+//! A list without its last items is such a version too. The storage still has
+//! those items, so an append to it copies, unless nothing else holds the
+//! storage: then `cut` drops them first.
 //! An item that holds an older version would keep the storage alive, so only
 //! element types that cannot do that grow in place (`grows.rs`).
 //! Whole numbers that follow each other are kept as the first one and a count.
@@ -26,6 +29,10 @@ pub(super) const LONGEST: usize = 1 << 26;
 
 /// `{:#}` writes the first and last number of a range longer than this.
 pub(super) const SHOWN: usize = 1 << 16;
+
+/// Copying a shorter list costs less than a look at what else holds it. Tests
+/// of whole programs use short lists.
+const WORTH_CUTTING: usize = if cfg!(test) { 2 } else { LONG };
 
 pub(crate) enum Items<T> {
     Exact(Arc<[T]>),
@@ -196,6 +203,37 @@ impl<T> Items<T> {
         }
     }
 
+    /// Whether copying this list is worth a look at what else holds it.
+    pub(super) fn is_long_and_shared(&self) -> bool {
+        matches!(self, Self::Shared(_, len) if *len >= WORTH_CUTTING)
+    }
+
+    /// Whether an append at this mark has to copy a long list only because
+    /// the storage goes on after it.
+    pub(super) fn is_cut_short(&self, mark: u64) -> bool {
+        matches!(self, Self::Shared(storage, len) if *len >= WORTH_CUTTING
+            && storage.mark == mark
+            && storage.taken.load(Ordering::Relaxed) != *len)
+    }
+
+    /// Drop what the storage has after this list, if nothing else holds it.
+    pub(super) fn cut(&mut self) {
+        if let Self::Shared(storage, len) = self
+            && let Some(storage) = Arc::get_mut(storage)
+        {
+            #[cfg(test)]
+            live::cut();
+            let written = std::mem::replace(storage.written.get_mut(), *len);
+            *storage.taken.get_mut() = *len;
+            for cell in storage.cells.get_mut(*len..written).unwrap_or_default() {
+                // SAFETY: the first `written` cells held items. No version
+                // that covers this one is left, and `written` no longer
+                // counts it, so nothing reads or drops it again.
+                unsafe { cell.get_mut().assume_init_drop() };
+            }
+        }
+    }
+
     /// The items, if nothing else can read them.
     pub(super) fn get_mut(&mut self) -> Option<&mut [T]> {
         match self {
@@ -264,14 +302,29 @@ impl<T: Clone> Items<T> {
         }
     }
 
-    /// The items in a range of offsets, if all of them exist.
+    /// The items in a range of offsets, if all of them exist. The first ones
+    /// share the storage, unless that would keep more than twice the room.
     pub(super) fn part(&self, part: Range<usize>) -> Option<Self> {
         let Self::Range(run) = self else {
-            return if part == (0..self.len()) {
-                Some(self.clone())
+            if part == (0..self.len()) {
+                return Some(self.clone());
+            }
+            if let Self::Shared(storage, len) = self
+                && part.start == 0
+                && part.end <= *len
+                && part.end >= storage.cells.len() / 2
+            {
+                return Some(Self::Shared(storage.clone(), part.end));
+            }
+            let items = self.get(part)?;
+            #[cfg(test)]
+            live::copied(items.len());
+            // The copy can be shared by the next part of it.
+            return Some(if items.len() < LONG {
+                items.into()
             } else {
-                self.get(part).map(Self::from)
-            };
+                items.to_vec().into()
+            });
         };
         if part.start > part.end || part.end > run.len {
             return None;
@@ -296,6 +349,8 @@ impl<T: Clone> Items<T> {
             return Self::Shared(storage.clone(), end);
         }
         let len = self.len() + count;
+        #[cfg(test)]
+        live::copied(self.len());
         let storage = Storage::new(len + len / 2 + 2, mark);
         let end = storage.extend(0, len, self.iter().cloned().chain(items));
         Self::Shared(Arc::new(storage), end.expect("new storage has room"))
@@ -392,7 +447,25 @@ impl<T> FromIterator<T> for Items<T> {
 pub(crate) mod live {
     use std::cell::Cell;
 
-    thread_local!(static LIVE: Cell<isize> = const { Cell::new(0) });
+    thread_local! {
+        static LIVE: Cell<isize> = const { Cell::new(0) };
+        /// Items copied by appends and slices, and lists that were cut.
+        static WORK: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+    }
+
+    pub(super) fn copied(items: usize) {
+        let [copied, cut] = WORK.get();
+        WORK.set([copied + items, cut]);
+    }
+
+    pub(super) fn cut() {
+        let [copied, cut] = WORK.get();
+        WORK.set([copied, cut + 1]);
+    }
+
+    pub(crate) fn take_work() -> [usize; 2] {
+        WORK.replace([0; 2])
+    }
 
     pub(super) fn change(by: isize) {
         LIVE.with(|live| live.set(live.get() + by));
@@ -522,6 +595,57 @@ mod tests {
         assert!(Items::range(i64::MAX, 2, |n| n).is_none());
         let long = Items::range(0, i64::MAX as usize, |n| n).unwrap();
         assert_eq!(long.part(5..long.len()).unwrap().nth(0), Some(5));
+    }
+
+    #[test]
+    fn a_list_without_its_last_items_shares_until_it_is_too_short() {
+        let numbers: Vec<i64> = (0..1000).collect();
+        let long = Items::from(numbers.clone());
+        let (mut items, mut moves) = (long.clone(), 0);
+        for len in (0..1000).rev() {
+            let next = items.part(0..len).unwrap();
+            moves += usize::from(!shares(&items, &next));
+            assert_eq!(*next, numbers[..len]);
+            items = next;
+        }
+        // Halved four times, and then each short list is a copy.
+        assert!((64..75).contains(&moves), "{moves}");
+        assert_eq!(*long, *numbers);
+        // A small part of a long list does not keep all of it.
+        assert!(!shares(&long, &long.part(0..499).unwrap()));
+        assert!(!shares(&long, &long.part(1..1000).unwrap()));
+        assert!(long.part(0..1001).is_none());
+    }
+
+    #[test]
+    fn an_append_after_a_cut_reuses_only_what_nothing_else_holds() {
+        let token = Token::new(());
+        let one = |n: i64| std::iter::once((n, token.clone()));
+        let numbers = |items: &Items<(i64, Token<()>)>| -> Vec<i64> {
+            items.iter().map(|(n, _)| *n).collect()
+        };
+        let mut items: Items<_> = Vec::new().into();
+        for n in 0..100 {
+            items = items.append(5, 1, one(n));
+        }
+        let mut short = items.part(0..98).unwrap();
+        assert!(short.is_cut_short(5) && !short.is_cut_short(6) && !items.is_cut_short(5));
+        // The whole list is held, so its items stay and the append copies.
+        short.cut();
+        let copy = short.append(5, 1, one(-1));
+        assert!(!shares(&items, &copy));
+        assert_eq!(numbers(&items), (0..100).collect::<Vec<_>>());
+        assert_eq!(copy.len(), 99);
+        drop((items, copy));
+        assert_eq!(Token::strong_count(&token), 101);
+        short.cut();
+        assert_eq!(Token::strong_count(&token), 99);
+        let next = short.append(5, 1, one(-2));
+        assert!(shares(&short, &next) && !next.is_cut_short(5));
+        assert_eq!(numbers(&next)[96..], [96, 97, -2]);
+        assert_eq!(numbers(&short)[96..], [96, 97]);
+        drop((short, next));
+        assert_eq!(Token::strong_count(&token), 1);
     }
 
     #[test]
