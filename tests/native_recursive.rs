@@ -1117,15 +1117,669 @@ holds(s, n) : S × Int → Bool ←
     ]);
 }
 
+/// What a task captures, returns or sends crosses as an owner of its own, and
+/// the task that made it keeps its value.
+#[test]
+fn tasks_exchange_recursive_values() {
+    matches(&[
+        (
+            "result",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  child ← task.spawn(unit ↦ two(n), [])
+  task.join(child)
+main(n) : Int → Option T ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "capture",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  t ← two(n)
+  child ← task.spawn(unit ↦ top(t), [])
+  (task.join(child), t)
+main(n) : Int → (Option Int, T) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "captured-twice",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  t ← two(n)
+  a ← task.spawn(unit ↦ Node(t, 1, t), [])
+  b ← task.spawn(unit ↦ (left(t), t), [])
+  (task.join(b), task.join(a), t)
+main(n) : Int → (Option (T, T), Option T, T) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "not-joined",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  t ← two(n)
+  _ ← task.spawn(unit ↦ Node(t, 1, t), [])
+  t
+main(n) : Int → T ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "capture-from-a-view",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  t ← Node(two(n), n, Leaf())
+  l ← left(t)
+  child ← task.spawn(unit ↦ left(l), [])
+  (task.join(child), l)
+main(n) : Int → (Option T, T) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "nested-tasks",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+inner(t, unit) ←
+  child ← task.spawn(unit ↦ left(t), [])
+  (task.join(child), t)
+run(n, unit) ←
+  t ← two(n)
+  child ← task.spawn(unit ↦ task.scope(inner(t)), [])
+  (task.join(child), t)
+main(n) : Int → (Option (Option T, T), T) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "channel",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  ch ← task.channel(2, Leaf())
+  t ← two(n)
+  _ ← discard(task.send(ch.sender, t))
+  _ ← discard(task.send(ch.sender, Node(t, 7, Leaf())))
+  a ← task.receive(ch.receiver)
+  b ← task.receive(ch.receiver)
+  (a, b, t)
+main(n) : Int → (Option T, Option T, T) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "refused-by-a-closed-channel",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  ch ← task.channel(1, Leaf())
+  _ ← task.closeReceive(ch.receiver)
+  t ← two(n)
+  back ← task.send(ch.sender, t)
+  (back, t)
+main(n) : Int → (Result Unit T, T) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "producer-and-consumer",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+produce(s, n, unit) ←
+  _ ← fold((ok, i) ↦ isOk(task.send(s, two(i))), true, seq.range(0, n))
+  _ ← task.closeSend(s)
+  n
+run(n, unit) ←
+  ch ← task.channel(1, Leaf())
+  child ← task.spawn(produce(ch.sender, n), [])
+  got ← map(i ↦ task.receive(ch.receiver), seq.range(0, n + 1))
+  (task.join(child), got)
+main(n) : Int → (Option Int, Seq (Option T)) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "collections-of-boxes",
+            "use std.task as task
+use std.seq as seq
+use std.collections as c
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  all ← map(i ↦ two(i), seq.range(0, n))
+  m ← c.mapFromEntries(map(i ↦ (i, two(i)), seq.range(0, n)))
+  a ← task.spawn(unit ↦ (length(all), all, c.mapInsert(1, Leaf(), m)), [])
+  (task.join(a), all, m)
+main(n) : Int → (Option (Int, Seq T, Map Int T), Seq T, Map Int T) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "collection-changed-after-capture",
+            "use std.task as task
+use std.seq as seq
+use std.collections as c
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  m ← c.mapFromEntries([(n, two(n))])
+  a ← task.spawn(unit ↦ m, [])
+  x ← c.mapInsert(n, Leaf(), m)
+  (task.join(a), x)
+main(n) : Int → (Option (Map Int T), Map Int T) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "mapconcurrent-over-boxes",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+main(n) : Int → (Seq (T, Int), Seq T) ←
+  all ← map(i ↦ two(i), seq.range(0, n))
+  (task.mapConcurrent(2, t ↦ (left(t), top(t)), all, []), all)
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "both",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+main(n) : Int → ((T, T), T) ←
+  t ← two(n)
+  (task.both(unit ↦ left(t), unit ↦ Node(t, 1, t), []), t)
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "message-with-options-and-records",
+            r#"use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  t ← two(n)
+  ch ← task.channel(2, (Some(Leaf()), ⟨a: Leaf() ∥ b: [Leaf()]⟩, "x"))
+  _ ← discard(task.send(ch.sender, (None(), ⟨a: t ∥ b: [t, left(t)]⟩, f"{n}")))
+  _ ← discard(task.send(ch.sender, (Some(t), ⟨a: Leaf() ∥ b: []⟩, "")))
+  a ← task.receive(ch.receiver)
+  (a, task.receive(ch.receiver), t)
+main(n) : Int → (Option (Option T, ⟨a: T ∥ b: Seq T⟩, String), Option (Option T, ⟨a: T ∥ b: Seq T⟩, String), T) ← task.scope(run(n))
+"#,
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "error-of-a-task",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+pub type E ← Bad(Int) | In(E)
+run(n, unit) ←
+  child ← task.spawn(unit ↦ if n > 2 then Err(In(Bad(n))) else Ok(two(n)), [])
+  task.join(child)
+main(n) : Int → Option (Result T E) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "recursive-below-a-seq",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+pub type J ← Null | Arr(Seq J)
+run(n, unit) ←
+  t ← fold((l, i) ↦ Arr([l, Null()]), Null(), seq.range(0, n))
+  child ← task.spawn(unit ↦ (t, Arr([t])), [])
+  (task.join(child), t)
+main(n) : Int → (Option (J, J), J) ← task.scope(run(n))
+",
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "deep-in-a-task-text",
+            r#"use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+pub type L ← End | Cons(Int, L)
+run(n, unit) ←
+  l ← fold((l, i) ↦ Cons(i, l), End(), seq.range(0, n × 500))
+  child ← task.spawn(unit ↦ length(f"{l}"), [])
+  (task.join(child), length(f"{l}"))
+main(n) : Int → (Option Int, Int) ← task.scope(run(n))
+"#,
+            &["0", "2", "3", "5"],
+            4,
+        ),
+        (
+            "every-crossing-in-a-loop",
+            "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+once(n, i, unit) ←
+  t ← Node(two(i), i, Node(Leaf(), n, two(5)))
+  ch ← task.channel(2, Leaf())
+  _ ← discard(task.send(ch.sender, t))
+  _ ← discard(task.send(ch.sender, Node(t, 1, t)))
+  a ← task.spawn(unit ↦ (t, [t, left(t)]), [])
+  _ ← task.spawn(unit ↦ Node(t, 2, t), [])
+  got ← task.receive(ch.receiver)
+  both ← task.both(unit ↦ left(t), unit ↦ t, [])
+  each ← task.mapConcurrent(2, x ↦ Node(x, 1, t), [t, both.0], [])
+  k ← match got
+    Some(x) → top(x)
+    None() → 0
+  j ← match task.join(a)
+    Some(p) → top(p.0) + length(p.1)
+    None() → 0
+  k + j + length(each) + top(both.1)
+main(n) : Int → Int ← fold((s, i) ↦ s + task.scope(once(n, i)), 0, seq.range(0, n))
+",
+            &["0", "40"],
+            2,
+        ),
+    ]);
+}
+
+/// Values that a task holds, or that wait in a channel, when it fails or is
+/// cancelled.
+#[test]
+fn stopped_tasks_release_recursive_values() {
+    matches(&[
+("left-in-a-channel", "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  ch ← task.channel(3, Leaf())
+  t ← two(n)
+  _ ← discard(task.send(ch.sender, t))
+  _ ← discard(task.send(ch.sender, Node(t, 7, t)))
+  t
+main(n) : Int → T ← task.scope(run(n))
+", &["0", "2", "3", "5"], 4),
+("a-task-fails", "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  t ← two(n)
+  a ← task.spawn(unit ↦ Node(t, quotient(6, n - 2), t), [])
+  b ← task.spawn(unit ↦ t, [])
+  (task.join(b), task.join(a))
+main(n) : Int → (Option T, Option T) ← task.scope(run(n))
+", &["0", "2", "3", "5"], 3),
+("the-scope-fails", "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+run(n, unit) ←
+  t ← two(n)
+  ch ← task.channel(2, Leaf())
+  _ ← discard(task.send(ch.sender, t))
+  _ ← task.spawn(unit ↦ Node(t, 1, t), [])
+  (t, quotient(6, n - 2))
+main(n) : Int → (T, Int) ← task.scope(run(n))
+", &["0", "2", "3", "5"], 3),
+("mapconcurrent-fails", "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+main(n) : Int → Seq T ← task.mapConcurrent(2, i ↦ Node(two(i), quotient(6, 3 - i), Leaf()), seq.range(0, n), [])
+", &["0", "2", "3", "5"], 3),
+("mapconcurrent-returns-err", "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+pub type E ← Bad(T) | In(E)
+f(i) : Int → Result T E ← if i > 2 then Err(In(Bad(two(i)))) else Ok(two(i))
+main(n) : Int → Seq (Result T E) ← task.mapConcurrent(2, i ↦ f(i), seq.range(0, n), [])
+", &["0", "2", "3", "5"], 4),
+("cancelled-while-it-holds-boxes", "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+hold(t, r, unit) ←
+  got ← task.receive(r)
+  (got, t)
+run(n, unit) ←
+  ch ← task.channel(1, Leaf())
+  t ← two(n)
+  child ← task.spawn(hold(t, ch.receiver), [])
+  _ ← task.yield()
+  _ ← task.cancel(child)
+  (task.join(child), t)
+main(n) : Int → (Option (Option T, T), T) ← task.scope(run(n))
+", &["0", "2", "3", "5"], 4),
+("blocked-sender-is-cancelled", "use std.task as task
+use std.seq as seq
+pub type T ← Leaf | Node(T, Int, T)
+two(n) : Int → T ← if n > 1 then Node(Node(Leaf(), n, Leaf()), n + 1, Leaf()) else Leaf()
+top(t) : T → Int ←
+  match t
+    Leaf() → 0
+    Node(_, v, _) → v
+left(t) : T → T ←
+  match t
+    Leaf() → t
+    Node(l, _, _) → l
+fill(t, s, unit) ←
+  _ ← discard(task.send(s, t))
+  _ ← discard(task.send(s, Node(t, 1, t)))
+  t
+run(n, unit) ←
+  ch ← task.channel(1, Leaf())
+  t ← two(n)
+  child ← task.spawn(fill(t, ch.sender), [])
+  _ ← task.yield()
+  _ ← task.cancel(child)
+  got ← task.receive(ch.receiver)
+  (task.join(child), got, t)
+main(n) : Int → (Option T, Option T, T) ← task.scope(run(n))
+", &["0", "2", "3", "5"], 4),
+    ]);
+}
+
+/// A value that a crossing forgets would stay to the end of the program. Each
+/// has 16 KB here, and all of them together do not fit in memory.
+#[test]
+fn crossings_leave_nothing_behind() {
+    let source = "use std.task as task
+use std.seq as seq
+pub type B ← Nil | Big(Seq Int, B)
+big(n) : Int → B ← Big(seq.range(n, n + 2000), Nil())
+size(b) : B → Int ←
+  match b
+    Nil() → 0
+    Big(x, _) → length(x)
+sizeOf(b) : Option B → Int ←
+  match b
+    Some(x) → size(x)
+    None() → 1
+wait(b, r, unit) ←
+  got ← task.receive(r)
+  (got, b)
+once(i, unit) ←
+  b ← big(i)
+  ch ← task.channel(2, Nil())
+  _ ← discard(task.send(ch.sender, b))
+  _ ← discard(task.send(ch.sender, Big([i], b)))
+  got ← task.receive(ch.receiver)
+  a ← task.spawn(unit ↦ Big([1], big(i)), [])
+  _ ← task.spawn(unit ↦ (b, big(i)), [])
+  other ← task.channel(1, Nil())
+  blocked ← task.spawn(wait(big(i), other.receiver), [])
+  _ ← task.yield()
+  _ ← task.cancel(blocked)
+  shut ← task.channel(1, Nil())
+  _ ← task.closeReceive(shut.receiver)
+  _ ← discard(task.send(shut.sender, big(i)))
+  sides ← task.both(unit ↦ big(i), unit ↦ b, [])
+  each ← task.mapConcurrent(2, x ↦ Big([i], x), [b, sides.0], [])
+  sizeOf(got) + sizeOf(task.join(a)) + size(sides.1) + length(each)
+main(n) : Int → Int ← fold((s, i) ↦ s + task.scope(once(i)), 0, seq.range(0, n))
+";
+    let packaged = Packaged::new();
+    packaged.compare(&packaged.program("few", source), &[("", "3")]);
+    let program = packaged.program("many", source);
+    for backend in packaged::backends() {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        let mut command = Command::new("sh");
+        command.args(["-c", "ulimit -v 200000 && exec timeout 120 \"$0\" -"]);
+        let output = call(command.arg(&binary), "20000");
+        assert!(output.status.success(), "{backend}: {output:?}");
+        assert_eq!(text(&output.stdout), "⟨result: 80060000⟩\n", "{backend}");
+    }
+}
+
 /// Each of these runs in the interpreter. A build names what is missing.
 #[test]
 fn unsupported_uses_are_refused_by_name() {
     const KEYS: &str =
         "values of a recursive type cannot be compared or used as keys yet (bn-11b26)";
-    const TASKS: &str = "tasks cannot exchange values of a recursive type yet (bn-25fu4)";
     const ERRORS: &str = "a recursive error cannot be passed into an error set yet (bn-23smp)";
     let packaged = Packaged::new();
-    let cases: [(&str, &str, &str, &str); 15] = [
+    let cases: [(&str, &str, &str, &str); 11] = [
         (
             "equality",
             "use std.seq as seq
@@ -1195,65 +1849,6 @@ main(n) : Int → Int ←
             ERRORS,
         ),
         (
-            "task-result",
-            "use std.task as task
-use std.seq as seq
-pub type Tree ← Leaf | Node(Tree, Int, Tree)
-run(n, unit) ←
-  child ← task.spawn(unit ↦ Node(Leaf(), n, Leaf()), [])
-  task.join(child)
-main(n) : Int → Option Tree ← task.scope(run(n))
-",
-            "spawn",
-            TASKS,
-        ),
-        (
-            "task-capture",
-            "use std.task as task
-use std.seq as seq
-pub type Tree ← Leaf | Node(Tree, Int, Tree)
-value(t) : Tree → Int ←
-  match t
-    Leaf() → 0
-    Node(_, v, _) → v
-run(n, unit) ←
-  tree ← Node(Leaf(), n, Leaf())
-  child ← task.spawn(unit ↦ value(tree), [])
-  (task.join(child), tree)
-main(n) : Int → (Option Int, Tree) ← task.scope(run(n))
-",
-            "spawn",
-            TASKS,
-        ),
-        (
-            "channel",
-            "use std.task as task
-use std.seq as seq
-pub type Tree ← Leaf | Node(Tree, Int, Tree)
-run(n, unit) ←
-  c ← task.channel(2, Leaf())
-  _ ← task.send(c.sender, Node(Leaf(), n, Leaf()))
-  task.receive(c.receiver)
-main(n) : Int → Option Tree ← task.scope(run(n))
-",
-            "send",
-            TASKS,
-        ),
-        (
-            "seq-of-boxes-to-a-task",
-            "use std.task as task
-use std.seq as seq
-pub type Tree ← Leaf | Node(Tree, Int, Tree)
-run(n, unit) ←
-  all ← [Leaf(), Node(Leaf(), n, Leaf())]
-  child ← task.spawn(unit ↦ length(all), [])
-  task.join(child)
-main(n) : Int → Option Int ← task.scope(run(n))
-",
-            "spawn",
-            TASKS,
-        ),
-        (
             "equal-tables",
             "use std.collections as c
 pub type T ← Leaf | Node(T, Int, T)
@@ -1309,6 +1904,55 @@ main(n) : Int → Int ←
     });
 }
 
+/// The printer recurses for the outer levels of a value and keeps what lies
+/// deeper in a list. The text is the same on both sides of that limit, with
+/// more text and other deep values before and after each one.
+#[test]
+fn text_does_not_depend_on_the_depth_of_a_value() {
+    const DEPTHS: &[&str] = &["1", "7", "14", "15", "16", "17", "18", "33", "50"];
+    matches(&[
+        (
+            "sequences",
+            "use std.seq as seq
+pub type J ← Null | Num(Int) | Arr(Seq J)
+side(i) : Int → J ← Arr([Arr([Num(i)]), Arr([]), Null()])
+main(n) : Int → (J, Int, J) ←
+  t ← fold((l, i) ↦ Arr([side(i), l, Num(i), side(0 - i)]), Null(), seq.range(0, n))
+  (t, n, Arr([t]))
+",
+            DEPTHS,
+            9,
+        ),
+        (
+            "boxes-maps-and-options",
+            r#"use std.seq as seq
+use std.collections as c
+pub type J ← Null | Two(J, J) | Tab(Map String J) | Maybe(Option J) | Both(⟨a: Seq J ∥ b: Int⟩)
+step(l, i) : J × Int → J ←
+  k ← i - quotient(i, 4) × 4
+  if k = 0 then Two(Two(Null(), Null()), l)
+  else if k = 1 then Tab(c.mapFromEntries([("a", Null()), ("b", l), ("c", Tab(c.mapFromEntries([("d", Null())])))]))
+  else if k = 2 then Maybe(Some(l))
+  else Both(⟨a: [Null(), l, Two(l, Null())] ∥ b: i⟩)
+main(n) : Int → (J, String) ←
+  t ← fold((l, i) ↦ step(l, i), Null(), seq.range(0, if n > 18 then 18 else n))
+  (t, f"{t} and {[t]}")
+"#,
+            DEPTHS,
+            9,
+        ),
+        (
+            "opaque",
+            "use std.seq as seq
+pub opaque type O ← Low | Up(Seq O)
+main(n) : Int → Seq (O, Int) ← [(fold((l, i) ↦ Up([l, l]), Low(), seq.range(0, quotient(n, 5))), n)]
+",
+            DEPTHS,
+            9,
+        ),
+    ]);
+}
+
 /// Neither making a value, nor writing or releasing it, needs a stack that
 /// grows with its depth.
 #[test]
@@ -1356,4 +2000,12 @@ fn deep_values_fit_in_a_small_stack() {
         "]), Null())".repeat(n)
     );
     run("left", left.into(), n, expected);
+    // The type contains itself only in a Seq. Making such a value still needs a
+    // stack for its depth (bn-26it5), so this one is not as deep.
+    let below = "use std.seq as seq\npub type J ← Null | Arr(Seq J)\nmain(n) : Int → J ← fold((l, i) ↦ Arr([l]), Null(), seq.range(0, n))\n";
+    let n = 1_600;
+    let expected = format!("⟨result: {}Null(){}⟩\n", "Arr([".repeat(n), "])".repeat(n));
+    run("below", below.into(), n, expected);
+    let hidden = "use std.seq as seq\npub opaque type O ← Low | Up(Seq O)\nmain(n) : Int → O ← fold((l, i) ↦ Up([l]), Low(), seq.range(0, n))\n";
+    run("hidden", hidden.into(), n, "⟨result: <opaque O>⟩\n".into());
 }

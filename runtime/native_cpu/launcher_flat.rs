@@ -1286,21 +1286,26 @@ type Show<'s> = &'s dyn Fn(Kind, u64) -> Option<String>;
 /// The variants around a layout, from the outermost one.
 type Scope<'a> = Vec<&'a Layout<'a>>;
 
-/// A row whose text is still missing: the boxes in a value are written one
-/// after the other, so that a deep value needs no stack.
+/// How many collections and boxes inside each other are written by recursion.
+/// The depth of a value may be anything, but a task has a small stack.
+const NESTING: usize = 16;
+
+/// A collection or box whose text is still missing, because it lies deeper.
 struct Pending<'a> {
     /// Where its text goes, in the text of what holds it.
     at: usize,
     layout: &'a Layout<'a>,
-    row: [u64; 2],
+    rows: [u64; 2],
     scope: Scope<'a>,
 }
 
-/// The text of a value, without that of the boxes in it.
+/// The text of a value, without that of what is [`Pending`].
 #[derive(Default)]
 struct Text<'a> {
     text: String,
     pending: Vec<Pending<'a>>,
+    /// The collections and boxes around the end of the text.
+    nesting: usize,
 }
 
 impl std::ops::Deref for Text<'_> {
@@ -1317,7 +1322,7 @@ impl std::ops::DerefMut for Text<'_> {
     }
 }
 
-/// Append the text of a value and of every box in it.
+/// Append the text of a value. Its depth costs no stack.
 fn write_value<'a>(
     layout: &'a Layout<'a>,
     leaves: &mut &[Leaf],
@@ -1326,7 +1331,12 @@ fn write_value<'a>(
 ) -> Option<()> {
     let mut text = Text::default();
     render(layout, leaves, show, &mut Vec::new(), &mut text)?;
-    // Each text with what is left of it: its start, and its boxes from the last.
+    if text.pending.is_empty() {
+        out.push_str(&text);
+        return Some(());
+    }
+    // Each text with what is left of it: its start, and what is pending from
+    // the last.
     let mut open = Vec::new();
     let enter = |mut text: Text<'a>, open: &mut Vec<_>| {
         text.pending.reverse();
@@ -1341,16 +1351,13 @@ fn write_value<'a>(
         };
         out.push_str(&text.text[*from..next.at]);
         *from = next.at;
-        // The end of a text needs no place while its last box is written.
+        // A text that has ended needs no place while the last part is written.
         if text.pending.is_empty() && *from == text.text.len() {
             open.pop();
         }
-        let rows = unsafe { Rows::read(next.row[0], next.row[1]) };
-        if rows.len() != 1 {
-            return None;
-        }
         let (mut scope, mut inner) = (next.scope, Text::default());
-        render_row(next.layout, rows, 0, show, &mut scope, &mut inner)?;
+        let rows = [Leaf::Rows(next.rows)];
+        render(next.layout, &mut &rows[..], show, &mut scope, &mut inner)?;
         enter(inner, &mut open);
     }
     Some(())
@@ -1497,7 +1504,11 @@ fn render<'a>(
                     }
                 } else if case.opaque {
                     // Read the hidden fields, but publish only the type.
-                    render_list(&case.fields, leaves, show, scope, &mut Text::default())?;
+                    let mut hidden = Text {
+                        nesting: out.nesting,
+                        ..Text::default()
+                    };
+                    render_list(&case.fields, leaves, show, scope, &mut hidden)?;
                     write!(out, "<opaque {}>", case.name).unwrap();
                 } else {
                     out.push_str(&case.name);
@@ -1515,40 +1526,59 @@ fn render<'a>(
             render(layout, leaves, show, scope, out)?;
             scope.extend(inner);
         }
-        Layout::Boxed(variant) => {
-            let Leaf::Rows(row) = *next(leaves)? else {
+        Layout::Boxed(_) | Layout::Collection(..) => {
+            let Leaf::Rows(rows) = *next(leaves)? else {
                 return None;
             };
-            out.pending.push(Pending {
-                at: out.text.len(),
-                layout: variant,
-                row,
-                scope: scope.clone(),
-            });
-        }
-        Layout::Collection(container, item) => {
-            let Leaf::Rows([address, count]) = *next(leaves)? else {
-                return None;
-            };
-            let rows = unsafe { Rows::read(address, count) };
-            out.push_str(match container {
-                Container::Sequence => "[",
-                Container::Map => "Map [",
-                Container::Set => "Set [",
-            });
-            for row in 0..rows.len() {
-                if row > 0 {
-                    out.push_str(", ");
-                }
-                render_row(item, rows, row, show, scope, out)?;
+            if out.nesting == NESTING {
+                out.pending.push(Pending {
+                    at: out.text.len(),
+                    layout,
+                    rows,
+                    scope: scope.clone(),
+                });
+                return Some(());
             }
-            out.push(']');
+            out.nesting += 1;
+            render_rows(layout, rows, show, scope, out)?;
+            out.nesting -= 1;
         }
     }
     Some(())
 }
 
-/// Render one row of a nested collection.
+/// Render a nested collection, or the value in a box.
+fn render_rows<'a>(
+    layout: &'a Layout<'a>,
+    [address, count]: [u64; 2],
+    show: Show<'_>,
+    scope: &mut Scope<'a>,
+    out: &mut Text<'a>,
+) -> Option<()> {
+    let rows = unsafe { Rows::read(address, count) };
+    let (container, item) = match layout {
+        Layout::Boxed(variant) if rows.len() == 1 => {
+            return render_row(variant, rows, 0, show, scope, out);
+        }
+        Layout::Collection(container, item) => (container, item),
+        _ => return None,
+    };
+    out.push_str(match container {
+        Container::Sequence => "[",
+        Container::Map => "Map [",
+        Container::Set => "Set [",
+    });
+    for row in 0..rows.len() {
+        if row > 0 {
+            out.push_str(", ");
+        }
+        render_row(item, rows, row, show, scope, out)?;
+    }
+    out.push(']');
+    Some(())
+}
+
+/// Render one row of a nested collection or box.
 fn render_row<'a>(
     item: &'a Layout<'a>,
     rows: Rows<'_>,
@@ -1653,7 +1683,7 @@ fn cells_of<'a>(storage: &'a Layout<'a>, cells: &'a Leaf) -> Option<(usize, Writ
             let rows = unsafe { Rows::read(*address, *count) };
             // The cells are numbers, which need no host.
             let write = move |at, out: &mut String| {
-                // A number holds no box.
+                // Nothing is pending in a number.
                 let mut text = Text::default();
                 render_row(item, rows, at, &|_, _| None, &mut Vec::new(), &mut text)?;
                 out.push_str(&text);

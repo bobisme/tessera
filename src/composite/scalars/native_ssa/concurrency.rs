@@ -21,9 +21,6 @@ const BODY: &str = "task body %";
 /// Workaround for bn-153bj, until `send` compares a message with this type.
 pub(super) const UNCOMPARED: &str = "nothing compares a message with the fixed length in its channel's type (bn-153bj); give the channel a sample whose length the type does not fix";
 
-/// Tasks that exchange boxes come with their own tests (bn-25fu4).
-const BOXES: &str = "tasks cannot exchange values of a recursive type yet (bn-25fu4)";
-
 /// Whether a value holds an endpoint of a channel whose item type fixes an
 /// extent. `send` accepts a message of an unknown extent there, so the type of
 /// what `receive` or a refused `send` returns proves nothing.
@@ -250,9 +247,6 @@ pub(super) fn operation<'a>(
         })
         .map_err(invalid_ssa)?;
     let message = |kinds: &[Kind], module: &mut Module| {
-        if kinds.iter().any(|kind| layouts.holds_box(kind)) {
-            return Ok(Err(BOXES));
-        }
         let item = match item(layouts, kinds) {
             Ok(item) => item,
             Err(why) => return Ok(Err(why)),

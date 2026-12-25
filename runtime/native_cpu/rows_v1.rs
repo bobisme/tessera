@@ -357,6 +357,10 @@ fn described_layout(schema: &mut u64, capacity: usize) -> Option<alloc::Layout> 
 
 /// The word that counts the owners of a block besides the first, so it starts
 /// as zero. Only for blocks that are [`counted`].
+///
+/// The count is not atomic, although tasks share these blocks: all tasks of a
+/// program run on one thread, and one of them at a time. With more threads it
+/// would have to be.
 unsafe fn owners(address: u64) -> *mut u64 {
     let block = address as *mut u64;
     let [schema, _, _, _, capacity, _] = unsafe { block.cast::<[u64; HEADER]>().read() };
