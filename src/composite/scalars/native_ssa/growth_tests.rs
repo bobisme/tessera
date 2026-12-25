@@ -695,6 +695,67 @@ grow(s) : Seq String → Seq String ←
     );
 }
 
+/// `mapErr` passes on what it does not change as a view too, whether the result
+/// is Ok or Err. It copies as many bytes as a program without it.
+#[test]
+fn mapped_errors_lend_what_they_pass_on() {
+    let program = |found: &str, map: &str| {
+        format!(
+            "long(k) : Int → String ← iterate(s ↦ f\"{{s}}0123456789\", 100, f\"{{k}}\")
+pick(all, i) : Seq String × Int → Result String (Int, String) ← {found}
+count(all, sum, i) : Seq String × Int × Int → Int ←
+  match pick(all, i){map}
+    Ok(name) → sum + length(name)
+    Err((n, name)) → sum + length(name) + n - n
+main(n) : Int → Int ←
+  all ← map(long, seq.range(0, 2))
+  fold((sum, i) ↦ count(all, sum, i), 0, seq.range(0, n))
+"
+        )
+    };
+    for found in ["Ok(all[1])", "Err((i, all[1]))"] {
+        let sizes = [100, 1000];
+        let plain = traffic(&program(found, ""), &sizes);
+        let mapped = traffic(
+            &program(found, " → mapErr(((n, name)) ↦ (n + 1, name))"),
+            &sizes,
+        );
+        for ((n, plain), mapped) in sizes.into_iter().zip(plain).zip(mapped) {
+            assert_eq!([plain.result, mapped.result], [1001 * n; 2], "{found}");
+            assert_eq!(
+                (mapped.copied, mapped.allocated),
+                (plain.copied, plain.allocated),
+                "{found} {n}"
+            );
+        }
+        // One copy of each text would be ten times as much.
+        let [small, large] = &traffic(
+            &program(found, " → mapErr(((n, name)) ↦ (n + 1, name))"),
+            &sizes,
+        )[..] else {
+            unreachable!()
+        };
+        assert!(
+            large.copied - small.copied < 100 * 900,
+            "{small:?} {large:?}"
+        );
+    }
+    // The list grows later. Lending would make each step copy all of it.
+    linear(
+        "tail(s) : Seq String → Result String Int ← Ok(s[length(s) - 1])
+grow(s) : Seq String → Seq String ←
+  last ← tail(s) → mapErr(n ↦ n + 1)
+  next ← match last
+    Ok(text) → text
+    Err(_) → \"\"
+  seq.append(s, [next])
+main(n) : Int → Int ← length(iterate(grow, n, [\"0123456789\"]))
+",
+        200,
+        |n| n + 1,
+    );
+}
+
 fn copies_no_more(body: &str) {
     let shared = &traffic(body, &[1000])[0];
     super::shared::EXPAND.set(true);

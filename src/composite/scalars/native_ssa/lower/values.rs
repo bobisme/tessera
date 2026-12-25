@@ -247,8 +247,10 @@ impl<'a> Lowering<'a> {
                 let values = self.values(source).to_vec();
                 let [ok, error] = [SumCase::Ok, SumCase::Err].map(Case::Sum);
                 let (tag, payload, range) = from.alternative(&ok);
-                let join =
-                    self.begin_join(builder, shape.types(), self.steps[index].join, metadata)?;
+                let copy = self.steps[index].join;
+                let join = self
+                    .begin_join(builder, shape.types(), copy, metadata)?
+                    .lending();
                 let is_ok = Emit {
                     builder,
                     block: *block,
