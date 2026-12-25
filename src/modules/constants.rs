@@ -54,7 +54,7 @@ pub(super) fn used(text: &str) -> bool {
     }
     typed
         || (bare && count > 1 || lambda)
-            && match Project::from_restricted_source(text.into()) {
+            && match Project::trial(text.into()) {
                 Ok(project) => project.files.values().any(|file| {
                     let module = &file.module;
                     !super::in_library(&module.file)

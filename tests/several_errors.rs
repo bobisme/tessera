@@ -152,3 +152,213 @@ p.tes:5:17: unknown name 'other'
 p.tes:8:4: unknown name 'gone'"
     );
 }
+
+/// The lines of a failed `check` that are errors of the file.
+fn errors(source: &str) -> Vec<String> {
+    let text = check(source);
+    let lines = text.lines().filter(|line| {
+        line.starts_with("p.tes:") && !line.ends_with("graph") || line.starts_with('`')
+    });
+    lines.map(str::to_owned).collect()
+}
+
+#[test]
+fn an_assertion_inside_a_condition() {
+    let source = "main(input: String) → String ← input
+
+property \"q\"
+  for input: String
+    if input ≠ \"\" then
+      assert main(input) = input
+
+property \"numbers\"
+  for xs: Vec Int n, k: Int
+    k > 0
+
+test \"if\"
+  if main(\"a\") = \"a\" then
+    assert true
+
+test \"match\"
+  match main(\"a\")
+    _ → assert true
+
+test \"requires\"
+  requires true
+  assert true
+";
+    let expected = [
+        "p.tes:line 5: in a property, 'if' cannot hold an assert; to skip inputs, write 'requires CONDITION' as the first line; for a condition that uses a binding, write 'assert not (CONDITION) or …'",
+        "p.tes:line 10: expected requires (first), a binding, assert, assertNear or expectFailure; write 'assert' before a condition",
+        "p.tes:line 13: in a test, 'if' cannot hold an assert; choose the value first, as in 'ok ← if CONDITION then … else …', and then 'assert ok'",
+        "p.tes:line 17: in a test, 'match' cannot hold an assert; choose the value first, as in 'ok ← match VALUE' with a Bool in each arm, and then 'assert ok'",
+        "p.tes:line 21: only a property can have requires; a test states its inputs itself",
+    ];
+    assert_eq!(errors(source), expected);
+    let (_, text) = on(&["test", "p.tes"], source);
+    for error in expected {
+        assert!(text.contains(error), "{text}");
+    }
+    // What the messages advise.
+    let fixed = "main(input: String) → String ← input
+
+property \"q\"
+  for input: String, n: Int
+    requires input ≠ \"\"
+    m ← n
+    assert not (m ≠ 0) or quotient(m, m) = 1
+
+test \"if\"
+  ok ← if main(\"a\") = \"a\" then true else false
+  assert ok
+
+test \"match\"
+  ok ← match main(\"a\")
+    \"a\" → true
+    _ → false
+  assert ok
+";
+    for args in [&["check", "p.tes", "--no-lean"][..], &["test", "p.tes"]] {
+        let (code, text) = on(args, fixed);
+        assert_eq!(code, Some(0), "{text}");
+    }
+}
+
+#[test]
+fn check_finds_errors_in_tests() {
+    let source = "grow(a: Int, b: Int) → Int ← a + b
+wrong(a: Int) → Int ← \"\"
+
+test \"no assert\"
+  grow(1, 2) = 3
+
+test \"only a binding\"
+  x ← grow(1, 2)
+
+test \"unknown\"
+  assert grow(1, 2) = gone(3)
+
+bench \"unknown\"
+  lost(1)
+
+test \"follows\"
+  x ← wrong(1)
+
+test \"also wrong itself\"
+  if wrong(1) = 2 then
+    assert true
+";
+    assert_eq!(
+        errors(source),
+        [
+            "p.tes:wrong: p.tes:line 2: expected result: Int, inferred result: String",
+            "p.tes:line 5: expected a binding, assert, assertNear or expectFailure; write 'assert' before a condition",
+            "p.tes:line 7: a test must contain an explicit assertion, such as 'assert f(1) = 2'",
+            "p.tes:11:23: unknown name 'gone'",
+            "p.tes:14:3: unknown name 'lost'",
+            "p.tes:line 20: in a test, 'if' cannot hold an assert; choose the value first, as in 'ok ← if CONDITION then … else …', and then 'assert ok'",
+        ]
+    );
+    // An older frontend checks this file, and no evaluator supports `Vec` here.
+    let older = "grow(a) ← a + 1\n\ntest \"t\"\n  grow(1) = 2\n";
+    assert_eq!(errors(older).len(), 1);
+    let unsupported =
+        "f(n: Int) → Int ← n\n\nproperty \"p\"\n  for xs: Vec Int n\n    length(xs) = n\n";
+    let (code, text) = on(&["check", "p.tes", "--no-lean"], unsupported);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
+fn check_of_a_package_includes_its_tests_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::create_dir(dir.path().join("tests")).unwrap();
+    write(
+        "tessera.toml",
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"1\"\n",
+    );
+    write("src/lib.tes", "pub grow(a: Int) → Int ← a + 1\n");
+    write(
+        "tests/api.tes",
+        "use package (grow)\n\ntest \"t\"\n  grow(1) = 2\n",
+    );
+    let (code, text) = tessera(dir.path(), &["check", ".", "--no-lean"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("tests/api.tes:line 4: expected a binding"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_module_without_its_import() {
+    let source = "main(n: Int) → Option Int ← option.mapSome(x ↦ math.min(x, 1), Some(n))
+
+test \"t\"
+  assert text.trim(\" a\") = \"a\"
+";
+    let main = [
+        "p.tes:1:33: unknown name 'option'; import it with 'use std.option as option'",
+        "p.tes:1:54: unknown name 'math'; import it with 'use std.math as math'",
+        "`tessera fmt` adds the missing imports",
+    ];
+    assert_eq!(errors(source), main);
+    let imported = format!("use std.math as math\nuse std.option as option\n\n{source}");
+    assert_eq!(
+        errors(&imported),
+        ["p.tes:7:10: unknown name 'text'; import it with 'use std.text as text'"]
+    );
+}
+
+#[test]
+fn the_type_of_a_loop_step() {
+    let hint =
+        "; a loop step returns 'Transition S R': S is the type of the state, R that of the result";
+    let source = "step(n: Int) → Step Int Int ← if n > 9 then Stop(n) else Continue(n + 1)
+other(n: Int) → Step ← n
+main(n: Int) → Result Int Int ←
+  go(k: Int) → Loop Int Int ← if k > 9 then Stop(k) else Continue(k + 1)
+  loopFuel(go, 5, n)
+";
+    assert_eq!(
+        errors(source),
+        [
+            format!("p.tes:1:18: unknown name 'Step'{hint}"),
+            format!("p.tes:4:18: unknown name 'Loop'{hint}"),
+        ]
+    );
+    let fixed = "step(n: Int) → Transition Int Int ← if n > 9 then Stop(n) else Continue(n + 1)
+main(n: Int) → Result Int Int ← loopFuel(step, 50, n)
+";
+    let (code, text) = on(&["check", "p.tes", "--no-lean"], fixed);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
+fn a_function_that_an_option_calls_otherwise() {
+    let source = "use std.option as option
+main(n: Int) → Option Int ← option.map(x ↦ x, Some(n))
+";
+    assert_eq!(
+        errors(source),
+        [
+            "p.tes:2:40: no export 'map' in tessera-std:/0.1.0/1/option.tes; std.option calls it 'mapSome'"
+        ]
+    );
+}
+
+#[test]
+fn a_value_with_an_unknown_name_beside_a_missing_import() {
+    // The older frontends are tried for a file like this (it once overflowed).
+    for (call, import) in [
+        ("remainder", "use std.math (remainder)"),
+        ("math.min", "use std.math as math"),
+    ] {
+        let source = format!("limit ← {call}(gone, 4)\nother ← 1\n\nf(n) ← n + limit\n");
+        let (code, text) = on(&["check", "p.tes", "--no-lean"], &source);
+        assert_eq!(code, Some(1), "{text}");
+        let formatted = tessera::format::format_file(&source).unwrap();
+        assert_eq!(formatted, format!("{import}\n\n{source}"));
+    }
+}

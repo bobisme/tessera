@@ -149,6 +149,9 @@ pub struct Project {
     overlays: BTreeMap<PathBuf, String>,
     #[serde(skip)]
     pub(crate) loaded_sources: Option<BTreeMap<PathBuf, String>>,
+    /// Whether only the outcome of loading matters, not what the errors advise.
+    #[serde(skip)]
+    trial: bool,
     /// Load all of the standard library instead of what is imported.
     #[serde(skip)]
     whole_std: bool,
@@ -302,12 +305,27 @@ impl Resolved {
             None => Err(format!(
                 "no export '{name}' in {}{}",
                 self.module.file.display(),
-                super::renames::hint(name)
-                    .filter(|_| self.package_root == stdlib::root())
+                stdlib::known_as(&self.module.file, name)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        super::renames::hint(name).filter(|_| self.package_root == stdlib::root())
+                    })
                     .unwrap_or_default()
             )),
         }
     }
+}
+
+/// Files with their test declarations, by the name of their module, and
+/// whether they stand outside the sources of the package.
+type Selected = BTreeMap<String, (PathBuf, bool, Vec<super::TestDeclaration>)>;
+
+/// Errors of the names in tests.
+#[derive(Default)]
+pub struct TestErrors {
+    pub found: Vec<String>,
+    /// The line that says what `tessera fmt` adds.
+    pub formatter: Option<String>,
 }
 
 struct ImportedBinding {
@@ -352,9 +370,18 @@ impl Project {
         Self::from_overlays(workspace, BTreeMap::from([(entry, source)]))
     }
 
+    /// Load a source only to see what it is or how it fails.
+    pub(super) fn trial(source: String) -> Result<Self, String> {
+        Self::restricted(source, true)
+    }
+
     /// Resolve a single in-memory source without discovering packages or
     /// loading sibling files. Only embedded standard-library imports are valid.
     pub fn from_restricted_source(source: String) -> Result<Self, String> {
+        Self::restricted(source, false)
+    }
+
+    fn restricted(source: String, trial: bool) -> Result<Self, String> {
         let entry = PathBuf::from("restricted.tes");
         if parse_production(&entry, &source)?
             .imports
@@ -364,7 +391,18 @@ impl Project {
             return Err("restricted source may import only embedded std modules".into());
         }
         let workspace = Workspace::standalone(entry.clone(), PathBuf::new());
-        Self::from_overlays(workspace, BTreeMap::from([(entry, source)]))
+        let overlays = BTreeMap::from([(entry.clone(), source)]);
+        let mut project = Self {
+            whole_std: whole_std(&workspace, &overlays),
+            overlays,
+            loaded_sources: None,
+            trial,
+            workspace,
+            files: BTreeMap::new(),
+        };
+        let root = project.workspace.root.clone();
+        project.visit(&root, &entry, false, &mut vec![])?;
+        Ok(project)
     }
 
     pub fn check_order(&self) -> Vec<(&PathBuf, &Resolved)> {
@@ -399,6 +437,7 @@ impl Project {
         let mut project = Self {
             overlays: self.overlays.clone(),
             loaded_sources: None,
+            trial: false,
             whole_std: self.whole_std,
             workspace: self.workspace.clone(),
             files: BTreeMap::new(),
@@ -474,6 +513,7 @@ impl Project {
             whole_std: whole_std(&workspace, &overlays),
             overlays,
             loaded_sources: keep_sources.then(BTreeMap::new),
+            trial: false,
             workspace,
             files: BTreeMap::new(),
         };
@@ -524,6 +564,7 @@ impl Project {
             files: BTreeMap::new(),
             overlays,
             loaded_sources: None,
+            trial: false,
         };
         for file in modules.into_values() {
             project.visit(&root, &file, false, &mut vec![])?;
@@ -621,8 +662,9 @@ impl Project {
             files: BTreeMap::new(),
             overlays,
             loaded_sources: keep_sources.then(BTreeMap::new),
+            trial: false,
         };
-        let mut selected = BTreeMap::new();
+        let mut selected = Selected::new();
         let mut seen = BTreeSet::new();
         for (prefix, inventory) in [("src", modules), ("tests", external)] {
             for (name, file) in inventory {
@@ -644,10 +686,78 @@ impl Project {
                 selected.insert(module, (file, prefix == "tests", tests));
             }
         }
+        project.attach_tests(selected, None)
+    }
+
+    /// The tests of the files that are loaded, and of a package's `tests`
+    /// folder, with the errors of their names. A test with such an error is
+    /// left out of the suite.
+    pub fn with_tests(mut self, package: bool) -> (NativeSuite, TestErrors) {
+        let mut errors = TestErrors::default();
+        let mut selected = Selected::new();
+        let root = self.workspace.root.clone();
+        let mut files: Vec<_> = self
+            .files
+            .keys()
+            .filter(|file| self.owns_source(file))
+            .cloned()
+            .collect();
+        let loaded = files.len();
+        if package {
+            let tests = root.join("tests");
+            let mut external = BTreeMap::new();
+            if tests.is_dir() {
+                let integration = tests.join("integration");
+                match inventory(&root, &tests, &tests, &mut external, Some(&integration)) {
+                    Ok(()) => files.extend(external.into_values()),
+                    Err(error) => errors.found.push(error),
+                }
+            }
+        }
+        for (at, file) in files.into_iter().enumerate() {
+            let text = self.overlays.get(&file).cloned();
+            let Some(text) = text.or_else(|| fs::read_to_string(&file).ok()) else {
+                continue;
+            };
+            if at < loaded
+                && !["test", "property", "bench"]
+                    .iter()
+                    .any(|word| text.contains(word))
+            {
+                continue;
+            }
+            match native::declarations(&file, &text) {
+                Ok((_, tests)) => {
+                    let module = format!("{at:06}");
+                    selected.insert(module, (file.clone(), at >= loaded, tests));
+                    self.overlays.insert(file, text);
+                }
+                Err(error) => errors.found.push(error),
+            }
+        }
+        let suite = self.attach_tests(selected, Some(&mut errors));
+        (suite.expect("the errors are collected"), errors)
+    }
+
+    /// Resolve the names in tests. Without `collect`, the first file with an
+    /// error is refused.
+    fn attach_tests(
+        mut self,
+        selected: Selected,
+        mut collect: Option<&mut TestErrors>,
+    ) -> Result<NativeSuite, String> {
+        let project = &mut self;
+        let root = project.workspace.root.clone();
         let mut cases = Vec::new();
         let mut benches = Vec::new();
         for (module, (file, external, tests)) in selected {
-            project.visit(&root, &file, external, &mut vec![])?;
+            if let Err(error) = project.visit(&root, &file, external, &mut vec![]) {
+                let Some(collect) = &mut collect else {
+                    return Err(error);
+                };
+                collect.found.extend(super::errors::separate(&error).0);
+                continue;
+            }
             let mut errors = Errors::default();
             for test in &tests {
                 let case_id = |row| TestCaseId {
@@ -680,6 +790,7 @@ impl Project {
                     }
                     let target = reference.map(|r| r.target);
                     for row in &test.rows {
+                        let known = errors.count();
                         let mut refs = vec![];
                         for part in [&row.arguments, &row.expected] {
                             let part = std::slice::from_ref(part);
@@ -688,6 +799,9 @@ impl Project {
                                 Ok(forms) => refs.extend(forms),
                                 Err(error) => errors.push(error),
                             }
+                        }
+                        if errors.count() > known {
+                            continue;
                         }
                         cases.push(TestCase {
                             id: case_id(Some(row.id.clone())),
@@ -703,6 +817,7 @@ impl Project {
                     } else {
                         &mut cases
                     };
+                    let known = errors.count();
                     let body = &test.body;
                     let stated = test.local_types.iter().map(|local| &local.ty);
                     let unknown = project.unknown_types(&project.files[&file], stated);
@@ -713,6 +828,9 @@ impl Project {
                     match project.test_forms(&file, body, false) {
                         Ok(forms) => references.extend(forms),
                         Err(error) => errors.push(error),
+                    }
+                    if errors.count() > known {
+                        continue;
                     }
                     list.push(TestCase {
                         id: case_id(None),
@@ -725,12 +843,17 @@ impl Project {
             }
             if !errors.is_empty() {
                 let text = project.overlays.get(&file).map_or("", String::as_str);
-                return Err(errors.finish(text));
+                let Some(collect) = &mut collect else {
+                    return Err(errors.finish(text));
+                };
+                let (found, formatter) = errors.parts(text);
+                collect.found.extend(found);
+                collect.formatter = collect.formatter.take().or(formatter);
             }
             project.files.get_mut(&file).unwrap().module.tests = tests;
         }
         Ok(NativeSuite {
-            project,
+            project: self,
             cases,
             benches,
         })
@@ -912,8 +1035,13 @@ impl Project {
                 return Ok(None);
             }
             let name = &site.text;
-            let hint = stdlib::exporter(name)
-                .map(|module| format!("; import it with 'use {module} ({name})'"))
+            let module = path.len() > 1 && stdlib::is_module(name);
+            let hint = module
+                .then(|| format!("; import it with 'use std.{name} as {name}'"))
+                .or_else(|| {
+                    let module = stdlib::exporter(name)?;
+                    Some(format!("; import it with 'use {module} ({name})'"))
+                })
                 .or_else(|| super::renames::hint(name))
                 .or_else(|| {
                     let ty = name.strip_prefix("tryTo").or_else(|| name.strip_prefix("to"))?;
@@ -1024,6 +1152,8 @@ impl Project {
                 None => fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?,
             }
         };
+        // To find what the formatter adds can start a trial of its own.
+        let hinted = if self.trial { "" } else { &text };
         let edition = &self.workspace.packages[root].edition;
         let production = super::production_source(&text);
         let mut errors = Errors::default();
@@ -1031,7 +1161,7 @@ impl Project {
             Ok(module) => (module, production),
             Err(first) => match errors.recover(file, &production, edition, first) {
                 Some((module, rest)) => (module, rest.into()),
-                None => return Err(errors.finish(&text)),
+                None => return Err(errors.finish(hinted)),
             },
         };
         let erased = super::local_types::erase(&production).text;
@@ -1083,7 +1213,7 @@ impl Project {
                         return Err(error);
                     }
                     errors.push(super::errors::separate(&error).0.swap_remove(0));
-                    return Err(errors.finish(&text));
+                    return Err(errors.finish(hinted));
                 }
                 Err(error) => {
                     errors.push(format!("{}: {error}", location(file, &import.path[0])));
@@ -1162,6 +1292,15 @@ impl Project {
                 let local = def.local_types.iter().map(|local| &local.ty);
                 def.signature.iter().chain(def.type_parts()).chain(local)
             });
+            for (path, error) in &mut unknown {
+                if error.ends_with(&format!("unknown name '{}'", path[0].text))
+                    && def.returns_loop_step(&path[0])
+                {
+                    error.push_str(
+                        "; a loop step returns 'Transition S R': S is the type of the state, R that of the result",
+                    );
+                }
+            }
             for path in crate::names::body_references(def, &names.lambdas) {
                 match self.body_reference(&resolved, def, &path) {
                     Ok(reference) => refs.extend(reference),
@@ -1179,7 +1318,7 @@ impl Project {
             resolved.references.insert(def.name.text.clone(), refs);
         }
         if !errors.is_empty() {
-            return Err(errors.finish(&text));
+            return Err(errors.finish(hinted));
         }
         if let Err(cycle) = resolved.dependency_order() {
             self.admit_recursion(&mut resolved, &erased, &cycle)?;
@@ -1212,7 +1351,7 @@ impl Project {
             .flat_map(super::aliases::type_paths)
             .filter(|path| {
                 let name = &path[0].text;
-                name.starts_with(char::is_uppercase)
+                (name.starts_with(char::is_uppercase) || path.len() > 1 && stdlib::is_module(name))
                     && !resolved.bindings.contains_key(name)
                     && !source::PLANNED.contains(&name.as_str())
                     && !crate::composite::scalars::type_word(name)
@@ -1700,6 +1839,7 @@ mod tests {
         let mut project = Project {
             overlays: BTreeMap::from([(entry.clone(), source.to_owned())]),
             loaded_sources: None,
+            trial: false,
             whole_std,
             workspace: Workspace::standalone(entry.clone(), PathBuf::new()),
             files: BTreeMap::new(),

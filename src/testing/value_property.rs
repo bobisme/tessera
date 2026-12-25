@@ -7,7 +7,7 @@ use super::{
 use crate::{
     ExecutionFailure, ExecutionLimits, FailureClass, SourceSpan,
     composite::scalars::{Plan, REQUIRE, Scalar, generate::Domain, shown},
-    modules::{Linked, NativeSuite, TestCase},
+    modules::{Linked, NativeSuite, PropertyGenerator, TestCase, TestDeclaration},
 };
 
 /// Rejected draws are cheap here, and a requirement such as
@@ -39,6 +39,12 @@ pub(super) fn is_rejected(failure: &ExecutionFailure) -> bool {
     failure.class == FailureClass::Diagnostic && failure.operation.as_deref() == Some(REQUIRE)
 }
 
+/// A generator that only the integer-vector evaluator could draw.
+pub(super) fn undrawable(property: &TestDeclaration) -> Option<&PropertyGenerator> {
+    let mut generators = property.generators.iter();
+    generators.find(|g| g.ty.text.split_whitespace().next() == Some("Vec"))
+}
+
 impl NativeSuite {
     /// `refusal` is why the integer-vector evaluator could not take a property
     /// whose generators it supports.
@@ -52,9 +58,7 @@ impl NativeSuite {
         let root = &self.project.workspace.root;
         let generators = &self.project.native_declaration(case).generators;
         if refusal.is_none()
-            && let Some(vector) = generators
-                .iter()
-                .find(|g| g.ty.text.split_whitespace().next() == Some("Vec"))
+            && let Some(vector) = undrawable(self.project.native_declaration(case))
         {
             result.status = Status::Unsupported;
             result.detail = Some(format!(

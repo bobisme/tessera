@@ -5006,10 +5006,11 @@ impl<'a> Parser<'a> {
         }
         let mut last_assertion = None;
         // Only a property has inputs, so only a property has requirements.
-        let mut requirements = self.scalars.is_some_and(|inputs| inputs > 0);
+        let property = self.scalars.is_some_and(|inputs| inputs > 0);
+        let mut requirements = property;
         while !self.current().0.is_empty() {
             let span = self.token_span(self.pos);
-            if self.current().0 == "requires" {
+            if property && self.current().0 == "requires" {
                 if !requirements {
                     return Err(format!(
                         "line {}: requires must come first in a property",
@@ -5035,13 +5036,12 @@ impl<'a> Parser<'a> {
             } else if self.binding_head() {
                 self.binding()?;
             } else {
-                return Err(format!(
-                    "line {}: expected a binding, assert, assertNear or expectFailure",
-                    span.line
-                ));
+                let head = self.current().0;
+                return Err(testing::refused_statement(head, span.line, property));
             }
         }
-        let assertion = last_assertion.ok_or("a test must contain an explicit assertion")?;
+        let assertion = last_assertion
+            .ok_or("a test must contain an explicit assertion, such as 'assert f(1) = 2'")?;
         self.graph
             .outputs
             .push(("result".into(), assertion.slot(1)?));

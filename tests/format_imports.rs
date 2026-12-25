@@ -112,6 +112,39 @@ fn other_names_are_left_alone() {
 }
 
 #[test]
+fn a_module_before_a_dot_is_imported() {
+    formats(
+        "main(n: Int) → Option Int ← option.mapSome(x ↦ math.min(x, remainder(n, 2)), Some(n))\n",
+        "use std.math as math\nuse std.option as option\nuse std.math (remainder)\n\n\
+         main(n: Int) → Option Int ← option.mapSome(x ↦ math.min(x, remainder(n, 2)), Some(n))\n",
+    );
+    // Only a type, a test or a property uses it.
+    formats(
+        "show(value: json.Json) → Int ← 1\n\ntest \"a\"\n  assert seq.first([1]) = Some(1)\n\n\
+         property \"b\"\n  for s: String\n    assert text.trim(s) = text.trim(text.trim(s))\n",
+        "use std.json as json\nuse std.seq as seq\nuse std.text as text\n\n\
+         show(value: json.Json) → Int ← 1\n\ntest \"a\"\n  assert seq.first([1]) = Some(1)\n\n\
+         property \"b\"\n  for s: String\n    assert text.trim(s) = text.trim(text.trim(s))\n",
+    );
+    // The file binds the name somewhere, or no module has it.
+    let used = "f(s: String) → String ← text.trim(s)\n";
+    for bound in [
+        "g(text: String) → Int ← length(text)\n",
+        "g(s: String) → String ←\n  text ← s\n  text\n",
+        "g(xs: Seq (Int, Int)) → Seq Int ← map(((text, x)) ↦ x, xs)\n",
+        "type T ← ⟨text: Int⟩\n",
+        "use other (text)\n",
+        "use other as text\n",
+        "use std (*)\n",
+    ] {
+        let source = format!("{bound}{used}");
+        formats(&source, &source);
+    }
+    let source = "f(s: String) → String ← nothing.trim(s)\n";
+    formats(source, source);
+}
+
+#[test]
 fn an_import_makes_the_program_run() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("p.tes");

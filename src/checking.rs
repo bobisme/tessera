@@ -57,7 +57,7 @@ pub fn check_project<'a>(
     require_entry: bool,
     check: &'a mut CheckedProgram<'a>,
     mut note: impl FnMut(&str) + 'a,
-) -> Result<(), String> {
+) -> Result<(), Refused> {
     let mut checking = Checking {
         project,
         require_entry,
@@ -71,24 +71,83 @@ pub fn check_project<'a>(
     checking.definitions(&|_| true);
     checking.contracts();
     checking.helpers();
+    let broken = checking.found.iter().map(|f| f.target.clone()).collect();
     let stop = checking.found.iter().find(|found| found.kind == Kind::Stop);
     if let Some(first) = stop {
         let first = first.message.clone();
         let others = checking.independent(&first);
         let others = others.map(|found| found.message.clone()).collect();
-        return Err(errors::report(first, others));
+        return Err(Refused {
+            first: Some(first),
+            others,
+            broken,
+        });
     }
     if !checking.found.is_empty() {
-        let messages: Vec<_> = checking.found.into_iter().map(|f| f.message).collect();
-        return Err(messages.join("\n"));
+        return Err(Refused {
+            first: None,
+            others: checking.found.into_iter().map(|f| f.message).collect(),
+            broken,
+        });
     }
     if require_entry && !checking.checked_entry {
-        return Err(format!(
-            "{}: no checkable entry for requested operation",
-            project.workspace.entry.display()
-        ));
+        return Err(Refused {
+            first: None,
+            others: vec![format!(
+                "{}: no checkable entry for requested operation",
+                project.workspace.entry.display()
+            )],
+            broken,
+        });
     }
     Ok(())
+}
+
+/// The errors of the definitions of a project.
+#[derive(Default)]
+pub struct Refused {
+    /// The one that stopped the check.
+    first: Option<String>,
+    others: Vec<String>,
+    /// The definitions that have an error.
+    broken: BTreeSet<Target>,
+}
+
+impl From<Refused> for String {
+    fn from(refused: Refused) -> Self {
+        refused.report(None)
+    }
+}
+
+impl Refused {
+    fn report(self, closing: Option<String>) -> String {
+        match self.first {
+            Some(first) => errors::report(first, self.others, closing),
+            None => self.others.join("\n"),
+        }
+    }
+}
+
+/// Add the errors in the bodies of tests, properties and benches (bn-v0cq) to
+/// those of the definitions.
+/// `package` includes the package's `tests` folder.
+pub fn with_tests(
+    project: Project,
+    package: bool,
+    checked: Result<(), Refused>,
+) -> Result<(), String> {
+    let mut refused = checked.err().unwrap_or_default();
+    let (suite, names) = project.with_tests(package);
+    let mut found = names.found;
+    found.extend(suite.body_errors(&refused.broken));
+    if refused.first.is_none() && refused.others.is_empty() {
+        if found.is_empty() {
+            return Ok(());
+        }
+        refused.first = Some(found.remove(0));
+    }
+    refused.others.extend(found);
+    Err(refused.report(names.formatter))
 }
 
 /// Add to the error that stopped a run those of the other definitions that
@@ -136,7 +195,7 @@ fn all(project: &Project, first: String, within: &dyn Fn(&Target) -> bool, run: 
     }
     let others = checking.independent(&first);
     let others = others.map(|found| found.unlabelled().to_owned()).collect();
-    errors::report(first, others)
+    errors::report(first, others, None)
 }
 
 fn target(file: &Path, def: &Definition) -> Target {

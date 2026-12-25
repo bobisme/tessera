@@ -108,9 +108,7 @@ pub(crate) fn lower_test(
                 Check::Bind
             }
             _ => {
-                return Err(format!(
-                    "line {line}: expected a binding, assert, assertNear or expectFailure"
-                ));
+                return Err(refused_statement(head, line, property.is_some()));
             }
         };
         assertions += usize::from(!matches!(check, Check::Bind));
@@ -123,7 +121,9 @@ pub(crate) fn lower_test(
         });
     }
     if assertions == 0 {
-        return Err("a named test must contain an explicit assertion".into());
+        return Err(
+            "a named test must contain an explicit assertion, such as 'assert f(1) = 2'".into(),
+        );
     }
     parser.graph.set_source_spans(source);
     Ok(Program {
@@ -131,6 +131,37 @@ pub(crate) fn lower_test(
         graph: parser.graph,
         steps,
     })
+}
+
+/// Why `head` cannot start a line of a test or property, and what to write.
+pub(super) fn refused_statement(head: &str, line: usize, property: bool) -> String {
+    let (kind, allowed) = if property {
+        ("property", "requires (first), a binding")
+    } else {
+        ("test", "a binding")
+    };
+    let advice = match head {
+        "if" | "match" if property => {
+            "; to skip inputs, write 'requires CONDITION' as the first line; for a condition that uses a binding, write 'assert not (CONDITION) or …'"
+        }
+        "if" => {
+            "; choose the value first, as in 'ok ← if CONDITION then … else …', and then 'assert ok'"
+        }
+        "match" => {
+            "; choose the value first, as in 'ok ← match VALUE' with a Bool in each arm, and then 'assert ok'"
+        }
+        "requires" => {
+            return format!(
+                "line {line}: only a property can have requires; a test states its inputs itself"
+            );
+        }
+        _ => {
+            return format!(
+                "line {line}: expected {allowed}, assert, assertNear or expectFailure; write 'assert' before a condition"
+            );
+        }
+    };
+    format!("line {line}: in a {kind}, '{head}' cannot hold an assert{advice}")
 }
 
 impl<'a> Parser<'a> {

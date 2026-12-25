@@ -61,6 +61,42 @@ pub struct TestDeclaration {
     pub local_types: Vec<super::LocalType>,
 }
 
+impl TestDeclaration {
+    /// Whether the body may have a line that is no statement, or no assertion.
+    /// This looks only at how each statement starts, so a compiler has to
+    /// confirm it.
+    pub(crate) fn suspect(&self) -> bool {
+        let property = match self.id {
+            TestDeclarationId::Bench(_) => return true,
+            TestDeclarationId::Table(_) => return false,
+            TestDeclarationId::Test(_) => false,
+            TestDeclarationId::Property(_) => true,
+        };
+        let body = &self.body[usize::from(property)..];
+        let Some(first) = body.first() else {
+            return true;
+        };
+        let mut requirements = property;
+        let mut asserts = false;
+        for part in body.iter().filter(|part| part.start <= first.start) {
+            let tokens = scan(&part.text).tokens;
+            let mut words = tokens.iter().map(|token| text(&part.text, token));
+            let head = words.next().unwrap_or_default();
+            if head == "requires" && requirements {
+                continue;
+            }
+            requirements = false;
+            match head {
+                "assert" | "assertNear" | "expectFailure" => asserts = true,
+                "if" | "match" | "requires" => return true,
+                _ if words.any(|word| word == "←") => {}
+                _ => return true,
+            }
+        }
+        !asserts
+    }
+}
+
 /// A package-relative identity, scoped by the caller to the source revision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

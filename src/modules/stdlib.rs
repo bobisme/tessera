@@ -161,6 +161,24 @@ pub(super) fn is_library(path: &Path) -> bool {
         .is_ok_and(|file| file == Path::new("lib.tes"))
 }
 
+/// Whether `use std.NAME` imports a module.
+pub(super) fn is_module(name: &str) -> bool {
+    let library = source(&root().join("lib.tes")).unwrap_or_default();
+    let mut modules = library
+        .lines()
+        .filter_map(|line| line.strip_prefix("pub use self."));
+    modules.any(|module| module == name)
+}
+
+/// What a module of the standard library calls a function that many know by
+/// another name.
+pub(super) fn known_as(file: &Path, name: &str) -> Option<&'static str> {
+    match (file.strip_prefix(root()).ok()?.to_str()?, name) {
+        ("option.tes", "map") => Some("; std.option calls it 'mapSome'"),
+        _ => None,
+    }
+}
+
 /// The module of the standard library to suggest for an unknown name.
 pub(super) fn exporter(name: &str) -> Option<&'static str> {
     const MODULES: [(&str, &str); 6] = [

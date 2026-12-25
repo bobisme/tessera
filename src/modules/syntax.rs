@@ -266,6 +266,31 @@ impl Module {
 }
 
 impl Definition {
+    /// Whether `name` is the result type, in this definition or a local
+    /// function, and the body decides with `Continue(` or `Stop(`.
+    pub(super) fn returns_loop_step(&self, name: &Fragment) -> bool {
+        let before = |part: &Fragment| -> Option<String> {
+            let at = name.start.checked_sub(part.start)?;
+            (part.line == name.line).then(|| part.text.get(..at).map(str::to_owned))?
+        };
+        let signature = self.signature.iter().filter_map(before).any(|text| {
+            let open = text.matches('(').count() == text.matches(')').count();
+            open && text.trim_end().ends_with('→')
+        });
+        let local = self.local_types.iter().any(|local| {
+            local.role == super::LocalRole::Result
+                && (local.ty.line, local.ty.start) == (name.line, name.start)
+        });
+        let decides = |part: &Fragment| {
+            let tokens = crate::source::scan(&part.text).tokens;
+            tokens.windows(2).any(|pair| {
+                let word = |at: usize| &part.text[pair[at].span.clone()];
+                matches!(word(0), "Continue" | "Stop") && word(1) == "("
+            })
+        };
+        (signature || local) && self.body.iter().any(decides)
+    }
+
     /// Every name that the parameters declare.
     pub(crate) fn parameter_names(&self) -> impl Iterator<Item = Fragment> + '_ {
         let parameters = self.parameters.iter().flatten();

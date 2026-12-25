@@ -498,6 +498,15 @@ there are none, each definition can report one type error, or one syntax error
 inside its body. `run` and `build` only report the definitions they use. A
 definition that uses a broken one adds no error of its own.
 
+`check` also reports unknown names in tests, properties and benches, and a test
+or property with a line that is no statement or without an assertion. It does
+not compile the other bodies, which would take far longer than the rest of the
+check, so `tessera test` can still find an error such as a wrong type in one.
+
+For an unknown name before a dot, as in `option.mapSome(…)`, the error names the
+import `use std.option as option`. `tessera fmt` adds it, unless the file uses
+`option` as a name of its own anywhere.
+
 With `--json`, `message` is the first error, `others` lists the rest, and `notes`
 has the closing lines. A single error has neither `others` nor `notes`.
 
@@ -2076,6 +2085,10 @@ FAIL src/lib::property "quoting can be undone"
   src/lib.tes:8: assertion was false: left "\"\"", right ""
   1 draws; 1 valid; 0 rejected
 ```
+
+`requires CONDITION` as the first line skips the inputs that do not meet it. An
+`if` or `match` cannot hold an `assert`. For a condition that needs a binding,
+write `assert not (CONDITION) or …`.
 
 Up to 2,000 draws may miss `requires` before the run is inconclusive. A passing
 run is evidence from 100 trials, not a proof. A property cannot draw an opaque

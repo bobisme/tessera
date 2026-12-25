@@ -357,7 +357,10 @@ fn production_does_not_resolve_or_emit_test_code() {
         cli(root, &["run", ".", "input.txt"]).unwrap().trim(),
         "⟨result: 5⟩"
     );
-    cli(root, &["check", ".", "--no-lean"]).unwrap();
+    // Only `check` and `test` read the tests.
+    let checked = cli(root, &["check", ".", "--no-lean"]).unwrap_err();
+    assert!(checked.contains("main.tes:6:18: unterminated string"));
+    assert!(checked.contains("tests/broken.tes"), "{checked}");
     cli(root, &["build", ".", "-o", "binary"]).unwrap();
     assert!(
         cli(root, &["test", "--list"])

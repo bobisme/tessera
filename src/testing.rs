@@ -3,14 +3,14 @@ use crate::{
     ExecutionFailure, FailureClass, Graph, Op, Ty, Value,
     contract::Clause,
     modules::{
-        EffectBindings, EffectGrants, IntegrationSuite, NativeSuite, TestCase, TestCaseId,
-        TestDeclarationId, VirtualProvider,
+        EffectBindings, EffectGrants, IntegrationSuite, NativeSuite, Target, TestCase, TestCaseId,
+        TestDeclarationId, VirtualProvider, errors,
     },
 };
 use serde::Serialize;
 use std::{
     cmp::Ordering,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ops::RangeInclusive,
     path::{Path, PathBuf},
 };
@@ -407,6 +407,72 @@ impl NativeSuite {
 }
 
 impl NativeSuite {
+    /// The errors in the bodies of benches, and of tests and properties with a
+    /// line that is no statement or without an assertion, each with its place.
+    /// Those that follow from an error in a definition are left out. Other
+    /// errors, such as one of a type, show when the tests run.
+    pub fn body_errors(&self, broken: &BTreeSet<Target>) -> Vec<String> {
+        let project = &self.project;
+        let mut places = BTreeSet::new();
+        let mut errors = vec![];
+        for case in self.cases.iter().chain(&self.benches) {
+            // To compile every body makes `check` up to 20 times slower on a
+            // file with hundreds of table rows.
+            if !project.native_declaration(case).suspect() {
+                continue;
+            }
+            let Some(mut error) = self.body_error(case) else {
+                continue;
+            };
+            let test = project.native_declaration(case);
+            let last = test.body.last().unwrap_or(&test.header);
+            let lines = test.header.line + 1..=last.line + last.text.split('\n').count();
+            let own = errors::place(&error).is_some_and(|(file, line, _)| {
+                Path::new(file) == case.file && lines.contains(&line)
+            });
+            let used = case.references.iter().map(|r| &r.target);
+            let mut used = used.flat_map(|target| project.reachable(target));
+            if !own && used.any(|target| broken.contains(&target)) {
+                continue;
+            }
+            if errors::place(&error).is_none() {
+                error = format!(
+                    "{}:line {}: {error}",
+                    case.file.display(),
+                    case.site.line + 1
+                );
+            }
+            let place = errors::place(&error).map(|(file, line, _)| (file.to_owned(), line));
+            if places.insert(place) {
+                errors.push(error);
+            }
+        }
+        errors
+    }
+
+    /// Why a body cannot run, as a run would report it. None if it runs, or if
+    /// the evaluators do not support it.
+    fn body_error(&self, case: &TestCase) -> Option<String> {
+        let project = &self.project;
+        let refusal = match &case.id.declaration {
+            TestDeclarationId::Bench(_) => return project.compile_values(case, false).err(),
+            TestDeclarationId::Property(_) => {
+                let declaration = project.native_declaration(case);
+                match property::Generators::from_test(declaration) {
+                    Some(generators) => {
+                        Some(project.compile_native(case, Some(&generators)).err()?)
+                    }
+                    None if value_property::undrawable(declaration).is_some() => return None,
+                    None => None,
+                }
+            }
+            _ => Some(project.compile_native(case, None).err()?),
+        };
+        let error = project.compile_values(case, false).err()?;
+        let refusal = refusal.filter(|_| !project.needs_values(case));
+        Some(refusal.unwrap_or(error))
+    }
+
     /// A native program that times the last line of a `bench` declaration.
     pub fn bench_program(&self, case: &TestCase) -> Result<crate::composite::CpuArtifact, String> {
         self.project.compile_bench(case)

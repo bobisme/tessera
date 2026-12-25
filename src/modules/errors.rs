@@ -62,9 +62,11 @@ pub fn separate(report: &str) -> (Vec<String>, Vec<String>) {
     (errors, closing)
 }
 
-/// Put `others` below `first`, in source order and without repetition.
-pub fn report(first: String, others: Vec<String>) -> String {
-    list(first, others, false, None)
+/// Put `others` below `first`, in source order and without repetition, and
+/// `closing` at the end if there is more than one.
+pub fn report(first: String, others: Vec<String>, closing: Option<String>) -> String {
+    let closing = closing.filter(|_| !others.is_empty());
+    list(first, others, false, closing)
 }
 
 fn list(first: String, mut others: Vec<String>, unsearched: bool, last: Option<String>) -> String {
@@ -89,6 +91,8 @@ fn list(first: String, mut others: Vec<String>, unsearched: bool, last: Option<S
 #[derive(Default)]
 pub(super) struct Errors {
     found: Vec<String>,
+    /// How many were met, also those that were not reported again.
+    met: usize,
     /// Names that were reported.
     reported: BTreeSet<String>,
     /// Names whose declaration or import is broken.
@@ -106,16 +110,18 @@ impl Errors {
     }
 
     pub fn count(&self) -> usize {
-        self.found.len()
+        self.met
     }
 
     pub fn push(&mut self, error: impl Into<String>) {
+        self.met += 1;
         self.found.push(error.into());
     }
 
     /// An error about a name, or about a member such as `seq.other`. Each is
     /// reported once.
     pub fn name(&mut self, path: &[Fragment], error: String) {
+        self.met += 1;
         let name = &path[0].text;
         let unknown = error.contains(&format!(": unknown name '{name}'"));
         if self.unsure.contains(name) || self.open && unknown {
@@ -151,6 +157,13 @@ impl Errors {
         }
         let formatter = self.formatter(text);
         list(first, self.found, self.unsearched, formatter)
+    }
+
+    /// The errors about the file with this text, one by one, and what
+    /// `tessera fmt` would add.
+    pub fn parts(self, text: &str) -> (Vec<String>, Option<String>) {
+        let formatter = self.formatter(text);
+        (self.found, formatter)
     }
 
     /// Whether `tessera fmt` would add imports that are missing.
@@ -284,7 +297,7 @@ mod tests {
     #[test]
     fn a_report_can_be_separated() {
         let errors: Vec<_> = (1..=30).map(|n| format!("a.tes:{n}:1: x\n  y")).collect();
-        let text = report(errors[4].clone(), errors.clone());
+        let text = report(errors[4].clone(), errors.clone(), None);
         let (separate, closing) = separate(&text);
         assert_eq!(separate.len(), SHOWN);
         assert_eq!(separate[0], errors[4]);

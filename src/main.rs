@@ -67,7 +67,16 @@ fn check_sources(
     }
     if !package && !Workspace::owns_file(file)? {
         let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
-        let text = tessera::modules::production_source(&text);
+        let source = &text;
+        let text = tessera::modules::production_source(source);
+        // A file in the older frontends can have tests, which use modules.
+        let tests = || {
+            if *text == **source {
+                return Ok(());
+            }
+            let project = Project::load_edition(file, requested)?;
+            checking::with_tests(project, false, Ok(()))
+        };
         if !tessera::modules::has_interface(&text) && !has_main(&text) {
             standalone_warnings(file, &text);
             if tessera::composite::Program::uses_typed_scalars(&text) {
@@ -82,7 +91,7 @@ fn check_sources(
                     eprintln!("{path}: {}", lint.replacen(":", ": warning:", 1));
                 }
                 println!("{path}: type checked; no proof for composite graph");
-                return Ok(());
+                return tests();
             }
             let graph = tessera::parse(&text).map_err(|e| format!("{path}: {e}"))?;
             warn_confusables(file, &tessera::names::confusables(&text));
@@ -91,7 +100,7 @@ fn check_sources(
             )?;
             let id = tessera::modules::standalone_source_id(edition, &text);
             check(path, graph, true, id, edition, &str::to_owned);
-            return Ok(());
+            return tests();
         }
     }
     let project = if package {
@@ -100,7 +109,9 @@ fn check_sources(
         Project::load_edition(file, requested)?
     };
     report_warnings(&project);
-    checking::check_project(&project, require_entry, check, |note| println!("{note}"))
+    let checked =
+        checking::check_project(&project, require_entry, check, |note| println!("{note}"));
+    checking::with_tests(project, package, checked)
 }
 
 fn warn_confusables(file: &std::path::Path, warnings: &[(tessera::names::Span, String)]) {

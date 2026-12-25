@@ -100,12 +100,13 @@ With several parameters, `input` is the list of arguments. An `output` that is n
 
 To check a tool:
 
-1. Run the examples you were given. Add short cases of your own for rules that meet, with outputs
-   worked out from the request, not copied from the program.
+1. Run the examples you were given. Add short cases for rules that meet, with outputs worked out
+   from the request, not from the program.
 2. Write 3 to 6 properties over `input: String`, as above. `--examples` runs them on 1,000 variations
    of the examples and shows the shortest input that fails. Good ones: amounts add up; a change of the
    input that must change nothing, or one known thing; one part computed again in a simple way.
 3. If the variations rarely reach a rule, let a property add lines to `input` that do.
+   `requires CONDITION` as its first line skips inputs; an `if` cannot hold an `assert`.
 4. When a property fails, decide from the request whether it or the program is wrong.
 5. Run one large input.
 
@@ -228,7 +229,8 @@ scan((s, x) ↦ s + x, 0, [1, 2]) ⇒ [1, 3]
 
 An empty starting map or set needs a stated type, as in `nothing` and `tally`.
 Recursion works only on part of an argument: a field, an item, `rest`. To count, fold over
-`0..<n`. Until done: `loopFuel(step, limit, start)`; `Err(state)` at the limit.
+`0..<n`. Until done: `loopFuel(step, limit, start)`; `Err(state)` at the limit. A named `step` returns
+`Transition S R`: state, result.
 Until stopped: `std.task.serve`, `std.time.every`.
 
 ## Library

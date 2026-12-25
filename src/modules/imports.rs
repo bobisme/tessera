@@ -59,9 +59,29 @@ fn dotted(path: &[Fragment]) -> String {
     parts.join(".")
 }
 
-/// Names that the resolver would refuse as unknown and that exactly one module
-/// of the standard library exports, by module.
-fn missing(text: &str) -> Option<(Module, BTreeMap<&'static str, BTreeSet<String>>)> {
+/// What a file uses from the standard library without an import.
+#[derive(Default)]
+struct Missing {
+    /// Names that the resolver would refuse as unknown and that exactly one
+    /// module exports, by module.
+    names: BTreeMap<&'static str, BTreeSet<String>>,
+    /// Modules in uses such as `option.mapSome`.
+    modules: BTreeSet<String>,
+}
+
+/// Whether the file gives `name` a meaning anywhere, also as a record field.
+fn binds(text: &str, name: &str) -> bool {
+    let tokens = source::scan(text).tokens;
+    let word = |token: &source::Token| &text[token.span.clone()];
+    let mut pairs = tokens.windows(2);
+    pairs.any(|pair| word(&pair[0]) == name && matches!(word(&pair[1]), ":" | "←" | "↦"))
+        || names::symbols(text).iter().any(|symbol| {
+            // In `x: json.Json` the module looks like a shape.
+            symbol.name == name && symbol.kind != names::Kind::Shape
+        })
+}
+
+fn missing(text: &str) -> Option<(Module, Missing)> {
     let file = Path::new("<source>");
     let (production, tests) = native::declarations(file, text).ok()?;
     let module = parse_code(file, &production, super::EDITION).ok()?;
@@ -99,18 +119,32 @@ fn missing(text: &str) -> Option<(Module, BTreeMap<&'static str, BTreeSet<String
     let definitions = module.definitions.iter().flat_map(|d| &d.local_types);
     let local = definitions.chain(tests.iter().flat_map(|test| &test.local_types));
     used.extend(local.flat_map(|local| super::type_paths(&local.ty)));
-    let mut missing = BTreeMap::<_, BTreeSet<_>>::new();
+    let definitions = module.definitions.iter();
+    let types = definitions.flat_map(|d| d.signature.iter().chain(d.type_parts()));
+    let types = types.flat_map(super::type_paths);
+    used.extend(types.filter(|path| path.len() > 1));
+    let mut missing = Missing::default();
     for path in used {
-        // `x.y` for an unknown x needs a namespace or a value, not a function.
-        let [name] = path.as_slice() else { continue };
-        let name = &name.text;
+        let name = &path[0].text;
         if known.contains(name.as_str()) || names::builtin(name) {
+            continue;
+        }
+        if path.len() > 1 {
+            // Another unknown x in `x.y` can be a value.
+            if stdlib::is_module(name)
+                && !opened.contains("std")
+                && !missing.modules.contains(name)
+                && !binds(text, name)
+            {
+                missing.modules.insert(name.clone());
+            }
             continue;
         }
         if let Some([only]) = exports().get(name).map(Vec::as_slice)
             && !opened.contains(only)
         {
             missing
+                .names
                 .entry(only.as_str())
                 .or_default()
                 .insert(name.clone());
@@ -127,7 +161,7 @@ pub(crate) fn add_missing(text: &str) -> Option<String> {
         return None;
     }
     let (module, missing) = missing(text)?;
-    if missing.is_empty() {
+    if missing.names.is_empty() && missing.modules.is_empty() {
         return None;
     }
     let starts: Vec<_> = std::iter::once(0)
@@ -136,7 +170,10 @@ pub(crate) fn add_missing(text: &str) -> Option<String> {
     let start = |line: usize| starts.get(line).copied().unwrap_or(text.len());
     let mut insertions = vec![];
     let mut lines = String::new();
-    for (path, names) in &missing {
+    for name in &missing.modules {
+        lines.push_str(&format!("use std.{name} as {name}\n"));
+    }
+    for (path, names) in &missing.names {
         let names = names.iter().map(String::as_str).collect::<Vec<_>>();
         let names = names.join(", ");
         let same = module.imports.iter().find_map(|import| {
@@ -180,8 +217,11 @@ pub(crate) fn add_missing(text: &str) -> Option<String> {
 /// The names whose imports [`add_missing`] adds.
 pub(super) fn added(text: &str) -> BTreeSet<String> {
     let names = add_missing(text).and_then(|_| missing(text));
-    let names = names.into_iter().flat_map(|(_, names)| names.into_values());
-    names.flatten().collect()
+    let Some((_, missing)) = names else {
+        return BTreeSet::new();
+    };
+    let names = missing.names.into_values().flatten();
+    names.chain(missing.modules).collect()
 }
 
 /// The line of the first declaration, or of the comments directly above it.
