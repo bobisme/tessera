@@ -213,3 +213,43 @@ property "not negative"
     assert_eq!(code, Some(0), "{out}{err}");
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
+
+/// Refuses a minute before the last one. A sixth visit is a mistake.
+const DOOR: &str = r#"use std.text as text
+
+step((last, inside, visits): (Int, Bool, Int), line: String) → Result (Int, Bool, Int) String ←
+  match text.words(line)
+    [word, action] →
+      now ← mapErr(_ ↦ "bad minute", text.parseInt(word))?
+      if now < last then Err("too early")
+      else if action = "in" and not(inside) then Ok((now, true, visits + 1))
+      else if action = "out" and inside then Ok((now, false, visits))
+      else Err("cannot do that")
+    _ → Err("cannot read")
+
+pub main(input: String) → Result Int String ←
+  (_, _, visits) ← tryFold(step, (0, false, 0), text.lines(input))?
+  Ok(visits)
+
+property "at most five visits"
+  for input: String
+    assert match main(input)
+      Ok(n) → n < 6
+      Err(_) → true
+"#;
+
+#[test]
+fn a_longer_log_keeps_its_minutes_in_order() {
+    let cases = r#"[
+  {"input": "485 in\n500 out\n730 in\n1010 out\n", "output": 2},
+  {"input": "600 in\n615 out\n", "output": 1},
+  {"input": "700 in\n650 out\n", "output": {"err": "too early"}}
+]"#;
+    let dir = folder(&[("door.tes", DOOR), ("cases.json", cases)]);
+    for seed in ["0", "1", "2"] {
+        let args = ["door.tes", "--examples", "cases.json", "--seed", seed];
+        let (code, out, err) = test(dir.path(), &args);
+        assert_eq!(code, Some(1), "{out}{err}");
+        assert!(out.contains("examples of main: 3 passed"), "{out}");
+    }
+}

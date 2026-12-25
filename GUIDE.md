@@ -2181,6 +2181,9 @@ examples of main: 2 passed; 0 failed; properties on 1000 varied inputs (seed 0):
   have run on the same inputs then, and the last line says how many:
   `properties on 212 of 1000 varied inputs (seed 0, stopped after 10 s; --inputs N runs all)`.
   With `--inputs N` there is no time limit.
+- Numbers, times (`08:05`) and dates (`2024-03-04`) that grow from line to line in
+  the examples do so in three quarters of the varied inputs too, so that a log
+  stays valid when lines are added or moved. The rest can go backwards.
 - At most a quarter of the inputs are ones that the function refuses with an
   `Err`, or whose result came up several times, unless too few others are found.
 - An input that needs far more work than the examples is left out. Inputs of

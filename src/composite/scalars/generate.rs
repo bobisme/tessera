@@ -8,6 +8,7 @@ use crate::{
 use std::sync::Arc;
 
 mod lines;
+mod order;
 
 /// Names the drawing scheme. Change it when the same seed draws other values.
 pub(crate) const VERSION: &str = "typed-values/1";
@@ -473,6 +474,11 @@ impl Domain<'_> {
             let at = source.below(inputs.len());
             source.input = at;
             inputs[at] = self.varied(&mut source, &self.kinds[at], &inputs[at], 0);
+        }
+        for (input, material) in inputs.iter_mut().zip(&self.material) {
+            if let (Scalar::String(text), Some(material)) = (&*input, material) {
+                *input = Scalar::String(material.repair(&mut source, text).into());
+            }
         }
         inputs
     }

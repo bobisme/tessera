@@ -1,7 +1,11 @@
 //! Texts made by changing the lines, words and numbers of given texts, and
 //! their reduction. A tool that reads a small format refuses almost every
 //! random text, but few of these.
-use super::{Source, shorter};
+use super::{
+    Source,
+    order::{self, Order},
+    shorter,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
@@ -33,6 +37,8 @@ pub(super) struct Material {
     numbers: Vec<String>,
     /// Widths of numbers that start with a zero, as in 08:05.
     padded: BTreeSet<usize>,
+    /// Numbers that grow from line to line.
+    orders: Vec<Order>,
     /// Whether a text ends with a newline.
     ended: bool,
 }
@@ -53,7 +59,7 @@ fn numbers(line: &str) -> Vec<Range<usize>> {
     runs(line, |c| c.is_ascii_digit())
 }
 
-fn runs(line: &str, part: impl Fn(char) -> bool) -> Vec<Range<usize>> {
+pub(super) fn runs(line: &str, part: impl Fn(char) -> bool) -> Vec<Range<usize>> {
     let mut found = vec![];
     let mut start = None;
     for (at, c) in line.char_indices() {
@@ -105,6 +111,7 @@ impl Material {
             words: Default::default(),
             numbers: vec![],
             padded: BTreeSet::new(),
+            orders: vec![],
             ended: false,
         };
         for text in texts {
@@ -134,6 +141,7 @@ impl Material {
             }
             material.texts.push(lines);
         }
+        material.orders = order::learn(&material.texts);
         (!material.texts.is_empty()).then_some(material)
     }
 
@@ -230,6 +238,13 @@ impl Material {
                 _ => self.damage(source, &mut lines, at, &mut ended),
             }
         }
+        joined(&lines, ended)
+    }
+
+    /// Make numbers grow again that do so in the given texts.
+    pub(super) fn repair(&self, source: &mut Source, text: &str) -> String {
+        let (mut lines, ended) = lines(text);
+        order::repair(&self.orders, source, &mut lines);
         joined(&lines, ended)
     }
 
