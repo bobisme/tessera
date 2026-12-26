@@ -46,7 +46,7 @@ mod wall_clock;
 use super::network::{Sockets, Waiting};
 use monotonic_clock::MonotonicClock;
 pub(crate) use tasks::Path as TaskPath;
-use tasks::{Runtime, Stop, Tasks};
+use tasks::{Floor, Runtime, Stop, Tasks, Ticket};
 pub(super) use tasks::{brackets, handler_stack};
 
 type Rejected = Rejection<'static>;
@@ -566,9 +566,17 @@ fn modeled(ProviderError::Modeled(error): ProviderError) -> IoError {
     error
 }
 
-struct Scope {
+/// The file of a `withFile` that the running task is in.
+struct OpenFile {
+    /// The `withFile`.
     site: usize,
     file: Box<dyn ScopedFile>,
+    /// The task that opened it, unless it is the entry.
+    owner: Option<Ticket>,
+    number: u64,
+    /// The number of the next task scope. Those that were opened inside the file
+    /// have at least this one.
+    next_scope: u64,
 }
 
 /// A stream that is consumed now. Generated code holds it as a value, so the
@@ -585,7 +593,6 @@ struct Stream<'a> {
 pub(super) struct Invocation {
     metadata: Provider<'static>,
     host: Bindings,
-    scopes: Vec<Scope>,
     errors: Errors,
     failure: Option<(usize, Stop)>,
     context: Context,
@@ -656,7 +663,6 @@ impl Invocation {
                 args: args.map(|args| args.iter().map(|&word| word.into()).collect()),
                 clock: MonotonicClock::default(),
             },
-            scopes: Vec::new(),
             errors: Errors::new(),
             failure: None,
             context: Context {
@@ -681,10 +687,10 @@ impl Host for Invocation {
     }
 
     fn complete(&mut self) -> Result<(), Rejected> {
-        if self.failure.is_none() && self.scopes.is_empty() && self.tasks.idle() {
+        if self.failure.is_none() && self.tasks.idle() {
             Ok(())
         } else {
-            Err(self.unwind(Report::protocol()).render())
+            Err(self.unwind(Stop::Failed(Report::protocol())).render())
         }
     }
 
@@ -694,17 +700,7 @@ impl Host for Invocation {
             Some(_) => Stop::Failed(Report::protocol()),
             None => Stop::Failed(Report::fixed(primary)),
         };
-        // Children of an open scope run on their own stacks and call back.
-        let primary = match Runtime(&raw mut *self).unwind(stop, 0) {
-            Stop::Failed(report) => report,
-            // Only a signal cancels the entry, or a scope, whose end names the
-            // cause. Everything is released by now.
-            Stop::Cancelled => {
-                super::stop::finish();
-                Report::protocol()
-            }
-        };
-        self.unwind(primary).render()
+        self.unwind(stop).render()
     }
 
     fn show(&self, kind: Kind, word: u64) -> Option<String> {
@@ -761,17 +757,18 @@ impl Invocation {
         self.errors.get(word)
     }
 
-    /// A checked failure leaves its lexical scopes open. Release them inside
-    /// out and keep the original failure primary.
-    fn unwind(&mut self, mut primary: Report) -> Report {
-        while let Some(live) = self.scopes.pop() {
-            let outcome = Err::<(), _>(Exit::Abort(primary));
-            primary = match finish_file(live.file, &self.metadata.sites, live.site, 1, outcome) {
-                Err(Exit::Abort(primary)) => primary,
-                _ => unreachable!("finalization preserves a checked failure"),
-            };
+    /// Close the files and the scopes that a stopped entry left open.
+    fn unwind(&mut self, stop: Stop) -> Report {
+        // Children of an open scope run on their own stacks and call back.
+        match Runtime(&raw mut *self).unwind(stop, Floor::default()) {
+            Stop::Failed(report) => report,
+            // Only a signal cancels the entry, or a scope, whose end names the
+            // cause. Everything is released by now.
+            Stop::Cancelled => {
+                super::stop::finish();
+                Report::protocol()
+            }
         }
-        primary
     }
 
     fn clock_failed(&self, index: usize, fault: monotonic_clock::Fault) -> Report {
@@ -953,7 +950,6 @@ impl Invocation {
         let Self {
             metadata,
             host,
-            scopes,
             errors,
             tasks,
             network,
@@ -971,7 +967,7 @@ impl Invocation {
                 Err(()) => return Err(invalid()),
             }
         }
-        let in_scope = !scopes.is_empty();
+        let in_scope = tasks.in_file();
         let host_error = |error| {
             Exit::Modeled(IoFailure {
                 at_entry: in_scope,
@@ -998,6 +994,7 @@ impl Invocation {
                 | Op::MonotonicNow
                 | Op::Sleep
                 | Op::SleepUntil => host_abort(IoError::Denied),
+                Op::WithFile => IoFailure::at(index, 0, IoError::Denied).into(),
                 _ => host_error(IoError::Denied),
             });
         }
@@ -1077,18 +1074,18 @@ impl Invocation {
             }
             (Op::WithFile, TEXT) => {
                 let path = unsafe { file_name(current, args) }?;
-                if scopes.iter().any(|live| live.site == index) {
+                if tasks.file(|open| open == index).is_some() {
                     return Err(invalid());
                 }
                 let file = host
                     .open(packages, &path)
                     .map_err(|error| IoFailure::at(index, 0, error))?;
-                scopes.push(Scope { site: index, file });
+                tasks.open_file(index, file);
                 Ok(Success::Word(0))
             }
             (Op::WithFile, CONTROL) => {
                 let [phase, tag, error] = unsafe { args.cast::<[u64; 3]>().read() };
-                if phase != 1 || scopes.last().map(|live| live.site) != Some(index) {
+                if phase != 1 {
                     return Err(invalid());
                 }
                 let outcome = match tag {
@@ -1100,17 +1097,14 @@ impl Invocation {
                     }
                     _ => return Err(invalid()),
                 };
-                let live = scopes.pop().expect("checked file scope");
+                let live = tasks.close_file(index).ok_or_else(invalid)?;
                 finish_file(live.file, sites, index, 1, outcome)
             }
             (Op::ReadUpTo, BYTES) => {
                 let count = unsafe { args.add(2).read() } as i64;
                 let count = u64::try_from(count).map_err(|_| check(current, 0))?;
-                let live = scopes
-                    .iter_mut()
-                    .rev()
-                    .find(|live| site(live.site).is_some_and(|open| open.scope == current.scope))
-                    .ok_or_else(invalid)?;
+                let scope = |open| site(open).is_some_and(|open| open.scope == current.scope);
+                let live = tasks.file(scope).ok_or_else(invalid)?;
                 let bytes = live
                     .file
                     .read_up_to(count)
@@ -1229,6 +1223,25 @@ fn take(
 
 /// The next chunk of a stream, or `None` at its end.
 type Pull<'a> = dyn FnMut() -> Result<Option<Vec<u8>>, Exit> + 'a;
+
+/// Close a file that a stopped task left open. The first failure of a cancelled
+/// task is that of the close.
+fn abandon_file(mut live: OpenFile, sites: &Sites, mut stop: Stop) -> Stop {
+    let results = [live.file.join_pending(), live.file.release()];
+    for (phase, result) in (1..).zip(results) {
+        let Err(error) = result else { continue };
+        let at = Place {
+            site: live.site,
+            phase,
+        };
+        let failure = Report::io(sites, at, modeled(error));
+        match &mut stop {
+            Stop::Failed(primary) => primary.cleanup.push(failure),
+            Stop::Cancelled => stop = Stop::Failed(failure),
+        }
+    }
+    stop
+}
 
 /// Give the chunks of a stream to `body`, which does not pull again after the
 /// end or a failure. The file opens on the first pull and is finalized before

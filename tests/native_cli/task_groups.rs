@@ -2,7 +2,7 @@
 //! the same output, failures and exit status, byte for byte.
 use super::task_effects::{checked_heap, compare, failure, text};
 use super::*;
-use serde_json::{Value, json};
+use serde_json::json;
 
 const STDOUT: &[&str] = &["--stdout"];
 
@@ -293,52 +293,5 @@ pub(super) fn deadline_left(root: &Path, build: impl Fn(&Path, &Path) -> Command
         assert_eq!(refused["message"], why);
         assert!(refused.get("cleanup").is_none(), "{refused}");
         assert_eq!(text(&output), "beside\ntold\n");
-    }
-}
-
-/// What groups cannot do in packaged programs is refused before anything is
-/// written.
-pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    const FILES: &str = "'withFile' in a program that opens a task scope";
-    const HELD: &str = "a packaged bracket cannot use";
-    const LOOP: &str = "the next and work functions of a packaged serve loop cannot use";
-    let app = root.join("refused-group");
-    for (body, operation, why) in [
-        (
-            "main() : () → Result Int IOError ←\n  _ ← task.both(unit ↦ 1, unit ↦ 2, [])\n  fs.withFile(\"data\", ReadOnly, f ↦ Ok(1))",
-            "withFile",
-            FILES,
-        ),
-        (
-            "main() : () → Result Int IOError ← task.bracket(1, n ↦ fs.withFile(\"data\", ReadOnly, f ↦ Ok(n)), (n, ended) ↦ ())",
-            "withFile",
-            HELD,
-        ),
-        (
-            "work(n) ← match fs.withFile(\"data\", ReadOnly, f ↦ Ok(n))\n  Ok(n) → ()\n  Err(error) → ()\nmain() : () → Unit ← task.serve(unit ↦ 1, work, reason ↦ ())",
-            "withFile",
-            LOOP,
-        ),
-        (
-            "next(unit) ← match fs.withFile(\"data\", ReadOnly, f ↦ Ok(1))\n  Ok(n) → n\n  Err(error) → 0\nmain() : () → Unit ← task.serve(next, n ↦ (), reason ↦ ())",
-            "withFile",
-            LOOP,
-        ),
-    ] {
-        let path = root.join("refused-group.tes");
-        let head = "use std.task as task\nuse std.fs as fs\nuse std.time as time\n";
-        fs::write(&path, format!("{head}{body}\n")).unwrap();
-        let output = build(&path, &app)
-            .args(["--native-effects", "--json"])
-            .output()
-            .unwrap();
-        let failure: Value = failure(&output);
-        assert_eq!(failure["class"], "unsupported_target", "{failure}");
-        assert!(failure["operation"] == operation, "{failure}");
-        assert!(
-            failure["message"].as_str().unwrap().contains(why),
-            "{failure}"
-        );
-        assert!(!app.exists());
     }
 }

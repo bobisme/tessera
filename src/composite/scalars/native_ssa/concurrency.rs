@@ -234,34 +234,35 @@ impl Plan {
         })
     }
 
-    /// The functions of brackets and serve loops, and whether it is a loop.
-    fn pairs(&self) -> impl Iterator<Item = (&Block, bool)> {
-        let pairs = self.steps.iter().filter_map(|step| match &step.op {
-            ScalarOp::TaskPair(pair) => Some((&pair.blocks, pair.op.serves())),
-            _ => None,
-        });
-        pairs.flat_map(|(blocks, serves)| blocks.iter().map(move |block| (block, serves)))
-    }
-
-    /// The first step inside one of them that opens or uses a file.
-    pub(super) fn file_in_pair(&self) -> Option<&Step> {
-        let file = |step: &&Step| {
-            matches!(
-                step.op,
-                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. }
-            )
+    /// The first step at which a started task would let others run inside its own
+    /// `withFile`. `tessera run` lets none run there, and does not cancel the
+    /// task. A task that owns a scope at that step can wait in both.
+    pub(super) fn wait_in_file(&self, waits: impl Fn(usize) -> bool) -> Option<&Step> {
+        // The bodies of scopes and of started tasks. Helpers are inlined, so the
+        // smallest body around a step runs it.
+        let bodies: Vec<_> = (self.steps.iter())
+            .flat_map(|step| {
+                let (blocks, started) = match &step.op {
+                    ScalarOp::Task(TaskOp::Scope, body) => (body.as_slice(), false),
+                    ScalarOp::Task(TaskOp::Spawn, body) => (body.as_slice(), true),
+                    ScalarOp::TaskGroup(group) => (&group.bodies[..], true),
+                    _ => (&[][..], false),
+                };
+                blocks.iter().map(move |block| (&block.steps, started))
+            })
+            .collect();
+        let body = |at: usize| {
+            let around = bodies.iter().filter(|(steps, _)| steps.contains(&at));
+            around.min_by_key(|(steps, _)| steps.len())
         };
-        self.pairs()
-            .find_map(|(block, _)| self.steps[block.steps.clone()].iter().find(file))
-    }
-
-    /// Whether a function of a bracket (`false`) or of a serve loop (`true`) has
-    /// this step.
-    pub(super) fn in_pair(&self, step: &Step) -> Option<bool> {
-        self.pairs().find_map(|(block, serves)| {
-            let steps = &self.steps[block.steps.clone()];
-            let has = steps.iter().any(|at| std::ptr::eq(at, step));
-            has.then_some(serves)
+        self.steps.iter().enumerate().find_map(|(at, step)| {
+            let ScalarOp::WithFile { body: inside, .. } = &step.op else {
+                return None;
+            };
+            let task = body(at).filter(|(_, started)| *started)?;
+            let mut steps = inside.steps.clone();
+            let found = steps.find(|&at| waits(at) && body(at) == Some(task))?;
+            Some(&self.steps[found])
         })
     }
 
@@ -278,7 +279,7 @@ impl Plan {
     }
 }
 
-/// Lower a task operation. File handles are refused before this, where the
+/// Lower a task operation. `task.openFile` is refused before this, where the
 /// packaged provider is described.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn operation<'a>(

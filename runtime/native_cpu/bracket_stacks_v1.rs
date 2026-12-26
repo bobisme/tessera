@@ -18,8 +18,8 @@ pub(super) struct Armed {
     site: usize,
     number: u64,
     captures: Block,
-    /// The scopes that the task had open. The others end with the body.
-    floor: usize,
+    /// What the task had open. The rest ends with the body.
+    floor: Floor,
     /// Until this is dropped, a signal does not end the process at once.
     held: stop_request::Held,
 }
@@ -403,7 +403,7 @@ fn bracket(
                 site,
                 number,
                 captures,
-                floor: tasks.actor.owned.len(),
+                floor: tasks.floor(),
                 held: stop_request::hold(),
             });
         });

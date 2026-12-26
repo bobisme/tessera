@@ -45,10 +45,8 @@ const ERRORS: [(IoError, wire::IoError); 15] = [
 ];
 
 const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, bracket, serve, requestStop, mapConcurrent, both, their forms with a deadline, and channels of values";
-/// Open files are kept for the program, and not yet for the task (bn-2pwjv).
-const FILES_WITH_BRACKETS: &str = "a packaged bracket cannot use withFile or an open file; read a file with readBytes or streamFile, or use it outside the bracket";
-const FILES_WITH_LOOPS: &str = "the next and work functions of a packaged serve loop cannot use withFile or an open file; read a file with readBytes or streamFile, or use it outside the loop";
-const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope or group cannot use withFile; read a file with readBytes or streamFile";
+/// `tessera run` does not let other tasks run there, and native tasks would.
+const WAIT_IN_FILE: &str = "a packaged task cannot wait inside its own withFile";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
 struct Bound(u8);
@@ -212,6 +210,12 @@ impl OrderedPlan<'_> {
     ) -> Result<T, ExecutionFailure> {
         let linked = self.linked();
         let source = self.scalar_plan();
+        let refuse_as = |step: &Step, why| {
+            let mut failure = unsupported(step.op.name(), why);
+            failure.declaration = step.origin.clone().map(Box::new);
+            failure.call = step.call.clone().map(Box::new);
+            linked.execution_failure(failure)
+        };
         let refuse = |step: &Step| {
             let concurrent = match step.op {
                 ScalarOp::TaskGroup(_) | ScalarOp::TaskPair(_) | ScalarOp::PairInput(_) => true,
@@ -219,27 +223,12 @@ impl OrderedPlan<'_> {
                 ScalarOp::Task(..) | ScalarOp::Channel(..) => source.opens_task_scope(),
                 _ => false,
             };
-            let file = matches!(
-                step.op,
-                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. }
-            );
-            let why = if let Some(serves) = source.in_pair(step).filter(|_| file) {
-                if serves {
-                    FILES_WITH_LOOPS
-                } else {
-                    FILES_WITH_BRACKETS
-                }
-            } else if concurrent {
+            let why = if concurrent {
                 UNSUPPORTED_TASKS
-            } else if file && source.opens_task_scope() {
-                FILES_WITH_TASKS
             } else {
                 REFUSAL
             };
-            let mut failure = unsupported(step.op.name(), why);
-            failure.declaration = step.origin.clone().map(Box::new);
-            failure.call = step.call.clone().map(Box::new);
-            linked.execution_failure(failure)
+            refuse_as(step, why)
         };
         let operations = source
             .steps
@@ -248,18 +237,9 @@ impl OrderedPlan<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let concurrent =
             |op: &Option<wire::Op>| op.is_some_and(|op| op.loops() || !op.task_checks().is_empty());
-        let beside_tasks = |op: &wire::Op| {
-            let other = op.sleeps() || op.loops() || *op == wire::Op::Outcome;
-            op.single_call() || other || !op.task_checks().is_empty()
-        };
-        if let Some(step) = source.file_in_pair() {
-            return Err(refuse(step));
-        }
-        if source.opens_task_scope()
-            && let Some((step, _)) = (source.steps.iter().zip(&operations))
-                .find(|(_, op)| op.is_some_and(|op| !beside_tasks(&op)))
-        {
-            return Err(refuse(step));
+        let waits = |at: usize| operations[at].is_some_and(wire::Op::waits);
+        if let Some(step) = source.wait_in_file(waits) {
+            return Err(refuse_as(step, WAIT_IN_FILE));
         }
         let mut payload = Vec::new();
         let slots = source.slots.len();

@@ -163,6 +163,18 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("serve", &serve, "native-effects", streams),
     ];
     bytes::older_package(root, backend, tools, "task-streams-v1", &programs);
+    let files = "does not advertise withFile in a program with brackets, serve loops or tasks";
+    let read = "use std.fs (withFile, readUpTo)\nuse std.task as task\nn(p) : String → Int ← match withFile(p, ReadOnly, f ↦ readUpTo(1, f))\n  Ok(all) → length(all)\n  Err(_) → 0\n";
+    let plain = format!("{read}main(p) : String → Int ← n(p)\n");
+    let bracket = format!("{read}main(p) : String → Int ← task.bracket(p, n, (p, o) ↦ ())\n");
+    let tasks = format!("{read}main(p) : String → (Int, Int) ← task.both(u ↦ n(p), u ↦ 1, [])\n");
+    let programs = [
+        ("holds", HELD, "native-effects", ""),
+        ("plain", &plain, "native-effects", ""),
+        ("bracket", &bracket, "native-effects", files),
+        ("tasks", &tasks, "native-effects", files),
+    ];
+    bytes::older_package(root, backend, tools, "task-files-v1", &programs);
     for (feature, program, missing) in [
         (
             "launcher-signals-v1",

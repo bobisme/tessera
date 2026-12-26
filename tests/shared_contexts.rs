@@ -354,6 +354,20 @@ go(n) : Int → Result Int IOError ← fs.withFile("data", ReadOnly, file ↦ in
         "Result Int IOError",
         true,
     ),
+    (
+        "file in a task",
+        r#"use std.fs as fs
+use std.task as task
+inside(n, file) ←
+  part ← fs.readUpTo(4, file)?
+  Ok(C[length(part) + n] + C[n])
+run(n, unit) ←
+  a ← task.spawn(unit ↦ fs.withFile("data", ReadOnly, file ↦ inside(n, file)), ["fs.read"])
+  (task.join(a), C[n + 1])
+go(n) : Int → (Option (Result Int IOError), Int) ← task.scope(run(n))"#,
+        "(Option (Result Int IOError), Int)",
+        true,
+    ),
 ];
 
 /// Native builds refuse these for reasons of their own. Move a row to the other
@@ -365,15 +379,6 @@ sum(t) : Tree → Int ←
     Leaf(x) → C[x]
     Node(a, b) → sum(a) + quotient(sum(b), 7) + C[1]
 go(n) : Int → Int ← sum(Node(Leaf(n), Node(Leaf(2), Leaf(n))))", "Int", false),
-    ("file in a task", r#"use std.fs as fs
-use std.task as task
-inside(n, file) ←
-  part ← fs.readUpTo(4, file)?
-  Ok(C[length(part) + n] + C[n])
-run(n, unit) ←
-  a ← task.spawn(unit ↦ fs.withFile("data", ReadOnly, file ↦ inside(n, file)), ["fs.read"])
-  (task.join(a), C[n + 1])
-go(n) : Int → (Option (Result Int IOError), Int) ← task.scope(run(n))"#, "(Option (Result Int IOError), Int)", true),
     ("stream of a file", r#"use std.fs as fs
 go(n) : Int → Result (Seq Int) IOError ← fs.streamFile(3, "data") → mapStream(bytes ↦ Ok(C[length(bytes) + n] - C[n])) → takeUpTo(3)"#, "Result (Seq Int) IOError", true),
     ("unfolded stream", "next(n, i) ← if i < 3 then Ok(Some((C[i + n], i + 1))) else Ok(None())

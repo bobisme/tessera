@@ -8,7 +8,7 @@
 //! it resumes the call it waits in, which reports the cancellation; the body
 //! then leaves through its own failure path and releases what it owns.
 use super::{
-    Invocation, Report, Sockets, Success, Waiting,
+    Invocation, OpenFile, Report, ScopedFile, Sockets, Success, Waiting, abandon_file,
     flat_wire::FAILURE_WORDS,
     rows_v1::{self, Block},
     wire::{Diagnostic, Op},
@@ -18,8 +18,8 @@ use corosensei::{
     stack::{Stack, StackPointer},
 };
 use fifo::{Fifo, Receive, Send};
-pub(crate) use scope::Path;
-use scope::{Guard, OnStop, Scope, Ticket, Wait};
+use scope::{Guard, OnStop, Scope, Wait};
+pub(crate) use scope::{Path, Ticket};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -252,6 +252,14 @@ struct Kept {
     intake: Option<Intake>,
 }
 
+/// What a task had open when something began that cleans up after itself.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Floor {
+    scopes: usize,
+    /// The number of the last file that was opened before.
+    file: u64,
+}
+
 /// The scopes opened since a release began. This is one more than the number of
 /// the first, so that a task, which moves at each turn, stays small.
 #[derive(Clone, Copy)]
@@ -447,6 +455,10 @@ pub(super) struct Tasks {
     last: Option<u64>,
     /// The child whose task opened a scope.
     parents: BTreeMap<u64, Ticket>,
+    /// The open files of every task. Those of one task are in order. A list in
+    /// each task would add 4 KB, for each place that moves or drops a task.
+    files: Vec<OpenFile>,
+    next_file: u64,
     next_channel: u64,
     channels: BTreeMap<u64, Channel>,
     next_timer: u64,
@@ -492,7 +504,70 @@ pub(super) struct Tasks {
 
 impl Tasks {
     pub(super) fn idle(&self) -> bool {
-        self.actor.owned.is_empty() && self.actor.kept.group.is_none()
+        self.actor.owned.is_empty() && self.actor.kept.group.is_none() && self.files.is_empty()
+    }
+
+    /// The place of the innermost open file of the running task.
+    #[inline(never)]
+    fn innermost(&self) -> Option<usize> {
+        let running = self.actor.running;
+        self.files.iter().rposition(|file| file.owner == running)
+    }
+
+    /// The file that this `withFile` of the running task opened.
+    pub(super) fn file(&mut self, site: impl Fn(usize) -> bool) -> Option<&mut OpenFile> {
+        let running = self.actor.running;
+        let found = |file: &&mut OpenFile| file.owner == running && site(file.site);
+        self.files.iter_mut().find(found)
+    }
+
+    pub(super) fn open_file(&mut self, site: usize, file: Box<dyn ScopedFile>) {
+        self.next_file += 1;
+        self.files.push(OpenFile {
+            site,
+            file,
+            owner: self.actor.running,
+            number: self.next_file,
+            next_scope: self.next_scope,
+        });
+    }
+
+    /// The innermost file of the running task, if this step opened it.
+    pub(super) fn close_file(&mut self, site: usize) -> Option<OpenFile> {
+        let place = self.innermost()?;
+        (self.files[place].site == site).then(|| self.files.remove(place))
+    }
+
+    /// Whether the running step is inside a `withFile`, its own or one around
+    /// the scope of its task. Files of other tasks do not count.
+    pub(super) fn in_file(&self) -> bool {
+        let mut task = self.actor.running;
+        let mut scope = u64::MAX;
+        while !self.files.is_empty() {
+            let around = |file: &OpenFile| file.owner == task && file.next_scope <= scope;
+            if self.files.iter().any(around) {
+                return true;
+            }
+            let Some(Ticket(outer, _)) = task else { break };
+            scope = outer;
+            task = self.parents.get(&scope).copied();
+        }
+        false
+    }
+
+    fn floor(&self) -> Floor {
+        Floor {
+            scopes: self.actor.owned.len(),
+            file: self.next_file,
+        }
+    }
+
+    /// The file to close next, if it was opened inside every open scope.
+    fn abandoned(&mut self, floor: Floor) -> Option<OpenFile> {
+        let place = self.innermost()?;
+        let file = &self.files[place];
+        let inside = self.owned().is_none_or(|scope| scope < file.next_scope);
+        (file.number > floor.file && inside).then(|| self.files.remove(place))
     }
 
     /// Whether a task runs, or the entry owns a scope.
@@ -1487,7 +1562,7 @@ impl Runtime {
             Ok(value) => return Ok(Some(value)),
             Err(stop) => stop,
         };
-        match self.unwind(stop, 0) {
+        match self.unwind(stop, Floor::default()) {
             Stop::Cancelled => Ok(None),
             Stop::Failed(report) => Err(report),
         }
@@ -1516,10 +1591,10 @@ impl Runtime {
         }
     }
 
-    /// Close the group and the scopes that a stopped task left open, from the
-    /// innermost, until `floor` scopes are left. If the body of a bracket could
-    /// not begin, release first what that bracket holds.
-    pub(super) fn unwind(self, mut stop: Stop, floor: usize) -> Stop {
+    /// Close the group, the files and the scopes that a stopped task left open,
+    /// from the innermost, until those of `floor` are left. If the body of a
+    /// bracket could not begin, release first what that bracket holds.
+    pub(super) fn unwind(self, mut stop: Stop, floor: Floor) -> Stop {
         if let Some(armed) = self.with(|tasks| tasks.armed.take())
             && let Some(hooks) = brackets::hooks()
         {
@@ -1532,15 +1607,21 @@ impl Runtime {
                 Ok(()) => Stop::Cancelled,
             };
         }
-        while let Some((_, site)) =
-            self.with(|tasks| tasks.actor.owned.get(floor..)?.last().copied())
-        {
+        loop {
+            if let Some(file) = self.with(|tasks| tasks.abandoned(floor)) {
+                // SAFETY: as for `with`. Closing a file does not run the program.
+                stop = abandon_file(file, unsafe { &(*self.0).metadata.sites }, stop);
+                continue;
+            }
+            let scope = |tasks: &mut Tasks| tasks.actor.owned.get(floor.scopes..)?.last().copied();
+            let Some((_, site)) = self.with(scope) else {
+                return stop;
+            };
             stop = match self.close(site, Some(stop)) {
                 Err(stop) => stop,
                 Ok(()) => unreachable!("a stopped scope stays stopped"),
             };
         }
-        stop
     }
 
     /// Run the children of a scope or a group until none is left. Return the

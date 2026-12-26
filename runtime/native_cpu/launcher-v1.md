@@ -210,9 +210,16 @@ random programs of `tests/task_cancellation.rs` compare both. The code is in
   it needs more, its own effects fail too, and that is reported.
 - **Files.** A file stream may be the resource, or be captured or made by the
   body or the release. It crosses in a row as its path, its chunk size and its
-  step, and the row owns the path. `withFile` and an open file are refused in the
-  body and the release (`bn-2pwjv`). The compiler names the operation. The same
-  program can use them outside its brackets.
+  step, and the row owns the path. The body and the release may use `withFile`, and
+  read a file that is open around the bracket. That file has no value at run time:
+  a read names the step that opened it.
+- **Open files.** A file belongs to the task that opened it, as in `tessera run`.
+  A bracket, a turn of a serve loop and a task close what they leave open, from
+  the innermost file or scope. If a task was cancelled, a close that fails is its
+  failure. A started task cannot wait inside its own `withFile`, because
+  `tessera run` lets no other task run there: the compiler refuses `sleep`,
+  `yield`, `send`, `receive`, a socket and a group there by name. It can wait if
+  it owns a scope at that step.
 
 A program with a bracket or a serve loop handles SIGINT, SIGTERM and SIGHUP by
 [the rules for signals](../../notes/language/expansion.md#signals), with the same
@@ -249,9 +256,8 @@ programs of `tests/task_cancellation.rs` compare both. The code is in
   helper installs. Linkers leave the code out of a program that names neither helper.
   These two call the scheduler directly, and not through `dispatch`, which is in every
   program with effects.
-- **Files.** `next`, `work` and `shutdown` may make and read file streams.
-  `next` and `work` cannot use `withFile` or an open file, like the functions of
-  a bracket (`bn-2pwjv`). `shutdown` can.
+- **Files.** `next`, `work` and `shutdown` may use `withFile` and file streams, and
+  read a file that is open around the loop.
 
 Checked child failures preserve the source location and logical task path.
 A build without mode options picks this launcher for a program that performs

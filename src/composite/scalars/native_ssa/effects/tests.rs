@@ -763,52 +763,77 @@ main(n) : Int → Int ←
     }
 }
 
-/// A handle cannot go into the row of a body or a release (bn-2pwjv). A file
-/// beside a bracket, or around one, does not matter.
+/// A started task cannot wait inside its own `withFile`, wherever the wait is.
+/// A task that owns a scope there can, and so can the entry.
 #[test]
-fn packaged_brackets_refuse_files_inside() {
+fn packaged_tasks_refuse_to_wait_in_their_files() {
     const HEAD: &str = "use std.task as task
-use std.fs (withFile, readUpTo, streamFile)
-use std.text (countUtf8Words)
+use std.fs (withFile, readUpTo)
+use std.time as time
 size(file) ← Ok(length(readUpTo(4, file)?))
-undo(n, outcome) ← ()
+open(inside) ← match withFile(\"data\", ReadOnly, file ↦ Ok(inside(file)))
+  Ok(n) → n
+  Err(_) → 0
+rest(n) : Int → Int ←
+  _ ← time.sleep(time.milliseconds(n))
+  n
+turn(n) : Int → Int ←
+  _ ← task.yield()
+  n
+one(job) ← task.both(job, unit ↦ 1, []).0
+group(n) ← one(unit ↦ n)
+held(n) ← task.bracket(n, i ↦ rest(i), (i, o) ↦ ())
+undone(n) ← task.bracket(n, i ↦ i, (i, o) ↦ task.yield())
+owned(n, unit) ← rest(n)
+alone(n, unit) : Int × Unit → Int ← open(file ↦ rest(n))
 ";
     for (operation, body) in [
+        ("sleep", "one(unit ↦ open(file ↦ rest(n)))"),
+        ("yield", "one(unit ↦ open(file ↦ turn(n)))"),
+        ("both", "one(unit ↦ open(file ↦ group(n)))"),
+        ("sleep", "one(unit ↦ open(file ↦ held(n)))"),
+        ("yield", "one(unit ↦ open(file ↦ undone(n)))"),
         (
-            "withFile",
-            "task.bracket(n, i ↦ withFile(\"data\", ReadOnly, file ↦ Ok(i)), undo)",
+            "sleep",
+            "one(unit ↦ open(outer ↦ open(inner ↦ n) + rest(n)))",
         ),
         (
-            "readUpTo",
-            "withFile(\"data\", ReadOnly, file ↦ task.bracket(n, i ↦ size(file), undo))",
+            "sleep",
+            "one(unit ↦ fold((s, i) ↦ s + open(file ↦ rest(i)), 0, [n]))",
         ),
-        ("", "Ok(task.bracket(n, i ↦ words(4), undo))"),
+        ("sleep", "open(file ↦ one(unit ↦ open(own ↦ rest(n))))"),
+        (
+            "sleep",
+            "one(unit ↦ task.scope(u ↦ one(v ↦ open(file ↦ rest(n)))))",
+        ),
+        // Nothing waits in the file of the task that waits.
+        ("", "one(unit ↦ open(file ↦ n) + rest(n))"),
+        ("", "open(file ↦ rest(n) + group(n))"),
+        ("", "open(file ↦ one(unit ↦ rest(n)))"),
+        ("", "one(unit ↦ open(file ↦ task.scope(owned(n))))"),
+        ("", "one(unit ↦ task.scope(alone(n)))"),
         (
             "",
-            "withFile(\"data\", ReadOnly, file ↦ around(size(file)?))",
-        ),
-        (
-            "",
-            "Ok(task.bracket(n, i ↦ i, undo) + withFile(\"data\", ReadOnly, size)?)",
+            "one(unit ↦ open(file ↦ task.bracket(n, i ↦ i, (i, o) ↦ ())))",
         ),
     ] {
-        let words = "words(n) ← match countUtf8Words((n, n, n), streamFile(4, \"data\"))
-  Ok(_) → 2
-  Err(_) → 3
-around(n) ← Ok(task.bracket(n, i ↦ i, undo))
-";
-        let main = format!("main(n) : Int → Result Int IOError ← {body}\n");
-        let (_dir, linked) = source(&format!("{HEAD}{words}{main}"));
+        let (_dir, linked) = source(&format!("{HEAD}main(n) : Int → Int ← {body}\n"));
         let plan = linked.ordered_plan().unwrap().unwrap();
         let built = plan.with_standalone_provider(|_, _| ());
         if operation.is_empty() {
             built.unwrap_or_else(|error| panic!("{body}: {error}"));
             continue;
         }
-        let error = built.unwrap_err();
+        let Err(error) = built else {
+            panic!("{body}: built");
+        };
         assert_eq!(error.class, FailureClass::UnsupportedTarget, "{body}");
-        assert_eq!(error.operation.as_deref(), Some(operation), "{error}");
-        assert!(error.message.contains("a packaged bracket cannot use"));
+        assert_eq!(
+            error.operation.as_deref(),
+            Some(operation),
+            "{body}: {error}"
+        );
+        assert!(error.message.contains("inside its own withFile"), "{error}");
     }
 }
 

@@ -528,7 +528,7 @@ on_each_backend! {
     word_count_devices,
     task_pipes,
     task_reserve,
-    task_stream_reserve,
+    task_file_reserve,
     task_release_reserve,
     task_exhausted_output,
     task_group_turns,
@@ -541,7 +541,6 @@ on_each_backend! {
     task_group_failures,
     task_group_programs,
     task_group_stacks,
-    task_group_refusals,
     ordered_provider,
     file_effects,
     older_kernels,
@@ -1067,13 +1066,13 @@ fn task_reserve(packaged: &Packaged, backend: &str, path: &Path) {
     task_effects::reserve(packaged.root(), path, build);
 }
 
-fn task_stream_reserve(packaged: &Packaged, backend: &str, path: &Path) {
+fn task_file_reserve(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| {
         let mut command = packaged.build_with_cc(backend, source, dest, path);
         command.args(["--linker", "auto"]);
         command
     };
-    task_effects::stream_reserve(packaged.root(), path, build);
+    task_effects::file_reserve(packaged.root(), path, build);
 }
 
 fn task_exhausted_output(packaged: &Packaged, backend: &str, path: &Path) {
@@ -1130,11 +1129,6 @@ fn task_group_stacks(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     task_groups::crowded(packaged.root(), build);
     task_groups::deadline_left(packaged.root(), build);
-}
-
-fn task_group_refusals(packaged: &Packaged, backend: &str, path: &Path) {
-    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
-    task_groups::refused(packaged.root(), build);
 }
 
 fn ordered_provider(packaged: &Packaged, backend: &str, path: &Path) {

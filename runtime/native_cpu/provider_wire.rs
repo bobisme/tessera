@@ -66,6 +66,9 @@ pub(crate) const LOOPS_FEATURE: &str = "serve-loops-v1";
 /// File streams in brackets, in serve loops and beside tasks. The right to read
 /// is checked when a stream is read, and these sites too carry [`Op::NO_ROOM`].
 pub(crate) const TASK_STREAM_FEATURE: &str = "task-streams-v1";
+/// `withFile` in brackets, in serve loops and beside tasks. An open file belongs
+/// to the task that opened it.
+pub(crate) const TASK_FILE_FEATURE: &str = "task-files-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -419,10 +422,9 @@ impl Op {
         .find(|&op| op as u8 == tag)
     }
 
-    /// Whether this is one provider call that leaves nothing open. Only these
-    /// may appear in a program with tasks: a task cannot wait while it holds a
-    /// file (bn-2pwjv). A sleep lets other tasks run, so it is not one; see
-    /// [`Self::sleeps`].
+    /// Whether this calls the provider, and lets no other task run before it
+    /// returns unless it waits for a socket. A task checks its stack first. A
+    /// sleep of a task is not such a call; see [`Self::sleeps`].
     pub(crate) fn single_call(self) -> bool {
         matches!(
             self,
@@ -437,6 +439,8 @@ impl Op {
                 | Self::Decode
                 | Self::PathFromText
                 | Self::ReplaceFileAtomic
+                | Self::WithFile
+                | Self::ReadUpTo
                 | Self::StreamFile
                 | Self::TakeUpTo
                 | Self::CountWords
@@ -459,6 +463,18 @@ impl Op {
                 | Self::NetResolve
                 | Self::HttpGet
         )
+    }
+
+    /// Whether other tasks can run before this ends. A started task cannot do
+    /// that inside its own `withFile`.
+    #[allow(dead_code)] // Only the compiler asks.
+    pub(crate) fn waits(self) -> bool {
+        let joins = matches!(self, Self::Join | Self::JoinUntil | Self::Yield);
+        let channel = matches!(
+            self,
+            Self::Send | Self::Receive | Self::ReceiveUntil | Self::DrainUntil
+        );
+        joins || channel || self.is_group() || self.sleeps() || self.uses_socket()
     }
 
     /// Whether a helper runs this without the provider.

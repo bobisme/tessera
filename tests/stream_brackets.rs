@@ -250,7 +250,11 @@ main(path, once) : String × Int → Unit ←
         let input = json!([path, 0]).to_string();
         for signal in 1..18 {
             let seen = program.compare_with(STILL, &input, &flags, &[signal]);
-            assert!(seen.stdout.contains("shutdown"), "{signal}: {}", seen.stdout);
+            assert!(
+                seen.stdout.contains("shutdown"),
+                "{signal}: {}",
+                seen.stdout
+            );
         }
     }
 }
@@ -275,8 +279,13 @@ main(path, all) : String × Int → Result Int IOError ← task.both(child(path)
     program.stock = false;
     let grants = files(&packaged);
     program.grants = &grants;
-    let inputs = ["a", "none", "other"].map(|path| [0, 1].map(|all| json!([path, all]).to_string()));
-    let cases: Vec<_> = inputs.iter().flatten().map(|input| ("", input.as_str())).collect();
+    let inputs =
+        ["a", "none", "other"].map(|path| [0, 1].map(|all| json!([path, all]).to_string()));
+    let cases: Vec<_> = inputs
+        .iter()
+        .flatten()
+        .map(|input| ("", input.as_str()))
+        .collect();
     packaged.compare(&program, &cases);
 }
 

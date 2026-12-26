@@ -188,8 +188,8 @@ Deadlines take effect at the same points:
 
 A `withFile` callback or a stream pull inside a child cannot be suspended.
 In `tessera run`, a `sleep` there holds up the other tasks and is not a
-cancellation point. A simulation refuses to run it, and native builds do
-not accept `withFile` in a program with tasks.
+cancellation point. A simulation refuses to run it, and native builds refuse
+such a wait by name. Read the file first and wait afterwards.
 
 `tests/task_cancellation.rs` compares `tessera run` with stock Rust builds
 on random task programs. Simulations are checked on fixed programs only.

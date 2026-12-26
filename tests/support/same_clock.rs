@@ -37,9 +37,9 @@ pub fn slowly(source: &str) -> String {
 }
 
 pub struct Shipped {
-    source: PathBuf,
+    pub source: PathBuf,
     /// The backend and the executable.
-    builds: Vec<(&'static str, PathBuf)>,
+    pub builds: Vec<(&'static str, PathBuf)>,
     clock: FakeClock,
     root: PathBuf,
     /// Compare how long a program waits, and not in how many pieces. `run`
@@ -156,6 +156,14 @@ impl Shipped {
             stdout: text(&output.stdout).to_owned(),
             stderr: text(&output.stderr).to_owned(),
         }
+    }
+
+    /// Let a command that the caller runs itself use the same clock.
+    #[allow(dead_code)] // Not every test does.
+    pub fn set_clock(&self, command: &mut Command) {
+        self.clock.set(command, "7 0");
+        command.env("FAKE_MONOTONIC", STILL);
+        command.env("FAKE_WORK", (3 * self.unit).to_string());
     }
 
     /// What each build does if SIGTERM comes at each of these times, in units.

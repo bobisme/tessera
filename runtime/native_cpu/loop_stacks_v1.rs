@@ -235,7 +235,7 @@ fn serve(runtime: Runtime, args: [u64; 6]) -> Result<u64, Stop> {
     let [Some(next_row), Some(work_row)] = rows.map(borrow) else {
         return Err(Stop::Failed(super::Report::protocol()));
     };
-    let floor = runtime.with(|tasks| tasks.actor.owned.len());
+    let floor = runtime.with(|tasks| tasks.floor());
     let call = |function, row| {
         let result = runtime.call_with(function, row);
         result.map_err(|stop| runtime.unwind(stop, floor))

@@ -53,6 +53,8 @@ pub(crate) struct Launcher {
     error_set: bool,
     /// Some step makes a file stream.
     streams: bool,
+    /// Some step opens a file with `withFile`.
+    files: bool,
     warnings: Vec<String>,
     bytes: Vec<u8>,
 }
@@ -259,6 +261,7 @@ impl Launcher {
             tasks: None,
             error_set: false,
             streams: false,
+            files: false,
             warnings: admission.warnings,
         })
     }
@@ -287,6 +290,7 @@ impl Launcher {
             tasks: None,
             error_set: false,
             streams: false,
+            files: false,
             // The interpreter has none for these entries either.
             warnings: Vec::new(),
         })
@@ -360,6 +364,11 @@ impl Launcher {
     /// Whether a bracket, a serve loop or a task may read a file stream.
     pub(crate) fn uses_task_streams(&self) -> bool {
         self.streams && self.uses_tasks()
+    }
+
+    /// The same for `withFile`.
+    pub(crate) fn uses_task_files(&self) -> bool {
+        self.files && self.uses_tasks()
     }
 
     pub(crate) fn host_effects(&self) -> Vec<&'static str> {

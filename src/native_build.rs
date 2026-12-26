@@ -103,6 +103,8 @@ pub const SERVE_LOOPS_FEATURE: &str = crate::native_ssa::launcher::provider_wire
 /// File streams in brackets, in serve loops and beside tasks.
 pub const TASK_STREAM_FEATURE: &str =
     crate::native_ssa::launcher::provider_wire::TASK_STREAM_FEATURE;
+/// `withFile` in brackets, in serve loops and beside tasks.
+pub const TASK_FILE_FEATURE: &str = crate::native_ssa::launcher::provider_wire::TASK_FILE_FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
 pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
 /// What the runtime of this source tree can do, in a package or contained.
@@ -160,6 +162,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     TASK_BRACKET_FEATURE,
     SERVE_LOOPS_FEATURE,
     TASK_STREAM_FEATURE,
+    TASK_FILE_FEATURE,
 ];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
@@ -570,6 +573,11 @@ fn build_entry(
                 launcher.uses_task_streams(),
                 TASK_STREAM_FEATURE,
                 "file streams in brackets, serve loops or beside tasks",
+            ),
+            (
+                launcher.uses_task_files(),
+                TASK_FILE_FEATURE,
+                "withFile in a program with brackets, serve loops or tasks",
             ),
         ] {
             if used && !requirement.identity.features.contains(feature) {

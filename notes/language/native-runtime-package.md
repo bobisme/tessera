@@ -65,7 +65,7 @@ other program, a signal ends the process at once, as before. The feature is
 `launcher-signals-v1`. Programs with `task.bracket` need it, and
 `task-brackets-v1`. So do programs with `task.serve`, and `serve-loops-v1`. If
 they also make file streams, they need `task-streams-v1`, as do programs with
-tasks.
+tasks. For `withFile` that is `task-files-v1`.
 
 - The compiler writes the constant `tessera_launcher_parts_v1` next to the
   metadata: the signed 32-bit distance from the constant to the form.
