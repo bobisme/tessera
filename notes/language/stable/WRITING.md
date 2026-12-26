@@ -232,9 +232,11 @@ and a space in front: `reading a.csv: NotFound`. A text goes in as it is, so con
 
 What can fail because of its input gives a `Result` or an `Option` under its plain name. `must(x)` takes the value out, or stops
 the program with the error: `must(fs.readText("schema.sql"))`. Mistakes in the program stop it too: division by zero, `xs[i]` or
-`slice` out of range, a broken promise (see below). Use `get` for an `Option`. A `Dict` has only `get`: whether a key is there
-depends on the data. A program that
-stops closes its files, runs its cleanup and ends with code 101, also if it is a server.
+`slice` out of range, a broken promise (see below). `get(xs, i)` gives an `Option`. A program that stops closes its files, runs
+its cleanup and ends with code 101, also if it is a server.
+
+A `Dict` never stops for a missing key: `ages["Ada"]` is short for `Dict.get(ages, "Ada")` and gives an `Option`. So write
+`getOr(ages["Ada"], 0)`, `ages["Ada"]?`, a `match`, or `must(ages["Ada"])` if the key has to be there.
 
 ## Loops
 
@@ -302,8 +304,10 @@ main() → Result Unit (cli.Exit | IOError)
 - Effects: `args`, `env`, `stdin`, `stdout`, `stderr`, `fs.read`, `fs.write` (`fs` is both), `net`, `time`, `random`, `task`.
   On one line with commas, or one on each line below `uses`. `tessera check --fix` adds missing ones and says where.
   A function that takes a function has the effects of what it is given: `map(xs, f)` needs no word about it.
-- `cli.args()` is an `Array String` without the name of the program. If one is not valid text, the program ends with a message
-  before `main` runs. `cli.rawArgs()` gives them as they are, for tools that take any file name.
+- `cli.args()` is an `Array String` without the name of the program. If one is not valid text, this call stops
+  the program with a message. `cli.rawArgs()` gives them as they are, for tools that take any file name.
+- `env.get("HOME")` is an `Option String`: `None` if the variable is not set. It stops if the value is not valid text, or if the
+  program was started without `--env=HOME`. `env.rawGet` gives a `Result` with the value as it is.
 - `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it
   *(the name is proposed)*.
 - `use std.fs` makes the module `fs` available; `use std.fs (readText)` a single name; `use self.report` a file of your own.
@@ -475,7 +479,7 @@ isDigit(rune) → Bool  # 0 to 9 only     codePoint(rune) → Int              #
 
 ```text
 Dict.from(pairs: Array (k, v)) → Dict k v                                  # Dict.zip(keys, values)
-get(dict, key) → Option v               contains(dict, key) → Bool
+get(dict, key) → Option v               contains(dict, key) → Bool         # dict[key] is get(dict, key)
 insert(dict, key, value) → Dict k v     remove(dict, key) → Dict k v
 entries(dict) → Array (k, v)            keys(dict) → Array k               # also values(dict)
 mapValues(dict, f: v → w) → Dict k w    merge(left, right) → Dict k v      # right wins

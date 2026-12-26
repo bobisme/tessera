@@ -79,13 +79,14 @@ agent has to decide. Programs inside Rust tests need the same rewrite.
 | `x → f(a)` means `f(a, x)` | `f(x, a)` | `bn-21b91` | types: for functions of one's own `x → f(a, _)` |
 | `use std.text as text`, `text.splitOn(line, ",")` | `String.split(line, ",")`, no import | `bn-2ue95` | yes |
 | `seq.contains(x, xs)`, `mapInsert(k, v, m)`, `mapSome(f, x)` | `Array.contains(xs, x)`, `Dict.insert(m, k, v)`, `Option.map(x, f)` | `bn-2ue95` | yes |
-| `mapGet(k, m)` stops, `mapLookup(k, m)` | `must(Dict.get(m, k))`, `Dict.get(m, k)`: always an `Option`; no `m[k]` | `bn-2ue95` | yes |
+| `mapGet(k, m)` stops, `mapLookup(k, m)` gives an `Option` | `must(m[k])`, `m[k]`: the same as `Dict.get(m, k)`, always an `Option` | `bn-2ue95` | yes |
 | `mapFromEntries(pairs)` | `Dict.from(pairs)` | `bn-2ue95` | yes |
 | `stats.mean(ints)` and the like | `stats.mean(map(ints, toF64))` | `bn-18awq` | types |
 | `fs.readText` stops, `fs.tryReadText` gives a `Result` | `fs.readText` gives a `Result`; `must(...)` stops | `bn-kqim4` | yes |
 | `io.tryPrint`, `io.printOrFail` | `io.print`, `must(io.print(...))` | `bn-kqim4` | yes |
 | `date.make(2026, 2, 28)` and `date.parseDate` give an `Option` | `Date.make(⟨year, month, day⟩)` and `Date.parse` give a `Result` | `bn-kqim4`, `bn-10svn` | types |
 | `cli.args()` gives a `Result` of native texts | an `Array String`; `cli.rawArgs()` for the native ones | `bn-kqim4` | hand |
+| `env.get(name)` gives a `Result` of an `Option` of a native text | an `Option String`; `env.rawGet(name)` for the native one | `bn-kqim4` | hand |
 | `splitOn`, `joinWith`, `replaceAll` | `split`, `join`, `replace`; those with a limit get other names | `bn-2ue95` | yes, **before** the new meaning applies |
 
 Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
