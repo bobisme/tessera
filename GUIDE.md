@@ -5055,9 +5055,10 @@ operations.
 ### Bind CLI input and output
 
 Use `tessera run PATH INPUT --stdin` (or `inspect`) to give `std.io` access
-to process stdin. Use a program path and a separate file for launcher
-arguments (`INPUT`); neither may read from stdin. If the package declares
-`[grants]`, it must also set `stdin = true`.
+to process stdin. The program must be a path. Its arguments come from the
+file `INPUT`, because stdin is no longer free for them. A program without
+parameters needs no `INPUT`: `tessera run tool.tes --stdin < data`. If the
+package declares `[grants]`, it must also set `stdin = true`.
 
 Use `tessera run PATH INPUT --stdout` (or `inspect`) to bind language
 output to the process stdout. Each `print` writes a line before the CLI

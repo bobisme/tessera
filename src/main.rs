@@ -2084,9 +2084,12 @@ fn launch_ordered(
     }
     let mut provider = StreamProvider::new(requested.stdout.then(io::stdout));
     let mut grants = EffectGrants::default();
+    // Without parameters, reading would wait for input that is never used.
+    // Native builds of these programs do not read it either.
+    let reads_stdin = input == "-" && plan.takes_input();
     if requested.stdin {
-        if input == "-" {
-            return Err("--stdin requires a separate launcher INPUT file".into());
+        if reads_stdin {
+            return Err("--stdin gives standard input to the program, so its arguments need a file: tessera run PATH INPUT --stdin".into());
         }
         provider = provider.with_os_stdin();
         grants = grants.stdin();
@@ -2152,12 +2155,10 @@ fn launch_ordered(
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
     plan.check_disclosure(inspect)?;
     plan.preflight(&bindings)?;
-    let raw = if input == "-" && !plan.takes_input() {
-        // Reading would wait for input that is never used. Native builds of
-        // these programs do not read it either.
-        Ok(String::new())
-    } else if input == "-" {
+    let raw = if reads_stdin {
         io::read_to_string(io::stdin().lock())
+    } else if input == "-" {
+        Ok(String::new())
     } else {
         fs::read_to_string(input)
     }

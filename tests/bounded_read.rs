@@ -316,14 +316,57 @@ fn launcher_binds_stdin_separately_from_program_arguments() {
             .unwrap()
             .contains("Ok(\"λ\\r\\n\")")
     );
-    let result = child()
-        .args(["run", STDIN, "-", "--stdin"])
-        .output()
-        .unwrap();
-    assert!(!result.status.success());
-    assert!(
-        String::from_utf8(result.stderr)
-            .unwrap()
-            .contains("separate launcher INPUT file")
-    );
+    for input in [&["-"][..], &[]] {
+        let result = child()
+            .args(["run", STDIN])
+            .args(input)
+            .arg("--stdin")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            "--stdin gives standard input to the program, so its arguments need a file: tessera run PATH INPUT --stdin\n"
+        );
+        assert!(result.stdout.is_empty());
+    }
+}
+
+/// Nothing else reads stdin then, so all of it is for the program.
+#[test]
+fn stdin_needs_no_input_file_if_the_program_has_no_parameters() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("tool.tes");
+    std::fs::write(
+        &source,
+        "use std.io (readText, readBytes)\nmain() : () → (Result String IOError, Result Bytes IOError) ←\n  text ← readText(2)\n  (text, readBytes(9))\n",
+    )
+    .unwrap();
+    let file = dir.path().join("input");
+    std::fs::write(&file, "").unwrap();
+    for command in ["run", "inspect"] {
+        for input in [None, Some("-"), Some(file.to_str().unwrap())] {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+                .arg(command)
+                .arg(&source)
+                .args(input)
+                .arg("--stdin")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"abcde").unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success(), "{command} {input:?}: {output:?}");
+            let shown = String::from_utf8(output.stdout).unwrap();
+            let expected = "(Err(LimitExceeded), Ok([100, 101]))";
+            assert!(shown.contains(expected), "{command} {input:?}: {shown}");
+        }
+    }
 }
