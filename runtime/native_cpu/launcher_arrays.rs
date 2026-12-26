@@ -236,9 +236,13 @@ pub(super) fn run(
     })?;
     let axes = program.inputs.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let dims = options.dims.unwrap_or("");
-    let (raw, dims) = match vector_input::list_cells(&raw, &axes, dims) {
-        Some(list) => list.map_err(|why| describe(&program.input_error, "precondition", &why))?,
-        None => (raw, dims.to_owned()),
+    let (raw, dims) = match vector_input::list_cells(raw, &axes, dims) {
+        Some(list) => {
+            let (raw, dims) =
+                list.map_err(|why| describe(&program.input_error, "precondition", &why))?;
+            (Cow::Owned(raw), dims)
+        }
+        None => (Cow::Borrowed(raw), dims.to_owned()),
     };
     let dims = dims.as_str();
     Ok(match program.element {

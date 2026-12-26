@@ -83,7 +83,7 @@ pub(super) fn run(
     let raw = match options.input.unwrap_or("-") {
         // As in the interpreter, an ordered entry that takes no arguments
         // does not wait for standard input.
-        "-" if host.is_some() && metadata.params.is_empty() => String::new(),
+        "-" if host.is_some() && metadata.params.is_empty() => "",
         path => read_input(path)?,
     };
     let precondition = |message: String| Failure {
@@ -121,7 +121,7 @@ pub(super) fn run(
             }
             None => Default::default(),
         };
-        let raw = listed.unwrap_or(raw);
+        let raw = listed.as_deref().unwrap_or(raw);
         values = serde_json::from_str::<Vec<Value>>(&raw)
             .map_err(|error| precondition(format!("expected a JSON argument array: {error}")))?;
         arity(values.len())?;

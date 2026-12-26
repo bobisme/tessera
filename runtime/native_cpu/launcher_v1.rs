@@ -382,19 +382,17 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
     Ok(())
 }
 
-/// The input of a program, for its second run. A real version keeps the text
-/// where it is; this copy is what the prototype pays more.
+/// The input of a program, for its second run. It is read once and never changed.
 static INPUT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-fn read_input(path: &str) -> Result<String, Failure<'static>> {
+fn read_input(path: &str) -> Result<&'static str, Failure<'static>> {
     let raw = if path == "-" {
         io::read_to_string(io::stdin().lock())
     } else {
         fs::read_to_string(path)
     }
     .map_err(|error| Failure::diagnostic(format!("input {path}: {error}")))?;
-    let _ = INPUT.set(raw.clone());
-    Ok(raw)
+    Ok(INPUT.get_or_init(|| raw))
 }
 
 /// Prototype for bn-ox7c5, never to merge: after the limit error, run the
