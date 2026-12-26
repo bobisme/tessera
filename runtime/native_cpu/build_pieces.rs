@@ -86,6 +86,27 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "arrays of floats",
+        &[
+            "nc_cells_f64_v1",
+            "nc_cells_release_f64_v1",
+            "nc_rows_to_f64_v1",
+            "nc_rows_from_f64_v1",
+            "nc_cells_f32_v1",
+            "nc_cells_release_f32_v1",
+            "nc_rows_to_f32_v1",
+            "nc_rows_from_f32_v1",
+        ],
+    ),
+    (
+        "matrix products",
+        &[
+            "nc_array_product_i64_v1",
+            "nc_array_product_f64_v1",
+            "nc_array_product_f32_v1",
+        ],
+    ),
+    (
         "sort and group",
         &[
             "nc_rows_order_v1",
@@ -274,6 +295,11 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "numbers and texts",
         ],
     ),
+    (
+        1,
+        &["flat form", "sequences and tables", "arrays of floats"],
+    ),
+    (1, &["flat form", "sequences and tables", "matrix products"]),
     (
         2,
         &[

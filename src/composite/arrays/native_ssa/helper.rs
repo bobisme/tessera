@@ -23,14 +23,26 @@ use std::ops::Range;
 const AT_INDEX: &str = " at logical index";
 const REFUSED: &str = "host allocator refused native array storage";
 
-/// Runtime functions for arrays, which value code keeps as the words that
-/// kernels take.
+/// Runtime functions for the arrays of a helper.
 #[derive(Clone, Copy)]
 pub(in crate::composite) struct Storage {
     /// Zeroed cells: `(count) → (owner, refused)`.
     pub(in crate::composite) allocate: FunctionId,
-    /// An independent copy: `(words) → (owner, refused)`.
-    pub(in crate::composite) copy: FunctionId,
+    pub(in crate::composite) outside: Outside,
+    /// The fast product, if the helper has one. It returns whether it proved
+    /// that nothing fails; if not, the ordered kernel runs.
+    pub(in crate::composite) product: Option<FunctionId>,
+}
+
+/// How value code stores the arrays.
+#[derive(Clone, Copy)]
+pub(in crate::composite) enum Outside {
+    /// As the words that kernels take. `copy` makes an independent owner:
+    /// `(words) → (owner, refused)`.
+    Words { copy: FunctionId },
+    /// In rows. `cells` copies them out, `(rows) → (cells, refused)`, and
+    /// `rows` back, `(cells, descriptor, entry) → (rows, refused)`.
+    Rows { cells: FunctionId, rows: FunctionId },
 }
 
 #[derive(Clone)]
@@ -38,6 +50,8 @@ pub(in crate::composite) struct Helper {
     pub(in crate::composite) function: FunctionId,
     /// The types of the lanes of the result, in order. Each buffer is an owner.
     pub(in crate::composite) results: Vec<Type>,
+    /// Whether the descriptor and the entry of the rows follow the arguments.
+    pub(in crate::composite) rows: bool,
     /// The sites that a call can return, and the failure that each reports.
     returned: Range<usize>,
     failures: Vec<ExecutionFailure>,
@@ -161,9 +175,7 @@ fn last_reads(steps: &[Step], results: &[usize]) -> BTreeMap<usize, Vec<Made>> {
                 last.insert((Some(index), buffer), index);
             }
         }
-        // A later gradient is an array of an earlier step.
-        let entry = last.entry(made).or_insert(index);
-        *entry = index.max(*entry);
+        last.entry(made).or_insert(index);
         slots.push(made);
     }
     for &slot in results {
@@ -593,7 +605,12 @@ impl<'a> NativeArray<'a> {
         steps: &[Step],
     ) -> Result<Helper, ExecutionFailure> {
         let element = self.element;
-        let outside = Type::Buffer(element);
+        let rows = matches!(storage.outside, Outside::Rows { .. });
+        let outside = if rows {
+            Type::ROWS
+        } else {
+            Type::Buffer(element)
+        };
         let mut params = Vec::new();
         let mut modes = Vec::new();
         for input in &plan.inputs {
@@ -607,6 +624,10 @@ impl<'a> NativeArray<'a> {
             };
             params.extend(vec![Type::I64; extents]);
             modes.extend(vec![Param::Scalar; extents]);
+        }
+        if rows {
+            params.extend([Type::TEXT, Type::I64]);
+            modes.extend([Param::Read, Param::Scalar]);
         }
         let mut slots = Vec::new();
         let _: Result<_, std::convert::Infallible> = plan.result_layout.try_map(&mut |&slot| {
@@ -700,6 +721,7 @@ impl<'a> NativeArray<'a> {
         Ok(Helper {
             function,
             results,
+            rows,
             failures: failures.collect(),
             returned,
             ends,
@@ -902,6 +924,16 @@ impl Body<'_, '_> {
         Ok(self.builder.params(success)?.to_vec())
     }
 
+    /// Borrow the cells of an argument, or copy floats out of their rows.
+    fn argument(&mut self, outside: &Array, made: Made) -> Built<Array> {
+        let mut inside = outside.clone();
+        if let Outside::Rows { cells, .. } = self.storage.outside {
+            inside.value = self.owner(cells, vec![outside.value], self.refused)?;
+            self.owners.insert(made, inside.value);
+        }
+        Ok(inside)
+    }
+
     fn run(&mut self, plan: &Plan, binds: &[Bind], steps: &[Step], results: &[usize]) -> Built<()> {
         let params = self.builder.params(self.block)?.to_vec();
         let mut rest = params.iter().copied();
@@ -914,6 +946,7 @@ impl Body<'_, '_> {
             };
             args.push(Array { value, extents });
         }
+        let schema: Vec<_> = rest.collect();
         for bind in binds {
             let actual = args[bind.argument].extents[bind.axis];
             let (expected, lanes) = match bind.known {
@@ -926,7 +959,7 @@ impl Body<'_, '_> {
             let differ = self.compare(Compare::Ne, actual, expected)?;
             self.guard(differ, bind.site, lanes)?;
         }
-        let mut slots = vec![args[0].clone()];
+        let mut slots = vec![self.argument(&args[0], (None, 0))?];
         let last = last_reads(steps, results);
         // The buffers of each layout step.
         let mut buffers: BTreeMap<usize, Vec<Array>> = BTreeMap::new();
@@ -949,7 +982,7 @@ impl Body<'_, '_> {
                 extents: vec![],
             };
             let slot = match next {
-                &Next::Argument(at) => args[at].clone(),
+                &Next::Argument(at) => self.argument(&args[at], (Some(index), 0))?,
                 &Next::Flatten(at) => {
                     let from = slots[at].clone();
                     Array {
@@ -986,7 +1019,14 @@ impl Body<'_, '_> {
                         self.owners.insert((Some(index), 0), value);
                         inputs.push(value);
                         inputs.extend(scalars);
-                        self.call(*kernel, inputs, &[])?;
+                        match (form, self.storage.product) {
+                            (Form::Matmul(_), Some(product)) => {
+                                self.product(product, *kernel, inputs)?;
+                            }
+                            _ => {
+                                self.call(*kernel, inputs, &[])?;
+                            }
+                        }
                         Array { value, extents }
                     }
                 }
@@ -1034,7 +1074,25 @@ impl Body<'_, '_> {
                 self.block = next;
             }
         }
-        self.publish(&args, &slots, results)
+        self.publish(&args, &slots, results, &schema)
+    }
+
+    /// Multiply fast. If that does not prove that nothing fails, the ordered
+    /// kernel fills the result again and finds the first failure.
+    fn product(&mut self, fast: FunctionId, kernel: FunctionId, inputs: Vec<ValueId>) -> Built<()> {
+        let proved = self.one(Code::Call(fast, inputs.clone()))?;
+        let ordered = self.builder.block(&[], self.metadata.clone())?;
+        let done = self.builder.block(&[], self.metadata.clone())?;
+        self.end(Terminator::Branch(
+            proved,
+            Edge::new(done, []),
+            Edge::new(ordered, []),
+        ))?;
+        self.block = ordered;
+        self.call(kernel, inputs, &[])?;
+        self.end(Terminator::Jump(Edge::new(done, [])))?;
+        self.block = done;
+        Ok(())
     }
 
     fn checks(&mut self, layout: &Layout<'_>, sites: &[SiteId], slots: &[Array]) -> Built<()> {
@@ -1183,7 +1241,13 @@ impl Body<'_, '_> {
     }
 
     /// Return every array as an owner of its own.
-    fn publish(&mut self, args: &[Array], slots: &[Array], results: &[usize]) -> Built<()> {
+    fn publish(
+        &mut self,
+        args: &[Array],
+        slots: &[Array],
+        results: &[usize],
+        schema: &[ValueId],
+    ) -> Built<()> {
         let mut taken: Vec<_> = args.iter().map(|arg| arg.value).collect();
         let mut values = Vec::new();
         for &slot in results {
@@ -1192,11 +1256,18 @@ impl Body<'_, '_> {
                 values.push(value);
                 continue;
             }
-            values.push(if taken.contains(&value) {
-                self.owner(self.storage.copy, vec![value], self.refused)?
-            } else {
-                taken.push(value);
-                value
+            values.push(match self.storage.outside {
+                Outside::Rows { rows, .. } => {
+                    let args = [value].into_iter().chain(schema.iter().copied());
+                    self.owner(rows, args.collect(), self.refused)?
+                }
+                Outside::Words { copy } if taken.contains(&value) => {
+                    self.owner(copy, vec![value], self.refused)?
+                }
+                Outside::Words { .. } => {
+                    taken.push(value);
+                    value
+                }
             });
             if extents.len() > 1 {
                 values.extend(extents);

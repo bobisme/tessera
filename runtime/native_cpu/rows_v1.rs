@@ -3866,6 +3866,71 @@ pub unsafe extern "C" fn nc_rows_from_i64_v1(args: *const u64, out: *mut u64, _:
     unsafe { publish(Block::table(schema, count as usize / width, rows), out) }
 }
 
+/// `(count)` to zeroed cells of 32 bits. They lie in an owner of words, which
+/// releases them by its own capacity.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_cells_f32_v1(args: *const u64, out: *mut u64, fail: *mut u64) -> u32 {
+    let count = unsafe { args.read() };
+    let words = count.div_ceil(2);
+    unsafe {
+        sequence_i64_v1::nc_seq_i64_alloc_v1(&words, out, fail);
+        if out.add(2).read() == 0 {
+            out.add(1).write(count);
+        }
+    }
+    0
+}
+
+/// The F32 values of rows as cells of 32 bits.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_to_f32_v1(args: *const u64, out: *mut u64, fail: *mut u64) -> u32 {
+    let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
+    let rows = unsafe { Rows::read(address, count) };
+    unsafe { nc_cells_f32_v1(&count, out, fail) };
+    let [cells, _, refused] = unsafe { out.cast::<[u64; 3]>().read() };
+    if refused == 0 {
+        for at in 0..rows.len {
+            unsafe {
+                (cells as *mut u32)
+                    .add(at)
+                    .write(rows.cells.add(at).read() as u32)
+            };
+        }
+    }
+    0
+}
+
+/// `(cells, descriptor, entry)` to rows of one F64 each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_from_f64_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let block = Block::allocate(schema(descriptor, bytes, entry), count as usize);
+    if let Some(block) = &block
+        && count != 0
+    {
+        unsafe { ptr::copy_nonoverlapping(address as *const u64, block.cells(), count as usize) };
+    }
+    unsafe { publish(block, out) }
+}
+
+/// `(cells, descriptor, entry)` to rows of one F32 each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_from_f32_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let block = Block::allocate(schema(descriptor, bytes, entry), count as usize);
+    if let Some(block) = &block {
+        for at in 0..count as usize {
+            unsafe {
+                block
+                    .cells()
+                    .add(at)
+                    .write((address as *const u32).add(at).read().into())
+            };
+        }
+    }
+    unsafe { publish(block, out) }
+}
+
 /// The rows of an all-Int table as an independent `Seq Int` span.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_to_i64_v1(args: *const u64, out: *mut u64, fail: *mut u64) -> u32 {
@@ -4610,7 +4675,13 @@ macro_rules! typed_lanes {
     )*};
 }
 
+use sequence_i64_v1::{nc_seq_i64_alloc_v1, nc_seq_i64_release_v1};
+
 typed_lanes! {
+    nc_cells_f64_v1 = nc_seq_i64_alloc_v1;
+    nc_cells_release_f64_v1 = nc_seq_i64_release_v1;
+    nc_cells_release_f32_v1 = nc_seq_i64_release_v1;
+    nc_rows_to_f64_v1 = nc_rows_to_i64_v1;
     nc_rows_span_v1 = nc_rows_child_v1;
     nc_rows_swap_span_v1 = nc_rows_swap_v1;
     nc_rows_bytes_v1 = nc_rows_text_v1;

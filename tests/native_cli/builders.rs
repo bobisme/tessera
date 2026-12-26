@@ -336,6 +336,16 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "element-counts", &programs);
 
+    let floats = "f(a) : Vec F64 n → Vec F64 n ← a + 1\nmain(a, s) : Vec F64 _ × String → (Vec F64 _, String) ← (f(a), s)\n";
+    let product = "f(a) : Matrix Int n n → Matrix Int n n ← a @ a\nmain(a, s) : Matrix Int _ _ × String → (Matrix Int _ _, String) ← (f(a), s)\n";
+    let refused = "does not advertise floats and matrix products in array helpers";
+    let programs = [
+        ("floats", floats, "", refused),
+        ("product", product, "", refused),
+        ("whole", used.as_str(), "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "array-cells", &programs);
+
     let uses = "use std.schema\npub type Row ← ⟨x: Int⟩\n  codec 1\nmain(s) : String → ";
     let bodies = [
         "Result Row String ← schema.ingest(Row(), s)\n",

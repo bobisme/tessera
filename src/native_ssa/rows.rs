@@ -96,6 +96,21 @@ pub(crate) enum Helper {
     OrderSpan,
     Pick,
     PickSpan,
+    /// Zeroed cells of an array of F64, and the release of any.
+    CellsF64,
+    ReleaseF64,
+    /// The numbers of rows as the cells of an array, and back.
+    ToF64,
+    FromF64,
+    CellsF32,
+    ReleaseF32,
+    ToF32,
+    FromF32,
+    /// Multiply matrices, and return whether that proved that no step of the
+    /// ordered product fails. If not, the result is unspecified.
+    ProductI64,
+    ProductF64,
+    ProductF32,
     /// `Pick` for rows that nothing reads again.
     Reorder,
     /// A sequence in the order of its own items.
@@ -133,7 +148,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 82] = [
+    const ALL: [Self; 93] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -156,6 +171,17 @@ impl Helper {
         Self::Sorted,
         Self::FromInts,
         Self::ToInts,
+        Self::CellsF64,
+        Self::ReleaseF64,
+        Self::ToF64,
+        Self::FromF64,
+        Self::CellsF32,
+        Self::ReleaseF32,
+        Self::ToF32,
+        Self::FromF32,
+        Self::ProductI64,
+        Self::ProductF64,
+        Self::ProductF32,
         Self::IntFrequencies,
         Self::Split,
         Self::Offsets,
@@ -232,6 +258,9 @@ impl Helper {
         const BOOL: (Type, Param) = (Type::BOOL, Param::Scalar);
         const F32: (Type, Param) = (Type::F32, Param::Scalar);
         const REAL: (Type, Param) = (Type::F64, Param::Scalar);
+        const F64S: Type = Type::Buffer(super::Scalar::F64);
+        const F32S: Type = Type::Buffer(super::Scalar::F32);
+        const PRODUCT: &[Effect] = &[Effect::ReadMemory, Effect::WriteMemory];
         const BUILD: &[Effect] = &[Effect::ReadMemory, Effect::Host];
         const READ: &[Effect] = &[Effect::ReadMemory];
         const TAKEN: (Type, Param) = (Type::ROWS, Param::Take(Owner::Unique));
@@ -310,6 +339,86 @@ impl Helper {
                 &[LOAN],
                 &[(super::sequence::BUFFER, super::sequence::OWNED), FLAG],
                 BUILD,
+            ),
+            Self::CellsF64 => (
+                "nc_cells_f64_v1",
+                &[INT],
+                &[(F64S, OWNED), FLAG],
+                &[Effect::Host],
+            ),
+            Self::CellsF32 => (
+                "nc_cells_f32_v1",
+                &[INT],
+                &[(F32S, OWNED), FLAG],
+                &[Effect::Host],
+            ),
+            Self::ReleaseF64 => (
+                "nc_cells_release_f64_v1",
+                &[(F64S, Param::Release(Owner::Unique))],
+                &[],
+                &[Effect::Host],
+            ),
+            Self::ReleaseF32 => (
+                "nc_cells_release_f32_v1",
+                &[(F32S, Param::Release(Owner::Unique))],
+                &[],
+                &[Effect::Host],
+            ),
+            Self::ToF64 => ("nc_rows_to_f64_v1", &[LOAN], &[(F64S, OWNED), FLAG], BUILD),
+            Self::ToF32 => ("nc_rows_to_f32_v1", &[LOAN], &[(F32S, OWNED), FLAG], BUILD),
+            Self::FromF64 => (
+                "nc_rows_from_f64_v1",
+                &[(F64S, Param::Read), TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::FromF32 => (
+                "nc_rows_from_f32_v1",
+                &[(F32S, Param::Read), TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::ProductI64 => (
+                "nc_array_product_i64_v1",
+                &[
+                    SPAN,
+                    SPAN,
+                    (super::sequence::BUFFER, Param::Write),
+                    INT,
+                    INT,
+                    INT,
+                    INT,
+                ],
+                &[FLAG],
+                PRODUCT,
+            ),
+            Self::ProductF64 => (
+                "nc_array_product_f64_v1",
+                &[
+                    (F64S, Param::Read),
+                    (F64S, Param::Read),
+                    (F64S, Param::Write),
+                    INT,
+                    INT,
+                    INT,
+                    INT,
+                ],
+                &[FLAG],
+                PRODUCT,
+            ),
+            Self::ProductF32 => (
+                "nc_array_product_f32_v1",
+                &[
+                    (F32S, Param::Read),
+                    (F32S, Param::Read),
+                    (F32S, Param::Write),
+                    INT,
+                    INT,
+                    INT,
+                    INT,
+                ],
+                &[FLAG],
+                PRODUCT,
             ),
             Self::IntFrequencies => ("nc_rows_frequencies_i64_v1", &[SPAN], &[OWNER, FLAG], BUILD),
             Self::Split => ("nc_rows_split_v1", &[TEXT, TEXT], &[OWNER, FLAG], BUILD),
@@ -1014,6 +1123,19 @@ pub(crate) fn uses_deep(module: Verified<'_>) -> bool {
         &[Helper::SameDeep, Helper::EqualDeep].map(|h| h.spec().0),
     ) || module.functions.iter().any(|f| seeks(&f.name))
         || module.shared_rows && uses_composite_keys(module)
+}
+
+/// Whether an array helper has floats or a matrix product, for which packages
+/// without `array-cells` lack helpers.
+pub(crate) fn uses_cells(module: Verified<'_>) -> bool {
+    let all = [
+        Helper::ToF64,
+        Helper::ToF32,
+        Helper::ProductI64,
+        Helper::ProductF64,
+        Helper::ProductF32,
+    ];
+    calls(module, &all.map(|h| h.spec().0))
 }
 
 /// Whether the program makes text from runes.

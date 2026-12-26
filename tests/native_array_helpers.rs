@@ -229,6 +229,182 @@ fn arrays_of_rank_three_match_run() {
     agree(&[("limited", source, &[&input])]);
 }
 
+/// One program with a helper over two arrays, for each float type.
+fn floats(helpers: &[(&str, &str, &str)], inputs: &[&str]) {
+    let mut sources = Vec::new();
+    for element in ["F64", "F32"] {
+        for (name, result, body) in helpers {
+            let open = result.replace(['n', 'k', 'm'], "_");
+            let source = format!(
+                "f(a, b) : Matrix E n k × Matrix E k m → {result} ← {body}\nmain(a, b, s) : Matrix E _ _ × Matrix E _ _ × String → ({open}, String) ← (f(a, b), s)\n"
+            );
+            sources.push((
+                format!("{name}-{element}"),
+                source
+                    .replace(" E", &format!(" {element}"))
+                    .replace("(E", &format!("({element}")),
+            ));
+        }
+    }
+    let cases: Vec<_> = sources
+        .iter()
+        .map(|(name, source)| (&**name, &**source, inputs))
+        .collect();
+    agree(&cases);
+}
+
+const FLOATS: &[&str] = &[
+    "[[[1,2.5],[-0.0,4]],[[0.5,-1],[2,3]],\"s\"]",
+    "[[[-0.0,0]],[[-0.0],[-0.0]],\"s\"]",
+    "[[[1e-45,3]],[[1e-45],[2]],\"s\"]",
+    "[[[3e38,3e38]],[[1],[1]],\"s\"]",
+    "[[[3e38,1]],[[-2],[3e38]],\"s\"]",
+    "[[[1,2]],[[1,2]],\"s\"]",
+    "[[[],[]],[],\"s\"]",
+];
+
+#[test]
+fn arithmetic_on_floats_matches_run() {
+    floats(
+        &[
+            ("product", "Matrix E n m", "a @ b"),
+            ("elementwise", "Matrix E n k", "(a * a - a) * 0.5"),
+            ("quotient", "Matrix E n k", "a / (a * a + 1)"),
+            ("divided", "Matrix E n k", "a / a"),
+            ("rows", "Vec E n", "a → sumAxis 1"),
+            ("total", "E", "a @ b → sum"),
+            ("transposed", "Matrix E k n", "a → transpose"),
+            ("flat", "Vec E _", "b → flatten"),
+            ("root", "Matrix E n k", "sqrt(a)"),
+            (
+                "length",
+                "Vec E n",
+                "(a → sumAxis 1) / length(a → sumAxis 1)",
+            ),
+        ],
+        FLOATS,
+    );
+}
+
+/// Kernels with several buffers: normalization, attention and reverse passes.
+#[test]
+fn kernels_with_more_buffers_match_run() {
+    floats(
+        &[
+            ("normalized", "Matrix E n k", "a → layerNorm 1"),
+            ("softmax", "Matrix E n k", "a → softmax 1"),
+            ("gradient", "Matrix E n k", "grad(sum((a @ b)²), a)"),
+            ("other", "Matrix E k m", "grad(sum((a @ b)²), b)"),
+        ],
+        FLOATS,
+    );
+    agree(&[
+        (
+            "empty",
+            "f(a) : Matrix F64 n k → Matrix F64 n k ← a → layerNorm 1\nmain(a, s) : Matrix F64 _ _ × String → (Matrix F64 _ _, String) ← (f(a), s)\n",
+            &["[[[1,2]],\"s\"]", "[[[],[]],\"s\"]"],
+        ),
+        (
+            // One reverse pass gives both gradients.
+            "both",
+            "f(a, b) : Matrix F64 n k × Matrix F64 k m → (F64, Matrix F64 n k, Matrix F64 k m) ←\n  loss ← sum((a @ b)²)\n  (loss, grad(loss, a), grad(loss, b))\nmain(a, b, s) : Matrix F64 _ _ × Matrix F64 _ _ × String → (F64, Matrix F64 _ _, Matrix F64 _ _, String) ←\n  (l, x, y) ← f(a, b)\n  (l, x, y, s)\n",
+            &[
+                "[[[1,2],[3,4]],[[0.5],[-1]],\"s\"]",
+                "[[[1e200,1]],[[1e200],[1]],\"s\"]",
+                "[[[1e100,1]],[[1e100],[1]],\"s\"]",
+            ],
+        ),
+        (
+            "trained",
+            "f(scores, labels) : Matrix F32 n k × Vec F32 n → (Vec F32 n, Matrix F32 n k) ←\n  losses ← crossEntropy(scores, labels)\n  (losses, grad(sum(losses), scores))\nmain(a, b, s) : Matrix F32 _ _ × Vec F32 _ × String → (Vec F32 _, Matrix F32 _ _, String) ←\n  (x, y) ← f(a, b)\n  (x, y, s)\n",
+            &[
+                "[[[1,2,3],[0.5,0,-1]],[2,0],\"s\"]",
+                "[[[1,2,3]],[3],\"s\"]",
+                "[[[1,2,3]],[0.5],\"s\"]",
+                "[[[1,2,3]],[1,2],\"s\"]",
+            ],
+        ),
+        (
+            "tokens",
+            "f(table, ids) : Matrix F32 v k × Vec F32 t → Matrix F32 t k ← embedding(table, ids)\nmain(a, b, s) : Matrix F32 _ _ × Vec F32 _ × String → (Matrix F32 _ _, String) ← (f(a, b), s)\n",
+            &[
+                "[[[1,2],[3,4]],[1,0,1],\"s\"]",
+                "[[[1,2],[3,4]],[2],\"s\"]",
+                "[[[1,2],[3,4]],[],\"s\"]",
+            ],
+        ),
+        (
+            "masked",
+            "f(a) : Matrix F32 n n → Matrix F32 n n ← causalSoftmax(a)\nmain(a, s) : Matrix F32 _ _ × String → (Matrix F32 _ _, String) ← (f(a), s)\n",
+            &["[[[1,2],[3,4]],\"s\"]", "[[[1,2]],\"s\"]"],
+        ),
+    ]);
+}
+
+/// The array evaluator computes every number of a float helper as a float.
+#[test]
+fn whole_numbers_in_a_float_helper_follow_the_array_evaluator() {
+    floats(
+        &[
+            (
+                "lost",
+                "Matrix E n k",
+                "a * (9007199254740993 - 9007199254740992)",
+            ),
+            ("exact", "Matrix E n k", "a * (3 * 5) - 7"),
+            ("third", "Matrix E n k", "a + 1 / 3"),
+        ],
+        &["[[[1,2.5]],[[1],[1]],\"s\"]", "[[[3e38]],[[1]],\"s\"]"],
+    );
+}
+
+/// The fast product returns the same bits as the ordered one, and leaves every
+/// failure to it.
+#[test]
+fn products_of_every_size_match_run() {
+    let number = |at: usize| (at * 7919 % 41) as f64 / 8.0 - 2.5;
+    let matrix = |rows: usize, columns: usize, last: &str| {
+        let row = |r: usize| {
+            let cells = (0..columns).map(|c| number(r * columns + c).to_string());
+            cells.collect::<Vec<_>>()
+        };
+        let mut rows: Vec<_> = (0..rows).map(row).collect();
+        if !last.is_empty() {
+            *rows.last_mut().unwrap().last_mut().unwrap() = last.into();
+        }
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|row| format!("[{}]", row.join(",")))
+            .collect();
+        format!("[{}]", rows.join(","))
+    };
+    let mut inputs = Vec::new();
+    for (n, k, m) in [(1, 1, 1), (4, 3, 16), (5, 7, 3), (17, 16, 33), (3, 1, 2)] {
+        for last in ["", "3e38", "-0.0"] {
+            inputs.push(format!(
+                "[{},{},\"s\"]",
+                matrix(n, k, last),
+                matrix(k, m, last)
+            ));
+        }
+    }
+    let inputs: Vec<_> = inputs.iter().map(String::as_str).collect();
+    floats(&[("sized", "Matrix E n m", "a @ b")], &inputs);
+    // Ints that overflow in a product, in a sum, or only by the bound.
+    let source = "f(a, b) : Matrix Int n k × Matrix Int k m → Matrix Int n m ← a @ b\nmain(a, b, s) : Matrix Int _ _ × Matrix Int _ _ × String → (Matrix Int _ _, String) ← (f(a, b), s)\n";
+    agree(&[(
+        "whole",
+        source,
+        &[
+            "[[[1,2],[3,4]],[[4294967296,1],[2,3037000500]],\"s\"]",
+            "[[[4611686018427387904,1]],[[1,2],[0,0]],\"s\"]",
+            "[[[4611686018427387904,1]],[[1,2],[4611686018427387904,0]],\"s\"]",
+            "[[[BIG,1]],[[1],[0]],\"s\"]",
+            "[[[BIG,1]],[[1],[1]],\"s\"]",
+        ],
+    )]);
+}
+
 /// Every array that comes back has storage of its own.
 #[test]
 fn a_helper_can_return_an_argument_or_one_array_twice() {
@@ -384,6 +560,30 @@ fn a_chain_of_steps_does_not_keep_its_arrays() {
     }
 }
 
+/// The cells of a float argument are a copy, which is released like any other
+/// array. Every array here has 32 MB.
+#[test]
+fn a_copied_argument_is_released_after_its_last_use() {
+    let packaged = Packaged::new();
+    let program = packaged.program(
+        "copied",
+        "use std.seq\nf(a) : Vec F64 n → F64 ←\n  b ← a + 1\n  c ← b * 2\n  d ← c + 1\n  d → sum\nmain(n, s) : Int × String → (F64, String) ← (f(stack(map(i ↦ 0.5, seq.range(0, n)))), s)\n",
+    );
+    for backend in packaged::backends() {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        let run = |megabytes: u32| {
+            let mut command = Command::new("sh");
+            let limit = format!("ulimit -v {} && exec \"$0\" --json", megabytes * 1024);
+            command.args(["-c", &limit]);
+            call(command.arg(&binary), "[4194304,\"s\"]")
+        };
+        // It needs 200 MB, and 232 if the copy stays.
+        let output = run(216);
+        assert!(output.status.success(), "{backend}: {output:?}");
+    }
+}
+
 /// Refuses the allocation that it is told, and none after it. The program
 /// prints `armed` first.
 const REFUSE: &str = r#"
@@ -473,10 +673,6 @@ fn unsupported_helpers_are_refused_by_name() {
         let program = packaged.program(name, &format!("{helper}{main}"));
         packaged.refuses(&program, ("", "[[1,2],\"s\"]"), (operation, why));
     }
-    let floats = "f(a) : Vec F64 n → Vec F64 n ← a + 1\nmain(a, s) : Vec F64 _ × String → (Vec F64 _, String) ← (f(a), s)\n";
-    let program = packaged.program("floats", floats);
-    let why = "cannot call a helper that takes arrays of F64 yet";
-    packaged.refuses(&program, ("", "[[1,2],\"s\"]"), ("array_call", why));
     let matrix = "f(a) : Matrix Int 2 3 → Matrix Int 3 2 ← a → reshape [3, 2]\nmain(a, s) : Matrix Int 2 3 × String → (Matrix Int 3 2, String) ← (f(a), s)\n";
     let program = packaged.program("reshaped", matrix);
     packaged.refuses(

@@ -1532,9 +1532,9 @@ printf '["one two"]\n' | target/text-array
 # ⟨result: ([9, 1], 10)⟩
 ```
 
-Native builds can call a helper that takes and returns only arrays of `Int`,
-as here. For arrays of `F64` or `F32`, or if the helper uses `map` or `reshape`,
-build with `--backend rust` (`bn-1xv0o`).
+Native builds can call such a helper, which takes and returns only numeric
+arrays, unless it uses `map` or `reshape`. For those, build with
+`--backend rust` (`bn-1xv0o`).
 
 ### Build a pure application for the CPU
 

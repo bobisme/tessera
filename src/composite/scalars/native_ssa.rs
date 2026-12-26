@@ -777,21 +777,24 @@ impl Plan {
                     }
                     Operation::Text(op)
                 } else if let ScalarOp::ArrayCall(callee, args) = &step.op {
-                    let cell = self.slots[args[0]].cell();
-                    if !array_calls::admits(&self.slots[args[0]]) {
-                        return Err(refuse(&format!(
-                            "native builds cannot call a helper that takes arrays of {cell} yet (bn-1xv0o)"
-                        )));
-                    }
+                    let argument = &self.slots[args[0]];
                     if !with_values {
                         return Err(refuse("this kind of native build has no calls of array helpers"));
                     }
                     let known = helpers.get(callee).filter(|_| enclosing.is_empty());
                     let helper = match known {
                         Some(helper) => helper?,
-                        None => helpers.body(callee, &mut module, &mut contracts)?,
+                        None => helpers.body(argument, callee, &mut module, &mut contracts)?,
                     };
-                    let call = array_calls::Call::new(&helper, linked, step, args, &mut module)?;
+                    let call = array_calls::Call::new(
+                        &helper,
+                        argument,
+                        &layouts,
+                        linked,
+                        step,
+                        args,
+                        &mut module,
+                    )?;
                     Operation::ArrayCall(call)
                 } else {
                     self.native_step(index, step, with_text, aggregates, with_rows)
@@ -937,6 +940,7 @@ impl Plan {
         let mut releases: Vec<_> = publication.iter().map(|copy| copy.release).collect();
         if let Some(access) = access {
             releases.extend(access.releases(&mut module, &mut contracts)?);
+            releases.extend(&helpers.releases);
         } else if has_sequence_allocation {
             releases.push(sequence::declare(
                 sequence::Helper::Release,

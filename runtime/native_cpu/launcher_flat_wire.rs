@@ -80,6 +80,8 @@ pub const BYTE_ROWS_FEATURE: &str = "bytes-rows";
 pub const SHAPE_FEATURE: &str = "flat-shapes";
 /// [`Detail::Elements`].
 pub const ELEMENTS_FEATURE: &str = "element-counts";
+/// Array helpers over floats, and their fast matrix products.
+pub const CELLS_FEATURE: &str = "array-cells";
 /// The most integers that a failure can report.
 pub const FAILURE_LANES: usize = 16;
 /// What an entry may write when it fails: the site, the number of lanes and

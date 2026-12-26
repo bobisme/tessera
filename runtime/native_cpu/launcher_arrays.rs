@@ -136,6 +136,40 @@ unsafe impl Cell for f64 {
     }
 }
 
+macro_rules! products {
+    ($($name:ident: $cell:ty;)*) => {$(
+        /// `(left, right, out, batches, rows, depth, columns)` of a value
+        /// program: [`Cell::multiply`]. The caller has compared the extents
+        /// with the lengths of the buffers, and `out` lies in no other one.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+            let [left, a, right, b, result, c, _, rows, depth, columns] =
+                unsafe { args.cast::<[u64; 10]>().read() };
+            // An empty buffer need not have an address.
+            let cells = |address: u64, len: u64| match len {
+                0 => &[],
+                len => unsafe { std::slice::from_raw_parts(address as *const $cell, len as usize) },
+            };
+            let result = match c {
+                0 => &mut [],
+                len => unsafe {
+                    std::slice::from_raw_parts_mut(result as *mut $cell, len as usize)
+                },
+            };
+            let dims = [rows, depth, columns].map(|extent| extent as usize);
+            let proved = <$cell>::multiply(cells(left, a), cells(right, b), result, dims);
+            unsafe { out.write(proved.into()) };
+            0
+        }
+    )*};
+}
+
+products! {
+    nc_array_product_i64_v1: i64;
+    nc_array_product_f64_v1: f64;
+    nc_array_product_f32_v1: f32;
+}
+
 struct Value<'a, T: Cell> {
     cells: Cow<'a, [T]>,
     shape: Vec<usize>,

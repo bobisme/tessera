@@ -17,6 +17,9 @@ impl Lowering<'_> {
         for &slot in call.args {
             args.extend(self.values(slot));
         }
+        if let Some(row) = call.row {
+            args.extend(self.schema(builder, *block, row, &metadata)?);
+        }
         let success = builder.block(&call.results, metadata.clone())?;
         let term = Terminator::TryCall {
             callee: call.callee,

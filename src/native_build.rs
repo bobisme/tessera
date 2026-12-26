@@ -68,6 +68,7 @@ pub const MATCH_FEATURE: &str = crate::native_ssa::launcher::flat::MATCH_FEATURE
 pub const BOXED_FEATURE: &str = crate::native_ssa::launcher::flat::BOXED_FEATURE;
 pub const DEEP_FEATURE: &str = crate::native_ssa::launcher::flat::DEEP_FEATURE;
 pub const ELEMENTS_FEATURE: &str = crate::native_ssa::launcher::flat::ELEMENTS_FEATURE;
+pub const CELLS_FEATURE: &str = crate::native_ssa::launcher::flat::CELLS_FEATURE;
 pub const SCHEMA_FEATURE: &str = crate::native_ssa::launcher::flat::SCHEMA_FEATURE;
 pub const COMPOSITE_KEY_FEATURE: &str = crate::native_ssa::launcher::flat::COMPOSITE_KEY_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
@@ -147,6 +148,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     BOXED_FEATURE,
     DEEP_FEATURE,
     ELEMENTS_FEATURE,
+    CELLS_FEATURE,
     BYTE_ROWS_FEATURE,
     TIMESTAMP_FEATURE,
     DURATION_FEATURE,
@@ -504,6 +506,11 @@ fn build_entry(
                 launcher.uses_elements(),
                 ELEMENTS_FEATURE,
                 "calls of numeric array helpers",
+            ),
+            (
+                crate::native_ssa::rows::uses_cells(module),
+                CELLS_FEATURE,
+                "floats and matrix products in array helpers",
             ),
             (
                 crate::native_ssa::rows::uses_schema(module),

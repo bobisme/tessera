@@ -89,6 +89,12 @@ impl ArrayCall {
         (&self.plan, &self.linked)
     }
 
+    /// Whether a step multiplies matrices.
+    pub(crate) fn multiplies(&self) -> bool {
+        let mut steps = self.plan.steps.iter();
+        steps.any(|step| matches!(step.op, super::ArrayOp::Matmul(_)))
+    }
+
     /// The axis of an argument that gives an axis of the result its length: the
     /// first with its name, as in [`Self::kind`]. `path` leads to an array of
     /// the result.
