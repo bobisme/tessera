@@ -1,3 +1,8 @@
+// structured conflict at src/composite/fusion.rs
+// base blob: a925f301cd9974c1be205a48fe455837c1eaab5b
+// side epoch blob: 8dc60d4a4e610cf59a86b7b72a659e1e2c3e9efe
+// side large-ints blob: b380d8f64e09aedd42f2bcfb33b049d0fbeb544b
+
 use super::*;
 
 // Recognize consumers by typed edges. Every node, including unused bindings,
@@ -36,11 +41,17 @@ impl Program {
                 (Op::Length, Positive | Floats | Delta(_) | Square(_), _) => (Count, Some("s[0]".into())),
                 (Op::Binary(Binary::Div, b), Total | Scalar, _) if kinds[*b] == Count => {
                     let kind = if kinds[a] == Total { Mean } else { Scalar };
+<<<<<<< epoch (current)
                     (kind, Some(if self.graph.ty(a) == Ty::Int {
                         format!("ratio::quotient(v{a},s[0])")
                     } else {
                         format!("v{a}/(s[0] as f64)")
                     }))
+||||||| base
+                    (kind, Some(format!("(v{a} as f64)/(s[0] as f64)")))
+=======
+                    (kind, Some(format!("crate::ratio::quotient(v{a},s[0])")))
+>>>>>>> large-ints (workspace changes)
                 }
                 (Op::Binary(Binary::Sub, b), Floats, _) if kinds[*b] == Mean => (Delta(*b), None),
                 (Op::Binary(Binary::Mul, b), Delta(m), _) if a == *b => (Square(m), None),

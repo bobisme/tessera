@@ -1,3 +1,13 @@
+// structured conflict at src/composite/scalars.rs
+// base blob: 8b3f134305c3dff6dc2bd75c91a29952e112de1a
+// side epoch blob: 0b63d9f2b41ebd1628bc1b90d6d615193c79f9df
+// side large-ints blob: 381dcab68bdd393e3f7b89ff4a476d12f25cee73
+
+// structured conflict at src/composite/scalars.rs
+// base blob: ee987b6ba25cfe494b3cfc4cb7a4252c1f0b88a7
+// side epoch blob: 9ec79b63a49a417b07ac2eaff0e08c7e205e544f
+// side exact-float blob: 143013b1a4aaf298bf09485dbf435ce69311c736
+
 //! Type-check scalar slots lowered by the pipeline parser.
 #[cfg(feature = "native-ir-trial")]
 #[path = "../../performance/native-ir/src/scalars.rs"]
@@ -3072,6 +3082,14 @@ impl Plan {
                 }
                 // `floatItems` divides by one, which only converts whole numbers.
                 if let ScalarOp::Binary(Binary::Div, rhs) = *op
+                    && let Some(ScalarOp::Constant(Scalar::Int(1), _)) =
+                        rhs.checked_sub(1).map(|at| &previous[at].op)
+                    && matches!(slots[src].cell(), Kind::Real | Kind::F32)
+                {
+                    *op = ScalarOp::Ascribe(slots[src].to_string(), None);
+                }
+                // `floatItems` divides by one, which only converts whole numbers.
+                if let ScalarOp::Binary(Binary::Div, rhs) = *op
                     && let Some(ScalarOp::Constant(one, _)) =
                         rhs.checked_sub(1).map(|at| &previous[at].op)
                     && *one == Scalar::int(1)
@@ -6112,8 +6130,20 @@ Ok(started.elapsed().as_nanos() as u64)
         let site = sites.site("input", self.signature.clone(), None);
         writeln!(
             code,
+<<<<<<< epoch (current)
             "const INPUT_SITE: Site = {site};\nmod integer {{\n{}}}",
+||||||| base
+            "const INPUT_SITE: Site = {site};\nmod integer {{\n{}}}\nmod table_storage {{",
+=======
+<<<<<<< epoch (current)
+            "const INPUT_SITE: Site = {site};\nmod integer {{\n{}}}\nmod table_storage {{",
+>>>>>>> large-ints (workspace changes)
             include_str!("scalars/integer_word.rs")
+||||||| base
+            "const INPUT_SITE: Site = {site};\nmod table_storage {{"
+=======
+            "const INPUT_SITE: Site = {site};"
+>>>>>>> exact-float (workspace changes)
         )
         .unwrap();
         artifact.ratio();

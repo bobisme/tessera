@@ -1,3 +1,8 @@
+// structured conflict at src/composite/native.rs
+// base blob: bf8e52975a93665d20e365c6f3e54c5508e07729
+// side epoch blob: 5896a50203016633430509c76643f87e5ddb15d1
+// side large-ints blob: 9461e4074fea98ee26c51608f2931ff0c5e412dc
+
 //! Standalone composite backend. All identifiers in generated code are slot
 //! numbers. Output labels enter the program only as escaped string literals.
 use super::*;
@@ -291,12 +296,23 @@ impl Program {
             if real { format!("({val} as f64)") } else { val }
         };
         let (x, y) = (lane(a), lane(rhs));
+<<<<<<< epoch (current)
         let whole = |id| matches!(ty(id), Ty::Int | Ty::Vector);
         let term = if real && whole(a) && whole(rhs) {
             let cell = |id| if vector(ty(id)) { format!("v{id}[i]") } else { format!("v{id}") };
             let (x, y) = (cell(a), cell(rhs));
             format!("({y}!=0).then(||ratio::quotient({x},{y}))")
         } else if real {
+||||||| base
+        let term = if real {
+=======
+        let whole = |id| matches!(ty(id), Ty::Int | Ty::Vector);
+        let term = if real && whole(a) && whole(rhs) {
+            let cell = |id| if vector(ty(id)) { format!("v{id}[i]") } else { format!("v{id}") };
+            let (x, y) = (cell(a), cell(rhs));
+            format!("({y}!=0).then(||crate::ratio::quotient({x},{y}))")
+        } else if real {
+>>>>>>> large-ints (workspace changes)
             let sign = match op {
                 Binary::Add => '+',
                 Binary::Sub => '-',

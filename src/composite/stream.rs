@@ -1,3 +1,8 @@
+// structured conflict at src/composite/stream.rs
+// base blob: 62d3fcdfe6edab2483165bd1d61ff9de84c75466
+// side epoch blob: d638b204641eed4fd48f58d4727d68756b0ff932
+// side large-ints blob: 69bd733d278252e8e31c4ec32c5cdd1b417a40fb
+
 //! Extract a bounded integer stream. Validate the original and selected
 //! arithmetic envelopes, including discarded elements, before accepting it.
 use super::*;
@@ -319,12 +324,24 @@ impl Program {
                 (Op::Binary(Binary::Div, b), _)
                     if scalar.contains(b) && scalar.contains(&node.source) =>
                 {
+<<<<<<< epoch (current)
                     let a = node.source;
                     Some(if [a, *b].iter().all(|&id| self.graph.ty(id) == Ty::Int) {
                         format!("{{if v{b}==0{{return None}}ratio::quotient(v{a},v{b})}}")
                     } else {
                         format!("{{let z=v{a} as f64/v{b} as f64;z.is_finite().then_some(z)?}}")
                     })
+||||||| base
+                    Some(format!(
+                        "{{let z=v{} as f64/v{b} as f64;z.is_finite().then_some(z)?}}",
+                        node.source
+                    ))
+=======
+                    Some(format!(
+                        "{{if v{b}==0{{return None}}crate::ratio::quotient(v{},v{b})}}",
+                        node.source
+                    ))
+>>>>>>> large-ints (workspace changes)
                 }
                 _ => return None,
             };

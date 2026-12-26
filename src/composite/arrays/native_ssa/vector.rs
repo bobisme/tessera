@@ -1,3 +1,8 @@
+// structured conflict at src/composite/arrays/native_ssa/vector.rs
+// base blob: 0a8b4cbd60950c840fb22e36a9517dae33244901
+// side epoch blob: 5b2763c36ec0e793e00b5711c9f1d336ff61bdad
+// side large-ints blob: eaf7c12985040732ca8fc19dad69ac2281fe5dc1
+
 //! Lower integer-vector operations to `Layout` stages. One launcher action
 //! runs them all; the metadata gives each result's shape and cell kind.
 use super::gradient::LayoutStage;
@@ -90,10 +95,15 @@ impl<'a> NativeArray<'a> {
             }
             Op::Sign => (Vector::Sign, same),
             Op::Reverse => (Vector::Reverse, same),
+<<<<<<< epoch (current)
             Op::ToF64 => (
                 Vector::ToF64,
                 if ranks[source] == 0 { vec![] } else { same },
             ),
+||||||| base
+=======
+            Op::ToF64 => (Vector::ToF64, if ranks[source] == 0 { vec![] } else { same }),
+>>>>>>> large-ints (workspace changes)
             Op::Product => {
                 plain(self.beyond_says(index, "product overflow (i64)"));
                 (Vector::Product, vec![])

@@ -630,6 +630,19 @@
   ]
  },
  {
+  "name": "floatItems",
+  "glyphs": [],
+  "signature": "Vec T n → Vec U n; Seq T → Seq U",
+  "laws": [
+   "Private std.stats primitive: an Int item becomes the nearest F64, and an F32 or F64 stays as it is."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
   "name": "encodeUtf8",
   "glyphs": [],
   "signature": "String → Bytes",

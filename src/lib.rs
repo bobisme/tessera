@@ -1,3 +1,8 @@
+// structured conflict at src/lib.rs
+// base blob: 672bb2b39098b8b30350d6e464c729f044ec0121
+// side epoch blob: c9aa5fba062d0580a7d3239ea8a0ec1b0e3a2c25
+// side large-ints blob: 0a77e96a55e23c6cbe5ed0699fe678095a97c4a1
+
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -943,8 +948,13 @@ impl Node {
             Op::Sum => "sum",
             Op::Length => "length",
             Op::Reverse => "reverse",
+<<<<<<< epoch (current)
             Op::ToF64 if self.ty == Ty::Reals => return format!("map(toF64, %{src})"),
             Op::ToF64 => return format!("toF64(%{src})"),
+||||||| base
+=======
+            Op::ToF64 => "toF64",
+>>>>>>> large-ints (workspace changes)
             Op::Positive => "positive",
             Op::Sort => "sort",
         };

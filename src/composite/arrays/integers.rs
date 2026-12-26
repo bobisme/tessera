@@ -1,3 +1,8 @@
+// structured conflict at src/composite/arrays/integers.rs
+// base blob: 7036fda72cad325efa1184b9eb607fb871d7b6f7
+// side epoch blob: 317c169da2f35977e4197a3c06c4c3d99251ddbd
+// side large-ints blob: e5d534245129e88188bd116da3a4cc05968de6e4
+
 //! Int arithmetic inside an F64 or F32 array program.
 //!
 //! Every slot of such a plan holds floats, but literals and `length` are Int,
@@ -133,13 +138,27 @@ impl Ints {
                 Some(length.map_or_else(|_| self.exact(false, LENGTHS, (0, LONGEST)), constant))
             }
             ArrayOp::Sum => a,
+<<<<<<< epoch (current)
             ArrayOp::Unary("sign") => a.map(|a| {
                 let range = (a.range.0.signum(), a.range.1.signum());
                 self.exact(a.constant, a.samples.map(|(int, _)| int.signum()), range)
             }),
+||||||| base
+            ArrayOp::Unary("sign") => {
+                a.map(|a| self.exact(a.constant, a.samples.map(|(int, _)| int.signum())))
+            }
+=======
+            ArrayOp::Unary("sign") => {
+                a.map(|a| {
+                    let range = (a.range.0.signum(), a.range.1.signum());
+                    self.exact(a.constant, a.samples.map(|(int, _)| int.signum()), range)
+                })
+            }
+>>>>>>> large-ints (workspace changes)
             ArrayOp::Unary("abs") => {
                 let a = a?;
                 let samples = a.samples.map(|(int, float)| (int.abs(), float.abs()));
+<<<<<<< epoch (current)
                 let (low, high) = a.range;
                 let least = if low <= 0 && 0 <= high {
                     0
@@ -148,6 +167,14 @@ impl Ints {
                 };
                 let range = (least, low.abs().max(high.abs()));
                 Some(self.checked(a.constant, samples, range, line))
+||||||| base
+                Some(self.checked(a.constant, samples, line))
+=======
+                let (low, high) = a.range;
+                let least = if low <= 0 && 0 <= high { 0 } else { low.abs().min(high.abs()) };
+                let range = (least, low.abs().max(high.abs()));
+                Some(self.checked(a.constant, samples, range, line))
+>>>>>>> large-ints (workspace changes)
             }
             ArrayOp::Binary(op @ ("+" | "-" | "*"), b) => {
                 let (a, b) = (a?, self.slots[*b]?);

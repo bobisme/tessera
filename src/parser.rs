@@ -1620,6 +1620,33 @@ impl<'a> Parser<'a> {
     }
 
     /// Mark an error about a construct that only the scalar evaluator has.
+    /// `toF64(n)` and `map(toF64, xs)` in a program on one integer vector,
+    /// which has no other functions of a number.
+    fn to_f64(&mut self, name: &str, start: usize) -> Result<Option<Operand>, String> {
+        let word = |at: usize| self.tokens.get(at).map_or("", |&(word, _)| word);
+        let at = self.pos;
+        let each = match name {
+            "toF64" if word(at) == "(" => false,
+            "map" if [word(at), word(at + 1), word(at + 2)] == ["(", "toF64", ","] => true,
+            _ => return Ok(None),
+        };
+        if self.arrays.is_some() || self.scalars.is_some() {
+            return Ok(None);
+        }
+        let line = self.token_span(start).line;
+        self.pos += if each { 3 } else { 1 };
+        let value = self.pipeline()?;
+        self.expect(")")?;
+        let ty = self.graph.ty(value.slot(line)?);
+        if matches!(ty, crate::Ty::Vector | crate::Ty::Counts) != each {
+            // The scalar evaluator says what is wrong, if it can run at all.
+            let fix = if each { "toF64 needs no map for one number" } else { "write map(toF64, xs) for a list" };
+            return Err(self.missing(format!("line {line}: {fix}")));
+        }
+        let site = self.observed_span(start, self.token_span(start));
+        self.push_at(value, Op::ToF64, site).map(Some)
+    }
+
     fn missing(&self, message: String) -> String {
         self.lacks_construct.set(self.scalars.is_none());
         message
