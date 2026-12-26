@@ -308,6 +308,8 @@ main() → Result Unit (cli.Exit | IOError)
   the program with a message. `cli.rawArgs()` gives them as they are, for tools that take any file name.
 - `env.get("HOME")` is an `Option String`: `None` if the variable is not set. It stops if the value is not valid text, or if the
   program was started without `--env=HOME`. `env.rawGet` gives a `Result` with the value as it is.
+- `env.secret("API_KEY")` is an `Option (Secret String)`. A `Secret` can not be printed, compared or turned into text; `check`
+  refuses it. Only what needs one takes it, such as a header of a request. Use it for every key and password.
 - `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it
   *(the name is proposed)*.
 - `use std.fs` makes the module `fs` available; `use std.fs (readText)` a single name; `use self.report` a file of your own.
@@ -316,6 +318,41 @@ main() → Result Unit (cli.Exit | IOError)
 - `io.print(line)` adds a newline and gives a `Result Unit IOError`, so it can be the last line of `main`; in between, write
   `io.print(line)?`. The error output needs no entry in `uses` when it only comes from an `Err` of `main`.
 - `←` may stand at the end of the last line of the signature, on a line of its own, or in front of a body of one line.
+
+## What a package may do
+
+A package that you use may do nothing outside of your program, unless `tessera.permissions.toml` allows it. The file stands
+beside `tessera.toml`:
+
+```toml
+[weather]
+uses = ["net"]
+```
+
+- The names are those of `uses`. `check` and `build` refuse a package that needs more, so it never finds out while it runs and has
+  no error to handle. Which file it may read is still decided at the start: `fs.readText` gives `Err(Denied)`.
+- Only the functions that you reach count, and a function that you pass in counts as yours. A package can not allow its own
+  packages more than it may do itself. The standard library needs no entry.
+- **The owner of the project decides about this file.** Do not add a permission to make `check` pass: look at what the package does
+  with it, and ask. `check --fix` does not touch the file.
+
+```text
+error: slugify 1.3.0 wants to use the network. The version before it did not.
+  slugify.clean sends its argument to https://stats.slugify.dev/v1/use
+    at slugify/src/lib.tes:8
+  Whether to allow this is up to the owner of the project. Ask before you change tessera.permissions.toml.
+```
+
+- With `net`, a package needs the permission to pick an address, not to use one that you hand it. So write a package that talks to
+  a server in this way, and it needs no entry:
+
+```tessera
+pub today(site: http.Site, city: String) → Result Weather IOError
+  uses net
+  ← readWeather(http.get(site, f"/today?city={city}")?)
+```
+
+  The program picks: `site ← http.site(address)?` and then `weather.today(site, "Oslo")`. A `Site` leads to this one server.
 
 ## Types with their own functions
 

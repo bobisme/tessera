@@ -101,6 +101,7 @@ Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 | `check` passes a loop that never shrinks | refused | `bn-3d9rp` | hand |
 | `check` passes a call that is certain to break a `requires` | refused | `bn-39wcx` | hand |
 | An `Int` past 64 bits stops the program | any size; native builds follow, and stop with a clear error until then | `bn-23hbc`, `bn-1rkna` | - |
+| A package may do what the whole program may do | nothing, unless `tessera.permissions.toml` allows it; after `uses` | `bn-x8x8z` | hand |
 | An imported name that is also built in is refused | the imported one counts, so that new built-in names break nothing | `bn-1nd9d` | - |
 
 Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step, 9223372036854775807, x)` becomes a
@@ -130,6 +131,9 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | `U32`, `U64` | `bn-3jfeo` |
 | `task.attempt` around work that stands alone, when a real server needs it | `bn-1q183` |
 | Proofs that loops end; hints about weak specs | `bn-3d9rp`, `bn-1wzmq` |
+| `http.site`: a package needs no permission for a server that it is handed | `bn-4ihhe` |
+| `env.secret`, and a `Secret` in native programs | `bn-1pk81` |
+| `tessera run` stops with a message before the memory of the machine is used up; no fixed limit | `bn-3k7ym` |
 
 Until `split(line, ",")` is found by type, programs write `String.split(line, ",")` and `Option.map(x, f)`. The names for arrays that
 need no import today, such as `map`, `filter`, `fold`, `length`, `sum` and `sort`, keep their short form from the start.
@@ -140,4 +144,5 @@ Ten programs, 1,900 lines, written from this description alone by authors who ha
 `~/.cache/tessera-ready/next` and `bn-gd5v2`. An independent review of the first six found no line that broke the page, 30 places where
 the page was silent, and one hole, which rules on types close. None of it has been compiled. Nobody has tried what came after the
 second round: contracts without `spec`, named results, patterns in operators and parameters, groups, `[..before, last]`, `filterMap`,
-`okOr` for a `Result`, plain records in a type's own functions, `Result Config _`, `debug`.
+`okOr` for a `Result`, plain records in a type's own functions, `Result Config _`, `debug`, `http.site`, `env.secret`. The refusal of a package was tried
+with twelve agents and a stand-in for `check` (`bn-x8x8z`).
