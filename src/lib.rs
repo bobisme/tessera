@@ -15,6 +15,8 @@ mod task;
 pub mod vector_input;
 pub use check::{ComparisonFailure, FailureSearch};
 pub mod composite;
+#[doc(hidden)]
+pub mod wide_trial;
 mod contract;
 pub(crate) mod contract_rules;
 pub mod crypto;
@@ -382,6 +384,10 @@ impl Op {
             (Self::Reverse, Value::Vector(xs)) => Value::Vector(xs.iter().rev().copied().collect()),
             (Self::Positive, Value::Vector(xs)) => {
                 Value::Vector(xs.iter().copied().filter(|x| *x > 0).collect())
+            }
+            (Self::ToF64, Value::Int(x)) => Value::Real(*x as f64),
+            (Self::ToF64, Value::Vector(xs)) => {
+                Value::Reals(xs.iter().map(|&x| x as f64).collect())
             }
             (Self::ToF64, Value::Int(x)) => Value::Real(*x as f64),
             (Self::ToF64, Value::Vector(xs)) => {

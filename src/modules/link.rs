@@ -647,6 +647,11 @@ impl Linked {
         Ok(graph)
     }
 
+    #[doc(hidden)]
+    pub fn trial_program(&self) -> Result<crate::composite::Program, String> {
+        self.program_with_origins().map_err(|e| e.message)
+    }
+
     /// The program of an entry without host calls or with only row origins.
     pub(crate) fn program_with_origins(
         &self,

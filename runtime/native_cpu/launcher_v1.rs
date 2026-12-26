@@ -382,13 +382,64 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
     Ok(())
 }
 
+/// The input of a program, for its second run. A real version keeps the text
+/// where it is; this copy is what the prototype pays more.
+static INPUT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 fn read_input(path: &str) -> Result<String, Failure<'static>> {
-    if path == "-" {
+    let raw = if path == "-" {
         io::read_to_string(io::stdin().lock())
     } else {
         fs::read_to_string(path)
     }
-    .map_err(|error| Failure::diagnostic(format!("input {path}: {error}")))
+    .map_err(|error| Failure::diagnostic(format!("input {path}: {error}")))?;
+    let _ = INPUT.set(raw.clone());
+    Ok(raw)
+}
+
+/// Prototype for bn-ox7c5, never to merge: after the limit error, run the
+/// program again with the evaluator at the end of this file. Returns if there
+/// is none.
+#[cold]
+fn wide_run(rejection: &Rejection<'_>, json: bool) {
+    use std::os::{fd::{AsRawFd, FromRawFd}, unix::process::CommandExt};
+    let message = match rejection {
+        Rejection::Runtime(failure) => failure.message.as_str(),
+        Rejection::Static { message, .. } => message,
+        Rejection::Formatted { message, .. } => message.as_str(),
+    };
+    let Some(raw) = INPUT.get().filter(|_| message.contains("more than 64 bits, the limit of native")) else {
+        return;
+    };
+    unsafe extern "C" {
+        fn memfd_create(name: *const c_char, flags: u32) -> c_int;
+    }
+    let attempt = || -> Option<std::convert::Infallible> {
+        let data = fs::read("/proc/self/exe").ok()?;
+        let head = data.strip_suffix(b"TESSWIDE")?;
+        let (head, text) = head.split_last_chunk::<8>()?;
+        let (head, code) = head.split_last_chunk::<8>()?;
+        let (head, source) = head.split_at_checked(head.len() - u64::from_le_bytes(*text) as usize)?;
+        let (_, code) = head.split_at_checked(head.len() - u64::from_le_bytes(*code) as usize)?;
+        let file = |bytes: &[u8]| {
+            use std::io::Seek;
+            // SAFETY: the name is a C string and the descriptor is new.
+            let mut file = unsafe { fs::File::from_raw_fd(memfd_create(c"wide".as_ptr(), 0)) };
+            file.write_all(bytes).ok()?;
+            file.rewind().ok()?;
+            Some(file)
+        };
+        let (code, source, input) = (file(code)?, file(source)?, file(raw.as_bytes())?);
+        let path = |file: &fs::File| format!("/proc/self/fd/{}", file.as_raw_fd());
+        let mut command = std::process::Command::new(path(&code));
+        command.arg(path(&source)).stdin(input);
+        if json {
+            command.arg("--json");
+        }
+        let _ = command.exec();
+        None
+    };
+    attempt();
 }
 
 /// Whether a word is a whole number, however large.
@@ -829,6 +880,9 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int 
     let outcome = options(&args, &mut parsed).map_err(Rejection::from);
     let json = parsed.json;
     let result = outcome.and_then(|()| run(parsed));
+    if let Err(rejection) = &result {
+        wide_run(rejection, json);
+    }
     let message = match result {
         Ok(output) => match io::stdout().lock().write_all(output.as_bytes()) {
             Ok(()) => return 0,

@@ -3085,6 +3085,15 @@ impl Plan {
                 {
                     *op = ScalarOp::Ascribe(slots[src].to_string(), None);
                 }
+                // `floatItems` divides by one, which only converts whole numbers.
+                if let ScalarOp::Binary(Binary::Div, rhs) = *op
+                    && let Some(ScalarOp::Constant(one, _)) =
+                        rhs.checked_sub(1).map(|at| &previous[at].op)
+                    && *one == Scalar::int(1)
+                    && matches!(slots[src].cell(), Kind::Real | Kind::F32)
+                {
+                    *op = ScalarOp::Ascribe(slots[src].to_string(), None);
+                }
                 let pair = match op {
                     ScalarOp::Binary(op, rhs)
                         if !matches!(op, Binary::Quotient | Binary::QuotientResult) =>
@@ -6544,5 +6553,39 @@ let argument_failure = |error: json::ArgumentError| {
             |id| format!("{{v{id}}}"),
         );
         writeln!(code, "let output = format!({fields:?});").unwrap();
+    }
+}
+
+impl Plan {
+    /// Measurement for bn-ox7c5: steps, types, places and results.
+    pub(crate) fn wide_encode(&self) -> (Vec<u8>, usize) {
+        let mut out = crate::wide_trial::Compact::default();
+        let count = self.wide_into(&mut out);
+        (out.finish(), count)
+    }
+
+    fn wide_into(&self, out: &mut crate::wide_trial::Compact) -> usize {
+        out.debug(&self.inputs, 0);
+        out.debug(&self.outputs, 0);
+        out.debug(&self.result_layout, 0);
+        // Kinds repeat, so compare them by address-independent text once.
+        for kind in &self.slots {
+            out.once(kind);
+        }
+        for (i, step) in self.steps.iter().enumerate() {
+            out.number((i + 1 - step.src.min(i + 1)) as u64);
+            out.debug(&step.op, i as u64 + 1);
+            for span in [&step.origin, &step.call] {
+                match span {
+                    Some(span) => out.once(span),
+                    None => out.number(0),
+                }
+            }
+        }
+        let mut count = self.steps.len();
+        for function in &self.recursive {
+            count += function.plan().wide_into(out);
+        }
+        count
     }
 }
