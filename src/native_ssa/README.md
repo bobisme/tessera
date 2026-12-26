@@ -794,8 +794,10 @@ as stock Rust, up to a constant factor:
 - `∑i,j` normally takes linear time, also when it fails, if the least and greatest
   value show that no operation of a term overflows. Power sums give the result
   if no partial sum can overflow, and otherwise the sum of each row. Only a row
-  whose partial sums may overflow is added pair by pair. If there are many such
-  rows, or a term may overflow, it can still go over all pairs.
+  whose partial sums may overflow is added pair by pair. The least and greatest
+  partial sums of each power bound them, so large terms that cancel in each row
+  are no problem. If there are many such rows, or a term may overflow, it can
+  still go over all pairs.
 - `frequencies` indexes a table directly when the keys span fewer integers
   than it has buckets, and hashes with linear probing otherwise. It changes
   the multiplier and restarts if probing exceeds a budget linear in the input.

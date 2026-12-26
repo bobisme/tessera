@@ -22,14 +22,13 @@ fn read(owner: [u64; 2]) -> Vec<u8> {
     bytes.collect()
 }
 
-/// Copy and release a text, which is one exact allocation.
-fn take_text(owner: [u64; 2]) -> Vec<u8> {
-    let text = read(owner);
-    if owner[1] != 0 {
-        let [address, len] = owner.map(|word| word as usize);
-        drop(unsafe { Vec::from_raw_parts(address as *mut u8, len, len) });
-    }
-    text
+/// Copy and release a text or bytes, which have the same layout
+/// (`bytes_layout.rs`).
+fn take(owner: [u64; 2]) -> Vec<u8> {
+    let bytes = read(owner);
+    let null = std::ptr::null_mut();
+    unsafe { bytes_v1::nc_bytes_release_v1(owner.as_ptr(), null, null) };
+    bytes
 }
 
 /// The packaged decoder's result as the interpreter's value. Its owners are
@@ -41,11 +40,8 @@ fn native(chunk: &[u8], carry: &[u8]) -> Scalar {
     unsafe { bytes_v1::nc_bytes_decode_chunk_v1(args.as_ptr().cast(), out.as_mut_ptr(), null) };
     let [tag, text, text_len, pending, pending_len, offset, refused] = out;
     assert_eq!(refused, 0);
-    let text = take_text([text, text_len]);
-    let owner = [pending, pending_len];
-    let pending = read(owner);
-    // Bytes have the layout of `bytes_layout.rs`.
-    unsafe { bytes_v1::nc_bytes_release_v1(owner.as_ptr(), null, null) };
+    let text = take([text, text_len]);
+    let pending = take([pending, pending_len]);
     if tag == 1 {
         assert!(text.is_empty() && pending.is_empty());
         return Scalar::Result(Err(Scalar::int(offset as i64).into()));
@@ -78,7 +74,7 @@ fn replacement_matches_the_interpreter_for_every_short_input() {
         let null = std::ptr::null_mut();
         unsafe { bytes_v1::nc_bytes_decode_lossy_v1(args.as_ptr(), out.as_mut_ptr(), null) };
         assert_eq!(out[2], 0);
-        let actual = String::from_utf8(take_text([out[0], out[1]])).unwrap();
+        let actual = String::from_utf8(take([out[0], out[1]])).unwrap();
         let input = Scalar::Bytes(bytes.as_slice().into());
         let op = TextOp::DecodeLossy;
         let expected = op.apply(&input, std::iter::empty(), &Kind::String).unwrap();

@@ -42,28 +42,28 @@ impl Reduction {
         let (least, most) = self.interval(lo, hi)?;
         let n = xs.len() as i128;
 
-        // The sums of each power, and of its absolute value.
+        // The sums of each power, and the least and greatest partial sums.
         let terms = &field.pointwise;
         let powers = terms.keys().map(|&(_, j)| j).max().unwrap_or(0);
         let largest = i128::try_from(magnitude(xs)).ok()?;
         largest.checked_pow(powers as u32)?.checked_mul(n)?;
-        let mut sums = vec![0i128; powers + 1];
-        let mut sizes = sums.clone();
+        let mut sums = vec![[0i128; 3]; powers + 1];
         for &x in xs {
             let mut power = 1;
-            for (sum, size) in sums.iter_mut().zip(&mut sizes) {
+            for [sum, low, high] in &mut sums {
                 *sum += power;
-                *size += power.abs();
+                *low = (*low).min(*sum);
+                *high = (*high).max(*sum);
                 power = power.saturating_mul(x.into());
             }
         }
         let degree = terms.keys().map(|&(i, _)| i).max().unwrap_or(0);
         let mut exact = vec![0i128; degree + 1];
-        let mut bound = exact.clone();
+        let mut columns = vec![vec![0i128; degree + 1]; powers + 1];
         for (&(i, j), &c) in terms {
             let c = i128::from(c);
-            exact[i] = exact[i].checked_add(c.checked_mul(sums[j])?)?;
-            bound[i] = bound[i].checked_add(c.abs().checked_mul(sizes[j])?)?;
+            exact[i] = exact[i].checked_add(c.checked_mul(sums[j][0])?)?;
+            columns[j][i] = c;
         }
 
         let fits = |sum: i128| i64::try_from(sum).is_ok();
@@ -76,10 +76,17 @@ impl Reduction {
             let safe = if least >= 0 || most <= 0 {
                 fits(after)
             } else {
-                // Those of others are no further away than all their sizes.
-                let size = at(&bound, i128::from(x).abs())?;
-                let low = i128::from(least.min(0)).checked_mul(n)?.max(-size);
-                let high = i128::from(most.max(0)).checked_mul(n)?.min(size);
+                // Those of others are partial sums of powers, each times what
+                // `x` makes of that power.
+                let (mut low, mut high) = (0i128, 0i128);
+                for (column, &[_, least, most]) in columns.iter().zip(&sums) {
+                    let factor = at(column, x.into())?;
+                    let ends = [factor.checked_mul(least)?, factor.checked_mul(most)?];
+                    low = low.checked_add(ends[0].min(ends[1]))?;
+                    high = high.checked_add(ends[0].max(ends[1]))?;
+                }
+                let low = low.max(i128::from(least.min(0)).checked_mul(n)?);
+                let high = high.min(i128::from(most.max(0)).checked_mul(n)?);
                 fits(before + low) && fits(before + high)
             };
             sum = if safe {
@@ -177,6 +184,19 @@ mod tests {
         let row = error.split_once("(i=").unwrap().1.split(',').next();
         let row: i64 = row.unwrap().parse().unwrap();
         assert!(row > n / 2, "{error}");
+        assert_eq!(super::super::PAIR_ROWS.get(), 1);
+
+        // Large terms that cancel each other in all rows but the last three.
+        let burst: Vec<i64> = (0..2003)
+            .map(|i| match i {
+                2000.. => 3_000_000_000,
+                _ => 1_000_000_000 * (1 - 2 * (i % 2)),
+            })
+            .collect();
+        let program = Program::parse("f(x) ← ∑i,j (x[i] × x[j])").unwrap();
+        super::super::PAIR_ROWS.set(0);
+        let error = program.run(&burst).unwrap_err();
+        assert!(error.contains("(i=2000, "), "{error}");
         assert_eq!(super::super::PAIR_ROWS.get(), 1);
     }
 }

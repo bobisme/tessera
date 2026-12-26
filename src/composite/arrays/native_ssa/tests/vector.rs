@@ -234,18 +234,29 @@ fn sums_over_pairs_take_linear_work() {
         let mut single = vec![0; n as usize];
         single[n as usize / 2] = 3_000_000_000;
         // A sum near the limit, one that fails in a late row, values far from
-        // 0, one large value, and terms of both signs.
+        // 0, one large value, terms of both signs, and large ones that cancel
+        // each other, in each row (bn-1fj42).
+        let cancel = |i: i64| (3_000_000_000 - i) * if i % 2 == 0 { 1 } else { -1 };
+        // The same until one of the last three rows overflows.
+        let burst = |i: i64| match i {
+            _ if i >= n - 4 => 3_000_000_000,
+            _ => 1_000_000_000 * (1 - 2 * (i % 2)),
+        };
         let inputs = [
             ("near", square, spread(n, 6_000_000_000 / n)),
             ("late", square, spread(n, 7_600_000_000 / n)),
             ("far", square, far.collect()),
             ("single", "x[i] × x[j]", single),
             ("signs", "x[i] - x[j]", spread(n, i64::MAX / n / 8)),
+            ("cancel", "x[i] × x[j]", (0..n).map(cancel).collect()),
+            ("burst", "x[i] × x[j]", (0..n - 1).map(burst).collect()),
         ];
         for (name, body, x) in inputs {
             let expected = reference(body, &x);
             match expected {
-                Err([_, i, _]) if name == "late" => assert!(i as i64 > n / 2, "{n}: {i}"),
+                Err([_, i, _]) if ["late", "burst"].contains(&name) => {
+                    assert!(i as i64 > n / 2, "{n}: {i}");
+                }
                 _ => assert!(expected.is_ok(), "{name} {n}: {expected:?}"),
             }
             let found = sum_over_pairs(body, &x, 250 * n as usize + 2_000);

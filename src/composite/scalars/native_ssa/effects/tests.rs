@@ -1177,7 +1177,8 @@ fn helpers_and_transports_agree_on_results() {
             state: (&raw mut transport).cast(),
             dispatch: record,
         };
-        let args = [(&raw const context) as u64, 0, 0, 0, 0, 0, 0, 0];
+        // The context, and as many words as the longest signature here.
+        let args = [(&raw const context) as u64, 0, 0, 0, 0, 0, 0, 0, 0];
         unsafe { shim(args.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()) };
         let (name, signature, _) = helper.spec();
         let value = shims::wire::returns_value(transport);

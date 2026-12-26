@@ -165,14 +165,15 @@ fn runtime_tables_match_production_order_duplicates_and_json() {
                     )
                 };
                 assert_eq!(out[2], 0);
-                let sorted = unsafe {
-                    Vec::from_raw_parts(out[0] as *mut u8, out[1] as usize, out[1] as usize)
-                };
+                let sorted =
+                    unsafe { std::slice::from_raw_parts(out[0] as *const u8, out[1] as usize) };
                 assert_eq!(
-                    String::from_utf8(sorted).unwrap(),
+                    std::str::from_utf8(sorted).unwrap(),
                     sorted_json(&expected).to_string(),
                     "case {case}"
                 );
+                let null = std::ptr::null_mut();
+                unsafe { utf8_v1::nc_utf8_release_v1(out.as_ptr(), null, null) };
             }
         }
     }

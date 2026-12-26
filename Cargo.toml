@@ -2,6 +2,9 @@
 name = "tessera"
 version = "0.1.0"
 edition = "2024"
+# 1.97.0 compiles a comparison in the packaged runtime wrongly, and then maps
+# keep equal keys apart (rust-lang/rust#159035).
+rust-version = "1.97.1"
 publish = false
 
 [features]
