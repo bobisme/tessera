@@ -765,7 +765,7 @@ pub fn tessera_no_backtrace_v1(
     _: &(),
     f: &mut std::fmt::Formatter<'_>,
 ) -> std::fmt::Result {
-    f.write_str("native Tessera programs print no backtrace")
+    f.write_str("native Tessera programs print no backtrace\n")
 }
 
 /// The SysV C runtime supplies `argc` and `argv`. Rust/Cargo are not needed

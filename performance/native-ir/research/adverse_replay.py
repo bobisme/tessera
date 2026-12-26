@@ -101,12 +101,15 @@ def check_private(fn, row, reason, lane, expected):
 
 def run(root):
     release = Path("target/release").resolve()
-    cli = release / "tessera"
-    runtime = root / "runtime"
-    runtime.mkdir()
-    spec = root / "requirement.json"
-    spec.write_bytes(sp.check_output([release / "examples/native-runtime-distribution",
-                                     runtime, "runtime/native_cpu/package_core_v1.c"]))
+    cli = Path(os.environ.get("TESSERA", release / "tessera"))
+    if package := os.environ.get("PACKAGE"):
+        runtime, spec = Path(package) / "runtime", Path(package) / "requirement.json"
+    else:
+        runtime = root / "runtime"
+        runtime.mkdir()
+        spec = root / "requirement.json"
+        spec.write_bytes(sp.check_output([release / "examples/native-runtime-distribution",
+                                         runtime, "runtime/native_cpu/package_core_v1.c"]))
     wrapper = root / "cc"
     wrapper.write_text('#!/bin/sh\nset -e\nfor x do case "$x" in */kernel.o) cp "$x" "$COPY_OBJECT";; esac\ndone\nexec /usr/bin/cc "$@"\n')
     wrapper.chmod(0o755)
@@ -116,7 +119,8 @@ def run(root):
         kernels = {}
         for mode in ("rust", "cranelift", "llvm"):
             dst = root / f"{program}-{mode}"
-            flags = [] if mode == "rust" else ["--runtime-dir", runtime, "--runtime-requirement", spec]
+            # Only the system linker calls the wrapper, which keeps the kernel.
+            flags = [] if mode == "rust" else ["--linker", "system", "--runtime-dir", runtime, "--runtime-requirement", spec]
             obj = dst.with_suffix(".o")
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", COPY_OBJECT=str(obj))
             sp.run([cli, "build", source, "--backend", mode, "-o", dst, *flags],

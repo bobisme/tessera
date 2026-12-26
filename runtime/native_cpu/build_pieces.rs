@@ -620,6 +620,14 @@ impl<'a> Launcher<'a> {
         }
         for (from, references) in self.references.iter().enumerate() {
             for &to in references {
+                // A build without --symbols leaves out every table.
+                if unwinding(self.names[to]) {
+                    return Err(format!(
+                        "{} refers to the unwinding table {}, which programs leave out",
+                        name(from),
+                        name(to)
+                    ));
+                }
                 if owners[from] & !owners[to] != 0 {
                     return Err(format!(
                         "{} refers to {}, which some of its programs leave out",
@@ -913,7 +921,7 @@ pub(crate) mod tests {
 
     /// Take each owner of a few sections away: the rule notices all of them.
     pub(crate) fn wrong_owners_are_noticed(data: &[u8]) {
-        let launcher = Launcher::parse(data).unwrap();
+        let mut launcher = Launcher::parse(data).unwrap();
         let good = launcher.owners().unwrap();
         launcher.check(&good).unwrap();
         let mut tried = 0;
@@ -929,5 +937,10 @@ pub(crate) mod tests {
             }
         }
         assert!(tried > 100, "{tried}");
+        // Nothing may need an unwinding table, whoever has it.
+        let table = launcher.names.iter().position(|name| unwinding(name));
+        launcher.references[launcher.defined["main"]].push(table.unwrap());
+        let error = launcher.check(&vec![EVERYBODY; good.len()]).unwrap_err();
+        assert!(error.contains("refers to the unwinding table"), "{error}");
     }
 }

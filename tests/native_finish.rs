@@ -619,7 +619,7 @@ fn a_panic_prints_its_message() {
                 assert!(error.contains("panicked at here:7:1"), "{label}");
                 assert!(error.contains("on a `None` value"), "{label}");
                 assert_eq!(
-                    error.contains("native Tessera programs print no backtrace"),
+                    error.ends_with("\nnative Tessera programs print no backtrace\n"),
                     matches!(backtrace, Some("1" | "full")),
                     "{label}"
                 );
@@ -739,6 +739,13 @@ main(n) : Int → Int ←
                 for names in [&all, &few] {
                     address(names, "main");
                     address(names, "tessera_fn_0");
+                }
+                // Its first entry is empty: index 0 means no symbol.
+                for data in [&named, &plain] {
+                    use object::{Object, ObjectSection};
+                    let file = object::File::parse(&data[..]).unwrap();
+                    let table = file.section_by_name(".symtab").unwrap();
+                    assert_eq!(table.data().unwrap()[..24], [0; 24], "{label}");
                 }
                 let (tables, left) = (unwinding(&named), unwinding(&plain));
                 assert!(tables > 20_000, "{label}: {tables}");
