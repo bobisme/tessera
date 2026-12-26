@@ -96,7 +96,7 @@ tessera bench --save before      # snapshot baseline
 tessera bench --against before   # compare after an edit
 ```
 
-Benchmarks compile to native code and report comparisons with confidence intervals. See [Benchmark a function](/docs/reference/guide/run-native-tests/#benchmark-a-function).
+Benchmarks use the same backend as `tessera build` and report comparisons with confidence intervals. Only `--backend rust` needs `rustc`. See [Benchmark a function](/docs/reference/guide/run-native-tests/#benchmark-a-function).
 
 ## Additional flags
 

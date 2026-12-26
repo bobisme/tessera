@@ -176,6 +176,8 @@ pub const RUNTIME_FEATURES: &[&str] = &[
 ];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
+mod bench;
+pub use bench::{Bench, BenchRefused};
 mod contained;
 pub mod refusal;
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
@@ -310,19 +312,20 @@ pub fn build_effects(
     build_entry(linked, options, Mode::Provider)
 }
 
-#[derive(PartialEq, Eq)]
-enum Mode {
+enum Mode<'a> {
     Scalar,
     Ordered,
     Fused,
     Snapshot,
     Provider,
+    /// The functions of a benchmark, which are lowered already.
+    Bench(&'a Bench),
 }
 
 fn build_entry(
     linked: &Linked,
     options: &Options<'_>,
-    mode: Mode,
+    mode: Mode<'_>,
 ) -> Result<(LinkReport, Timings), ExecutionFailure> {
     let backend = options.backend;
     backend.check()?;
@@ -687,7 +690,7 @@ fn build_entry(
             }
             // Keep the project and any preexisting dumps intact.
             let mut dump = module.dump(options.source_root);
-            launcher.explain(module, mode == Mode::Fused, barriers, &mut dump)?;
+            launcher.explain(module, matches!(mode, Mode::Fused), barriers, &mut dump)?;
             write_dump(path, &dump)?;
         }
 
@@ -797,8 +800,11 @@ fn build_entry(
             ordered.erase_origins();
             ordered.with_standalone_provider(|module, launcher| emit(module, launcher, &[]))?
         }
+        Mode::Bench(bench) => {
+            bench.with_launcher(|module, launcher| emit(module, launcher, &[]))?
+        }
         Mode::Ordered | Mode::Fused => linked.with_native_launcher(
-            mode == Mode::Fused,
+            matches!(mode, Mode::Fused),
             options.dump_ssa.is_some(),
             |module, launcher, barriers| emit(module, launcher, barriers),
         )?,

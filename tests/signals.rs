@@ -12,6 +12,8 @@ mod engines;
 mod same_clock;
 
 use engines::{Engines, STOPPED};
+#[cfg(feature = "native-cranelift")]
+use std::collections::BTreeSet;
 use std::{
     fs,
     io::{BufRead as _, BufReader, Read as _, Write as _},
@@ -42,7 +44,7 @@ work(ms, name) : Int × String → Int ←
   _ ← rest(ms)
   1
 
-hold(name, unit) : String × Unit → Int ← task.bracket(name, work(9000), undo(20))
+hold(name, unit) : String × Unit → Int ← task.bracket(name, work(60000), undo(20))
 
 sides(name) : String → Int ←
   both ← task.both(hold("left"), hold("right"), ["io.stdout", "time.timer"])
@@ -58,7 +60,7 @@ busy(name) : String → Int ←
 
 until(name) : String → Int ←
   _ ← print(f"{name} works")
-  _ ← clock.sleepUntil(clock.after(clock.monotonicNow(), clock.seconds(9)))
+  _ ← clock.sleepUntil(clock.after(clock.monotonicNow(), clock.seconds(60)))
   1
 
 next(ms, name, unit) ←
@@ -84,14 +86,18 @@ main(case) : Int → Int ←
   if case = 0 then busy("nothing")
   else if case = 1 then hold("a", ())
   else if case = 2 then task.bracket("outer", sides, undo(20))
-  else if case = 3 then task.bracket("slow", work(9000), undo(9000))
+  else if case = 3 then task.bracket("slow", work(60000), undo(60000))
   else if case = 5 then task.bracket("loop", served(20, 300), undo(20))
-  else if case = 6 then served(9000, 0, "idle")
-  else if case = 7 then task.bracket("long", served(0, 9000), undo(20))
+  else if case = 6 then served(60000, 0, "idle")
+  else if case = 7 then task.bracket("long", served(0, 60000), undo(20))
   else if case = 8 then task.bracket("steady", served(0, 600), undo(20))
   else if case = 9 then task.bracket("until", until, undo(20))
   else task.bracket("short", work(300), undo(20))
 "#;
+
+/// A signal after this time is another request, although a busy machine may have
+/// delivered the one before late.
+const LATER: Duration = Duration::from_millis(700);
 
 fn source(dir: &Path, main: &str) -> PathBuf {
     let path = dir.join("main.tes");
@@ -160,6 +166,26 @@ impl Running {
         }
     }
 
+    /// Read at least `count` lines of `SWITCHING`, up to one at which two tasks
+    /// hold something.
+    #[cfg(feature = "native-cranelift")]
+    fn wait_until_held(&mut self, count: usize) {
+        let mut open = 0;
+        for line in 1.. {
+            let from = self.text.len();
+            let read = self.stdout.read_line(&mut self.text).unwrap();
+            assert_ne!(read, 0, "never two at a time: {:?}", self.text);
+            match self.text.as_bytes()[from] {
+                b'+' => open += 1,
+                b'-' => open -= 1,
+                _ => {}
+            }
+            if line >= count && open > 1 {
+                return;
+            }
+        }
+    }
+
     fn send(&self, signal: i32) {
         let pid = self.child.id().try_into().unwrap();
         assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
@@ -182,7 +208,8 @@ impl Running {
         self.stdout.read_to_string(&mut self.text).unwrap();
         let status = self.child.wait().unwrap();
         let elapsed = self.start.elapsed();
-        assert!(elapsed < Duration::from_secs(8), "a wait did not end");
+        // The programs would wait for 60 s.
+        assert!(elapsed < Duration::from_secs(40), "a wait did not end");
         (self.text.trim_end().replace('\n', " / "), status)
     }
 }
@@ -228,7 +255,7 @@ fn check_signals(command: impl Fn() -> Command) {
     let mut program = start("3", "slow works");
     program.send(libc::SIGTERM);
     program.wait_for("slow cancelled");
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(LATER);
     program.send(libc::SIGINT);
     let unreleased = "slow works / slow cancelled";
     assert_eq!(program.end(), ended(unreleased, libc::SIGINT));
@@ -260,7 +287,7 @@ fn check_signals(command: impl Fn() -> Command) {
     // Another signal later cancels the work.
     let program = start("7", "long begins");
     program.send(libc::SIGTERM);
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(LATER);
     program.send(libc::SIGTERM);
     let released = "long waits / long begins / long cancelled / long released";
     assert_eq!(program.end(), ended(released, libc::SIGTERM));
@@ -306,7 +333,10 @@ fn signals_stop_packaged_builds() {
 }
 
 /// Tasks open and close brackets all the time. Wherever the signal comes, each
-/// thing that a task holds is released once, and nothing else is printed.
+/// thing that a task holds is released once, and nothing else is printed. The
+/// program says what it holds, and the signal comes after one of these lines, so
+/// a slow machine changes nothing. Where exactly it comes is still chance.
+/// Therefore this goes on until it has cancelled several tasks often enough.
 #[cfg(feature = "native-cranelift")]
 #[test]
 fn a_signal_at_any_moment_releases_everything_once() {
@@ -321,6 +351,9 @@ use1(i, name) ←
   if remainder(i, 3) = 0 then clock.sleep(clock.nanoseconds(20000)) else ()
 free(name, outcome) ←
   _ ← turns(2)
+  _ ← match outcome
+    Err(Cancelled) → print(f"!{name}")
+    _ → ()
   print(f"-{name}")
 round(name, n, i) : String × Int × Int → Int ←
   _ ← task.bracket(f"{name}{i}", use1(i), free)
@@ -344,11 +377,15 @@ main(n) : Int → Seq Int ← task.mapConcurrent(4, rounds, ["a", "b", "c", "d"]
     for (index, command) in commands.iter_mut().enumerate() {
         command.arg("-").stderr(Stdio::piped());
         let mut held = 0;
-        for moment in 0..if index == 0 { 10 } else { 60 } {
+        let least = if index == 0 { 10 } else { 60 };
+        for moment in 0.. {
+            if moment >= least && held > 5 {
+                break;
+            }
+            assert!(moment < 20 * least, "{command:?}: {held}");
             let mut program = Running::new(command_like(command).stderr(Stdio::piped()), "1");
-            program.wait_for("+a0");
-            std::thread::sleep(Duration::from_micros(moment * 97));
-            let signal = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP][moment as usize % 3];
+            program.wait_until_held(1 + moment * 7 % 400);
+            let signal = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP][moment % 3];
             program.send(signal);
             let mut errors = program.child.stderr.take().unwrap();
             let (text, ended) = program.end();
@@ -356,20 +393,18 @@ main(n) : Int → Seq Int ← task.mapConcurrent(4, rounds, ["a", "b", "c", "d"]
             let mut message = String::new();
             errors.read_to_string(&mut message).unwrap();
             assert_eq!(message, "", "{command:?} {moment}");
-            let mut open = std::collections::BTreeSet::new();
-            let mut most = 0;
+            let (mut open, mut cancelled) = (BTreeSet::new(), BTreeSet::new());
             for line in text.split(" / ") {
                 let (sign, name) = line.split_at(1);
                 match sign {
                     "+" => assert!(open.insert(name), "{line}"),
+                    "!" => assert!(open.contains(name) && cancelled.insert(name), "{line}"),
                     _ => assert!(open.remove(name), "{line}"),
                 }
-                most = most.max(open.len());
             }
             assert!(open.is_empty(), "{command:?} {moment}: {open:?}");
-            held += usize::from(most > 1);
+            held += usize::from(cancelled.len() > 1);
         }
-        assert!(held > 5, "{held}");
     }
 }
 
@@ -538,7 +573,7 @@ fn ctrl_c_in_a_terminal_says_what_the_program_does() {
             let mut shown = vec![0; message.len()];
             terminal.read_exact(&mut shown).unwrap();
             assert_eq!(&String::from_utf8_lossy(&shown), message);
-            std::thread::sleep(Duration::from_millis(150));
+            std::thread::sleep(LATER);
         }
         assert_eq!(program.end().1, Some(libc::SIGINT));
     }

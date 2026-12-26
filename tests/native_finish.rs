@@ -193,10 +193,12 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
 const ENTROPY: &str = "main(x, t) : Matrix F32 m n × Vec F32 m → Vec F32 m ← crossEntropy(x, t)\n";
 
 /// The forms of the launcher, each with a function that only it calls.
-const FORMS: [(&str, &str); 3] = [
+const FORMS: [(&str, &str); 4] = [
     ("tessera_launcher_form_scalar_v1", "10run_scalar"),
     ("tessera_launcher_form_arrays_v1", "6arrays3run"),
     ("tessera_launcher_form_flat_v1", "4flat7integer"),
+    // Only `tessera bench` makes a program that names it.
+    ("tessera_launcher_form_bench_v1", "5bench4form"),
 ];
 
 /// Finish with all names.
@@ -244,7 +246,7 @@ fn execute(program: &Path, args: &[&str], input: &str) -> Output {
 }
 
 /// Every kind of program and launcher: the finished file names the form that
-/// it needs, and every linker leaves the other two out (bn-2ze29).
+/// it needs, and every linker leaves the others out (bn-2ze29).
 #[test]
 fn programs_carry_only_the_form_that_they_name() {
     let package = Package::new();
@@ -404,8 +406,8 @@ fn pieces_of(program: &[u8]) -> BTreeSet<String> {
     names.filter(|name| name.starts_with("tessera.")).collect()
 }
 
-fn owners(piece: &str) -> u32 {
-    u32::from_str_radix(piece.rsplit('.').next().unwrap(), 16).unwrap()
+fn owners(piece: &str) -> u64 {
+    u64::from_str_radix(piece.rsplit('.').next().unwrap(), 16).unwrap()
 }
 
 /// Loaded ranges of memory.

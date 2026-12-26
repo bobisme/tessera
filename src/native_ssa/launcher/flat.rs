@@ -365,6 +365,7 @@ impl Launcher {
             provider: host_effects.map(|(effects, ..)| effects),
             tasks: None,
             warnings: admission.warnings,
+            bench: None,
             bytes,
         };
         if let Some((payload, slots)) = provider {

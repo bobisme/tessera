@@ -46,6 +46,7 @@ fn assembly(shim: Shim, bodies: Option<&[usize]>, metadata: &[u8]) -> String {
     match shim {
         Shim::Entry(id) => writeln!(out, "  jmp tessera_fn_{id}").unwrap(),
         Shim::Select(count) => dispatch(&mut out, "", &(0..count).collect::<Vec<_>>()),
+        Shim::Pair(functions) => dispatch(&mut out, "", &functions),
     }
     writeln!(out, ".size {name},.-{name}").unwrap();
     if let Some(bodies) = bodies {
@@ -193,11 +194,18 @@ fn written_objects_equal_assembled_objects() {
         Shim::Select(127),
         Shim::Select(128),
         Shim::Select(1000),
+        Shim::Pair([0, 7]),
+        Shim::Pair([500, 2]),
     ];
     for (at, shim) in shims.into_iter().enumerate() {
         for size in [0, 1, 7 + at, 256] {
-            let kinds = [wire::MAGIC, wire::ARRAY_MAGIC, wire::PROVIDER_MAGIC];
-            let metadata = &[kinds[at % 3], &bytes[at..at + size]].concat();
+            let kinds = [
+                wire::MAGIC,
+                wire::ARRAY_MAGIC,
+                wire::PROVIDER_MAGIC,
+                wire::BENCH_MAGIC,
+            ];
+            let metadata = &[kinds[at % 4], &bytes[at..at + size]].concat();
             let all = [None, Some(&[][..]), Some(&[1007]), Some(&many)];
             let bodies = all[(at + size) % all.len()];
             let expected = describe(&assemble(dir.path(), shim, bodies, metadata));

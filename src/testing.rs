@@ -6,6 +6,7 @@ use crate::{
         EffectBindings, EffectGrants, IntegrationSuite, NativeSuite, Target, TestCase, TestCaseId,
         TestDeclarationId, VirtualProvider, errors,
     },
+    native_build::{Bench, BenchRefused},
 };
 use serde::Serialize;
 use std::{
@@ -476,6 +477,16 @@ impl NativeSuite {
     /// A native program that times the last line of a `bench` declaration.
     pub fn bench_program(&self, case: &TestCase) -> Result<crate::composite::CpuArtifact, String> {
         self.project.compile_bench(case)
+    }
+
+    /// The same for a native backend, checked and ready to build, or why there
+    /// is none. `source` is the package as the user named it.
+    pub fn native_bench(
+        &self,
+        case: &TestCase,
+        source: &str,
+    ) -> Result<Result<Bench, BenchRefused>, String> {
+        self.project.lower_bench(case, source)
     }
 
     /// The source lines of a benchmark's body.

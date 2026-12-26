@@ -19,6 +19,7 @@ mod aggregate;
 mod aggregate_calls;
 mod aggregate_publish;
 mod array_calls;
+pub(crate) mod bench;
 mod byte_values;
 mod codecs;
 mod comparisons;

@@ -43,21 +43,32 @@ impl Refused<'_> {
     /// Say it in the words of the user. Class, operation, target and spans of
     /// the failure stay as they are.
     pub fn explain(&self, failure: ExecutionFailure) -> ExecutionFailure {
-        let mut failure = self.located(failure);
-        let place = self.place(&failure);
-        let operation = failure.operation.as_deref().unwrap_or("entry");
-        let reason = if let Some(flag) = self.flag {
-            format!("{flag} does not support effects or tasks ('{operation}'); leave it out")
-        } else {
-            let entry = self.linked.entry_name.as_deref().unwrap_or("main");
-            sentence(operation, &without_paths(&failure.message), entry)
-        };
+        let entry = self.linked.entry_name.as_deref().unwrap_or("main");
+        let (mut failure, place, reason) = self.reason(failure, entry);
         failure.message = format!("{place}: {reason}");
         if let Some(command) = &self.rust {
             failure.message +=
                 &format!(". To build with Rust instead, which needs rustc: {command}");
         }
         failure
+    }
+
+    /// The failure with its spans, where it is, and why. Messages call the
+    /// program `entry`.
+    pub(super) fn reason(
+        &self,
+        failure: ExecutionFailure,
+        entry: &str,
+    ) -> (ExecutionFailure, String, String) {
+        let failure = self.located(failure);
+        let place = self.place(&failure);
+        let operation = failure.operation.as_deref().unwrap_or("entry");
+        let reason = if let Some(flag) = self.flag {
+            format!("{flag} does not support effects or tasks ('{operation}'); leave it out")
+        } else {
+            sentence(operation, &without_paths(&failure.message), entry)
+        };
+        (failure, place, reason)
     }
 
     /// Some refusals have no place, or one in the linked text. Those of a

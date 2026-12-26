@@ -14,6 +14,8 @@ pub(crate) enum Shim {
     Entry(usize),
     /// The first argument word selects one of this many functions.
     Select(usize),
+    /// The same for these two.
+    Pair([usize; 2]),
 }
 
 /// `jmp rel32`, whose target the linker fills in.
@@ -110,6 +112,11 @@ pub(crate) fn write(
             let jumps = jumps.into_iter().enumerate();
             let jumps = jumps.map(|(id, at)| (at, function(id))).collect();
             (code, 4, jumps)
+        }
+        Shim::Pair(functions) => {
+            let (code, jumps) = select(functions.len())?;
+            let jumps = jumps.into_iter().zip(functions.map(function));
+            (code, 4, jumps.collect())
         }
     };
     out.define(name, SymbolKind::Text, text, 0, code.len());

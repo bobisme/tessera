@@ -1176,7 +1176,6 @@ fn rust_command(
             graph.linked_cpu_artifact(NativePlan::Auto, linked).is_ok()
         }
     };
-    let plain = |c: char| c.is_alphanumeric() || "/._-+=:,@%".contains(c);
     let words = [
         "tessera",
         "build",
@@ -1186,14 +1185,20 @@ fn rust_command(
         "--backend",
         "rust",
     ];
-    let words = words.iter().chain(flags).map(|word| {
+    translated.then(|| shell_command(words.iter().chain(flags)))
+}
+
+/// A command that a user can paste into a shell.
+fn shell_command<'a>(words: impl Iterator<Item = &'a &'a str>) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "/._-+=:,@%".contains(c);
+    let words = words.map(|word| {
         if !word.is_empty() && word.chars().all(plain) {
             word.to_string()
         } else {
             format!("'{}'", word.replace('\'', r"'\''"))
         }
     });
-    translated.then(|| words.collect::<Vec<_>>().join(" "))
+    words.collect::<Vec<_>>().join(" ")
 }
 
 fn build_option(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {

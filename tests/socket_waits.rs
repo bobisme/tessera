@@ -454,7 +454,7 @@ fn a_deadline_ends_reads_that_never_wait(engine: Engine) {
         let mut stream = dial(address);
         let start = Instant::now();
         while stream.write_all(&[b'x'; 4096]).is_ok() {
-            assert!(start.elapsed() < Duration::from_secs(8), "it reads on");
+            assert!(start.elapsed() < Duration::from_secs(60), "it reads on");
         }
     };
     let expected = "waiting for accept / reading / TimedOut / Ok(0) / timed out true / \

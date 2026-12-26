@@ -11,6 +11,7 @@ mod check;
 pub(crate) mod clif;
 pub(crate) mod copy;
 mod dump;
+pub(crate) mod join;
 pub(crate) mod launcher;
 pub(crate) mod llvm;
 pub(crate) mod direct;

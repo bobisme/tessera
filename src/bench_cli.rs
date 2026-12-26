@@ -5,7 +5,9 @@
 //! runs them again beside the new ones, so both see the same machine.
 use crate::{
     bench_stats::{FEWEST_RUNS, Interval, median, median_interval, ratio_interval},
-    native_cargo, native_tests,
+    native_cargo,
+    native_cli::Choice,
+    native_tests, shell_command,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,9 +21,13 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use tessera::modules::{NativeSuite, Project, TestDeclarationId};
+use tessera::{
+    composite::CpuArtifact,
+    modules::{NativeSuite, Project, TestDeclarationId, Workspace},
+    native_build::{Backend, Bench as NativeBench},
+};
 
-pub const USAGE: &str = "tessera bench [PATH] [--only TITLE] [--save NAME] [--against NAME] [--rounds N] [--csv FILE] [--json]";
+pub const USAGE: &str = "tessera bench [PATH] [--only TITLE] [--release | --backend rust|cranelift|llvm] [--save NAME] [--against NAME] [--rounds N] [--csv FILE] [--json]";
 const ROUNDS: usize = 10;
 /// Wider intervals than this share of the median get a warning.
 const NOISY: f64 = 0.05;
@@ -44,6 +50,36 @@ struct Saved {
     file: String,
     /// The declaration, to notice when a benchmark itself has changed.
     body: Vec<String>,
+    /// What built the program. Baselines from before this was saved are Rust's.
+    #[serde(default = "rust")]
+    backend: String,
+}
+
+fn rust() -> String {
+    "rust".into()
+}
+
+/// A benchmark that a backend has accepted.
+enum Program {
+    Rust(CpuArtifact),
+    Native(Box<NativeBench>, Backend),
+}
+
+impl Program {
+    fn build(&self, folder: &Path) -> Result<(), String> {
+        let destination = folder.join("bench");
+        match self {
+            Self::Rust(program) => {
+                let (rust, components) = (&program.rust, &program.runtime_components);
+                let built = native_cargo::program(folder, rust, components, false)
+                    .map_err(|error| error.to_string())?;
+                fs::rename(built, destination).map_err(|error| error.to_string())
+            }
+            Self::Native(program, backend) => program
+                .build(*backend, &destination)
+                .map_err(|error| error.to_string()),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -54,17 +90,26 @@ struct Runs {
     samples: Vec<(usize, f64)>,
 }
 
+/// The program of a baseline.
+struct Old {
+    program: PathBuf,
+    backend: String,
+    runs: Runs,
+}
+
 struct Bench {
     saved: Saved,
     program: PathBuf,
+    /// What words the failures of the program, if it does not do so itself.
+    native: Option<Box<NativeBench>>,
     runs: Runs,
-    old: Option<(PathBuf, Runs)>,
+    old: Option<Old>,
     changed: bool,
 }
 
 #[derive(Serialize)]
 struct Report<'a> {
-    backend: &'static str,
+    backend: &'a str,
     rounds: usize,
     benchmarks: Vec<Row<'a>>,
 }
@@ -76,11 +121,13 @@ struct Row<'a> {
     time: Interval,
     samples: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    baseline: Option<Comparison>,
+    baseline: Option<Comparison<'a>>,
 }
 
 #[derive(Serialize)]
-struct Comparison {
+struct Comparison<'a> {
+    /// What built the old program.
+    backend: &'a str,
     time: Interval,
     /// New time divided by old, with a 99% interval.
     ratio: Interval,
@@ -136,8 +183,15 @@ fn options(args: &[String]) -> Result<Options, String> {
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
-    let options = options(args)?;
-    let suite = Project::discover_tests(options.path.as_deref().unwrap_or("."))?;
+    let mut args = args.to_vec();
+    let choice = Choice::take(&mut args)?;
+    let options = options(&args)?;
+    let source = options.path.as_deref().unwrap_or(".");
+    let backend = choice.or(Workspace::build_backend(Path::new(source)));
+    if let Some(backend) = backend {
+        backend.check().map_err(|error| error.to_string())?;
+    }
+    let suite = Project::discover_tests(source)?;
     let progress = |text: &str| {
         if std::io::stderr().is_terminal() {
             eprint!("\r\x1b[K{text}");
@@ -155,11 +209,15 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         None => vec![],
     };
     let work = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let mut benches = compile(&suite, options.only.as_deref(), work.path(), &progress)?;
+    let mut benches = compile(&suite, &options, backend, work.path(), &progress)?;
     for bench in &mut benches {
         if let Some((saved, program)) = old.iter().find(|(old, _)| old.name == bench.saved.name) {
             bench.changed = saved.body != bench.saved.body;
-            bench.old = Some((program.clone(), Runs::default()));
+            bench.old = Some(Old {
+                program: program.clone(),
+                backend: saved.backend.clone(),
+                runs: Runs::default(),
+            });
         }
     }
     let rounds = options.rounds.unwrap_or(ROUNDS);
@@ -167,16 +225,18 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         progress(&format!("round {} of {rounds}", round + 1));
         for bench in &mut benches {
             let name = &bench.saved.name;
-            let mut turns = vec![(&bench.program, &mut bench.runs)];
-            turns.extend(bench.old.as_mut().map(|(program, runs)| (&*program, runs)));
+            let native = bench.native.as_deref();
+            let mut turns = vec![(&bench.program, &mut bench.runs, native)];
+            turns.extend((bench.old.as_mut()).map(|old| (&old.program, &mut old.runs, None)));
             // Take turns going first.
             if round % 2 == 1 {
                 turns.reverse();
             }
-            for (program, runs) in turns {
+            for (program, runs, native) in turns {
                 time(program, round, runs).map_err(|error| {
                     progress("");
-                    format!("{name}: {error}")
+                    let worded = native.and_then(|native| native.failure(&error));
+                    format!("{name}: {}", worded.unwrap_or(error))
                 })?;
             }
         }
@@ -188,7 +248,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if let Some(name) = &options.save {
         save(&baselines, name, &benches)?;
     }
-    let report = report(&benches, rounds);
+    let report = report(&benches, name_of(backend), rounds);
     if options.json {
         println!("{}", serde_json::to_string_pretty(&report).unwrap());
     } else {
@@ -199,10 +259,12 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
 
 fn compile(
     suite: &NativeSuite,
-    only: Option<&str>,
+    options: &Options,
+    backend: Option<Backend>,
     work: &Path,
     progress: &(impl Fn(&str) + Sync),
 ) -> Result<Vec<Bench>, String> {
+    let only = options.only.as_deref();
     let selected: Vec<_> = suite
         .benches
         .iter()
@@ -224,8 +286,26 @@ fn compile(
     }
     // Refuse a benchmark that cannot be built before compiling any of them.
     let mut programs = Vec::new();
-    for (case, _) in &selected {
-        programs.push(suite.bench_program(case)?);
+    for (case, name) in &selected {
+        let Some(backend) = backend else {
+            programs.push(Program::Rust(suite.bench_program(case)?));
+            continue;
+        };
+        match suite.native_bench(case, options.path.as_deref().unwrap_or("."))? {
+            Ok(program) => programs.push(Program::Native(Box::new(program), backend)),
+            Err(refused) => {
+                let mut message = format!("{}: {name}: {}", refused.place, refused.reason);
+                message += ". To leave it out, choose others with --only TITLE";
+                if suite.bench_program(case).is_ok() {
+                    let mut words = vec!["tessera", "bench"];
+                    words.extend(options.path.as_deref());
+                    words.extend(["--backend", "rust"]);
+                    let command = shell_command(words.iter());
+                    message += &format!(". To time it with Rust, which needs rustc: {command}");
+                }
+                return Err(message);
+            }
+        }
     }
     let next = AtomicUsize::new(0);
     let built = AtomicUsize::new(0);
@@ -246,19 +326,7 @@ fn compile(
                     let folder = folder(at);
                     let result = fs::create_dir(&folder)
                         .map_err(|error| error.to_string())
-                        .and_then(|()| {
-                            native_cargo::program(
-                                &folder,
-                                &program.rust,
-                                &program.runtime_components,
-                                false,
-                            )
-                            .map_err(|error| error.to_string())
-                        })
-                        .and_then(|program| {
-                            fs::rename(program, folder.join("bench"))
-                                .map_err(|error| error.to_string())
-                        });
+                        .and_then(|()| program.build(&folder));
                     if let Err(error) = result {
                         *failure.lock().unwrap() = Some(format!("{}: {error}", selected[at].1));
                     }
@@ -274,12 +342,18 @@ fn compile(
     }
     Ok(selected
         .iter()
+        .zip(programs)
         .enumerate()
-        .map(|(at, (case, name))| Bench {
+        .map(|(at, ((case, name), program))| Bench {
+            native: match program {
+                Program::Native(native, _) => Some(native),
+                Program::Rust(_) => None,
+            },
             saved: Saved {
                 name: name.clone(),
                 file: String::new(),
                 body: suite.bench_lines(case),
+                backend: name_of(backend).into(),
             },
             program: folder(at).join("bench"),
             runs: Runs::default(),
@@ -357,6 +431,7 @@ fn save(baselines: &Path, name: &str, benches: &[Bench]) -> Result<(), String> {
                 name: bench.saved.name.clone(),
                 file,
                 body: bench.saved.body.clone(),
+                backend: bench.saved.backend.clone(),
             });
         }
         fs::write(
@@ -383,9 +458,9 @@ fn csv(benches: &[Bench]) -> String {
     out
 }
 
-fn report(benches: &[Bench], rounds: usize) -> Report<'_> {
+fn report<'a>(benches: &'a [Bench], backend: &'a str, rounds: usize) -> Report<'a> {
     Report {
-        backend: "native CPU",
+        backend,
         rounds,
         benchmarks: benches
             .iter()
@@ -393,10 +468,11 @@ fn report(benches: &[Bench], rounds: usize) -> Report<'_> {
                 name: &bench.saved.name,
                 time: median_interval(&bench.runs.rounds),
                 samples: bench.runs.samples.len(),
-                baseline: bench.old.as_ref().map(|(_, old)| {
-                    let ratio = ratio_interval(&bench.runs.rounds, &old.rounds);
+                baseline: bench.old.as_ref().map(|old| {
+                    let ratio = ratio_interval(&bench.runs.rounds, &old.runs.rounds);
                     Comparison {
-                        time: median_interval(&old.rounds),
+                        backend: &old.backend,
+                        time: median_interval(&old.runs.rounds),
                         ratio,
                         verdict: if ratio.high < 1.0 {
                             "faster"
@@ -411,6 +487,27 @@ fn report(benches: &[Bench], rounds: usize) -> Report<'_> {
             })
             .collect(),
     }
+}
+
+/// A backend as `--backend` names it.
+fn name_of(backend: Option<Backend>) -> &'static str {
+    backend.map_or("rust", Backend::name)
+}
+
+/// The same in a sentence.
+fn shown(backend: &str) -> &str {
+    match backend {
+        "rust" => "Rust",
+        "cranelift" => "Cranelift",
+        "llvm" => "LLVM",
+        other => other,
+    }
+}
+
+/// Nanoseconds of a call that may have done nothing. A native program is called
+/// through its launcher, and Rust compiles the call away.
+fn too_fast(backend: &str) -> f64 {
+    if backend == "rust" { 1.0 } else { 3.0 }
 }
 
 /// Three significant digits in a unit chosen from the size.
@@ -437,6 +534,7 @@ fn percent(ratio: f64) -> String {
 fn text(report: &Report<'_>, against: Option<&str>) -> String {
     let mut out = String::new();
     let mut noisy = false;
+    let mut other = None;
     for row in &report.benchmarks {
         let time = row.time;
         writeln!(out, "{}", row.name).unwrap();
@@ -448,7 +546,8 @@ fn text(report: &Report<'_>, against: Option<&str>) -> String {
             duration(time.high)
         )
         .unwrap();
-        if time.value < 1.0 {
+        let too_fast = time.value < too_fast(report.backend);
+        if too_fast {
             writeln!(
                 out,
                 "  too fast to measure: bind its inputs above the last line"
@@ -460,9 +559,15 @@ fn text(report: &Report<'_>, against: Option<&str>) -> String {
         if let Some(old) = &row.baseline {
             widest = widest.max(width(old.time));
             let ratio = old.ratio;
+            let with = if old.backend == report.backend {
+                String::new()
+            } else {
+                other = Some(old.backend);
+                format!(" with {}", shown(old.backend))
+            };
             writeln!(
                 out,
-                "  {}: {} {} (99% interval {} to {}), was {}",
+                "  {}: {} {} (99% interval {} to {}), was {}{with}",
                 against.unwrap_or("baseline"),
                 old.verdict,
                 percent(ratio.value),
@@ -477,7 +582,7 @@ fn text(report: &Report<'_>, against: Option<&str>) -> String {
         } else if let Some(name) = against {
             writeln!(out, "  {name}: not in this baseline").unwrap();
         }
-        if widest > NOISY && time.value >= 1.0 {
+        if widest > NOISY && !too_fast {
             noisy = true;
             writeln!(out, "  noisy: runs disagree by {:.0}%", widest * 100.0).unwrap();
         }
@@ -485,9 +590,24 @@ fn text(report: &Report<'_>, against: Option<&str>) -> String {
     writeln!(
         out,
         "\n{}, {} rounds. Each time is the median of one call.",
-        report.backend, report.rounds
+        shown(report.backend),
+        report.rounds
     )
     .unwrap();
+    if let Some(other) = other {
+        let (name, now) = (against.unwrap_or("The baseline"), shown(report.backend));
+        writeln!(
+            out,
+            "{name} was built with {}, this with {now}: the difference includes the change of backend.",
+            shown(other)
+        )
+        .unwrap();
+        if [other, report.backend].contains(&"rust") {
+            out.push_str(
+                "Rust gives each call its own copy of the inputs. The other backends lend them.\n",
+            );
+        }
+    }
     if noisy {
         out.push_str("Close other programs or raise --rounds for narrower intervals.\n");
     }

@@ -7,6 +7,9 @@
 mod array_wire;
 #[path = "launcher_arrays.rs"]
 mod arrays;
+#[cfg(not(feature = "ordered-provider"))]
+#[path = "launcher_bench.rs"]
+mod bench;
 #[cfg_attr(not(feature = "ordered-provider"), allow(dead_code))]
 mod bytes_v1;
 mod digest_v1;
@@ -469,6 +472,10 @@ forms! {
     tessera_launcher_form_scalar_v1 Scalar scalar_form;
     tessera_launcher_form_arrays_v1 Arrays arrays_form;
     tessera_launcher_form_flat_v1 Flat flat_form;
+}
+#[cfg(not(feature = "ordered-provider"))]
+forms! {
+    tessera_launcher_form_bench_v1 Bench bench::form;
 }
 #[cfg(feature = "ordered-provider")]
 forms! {

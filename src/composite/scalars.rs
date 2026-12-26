@@ -61,6 +61,7 @@ mod native_durable;
 mod native_effects;
 pub(in crate::composite) mod native_ssa;
 pub(crate) use native_ssa::Dynamic as DynamicFailure;
+pub(crate) use native_ssa::bench;
 pub(crate) use native_ssa::effects::admitted_standalone as admitted_provider_imports;
 pub(crate) use native_ssa::effects::uses_loops;
 #[cfg(test)]

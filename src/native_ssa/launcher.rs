@@ -5,6 +5,7 @@ use crate::{ExecutionFailure, modules::Linked};
 
 #[path = "../../runtime/native_cpu/launcher_array_wire.rs"]
 pub(crate) mod array_wire;
+mod bench;
 pub(crate) mod explain;
 pub(crate) mod flat;
 pub(crate) mod object;
@@ -56,6 +57,8 @@ pub(crate) struct Launcher {
     /// Some step opens a file with `withFile`.
     files: bool,
     warnings: Vec<String>,
+    /// The two functions of a benchmark.
+    bench: Option<[usize; 2]>,
     bytes: Vec<u8>,
 }
 
@@ -263,6 +266,7 @@ impl Launcher {
             streams: false,
             files: false,
             warnings: admission.warnings,
+            bench: None,
         })
     }
 
@@ -293,6 +297,7 @@ impl Launcher {
             files: false,
             // The interpreter has none for these entries either.
             warnings: Vec::new(),
+            bench: None,
         })
     }
 
@@ -377,9 +382,10 @@ impl Launcher {
 
     /// The object that links this metadata and its entry shim to a kernel.
     pub(crate) fn object(&self) -> Result<Vec<u8>, String> {
-        let shim = match self.array_functions {
-            None => object::Shim::Entry(self.entry.0),
-            Some(count) => object::Shim::Select(count),
+        let shim = match (self.bench, self.array_functions) {
+            (Some(functions), _) => object::Shim::Pair(functions),
+            (None, None) => object::Shim::Entry(self.entry.0),
+            (None, Some(count)) => object::Shim::Select(count),
         };
         // The provider launcher always refers to the bodies of tasks.
         let bodies = self.tasks.as_deref().unwrap_or_default();

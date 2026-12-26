@@ -2274,13 +2274,26 @@ src/summary::bench "summarize 4,096 rows"
   before: faster -15.2% (99% interval -19.0% to -11.4%), was 1.13 ms
 ```
 
-- Each benchmark is compiled with the Rust backend, so it needs `rustc` and does
-  not time what a plain `build` makes (`bn-194k`). It is run in ten rounds.
-  Every round starts a new process, warms up and times up to ten samples. The time is the median for one call.
+- The time is that of the program that `tessera build` makes, so a bench uses the
+  same backend: Cranelift, LLVM with `--release`, or what `--backend` or
+  [`[build]` in `tessera.toml`](#build-a-pure-application-for-the-cpu) names. Only
+  `--backend rust` needs `rustc`. If a native build cannot translate one of the
+  benches, none is timed, and the message names it and what else you can do.
+- Each benchmark is run in ten rounds. Every round starts a new process, warms up
+  and times up to ten samples. The time is the median for one call.
+- A call reads the inputs and leaves them as they are. A function that changes a
+  value, as `seq.append(xs, ys)` does, has to copy `xs` here. Inside a program it
+  can write to `xs` itself if nothing reads `xs` again, so there it can be faster
+  than its bench says. With `--backend rust` each call has its own copy of the
+  inputs, made outside the time.
+- The call itself takes one or two nanoseconds, which are part of the time. So a
+  function of less than about 20 ns is not measured well. Time many of its calls
+  in one, for example with `map`.
 - `--against` runs the saved programs again, taking turns with the new ones, so
   a slower or busier machine affects both. `faster` and `slower` mean the whole
   99% interval is on one side of zero. Expect about one false alarm in a hundred
-  comparisons.
+  comparisons. If another backend built the saved programs, the report says so,
+  because the difference then includes the change of backend.
 - `noisy` means an interval is wider than 5% of the time. Close other programs or
   raise `--rounds`.
 - Bind every input above the last line. The compiler may work out a call such as

@@ -10,10 +10,7 @@ mod tasks;
 pub(super) struct Options {
     /// A native backend, or none for Rust.
     pub(super) backend: Option<Backend>,
-    /// Whether an option names the backend: `--backend`, Rust too, or `--release`.
-    named: bool,
-    /// `--release`, which chose the backend.
-    release: bool,
+    choice: Choice,
     pub(super) timings: bool,
     fuse: bool,
     snapshots: bool,
@@ -27,8 +24,16 @@ pub(super) struct Options {
     symbols: bool,
 }
 
-impl Options {
-    pub(super) fn take(args: &mut Vec<String>) -> Result<Self, ExecutionFailure> {
+/// What `--release` and `--backend` say.
+pub(super) struct Choice {
+    /// None for Rust, or if neither is given.
+    backend: Option<Backend>,
+    named: bool,
+    release: bool,
+}
+
+impl Choice {
+    pub(super) fn take(args: &mut Vec<String>) -> Result<Self, String> {
         let release = args.extract_if(.., |arg| arg == "--release").count();
         if release > 1 {
             return Err("duplicate --release".into());
@@ -39,8 +44,7 @@ impl Options {
             Some(name @ ("rust" | "cranelift")) if release == 1 => {
                 return Err(format!(
                     "--release builds with LLVM and cannot be combined with --backend {name}"
-                )
-                .into());
+                ));
             }
             None | Some("rust") => None,
             Some("cranelift") => Some(Backend::Cranelift),
@@ -48,10 +52,34 @@ impl Options {
             Some(name) => {
                 return Err(format!(
                     "unknown build backend {name:?}; expected rust, cranelift or llvm"
-                )
-                .into());
+                ));
             }
         };
+        Ok(Self {
+            backend,
+            named: release == 1 || named.is_some(),
+            release: release == 1,
+        })
+    }
+
+    /// The backend, or none for Rust. If no option names one, it is what the
+    /// package asks for, or the default.
+    pub(super) fn or(&self, setting: Option<BuildBackend>) -> Option<Backend> {
+        if self.named {
+            return self.backend;
+        }
+        match setting {
+            None => Backend::DEFAULT,
+            Some(BuildBackend::Rust) => None,
+            Some(BuildBackend::Cranelift) => Some(Backend::Cranelift),
+            Some(BuildBackend::Llvm) => Some(Backend::Llvm),
+        }
+    }
+}
+
+impl Options {
+    pub(super) fn take(args: &mut Vec<String>) -> Result<Self, ExecutionFailure> {
+        let choice = Choice::take(args)?;
         let tasks = tasks::take(args)?;
         let runtime_dir = super::build_option(args, "--runtime-dir")?;
         let runtime_requirement = super::build_option(args, "--runtime-requirement")?;
@@ -102,9 +130,8 @@ impl Options {
             return Err("duplicate --build-timings".into());
         }
         Ok(Self {
-            backend,
-            named: release == 1 || named.is_some(),
-            release: release == 1,
+            backend: choice.backend,
+            choice,
             runtime_dir,
             runtime_requirement,
             dump_ssa,
@@ -120,7 +147,7 @@ impl Options {
 
     /// The option that chose this backend, for messages.
     pub(super) fn chosen_by(&self, backend: Backend) -> String {
-        if self.release {
+        if self.choice.release {
             "--release".into()
         } else {
             format!("--backend {}", backend.name())
@@ -130,15 +157,7 @@ impl Options {
     /// Take the backend that the package asks for, or the default, unless an
     /// option names one.
     pub(super) fn prefer(&mut self, setting: Option<BuildBackend>) {
-        if self.named {
-            return;
-        }
-        self.backend = match setting {
-            None => Backend::DEFAULT,
-            Some(BuildBackend::Rust) => None,
-            Some(BuildBackend::Cranelift) => Some(Backend::Cranelift),
-            Some(BuildBackend::Llvm) => Some(Backend::Llvm),
-        };
+        self.backend = self.choice.or(setting);
     }
 
     /// Refuse options that the Rust backend does not have. Some builds are
@@ -166,7 +185,7 @@ impl Options {
                 format!(
                     "{option} a native build, and this target, profile or training always uses Rust"
                 )
-            } else if self.named || Backend::DEFAULT.is_none() {
+            } else if self.choice.named || Backend::DEFAULT.is_none() {
                 format!("{option} --backend cranelift or llvm")
             } else {
                 format!("{option} --backend cranelift or llvm; tessera.toml chooses rust")

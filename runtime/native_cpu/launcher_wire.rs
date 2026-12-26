@@ -12,6 +12,8 @@ pub const STOP_MAGIC: &[u8; 8] = b"TSLAUNG2";
 pub const STOP_FEATURE: &str = "launcher-signals-v1";
 pub const ARRAY_MAGIC: &[u8; 8] = b"TSLAUN02";
 pub const FLAT_MAGIC: &[u8; 8] = b"TSLAUNF1";
+/// The words of a benchmark (`launcher_bench.rs`).
+pub const BENCH_MAGIC: &[u8; 8] = b"TSLAUNB1";
 /// Warnings of the compiler, and then the metadata of any form. A program
 /// without warnings has none of this.
 pub const WARNED_MAGIC: &[u8; 8] = b"TSLAUNW1";
@@ -35,6 +37,8 @@ pub enum Form {
     /// A provider program with something to finish or release when a signal
     /// comes. Only the provider launchers have this.
     FlatStop,
+    /// Times a function. Only the launcher without a provider has this.
+    Bench,
 }
 
 impl Form {
@@ -50,6 +54,7 @@ impl Form {
             ARRAY_MAGIC => Self::Arrays,
             FLAT_MAGIC | PROVIDER_MAGIC => Self::Flat,
             STOP_MAGIC => Self::FlatStop,
+            BENCH_MAGIC => Self::Bench,
             _ => return None,
         })
     }
@@ -60,6 +65,7 @@ impl Form {
             Self::Arrays => "tessera_launcher_form_arrays_v1",
             Self::Flat => "tessera_launcher_form_flat_v1",
             Self::FlatStop => "tessera_launcher_form_flat_stop_v1",
+            Self::Bench => "tessera_launcher_form_bench_v1",
         }
     }
 
@@ -71,6 +77,7 @@ impl Form {
             Self::Arrays => b"TSFORMA1",
             Self::Flat => b"TSFORMF1",
             Self::FlatStop => b"TSFORMG1",
+            Self::Bench => b"TSFORMB1",
         })
     }
 }
@@ -249,6 +256,54 @@ pub fn split_provider(bytes: &[u8]) -> Option<(usize, &[u8], &[u8])> {
     let slots = cursor.number().filter(|&slots| slots != 0)?;
     let len = cursor.number()?;
     Some((slots, cursor.take(len)?, cursor.0))
+}
+
+/// What a word of a benchmark's values is, or the two words of a buffer.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    Word = 0,
+    Text = 1,
+    Bytes = 2,
+    Ints = 3,
+    Rows = 4,
+}
+
+impl Lane {
+    pub fn words(self) -> usize {
+        1 + usize::from(self != Self::Word)
+    }
+
+    fn decode(tag: u8) -> Option<Self> {
+        let all = [Self::Word, Self::Text, Self::Bytes, Self::Ints, Self::Rows];
+        all.into_iter().find(|&lane| lane as u8 == tag)
+    }
+}
+
+/// What a benchmark that fails prints before its failure record: the site, the
+/// number of lanes, and the lanes.
+pub const BENCH_FAILURE: &str = "benchmark failure";
+
+/// The lanes of the inputs and of the result.
+pub fn encode_bench(lanes: &[Vec<Lane>; 2]) -> Vec<u8> {
+    let mut bytes = BENCH_MAGIC.to_vec();
+    for lanes in lanes {
+        bytes.extend((lanes.len() as u32).to_le_bytes());
+        bytes.extend(lanes.iter().map(|&lane| lane as u8));
+    }
+    bytes
+}
+
+pub fn decode_bench(bytes: &[u8]) -> Option<[Vec<Lane>; 2]> {
+    let mut cursor = Cursor(bytes.strip_prefix(BENCH_MAGIC)?);
+    let mut lanes = || {
+        let count = cursor.number()?;
+        let tags = cursor.take(count)?;
+        let lanes: Option<Vec<_>> = tags.iter().map(|&tag| Lane::decode(tag)).collect();
+        lanes
+    };
+    let lanes = [lanes()?, lanes()?];
+    cursor.0.is_empty().then_some(lanes)
 }
 
 pub struct Cursor<'a>(pub &'a [u8]);

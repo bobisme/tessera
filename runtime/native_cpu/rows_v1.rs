@@ -876,10 +876,18 @@ impl<'a> Rows<'a> {
         (row < self.len).then(|| lane(self.schema, index))?
     }
 
+    /// What lies `start` bytes into the arena. [`given_key`] has an arena at
+    /// address zero, and LLVM drops every load through null plus an offset, also
+    /// one from `wrapping_add`. So this adds integers.
+    fn place(self, start: u64) -> *const u8 {
+        let base = self.arena.expose_provenance();
+        ptr::with_exposed_provenance(base.wrapping_add(start as usize))
+    }
+
     /// The address of `size` arena bytes, or `None` outside a root's arena.
     fn within(self, start: u64, size: u64) -> Option<*const u8> {
         let end = start.checked_add(size)?;
-        (self.nested || end <= self.used as u64).then(|| unsafe { self.arena.add(start as usize) })
+        (self.nested || end <= self.used as u64).then(|| self.place(start))
     }
 
     fn checked_bytes(self, row: usize, at: usize) -> Option<&'a [u8]> {
@@ -985,7 +993,7 @@ impl<'a> Rows<'a> {
             0 => [0, 0],
             count => match self.word(row, at) {
                 apart if apart & APART != 0 => [apart & !APART, count],
-                start => [unsafe { self.arena.add(start as usize) } as u64, count],
+                start => [self.place(start) as u64, count],
             },
         }
     }
@@ -1774,7 +1782,7 @@ impl Arena {
                 #[cfg(test)]
                 accounting::copied((width - texts.count * 2) * 8);
                 for at in texts.places() {
-                    let text = source.arena.wrapping_add(from.add(at).read() as usize);
+                    let text = source.place(from.add(at).read());
                     let start = self.bytes(text, from.add(at + 1).read() as usize);
                     to.add(at).write(start);
                 }
@@ -1884,7 +1892,7 @@ impl Arena {
             #[cfg(test)]
             accounting::copied((part.width - texts.count * 2) * 8);
             for at in texts.places() {
-                let text = part.rows.arena.wrapping_add(from.add(at).read() as usize);
+                let text = part.rows.place(from.add(at).read());
                 let start = self.bytes(text, from.add(at + 1).read() as usize);
                 to.add(at - part.skip).write(start);
             }

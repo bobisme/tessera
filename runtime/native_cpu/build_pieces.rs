@@ -264,6 +264,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ),
     ("standard input", &["nc_stdin_text_v1", "nc_stdin_bytes_v1"]),
     ("environment", &["nc_env_get_v1"]),
+    ("bench form", &["tessera_launcher_form_bench_v1"]),
 ];
 
 /// Groups that typical programs use together, and about how many of 50 do. A
@@ -398,6 +399,9 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "timestamp texts",
         ],
     ),
+    // Only `tessera bench` makes such programs, and nobody ships them. Without a
+    // weight, they do not decide the order.
+    (0, &["bench form"]),
     (4, &["flat form", "effects"]),
     (3, &["flat form", "texts", "effects"]),
     (

@@ -1,0 +1,166 @@
+//! Put two finished modules into one, so that one program can call both.
+use super::{
+    storage::{Contract, Contracts},
+    *,
+};
+
+/// Add the functions of `second` to `first`, whose own keep their numbers. The
+/// result has the number of every function of `second`. An external function that
+/// both declare is one function afterwards.
+///
+/// Nothing but numbers changes. The verifier has to accept the result, as it
+/// has to accept any module.
+pub(crate) fn join(
+    (first, contracts): (&mut Module, &mut Contracts),
+    (second, others): (Module, Contracts),
+) -> Result<Vec<FunctionId>, Error> {
+    let numbers = Numbers::new(first, &second);
+    let mut functions = Vec::with_capacity(second.functions.len());
+    for function in &second.functions {
+        let same = (first.functions.iter())
+            .position(|known| known.name == function.name)
+            .filter(|&at| {
+                let known = &first.functions[at];
+                known.body.is_none() && function.body.is_none()
+            });
+        functions.push(match same {
+            Some(at) if first.functions[at].signature == function.signature => FunctionId(at),
+            Some(at) => {
+                return Err(Location::default().error(Problem::DuplicateFunction(FunctionId(at))));
+            }
+            None => {
+                let mut name = function.name.clone();
+                // Only messages show the name of a function with a body.
+                while function.body.is_some() && first.functions.iter().any(|f| f.name == name) {
+                    name.push('\'');
+                }
+                first.declare(name, function.signature.clone())?
+            }
+        });
+    }
+
+    let mut sites = std::mem::take(&mut first.failure_sites);
+    let mut own = sites.split_off(first.common_sites);
+    let mut added = second.failure_sites;
+    for site in &mut added {
+        site.origin = site.origin.map(|origin| numbers.origin(origin));
+    }
+    let mut rest = added.split_off(second.common_sites);
+    sites.append(&mut added);
+    sites.append(&mut own);
+    sites.append(&mut rest);
+    first.failure_sites = sites;
+    first.common_sites += second.common_sites;
+    first.origins.extend(second.origins);
+    first.wide_failures |= second.wide_failures;
+    first.shared_rows |= second.shared_rows;
+    let clauses = std::mem::take(&mut first.clauses).into_iter();
+    first.clauses = clauses
+        .map(|(site, clauses)| (numbers.first(site), clauses))
+        .chain(
+            second
+                .clauses
+                .into_iter()
+                .map(|(site, clauses)| (numbers.second(site), clauses)),
+        )
+        .collect();
+
+    for body in first.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+        renumber(body, |site| numbers.first(site), |origin| origin);
+    }
+    for (function, &id) in second.functions.into_iter().zip(&functions) {
+        let Some(mut body) = function.body else {
+            continue;
+        };
+        copy::rename(&mut body, |id| functions[id.0]);
+        renumber(
+            &mut body,
+            |site| numbers.second(site),
+            |origin| numbers.origin(origin),
+        );
+        first.functions[id.0].body = Some(body);
+    }
+    for (id, contract) in others {
+        let id = functions[id.0];
+        let known: Option<Contract> = contracts.insert(id, contract.clone());
+        if known.is_some_and(|known| known != contract) {
+            return Err(Location::function(id).error(Problem::Internal(
+                "two modules disagree about an external function",
+            )));
+        }
+    }
+    Ok(functions)
+}
+
+/// Where the sites and origins of the two modules go. The sites that belong to
+/// no step stay in front, and the others keep their order, because a call
+/// renames a range of them.
+struct Numbers {
+    common: [usize; 2],
+    first_sites: usize,
+    first_origins: usize,
+}
+
+impl Numbers {
+    fn new(first: &Module, second: &Module) -> Self {
+        Self {
+            common: [first.common_sites, second.common_sites],
+            first_sites: first.failure_sites.len(),
+            first_origins: first.origins.len(),
+        }
+    }
+
+    fn first(&self, site: SiteId) -> SiteId {
+        let [own, other] = self.common;
+        SiteId(if site.0 < own { site.0 } else { site.0 + other })
+    }
+
+    fn second(&self, site: SiteId) -> SiteId {
+        let [other, own] = self.common;
+        SiteId(
+            site.0
+                + if site.0 < own {
+                    other
+                } else {
+                    self.first_sites
+                },
+        )
+    }
+
+    fn origin(&self, origin: OriginId) -> OriginId {
+        OriginId(origin.0 + self.first_origins)
+    }
+}
+
+fn renumber(
+    body: &mut Body,
+    site: impl Fn(SiteId) -> SiteId,
+    origin: impl Fn(OriginId) -> OriginId,
+) {
+    let place = |metadata: &mut Metadata| metadata.origin = metadata.origin.map(&origin);
+    for block in &mut body.blocks {
+        place(&mut block.metadata);
+        for instruction in &mut block.instructions {
+            place(&mut instruction.metadata);
+        }
+        let Some(exit) = &mut block.exit else {
+            continue;
+        };
+        place(&mut exit.metadata);
+        match &mut exit.term {
+            Terminator::Fail { site: at, .. }
+            | Terminator::FailLanes { site: at, .. }
+            | Terminator::Unwind { site: at, .. } => *at = site(*at),
+            Terminator::TryCall { sites, .. } => {
+                if let Some(shift) = sites {
+                    shift.from = site(shift.from);
+                    shift.to = site(shift.to);
+                }
+            }
+            Terminator::Jump(_)
+            | Terminator::Branch(..)
+            | Terminator::Return(_)
+            | Terminator::Resume => {}
+        }
+    }
+}

@@ -62,6 +62,7 @@ fn main() {
         "runtime/native_cpu/launcher_provider.rs",
         "runtime/native_cpu/launcher_stop.rs",
         "runtime/native_cpu/launcher_files.rs",
+        "runtime/native_cpu/launcher_bench.rs",
         "runtime/native_cpu/launcher_words.rs",
         "runtime/native_cpu/provider_wire.rs",
         "runtime/native_cpu/bytes_layout.rs",

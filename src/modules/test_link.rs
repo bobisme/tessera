@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{
     composite::{CpuArtifact, scalars},
+    native_build::{Bench, BenchRefused},
     parser::{EntryBody, TestHelper},
     source,
     testing::{Program, property::Generators},
@@ -217,6 +218,19 @@ impl Project {
                 super::resolve::location(&case.file, &case.site)
             )
         })
+    }
+
+    /// The same for a native backend. `source` is the package as the user named
+    /// it.
+    pub(crate) fn lower_bench(
+        &self,
+        case: &TestCase,
+        source: &str,
+    ) -> Result<Result<Bench, BenchRefused>, String> {
+        let (linked, setup) = self.compile_values(case, false)?;
+        // Each function is lowered from a plan of its own.
+        let (_, measured) = self.compile_values(case, false)?;
+        Bench::lower(linked, setup, measured, source)
     }
 
     /// Whether a case uses text or typed code, so that the interpreter's

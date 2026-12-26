@@ -1232,6 +1232,8 @@ pub fn check_image(data: &[u8]) -> Result<()> {
     }
     if supplied(&image, b"nc_effect_text_v1").is_ok() {
         supplied(&image, Form::FlatStop.symbol().as_bytes()).map_err(bad_image)?;
+    } else {
+        supplied(&image, Form::Bench.symbol().as_bytes()).map_err(bad_image)?;
     }
     // A program with one group of functions keeps every section that names it,
     // and everything that is not a piece.

@@ -273,7 +273,7 @@ impl<'a> Context<'a> {
             checked: _,
         } = compiled.clone();
         let callee = FunctionId(module.functions.len());
-        rename(&mut body, |id| if id == OWN { callee } else { id });
+        copy::rename(&mut body, |id| if id == OWN { callee } else { id });
         shared
             .scope_ends
             .extend(renamed_ends(ends, |id| if id == OWN { callee } else { id }));
@@ -596,7 +596,7 @@ impl<'a> Context<'a> {
                 });
                 // Bodies are compared before they have a number.
                 let own = |id| if id == function { OWN } else { id };
-                rename(&mut body, own);
+                copy::rename(&mut body, own);
                 Ok(Compiled {
                     body,
                     passed: used,
@@ -684,7 +684,7 @@ impl Shared {
         }
         for function in &mut module.functions {
             if let Some(body) = &mut function.body {
-                rename(body, moved);
+                copy::rename(body, moved);
             }
         }
         *contracts = std::mem::take(contracts)
@@ -702,27 +702,6 @@ fn renamed_ends(ends: ScopeEnds, name: impl Fn(FunctionId) -> FunctionId) -> Sco
         (block, values)
     });
     ends.collect()
-}
-
-/// Rename the functions that a body belongs to and calls.
-fn rename(body: &mut Body, name: impl Fn(FunctionId) -> FunctionId) {
-    for block in &mut body.blocks {
-        copy::remap(
-            block,
-            |value| value.0 = name(value.0),
-            |target| target.0 = name(target.0),
-        );
-        for instruction in &mut block.instructions {
-            if let Op::Call(callee, _) = &mut instruction.op {
-                *callee = name(*callee);
-            }
-        }
-        if let Some(exit) = &mut block.exit
-            && let Terminator::TryCall { callee, .. } = &mut exit.term
-        {
-            *callee = name(*callee);
-        }
-    }
 }
 
 /// The least range that holds the failure sites that a body returns, other than

@@ -68,12 +68,29 @@ they also make file streams, they need `task-streams-v1`, as do programs with
 tasks. For `withFile` that is `task-files-v1`. Programs that read standard input
 need `host-stdin-v1`, and those that read the environment `host-env-v1`.
 
+The launcher without a provider has a fourth form too, for `tessera bench`
+(`runtime/native_cpu/launcher_bench.rs`). Such a program has two functions. The
+first runs the lines above the last one and returns the values that the last line
+uses. The second is the last line and borrows them. The form calls the first once
+and times the second in a loop. It never prints a value, so its metadata only
+says which words own memory (`encode_bench` in `launcher_wire.rs`). After a failure
+it prints the failure record, and `tessera bench`, which compiled the program, finds
+the message. A program from a saved baseline only shows the record. `tessera bench`
+uses the launchers inside `tessera`, so there is no feature for this form.
+
+New launcher code can change programs that do not use it. With several codegen
+units, any new function moves others between the units, and LLVM inlines those
+differently: the form above added 2.7 KB to other programs. So the launcher without
+a provider is compiled as one unit, which leaves 0.1 KB. The other two still have
+several (`ONE_UNIT` in `build_launcher.rs`). A function with a new caller can change
+too, so new code should share little with the forms.
+
 - The compiler writes the constant `tessera_launcher_parts_v1` next to the
   metadata: the signed 32-bit distance from the constant to the form.
   `Form::of` in `runtime/native_cpu/launcher_wire.rs` finds the form from the
   metadata, for the compiler and for the launcher.
 - Nothing else in a launcher refers to a form. So `--linker mold` and `system`
-  leave the other two out, which makes a program 350 to 570 KB smaller.
+  leave the others out, which makes a program 350 to 570 KB smaller.
   `--linker builtin` leaves them out as [pieces](#pieces-of-an-image).
 - Each form begins with a tag of eight bytes. The launcher compares it with the
   form that the metadata needs before it runs any of it. A distance of 0,

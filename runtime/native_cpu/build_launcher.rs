@@ -9,6 +9,13 @@ pub(crate) const TARGET: &str = "x86_64-unknown-linux-gnu";
 pub(crate) const CARGO_ARGS: &[&str] =
     &["rustc", "--release", "--locked", "--target", TARGET, "-j4"];
 pub(crate) const FLAGS: &[&str] = &["-Crelocation-model=pic", "-Ctarget-cpu=x86-64"];
+/// For the launcher without a provider. With several units, new code moves other
+/// functions between them, which inlines those differently and changes programs
+/// that do not use it (bn-194k). This includes the crates that it uses, which
+/// makes programs smaller. In the others, one unit makes the frames of
+/// effects too large for the end of a task's stack (`RESERVE` in
+/// `task_stacks_v1.rs`).
+const ONE_UNIT: &[&str] = &["--config", "profile.release.codegen-units=1"];
 pub(crate) const ROOTS: &[&str] = &[
     "-Wl,--gc-sections,-u,main,-u,tessera_no_backtrace_v1",
     "-Wl,-u,tessera_launcher_form_scalar_v1,-u,tessera_launcher_form_arrays_v1,-u,tessera_launcher_form_flat_v1",
@@ -45,6 +52,8 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_rows_json_v1",
     "-Wl,-u,nc_schema_read_v1,-u,nc_schema_print_v1",
 ];
+/// Of the launcher without a provider.
+pub(crate) const PLAIN_ROOTS: &[&str] = &["-Wl,-u,tessera_launcher_form_bench_v1"];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1,-u,nc_effect_text_bytes_v1",
     "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_chunks_v1,-u,nc_effect_counts_v1,-u,nc_effect_own_text_v1,-u,nc_effect_decode_v1,-u,nc_effect_error_text_v1,-u,nc_effect_show_v1",
@@ -80,7 +89,7 @@ pub(crate) const LAUNCHERS: &[Launcher] = &[
         image: "launcher-v1.image",
         directory: "plain",
         feature: None,
-        roots: &[],
+        roots: &[PLAIN_ROOTS],
         openings: &["tessera_launcher_entry_v1"],
     },
     Launcher {
@@ -128,6 +137,9 @@ pub(crate) fn archive(
         .arg(target_dir);
     if let Some(feature) = feature {
         command.args(["--features", feature]);
+    }
+    if feature.is_none() {
+        command.args(ONE_UNIT);
     }
     command
         .arg("--")
