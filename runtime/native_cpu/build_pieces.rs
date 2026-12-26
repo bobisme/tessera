@@ -263,6 +263,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         &["nc_task_serve_v1", "nc_task_request_stop_v1"],
     ),
     ("standard input", &["nc_stdin_text_v1", "nc_stdin_bytes_v1"]),
+    ("environment", &["nc_env_get_v1"]),
 ];
 
 /// Groups that typical programs use together, and about how many of 50 do. A
@@ -490,12 +491,22 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "standard input",
         ],
     ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "effects",
+            "environment",
+        ],
+    ),
 ];
 /// A program that uses this group has another launcher than one that does not.
 const EFFECTS: &str = "effects";
 
-/// Groups as bits.
-type Owners = u32;
+/// Groups as bits. `Groups` in `src/native_link_finish.rs` reads them.
+type Owners = u64;
 /// The last bit would make [`EVERYBODY`] ambiguous.
 const _: () = assert!(GROUPS.len() < Owners::BITS as usize);
 const EVERYBODY: Owners = Owners::MAX;

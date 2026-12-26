@@ -184,6 +184,13 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("bytes", octets, "native-effects", input),
     ];
     bytes::older_package(root, backend, tools, "host-stdin-v1", &programs);
+    let environment = "does not advertise the environment";
+    let get = "use std.env (get)\nmain(name) : String → Bool ← isOk(get(name))\n";
+    let programs = [
+        ("holds", HELD, "native-effects", ""),
+        ("get", get, "native-effects", environment),
+    ];
+    bytes::older_package(root, backend, tools, "host-env-v1", &programs);
     for (feature, program, missing) in [
         (
             "launcher-signals-v1",

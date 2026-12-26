@@ -65,6 +65,11 @@ pub(super) enum Action {
         limits: usize,
         failure: SiteId,
     },
+    /// Look up a text. The payload says whether the owner holds a value.
+    Find {
+        function: FunctionId,
+        failure: SiteId,
+    },
     /// A call with at most one word whose payload is a word, or nothing.
     Ask {
         control: FunctionId,
@@ -137,6 +142,7 @@ pub(super) enum Helper {
     HttpGet,
     StdinText,
     StdinBytes,
+    EnvGet,
 }
 
 const SERVE: &str = "nc_task_serve_v1";
@@ -151,7 +157,7 @@ pub(crate) fn uses_loops(module: crate::native_ssa::Verified<'_>) -> bool {
 }
 
 impl Helper {
-    const ALL: [Self; 27] = [
+    const ALL: [Self; 28] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -179,6 +185,7 @@ impl Helper {
         Self::HttpGet,
         Self::StdinText,
         Self::StdinBytes,
+        Self::EnvGet,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -255,6 +262,11 @@ impl Helper {
                 "nc_stdin_bytes_v1",
                 &[WORD],
                 Some((Type::BYTES, crate::native_ssa::bytes::OWNED)),
+            ),
+            Self::EnvGet => (
+                "nc_env_get_v1",
+                &[Type::TEXT],
+                Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
             ),
             Self::NetRead => (
                 "nc_net_read_v1",
@@ -471,6 +483,13 @@ impl<'a> EffectPlan<'a> {
                     scoped: false,
                     implied: None,
                     modeled: true,
+                    failure: site(module)?,
+                }
+            }
+            // Only the packaged provider knows the text form of a value.
+            ScalarOp::Host(HostOp::Process(ProcessOp::EnvGet), _) if !self.metered => {
+                Action::Find {
+                    function: Helper::EnvGet.declare(module, contracts)?,
                     failure: site(module)?,
                 }
             }

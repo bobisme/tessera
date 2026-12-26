@@ -4409,6 +4409,9 @@ combine with `--stdout` and `--stderr`; put all launcher options before
 tessera run main.tes input.json --args --env=LANG --stdout --stderr -- 'one argument'
 ```
 
+A program from `tessera build` takes the same flags. The Rust backend refuses
+`std.env.get`.
+
 `std.io.print` and `std.io.printError` write a line to stdout and stderr,
 respectively, and return `Result Unit IOError`. Closed readers produce
 `Err(BrokenPipe)` on write or flush. `tryPrint` is also available as a

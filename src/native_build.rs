@@ -111,6 +111,8 @@ pub const TASK_FILE_FEATURE: &str = crate::native_ssa::launcher::provider_wire::
 pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
 /// `std.io.readText` and `readBytes`.
 pub const STDIN_FEATURE: &str = crate::native_ssa::launcher::provider_wire::STDIN_FEATURE;
+/// `std.env.get`.
+pub const ENV_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ENV_FEATURE;
 /// What the runtime of this source tree can do, in a package or contained.
 pub const RUNTIME_FEATURES: &[&str] = &[
     "base",
@@ -170,6 +172,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     TASK_STREAM_FEATURE,
     TASK_FILE_FEATURE,
     STDIN_FEATURE,
+    ENV_FEATURE,
 ];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
@@ -600,6 +603,11 @@ fn build_entry(
                 launcher.host_effects().contains(&"io.stdin"),
                 STDIN_FEATURE,
                 "standard input",
+            ),
+            (
+                launcher.host_effects().contains(&"env.get"),
+                ENV_FEATURE,
+                "the environment",
             ),
         ] {
             if used && !requirement.identity.features.contains(feature) {

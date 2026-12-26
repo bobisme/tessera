@@ -165,6 +165,28 @@ impl Lowering<'_> {
                 let error = emit.one(Op::Select(ok, zero, payload))?;
                 Ok(vec![status, limited, counts, long, error])
             }
+            Action::Find { function, failure } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let call = Op::Call(function, vec![context, site, self.value(source)]);
+                let [status, payload, text] = builder
+                    .emit(*block, call, metadata.clone())?
+                    .try_into()
+                    .expect("owned effect transport signature");
+                aborted(builder, block, status, failure, metadata)?;
+                self.collection_owners.push((Type::TEXT, text));
+                // Lanes of Result (Option NativeString) IOError. The tag of the
+                // Option stays zero in an Err, and the error in an Ok.
+                let mut emit = Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                };
+                let zero = emit.one(Op::Const(Constant::I64(0)))?;
+                let ok = emit.tag_test(status, 0)?;
+                let some = emit.one(Op::Select(ok, payload, zero))?;
+                let error = emit.one(Op::Select(ok, zero, payload))?;
+                Ok(vec![status, some, text, error])
+            }
             Action::Ask {
                 control,
                 word: argument,

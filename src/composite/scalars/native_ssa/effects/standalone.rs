@@ -17,7 +17,7 @@ use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement, sockets and HTTP";
+const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, arguments, the environment, clocks and sleeping, explicit file reads and atomic replacement, sockets and HTTP";
 
 /// In the order of `monotonic_clock::Fault`.
 const CLOCK_FAULTS: [&str; 2] = [TIME_OVERFLOW, CLOCK_REGRESSED];
@@ -58,6 +58,7 @@ impl EffectProvider for Bound {
             Capability::Stderr => wire::STDERR,
             Capability::Arguments => wire::ARGS,
             Capability::Stdin => wire::STDIN,
+            Capability::Environment => wire::ENV,
             Capability::WallClock | Capability::MonotonicClock | Capability::Timer => wire::CLOCKS,
             Capability::ReadText | Capability::ReadFile | Capability::ReplaceFileAtomic => {
                 wire::FILES
@@ -88,6 +89,7 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::TryReadText if named => wire::Op::TryReadText,
             HostOp::ReplaceFileAtomic if named => wire::Op::ReplaceFileAtomic,
             HostOp::Process(ProcessOp::Args) => wire::Op::Args,
+            HostOp::Process(ProcessOp::EnvGet) => wire::Op::GetEnv,
             HostOp::Process(ProcessOp::Decode) => wire::Op::Decode,
             HostOp::Process(ProcessOp::PathFromText) => wire::Op::PathFromText,
             // A path has the text form of the native string.
@@ -438,6 +440,17 @@ impl OrderedPlan<'_> {
                         }
                     }
                 }
+            }
+            if needed & wire::ENV != 0 {
+                let mut packages = String::new();
+                for names in self.environment_ceilings() {
+                    // No launch can grant the others.
+                    for name in names.iter().filter(|name| !name.contains(['=', '\0'])) {
+                        packages.extend(["=", name]);
+                    }
+                    packages.push_str("=\0");
+                }
+                append_text(&mut payload, &packages)?;
             }
             if needed & wire::NETWORK != 0 {
                 self.append_network_limits(&mut payload)?;

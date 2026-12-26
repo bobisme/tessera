@@ -250,6 +250,12 @@ impl OrderedPlan<'_> {
         })
     }
 
+    /// The names in the environment that each reachable package manifest grants.
+    pub(crate) fn environment_ceilings(&self) -> impl Iterator<Item = &BTreeSet<String>> {
+        let grants = self.linked.package_grants.iter();
+        grants.map(EffectGrants::native_environment_ceiling)
+    }
+
     /// The sockets each reachable package manifest lets it use: to connect to,
     /// to listen at, and hosts to resolve.
     pub(crate) fn network_ceilings(&self) -> impl ExactSizeIterator<Item = NetworkCeiling<'_>> {
@@ -833,7 +839,10 @@ impl Linked {
             let mut errors = message.split("\nline ");
             let first = self.diagnostic(errors.next().unwrap_or_default().to_owned());
             let others = errors.map(|error| self.diagnostic(format!("line {error}")));
-            return std::iter::once(first).chain(others).collect::<Vec<_>>().join("\n");
+            return std::iter::once(first)
+                .chain(others)
+                .collect::<Vec<_>>()
+                .join("\n");
         }
         const CALL: &str = "\n  called from ";
         if message.contains(CALL) {

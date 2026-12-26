@@ -8,8 +8,11 @@
 
 #[path = "support/packaged.rs"]
 mod packaged;
+#[path = "support/run_and_builds.rs"]
+mod run_and_builds;
 
 use packaged::{Packaged, limited, text};
+use run_and_builds::Engines;
 use std::{
     fs::{self, File},
     io::{BufRead as _, BufReader, Read as _, Write as _},
@@ -17,75 +20,9 @@ use std::{
         fd::{AsRawFd as _, FromRawFd as _, OwnedFd},
         unix::process::{CommandExt as _, ExitStatusExt as _},
     },
-    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
-
-const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
-
-/// A program for `tessera run` and in each native build.
-struct Engines {
-    source: PathBuf,
-    builds: Vec<(&'static str, PathBuf)>,
-}
-
-impl Engines {
-    fn new(packaged: &Packaged, name: &str, source: &str) -> Self {
-        let mut program = packaged.program(name, source);
-        program.effects = true;
-        let build = |backend| {
-            let (built, binary) = packaged.build(&program, backend);
-            assert!(built.status.success(), "{name} {backend}: {built:?}");
-            (backend, binary)
-        };
-        Self {
-            builds: packaged::backends().into_iter().map(build).collect(),
-            source: program.source.clone(),
-        }
-    }
-
-    /// The commands without their input and flags, that of `run` first.
-    fn commands(&self) -> Vec<(&'static str, Command)> {
-        let mut run = limited(Path::new(TESSERA));
-        run.arg("run").arg(&self.source);
-        let builds = self.builds.iter();
-        let builds = builds.map(|(backend, binary)| (*backend, limited(binary)));
-        [("run", run)].into_iter().chain(builds).collect()
-    }
-
-    /// Compare what each engine does with this input. Return what `run` did.
-    fn compare(&self, args: &[&str], input: &[u8]) -> Output {
-        self.compare_on(args, |command| {
-            let mut child = command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            // A program that refuses its launch does not read this.
-            let _ = child.stdin.take().unwrap().write_all(input);
-            child.wait_with_output().unwrap()
-        })
-    }
-
-    fn compare_on(&self, args: &[&str], call: impl Fn(&mut Command) -> Output) -> Output {
-        let mut expected: Option<Output> = None;
-        for (engine, mut command) in self.commands() {
-            command.args(args).env("CUDA_VISIBLE_DEVICES", "");
-            let seen = call(&mut command);
-            let Some(expected) = &expected else {
-                expected = Some(seen);
-                continue;
-            };
-            let at = format!("{:?} {engine} {args:?}", self.source);
-            assert_eq!(text(&seen.stdout), text(&expected.stdout), "{at}: {seen:?}");
-            assert_eq!(text(&seen.stderr), text(&expected.stderr), "{at}");
-            assert_eq!(seen.status, expected.status, "{at}");
-        }
-        expected.unwrap()
-    }
-}
 
 const TEXT: &str =
     "use std.io (readText)\nmain(limit) : Int → Result String IOError ← readText(limit)\n";
@@ -193,6 +130,7 @@ fn every_set_of_missing_providers_is_reported_as_in_run() {
     const HEAD: &str = "use std.io (readText, printOrFail, printError)
 use std.fs as fs
 use std.cli as cli
+use std.env as env
 use std.time as clock
 now(unit) ← clock.after(clock.monotonicNow(), clock.seconds(0))
 late(unit) : Unit → Unit ← clock.sleepUntil(now(()))
@@ -206,6 +144,7 @@ late(unit) : Unit → Unit ← clock.sleepUntil(now(()))
         &["--stdout"],
         &["--stderr"],
         &["--args"],
+        &["--env=TT"],
         &[&root, "--read=empty"],
         &["--clock-monotonic", "--timer"],
     ];
@@ -215,10 +154,12 @@ late(unit) : Unit → Unit ← clock.sleepUntil(now(()))
   _ ← printOrFail(\"b\")
   _ ← discard(printError(\"c\"))
   _ ← discard(cli.args())
+  _ ← discard(env.get(\"TT\"))
   _ ← discard(fs.tryReadBytes(\"empty\", 1))
   late(())
 ",
         "main() : () → Unit ←
+  _ ← discard(env.get(\"TT\"))
   _ ← late(())
   _ ← discard(fs.tryReadBytes(\"empty\", 1))
   _ ← discard(cli.args())
@@ -234,6 +175,7 @@ main() : () → Unit ←
   _ ← match fs.tryReadBytes(\"empty\", 1)
     Ok(_) → printOrFail(\"read\")
     Err(_) → discard(printError(\"not\"))
+  _ ← if length(\"a\") > 3 then discard(env.get(\"TT\")) else ()
   ()
 ",
     ];
@@ -419,15 +361,7 @@ main(case) : Int → String ←
         let mut program = packaged.program(if granted { "granted" } else { "refused" }, body);
         program.source = package.join("src/main.tes");
         program.effects = true;
-        let builds = packaged::backends().into_iter().map(|backend| {
-            let (built, binary) = packaged.build(&program, backend);
-            assert!(built.status.success(), "{backend}: {built:?}");
-            (backend, binary)
-        });
-        let program = Engines {
-            builds: builds.collect(),
-            source: program.source.clone(),
-        };
+        let program = Engines::build(&packaged, &program);
         for case in 0..6 {
             fs::write(&input, case.to_string()).unwrap();
             let output = program.compare(&[file, "--stdin"], b"in");

@@ -52,6 +52,7 @@ pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_task_give_v1,-u,nc_task_take_v1,-u,nc_task_rights_v1,-u,nc_task_outcome_v1",
     "-Wl,-u,nc_task_serve_v1,-u,nc_task_request_stop_v1",
     "-Wl,-u,nc_stdin_text_v1,-u,nc_stdin_bytes_v1",
+    "-Wl,-u,nc_env_get_v1",
 ];
 pub(crate) const NETWORK_ROOTS: &[&str] = &[
     "-Wl,-u,nc_net_read_v1,-u,nc_net_write_v1,-u,nc_http_receive_v1,-u,nc_http_respond_v1,-u,nc_net_resolve_v1,-u,nc_http_get_v1",

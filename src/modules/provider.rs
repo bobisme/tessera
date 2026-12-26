@@ -577,6 +577,9 @@ impl EffectGrants {
     pub(crate) fn native_clock_ceiling(&self) -> (bool, bool, bool) {
         (self.monotonic_clock, self.wall_clock, self.timer)
     }
+    pub(crate) fn native_environment_ceiling(&self) -> &BTreeSet<String> {
+        &self.env
+    }
     pub(crate) fn native_network_ceiling(&self) -> NetworkCeiling<'_> {
         (&self.net_connect, &self.net_listen, &self.net_resolve)
     }

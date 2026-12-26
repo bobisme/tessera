@@ -167,15 +167,15 @@ struct Image<'a> {
     imports: &'a [Symbol],
     import_names: &'a [u8],
     /// The groups of each function that a program can call.
-    functions: HashMap<&'a [u8], u32>,
+    functions: HashMap<&'a [u8], Groups>,
     /// Section and groups.
-    pieces: Vec<(usize, u32)>,
+    pieces: Vec<(usize, Groups)>,
     /// The sections of [`TABLES`].
     tables: Vec<usize>,
 }
 
 /// The groups of functions that a program uses, as bits.
-type Groups = u32;
+type Groups = u64;
 
 impl<'a> Image<'a> {
     fn parse(data: &'a [u8]) -> Result<Self> {

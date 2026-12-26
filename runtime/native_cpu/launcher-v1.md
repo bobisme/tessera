@@ -923,6 +923,22 @@ nothing else may read standard input. An entry without parameters needs no file.
   `stdin = true`. Otherwise the read gives `Denied`.
 - The feature is `host-stdin-v1`.
 
+### Environment
+
+`std.env.get` reads one name. `--env=NAME` grants it, and can be repeated. Each
+package with `[grants]` must list the name in `env`, and a task needs the right
+`env.get`. Otherwise the result is `Denied`. A name that is not set gives
+`Ok(None)`, and an empty value `Ok(Some(…))`.
+
+- `nc_env_get_v1` (`environment_v1.rs`) passes the address of the lookup through
+  `dispatch`, as a read of standard input does.
+- A value has the text form of an argument (see above), so bytes that are not
+  UTF-8 stay as they are until `decode` refuses them.
+- The names of the packages end the payload, before the limits of sockets. They
+  are one text, with `=A=B=` and a NUL for each package. The compiler leaves out
+  names with `=` or a NUL, which no launch can grant.
+- The feature is `host-env-v1`.
+
 ### Sockets and HTTP
 
 The operations of `std.net` and `std.http` run the same sources as in the

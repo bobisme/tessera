@@ -164,6 +164,12 @@ fn standard_input() {
 }
 
 #[test]
+fn the_environment() {
+    let get = "use std.env (get)\nmain(name) : String → Bool ← isOk(get(name))\n";
+    compare_effects("environment", get);
+}
+
+#[test]
 fn a_pure_program() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("pure.tes");

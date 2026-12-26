@@ -37,6 +37,8 @@ use std::{
     time::Duration,
 };
 
+#[path = "environment_v1.rs"]
+mod environment;
 #[path = "../../src/modules/monotonic_clock.rs"]
 mod monotonic_clock;
 #[path = "task_stacks_v1.rs"]
@@ -95,6 +97,8 @@ pub(super) struct Grants<'a> {
     writes: BTreeSet<&'a OsStr>,
     /// The words after `--`, once `--args` grants them.
     pub(super) args: Option<Vec<&'a OsStr>>,
+    /// The names of `--env=NAME`, as `=A=B=`.
+    pub(super) env: String,
     /// The flags that name sockets, as they are.
     network: Vec<&'a [u8]>,
 }
@@ -411,6 +415,7 @@ struct Bindings {
     reads: BTreeSet<Box<OsStr>>,
     writes: BTreeSet<Box<OsStr>>,
     args: Option<Vec<Box<OsStr>>>,
+    env: String,
     clock: MonotonicClock,
 }
 
@@ -522,6 +527,12 @@ impl Bindings {
             WriteError::Unavailable => IoError::Unavailable,
         })
     }
+}
+
+/// Whether a list such as `=A=B=` has this name.
+pub(super) fn names(list: &str, name: &str) -> bool {
+    list.split('=')
+        .any(|other| other == name && !name.is_empty())
 }
 
 /// An injective text form of a native string or a Path. UTF-8 is its own form,
@@ -653,7 +664,8 @@ impl Invocation {
         let bound = grants.flags
             | if root.is_some() { wire::FILES } else { 0 }
             | if connected { wire::NETWORK } else { 0 }
-            | if grants.args.is_some() { wire::ARGS } else { 0 };
+            | if grants.args.is_some() { wire::ARGS } else { 0 }
+            | if grants.env.is_empty() { 0 } else { wire::ENV };
         let mut needed = metadata.preflight.iter();
         if let Some(&(_, (message, json))) = needed.find(|(provider, _)| bound & provider == 0) {
             return Err(Rejection::Static { message, json });
@@ -675,6 +687,7 @@ impl Invocation {
                 reads: grants.reads.iter().map(|&key| key.into()).collect(),
                 writes: grants.writes.iter().map(|&key| key.into()).collect(),
                 args: args.map(|args| args.iter().map(|&word| word.into()).collect()),
+                env: grants.env.clone(),
                 clock: MonotonicClock::default(),
             },
             errors: Errors::new(),

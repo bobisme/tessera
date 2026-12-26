@@ -20,11 +20,13 @@ pub(crate) const NETWORK: u16 = 128;
 pub(crate) const CLOCKS: u16 = WALL | MONOTONIC | TIMER;
 /// Standard input, for the program and not for its arguments.
 pub(crate) const STDIN: u16 = 256;
+/// The environment. Each name has a grant of its own.
+pub(crate) const ENV: u16 = 512;
 /// Why `--stdin` is refused. `tessera run` says the same.
 pub(crate) const STDIN_TAKEN: &str =
     "--stdin gives standard input to the program, so its arguments need a file as INPUT";
 /// What a launch binds independently.
-pub(crate) const PROVIDERS: [u16; 7] = [STDOUT, STDERR, ARGS, FILES, CLOCKS, NETWORK, STDIN];
+pub(crate) const PROVIDERS: [u16; 8] = [STDOUT, STDERR, ARGS, FILES, CLOCKS, NETWORK, STDIN, ENV];
 
 /// A provider launcher that takes general values at the entry and owns byte
 /// and argument storage. Each operation on a named file says whether the name
@@ -32,8 +34,9 @@ pub(crate) const PROVIDERS: [u16; 7] = [STDOUT, STDERR, ARGS, FILES, CLOCKS, NET
 /// The preflight list has what a launch reports without each provider that the
 /// program needs, in the order of the steps that first need them. If tasks can
 /// sleep or wait for sockets, every step that waits carries the failures of the
-/// clock. If the program uses sockets, the limits of each package end the
-/// payload. No earlier provider payload is decoded.
+/// clock. If the program reads the environment, the names that each package
+/// grants follow. If it uses sockets, the limits of each package end the payload.
+/// No earlier provider payload is decoded.
 pub(crate) const FEATURE: &str = "ordered-values-v18";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
@@ -54,6 +57,8 @@ pub(crate) const TASK_STREAM_FEATURE: &str = "task-streams-v1";
 pub(crate) const TASK_FILE_FEATURE: &str = "task-files-v1";
 /// `std.io.readText` and `readBytes`.
 pub(crate) const STDIN_FEATURE: &str = "host-stdin-v1";
+/// `std.env.get`.
+pub(crate) const ENV_FEATURE: &str = "host-env-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -175,6 +180,7 @@ pub(crate) enum Op {
     /// provider have numbers below 64: sets of them are then one word, and every
     /// program with effects has many such tests.
     ReadStdin,
+    GetEnv,
     Bracket = 64,
     /// How the body of a bracket ended, for its release, or the item that the
     /// next function of a serve loop returned, for its work.
@@ -403,6 +409,7 @@ impl Op {
             NetResolve,
             HttpGet,
             ReadStdin,
+            GetEnv,
             Bracket,
             Outcome,
             Serve,
@@ -427,6 +434,7 @@ impl Op {
                 | Self::TryReadText
                 | Self::Args
                 | Self::ReadStdin
+                | Self::GetEnv
                 | Self::Decode
                 | Self::PathFromText
                 | Self::ReplaceFileAtomic
@@ -542,6 +550,7 @@ impl Op {
             | Self::ReplaceFileAtomic => FILES,
             Self::Args => ARGS,
             Self::ReadStdin => STDIN,
+            Self::GetEnv => ENV,
             Self::WallNow => WALL,
             Self::MonotonicNow => MONOTONIC,
             Self::Sleep | Self::SleepUntil => TIMER,
@@ -561,6 +570,7 @@ impl Op {
             Self::ReplaceFileAtomic => "fs.replace_atomic",
             Self::Args => "cli.args",
             Self::ReadStdin => "io.stdin",
+            Self::GetEnv => "env.get",
             Self::WallNow => "time.wall",
             Self::MonotonicNow => "time.monotonic",
             Self::Sleep | Self::SleepUntil => "time.timer",
@@ -594,6 +604,7 @@ impl Op {
             | Self::ReplaceFileAtomic
             | Self::Args
             | Self::ReadStdin
+            | Self::GetEnv
             | Self::Decode
             | Self::WallNow
             | Self::MonotonicNow
@@ -689,6 +700,10 @@ pub(crate) struct Provider<'a> {
     pub(crate) sites: Vec<Option<Site<'a>>>,
     /// Every capability that a task may be given, if some step spawns one.
     pub(crate) capabilities: Vec<&'a str>,
+    /// The names that each package grants, if the program reads the environment:
+    /// `=A=B=` and a NUL for each package. No name that a launch can grant has
+    /// either of them.
+    pub(crate) env: &'a str,
     /// The sockets that each package may use, if the program uses any.
     pub(crate) network: Option<&'a [u8]>,
 }
@@ -718,6 +733,7 @@ impl<'a> Provider<'a> {
             "fs.replace_atomic",
             "cli.args",
             "io.stdin",
+            "env.get",
             "time.wall",
             "time.monotonic",
             "time.timer",
@@ -841,6 +857,11 @@ impl<'a> Provider<'a> {
                 }
             }
         }
+        let env = if needed & ENV != 0 {
+            cursor.text()?
+        } else {
+            ""
+        };
         let network = (needed & NETWORK != 0).then(|| std::mem::take(&mut cursor.0));
         cursor.0.is_empty().then_some(Self {
             allowed,
@@ -850,6 +871,7 @@ impl<'a> Provider<'a> {
             entry_error,
             sites,
             capabilities,
+            env,
             network,
         })
     }

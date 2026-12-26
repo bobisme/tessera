@@ -271,20 +271,38 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
             continue;
         }
         #[cfg(feature = "ordered-provider")]
-        if let Some(flag) = match arg {
-            "--stdout" => Some(provider_wire::STDOUT),
-            "--stderr" => Some(provider_wire::STDERR),
-            "--clock-wall" => Some(provider_wire::WALL),
-            "--clock-monotonic" => Some(provider_wire::MONOTONIC),
-            "--timer" => Some(provider_wire::TIMER),
-            "--stdin" => Some(provider_wire::STDIN),
-            _ => None,
-        } {
-            if options.grants.flags & flag != 0 {
+        {
+            let flag = match arg {
+                "--stdout" => provider_wire::STDOUT,
+                "--stderr" => provider_wire::STDERR,
+                "--clock-wall" => provider_wire::WALL,
+                "--clock-monotonic" => provider_wire::MONOTONIC,
+                "--timer" => provider_wire::TIMER,
+                "--stdin" => provider_wire::STDIN,
+                _ => 0,
+            };
+            let mut repeated = options.grants.flags & flag != 0;
+            options.grants.flags |= flag;
+            let name = arg.strip_prefix("--env=");
+            if let Some(name) = name {
+                if name.is_empty() || name.contains('=') {
+                    return Err(Failure::diagnostic(
+                        "--env=NAME requires a valid environment name",
+                    ));
+                }
+                repeated = provider::names(&options.grants.env, name);
+                if options.grants.env.is_empty() {
+                    options.grants.env.push('=');
+                }
+                options.grants.env.push_str(name);
+                options.grants.env.push('=');
+            }
+            if repeated {
                 return Err(Failure::diagnostic(format!("duplicate flag {arg}")));
             }
-            options.grants.flags |= flag;
-            continue;
+            if flag != 0 || name.is_some() {
+                continue;
+            }
         }
         #[cfg(feature = "ordered-provider")]
         if arg == "--args" {
@@ -339,9 +357,9 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
         }
         if arg.starts_with("--") || options.input.replace(arg).is_some() {
             return Err(Failure::diagnostic(if cfg!(feature = "ordered-network") {
-                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [--network] [--net-listen=ADDR]... [--net-connect=tcp,IP,ADDR]... [-- WORD...]"
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--env=NAME]... [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [--network] [--net-listen=ADDR]... [--net-connect=tcp,IP,ADDR]... [-- WORD...]"
             } else if cfg!(feature = "ordered-provider") {
-                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [-- WORD...]"
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--env=NAME]... [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [-- WORD...]"
             } else {
                 "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]"
             }));
