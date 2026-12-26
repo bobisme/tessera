@@ -1903,7 +1903,8 @@ fn main()->std::process::ExitCode{
         let (elem, variant) = if self.inputs[0].single {
             ("f32", "F32")
         } else if self.inputs[0].real {
-            ("f64", "F64")
+            // The case of the scalar runtime for an F64.
+            ("f64", "Real")
         } else {
             ("i64", "Int")
         };

@@ -228,8 +228,16 @@ slowUndo(name, outcome) ←
   print(f"{name} released")
 
 held(name) : String → Unit ← loop(name, 10, 100, ())
+
+# Nothing served before the signal, and the program asks as well.
+idle(name) : String → Unit ← rest(100)
+askAndServe(name, outcome) ←
+  _ ← undo(name, outcome)
+  _ ← task.requestStop()
+  loop(name, 10, 5, ())
 "#,
         &[
+            ("asks later", r#"task.bracket("a", idle, askAndServe)"#),
             ("free", r#"loop("a", 10, 100, ())"#),
             ("held", r#"task.bracket("a", held, slowUndo)"#),
         ],
@@ -237,6 +245,7 @@ held(name) : String → Unit ← loop(name, 10, 100, ())
     cases.check("free", &[20, 30], "a begins 10 !");
     let finished = "a begins 10 / a ends 10 / a terminated / a ok / a released / end";
     cases.check("held", &[20], finished);
+    cases.check("asks later", &[20], "a cancelled / a terminated !");
     let released = "a begins 10 / a cancelled / a released !";
     cases.check("held", &[20, 30], released);
     cases.check("held", &[20, 30, 40], "a begins 10 / a cancelled !");

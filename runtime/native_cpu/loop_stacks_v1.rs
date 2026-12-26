@@ -9,7 +9,7 @@
 //! functions that it needs.
 use super::{
     super::{
-        super::{effects::wire::Context, stop_request},
+        super::{effects::wire::Context, stop, stop_request},
         Invocation,
         rows_v1::Block,
     },
@@ -49,9 +49,15 @@ struct State {
     next: Intake,
 }
 
-/// Give the scheduler this table, once.
+/// Give the scheduler this table, once. A wait before that can have seen a signal
+/// already, and then its reason is the one that counts.
 fn install(tasks: &mut Tasks) {
+    let seen = tasks.all_cancelled;
     tasks.loops.get_or_insert_with(|| {
+        let requested = match stop::interrupt_waits(stop_request::Interrupt::Never) {
+            Request::Cancelled(reason) if seen => Some(reason),
+            _ => None,
+        };
         let loops = Box::new(Loops {
             ended: Tasks::intake_ended,
             see_stop: Tasks::see_request,
@@ -61,7 +67,7 @@ fn install(tasks: &mut Tasks) {
             end_channel: Tasks::end_channel,
             closing: Tasks::closing,
             state: State {
-                requested: None,
+                requested,
                 finishing: None,
                 intakes: BTreeMap::new(),
                 next: Intake::MIN,

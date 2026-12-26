@@ -231,6 +231,51 @@ fn pure_mixed_native_preserves_dynamic_shape_failure() {
     assert_eq!(details[0]["operation"], "array_call_shape");
 }
 
+/// Its cells cross as `Real` values, however the type is called (bn-3vmks).
+#[test]
+fn a_stock_build_calls_a_float_helper_beside_text() {
+    for element in ["F64", "F32"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let source = "scale(rows, by) : Matrix E n k × Vec E k → (Matrix E n k, Vec E n, E) ←
+  scaled ← rows * by
+  (scaled, scaled → sumAxis 1, scaled → sum)
+main(rows, by, name) : Matrix E _ _ × Vec E _ × String → (Matrix E _ _, Vec E _, E, String) ←
+  (scaled, each, all) ← scale(rows, by)
+  (scaled, each, all, name)
+";
+        fs::write(
+            root.join("main.tes"),
+            source.replace(" E", &format!(" {element}")),
+        )
+        .unwrap();
+        let build = ["build", "--backend", "rust", "main.tes", "-o", "native"];
+        let build = cli(root, &build, "");
+        assert!(build.status.success(), "{element}: {build:?}");
+        for input in [
+            r#"[[[1, 2.5], [-0.0, 4]], [2, 0.1], "a"]"#,
+            r#"[[[1, 2]], [1, 2, 3], "a"]"#,
+            r#"[[[1, 2], [3, 3e38]], [1, 1e300], "a"]"#,
+            r#"[[[1, 2], [3, 3e38]], [1, 3e38], "a"]"#,
+        ] {
+            let interpreter = cli(root, &["run", "main.tes", "--json"], input);
+            let native = run(Command::new(root.join("native")).arg("--json"), input);
+            assert_eq!(native.status.code(), interpreter.status.code(), "{input}");
+            assert_eq!(native.stdout, interpreter.stdout, "{input}");
+            let [expected, failure] = [interpreter, native].map(|output| {
+                let mut failure: serde_json::Value =
+                    serde_json::from_slice(&output.stderr).unwrap_or_default();
+                // `run` repeats the declaration and the call below the message.
+                if let Some(message) = failure["message"].as_str() {
+                    failure["message"] = message.lines().next().into();
+                }
+                failure
+            });
+            assert_eq!(failure, expected, "{element} {input}");
+        }
+    }
+}
+
 #[test]
 fn product_extents_are_rejected_before_host_effects_at_the_crossing() {
     let dir = tempfile::tempdir().unwrap();
