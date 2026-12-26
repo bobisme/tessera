@@ -1740,13 +1740,20 @@ impl Runtime {
                 && !self.sample(site, deadline)?.is_lt()
             {
                 self.with(|tasks| tasks.stop(id, Stop::Cancelled));
-                return self.close_group(id, site).map(|()| Op::LATE);
+                self.close_group(id, site)?;
+                // A signal during the last release has reached only that task.
+                return self
+                    .with(|tasks| tasks.check_cancelled())
+                    .map(|()| Op::LATE);
             }
             let next = self.with(|tasks| tasks.step(id));
             match next.map_err(self.fault(site))? {
                 Step::Start(item) => return Ok(item as i64 + 1),
                 Step::Collect(item) => return Ok(-1 - item as i64),
-                Step::Finish => return self.close_group(id, site).map(|()| 0),
+                Step::Finish => {
+                    self.close_group(id, site)?;
+                    return self.with(|tasks| tasks.check_cancelled()).map(|()| 0);
+                }
                 Step::Leave(ticket) => {
                     self.end_join(ticket)?;
                     return Err(Stop::Cancelled);

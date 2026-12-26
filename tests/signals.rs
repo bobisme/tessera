@@ -646,6 +646,31 @@ main() : () → Int ←
     );
 }
 
+/// The limit of a group cancels its item. The signal comes while that releases,
+/// as the owner of a scope, so only the item sees it. The owner of the group
+/// then takes no further step.
+#[test]
+fn a_signal_in_the_last_release_of_a_group_ends_the_program() {
+    for after in [
+        "print(\"after\")",
+        "print(f\"{quotient(1, length(name))}\")",
+    ] {
+        let main = r#"
+slowly(name, outcome) ←
+  _ ← task.scope(unit ↦ clock.sleep(clock.nanoseconds(70)))
+  print("released")
+late(unit) ← task.bracket("a", name ↦ clock.sleep(clock.nanoseconds(90)), slowly)
+main() : () → Unit ←
+  end ← clock.after(clock.monotonicNow(), clock.nanoseconds(10))
+  _ ← task.bothUntil(late, unit ↦ (), ["io.stdout", "time.timer"], end)
+  name ← ""
+  AFTER
+"#;
+        let main = main.replace("AFTER", after);
+        check_stop(20, &main, "released", Err(STOPPED));
+    }
+}
+
 #[test]
 fn a_yield_outside_a_scope_is_a_wait() {
     check_stop(
