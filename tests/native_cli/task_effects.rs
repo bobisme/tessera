@@ -508,6 +508,7 @@ pub(super) fn file_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path
             "tryRename",
             "one(files.tryRename(\"data\", \"data\"))",
         ),
+        ("nc_random_system_v1", "systemSeed", "one(systemSeed())"),
     ] {
         let root = root.join(operation);
         fs::create_dir(&root).unwrap();
@@ -517,13 +518,14 @@ pub(super) fn file_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path
 use std.fs as files
 use std.io as input
 use std.task as task
+use std.random (systemSeed)
 one(result) ← match result
   Ok(_) → Ok([1])
   Err(e) → Err(e)
 child(unit) : Unit → Int ← match {read}
   Ok(all) → length(all)
   Err(_) → 100
-main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.stdin\", \"fs.write\", \"fs.rename\"]).0
+main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.stdin\", \"fs.write\", \"fs.rename\", \"random.system\"]).0
 "
         );
         fs::write(&source, program).unwrap();
@@ -541,6 +543,7 @@ main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.st
             checked_heap(&mut command);
             command.arg(format!("--fs-root={}", root.display()));
             command.args(["--read=data", "--write=data", "--json"]);
+            command.arg("--random-system");
             // Only the last program reads this input itself.
             let own = operation == "readBytes";
             let entry = root.join("entry");

@@ -68,21 +68,27 @@ pub(crate) fn join_known(
     // after the other costs no more than all of them together.
     let moves = second.common_sites > 0;
     let mut sites = std::mem::take(&mut first.failure_sites);
-    let mut own = if moves {
-        sites.split_off(first.common_sites)
+    let [mut named, mut own] = if moves {
+        let own = sites.split_off(first.common_sites);
+        [sites.split_off(first.own_sites()), own]
     } else {
-        Vec::new()
+        Default::default()
     };
+    let own_sites = second.own_sites();
     let mut added = second.failure_sites;
     for site in &mut added {
         site.origin = site.origin.map(|origin| numbers.origin(origin));
     }
     let mut rest = added.split_off(second.common_sites);
+    let mut added_named = added.split_off(own_sites);
     sites.append(&mut added);
+    sites.append(&mut named);
+    sites.append(&mut added_named);
     sites.append(&mut own);
     sites.append(&mut rest);
     first.failure_sites = sites;
     first.common_sites += second.common_sites;
+    first.named_sites += second.named_sites;
     first.origins.extend(second.origins);
     first.wide_failures |= second.wide_failures;
     first.shared_rows |= second.shared_rows;
@@ -124,11 +130,13 @@ pub(crate) fn join_known(
     Ok(functions)
 }
 
-/// Where the sites and origins of the two modules go. The sites that belong to
-/// no step stay in front, and the others keep their order, because a call
-/// renames a range of them.
+/// Where the sites and origins of the two modules go. The three kinds of sites
+/// (see [`SiteShift`]) stay apart, those of the first module in front in each,
+/// and keep their order, because a call renames a range of one kind to a range
+/// of one kind.
 struct Numbers {
-    common: [usize; 2],
+    /// By module: where its own sites end, and where its common ones do.
+    ends: [[usize; 2]; 2],
     first_sites: usize,
     first_origins: usize,
 }
@@ -136,27 +144,30 @@ struct Numbers {
 impl Numbers {
     fn new(first: &Module, second: &Module) -> Self {
         Self {
-            common: [first.common_sites, second.common_sites],
+            ends: [first, second].map(|module| [module.own_sites(), module.common_sites]),
             first_sites: first.failure_sites.len(),
             first_origins: first.origins.len(),
         }
     }
 
     fn first(&self, site: SiteId) -> SiteId {
-        let [own, other] = self.common;
-        SiteId(if site.0 < own { site.0 } else { site.0 + other })
+        let [[own, common], [other_own, other_common]] = self.ends;
+        let before = match site.0 {
+            at if at < own => 0,
+            at if at < common => other_own,
+            _ => other_common,
+        };
+        SiteId(site.0 + before)
     }
 
     fn second(&self, site: SiteId) -> SiteId {
-        let [other, own] = self.common;
-        SiteId(
-            site.0
-                + if site.0 < own {
-                    other
-                } else {
-                    self.first_sites
-                },
-        )
+        let [[other_own, other_common], [own, common]] = self.ends;
+        let before = match site.0 {
+            at if at < own => other_own,
+            at if at < common => other_common,
+            _ => self.first_sites,
+        };
+        SiteId(site.0 + before)
     }
 
     fn origin(&self, origin: OriginId) -> OriginId {

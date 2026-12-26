@@ -14,6 +14,7 @@ use super::{
     matrices,
 };
 use crate::composite::scalars::patterns::SumCase;
+use crate::modules::ChannelOp;
 use crate::native_ssa::{HOLE, SiteId};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -141,12 +142,10 @@ impl Demand<'_> {
 
 /// Every comparison that a step makes before or after its own work.
 ///
-/// Most of the operations that compare nothing return a value under the type
-/// it already had: `spawn`, `join` and `scope` too, whose types come from the
-/// result of their body. `send` does not. It accepts a message of an unknown
-/// extent where the type of the channel fixes one, and `receive` returns that
-/// message under the channel's type. A program with such a channel is refused
-/// (`concurrency::uncompared`) until `send` compares it, which is bn-153bj.
+/// The operations that compare nothing return a value under the type it already
+/// had: `spawn`, `join` and `scope` too, whose types come from the result of
+/// their body, and `receive`, because `send` compares each message with the
+/// type of the channel.
 pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
     let step = &plan.steps[index];
     let result = &plan.slots[index + 1];
@@ -192,6 +191,10 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
                 vec![demand(*value, Cow::Owned(Kind::Option(expected.clone())))]
             }
             _ => vec![],
+        },
+        ScalarOp::Channel(ChannelOp::Send, Some(message)) => match &plan.slots[step.src] {
+            Kind::Sender(item) => vec![demand(*message, Cow::Borrowed(&**item))],
+            _ => unreachable!("typed channel endpoint"),
         },
         ScalarOp::Repeat(repeat) => {
             let Some(state) = repeat.seed.map(|seed| &plan.slots[seed]) else {
@@ -371,7 +374,6 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
         | ScalarOp::TryFold { .. }
         | ScalarOp::Repeat(_)
         | ScalarOp::Stream(_)
-        // `concurrency::uncompared` refuses a channel that fixes an extent.
         | ScalarOp::Channel(..)
         // These return their operand, a part of it, or a type of their own.
         // `stack` compares what its own type declares.

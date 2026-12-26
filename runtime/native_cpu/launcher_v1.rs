@@ -285,6 +285,7 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
                 "--clock-monotonic" => provider_wire::MONOTONIC,
                 "--timer" => provider_wire::TIMER,
                 "--stdin" => provider_wire::STDIN,
+                "--random-system" => provider_wire::RANDOM,
                 _ => 0,
             };
             let mut repeated = options.grants.flags & flag != 0;
@@ -363,9 +364,9 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
         }
         if arg.starts_with("--") || options.input.replace(arg).is_some() {
             return Err(Failure::diagnostic(if cfg!(feature = "ordered-network") {
-                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--env=NAME]... [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [--network] [--net-listen=ADDR]... [--net-connect=tcp,IP,ADDR]... [-- WORD...]"
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--env=NAME]... [--random-system] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [--network] [--net-listen=ADDR]... [--net-connect=tcp,IP,ADDR]... [-- WORD...]"
             } else if cfg!(feature = "ordered-provider") {
-                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--env=NAME]... [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [-- WORD...]"
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--env=NAME]... [--random-system] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [-- WORD...]"
             } else {
                 "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]"
             }));

@@ -213,6 +213,52 @@ fn equal_code_fails_at_the_same_step() {
     assert!(!same(Some(4), Some(8)) && !same(Some(3), Some(3)));
 }
 
+/// A body returns what it fails at and what its calls rename to, but no common
+/// site. The verifier finds the same.
+#[test]
+fn a_body_returns_no_common_site() {
+    let returned = |to: usize, count: usize, common: usize| {
+        let mut module = Module::default();
+        for _ in 0..8 {
+            let site = FailureSite {
+                class: FailureClass::Arithmetic,
+                operation: "add".into(),
+                message: None,
+                origin: None,
+            };
+            module.add_failure_site(site).unwrap();
+        }
+        let signature = Signature {
+            can_fail: true,
+            ..Signature::default()
+        };
+        let callee = module.declare("callee", signature.clone()).unwrap();
+        let id = module.declare("body", signature).unwrap();
+        let define = |b: &mut crate::native_ssa::builder::Builder<'_>| {
+            let entry = b.entry();
+            let success = b.block(&[], Metadata::default())?;
+            let call = Terminator::TryCall {
+                callee,
+                args: vec![],
+                success,
+                cleanup: None,
+                sites: Some(SiteShift {
+                    from: SiteId(6),
+                    to: SiteId(to),
+                    count,
+                }),
+            };
+            b.terminate(entry, call, Metadata::default())?;
+            b.terminate(success, fail(5), Metadata::default())
+        };
+        module.define(id, Metadata::default(), define).unwrap();
+        returned_sites(module.functions[id.0].body.as_ref().unwrap(), common)
+    };
+    assert_eq!(returned(3, 2, 2), Some(3..6));
+    assert_eq!(returned(3, 2, 5), Some(5..6));
+    assert_eq!(returned(3, 2, 6), None);
+}
+
 #[test]
 fn equal_code_has_equal_steps() {
     type Edit = fn(&mut Body);

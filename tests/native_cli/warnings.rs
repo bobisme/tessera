@@ -210,6 +210,13 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("tries", &modeled, "native-effects", renames),
     ];
     bytes::older_package(root, backend, tools, "host-rename-v1", &programs);
+    let seeds = "does not advertise std.random.systemSeed";
+    let seed = "use std.random (systemSeed)\nmain(n) : Int → Bool ← isOk(systemSeed())\n";
+    let programs = [
+        ("holds", HELD, "native-effects", ""),
+        ("seed", seed, "native-effects", seeds),
+    ];
+    bytes::older_package(root, backend, tools, "system-seed-v1", &programs);
     for (feature, program, missing) in [
         (
             "launcher-signals-v1",

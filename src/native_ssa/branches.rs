@@ -54,11 +54,13 @@ fn fit(module: &mut Module) {
                     Terminator::TryCall { callee, sites, .. } => match sites {
                         Some(shift) => {
                             let to = shift.delta();
-                            returned[callee.0].clone().map(|range| {
+                            let target = returned[callee.0].clone().map(|range| {
                                 let start = range.start.checked_add_signed(to as isize);
                                 let start = start.expect("a site of the caller");
                                 start..start + range.len()
-                            })
+                            });
+                            // As in the verifier, nobody renames a named site.
+                            target.filter(|to| to.start >= common)
                         }
                         None => returned[callee.0].clone(),
                     },

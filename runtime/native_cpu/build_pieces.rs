@@ -276,6 +276,10 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ("plain file writes", &["nc_fs_write_text_v1"]),
     ("renames", &["nc_fs_rename_v1"]),
     ("regular expressions", &["nc_regex_spans_v1"]),
+    (
+        "system seeds",
+        &["nc_random_system_v1", "nc_random_refused_v1"],
+    ),
 ];
 
 /// Groups that typical programs use together, and about how many of 50 do. A
@@ -559,6 +563,16 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "recursion",
             "effects",
             "regular expressions",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "effects",
+            "system seeds",
         ],
     ),
 ];

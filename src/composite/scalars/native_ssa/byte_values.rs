@@ -2,6 +2,7 @@
 //! both, random keys, which are stored as Bytes, and the text of a time. A String counts characters
 //! and Bytes counts bytes.
 use super::{sequence, *};
+use crate::random::RandomError;
 use crate::{
     FailureClass,
     composite::scalars::{ByteOp, JsonOp, RandomOp, TextOp},
@@ -44,6 +45,14 @@ pub(super) enum Operation {
         /// The helper numbers its failures from one, in this order. The last
         /// reports the index.
         failures: [SiteId; 3],
+    },
+    /// The key of a system seed.
+    SeedKey {
+        /// Says why there is none. Where the plan has no `systemSeed` there should
+        /// be one, and an error stops the program as `Unavailable`.
+        refused: Option<FunctionId>,
+        /// The helper numbers its failures from one, in this order.
+        failures: [SiteId; 2],
     },
     /// The text of a time in a zone.
     Timestamp {
@@ -167,6 +176,22 @@ pub(super) fn operation(
                 callee: declare(Helper::RandomInt, module)?,
                 index,
                 bounds,
+                failures,
+            }
+        }
+        (TextOp::Random(RandomOp::SeedKey), ..) => {
+            let seeds = |step: &Step| matches!(step.op, ScalarOp::Host(HostOp::SystemSeed, _));
+            let mut failure = |error: RandomError| {
+                site(module, step.op.failure_class(), Some(&error.to_string()))
+            };
+            let failures = [
+                failure(RandomError::Denied)?,
+                failure(RandomError::Unavailable)?,
+            ];
+            Operation::SeedKey {
+                refused: (plan.steps.iter().any(seeds))
+                    .then(|| super::effects::seed_refused(module, contracts))
+                    .transpose()?,
                 failures,
             }
         }

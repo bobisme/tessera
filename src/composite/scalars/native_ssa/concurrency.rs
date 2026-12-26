@@ -18,31 +18,6 @@ pub(super) const CLOSE: u64 = 1;
 
 const BODY: &str = "task body %";
 
-/// Workaround for bn-153bj, until `send` compares a message with this type.
-pub(super) const UNCOMPARED: &str = "nothing compares a message with the fixed length in its channel's type (bn-153bj); give the channel a sample whose length the type does not fix";
-
-/// Whether a value holds an endpoint of a channel whose item type fixes an
-/// extent. `send` accepts a message of an unknown extent there, so the type of
-/// what `receive` or a refused `send` returns proves nothing.
-pub(super) fn uncompared(kind: &Kind) -> bool {
-    match kind {
-        Kind::Sender(item) | Kind::Receiver(item) => extents::fixes(item) || uncompared(item),
-        Kind::Seq(item)
-        | Kind::Set(item)
-        | Kind::Dense(item, _)
-        | Kind::Option(item)
-        | Kind::Secret(item)
-        | Kind::Task(item)
-        | Kind::Branded(_, _, item) => uncompared(item),
-        Kind::Map(a, b) | Kind::Result(a, b) | Kind::Transition(a, b) | Kind::Stream(a, b) => {
-            uncompared(a) || uncompared(b)
-        }
-        Kind::Tuple(items) | Kind::Applied(_, items) => items.iter().any(uncompared),
-        Kind::Record(fields) => fields.iter().any(|(_, kind)| uncompared(kind)),
-        _ => false,
-    }
-}
-
 /// How a value crosses between tasks.
 #[derive(Clone, Copy)]
 pub(super) struct Message {

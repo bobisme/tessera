@@ -96,3 +96,11 @@ pub fn print(key: &[u8]) -> Option<String> {
     out.push_str("]}");
     Some(out)
 }
+
+/// The key with this seed and no labels.
+#[allow(dead_code)] // Only an effect makes one.
+pub fn seeded(seed: u64) -> Vec<u8> {
+    let mut key = vec![PHILOX.0];
+    key.extend(seed.to_le_bytes());
+    key
+}

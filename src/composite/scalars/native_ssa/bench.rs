@@ -168,6 +168,7 @@ main(xs: Seq String, n: Int) → String ← f\"{name(xs, half(n))}{name(xs, n)}{
                 module.common_sites,
                 first.common_sites + second.common_sites
             );
+            assert_eq!(module.named_sites, 0);
             let names = |id: FunctionId| module.functions[id.0].name.trim_end_matches('\'');
             let mut shifts = 0;
             for (old, ids) in [(&first, &own), (&second, &moved)] {

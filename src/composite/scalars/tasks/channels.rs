@@ -1,4 +1,4 @@
-use super::super::{Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
+use super::super::{Evaluation, Exit, Kind, Plan, Scalar, Step, check_from, resources};
 use super::{Tasks, deadlock};
 use crate::modules::{Capability, ChannelOp, EffectBindings, IoError, ScopedFile};
 use crate::observe::coverage::ScalarEvent;
@@ -281,6 +281,16 @@ impl Plan {
     ) -> Result<Scalar, Exit> {
         if op.timed() {
             return self.eval_deadline::<RECORD>(index, op, second.unwrap(), run, record);
+        }
+        // The receiver trusts the type of the channel, and so does the sender
+        // that gets a message back. So a message that does not fit is never
+        // offered, and does not wait for room either.
+        if let (ChannelOp::Send, Some(message)) = (op, second)
+            && let Kind::Sender(item) = &self.slots[self.steps[index].src]
+        {
+            check_from(&self.slots[message], &run.values[message], item).map_err(|error| {
+                ExecutionFailure::new(FailureClass::Precondition, op.name(), error)
+            })?;
         }
         let actor = &run.tasks.actor;
         let first = &run.values[self.steps[index].src];

@@ -125,6 +125,8 @@ pub const ENV_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ENV_FE
 pub const WRITES_FEATURE: &str = crate::native_ssa::launcher::provider_wire::WRITES_FEATURE;
 /// `std.fs.rename` and `tryRename`.
 pub const RENAME_FEATURE: &str = crate::native_ssa::launcher::provider_wire::RENAME_FEATURE;
+/// `std.random.systemSeed`, and `seedKey` of its result.
+pub const SEED_FEATURE: &str = crate::native_ssa::launcher::provider_wire::SEED_FEATURE;
 /// What the runtime of this source tree can do, in a package or contained.
 pub const RUNTIME_FEATURES: &[&str] = &[
     "base",
@@ -190,6 +192,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     ENV_FEATURE,
     WRITES_FEATURE,
     RENAME_FEATURE,
+    SEED_FEATURE,
 ];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
@@ -653,6 +656,11 @@ fn build_entry(
                 launcher.host_effects().contains(&"fs.rename"),
                 RENAME_FEATURE,
                 "std.fs.rename and tryRename",
+            ),
+            (
+                launcher.host_effects().contains(&"random.system"),
+                SEED_FEATURE,
+                "std.random.systemSeed",
             ),
         ] {
             if used && !requirement.identity.features.contains(feature) {

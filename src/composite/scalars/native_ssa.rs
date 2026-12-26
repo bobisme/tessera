@@ -613,10 +613,6 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
-                // Every slot, since an endpoint may be passed on.
-                if concurrency::uncompared(&self.slots[index + 1]) {
-                    return Err(refuse(concurrency::UNCOMPARED));
-                }
                 if self.array_reads.contains(&index)
                     && !(with_values && matrices::lists_rows(self, step, index, &layouts))
                     && super::joined_operands(step, index, &self.slots)
@@ -1529,7 +1525,10 @@ impl Plan {
         }
         let before = matches!(
             step.op,
-            ScalarOp::ToSeq | ScalarOp::Collection(_) | ScalarOp::Text(super::TextOp::Table(_), _)
+            ScalarOp::ToSeq
+                | ScalarOp::Collection(_)
+                | ScalarOp::Text(super::TextOp::Table(_), _)
+                | ScalarOp::Channel(crate::modules::ChannelOp::Send, _)
         );
         match op {
             Operation::Value(values::Operation::Checked(own)) if own.len() == checks.len() => {
@@ -1547,7 +1546,7 @@ impl Plan {
                 .map_err(|_| extents::forgotten())
         };
         let class = match step.op {
-            ScalarOp::Repeat(_) => crate::FailureClass::Precondition,
+            ScalarOp::Repeat(_) | ScalarOp::Channel(..) => crate::FailureClass::Precondition,
             ScalarOp::TryFold { .. } => crate::FailureClass::Postcondition,
             _ => step.op.failure_class(),
         };

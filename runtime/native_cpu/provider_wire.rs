@@ -22,11 +22,15 @@ pub(crate) const CLOCKS: u16 = WALL | MONOTONIC | TIMER;
 pub(crate) const STDIN: u16 = 256;
 /// The environment. Each name has a grant of its own.
 pub(crate) const ENV: u16 = 512;
+/// A seed of the system.
+pub(crate) const RANDOM: u16 = 1024;
 /// Why `--stdin` is refused. `tessera run` says the same.
 pub(crate) const STDIN_TAKEN: &str =
     "--stdin gives standard input to the program, so its arguments need a file as INPUT";
 /// What a launch binds independently.
-pub(crate) const PROVIDERS: [u16; 8] = [STDOUT, STDERR, ARGS, FILES, CLOCKS, NETWORK, STDIN, ENV];
+pub(crate) const PROVIDERS: [u16; 9] = [
+    STDOUT, STDERR, ARGS, FILES, CLOCKS, NETWORK, STDIN, ENV, RANDOM,
+];
 
 /// A provider launcher that takes general values at the entry and owns byte
 /// and argument storage. Each operation on a named file says whether the name
@@ -63,6 +67,8 @@ pub(crate) const ENV_FEATURE: &str = "host-env-v1";
 pub(crate) const WRITES_FEATURE: &str = "host-writes-v1";
 /// `std.fs.rename` and `tryRename`.
 pub(crate) const RENAME_FEATURE: &str = "host-rename-v1";
+/// `std.random.systemSeed`, and `seedKey` of its result.
+pub(crate) const SEED_FEATURE: &str = "system-seed-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -189,6 +195,7 @@ pub(crate) enum Op {
     TryWriteText,
     Rename,
     TryRename,
+    SystemSeed,
     Bracket = 64,
     /// How the body of a bracket ended, for its release, or the item that the
     /// next function of a serve loop returned, for its work.
@@ -422,6 +429,7 @@ impl Op {
             TryWriteText,
             Rename,
             TryRename,
+            SystemSeed,
             Bracket,
             Outcome,
             Serve,
@@ -451,6 +459,7 @@ impl Op {
                 | Self::TryWriteText
                 | Self::Rename
                 | Self::TryRename
+                | Self::SystemSeed
                 | Self::Decode
                 | Self::PathFromText
                 | Self::ReplaceFileAtomic
@@ -594,6 +603,7 @@ impl Op {
             Self::Args => ARGS,
             Self::ReadStdin => STDIN,
             Self::GetEnv => ENV,
+            Self::SystemSeed => RANDOM,
             Self::WallNow => WALL,
             Self::MonotonicNow => MONOTONIC,
             Self::Sleep | Self::SleepUntil => TIMER,
@@ -614,6 +624,7 @@ impl Op {
             Self::Args => "cli.args",
             Self::ReadStdin => "io.stdin",
             Self::GetEnv => "env.get",
+            Self::SystemSeed => "random.system",
             Self::WriteText | Self::TryWriteText => "fs.write",
             Self::Rename | Self::TryRename => "fs.rename",
             Self::WallNow => "time.wall",
@@ -654,6 +665,7 @@ impl Op {
             | Self::TryWriteText
             | Self::Rename
             | Self::TryRename
+            | Self::SystemSeed
             | Self::Decode
             | Self::WallNow
             | Self::MonotonicNow
@@ -785,6 +797,7 @@ impl<'a> Provider<'a> {
             "cli.args",
             "io.stdin",
             "env.get",
+            "random.system",
             "time.wall",
             "time.monotonic",
             "time.timer",
@@ -805,7 +818,7 @@ impl<'a> Provider<'a> {
         let mut cursor = Cursor(bytes);
         let mut grants = || Some(u16::from_le_bytes([cursor.byte()?, cursor.byte()?]));
         let allowed = grants()?;
-        if allowed & !(STDOUT | STDERR | ARGS | CLOCKS | STDIN) != 0 {
+        if allowed & !(STDOUT | STDERR | ARGS | CLOCKS | STDIN | RANDOM) != 0 {
             return None;
         }
         let mut packages = Vec::new();

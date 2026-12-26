@@ -25,7 +25,7 @@ pub mapConcurrent(limit, body, items, rights) ← ?
 ## Map concurrently or cancel the group at a monotonic deadline.
 pub mapConcurrentUntil(limit, body, items, rights, deadline) ← ?
 
-## Create a scope-owned FIFO. The sample fixes the message type.
+## Create a scope-owned FIFO. The sample fixes the message type, with the lengths it has.
 pub channel(capacity, sample) ← ?
 
 ## Wait for capacity. If the channel closes, return the unsent value as Err.

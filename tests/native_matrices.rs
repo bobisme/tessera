@@ -1111,7 +1111,7 @@ main(q) : Seq (Matrix Int _ _) → (Option (String, Matrix Int _ _), Option (Str
         assert_eq!(diagnostic(run)["message"], expected);
     }
 
-    // Nothing compares a message with the shape of its channel (bn-153bj).
+    // `send` compares a message with the shape of its channel (bn-153bj).
     let source = "use std.task as task
 put(s, m, unit) ← discard(task.send(s, m))
 run(m, unit) ←
@@ -1122,11 +1122,13 @@ main(m, s) : Matrix Int _ _ × String → (Option (Matrix Int _ _), String) ← 
 ";
     let mut program = packaged.program("channel", source);
     program.effects = true;
-    let refusal = (
-        "channel",
-        "a message with the fixed length in its channel's type",
+    let inputs = ["[[[5,6]],\"s\"]", "[[[5],[6]],\"s\"]"];
+    let runs = packaged.compare(&program, &inputs.map(|input| ("", input)));
+    assert!(runs[0].status.success(), "{:?}", runs[0]);
+    assert_eq!(
+        diagnostic(&runs[1])["message"],
+        "shape [2, 1] does not match expected [1, 2] [task root/0]"
     );
-    packaged.refuses(&program, ("", "[[[5,6]],\"s\"]"), refusal);
 }
 
 /// A list of vectors is stored as a list of lists is, so it can be one

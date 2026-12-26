@@ -32,6 +32,9 @@ pub(in super::super) enum Vector<'a> {
     },
     Scan,
     Indexed(&'a indexed::Program),
+    /// The same for `∑i,j (x[i] - x[j])²`, with the failures of
+    /// `indexed::distance`.
+    Distance(&'a indexed::Program),
     /// First-occurrence `(key, count)` rows, using one scratch table.
     Frequencies,
     /// The ascending sort. A bounded one keeps the first (or last) cells,
@@ -69,6 +72,7 @@ impl Vector<'_> {
             | Self::Windows { width: _, step: _ }
             | Self::Scan
             | Self::Indexed(_)
+            | Self::Distance(_)
             | Self::Frequencies
             | Self::Sort {
                 bounded: _,
@@ -88,11 +92,13 @@ impl Vector<'_> {
         operation: &str,
         origin: &Origin,
     ) -> Result<Vec<SiteId>, Error> {
-        let Self::Indexed(program) = self else {
-            return Ok(vec![]);
+        let count = match self {
+            Self::Indexed(program) => program.reduction().operations.len() + 1,
+            Self::Distance(_) => 3,
+            _ => return Ok(vec![]),
         };
         let origin = module.add_origin(origin.clone());
-        (0..=program.reduction().operations.len())
+        (0..count)
             .map(|_| {
                 module.add_failure_site(FailureSite {
                     class: FailureClass::Arithmetic,
@@ -204,7 +210,26 @@ impl LoopBuilder<'_, '_> {
                 })?;
             }
             Vector::Indexed(program) => {
-                let result = b.indexed(program, x, steps)?;
+                let result = b.indexed(program, x, steps, true)?;
+                b.scalar(output, result)?;
+            }
+            Vector::Distance(program) => {
+                let &[difference, energy, whole] = steps else {
+                    unreachable!("three sites")
+                };
+                let n = b.one(Op::Len(x))?;
+                let zero = b.int(0)?;
+                // These come first, and their order depends on the items.
+                b.total(n, Type::I64, zero, |b, i, sum| {
+                    let [first, value] = [b.get(x, zero)?, b.get(x, i)?];
+                    let apart = b.calc(Math::Sub, value, first, difference)?;
+                    let square = b.calc(Math::Mul, apart, apart, energy)?;
+                    b.calc(Math::Add, sum, square, energy)
+                })?;
+                // No term is negative, so a term or a part of the sum that
+                // does not fit means that the whole does not.
+                let sites = vec![whole; program.reduction().operations.len() + 1];
+                let result = b.indexed(program, x, &sites, false)?;
                 b.scalar(output, result)?;
             }
             Vector::Frequencies => {
@@ -592,6 +617,8 @@ impl LoopBuilder<'_, '_> {
         program: &indexed::Program,
         x: ValueId,
         sites: &[SiteId],
+        // Whether a failure says at which indices.
+        places: bool,
     ) -> Result<ValueId, Error> {
         let reduction = program.reduction();
         let n = self.one(Op::Len(x))?;
@@ -600,7 +627,11 @@ impl LoopBuilder<'_, '_> {
             let mut values = Vec::with_capacity(reduction.operations.len());
             let checked = |b: &mut Self, math, left, right, site| {
                 let (value, failed) = b.attempt(math, left, right)?;
-                b.guard_pair(failed, site, at)?;
+                if places {
+                    b.guard_pair(failed, site, at)?;
+                } else {
+                    b.guard(failed, site, None)?;
+                }
                 Ok::<_, Error>(value)
             };
             for (operation, &site) in reduction.operations.iter().zip(sites) {

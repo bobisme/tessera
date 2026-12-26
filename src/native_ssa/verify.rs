@@ -85,6 +85,10 @@ impl Module {
                 return Err(Location::default().error(Problem::WideFailure(SiteId(index))));
             }
         }
+        if self.named_sites > self.common_sites || self.common_sites > self.failure_sites.len() {
+            let why = "the common sites are not a part of all sites";
+            return Err(Location::default().error(Problem::Internal(why)));
+        }
         let mut names = BTreeMap::new();
         for (index, function) in self.functions.iter().enumerate() {
             let id = FunctionId(index);
@@ -231,7 +235,8 @@ impl<'a> Sites<'a> {
                     Some(shift) => {
                         let at = Location::block(BlockId(FunctionId(index), at));
                         self.shift(*callee, *shift).map_err(|kind| at.error(kind))?;
-                        Some(shift.target())
+                        // A named site is common: nobody renames it again.
+                        Some(shift.target()).filter(|to| to.start >= module.common_sites)
                     }
                     None => self.returned[callee.0].clone(),
                 },
@@ -257,7 +262,10 @@ impl<'a> Sites<'a> {
         if !can_fail || returned != Some(shift.source()) {
             return Err(Problem::ShiftRange(shift.from));
         }
-        if shift.to.0 < self.module.common_sites {
+        let (own, common) = (self.module.own_sites(), self.module.common_sites);
+        let target = shift.target();
+        let named = own <= target.start && target.end <= common;
+        if !named && target.start < common {
             return Err(Problem::ShiftRange(shift.to));
         }
         let sites = &self.module.failure_sites;

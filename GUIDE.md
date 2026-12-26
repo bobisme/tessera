@@ -5106,6 +5106,8 @@ the OS inside a program, call `std.random.systemSeed()` through an import
 and pass `--random-system` to `tessera run` or `inspect`. This opts into
 `random.system`; a package with a `[grants]` table also needs
 `random_system = true`. The operation returns `Result Key RandomError`.
+A program from `tessera build` takes the same flag. The Rust backend refuses
+`systemSeed`.
 Rust applications and simulation worlds can use the
 [typed seed provider and separate stream roots](notes/language/systems.md#system-seeds-and-simulation-streams-v1).
 

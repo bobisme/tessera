@@ -145,6 +145,8 @@ pub(super) enum Helper {
     EnvGet,
     WriteText,
     Rename,
+    SystemSeed,
+    SeedRefused,
 }
 
 const SERVE: &str = "nc_task_serve_v1";
@@ -159,7 +161,7 @@ pub(crate) fn uses_loops(module: crate::native_ssa::Verified<'_>) -> bool {
 }
 
 impl Helper {
-    const ALL: [Self; 30] = [
+    const ALL: [Self; 32] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -190,6 +192,8 @@ impl Helper {
         Self::EnvGet,
         Self::WriteText,
         Self::Rename,
+        Self::SystemSeed,
+        Self::SeedRefused,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -274,6 +278,12 @@ impl Helper {
             ),
             Self::WriteText => ("nc_fs_write_text_v1", &[Type::TEXT, Type::TEXT], None),
             Self::Rename => ("nc_fs_rename_v1", &[Type::TEXT, Type::TEXT], None),
+            Self::SystemSeed => (
+                "nc_random_system_v1",
+                &[],
+                Some((Type::BYTES, crate::native_ssa::bytes::OWNED)),
+            ),
+            Self::SeedRefused => ("nc_random_refused_v1", &[WORD], None),
             Self::NetRead => (
                 "nc_net_read_v1",
                 &[WORD; 2],
@@ -507,6 +517,16 @@ impl<'a> EffectPlan<'a> {
                     failure: site(module)?,
                 }
             }
+            // Only the packaged provider has a source of seeds.
+            ScalarOp::Host(HostOp::SystemSeed, _) if !self.metered => Action::Acquire {
+                function: Helper::SystemSeed.declare(module, contracts)?,
+                args: [None; 3],
+                owner: Type::BYTES,
+                scoped: false,
+                implied: None,
+                modeled: true,
+                failure: site(module)?,
+            },
             // Only the packaged provider knows the text form of a value.
             ScalarOp::Host(HostOp::Process(ProcessOp::EnvGet), _) if !self.metered => {
                 Action::Find {
@@ -641,6 +661,14 @@ pub(super) fn show(
 ) -> Result<(FunctionId, SiteId), ExecutionFailure> {
     let (_, failure) = error_text(origin, operation, module, contracts)?;
     Ok((Helper::Show.declare(module, contracts)?, failure))
+}
+
+/// Says why `seedKey` has no key.
+pub(super) fn seed_refused(
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<FunctionId, ExecutionFailure> {
+    Helper::SeedRefused.declare(module, contracts)
 }
 
 pub(super) fn file_stream(kind: &Kind) -> bool {

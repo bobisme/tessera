@@ -1,6 +1,9 @@
 //! Emit Rust futures only for entries that use the structured host runtime.
 use super::super::native::CpuArtifact;
-use super::{Block, HostOp, Plan, ScalarOp, ScalarRust, Step, TaskGroup, TaskOp, TaskPair};
+use super::{
+    Block, HostOp, Kind, Plan, ScalarOp, ScalarRust, Step, TaskGroup, TaskOp, TaskPair,
+    rust_check_from,
+};
 use crate::modules::{ChannelOp, NetworkOp, TimeOp};
 use std::fmt::Write;
 
@@ -132,10 +135,24 @@ impl Plan {
             ScalarOp::Channel(op, second) => {
                 let expr = match op {
                     ChannelOp::Channel => format!("host.channel(&v{src}, {site})?"),
-                    ChannelOp::Send => format!(
-                        "host.exchange(&v{src}, Some(v{}.clone()), {site}).await?",
-                        second.unwrap()
-                    ),
+                    ChannelOp::Send => {
+                        let message = second.unwrap();
+                        let Kind::Sender(item) = &self.slots[src] else {
+                            unreachable!("typed channel endpoint")
+                        };
+                        let failure = format!("{site}.fail(FailureClass::Precondition, e)");
+                        let actual = &self.slots[message];
+                        let value = format!("&v{message}");
+                        let check = rust_check_from(actual, &value, item, &failure);
+                        let send = format!(
+                            "host.exchange(&v{src}, Some(v{message}.clone()), {site}).await?"
+                        );
+                        if check.is_empty() {
+                            send
+                        } else {
+                            format!("{{{check} {send}}}")
+                        }
+                    }
                     ChannelOp::Receive => format!("host.exchange(&v{src}, None, {site}).await?"),
                     ChannelOp::CloseSend | ChannelOp::CloseReceive => format!(
                         "host.close_channel(&v{src}, {}, {site})?",

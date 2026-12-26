@@ -171,6 +171,12 @@ fn the_environment() {
 }
 
 #[test]
+fn system_seeds() {
+    let seed = "use std.random (systemSeed)\nmain(n) : Int → Bool ← isOk(systemSeed())\n";
+    compare_effects("seed", seed);
+}
+
+#[test]
 fn plain_file_writes() {
     let head = "use std.fs as fs\nmain(name) : String → Result Unit IOError ← ";
     let write = "fs.tryWriteText(name, \"x\")\n";

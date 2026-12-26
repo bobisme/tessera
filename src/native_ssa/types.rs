@@ -325,12 +325,21 @@ impl Edge {
 /// How a call renames the failure sites of its callee, so that a body that
 /// several calls share still reports the place of each call.
 ///
-/// This is the whole rule for which call a failure names. A call of a shared
-/// body has a shift, and renames only the sites that the body itself can
-/// return, other than the common sites of the module. So the innermost call
-/// decides, and a call further out finds a site of the body that it calls. A
-/// call that a recursive function makes of itself has none, so the outermost
-/// call decides, as it does in the interpreter.
+/// This is the whole rule for which call a failure names. The sites of a module
+/// are of three kinds, in this order:
+///
+/// 1. Its own ([`Module::own_sites`]), which belong to no step. No call renames
+///    them, and no call renames another site to one of them.
+/// 2. The named ones ([`Module::named_sites`]), which already say which call
+///    they mean. No call renames them, but a call can rename others to them.
+/// 3. All others. A function returns those that it fails at, and those that its
+///    calls return or rename to. A call with a shift renames all of them.
+///
+/// The first two are the common sites. The target of a shift lies wholly in the
+/// second or wholly in the third kind. In the second, the call that renames is
+/// the last one that decides: the caller returns nothing for it. In the third,
+/// a call further out decides again. A call that a recursive function makes of
+/// itself has no shift, so the outermost call decides, as in the interpreter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SiteShift {
     /// The first site that the callee can return.
@@ -482,9 +491,12 @@ pub(crate) struct Module {
     pub(crate) functions: Vec<Function>,
     pub(crate) origins: Vec<Origin>,
     pub(crate) failure_sites: Vec<FailureSite>,
-    /// The sites before this one belong to the module and to no step. A call
-    /// never renames them, so a failure there is the same from every caller.
+    /// No call renames the sites before this one, so a failure there is the same
+    /// from every caller. [`SiteShift`] has the rule.
     pub(crate) common_sites: usize,
+    /// How many of them, the last ones, name a call already. The others belong
+    /// to the module and to no step.
+    pub(crate) named_sites: usize,
     /// Contract clauses, innermost first, whose predicate contains a site.
     pub(crate) clauses: std::collections::BTreeMap<SiteId, Vec<SourceSpan>>,
     /// Whether every caller reserves [`FAILURE_WORDS`] for a failure. The
@@ -499,6 +511,13 @@ pub(crate) struct Module {
     pub(crate) boxed_members: bool,
     /// Functions that may call each other in a cycle. See `groups.rs`.
     pub(crate) recursive: Vec<BTreeSet<FunctionId>>,
+}
+
+impl Module {
+    /// How many sites belong to the module and to no step. They come first.
+    pub(crate) fn own_sites(&self) -> usize {
+        self.common_sites - self.named_sites
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

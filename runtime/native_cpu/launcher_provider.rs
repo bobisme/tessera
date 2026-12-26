@@ -43,6 +43,8 @@ mod environment;
 mod file_writes;
 #[path = "../../src/modules/monotonic_clock.rs"]
 mod monotonic_clock;
+#[path = "system_seed_v1.rs"]
+mod system_seed;
 #[path = "task_stacks_v1.rs"]
 mod tasks;
 #[path = "../../src/modules/wall_clock.rs"]
@@ -754,6 +756,12 @@ impl Host for Invocation {
         }
     }
 
+    fn is_io(&self, word: u64) -> bool {
+        let site = self.failure(word).map(|failure| failure.at.site);
+        site.and_then(|site| self.metadata.sites.get(site)?.as_ref())
+            .is_none_or(|site| site.op != Op::SystemSeed)
+    }
+
     fn wrapped(&self, returned: Failure<'static>, word: u64) -> Rejected {
         let EntryError::Wrapped = &self.metadata.entry_error else {
             return returned.into();
@@ -1004,7 +1012,8 @@ impl Invocation {
         let in_scope = tasks.in_file();
         let host_error = |error| {
             Exit::Modeled(IoFailure {
-                at_entry: in_scope,
+                // A report never says where a RandomError came from.
+                at_entry: in_scope && current.op != Op::SystemSeed,
                 ..IoFailure::at(index, 0, error)
             })
         };

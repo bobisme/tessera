@@ -68,7 +68,7 @@ impl Layouts<'_> {
         if depth > 32 {
             return Err(unsupported_type(kind));
         }
-        if *kind == Kind::IoError && !self.host && !self.argument {
+        if matches!(kind, Kind::IoError | Kind::RandomSeedError) && !self.host && !self.argument {
             return Ok(Value::Unit);
         }
         if let Ok(leaf) = self::kind(kind)
@@ -304,7 +304,8 @@ fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
         Kind::String => WireKind::STRING,
         Kind::Bytes => WireKind::Bytes,
         Kind::RandomKey => WireKind::Key,
-        Kind::IoError => WireKind::IoError,
+        // The provider knows which of them a word is.
+        Kind::IoError | Kind::RandomSeedError => WireKind::IoError,
         Kind::Utf8Error => WireKind::Utf8Error,
         Kind::Timestamp => WireKind::Timestamp,
         Kind::Duration => WireKind::Duration,

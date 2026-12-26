@@ -182,8 +182,16 @@ steps, in the same order. The function fails with the sites of the first copy,
 and a call renames them by adding a constant (`rename site63+19 to site1351`).
 So a failure names the lines and calls of the copy that ran. The verifier
 checks that both ranges are in the module and that each pair of sites has the
-same class, operation, message and number of lanes. The first
-`Module::common_sites` belong to no step and are never renamed.
+same class, operation, message and number of lanes.
+
+Which call a failure names is one rule, stated at `SiteShift` in `types.rs`. In
+short, a module has three kinds of sites, in this order. Its own belong to no
+step: no call renames them or renames another site to them. The named ones have
+their call already: no call renames them again, but a call may rename others to
+them, and is then the last one that decides. All others are renamed by every
+call that has a shift. The target of a call lies wholly in the second kind or
+wholly in the third. The first two are `Module::common_sites`, and
+`Module::named_sites` says how many of those are of the second kind.
 
 **Memory.** These rules hold for what crosses such a call:
 
@@ -532,8 +540,8 @@ return, inside products, tagged values, sequences and map values, and against
 an extent that an input names. `mapInsert` compares the value it stores. A
 fixed extent inside a nested value is still refused in an ascription, a
 constructor, a record update and loop state. The launcher compares the inputs
-that share a named extent before the entry starts. A program with a channel whose item type fixes
-an extent is refused too, since `send` compares nothing (bn-153bj).
+that share a named extent before the entry starts. `send` compares a message with
+the item type of its channel before anything else, so `receive` needs no check.
 
 An interpolation that starts with a String, such as `f"{all}{line}"`, appends
 the other parts to that text in place if no later step reads it, so building a
@@ -614,7 +622,7 @@ Bytes or back copies, and needs `bytes-pack`.
 `nc_rows_json_v1` with a layout that is a constant of the program, as text of a
 value does (`codecs.rs`). It needs `sorted-values`. That layout keeps an array
 of rank one apart from a `Seq`, since its JSON has a shape. A value that holds an
-IOError, in a program with effects, or an error of `std.random` is refused by the name of the operation.
+IOError or a RandomError, in a program with effects, is refused by the name of the operation.
 
 A type can contain itself directly, in a box, or below a Seq, Map or Set. Then
 the lanes of its boxes and collections are shared: each has a block of its own

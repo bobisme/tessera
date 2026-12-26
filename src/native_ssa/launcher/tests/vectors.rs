@@ -61,6 +61,7 @@ fn emitted_vector_layouts_match_the_interpreter() {
             "main(x) ←\n  m ← sum x ÷ length x\n  y ← map(toF64, x)\n  ⟨m: m ∥ d: y - m ∥ e: sum ((y - m)²) ∥ q: x ÷ (x → reverse) ∥ t: toF64(sum x) + m⟩\n",
         ),
         ("pairs.tes", "main(x) ← ∑i,j (x[i] - x[j])² × x[i]\n"),
+        ("distance.tes", "main(x) ← ∑i,j (x[i] - x[j])²\n"),
         ("size.tes", "main(x) ← (x → abs → product) + ∑i x[i]²\n"),
         (
             "byte.tes",
@@ -111,6 +112,79 @@ fn emitted_vector_layouts_match_the_interpreter() {
         "byte.tes",
     ] {
         assert!(failed(name) >= 1, "{name}: {failures:?}");
+    }
+}
+
+/// In a nested result, the interpreter computes the sum of squared differences
+/// in one pass, with failures of its own (bn-1tzur). Which one comes first
+/// depends on the order of the items.
+#[test]
+fn nested_pair_distances_match_the_interpreter() {
+    let dir = tempfile::tempdir().unwrap();
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
+        return;
+    }
+    let launcher = distribution_launcher(dir.path());
+    // The largest number whose square fits, and one more.
+    let (fits, above) = (3_037_000_499, 3_037_000_500);
+    let inputs = [
+        vec![],
+        vec![i64::MIN],
+        vec![1, 5, 9],
+        vec![i64::MAX; 5],
+        vec![i64::MIN, i64::MIN + 2, i64::MIN + 9],
+        vec![0, 1, i64::MIN],
+        vec![1, i64::MIN, above],
+        vec![1, above + 1, i64::MIN],
+        vec![0, above],
+        vec![0, fits],
+        vec![0, fits, fits],
+        // The energy fits, and the whole sum is 2^63 and 2^63 - 2^33 + 2.
+        vec![0, 1 << 31],
+        vec![0, (1 << 31) - 1],
+        vec![7 << 28, 0, 5 << 28, 1, 2, 3],
+    ];
+    let mut messages = std::collections::BTreeMap::<_, usize>::new();
+    for (name, source) in [
+        ("one.tes", "main(x) ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n"),
+        (
+            "more.tes",
+            "main(x) ← ⟨a: ⟨r: x → reverse ∥ d: ∑i,j (x[i] - x[j])²⟩ ∥ n: length x⟩\n",
+        ),
+    ] {
+        let linked = linked(dir.path(), name, source);
+        let reference = linked.composite_program().unwrap();
+        for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
+            for xs in &inputs {
+                let text: Vec<_> = xs.iter().map(ToString::to_string).collect();
+                let mut command = Command::new(&executable);
+                command.arg("--json");
+                let output = invoke(&mut command, text.join(" ").as_bytes());
+                let at = format!("{name} {xs:?}: {output:?}");
+                match reference.run_with_failure(xs, false) {
+                    Ok(expected) => {
+                        assert!(output.status.success(), "{at}");
+                        assert_eq!(output.stdout, format!("{expected}\n").as_bytes(), "{at}");
+                    }
+                    Err(expected) => {
+                        assert_eq!(output.status.code(), Some(1), "{at}");
+                        let actual: serde_json::Value =
+                            serde_json::from_slice(&output.stderr).unwrap();
+                        let expected = linked.execution_failure(expected);
+                        assert_eq!(actual, serde_json::to_value(&expected).unwrap(), "{at}");
+                        *messages.entry(expected.message).or_default() += 1;
+                    }
+                }
+            }
+        }
+    }
+    for part in [
+        "difference overflow",
+        "energy overflow",
+        "distance overflow",
+    ] {
+        assert!(messages.keys().any(|it| it.contains(part)), "{messages:?}");
     }
 }
 

@@ -994,6 +994,23 @@ task the right `fs.rename`. `nc_fs_rename_v1` works as the helper above. The
 payload has one byte for the two names, with a bit for each that is a Path. The
 feature is `host-rename-v1`.
 
+### System seeds
+
+`std.random.systemSeed` makes a key from eight bytes of the system, with the
+version of the crate `getrandom` that `tessera run` uses. `--random-system` and
+every package with `[grants]` must allow it (`random_system = true`), and a task
+needs the right `random.system`. Otherwise the result is `Err(Denied)`, and
+`Err(Unavailable)` if the system gives no bytes.
+
+- `nc_random_system_v1` (`system_seed_v1.rs`) passes the address of the operation
+  through `dispatch` and returns the bytes of a key (`random_keys.rs`).
+- A `RandomError` is an interned I/O failure whose step is a `systemSeed`, so it is
+  kept, compared and shown as an `IOError` is. Reports of the entry leave out where
+  it came from (`Host::is_io`), as `run` does.
+- `seedKey` asks `nc_random_refused_v1` why there is no key. In a program without
+  `systemSeed` there always is one, so it only checks the tag.
+- The feature is `system-seed-v1`.
+
 ### Sockets and HTTP
 
 The operations of `std.net` and `std.http` run the same sources as in the

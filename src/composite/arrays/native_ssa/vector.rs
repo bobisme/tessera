@@ -125,29 +125,31 @@ impl<'a> NativeArray<'a> {
                 }
             }
             Op::Indexed(program) => {
-                // Such entries would run the interpreter's graph evaluator,
-                // whose linear distance reports different overflow messages.
-                // Today the parser rejects contracts beside `∑`, and nested
-                // results are refused earlier, so this guards future support.
-                if program.is_distance()
-                    && (graph.output_layout.is_some() || !graph.contracts.is_empty())
-                {
-                    return Err(self.refuse(
-                        index,
-                        "a pair distance with contracts or nested results has its own diagnostics",
-                    ));
-                }
-                let reduction = program.reduction();
-                let steps = reduction.operations.len();
-                for at in 0..steps {
-                    let words = self.beyond_says(index, "integer overflow");
-                    let reason = format!("{words} at %{at} ({DETAIL})");
+                // The interpreter evaluates such entries as a graph, with
+                // `indexed::distance` and its messages.
+                let graphed = graph.output_layout.is_some() || !graph.contracts.is_empty();
+                if program.is_distance() && graphed {
+                    let messages = [
+                        "distance difference overflow",
+                        "distance energy overflow",
+                        "distance overflow (i64)",
+                    ];
+                    let says = |words| (0, self.beyond_says(index, words).to_owned());
+                    reasons.extend(messages.map(says));
+                    (Vector::Distance(program), vec![])
+                } else {
+                    let reduction = program.reduction();
+                    let steps = reduction.operations.len();
+                    for at in 0..steps {
+                        let words = self.beyond_says(index, "integer overflow");
+                        let reason = format!("{words} at %{at} ({DETAIL})");
+                        reasons.push((2, format!("{}: {reason}", reduction.name)));
+                    }
+                    let words = self.beyond_says(index, "sum overflow");
+                    let reason = format!("{words} at ({DETAIL})");
                     reasons.push((2, format!("{}: {reason}", reduction.name)));
+                    (Vector::Indexed(program), vec![])
                 }
-                let words = self.beyond_says(index, "sum overflow");
-                let reason = format!("{words} at ({DETAIL})");
-                reasons.push((2, format!("{}: {reason}", reduction.name)));
-                (Vector::Indexed(program), vec![])
             }
             Op::Frequencies => {
                 buffers.push(vec![Extent::Axis(source, 0), Extent::Fixed(2)]);

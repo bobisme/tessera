@@ -45,6 +45,9 @@ pub(super) trait Host {
 
     /// The failure of an entry that returned another error holding this one.
     fn wrapped(&self, returned: Failure<'static>, word: u64) -> Rejection<'static>;
+
+    /// Whether this error is an IOError, and not a RandomError.
+    fn is_io(&self, word: u64) -> bool;
 }
 
 pub(super) fn run(
@@ -183,7 +186,9 @@ pub(super) fn run(
                 && result[0] == 1
             {
                 let start = 1 + cases[0].words();
-                wrapped = io_errors(&cases[1], &|at| result[start + at]);
+                if let Some(host) = host.as_deref() {
+                    wrapped = io_errors(&cases[1], &|at| result[start + at], host);
+                }
             }
             let show = |kind, word| host.as_deref()?.show(kind, word);
             let output = match &metadata.result {
@@ -234,7 +239,7 @@ pub(super) fn run(
 
 /// How many I/O errors are directly inside the case that a variant holds, and
 /// the last of them. A case without a name holds the box of another variant.
-fn io_errors(layout: &Layout<'_>, word: &dyn Fn(usize) -> u64) -> (usize, u64) {
+fn io_errors(layout: &Layout<'_>, word: &dyn Fn(usize) -> u64, host: &dyn Host) -> (usize, u64) {
     let mut found = (0, 0);
     let Layout::Variant(cases) = layout else {
         return found;
@@ -244,10 +249,12 @@ fn io_errors(layout: &Layout<'_>, word: &dyn Fn(usize) -> u64) -> (usize, u64) {
         for field in &case.fields {
             if number as u64 == tag {
                 match field {
-                    Layout::Leaf(Kind::IoError) => found = (found.0 + 1, word(at)),
+                    Layout::Leaf(Kind::IoError) if host.is_io(word(at)) => {
+                        found = (found.0 + 1, word(at));
+                    }
                     Layout::Boxed(member) if case.name.is_empty() => {
                         let rows = unsafe { Rows::read(word(at), 1) };
-                        return io_errors(member, &|at| rows.word(0, at));
+                        return io_errors(member, &|at| rows.word(0, at), host);
                     }
                     _ => {}
                 }

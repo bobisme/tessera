@@ -651,7 +651,7 @@ pub(super) fn operation<'a>(
                         around = Some(["Timestamp(", "ns)"]);
                         RowsHelper::FormatInt
                     }
-                    Kind::IoError if layouts.host() => {
+                    Kind::IoError | Kind::RandomSeedError if layouts.host() => {
                         let (callee, failure) =
                             effects::error_text(origin, step.op.name(), module, contracts)?;
                         shown.push(Part::Error(callee, failure, slot));

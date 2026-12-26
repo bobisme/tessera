@@ -998,11 +998,11 @@ fn tasks_keep_their_declared_extents() {
     });
 }
 
-/// `send` compares nothing, so the type of such a channel is no proof
-/// (bn-153bj). The type checker keeps an endpoint's type as it was made.
+/// The type of a channel fixes what its sample fixes. `send` compares each
+/// message with it before the message is offered, so `receive` returns only what
+/// its type says (bn-153bj). Programs built with Rust do the same.
 #[test]
-fn channels_with_a_fixed_extent_are_refused() {
-    const WHY: &str = "nothing compares a message with the fixed length in its channel's type (bn-153bj); give the channel a sample whose length the type does not fix";
+fn a_message_fits_the_type_of_its_channel() {
     let packaged = Packaged::new();
     let program = |ty: &str, sample: &str, message: &str, result: &str| {
         format!(
@@ -1016,6 +1016,7 @@ main(k, xs) : Seq (Vec Int 2) × Seq (Vec Int _) → {ty} ← task.scope(run(k, 
         )
     };
     let receive = "task.receive(c.receiver)";
+    let send = "task.send(c.sender, xs[0])";
     let cases = [
         (
             "sent",
@@ -1035,20 +1036,60 @@ main(k, xs) : Seq (Vec Int 2) × Seq (Vec Int _) → {ty} ← task.scope(run(k, 
             ),
         ),
         (
-            // `send` returns a refused message under that type too.
-            "returned",
+            "sent-record",
             program(
-                "Result Unit (Vec Int 2)",
-                "[7, 8]",
-                "xs[0]",
-                "task.send(c.sender, xs[0])",
+                "Option (⟨a: Int ∥ v: Vec Int 2⟩)",
+                "⟨a: 1 ∥ v: [7, 8]⟩",
+                "⟨a: 5 ∥ v: xs[0]⟩",
+                receive,
             ),
         ),
+        (
+            // Nobody receives, so this waits for ever unless it fails first.
+            "full",
+            program(
+                "Int",
+                "[7, 8]",
+                "[1, 2]",
+                &format!("_ ← task.yield()\n  _ ← task.send(c.sender, [3, 4])\n  _ ← {send}\n  1"),
+            ),
+        ),
+        (
+            // A closed channel gives a message back under its own type.
+            "closed",
+            program(
+                "Option (Vec Int 2)",
+                "[7, 8]",
+                "[1, 2]",
+                &format!(
+                    "_ ← task.closeReceive(c.receiver)\n  match {send}\n    Ok(_) → None()\n    Err(v) → Some(v)"
+                ),
+            ),
+        ),
+    ];
+    let inputs = [
+        ("[[[5,6]],[[1,2]]]", None),
+        ("[[[5,6]],[[1]]]", Some("[1]")),
+        ("[[[5,6]],[[]]]", Some("[0]")),
+        ("[[[5,6]],[[1,2,3],[1,2]]]", Some("[3]")),
     ];
     each(&cases, |(name, source)| {
         let mut program = packaged.program(name, source);
         program.effects = true;
-        packaged.refuses(&program, ("", "[[[5,6]],[[1,2]]]"), ("channel", WHY));
+        let runs = packaged.compare(&program, &inputs.map(|(input, _)| ("", input)));
+        for (run, (input, wrong)) in runs.iter().zip(inputs) {
+            let Some(wrong) = wrong else {
+                // The full channel then waits for ever.
+                assert_eq!(run.status.success(), *name != "full", "{name}: {run:?}");
+                continue;
+            };
+            let record = diagnostic(run);
+            let message = record["message"].as_str().unwrap();
+            let expected = format!("shape {wrong} does not match expected [2]");
+            assert!(message.starts_with(&expected), "{name} {input}: {record}");
+            assert_eq!(record["class"], "precondition", "{name} {input}");
+            assert_eq!(record["operation"], "send", "{name} {input}");
+        }
     });
 }
 

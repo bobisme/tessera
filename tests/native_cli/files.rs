@@ -344,9 +344,9 @@ pub(super) fn verify(
 
     for (name, operation, text) in [
         (
-            "system",
-            "systemSeed",
-            "use std.random (systemSeed)\nmain(path) : String → Bool ← isOk(systemSeed())\n",
+            "display",
+            "display",
+            "use std.path (fromText, display)\nmain(path) : String → String ← display(fromText(path))\n",
         ),
         (
             "map",

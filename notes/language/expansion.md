@@ -107,8 +107,10 @@ interleaving on a native host.
 
 In the scalar interpreter, `task.channel(capacity, sample)` returns
 `sender` and `receiver` fields. The sample determines the message type.
-Calls to `task.send(sender, value)` wait for capacity, return `Ok(())`
-on commitment, and return `Err(value)` when the endpoint closes before
+`task.send(sender, value)` first compares the value with that type: a
+`Vec Int _` of another length than the sample `[0, 0]` fails with the class
+`Precondition`. Then it waits for capacity, returns `Ok(())`
+on commitment, and returns `Err(value)` when the endpoint closes before
 commitment. `task.receive(receiver)` waits for a message and returns
 `Some(value)`, or `None` once it reaches the end. `task.closeSend(sender)`
 lets receivers drain the backlog. `task.closeReceive(receiver)` drops

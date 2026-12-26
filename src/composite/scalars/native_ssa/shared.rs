@@ -717,7 +717,10 @@ pub(super) fn returned_sites(body: &Body, common: usize) -> Option<Range<usize>>
     let sites = body.blocks.iter().filter_map(|block| {
         let term = &block.exit.as_ref().expect("a complete block").term;
         match term {
-            Terminator::TryCall { sites, .. } => sites.map(SiteShift::target),
+            Terminator::TryCall { sites, .. } => {
+                let target = sites.map(SiteShift::target);
+                target.filter(|to| to.start >= common)
+            }
             term => {
                 let own = term.failure().filter(|(site, _)| site.0 >= common);
                 own.map(|(site, _)| site.0..site.0 + 1)

@@ -20,13 +20,14 @@ serde = { version = "=1.0.230", features = ["derive"] }
 blake3 = { version = "=1.8.9", default-features = false, features = ["pure"] }
 sha2 = { version = "=0.10.9", default-features = false }
 libc = { version = "=0.2.191", default-features = false, optional = true }
+getrandom = { version = "=0.4.4", optional = true }
 corosensei = { version = "=0.3.4", default-features = false }
 ureq-proto = { version = "=0.7.2", optional = true }
 url = { version = "=2.5.9", optional = true }
 regex = { version = "=1.13.2", optional = true }
 
 [features]
-ordered-provider = ["dep:libc"]
+ordered-provider = ["dep:libc", "dep:getrandom"]
 ordered-network = ["ordered-provider", "dep:ureq-proto", "dep:url"]
 regex = ["ordered-network", "dep:regex"]
 

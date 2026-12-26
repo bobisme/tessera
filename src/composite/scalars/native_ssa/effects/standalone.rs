@@ -17,7 +17,7 @@ use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, arguments, the environment, clocks and sleeping, explicit file reads, writes, renames and atomic replacement, sockets and HTTP";
+const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, arguments, the environment, clocks and sleeping, explicit file reads, writes, renames and atomic replacement, system seeds, sockets and HTTP";
 
 /// In the order of `monotonic_clock::Fault`.
 const CLOCK_FAULTS: [&str; 2] = [TIME_OVERFLOW, CLOCK_REGRESSED];
@@ -59,6 +59,7 @@ impl EffectProvider for Bound {
             Capability::Arguments => wire::ARGS,
             Capability::Stdin => wire::STDIN,
             Capability::Environment => wire::ENV,
+            Capability::RandomSystem => wire::RANDOM,
             Capability::WallClock | Capability::MonotonicClock | Capability::Timer => wire::CLOCKS,
             Capability::ReadText
             | Capability::ReadFile
@@ -96,6 +97,7 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::ReplaceFileAtomic if named => wire::Op::ReplaceFileAtomic,
             HostOp::Process(ProcessOp::Args) => wire::Op::Args,
             HostOp::Process(ProcessOp::EnvGet) => wire::Op::GetEnv,
+            HostOp::SystemSeed => wire::Op::SystemSeed,
             HostOp::Process(ProcessOp::Decode) => wire::Op::Decode,
             HostOp::Process(ProcessOp::PathFromText) => wire::Op::PathFromText,
             // A path has the text form of the native string.
@@ -264,6 +266,7 @@ impl OrderedPlan<'_> {
                     (Capability::Stdout, wire::STDOUT),
                     (Capability::Stderr, wire::STDERR),
                     (Capability::Arguments, wire::ARGS),
+                    (Capability::RandomSystem, wire::RANDOM),
                     (Capability::WallClock, wire::WALL),
                     (Capability::MonotonicClock, wire::MONOTONIC),
                     (Capability::Timer, wire::TIMER),
@@ -293,7 +296,10 @@ impl OrderedPlan<'_> {
             append_diagnostic(&mut payload, Some(&failure))?;
         }
         let entry_error = match (&source.result_layout, source.output_kinds.as_slice()) {
-            (Layout::Leaf(slot), [Kind::Result(_, error)]) if **error == Kind::IoError => {
+            // Both are reported in the same words.
+            (Layout::Leaf(slot), [Kind::Result(_, error)])
+                if matches!(**error, Kind::IoError | Kind::RandomSeedError) =>
+            {
                 Some(*slot)
             }
             _ => None,
@@ -569,6 +575,9 @@ fn with_bindings<T>(mask: u16, use_bindings: impl FnOnce(&mut EffectBindings<'_>
     }
     if mask & wire::STDIN != 0 {
         grants = grants.stdin();
+    }
+    if mask & wire::RANDOM != 0 {
+        grants = grants.random_system();
     }
     if mask & wire::WALL != 0 {
         grants = grants.wall_clock();

@@ -1434,6 +1434,319 @@ fn renamed_sites_exist_and_say_the_same() {
     assert_eq!(build(&infallible, good, false, 0), range);
 }
 
+/// Three functions, each of which calls the one before it. The first fails at
+/// `fails`, and the others have a shift or none. `kinds` counts the module's own
+/// sites, the named ones and the others. All say the same.
+fn chain(kinds: [usize; 3], fails: &[usize], shifts: [Option<SiteShift>; 2]) -> Module {
+    let mut module = Module {
+        common_sites: kinds[0] + kinds[1],
+        named_sites: kinds[1],
+        ..Module::default()
+    };
+    for at in 0..kinds.iter().sum() {
+        // The place tells the sites apart.
+        let origin = module.add_origin(Origin {
+            graph_slot: Some(at),
+            ..Origin::default()
+        });
+        module.failure_sites.push(FailureSite {
+            class: crate::FailureClass::Arithmetic,
+            operation: "add".into(),
+            message: None,
+            origin: Some(origin),
+        });
+    }
+    let signature = Signature {
+        params: vec![Type::BOOL],
+        can_fail: true,
+        ..Signature::default()
+    };
+    let names = ["inner", "middle", "outer"];
+    let ids = names.map(|name| module.declare(name, signature.clone()).unwrap());
+    let inner = |b: &mut Builder<'_>| {
+        // Each of the first ones is behind a branch, the last one is certain.
+        let (mut at, (last, rest)) = (b.entry(), fails.split_last().unwrap());
+        let which = b.params(at)?[0];
+        let fail = |site| Terminator::Fail {
+            site: SiteId(site),
+            lane: None,
+        };
+        for &site in rest {
+            let [bad, next] = [b.block(&[], plain())?, b.block(&[], plain())?];
+            let branch = Terminator::Branch(which, Edge::new(bad, []), Edge::new(next, []));
+            end(b, at, branch)?;
+            end(b, bad, fail(site))?;
+            at = next;
+        }
+        end(b, at, fail(*last))
+    };
+    module.define(ids[0], plain(), inner).unwrap();
+    for (at, sites) in shifts.into_iter().enumerate() {
+        let call = |b: &mut Builder<'_>| {
+            let entry = b.entry();
+            let success = b.block(&[], plain())?;
+            let term = Terminator::TryCall {
+                callee: ids[at],
+                args: b.params(entry)?.to_vec(),
+                success,
+                cleanup: None,
+                sites,
+            };
+            end(b, entry, term)?;
+            end(b, success, Terminator::Return(vec![]))
+        };
+        module.define(ids[at + 1], plain(), call).unwrap();
+    }
+    module
+}
+
+fn rename(from: usize, to: usize, count: usize) -> Option<SiteShift> {
+    Some(SiteShift {
+        from: SiteId(from),
+        to: SiteId(to),
+        count,
+    })
+}
+
+/// The place that a call of the last function fails at.
+fn failed_at(module: &Module, first: bool) -> usize {
+    let outer = FunctionId(
+        module
+            .functions
+            .iter()
+            .rposition(|f| f.name.starts_with("outer"))
+            .unwrap(),
+    );
+    let args = [Constant::Bool(first).into()];
+    let run = eval::execute(
+        module.verify().unwrap(),
+        outer,
+        &args,
+        &mut [],
+        Default::default(),
+    );
+    let Err(eval::EvalError::Failed { site, .. }) = run.outcome else {
+        panic!("{:?}", run.outcome);
+    };
+    let origin = module.failure_sites[site.0].origin.unwrap();
+    module.origins[origin.0].graph_slot.unwrap()
+}
+
+/// Sites 0 and 1 belong to the module, 2 to 4 are named, 5 to 9 are the others.
+/// The callee fails at 5 and 6.
+#[test]
+fn a_call_can_rename_to_named_sites() {
+    let kinds = [2, 3, 5];
+    let verify = |shifts| {
+        let verified = chain(kinds, &[5, 6], shifts).verify().map(drop);
+        verified.map_err(|error| error.kind)
+    };
+    let range = |site| Err(Problem::ShiftRange(SiteId(site)));
+    // Wholly in one of the two kinds that a call can rename to.
+    for to in [2, 3, 5, 7, 8] {
+        assert_eq!(verify([rename(5, to, 2), None]), Ok(()), "{to}");
+    }
+    // The module's own sites, and the edges between the kinds.
+    for to in [0, 1, 4] {
+        assert_eq!(verify([rename(5, to, 2), None]), range(to), "{to}");
+    }
+
+    // The middle one returns nothing after it has renamed to named sites, so
+    // nobody can rename them again.
+    for (from, count) in [(2, 2), (5, 2), (7, 2)] {
+        assert_eq!(
+            verify([rename(5, 2, 2), rename(from, 7, count)]),
+            range(from)
+        );
+    }
+    // It returns what it renames to one of the others.
+    assert_eq!(verify([rename(5, 7, 2), rename(7, 2, 2)]), Ok(()));
+    assert_eq!(verify([rename(5, 7, 2), rename(5, 2, 2)]), range(5));
+
+    // Which place a failure names.
+    for (shifts, places) in [
+        ([None, None], [5, 6]),
+        ([rename(5, 2, 2), None], [2, 3]),
+        ([rename(5, 7, 2), None], [7, 8]),
+        ([rename(5, 7, 2), rename(7, 3, 2)], [3, 4]),
+        ([None, rename(5, 3, 2)], [3, 4]),
+    ] {
+        let module = chain(kinds, &[5, 6], shifts);
+        let found = [true, false].map(|first| failed_at(&module, first));
+        assert_eq!(found, places, "{shifts:?}");
+        // The same after a branch and its site are gone.
+        let mut module = module;
+        branches::simplify(&mut module);
+        let found = [true, false].map(|first| failed_at(&module, first));
+        assert_eq!(found, places, "{shifts:?}");
+    }
+
+    // What a callee fails at itself may be named as well, and stays.
+    let module = chain(kinds, &[3, 6], [rename(6, 2, 1), None]);
+    assert_eq!([true, false].map(|first| failed_at(&module, first)), [3, 2]);
+    let refused = chain(kinds, &[3, 6], [rename(3, 7, 2), None]);
+    assert_eq!(
+        refused.verify().unwrap_err().kind,
+        Problem::ShiftRange(SiteId(3))
+    );
+}
+
+/// Calls are fitted to the sites that are left when a branch is gone, by the
+/// same rule as the verifier's.
+#[test]
+fn a_fitted_call_returns_no_named_site() {
+    // The middle one fails at site 7 itself after its call, and returns only that.
+    let after = |module: &mut Module| {
+        let body = module.functions[1].body.as_mut().unwrap();
+        body.blocks[1].exit.as_mut().unwrap().term = Terminator::Fail {
+            site: SiteId(7),
+            lane: None,
+        };
+    };
+    let shifts = [rename(5, 2, 2), rename(7, 9, 1)];
+    let mut module = chain([2, 3, 5], &[5, 6], shifts);
+    after(&mut module);
+    module.verify().unwrap();
+    // The first failure of the inner one can no longer happen.
+    let body = module.functions[0].body.as_mut().unwrap();
+    let no = ValueId(FunctionId(0), body.value_types.len());
+    body.value_types.push(Type::BOOL);
+    body.blocks[0].instructions.push(Instruction {
+        results: vec![no],
+        op: Op::Const(Constant::Bool(false)),
+        metadata: plain(),
+    });
+    let Terminator::Branch(which, ..) = &mut body.blocks[0].exit.as_mut().unwrap().term else {
+        panic!("a branch");
+    };
+    *which = no;
+    branches::simplify(&mut module);
+    module.verify().unwrap();
+    let shifts = module.functions[1..].iter().flat_map(|function| {
+        let blocks = &function.body.as_ref().unwrap().blocks;
+        blocks
+            .iter()
+            .filter_map(|block| match block.exit.as_ref().unwrap().term {
+                Terminator::TryCall { sites, .. } => Some(sites),
+                _ => None,
+            })
+    });
+    assert_eq!(
+        shifts.collect::<Vec<_>>(),
+        [rename(6, 3, 1), rename(7, 9, 1)]
+    );
+    assert_eq!([true, false].map(|first| failed_at(&module, first)), [3, 3]);
+}
+
+/// The other checks hold for named sites too.
+#[test]
+fn a_named_site_says_the_same() {
+    let kinds = [1, 2, 2];
+    let verify = |edit: &dyn Fn(&mut Module)| {
+        let mut module = chain(kinds, &[3, 4], [rename(3, 1, 2), None]);
+        edit(&mut module);
+        module.verify().map(drop).map_err(|error| error.kind)
+    };
+    assert_eq!(verify(&|_| ()), Ok(()));
+    let meaning = Err(Problem::ShiftMeaning(SiteId(4)));
+    assert_eq!(
+        verify(&|m| m.failure_sites[2].operation = "sub".into()),
+        meaning
+    );
+    assert_eq!(
+        verify(&|m| m.failure_sites[2].message = Some("no".into())),
+        meaning
+    );
+    assert_eq!(
+        verify(&|m| m.failure_sites[2].class = crate::FailureClass::Bounds),
+        meaning
+    );
+    // Another function fails there with a lane.
+    let lane = |m: &mut Module| {
+        let signature = Signature {
+            params: vec![Type::I64],
+            can_fail: true,
+            ..Signature::default()
+        };
+        let other = m.declare("other", signature).unwrap();
+        let fail = |b: &mut Builder<'_>| {
+            let entry = b.entry();
+            let lane = Some(b.params(entry)?[0]);
+            end(
+                b,
+                entry,
+                Terminator::Fail {
+                    site: SiteId(2),
+                    lane,
+                },
+            )
+        };
+        m.define(other, plain(), fail).unwrap();
+    };
+    assert_eq!(verify(&lane), meaning);
+    // The kinds have to be parts of all sites.
+    let parts = Err(Problem::Internal(
+        "the common sites are not a part of all sites",
+    ));
+    assert_eq!(verify(&|m| m.named_sites = 4), parts);
+    assert_eq!(verify(&|m| m.common_sites = 6), parts);
+}
+
+/// The kinds of two modules stay apart, and every call keeps its places.
+#[test]
+fn joined_modules_keep_three_kinds_of_sites() {
+    use join::join;
+    let kinds: [[usize; 3]; 5] = [[2, 3, 5], [1, 2, 4], [0, 2, 4], [2, 0, 4], [0, 0, 4]];
+    let modules = kinds.map(|kinds @ [own, named, _]| {
+        let first = own + named;
+        let to = if named == 0 { first + 2 } else { own };
+        // One failure is common if there is such a site, the other is renamed.
+        let fails = [first.saturating_sub(1), first + 1];
+        let from = if first == 0 { 0 } else { first + 1 };
+        let count = first + 2 - from;
+        let shifts = [rename(from, to, count), None];
+        (chain(kinds, &fails, shifts), kinds)
+    });
+    for (one, a) in &modules {
+        for (other, b) in &modules {
+            let mut joined = one.clone();
+            // Tell the origins of the second apart.
+            let mut second = other.clone();
+            for origin in &mut second.origins {
+                origin.graph_slot = origin.graph_slot.map(|at| at + 100);
+            }
+            let moved = join(
+                (&mut joined, &mut Default::default()),
+                (second, Default::default()),
+            )
+            .unwrap();
+            assert_eq!(joined.own_sites(), a[0] + b[0]);
+            assert_eq!(joined.named_sites, a[1] + b[1]);
+            // In each kind those of the first module, then those of the second.
+            let slots = joined
+                .failure_sites
+                .iter()
+                .map(|site| joined.origins[site.origin.unwrap().0].graph_slot.unwrap());
+            let part = |kind: usize, kinds: &[usize; 3], add: usize| {
+                let start: usize = kinds[..kind].iter().sum();
+                (start + add..start + add + kinds[kind]).collect::<Vec<_>>()
+            };
+            let expected: Vec<_> = (0..3)
+                .flat_map(|kind| [part(kind, a, 0), part(kind, b, 100)])
+                .flatten()
+                .collect();
+            assert_eq!(slots.collect::<Vec<_>>(), expected, "{a:?} {b:?}");
+            for first in [true, false] {
+                assert_eq!(failed_at(&joined, first), failed_at(other, first) + 100);
+                // The functions of the first module come first.
+                let mut own = joined.clone();
+                own.functions.truncate(moved[0].0);
+                assert_eq!(failed_at(&own, first), failed_at(one, first));
+            }
+        }
+    }
+}
+
 /// The dump names a shared body, and at a call of it which sites it renames
 /// and which blocks release what the caller owns.
 #[test]

@@ -117,6 +117,30 @@ impl Lowering<'_> {
                 }
                 Ok(vec![drawn[0]])
             }
+            Operation::SeedKey { refused, failures } => {
+                // The lanes of Result Key RandomError.
+                let lanes = self.values(slot);
+                let key = lanes[1];
+                // Numbers from one say which failure it is.
+                let (why, failures) = if let Some(refused) = refused {
+                    let site = int(builder, *block, index as i64)?;
+                    let call = Op::Call(refused, vec![self.context(), site, lanes[2]]);
+                    (
+                        builder.emit(*block, call, metadata.clone())?[1],
+                        &failures[..],
+                    )
+                } else {
+                    // The tag of an Err is one.
+                    (lanes[0], &failures[1..])
+                };
+                for (code, &site) in (1..).zip(failures) {
+                    let code = int(builder, *block, code)?;
+                    let failed = Op::Compare(Compare::Eq, why, code);
+                    let failed = one(builder, *block, failed, metadata)?;
+                    guard(builder, block, failed, site, metadata)?;
+                }
+                Ok(vec![key])
+            }
             Operation::Timestamp {
                 callee,
                 zone,
