@@ -1,10 +1,15 @@
+// structured conflict at tests/native_cli/contracts.rs
+// base blob: d667a9fa6cbd4289642fb41c39282fdc6a81afb5
+// side epoch blob: 15ff0c82e375c5caab4575e164ba10b7bf970ca1
+// side large-ints blob: 802c7fe3b0ca76b0b3764a2f0d610f3b277f668c
+
 //! Top-level vector contracts in packaged and stock CPU builds.
 //!
 //! Every executable must reproduce `tessera run`: preconditions after input
 //! admission and before the body, body failures, then promises in
 //! declaration order, each with the interpreter's class, operation,
 //! message, counts and source span.
-use super::{TESSERA, call, fs, success};
+use super::{TESSERA, call, fs, limit::stopped_at_limit, success};
 use std::{path::Path, process::Command};
 
 const PROMISES: &str = "pub main(input)\n  spec\n    ensures result nondecreasing\n    ensures length result = 2\n  ← input → take 3\n";
@@ -200,9 +205,40 @@ pub(super) fn verify(
                     &input[..input.len().min(40)]
                 );
                 for (fused, binary) in &binaries {
+<<<<<<< epoch (current)
                     let mut packaged = Command::new(binary);
                     if json {
                         packaged.arg("--json");
+||||||| base
+                    for reuse in ["0", "1"] {
+                        let mut packaged = Command::new(binary);
+                        packaged.env("TESSERA_NATIVE_REUSE", reuse);
+                        if json {
+                            packaged.arg("--json");
+                        }
+                        let actual = call(&mut packaged, tools, input);
+                        assert_eq!(
+                            (actual.status.code(), &actual.stdout, &actual.stderr),
+                            (expected.status.code(), &expected.stdout, &expected.stderr),
+                            "{label} fused={fused} reuse={reuse}",
+                        );
+=======
+                    for reuse in ["0", "1"] {
+                        let mut packaged = Command::new(binary);
+                        packaged.env("TESSERA_NATIVE_REUSE", reuse);
+                        if json {
+                            packaged.arg("--json");
+                        }
+                        let actual = call(&mut packaged, tools, input);
+                        if stopped_at_limit(&actual, &expected, json) {
+                            continue;
+                        }
+                        assert_eq!(
+                            (actual.status.code(), &actual.stdout, &actual.stderr),
+                            (expected.status.code(), &expected.stdout, &expected.stderr),
+                            "{label} fused={fused} reuse={reuse}",
+                        );
+>>>>>>> large-ints (workspace changes)
                     }
                     let actual = call(&mut packaged, tools, input);
                     assert_eq!(
@@ -212,6 +248,9 @@ pub(super) fn verify(
                     );
                 }
                 let stock = call(&mut rust, tools, input);
+                if stopped_at_limit(&stock, &expected, json) {
+                    continue;
+                }
                 assert_eq!(
                     (stock.status.code(), &stock.stdout),
                     (expected.status.code(), &expected.stdout),

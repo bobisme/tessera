@@ -8,7 +8,10 @@
 #[path = "../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 mod distribution;
+#[path = "support/limit.rs"]
+mod limit;
 
+use limit::stopped_at_limit;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -78,6 +81,9 @@ fn invoke(program: &Path, prefix: &[&str], case: &Value, json: bool) -> Output {
 }
 
 fn compare(reference: &Output, actual: &Output, label: &str) -> Option<String> {
+    if stopped_at_limit(actual, reference, true) {
+        return None;
+    }
     let same_stderr = if !reference.status.success() && !actual.status.success() {
         let a: Option<serde_json::Value> = serde_json::from_slice(&reference.stderr).ok();
         let b: Option<serde_json::Value> = serde_json::from_slice(&actual.stderr).ok();
@@ -191,7 +197,7 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
     let transposed = root.join("axis-transposed.tes");
     fs::write(
         &transposed,
-        "main(x) : Matrix Int 2 2 → Vec Int 2 ← x → transpose → sumAxis 1\n",
+        "main(x) : Matrix I64 2 2 → Vec I64 2 ← x → transpose → sumAxis 1\n",
     )
     .unwrap();
     let case = json!({"args": [], "input": "9223372036854775807 0 1 0"});
@@ -520,7 +526,10 @@ fn named_records_publish_exp_and_take_fields_only_after_success() {
                 ),
                 (
                     "9223372036854775807 1 0",
-                    Err(("sum", "sum overflow (i64) (from %0)")),
+                    Err((
+                        "sum",
+                        "the limit of native builds; tessera run has no such limit (from %0)",
+                    )),
                 ),
             ],
         ),

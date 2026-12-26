@@ -258,8 +258,24 @@ fn io_errors(layout: &Layout<'_>, word: &dyn Fn(usize) -> u64) -> (usize, u64) {
     found
 }
 
+/// Whether a JSON number is whole and needs more than 64 bits. The reader keeps
+/// only the nearest F64 of most of them, so they must not become an Int.
+fn beyond_word(value: &Value) -> bool {
+    value.as_i64().is_none()
+        && (value.as_f64())
+            .is_some_and(|x| x.fract() == 0.0 && x.abs() >= 9_223_372_036_854_775_808.0)
+}
+
 fn integer(value: &Value) -> Result<i64, String> {
-    value.as_i64().ok_or_else(|| "expected Int".into())
+    value.as_i64().ok_or_else(|| {
+        let beyond = beyond_word(value);
+        if beyond {
+            "expected a whole number of at most 64 bits"
+        } else {
+            "expected Int"
+        }
+        .into()
+    })
 }
 
 fn pair(value: &Value, expected: impl FnOnce() -> String) -> Result<&[Value], String> {
@@ -372,7 +388,12 @@ fn cell(field: RowField, value: &Value) -> Result<Cell<'_>, String> {
             Some(Cell::Word(u32::from(rune).into()))
         }),
     };
-    cell.ok_or_else(|| format!("expected {}", field.stock_name()))
+    cell.ok_or_else(|| {
+        if field == RowField::Int && beyond_word(value) {
+            return "expected a whole number of at most 64 bits".into();
+        }
+        format!("expected {}", field.stock_name())
+    })
 }
 
 /// `None` when the value is not a JSON array.
@@ -864,7 +885,12 @@ fn admit_value(
 }
 
 fn admit(kind: Kind, value: &Value, args: &mut Vec<u64>, spans: &mut Inputs) -> Result<(), String> {
-    let expected = || format!("expected {}", kind.stock_name());
+    let expected = || {
+        if kind == Kind::Scalar(wire::Kind::I64) && beyond_word(value) {
+            return "expected a whole number of at most 64 bits".into();
+        }
+        format!("expected {}", kind.stock_name())
+    };
     match kind {
         Kind::Scalar(wire::Kind::String) => {
             let text = value.as_str().ok_or_else(expected)?;

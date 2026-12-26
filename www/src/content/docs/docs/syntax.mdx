@@ -1,7 +1,7 @@
 # structured conflict at www/src/content/docs/docs/syntax.mdx
 # base blob: 682f59094c13be05c38289873d4dfd00bcf6d17d
 # side epoch blob: ca95799d8ae7eeec714cefd8d99531eaf3b30a5c
-# side large-ints blob: eca3f76cd9351da5f67065716e31cd06ab765c53
+# side large-ints blob: 52f19b2879d1abcc0e36775fecf9292a506d0515
 
 # structured conflict at www/src/content/docs/docs/syntax.mdx
 # base blob: c981bcb0d1121fcb0851f09a92ae201e71b13a35
@@ -54,13 +54,7 @@ Built-in numeric types are `Int` (checked 64-bit today, reserved for arbitrary p
 ||||||| base
 Built-in numeric types are `Int` (checked 64-bit today, reserved for arbitrary precision), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`. Arithmetic purely on `length` values adapts between `I64` and `Int` based on context.
 =======
-<<<<<<< epoch (current)
-Built-in numeric types are `Int` (checked 64-bit today, reserved for arbitrary precision), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`. Arithmetic purely on `length` values adapts between `I64` and `Int` based on context.
->>>>>>> large-ints (workspace changes)
-||||||| base
-Built-in numeric types are `Int` (checked 64-bit), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`.
-=======
-Built-in numeric types are `Int` (checked 64-bit), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`. An `Int` beside an `F64` converts by itself only when it cannot be rounded, as a literal, a length or an `Int[0..100]`; otherwise write `toF64(n)`. `÷` of two integers gives the `F64` nearest to the exact quotient.
+Built-in numeric types are `Int` (any size in `tessera run`; an executable stops with an error beyond 64 bits), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`. Arithmetic purely on `length` values adapts between `I64` and `Int` based on context. An `Int` beside an `F64` converts by itself only when it cannot be rounded, as a literal, a length or an `Int[0..100]`; otherwise write `toF64(n)`. `÷` of two integers gives the `F64` nearest to the exact quotient.
 >>>>>>> large-ints (workspace changes)
 
 ## Pipelines and function calls

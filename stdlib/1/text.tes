@@ -258,8 +258,7 @@ highHalf(x) : F64 → F64 ←
 ## Repeat `fill` before the text until it has `width` Unicode scalars. Text
 ## that is already as long is unchanged.
 pub padStart(text, width, fill) : String × Int × Rune → String ←
-  missing ← width - length(text)
-  iterate(padded ↦ f"{fill}{padded}", if missing > 0 then missing else 0, text)
+  f"{repeat(f"{fill}", width - length(text))}{text}"
 
 ## Repeat `fill` after the text until it has `width` Unicode scalars.
 pub padEnd(text: String, width: Int, fill: Rune) → String ←

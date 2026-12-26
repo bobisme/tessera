@@ -142,6 +142,7 @@ fn payload_bytes(value: &Value) -> usize {
         Value::Counts(xs) => xs.capacity() * size_of::<(i64, usize)>(),
         Value::Reals(xs) => xs.capacity() * size_of::<f64>(),
         Value::Int(_) | Value::Real(_) | Value::Bool(_) => 0,
+        Value::Large(value) => value.payload(),
         Value::Tuple(_) | Value::Record(_) => unreachable!("cacheable operations produce leaves"),
     }
 }

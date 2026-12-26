@@ -48,8 +48,8 @@ const PRESETS = {
   },
   fail: {
     commands: [BREAK, RUN, TRACE],
-    input: "3037000500 3037000500 2",
-    note: "Tessera searches for an input that makes this program fail. Integers never wrap around silently: an overflow stops the run and names the line.",
+    input: "-3 0 -7",
+    note: "Tessera searches for an input that makes this program fail. With no positive number, the average divides by zero: the run stops and names the line.",
     source: examples["find-failure"].files["summary.tes"],
   },
 };

@@ -39,7 +39,7 @@ fn verify(name: &str, source: &str, fusion: bool, cases: &[(&str, String)], line
 /// whose replay finds the first failing step before the first lane.
 fn arithmetic(fusion: bool) {
     let source = "\
-f(x,y) : Matrix Int m n × Matrix Int m n → Matrix Int m n ←
+f(x,y) : Matrix I64 m n × Matrix I64 m n → Matrix I64 m n ←
   a ← x + y
   b ← a + y
   c ← b × y
@@ -85,7 +85,7 @@ fn a_fused_region_with_equal_steps_names_the_right_one() {
 #[test]
 fn a_fused_reduction_names_its_step() {
     let source = "\
-f(x) : Matrix Int m n → Int ←
+f(x) : Matrix I64 m n → I64 ←
   a ← (x + x) + x
   s ← sum a
   t ← sum (x × x)
@@ -111,7 +111,7 @@ fn shared_layout_kernels_name_their_step() {
     const PROGRAMS: &[(&str, &str, &[(&str, &str)], &[u64])] = &[
         (
             "windows",
-            "f(x) : Vec Int n → Int ←\n  a ← x → windowSum 2\n  b ← a → windowSum 2\n  c ← b → windowSum 2\n  sum c\n",
+            "f(x) : Vec I64 n → I64 ←\n  a ← x → windowSum 2\n  b ← a → windowSum 2\n  c ← b → windowSum 2\n  sum c\n",
             &[
                 ("", "1 2 3 4 5"),
                 ("", "1 2 9223372036854775807 1 1"),
@@ -129,7 +129,7 @@ fn shared_layout_kernels_name_their_step() {
         ),
         (
             "products",
-            "f(x,y) : Matrix Int n n × Matrix Int n n → Matrix Int n n ←\n  a ← x @ y\n  b ← a @ y\n  b @ y\n",
+            "f(x,y) : Matrix I64 n n × Matrix I64 n n → Matrix I64 n n ←\n  a ← x @ y\n  b ← a @ y\n  b @ y\n",
             &[
                 ("n=1", "3 2"),
                 ("n=1", "9223372036854775807 2"),
@@ -164,7 +164,7 @@ fn shared_layout_kernels_name_their_step() {
         ),
         (
             "items",
-            "f(x) : Matrix Int m n → Matrix Int m n ←\n  a ← x + x\n  b ← mapRows(r ↦ (r + r) + r, a)\n  b + b\n",
+            "f(x) : Matrix I64 m n → Matrix I64 m n ←\n  a ← x + x\n  b ← mapRows(r ↦ (r + r) + r, a)\n  b + b\n",
             &[
                 ("m=2,n=2", "1 2 3 4"),
                 ("m=2,n=2", "1 2 3 9223372036854775807"),

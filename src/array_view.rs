@@ -279,7 +279,7 @@ impl<T> ArrayView<T> {
     }
 }
 
-impl<T: Copy> ArrayView<T> {
+impl<T: Clone> ArrayView<T> {
     /// Reshape in logical row-major order, copying if not contiguous.
     pub fn reshape(&self, shape: Vec<usize>) -> Result<Self, ViewError> {
         match self.reshape_view(shape.clone())? {
@@ -297,7 +297,7 @@ impl<T: Copy> ArrayView<T> {
         let mut data = Vec::new();
         data.try_reserve_exact(self.len)
             .map_err(|_| ViewError::Allocation)?;
-        data.extend(self.iter().copied());
+        data.extend(self.iter().cloned());
         Ok(data)
     }
 }

@@ -149,7 +149,7 @@ first form whichever you write.
 | Output vector | `T` is an integer type or `F64`. `D` is a fixed length, `n` for the symbolic input length, an inferred length expression or `_` for any length |
 | Record | `⟨name: type ∥ other: type⟩`, in output order |
 
-Integers use checked i64 arithmetic. [`I64`](#i64) and [`U8`](#u8) are types of their own.
+An `Int` has [any size](#int). [`I64`](#i64) and [`U8`](#u8) are types of their own.
 Bounds such as `Int[0..255]` restrict the accepted values; the number is still an `Int`.
 `F64` is the only name of the binary64 type. `Real` is reserved for exact real
 numbers in specs, which do not exist yet, so using it as a type is an error.
@@ -179,7 +179,7 @@ in `Int`. `toF64(x)` and `toF32(x)` explicitly convert numeric values to
 floating point, rounding to the target precision and rejecting overflow.
 
 `/` and `÷` on integers return `F64`. `quotient(a,b)` returns the integer
-quotient rounded toward zero. Division by zero, signed integer overflow
+quotient rounded toward zero. Division by zero, overflow of an `I64` or `U8`
 and non-finite floating results fail. Arithmetic on `F32` stays in `F32`;
 mixing it with a typed `Int` or `F64` requires an explicit conversion. An
 unbound literal can take its `F32` type from the other operand or the result
@@ -207,11 +207,31 @@ For entries using only executable native scalar types, `plan --rust` exports a s
 `kernel(&str)` and `kernel_with_warnings(&str)` taking the same textual
 arguments as the CLI.
 
+### Int
+
+An `Int` is a whole number of any size, so `+`, `-`, `×`, `sum` and the like are
+exact in `tessera run`, `inspect` and `test`: `product(1..=25)` is
+15511210043330985984000000.
+
+| Where | Size of an `Int` |
+| --- | --- |
+| `run`, `inspect`, `test` | At most 16777216 bits, about 5 million digits |
+| An executable from `build` | At most 64 bits |
+| Numbers in the program and patterns, program input, `parseInt`, JSON and `std.schema`, `toInt` and `math.floor` of an `F64` | At most 64 bits for now |
+
+An executable never rounds or wraps. It gives the same result as `run`, or it stops
+with class `resource_limit`: `this Int needs more than 64 bits, the limit of native
+builds; tessera run has no such limit`. That includes a number on the way to a
+smaller result, as in `sum([9223372036854775807, 1, -1])`. Text can hold a larger
+number: `f"{n}"` writes all its digits.
+
+Arithmetic on numbers above 64 bits is slower and takes memory of its own. A range
+of such numbers can have at most 4194304 items.
+
 ### I64
 
-`I64` is a whole number of 64 bits. Its arithmetic stops on overflow, as `Int`
-does today. `Int` will become unbounded later; `I64` will not. Use it where the
-size matters, as in a file format or a hash.
+`I64` is a whole number of 64 bits, and its arithmetic stops on overflow everywhere.
+Use it where the size matters, as in a file format or a hash.
 
 Both sides of an operation have one type. A number written in the program, a
 length and an `Int` with declared bounds take the type `I64` beside one, because

@@ -1,3 +1,8 @@
+// structured conflict at src/composite/scalars/runtime.rs
+// base blob: 9c9382974977bfbb7f08e22071a57139dcf7a5fe
+// side epoch blob: e781ae0dc6691648bbd86f5af48c65218b37c155
+// side large-ints blob: 6a0291a65b88e7e3664ca2ce53ea6511390b6ca4
+
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
 use super::IoDiagnostic;
 use super::items::Items;
@@ -910,13 +915,25 @@ fn finite_f32(x: f32) -> Result<Scalar, String> {
     }
 }
 
+/// Whether a word is a whole number, however large.
+fn whole_number(word: &str) -> bool {
+    let digits = word.strip_prefix(['+', '-']).unwrap_or(word);
+    !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit())
+}
+
 pub(super) fn input(kind: Kind, word: &str) -> Result<Scalar, String> {
-    let expected = || format!("expected {kind}, got '{word}'");
-    match kind {
+    let expected = || {
+        // Larger input waits for diff 6 of bn-1rkna.
+        if matches!(kind, Kind::Int(None) | Kind::I64) && whole_number(word) {
+            return format!("expected a whole number of at most 64 bits, got '{word}'");
+        }
+        format!("expected {kind}, got '{word}'")
+    };
+    match &kind {
         Kind::Int(range) => {
             let value = word.parse::<i64>().map_err(|_| expected())?;
             if let Some((lo, hi)) = range
-                && !(lo..=hi).contains(&value)
+                && !(lo..=hi).contains(&&value)
             {
                 return Err(expected());
             }
@@ -961,7 +978,7 @@ impl Unary {
     pub(super) fn apply(self, value: Scalar) -> Result<Scalar, String> {
         use Scalar::*;
         match (self, value) {
-            (Self::Neg, Int(x)) => integer::negated(&x).map(Int).ok_or_else(overflow),
+            (Self::Neg, Int(x)) => integer::negated(&x).map(Int),
             (Self::Neg, Real(x)) => Ok(Real(-x)),
             (Self::Neg, F32(x)) => Ok(F32(-x)),
             (Self::Not, Bool(x)) => Ok(Bool(!x)),
@@ -996,10 +1013,10 @@ impl Unary {
                     Err(range_message((lo, hi)))
                 }
             }
-            (Self::ToReal, Int(x)) => Ok(Real(x.word_or_error()? as f64)),
+            (Self::ToReal, Int(x)) => integer::real(&x).map(Real),
             (Self::ToReal, Real(x)) => Ok(Real(x)),
             (Self::ToReal, F32(x)) => Ok(Real(f64::from(x))),
-            (Self::ToF32, Int(x)) => Ok(F32(x.word_or_error()? as f32)),
+            (Self::ToF32, Int(x)) => integer::single(&x).map(F32),
             (Self::ToF32, Real(x)) => finite_f32(x as f32),
             (Self::ToF32, F32(x)) => Ok(F32(x)),
             (Self::Sqrt, Real(x)) if x >= 0.0 => Ok(Real(x.sqrt())),
@@ -1112,6 +1129,14 @@ impl Binary {
         }
         let zero = || "division by zero".into();
         match (result, left, right) {
+            (Kind::Result(ok, _), Int(x), Int(y))
+                if matches!(self, Self::QuotientResult) && !matches!(*ok, Kind::I64) =>
+            {
+                if y.word_or_error().is_ok_and(|y| y == 0) {
+                    return Ok(Scalar::Result(Err(String(DIVISION_BY_ZERO.into()).into())));
+                }
+                integer::arithmetic(Self::Quotient, &x, &y).map(|value| Scalar::ok(Int(value)))
+            }
             (Kind::Result(..), Int(x), Int(y)) if matches!(self, Self::QuotientResult) => {
                 let (x, y) = (x.word_or_error()?, y.word_or_error()?);
                 Ok(match x.checked_div(y) {
@@ -1137,10 +1162,15 @@ impl Binary {
                 Self::Div => x / y,
                 _ => unreachable!("F32 result"),
             }),
+<<<<<<< epoch (current)
             (Kind::Real, Int(x), Int(y)) => match (x.word_or_error()?, y.word_or_error()?) {
                 (_, 0) => Err(zero()),
                 (x, y) => Ok(Real(crate::ratio::quotient(x, y))),
             },
+||||||| base
+=======
+            (Kind::Real, Int(x), Int(y)) => integer::divided(&x, &y).map(Real),
+>>>>>>> large-ints (workspace changes)
             (Kind::Real, left, right) => {
                 // The type check proved that an Int is exact here, except for the
                 // length of a range that is too long for a list.

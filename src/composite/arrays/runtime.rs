@@ -30,6 +30,12 @@ enum TensorFailure {
         observed: usize,
         expected: usize,
     },
+    /// A number needs more bits than it can have here.
+    Large(&'static str),
+    LargeAt {
+        message: &'static str,
+        index: usize,
+    },
     UnsupportedDerivative,
     Backward {
         slot: usize,
@@ -49,6 +55,10 @@ impl fmt::Display for TensorFailure {
             }
             Self::ArithmeticAt { reason, index } => {
                 write!(f, "{reason} at logical index {index}")
+            }
+            Self::Large(message) => f.write_str(message),
+            Self::LargeAt { message, index } => {
+                write!(f, "{message} at logical index {index}")
             }
             Self::UnsupportedDerivative => {
                 f.write_str("higher-order differentiation is unsupported")
@@ -84,6 +94,17 @@ impl From<ViewError> for TensorFailure {
 }
 
 impl TensorFailure {
+    /// The failure of a program on Ints, whose arithmetic only stops at the
+    /// size of a number.
+    #[allow(dead_code)] // Stock builds call it if the elements are Ints.
+    fn limited(self, message: Option<&'static str>) -> Self {
+        match (self, message) {
+            (Self::Arithmetic(_), Some(message)) => Self::Large(message),
+            (Self::ArithmeticAt { index, .. }, Some(message)) => Self::LargeAt { message, index },
+            (failure, _) => failure,
+        }
+    }
+
     fn arithmetic(message: impl Into<String>) -> Self {
         Self::Arithmetic(message.into())
     }
@@ -198,7 +219,10 @@ impl<T> std::ops::Deref for Tensor<T> {
     }
 }
 
-trait Element: Copy + Default + fmt::Display {
+trait Element: Clone + Default + fmt::Display {
+    /// What to report instead of an overflow, if only the size of a number can
+    /// stop its arithmetic.
+    const TOO_LARGE: Option<&'static str> = None;
     // Only reachable after the planner checks for an F64 signature.
     fn from_real(_: f64) -> Self {
         unreachable!("F64 operation on integer array")
@@ -206,13 +230,13 @@ trait Element: Copy + Default + fmt::Display {
     fn from_int(_: i64) -> Self {
         unreachable!("Int literal in a floating-point array")
     }
-    fn real(self) -> f64 {
+    fn real(&self) -> f64 {
         unreachable!("F64 operation on integer array")
     }
     const NAME: &'static str;
     fn from_length(n: usize) -> Self;
     fn validate(xs: &[Self], range: Option<(i64, i64)>) -> TensorResult<()> {
-        Self::validate_values(xs.iter().copied(), range)
+        Self::validate_values(xs.iter().cloned(), range)
     }
     fn validate_values(
         xs: impl Iterator<Item = Self>,
@@ -355,7 +379,7 @@ impl<T: Element> Tensor<T> {
         for id in ids.values() {
             let row = token(id.real(), self.shape[0])?;
             for j in 0..width {
-                data.push(self.data[self.offset(row * width + j)])
+                data.push(self.data[self.offset(row * width + j)].clone())
             }
         }
         Self::new(shape, data)
@@ -417,8 +441,8 @@ impl Element for f32 {
     fn from_real(x: f64) -> Self {
         x as f32
     }
-    fn real(self) -> f64 {
-        self as f64
+    fn real(&self) -> f64 {
+        *self as f64
     }
     fn validate_values(
         mut xs: impl Iterator<Item = Self>,
@@ -496,8 +520,8 @@ impl Element for f64 {
     fn from_real(x: f64) -> Self {
         x
     }
-    fn real(self) -> f64 {
-        self
+    fn real(&self) -> f64 {
+        *self
     }
     const NAME: &'static str = "F64";
     fn from_length(n: usize) -> Self {
@@ -701,7 +725,7 @@ impl<T: Element> Tensor<T> {
         Self::new(shape, slice.to_vec())
     }
     fn values(&self) -> impl Iterator<Item = T> + '_ {
-        self.iter().copied()
+        self.iter().cloned()
     }
     fn reshape(&self, shape: Vec<usize>) -> TensorResult<Self> {
         Ok(Self(self.0.reshape(shape)?))
@@ -899,8 +923,8 @@ impl<T: Element> Tensor<T> {
             let complete = 'dense: {
                 for (block, acc) in data.chunks_exact(k * inner).zip(out.chunks_exact_mut(inner)) {
                     for row in block.chunks_exact(inner) {
-                        for (v, &x) in acc.iter_mut().zip(row) {
-                            let Some(next) = v.checked_add(x) else {
+                        for (v, x) in acc.iter_mut().zip(row) {
+                            let Some(next) = v.clone().checked_add(x.clone()) else {
                                 break 'dense false;
                             };
                             *v = next;
@@ -930,8 +954,8 @@ impl<T: Element> Tensor<T> {
         for (i, v) in out.iter_mut().enumerate() {
             let base = view.offset(i);
             for j in 0..k {
-                *v = v
-                    .checked_add(self.data[base + j * stride])
+                *v = (v.clone())
+                    .checked_add(self.data[base + j * stride].clone())
                     .ok_or_else(|| TensorFailure::ArithmeticAt {
                         reason: "axis sum overflow",
                         index: (i / inner * k + j) * inner + i % inner,
@@ -1090,7 +1114,7 @@ impl<T: Element> Tensor<T> {
                     let base = kb + j * key.strides[a];
                     let mut dot = 0.;
                     if self.strides[a + 1] == 1 && key.strides[a + 1] == 1 {
-                        for (&x, &y) in self.data[start..start + d]
+                        for (x, y) in self.data[start..start + d]
                             .iter()
                             .zip(&key.data[base..base + d])
                         {
@@ -1115,7 +1139,7 @@ impl<T: Element> Tensor<T> {
                 for (j, &p) in scores.iter().enumerate() {
                     let base = vb + j * value.strides[a];
                     if value.strides[a + 1] == 1 {
-                        for (x, &y) in dst.iter_mut().zip(&value.data[base..base + n]) {
+                        for (x, y) in dst.iter_mut().zip(&value.data[base..base + n]) {
                             *x = T::from_real(x.real() + p * y.real());
                         }
                     } else {
@@ -1293,10 +1317,10 @@ impl<T: Element> Tensor<T> {
             if let Some(y) = dot {
                 let lhs = &self.data[pos[0]..pos[0] + terms];
                 let rhs = &y.data[pos[1]..pos[1] + terms];
-                for (&a, &b) in lhs.iter().zip(rhs) {
-                    *acc = acc
+                for (a, b) in lhs.iter().zip(rhs) {
+                    *acc = (acc.clone())
                         .checked_add(
-                            a.checked_mul(b).ok_or_else(|| {
+                            a.clone().checked_mul(b.clone()).ok_or_else(|| {
                                 TensorFailure::arithmetic("einsum product overflow")
                             })?,
                         )
@@ -1306,9 +1330,9 @@ impl<T: Element> Tensor<T> {
                 continue;
             }
             for _ in 0..terms {
-                let x = self.data[pos[0]];
+                let x = self.data[pos[0]].clone();
                 let term = if let Some(y) = r {
-                    x.checked_mul(y.data[pos[1]])
+                    x.checked_mul(y.data[pos[1]].clone())
                         .ok_or_else(|| TensorFailure::arithmetic("einsum product overflow"))?
                 } else {
                     x
@@ -1316,7 +1340,7 @@ impl<T: Element> Tensor<T> {
                 *acc = if red.is_empty() {
                     term
                 } else {
-                    acc.checked_add(term)
+                    (acc.clone()).checked_add(term)
                         .ok_or_else(|| TensorFailure::arithmetic("einsum sum overflow"))?
                 };
                 advance(&mut coord, &d, &steps, &mut pos);

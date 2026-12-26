@@ -355,8 +355,16 @@ fn reject() {
             .is_err()
     );
     assert!(parse_typed(PACK).unwrap().run(&[1; 4]).is_err());
-    assert!(mm.run_dims(&[i64::MAX, 2], "m=1,n=1").is_err());
-    assert!(mm.run_dims(&[i64::MAX, 1, -1, 1, 1, 1], "m=1,n=1").is_err());
+    check(MM, &[i64::MAX, 2], "m=1,n=1", "[[18446744073709551614]]");
+    // Only a partial sum needs more than 64 bits.
+    check(
+        MM,
+        &[i64::MAX, 1, -1, 1, 1, 1],
+        "m=1,n=1",
+        "[[9223372036854775807]]",
+    );
+    let sized = parse_typed(&MM.replace("Int", "I64")).unwrap();
+    assert!(sized.run_dims(&[i64::MAX, 2], "m=1,n=1").is_err());
     check(
         MM,
         &[i64::MAX, -1, 1, 1],
@@ -364,7 +372,7 @@ fn reject() {
         "[[9223372036854775806]]",
     );
     assert!(
-        parse_typed(SUM)
+        parse_typed(&SUM.replace("Int", "I64"))
             .unwrap()
             .run_dims(&[i64::MAX, 1, -1], "m=1")
             .is_err()
@@ -407,7 +415,13 @@ fn standalone() {
             vec![i64::MIN; *n as usize],
             vec![],
         ] {
-            let expected = p.reference_dims(&xs, dims).ok();
+            // A build stops where an I64 does.
+            // One with bounds takes no input that overflows.
+            let words = parse_typed(&src.replace("Int", "I64"));
+            let expected = words.as_ref().unwrap_or(&p).reference_dims(&xs, dims).ok();
+            if let Some(expected) = &expected {
+                assert_eq!(p.reference_dims(&xs, dims).as_ref(), Ok(expected));
+            }
             writeln!(
                 code,
                 "assert_eq!(kernel_dims(&{xs:?},{dims:?}).ok().as_deref(),{expected:?});"

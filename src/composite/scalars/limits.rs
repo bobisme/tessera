@@ -1,6 +1,6 @@
 use super::{
     Binary, Evaluation, Exit, Interpolation, Kind, Plan, Repetition, Scalar, ScalarOp, Step, Sum,
-    TextOp,
+    TextOp, Unary,
 };
 use crate::{ExecutionFailure, ExecutionLimits, FailureClass, SourceSpan, modules::TaskOp};
 
@@ -111,6 +111,7 @@ impl Meter {
         values: &[Scalar],
     ) -> Result<(), ExecutionFailure> {
         self.work(step)?;
+        self.large(step, values)?;
         if self.memory.is_some() {
             let allocation = match &step.op {
                 ScalarOp::Collection(items) => buffer(items.len()),
@@ -175,6 +176,31 @@ impl Meter {
         Ok(())
     }
 
+    /// Arithmetic on Ints beyond 64 bits, before it is done: a step of work for
+    /// each word read, more for × and `quotient`, and the words of the result.
+    /// Programs with a limit have no list arithmetic (`check_execution_limits`).
+    fn large(&mut self, step: &Step, values: &[Scalar]) -> Result<(), ExecutionFailure> {
+        if self.work.is_none() && self.memory.is_none() {
+            return Ok(());
+        }
+        let Scalar::Int(left) = &values[step.src] else {
+            return Ok(());
+        };
+        let (op, right) = match &step.op {
+            ScalarOp::Binary(op, right) => match &values[*right] {
+                Scalar::Int(right) => (*op, right),
+                _ => return Ok(()),
+            },
+            ScalarOp::Unary(Unary::Neg) => (Binary::Sub, left),
+            _ => return Ok(()),
+        };
+        if let Some(work) = &mut self.work {
+            work.charge(super::integer::work(op, left, right), "work_steps")
+                .map_err(|error| at(error, step))?;
+        }
+        self.allocate(step, super::integer::result_words(op, left, right))
+    }
+
     pub(super) fn allocate(&mut self, step: &Step, units: usize) -> Result<(), ExecutionFailure> {
         if let Some(memory) = &mut self.memory {
             memory
@@ -191,6 +217,8 @@ fn payload(value: &Scalar) -> usize {
         Scalar::Seq(items) => items.len(),
         Scalar::Bytes(bytes) => bytes.len(),
         Scalar::String(text) => text.len(),
+        // A word has at most 20 digits.
+        Scalar::Int(value) => 1 + 20 * value.extra_words(),
         _ => 1,
     }
 }

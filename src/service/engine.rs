@@ -446,14 +446,18 @@ impl Engine {
                 let xs = input(&p["input"])?;
                 let out = r
                     .graph()?
-                    .run_with_failure(xs, inspect, |field| json!(field))
+                    .run_with_failure(xs, inspect, tessera::value_json)
                     .map_err(|failure| Error::execution(-32000, failure))?;
+                let fields: Vec<_> = (out.fields.into_iter())
+                    .map(|(name, value)| Ok((name, value?)))
+                    .collect::<std::result::Result<_, String>>()
+                    .map_err(|error| Error::new(-32000, error))?;
                 let trace = out
                     .trace
                     .iter()
                     .map(|t| json!({"expression":t.expression,"type":t.ty,"value":t.value}))
                     .collect::<Vec<_>>();
-                return Ok(json!({"revision":id,"fields":out.fields,"trace":trace}));
+                return Ok(json!({"revision":id,"fields":fields,"trace":trace}));
             }
             "tessera/release" => {
                 self.forget(id)?;

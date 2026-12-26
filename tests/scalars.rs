@@ -268,17 +268,17 @@ fn typed_scalar_errors_and_explicit_conversions() {
         let dir = tempfile::tempdir().unwrap();
         let (_, executable) = build(dir.path(), &source);
         let input = "-9223372036854775808";
-        assert!(
-            parse_typed(&source)
-                .unwrap()
-                .run_scalars(input, false)
-                .unwrap_err()
-                .to_string()
-                .contains("integer overflow")
-        );
+        let ran = parse_typed(&source).unwrap().run_scalars(input, false);
+        let stops = if number == "Int" {
+            assert_eq!(ran.unwrap().0, "⟨result: 9223372036854775808⟩");
+            "this Int needs more than 64 bits"
+        } else {
+            assert!(ran.unwrap_err().to_string().contains("integer overflow"));
+            "integer overflow"
+        };
         let out = run(&mut Command::new(executable), input);
         assert!(!out.status.success());
-        assert!(text(&out.stderr).contains("integer overflow"));
+        assert!(text(&out.stderr).contains(stops));
     }
 }
 
@@ -521,10 +521,10 @@ fn optional_folding_and_budget_fallback_agree_with_reference_and_generated_cpu()
 
         let rust = program.rust().unwrap();
         if reason == "folded add to 43" {
-            assert!(!rust.contains("Binary::Mul.checked_int"));
-            assert_eq!(rust.matches("Binary::Quotient.checked_int").count(), 1);
+            assert!(!rust.contains("arithmetic(Binary::Mul,"));
+            assert_eq!(rust.matches("arithmetic(Binary::Quotient,").count(), 1);
         } else {
-            assert!(rust.contains("Binary::Mul.checked_int"));
+            assert!(rust.contains("arithmetic(Binary::Mul,"));
         }
         let rust_file = dir.path().join("kernel.rs");
         let kernel = dir.path().join("kernel");

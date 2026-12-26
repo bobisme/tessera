@@ -18,6 +18,10 @@ use std::{
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
 const HEAP_CHECK: &str = "/usr/lib/libc_malloc_debug.so";
 
+#[path = "limit.rs"]
+mod limit;
+pub use limit::stopped_at_limit;
+
 pub fn call(command: &mut Command, input: &str) -> Output {
     finish(start(command), input)
 }
@@ -78,6 +82,10 @@ pub struct Program<'a> {
     pub flags: &'static [&'static str],
     /// More options for every run, such as files that it may read.
     pub grants: &'a [String],
+    /// The test is about the limit of an Int, so any number of its inputs may
+    /// stop a build. In others at most half do, so that a build which stops
+    /// everywhere is found.
+    pub at_limit: bool,
 }
 
 impl Program<'_> {
@@ -131,6 +139,15 @@ impl Packaged {
     /// Build the program once per backend and compare every input. Returns
     /// the interpreter's JSON run of each input.
     pub fn compare(&self, program: &Program<'_>, cases: &[(&str, &str)]) -> Vec<Output> {
+        self.compare_counted(program, cases).0
+    }
+
+    /// The same, and how many inputs stopped a native build at its limit.
+    pub fn compare_counted(
+        &self,
+        program: &Program<'_>,
+        cases: &[(&str, &str)],
+    ) -> (Vec<Output>, usize) {
         let name = program.name;
         let stock = program.stock.then_some("rust");
         let binaries: Vec<_> = stock
@@ -142,7 +159,10 @@ impl Packaged {
                 (backend, binary)
             })
             .collect();
+        // Inputs at which a native build stopped at the limit.
+        let limited_runs = std::cell::Cell::new(0);
         let compare = |&(dims, input): &(&str, &str), json: bool| {
+            let mut at_limit = false;
             let options = |command: &mut Command| {
                 if !dims.is_empty() {
                     command.args(["--dims", dims]);
@@ -177,6 +197,10 @@ impl Packaged {
                 }
                 let actual = call(&mut command, input);
                 let context = format!("{name} {backend} dims={dims:?} {input:?} json={json}");
+                if stopped_at_limit(&actual, &expected, json) {
+                    at_limit |= json && !stock;
+                    continue;
+                }
                 assert_eq!(
                     (actual.status.code(), text(&actual.stdout)),
                     (expected.status.code(), text(&expected.stdout)),
@@ -192,12 +216,13 @@ impl Packaged {
                     assert_eq!(text(&actual.stderr), text(&expected.stderr), "{context}");
                 }
             }
+            limited_runs.set(limited_runs.get() + usize::from(at_limit));
             expected
         };
         // Text output differs from JSON only in how a failure prints, so one
         // success is enough to compare in both modes.
         let mut printed = false;
-        cases
+        let runs: Vec<_> = cases
             .iter()
             .map(|case| {
                 let expected = compare(case, true);
@@ -207,7 +232,14 @@ impl Packaged {
                 }
                 expected
             })
-            .collect()
+            .collect();
+        let limited_runs = limited_runs.get();
+        if limited_runs > 0 {
+            let all = cases.len();
+            println!("{name}: {limited_runs} of {all} inputs stop a build at 64 bits");
+            assert!(program.at_limit || 2 * limited_runs <= all + 1, "{name}");
+        }
+        (runs, limited_runs)
     }
 
     /// Every native backend must refuse with this operation and message, and
@@ -258,6 +290,7 @@ impl Packaged {
             effects: false,
             flags: &[],
             grants: &[],
+            at_limit: false,
         }
     }
 }

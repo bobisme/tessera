@@ -1,8 +1,3 @@
-# structured conflict at WRITING.md
-# base blob: 2784e61eef85a613cc8aade7b238a0dc5df8273c
-# side epoch blob: e8ca6d8ecd2f44c5e03158251c023e0a827b551e
-# side large-ints blob: 253c19a86fc817440de2a18212cd3267738a9e48
-
 # Writing a Tessera program
 
 This page is enough for an ordinary program. Search [GUIDE.md](GUIDE.md) and [TYPES.md](TYPES.md) only for
@@ -204,8 +199,8 @@ third(["1"]) ⇒ Err("too short")
 getOr(seq.get(9, [1, 2]), 0) ⇒ 0
 ```
 
-Overflow, division by zero, `xs[i]` or `slice` out of range and a missing key in `mapGet` stop
-the program without an `Err`. Test first, or use `seq.get` and `mapLookup`.
+`I64` overflow, a build's `Int` over 64 bits, division by zero, `xs[i]` or `slice` out of range
+and a missing key in `mapGet` stop the program without an `Err`. Test first, or use `seq.get`, `mapLookup`.
 
 ## Loops
 
@@ -267,13 +262,7 @@ setFromItems(items: Seq k) → Set k
 setInsert(key: k, items: Set k) → Set k
 ```
 
-<<<<<<< epoch (current)
 `length`, `slice` and `xs[i]` take a `Seq` or a `String`. `/` gives an `F64`. Write `toF64(n) × 0.5`.
-||||||| base
-`length` and `slice` work on a `Seq` and a `String`, as does `xs[i]`. `/` gives an `F64`.
-=======
-`length` and `slice` work on a `Seq` and a `String`, as does `xs[i]`. `/` gives an `F64`. Write `toF64(n) × 0.5`, not `n × 0.5`.
->>>>>>> large-ints (workspace changes)
 
 `use std.text as text`:
 
@@ -295,7 +284,8 @@ lower(text: String) → String  # also upper
 parseInt(text: String) → Result Int NumberError  # parseInt("+07") ⇒ Ok(7)
 parseF64(text: String) → Result F64 NumberError  # parseF64("2.5") ⇒ Ok(2.5)
 formatFixed(value: F64, places: Int) → String  # formatFixed(2.0, 2) ⇒ "2.00"
-padStart(text: String, width: Int, fill: Rune) → String  # padStart("7", 3, '0') ⇒ "007"; also padEnd
+padStart(text: String, width: Int, fill: Rune) → String  # padStart("7", 3, '0') ⇒ "007"
+padEnd(text: String, width: Int, fill: Rune) → String
 isDigit(rune: Rune) → Bool  # also isLetter, isUpper, isLower, isSpace
 codePoint(rune: Rune) → Int  # codePoint('a') ⇒ 97
 fromRunes(runes: Seq Rune) → String
@@ -383,10 +373,10 @@ Here `;` stands for a new line.
 
 `needs a common arm type`: the branches of an `if` or `match` differ in type. A lambda inside brackets must fit on
 one line; bind a longer one to a name. `shadows an edition 1 prelude name` only warns. A parameter
-called `text` hides a module `text`: `unexpected '('`. A `##` line documents the definition below it; use
-`#` for other comments.
+called `text` hides a module `text`: `unexpected '('`. `##` documents the
+definition below, `#` a comment.
 
 ## What does not exist
 
 Mutation, `while`, `return`, `null`, exceptions, classes, default or named arguments, list comprehensions,
-`%`, `!`, `+` on text, fractions, integers beyond 64 bits. Write record fields in declared order.
+`%`, `!`, `+` on text, fractions, 65-bit literals. Write record fields in declared order.

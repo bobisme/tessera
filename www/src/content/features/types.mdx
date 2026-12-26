@@ -16,7 +16,7 @@ Records, tuples, nominal variants, and exhaustive `match` expressions model stru
 
 ## Explicit numeric types and local annotations
 
-Alongside `Int` (checked 64-bit today, reserved for arbitrary precision) and `F32`, Tessera provides fixed-width `I64`, checked byte `U8` (0..255, replacing `Byte` and `UInt8`), and `F64` (replacing `Real`). Operations do not silently mix numeric widths—literals and lengths adapt where they always fit (and length-only arithmetic adapts between `I64` and `Int`), while other conversions require `toInt`, `toI64`, `toU8`, or `toF64`:
+Alongside `Int` (any size in `tessera run`, at most 64 bits in an executable) and `F32`, Tessera provides fixed-width `I64`, checked byte `U8` (0..255, replacing `Byte` and `UInt8`), and `F64` (replacing `Real`). Operations do not silently mix numeric widths—literals and lengths adapt where they always fit (and length-only arithmetic adapts between `I64` and `Int`), while other conversions require `toInt`, `toI64`, `toU8`, or `toF64`:
 
 ```tessera
 digit(b) : U8 → Int ← toInt(b) - 48

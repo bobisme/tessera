@@ -1,5 +1,5 @@
 pub(super) use super::value_ops::linear_items;
-use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarOp, items::Items};
+use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarOp, items::Items, ranges::Parts};
 use crate::observe::coverage::ScalarEvent;
 use crate::{ExecutionFailure, FailureClass};
 use std::sync::Arc;
@@ -230,6 +230,7 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
         let items = snapshot(&run.values[self.steps[index].src]);
+        let parts = Parts::new(self, index);
         // A repeated block may leave its previous output in this SSA
         // destination. Its operands (including the mapper) precede this
         // definition. Snapshotting the input above also pins any alias.
@@ -242,6 +243,7 @@ impl Plan {
             for (slot, value) in buffer.iter_mut().zip(items.values()) {
                 run.values[item] = value;
                 *slot = self.eval_boundary::<RECORD>(body, run, record)?;
+                parts.add(slot)?;
             }
             #[cfg(test)]
             REUSED.set(REUSED.get() + 1);
@@ -251,19 +253,23 @@ impl Plan {
         for value in items.values() {
             run.enter_iteration(&self.steps[index])?;
             run.values[item] = value;
-            output.push(self.eval_boundary::<RECORD>(body, run, record)?);
+            let value = self.eval_boundary::<RECORD>(body, run, record)?;
+            parts.add(&value)?;
+            output.push(value);
         }
         Ok(Scalar::Seq(output.into()))
     }
 
     pub(super) fn eval_par_map(
         &self,
+        index: usize,
         items: &[Scalar],
         item: usize,
         body: &Block,
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<Scalar, Exit> {
         let inputs = &run.inputs[..];
+        let parts = Parts::new(self, index);
         // Copy only admitted captures; unrelated sockets and stream
         // continuations stay in the parent evaluator.
         let captures: std::collections::BTreeSet<_> =
@@ -292,7 +298,9 @@ impl Plan {
             let mut output = Vec::with_capacity(chunk.len());
             for value in chunk {
                 worker.values[item] = value.clone();
-                output.push(self.eval_boundary::<false>(body, &mut worker, &mut |_| {})?);
+                let value = self.eval_boundary::<false>(body, &mut worker, &mut |_| {})?;
+                parts.add(&value)?;
+                output.push(value);
             }
             Ok::<_, Exit>((output, worker.warnings))
         });

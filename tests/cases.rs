@@ -89,31 +89,35 @@ fn replay_validates_identity_and_preserves_both_failures() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("prefix.tes"), PREFIX).unwrap();
-    fs::write(root.join("sum.tes"), "main(xs) ← ⟨total: sum xs⟩\n").unwrap();
+    fs::write(
+        root.join("distinct.tes"),
+        "main(xs)\n  spec\n    ensures result distinct\n  ← xs\n",
+    )
+    .unwrap();
     let original = record(root, "prefix.tes", "1");
-    let overflow = record(root, "sum.tes", "42");
+    let repeated = record(root, "distinct.tes", "42");
 
     let mut mismatch = original.clone();
-    mismatch["expected_failure"] = overflow["expected_failure"].clone();
+    mismatch["expected_failure"] = repeated["expected_failure"].clone();
     assert!(
         replay(root, "prefix.tes", &mismatch)
             .unwrap_err()
             .contains("failure did not reproduce")
     );
 
-    let mut forged = overflow.clone();
+    let mut forged = repeated.clone();
     forged["input"]["values"] = serde_json::json!([i64::MAX]);
     forged["provenance"]["kind"] = "minimized".into();
-    forged["provenance"]["original_input"] = overflow["input"].clone();
+    forged["provenance"]["original_input"] = repeated["input"].clone();
     assert!(
-        replay(root, "sum.tes", &forged)
+        replay(root, "distinct.tes", &forged)
             .unwrap_err()
             .contains("minimized failure did not reproduce")
     );
 
     forged["provenance"]["draw"] = 1.into();
     assert!(
-        replay(root, "sum.tes", &forged)
+        replay(root, "distinct.tes", &forged)
             .unwrap_err()
             .contains("original generator draw")
     );

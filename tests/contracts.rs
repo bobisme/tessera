@@ -64,7 +64,8 @@ fn inference_and_partiality() {
             .iter()
             .any(|g| g.contains("division by length"))
     );
-    assert!(stats.find_failure().unwrap_err().contains("overflow"));
+    // Ints have no limit in `tessera run`, so nothing else can fail.
+    assert!(stats.find_failure().unwrap().contains("No failure"));
     for extra in [
         "requires input length = 2",
         "requires input distinct\nrequires input nondecreasing\nrequires input nonincreasing",

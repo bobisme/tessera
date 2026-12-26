@@ -75,6 +75,23 @@ fn emitted_vector_layouts_match_the_interpreter() {
                 let mut command = Command::new(&executable);
                 command.arg("--json");
                 let output = invoke(&mut command, text.join(" ").as_bytes());
+                let limited = String::from_utf8_lossy(&output.stderr)
+                    .contains(crate::composite::beyond::INT_LIMIT);
+                // The reference goes on where the build stops at its limit, and
+                // can fail at a later step.
+                if limited {
+                    assert!(
+                        xs.iter().any(|x| x.unsigned_abs() > 1 << 20),
+                        "{name} {xs:?}"
+                    );
+                    assert_eq!(output.status.code(), Some(1), "{name} {xs:?}: {output:?}");
+                    assert!(output.stdout.is_empty());
+                    let failure: serde_json::Value =
+                        serde_json::from_slice(&output.stderr).unwrap();
+                    assert_eq!(failure["class"], "resource_limit");
+                    failures.insert((name, failure["operation"].as_str().unwrap().into()));
+                    continue;
+                }
                 match reference.run_with_failure(xs, false) {
                     Ok(expected) => {
                         assert!(output.status.success(), "{name} {xs:?}: {output:?}");

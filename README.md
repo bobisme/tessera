@@ -101,7 +101,7 @@ Support varies by program and target. See the [capability matrix](notes/language
 
 ### Numbers, types and shapes
 
-- Checked 64-bit integer arithmetic with overflow diagnostics.
+- Exact integers of any size in `tessera run`, and 64-bit integers in executables, which stop with an error instead of wrapping.
 - Inclusive integer ranges such as `Int[-12..12]`, and the sized types `I64` and `U8`.
 - Finite double-precision `F64` and single-precision `F32` array programs.
 - Decimal and scientific notation in real array expressions.
@@ -227,7 +227,7 @@ All four counts tie. Both rankings must start with `2, 3, 5`. Reversing one rank
 cargo run -q -- check examples/day1.tes --no-lean
 ```
 
-Tessera infers `Int[] → ⟨most: Int, least: Int⟩` and reports what can still go wrong: the input needs at least three distinct keys, and each product must fit in a signed 64-bit integer. You can also [declare contracts, search for failures and compare an edit against a reference](GUIDE.md#check-a-program).
+Tessera infers `Int[] → ⟨most: Int, least: Int⟩` and reports what can still go wrong: the input needs at least three distinct keys, and in an executable each product must fit in 64 bits. You can also [declare contracts, search for failures and compare an edit against a reference](GUIDE.md#check-a-program).
 
 ### Find a program from properties
 

@@ -44,7 +44,7 @@ const TIMES = (...clauses) => {
   return `report(times)\n  spec\n${clauses.map((clause) => `    requires times ${clause}\n`).join("")}  ←\n${body.replace(/^/gm, "  ").trimEnd()}\n`;
 };
 export const NOTES = TIMES();
-const noted = (...clauses) => ({ files: { "report.tes": TIMES(...clauses) }, args: "check report.tes --find-failure --no-lean", exit: 1 });
+const noted = (...clauses) => ({ files: { "report.tes": TIMES(...clauses) }, args: "check report.tes --find-failure --no-lean", exit: null });
 export const DAY1 = `solve(xs) ←
   counts ← frequencies xs
   ⟨ most:  counts → keysByCount(desc) → take 3 → product
@@ -192,7 +192,7 @@ export const examples = {
     stdin: "5 5 2 3 3 3 1 7",
   },
   "find-failure": {
-    files: { "summary.tes": "summary(xs) ←\n  big ← positive xs\n  ⟨ count: length big\n    total: product big ⟩\n" },
+    files: { "summary.tes": "summary(xs) ←\n  big ← positive xs\n  ⟨ count:   length big\n    average: sum big ÷ length big ⟩\n" },
     args: "check summary.tes --find-failure --no-lean",
     exit: null,
   },

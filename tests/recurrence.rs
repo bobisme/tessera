@@ -146,12 +146,22 @@ fn sparse_edits_and_guard_recovery() {
         }
     }
     assert!(live.edit(512, 0).is_err());
-    assert!(live.edit(150, i64::MAX).is_err());
+    let old = std::mem::replace(&mut xs[150], i64::MAX);
+    live.edit(150, i64::MAX).unwrap();
+    assert_eq!(live.recurrence(), None);
+    assert_eq!(live.values(), p.reference(&xs));
+    xs[150] = old;
+    live.edit(150, old).unwrap();
+    assert_eq!(live.recurrence(), Some((3, 4)));
     assert_eq!(live.values(), p.reference(&xs));
     let mut live = p.live(vec![0; 512], hints);
     live.edit(0, i64::MAX).unwrap();
     assert_eq!(live.recurrence(), None);
-    assert!(live.edit(1, 1).is_err());
+    live.edit(1, 1).unwrap();
+    let mut far = vec![0; 512];
+    (far[0], far[1]) = (i64::MAX, 1);
+    assert_eq!(live.values(), p.reference(&far));
+    live.edit(1, 0).unwrap();
     live.edit(0, 0).unwrap();
     assert_eq!(live.recurrence(), Some((3, 4)));
     assert_eq!(live.values(), p.reference(&[0; 512]));
@@ -184,8 +194,8 @@ fn higher_differences_match_ordered_windows() {
     xs[499] = i64::MAX;
     assert_eq!(smooth.run(&xs), smooth.reference(&xs));
     xs[498] = 1;
-    assert!(smooth.run(&xs).is_err());
+    assert!(smooth.run(&xs).is_ok());
     assert_eq!(smooth.run(&xs), smooth.reference(&xs));
     let p = Program::parse("f(x) ← x → windowSum 2 → lagDiff 400").unwrap();
-    assert!(p.run(&[i64::MAX, 1]).is_err());
+    assert_eq!(p.run(&[i64::MAX, 1]), p.reference(&[i64::MAX, 1]));
 }

@@ -1,8 +1,3 @@
-// structured conflict at src/inference/trial.rs
-// base blob: fb4a70de4aadb396b7072a89f0e98300cc30ee71
-// side epoch blob: fc3a79a48ed92d2d363e9c5ed89c47e5d505a110
-// side large-ints blob: fb9113915411841a011f037467c9ed8d35f6e9b7
-
 use super::*;
 use crate::Value;
 
@@ -52,6 +47,26 @@ fn validate(state: &State, slots: &[Value], input_len: usize) {
                 let keys = rows.iter().map(|row| row.0).collect::<Vec<_>>();
                 check_values(&keys, facts, 0);
                 Some(rows.len())
+            }
+            Value::Large(x) if x.is_int() => {
+                check_values(&[x.real().unwrap()], facts, 0.0);
+                None
+            }
+            // No order of numbers beyond the first 53 bits.
+            Value::Large(x) => {
+                let facts = Facts {
+                    order: Order::Unknown,
+                    unique: false,
+                    ..facts
+                };
+                let xs = x.items();
+                let reals = xs.iter().map(|x| match x {
+                    Value::Large(x) => x.real().unwrap(),
+                    Value::Int(x) => *x as f64,
+                    _ => unreachable!("an item of a vector"),
+                });
+                check_values(&reals.collect::<Vec<_>>(), facts, 0.0);
+                x.len()
             }
             Value::Bool(_) | Value::Record(_) | Value::Tuple(_) => {
                 unreachable!("not a reference scalar or vector slot")
@@ -188,7 +203,6 @@ fn generated_graphs() {
     let (mut promises, mut requirements, mut replayed) = (0, 0, 0);
     let mut refused = 0;
     for program in &programs {
-<<<<<<< epoch (current)
         let graph = match crate::parse(program) {
             Ok(graph) => graph,
             Err(error) => {
@@ -200,18 +214,6 @@ fn generated_graphs() {
                 continue;
             }
         };
-||||||| base
-        let graph = crate::parse(program).unwrap();
-=======
-        let graph = match crate::parse(program) {
-            Ok(graph) => graph,
-            Err(error) => {
-                assert!(error.contains("write map(toF64, ") || error.contains("write toF64("), "{program}: {error}");
-                refused += 1;
-                continue;
-            }
-        };
->>>>>>> large-ints (workspace changes)
         let safety = graph.analyze().safety;
         safe += usize::from(safety == Safety::Safe);
         impossible += usize::from(safety == Safety::Impossible);

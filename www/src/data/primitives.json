@@ -282,7 +282,7 @@
   ],
   "signature": "numeric → numeric",
   "laws": [
-   "Signed minimum overflows."
+   "The smallest I64 overflows."
   ],
   "failures": [
    "arithmetic"
@@ -609,6 +609,19 @@
   "signature": "Vec T n → Vec T n; Seq T → Seq T",
   "laws": [
    "Private std.stats primitive: its argument. A matrix is refused when the program is checked."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "floatItems",
+  "glyphs": [],
+  "signature": "Vec T n → Vec U n; Seq T → Seq U",
+  "laws": [
+   "Private std.stats primitive: an Int item becomes the nearest F64, and an F32 or F64 stays as it is."
   ],
   "failures": [],
   "effects": [],
@@ -1730,7 +1743,7 @@
   "glyphs": [],
   "signature": "Array T → Array T",
   "laws": [
-   "Signed minimum overflows."
+   "The smallest I64 overflows."
   ],
   "failures": [
    "arithmetic"

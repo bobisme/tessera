@@ -45,7 +45,9 @@ pub(super) enum Operation<'a> {
         lanes: Vec<Same>,
     },
     /// The quotient by the operand, or the name of the reason it has none.
-    QuotientResult(usize),
+    /// Where an Int stops if the quotient does not fit. An I64 has a value
+    /// for that.
+    QuotientResult(usize, Option<SiteId>),
     Trim {
         callee: FunctionId,
         invalid: SiteId,
@@ -579,7 +581,14 @@ pub(super) fn operation<'a>(
                 lanes,
             }
         }
-        &ScalarOp::Binary(Binary::QuotientResult, rhs) => Operation::QuotientResult(rhs),
+        &ScalarOp::Binary(Binary::QuotientResult, rhs) => {
+            let beyond = match result {
+                Kind::Result(ok, _) => ok.beyond().instead(),
+                _ => None,
+            };
+            let limit = beyond.map(|(class, words)| site(module, class, Some(words)));
+            Operation::QuotientResult(rhs, limit.transpose()?)
+        }
         ScalarOp::Text(TextOp::Reduce(op), _)
             if let (Some(cell), Some(ty)) = (layouts.cell(input), scalar_type(input.cell()))
                 && ty != Type::BOOL =>

@@ -6,7 +6,7 @@ use super::array_wire::{
     Action, Array, Boundary, Cells, Check, Contract, Diagnostic, Each, EmptyAxis, Extent, Fusion,
     Layout, Stage, ViewAxis, ViewFactor, buffer_count,
 };
-use super::wire::Kind;
+use super::wire::{INT_LIMIT, Kind};
 use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
 use std::{borrow::Cow, fmt::Write as _, str::FromStr};
 
@@ -29,7 +29,7 @@ define_failure_class!();
 
 /// # Safety
 /// All-zero bytes must be the default value, and dropping must do nothing.
-unsafe trait Cell: Element + Default + FromStr + 'static {
+unsafe trait Cell: Element + Copy + Default + FromStr + 'static {
     fn encode(self) -> u64;
     fn decode(bits: u64) -> Option<Self>;
     /// Contract clauses are defined over integer vectors only.
@@ -189,6 +189,23 @@ fn describe<'a>(site: &Diagnostic<'a>, class: &'static str, detail: &str) -> Fai
         related: site.related,
         ..Failure::new(class, "", format!("{}{detail}{}", site.before, site.after))
     }
+}
+
+/// The class of a step or formula that stopped in arithmetic. An Int only stops
+/// at the limit of a build.
+fn stopped(site: &Diagnostic<'_>, class: &'static str) -> &'static str {
+    if [site.before, site.after]
+        .iter()
+        .any(|text| text.contains(INT_LIMIT))
+    {
+        "resource_limit"
+    } else {
+        class
+    }
+}
+
+fn arithmetic(site: &Diagnostic<'_>) -> &'static str {
+    stopped(site, "arithmetic")
 }
 
 fn tensor_failure<'a>(site: &Diagnostic<'a>, error: TensorFailure) -> Failure<'a> {
@@ -1140,7 +1157,7 @@ fn check_promises<'v, T: Cell>(
             Verdict::Holds => {}
             Verdict::Unevaluable => {
                 let site = clause.evaluation.as_ref().ok_or_else(protocol)?;
-                return Err(describe(site, "predicate_evaluation", ""));
+                return Err(describe(site, stopped(site, "predicate_evaluation"), ""));
             }
             Verdict::Fails(counts) => {
                 let mut failure =
@@ -1325,7 +1342,7 @@ fn arithmetic_failure(
     } else {
         failure[2].to_string()
     };
-    Ok(describe(diagnostic, "arithmetic", &lane))
+    Ok(describe(diagnostic, arithmetic(diagnostic), &lane))
 }
 
 /// The reference diagnostic for vector operands of different lengths.
@@ -1395,7 +1412,7 @@ fn run_layout<T: Cell>(
                 .ok_or_else(protocol)?;
             let (class, lanes) = match *lanes {
                 Layout::TOKEN => ("bounds", 0),
-                lanes => ("arithmetic", usize::from(lanes)),
+                lanes => (arithmetic(diagnostic), usize::from(lanes)),
             };
             let [_, count, indices @ ..] = failure;
             if count != lanes as u64 || indices[..lanes].iter().any(|&i| i >= longest as u64) {

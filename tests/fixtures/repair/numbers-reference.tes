@@ -1,1 +1,1 @@
-main(xs) ← ⟨total: xs → sort → sum⟩
+main(xs) : Vec I64 n → ⟨total: I64⟩ ← ⟨total: xs → sort → sum⟩

@@ -1,3 +1,8 @@
+// structured conflict at tests/failure_order.rs
+// base blob: f232efe69b144a5f4aa3d2bb751a333b207ff4da
+// side epoch blob: 88a37b0e9838fc91821afdc2ea3007d93e7aa70f
+// side large-ints blob: ccb501adcb3b64656c8551c7d27dbe321d2556ce
+
 use std::{
     io::Write,
     path::Path,
@@ -282,7 +287,7 @@ fn stock_array_failures_keep_source_lines_across_helper_instances() {
         ),
         // A specialized helper inside a row map, and a reverse-pass failure.
         (
-            "f(x) : Vec Int n → Vec Int n ← x × 2\ng(x) : Vec Int n → Vec Int n ← f(f(x))\n\nmain(x) : Matrix Int m n → Matrix Int m n\n  ← x → mapRows(g)\n".into(),
+            "f(x) : Vec I64 n → Vec I64 n ← x × 2\ng(x) : Vec I64 n → Vec I64 n ← f(f(x))\n\nmain(x) : Matrix I64 m n → Matrix I64 m n\n  ← x → mapRows(g)\n".into(),
             &["--dims", "m=1,n=2"],
             vec![(
                 "1 9223372036854775807",
@@ -342,9 +347,19 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
     let huge = "2147483648 2147483648";
     let min = "0 -9223372036854775808";
     let max = "1 9223372036854775807";
+<<<<<<< epoch (current)
     let pairs = "spread(v) ← ∑i,j ((v[i] - v[j]) × v[i] + v[j])\nf(x) ← ⟨a: spread(x → abs) ∥ b: spread(x)⟩\n";
     let reals = "f(x) ←\n  y ← map(toF64, x) ÷ (x ÷ x)\n  sum ((((((y²)²)²)²)²) × y)\n";
     let nested = "f(x) ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n";
+||||||| base
+    let pairs = "spread(v) ← ∑i,j ((v[i] - v[j]) × v[i] + v[j])\nf(x) ← ⟨a: spread(x → abs) ∥ b: spread(x)⟩\n";
+    let reals = "f(x) ←\n  y ← x ÷ (x ÷ x)\n  sum ((((((y²)²)²)²)²) × y)\n";
+    let nested = "f(x) ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n";
+=======
+    let pairs = "spread(v) ← ∑i,j ((v[i] - v[j]) × v[i] + v[j])\nf(x) : Vec I64 n → ⟨a: I64 ∥ b: I64⟩ ← ⟨a: spread(x → abs) ∥ b: spread(x)⟩\n";
+    let reals = "f(x) ←\n  y ← map(toF64, x) ÷ (x ÷ x)\n  sum ((((((y²)²)²)²)²) × y)\n";
+    let nested = "f(x) : Vec I64 n → ⟨a: ⟨d: I64⟩⟩ ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n";
+>>>>>>> large-ints (workspace changes)
     let rank = "pub main(x)\n  spec\n    requires length x ≥ 0\n  ← x → selectRank(1/2, lower)\n";
     let cases: &[(&str, &[(&str, &str, &str)])] = &[
         (
@@ -363,7 +378,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             ],
         ),
         (
-            "f(x) ← ∑i x[i]\n",
+            "f(x) : Vec I64 n → I64 ← ∑i x[i]\n",
             &[(
                 max,
                 "indexed sum overflow (i64)",
@@ -371,7 +386,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             )],
         ),
         (
-            "f(x) ← (x → lagDiff 1) + (x → reverse → windowSum 2)\n",
+            "f(x) : Vec I64 n → Vec I64 _ ← (x → lagDiff 1) + (x → reverse → windowSum 2)\n",
             &[
                 (
                     "-2 9223372036854775807",
@@ -386,7 +401,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             ],
         ),
         (
-            "f(x) ← x → scanSum → rowSum 2 → product\n",
+            "f(x) : Vec I64 n → I64 ← x → scanSum → rowSum 2 → product\n",
             &[
                 (
                     max,

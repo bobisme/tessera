@@ -213,7 +213,10 @@ struct Execution {
 impl Execution {
     fn witness(&self) -> serde_json::Value {
         match &self.outcome {
-            Ok(values) => serde_json::json!({ "ordered_outputs": values }),
+            Ok(values) => {
+                let values: Vec<_> = values.iter().map(crate::large::shown).collect();
+                serde_json::json!({ "ordered_outputs": values })
+            }
             Err(error) => serde_json::json!({ "first_error": error, "bounds": self.bounds }),
         }
     }
@@ -265,6 +268,7 @@ fn same_shape(a: &Value, b: &Value) -> bool {
         (Value::Int(_), Value::Int(_)) => true,
         (Value::Vector(a), Value::Vector(b)) => a.len() == b.len(),
         (Value::Counts(a), Value::Counts(b)) => a.len() == b.len(),
+        (Value::Large(a), Value::Large(b)) => a.label() == b.label(),
         _ => false,
     }
 }
@@ -650,10 +654,11 @@ mod tests {
             reference.outcome.unwrap_err(),
             FirstError {
                 node: 3,
-                class: FailureClass::Arithmetic,
-                operation: Some("sum".into())
+                class: FailureClass::Bounds,
+                operation: Some("take".into())
             }
         );
+        assert_eq!(reference.bounds, Some(("elements", 4, 5)));
 
         example.input = vec![1];
         let reference = execute(&graph, &example.input, GraphPlan::Reference);
@@ -662,12 +667,16 @@ mod tests {
         assert_eq!(reference.bounds, Some(("elements", 1, 2)));
         assert!(compare(&reference, &forced).is_none());
 
-        example.input = vec![5, 1, 2];
+        example.input = vec![5, 1, 2, 2, 2];
         let reference = execute(&graph, &example.input, GraphPlan::Reference);
         let forced = execute(&graph, &example.input, GraphPlan::Only(prefix_slot));
         assert_eq!(
             reference.outcome.as_ref().unwrap(),
-            &[Value::Vector(vec![2, 1]), Value::Int(3), Value::Int(52)]
+            &[
+                Value::Vector(vec![2, 2]),
+                Value::Vector(vec![5, 1, 2, 2, 2]),
+                Value::Int(92)
+            ]
         );
         assert!(compare(&reference, &forced).is_none());
         for (output, difference) in [
@@ -695,14 +704,14 @@ mod tests {
             if !actual.forced {
                 return None;
             }
-            // Inject a fault that would let a checked sum return on overflow.
-            let fault_at_sum = actual
+            // Inject a fault that would let a checked step return.
+            let fault_at_step = actual
                 .outcome
                 .as_ref()
                 .err()
                 .is_some_and(|err| err.node == 3);
             let mut mutant = example.program.clone();
-            if fault_at_sum {
+            if fault_at_step {
                 mutant.nodes.retain(|node| node.id != 3);
                 mutant.outputs.retain(|id| *id != 3);
             }
@@ -716,7 +725,7 @@ mod tests {
             compare(&reference, &actual)
         };
         // Replace the later distance with harmless dead work so a skipped
-        // overflow produces a return; the dead work should then shrink away.
+        // failure produces a return; the dead work should then shrink away.
         let mut original = original;
         original.program.outputs.pop();
         original.program.nodes.pop();

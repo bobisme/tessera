@@ -249,8 +249,17 @@ fn stock_builds_agree() {
             .output()
             .unwrap();
         let (ok, expected) = tessera(dir.path(), &["run", "p.tes", "in"]);
-        assert_eq!(output.status.success(), ok, "{input}: {output:?}");
-        if ok {
+        assert!(ok, "{input}: {expected}");
+        // The square of the largest I64 needs more than 64 bits.
+        let limited = input == INPUTS[1];
+        assert_eq!(output.status.success(), !limited, "{input}: {output:?}");
+        if limited {
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                error.contains("this Int needs more than 64 bits"),
+                "{error}"
+            );
+        } else {
             assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
         }
     }
@@ -268,8 +277,8 @@ fn native_builds_agree() {
     let mut program = packaged.program("tuples", PROGRAM);
     program.stock = false;
     let inputs = INPUTS.map(|input| ("", input));
-    let runs = packaged.compare(&program, &inputs);
-    // The square of the largest Int overflows.
-    let passed: Vec<_> = runs.iter().map(|run| run.status.success()).collect();
-    assert_eq!(passed, [true, false]);
+    let (runs, limited) = packaged.compare_counted(&program, &inputs);
+    assert!(runs.iter().all(|run| run.status.success()));
+    // The square of the largest I64 needs more than 64 bits.
+    assert_eq!(limited, 1);
 }

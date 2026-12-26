@@ -1,8 +1,3 @@
-// structured conflict at src/composite/native.rs
-// base blob: bf8e52975a93665d20e365c6f3e54c5508e07729
-// side epoch blob: 5896a50203016633430509c76643f87e5ddb15d1
-// side large-ints blob: 9461e4074fea98ee26c51608f2931ff0c5e412dc
-
 //! Standalone composite backend. All identifiers in generated code are slot
 //! numbers. Output labels enter the program only as escaped string literals.
 use super::*;
@@ -258,6 +253,16 @@ impl Program {
         format!("{{{guard} {map}}}")
     }
 
+    /// What a step says if its result does not fit in 64 bits.
+    fn overflow<'t>(&self, node: &Node, sized: &'t str) -> &'t str {
+        let whole = matches!(node.ty, Ty::Int | Ty::Vector);
+        if whole && !self.graph.sized_step(node) {
+            crate::composite::beyond::INT_LIMIT
+        } else {
+            sized
+        }
+    }
+
     /// The interpreter's inner message for the first failing lane of a
     /// checked binary node, evaluated only after the fast path has failed.
     fn binary_detail(&self, n: &Node, op: Binary, rhs: usize, lazy: bool) -> String {
@@ -272,7 +277,8 @@ impl Program {
             "0usize".into()
         };
         if !matches!(n.ty, Ty::Reals | Ty::Real) {
-            return format!("{{let i={index};format!(\"integer overflow at index {{i}}\")}}");
+            let words = self.overflow(n, "integer overflow");
+            return format!("{{let i={index};format!(\"{words} at index {{i}}\")}}");
         }
         if op == Binary::Div {
             format!(
@@ -296,23 +302,12 @@ impl Program {
             if real { format!("({val} as f64)") } else { val }
         };
         let (x, y) = (lane(a), lane(rhs));
-<<<<<<< epoch (current)
         let whole = |id| matches!(ty(id), Ty::Int | Ty::Vector);
         let term = if real && whole(a) && whole(rhs) {
             let cell = |id| if vector(ty(id)) { format!("v{id}[i]") } else { format!("v{id}") };
             let (x, y) = (cell(a), cell(rhs));
             format!("({y}!=0).then(||ratio::quotient({x},{y}))")
         } else if real {
-||||||| base
-        let term = if real {
-=======
-        let whole = |id| matches!(ty(id), Ty::Int | Ty::Vector);
-        let term = if real && whole(a) && whole(rhs) {
-            let cell = |id| if vector(ty(id)) { format!("v{id}[i]") } else { format!("v{id}") };
-            let (x, y) = (cell(a), cell(rhs));
-            format!("({y}!=0).then(||crate::ratio::quotient({x},{y}))")
-        } else if real {
->>>>>>> large-ints (workspace changes)
             let sign = match op {
                 Binary::Add => '+',
                 Binary::Sub => '-',
@@ -698,6 +693,7 @@ if use{src} {{for &x in v{src}.iter() {{
                     Op::Indexed(_) => "indexed sum overflow (i64)".into(),
                     _ => format!("{} failed", node.op.operation()),
                 };
+                let message = self.overflow(node, &message).to_owned();
                 if matches!(
                     node.op,
                     Op::Stage(_)
@@ -736,6 +732,10 @@ if use{src} {{for &x in v{src}.iter() {{
                             } else {
                                 let name = p.reduction().name;
                                 let loops = p.located_rust(a);
+                                let words = |sized| self.overflow(node, sized);
+                                let loops = loops
+                                    .replace("integer overflow", words("integer overflow"))
+                                    .replace("sum overflow", words("sum overflow"));
                                 (format!("{prefix}{name}: "), format!("Ok({loops})"))
                             };
                             writeln!(code, "let v{id}=(||->Result<i64,String>{{{value}}})().map_err(|detail|{site}.fail(FailureClass::Arithmetic,{message:?}).with_json_message([{prefix:?},&detail,{suffix:?}].concat()))?;").unwrap();
@@ -869,9 +869,10 @@ if use{src} {{for &x in v{src}.iter() {{
             let unevaluable = match clause.evaluation {
                 Some(failure) => {
                     let site = sites.failure_site(failure.clone());
+                    let class = failure.class;
                     let message = sites.remap(failure).message;
                     format!(
-                        "return Err({site}.fail(FailureClass::PredicateEvaluation,{message:?}))"
+                        "return Err({site}.fail(FailureClass::{class:?},{message:?}))"
                     )
                 }
                 None => "unreachable!(\"only reductions evaluate a formula\")".into(),

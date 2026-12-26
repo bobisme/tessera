@@ -69,19 +69,19 @@ fn assert_failure_parity(a: &serde_json::Value, b: &serde_json::Value, detail: &
 fn annotated_scalar_calls_are_whole_value_and_explicit_map_runs() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scalar.tes");
-    let source = "inc(x) : Int → Int ← x + 1
-pub main(x) : Vec Int n → Vec Int n ← map(inc,x)";
+    let source = "inc(x) : I64 → I64 ← x + 1
+pub main(x) : Vec I64 n → Vec I64 n ← map(inc,x)";
     std::fs::write(&path, source.replace("map(inc,x)", "inc(x)")).unwrap();
     let error = cli(&["type", path.to_str().unwrap()], "");
     assert!(!error.status.success());
     let error = String::from_utf8(error.stderr).unwrap();
-    assert!(error.contains("expects Int, got Vec Int n"), "{error}");
+    assert!(error.contains("expects I64, got Vec I64 n"), "{error}");
 
     std::fs::write(&path, source).unwrap();
     let path_str = path.to_str().unwrap();
     let kernel = build(&path, dir.path());
     let inspect = stdout(cli(&["inspect", path_str], "2 4 -1"));
-    assert!(inspect.contains("Int[3] = [3, 5, 0]"), "{inspect}");
+    assert!(inspect.contains("I64[3] = [3, 5, 0]"), "{inspect}");
     assert_eq!(
         stdout(cli(&["run", path_str], "2 4 -1")).trim(),
         "⟨result: [3, 5, 0]⟩"

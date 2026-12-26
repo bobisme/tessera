@@ -1,6 +1,6 @@
-# An Int that needs more than 64 bits, where a row tests what happens around a
-# failure. `run` gives the exact value once Int is unbounded (bn-1rkna), and
-# native builds stop with an error that names the limit.
+# Numbers that need more than 64 bits where a row tests what happens around a
+# failure. `run` gives the exact result, and a build stops with an error that
+# names its limit (bn-1rkna).
 use std.io (printOrFail as print)
 use std.seq as seq
 use std.task as task

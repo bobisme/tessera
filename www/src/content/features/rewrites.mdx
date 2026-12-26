@@ -20,7 +20,7 @@ This expression sums squared differences across every pair—ten thousand readin
 
 <Example id="plan-spread" />
 
-When an intermediate sum could overflow 64-bit integers, `run` automatically falls back to the reference loop so failure behavior stays identical.
+When an intermediate sum could need more than 64 bits, `run` automatically falls back to exact arithmetic, so the result stays the same.
 
 ## Partial selection instead of a full sort
 

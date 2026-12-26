@@ -748,6 +748,11 @@ pub fn compare<S: AsRef<str> + Sync>(
                         command.arg("--json");
                     }
                     let result = call(&mut command, tools, input);
+                    if super::limit::stopped_at_limit(&result, &expected, json) {
+                        // Packaged code has to stop there too.
+                        assert!(super::limit::stopped_at_limit(&actual, &expected, json));
+                        continue;
+                    }
                     assert_eq!(
                         (result.status.code(), &result.stdout),
                         (expected.status.code(), &expected.stdout),
@@ -775,6 +780,9 @@ pub fn compare<S: AsRef<str> + Sync>(
                         }
                         assert_eq!(text.as_bytes(), expected.stderr, "stock {name} {input}");
                     }
+                }
+                if super::limit::stopped_at_limit(&actual, &expected, json) {
+                    continue;
                 }
                 assert_eq!(
                     (actual.status.code(), actual.stdout, actual.stderr),

@@ -15,6 +15,8 @@ use tessera::{composite::NativePlan, modules::Project};
 mod clean_cpu;
 #[path = "support/contract_programs.rs"]
 mod contract_programs;
+#[path = "support/limit.rs"]
+mod limit;
 
 fn cli(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
@@ -117,7 +119,7 @@ fn numerical_cases(isolated: bool) {
     let cases = [
         ("1 2 3 400", None),
         ("1 2", Some("bounds")),
-        ("9223372036854775807 1 1", Some("arithmetic")),
+        ("9223372036854775807 1 1", Some("resource_limit")),
     ]
     .map(|(input, expected_failure)| {
         let reference = run(&mut cli(root, &["run", "main.tes", "--json"]), input);
@@ -169,6 +171,13 @@ fn numerical_cases(isolated: bool) {
             cmd
         };
         let native = run(command.arg("--json"), input);
+        if expected_failure == Some("resource_limit") {
+            assert!(
+                limit::stopped_at_limit(&native, &reference, true),
+                "{native:?}"
+            );
+            continue;
+        }
         assert_eq!(native.status.code(), reference.status.code(), "{native:?}");
         assert_eq!(native.stdout, reference.stdout, "{input}");
         if let Some(class) = expected_failure {

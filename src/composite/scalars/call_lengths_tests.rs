@@ -1,6 +1,6 @@
 //! When the table of lengths is made, and what happens if it is wrong.
-use super::super::lengths::{TABLES, WRONG};
-use crate::{FailureClass, modules::Project};
+use super::super::lengths::TABLES;
+use crate::modules::Project;
 use std::path::Path;
 
 /// Check each definition as `check` does. Returns how many compiled, and how

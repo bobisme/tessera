@@ -1,3 +1,8 @@
+// structured conflict at src/contract.rs
+// base blob: 03f877bec8b9d75852a926ac5e9ca2f0c10c99c6
+// side epoch blob: 7525c0e390c965aa1ed5d10d7a491aa281cd7f77
+// side large-ints blob: ff8edff5c383a253e95836abfbc64116d38669d6
+
 use crate::contract_rules::{self as rules, Output, Rule, Verdict};
 use crate::{ExecutionFailure, FailureClass, Graph, Ty, Value};
 
@@ -72,6 +77,7 @@ impl Metric {
             }
             Self::Distance => crate::indexed::distance(xs).ok()?,
             Self::Mean | Self::Variance if !xs.is_empty() => {
+<<<<<<< epoch (current)
                 let mean = crate::ratio::quotient(sum()?, xs.len() as i64);
                 let expected = if self == Self::Mean {
                     mean
@@ -82,10 +88,38 @@ impl Metric {
                     }) / xs.len() as f64
                 };
                 return expected.is_finite().then_some(Value::Real(expected));
+||||||| base
+                let mean = sum()? as f64 / xs.len() as f64;
+                let expected = if self == Self::Mean {
+                    mean
+                } else {
+                    xs.iter().fold(-0.0f64, |s, &x| {
+                        let d = x as f64 - mean;
+                        s + d * d
+                    }) / xs.len() as f64
+                };
+                return expected.is_finite().then_some(Value::Real(expected));
+=======
+                let mean = crate::ratio::quotient(sum()?, xs.len() as i64);
+                return self.around(xs, mean);
+>>>>>>> large-ints (workspace changes)
             }
             _ => return None,
         };
         Some(Value::Int(integer))
+    }
+
+    /// The mean, or the variance around it.
+    pub(crate) fn around(self, xs: &[i64], mean: f64) -> Option<Value> {
+        let expected = if self == Self::Mean {
+            mean
+        } else {
+            xs.iter().fold(-0.0f64, |s, &x| {
+                let d = x as f64 - mean;
+                s + d * d
+            }) / xs.len() as f64
+        };
+        expected.is_finite().then_some(Value::Real(expected))
     }
 
     /// The formula shared with CPU builds, if it has one.
@@ -250,7 +284,7 @@ impl Predicate {
 }
 
 /// An integer clause target evaluated by the shared rules.
-fn integer_output(value: &Value) -> Option<Output<'_>> {
+fn integer_output(value: &Value) -> Option<Output<'_, i64>> {
     match value {
         Value::Vector(xs) => Some(Output::Vector(xs)),
         Value::Int(x) => Some(Output::Int(*x)),
@@ -276,8 +310,11 @@ impl Clause {
     }
 
     pub fn accepts(&self, input: &Value, value: &Value) -> bool {
+        if matches!(value, Value::Large(_)) {
+            return self.exact_postcondition(input, value).is_none();
+        }
         if let Rank(r) = self.predicate {
-            return matches!((input,value),(Value::Vector(xs),Value::Int(y)) if r.accepts(xs,*y));
+            return matches!((input,value),(Value::Vector(xs),Value::Int(y)) if r.accepts(xs,y));
         }
         if let Reduction(m) = self.predicate {
             return matches!(input,Value::Vector(xs) if m.accepts(xs,value) == Some(true));
@@ -305,7 +342,8 @@ impl Clause {
             | Value::Counts(_)
             | Value::Bool(_)
             | Value::Record(_)
-            | Value::Tuple(_) => {
+            | Value::Tuple(_)
+            | Value::Large(_) => {
                 unreachable!("unsupported contract target")
             }
         }
@@ -524,7 +562,9 @@ impl Graph {
         c: &Clause,
         values: &[Value],
     ) -> Result<(), ExecutionFailure> {
-        if let Some(mut failure) = c.postcondition_failure(&values[0], &values[c.slot]) {
+        if let Some(mut failure) =
+            c.postcondition_failure(&values[0], &values[c.slot], self.is_i64(0))
+        {
             failure.declaration = self.span(c.line).map(Box::new);
             return Err(failure);
         }
@@ -535,6 +575,10 @@ impl Graph {
 impl Clause {
     pub(crate) fn precondition_failure(&self, xs: &[i64]) -> Option<ExecutionFailure> {
         let counts = rules::requires(self.predicate.rule().expect("integer requirement"), xs)?;
+        self.required(counts)
+    }
+
+    pub(crate) fn required(&self, counts: rules::Counts) -> Option<ExecutionFailure> {
         let failure = ExecutionFailure::new(
             FailureClass::Precondition,
             "requires",
@@ -550,13 +594,18 @@ impl Clause {
         &self,
         input: &Value,
         value: &Value,
+        sized: bool,
     ) -> Option<ExecutionFailure> {
         let c = self;
+        if matches!(value, Value::Large(_)) || matches!(input, Value::Large(_)) {
+            return c.exact_postcondition(input, value);
+        }
         if let (Some(rule), Value::Vector(xs), Some(output)) =
             (c.predicate.rule(), input, integer_output(value))
         {
             return match rules::ensures(rule, xs, output) {
                 Verdict::Holds => None,
+                Verdict::Unevaluable if !sized => c.exact_postcondition(input, value),
                 Verdict::Unevaluable => Some(c.evaluation_failure(rule.metric().unwrap())),
                 Verdict::Fails(counts) => {
                     let failure = c.unmet(value);
@@ -573,6 +622,7 @@ impl Clause {
             match metric.accepts(xs, value) {
                 Some(true) => return None,
                 Some(false) => None,
+                None if !sized => return c.exact_postcondition(input, value),
                 None => Some(c.evaluation_failure(metric.tag())),
             }
         } else if c.accepts(input, value) {
@@ -592,7 +642,7 @@ impl Clause {
         }))
     }
 
-    fn unmet(&self, value: &impl std::fmt::Display) -> ExecutionFailure {
+    pub(crate) fn unmet(&self, value: &impl std::fmt::Display) -> ExecutionFailure {
         ExecutionFailure::new(
             FailureClass::Postcondition,
             "ensures",
@@ -600,12 +650,28 @@ impl Clause {
         )
     }
 
-    fn evaluation_failure(&self, operation: &str) -> ExecutionFailure {
+    pub(crate) fn evaluation_failure(&self, operation: &str) -> ExecutionFailure {
         ExecutionFailure::new(
             FailureClass::PredicateEvaluation,
             operation,
             format!("{} could not be evaluated", self.text),
         )
+    }
+}
+
+impl Clause {
+    /// Why a build cannot evaluate a formula: an Int in it needs more than 64
+    /// bits, which says nothing about the promise.
+    fn build_failure(&self, operation: &str, sized: bool) -> ExecutionFailure {
+        if sized {
+            return self.evaluation_failure(operation);
+        }
+        let place = self
+            .text
+            .split_once(": ")
+            .map_or("line 1", |(line, _)| line);
+        let message = format!("{place}: {}", crate::composite::beyond::INT_LIMIT);
+        ExecutionFailure::new(FailureClass::ResourceLimit, operation, message)
     }
 }
 
@@ -662,7 +728,7 @@ impl Graph {
                     failure: declared(failure, c),
                     evaluation: rule
                         .metric()
-                        .map(|metric| declared(c.evaluation_failure(metric), c)),
+                        .map(|metric| declared(c.build_failure(metric, self.is_i64(0)), c)),
                 })
             })
             .collect()

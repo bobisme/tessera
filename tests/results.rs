@@ -125,8 +125,8 @@ fn error_sets_preserve_unknown_outcomes_without_catching_host_failures() {
 #[test]
 fn parallel_sum_keeps_original_checked_integer_prefixes() {
     for (argument, expression, number) in [
-        ("Seq Int", "parSum(xs)", "Int"),
-        ("Vec Int _", "xs → parSum", "Int"),
+        ("Seq I64", "parSum(xs)", "I64"),
+        ("Vec I64 _", "xs → parSum", "I64"),
         ("Seq I64", "parSum(xs)", "I64"),
         ("Vec I64 _", "xs → parSum", "I64"),
     ] {
@@ -153,7 +153,7 @@ fn parallel_sum_keeps_original_checked_integer_prefixes() {
     let empty = Program::parse("f : () → Int\nf() ← parSum([])").unwrap();
     assert_eq!(empty.run_scalars("", false).unwrap().0, "⟨result: 0⟩");
     let nested =
-        Program::parse("f : Seq (Seq Int) → Seq Int\nf(xs) ← xs → parMap(parSum)").unwrap();
+        Program::parse("f : Seq (Seq I64) → Seq I64\nf(xs) ← xs → parMap(parSum)").unwrap();
     assert_eq!(
         nested.run_scalars("[[[1,2],[3],[]]]", false).unwrap().0,
         "⟨result: [3, 3, 0]⟩"
@@ -542,7 +542,7 @@ fn cli_reports_returned_err_and_keeps_holes_distinct() {
 #[test]
 fn named_checked_recovery_preserves_the_boundary_between_err_and_failure() {
     let recovered = Program::parse(
-        "f : Int × Int → Int\n\
+        "f : I64 × I64 → I64\n\
          f(n, d) ← match quotientResult(n, d)\n  Ok(value) → value\n  Err(_) → 99",
     )
     .unwrap();
@@ -557,7 +557,7 @@ fn named_checked_recovery_preserves_the_boundary_between_err_and_failure() {
         );
     }
     let modeled =
-        Program::parse("f : Int × Int → Result Int String\nf(n, d) ← quotientResult(n, d)")
+        Program::parse("f : I64 × I64 → Result I64 String\nf(n, d) ← quotientResult(n, d)")
             .unwrap();
     for (input, expected) in [
         ("12 0", "Err(\"DivisionByZero\")"),
@@ -569,7 +569,7 @@ fn named_checked_recovery_preserves_the_boundary_between_err_and_failure() {
         );
     }
     let checked =
-        Program::parse("f : Int → Result Int String\nf(d) ← quotientResult(quotient(12, d), 1)")
+        Program::parse("f : I64 → Result I64 String\nf(d) ← quotientResult(quotient(12, d), 1)")
             .unwrap();
     let error = checked.run_scalars("0", false).unwrap_err();
     assert_eq!(error.class, FailureClass::Arithmetic);
@@ -669,8 +669,8 @@ fn result_contracts_check_ranked_helper_outputs_on_both_cpu_paths() {
     let path = dir.path().join("main.tes");
     std::fs::write(
         &path,
-        r#"dot(x,y) : Vec Int n × Vec Int n → Int ← sum(x × y)
-main(x,y) : Seq Int × Seq Int → Result Int String
+        r#"dot(x,y) : Vec I64 n × Vec I64 n → I64 ← sum(x × y)
+main(x,y) : Seq I64 × Seq I64 → Result I64 String
   spec
     ensures isOk(result) ∧ dot(stack(x), stack(x)) ≥ 0
   ← quotientResult(dot(stack(x), stack(y)), 1)

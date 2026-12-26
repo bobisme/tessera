@@ -584,8 +584,8 @@ fn ranked_metadata_preserves_matrix_operands_swap_axes_and_distinct_failure_site
                 panic!("matrix kernel must report two arithmetic sites");
             };
             assert_ne!(product, sum);
-            assert!(first.after.contains("matmul product overflow"));
-            assert!(second.after.contains("matmul sum overflow"));
+            assert!(first.after.contains(wire::INT_LIMIT));
+            assert!(second.after.contains(wire::INT_LIMIT));
             assert!(matrix.index < module.functions.len());
         })
         .unwrap();
@@ -601,7 +601,7 @@ fn metadata_reader_checks_version_tags_counts_and_complete_records() {
         .with_native_ssa_launcher(|_, _, launcher| {
             let bytes = launcher.bytes;
             let metadata = wire::Metadata::decode(&bytes).unwrap();
-            assert!(metadata.site(0).unwrap().1.contains("integer overflow"));
+            assert!(metadata.site(0).unwrap().1.contains(wire::INT_LIMIT));
             assert!(metadata.site(1).is_none());
             assert!(wire::Metadata::decode(&bytes[..bytes.len() - 1]).is_none());
             for offset in [0, wire::MAGIC.len() + 12] {
