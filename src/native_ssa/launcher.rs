@@ -10,8 +10,8 @@ pub(crate) mod flat;
 pub(crate) mod object;
 #[path = "../../runtime/native_cpu/provider_wire.rs"]
 pub(crate) mod provider_wire;
-#[path = "../../runtime/native_cpu/launcher_reuse.rs"]
-mod reuse;
+#[path = "../../runtime/native_cpu/launcher_lifetimes.rs"]
+mod lifetimes;
 #[path = "../../runtime/native_cpu/launcher_wire.rs"]
 pub(crate) mod wire;
 

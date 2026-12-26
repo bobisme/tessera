@@ -38,10 +38,6 @@ fn explanations_show_view_actions_and_fusion_barriers() {
                     explanation.contains(&format!("reason={kind}")),
                     "{explanation}"
                 );
-                assert!(
-                    explanation.contains("runtime-reuse=refused reason=Unsupported"),
-                    "{explanation}"
-                );
             })
             .unwrap();
     }
@@ -261,8 +257,7 @@ fn emitted_reshape_and_slice_views_match_interpreter() {
             if !dims.is_empty() {
                 command.args(["--dims", dims]);
             }
-            command.env("TESSERA_NATIVE_REUSE", "1");
-            command.env("TESSERA_NATIVE_REUSE_STATS", "1");
+            command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
             command.env("TESSERA_TEST_ARRAY_ALLOCATIONS", "1");
             let actual = invoke(&mut command, text.as_bytes());
             match &expected {
@@ -270,11 +265,6 @@ fn emitted_reshape_and_slice_views_match_interpreter() {
                     assert!(actual.status.success(), "{actual:?}");
                     assert_eq!(actual.stdout, format!("{value}\n").as_bytes());
                     let stderr = String::from_utf8_lossy(&actual.stderr);
-                    assert!(
-                        stderr.contains("native-array-reuse refused=Unsupported"),
-                        "{stderr}"
-                    );
-                    assert!(stderr.contains("reuses=0"), "{stderr}");
                     assert_eq!(
                         stderr
                             .lines()
@@ -325,14 +315,10 @@ fn fused_slice_reads_logical_values_without_reusing_shared_roots() {
     for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), true) {
         let mut command = Command::new(&executable);
         command.args(["--dims", "m=2,n=4"]);
-        command.env("TESSERA_NATIVE_REUSE", "1");
-        command.env("TESSERA_NATIVE_REUSE_STATS", "1");
+        command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
         let output = invoke(&mut command, b"1 2 3 4 5 6 7 8");
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stdout, "⟨result: [[8, 18], [72, 98]]⟩\n".as_bytes());
-        let stats = String::from_utf8_lossy(&output.stderr);
-        assert!(stats.contains("refused=FusionMetadata"), "{stats}");
-        assert!(stats.contains("reuses=0"), "{stats}");
     }
 }
 
@@ -360,13 +346,12 @@ fn emitted_floating_slice_reshape_matches_reference() {
         for executable in application(&root, &launcher, &linked, helper.as_ref(), false) {
             let mut command = Command::new(&executable);
             command.args(["--dims", "m=2,n=3"]);
-            command.env("TESSERA_NATIVE_REUSE", "1");
-            command.env("TESSERA_NATIVE_REUSE_STATS", "1");
+            command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
             let output = invoke(&mut command, b"1 -0 3.5 4 5 6");
             assert!(output.status.success(), "{output:?}");
             assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
             let stats = String::from_utf8_lossy(&output.stderr);
-            assert!(stats.contains("allocations=1 reuses=0"), "{stats}");
+            assert!(stats.contains("allocations=1 "), "{stats}");
         }
     }
 }
@@ -389,10 +374,6 @@ fn executable_flatten_views_keep_shared_roots_and_staging() {
                 boundary.stage.as_ref().map(|stage| stage.action),
                 Some(array_wire::Action::Flatten)
             )));
-            assert!(matches!(
-                reuse::plan(&program),
-                Err(reuse::Refusal::Unsupported)
-            ));
         })
         .unwrap();
     let launcher = distribution_launcher(dir.path());
@@ -413,19 +394,6 @@ fn executable_flatten_views_keep_shared_roots_and_staging() {
                     .count(),
                 1
             );
-            let mut with_reuse = Command::new(&executable);
-            with_reuse.args(["--dims", "m=2,n=3"]);
-            with_reuse.env("TESSERA_NATIVE_REUSE", "1");
-            with_reuse.env("TESSERA_NATIVE_REUSE_STATS", "1");
-            let with_reuse = invoke(&mut with_reuse, b"1 2 3 4 5 6");
-            assert_eq!(with_reuse.status.code(), output.status.code());
-            assert_eq!(with_reuse.stdout, output.stdout);
-            let stats = String::from_utf8_lossy(&with_reuse.stderr);
-            assert!(
-                stats.contains("native-array-reuse refused=Unsupported"),
-                "{stats}"
-            );
-            assert!(stats.contains("reuses=0"), "{stats}");
             let mut empty = Command::new(&executable);
             empty.args(["--dims", "m=2,n=0"]);
             let output = invoke(&mut empty, b"");
@@ -443,7 +411,7 @@ fn executable_flatten_views_keep_shared_roots_and_staging() {
 }
 
 #[test]
-fn materialized_view_is_retained_when_reuse_is_requested() {
+fn materialized_views_share_their_array() {
     let helper = Helper::for_tests();
     if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
@@ -460,22 +428,17 @@ fn materialized_view_is_retained_when_reuse_is_requested() {
     for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
         let mut command = Command::new(&executable);
         command.args(["--dims", "m=2,n=2"]);
-        command.env("TESSERA_NATIVE_REUSE", "1");
-        command.env("TESSERA_NATIVE_REUSE_STATS", "1");
+        command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
         let output = invoke(&mut command, b"1 2 3 4");
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stdout, "⟨result: [3, 6, 9, 12]⟩\n".as_bytes());
         let stats = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stats.contains("native-array-reuse refused=Unsupported"),
-            "{stats}"
-        );
-        assert!(stats.contains("allocations=2 reuses=0"), "{stats}");
+        assert!(stats.contains("allocations=2 "), "{stats}");
     }
 }
 
 #[test]
-fn fused_region_consumes_flattened_shape_and_keeps_reuse_disabled() {
+fn fused_region_consumes_flattened_shape() {
     let helper = Helper::for_tests();
     if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
@@ -492,10 +455,6 @@ fn fused_region_consumes_flattened_shape_and_keeps_reuse_disabled() {
         .with_native_launcher(true, false, |_, launcher, _| {
             let program = array_wire::Array::decode(&launcher.bytes).unwrap();
             assert!(!program.fusions.is_empty());
-            assert!(matches!(
-                reuse::plan(&program),
-                Err(reuse::Refusal::FusionMetadata)
-            ));
         })
         .unwrap();
     let launcher = distribution_launcher(dir.path());
@@ -505,21 +464,18 @@ fn fused_region_consumes_flattened_shape_and_keeps_reuse_disabled() {
         for executable in application(&root, &launcher, &linked, helper.as_ref(), fused) {
             let mut command = Command::new(&executable);
             command.args(["--dims", "m=2,n=2"]);
-            command.env("TESSERA_NATIVE_REUSE", "1");
-            command.env("TESSERA_NATIVE_REUSE_STATS", "1");
+            command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
             let output = invoke(&mut command, b"1 2 3 4");
             assert!(output.status.success(), "{output:?}");
             assert_eq!(output.stdout, "⟨result: [2, 8, 18, 32]⟩\n".as_bytes());
             let stats = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                stats.contains(if fused {
-                    "native-array-reuse refused=FusionMetadata"
-                } else {
-                    "native-array-reuse refused=Unsupported"
-                }),
-                "{stats}"
-            );
-            assert!(stats.contains("reuses=0"), "{stats}");
+            // Fusion computes both operations at once.
+            let expected = if fused {
+                "allocations=1 "
+            } else {
+                "allocations=2 "
+            };
+            assert!(stats.contains(expected), "{stats}");
         }
     }
 }
@@ -631,28 +587,11 @@ fn emitted_square_reverse_accumulates_shared_target() {
         for (ordered, fused) in ordered.iter().zip(&fused) {
             let mut a = Command::new(ordered);
             let mut b = Command::new(fused);
-            b.env("TESSERA_NATIVE_REUSE", "1");
-            b.env("TESSERA_NATIVE_REUSE_STATS", "1");
             let a = invoke(&mut a, b"-0 1.5 -2");
             let b = invoke(&mut b, b"-0 1.5 -2");
             assert!(a.status.success(), "{a:?}");
             assert_eq!(a.stdout, "⟨result: [0, 3, -4]⟩\n".as_bytes());
             assert_eq!(a.stdout, b.stdout);
-            let mut unfused_reuse = Command::new(ordered);
-            unfused_reuse.env("TESSERA_NATIVE_REUSE", "1");
-            unfused_reuse.env("TESSERA_NATIVE_REUSE_STATS", "1");
-            let unfused_reuse = invoke(&mut unfused_reuse, b"-0 1.5 -2");
-            assert!(unfused_reuse.status.success(), "{unfused_reuse:?}");
-            assert_eq!(unfused_reuse.stdout, a.stdout);
-            let unfused_stats = String::from_utf8_lossy(&unfused_reuse.stderr);
-            assert!(
-                unfused_stats.contains("native-array-reuse refused=Unsupported"),
-                "{unfused_stats}"
-            );
-            assert!(unfused_stats.contains("reuses=0"), "{unfused_stats}");
-            let stats = String::from_utf8_lossy(&b.stderr);
-            assert!(stats.contains("native-array-reuse refused="), "{stats}");
-            assert!(stats.contains("reuses=0"), "{stats}");
             let overflow_inputs: &[&[u8]] = if ty == "F32" {
                 &[b"3.4e38", b"1.5e19 1.5e19"]
             } else {
@@ -662,7 +601,6 @@ fn emitted_square_reverse_accumulates_shared_target() {
                 for json in [false, true] {
                     let mut a = Command::new(ordered);
                     let mut b = Command::new(fused);
-                    b.env("TESSERA_NATIVE_REUSE", "1");
                     if json {
                         a.arg("--json");
                         b.arg("--json");
@@ -697,14 +635,10 @@ fn emitted_square_reverse_through_retained_view() {
     for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
         let mut command = Command::new(&executable);
         command.args(["--dims", "m=2,n=2"]);
-        command.env("TESSERA_NATIVE_REUSE", "1");
-        command.env("TESSERA_NATIVE_REUSE_STATS", "1");
+        command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
         let output = invoke(&mut command, b"1 -2 3 -4");
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stdout, "⟨result: [[2, -4], [6, -8]]⟩\n".as_bytes());
-        let stats = String::from_utf8_lossy(&output.stderr);
-        assert!(stats.contains("refused=Unsupported"), "{stats}");
-        assert!(stats.contains("reuses=0"), "{stats}");
     }
 }
 
@@ -726,13 +660,11 @@ fn view_only_entry_returns_without_staging() {
     for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
         let mut command = Command::new(&executable);
         command.args(["--dims", "m=2,n=2"]);
-        command.env("TESSERA_NATIVE_REUSE", "1");
-        command.env("TESSERA_NATIVE_REUSE_STATS", "1");
+        command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
         let output = invoke(&mut command, b"1 2 3 4");
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stdout, "⟨result: [1, 2, 3, 4]⟩\n".as_bytes());
         let stats = String::from_utf8_lossy(&output.stderr);
-        assert!(stats.contains("refused=Unsupported"), "{stats}");
-        assert!(stats.contains("allocations=0 reuses=0"), "{stats}");
+        assert!(stats.contains("allocations=0 "), "{stats}");
     }
 }

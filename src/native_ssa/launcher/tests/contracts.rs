@@ -57,11 +57,6 @@ fn contract_metadata_decodes_in_order_and_rejects_corruption() {
                 stages.as_slice(),
                 [array_wire::Action::Layout, array_wire::Action::Take]
             ));
-            // Layout stages and take views are outside the verified reuse model.
-            assert!(matches!(
-                reuse::plan(&program),
-                Err(reuse::Refusal::Unsupported)
-            ));
             // CTRS, count, then: kind, slot, rule tag, parameter,
             // diagnostic, evaluation marker.
             let first = section(bytes, array_wire::CONTRACTS) + 8;
@@ -141,39 +136,6 @@ fn trailing_sections_are_ordered_and_promised_slots_stay_published() {
                 let hidden = with(bytes, contracts + 8 + 1, &slot.to_le_bytes());
                 assert!(array_wire::Array::decode(&hidden).is_none(), "slot {slot}");
             }
-        })
-        .unwrap();
-}
-
-#[test]
-fn reuse_never_overwrites_a_promised_slot() {
-    let dir = tempfile::tempdir().unwrap();
-    let entry = dir.path().join("reuse.tes");
-    fs::write(
-        &entry,
-        "pub main(input)\n  spec\n    ensures result positive\n  ← ((input + input) + input) + input\n",
-    )
-    .unwrap();
-    let linked = Project::load(&entry).unwrap().link().unwrap();
-    linked
-        .with_native_array_launcher(|_, launcher| {
-            let mut program = array_wire::Array::decode(&launcher.bytes).unwrap();
-            let plan = reuse::plan(&program).unwrap();
-            assert_eq!(plan.candidates, [None, None, Some(1), None]);
-            // Were slot 1 promised, neither the planner nor the independent
-            // verifier would allow its buffer to be consumed.
-            program.contracts[0].slot = 1;
-            assert_eq!(
-                reuse::verify(&program, &plan),
-                Err(reuse::Refusal::InvalidReuse)
-            );
-            let plan = reuse::plan(&program).unwrap();
-            assert!(!plan.candidates.contains(&Some(1)));
-            program.contracts[0].slot = 99;
-            assert!(matches!(
-                reuse::plan(&program),
-                Err(reuse::Refusal::InvalidSchedule)
-            ));
         })
         .unwrap();
 }

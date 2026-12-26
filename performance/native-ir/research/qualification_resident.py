@@ -21,7 +21,7 @@ def package(root):
     begin = text.index("    let admit = |index:")
     end = text.index("    let result = roots\n", begin)
     render = text.index("    let mut rendered =", end)
-    stats = text.index('    if std::env::var_os("TESSERA_NATIVE_REUSE_STATS")', render)
+    stats = text.index('    if std::env::var_os("TESSERA_NATIVE_ARRAY_STATS")', render)
     finish = text.index("    Ok(rendered)", stats)
     body = "let inputs = opaque(&inputs);\n" + text[begin:end]
     output = "roots[slots[program.result]].take().expect(\"verified result\")"
@@ -42,8 +42,7 @@ def package(root):
 
 
 def run(root):
-    os.environ.pop("TESSERA_NATIVE_REUSE", None)
-    os.environ.pop("TESSERA_NATIVE_REUSE_STATS", None)
+    os.environ.pop("TESSERA_NATIVE_ARRAY_STATS", None)
     flags = package(root)
     rustc = sp.check_output(["rustup", "which", "rustc"], text=True).strip()
     os.sched_setaffinity(0, {6})

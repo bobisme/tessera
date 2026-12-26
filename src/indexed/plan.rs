@@ -117,7 +117,8 @@ impl Reduction {
 }
 
 pub(crate) struct Field {
-    pub(super) pointwise: Terms,
+    /// The expansion before `terms` folds `(i, j)` and `(j, i)` together.
+    pub(crate) pointwise: Terms,
     pub(crate) centered: bool,
     pub(crate) terms: Terms,
     pub(crate) axes: usize,

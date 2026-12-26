@@ -21,7 +21,7 @@ TEST_RESULT = re.compile(r"test result: ok\. 1 passed; 0 failed; 0 ignored")
 SUCCESS = ("success", "deployment-test")
 # Effects of a row that may replace files. Each engine gets files of its own.
 WRITES = (["io.stdout", "fs.replace_atomic"], ["fs.read", "fs.replace_atomic"])
-STAGING = "native-array-staging allocations={} reuses=0 retained_bytes={}\n"
+STAGING = "native-array-staging allocations={} freed={} peak_bytes={} retained_bytes={}\n"
 
 
 def is_refusal(value):
@@ -100,10 +100,10 @@ def inventory():
             raise ValueError(f"expected one pinned native refusal in {name}")
         if "native_staging" in row and (
             row.get("expected") not in SUCCESS or "native_gap" in row
-            or not isinstance(row["native_staging"], list) or len(row["native_staging"]) != 2
+            or not isinstance(row["native_staging"], list) or len(row["native_staging"]) != 4
             or any(type(n) is not int or n < 0 for n in row["native_staging"])
         ):
-            raise ValueError(f"expected [allocations, retained bytes] in {name}")
+            raise ValueError(f"expected [allocations, freed, peak bytes, retained bytes] in {name}")
         if "int_limit" in row and (row["expected"] not in ("arithmetic", "predicate_evaluation")
                                    or not re.fullmatch(r"bn-[a-z0-9]+", row["int_limit"])):
             raise ValueError(f"expected a failure of an Int and a bone in {name}")
@@ -379,7 +379,7 @@ def build_backend(tessera, row, source, backend, destination, package):
 
 def staging_evidence(row, command, reference):
     """Rerun with the launcher's own counters; views must not be copied."""
-    result = run(command, row["input"], env={**os.environ, "TESSERA_NATIVE_REUSE_STATS": "1"})
+    result = run(command, row["input"], env={**os.environ, "TESSERA_NATIVE_ARRAY_STATS": "1"})
     matched = (result.get("status") == 0 and result["stdout"] == reference["stdout"]
                and result["stderr"] == STAGING.format(*row["native_staging"]))
     return {"kind": "match" if matched else "staging-mismatch", "run": result}
@@ -595,8 +595,7 @@ def main():
     os.environ["LC_ALL"] = "C"
     os.environ["CARGO_BUILD_JOBS"] = "4"
     os.environ["CARGO_TERM_COLOR"] = "never"
-    for knob in ("TESSERA_NATIVE_REUSE", "TESSERA_NATIVE_REUSE_STATS",
-                 "TESSERA_TEST_ARRAY_ALLOCATIONS"):
+    for knob in ("TESSERA_NATIVE_ARRAY_STATS", "TESSERA_TEST_ARRAY_ALLOCATIONS"):
         os.environ.pop(knob, None)
     # Cargo's top-level tessera executable is shared across feature sets.
     # Keep stock test builds from replacing the supplied packaged compiler.

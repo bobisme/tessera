@@ -785,12 +785,16 @@ needs all three. F32 `layerNorm` follows the interpreter's own binary32
 formula and needs only the root. Fusion treats each of these stages as a region barrier.
 
 Integer vectors use the same kernel form for everything except `positive`,
-`sum`, `length`, `take` and integer arithmetic. Each kernel uses the
-algorithm stock Rust does, up to a constant factor:
+`sum`, `length`, `take` and integer arithmetic. Each kernel is at least as fast
+as stock Rust, up to a constant factor:
 
-- `windowSum` slides when `max|x| × width` fits `i64`. `∑` uses power sums
-  when stock's bound proves that no partial result overflows. Both otherwise
-  replay the reference loops, which find the first failure.
+- `windowSum` slides when `max|x| × width` fits `i64`. It otherwise replays
+  the reference loops, which find the first failure.
+- `∑i,j` normally takes linear time, also when it fails, if the least and greatest
+  value show that no operation of a term overflows. Power sums give the result
+  if no partial sum can overflow, and otherwise the sum of each row. Only a row
+  whose partial sums may overflow is added pair by pair. If there are many such
+  rows, or a term may overflow, it can still go over all pairs.
 - `frequencies` indexes a table directly when the keys span fewer integers
   than it has buckets, and hashes with linear probing otherwise. It changes
   the multiplier and restarts if probing exceeds a budget linear in the input.

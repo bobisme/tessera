@@ -15,7 +15,7 @@ CHAINS = {
 }
 BACKENDS = ["cranelift", "llvm"]
 LOOP = """
-    if std::env::var_os("TESSERA_NATIVE_REUSE_STATS").as_deref() == Some("1".as_ref()) {
+    if std::env::var_os("TESSERA_NATIVE_ARRAY_STATS").as_deref() == Some("1".as_ref()) {
         return execute();
     }
     let start = std::time::Instant::now();
@@ -65,7 +65,7 @@ def run(root):
     sp.run(["cc", "-O2", "performance/backends/measure.c", "-o", timer], check=True)
     cli = Path("target/release/tessera").resolve()
     os.sched_setaffinity(0, {6})
-    env = dict(os.environ, TESSERA_NATIVE_REUSE="0", TESSERA_NATIVE_REUSE_STATS="0")
+    env = dict(os.environ, TESSERA_NATIVE_ARRAY_STATS="0")
     for name, code in CHAINS.items():
         source = root / f"{name}.tes"
         source.write_text(code)
@@ -92,15 +92,13 @@ def run(root):
                 print(json.dumps(dict(chain=name, case="build", backend=b, policy=policy,
                                       sample=i, ns=wall, rss=rss, size=exe.stat().st_size,
                                       stages=json.loads(log)["stages_ns"])), flush=True)
-        modes = [(b, p) for b in BACKENDS for p in ("ordered", "reuse", "fusion")]
+        modes = [(b, p) for b in BACKENDS for p in ("ordered", "fusion")]
         for b, policy in modes:
-            exe = artifacts[b, "ordered" if policy == "reuse" else policy]
+            exe = artifacts[b, policy]
             probe = sp.run([exe, data], capture_output=True, check=True,
-                           env=dict(env, TESSERA_NATIVE_REUSE_STATS="1",
-                                    TESSERA_NATIVE_REUSE=str(int(policy == "reuse"))))
-            recycled = int(policy == "reuse" and name == "adds")
-            alloc = 0 if policy == "fusion" else (3 if name == "adds" else 2)-recycled
-            if probe.stdout != expected or f"allocations={alloc} reuses={recycled} ".encode() not in probe.stderr:
+                           env=dict(env, TESSERA_NATIVE_ARRAY_STATS="1"))
+            alloc = 0 if policy == "fusion" else 3 if name == "adds" else 2
+            if probe.stdout != expected or f"allocations={alloc} ".encode() not in probe.stderr:
                 raise ValueError(probe)
         for tag, xs in inputs():
             data.write_text(" ".join(map(str, xs)) + (" 2\n" if name == "scale" else "\n"))
@@ -113,9 +111,8 @@ def run(root):
             for i in range(12):
                 j = i % len(modes)
                 for b, policy in modes[j:] + modes[:j]:
-                    exe = artifacts[b, "ordered" if policy == "reuse" else policy]
-                    child = sp.run([timer, exe, data], capture_output=True, timeout=15,
-                                   env=dict(env, TESSERA_NATIVE_REUSE=str(int(policy == "reuse"))))
+                    exe = artifacts[b, policy]
+                    child = sp.run([timer, exe, data], capture_output=True, timeout=15, env=env)
                     log, usage = child.stderr.rsplit(b"\nMEASURE ", 1)
                     first, err = log.split(b"\n", 1)
                     marker, elapsed, count = first.split()
@@ -140,9 +137,7 @@ def summarize(path):
     for name in CHAINS:
         for tag in ["build", *(tag for tag, _ in inputs())]:
             for b in BACKENDS:
-                for policy in ("ordered", "fusion", "reuse"):
-                    if tag == "build" and policy == "reuse":
-                        continue
+                for policy in ("ordered", "fusion"):
                     rows = groups.pop((name, tag, b, policy))
                     if set(rows) != set(range(12)):
                         raise ValueError("incomplete samples")

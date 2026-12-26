@@ -2,7 +2,7 @@
 use super::{
     Launcher,
     array_wire::{self, Action},
-    reuse, unsupported,
+    lifetimes, unsupported,
 };
 use crate::{
     ExecutionFailure,
@@ -32,7 +32,6 @@ impl Launcher {
         } else {
             let fusion = if fuse { "not-applicable" } else { "disabled" };
             writeln!(out, "; scalar-entry={} fusion={fusion}", self.entry).unwrap();
-            out.push_str("; runtime-reuse=not-applicable reason=scalar-entry\n");
             if self.snapshots {
                 explain_snapshots(module, out);
             }
@@ -231,26 +230,16 @@ fn explain_array(
         .unwrap();
     }
 
-    out.push_str("; runtime-reuse-opt-in=TESSERA_NATIVE_REUSE=1 (default=fresh-staging)\n");
-    match reuse::plan(array) {
-        Ok(plan) => {
-            let count = plan.candidates.iter().flatten().count();
-            writeln!(out, "; runtime-reuse=eligible candidates={count}").unwrap();
-            for (stage, slot) in plan.candidates.iter().enumerate() {
-                if let Some(slot) = slot {
-                    writeln!(
-                        out,
-                        "; runtime-reuse-candidate stage={stage} source-slot={slot}"
-                    )
-                    .unwrap();
-                }
-            }
-            if count > 0 {
-                out.push_str("; runtime-reuse-requires=owned-buffer-with-matching-length\n");
-            }
+    // Slots that share an array keep it until the last of them is done.
+    out.push_str("; ordered: cells needed until:");
+    for (slot, last) in lifetimes::last_reads(array).into_iter().enumerate() {
+        if last == lifetimes::END {
+            write!(out, " slot{slot}=end").unwrap();
+        } else {
+            write!(out, " slot{slot}=stage{last}").unwrap();
         }
-        Err(reason) => writeln!(out, "; runtime-reuse=refused reason={reason:?}").unwrap(),
     }
+    out.push('\n');
 }
 
 fn explain_snapshots(module: Verified<'_>, out: &mut String) {

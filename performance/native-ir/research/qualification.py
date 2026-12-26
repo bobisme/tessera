@@ -44,8 +44,7 @@ def measure(timer, cmd, raw=b""):
 
 
 def run(root):
-    for key in ("TESSERA_NATIVE_REUSE", "TESSERA_NATIVE_REUSE_STATS"):
-        os.environ.pop(key, None)
+    os.environ.pop("TESSERA_NATIVE_ARRAY_STATS", None)
     runtime = root / "runtime"
     runtime.mkdir()
     spec = root / "requirement.json"

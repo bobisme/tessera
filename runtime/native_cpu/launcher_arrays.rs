@@ -198,9 +198,9 @@ pub(super) fn run(
     };
     let dims = dims.as_str();
     Ok(match program.element {
-        Kind::I64 => evaluate::<i64>(&program, &raw, path, dims),
-        Kind::F32 => evaluate::<f32>(&program, &raw, path, dims),
-        Kind::F64 => evaluate::<f64>(&program, &raw, path, dims),
+        Kind::I64 => evaluate::<i64>(&program, raw, path, dims),
+        Kind::F32 => evaluate::<f32>(&program, raw, path, dims),
+        Kind::F64 => evaluate::<f64>(&program, raw, path, dims),
         Kind::Bool | Kind::String => Err(protocol()),
     }?)
 }
@@ -254,13 +254,15 @@ struct Schedule<'p> {
 }
 
 /// The values computed so far. Slot `n` is the result of boundary `n - 1`; it
-/// is a range of the cells of one root.
+/// is a range of the cells of one root. Root 0 has the cells of every input.
 struct Run<'r, T: Cell> {
     program: &'r Array<'static>,
-    inputs: &'r [Value<'r, T>],
+    /// The shape of each input, and its range of root 0.
+    inputs: Vec<(Vec<usize>, std::ops::Range<usize>)>,
     env: Bindings,
-    reuse: Option<super::reuse::Plan>,
-    roots: Vec<Option<Value<'r, T>>>,
+    /// `None` once its cells are freed.
+    roots: Vec<Option<Value<'static, T>>>,
+    live: Live,
     slots: Vec<usize>,
     shapes: Vec<Vec<usize>>,
     ranges: Vec<std::ops::Range<usize>>,
@@ -274,28 +276,27 @@ struct Run<'r, T: Cell> {
     /// Cells computed so far, which sizes the blocks of a map.
     produced: usize,
     allocations: usize,
-    reuses: usize,
+}
+
+/// Which roots are still needed, outside maps. See `launcher_lifetimes.rs`.
+#[derive(Default)]
+struct Live {
+    /// The last boundary that reads each slot.
+    last: Vec<usize>,
+    /// How many slots with reads to come hold each root.
+    holds: Vec<usize>,
+    /// Slots that hold roots, and how many slots have been looked at.
+    holding: Vec<usize>,
+    seen: usize,
+    freed: usize,
+    /// Of all roots, now and at most.
+    bytes: usize,
+    peak: usize,
 }
 
 /// Aim for this many computed cells per block of items, so that a lifted body
 /// works in cache and its buffers stay small.
 const BLOCK_CELLS: usize = 16 * 1024;
-
-fn admit<'r, T: Cell>(
-    program: &Array<'static>,
-    inputs: &'r [Value<'r, T>],
-    index: usize,
-) -> Result<Value<'r, T>, Failure<'static>> {
-    let value = inputs.get(index).ok_or_else(protocol)?;
-    let bounds = *program.bounds.get(index).ok_or_else(protocol)?;
-    T::validate(value.cells.as_ref(), bounds)
-        .map_err(|error| tensor_failure(&program.input_error, error))?;
-    Ok(Value {
-        cells: Cow::Borrowed(value.cells.as_ref()),
-        shape: value.shape.clone(),
-        kind: Cells::Element,
-    })
-}
 
 fn views<'v, T: Cell>(
     roots: &'v [Option<Value<'_, T>>],
@@ -324,11 +325,84 @@ fn views<'v, T: Cell>(
 }
 
 impl<'r, T: Cell> Run<'r, T> {
-    fn admit(&self, index: usize) -> Result<Value<'r, T>, Failure<'static>> {
-        admit(self.program, self.inputs, index)
+    fn admit(&mut self, index: usize) -> Result<(), Failure<'static>> {
+        let (shape, range) = self.inputs.get(index).ok_or_else(protocol)?.clone();
+        let bounds = *self.program.bounds.get(index).ok_or_else(protocol)?;
+        let cells = self
+            .roots
+            .first()
+            .and_then(Option::as_ref)
+            .and_then(|root| root.cells.get(range.clone()))
+            .ok_or_else(protocol)?;
+        T::validate(cells, bounds)
+            .map_err(|error| tensor_failure(&self.program.input_error, error))?;
+        self.produced += range.len();
+        self.slots.push(0);
+        self.shapes.push(shape);
+        self.ranges.push(range);
+        Ok(())
     }
 
-    fn push(&mut self, value: Value<'r, T>) {
+    /// The roots that a slot keeps alive: its own, and those of all results of
+    /// its stage, which later stages pick by number.
+    fn held(&self, slot: usize) -> std::ops::Range<usize> {
+        let stage = slot
+            .checked_sub(1)
+            .and_then(|at| self.program.boundaries.get(at)?.stage.as_ref());
+        let results = stage
+            .and_then(|stage| stage.layout.as_ref())
+            .map_or(1, |layout| layout.results);
+        self.slots[slot]..self.slots[slot] + results
+    }
+
+    /// Free every root that no later stage reads. Inside a map nothing is
+    /// freed: its body runs again for the next item.
+    fn free(&mut self) {
+        if self.maps != 0 {
+            return;
+        }
+        let bytes = |root: &Option<Value<'_, T>>| {
+            root.as_ref().map_or(0, |root| match &root.cells {
+                Cow::Owned(cells) => cells.capacity() * size_of::<T>(),
+                Cow::Borrowed(_) => 0,
+            })
+        };
+        self.live.bytes += self.roots[self.live.holds.len()..]
+            .iter()
+            .map(bytes)
+            .sum::<usize>();
+        self.live.peak = self.live.peak.max(self.live.bytes);
+        self.live.holds.resize(self.roots.len(), 0);
+        for slot in self.live.seen..self.slots.len() {
+            // Not a slot inside a map or a fused region.
+            if self.slots[slot] != usize::MAX {
+                for root in self.held(slot) {
+                    self.live.holds[root] += 1;
+                }
+                self.live.holding.push(slot);
+            }
+        }
+        self.live.seen = self.slots.len();
+        let next = self.slots.len() - 1;
+        let mut holding = std::mem::take(&mut self.live.holding);
+        holding.retain(|&slot| {
+            if self.live.last.get(slot).is_none_or(|&last| last >= next) {
+                return true;
+            }
+            for root in self.held(slot) {
+                self.live.holds[root] -= 1;
+                if self.live.holds[root] == 0 {
+                    let root = self.roots[root].take();
+                    self.live.bytes -= bytes(&root);
+                    self.live.freed += usize::from(root.is_some());
+                }
+            }
+            false
+        });
+        self.live.holding = holding;
+    }
+
+    fn push(&mut self, value: Value<'static, T>) {
         self.produced += value.cells.len();
         self.slots.push(self.roots.len());
         self.shapes.push(value.shape.clone());
@@ -552,6 +626,7 @@ impl<'r, T: Cell> Run<'r, T> {
     /// stage does not run.
     fn execute(&mut self, schedule: &Schedule<'_>, end: usize) -> Result<(), Failure<'static>> {
         loop {
+            self.free();
             let index = self.slots.len() - 1;
             let boundary = match schedule.boundaries.get(index - schedule.first) {
                 Some(boundary) => boundary,
@@ -560,9 +635,7 @@ impl<'r, T: Cell> Run<'r, T> {
             };
             let Self {
                 program,
-                inputs,
                 env,
-                reuse,
                 roots,
                 slots,
                 shapes,
@@ -570,7 +643,6 @@ impl<'r, T: Cell> Run<'r, T> {
                 pool,
                 produced,
                 allocations,
-                reuses,
                 ..
             } = self;
             for guard in &boundary.guards {
@@ -653,8 +725,8 @@ impl<'r, T: Cell> Run<'r, T> {
                     }
                     longest = longest.max(cells.len());
                 }
-                // Every operand root stays in `roots`, so the kernel's read
-                // loans outlive the call and later stages can still use them.
+                // Roots are freed only between stages, so the kernel's read
+                // loans outlive the call.
                 let results = run_layout(stage, layout, bound, args, longest, pool, allocations)?;
                 *produced += results.iter().map(|value| value.cells.len()).sum::<usize>();
                 slots.push(roots.len());
@@ -763,31 +835,13 @@ impl<'r, T: Cell> Run<'r, T> {
                 }
                 continue;
             }
-            let value = if matches!(stage.action, Action::Input) {
-                admit(program, inputs, stage.index)?
-            } else {
-                let scratch = reuse
-                    .as_ref()
-                    .and_then(|plan| plan.candidates.get(index).copied()?)
-                    .and_then(|slot| slots.get(slot).copied())
-                    .and_then(|root| roots.get_mut(root))
-                    .and_then(Option::take)
-                    .and_then(|value| match value.cells {
-                        Cow::Owned(cells) => Some(cells),
-                        Cow::Borrowed(_) => None,
-                    });
-                let views = views(roots, slots, shapes, ranges, &stage.operands)?;
-                let args = views.iter().collect::<Vec<_>>();
-                invoke(
-                    program.vector,
-                    stage,
-                    &args,
-                    scratch,
-                    pool,
-                    allocations,
-                    reuses,
-                )?
-            };
+            if matches!(stage.action, Action::Input) {
+                self.admit(stage.index)?;
+                continue;
+            }
+            let views = views(roots, slots, shapes, ranges, &stage.operands)?;
+            let args = views.iter().collect::<Vec<_>>();
+            let value = invoke(program.vector, stage, &args, pool, allocations)?;
             self.push(value);
         }
     }
@@ -795,7 +849,7 @@ impl<'r, T: Cell> Run<'r, T> {
 
 fn evaluate<T: Cell>(
     program: &Array<'static>,
-    raw: &str,
+    raw: String,
     path: &str,
     dims: &str,
 ) -> Result<String, Failure<'static>> {
@@ -817,6 +871,8 @@ fn evaluate<T: Cell>(
             flat.push(cell);
         }
     }
+    // The cells replace the text, which can be as large.
+    drop(raw);
     let mut env = Bindings::new();
     let layouts = if program.vector {
         let axes = program.inputs.iter().map(Vec::as_slice).collect::<Vec<_>>();
@@ -859,32 +915,27 @@ fn evaluate<T: Cell>(
     let inputs = layouts
         .into_iter()
         .map(|shape| {
-            // `flat` verified the total count and every individual shape.
-            let count = shape.iter().product::<usize>();
-            let cells = &flat[offset..offset + count];
-            offset += count;
-            Value {
-                cells: Cow::Borrowed(cells),
-                shape,
-                kind: Cells::Element,
-            }
+            let start = offset;
+            offset += shape.iter().product::<usize>();
+            (shape, start..offset)
         })
         .collect::<Vec<_>>();
-    let (reuse, refusal) =
-        if std::env::var_os("TESSERA_NATIVE_REUSE").as_deref() == Some("1".as_ref()) {
-            match super::reuse::plan(program) {
-                Ok(plan) => (Some(plan), None),
-                Err(reason) => (None, Some(reason)),
-            }
-        } else {
-            (None, None)
-        };
+    let last = super::lifetimes::last_reads(program);
+    #[cfg(tessera_launcher_test_allocations)]
+    let last = planted(last);
     let mut run = Run {
         program,
-        inputs: &inputs,
+        inputs,
         env,
-        reuse,
-        roots: vec![],
+        roots: vec![Some(Value {
+            cells: Cow::Owned(flat),
+            shape: vec![],
+            kind: Cells::Element,
+        })],
+        live: Live {
+            last,
+            ..Live::default()
+        },
         slots: vec![],
         shapes: vec![],
         ranges: vec![],
@@ -894,12 +945,10 @@ fn evaluate<T: Cell>(
         reruns: 0,
         produced: 0,
         allocations: 0,
-        reuses: 0,
     };
-    let first = run.admit(0)?;
-    run.push(first);
+    run.admit(0)?;
     // Preconditions follow input admission and precede every stage.
-    check_requirements(program, &inputs[0].cells)?;
+    check_requirements(program, run.cells(0)?)?;
     let schedule = Schedule {
         boundaries: &program.boundaries,
         first: 0,
@@ -908,18 +957,22 @@ fn evaluate<T: Cell>(
     run.execute(&schedule, program.boundaries.len() - 1)?;
     let Run {
         roots,
+        live,
         slots,
         shapes,
         ranges,
         allocations,
-        reuses,
         blocks,
         reruns,
         ..
     } = run;
     // Every stage has succeeded. Check every promise, in declaration order,
     // before formatting any field.
-    check_promises(program, &inputs[0].cells, |slot| {
+    let input = roots
+        .first()
+        .and_then(Option::as_ref)
+        .and_then(|root| root.cells.get(ranges.first()?.clone()));
+    check_promises(program, input, |slot| {
         let root = roots.get(*slots.get(slot)?)?.as_ref()?;
         if root.kind != Cells::Element {
             return None;
@@ -983,20 +1036,12 @@ fn evaluate<T: Cell>(
     let last = program.around.as_ref().and_then(|around| around.last());
     rendered.push_str(last.unwrap_or(&"⟩"));
     rendered.push('\n');
-    if std::env::var_os("TESSERA_NATIVE_REUSE_STATS").as_deref() == Some("1".as_ref()) {
-        if let Some(reason) = refusal {
-            eprintln!("native-array-reuse refused={reason:?}");
-        }
-        let retained = roots
-            .iter()
-            .flatten()
-            .map(|v| match &v.cells {
-                Cow::Owned(cells) => cells.capacity() * size_of::<T>(),
-                Cow::Borrowed(_) => 0,
-            })
-            .sum::<usize>();
+    if std::env::var_os("TESSERA_NATIVE_ARRAY_STATS").as_deref() == Some("1".as_ref()) {
+        let Live {
+            freed, bytes, peak, ..
+        } = live;
         eprintln!(
-            "native-array-staging allocations={allocations} reuses={reuses} retained_bytes={retained}"
+            "native-array-staging allocations={allocations} freed={freed} peak_bytes={peak} retained_bytes={bytes}"
         );
         if program
             .boundaries
@@ -1044,14 +1089,14 @@ fn check_requirements<T: Cell>(
 /// `published` returns a slot's cells and whether it is a scalar.
 fn check_promises<'v, T: Cell>(
     program: &Array<'static>,
-    input: &[T],
+    input: Option<&[T]>,
     published: impl Fn(usize) -> Option<(&'v [T], bool)>,
 ) -> Result<(), Failure<'static>> {
     use contract_rules::{Output, Verdict};
     for clause in program.contracts.iter().filter(|clause| clause.ensures) {
         let (cells, scalar) = published(clause.slot).ok_or_else(protocol)?;
         let rule = contract_rule(clause, scalar)?;
-        let xs = T::integers(input).ok_or_else(protocol)?;
+        let xs = input.and_then(T::integers).ok_or_else(protocol)?;
         let output = match (scalar, T::integers(cells).ok_or_else(protocol)?) {
             (true, &[y]) => Output::Int(y),
             (true, _) => return Err(protocol()),
@@ -1104,6 +1149,29 @@ fn push_buffer<T>(
         count,
     ]);
     Ok(())
+}
+
+/// Wrong lifetimes for the tests: every read one stage too early, or no root
+/// freed at all.
+#[cfg(tessera_launcher_test_allocations)]
+fn planted(mut last: Vec<usize>) -> Vec<usize> {
+    use super::lifetimes::END;
+    let last_stage = last.len().saturating_sub(2);
+    match std::env::var("TESSERA_TEST_ARRAY_LIFETIMES").as_deref() {
+        Ok("early") => {
+            for (slot, last) in last.iter_mut().enumerate() {
+                // A slot without a later read stays as it is.
+                if *last == END {
+                    *last = last_stage;
+                } else if *last >= slot.max(1) {
+                    *last -= 1;
+                }
+            }
+        }
+        Ok("never") => last.fill(END),
+        _ => {}
+    }
+    last
 }
 
 fn staging<T: Cell>(len: usize) -> Result<Vec<T>, Failure<'static>> {
@@ -1314,10 +1382,8 @@ fn invoke<T: Cell>(
     vector: bool,
     stage: &Stage<'static>,
     operands: &[&Value<'_, T>],
-    scratch: Option<Vec<T>>,
     pool: &mut Pool<T>,
     allocations: &mut usize,
-    reuses: &mut usize,
 ) -> Result<Value<'static, T>, Failure<'static>> {
     // Private launcher shim consumes its function selector and forwards the
     // remaining words to the unmodified tessera_fn_N ABI.
@@ -1474,12 +1540,7 @@ fn invoke<T: Cell>(
             | Action::Exp
             | Action::Embedding
     ) {
-        if let Some(cells) = scratch.filter(|cells| cells.len() == logical_limit) {
-            output = cells;
-            *reuses += 1;
-        } else {
-            output = pool.take(logical_limit, allocations)?;
-        }
+        output = pool.take(logical_limit, allocations)?;
         if let (Action::Matmul, [left, right], [.., rows, columns]) =
             (&stage.action, operands, &result_shape[..])
         {

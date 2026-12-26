@@ -293,9 +293,8 @@ done
 
 The pass explanation lists selected fusion regions from launcher metadata,
 with half-open ranges of ordered stages, SSA kernel IDs, and planner barriers.
-It also shows the ordered schedule and any runtime staging reuse candidates
-or refusal; reuse still requires `TESSERA_NATIVE_REUSE=1` and a compatible
-buffer at execution. For the fixture above, the ordered build stages two
+It also shows the ordered schedule and until which stage the cells of each slot
+are needed ([when arrays are freed](#when-arrays-are-freed)). For the fixture above, the ordered build stages two
 dense buffers; fusion stages none. See the
 [fusion contract](../../src/native_ssa/README.md#opt-in-pointwise-fusion) for
 admission and replay behavior.
@@ -679,12 +678,37 @@ The `array-maps` feature adds stage tags 21 (`Each`) and 22 (`Stack`). They deli
 for a source without items, and optionally the same body lifted over a block of
 items. Intervals must nest. A lifted stage has blank diagnostics: if one fails,
 its block runs again through the ordinary stages, one item at a time. With
-`TESSERA_NATIVE_REUSE_STATS=1`, `native-array-maps blocks=N reruns=M` counts
+`TESSERA_NATIVE_ARRAY_STATS=1`, `native-array-maps blocks=N reruns=M` counts
 the lifted blocks and the maps that fell back.
 
 The `nested-results` feature adds a `TEXT` section after `FLDS`. It has the text
 before each published value and after the last one, for a result with a tuple or
 a record inside. The name of such a value is its path, such as `result.0.total`.
+
+## When arrays are freed
+
+The launcher of an array program frees the cells of an array after the last
+stage that reads them. It works this out from the stages before the first one
+runs (`launcher_lifetimes.rs`). The input goes by the same rule: all inputs are
+ranges of one array, and its text is freed once it is parsed. Shapes are kept
+apart and stay, for guards, extents and messages.
+
+These live longer:
+
+- published fields, until they are printed;
+- a field with an `ensures` clause, and the input if there is any such clause;
+- an array as long as any view into it: an alias, `flatten`, `reshape`, `take` or
+  a slice without a copy;
+- all results of one kernel, until the last stage that picks one of them;
+- what the body of a map reads, until the map ends, because a block of items
+  that fails runs again one item at a time.
+
+A freed array is gone. A stage that reads it by mistake stops the program with an
+internal error and cannot use other cells. `TESSERA_NATIVE_ARRAY_STATS=1` prints
+to stderr, after success, how many arrays were allocated and freed, and the bytes
+of all arrays with the input: `peak_bytes` at most between two stages, and
+`retained_bytes` at the end. Scratch buffers inside a kernel are not counted in
+the bytes.
 
 ## Execution profile
 
@@ -700,7 +724,7 @@ listed in an optional trailing `FLDS` section of `TSLAUN02` (after any `FUSE`
 section) as `(name, slot)` pairs in the order of printing; the first pair must repeat
 the header's result slot and label. Names must be distinct and non-empty,
 slots must be materialized (not internal to a fused region), and every field
-is kept from scratch reuse. The launcher formats all fields only after the
+is kept until it is printed. The launcher formats all fields only after the
 last stage succeeds; a checked failure in any stage, including a later
 helper call, publishes none of them. Failure exits 1, with a plain
 diagnostic or one structured failure on stderr. The old 1 MiB byte cap has

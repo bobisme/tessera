@@ -269,6 +269,20 @@ fn scratch(frame: &Frame<'_>, at: usize) -> ValueId {
     frame.value(Arg::Scratch(at))
 }
 
+/// Least and greatest value, right only if `known`.
+#[derive(Clone, Copy)]
+struct Range {
+    ends: [ValueId; 2],
+    known: ValueId,
+}
+
+/// See `LoopBuilder::row_weights`. `sizes` are right only if `known`.
+struct RowWeights {
+    exact: Vec<ValueId>,
+    sizes: Vec<ValueId>,
+    known: ValueId,
+}
+
 /// Names the builder inside closures that cannot say `Self`.
 type Self_<'a, 'b> = LoopBuilder<'a, 'b>;
 
@@ -482,9 +496,17 @@ impl LoopBuilder<'_, '_> {
         .map(drop)
     }
 
-    /// Sum the expression over every index tuple. Power sums replace the
-    /// loops when stock's bound proves that no partial result can overflow;
-    /// otherwise the reference loops run and report their first failure.
+    /// Sum the expression over every index tuple, failing where the reference
+    /// loops do. If the least and greatest value show that no operation of a
+    /// term overflows, the work is linear in the input:
+    ///
+    /// - If no partial sum can leave `i64` either, power sums give the result.
+    /// - Otherwise they give the sum of each row, the terms of one first index.
+    ///   Only a row in which a partial sum may leave `i64` is added term by
+    ///   term, which finds the first failure.
+    ///
+    /// All of that arithmetic wraps, which does not matter for a result that
+    /// is known to fit.
     fn indexed(
         &mut self,
         program: &indexed::Program,
@@ -517,25 +539,31 @@ impl LoopBuilder<'_, '_> {
             let last = *values.last().expect("nonempty indexed expression");
             checked(b, Math::Add, sum, last, *sites.last().unwrap())
         };
-        let direct = |b: &mut Self| {
-            b.total(n, Type::I64, zero, |b, i, sum| {
-                let left = b.get(x, i)?;
-                if reduction.axes == 1 {
-                    return term(b, sum, [left; 2], [i, zero]);
-                }
-                b.total(n, Type::I64, sum, |b, j, sum| {
-                    let right = b.get(x, j)?;
-                    term(b, sum, [left, right], [i, j])
-                })
+        // Add the terms of one first index in order.
+        let row = |b: &mut Self, i, sum| {
+            let left = b.get(x, i)?;
+            if reduction.axes == 1 {
+                return term(b, sum, [left; 2], [i, zero]);
+            }
+            b.total(n, Type::I64, sum, |b, j, sum| {
+                let right = b.get(x, j)?;
+                term(b, sum, [left, right], [i, j])
             })
         };
+        let direct = |b: &mut Self| b.total(n, Type::I64, zero, |b, i, sum| row(b, i, sum));
         let Some(plan) = program.plan() else {
             return direct(self);
         };
         let field = &plan.fields[0];
-        let scale = i64::try_from(field.scale).expect("indexed expansion bounds its scale");
+        // A row needs powers that cancel in the sum of all rows.
+        let powers = field.pointwise.keys().map(|&(_, j)| j).max();
+        let powers = plan.max_power.max(powers.unwrap_or(0));
         // Least and greatest value, then wrapping sums of each power.
-        let start = vec![(Type::I64, zero); 2 + plan.max_power];
+        let mut start = vec![
+            (Type::I64, self.int(i64::MAX)?),
+            (Type::I64, self.int(i64::MIN)?),
+        ];
+        start.resize(2 + powers, (Type::I64, zero));
         let state = self.folds(n, &start, |b, i, state| {
             let value = b.get(x, i)?;
             let mut next = b.widen([state[0], state[1]], value)?.to_vec();
@@ -548,29 +576,252 @@ impl LoopBuilder<'_, '_> {
             }
             Ok(next)
         })?;
-        let (most, known) = self.magnitude([state[0], state[1]])?;
-        let mut factors = vec![self.int(scale)?];
-        factors.extend(std::iter::repeat_n(most, field.degree));
-        factors.extend(std::iter::repeat_n(n, field.axes));
-        let safe = self.fits(known, &factors)?;
         let sums: Vec<_> = [n].into_iter().chain(state[2..].iter().copied()).collect();
-        self.choose(
-            safe,
-            Type::I64,
-            |b| {
-                let mut total = zero;
-                for (&(left, right), &coefficient) in &field.terms {
-                    let coefficient = b.int(coefficient)?;
-                    let mut value = b.one(Op::WrapMul(coefficient, sums[left]))?;
-                    if field.axes == 2 {
-                        value = b.one(Op::WrapMul(value, sums[right]))?;
-                    }
-                    total = b.one(Op::WrapAdd(total, value))?;
+        let term_range = self.term_range(reduction.operations, [state[0], state[1]])?;
+        let row_range = self.repeated(term_range, n)?;
+        let power_sums = |b: &mut Self| {
+            let mut total = zero;
+            for (&(left, right), &coefficient) in &field.terms {
+                let coefficient = b.int(coefficient)?;
+                let mut value = b.one(Op::WrapMul(coefficient, sums[left]))?;
+                if field.axes == 2 {
+                    value = b.one(Op::WrapMul(value, sums[right]))?;
                 }
-                Ok(total)
-            },
-            direct,
-        )
+                total = b.one(Op::WrapAdd(total, value))?;
+            }
+            Ok(total)
+        };
+        if field.axes == 1 {
+            return self.choose(row_range.known, Type::I64, power_sums, direct);
+        }
+        let whole = self.repeated(row_range, n)?;
+        self.choose(whole.known, Type::I64, power_sums, |b| {
+            b.choose(
+                term_range.known,
+                Type::I64,
+                |b| {
+                    let sizes = b.power_sizes(x, n, powers)?;
+                    let weights = b.row_weights(&field.pointwise, &sums, &sizes)?;
+                    b.total(n, Type::I64, zero, |b, i, sum| {
+                        let value = b.get(x, i)?;
+                        let (next, safe) =
+                            b.whole_row(value, sum, &weights, term_range, row_range)?;
+                        b.choose(safe, Type::I64, |_| Ok(next), |b| row(b, i, sum))
+                    })
+                },
+                direct,
+            )
+        })
+    }
+
+    /// Bounds of a term for values between `ends`, known if every operation
+    /// that the reference evaluates stays in `i64`. Follows
+    /// `Reduction::interval`.
+    fn term_range(
+        &mut self,
+        operations: &[indexed::Op],
+        ends: [ValueId; 2],
+    ) -> Result<Range, Error> {
+        let zero = self.int(0)?;
+        let mut known = self.one(Op::Const(Constant::Bool(true)))?;
+        let mut ranges: Vec<[ValueId; 2]> = Vec::with_capacity(operations.len());
+        let same = |a: usize, b: usize| {
+            a == b
+                || matches!((operations[a], operations[b]),
+                    (indexed::Op::Read(a), indexed::Op::Read(b)) if a == b)
+        };
+        for &operation in operations {
+            let mut checked = |b: &mut Self, math, left, right| {
+                let (value, failed) = b.attempt(math, left, right)?;
+                known = b.unless(failed, known)?;
+                Ok::<_, Error>(value)
+            };
+            let range = match operation {
+                indexed::Op::Read(_) => ends,
+                indexed::Op::Sub(l, r) if same(l, r) => [zero; 2],
+                indexed::Op::Add(l, r) => {
+                    let ([a, b], [c, d]) = (ranges[l], ranges[r]);
+                    [
+                        checked(self, Math::Add, a, c)?,
+                        checked(self, Math::Add, b, d)?,
+                    ]
+                }
+                indexed::Op::Sub(l, r) => {
+                    let ([a, b], [c, d]) = (ranges[l], ranges[r]);
+                    [
+                        checked(self, Math::Sub, a, d)?,
+                        checked(self, Math::Sub, b, c)?,
+                    ]
+                }
+                indexed::Op::Mul(l, r) => {
+                    let ([a, b], [c, d]) = (ranges[l], ranges[r]);
+                    let mut corners = vec![];
+                    for (left, right) in [(a, c), (a, d), (b, c), (b, d)] {
+                        corners.push(checked(self, Math::Mul, left, right)?);
+                    }
+                    if same(l, r) {
+                        // A square: its least value is 0 if the range has 0.
+                        let [low, high] = self.widen([corners[0]; 2], corners[3])?;
+                        let below = self.one(Op::Compare(Compare::Le, a, zero))?;
+                        let above = self.one(Op::Compare(Compare::Ge, b, zero))?;
+                        let crosses = self.both(below, above)?;
+                        [self.one(Op::Select(crosses, zero, low))?, high]
+                    } else {
+                        let mut range = [corners[0]; 2];
+                        for &corner in &corners[1..] {
+                            range = self.widen(range, corner)?;
+                        }
+                        range
+                    }
+                }
+            };
+            ranges.push(range);
+        }
+        let ends = *ranges.last().expect("nonempty indexed expression");
+        Ok(Range { ends, known })
+    }
+
+    /// Bounds of every partial sum of `count` values in `range`, so with 0.
+    fn repeated(&mut self, range: Range, count: ValueId) -> Result<Range, Error> {
+        let zero = self.int(0)?;
+        let mut known = range.known;
+        let [low, high] = self.widen([zero; 2], range.ends[0])?;
+        let [low, high] = self.widen([low, high], range.ends[1])?;
+        let mut ends = [low, high];
+        for end in &mut ends {
+            let (value, failed) = self.attempt(Math::Mul, *end, count)?;
+            known = self.unless(failed, known)?;
+            *end = value;
+        }
+        Ok(Range { ends, known })
+    }
+
+    /// The sum of `|value|` to each power from 0, and whether all of them fit.
+    fn power_sizes(
+        &mut self,
+        x: ValueId,
+        n: ValueId,
+        powers: usize,
+    ) -> Result<(Vec<ValueId>, ValueId), Error> {
+        let zero = self.int(0)?;
+        let yes = self.one(Op::Const(Constant::Bool(true)))?;
+        let mut start = vec![(Type::BOOL, yes)];
+        start.resize(1 + powers, (Type::I64, zero));
+        let state = self.folds(n, &start, |b, i, state| {
+            let value = b.get(x, i)?;
+            let (size, mut known) = b.size(value)?;
+            known = b.both(state[0], known)?;
+            let mut power = size;
+            let mut next = vec![];
+            for (at, &sum) in state[1..].iter().enumerate() {
+                if at != 0 {
+                    let (product, failed) = b.attempt(Math::Mul, power, size)?;
+                    known = b.unless(failed, known)?;
+                    power = product;
+                }
+                let (sum, failed) = b.attempt(Math::Add, sum, power)?;
+                known = b.unless(failed, known)?;
+                next.push(sum);
+            }
+            Ok([known].into_iter().chain(next).collect())
+        })?;
+        let sizes = [n].into_iter().chain(state[1..].iter().copied()).collect();
+        Ok((sizes, state[0]))
+    }
+
+    /// `|value|`, and whether it is an `i64`.
+    fn size(&mut self, value: ValueId) -> Result<(ValueId, ValueId), Error> {
+        let zero = self.int(0)?;
+        let yes = self.one(Op::Const(Constant::Bool(true)))?;
+        let (negated, failed) = self.attempt(Math::Sub, zero, value)?;
+        let positive = self.one(Op::Compare(Compare::Ge, value, zero))?;
+        let size = self.one(Op::Select(positive, value, negated))?;
+        // Negating overflows for one negative value only.
+        Ok((size, self.unless(failed, yes)?))
+    }
+
+    /// A row's sum is a polynomial of its value. Its coefficients from power
+    /// 0, wrapped, and those of a bound of the sum of its terms' sizes.
+    fn row_weights(
+        &mut self,
+        pointwise: &indexed::plan::Terms,
+        sums: &[ValueId],
+        (sizes, known): &(Vec<ValueId>, ValueId),
+    ) -> Result<RowWeights, Error> {
+        let zero = self.int(0)?;
+        let degree = pointwise.keys().map(|&(i, _)| i).max().unwrap_or(0);
+        let mut weights = RowWeights {
+            exact: vec![zero; degree + 1],
+            sizes: vec![zero; degree + 1],
+            known: *known,
+        };
+        for (&(i, j), &coefficient) in pointwise {
+            let factor = self.int(coefficient)?;
+            let part = self.one(Op::WrapMul(factor, sums[j]))?;
+            weights.exact[i] = self.one(Op::WrapAdd(weights.exact[i], part))?;
+            // An expansion with a coefficient of `i64::MIN` has no plan.
+            let factor = self.int(coefficient.saturating_abs())?;
+            let (part, failed) = self.attempt(Math::Mul, factor, sizes[j])?;
+            weights.known = self.unless(failed, weights.known)?;
+            let (sum, failed) = self.attempt(Math::Add, weights.sizes[i], part)?;
+            weights.known = self.unless(failed, weights.known)?;
+            weights.sizes[i] = sum;
+        }
+        Ok(weights)
+    }
+
+    /// `sum` with the whole row of `value`, and whether the row's sum is exact
+    /// and no partial sum leaves `i64`.
+    fn whole_row(
+        &mut self,
+        value: ValueId,
+        sum: ValueId,
+        weights: &RowWeights,
+        term: Range,
+        row: Range,
+    ) -> Result<(ValueId, ValueId), Error> {
+        let zero = self.int(0)?;
+        let no = self.one(Op::Const(Constant::Bool(false)))?;
+        let mut exact = zero;
+        for &weight in weights.exact.iter().rev() {
+            exact = self.one(Op::WrapMul(exact, value))?;
+            exact = self.one(Op::WrapAdd(exact, weight))?;
+        }
+        let (size, sized) = self.size(value)?;
+        let mut known = self.both(sized, weights.known)?;
+        let mut most = zero;
+        for &weight in weights.sizes.iter().rev() {
+            let (product, failed) = self.attempt(Math::Mul, most, size)?;
+            known = self.unless(failed, known)?;
+            let (total, failed) = self.attempt(Math::Add, product, weight)?;
+            known = self.unless(failed, known)?;
+            most = total;
+        }
+        // Either bound of the row will do.
+        let least = self.one(Op::WrapSub(zero, most))?;
+        let low = self.one(Op::Select(row.known, row.ends[0], least))?;
+        let high = self.one(Op::Select(row.known, row.ends[1], most))?;
+        let yes = self.one(Op::Const(Constant::Bool(true)))?;
+        known = self.one(Op::Select(row.known, yes, known))?;
+        let mut inside = known;
+        for end in [low, high] {
+            let (_, failed) = self.attempt(Math::Add, sum, end)?;
+            inside = self.unless(failed, inside)?;
+        }
+        // Partial sums of terms with one sign lie between `sum` and `next`.
+        let (next, failed) = self.attempt(Math::Add, sum, exact)?;
+        let above = self.one(Op::Compare(Compare::Ge, term.ends[0], zero))?;
+        let below = self.one(Op::Compare(Compare::Le, term.ends[1], zero))?;
+        let one_sign = self.one(Op::Select(above, above, below))?;
+        let monotone = self.both(one_sign, known)?;
+        let reached = self.one(Op::Select(failed, no, monotone))?;
+        Ok((next, self.one(Op::Select(one_sign, reached, inside))?))
+    }
+
+    /// `value`, but false if `failed`.
+    fn unless(&mut self, failed: ValueId, value: ValueId) -> Result<ValueId, Error> {
+        let no = self.one(Op::Const(Constant::Bool(false)))?;
+        self.one(Op::Select(failed, no, value))
     }
 
     fn guard_pair(

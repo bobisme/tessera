@@ -107,7 +107,7 @@ fn build_in(
         source.with_file_name("launcher_array_wire.rs"),
         source.with_file_name("launcher_arrays.rs"),
         source.with_file_name("launcher_views.rs"),
-        source.with_file_name("launcher_reuse.rs"),
+        source.with_file_name("launcher_lifetimes.rs"),
         source.with_file_name("launcher_network.rs"),
         source.with_file_name("launcher_no_network.rs"),
         runtime_dir.join("../../src/modules/network.rs"),

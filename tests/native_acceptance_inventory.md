@@ -138,8 +138,8 @@ maps one must keep its `missing` text. The row becomes `gap-mismatch` once an
 emitter accepts the program, so a pin cannot outlive its gap.
 
 `native_staging` rows rerun each packaged executable with
-`TESSERA_NATIVE_REUSE_STATS=1` and compare the launcher's allocation count and
-retained bytes. In `view-shared-and-compacted` the slice shares its parent and
+`TESSERA_NATIVE_ARRAY_STATS=1` and compare how many arrays the launcher
+allocated and freed, and the bytes of all arrays at most and at the end. In `view-shared-and-compacted` the slice shares its parent and
 only `compact` allocates; copying the slice or aliasing the compacted result
 changes the count.
 

@@ -827,7 +827,7 @@ impl<'a> Array<'a> {
                     _ => return None,
                 };
                 let slot = cursor.number()?;
-                // Published slots stay materialized and are never reused.
+                // Published slots stay materialized and are never freed.
                 if ensures && !fields.iter().any(|&(_, field)| field == slot)
                     || !ensures && slot != 0
                 {

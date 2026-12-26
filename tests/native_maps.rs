@@ -423,7 +423,7 @@ fn allocations_do_not_grow_with_the_items() {
         let count = |rows: i64| {
             let mut command = limited(&binary);
             command.args(["--dims", &format!("m={rows},n=4")]);
-            command.env("TESSERA_NATIVE_REUSE_STATS", "1");
+            command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
             let run = call(&mut command, &numbers((0..rows * 4).map(|x| x % 7)));
             assert!(run.status.success(), "{run:?}");
             let stats = text(&run.stderr).split_once("allocations=").unwrap().1;
@@ -482,7 +482,7 @@ fn lifted_bodies_finish_their_blocks() {
         let (built, binary) = packaged.build(&program, optimized());
         assert!(built.status.success(), "{built:?}");
         let mut command = limited(&binary);
-        command.env("TESSERA_NATIVE_REUSE_STATS", "1");
+        command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
         let run = call(&mut command, &numbers((0..404).map(|x| x % 7)));
         let stats = text(&run.stderr);
         assert!(run.status.success(), "{name}: {run:?}");

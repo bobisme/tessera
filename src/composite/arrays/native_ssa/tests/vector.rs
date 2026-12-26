@@ -81,3 +81,158 @@ fn the_kernel_runner_refuses_vector_layouts() {
     };
     assert_eq!(error.class, FailureClass::UnsupportedTarget);
 }
+
+/// Expressions whose sums over pairs have terms of one sign, of both signs,
+/// that cancel, and that depend on one index only.
+const PAIRS: &[&str] = &[
+    "(x[i] - x[j])²",
+    "x[i] - x[j]",
+    "x[i] × x[j]",
+    "x[i] × x[i] × x[j]",
+    "(x[i] - x[j]) × (x[i] + x[j])",
+    "x[i] - x[i] × x[j]",
+    "(x[j] - x[i]) × (x[i] - x[j])",
+    "(x[i] - x[j])² × (x[i] - x[j])",
+    "x[i] - x[i] + x[j]",
+];
+
+/// The value of `∑i,j` over `x`, or the position of the failing operation and
+/// its indices; `None` if that takes more than `steps`.
+fn sum_over_pairs(body: &str, x: &[i64], steps: usize) -> Option<Result<i64, [usize; 3]>> {
+    let program = Program::parse(&format!("f(x) ← ∑i,j ({body})\n")).unwrap();
+    let entry = program.native_array(None).unwrap();
+    assert_eq!(entry.storage.len(), 1);
+    let (function, contract) = entry.storage.iter().next().unwrap();
+    let types = &entry.module.functions[function.0].signature.params;
+    let cells = |cells: Vec<i64>| eval::Buffer {
+        element: ssa::Scalar::I64,
+        cells: cells.into_iter().map(Constant::I64).collect(),
+    };
+    let (mut memory, mut args) = (vec![], vec![]);
+    let mut output = 0;
+    for (ty, mode) in types.iter().zip(&contract.params) {
+        if *ty == Type::I64 {
+            args.push(eval::Value::from(Constant::I64(x.len() as i64)));
+            continue;
+        }
+        args.push(eval::Value::Buffer(memory.len()));
+        if *mode == Param::Read {
+            memory.push(cells(x.to_vec()));
+        } else {
+            output = memory.len();
+            memory.push(cells(vec![0]));
+        }
+    }
+    let limits = eval::Limits {
+        steps,
+        memory_cells: x.len() + 1,
+    };
+    let module = entry.verified().unwrap();
+    let run = eval::execute(module, *function, &args, &mut memory, limits);
+    match run.outcome {
+        Ok(_) => match memory[output].cells[0] {
+            Constant::I64(value) => Some(Ok(value)),
+            _ => panic!("an integer"),
+        },
+        Err(eval::EvalError::StepLimit) => None,
+        Err(eval::EvalError::FailedLanes { site, lanes, .. }) => {
+            Some(Err([site.0, lanes[0] as usize, lanes[1] as usize]))
+        }
+        Err(error) => panic!("{body}: {error:?}"),
+    }
+}
+
+/// The same from the reference loops.
+fn reference(body: &str, x: &[i64]) -> Result<i64, [usize; 3]> {
+    let program = crate::indexed::Program::parse(&format!("f(x) ← ∑i,j ({body})")).unwrap();
+    program
+        .reference(x)
+        .map(|values| values[0])
+        .map_err(|text| {
+            let numbers = text.split(|c: char| !c.is_ascii_digit());
+            let numbers: Vec<usize> = numbers.filter_map(|word| word.parse().ok()).collect();
+            match numbers[..] {
+                [i, j] => [program.reduction().operations.len(), i, j],
+                [operation, i, j] => [operation, i, j],
+                _ => panic!("{text}"),
+            }
+        })
+}
+
+#[test]
+fn sums_over_pairs_match_the_reference_at_the_limits() {
+    // The sum of the second row fits, but not its second partial sum.
+    let returns = [2_323_790_007, 1_161_895_003, -1_161_895_003];
+    let expected = reference("x[i] × x[j]", &returns);
+    assert_eq!(expected, Err([3, 1, 1]));
+    let found = sum_over_pairs("x[i] × x[j]", &returns, 100_000);
+    assert_eq!(found, Some(expected));
+
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    // Succeeding and failing runs of each expression.
+    let mut seen = vec![[0; 2]; PAIRS.len()];
+    for _ in 0..400 {
+        for (body, seen) in PAIRS.iter().zip(&mut seen) {
+            // Terms of degree 1 to 3 near 2^63, around a common offset.
+            let bits = 1 + next() % 63;
+            let offset = if next() % 2 == 0 {
+                0
+            } else {
+                next() as i64 >> (next() % 64)
+            };
+            let x: Vec<i64> = (0..next() % 9)
+                .map(|_| match next() % 24 {
+                    0 => 0,
+                    1 => i64::MIN,
+                    2 => i64::MAX,
+                    _ => offset.wrapping_add(next() as i64 >> bits),
+                })
+                .collect();
+            let expected = reference(body, &x);
+            seen[usize::from(expected.is_err())] += 1;
+            let found = sum_over_pairs(body, &x, 100_000);
+            assert_eq!(found, Some(expected), "{body}: {x:?}");
+        }
+    }
+    assert!(seen.iter().flatten().all(|&count| count > 20), "{seen:?}");
+}
+
+/// Twice the input takes about twice the steps, also where the largest term
+/// times the number of pairs is far beyond `i64` (bn-zmhn5).
+#[test]
+fn sums_over_pairs_take_linear_work() {
+    let spread =
+        |n: i64, top: i64| -> Vec<i64> { (0..n).map(|i| i * 7919 % n * (top / n)).collect() };
+    for n in [500, 1000, 2000] {
+        let square = "(x[i] - x[j])²";
+        let far = spread(n, 1_000_000)
+            .into_iter()
+            .map(|x| x + 1_700_000_000_000);
+        let mut single = vec![0; n as usize];
+        single[n as usize / 2] = 3_000_000_000;
+        // A sum near the limit, one that fails in a late row, values far from
+        // 0, one large value, and terms of both signs.
+        let inputs = [
+            ("near", square, spread(n, 6_000_000_000 / n)),
+            ("late", square, spread(n, 7_600_000_000 / n)),
+            ("far", square, far.collect()),
+            ("single", "x[i] × x[j]", single),
+            ("signs", "x[i] - x[j]", spread(n, i64::MAX / n / 8)),
+        ];
+        for (name, body, x) in inputs {
+            let expected = reference(body, &x);
+            match expected {
+                Err([_, i, _]) if name == "late" => assert!(i as i64 > n / 2, "{n}: {i}"),
+                _ => assert!(expected.is_ok(), "{name} {n}: {expected:?}"),
+            }
+            let found = sum_over_pairs(body, &x, 250 * n as usize + 2_000);
+            assert_eq!(found, Some(expected), "{name}: {n}");
+        }
+    }
+}

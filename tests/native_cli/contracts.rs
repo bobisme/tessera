@@ -22,10 +22,10 @@ const FUSED_RECORD: &str = "pub main(input)\n  spec\n    ensures result.x submul
 // The input itself is published beside a derived field.
 const INPUT_FIELD: &str = "pub main(input)\n  spec\n    ensures permutationOf(result.xs, input)\n    ensures result.n count-of input\n    ensures result.xs positive\n  ← ⟨xs: input ∥ n: length input⟩\n";
 const FUSED_SORT: &str = "pub main(input)\n  spec\n    ensures nondecreasing result\n    ensures smallestOf(result, input)\n  ← ((input + input) - input) → sort → take 2\n";
-// A third pointwise stage reuses the first stage's buffer. The promises
-// still compare against the original input.
-const REUSED: &str = "pub main(input)\n  spec\n    requires positive input\n    ensures permutationOf(result, input)\n  ← ((input + input) + input) - (input + input)\n";
-const REUSED_FAILS: &str = "pub main(input)\n  spec\n    requires input nonempty\n    ensures permutationOf(result, input)\n  ← ((input + input) + input) + input\n";
+// The first stage's array is freed before the last stage. The promises still
+// compare against the original input.
+const CHAINED: &str = "pub main(input)\n  spec\n    requires positive input\n    ensures permutationOf(result, input)\n  ← ((input + input) + input) - (input + input)\n";
+const CHAINED_FAILS: &str = "pub main(input)\n  spec\n    requires input nonempty\n    ensures permutationOf(result, input)\n  ← ((input + input) + input) + input\n";
 
 /// Text each build's dump must contain, without and with `--native-fusion`.
 type Dumps = [&'static [&'static str]; 2];
@@ -110,25 +110,25 @@ pub(super) fn verify(
             Some(FUSED_SORT),
             &["3 1 2", "1", "5 5 1", HALF],
             [
-                &["runtime-reuse=refused reason=Unsupported"],
+                &["cells needed until: slot0=end"],
                 &["fusion=selected regions=1", "reason=whole-buffer-kernel"],
             ],
         ),
         (
-            "contract-reused",
-            Some(REUSED),
+            "contract-chained",
+            Some(CHAINED),
             &["", "3 1 2", "-1", "5 5 5", HALF],
             [
-                &["runtime-reuse=eligible candidates=1"],
+                &["cells needed until: slot0=end slot1=stage"],
                 &["fusion=selected"],
             ],
         ),
         (
-            "contract-reused-fails",
-            Some(REUSED_FAILS),
+            "contract-chained-fails",
+            Some(CHAINED_FAILS),
             &["", "3 1 2", "0", HALF],
             [
-                &["runtime-reuse=eligible candidates=1"],
+                &["cells needed until: slot0=end slot1=stage"],
                 &["fusion=selected regions=1"],
             ],
         ),
@@ -156,8 +156,7 @@ pub(super) fn verify(
             }
             None => example.clone(),
         };
-        // Contracts hold under every optional optimization: default staging,
-        // fused stages, and each with buffer reuse requested at run time.
+        // Contracts hold for single stages and for fused ones.
         let mut binaries = Vec::new();
         for (fused, expected) in [false, true].into_iter().zip(dumps) {
             let binary = root.join(format!("{backend}-{name}-{fused}"));
@@ -201,19 +200,16 @@ pub(super) fn verify(
                     &input[..input.len().min(40)]
                 );
                 for (fused, binary) in &binaries {
-                    for reuse in ["0", "1"] {
-                        let mut packaged = Command::new(binary);
-                        packaged.env("TESSERA_NATIVE_REUSE", reuse);
-                        if json {
-                            packaged.arg("--json");
-                        }
-                        let actual = call(&mut packaged, tools, input);
-                        assert_eq!(
-                            (actual.status.code(), &actual.stdout, &actual.stderr),
-                            (expected.status.code(), &expected.stdout, &expected.stderr),
-                            "{label} fused={fused} reuse={reuse}",
-                        );
+                    let mut packaged = Command::new(binary);
+                    if json {
+                        packaged.arg("--json");
                     }
+                    let actual = call(&mut packaged, tools, input);
+                    assert_eq!(
+                        (actual.status.code(), &actual.stdout, &actual.stderr),
+                        (expected.status.code(), &expected.stdout, &expected.stderr),
+                        "{label} fused={fused}",
+                    );
                 }
                 let stock = call(&mut rust, tools, input);
                 assert_eq!(
@@ -235,16 +231,14 @@ pub(super) fn verify(
         }
     }
 
-    // Reuse really happens in the contracted program, so the comparisons
-    // above cover an overwritten intermediate.
-    let mut reused = Command::new(root.join(format!("{backend}-contract-reused-false")));
-    reused
-        .env("TESSERA_NATIVE_REUSE", "1")
-        .env("TESSERA_NATIVE_REUSE_STATS", "1");
-    let reused = call(&mut reused, tools, "3 1 2");
-    assert_eq!(reused.stdout, "⟨result: [3, 1, 2]⟩\n".as_bytes());
-    let stats = String::from_utf8_lossy(&reused.stderr).into_owned();
-    assert!(stats.contains("allocations=3 reuses=1"), "{stats}");
+    // Arrays really are freed in the contracted program, but not the input,
+    // which the promise reads.
+    let mut chained = Command::new(root.join(format!("{backend}-contract-chained-false")));
+    chained.env("TESSERA_NATIVE_ARRAY_STATS", "1");
+    let chained = call(&mut chained, tools, "3 1 2");
+    assert_eq!(chained.stdout, "⟨result: [3, 1, 2]⟩\n".as_bytes());
+    let stats = String::from_utf8_lossy(&chained.stderr).into_owned();
+    assert!(stats.contains("allocations=4 freed=3 "), "{stats}");
 
     // Negative controls: clauses without a build lowering are refused by
     // every backend before an executable is published, never dropped.

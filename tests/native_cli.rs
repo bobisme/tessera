@@ -337,7 +337,7 @@ impl Packaged {
         )
         .unwrap();
         fs::write(
-            root.join("reuse.tes"),
+            root.join("chain.tes"),
             "main(x) : Vec Int n → Vec Int n ← ((x + x) + x) + x\n",
         )
         .unwrap();
@@ -1529,7 +1529,7 @@ fn array_programs() {
                     ("4611686018427387904 9223372036854775807 2", &[]),
                 ][..],
             ),
-            ("reuse", &[("1 2 3", &[][..])][..]),
+            ("chain", &[("1 2 3", &[][..])][..]),
             (
                 "helpers",
                 &[
@@ -1580,7 +1580,7 @@ fn array_programs() {
             }
             let explain = matches!(
                 name,
-                "fusion" | "vector" | "reuse" | "array" | "take" | "products" | "fields"
+                "fusion" | "vector" | "chain" | "array" | "take" | "products" | "fields"
             );
             if explain {
                 command.arg("--dump-ssa").arg(&dump);
@@ -1600,17 +1600,16 @@ fn array_programs() {
                         "fusion-fallback=ordered reason=dense-input-shapes-differ",
                         "fusion-failure-replay=source-stage-order then logical-lane-order",
                         "ordered: stage=3 result-slot=4 sum kernel=fn2 operand-slots=[3]",
-                        "runtime-reuse=refused reason=FusionMetadata",
+                        "ordered: cells needed until: slot0=stage1 slot1=stage2 slot2=stage2 slot3=stage3 slot4=end",
                     ],
                     "vector" => &[
                         "fusion=no-eligible-region regions=0",
                         "fusion-barrier start=0 before=0 reason=filter",
-                        "runtime-reuse=refused reason=Unsupported",
                     ],
                     "array" => &[
                         "fusion=no-eligible-region regions=0",
                         "ordered: publish slot=0",
-                        "runtime-reuse=eligible candidates=0",
+                        "ordered: cells needed until: slot0=end",
                     ],
                     "take" => &[
                         "fn0 \"slot2_sum\"",
@@ -1618,7 +1617,6 @@ fn array_programs() {
                         "fusion-barrier start=0 before=0 reason=take-view",
                         "ordered: stage=0 result-slot=1 take-view source-slot=0 prefix=3 checked-length",
                         "ordered: stage=1 result-slot=2 sum kernel=fn0 operand-slots=[1]",
-                        "runtime-reuse=refused reason=Unsupported",
                     ],
                     "products" => &[
                         "ordered: publish fields after success in source order: size=slot2, total=slot1",
@@ -1632,11 +1630,9 @@ fn array_programs() {
                         "ordered: stage=2 result-slot=3 pointwise kernel=fn0 operand-slots=[2, 0]",
                         "ordered: publish fields after success in source order: x=slot2, s=slot4",
                     ],
-                    "reuse" => &[
+                    "chain" => &[
                         "fusion=disabled regions=0",
-                        "runtime-reuse=eligible candidates=1",
-                        "runtime-reuse-candidate stage=2 source-slot=1",
-                        "runtime-reuse-requires=owned-buffer-with-matching-length",
+                        "ordered: cells needed until: slot0=stage2 slot1=stage1 slot2=stage2 slot3=end",
                     ],
                     _ => unreachable!(),
                 };

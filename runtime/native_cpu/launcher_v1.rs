@@ -36,8 +36,8 @@ mod poll;
 #[path = "launcher_provider.rs"]
 mod provider;
 mod random_v1;
-#[path = "launcher_reuse.rs"]
-mod reuse;
+#[path = "launcher_lifetimes.rs"]
+mod lifetimes;
 mod rows_v1;
 mod schema_v1;
 mod sequence_i64_v1;
