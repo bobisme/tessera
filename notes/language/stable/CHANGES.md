@@ -1,0 +1,142 @@
+# From today's Tessera to the stable one
+
+Decided by Bob between 2026-12-24 and 2026-12-26. [WRITING.md](WRITING.md) shows the result as one language; this page shows each
+change beside what it replaces. The bones hold the reasons, the evidence and the open details. Where a bone and `WRITING.md`
+differ, `WRITING.md` counts. *(proposed)* marks what Bob has seen but not confirmed.
+
+**Stable** means that programs written today keep working. So what breaks programs comes before; what only adds can come later.
+
+Column **Tool**: `yes` if `tessera migrate` can rewrite it, `types` if it has to know types for that, `hand` if a person or an
+agent has to decide. Programs inside Rust tests need the same rewrite.
+
+## Order
+
+1. Removals that stand alone.
+2. One array type in the compiler, with today's names (`bn-1xn3u`).
+3. One rewrite of all programs: every row marked 3 below lands together, so that programs change once.
+4. The rest that breaks programs.
+5. Later: only adds.
+
+## 1. Removed
+
+| Today | Instead | Bone | Tool |
+|---|---|---|---|
+| `⍖ ⍏ ⧻ ⊕ ↑ ∏` | `sort`, `take`, `product` | `bn-ym6f9` | hand (1 file) |
+| `where(test, a, b)` | `if test then a else b` | `bn-ym6f9` | yes |
+| `mean ← sum ÷ length` | `mean(xs) ← sum(xs) ÷ length(xs)` | `bn-ym6f9` | yes |
+| `Nominal x` in a signature | a plain type parameter | `bn-ym6f9` | yes |
+| `std.origin`, and `std.table` built on it *(ask Bob first)* | `std.table` on ordinary rows | `bn-33fgt` | hand |
+| Gradients, AdamW, sessions, CUDA and cuBLAS builds | nothing until after stable | `bn-8kkh6` | - |
+| `tessera review`, `tessera assurance` | pull requests; `tessera spec --adequacy` | `bn-eiu8x` | - |
+| `positive`, `keysByCount`, `windowSum`, `lagDiff` and others as built-ins; specs such as `ensures result smallest-of input` | library functions, ordinary conditions | `bn-sc7ef`, after step 2 | hand |
+
+## 3. The one rewrite
+
+### Types
+
+| Today | New | Bone | Tool |
+|---|---|---|---|
+| `Seq Int` | `Array Int` | `bn-ne9o6` | yes |
+| `Vec Int n`, `Vec Int 3` | `Array Int [n]`, `Array Int [3]` | `bn-ne9o6` | yes |
+| `Matrix F64 m n` | `Array F64 [m, n]` | `bn-ne9o6` | yes |
+| `Seq Seq Int` | `Array (Array Int)`: brackets around what is longer than a word | `bn-3ofmy` | yes |
+| `Box[a]`, `Box[Int]` | `Box a`, `Box Int` | `bn-1o23v` | yes |
+| `type sighting ← ...` | `type Sighting ← ...` | `bn-2x50s` | yes |
+| `Map String Int` | `Dict String Int` | `bn-2ue95` | yes |
+| `Seq (Type a)` | `Array a` | `bn-2x50s` | yes |
+| `(Int × Int → Int)` | `(Int, Int) → Int` | `bn-x3gaf` | yes |
+| `((Int, Int) → Int)`: one pair | `((Int, Int)) → Int` | `bn-x3gaf` | yes, **before** the new meaning applies |
+| `Int[1..9]`, pattern `1..9` | `Int[1..=9]`, `1..=9`: the 9 is included today | `bn-371qq` | yes |
+| `ErrorSet (A, B)` | `(A \| B)`, also with `IOError` and `String` | `bn-jpuv9` | yes |
+| A record type is a name for its fields | a type of its own | `bn-215o2` | types |
+| Any record can be a `Date` | rules on types: `requires day ≤ daysIn(year, month)` | `bn-10svn` | types |
+| Lengths that may differ are compared while running, or refused | refused unless known to be equal | `bn-3ofmy` | types |
+| `assert` as a name | reserved | `bn-3756p` | yes |
+
+### Signatures
+
+| Today | New | Bone | Tool |
+|---|---|---|---|
+| `f(x) : Int → Int ← ...` | `f(x: Int) → Int ← ...` | `bn-3n4cj` | yes |
+| `sum xs`, `→ take 3` | `sum(xs)`, `→ take(3)` | `bn-3n4cj` | yes |
+| Nothing says what `Type a` must support | `where Num a, Ord a` | `bn-18awq` | types |
+| `effects` block, optional | `uses fs.read, stdout`; without it none | `bn-1zn8z` | types (`check --fix`) |
+| `spec` with `requires`, `ensures` below it | the same without `spec` | `bn-21wah` | yes |
+| `ensures result > 0` | `→ (answer: Int)` and `ensures answer > 0` | `bn-21wah` | yes, a name to improve by hand |
+
+### Records and cases
+
+| Today | New | Bone | Tool |
+|---|---|---|---|
+| `⟨a: 1 ∥ b: 2⟩` | `⟨a: 1, b: 2⟩` | `bn-s4qvz` | yes |
+| `⟨row ∥ a: 3⟩` | `⟨..row, a: 3⟩` | `bn-s4qvz` | yes |
+
+### Calls and names
+
+| Today | New | Bone | Tool |
+|---|---|---|---|
+| `map(f, xs)`, `fold(step, start, xs)` | `map(xs, f)`, `fold(xs, start, step)` | `bn-21b91` | yes for the library |
+| `x → f(a)` means `f(a, x)` | `f(x, a)` | `bn-21b91` | types: for functions of one's own `x → f(a, _)` |
+| `use std.text as text`, `text.splitOn(line, ",")` | `String.split(line, ",")`, no import | `bn-2ue95` | yes |
+| `seq.contains(x, xs)`, `mapInsert(k, v, m)`, `mapSome(f, x)` | `Array.contains(xs, x)`, `Dict.insert(m, k, v)`, `Option.map(x, f)` | `bn-2ue95` | yes |
+| `mapGet(k, m)` stops, `mapLookup(k, m)` | `m[k]` stops, `Dict.get(m, k)` gives an `Option` *(proposed)* | `bn-2ue95` | yes |
+| `mapFromEntries(pairs)` | `Dict.from(pairs)` *(proposed)* | `bn-2ue95` | yes |
+| `stats.mean(ints)` and the like | `stats.mean(map(ints, toF64))` | `bn-18awq` | types |
+| `fs.readText` stops, `fs.tryReadText` gives a `Result` | `fs.readText` gives a `Result`; `must(...)` stops | `bn-kqim4` | yes |
+| `io.tryPrint`, `io.printOrFail` | `io.print`, `must(io.print(...))` | `bn-kqim4` | yes |
+| `date.make(2026, 2, 28)` and `date.parseDate` give an `Option` | `Date.make(⟨year, month, day⟩)` and `Date.parse` give a `Result` | `bn-kqim4`, `bn-10svn` | types |
+| `cli.args()` gives a `Result` of native texts | an `Array String` *(proposed)*; the native ones under another name | `bn-kqim4` | hand |
+| `splitOn`, `joinWith`, `replaceAll` | `split`, `join`, `replace`; those with a limit get other names | `bn-2ue95` | yes, **before** the new meaning applies |
+
+Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
+
+## 4. The rest that breaks programs
+
+| Today | New | Bone | Tool |
+|---|---|---|---|
+| A stop ends with 1, like a returned `Err` | a stop ends with 101; `Err(cli.exit(2, "..."))` chooses | `bn-2ju4x` | hand |
+| Text that programs print: `Nothing()`, `⟨a: 1 ∥ b: 2⟩`, `entry returned Err("no such file")` | `Nothing`, `⟨a: 1, b: 2⟩`, `no such file` | `bn-2m4ee`, `bn-s4qvz`, `bn-2ju4x` | hand |
+| `loopDecreasing(step, n)` carries one number | `loopDecreasing(start, size, step)` | `bn-3d9rp` | yes |
+| `check` passes a loop that never shrinks | refused | `bn-3d9rp` | hand |
+| `check` passes a call that is certain to break a `requires` | refused *(proposed)* | `bn-39wcx` | hand |
+| An `Int` past 64 bits stops the program | any size; native builds follow, and stop with a clear error until then | `bn-23hbc`, `bn-1rkna` | - |
+| An imported name that is also built in is refused | the imported one counts, so that new built-in names break nothing | `bn-1nd9d` | - |
+
+Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step, 9223372036854775807, x)` becomes a
+`loopDecreasing` (`bn-3d9rp`).
+
+## 5. Later: only adds
+
+| New | Bone |
+|---|---|
+| `split(line, ",")` for `String.split(line, ",")`: the type of the first argument picks the function | `bn-1e8yb` |
+| Functions, operators, text and zero below a type: `Cents(a) + Cents(b) ← ...` | `bn-27e3r`, `bn-3s6gg` |
+| `where area(s) → F64`, `group Shape s`, `with area ← f` | `bn-1e8yb` |
+| `_` as a gap outside pipelines | `bn-1e8yb` |
+| `assert` in every function; `→ assert(test)` *(proposed)* | `bn-3756p` |
+| A print for debugging that is no effect | `bn-1zn8z` |
+| `→ Result Config _`, filled in by `check --fix` | `bn-jpuv9` |
+| `opaque` records | `bn-10svn` |
+| `?` on an `Option` | `bn-1u0pv` |
+| `shrinks n`: recursion on a number | `bn-1ws44` |
+| `⟨place, value⟩` for `⟨place: place, value: value⟩` | `bn-12i2j` |
+| Line breaks between parameters; blocks inside brackets; text blocks | `bn-2v524` |
+| `[..before, last]`; cases in parameters | `bn-3s6gg` |
+| `filterMap`, `descending`, `isEmpty`, `okIf`, `okOr` for a `Result` | `bn-1nd9d` |
+| `tryMap` | `bn-6qd67` |
+| Type and length parameters on every type; a rule on cases | `bn-1o23v`, `bn-10svn` |
+| `Option` and `Result` written in Tessera | `bn-11jdw` |
+| `U32`, `U64` | `bn-3jfeo` |
+| `task.attempt` around work that stands alone *(proposed)* | `bn-1q183` |
+| Proofs that loops end; hints about weak specs | `bn-3d9rp`, `bn-1wzmq` |
+
+Until `split(line, ",")` is found by type, programs write `String.split(line, ",")` and `Option.map(x, f)`. The names for arrays that
+need no import today, such as `map`, `filter`, `fold`, `length`, `sum` and `sort`, keep their short form from the start.
+
+## How it was tried
+
+Ten programs, 1,900 lines, written from this description alone by authors who had not seen the language and had no compiler:
+`~/.cache/tessera-ready/next` and `bn-gd5v2`. An independent review of the first six found no line that broke the page, 30 places where
+the page was silent, and one hole, which rules on types close. None of it has been compiled. Nobody has tried what came after the
+second round: contracts without `spec`, named results, patterns in operators and parameters, groups, `[..before, last]`, `filterMap`,
+`okOr` for a `Result`, plain records in a type's own functions, `Result Config _`, `debug`.

@@ -7,6 +7,9 @@ order. The three existing design tasks have their own rows. See the
 [implementation goals](#implementation-goals) for the work that turns
 these decisions into running programs.
 
+The [stable language](stable/WRITING.md) as decided in December 2026, not built yet, and
+[every change against today](stable/CHANGES.md). Where the notes below differ from it, it counts.
+
 ## Foundations
 
 | Design | Goal | Tasks |
