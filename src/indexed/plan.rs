@@ -173,7 +173,7 @@ impl Program {
             .and_then(|p| p.adaptive(xs).ok().map(|d| d.values))
         {
             Some(v) => Ok(v),
-            None => self.reference(xs),
+            None => self.by_rows(xs),
         }
     }
 }

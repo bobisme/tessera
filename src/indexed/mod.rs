@@ -19,6 +19,7 @@ pub(crate) mod plan;
 mod prefixes;
 pub use prefixes::{PairCost, PrefixLaw, PrefixSearch};
 mod proof;
+mod rows;
 mod safety;
 mod state;
 pub use incremental::Live;
@@ -78,30 +79,41 @@ impl Program {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many rows were added term by term.
+    static PAIR_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Reduction {
     fn direct(&self, xs: &[i64]) -> Result<i64, String> {
         let mut slots = vec![0i64; self.nodes.len()];
-        let mut sum = 0i64;
-        for (i, &x) in xs.iter().enumerate() {
-            let inner = if self.axes.len() == 2 {
-                xs
-            } else {
-                std::slice::from_ref(&x)
-            };
-            for (j, &y) in inner.iter().enumerate() {
-                for (id, &op) in self.nodes.iter().enumerate() {
-                    slots[id] = match op {
-                        Op::Read(axis) => Some([x, y][axis]),
-                        Op::Add(a, b) => slots[a].checked_add(slots[b]),
-                        Op::Sub(a, b) => slots[a].checked_sub(slots[b]),
-                        Op::Mul(a, b) => slots[a].checked_mul(slots[b]),
-                    }
-                    .ok_or_else(|| format!("integer overflow at %{id} (i={i}, j={j})"))?;
+        (0..xs.len()).try_fold(0i64, |sum, i| self.row(xs, i, sum, &mut slots))
+    }
+
+    /// Add the terms of one first index to `sum`, in order.
+    fn row(&self, xs: &[i64], i: usize, mut sum: i64, slots: &mut [i64]) -> Result<i64, String> {
+        #[cfg(test)]
+        PAIR_ROWS.set(PAIR_ROWS.get() + 1);
+        let x = xs[i];
+        let inner = if self.axes.len() == 2 {
+            xs
+        } else {
+            std::slice::from_ref(&x)
+        };
+        for (j, &y) in inner.iter().enumerate() {
+            for (id, &op) in self.nodes.iter().enumerate() {
+                slots[id] = match op {
+                    Op::Read(axis) => Some([x, y][axis]),
+                    Op::Add(a, b) => slots[a].checked_add(slots[b]),
+                    Op::Sub(a, b) => slots[a].checked_sub(slots[b]),
+                    Op::Mul(a, b) => slots[a].checked_mul(slots[b]),
                 }
-                sum = sum
-                    .checked_add(*slots.last().unwrap())
-                    .ok_or_else(|| format!("sum overflow at (i={i}, j={j})"))?;
+                .ok_or_else(|| format!("integer overflow at %{id} (i={i}, j={j})"))?;
             }
+            sum = sum
+                .checked_add(*slots.last().unwrap())
+                .ok_or_else(|| format!("sum overflow at (i={i}, j={j})"))?;
         }
         Ok(sum)
     }

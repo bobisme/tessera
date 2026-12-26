@@ -96,10 +96,15 @@ const PAIRS: &[&str] = &[
     "x[i] - x[i] + x[j]",
 ];
 
-/// The value of `∑i,j` over `x`, or the position of the failing operation and
-/// its indices; `None` if that takes more than `steps`.
-fn sum_over_pairs(body: &str, x: &[i64], steps: usize) -> Option<Result<i64, [usize; 3]>> {
-    let program = Program::parse(&format!("f(x) ← ∑i,j ({body})\n")).unwrap();
+/// The `cells` that the one kernel of `f(x) ← body` writes, or its failure;
+/// `None` if that takes more than `steps`.
+fn run_kernel(
+    body: &str,
+    x: &[i64],
+    count: usize,
+    steps: usize,
+) -> Option<Result<Vec<i64>, eval::EvalError>> {
+    let program = Program::parse(&format!("f(x) ← {body}\n")).unwrap();
     let entry = program.native_array(None).unwrap();
     assert_eq!(entry.storage.len(), 1);
     let (function, contract) = entry.storage.iter().next().unwrap();
@@ -120,26 +125,38 @@ fn sum_over_pairs(body: &str, x: &[i64], steps: usize) -> Option<Result<i64, [us
             memory.push(cells(x.to_vec()));
         } else {
             output = memory.len();
-            memory.push(cells(vec![0]));
+            memory.push(cells(vec![0; count]));
         }
     }
     let limits = eval::Limits {
         steps,
-        memory_cells: x.len() + 1,
+        memory_cells: x.len() + count,
     };
     let module = entry.verified().unwrap();
     let run = eval::execute(module, *function, &args, &mut memory, limits);
     match run.outcome {
-        Ok(_) => match memory[output].cells[0] {
-            Constant::I64(value) => Some(Ok(value)),
-            _ => panic!("an integer"),
-        },
-        Err(eval::EvalError::StepLimit) => None,
-        Err(eval::EvalError::FailedLanes { site, lanes, .. }) => {
-            Some(Err([site.0, lanes[0] as usize, lanes[1] as usize]))
+        Ok(_) => {
+            let value = |cell: &Constant| match cell {
+                Constant::I64(value) => *value,
+                _ => panic!("an integer"),
+            };
+            Some(Ok(memory[output].cells.iter().map(value).collect()))
         }
-        Err(error) => panic!("{body}: {error:?}"),
+        Err(eval::EvalError::StepLimit) => None,
+        Err(error) => Some(Err(error)),
     }
+}
+
+/// The value of `∑i,j` over `x`, or the position of the failing operation and
+/// its indices.
+fn sum_over_pairs(body: &str, x: &[i64], steps: usize) -> Option<Result<i64, [usize; 3]>> {
+    let run = run_kernel(&format!("∑i,j ({body})"), x, 1, steps)?;
+    Some(run.map(|cells| cells[0]).map_err(|error| match error {
+        eval::EvalError::FailedLanes { site, lanes } => {
+            [site.0, lanes[0] as usize, lanes[1] as usize]
+        }
+        error => panic!("{body}: {error:?}"),
+    }))
 }
 
 /// The same from the reference loops.
@@ -233,6 +250,78 @@ fn sums_over_pairs_take_linear_work() {
             }
             let found = sum_over_pairs(body, &x, 250 * n as usize + 2_000);
             assert_eq!(found, Some(expected), "{name}: {n}");
+        }
+    }
+}
+
+/// The sums of all windows, or `None` if a partial sum of one overflows.
+fn sums_of_windows(k: usize, x: &[i64]) -> Option<Vec<i64>> {
+    let sum = |window: &[i64]| window.iter().try_fold(0i64, |sum, &v| sum.checked_add(v));
+    x.windows(k).map(sum).collect()
+}
+
+#[test]
+fn window_sums_match_the_reference_at_the_limits() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    // How many windows there are.
+    const LENGTHS: [u64; 4] = [0, 1, 2, 5];
+    let mut seen = [0; 2];
+    let mut check = |k: usize, x: &[i64]| {
+        let expected = sums_of_windows(k, x);
+        seen[usize::from(expected.is_none())] += 1;
+        let count = (x.len() + 1).saturating_sub(k);
+        let found = run_kernel(&format!("x → windowSum {k}"), x, count, 100_000).unwrap();
+        match (found, expected) {
+            (Ok(found), Some(expected)) => assert_eq!(found, expected, "{k}: {x:?}"),
+            (Err(eval::EvalError::Failed { .. }), None) => {}
+            other => panic!("{k}: {x:?}: {other:?}"),
+        }
+    };
+    for k in 1..7 {
+        for at in 0..600 {
+            let bits = next() % 64;
+            let cell = |_| match next() % 16 {
+                0 => i64::MIN,
+                1 => i64::MAX,
+                _ => next() as i64 >> bits,
+            };
+            let x: Vec<i64> = (0..k as u64 - 1 + LENGTHS[at % 4]).map(cell).collect();
+            check(k, &x);
+        }
+        // Sizes just below, at and above the limit, in one cell or in all.
+        let part = i64::MAX / k as i64;
+        for d in [-1, 0, 1] {
+            for sign in [1, -1] {
+                check(k, &vec![part.saturating_add(d) * sign; k + 2]);
+                check(
+                    k,
+                    &[&[(i64::MAX - 1 + d.min(1)) * sign][..], &vec![0; k + 1]].concat(),
+                );
+            }
+        }
+    }
+    assert!(seen.iter().all(|&count| count > 300), "{seen:?}");
+}
+
+/// One large value costs nothing in the windows without it, and little in
+/// those with it (bn-1jhcv).
+#[test]
+fn window_sums_take_linear_work() {
+    for n in [500, 1000, 2000] {
+        let k = n / 4;
+        let mut x: Vec<i64> = (0..n as i64).map(|i| i * 7919 % 2001 - 1000).collect();
+        for large in [0, 1 << 60, i64::MIN + 2_000_000] {
+            x[n / 2] = large;
+            let expected = sums_of_windows(k, &x).unwrap();
+            let body = format!("x → windowSum {k}");
+            let found = run_kernel(&body, &x, n - k + 1, 120 * n + 2_000);
+            assert_eq!(found, Some(Ok(expected)), "{n}: {large}");
         }
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::VecDeque;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Stage {
     // Index in the multidimensional program's operation table.
@@ -94,7 +95,7 @@ impl Stage {
                 .zip(x)
                 .map(|(&b, &a)| b.checked_sub(a))
                 .collect(),
-            Window(k) => x.windows(k).map(sum).collect(),
+            Window(k) => window_sums(x, k),
             Row(k) => x.chunks_exact(k).map(sum).collect(),
             Scan => {
                 let mut s = 0i64;
@@ -107,6 +108,89 @@ impl Stage {
             }
         };
         answer.ok_or_else(|| format!("{} overflow (i64)", self.label()))
+    }
+}
+
+/// The sum of each window of `k` cells, or `None` if any partial sum of one,
+/// adding its cells in order, does not fit. Linear in the input.
+fn window_sums(x: &[i64], k: usize) -> Option<Vec<i64>> {
+    if x.len() < k {
+        return Some(vec![]);
+    }
+    let largest = x.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+    if u128::from(largest) * k as u128 <= i64::MAX as u128 {
+        // No partial sum can leave 64 bits, so one sum moves along.
+        let mut sum = x[..k].iter().sum::<i64>();
+        let mut sums = Vec::with_capacity(x.len() - k + 1);
+        sums.push(sum);
+        for (old, new) in x.iter().zip(&x[k..]) {
+            sum = sum - old + new;
+            sums.push(sum);
+        }
+        return Some(sums);
+    }
+    // A partial sum is the distance of two prefix sums. So keep the greatest
+    // and the least prefix inside the window: those that a later one beats
+    // are never needed again.
+    let mut greatest = VecDeque::new();
+    let mut least = VecDeque::new();
+    let (mut start, mut end) = (0i128, 0i128);
+    let mut sums = Vec::with_capacity(x.len() - k + 1);
+    for (at, &new) in x.iter().enumerate() {
+        end += i128::from(new);
+        while greatest
+            .pop_back_if(|&mut (_, prefix)| prefix <= end)
+            .is_some()
+        {}
+        while least
+            .pop_back_if(|&mut (_, prefix)| prefix >= end)
+            .is_some()
+        {}
+        greatest.push_back((at, end));
+        least.push_back((at, end));
+        let Some(first) = (at + 1).checked_sub(k) else {
+            continue;
+        };
+        while greatest.pop_front_if(|&mut (at, _)| at < first).is_some() {}
+        while least.pop_front_if(|&mut (at, _)| at < first).is_some() {}
+        i64::try_from(greatest[0].1 - start).ok()?;
+        i64::try_from(least[0].1 - start).ok()?;
+        sums.push(i64::try_from(end - start).ok()?);
+        start += i128::from(x[first]);
+    }
+    Some(sums)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_sums;
+
+    #[test]
+    fn windows_match_adding_every_cell() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut seen = [0; 2];
+        for _ in 0..20_000 {
+            let bits = next() % 64;
+            let x: Vec<i64> = (0..next() % 12)
+                .map(|_| match next() % 16 {
+                    0 => i64::MIN,
+                    1 => i64::MAX,
+                    _ => next() as i64 >> bits,
+                })
+                .collect();
+            let k = 1 + (next() % 13) as usize;
+            let sum = |window: &[i64]| window.iter().try_fold(0i64, |s, &v| s.checked_add(v));
+            let expected: Option<Vec<_>> = x.windows(k).map(sum).collect();
+            seen[usize::from(expected.is_none())] += 1;
+            assert_eq!(window_sums(&x, k), expected, "{k}: {x:?}");
+        }
+        assert!(seen.iter().all(|&count| count > 2000), "{seen:?}");
     }
 }
 

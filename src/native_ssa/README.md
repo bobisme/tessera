@@ -790,8 +790,9 @@ Integer vectors use the same kernel form for everything except `positive`,
 `sum`, `length`, `take` and integer arithmetic. Each kernel is at least as fast
 as stock Rust, up to a constant factor:
 
-- `windowSum` slides when `max|x| × width` fits `i64`. It otherwise replays
-  the reference loops, which find the first failure.
+- `windowSum` slides when `max|x| × width` fits `i64`. Otherwise it still slides
+  over each window whose own absolute values add up to an `i64`, and adds only
+  the others cell by cell, which finds the first failure.
 - `∑i,j` normally takes linear time, also when it fails, if the least and greatest
   value show that no operation of a term overflows. Power sums give the result
   if no partial sum can overflow, and otherwise the sum of each row. Only a row

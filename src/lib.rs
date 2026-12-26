@@ -322,7 +322,7 @@ impl Op {
                 Value::Vector(xs.iter().map(|x| x.signum()).collect())
             }
             (Self::Indexed(p), Value::Vector(xs)) => {
-                Value::Int(p.reference(xs).map_err(|e| self.arithmetic_failure(e))?[0])
+                Value::Int(p.run(xs).map_err(|e| self.arithmetic_failure(e))?[0])
             }
             (Self::Frequencies, Value::Vector(xs)) => {
                 let mut indices = HashMap::new();

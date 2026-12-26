@@ -49,6 +49,9 @@ pub(in super::super) enum Vector<'a> {
 /// Counts and row numbers share one ordering word, so each stays below this.
 const HALF: i64 = 1 << 32;
 
+/// The parts of the size of a window this wide cannot overflow.
+const MAX_SIZED_WIDTH: i64 = 1 << 30;
+
 impl Vector<'_> {
     /// The same operation, with its slots numbered anew.
     pub(super) fn renumber(self, number: impl Fn(usize) -> usize) -> Self {
@@ -435,8 +438,10 @@ impl LoopBuilder<'_, '_> {
         })
     }
 
-    /// Each window's cells are added in order. When no partial sum can
-    /// overflow, overlapping windows slide instead.
+    /// Each window's cells are added in order, which fails at the first partial
+    /// sum that overflows. When none can, overlapping windows slide instead: if
+    /// the largest cell shows it for all of them at once, and otherwise each
+    /// window for which the sizes of its own cells show it.
     fn window_sums(
         &mut self,
         x: ValueId,
@@ -449,19 +454,19 @@ impl LoopBuilder<'_, '_> {
         self.exact_len(output, count)?;
         let [zero, one] = [self.int(0)?, self.int(1)?];
         let [cells, stride] = [self.int(width)?, self.int(step)?];
-        let direct = |b: &mut Self| {
-            b.repeat(count, |b, i| {
-                let base = b.one(Op::WrapMul(i, stride))?;
-                let sum = b.total(cells, Type::I64, zero, |b, j, sum| {
-                    let at = b.one(Op::WrapAdd(base, j))?;
-                    let value = b.get(x, at)?;
-                    b.calc(Math::Add, sum, value, site)
-                })?;
-                b.put(output, i, sum)
+        let window = |b: &mut Self, i| {
+            let base = b.one(Op::WrapMul(i, stride))?;
+            b.total(cells, Type::I64, zero, |b, j, sum| {
+                let at = b.one(Op::WrapAdd(base, j))?;
+                let value = b.get(x, at)?;
+                b.calc(Math::Add, sum, value, site)
             })
         };
-        if step != 1 || width == 1 {
-            return direct(self);
+        if step != 1 || width == 1 || width > MAX_SIZED_WIDTH {
+            return self.repeat(count, |b, i| {
+                let sum = window(b, i)?;
+                b.put(output, i, sum)
+            });
         }
         let n = self.one(Op::Len(x))?;
         let start = [(Type::I64, zero); 2];
@@ -491,9 +496,81 @@ impl LoopBuilder<'_, '_> {
                     b.one(Op::WrapSub(sum, old))
                 })
             },
-            |b| direct(b).map(|()| zero),
+            |b| {
+                b.sized_windows(x, output, cells, count, window)
+                    .map(|()| zero)
+            },
         )
         .map(drop)
+    }
+
+    /// Slide the sum and the size of the window's cells, the sum of their
+    /// negated absolute values. If that fits, so does every partial sum, and
+    /// the sum is right although it wraps. The size is kept in two parts that
+    /// cannot overflow. `window` adds the cells of one window in order.
+    fn sized_windows(
+        &mut self,
+        x: ValueId,
+        output: ValueId,
+        cells: ValueId,
+        count: ValueId,
+        window: impl FnOnce(&mut Self, ValueId) -> Result<ValueId, Error>,
+    ) -> Result<(), Error> {
+        let [zero, one] = [self.int(0)?, self.int(1)?];
+        let nonempty = self.one(Op::Compare(Compare::Gt, count, zero))?;
+        let before = self.one(Op::WrapSub(cells, one))?;
+        let head = self.one(Op::Select(nonempty, before, zero))?;
+        let start = [(Type::I64, zero); 3];
+        // All cells but the last of the first window, then one more each time.
+        let state = self.folds(head, &start, |b, i, state| {
+            let value = b.get(x, i)?;
+            b.slide(state, value, Op::WrapAdd)
+        })?;
+        let start: Vec<_> = state.into_iter().map(|value| (Type::I64, value)).collect();
+        self.folds(count, &start, |b, i, state| {
+            let end = b.one(Op::WrapAdd(i, before))?;
+            let new = b.get(x, end)?;
+            let state = b.slide(state, new, Op::WrapAdd)?;
+            // The size is above -2^63 if its high part is above -2^31.
+            let (carry, _) = b.halves(state[2])?;
+            let high = b.one(Op::WrapAdd(state[1], carry))?;
+            let limit = b.int(-1 << 31)?;
+            let safe = b.one(Op::Compare(Compare::Gt, high, limit))?;
+            let sum = b.choose(safe, Type::I64, |_| Ok(state[0]), |b| window(b, i))?;
+            b.put(output, i, sum)?;
+            let old = b.get(x, i)?;
+            b.slide(&state, old, Op::WrapSub)
+        })
+        .map(drop)
+    }
+
+    /// Add a cell to a window's sum and to the two parts of its size, or take
+    /// it away.
+    fn slide(
+        &mut self,
+        state: &[ValueId],
+        cell: ValueId,
+        op: impl Fn(ValueId, ValueId) -> Op,
+    ) -> Result<Vec<ValueId>, Error> {
+        let zero = self.int(0)?;
+        // The negated size of every `i64` is one.
+        let negated = self.one(Op::WrapSub(zero, cell))?;
+        let positive = self.one(Op::Compare(Compare::Gt, cell, zero))?;
+        let size = self.one(Op::Select(positive, negated, cell))?;
+        let (high, low) = self.halves(size)?;
+        [cell, high, low]
+            .into_iter()
+            .zip(state)
+            .map(|(part, &sum)| self.one(op(sum, part)))
+            .collect()
+    }
+
+    /// `value` as `high * 2^32 + low`, both with its sign.
+    fn halves(&mut self, value: ValueId) -> Result<(ValueId, ValueId), Error> {
+        let half = self.int(HALF)?;
+        let high = self.calc(Math::Div, value, half, self.sites.bounds.unwrap())?;
+        let whole = self.one(Op::WrapMul(high, half))?;
+        Ok((high, self.one(Op::WrapSub(value, whole))?))
     }
 
     /// Sum the expression over every index tuple, failing where the reference
