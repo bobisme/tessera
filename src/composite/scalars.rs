@@ -4652,6 +4652,7 @@ impl ScalarOp {
                 | TextOp::Filter
                 | TextOp::EqualEach
                 | TextOp::SortBy
+                | TextOp::RegexSpans
                 | TextOp::Table(
                     tables::TableOp::MapGet
                     | tables::TableOp::MapInsert

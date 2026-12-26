@@ -4638,10 +4638,12 @@ main(line: String) → (String, Seq String) ←
 Write a pattern with a backslash as a raw string, `r"\d+"`, or write the
 backslash twice, `"\\d+"`. The syntax is that of Rust's
 [`regex`](https://docs.rs/regex/latest/regex/#syntax): there are no
-backreferences and no lookahead, so a search always takes time linear in the
-text. `\d`, `\w` and `\s` include characters of all scripts; `(?-u:\d)` keeps to
-ASCII. An invalid pattern fails when it is used. Native builds refuse
-`std.regex` for now.
+backreferences and no lookahead, so finding one match, as `matches` and `find`
+do, always takes time linear in the text. Finding every match can take
+quadratic time with a pattern such as `.*[^A-Z]|[A-Z]`, which looks ahead to the
+end of the text for each match. `\d`, `\w` and `\s` include characters of all
+scripts; `(?-u:\d)` keeps to ASCII. An invalid pattern fails when it is used,
+with the class `Precondition`. Native builds refuse `std.regex` for now.
 
 Whole-number arithmetic on `F64` is in `std.math`: `floor`, `ceiling`,
 `truncate` and `round` return an Int, and `round` sends ties to the even

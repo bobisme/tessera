@@ -1,6 +1,5 @@
-//! The search behind `std.regex`.
-use super::Scalar;
-use super::integer::Integer;
+//! The search behind `std.regex`. It depends only on the `regex` crate, so that
+//! native programs can compile the same file (bn-yz57o).
 use regex::Regex;
 use std::{cell::RefCell, collections::HashMap};
 
@@ -31,24 +30,22 @@ fn compiled(pattern: &str) -> Result<Regex, String> {
     })
 }
 
-/// The byte span of each match and of its groups. A limit of 0 finds all.
-pub(super) fn spans(pattern: &str, text: &str, limit: &Integer) -> Result<Scalar, String> {
+/// Start and end in bytes, or `None` for a group that took no part.
+pub(super) type Span = Option<[usize; 2]>;
+
+/// Calls `found` with the spans of each match: its own, then those of its
+/// groups. A limit of 0 finds all.
+pub(super) fn search(
+    pattern: &str,
+    text: &str,
+    limit: usize,
+    mut found: impl FnMut(&mut dyn ExactSizeIterator<Item = Span>),
+) -> Result<(), String> {
     let regex = compiled(pattern)?;
-    // A larger number is above any count, so it finds all as well.
-    let limit = match limit.word_or_error().map(usize::try_from) {
-        Ok(Ok(limit @ 1..)) => limit,
-        _ => usize::MAX,
-    };
-    let span = |found: Option<regex::Match>| {
-        Scalar::Option(found.map(|found| {
-            let ends = [found.start(), found.end()].map(|at| Scalar::int(at as i64));
-            Scalar::Tuple(ends.into()).into()
-        }))
-    };
-    let matches = regex.captures_iter(text).take(limit);
-    Ok(Scalar::Seq(
-        matches
-            .map(|found| Scalar::Seq(found.iter().map(span).collect()))
-            .collect(),
-    ))
+    let limit = if limit == 0 { usize::MAX } else { limit };
+    for one in regex.captures_iter(text).take(limit) {
+        let mut spans = one.iter().map(|it| it.map(|at| [at.start(), at.end()]));
+        found(&mut spans);
+    }
+    Ok(())
 }

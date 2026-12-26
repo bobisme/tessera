@@ -1,0 +1,25 @@
+use std.json (Json, List, Null, Text, defaults, encode)
+use std.regex (Match, find, findAll)
+use std.seq (concat)
+
+## The matches in some texts, and the first match in others, as JSON. A match is
+## a list: its text, its start, its end, and the text of each group or null.
+main(all: Seq (String, String), first: Seq (String, String)) → String ←
+  every ← map(((text, pattern)) ↦ List(map(shown, findAll(text, pattern))), all)
+  one ← map(((text, pattern)) ↦ firstOf(text, pattern), first)
+  limits ← defaults()
+  getOr(encode(List([List(every), List(one)]), limits), "too long")
+
+firstOf(text: String, pattern: String) → Json ←
+  match find(text, pattern)
+    Some(found) → shown(found)
+    None → Null()
+
+shown(found: Match) → Json ←
+  whole ← [Text(found.text), Text(f"{found.start}"), Text(f"{found.end}")]
+  List(concat([whole, map(group, found.groups)]))
+
+group(text: Option String) → Json ←
+  match text
+    Some(text) → Text(text)
+    None → Null()

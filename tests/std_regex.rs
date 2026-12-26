@@ -1,6 +1,9 @@
 //! Searching text with regular expressions.
 use std::{fs, path::Path, process::Command};
 
+#[path = "std_regex/cases.rs"]
+mod cases;
+
 fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .current_dir(dir)
@@ -12,6 +15,10 @@ fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
 }
 
 fn run(body: &str, input: &str) -> (bool, String) {
+    run_with(body, input, &[])
+}
+
+fn run_with(body: &str, input: &str, options: &[&str]) -> (bool, String) {
     let dir = tempfile::tempdir().unwrap();
     let source = format!(
         "use std.regex as r\n\nmain(s: String) → String ←\n  found ← {body}\n  f\"{{found}}\"\n"
@@ -19,7 +26,8 @@ fn run(body: &str, input: &str) -> (bool, String) {
     fs::write(dir.path().join("main.tes"), source).unwrap();
     let input = serde_json::to_string(&[input]).unwrap();
     fs::write(dir.path().join("input"), input).unwrap();
-    tessera(dir.path(), &["run", "main.tes", "input"])
+    let args = [&["run", "main.tes", "input"], options].concat();
+    tessera(dir.path(), &args)
 }
 
 #[test]
@@ -75,6 +83,48 @@ fn refuses_an_invalid_pattern() {
         text.contains("invalid regular expression \"a(b\": unclosed group"),
         "{text}"
     );
+    let (_, record) = run_with(r#"r.matches(s, "a(b")"#, "ab", &["--json"]);
+    assert!(record.contains(r#""class":"precondition""#), "{record}");
+}
+
+#[test]
+fn compiles_the_most_deeply_nested_pattern() {
+    // Of 7,201 ways to nest, this one needs the most stack.
+    let pattern = format!("{}é{}", "(?:x|".repeat(62), "y)?".repeat(62));
+    let text = format!("é{}", "y".repeat(62));
+    let found = run(&format!("r.matches(s, \"^{pattern}$\")"), &text);
+    assert_eq!(found, (true, "⟨result: \"true\"⟩".into()));
+    let (ok, text) = run(&format!("r.matches(s, \"((({pattern})))\")"), "é");
+    assert!(!ok, "{text}");
+    let limit = "exceed the maximum number of nested parentheses/brackets (250)";
+    assert!(text.contains(limit), "{text}");
+}
+
+#[test]
+fn agrees_with_the_cases_of_the_crate() {
+    let cases = cases::read();
+    // Another number means that the cases are read in another way.
+    let counts = [cases.all.len(), cases.first.len(), cases.refused.len()];
+    assert_eq!(counts, [477, 363, 5]);
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("input"), cases.input()).unwrap();
+    let program = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/regex-1.13.2/matches.tes"
+    );
+    let (ok, shown) = tessera(dir.path(), &["run", program, "input"]);
+    assert!(ok, "{shown}");
+    let shown = shown.strip_prefix("⟨result: \"").unwrap();
+    cases.check(&cases::unescaped(shown.strip_suffix("\"⟩").unwrap()));
+    for pattern in cases.refused {
+        let body = format!("r.matches(s, {})", serde_json::json!(pattern));
+        let (ok, text) = run(&body, "a");
+        assert!(!ok, "{pattern}: {text}");
+        assert!(
+            text.contains("invalid regular expression"),
+            "{pattern}: {text}"
+        );
+    }
 }
 
 #[test]

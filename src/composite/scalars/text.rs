@@ -1,5 +1,6 @@
 use super::bytes::ByteOp;
 use super::collections;
+use super::integer::Integer;
 use super::json::JsonOp;
 use super::random::RandomOp;
 use super::runtime::{Binary, Kind, Scalar};
@@ -458,7 +459,7 @@ impl TextOp {
                 let (Some(Int(limit)), Some(String(pattern))) = (extra.next(), extra.next()) else {
                     unreachable!("checked regular expression");
                 };
-                super::regex::spans(&pattern, s, &limit)?
+                regex_spans(&pattern, s, &limit)?
             }
             (Self::RealFromDecimal, String(s)) => value_ops::real_from_decimal(s),
             (Self::Reduce(op), _) => value_ops::reduce(op, value, kind)?,
@@ -690,4 +691,24 @@ fn real_call(name: &str, first: f64, second: f64) -> Result<f64, String> {
     } else {
         Err(format!("{shown} is not a finite number"))
     }
+}
+
+/// The byte spans of each match and of its groups. A limit of 0 finds all.
+fn regex_spans(pattern: &str, text: &str, limit: &Integer) -> Result<Scalar, String> {
+    // A number that does not fit is above any count, so it finds all as well.
+    let limit = match limit.word_or_error().map(usize::try_from) {
+        Ok(Ok(limit)) => limit,
+        _ => 0,
+    };
+    let mut rows = vec![];
+    super::regex::search(pattern, text, limit, |spans| {
+        let spans = spans.map(|span| {
+            Scalar::Option(span.map(|ends| {
+                let ends = ends.map(|at| Scalar::int(at as i64));
+                Scalar::Tuple(ends.into()).into()
+            }))
+        });
+        rows.push(Scalar::Seq(spans.collect()));
+    })?;
+    Ok(Scalar::Seq(rows.into()))
 }
