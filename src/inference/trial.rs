@@ -1,3 +1,8 @@
+// structured conflict at src/inference/trial.rs
+// base blob: fb4a70de4aadb396b7072a89f0e98300cc30ee71
+// side epoch blob: fc3a79a48ed92d2d363e9c5ed89c47e5d505a110
+// side large-ints blob: fb9113915411841a011f037467c9ed8d35f6e9b7
+
 use super::*;
 use crate::Value;
 
@@ -183,6 +188,7 @@ fn generated_graphs() {
     let (mut promises, mut requirements, mut replayed) = (0, 0, 0);
     let mut refused = 0;
     for program in &programs {
+<<<<<<< epoch (current)
         let graph = match crate::parse(program) {
             Ok(graph) => graph,
             Err(error) => {
@@ -194,6 +200,18 @@ fn generated_graphs() {
                 continue;
             }
         };
+||||||| base
+        let graph = crate::parse(program).unwrap();
+=======
+        let graph = match crate::parse(program) {
+            Ok(graph) => graph,
+            Err(error) => {
+                assert!(error.contains("write map(toF64, ") || error.contains("write toF64("), "{program}: {error}");
+                refused += 1;
+                continue;
+            }
+        };
+>>>>>>> large-ints (workspace changes)
         let safety = graph.analyze().safety;
         safe += usize::from(safety == Safety::Safe);
         impossible += usize::from(safety == Safety::Impossible);

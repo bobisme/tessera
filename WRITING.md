@@ -1,3 +1,8 @@
+# structured conflict at WRITING.md
+# base blob: 2784e61eef85a613cc8aade7b238a0dc5df8273c
+# side epoch blob: e8ca6d8ecd2f44c5e03158251c023e0a827b551e
+# side large-ints blob: 253c19a86fc817440de2a18212cd3267738a9e48
+
 # Writing a Tessera program
 
 This page is enough for an ordinary program. Search [GUIDE.md](GUIDE.md) and [TYPES.md](TYPES.md) only for
@@ -262,7 +267,13 @@ setFromItems(items: Seq k) → Set k
 setInsert(key: k, items: Set k) → Set k
 ```
 
+<<<<<<< epoch (current)
 `length`, `slice` and `xs[i]` take a `Seq` or a `String`. `/` gives an `F64`. Write `toF64(n) × 0.5`.
+||||||| base
+`length` and `slice` work on a `Seq` and a `String`, as does `xs[i]`. `/` gives an `F64`.
+=======
+`length` and `slice` work on a `Seq` and a `String`, as does `xs[i]`. `/` gives an `F64`. Write `toF64(n) × 0.5`, not `n × 0.5`.
+>>>>>>> large-ints (workspace changes)
 
 `use std.text as text`:
 
@@ -284,8 +295,7 @@ lower(text: String) → String  # also upper
 parseInt(text: String) → Result Int NumberError  # parseInt("+07") ⇒ Ok(7)
 parseF64(text: String) → Result F64 NumberError  # parseF64("2.5") ⇒ Ok(2.5)
 formatFixed(value: F64, places: Int) → String  # formatFixed(2.0, 2) ⇒ "2.00"
-padStart(text: String, width: Int, fill: Rune) → String  # padStart("7", 3, '0') ⇒ "007"
-padEnd(text: String, width: Int, fill: Rune) → String
+padStart(text: String, width: Int, fill: Rune) → String  # padStart("7", 3, '0') ⇒ "007"; also padEnd
 isDigit(rune: Rune) → Bool  # also isLetter, isUpper, isLower, isSpace
 codePoint(rune: Rune) → Int  # codePoint('a') ⇒ 97
 fromRunes(runes: Seq Rune) → String

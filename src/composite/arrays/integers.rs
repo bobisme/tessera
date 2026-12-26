@@ -1,7 +1,7 @@
 // structured conflict at src/composite/arrays/integers.rs
 // base blob: 7036fda72cad325efa1184b9eb607fb871d7b6f7
 // side epoch blob: 317c169da2f35977e4197a3c06c4c3d99251ddbd
-// side large-ints blob: e5d534245129e88188bd116da3a4cc05968de6e4
+// side large-ints blob: c9112026dfa1f66ff850fc0211879476b05c1790
 
 //! Int arithmetic inside an F64 or F32 array program.
 //!
@@ -113,6 +113,19 @@ impl Ints {
             *op = ArrayOp::Literal(if minus { -0.0 } else { int.samples[0].1 });
         }
         self.slots.push(int);
+    }
+
+    /// Note an Int that meets a float, and could be rounded there.
+    fn convert_exactly(&mut self, int: Option<Int>, line: usize) {
+        let Some(int) = int.filter(|int| !self.single && !int.exact()) else {
+            return;
+        };
+        self.rounded.push(if int.constant {
+            let value = int.range.0;
+            format!("line {line}: no F64 is exactly {value}; write toF64({value}) for the nearest one")
+        } else {
+            format!("line {line}: an F64 cannot hold every whole number above 2^53, and this Int can be larger; write toF64(…) around it")
+        });
     }
 
     /// Note an Int that meets a float, and could be rounded there.
@@ -315,6 +328,7 @@ mod tests {
             match Program::parse_routed(&source, Evaluator::Array) {
                 Err(refusal) => {
                     let failure = run(1).unwrap_err();
+<<<<<<< epoch (current)
                     if refusal.to_string() == "line 2: integer overflow" {
                         // Scalars can refuse the conversion of the result first.
                         let why = ["integer overflow", "toF64("];
@@ -331,6 +345,21 @@ mod tests {
                         assert!(failure.contains("write toF64("), "{body}: {failure}");
                         rounded += 1;
                     }
+||||||| base
+                    assert!(failure.contains("integer overflow"), "{body}: {failure}");
+                    overflows += 1;
+=======
+                    if refusal.to_string() == "line 2: integer overflow" {
+                        // Scalars can refuse the conversion of the result first.
+                        let why = ["integer overflow", "toF64("];
+                        assert!(why.iter().any(|why| failure.contains(why)), "{body}: {failure}");
+                        overflows += 1;
+                    } else {
+                        assert!(refusal.to_string().contains("write toF64("), "{body}: {refusal}");
+                        assert!(failure.contains("write toF64("), "{body}: {failure}");
+                        rounded += 1;
+                    }
+>>>>>>> large-ints (workspace changes)
                 }
                 // Its floats would be wrong, so scalars take it.
                 Ok(plan) if plan.arrays.as_ref().unwrap().inexact => inexact += 1,

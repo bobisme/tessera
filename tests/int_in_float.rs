@@ -1,3 +1,8 @@
+// structured conflict at tests/int_in_float.rs
+// base blob: 7dc85b24e5bb153c91ccb22be5efd46c0af9ad8f
+// side epoch blob: bb5c772c30b40e5d44afbe048381468a48b4d23a
+// side large-ints blob: 029b70e253c5065442b463a5e8b18c9ce225e608
+
 //! Int arithmetic in F64 and F32 array programs is exact and checked, and is
 //! converted once (bn-5v1vl): `run`, stock Rust, Cranelift and LLVM.
 #![cfg(all(
@@ -79,6 +84,7 @@ fn constants_are_exact() {
 #[test]
 fn a_quotient_of_constants_is_rounded_once() {
     let packaged = Packaged::new();
+<<<<<<< epoch (current)
     let quotient = "9007199254740993 ÷ 3";
     for (name, body) in [
         ("quotient", format!("x * ({quotient})")),
@@ -107,11 +113,110 @@ fn an_int_that_could_be_rounded_is_refused() {
             "abs(x) + 9007199254740993",
             "write toF64(9007199254740993)",
         ),
+||||||| base
+    let length = "x * (length(x) * 9007199254740993 - 18014398509481985)";
+    let large = length.replace(" - 18014398509481985", "");
+    let operations = "main(ns, xs, n, x) : Seq Int × Seq F64 × Int × F64 → (Seq F64, Seq F64, Seq F64, Seq F64) ←
+  (ns - x, x * ns, xs + n, n ÷ xs)
+";
+    let pairs =
+        "main(a, b, c, xs) : Seq Int × Seq Int × Vec Int _ × Seq F64 → (Seq F64, Seq F64, F64) ←
+  (a ÷ b, xs - a, sum(c * 0.5))
+";
+    let loops = "use std.stats as stats
+use std.io (printOrFail as print)
+main(all) : Seq (Seq Int) → Seq F64 ←
+  _ ← print(\"first\")
+  map(xs ↦ stats.stddev(xs) + sum(xs - 0.5), all)
+";
+    let cases = [
         (
+            "length",
+            vector("F64", length),
+            vec!["[[1.5,2]]".into(), "[[0,1,2]]".into()],
+            1,
+        ),
+        (
+            "large",
+            vector("F64", &large),
+            vec!["[[]]".into(), "[[1.5,2]]".into()],
+            1,
+        ),
+        (
+            "overflow",
+            vector(
+                "F64",
+                &large.replace("9007199254740993", "9223372036854775807"),
+            ),
+            vec!["[[]]".into(), "[[1]]".into(), "[[1,2]]".into()],
+            1,
+        ),
+        (
+            "operations",
+            operations.into(),
+            vec![
+                "[[9007199254740992,-9007199254740992],[1.5,2],9007199254740992,0.5]".into(),
+                format!("[[1,{BIG},-{BIG}],[1.5,2],{BIG},0.5]"),
+                format!("[[],[],{BIG},0.5]"),
+                format!("[[{BIG}],[0.0],1,0.5]"),
+                format!("[[{BIG}],[1e308],{BIG},1e308]"),
+                "[[1],[2],3,0.0]".into(),
+            ],
+            4,
+        ),
+        (
+            "pairs",
+            pairs.into(),
+            vec![
+                "[[1,2],[4,5],[7],[0.5,1]]".into(),
+                format!("[[{BIG},1],[1,-{BIG}],[2,{BIG}],[1,2]]"),
+                format!("[[1,{BIG}],[-{BIG},{BIG}],[],[1,2]]"),
+                format!("[[{BIG}],[0],[1],[1]]"),
+                "[[1,2],[1],[1],[1,2]]".into(),
+                "[[9223372036854775807],[-9223372036854775808],[1],[1]]".into(),
+            ],
+            3,
+        ),
+=======
+    let quotient = "9007199254740993 ÷ 3";
+    for (name, body) in [
+        ("quotient", format!("x * ({quotient})")),
+        ("array-quotient", format!("abs(x) * ({quotient})")),
+    ] {
+        let program = packaged.program(name, &vector("F64", &body));
+        let found = packaged.compare(&program, &[("", "[[1,2]]")]);
+        let expected = "⟨result: [3002399751580331, 6004799503160662]⟩";
+        assert_eq!(text(&found[0].stdout).trim(), expected, "{name}");
+    }
+}
+
+/// Every command refuses an Int that an F64 may not hold.
+#[test]
+fn an_int_that_could_be_rounded_is_refused() {
+    let packaged = Packaged::new();
+    for (name, body, message) in [
+>>>>>>> large-ints (workspace changes)
+        (
+<<<<<<< epoch (current)
             "array-only-length",
             "abs(x) + length(x) * 1000000",
             "write toF64(…)",
+||||||| base
+            "loops",
+            loops.into(),
+            vec![
+                "[[[1,2,5],[3]]]".into(),
+                format!("[[[1,2],[{BIG},{BIG}],[-{BIG}]]]"),
+                "[[[1],[]]]".into(),
+            ],
+            9,
+=======
+            "literal",
+            "x * 9007199254740993",
+            "no F64 is exactly 9007199254740993; write toF64(9007199254740993) for the nearest one",
+>>>>>>> large-ints (workspace changes)
         ),
+<<<<<<< epoch (current)
     ] {
         let program = packaged.program(name, &vector("F64", body));
         let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
@@ -128,6 +233,50 @@ fn an_int_that_could_be_rounded_is_refused() {
             );
         }
     }
+||||||| base
+    ];
+    each(&cases, |(name, source, inputs, most)| {
+        let effects = *name == "loops";
+        let program = Program {
+            effects,
+            // Stock names no file in a warning, and another line.
+            stock: false,
+            ..packaged.program(name, source)
+        };
+        let inputs: Vec<_> = inputs
+            .iter()
+            .map(|input: &String| ("", input.as_str()))
+            .collect();
+        let warnings = |output: &Output| text(&output.stderr).matches("may lose precision").count();
+        let found: Vec<_> = packaged
+            .compare(&program, &inputs)
+            .iter()
+            .map(warnings)
+            .collect();
+        assert_eq!(found[0], 0, "{name}: {found:?}");
+        assert!(
+            found.iter().any(|&count| 0 < count && count <= *most),
+            "{name}: {found:?}"
+        );
+    });
+=======
+        ("length", "x * (length(x) * 1000000)", "write toF64(…)"),
+        ("array-only", "abs(x) + 9007199254740993", "write toF64(9007199254740993)"),
+        ("array-only-length", "abs(x) + length(x) * 1000000", "write toF64(…)"),
+    ] {
+        let program = packaged.program(name, &vector("F64", body));
+        let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        let ran = call(run.arg("run").arg(&program.source).arg("-"), "[[1.5,2]]");
+        for output in [ran]
+            .into_iter()
+            .chain(["rust", "cranelift"].map(|backend| packaged.build(&program, backend).0))
+        {
+            assert!(!output.status.success(), "{output:?}");
+            let error = text(&output.stderr);
+            assert!(error.contains("line 1: ") && error.contains(message), "{name}: {error}");
+        }
+    }
+>>>>>>> large-ints (workspace changes)
 }
 
 /// No evaluator can run these, so every command refuses them.

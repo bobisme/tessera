@@ -1,7 +1,7 @@
 // structured conflict at src/composite/scalars/exact.rs
 // base blob: 09475c471559a6cd27366da075ac5d458cadb48a
 // side epoch blob: 2e3d7472fa5bf069fe6c2ff0df963efc9f4cca17
-// side large-ints blob: 2c879934b400208007da5b20fd4fd09ddee468e2
+// side large-ints blob: 66d14480fd2d6ca1fa0d68be5ea8e80f05edd408
 
 //! Which Ints convert to F64 without rounding, whatever the input is.
 //!
@@ -415,7 +415,7 @@ fn refusal(
     };
     let fix = match kind {
         Kind::Dense(_, shape) if shape.len() == 2 => {
-            format!("stack(map(row ↦ map(toF64, row), {value}))")
+            format!("stack(map(i ↦ map(toF64, {value}[i]), 0..<length({value})))")
         }
         Kind::Dense(_, shape) if shape.len() > 2 => "toF64 around each number".into(),
         Kind::Dense(..) | Kind::Seq(_) => stacked(format!("map(toF64, {value})")),
