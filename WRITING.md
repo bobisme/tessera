@@ -100,15 +100,16 @@ With several parameters, `input` is the list of arguments. An `output` that is n
 
 To check a tool:
 
-1. Run the examples you were given. Add short cases for rules that meet, with outputs worked out
-   from the request, not from the program.
-2. Write 3 to 6 properties over `input: String`, as above. `--examples` runs them on 1,000 variations
-   of the examples and shows the shortest input that fails. Good ones: amounts add up; a change of the
-   input that must change nothing, or one known thing; one part computed again in a simple way.
+1. Run the examples. Add short cases for rules that meet; work out their outputs from the request.
+2. Write 3 to 6 properties over `input: String`. `--examples` tries 1,000 variations of
+   the examples and shows the shortest that fails. Good ones: amounts add up; a change of the input that
+   must change nothing, or one known thing; one part computed again in a simple way.
 3. If the variations rarely reach a rule, let a property add lines to `input` that do.
    `requires CONDITION` as its first line skips inputs; an `if` cannot hold an `assert`.
 4. When a property fails, decide from the request whether it or the program is wrong.
-5. Run one large input.
+5. Run one large input. Reread the request, sentence by sentence, against the program.
+6. Then you are done. Do not write the tool again in another language to compare: in 61 programs that
+   found two mistakes, and a misread rule is in both.
 
 ```tessera
 use std.test (expectFailure)
@@ -122,8 +123,8 @@ test "it needs two items"
   expectFailure(Bounds, second, () ↦ second([4]))
 ```
 
-Other failure classes: `Arithmetic`, `Precondition`. To compare with an older `old.tes` beside this file,
-mark its `main` as `pub` and write `use old (main as before)`.
+Other failure classes: `Arithmetic`, `Precondition`. To compare with an older `old.tes`:
+`pub main` there, `use old (main as before)` here.
 
 ## Definitions and expressions
 
@@ -371,10 +372,9 @@ Here `;` stands for a new line.
 | `f(n: Int) → Int ← if n = 0 then 0 else f(n - 1)` | `without a smaller argument` | `f(n: Int) → Int ← fold((s, i) ↦ s + i, 0, 0..<n)` |
 | `f(s: String) → String ← s[0]` | `inferred result: Rune` | `f(s: String) → String ← slice(0, 1, s)` |
 
-`needs a common arm type`: the branches of an `if` or `match` differ in type. A lambda inside brackets must fit on
-one line; bind a longer one to a name. `shadows an edition 1 prelude name` only warns. A parameter
-called `text` hides a module `text`: `unexpected '('`. A `##` line documents the definition below it; use
-`#` for other comments.
+A lambda inside brackets must fit on one line; bind a longer one to a name. A parameter called `text`
+hides a module `text`: `unexpected '('`. A `##` line documents the definition below it; use `#` for
+other comments.
 
 ## What does not exist
 

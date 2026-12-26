@@ -40,6 +40,14 @@ Either way, build the general form. Third-party packages must be able to use it
 the same way the standard library does. Do not add Rust, an intrinsic or a
 compiler rewrite that serves one application.
 
+## Fewer tokens are not a goal
+
+Agents know some languages from their training, and those will always take fewer tokens to write (Bob, 2026-12-26). Do not
+propose or reject a feature because of tokens, and do not start studies to bring them down. Ask instead whether agents get it
+right, and whether it helps with what other languages do not offer: programs that can only do what they are allowed to, that
+stop instead of giving a wrong result, and that are small and fast. Four studies tried to make authors cheaper through
+better checks or guidance, and none did (`bn-37ntn`).
+
 ## An intrinsic needs a reason
 
 Write library code in Tessera unless the operation:

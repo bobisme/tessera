@@ -88,6 +88,11 @@ line 4: unknown place desert
 `tessera run p.tes --text < in.txt` gives the input text to `main` and prints exactly the text it returns; it adds no newline.
 `tessera build p.tes -o report` makes a command of it.
 
+To check a program, run the examples you were given, add short cases with outputs worked out from the request, write three to
+six properties and run one large input. Read the request once more, sentence by sentence, against the program. Then you are done.
+Do not write it again in another language to compare: in 61 programs that found two mistakes, and a misread rule is in both
+versions. Tests and properties stay in the file, for whoever changes it next.
+
 ## The two rules behind every call
 
 **1. The thing a function works on is its first argument.** A pipeline passes its value there.
