@@ -1500,7 +1500,12 @@ impl Runtime {
             tasks.scope(id).cancel(&path, ticket)
         })
         .map_err(self.fault(site))?;
-        self.with(|tasks| tasks.receiver_exit(ticket));
+        self.with(|tasks| {
+            // A task that still has something to release can use its receivers.
+            if !tasks.scope(id).unwinding(ticket.1) {
+                tasks.receiver_exit(ticket);
+            }
+        });
         let failures = self.drain(id);
         self.with(|tasks| tasks.wake(id));
         combined(failures).map_or(Ok(()), |failure| Err(Stop::Failed(failure)))

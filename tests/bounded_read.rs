@@ -62,8 +62,10 @@ fn filesystem_limits_and_utf8_are_identical_in_virtual_and_directory_providers()
         .with_file("good", &text)
         .with_file_bytes("truncated", truncated)
         .with_file_bytes("bad", b"a\xff")
+        .with_file_bytes("early", b"\xffabcdef")
+        .with_file_bytes("later", b"abc\xffdef")
         .with_file("empty", "");
-    for name in ["good", "truncated", "bad", "empty"] {
+    for name in ["good", "truncated", "bad", "early", "later", "empty"] {
         std::fs::write(
             fixture.path().join(name),
             virtual_files.file_bytes(name).unwrap(),
@@ -86,7 +88,9 @@ fn filesystem_limits_and_utf8_are_identical_in_virtual_and_directory_providers()
         .read("good")
         .read("truncated")
         .read("empty")
-        .read("bad");
+        .read("bad")
+        .read("early")
+        .read("later");
     for provider in providers {
         let mut bindings = EffectBindings::new(provider, &grants, &grants, &grants);
         let mut run = |path: &str, limit: i64| {
@@ -103,6 +107,15 @@ fn filesystem_limits_and_utf8_are_identical_in_virtual_and_directory_providers()
         assert_eq!(
             run("bad", 3),
             "⟨bytes: Ok([97, 255]), text: Err(InvalidUtf8(byteOffset: 1))⟩"
+        );
+        // What is wrong within the limit is reported before the limit.
+        assert_eq!(
+            run("early", 3),
+            "⟨bytes: Err(LimitExceeded), text: Err(InvalidUtf8(byteOffset: 0))⟩"
+        );
+        assert_eq!(
+            run("later", 3),
+            "⟨bytes: Err(LimitExceeded), text: Err(LimitExceeded)⟩"
         );
         assert_eq!(
             run("good", text.len() as i64 - 1),

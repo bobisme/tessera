@@ -500,6 +500,40 @@ main(n) : Int → Int ← fold((s, i) ↦ s + task.scope(once(i)), 0, seq.range(
     }
 }
 
+/// A cancelled task has not ended while it releases something. Its channel stays
+/// open, and its release receives what was sent (bn-15151).
+#[test]
+fn a_release_receives_after_the_task_was_cancelled() {
+    let receives = r#"
+free(receiver, outcome) ←
+  _ ← print(f"release {said(outcome)} {task.receive(receiver)}")
+  _ ← rest(3)
+  print(f"release {task.receive(receiver)}")
+body(receiver) ←
+  _ ← print(f"body {task.receive(receiver)}")
+  rest(90)
+kid(receiver, unit) ← task.bracket(receiver, body, free)
+runs(unit) ←
+  link ← task.channel(2, 0)
+  child ← task.spawn(kid(link.receiver), RIGHTS)
+  _ ← print(f"sent {task.send(link.sender, 1)}")
+  _ ← rest(20)
+  _ ← print(f"sent {task.send(link.sender, 2)}")
+  STOP
+  print(f"sent {task.send(link.sender, 3)}")
+main() : () → Unit ← task.scope(runs)
+"#;
+    let cancel = receives.replace("STOP", "_ ← task.cancel(child)");
+    let late = receives.replace(
+        "STOP",
+        "_ ← task.joinUntil(child, clock.after(clock.monotonicNow(), clock.nanoseconds(5)))",
+    );
+    compare(&[
+        ("cancelled-in-a-bracket", &cancel, &[""]),
+        ("late-in-a-bracket", &late, &[""]),
+    ]);
+}
+
 /// Refuses one allocation, counted from the line "armed".
 const REFUSE: &str = include_str!("support/refuse.c");
 
