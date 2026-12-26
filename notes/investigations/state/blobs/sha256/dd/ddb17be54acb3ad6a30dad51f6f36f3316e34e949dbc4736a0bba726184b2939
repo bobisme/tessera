@@ -1,0 +1,312 @@
+# Results of the runtime review for bn-5smc, on 326d348a0. Assembled from the logs by the reviewer.
+
+## Planted faults in the SSA verifier (30). "own tests" = native_ssa::{storage,verify,tests,rows}; "oracle" = random SSA of the review
+write-ignores-views: own tests notice 1 ['native_ssa::storage::tests::distinct_read_views_may_share_a_root_but_cannot_alias_staging']; oracle notices
+join-keeps-lost-handle: own tests notice 1 ['native_ssa::storage::tests::a_constant_meets_a_view_and_lives_as_long_as_its_owner']; oracle notices
+constant-stays-constant: own tests SURVIVED 0 []; oracle notices
+stable-stays-stable: own tests SURVIVED 0 []; oracle notices
+length-survives-join: own tests SURVIVED 0 []; oracle notices
+bounds-survive-join: own tests SURVIVED 0 []; oracle sees nothing
+le-proves-strict: own tests SURVIVED 0 []; oracle sees nothing
+guard-wrong-arm: own tests notice 22 ['composite::arrays::native_ssa::tests::cross_entropy_reports_the_first_failing_row', 'composite::arrays::native_
+redefine-keeps-bounds: own tests SURVIVED 0 []; oracle sees nothing
+no-alias-check: own tests notice 1 ['native_ssa::storage::tests::constant_bounds_and_read_write_alias_rules']; oracle notices
+trycall-failure-forgets-leak: own tests notice 2 ['native_ssa::storage::cleanup::tests::every_rule_for_the_cleanup_of_a_call_is_enforced', 'native_ssa
+trycall-keeps-taken-on-failure: own tests notice 3 ['native_ssa::storage::cleanup::tests::a_failed_call_releases_what_its_caller_still_owns', 'native_
+only-fails-no-leak-check: own tests notice 1 ['native_ssa::storage::tests::failure_exit_must_release_and_views_die_with_the_root']; oracle notices
+return-no-leak-check: own tests notice 1 ['composite::scalars::native_ssa::rows::tests::verifier_rejects_borrowed_leaked_and_doubly_released_rows']; o
+return-view-of-anything: own tests notice 1 ['native_ssa::storage::tests::a_body_shows_which_argument_its_result_views']; oracle notices
+return-part-as-owner: own tests SURVIVED 0 []; oracle notices
+return-twice: own tests notice 3 ['composite::scalars::native_ssa::rows::tests::verifier_rejects_borrowed_leaked_and_doubly_released_rows', 'native_ss
+edge-moves-twice: own tests notice 1 ['native_ssa::storage::tests::loop_carried_owners_swap_and_scratch_cannot_cross_feedback']; oracle sees nothing
+edge-view-beside-owner: own tests SURVIVED 0 []; oracle sees nothing
+span-views-follow-any-owner: own tests SURVIVED 0 []; oracle sees nothing
+select-ambiguous: own tests SURVIVED 0 []; oracle notices
+select-writable: own tests SURVIVED 0 []; oracle sees nothing
+redefine-loses-owner: own tests notice 1 ['composite::scalars::native_ssa::rows::tests::verifier_rejects_borrowed_leaked_and_doubly_released_rows']; o
+view-of-constant-roots: own tests notice 1 ['native_ssa::storage::tests::a_constant_meets_a_view_and_lives_as_long_as_its_owner']; oracle notices
+release-class-unchecked: own tests SURVIVED 0 []; oracle notices
+cleanup-may-loop: own tests notice 1 ['native_ssa::storage::cleanup::tests::every_rule_for_shared_cleanup_is_enforced']; oracle sees nothing
+cleanup-entered-by-success: own tests SURVIVED 0 []; oracle sees nothing
+take-back-unchecked: own tests SURVIVED 0 []; oracle sees nothing
+resource-admitted: own tests notice 1 ['native_ssa::storage::tests::a_file_or_task_cannot_cross_the_call_of_a_shared_body']; oracle sees nothing
+scope-end-order: own tests notice 2 ['native_ssa::storage::cleanup::tests::a_failed_call_releases_what_its_caller_still_owns', 'native_ssa::storage::t
+
+## Planted faults in the task and row runtime (24, and "none" as control)
+none: suites [('lib', 101, 1, ['composite::scalars::native_ssa::growth_tests::table_updates_are_linear'])]; review programs: clean
+rights-widen: suites SURVIVED; review programs: clean
+finished-receiver-stays: suites SURVIVED; review programs: clean
+cancelled-receiver-stays: suites [('socket_waits', 101, 1, ['interpreter::a_deadline_ends_a_wait'])]; review programs: clean
+ended-task-keeps-sockets: suites [('socket_waits', 101, 1, ['packaged_builds_do_the_same'])]; review programs: clean
+cancelled-task-keeps-sockets: suites [('socket_waits', 101, 1, ['packaged_builds_do_the_same'])]; review programs: clean
+scope-keeps-sockets: suites [('native_network', 101, 1, ['sockets_and_tasks_do_the_same_as_in_run'])]; review programs: clean
+no-guard-page: suites [('native_brackets', 101, 1, ['an_overflow_is_reported_on_top_of_a_signal_handler'])]; review programs: clean
+no-room-check: suites SURVIVED; review programs: clean
+running-not-restored: suites [('native_brackets', 101, 1, ['releases_compare_and_store_their_outcome'])]; review programs: clean
+captures-leak: suites [('native_brackets', 101, 1, ['brackets_leave_nothing_behind'])]; review programs: churn: exit 0 ⟨result: 38500⟩  made 49292 live 2373
+budget-not-restored: suites [('socket_waits', 101, 1, ['packaged_builds_do_the_same'])]; review programs: churn: exit 0 ⟨result: 0⟩  made 14028 live 3
+cancelled-timers-stay: suites [('native_brackets', 101, 2, ['a_release_can_wait_in_every_way', 'releases_compare_and_store_their_outcome'])]; review programs: clean
+active-not-lowered: suites [('native_brackets', 101, 1, ['brackets_leave_nothing_behind'])]; review programs: churn: exit 1 task scopes and yields permit at most 64 active task frames [task root]  made 15358 live 2
+release-keeps-budget: suites [('socket_waits', 101, 1, ['packaged_builds_do_the_same'])]; review programs: clean
+bracket-closes-outer-scopes: suites [('native_brackets', 101, 2, ['a_failed_release_protects_nothing_any_more', 'a_body_closes_only_its_own_scopes'])]; review programs: clean
+stuck-release-gets-more-chances: suites SURVIVED; review programs: clean
+releases-not-counted: suites [('native_brackets', 101, 2, ['a_failed_release_protects_nothing_any_more', 'a_release_can_wait_in_every_way'])]; review programs: clean
+waste-lost-on-growth: suites SURVIVED; review programs: clean
+holds-lost-on-growth: suites SURVIVED; review programs: clean
+compact-leaks-arena: suites [('lib', 101, 5, ['composite::scalars::native_ssa::growth_tests::shared_bodies_update_what_their_callers_would', 'composite::scalars::native_ssa::growth_tests::table_updates_are_linear'])]; review programs: 5000 DIFFERENT [1,40]: le
+copy-shares-nested: suites [('lib', 101, 3, ['composite::scalars::native_ssa::growth_tests::json_is_read_and_written_in_linear_time', 'composite::scalars::native_ssa::growth_tests::lists_in_recursive_values_grow_in_place'])]; review programs: 5006 DIFFERENT [1
+replace-leaks-apart: suites [('lib', 101, 1, ['composite::scalars::native_ssa::growth_tests::shared_bodies_update_what_their_callers_would'])]; review programs: clean
+one-owner-too-few: suites [('lib', 101, 1, ['composite::scalars::native_ssa::growth_tests::recursive_values_share_what_they_hold'])]; review programs: tasks1 [4,3]: run 0, native 139,
+compact-never: suites SURVIVED; review programs: clean
+
+## Repeats
+none socket_waits [['test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 77.25s'], ['test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.59s'], ['test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 51.97s']]
+none native_network [['test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 115.01s'], ['test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 62.26s'], ['test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 61.00s']]
+none native_brackets [['test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.27s'], ['test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.31s'], ['test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.07s']]
+none rights same as run made 133 live 2
+none holds same as run made 761 live 2
+cancelled-receiver-stays socket_waits [['test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 90.35s'], ['test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 53.42s'], ['test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.77s']]
+cancelled-receiver-stays native_network [['test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 91.56s'], ['test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 64.62s'], ['test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 59.47s']]
+cancelled-receiver-stays rights same as run made 133 live 2
+cancelled-receiver-stays holds same as run made 761 live 2
+ended-task-keeps-sockets socket_waits [['packaged_builds_do_the_same'], ['packaged_builds_do_the_same'], ['packaged_builds_do_the_same']]
+ended-task-keeps-sockets rights same as run made 133 live 2
+ended-task-keeps-sockets holds same as run made 761 live 2
+cancelled-task-keeps-sockets socket_waits [['packaged_builds_do_the_same'], ['packaged_builds_do_the_same'], ['packaged_builds_do_the_same']]
+cancelled-task-keeps-sockets rights same as run made 133 live 2
+cancelled-task-keeps-sockets holds same as run made 761 live 2
+budget-not-restored socket_waits [['packaged_builds_do_the_same'], ['packaged_builds_do_the_same'], ['packaged_builds_do_the_same']]
+budget-not-restored rights same as run made 133 live 2
+budget-not-restored holds same as run made 761 live 2
+rights-widen rights DIFFERS: run 1 '' 'printOrFail: Denied [task root/0/0] [task root/0]\n' native 0 'a task without the right to print has printed\n⟨result: 1⟩\n' '' made 83 live 3
+rights-widen holds same as run made 761 live 2
+holds-lost-on-growth rights same as run made 133 live 2
+holds-lost-on-growth holds same as run made 761 live 2
+finished
+
+## Random collection programs, Cranelift
+{'same': 1999, 'no build': 1}
+1251 no build target/review/gen/g1251.tes:78: native builds do not support this program: native collection ownership is outside the admitted storage profile: fn0: bb344: instruction 3: %264: no live buffer handle. To buil
+
+## Random collection programs, LLVM
+{'same': 300}
+
+## Random collection programs in concurrent tasks, Cranelift
+{'same': 1000}
+
+## Coverage table under the memory checker, Cranelift, up to 40 refused allocations each
+Counter({'ran': 386, 'skipped': 22, 'no build': 4})
+refused allocations: 11975; rows with DIFFERS, WRONG RESULT or an unexpected end: 0
+
+## Coverage table under the memory checker, LLVM
+Counter({'ran': 386, 'skipped': 22, 'no build': 4})
+refused allocations: 0; rows with DIFFERS, WRONG RESULT or an unexpected end: 0
+
+## New seeds of the random task programs
+seed 1 (112648): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measur
+seed 2 (120567): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measur
+seed 3 (128486): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measur
+seed 4 (136405): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measur
+seed 5 (144324): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measur
+seed 6 (152243): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measur
+seed 7 (160162): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measur
+seed 8 (168081): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measur
+seed 9 (176000): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measur
+seed 10 (183919): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measu
+seed 11 (191838): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measu
+seed 12 (199757): exit 0 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measu
+
+## Runtime faults that survived, against native_cli and native_tasks
+none native_cli exit 0 [] ['test result: ok. 198 passed; 0 failed; 1 ignored; 0 measured; 0 filter']
+none native_tasks exit 0 [] ['test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtere']
+rights-widen native_cli exit 101 ['cranelift::task_group_rights', 'cranelift::task_rights', 'llvm::task_group_rights', 'llvm::task_rights', 'network_launcher::tasks'] ['test result: FAILED. 29 passed; 2 failed; 0 ignored; 0 measured; 168 f', 'test result: FAILED. 193 passed; 5 failed; 1 ignored; 0 measured; 0 fi']
+rights-widen native_tasks exit 0 [] ['test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtere']
+finished-receiver-stays native_cli exit 0 [] ['test result: ok. 198 passed; 0 failed; 1 ignored; 0 measured; 0 filter']
+finished-receiver-stays native_tasks exit 0 [] ['test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtere']
+cancelled-receiver-stays native_cli exit 0 [] ['test result: ok. 198 passed; 0 failed; 1 ignored; 0 measured; 0 filter']
+cancelled-receiver-stays native_tasks exit 0 [] ['test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtere']
+no-room-check native_cli exit 101 ['cranelift::task_release_reserve', 'cranelift::task_reserve', 'llvm::task_release_reserve', 'llvm::task_reserve', 'network_launcher::tasks'] ['test result: FAILED. 29 passed; 2 failed; 0 ignored; 0 measured; 168 f', 'test result: FAILED. 193 passed; 5 failed; 1 ignored; 0 measured; 0 fi']
+no-room-check native_tasks exit 0 [] ['test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtere']
+stuck-release-gets-more-chances native_cli exit 0 [] ['test result: ok. 198 passed; 0 failed; 1 ignored; 0 measured; 0 filter']
+stuck-release-gets-more-chances native_tasks exit 0 [] ['test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtere']
+waste-lost-on-growth native_cli exit 0 [] ['test result: ok. 198 passed; 0 failed; 1 ignored; 0 measured; 0 filter']
+waste-lost-on-growth native_tasks exit 0 [] ['test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtere']
+holds-lost-on-growth native_cli exit 0 [] ['test result: ok. 198 passed; 0 failed; 1 ignored; 0 measured; 0 filter']
+holds-lost-on-growth native_tasks exit 0 [] ['test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtere']
+compact-never native_cli exit 0 [] ['test result: ok. 198 passed; 0 failed; 1 ignored; 0 measured; 0 filter']
+compact-never native_tasks exit 0 [] ['test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtere']
+finished
+
+## Random SSA, six runs of 300000 seeds
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 723 filtered out; finished in 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 723 filtered out; finished in 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 723 filtered out; finished in 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 723 filtered out; finished in 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 723 filtered out; finished in 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 723 filtered out; finished in 
+
+## Signals: 600 runs with nested brackets
+{0: 278, -15: 168, -2: 154} bad 0 different ends 3
+
+## Sockets of cancelled tasks, 3000 rounds (a wrong answer adds 1, a right one 100)
+after 1 s: 12 descriptors, VmRSS:	    3556 kB
+later: 0 descriptors, 
+exit 0
+⟨result: 742200⟩
+
+## The same, 250 rounds under the memory checker
+⟨result: 55600⟩
+exit 0
+made 66311 live 3
+
+## Limits of tasks, channels and groups
+== [0,10]
+same exit
+same output
+same errors
+== [0,256]
+same exit
+same output
+same errors
+== [0,257]
+same exit
+same output
+same errors
+== [0,300]
+same exit
+same output
+same errors
+== [1,256]
+same exit
+same output
+same errors
+== [1,257]
+same exit
+same output
+same errors
+== [2,6]
+same exit
+same output
+same errors
+== [2,9]
+same exit
+same output
+same errors
+== [2,300]
+same exit
+same output
+same errors
+== [3,0]
+same exit
+same output
+same errors
+== [3,-1]
+same exit
+same output
+same errors
+== [3,256]
+same exit
+same output
+same errors
+== [3,257]
+same exit
+same output
+same errors
+== [4,0]
+same exit
+same output
+same errors
+== [4,-5]
+same exit
+same output
+same errors
+== [4,4096]
+same exit
+same output
+same errors
+== [4,4097]
+same exit
+same output
+same errors
+== [5,3]
+same exit
+same output
+same errors
+== [5,-3]
+same exit
+same output
+same errors
+
+## Extreme sizes and numbers
+[0,1152921504606846976] run 0 undo ok
+⟨result: 1152921504606846976⟩  | native 1 undo failed host allocator refused native collection storage
+[0,2305843009213693953] run 0 undo ok
+⟨result: 2305843009213693953⟩  | native 1 undo failed host allocator refused native collection storage
+[0,4611686018427387904] run 0 undo ok
+⟨result: 4611686018427387904⟩  | native 1 undo failed host allocator refused native collection storage
+[0,9223372036854775807] run 0 undo ok
+⟨result: 9223372036854775807⟩  | native 1 undo failed host allocator refused native collection storage
+[1,1152921504606846976] run 1 undo failed map over 0..<1152921504606846976 would make a list of up to 1152921504606846976 items, more than the limit of 67108864; fold and foldWhile make no list | native 1 undo failed host allocator refused native collection st
+[1,2305843009213693953] run 1 undo failed map over 0..<2305843009213693953 would make a list of up to 2305843009213693953 items, more than the limit of 67108864; fold and foldWhile make no list | native 1 undo failed host allocator refused native collection st
+[1,4611686018427387904] run 1 undo failed map over 0..<4611686018427387904 would make a list of up to 4611686018427387904 items, more than the limit of 67108864; fold and foldWhile make no list | native 1 undo failed host allocator refused native collection st
+[1,9223372036854775807] run 1 undo failed map over 0..<9223372036854775807 would make a list of up to 9223372036854775807 items, more than the limit of 67108864; fold and foldWhile make no list | native 1 undo failed host allocator refused native collection st
+same 136
+
+## File grants, names, links and special files
+== root all: 46 lines
+same output, errors and disk
+grep: (standard input): binary file matches
+
+## Unreadable, large and invalid files
+mode 755: compared
+mode 555: compared
+../tmp/fs2.r.err ../tmp/fs2.n.err differ: byte 95, line 1
+mode 311: compared
+--fs-root="target/review/prog/../tmp/fs2-n-311-2364420": Permission denied (os error 13)
+
+## Paths swapped during reads; signals during replacement without a bracket
+⟨result: (0, 2436, 57564)⟩
+⟨result: (0, 2960, 57040)⟩
+⟨result: (0, 3126, 56874)⟩
+⟨result: (0, 2638, 57362)⟩
+swaps 799482
+outside: secret
+⟨result: (0, 300, 0)⟩
+outside: secret
+sub
+run: last exit 143, staging files left after 40 SIGTERMs: 21
+native: last exit 143, staging files left after 40 SIGTERMs: 20
+
+## Signals during replacement with a bracket
+native {(-15, 'released', 'clean'): 60, (-9, '', 'staging left'): 41, (-9, '', 'clean'): 19} SIGTERM left 0 torn 0 slowest stop 0.01 s
+run {(-15, 'released', 'clean'): 25, (-9, '', 'clean'): 10, (-9, '', 'staging left'): 15} SIGTERM left 0 torn 0 slowest stop 0.01 s
+
+end of checks
+
+## File grants, names, links and special files, repeated with grep -a
+== root all: 46 lines
+same output, errors and disk
+== root none: 46 lines
+same output, errors and disk
+== root readonly: 46 lines
+same output, errors and disk
+== root writeonly: 46 lines
+same output, errors and disk
+== rootlink all: 46 lines
+same output, errors and disk
+== rootlink none: 46 lines
+same output, errors and disk
+== rootlink readonly: 46 lines
+same output, errors and disk
+== rootlink writeonly: 46 lines
+same output, errors and disk
+
+## bn-25bgh, input [1000,4000]: unchanged, then with the waste word copied
+native 0 158564KB 9.74s
+⟨result: (2, 8000)⟩
+same output
+same errors
+native 0 2180KB 0.01s
+⟨result: (2, 8000)⟩
+same output
+same errors
