@@ -1,8 +1,3 @@
-// structured conflict at src/composite/scalars/runtime.rs
-// base blob: db9a364335a8455bef27bcbf65911ded1782f149
-// side epoch blob: 9c9382974977bfbb7f08e22071a57139dcf7a5fe
-// side exact-float blob: 46643535b8192636ce88b4cae1aa39e8c0720965
-
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
 use super::IoDiagnostic;
 use super::items::Items;

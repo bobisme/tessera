@@ -1,8 +1,3 @@
-// structured conflict at src/composite/scalars.rs
-// base blob: ee987b6ba25cfe494b3cfc4cb7a4252c1f0b88a7
-// side epoch blob: 9ec79b63a49a417b07ac2eaff0e08c7e205e544f
-// side exact-float blob: 143013b1a4aaf298bf09485dbf435ce69311c736
-
 //! Type-check scalar slots lowered by the pipeline parser.
 #[cfg(feature = "native-ir-trial")]
 #[path = "../../performance/native-ir/src/scalars.rs"]
@@ -3074,15 +3069,6 @@ impl Plan {
                             _ => {}
                         }
                     }
-                }
-                // `floatItems` divides by one, which only converts whole numbers.
-                if let ScalarOp::Binary(Binary::Div, rhs) = *op
-                    && let Some(ScalarOp::Constant(one, _)) =
-                        rhs.checked_sub(1).map(|at| &previous[at].op)
-                    && *one == Scalar::int(1)
-                    && matches!(slots[src].cell(), Kind::Real | Kind::F32)
-                {
-                    *op = ScalarOp::Ascribe(slots[src].to_string(), None);
                 }
                 // `floatItems` divides by one, which only converts whole numbers.
                 if let ScalarOp::Binary(Binary::Div, rhs) = *op
