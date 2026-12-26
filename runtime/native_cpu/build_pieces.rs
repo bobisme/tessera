@@ -273,6 +273,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ("standard input", &["nc_stdin_text_v1", "nc_stdin_bytes_v1"]),
     ("environment", &["nc_env_get_v1"]),
     ("bench form", &["tessera_launcher_form_bench_v1"]),
+    ("plain file writes", &["nc_fs_write_text_v1"]),
 ];
 
 /// Groups that typical programs use together, and about how many of 50 do. A
@@ -515,6 +516,16 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "texts",
             "effects",
             "environment",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "effects",
+            "plain file writes",
         ],
     ),
 ];

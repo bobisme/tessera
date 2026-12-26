@@ -230,7 +230,7 @@ impl super::EffectProvider for DirectoryProvider {
 pub(super) mod rules {
     use super::{
         DirectoryProvider, ReplaceError, ReplaceStage, atomic,
-        system::{self, Access, OpenError},
+        system::{self, OpenError},
     };
     use crate::modules::{
         Capability, DEFAULT_READ_LIMIT, EffectProvider, IoError, ProviderError, ReadOutput,
@@ -297,9 +297,10 @@ pub(super) mod rules {
             CString::new(name).map_err(|_| IoError::Denied)
         }
 
-        fn open(&self, name: &OsStr, access: Access) -> Result<File, IoError> {
+        /// See `Opener::open`.
+        fn open<const WRITE: bool>(&self, name: &OsStr) -> Result<File, IoError> {
             let name = self.path(name)?;
-            let opened = self.opener.open(&self.root, &name, access);
+            let opened = self.opener.open::<WRITE>(&self.root, &name);
             let (file, metadata) = opened.map_err(|error| match error {
                 OpenError::NotRegular => IoError::Denied,
                 OpenError::Os(error) => modeled(error),
@@ -338,7 +339,7 @@ pub(super) mod rules {
         }
 
         fn open_read(&mut self, name: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
-            Ok(Box::new(self.open(name, Access::Read)?))
+            Ok(Box::new(self.open::<false>(name)?))
         }
 
         fn supports_bounded_read(&self) -> bool {
@@ -350,7 +351,7 @@ pub(super) mod rules {
             name: &OsStr,
             request: ReadRequest,
         ) -> Result<ReadOutput, ProviderError> {
-            let mut file = self.open(name, Access::Read)?;
+            let mut file = self.open::<false>(name)?;
             bounded_read::read(&mut file, request, modeled)
         }
 
@@ -361,7 +362,7 @@ pub(super) mod rules {
         fn write_native_text(&mut self, name: &OsStr, text: &str) -> Result<(), ProviderError> {
             // The open does not truncate: validation must precede content
             // changes and truncation must target the same opened file.
-            let mut file = self.open(name, Access::WriteOrCreate)?;
+            let mut file = self.open::<true>(name)?;
             file.set_len(0).map_err(modeled)?;
             write_all(&mut file, text.as_bytes()).map_err(|error| modeled(error.source))?;
             Ok(())

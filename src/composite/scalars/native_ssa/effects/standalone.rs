@@ -17,7 +17,7 @@ use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, arguments, the environment, clocks and sleeping, explicit file reads and atomic replacement, sockets and HTTP";
+const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, arguments, the environment, clocks and sleeping, explicit file reads, writes and atomic replacement, sockets and HTTP";
 
 /// In the order of `monotonic_clock::Fault`.
 const CLOCK_FAULTS: [&str; 2] = [TIME_OVERFLOW, CLOCK_REGRESSED];
@@ -60,9 +60,10 @@ impl EffectProvider for Bound {
             Capability::Stdin => wire::STDIN,
             Capability::Environment => wire::ENV,
             Capability::WallClock | Capability::MonotonicClock | Capability::Timer => wire::CLOCKS,
-            Capability::ReadText | Capability::ReadFile | Capability::ReplaceFileAtomic => {
-                wire::FILES
-            }
+            Capability::ReadText
+            | Capability::ReadFile
+            | Capability::WriteText
+            | Capability::ReplaceFileAtomic => wire::FILES,
             _ => return false,
         };
         self.0 & binding != 0
@@ -87,6 +88,8 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::TryReadBytes if named => wire::Op::TryReadBytes,
             HostOp::ReadText if named => wire::Op::ReadText,
             HostOp::TryReadText if named => wire::Op::TryReadText,
+            HostOp::WriteText if named => wire::Op::WriteText,
+            HostOp::TryWriteText if named => wire::Op::TryWriteText,
             HostOp::ReplaceFileAtomic if named => wire::Op::ReplaceFileAtomic,
             HostOp::Process(ProcessOp::Args) => wire::Op::Args,
             HostOp::Process(ProcessOp::EnvGet) => wire::Op::GetEnv,

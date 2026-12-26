@@ -344,9 +344,9 @@ pub(super) fn verify(
 
     for (name, operation, text) in [
         (
-            "write",
-            "tryWriteText",
-            "use std.fs (tryWriteText)\nmain(path) : String → Result Unit IOError ← tryWriteText(path, \"x\")\n",
+            "rename",
+            "tryRename",
+            "use std.fs (tryRename)\nmain(path) : String → Result Unit IOError ← tryRename(path, \"x\")\n",
         ),
         (
             "map",

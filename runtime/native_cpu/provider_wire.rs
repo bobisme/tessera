@@ -59,6 +59,8 @@ pub(crate) const TASK_FILE_FEATURE: &str = "task-files-v1";
 pub(crate) const STDIN_FEATURE: &str = "host-stdin-v1";
 /// `std.env.get`.
 pub(crate) const ENV_FEATURE: &str = "host-env-v1";
+/// `std.fs.writeText` and `tryWriteText`.
+pub(crate) const WRITES_FEATURE: &str = "host-writes-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -181,6 +183,8 @@ pub(crate) enum Op {
     /// program with effects has many such tests.
     ReadStdin,
     GetEnv,
+    WriteText,
+    TryWriteText,
     Bracket = 64,
     /// How the body of a bracket ended, for its release, or the item that the
     /// next function of a serve loop returned, for its work.
@@ -410,6 +414,8 @@ impl Op {
             HttpGet,
             ReadStdin,
             GetEnv,
+            WriteText,
+            TryWriteText,
             Bracket,
             Outcome,
             Serve,
@@ -435,6 +441,8 @@ impl Op {
                 | Self::Args
                 | Self::ReadStdin
                 | Self::GetEnv
+                | Self::WriteText
+                | Self::TryWriteText
                 | Self::Decode
                 | Self::PathFromText
                 | Self::ReplaceFileAtomic
@@ -532,6 +540,23 @@ impl Op {
                 | Self::TryReadText
                 | Self::StreamFile
                 | Self::ReplaceFileAtomic
+                | Self::WriteText
+                | Self::TryWriteText
+        )
+    }
+
+    /// Whether an I/O error stops the program, and is not a value of it.
+    pub(crate) fn aborts(self) -> bool {
+        matches!(
+            self,
+            Self::PrintOrFail
+                | Self::ReadBytes
+                | Self::ReadText
+                | Self::WriteText
+                | Self::WallNow
+                | Self::MonotonicNow
+                | Self::Sleep
+                | Self::SleepUntil
         )
     }
 
@@ -547,7 +572,9 @@ impl Op {
             | Self::ReadText
             | Self::TryReadText
             | Self::StreamFile
-            | Self::ReplaceFileAtomic => FILES,
+            | Self::ReplaceFileAtomic
+            | Self::WriteText
+            | Self::TryWriteText => FILES,
             Self::Args => ARGS,
             Self::ReadStdin => STDIN,
             Self::GetEnv => ENV,
@@ -571,6 +598,7 @@ impl Op {
             Self::Args => "cli.args",
             Self::ReadStdin => "io.stdin",
             Self::GetEnv => "env.get",
+            Self::WriteText | Self::TryWriteText => "fs.write",
             Self::WallNow => "time.wall",
             Self::MonotonicNow => "time.monotonic",
             Self::Sleep | Self::SleepUntil => "time.timer",
@@ -605,6 +633,8 @@ impl Op {
             | Self::Args
             | Self::ReadStdin
             | Self::GetEnv
+            | Self::WriteText
+            | Self::TryWriteText
             | Self::Decode
             | Self::WallNow
             | Self::MonotonicNow
@@ -730,6 +760,7 @@ impl<'a> Provider<'a> {
             "io.stderr",
             "fs.read",
             "fs.readFile",
+            "fs.write",
             "fs.replace_atomic",
             "cli.args",
             "io.stdin",

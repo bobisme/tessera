@@ -143,6 +143,7 @@ pub(super) enum Helper {
     StdinText,
     StdinBytes,
     EnvGet,
+    WriteText,
 }
 
 const SERVE: &str = "nc_task_serve_v1";
@@ -157,7 +158,7 @@ pub(crate) fn uses_loops(module: crate::native_ssa::Verified<'_>) -> bool {
 }
 
 impl Helper {
-    const ALL: [Self; 28] = [
+    const ALL: [Self; 29] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -186,6 +187,7 @@ impl Helper {
         Self::StdinText,
         Self::StdinBytes,
         Self::EnvGet,
+        Self::WriteText,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -268,6 +270,7 @@ impl Helper {
                 &[Type::TEXT],
                 Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
             ),
+            Self::WriteText => ("nc_fs_write_text_v1", &[Type::TEXT, Type::TEXT], None),
             Self::NetRead => (
                 "nc_net_read_v1",
                 &[WORD; 2],
@@ -415,7 +418,11 @@ impl<'a> EffectPlan<'a> {
                 op @ (HostOp::WriteText | HostOp::TryWriteText),
                 [Some(second), None],
             ) if text => host(
-                Helper::TwoTexts,
+                if self.metered {
+                    Helper::TwoTexts
+                } else {
+                    Helper::WriteText
+                },
                 Some(second),
                 op.returns_result(),
                 module,

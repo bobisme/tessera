@@ -488,8 +488,8 @@ pub(super) fn reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> 
     );
 }
 
-/// The same for a task that reads a stream or a file. A stream is not opened,
-/// and a file that is open is closed.
+/// The same for a task that calls another operation of the host. A stream is not
+/// opened, a file that is open is closed, and nothing is written.
 pub(super) fn file_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> Command) {
     const STREAM: &str = "takeUpTo(1, streamFile(1, \"data\"))";
     const FILE: &str = "withFile(\"data\", ReadOnly, f ↦ readUpTo(1, f))";
@@ -498,18 +498,27 @@ pub(super) fn file_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path
         ("nc_effect_text_v1", "withFile", FILE),
         ("nc_effect_bytes_v1", "readUpTo", FILE),
         ("nc_stdin_bytes_v1", "readBytes", "input.readBytes(1)"),
+        (
+            "nc_fs_write_text_v1",
+            "tryWriteText",
+            "one(files.tryWriteText(\"data\", \"x\"))",
+        ),
     ] {
         let root = root.join(operation);
         fs::create_dir(&root).unwrap();
         let source = root.join("file-reserve.tes");
         let program = format!(
             "use std.fs (streamFile, withFile, readUpTo)
+use std.fs as files
 use std.io as input
 use std.task as task
+one(result) ← match result
+  Ok(_) → Ok([1])
+  Err(e) → Err(e)
 child(unit) : Unit → Int ← match {read}
   Ok(all) → length(all)
   Err(_) → 100
-main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.stdin\"]).0
+main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.stdin\", \"fs.write\"]).0
 "
         );
         fs::write(&source, program).unwrap();
@@ -526,7 +535,7 @@ main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.st
             command.env_clear().env("DEEP", deep.to_string());
             checked_heap(&mut command);
             command.arg(format!("--fs-root={}", root.display()));
-            command.args(["--read=data", "--json"]);
+            command.args(["--read=data", "--write=data", "--json"]);
             // Only the last program reads this input itself.
             let own = operation == "readBytes";
             let entry = root.join("entry");
@@ -534,6 +543,7 @@ main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.st
             command
                 .args(own.then_some(entry))
                 .args(own.then_some("--stdin"));
+            fs::write(root.join("data"), "text").unwrap();
             let output = call(&mut command, Path::new(""), "1");
             if output.status.success() {
                 assert_eq!((text(&output), refused), ("⟨result: 1⟩\n", 0), "{deep}");
@@ -543,6 +553,8 @@ main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.st
             let failure = failure(&output);
             assert_eq!(failure["message"], format!("{MESSAGE} [task root/0]"));
             assert_eq!(failure["operation"], operation);
+            assert_eq!(fs::read_to_string(root.join("data")).unwrap(), "text");
+            assert_eq!(failure["class"], "resource_limit");
         }
         assert!((12..20).contains(&refused), "{operation}: {refused}");
     }

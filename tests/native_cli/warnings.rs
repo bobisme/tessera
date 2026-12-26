@@ -191,6 +191,16 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("get", get, "native-effects", environment),
     ];
     bytes::older_package(root, backend, tools, "host-env-v1", &programs);
+    let writes = "does not advertise std.fs.writeText and tryWriteText";
+    let plain = "use std.fs (writeText)\nmain(name) : String → Unit ← writeText(name, \"x\")\n";
+    let modeled =
+        "use std.fs (tryWriteText)\nmain(name) : String → Bool ← isOk(tryWriteText(name, \"x\"))\n";
+    let programs = [
+        ("holds", HELD, "native-effects", ""),
+        ("writes", plain, "native-effects", writes),
+        ("tries", modeled, "native-effects", writes),
+    ];
+    bytes::older_package(root, backend, tools, "host-writes-v1", &programs);
     for (feature, program, missing) in [
         (
             "launcher-signals-v1",

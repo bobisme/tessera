@@ -958,6 +958,19 @@ package with `[grants]` must list the name in `env`, and a task needs the right
   names with `=` or a NUL, which no launch can grant.
 - The feature is `host-env-v1`.
 
+### Plain file writes
+
+`std.fs.writeText` and `tryWriteText` create a file or truncate one, through the
+provider of `tessera run` (`DirectoryProvider::write_native_text`). `--write=NAME`
+and every package with `[grants]` must name the file, and a task needs the right
+`fs.write`. This write is not atomic and does not sync.
+
+- `nc_fs_write_text_v1` (`file_writes_v1.rs`) passes the address of the write
+  through `dispatch`. That returns an owner too, which this helper drops.
+- An error of `writeText` stops the program at its call (`Op::aborts`), and
+  `tryWriteText` returns it.
+- The feature is `host-writes-v1`.
+
 ### Sockets and HTTP
 
 The operations of `std.net` and `std.http` run the same sources as in the
@@ -1052,7 +1065,7 @@ This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`,
 `streamFile`, `takeUpTo`, `countUtf8Words` and `cancelStream`, `cli.args` and `cli.decode`,
 `path.fromText` and `path.fromNative`, `replaceFileAtomic`, and `std.time`
-without `formatTimestamp`. `writeText`, `rename`, `openFile`, stream transforms, other functions of
+without `formatTimestamp`, and what the sections above name. `rename`, `openFile`, stream transforms, other functions of
 `std.path`, other host capabilities, fusion, snapshots and execution limits are
 refused. An entry that uses tasks
 admits fewer of these; see above. When the entry returns an error set

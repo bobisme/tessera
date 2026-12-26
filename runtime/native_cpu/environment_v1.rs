@@ -1,5 +1,5 @@
 //! `std.env.get` of a program with `--env=NAME`.
-use super::{Bindings, HostCall, Provider, Success, bytes_v1, names, read_text, text_form};
+use super::{Bindings, HostCall, Provider, Site, Success, bytes_v1, names, read_text, text_form};
 use crate::{effects, effects_wire::ADDED, modules::IoError};
 
 /// The value of a granted name in its text form, which keeps bytes that are not
@@ -8,6 +8,7 @@ use crate::{effects, effects_wire::ADDED, modules::IoError};
 unsafe fn get(
     host: &mut Bindings,
     program: &Provider<'_>,
+    _: &Site<'_>,
     args: *const u64,
 ) -> Result<Success, IoError> {
     let name = unsafe { read_text(args) }.ok_or(IoError::InvalidText)?;

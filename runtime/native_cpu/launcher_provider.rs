@@ -39,6 +39,8 @@ use std::{
 
 #[path = "environment_v1.rs"]
 mod environment;
+#[path = "file_writes_v1.rs"]
+mod file_writes;
 #[path = "../../src/modules/monotonic_clock.rs"]
 mod monotonic_clock;
 #[path = "task_stacks_v1.rs"]
@@ -1014,13 +1016,7 @@ impl Invocation {
             && !tasks.allows(effect, &metadata.capabilities)
         {
             return Err(match current.op {
-                Op::PrintOrFail
-                | Op::ReadBytes
-                | Op::ReadText
-                | Op::WallNow
-                | Op::MonotonicNow
-                | Op::Sleep
-                | Op::SleepUntil => host_abort(IoError::Denied),
+                op if op.aborts() => host_abort(IoError::Denied),
                 Op::WithFile => IoFailure::at(index, 0, IoError::Denied).into(),
                 _ => host_error(IoError::Denied),
             });
@@ -1198,12 +1194,16 @@ impl Invocation {
                     Refused::Invalid => invalid(),
                 })
             }
-            (_, ADDED) => {
+            (op, ADDED) => {
                 // SAFETY: only helpers of the runtime send this transport, with
                 // the address of a function of this type.
                 let operation =
                     unsafe { std::mem::transmute::<*const (), HostCall>(args.read() as *const ()) };
-                unsafe { operation(host, metadata, args.add(1)) }.map_err(host_error)
+                let result = unsafe { operation(host, metadata, current, args.add(1)) };
+                result.map_err(|error| match op.aborts() {
+                    true => host_abort(error),
+                    false => host_error(error),
+                })
             }
             _ => Err(invalid()),
         }
@@ -1213,7 +1213,8 @@ impl Invocation {
 /// An operation of the host that a helper passes by its address, so that only
 /// programs with that helper have its code. The right of the task is checked
 /// before, and the grants of the launch and of the packages in here.
-type HostCall = unsafe fn(&mut Bindings, &Provider<'_>, *const u64) -> Result<Success, IoError>;
+type HostCall =
+    unsafe fn(&mut Bindings, &Provider<'_>, &Site<'_>, *const u64) -> Result<Success, IoError>;
 
 pub(super) enum Success {
     /// Nothing, a number or a handle.

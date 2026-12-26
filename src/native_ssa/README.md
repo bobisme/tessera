@@ -342,7 +342,7 @@ still refuses scalar contracts.
 
 See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-streams-file-reads-and-arguments)
 for the supported signature and runtime profile, and for the effects that tasks
-may use. `writeText`, `rename`, `openFile`, stream transforms and other capabilities are refused before publishing
+may use. `rename`, `openFile`, stream transforms and other capabilities are refused before publishing
 an executable or dump.
 
 ## Captured environments and bounded calls

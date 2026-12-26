@@ -130,7 +130,7 @@ fn repository(path: &str) -> std::path::PathBuf {
 
 /// Stock refuses what these programs do, so nothing is there to compare with but
 /// the effects that `tessera effects` finds in the source.
-fn compare_effects(name: &str, source: &str) {
+fn compare_effects(name: &str, source: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(format!("{name}.tes"));
     std::fs::write(&path, source).unwrap();
@@ -153,6 +153,7 @@ fn compare_effects(name: &str, source: &str) {
         expected.extend(witnesses.as_object().unwrap().keys().cloned());
     }
     assert_eq!(given, expected, "{name}");
+    native["storage"].clone()
 }
 
 #[test]
@@ -167,6 +168,24 @@ fn standard_input() {
 fn the_environment() {
     let get = "use std.env (get)\nmain(name) : String → Bool ← isOk(get(name))\n";
     compare_effects("environment", get);
+}
+
+#[test]
+fn plain_file_writes() {
+    let head = "use std.fs as fs\nmain(name) : String → Result Unit IOError ← ";
+    let write = "fs.tryWriteText(name, \"x\")\n";
+    let storage = compare_effects("writes", &format!("{head}{write}"));
+    assert_eq!(storage.as_array().unwrap().len(), 1);
+    let storage = &storage[0];
+    assert_eq!(storage["access"], json!(["write"]));
+    assert_eq!(storage["grants"], "exact keys: --write=KEY");
+    assert_eq!(storage["atomic_replacement_filesystems"], json!([]));
+    let all = "\n  a ← fs.tryReadText(name)?\n  _ ← fs.replaceFileAtomic(name, encodeUtf8(a))?\n  ";
+    let storage = compare_effects("all", &format!("{head}{all}{write}"));
+    let access = json!(["read", "write", "atomic_replace"]);
+    assert_eq!(storage[0]["access"], access);
+    let filesystems = &storage[0]["atomic_replacement_filesystems"];
+    assert_eq!(filesystems.as_array().unwrap().len(), 3);
 }
 
 #[test]

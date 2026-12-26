@@ -23,13 +23,6 @@ const ENOTREG: Option<i32> = if cfg!(any(target_arch = "x86_64", target_arch = "
 /// How often to look again for a name that others create and remove.
 const TRIES: usize = 32;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Access {
-    Read,
-    /// Keeps the contents: the caller checks the file before it truncates.
-    WriteOrCreate,
-}
-
 pub(super) enum OpenError {
     NotRegular,
     Os(io::Error),
@@ -86,17 +79,22 @@ impl Opener {
             .ok_or_else(|| unsupported("file access needs procfs at /proc on Linux before 7.2"))
     }
 
-    pub(super) fn open(
+    /// Open a file to read it, or open or create one to `WRITE`. That keeps the
+    /// contents: the caller checks the file before it truncates.
+    ///
+    /// `WRITE` is a constant, so that a native program which only reads does not
+    /// contain the rules for writing.
+    pub(super) fn open<const WRITE: bool>(
         &self,
         root: &File,
         name: &CStr,
-        access: Access,
     ) -> Result<(File, Metadata), OpenError> {
-        match (self, access) {
-            (&Self::Flag { not_regular }, _) => {
-                let flags = match access {
-                    Access::Read => libc::O_RDONLY,
-                    Access::WriteOrCreate => libc::O_WRONLY | libc::O_CREAT,
+        match self {
+            &Self::Flag { not_regular } => {
+                let flags = if WRITE {
+                    libc::O_WRONLY | libc::O_CREAT
+                } else {
+                    libc::O_RDONLY
                 };
                 let file = openat2(root, name, OPENAT2_REGULAR, flags).map_err(|error| {
                     if error.raw_os_error() == Some(not_regular) {
@@ -108,12 +106,12 @@ impl Opener {
                 let metadata = file.metadata()?;
                 Ok((file, metadata))
             }
-            (Self::Procfs(proc), Access::Read) => {
+            Self::Procfs(proc) if WRITE => write_or_create(proc, root, name),
+            Self::Procfs(proc) => {
                 let handle = path_handle(root, name, 0)?;
                 let found = handle.metadata()?;
-                open_found(proc, &handle, &found, libc::O_RDONLY)
+                open_found::<false>(proc, &handle, &found)
             }
-            (Self::Procfs(proc), Access::WriteOrCreate) => write_or_create(proc, root, name),
         }
     }
 }
@@ -150,7 +148,7 @@ fn write_or_create(proc: &File, root: &File, name: &CStr) -> Result<(File, Metad
         if protected((directory.mode(), directory.uid()), found.uid(), user) {
             return Err(io::Error::from_raw_os_error(libc::EACCES).into());
         }
-        return open_found(proc, &handle, &found, libc::O_WRONLY);
+        return open_found::<true>(proc, &handle, &found);
     }
     Err(io::Error::other("the name kept changing").into())
 }
@@ -181,16 +179,20 @@ fn protected((mode, owner): (u32, u32), file_owner: u32, user: u32) -> bool {
 }
 
 /// Open the file that a handle refers to, whatever its name refers to by now.
-fn open_found(
+fn open_found<const WRITE: bool>(
     proc: &File,
     handle: &File,
     found: &Metadata,
-    flags: i32,
 ) -> Result<(File, Metadata), OpenError> {
     // A handle keeps its file, and a file keeps its type.
     if !found.is_file() {
         return Err(OpenError::NotRegular);
     }
+    let flags = if WRITE {
+        libc::O_WRONLY
+    } else {
+        libc::O_RDONLY
+    };
     let file = reopen(proc, handle, flags)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || !same(&metadata, found) {
@@ -332,8 +334,7 @@ mod tests {
             File::open(directory.path().join(name)).unwrap()
         });
         let proc = File::open("/proc").unwrap();
-        let open =
-            |found: &File| open_found(&proc, &one, &found.metadata().unwrap(), libc::O_RDONLY);
+        let open = |found: &File| open_found::<false>(&proc, &one, &found.metadata().unwrap());
         assert!(open(&one).is_ok());
         assert!(matches!(open(&other), Err(OpenError::Os(_))));
     }

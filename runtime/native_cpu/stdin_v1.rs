@@ -65,7 +65,7 @@ unsafe fn wait(a: *const u64, r: *mut u64, operation: HostCall) -> u32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_stdin_text_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
     unsafe {
-        wait(a, r, |host, program, args| {
+        wait(a, r, |host, program, _, args| {
             read(host, program, args, ReadRequest::Text)
         })
     }
@@ -74,7 +74,7 @@ pub unsafe extern "C" fn nc_stdin_text_v1(a: *const u64, r: *mut u64, _: *mut u6
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_stdin_bytes_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
     unsafe {
-        wait(a, r, |host, program, args| {
+        wait(a, r, |host, program, _, args| {
             read(host, program, args, ReadRequest::Bytes)
         })
     }

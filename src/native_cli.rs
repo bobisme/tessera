@@ -297,10 +297,11 @@ impl Options {
             ));
         }
         let uses = |names: &[&str]| report.host_effects.iter().any(|name| names.contains(name));
-        let storage = crate::native_inventory::directory(
-            uses(&["fs.read", "fs.readFile"]),
-            uses(&["fs.replace_atomic"]),
-        );
+        let storage = crate::native_inventory::directory(&[
+            ("read", uses(&["fs.read", "fs.readFile"])),
+            ("write", uses(&["fs.write"])),
+            ("atomic_replace", uses(&["fs.replace_atomic"])),
+        ]);
         let mut inventory = serde_json::json!({
             "version": 1,
             "artifact": destination,

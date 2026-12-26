@@ -40,8 +40,9 @@ pub(crate) fn report(
     }
     let read = components.contains("directory_bounded_read")
         || components.contains("directory_file_stream");
-    let write = components.contains("directory_atomic_replacement");
-    let mut storage = directory(read, write);
+    let replace = components.contains("directory_atomic_replacement");
+    let access = [("read", read), ("atomic_replace", replace)];
+    let mut storage = directory(&access);
     if components.contains("sqlite_journal") {
         storage.push(serde_json::json!({
             "provider": "sqlite",
@@ -85,23 +86,22 @@ pub(crate) fn report(
     serde_json::to_string_pretty(&report).map_err(|error| format!("dependency inventory: {error}"))
 }
 
-/// The `storage` of a program that reads or replaces files. Both backends use
-/// the same directory provider.
-pub(crate) fn directory(read: bool, write: bool) -> Vec<serde_json::Value> {
-    if !read && !write {
+/// The `storage` of a program with these kinds of access to files. Both backends
+/// use the same directory provider.
+pub(crate) fn directory(access: &[(&str, bool)]) -> Vec<serde_json::Value> {
+    let access = access.iter().filter(|(_, used)| *used);
+    let access: Vec<_> = access.map(|&(name, _)| name).collect();
+    if access.is_empty() {
         return Vec::new();
     }
-    let mut access = Vec::new();
     let mut grants = Vec::new();
-    if read {
-        access.push("read");
+    if access.contains(&"read") {
         grants.push("--read=KEY");
     }
-    if write {
-        access.push("atomic_replace");
+    if access.iter().any(|&name| name != "read") {
         grants.push("--write=KEY");
     }
-    let filesystems: &[_] = if write {
+    let filesystems: &[_] = if access.contains(&"atomic_replace") {
         &["ext-family", "XFS", "Btrfs"]
     } else {
         &[]

@@ -1159,6 +1159,11 @@ fn helpers_and_transports_agree_on_results() {
             // These call the scheduler, and not `dispatch`.
             Helper::Serve | Helper::RequestStop => continue,
             // The launcher has these, and passes the address of what they do.
+            // `writeText` has no value, and its helper drops the two words.
+            Helper::WriteText => {
+                assert_eq!(helper.spec().1.results.len(), 2);
+                continue;
+            }
             Helper::StdinText | Helper::StdinBytes | Helper::EnvGet => {
                 let value = shims::wire::returns_value(shims::wire::ADDED);
                 assert_eq!(helper.spec().1.results.len(), 2 + usize::from(value));
@@ -1293,8 +1298,16 @@ fn provider_payload_layout_is_frozen() {
     payload.push(51); // The environment at failure site zero.
     payload.extend([0; 8]);
     template(&mut payload, "name");
+    payload.push(52); // A write at failure site zero, by a String.
+    payload.extend([0; 8]);
+    payload.push(0);
+    template(&mut payload, "write");
+    payload.push(53); // Another, by a Path.
+    payload.extend([0; 8]);
+    payload.push(1);
+    template(&mut payload, "try");
     text(&mut payload, "=HOME=LANG=\0"); // The names of the package.
-    let decoded = wire::Provider::decode(&payload, 13, 2).unwrap();
+    let decoded = wire::Provider::decode(&payload, 15, 2).unwrap();
     assert_eq!(decoded.env, "=HOME=LANG=\0");
     let [package] = &decoded.packages[..] else {
         panic!("one package");
@@ -1304,6 +1317,7 @@ fn provider_payload_layout_is_frozen() {
     let effects = [
         "fs.read",
         "fs.readFile",
+        "fs.write",
         "fs.replace_atomic",
         "cli.args",
         "io.stdin",
@@ -1331,7 +1345,7 @@ fn provider_payload_layout_is_frozen() {
     for (at, byte) in [(needed + 1, 9), (needed + 1, 2), (needed + 1, 0)] {
         let mut wrong = payload.clone();
         wrong[at] = byte;
-        assert!(wire::Provider::decode(&wrong, 13, 2).is_none(), "{byte}");
+        assert!(wire::Provider::decode(&wrong, 15, 2).is_none(), "{byte}");
     }
     let sites: Vec<_> = decoded.sites.iter().flatten().collect();
     assert_eq!((sites[0].op, sites[0].failure), (wire::Op::StreamFile, 0));
@@ -1354,7 +1368,10 @@ fn provider_payload_layout_is_frozen() {
     );
     let paths: Vec<_> = sites.iter().map(|site| site.path).collect();
     assert_eq!(paths[..7], [true, false, false, false, false, true, false]);
-    assert_eq!(paths[7..], [false; 5]);
+    assert_eq!(paths[7..13], [false; 6]);
+    assert!(paths[13]);
+    let writes = [wire::Op::WriteText, wire::Op::TryWriteText];
+    assert_eq!([sites[12].op, sites[13].op], writes);
     assert_eq!(sites[6].op, wire::Op::CountWords);
     let checks: Vec<_> = sites[6].checks.iter().map(|check| check.0).collect();
     assert_eq!(checks, ["bad limits"]);
@@ -1378,24 +1395,24 @@ fn provider_payload_layout_is_frozen() {
         )
     );
     // Truncation, trailing bytes and unknown failure sites are refused.
-    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 13, 2).is_none());
-    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 13, 2).is_none());
-    assert!(wire::Provider::decode(&payload, 13, 1).is_none());
+    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 15, 2).is_none());
+    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 15, 2).is_none());
+    assert!(wire::Provider::decode(&payload, 15, 1).is_none());
     // A name is a String or a Path.
     let mut other = payload.clone();
     other[path] = 2;
-    assert!(wire::Provider::decode(&other, 13, 2).is_none());
+    assert!(wire::Provider::decode(&other, 15, 2).is_none());
     // The list belongs to exactly the sites that follow.
     for grant in [wire::STDOUT, wire::ARGS, wire::TIMER] {
         let mut other = payload.clone();
         other[needed + 1] ^= grant as u8;
-        assert!(wire::Provider::decode(&other, 13, 2).is_none());
+        assert!(wire::Provider::decode(&other, 15, 2).is_none());
     }
     // Files have exact keys, not a ceiling here.
     for ceiling in [wire::FILES, wire::NETWORK] {
         let mut other = payload.clone();
         other[0] |= ceiling as u8;
-        assert!(wire::Provider::decode(&other, 13, 2).is_none());
+        assert!(wire::Provider::decode(&other, 15, 2).is_none());
     }
 
     let mut bytes = outer::PROVIDER_MAGIC.to_vec();
