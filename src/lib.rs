@@ -43,6 +43,10 @@ pub mod names;
 pub mod native_build;
 pub mod native_link;
 mod native_ssa;
+mod large;
+pub use large::Large;
+#[doc(hidden)]
+pub use large::json as value_json;
 mod numeric;
 pub(crate) use composite::scalars::integer;
 pub mod observe;
@@ -163,6 +167,8 @@ pub enum Value {
     Bool(bool),
     Record(Vec<(String, Value)>),
     Tuple(#[serde(serialize_with = "serialize_tuple")] Arc<[Value]>),
+    /// Ints of which one does not fit in 64 bits.
+    Large(Large),
 }
 
 impl fmt::Debug for Value {
@@ -176,6 +182,7 @@ impl fmt::Debug for Value {
             Self::Bool(x) => ("Bool", x),
             Self::Record(fields) => ("Record", fields),
             Self::Tuple(xs) => ("Tuple", xs),
+            Self::Large(x) => ("Large", x),
         };
         f.debug_tuple(name).field(value).finish()
     }
@@ -210,6 +217,7 @@ impl fmt::Display for Value {
             Self::Tuple(values) => {
                 f.write_str(&products::tuple(values.iter().map(ToString::to_string)))
             }
+            Self::Large(value) => value.fmt(f),
         }
     }
 }
@@ -583,6 +591,7 @@ impl Graph {
                     Value::Reals(xs) => format!("F64[{}]", xs.len()),
                     Value::Bool(_) => "Bool".into(),
                     Value::Tuple(xs) => format!("Tuple[{}]", xs.len()),
+                    Value::Large(value) => value.label(),
                     Value::Record(_) => unreachable!("slots hold product leaves"),
                 };
                 trace.push(TraceRow {
@@ -830,8 +839,11 @@ impl Graph {
         optimized: bool,
     ) -> Result<Value, ExecutionFailure> {
         match choice {
-            Some(choice) => Ok(choice.apply(&values[node.source])),
-            None => self.execute_node(node, values, optimized),
+            // A substitute for the consumer is only faster, and reads words.
+            Some(choice) if !self.reads_large(node, values) => {
+                Ok(choice.apply(&values[node.source]))
+            }
+            _ => self.execute_node(node, values, optimized),
         }
     }
 
@@ -841,8 +853,45 @@ impl Graph {
         values: &[Value],
         optimized_variant: bool,
     ) -> Result<Value, ExecutionFailure> {
-        let result = match &node.op {
-            Op::Test(op) => op.apply(values),
+        let result = if self.reads_large(node, values) {
+            self.exact_step(node, values)
+        } else {
+            self.word_step(node, values, optimized_variant)
+        };
+        self.or_exact(result, node, values)
+            .map_err(|e| self.operation_failure(node, e))
+    }
+
+    /// The result of a step on words, or the exact one if only its size is
+    /// why it stopped.
+    fn or_exact(
+        &self,
+        result: Result<Value, ExecutionFailure>,
+        node: &Node,
+        values: &[Value],
+    ) -> Result<Value, ExecutionFailure> {
+        match result {
+            Err(failure)
+                if failure.class == FailureClass::Arithmetic
+                    && !matches!(node.op, Op::Test(_))
+                    && !self.reads_large(node, values)
+                    && node.whole()
+                    && !self.sized_step(node) =>
+            {
+                self.exact_step(node, values)
+            }
+            result => result,
+        }
+    }
+
+    fn word_step(
+        &self,
+        node: &Node,
+        values: &[Value],
+        optimized_variant: bool,
+    ) -> Result<Value, ExecutionFailure> {
+        match &node.op {
+            Op::Test(op) => op.apply(values, self.is_i64(0)),
             Op::SelectRank(rank) if optimized_variant => {
                 let Value::Vector(xs) = &values[node.source] else {
                     unreachable!("integer rank input")
@@ -864,8 +913,7 @@ impl Graph {
                     e
                 }),
             op => op.apply(&values[node.source]),
-        };
-        result.map_err(|e| self.operation_failure(node, e))
+        }
     }
 
     fn span(&self, line: usize) -> Option<SourceSpan> {
@@ -901,6 +949,11 @@ impl Graph {
 }
 
 impl Node {
+    /// Whether the result is made of Ints, which have a larger form.
+    fn whole(&self) -> bool {
+        matches!(self.ty, Ty::Int | Ty::Vector)
+    }
+
     fn optimized_work(&self) -> Option<observe::WorkKind> {
         match &self.op {
             Op::SelectRank(_) => Some(observe::WorkKind::PartitionRank),

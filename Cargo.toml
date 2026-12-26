@@ -1,3 +1,13 @@
+# structured conflict at Cargo.toml
+# base blob: f430042a0d820d0b79fbb1010dde6c13fbea8bf6
+# side epoch blob: ab02f8582c364c9b7d8a0559cff03cd87985262b
+# side wide-native blob: 3c9108cda272bfc9d9c699eadf582e15ce0b7799
+
+# structured conflict at Cargo.toml
+# base blob: 2d5ed0e8b7d9650a6319bcc12b153c79c67409b1
+# side epoch blob: f430042a0d820d0b79fbb1010dde6c13fbea8bf6
+# side wide-native blob: 5b7b349b489cf249a54c4e8efb4df5b80634ada0
+
 [package]
 name = "tessera"
 version = "0.1.0"
@@ -41,9 +51,24 @@ zeroize = "=1.9.0"
 rustix = { version = "1", features = ["process", "event", "fs"] }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"], optional = true }
 memchr = "2"
+<<<<<<< epoch (current)
 # std.regex. The time to find one match is linear in the text for every pattern.
+<<<<<<< epoch (current)
 # Native programs have the same version (tests/std_regex.rs).
 regex = "=1.13.2"
+||||||| base
+regex = "1.13"
+=======
+||||||| base
+# std.regex. Its search time is linear in the text for every pattern.
+=======
+# Ints beyond 64 bits in `tessera run`. Only integer.rs names it.
+num-bigint = "=0.5.1"
+num-traits = { version = "0.2", default-features = false }
+# std.regex. Its search time is linear in the text for every pattern.
+>>>>>>> wide-native (workspace changes)
+regex = "1.13"
+>>>>>>> wide-native (workspace changes)
 object = { version = "=0.36.7", default-features = false, features = ["elf", "read_core", "unaligned", "write_core"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }

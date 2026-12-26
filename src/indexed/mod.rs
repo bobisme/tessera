@@ -1,6 +1,7 @@
 //! Experimental, integer-only reductions over one input. No selection certificates.
 mod distance;
 pub(crate) use distance::distance;
+pub(crate) mod exact;
 mod finite;
 pub use finite::{DomainPlan, Representation, WindowCosts, WindowStrategy};
 mod gaps;

@@ -47,17 +47,33 @@ pub enum Verdict {
     Unevaluable,
 }
 
-#[derive(Clone, Copy)]
-pub enum Output<'a> {
-    Vector(&'a [i64]),
-    Int(i64),
+/// What the clauses need of a number: an `i64`, or in the interpreter an Int
+/// of any size.
+pub trait Whole: Clone + Ord + std::hash::Hash + std::fmt::Debug + From<i64> {
+    fn plus(&self, other: &Self) -> Option<Self>;
+    fn times(&self, other: &Self) -> Option<Self>;
 }
 
-impl std::fmt::Display for Output<'_> {
+impl Whole for i64 {
+    fn plus(&self, other: &Self) -> Option<Self> {
+        self.checked_add(*other)
+    }
+    fn times(&self, other: &Self) -> Option<Self> {
+        self.checked_mul(*other)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Output<'a, N = i64> {
+    Vector(&'a [N]),
+    Int(N),
+}
+
+impl<N: std::fmt::Debug> std::fmt::Display for Output<'_, N> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Vector(xs) => write!(f, "{xs:?}"),
-            Self::Int(x) => write!(f, "{x}"),
+            Self::Int(x) => write!(f, "{x:?}"),
         }
     }
 }
@@ -184,13 +200,14 @@ impl Rule {
     }
 
     /// Element-wise and length predicates over one integer sequence.
-    pub fn integers(self, xs: &[i64]) -> bool {
+    pub fn integers<N: Whole>(self, xs: &[N]) -> bool {
         use Rule::*;
+        let zero = &N::from(0);
         match self {
             Length(n) => xs.len() == n,
             AtLeast(n) => xs.len() >= n,
-            Positive => xs.iter().all(|&x| x > 0),
-            Nonnegative => xs.iter().all(|&x| x >= 0),
+            Positive => xs.iter().all(|x| x > zero),
+            Nonnegative => xs.iter().all(|x| x >= zero),
             Asc => xs.is_sorted(),
             Desc => xs.windows(2).all(|w| w[0] >= w[1]),
             Distinct => {
@@ -199,30 +216,30 @@ impl Rule {
             }
             DistinctCount(n) => {
                 let mut seen = HashSet::new();
-                xs.iter().filter(|&&x| seen.insert(x)).take(n).count() == n
+                xs.iter().filter(|&x| seen.insert(x)).take(n).count() == n
             }
-            PositiveCount(n) => xs.iter().filter(|&&x| x > 0).take(n).count() == n,
+            PositiveCount(n) => xs.iter().filter(|&x| x > zero).take(n).count() == n,
             _ => unreachable!("relational or reduction contract predicate"),
         }
     }
 
     // Execute the declared formula independently of the program's slots.
     // Checked integer folds are ordered, including overflow before cancellation.
-    pub fn formula(self, xs: &[i64]) -> Option<i64> {
+    pub fn formula<N: Whole>(self, xs: &[N]) -> Option<N> {
         match self {
-            Rule::Count => Some(xs.len() as i64),
-            Rule::Sum => xs.iter().copied().try_fold(0i64, i64::checked_add),
-            Rule::Product => xs.iter().copied().try_fold(1i64, i64::checked_mul),
+            Rule::Count => Some(N::from(xs.len() as i64)),
+            Rule::Sum => xs.iter().try_fold(N::from(0), |s, x| s.plus(x)),
+            Rule::Product => xs.iter().try_fold(N::from(1), |s, x| s.times(x)),
             Rule::Energy => xs
                 .iter()
-                .try_fold(0i64, |s, &x| s.checked_add(x.checked_mul(x)?)),
+                .try_fold(N::from(0), |s, x| s.plus(&x.times(x)?)),
             _ => unreachable!("not a reduction"),
         }
     }
 }
 
 /// `None` when the requirement on the input holds, else the failure counts.
-pub fn requires(rule: Rule, xs: &[i64]) -> Option<Counts> {
+pub fn requires<N: Whole>(rule: Rule, xs: &[N]) -> Option<Counts> {
     if rule.integers(xs) {
         return None;
     }
@@ -230,7 +247,7 @@ pub fn requires(rule: Rule, xs: &[i64]) -> Option<Counts> {
         Rule::Length(n) | Rule::AtLeast(n) => Some(("elements", xs.len(), n)),
         Rule::PositiveCount(n) => Some((
             "positive_elements",
-            xs.iter().filter(|&&v| v > 0).count(),
+            xs.iter().filter(|&v| *v > N::from(0)).count(),
             n,
         )),
         Rule::DistinctCount(n) => Some((
@@ -243,7 +260,7 @@ pub fn requires(rule: Rule, xs: &[i64]) -> Option<Counts> {
 }
 
 /// Evaluate a promise about `output`, computed from `input`.
-pub fn ensures(rule: Rule, input: &[i64], output: Output<'_>) -> Verdict {
+pub fn ensures<N: Whole>(rule: Rule, input: &[N], output: Output<'_, N>) -> Verdict {
     if rule.metric().is_some() {
         return match (rule.formula(input), output) {
             (None, _) => Verdict::Unevaluable,
@@ -251,13 +268,13 @@ pub fn ensures(rule: Rule, input: &[i64], output: Output<'_>) -> Verdict {
             (Some(_), _) => Verdict::Fails(None),
         };
     }
-    if accepts(rule, input, output) {
-        return Verdict::Holds;
-    }
-    let len = match output {
+    let len = match &output {
         Output::Vector(ys) => ys.len(),
         Output::Int(_) => 1,
     };
+    if accepts(rule, input, output) {
+        return Verdict::Holds;
+    }
     Verdict::Fails(match rule {
         Rule::Length(n) | Rule::AtLeast(n) => Some(("elements", len, n)),
         Rule::InputLength => Some(("elements", len, input.len())),
@@ -266,7 +283,7 @@ pub fn ensures(rule: Rule, input: &[i64], output: Output<'_>) -> Verdict {
 }
 
 /// Whether a non-reduction clause accepts `output` for `input`.
-pub fn accepts(rule: Rule, input: &[i64], output: Output<'_>) -> bool {
+pub fn accepts<N: Whole>(rule: Rule, input: &[N], output: Output<'_, N>) -> bool {
     if rule.relational() {
         let Output::Vector(output) = output else {
             unreachable!("integer relation")
@@ -281,7 +298,7 @@ pub fn accepts(rule: Rule, input: &[i64], output: Output<'_>) -> bool {
     }
 }
 
-fn relation(rule: Rule, input: &[i64], output: &[i64]) -> bool {
+fn relation<N: Whole>(rule: Rule, input: &[N], output: &[N]) -> bool {
     use Rule::*;
     if matches!(rule, Frequent(_) | FrequencyOrder(_) | FirstTies) {
         return frequency_test(rule, input, output);
@@ -290,29 +307,30 @@ fn relation(rule: Rule, input: &[i64], output: &[i64]) -> bool {
         return false;
     }
     let filtered = matches!(rule, SmallestPositive | LargestPositive);
-    if (filtered && output.iter().any(|&x| x <= 0)) || !submultiset(input, output) {
+    let zero = &N::from(0);
+    if (filtered && output.iter().any(|x| x <= zero)) || !submultiset(input, output) {
         return false;
     }
     // Inclusion accounts for duplicates at the cutoff. Every
     // occurrence strictly better than the cutoff must be present.
-    let better = |bound: i64, small: bool| {
-        let count = |xs: &[i64]| {
+    let better = |bound: &N, small: bool| {
+        let count = |xs: &[N]| {
             xs.iter()
-                .filter(|&&v| (!filtered || v > 0) && if small { v < bound } else { v > bound })
+                .filter(|&v| (!filtered || v > zero) && if small { v < bound } else { v > bound })
                 .count()
         };
         count(input) == count(output)
     };
     match rule {
-        Smallest | SmallestPositive => output.iter().max().is_none_or(|&v| better(v, true)),
-        Largest | LargestPositive => output.iter().min().is_none_or(|&v| better(v, false)),
+        Smallest | SmallestPositive => output.iter().max().is_none_or(|v| better(v, true)),
+        Largest | LargestPositive => output.iter().min().is_none_or(|v| better(v, false)),
         _ => true,
     }
 }
 
 // Count the requested output, so checking a short prefix uses space
 // proportional to the number of distinct output elements.
-pub fn submultiset(input: &[i64], output: &[i64]) -> bool {
+pub fn submultiset<N: Whole>(input: &[N], output: &[N]) -> bool {
     if output.len() > input.len() {
         return false;
     }
@@ -320,7 +338,7 @@ pub fn submultiset(input: &[i64], output: &[i64]) -> bool {
         return true;
     }
     let mut needed = HashMap::new();
-    for &v in output {
+    for v in output {
         *needed.entry(v).or_insert(0usize) += 1;
     }
     for v in input {
@@ -339,10 +357,10 @@ pub fn submultiset(input: &[i64], output: &[i64]) -> bool {
 
 // Check each clause independently of the execution sort. For each count,
 // the selected keys must form a prefix of its first-seen bucket for ties.
-fn frequency_test(rule: Rule, xs: &[i64], ys: &[i64]) -> bool {
+fn frequency_test<N: Whole>(rule: Rule, xs: &[N], ys: &[N]) -> bool {
     let mut counts = HashMap::new();
     let mut keys = Vec::new();
-    for &x in xs {
+    for x in xs {
         let n = counts.entry(x).or_insert(0usize);
         if *n == 0 {
             keys.push(x);
@@ -354,7 +372,7 @@ fn frequency_test(rule: Rule, xs: &[i64], ys: &[i64]) -> bool {
     }
     match rule {
         Rule::Frequent(desc) => {
-            let selected: HashSet<_> = ys.iter().copied().collect();
+            let selected: HashSet<_> = ys.iter().collect();
             if selected.len() != ys.len() {
                 return false;
             }
@@ -374,12 +392,12 @@ fn frequency_test(rule: Rule, xs: &[i64], ys: &[i64]) -> bool {
             }
         }),
         Rule::FirstTies => {
-            let mut buckets = HashMap::<usize, Vec<i64>>::new();
+            let mut buckets = HashMap::<usize, Vec<&N>>::new();
             for x in keys.into_iter().rev() {
                 buckets.entry(counts[&x]).or_default().push(x);
             }
             ys.iter()
-                .all(|y| buckets.get_mut(&counts[y]).unwrap().pop() == Some(*y))
+                .all(|y| buckets.get_mut(&counts[y]).unwrap().pop() == Some(y))
         }
         _ => unreachable!(),
     }

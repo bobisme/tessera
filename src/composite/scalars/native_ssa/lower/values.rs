@@ -148,13 +148,24 @@ impl<'a> Lowering<'a> {
                 }
                 Ok(vec![equal])
             }
-            &Operation::QuotientResult(rhs) => {
+            &Operation::QuotientResult(rhs, limit) => {
                 let [left, right] = [source, rhs].map(|slot| self.value(slot));
                 // A division that fails gives zero, and only a zero divisor or
                 // an overflow makes it fail.
                 let divide = Op::Checked(Math::Div, left, right);
                 let quotient = builder.emit(*block, divide, metadata.clone())?;
                 let (value, failed) = (quotient[0], quotient[1]);
+                if let Some(limit) = limit {
+                    // It also failed if the divisor is zero, which is a value.
+                    let zero = int(builder, *block, 0, metadata)?;
+                    let divided = Op::Compare(Compare::Ne, right, zero);
+                    let divided = one(builder, *block, divided, metadata)?;
+                    let no = Op::Const(Constant::Bool(false));
+                    let no = one(builder, *block, no, metadata)?;
+                    let beyond = Op::Select(failed, divided, no);
+                    let beyond = one(builder, *block, beyond, metadata)?;
+                    guard(builder, block, beyond, limit, metadata)?;
+                }
                 let mut emit = Emit {
                     builder,
                     block: *block,

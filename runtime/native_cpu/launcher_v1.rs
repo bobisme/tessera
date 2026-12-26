@@ -391,8 +391,19 @@ fn read_input(path: &str) -> Result<String, Failure<'static>> {
     .map_err(|error| Failure::diagnostic(format!("input {path}: {error}")))
 }
 
+/// Whether a word is a whole number, however large.
+fn whole_number(word: &str) -> bool {
+    let digits = word.strip_prefix(['+', '-']).unwrap_or(word);
+    !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit())
+}
+
 fn parse(kind: Kind, word: &str) -> Result<u64, String> {
-    let expected = || format!("expected {}, got '{word}'", kind.stock_name());
+    let expected = || {
+        if kind == Kind::I64 && whole_number(word) {
+            return format!("expected a whole number of at most 64 bits, got '{word}'");
+        }
+        format!("expected {}, got '{word}'", kind.stock_name())
+    };
     match kind {
         Kind::I64 => Ok(word.parse::<i64>().map_err(|_| expected())? as u64),
         Kind::Bool => Ok(u64::from(word.parse::<bool>().map_err(|_| expected())?)),

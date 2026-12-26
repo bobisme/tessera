@@ -1,8 +1,8 @@
 //! Every operation that gives an Int, at the ends of 64 bits and just beyond:
 //! a build gives the same value as `run`, or stops with the same failure.
 //!
-//! Once `run` has larger Ints (diff 5 of bn-1rkna), `Packaged::compare` will
-//! also accept that a native build stops with the error that names its limit.
+//! `run` has larger Ints, so `Packaged::compare` also accepts that a build stops
+//! with the error that names its limit.
 //! Another value stays a failure of this test, so an operation that would
 //! return one instead of stopping is found here.
 #![cfg(all(
@@ -279,17 +279,18 @@ fn choice(parameters: &str, types: &str, operations: &[Operation]) -> String {
     format!("{}\n{source}    _ → 0\n", uses.join("\n"))
 }
 
-/// Compare the operations on every input, and return how many runs stopped
-/// because a number needs more than 64 bits.
+/// Compare the operations on every input, and return how often a number needed
+/// more than 64 bits: a build stopped at its limit, or an I64 stopped `run`.
 fn compare(name: &str, source: &str, inputs: &[String]) -> usize {
     let packaged = Packaged::new();
-    let program = packaged.program(name, source);
+    let mut program = packaged.program(name, source);
+    program.at_limit = true;
     let inputs: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
-    let runs = packaged.compare(&program, &inputs);
+    let (runs, limited) = packaged.compare_counted(&program, &inputs);
     let stopped = |run: &&std::process::Output| {
         !run.status.success() && diagnostic(run).to_string().contains("overflow")
     };
-    runs.iter().filter(stopped).count()
+    limited + runs.iter().filter(stopped).count()
 }
 
 /// The part `part` of `PAIRS`, so that no test takes long.
@@ -411,6 +412,7 @@ fn arrays() {
         // Stock Rust words a number beyond 64 bits in a matrix differently
         // (bn-3idr).
         program.stock = dims.is_empty();
+        program.at_limit = true;
         let square = !dims.is_empty();
         let inputs = if square { &SQUARES[..] } else { &ROWS[..] };
         let inputs: Vec<_> = inputs.iter().map(|&input| (dims, input)).collect();

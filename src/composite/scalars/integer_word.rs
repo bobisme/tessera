@@ -26,11 +26,30 @@ pub(crate) mod prelude {
     }
 }
 
+use super::INT_LIMIT as LIMIT;
+
 #[inline(always)]
 pub(crate) fn arithmetic(op: Binary, left: &Integer, right: &Integer) -> Result<Integer, String> {
-    op.checked_int(*left, *right)
+    op.checked_int(*left, *right).map_err(|error| {
+        if op == Binary::Quotient && *right == 0 { error } else { LIMIT.into() }
+    })
 }
 
-pub(crate) fn negated(value: &Integer) -> Option<Integer> {
-    value.checked_neg()
+pub(crate) fn negated(value: &Integer) -> Result<Integer, String> {
+    value.checked_neg().ok_or_else(|| LIMIT.into())
+}
+
+pub(crate) fn real(value: &Integer) -> Result<f64, String> {
+    Ok(*value as f64)
+}
+
+pub(crate) fn single(value: &Integer) -> Result<f32, String> {
+    Ok(*value as f32)
+}
+
+pub(crate) fn divided(left: &Integer, right: &Integer) -> Result<f64, String> {
+    match *right {
+        0 => Err("division by zero".into()),
+        right => Ok(crate::ratio::quotient(*left, right)),
+    }
 }

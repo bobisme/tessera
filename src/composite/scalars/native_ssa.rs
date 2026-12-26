@@ -1599,7 +1599,7 @@ impl Plan {
             ScalarOp::Constant(Scalar::Int(value), _) => {
                 let value = value.word_or_error();
                 Operation::Constant(Constant::I64(
-                    value.map_err(|_| super::integer::OUTSIDE_WORD)?,
+                    value.map_err(|_| crate::composite::beyond::INT_LIMIT)?,
                 ))
             }
             ScalarOp::Constant(Scalar::String(text), _) if with_rows => Operation::Literal(text),

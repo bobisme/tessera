@@ -1,6 +1,11 @@
 //! Read-only metadata shared by the compiler and the standalone launcher.
 #![allow(dead_code)] // Each side uses a different half of this module.
 
+/// What an Int reports in a native build instead of an overflow. An index can
+/// follow. `native_failure.rs` has the same text for stock builds.
+pub const INT_LIMIT: &str =
+    "this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit";
+
 pub const MAGIC: &[u8; 8] = b"TSLAUN01";
 pub const TEXT_MAGIC: &[u8; 8] = b"TSLAUNT1";
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"TSLAUNS1";

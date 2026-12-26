@@ -1,3 +1,8 @@
+// structured conflict at src/types.rs
+// base blob: fbdd7db604de6eb4063361fe2c114f8da4c1ee6c
+// side epoch blob: dbb3deca3cd8a09c4d701287e232ea46c145dc53
+// side wide-native blob: a735ba5b8b0af091434c0aa4bf2d4134d5566da9
+
 //! Refine the same SSA slots used by the reference and native evaluators.
 //! Shapes describe successful results. Unresolved obligations stay dynamic.
 use super::*;
@@ -434,6 +439,7 @@ pub(crate) fn check_module_inputs(
     Ok(())
 }
 
+<<<<<<< epoch (current)
 /// Refuse arithmetic that would round an Int to an F64. `÷` of two integers
 /// rounds only the quotient. The scalar evaluator has the same rule in
 /// `scalars::exact` (bn-264m9).
@@ -497,6 +503,70 @@ pub(crate) fn check_conversions(g: &Graph, input: Input) -> Result<(), String> {
     if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
 }
 
+||||||| base
+=======
+/// Refuse arithmetic that would round an Int to an F64. `÷` of two integers
+/// rounds only the quotient. The scalar evaluator has the same rule in
+/// `scalars::exact` (bn-264m9).
+pub(crate) fn check_conversions(g: &Graph, input: Input) -> Result<(), String> {
+    const EXACT: i64 = 1 << 53;
+    let whole = |id: usize| matches!(g.ty(id), Ty::Int | Ty::Vector);
+    let mixed = |node: &crate::Node| match node.op {
+        Op::Binary(op, rhs) if whole(rhs) != whole(node.source) => Some((op, rhs)),
+        _ => None,
+    };
+    if g.nodes.iter().all(|node| mixed(node).is_none()) {
+        return Ok(());
+    }
+    // Without a signature there are no bounds, and other errors come later.
+    let known = infer(g, input).map(|report| report.slots).unwrap_or_default();
+    let small = |id: usize| {
+        // An array in memory has less than 2^48 items.
+        let length = id > 0 && g.nodes[id - 1].op == Op::Length;
+        let range = known.get(id).and_then(|slot| slot.range);
+        length || range.is_some_and(|(low, high)| -EXACT <= low && high <= EXACT)
+    };
+    let mut errors: Vec<String> = vec![];
+    for node in &g.nodes {
+        let Some((op, rhs)) = mixed(node) else {
+            continue;
+        };
+        let (int, other) = if whole(rhs) { (rhs, node.source) } else { (node.source, rhs) };
+        if small(int) {
+            continue;
+        }
+        let name = g.names.iter().find(|(_, _, id)| *id == int);
+        let value = match name {
+            Some((name, ..)) => name.as_str(),
+            None if int > 0 && g.nodes[int - 1].op == Op::Sum => "sum(…)",
+            None => "…",
+        };
+        let fix = match g.ty(int) {
+            Ty::Vector => format!("map(toF64, {value})"),
+            _ => format!("toF64({value})"),
+        };
+        let shown = |id| match g.ty(id) {
+            Ty::Vector => "Vec Int",
+            Ty::Int => "Int",
+            Ty::Reals => "Vec F64",
+            _ => "F64",
+        };
+        let error = format!(
+            "line {}: {} cannot mix {} and {}, since an F64 cannot hold every whole number above 2^53, and an Int can be larger; write {fix}{}",
+            node.line,
+            op.operation(),
+            shown(int),
+            shown(other),
+            parser::call_note(&node.call_lines, node.line),
+        );
+        if !errors.contains(&error) {
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+}
+
+>>>>>>> wide-native (workspace changes)
 fn infer(g: &Graph, input: Input) -> Result<Report, String> {
     let mut slots = vec![Slot {
         ty: Ty::Vector,

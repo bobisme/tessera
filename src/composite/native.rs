@@ -253,6 +253,16 @@ impl Program {
         format!("{{{guard} {map}}}")
     }
 
+    /// What a step says if its result does not fit in 64 bits.
+    fn overflow<'t>(&self, node: &Node, sized: &'t str) -> &'t str {
+        let whole = matches!(node.ty, Ty::Int | Ty::Vector);
+        if whole && !self.graph.sized_step(node) {
+            crate::composite::beyond::INT_LIMIT
+        } else {
+            sized
+        }
+    }
+
     /// The interpreter's inner message for the first failing lane of a
     /// checked binary node, evaluated only after the fast path has failed.
     fn binary_detail(&self, n: &Node, op: Binary, rhs: usize, lazy: bool) -> String {
@@ -267,7 +277,8 @@ impl Program {
             "0usize".into()
         };
         if !matches!(n.ty, Ty::Reals | Ty::Real) {
-            return format!("{{let i={index};format!(\"integer overflow at index {{i}}\")}}");
+            let words = self.overflow(n, "integer overflow");
+            return format!("{{let i={index};format!(\"{words} at index {{i}}\")}}");
         }
         if op == Binary::Div {
             format!(
@@ -682,6 +693,7 @@ if use{src} {{for &x in v{src}.iter() {{
                     Op::Indexed(_) => "indexed sum overflow (i64)".into(),
                     _ => format!("{} failed", node.op.operation()),
                 };
+                let message = self.overflow(node, &message).to_owned();
                 if matches!(
                     node.op,
                     Op::Stage(_)
@@ -720,6 +732,10 @@ if use{src} {{for &x in v{src}.iter() {{
                             } else {
                                 let name = p.reduction().name;
                                 let loops = p.located_rust(a);
+                                let words = |sized| self.overflow(node, sized);
+                                let loops = loops
+                                    .replace("integer overflow", words("integer overflow"))
+                                    .replace("sum overflow", words("sum overflow"));
                                 (format!("{prefix}{name}: "), format!("Ok({loops})"))
                             };
                             writeln!(code, "let v{id}=(||->Result<i64,String>{{{value}}})().map_err(|detail|{site}.fail(FailureClass::Arithmetic,{message:?}).with_json_message([{prefix:?},&detail,{suffix:?}].concat()))?;").unwrap();

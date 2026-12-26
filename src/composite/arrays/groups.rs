@@ -35,6 +35,24 @@ pub enum ArrayRecord<T> {
     Tensor(TensorLeaf<T>),
 }
 
+impl ArrayRecord<i64> {
+    /// The same numbers, as Ints of any size.
+    fn exact(&self) -> ArrayRecord<crate::integer::Integer> {
+        match self {
+            Self::Record(fields) => ArrayRecord::Record(
+                fields
+                    .iter()
+                    .map(|(name, field)| (name.clone(), field.exact()))
+                    .collect(),
+            ),
+            Self::Tensor(leaf) => ArrayRecord::Tensor(TensorLeaf {
+                shape: leaf.shape.clone(),
+                values: exact::whole(&leaf.values),
+            }),
+        }
+    }
+}
+
 impl<T> ArrayRecord<T> {
     /// Follow a path from this value. A missing or ambiguous field has no
     /// projection. The empty path denotes this value.
@@ -293,7 +311,8 @@ impl<'p> GroupedProgram<'p> {
     }
 
     pub fn run_int(&self, value: &ArrayRecord<i64>) -> Result<String, ExecutionFailure> {
-        self.run(value)
+        self.plan
+            .or_exact(self.run(value), || self.run(&value.exact()))
     }
 
     /// Differentiate a named scalar result of a forward array program.

@@ -120,7 +120,7 @@ impl Server {
         }
         let setup_ns = setup.elapsed().as_nanos();
         let run = Instant::now();
-        let encode = |value: &tessera::Value| json!(value);
+        let encode = tessera::value_json;
         let (outcome, reuse) = if incremental {
             self.preview.for_entry(uri).run(&graph, input, encode)
         } else {
@@ -133,7 +133,13 @@ impl Server {
         };
         let run_ns = run.elapsed().as_nanos();
         let outcome = match outcome {
-            Ok(fields) => json!({"fields": fields}),
+            Ok(fields) => {
+                let fields: Vec<_> = (fields.into_iter())
+                    .map(|(name, value)| Ok((name, value?)))
+                    .collect::<std::result::Result<_, String>>()
+                    .map_err(|error| Error::new(-32000, error))?;
+                json!({"fields": fields})
+            }
             Err(failure) => json!({"failure": linked.execution_failure(failure)}),
         };
         Ok(json!({

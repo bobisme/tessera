@@ -48,7 +48,7 @@ fn validate(state: &State, slots: &[Value], input_len: usize) {
                 check_values(&keys, facts, 0);
                 Some(rows.len())
             }
-            Value::Bool(_) | Value::Record(_) | Value::Tuple(_) => {
+            Value::Bool(_) | Value::Record(_) | Value::Tuple(_) | Value::Large(_) => {
                 unreachable!("not a reference scalar or vector slot")
             }
         };

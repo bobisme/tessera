@@ -165,7 +165,7 @@ fn run(
     )
 }
 
-fn ranked<T: Element>(
+fn ranked<T: Element + Copy>(
     source: &str,
     xs: &[T],
     dims: &str,

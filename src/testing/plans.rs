@@ -265,6 +265,7 @@ fn same_shape(a: &Value, b: &Value) -> bool {
         (Value::Int(_), Value::Int(_)) => true,
         (Value::Vector(a), Value::Vector(b)) => a.len() == b.len(),
         (Value::Counts(a), Value::Counts(b)) => a.len() == b.len(),
+        (Value::Large(a), Value::Large(b)) => a.label() == b.label(),
         _ => false,
     }
 }

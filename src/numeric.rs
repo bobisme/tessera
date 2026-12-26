@@ -21,6 +21,7 @@ impl Value {
         match self {
             Self::Vector(xs) => Some(xs.len()),
             Self::Reals(xs) => Some(xs.len()),
+            Self::Large(value) => value.len(),
             _ => None,
         }
     }
@@ -72,19 +73,21 @@ impl Binary {
         })
     }
 
+    pub(super) fn unequal(self, m: usize, n: usize) -> ExecutionFailure {
+        ExecutionFailure::new(
+            FailureClass::Bounds,
+            self.operation(),
+            format!("incompatible lengths {m} and {n}"),
+        )
+        .with_counts("elements", n, m)
+    }
+
     pub(super) fn apply(self, a: &Value, b: &Value, ty: Ty) -> Result<Value, ExecutionFailure> {
         let arithmetic = |message: String| {
             ExecutionFailure::new(FailureClass::Arithmetic, self.operation(), message)
         };
         let len = match (a.len(), b.len()) {
-            (Some(m), Some(n)) if m != n => {
-                return Err(ExecutionFailure::new(
-                    FailureClass::Bounds,
-                    self.operation(),
-                    format!("incompatible lengths {m} and {n}"),
-                )
-                .with_counts("elements", n, m));
-            }
+            (Some(m), Some(n)) if m != n => return Err(self.unequal(m, n)),
             (x, y) => x.or(y).unwrap_or(1),
         };
         let integer = |i| {
