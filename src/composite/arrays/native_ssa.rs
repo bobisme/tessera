@@ -4,13 +4,13 @@
 use super::*;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
-use crate::products::Printed;
 use crate::native_ssa as ssa;
 use crate::native_ssa::launcher::array_wire::{
     Check, Extent, Layout, MAX_FIELDS, ViewAxis, ViewFactor,
 };
-use crate::composite::beyond::Beyond;
 use crate::native_ssa::storage::Contracts;
+use crate::products::Printed;
+use crate::composite::beyond::Beyond;
 
 mod bind;
 mod fusion;
@@ -60,6 +60,9 @@ enum Kernel {
     Exp {
         rank: usize,
     },
+    /// One, zero or minus one for each element, which cannot fail. The language
+    /// has no sign of a single number.
+    Sign,
     /// Checked magnitude of each element in logical order.
     Abs {
         rank: usize,
@@ -630,7 +633,7 @@ impl<'a> NativeArray<'a> {
         accumulation: bool,
     ) -> ExecutionFailure {
         let failure = match self.source {
-            Source::Ranked(_) => {
+            Source::Ranked(plan) => {
                 if matches!(kernel, Kernel::Matmul) {
                     // The private reply includes the cell lane. The Rust
                     // diagnostic has no index for matrix arithmetic.
@@ -643,10 +646,15 @@ impl<'a> NativeArray<'a> {
                     let failure = self.array_failure(index, TensorFailure::arithmetic(reason));
                     return self.beyond_class(index, failure);
                 }
+                let reason = match (kernel, &plan.steps[index].op) {
+                    (Kernel::Sum, Reduce(axis)) => Kernel::SumAxis { axis: *axis },
+                    _ => kernel,
+                }
+                .indexed_failure_reason();
                 self.array_failure(
                     index,
                     TensorFailure::ArithmeticAt {
-                        reason: self.beyond_says(index, kernel.indexed_failure_reason()),
+                        reason: self.beyond_says(index, reason),
                         index: lane,
                     },
                 )
@@ -738,7 +746,10 @@ impl<'a> NativeArray<'a> {
                 }
                 (shape, Some(count))
             }
-            Kernel::Exp { rank: 1.. } | Kernel::Abs { rank: 1.. } | Kernel::Sqrt { rank: 1.. } => {
+            Kernel::Exp { rank: 1.. }
+            | Kernel::Abs { rank: 1.. }
+            | Kernel::Sign
+            | Kernel::Sqrt { rank: 1.. } => {
                 let shape = shapes[stage.operands[0]].clone();
                 let count =
                     volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
@@ -1054,6 +1065,8 @@ fn ranked_kernel(
         Reduce(axis) if plan.slots[step.src].len() >= 2 && axis < plan.slots[step.src].len() => {
             (Kernel::SumAxis { axis }, vec![step.src])
         }
+        // Nothing is left beside the axis, so this is the sum in order.
+        Reduce(0) if plan.slots[step.src].len() == 1 => (Kernel::Sum, vec![step.src]),
         Length => (Kernel::Length, vec![step.src]),
         Matmul(rhs) => (Kernel::Matmul, vec![step.src, rhs]),
         // Array inputs share one precision, so the F32 table has F32 IDs.
@@ -1103,6 +1116,7 @@ fn ranked_kernel(
             },
             vec![step.src],
         ),
+        Unary("sign") if !plan.slots[step.src].is_empty() => (Kernel::Sign, vec![step.src]),
         Unary("sqrt") => (
             Kernel::Sqrt {
                 rank: plan.slots[index + 1].len(),

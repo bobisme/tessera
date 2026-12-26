@@ -9,7 +9,7 @@ use crate::composite::scalars::native_ssa::{
     effects::VALUES,
     rows::Field,
     sequence::{Cell, Map},
-    values::{Advance, Operation, Part, Repeat, Same, Show, Zip},
+    values::{Advance, Items, Operation, Part, Repeat, Same, Show, Zip},
 };
 use crate::composite::scalars::patterns::SumCase;
 use crate::composite::scalars::runtime::{DIVISION_BY_ZERO, OVERFLOW};
@@ -310,9 +310,7 @@ impl<'a> Lowering<'a> {
                 self.bad_segment_offset(builder, block, index, spec, metadata)
             }
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
-            &Operation::Elementwise(spec) => {
-                self.elementwise(builder, block, spec, metadata)
-            }
+            &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
             Operation::Order(spec) => self.order(builder, block, source, spec, metadata),
             Operation::Mask(spec) => self.mask(builder, block, spec, metadata),
             Operation::Codec(op) => self.codec(builder, block, index, op, metadata),
@@ -396,8 +394,8 @@ impl<'a> Lowering<'a> {
             guard(builder, block, negative, site, metadata)?;
         }
         let output = match (spec.output, spec.items) {
-            (Some(storage), Some((cell, _))) => {
-                let count = self.item_count(builder, *block, source, cell, metadata)?;
+            (Some(storage), Some((items, _))) => {
+                let count = self.loop_count(builder, *block, source, items, metadata)?;
                 let owner = self.allocate_items(builder, block, storage, count, metadata)?;
                 Some((storage, owner))
             }
@@ -405,6 +403,21 @@ impl<'a> Lowering<'a> {
         };
         let result = self.cycle(builder, block, index, spec, None, output, metadata)?;
         Ok(output.map_or(result, |(_, owner)| vec![self.collection_owners[owner].1]))
+    }
+
+    /// How many items a loop has.
+    pub(super) fn loop_count(
+        &self,
+        builder: &mut Builder<'_>,
+        block: BlockId,
+        source: usize,
+        items: Items,
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
+        match items {
+            Items::Cells(cell) => self.item_count(builder, block, source, cell, metadata),
+            Items::Rows(_) => Ok(self.values(source)[1]),
+        }
     }
 
     /// Run the body once per item or count, or for the items of one segment,
@@ -458,7 +471,7 @@ impl<'a> Lowering<'a> {
         let floor = self.hold(header.owners);
         let count = match (segment, spec.items) {
             (Some((_, end)), _) => end,
-            (_, Some((cell, _))) => self.item_count(builder, top, source, cell, metadata)?,
+            (_, Some((items, _))) => self.loop_count(builder, top, source, items, metadata)?,
             (_, None) => self.value(source),
         };
         let more = one(
@@ -501,10 +514,17 @@ impl<'a> Lowering<'a> {
         self.enter_join(builder, done, &exit, result, None, metadata)?;
         self.collection_owners.clone_from(&owners);
 
-        if let Some((cell, item)) = spec.items {
+        if spec.items.is_some() {
             let negative = Op::Compare(Compare::Lt, lane, zero);
             let negative = one(builder, work, negative, metadata)?;
             guard(builder, &mut work, negative, spec.invalid, metadata)?;
+        }
+        if let Some((Items::Rows(row), item)) = spec.items {
+            // The header proved the lane is below the first extent.
+            let values = self.matrix_row(builder, &mut work, source, lane, row, metadata)?;
+            self.define(builder, item, values);
+        }
+        if let Some((Items::Cells(cell), item)) = spec.items {
             if segment.is_some() && cell.is_words() && cell != Cell::Pair {
                 // The header compares with the end of the segment.
                 let items = self.value(source);

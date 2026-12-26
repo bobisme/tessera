@@ -24,8 +24,8 @@ impl<'a> Lowering<'a> {
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
         let source = self.plan.steps[index].src;
-        let (cell, _) = spec.items.expect("segments have items");
-        let items = self.item_count(builder, *block, source, cell, metadata)?;
+        let (from, _) = spec.items.expect("segments have items");
+        let items = self.loop_count(builder, *block, source, from, metadata)?;
         let [zero, unit] = [0, 1].map(|value| Op::Const(Constant::I64(value)));
         let zero = one(builder, *block, zero, metadata)?;
         let unit = one(builder, *block, unit, metadata)?;

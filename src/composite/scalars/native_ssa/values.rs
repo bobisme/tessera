@@ -198,7 +198,7 @@ pub(super) struct Join {
 #[derive(Clone, Copy)]
 pub(super) struct Repeat<'a> {
     /// The source items, or `None` when the source is a count.
-    pub(super) items: Option<(Cell, usize)>,
+    pub(super) items: Option<(Items, usize)>,
     pub(super) negative: Option<SiteId>,
     /// The callback's state slot and the seed.
     pub(super) state: Option<(usize, usize)>,
@@ -210,6 +210,14 @@ pub(super) struct Repeat<'a> {
     pub(super) segments: Option<Segments>,
     pub(super) body: &'a Block,
     pub(super) invalid: SiteId,
+}
+
+/// What a loop takes its items from.
+#[derive(Clone, Copy)]
+pub(super) enum Items {
+    Cells(Cell),
+    /// The rows of a matrix, or the arrays of one of a higher rank.
+    Rows(matrices::Row),
 }
 
 /// The loop starts again from its seed at each offset.
@@ -258,7 +266,10 @@ pub(super) fn shares_cells(result: &Kind, source: &Kind) -> bool {
             (Kind::Seq(item), Kind::Dense(cell, shape)) => {
                 shape.len() == 1 && (item == cell || item.whole() && cell.whole())
             }
-            (Kind::Option(a), Kind::Option(b)) => shares_cells(a, b),
+            // `canonical` gives the rows of both one layout.
+            (Kind::Seq(a), Kind::Seq(b)) | (Kind::Option(a), Kind::Option(b)) => {
+                shares_cells(a, b)
+            }
             (Kind::Result(a, b), Kind::Result(c, d))
             | (Kind::Transition(a, b), Kind::Transition(c, d)) => {
                 shares_cells(a, c) && shares_cells(b, d)
@@ -686,7 +697,7 @@ pub(super) fn operation<'a>(
                 return Err(refuse(ITEMS));
             };
             Operation::Repeat(Repeat {
-                items: Some((cell, *item)),
+                items: Some((Items::Cells(cell), *item)),
                 negative: None,
                 state: Some((*state, *seed)),
                 advance: Advance::Try,
@@ -725,8 +736,12 @@ pub(super) fn operation<'a>(
                 let class = FailureClass::Precondition;
                 (None, Some(site(module, class, Some(what))?))
             } else {
-                let cell = layouts.cell(input).ok_or_else(|| refuse(ITEMS))?;
-                (Some((cell, repeat.item.expect("typed loop item"))), None)
+                let row = matrices::row(input, step, origin, layouts, module, contracts)?;
+                let items = match row {
+                    Some(row) => Items::Rows(row),
+                    None => Items::Cells(layouts.cell(input).ok_or_else(|| refuse(ITEMS))?),
+                };
+                (Some((items, repeat.item.expect("typed loop item"))), None)
             };
             let segments = match repeat.offsets {
                 Some(offsets) => {

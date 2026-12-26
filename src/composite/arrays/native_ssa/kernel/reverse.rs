@@ -65,7 +65,7 @@ impl Pull<'_> {
             | Rule::Contract(_, None, _) => (vec![], vec![x], vec![]),
             Rule::Slice(..) => (vec![], vec![x, y], vec![]),
             Rule::Unary("exp") | Rule::Normalize(_, false) => (vec![y], vec![x], vec![]),
-            Rule::Unary("abs") => (vec![x], vec![x], vec![]),
+            Rule::Unary("abs" | "sign") => (vec![x], vec![x], vec![]),
             // The root is zero exactly where its operand is.
             Rule::Unary("sqrt") => (vec![y], vec![x], vec![]),
             Rule::Binary(op, b) => {
@@ -114,6 +114,7 @@ impl Pull<'_> {
             match self.rule {
                 Rule::Product(_) => Some("non-finite matrix product"),
                 Rule::Unary("abs") => Some("abs derivative undefined at zero"),
+                Rule::Unary("sign") => Some("sign derivative undefined at zero"),
                 Rule::Unary("sqrt") => Some("sqrt derivative undefined at zero"),
                 _ => None,
             },
@@ -280,6 +281,18 @@ impl LoopBuilder<'_, '_> {
                     let positive = b.one(Op::Compare(Compare::Gt, u, nothing))?;
                     let sign = b.one(Op::Select(positive, up, down))?;
                     b.calc(Math::Mul, v, sign, gradient)
+                })
+            }
+            // Zero wherever it exists.
+            Rule::Unary("sign") => {
+                let input = frame.primal(x);
+                let undefined = self.sites.accumulation.unwrap();
+                let nothing = self.zero(frame.element)?;
+                self.elementwise(frame, x, g, |b, _, i| {
+                    let u = b.read(input, i)?;
+                    let flat = b.one(Op::Compare(Compare::Eq, u, nothing))?;
+                    b.guard(flat, undefined, None)?;
+                    Ok(nothing)
                 })
             }
             Rule::Unary("sqrt") => {

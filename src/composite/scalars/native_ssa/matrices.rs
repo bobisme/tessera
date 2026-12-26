@@ -52,19 +52,35 @@ pub(super) enum Store {
     },
 }
 
+/// How one row, or one matrix of a higher rank, is copied (bn-sfh4w).
+#[derive(Clone, Copy)]
+pub(super) struct Row {
+    pub(super) store: Store,
+    pub(super) refused: SiteId,
+    pub(super) invalid: SiteId,
+}
+
 #[derive(Clone)]
 pub(super) enum Operation<'a> {
     Length,
-    /// A copy of one row, or of one matrix of a higher rank (bn-sfh4w).
     Index {
         offset: usize,
         bounds: SiteId,
-        store: Store,
-        refused: SiteId,
-        invalid: SiteId,
+        row: Row,
     },
     Literal(Literal<'a>),
     Stack(Stack),
+    List(List),
+}
+
+/// A `Seq` that holds a copy of each row, or of each array of a lower rank.
+#[derive(Clone)]
+pub(super) struct List {
+    pub(super) row: Row,
+    /// The layout of the items.
+    pub(super) item: usize,
+    /// The extents that the type of an item fixes and the array does not prove.
+    pub(super) declared: Option<(Vec<Option<i64>>, SiteId)>,
 }
 
 #[derive(Clone)]
@@ -155,9 +171,6 @@ fn limit_message() -> String {
 pub(super) fn refusal(plan: &Plan, step: &Step) -> Option<&'static str> {
     let is = |slot: usize| is_matrix(&plan.slots[slot]);
     match &step.op {
-        ScalarOp::Repeat(_) | ScalarOp::TryFold { .. } if is(step.src) => Some(
-            "native builds cannot loop over the rows of a matrix yet; loop over the row numbers and index the matrix (bn-f1mlw)",
-        ),
         ScalarOp::Text(TextOp::Reduce(_), _) if is(step.src) => {
             Some("native builds cannot add or multiply the items of a matrix yet (bn-1xv0o)")
         }
@@ -166,6 +179,69 @@ pub(super) fn refusal(plan: &Plan, step: &Step) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+/// Whether this step reads a matrix as a `Seq` whose items are stored as its
+/// rows are.
+pub(super) fn lists_rows(plan: &Plan, step: &Step, index: usize, layouts: &Layouts<'_>) -> bool {
+    let input = &plan.slots[step.src];
+    let (ScalarOp::ToSeq, Some((cell, shape)), Kind::Seq(item)) =
+        (&step.op, parts(input), &plan.slots[index + 1])
+    else {
+        return false;
+    };
+    let row = Kind::Dense(cell.clone().into(), shape[1..].into());
+    let same = match (layouts.shape(&row), layouts.shape(item)) {
+        (Ok(row), Ok(item)) => row == item,
+        _ => false,
+    };
+    same && matches!(layouts.cell(&plan.slots[index + 1]), Some(Cell::Row(_)))
+}
+
+/// How a loop over this array gets its items, unless it is a vector.
+pub(super) fn row(
+    input: &Kind,
+    step: &Step,
+    origin: &Origin,
+    layouts: &Layouts<'_>,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<Option<Row>, ExecutionFailure> {
+    let Some((cell, _)) = parts(input) else {
+        return Ok(None);
+    };
+    let Some(store) = store(cell, layouts, module, contracts)? else {
+        return Ok(None);
+    };
+    let mut site =
+        |class, message| sequence::site(module, origin, class, step.op.name(), Some(message));
+    Ok(Some(Row {
+        store,
+        refused: site(FailureClass::HostAbort, REFUSED)?,
+        invalid: site(FailureClass::Diagnostic, sequence::INVALID_CURSOR)?,
+    }))
+}
+
+/// How cells of this kind are stored, if they can be.
+fn store(
+    cell: &Kind,
+    layouts: &Layouts<'_>,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<Option<Store>, ExecutionFailure> {
+    Ok(match layouts.cell(&cells(cell)) {
+        Some(Cell::Row(item)) => Some(Store::Rows {
+            item,
+            slice: rows::declare(RowsHelper::Slice, module, contracts)?,
+        }),
+        Some(_) => {
+            let allocate = sequence::Helper::Allocate;
+            Some(Store::Words(sequence::declare(
+                allocate, module, contracts,
+            )?))
+        }
+        None => None,
+    })
 }
 
 pub(super) fn operation<'a>(
@@ -189,35 +265,46 @@ pub(super) fn operation<'a>(
         site(module, FailureClass::Diagnostic, message)
     };
     let store = |cell: &Kind, module: &mut Module, contracts: &mut Contracts| {
-        Ok::<_, ExecutionFailure>(match layouts.cell(&cells(cell)) {
-            Some(Cell::Row(item)) => Some(Store::Rows {
-                item,
-                slice: rows::declare(RowsHelper::Slice, module, contracts)?,
-            }),
-            Some(_) => {
-                let allocate = sequence::Helper::Allocate;
-                Some(Store::Words(sequence::declare(
-                    allocate, module, contracts,
-                )?))
-            }
-            None => None,
-        })
+        store(cell, layouts, module, contracts)
     };
     match &step.op {
         ScalarOp::Text(TextOp::Length, _) if is_matrix(input) => Ok(Some(Operation::Length)),
-        ScalarOp::Text(TextOp::Index, [Some(offset), None])
-            if let Some((cell, _)) = parts(input) =>
-        {
-            let Some(store) = store(cell, module, contracts)? else {
+        ScalarOp::Text(TextOp::Index, [Some(offset), None]) if is_matrix(input) => {
+            let bounds = site(module, FailureClass::Bounds, None)?;
+            let row = row(input, step, origin, layouts, module, contracts)?;
+            Ok(row.map(|row| Operation::Index {
+                offset: *offset,
+                bounds,
+                row,
+            }))
+        }
+        ScalarOp::ToSeq if lists_rows(plan, step, index, layouts) => {
+            let row = row(input, step, origin, layouts, module, contracts)?;
+            let (Some(row), Some(Cell::Row(item)), Kind::Seq(kind), Some((_, known))) =
+                (row, layouts.cell(result), result, parts(input))
+            else {
                 return Ok(None);
             };
-            Ok(Some(Operation::Index {
-                offset: *offset,
-                bounds: site(module, FailureClass::Bounds, None)?,
-                store,
-                refused: refused(module)?,
-                invalid: invalid(module)?,
-            }))
+            let declared = match &**kind {
+                Kind::Dense(_, extents) => {
+                    let mut axes = extents.iter().zip(&known[1..]);
+                    let proved = axes.all(|(fixed, known)| fixed.is_none() || fixed == known);
+                    match declared_words(extents) {
+                        _ if proved => None,
+                        None => return Ok(None),
+                        Some(extents) => {
+                            let message = declared_message(&extents);
+                            Some((extents, site(module, class, Some(&message))?))
+                        }
+                    }
+                }
+                _ => None,
+            };
+            Ok(Some(Operation::List(List {
+                row,
+                item,
+                declared,
+            })))
         }
         ScalarOp::Collection(items) if let Some((cell, declared)) = parts(result) => {
             let rows: Option<Vec<_>> = items

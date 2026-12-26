@@ -430,8 +430,9 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
 
     // Negative control: a unary operation outside the packaged subset is
     // refused before publishing an executable or dump.
-    for op in ["sign"] {
-        let source = program(op, &format!("main(xs) : Vec F64 3 → Vec F64 3 ← {op} xs\n"));
+    for op in ["compact"] {
+        let text = format!("main(xs) : Vec F64 3 → F64 ← (sum xs) → {op}\n");
+        let source = program(op, &text);
         for backend in distribution::llvm_helper::backends() {
             let exe = root.join(format!("{op}-{backend}"));
             let dump = root.join(format!("{op}-{backend}.ssa"));

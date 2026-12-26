@@ -532,7 +532,9 @@ impl<'a> NativeArray<'a> {
             | Kernel::Exp { rank: 0 }
             | Kernel::Abs { rank: 0 }
             | Kernel::Sqrt { rank: 0 } => Form::Number,
-            Kernel::Exp { .. } | Kernel::Abs { .. } | Kernel::Sqrt { .. } => Form::Same,
+            Kernel::Exp { .. } | Kernel::Abs { .. } | Kernel::Sign | Kernel::Sqrt { .. } => {
+                Form::Same
+            }
             Kernel::SumAxis { axis } => Form::SumAxis(axis),
             Kernel::SwapAxes { axes, .. } => Form::Swap(axes),
             Kernel::Embedding => Form::Embedding,

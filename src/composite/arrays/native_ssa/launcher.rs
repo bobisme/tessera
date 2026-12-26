@@ -456,6 +456,7 @@ fn kernel(
         Kernel::SwapAxes { .. } => Action::SwapAxes,
         Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
         // `Exp` names the shared elementwise unary layout.
+        Kernel::Sign => Action::Exp,
         Kernel::Exp { rank } | Kernel::Abs { rank } | Kernel::Sqrt { rank } if rank != 0 => {
             Action::Exp
         }

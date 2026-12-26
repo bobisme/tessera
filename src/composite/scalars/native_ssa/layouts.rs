@@ -568,6 +568,21 @@ fn canonical(kind: &Kind) -> Kind {
                 .map(|(name, kind)| (name.clone(), canonical(kind)))
                 .collect(),
         ),
+        // A `Seq` of numbers with bounds has rows and an array of them words, so
+        // the items of a list of numbers stay as they are.
+        Kind::Seq(item)
+            if matches!(
+                **item,
+                Kind::Seq(_)
+                    | Kind::Dense(..)
+                    | Kind::Tuple(_)
+                    | Kind::Record(_)
+                    | Kind::Option(_)
+                    | Kind::Result(..)
+            ) =>
+        {
+            Kind::seq(canonical(item))
+        }
         Kind::Option(item) => Kind::Option(canonical(item).into()),
         Kind::Result(ok, error) => Kind::Result(canonical(ok).into(), canonical(error).into()),
         kind => kind.plain(),

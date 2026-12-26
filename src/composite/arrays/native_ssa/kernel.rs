@@ -133,6 +133,7 @@ fn abi(kernel: Kernel, element: Scalar, scalar_sum: bool) -> Abi {
         Kernel::Exp { rank: _ } | Kernel::Abs { rank: _ } | Kernel::Sqrt { rank: _ } => {
             (vec![buffer, buffer, Type::I64], vec![], true, true, true)
         }
+        Kernel::Sign => (vec![buffer, buffer, Type::I64], vec![], true, true, false),
         Kernel::Binary {
             math: _,
             dense,
@@ -286,7 +287,8 @@ pub(super) fn compile(
                 vec![builder.exp(args[0], sites.arithmetic.unwrap(), lane)?]
             }
             Kernel::Exp { rank: _ } => {
-                builder.map_all(&args, LoopBuilder::exp)?;
+                let site = sites.arithmetic.unwrap();
+                builder.map_all(&args, |b, value, lane| b.exp(value, site, lane))?;
                 vec![]
             }
             Kernel::Abs { rank: 0 } => {
@@ -294,9 +296,12 @@ pub(super) fn compile(
                 vec![builder.abs(args[0], element, sites.arithmetic.unwrap(), lane)?]
             }
             Kernel::Abs { rank: _ } => {
-                builder.map_all(&args, |b, value, site, lane| {
-                    b.abs(value, element, site, lane)
-                })?;
+                let site = sites.arithmetic.unwrap();
+                builder.map_all(&args, |b, value, lane| b.abs(value, element, site, lane))?;
+                vec![]
+            }
+            Kernel::Sign => {
+                builder.map_all(&args, |b, value, _| b.sign(value, element))?;
                 vec![]
             }
             Kernel::Sqrt { rank: 0 } => {
@@ -304,7 +309,8 @@ pub(super) fn compile(
                 vec![builder.sqrt(args[0], sites.arithmetic.unwrap(), lane)?]
             }
             Kernel::Sqrt { rank: _ } => {
-                builder.map_all(&args, LoopBuilder::sqrt)?;
+                let site = sites.arithmetic.unwrap();
+                builder.map_all(&args, |b, value, lane| b.sqrt(value, site, lane))?;
                 vec![]
             }
         };
@@ -410,22 +416,36 @@ impl LoopBuilder<'_, '_> {
         self.one(Op::Select(positive, value, negated))
     }
 
+    /// One, zero or minus one. Either signed zero becomes +0.
+    fn sign(&mut self, value: ValueId, element: Scalar) -> Result<ValueId, Error> {
+        let zero = self.zero(element)?;
+        let [up, down] = [1, -1].map(|unit: i64| match element {
+            Scalar::F64 => Constant::F64((unit as f64).to_bits()),
+            Scalar::F32 => Constant::F32((unit as f32).to_bits()),
+            _ => Constant::I64(unit),
+        });
+        let [up, down] = [self.one(Op::Const(up))?, self.one(Op::Const(down))?];
+        let positive = self.one(Op::Compare(Compare::Gt, value, zero))?;
+        let negative = self.one(Op::Compare(Compare::Lt, value, zero))?;
+        let rest = self.one(Op::Select(negative, down, zero))?;
+        self.one(Op::Select(positive, up, rest))
+    }
+
     /// Canonical dense input and private output share the logical lane, so
     /// the first failing lane is the reference's first failing element.
     fn map_all(
         &mut self,
         args: &[ValueId],
-        operation: impl Fn(&mut Self, ValueId, SiteId, ValueId) -> Result<ValueId, Error>,
+        operation: impl Fn(&mut Self, ValueId, ValueId) -> Result<ValueId, Error>,
     ) -> Result<(), Error> {
         let [source, dest, count] = *args else {
             unreachable!("elementwise kernel signature")
         };
         self.exact_len(source, count)?;
         self.exact_len(dest, count)?;
-        let arithmetic = self.sites.arithmetic.unwrap();
         self.fold(count, None, |b, lane, _| {
             let value = b.load(source, lane, lane)?;
-            let result = operation(b, value, arithmetic, lane)?;
+            let result = operation(b, value, lane)?;
             b.store(dest, lane, result, lane)?;
             Ok(None)
         })?;

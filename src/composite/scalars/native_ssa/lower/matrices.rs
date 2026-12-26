@@ -5,7 +5,7 @@ use super::{
     sequences::{Extent, guard_lanes},
 };
 use crate::composite::scalars::native_ssa::matrices::{
-    LIMIT, Level, Limit, Literal, Operation, Stack, Store,
+    LIMIT, Level, Limit, List, Literal, Operation, Row, Stack, Store,
 };
 use crate::native_ssa::{BlockId, Compare, Constant, Error, Metadata, Op, SiteId, Type, ValueId};
 
@@ -23,46 +23,119 @@ impl Lowering<'_> {
             &Operation::Index {
                 offset,
                 bounds,
-                store,
-                refused,
-                invalid,
+                row,
             } => {
                 let at = self.value(offset);
-                let (cells, extents) = self.values(source).split_first().expect("a matrix");
-                let (cells, extents) = (*cells, extents.to_vec());
+                let rows = self.values(source)[1];
                 let zero = int(builder, *block, 0, metadata)?;
-                for (cmp, bound) in [(Compare::Lt, zero), (Compare::Ge, extents[0])] {
+                for (cmp, bound) in [(Compare::Lt, zero), (Compare::Ge, rows)] {
                     let bad = one(builder, *block, Op::Compare(cmp, at, bound), metadata)?;
                     guard_with_lane(builder, block, bad, bounds, Some(at), metadata)?;
                 }
-                let mut count = extents[1];
-                for &extent in &extents[2..] {
-                    count = one(builder, *block, Op::WrapMul(count, extent), metadata)?;
-                }
-                let start = one(builder, *block, Op::WrapMul(at, count), metadata)?;
-                let row = match store {
-                    Store::Words(allocate) => {
-                        let allocation = (allocate, refused);
-                        self.copy_range(
-                            builder, block, source, start, count, allocation, invalid, metadata,
-                        )?
-                    }
-                    Store::Rows { slice, .. } => {
-                        let end = one(builder, *block, Op::WrapAdd(start, count), metadata)?;
-                        let call = Op::Call(slice, vec![cells, start, end]);
-                        self.build(builder, block, call, Type::ROWS, refused, metadata)?[0]
-                    }
-                };
-                let mut values = vec![row];
-                // A vector carries its length in the lane of its cells.
-                if extents.len() > 2 {
-                    values.extend(&extents[1..]);
-                }
-                Ok(values)
+                self.matrix_row(builder, block, source, at, row, metadata)
             }
             Operation::Literal(spec) => self.matrix_literal(builder, block, spec, metadata),
             Operation::Stack(spec) => self.stack(builder, block, source, spec, metadata),
+            Operation::List(spec) => self.list_rows(builder, block, source, spec, metadata),
         }
+    }
+
+    fn list_rows(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        source: usize,
+        spec: &List,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let extents = self.values(source)[1..].to_vec();
+        if let Some((declared, site)) = &spec.declared {
+            let mut pairs = Vec::new();
+            for (&extent, fixed) in extents[1..].iter().zip(declared) {
+                if let &Some(fixed) = fixed {
+                    pairs.push((extent, int(builder, *block, fixed, metadata)?));
+                }
+            }
+            let differ = any_differs(builder, *block, &pairs, metadata)?;
+            // Without a row there is nothing to compare.
+            let zero = int(builder, *block, 0, metadata)?;
+            let rows = Op::Compare(Compare::Gt, extents[0], zero);
+            let rows = one(builder, *block, rows, metadata)?;
+            let no = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
+            let differ = one(builder, *block, Op::Select(rows, differ, no), metadata)?;
+            guard_lanes(
+                builder,
+                block,
+                differ,
+                *site,
+                extents[1..].to_vec(),
+                metadata,
+            )?;
+        }
+        let List { row, item, .. } = *spec;
+        let owner = self.allocate_rows(builder, block, item, extents[0], row.refused, metadata)?;
+        self.counted_loop(
+            builder,
+            block,
+            Extent::Owner(owner),
+            vec![],
+            row.invalid,
+            metadata,
+            |this, builder, work, lane, _| {
+                let values = this.matrix_row(builder, work, source, lane, row, metadata)?;
+                let output = this.collection_owners[owner].1;
+                let shape = this.layouts().shape(item);
+                let sites = [row.refused, row.invalid];
+                this.write_lanes(
+                    builder, work, output, shape, 0, lane, &values, sites, metadata,
+                )?;
+                Ok(vec![])
+            },
+        )?;
+        Ok(vec![self.collection_owners[owner].1])
+    }
+
+    /// A copy of row `at`, which exists.
+    pub(super) fn matrix_row(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        source: usize,
+        at: ValueId,
+        row: Row,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let Row {
+            store,
+            refused,
+            invalid,
+        } = row;
+        let (cells, extents) = self.values(source).split_first().expect("a matrix");
+        let (cells, extents) = (*cells, extents.to_vec());
+        let mut count = extents[1];
+        for &extent in &extents[2..] {
+            count = one(builder, *block, Op::WrapMul(count, extent), metadata)?;
+        }
+        let start = one(builder, *block, Op::WrapMul(at, count), metadata)?;
+        let row = match store {
+            Store::Words(allocate) => {
+                let allocation = (allocate, refused);
+                self.copy_range(
+                    builder, block, source, start, count, allocation, invalid, metadata,
+                )?
+            }
+            Store::Rows { slice, .. } => {
+                let end = one(builder, *block, Op::WrapAdd(start, count), metadata)?;
+                let call = Op::Call(slice, vec![cells, start, end]);
+                self.build(builder, block, call, Type::ROWS, refused, metadata)?[0]
+            }
+        };
+        let mut values = vec![row];
+        // A vector carries its length in the lane of its cells.
+        if extents.len() > 2 {
+            values.extend(&extents[1..]);
+        }
+        Ok(values)
     }
 
     fn stack(

@@ -576,11 +576,12 @@ impl Plan {
                     return Err(refuse(concurrency::UNCOMPARED));
                 }
                 if self.array_reads.contains(&index)
+                    && !(with_values && matrices::lists_rows(self, step, index, &layouts))
                     && super::joined_operands(step, index, &self.slots)
                         .any(|(kind, id)| !values::shares_cells(&kind, &self.slots[id]))
                 {
                     return Err(refuse(
-                        "only a one-dimensional array can be read as a Seq without a copy",
+                        "only a one-dimensional array can be read as a Seq here; a function that takes a Seq can get the rows of a matrix (bn-3qtj5)",
                     ));
                 }
                 if with_values && let Some(why) = matrices::refusal(self, step) {
@@ -639,6 +640,7 @@ impl Plan {
                 let narrow_loop = matches!(&step.op, ScalarOp::Repeat(repeat)
                     if matches!(repeat.kind, Repetition::Fold | Repetition::Scan)
                         && repeat.state.is_some_and(|slot| self.slots[slot].unbounded()))
+                    && !matrices::is_matrix(&self.slots[step.src])
                     && !sequence::arguments_inside_step(self, step);
                 let value_op = if rows_op.is_none() && table_op.is_none() && !narrow_loop {
                     general(&mut module, &mut contracts)?

@@ -486,7 +486,7 @@ fn gradient_through_an_unsupported_operation_is_refused_before_native_entry() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Matrix F32 v d → Matrix F32 v d ← grad(sum ((x → sign) × x),x)\n",
+        "main(x) : Matrix F32 v d → Matrix F32 v d ← grad((sum x) → compact, x)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -496,7 +496,7 @@ fn gradient_through_an_unsupported_operation_is_refused_before_native_entry() {
         })
         .unwrap_err();
     assert_eq!(error.class, FailureClass::UnsupportedTarget);
-    assert_eq!(error.operation.as_deref(), Some("sign"));
+    assert_eq!(error.operation.as_deref(), Some("compact"));
 }
 
 #[test]

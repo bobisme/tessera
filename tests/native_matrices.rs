@@ -1129,41 +1129,277 @@ main(m, s) : Matrix Int _ _ × String → (Option (Matrix Int _ _), String) ← 
     packaged.refuses(&program, ("", "[[[5,6]],\"s\"]"), refusal);
 }
 
+/// A list of vectors is stored as a list of lists is, so it can be one
+/// wherever `run` accepts it (bn-28cny).
+#[test]
+fn a_list_of_vectors_is_a_list_of_lists() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "argument",
+            "f(x) : Seq (Seq Int) → Seq (Seq Int) ← [..x, [9]]\nmain(v, s) : Seq (Vec Int _) × String → (Seq (Seq Int), Seq (Vec Int _), String) ← (f(v), v, s)\n",
+            &["[[[1,2],[3,4,5]],\"s\"]", "[[],\"s\"]", "[[[]],\"s\"]"],
+        ),
+        (
+            "cells",
+            "f(x) : Seq (Seq F64) → Seq (Seq F64) ← x\ng(x) : Seq (Seq Bool) → Seq (Seq Bool) ← x\nh(x) : Seq (Seq F32) → F32 ← x[0][1]\nmain(a, b, c, s) : Seq (Vec F64 _) × Seq (Vec Bool _) × Seq (Vec F32 _) × String → (Seq (Seq F64), Seq (Seq Bool), F32, String) ← (f(a), g(b), h(c), s)\n",
+            &[
+                "[[[1.5,-0.0]],[[true],[]],[[1,2.5]],\"s\"]",
+                "[[],[],[[1]],\"s\"]",
+            ],
+        ),
+        (
+            "built",
+            "main(m, v, s) : Matrix Int _ _ × Vec Int _ × String → (Seq (Seq Int), Seq (Seq Int)) ← (fold((t, r) ↦ [..t, r], [], m), fold((t, i) ↦ [..t, v], [], [7, 8]))\n",
+            &["[[[1,2],[3,4]],[5],\"s\"]"],
+        ),
+        (
+            "meeting",
+            "main(a, b, s) : Seq (Vec Int _) × Seq (Seq Int) × String → (Bool, Seq (Seq Int), Seq (Seq Int)) ← (a = b, if s = \"a\" then a else b, [..a, ..b])\n",
+            &["[[[1,2]],[[1,2]],\"a\"]", "[[[1,2]],[[1],[2]],\"b\"]"],
+        ),
+        (
+            "deeper",
+            "f(x) : Seq (Seq (Seq Int)) → (Int, Seq (Seq (Seq Int))) ← (sum(x[0][0]), x)\ng(x) : Seq (Option (Seq Int)) → Seq (Option (Seq Int)) ← x\nh(x) : Seq (String, Seq Int) → Seq (String, Seq Int) ← x\nmain(a, b, c) : Seq (Seq (Vec Int _)) × Seq (Option (Vec Int _)) × Seq (String, Vec Int _) → ((Int, Seq (Seq (Seq Int))), Seq (Option (Seq Int)), Seq (String, Seq Int)) ← (f(a), g(b), h(c))\n",
+            &[
+                "[[[[1,2],[]]],[null,{\"some\":[1]}],[[\"a text that is not stored inline\",[1,2]]]]",
+            ],
+        ),
+        (
+            "declared",
+            "f(x) : Seq (Vec Int 2) → Int ← length(x)\nmain(v, s) : Seq (Vec Int _) × String → (Int, String) ← (f(v), s)\n",
+            &["[[[1,2],[3,4]],\"s\"]", "[[[1,2],[3]],\"s\"]"],
+        ),
+        (
+            // Lists of numbers with bounds, which have another storage.
+            "bounds",
+            "main(x, y) : Seq (Seq U8) × Seq (Seq Int[0..9]) → (Seq (Seq U8), Int, Seq (Seq Int[0..9])) ← ([..x, x[0]], toInt(x[0][1]), y)\n",
+            &["[[[1,255]],[[0,9],[]]]"],
+        ),
+    ];
+    let packaged = Packaged::new();
+    each(cases, |(name, source, inputs)| {
+        let program = packaged.program(name, source);
+        let inputs: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
+        packaged.compare(&program, &inputs);
+    });
+    // Words are no rows.
+    for (name, ty) in [("u8", "U8"), ("range", "Int[0..9]")] {
+        let source = format!(
+            "f(x) : Seq (Seq {ty}) → Seq (Seq {ty}) ← x\nmain(v, s) : Seq (Vec {ty} _) × String → (Seq (Seq {ty}), String) ← (f(v), s)\n"
+        );
+        let program = packaged.program(name, &source);
+        let refusal = (
+            "native SSA",
+            "a collection would need every element converted to a wider element type",
+        );
+        packaged.refuses(&program, ("", "[[[1,9]],\"s\"]"), refusal);
+    }
+}
+
+/// A function that takes a `Seq` gets a list with a copy of each row, or of
+/// each array of a lower rank (bn-3qtj5).
+#[test]
+fn a_function_can_take_a_matrix_as_a_seq() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "sums",
+            "sums(x) : Seq (Seq Int) → Seq Int ← map(r ↦ sum(r), x)\nmain(m, s) : Matrix Int _ _ × String → (Seq Int, String) ← (sums(m), s)\n",
+            &["[[[1,2],[3,4]],\"s\"]", "[[[1,9223372036854775807]],\"s\"]"],
+        ),
+        (
+            "cells",
+            "a(x) : Seq (Seq F64) → Seq (Seq F64) ← x\nb(x) : Seq (Seq F32) → Seq (Seq F32) ← x\nc(x) : Seq (Seq Bool) → Seq (Seq Bool) ← x\nmain(p, q, r, s) : Matrix F64 _ _ × Matrix F32 _ _ × Matrix Bool _ _ × String → (Seq (Seq F64), Seq (Seq F32), Seq (Seq Bool), String) ← (a(p), b(q), c(r), s)\n",
+            &["[[[1.5,-0.0],[2,4]],[[0.1],[0.2]],[[true,false]],\"s\"]"],
+        ),
+        (
+            // The length is compared only if there is a row.
+            "declared",
+            "count(x) : Seq (Vec Int 2) → Int ← length(x)\nmain(m, s) : Matrix Int _ _ × String → (Int, String) ← (count(m), s)\n",
+            &["[[[1,2],[3,4]],\"s\"]", "[[[1,2,3]],\"s\"]", "[[[]],\"s\"]"],
+        ),
+        (
+            "declared-empty",
+            "count(x) : Seq (Vec Int _) → Int ← length(x)\nboth(x) : Seq (Vec Int 2) → Int ← length(x)\nloose(m) : Matrix Int _ _ → Int ← both(m)\nmain(m, s) : Matrix Int 0 3 × String → (Int, Int, String) ← (count(m), loose(m), s)\n",
+            &["[[],\"s\"]"],
+        ),
+        (
+            "planes",
+            "firsts(x) : Seq (Matrix Int _ 2) → (Seq Int, Seq (Matrix Int _ 2)) ← (map(m ↦ m[0][1], x), x)\nmain(a, s) : Array Int [_, _, _] × String → ((Seq Int, Seq (Matrix Int _ 2)), String) ← (firsts(a), s)\n",
+            &[
+                "[[[[1,2],[3,4]],[[5,6],[7,8]]],\"s\"]",
+                "[[[[1,2,3]]],\"s\"]",
+            ],
+        ),
+        (
+            // The list and the matrix live on, and the list grows.
+            "owners",
+            "more(x, r) : Seq (Seq Int) × Seq Int → Seq (Seq Int) ← [..x, r]\nmain(m, s) : Matrix Int _ _ × String → (Seq (Seq Int), Matrix Int _ _, String) ← (more(more(m, m[0]), []), m, s)\n",
+            &["[[[1,2],[3,4]],\"s\"]", "[[[],[]],\"s\"]"],
+        ),
+        (
+            // The way out that the refusal of an equality names.
+            "equality",
+            "same(a, b) : Seq (Seq Int) × Seq (Seq Int) → Bool ← a = b\nmain(m, x, s) : Matrix Int _ _ × Seq (Seq Int) × String → (Bool, String) ← (same(m, x), s)\n",
+            &[
+                "[[[1,2],[3,4]],[[1,2],[3,4]],\"s\"]",
+                "[[[1,2]],[[1],[2]],\"s\"]",
+            ],
+        ),
+        (
+            "no-text",
+            "g(rows: Seq (Seq Int)) → Int ← length(rows) * 10 + rows[1][0]\nmain(u: Int) → Int ← g([[1, 2], [u, 4]])\n",
+            &["[3]"],
+        ),
+    ];
+    let packaged = Packaged::new();
+    each(cases, |(name, source, inputs)| {
+        let program = packaged.program(name, source);
+        let inputs: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
+        packaged.compare(&program, &inputs);
+    });
+}
+
+/// A loop over a matrix takes its rows, and one over an array of a higher rank
+/// the arrays inside of it (bn-f1mlw). The language has these loops only.
+#[test]
+fn loops_go_over_the_rows() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "fold-int",
+            "main(m, s) : Matrix Int _ _ × String → (Int, String) ← (fold((t, r) ↦ t + quotient(12, r[1]), 0, m), s)\n",
+            &[
+                "[[[1,2],[3,4]],\"s\"]",
+                "[[[1,2],[3,0],[5]],\"s\"]",
+                "[[[1,2],[3,0],[5,6]],\"s\"]",
+                "[[[1],[3]],\"s\"]",
+            ],
+        ),
+        (
+            "no-rows",
+            "main(m, s) : Matrix Int 0 3 × String → (Int, Seq Int, String) ← (fold((t, r) ↦ t + 1, 0, m), scan((t, r) ↦ t + 1, 0, m), s)\n",
+            &["[[],\"s\"]"],
+        ),
+        (
+            "empty-rows",
+            "main(m, s) : Matrix F64 _ 0 × String → (Int, String) ← (fold((t, r) ↦ t + 1 + length(r), 0, m), s)\n",
+            &["[[[],[]],\"s\"]"],
+        ),
+        (
+            "cells",
+            "main(a, b, c, u, s) : Matrix F64 _ _ × Matrix F32 _ _ × Matrix Bool _ _ × Matrix U8 _ _ × String → (F64, F32, Int, Int, String) ← (fold((t, r) ↦ t + sum(r), 0.0, a), fold((t, r) ↦ t + r[0], 0, b), fold((t, r) ↦ if r[1] then t + 1 else t, 0, c), fold((t, r) ↦ t + toInt(r[0]), 0, u), s)\n",
+            &["[[[1.5,-0.0],[2,4]],[[0.1],[0.2]],[[true,false],[false,true]],[[250],[3]],\"s\"]"],
+        ),
+        (
+            // The state owns the row before, and texts made from it.
+            "owners",
+            "main(m, s) : Matrix Int _ _ × String → (Vec Int _, Seq String) ← fold((t, r) ↦ (r, [..t.1, f\"{s}: {t.0} then {r}\"]), (m[0], []), m)\n",
+            &[
+                "[[[1,2],[3,4],[5,6]],\"longer than any inline text\"]",
+                "[[],\"s\"]",
+            ],
+        ),
+        (
+            "declared",
+            "main(m, z, s) : Matrix Int _ _ × Vec Int 2 × String → (Vec Int 2, String) ← (fold((t, r) ↦ r, z, m), s)\n",
+            &[
+                "[[[1,2],[3,4]],[0,0],\"s\"]",
+                "[[[1,2,3]],[0,0],\"s\"]",
+                "[[],[0,0],\"s\"]",
+            ],
+        ),
+        (
+            "scans",
+            "main(m, s) : Matrix Int _ _ × String → (Seq Int, Seq (Seq Int), Seq String) ← (scan((t, r) ↦ t + r[0], 0, m), scan((t, r) ↦ [..t, r[0]], [0], m), scan((t, r) ↦ f\"{t}{r[1]}\", s, m))\n",
+            &[
+                "[[[1,2],[3,4]],\"s\"]",
+                "[[[9223372036854775807,2],[1,4]],\"s\"]",
+            ],
+        ),
+        (
+            "while",
+            "main(m, s) : Matrix Int _ _ × String → (Int, String) ← foldWhile((t, r) ↦ if r[0] > 2 then Stop((t.0, f\"{r}\")) else Continue((t.0 + r[1], t.1)), (0, s), m)\n",
+            &["[[[1,2],[3,4],[5,6]],\"s\"]", "[[[1,2]],\"s\"]"],
+        ),
+        (
+            "planes",
+            "main(m, s) : Array Int [_, _, _] × String → (Int, Matrix Int _ _, String) ← (fold((t, p) ↦ fold((u, r) ↦ u × 2 + r[1], t, p), 0, m), fold((t, p) ↦ p, m[0], m), s)\n",
+            &["[[[[1,2],[3,4]],[[5,6],[7,8]]],\"s\"]"],
+        ),
+        (
+            // Without text beside it, and with a matrix that is made here.
+            "made",
+            "main(n) : Int → Seq Int ← fold((t, r) ↦ [..t, r[0] - r[1]], [], [[n, 1], [n × n, 2], [3, n]])\n",
+            &["[5]"],
+        ),
+    ];
+    let packaged = Packaged::new();
+    each(cases, |(name, source, inputs)| {
+        let program = packaged.program(name, source);
+        let inputs: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
+        packaged.compare(&program, &inputs);
+    });
+}
+
+/// Rows are read one after another, also if each of them prints.
+#[test]
+fn a_loop_over_rows_can_print() {
+    let packaged = Packaged::new();
+    let source = "use std.io (printOrFail)
+main(m, s) : Matrix Int _ _ × String → Int ←
+  for r in m
+    printOrFail(f\"{s} {quotient(6, r[0])}\")
+  length(m)
+";
+    let mut program = packaged.program("print", source);
+    program.effects = true;
+    let runs = packaged.compare(
+        &program,
+        &[("", "[[[1],[2]],\"s\"]"), ("", "[[[1],[0],[2]],\"s\"]")],
+    );
+    assert!(text(&runs[1].stdout).starts_with("s 6\n"), "{:?}", runs[1]);
+    assert!(!runs[1].status.success());
+}
+
 /// What later steps have to lower. The interpreter runs each program.
 #[test]
 fn the_rest_is_refused() {
     let packaged = Packaged::new();
     let input = "[[[1,2]],\"s\"]";
-    let rows = "cannot loop over the rows of a matrix yet; loop over the row numbers and index the matrix (bn-f1mlw)";
     let cases = [
-        (
-            "loop",
-            "main(m, s) : Matrix Int _ _ × String → (Int, String) ← (fold((t, r) ↦ t + r[0], 0, m), s)\n",
-            "fold",
-            rows.to_owned(),
-        ),
         (
             "add",
             "main(m, s) : Matrix Int 1 2 × String → (Matrix Int 1 2, String) ← (m + m, s)\n",
             "add",
-            "no arithmetic on matrices yet (bn-1xv0o)".into(),
+            "no arithmetic on matrices yet (bn-1xv0o)",
         ),
         (
             "sum",
             "main(m, s) : Matrix Int _ _ × String → (Int, String) ← (sum(m), s)\n",
             "sum",
-            "cannot add or multiply the items of a matrix yet (bn-1xv0o)".into(),
+            "cannot add or multiply the items of a matrix yet (bn-1xv0o)",
         ),
         (
-            "rows",
-            "count(x) : Seq (Seq Int) → Int ← length(x)\nmain(m, s) : Matrix Int _ _ × String → Int ← count(m)\n",
+            "bytes",
+            "count(x) : Seq (Seq U8) → Int ← length(x)\nmain(m, s) : Matrix U8 _ _ × String → Int ← count(m)\n",
             "array to Seq",
-            "only a one-dimensional array can be read as a Seq without a copy".into(),
+            "only a one-dimensional array can be read as a Seq here",
+        ),
+        (
+            "planes-to-numbers",
+            "count(x) : Seq (Seq (Seq Int)) → Int ← length(x)\nplanes(a) : Array Int [_, _, _] → Int ← count(a)\nmain(m, s) : Matrix Int _ _ × String → Int ← planes([m, m])\n",
+            "array to Seq",
+            "only a one-dimensional array can be read as a Seq here",
+        ),
+        (
+            "branches",
+            "main(m, s) : Matrix Int _ _ × String → Seq (Seq Int) ← if s = \"a\" then m else [[1]]\n",
+            "if",
+            "only a one-dimensional array can be read as a Seq here",
         ),
     ];
     for (name, source, operation, message) in cases {
         let program = packaged.program(name, source);
-        packaged.refuses(&program, ("", input), (operation, &message));
+        packaged.refuses(&program, ("", input), (operation, message));
     }
     // Nor may an equality read a matrix as sequences (bn-3qtj5).
     for (name, left, right, value) in [
@@ -1183,7 +1419,7 @@ fn the_rest_is_refused() {
     ] {
         let source = format!("main(a, b, s) : {left} × {right} × String → Bool ← a = b\n");
         let input = format!("[{value},{value},\"s\"]");
-        let message = "only a one-dimensional array can be read as a Seq without a copy";
+        let message = "only a one-dimensional array can be read as a Seq here; a function that takes a Seq can get the rows of a matrix (bn-3qtj5)";
         let program = packaged.program(name, &source);
         packaged.refuses(&program, ("", &input), ("equality", message));
     }

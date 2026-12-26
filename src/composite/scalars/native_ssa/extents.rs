@@ -158,6 +158,8 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
         stop: false,
     };
     match &step.op {
+        // The list of its rows compares their lengths itself.
+        ScalarOp::ToSeq if matrices::is_matrix(&plan.slots[step.src]) => vec![],
         ScalarOp::Ascribe(..) | ScalarOp::ToSeq => vec![demand(step.src, Cow::Borrowed(result))],
         ScalarOp::Construct(ctor, args) => args
             .iter()
