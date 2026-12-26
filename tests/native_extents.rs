@@ -1329,6 +1329,55 @@ fn appended_vectors_keep_their_own_lengths() {
 }
 
 /// What the refusal advises.
+/// A list literal compares its items in order, after all of them are made.
+#[test]
+fn a_list_literal_compares_its_items() {
+    type Said = Option<(&'static str, &'static str)>;
+    const TWO: Said = Some(("literal", "shape [3] does not match expected [2]"));
+    const ONE: Said = Some(("literal", "shape [1] does not match expected [2]"));
+    verify(&[
+        (
+            "vectors",
+            "main(x: Vec Int _, y: Vec Int _) → Seq (Vec Int 2) ← [x, [quotient(6, length(y)), 2], y]\n",
+            &[
+                ("[[1,2],[3,4]]", None),
+                ("[[1],[3,4,5]]", ONE),
+                ("[[1,2],[3,4,5]]", TWO),
+                ("[[1],[]]", Some(("quotient", "division by zero"))),
+            ],
+        ),
+        (
+            "map-entries",
+            "main(x: Vec Int _, y: Vec Int _) → Map String (Vec Int 2) ← mapFromEntries([(\"k\", x), (\"l\", y)])\n",
+            &[
+                ("[[1,2],[3,4]]", None),
+                ("[[1,2],[3]]", ONE),
+                ("[[1,2,3],[3]]", TWO),
+            ],
+        ),
+        (
+            "nested",
+            "main(x: Vec Int _, y: Vec Int _) → Seq (Option (Seq (Vec Int 2))) ← [Some([x]), None(), Some([[1, 2], y])]\n",
+            &[
+                ("[[1,2],[3,4]]", None),
+                ("[[1,2],[3]]", ONE),
+                ("[[1,2,3],[3]]", TWO),
+            ],
+        ),
+        (
+            "matrices",
+            "main(x: Matrix Int _ _) → Seq (Matrix Int 2 2) ← [[[1, 2], [3, 4]], x]\n",
+            &[
+                ("[[[1,2],[3,4]]]", None),
+                (
+                    "[[[1,2]]]",
+                    Some(("literal", "shape [1, 2] does not match expected [2, 2]")),
+                ),
+            ],
+        ),
+    ]);
+}
+
 #[test]
 fn a_loose_length_is_compared_later() {
     const ANY: &str = "any(v) : Vec Int _ → Vec Int _ ← v\n";

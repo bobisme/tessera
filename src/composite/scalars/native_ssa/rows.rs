@@ -498,10 +498,14 @@ pub(super) fn operation<'a>(
             let Some(Cell::Row(item)) = layouts.cell(result) else {
                 return Ok(None);
             };
-            if !items
-                .iter()
-                .all(|&item| layouts.fills(result, &plan.slots[item]))
-            {
+            // The step compares the lengths that the type of a `Seq` fixes in its
+            // items (`extents::demands`).
+            let compared = |kind: &Kind| {
+                matches!(result, Kind::Seq(item)
+                    if row(result).is_none() && super::values::shares_cells(item, kind))
+            };
+            let fills = |kind: &Kind| layouts.fills(result, kind) || compared(kind);
+            if !items.iter().all(|&item| fills(&plan.slots[item])) {
                 return Ok(None);
             }
             Some(Operation::Literal {
