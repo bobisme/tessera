@@ -306,7 +306,7 @@ main() → Result Unit (cli.Exit | IOError)
   io.print(f"total {sum(scores)}")
 ```
 
-- Effects: `args`, `env`, `stdin`, `stdout`, `stderr`, `fs.read`, `fs.write` (`fs` is both), `net`, `time`, `random`, `task`.
+- Effects: `args`, `env`, `stdin`, `stdout`, `stderr`, `fs.read`, `fs.write`, `fs.remove` (`fs` is all three), `net`, `time`, `random`, `task`.
   On one line with commas, or one on each line below `uses`. `tessera check --fix` adds missing ones and says where.
   A function that takes a function has the effects of what it is given: `map(xs, f)` needs no word about it.
 - `cli.args()` is an `Array String` without the name of the program. If one is not valid text, this call stops
@@ -338,8 +338,21 @@ first ← io.lines() → filter(line ↦ not isBlank(line)) → take(10) → toA
   `length`, `count`, `any`, `find` and `toArray` use it up and give a `Result`, because reading can fail.
 - A stream can be used once. If you stop early or something fails, the file is closed.
 - What needs all items, such as `sort` or `xs[i]`, needs `toArray` first.
+- **A function that reads takes a stream, and one that writes returns a stream.** Then the caller decides where it comes from and
+  goes to, a test needs no files, and only the caller needs the effects of writing:
+
+```tessera
+report(sales: Stream Sale IOError) → Stream String IOError
+  ← sales → filter(sale ↦ sale.amount > 0) → map(sale ↦ f"{sale.day} {sale.amount}")
+
+report(sales) → fs.writeLines("report.txt", _)?   # a file
+report(sales) → io.printAll?                      # the screen
+report(Stream.from([sample])) → toArray?          # a test
+```
+
 - `Stream.from(items)` makes one of an array, `Stream.unfold(start, step)` of a step that gives `Ok(Some((item, next)))`, `Ok(None)` at
   the end, or an `Err`.
+- A connection on which both sides talk stays a value that you read from and write to, and `fs.readAt` reads in the middle of a file.
 
 ## What a package may do
 

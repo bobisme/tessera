@@ -136,7 +136,9 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | `http.site`: a package needs no permission for a server that it is handed | `bn-4ihhe` |
 | `env.secret`, and a `Secret` in native programs | `bn-1pk81` |
 | `map`, `filter`, `fold` and the others on a `Stream`, `fs.lines`, `io.lines`; all of it in native programs | `bn-1u00k` |
-| `process.run`, to start other programs | `bn-2w82n` |
+| `fs.writeLines` and `io.printAll` for a stream; `fs.chunks`, `io.chunks`, `fs.readAt` | `bn-1u00k` |
+| `fs.list`, `info`, `createDir`, `append`, `remove`, `removeAll`, and the effect `fs.remove` | `bn-2vzs0` |
+| `process.run`, `process.lines` and `process.show`, to start other programs | `bn-2w82n` |
 | `tessera run` stops with a message before the memory of the machine is used up; no fixed limit | `bn-3k7ym` |
 
 Until `split(line, ",")` is found by type, programs write `String.split(line, ",")` and `Option.map(x, f)`. The names for arrays that
