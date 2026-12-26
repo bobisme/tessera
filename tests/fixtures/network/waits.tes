@@ -228,6 +228,13 @@ turn(unit) ←
 
 spin(unit) ← discard(loopFuel(turn, 1000000000, ()))
 
+# If the stop did not end the wait of the other task, that would wait for its
+# socket until long after these turns.
+stopAndTurn(what) : String → Unit ←
+  _ ← stopAt("a connection", what)
+  _ ← discard(loopFuel(turn, 1000, ()))
+  print("took 1000 turns")
+
 spinning(endpoint, notes, unit) ←
   other ← task.spawn(spin, [])
   _ ← says(serveOne(endpoint, notes, echo(notes)))
@@ -326,6 +333,6 @@ main(scenario, owner, endpoint) : String × Bool × String → Unit ← match sc
   "fetch" → task.scope(fetchAll(endpoint))
   "cut fetch" → task.scope(cutFetch(endpoint))
   "release after fetch" → task.scope(releaseFetch(endpoint))
-  "stop accept" → task.scope(beside(owner, what ↦ stopAt("a connection", what), stopIdle(endpoint)))
+  "stop accept" → task.scope(beside(owner, stopAndTurn, stopIdle(endpoint)))
   "stop write" → task.scope(beside(owner, what ↦ stopAt("write", what), stopBusy(endpoint)))
   _ → print("unknown scenario")

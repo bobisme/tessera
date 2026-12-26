@@ -562,7 +562,7 @@ fn a_stop_ends_a_wait_to_receive(engine: Engine) {
             "stop accept",
             owner,
             peer,
-            "stop during a connection / stopped",
+            "stop during a connection / stopped / took 1000 turns",
         );
     }
 }

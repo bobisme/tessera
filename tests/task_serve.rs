@@ -235,9 +235,16 @@ askAndServe(name, outcome) ←
   _ ← undo(name, outcome)
   _ ← task.requestStop()
   loop(name, 10, 5, ())
+
+# The first reason counts, although a signal follows.
+askAndWait(unit) : Unit → Unit ←
+  _ ← task.requestStop()
+  _ ← rest(100)
+  loop("a", 10, 5, ())
 "#,
         &[
             ("asks later", r#"task.bracket("a", idle, askAndServe)"#),
+            ("asks first", "askAndWait(())"),
             ("free", r#"loop("a", 10, 100, ())"#),
             ("held", r#"task.bracket("a", held, slowUndo)"#),
         ],
@@ -246,6 +253,7 @@ askAndServe(name, outcome) ←
     let finished = "a begins 10 / a ends 10 / a terminated / a ok / a released / end";
     cases.check("held", &[20], finished);
     cases.check("asks later", &[20], "a cancelled / a terminated !");
+    cases.check("asks first", &[20], "a requested / end");
     let released = "a begins 10 / a cancelled / a released !";
     cases.check("held", &[20, 30], released);
     cases.check("held", &[20, 30, 40], "a begins 10 / a cancelled !");
