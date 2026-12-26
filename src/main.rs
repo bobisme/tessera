@@ -1740,7 +1740,7 @@ fn execute(
         migration_cli::USAGE
     );
     let help = format!(
-        "{help}\n       tessera abi header\n       {}",
+        "{help}\n       tessera notices\n       tessera abi header\n       {}",
         restricted::USAGE
     );
     let help = format!(
@@ -2769,6 +2769,16 @@ fn command() -> ExitCode {
         Some("coverage") => coverage_cli::run(&args[1..], true),
         Some("replay") => replay_cli::run(&args[1..]),
         Some("migrate") => migration_cli::run(&args[1..]).map(|()| ExitCode::SUCCESS),
+        // Whoever passes on a native program needs these (bn-5jqo4).
+        Some("notices") if args.len() == 1 => {
+            use io::Write;
+            io::stdout()
+                .lock()
+                .write_all(include_bytes!("../runtime/native_cpu/NOTICES.txt"))
+                .map(|()| ExitCode::SUCCESS)
+                .map_err(|e| e.to_string())
+        }
+        Some("notices") => Err("usage: tessera notices".into()),
         Some("abi") => match &args[1..] {
             [command] if command == "header" => tessera::abi::header()
                 .map_err(str::to_owned)

@@ -8,6 +8,9 @@
 //! - A call from a member, to its own group or to another one, passes the depth
 //!   of the caller plus 1, where a branch has shown that depth to be less than
 //!   [`LAST`].
+//! - A function of no group that a member reaches, directly or through others,
+//!   calls no member. It has no depth that it could pass on, and at 0 the count
+//!   would start again.
 //! - Nothing else calls a member. The launcher passes words that nobody has
 //!   checked, so an entry is never one ([`Module::is_recursive`]).
 //!
@@ -206,6 +209,40 @@ pub(super) fn connected(
         if let Some(id) = group.iter().find(|id| !found.contains(&id.0)) {
             let why = "its members do not all call each other";
             return Err(Location::function(*id).error(Problem::RecursiveGroup(why)));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a function of no group that a member reaches and that calls a member.
+pub(super) fn restarts(module: &Module, groups: &[Option<usize>]) -> Result<(), Error> {
+    let mut work: Vec<_> = module.recursive.iter().flatten().copied().collect();
+    let mut reached = BTreeSet::new();
+    while let Some(id) = work.pop() {
+        let body = module.functions[id.0].body.as_ref();
+        for block in body.iter().flat_map(|body| &body.blocks) {
+            let direct = block
+                .instructions
+                .iter()
+                .filter_map(|instruction| match instruction.op {
+                    Op::Call(callee, _) => Some(callee),
+                    _ => None,
+                });
+            let last = match block.exit.as_ref().expect("a checked exit").term {
+                Terminator::TryCall { callee, .. } => Some(callee),
+                _ => None,
+            };
+            for callee in direct.chain(last) {
+                if groups[callee.0].is_none() {
+                    // Every member is a start of its own.
+                    if reached.insert(callee) {
+                        work.push(callee);
+                    }
+                } else if groups[id.0].is_none() {
+                    let why = "a function that a member reaches starts no other recursion";
+                    return Err(Location::function(id).error(Problem::RecursiveDepth(why)));
+                }
+            }
         }
     }
     Ok(())

@@ -367,14 +367,14 @@ fn a_baseline_of_another_backend_is_named() {
 fn a_refused_bench_stops_the_run_and_says_what_else_to_do() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    // No backend has `exp` yet (bn-ckec8), so Rust is no way out there.
-    let curve = "bench \"curve\"\n  x ← 1.5\n  raise(x)\n";
+    // No backend has `normalize` yet (bn-72zt2), so Rust is no way out there.
+    let curve = "bench \"curve\"\n  text ← \"é\"\n  normalize(text, NFC())\n";
     // Only Rust adds the items of a matrix (bn-1xv0o).
     let matrix = "bench \"matrix\"\n  m ← scaled([[1, 2], [3, 4]])\n  sum(m)\n";
     for (bench_source, refusal) in [
         (
             curve,
-            "x.tes:12: src/x::bench \"curve\": native builds do not support the operation 'f64Call'. To leave it out, choose others with --only TITLE\n",
+            "x.tes:12: src/x::bench \"curve\": native builds do not support the operation 'unicodeNormalize'. To leave it out, choose others with --only TITLE\n",
         ),
         (
             matrix,
@@ -382,7 +382,7 @@ fn a_refused_bench_stops_the_run_and_says_what_else_to_do() {
         ),
     ] {
         let source = format!(
-            "use std.math (exp as raise)\n{PLAIN}\nscaled(a: Matrix Int m n) → Matrix Int m n ← a + a\n\n{bench_source}"
+            "use std.text (normalize, NFC)\n{PLAIN}\nscaled(a: Matrix Int m n) → Matrix Int m n ← a + a\n\n{bench_source}"
         );
         fs::write(dir.join("x.tes"), source).unwrap();
         let (ok, text) = bench(dir, &["--save", "none"]);

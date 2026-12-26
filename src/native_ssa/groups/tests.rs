@@ -211,6 +211,96 @@ fn every_other_cycle_is_refused() {
     refused(Fault::NoDepth, depth);
 }
 
+/// A group of one, `f0`, a second one, `a`, and plain functions between them:
+/// `a` calls the first, each of them the next, and the last one `f0` at depth 0.
+fn restarted(plain_functions: usize, member_calls: bool) -> Module {
+    let plain = Metadata::default;
+    let (mut m, outer) = module(Fault::None, 1);
+    let mut next = outer;
+    let signature = |params| Signature {
+        params,
+        results: vec![Type::I64],
+        can_fail: true,
+        ..Signature::default()
+    };
+    let call = |b: &mut Builder<'_>, at, callee, args| {
+        let success = b.block(&[Type::I64], plain())?;
+        let term = Terminator::TryCall {
+            callee,
+            args,
+            success,
+            cleanup: None,
+            sites: None,
+        };
+        b.terminate(at, term, plain())?;
+        Ok::<_, Error>(success)
+    };
+    // `outer` is the last of them.
+    for i in 1..plain_functions {
+        let id = m
+            .declare(format!("h{i}"), signature(vec![Type::I64]))
+            .unwrap();
+        m.define(id, plain(), |b| {
+            let entry = b.entry();
+            let done = call(b, entry, next, b.params(entry)?.to_vec())?;
+            let value = b.params(done)?.to_vec();
+            b.terminate(done, Terminator::Return(value), plain())
+        })
+        .unwrap();
+        next = id;
+    }
+    let a = m.declare("a", signature(vec![Type::I64; 2])).unwrap();
+    m.define(a, plain(), |b| {
+        let entry = b.entry();
+        let [n, depth] = b.params(entry)?[..] else {
+            unreachable!()
+        };
+        let limit = b.emit(entry, Op::Const(Constant::I64(LAST)), plain())?[0];
+        let room = b.emit(entry, Op::Compare(Compare::Lt, depth, limit), plain())?[0];
+        let [open, full] = [b.block(&[], plain())?, b.block(&[], plain())?];
+        let branch = Terminator::Branch(room, Edge::new(open, []), Edge::new(full, []));
+        b.terminate(entry, branch, plain())?;
+        let fail = Terminator::Fail {
+            site: SiteId(0),
+            lane: None,
+        };
+        b.terminate(full, fail, plain())?;
+        let one = b.emit(open, Op::Const(Constant::I64(1)), plain())?[0];
+        let deeper = b.emit(open, Op::WrapAdd(depth, one), plain())?[0];
+        let mut done = call(b, open, a, vec![n, deeper])?;
+        if member_calls {
+            done = call(b, done, next, vec![n])?;
+        }
+        b.terminate(done, Terminator::Return(vec![n]), plain())
+    })
+    .unwrap();
+    m.recursive.push([a].into());
+    m
+}
+
+/// The interpreter counts all calls together, whatever is between them.
+#[test]
+fn the_depth_does_not_start_again_behind_a_plain_function() {
+    let why = "a function that a member reaches starts no other recursion";
+    for count in 1..=3 {
+        // The one that calls the member is named, however far away it is.
+        let refused = restarted(count, true).verify().unwrap_err();
+        assert_eq!(refused.kind, Problem::RecursiveDepth(why), "{count}");
+        assert_eq!(refused.location, Location::function(FunctionId(0)));
+        // If no member reaches them, they are calls from outside.
+        restarted(count, false).verify().unwrap();
+    }
+    // A member may reach a plain function that calls no member.
+    let mut m = restarted(2, true);
+    let body = m.functions[0].body.as_mut().unwrap();
+    let n = body.blocks[0].params[0];
+    body.blocks[0].exit.as_mut().unwrap().term = Terminator::Return(vec![n]);
+    body.blocks.truncate(1);
+    // The result of the call has no definition any more.
+    body.value_types.truncate(2);
+    m.verify().unwrap();
+}
+
 /// Edit a module that is right.
 fn edited(members: usize, edit: impl FnOnce(&mut Module, FunctionId)) -> Option<Problem> {
     let (mut m, outer) = module(Fault::None, members);

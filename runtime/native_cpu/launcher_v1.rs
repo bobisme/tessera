@@ -16,6 +16,7 @@ mod digest_v1;
 #[cfg(feature = "ordered-provider")]
 #[path = "effects_v1.rs"]
 mod effects;
+mod f64_math_v1;
 #[path = "launcher_flat.rs"]
 mod flat;
 #[path = "launcher_flat_wire.rs"]

@@ -16,8 +16,9 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 # The first four are those that bn-3dwaa made fail, and their neighbours.
 # Recursion has unsafe code that changes stacks, and regular expressions use it.
+# The digits of F64 functions must not depend on how they are compiled.
 TESTS = ("native_keys", "native_sorted", "native_maps", "native_recursive", "native_recursion",
-         "native_regex")
+         "native_regex", "native_f64")
 MEANING = """
 FAILED: the runtime gives other results when it is compiled differently.
 

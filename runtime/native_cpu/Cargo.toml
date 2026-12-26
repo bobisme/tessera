@@ -19,6 +19,8 @@ writeable = "=0.6.4"
 serde = { version = "=1.0.230", features = ["derive"] }
 blake3 = { version = "=1.8.9", default-features = false, features = ["pure"] }
 sha2 = { version = "=0.10.9", default-features = false }
+# The same version as in the compiler (tests/std_f64.rs).
+pxfm = "=0.2.2"
 libc = { version = "=0.2.191", default-features = false, optional = true }
 getrandom = { version = "=0.4.4", optional = true }
 corosensei = { version = "=0.3.4", default-features = false }

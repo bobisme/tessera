@@ -49,6 +49,8 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_bytes_decode_chunk_v1,-u,nc_bytes_get_v1,-u,nc_bytes_slice_v1,-u,nc_bytes_rune_v1,-u,nc_bytes_extend_v1",
     "-Wl,-u,nc_rows_join_v1,-u,nc_rows_replace_v1,-u,nc_rows_set_replaced_v1,-u,nc_rows_join_bytes_v1,-u,nc_rows_to_bytes_v1,-u,nc_rows_from_bytes_v1,-u,nc_rows_from_runes_v1,-u,nc_json_look_v1,-u,nc_json_token_v1,-u,nc_json_quote_v1,-u,nc_bytes_decode_lossy_v1,-u,nc_bytes_find_v1",
     "-Wl,-u,nc_bytes_sha256_v1",
+    "-Wl,-u,nc_f64_acos_v1,-u,nc_f64_asin_v1,-u,nc_f64_atan_v1,-u,nc_f64_atan2_v1,-u,nc_f64_cos_v1,-u,nc_f64_exp_v1,-u,nc_f64_ln_v1",
+    "-Wl,-u,nc_f64_log10_v1,-u,nc_f64_log2_v1,-u,nc_f64_power_v1,-u,nc_f64_remainder_v1,-u,nc_f64_sin_v1,-u,nc_f64_tan_v1,-u,nc_f64_tanh_v1",
     "-Wl,-u,nc_recursion_ready_v1,-u,nc_recursion_room_v1,-u,nc_recursion_enter_v1",
     "-Wl,-u,nc_timestamp_text_v1",
     "-Wl,-u,nc_random_derive_int_v1",

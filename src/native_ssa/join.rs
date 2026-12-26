@@ -130,6 +130,40 @@ pub(crate) fn join_known(
     Ok(functions)
 }
 
+/// Turn sites into named ones (see [`SiteShift`]), each kind in its old order.
+/// A call must rename to a range of one kind, and from what its callee still
+/// returns. The verifier checks both.
+pub(crate) fn name_sites(module: &mut Module, named: impl Fn(SiteId) -> bool) {
+    let common = module.common_sites;
+    let count = module.failure_sites.len();
+    let named: Vec<_> = (0..count)
+        .map(|at| at >= common && named(SiteId(at)))
+        .collect();
+    let more = named.iter().filter(|&&named| named).count();
+    let mut next = [common + more, common];
+    let places: Vec<_> = (named.iter().enumerate())
+        .map(|(at, &named)| {
+            if at < common {
+                return SiteId(at);
+            }
+            let place = &mut next[usize::from(named)];
+            *place += 1;
+            SiteId(*place - 1)
+        })
+        .collect();
+    let sites = std::mem::take(&mut module.failure_sites).into_iter();
+    let mut sites: Vec<_> = places.iter().copied().zip(sites).collect();
+    sites.sort_by_key(|(place, _)| *place);
+    module.failure_sites = sites.into_iter().map(|(_, site)| site).collect();
+    let clauses = std::mem::take(&mut module.clauses).into_iter();
+    module.clauses = clauses.map(|(site, all)| (places[site.0], all)).collect();
+    for body in module.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+        renumber(body, |site| places[site.0], |origin| origin);
+    }
+    module.common_sites += more;
+    module.named_sites += more;
+}
+
 /// Where the sites and origins of the two modules go. The three kinds of sites
 /// (see [`SiteShift`]) stay apart, those of the first module in front in each,
 /// and keep their order, because a call renames a range of one kind to a range

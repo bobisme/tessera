@@ -1681,6 +1681,28 @@ Neither the `.tes` file nor group declaration is needed at runtime. The
 inventory records `numerical_policy` and `checkpoint_transport: "json_stdio"`.
 This launcher has no corpus reader, sampler, validation or generation driver.
 
+### Give a program to others
+
+A native program contains parts of other projects: Rust crates, the Rust standard
+library, and small startup files of the C toolchain. The licenses of most of them
+ask that their notice goes along with each copy. `tessera notices` prints all of
+the notices:
+
+```sh
+tessera notices > NOTICES.txt
+```
+
+Put the file next to the program that you give away, or wherever the program shows
+its licenses. Use the `tessera` that built the program, since another version can
+contain other crates. Some crates are only in programs that use files, the network
+or regular expressions, and the list names the launcher that has them. You can
+include the whole file for any program.
+
+`tessera build` does not add the notices, and a program does not print them. The
+file says nothing about your own code, the packages that you import, or the license
+of Tessera itself. It covers native builds, not `--backend rust`. This section
+sums up what the license files say. It is not legal advice.
+
 ### Inventory a standalone CPU binary
 
 On Linux, add `--dependency-inventory` to `build` to print a versioned JSON
@@ -4659,9 +4681,10 @@ after `use std.math as math`.
 `asin`, `acos`, `atan`, `atan2`, `tanh` and `pi()` on a single `F64`. An `F64` is always
 finite, so `ln(0.0)` and `power(-1.0, 0.5)` fail. `remainderF64(a, b)` and
 `moduloF64(a, b)` are the remainders for `F64`; `moduloF64(-90.0, 360.0)` is 270.
-`toRadians` and `toDegrees` convert angles. Native builds refuse all of these except
-`pi`, `toRadians` and `toDegrees` for now, and the last digit can differ between
-systems. `compare(a, b)` is -1, 0 or 1.
+`toRadians` and `toDegrees` convert angles. The results are the same in native
+programs. They do not depend on the system's C library or on the model of an x86-64
+processor; ARM is not tested. The built-in `exp` for arrays does use the C library, so
+its last digit can differ from that of `math.exp(x)`. `compare(a, b)` is -1, 0 or 1.
 
 `std.url` splits an address with `parse(text)` into `scheme`, `user`, `host`,
 `port`, `path`, `query` and `fragment`, and `build` writes it again. `encode` and

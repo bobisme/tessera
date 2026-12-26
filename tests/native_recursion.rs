@@ -430,6 +430,158 @@ main(ts: Seq (Seq Int), n: Int, key: RandomKey) → (Result String Utf8Error, Du
     ]);
 }
 
+/// Without a signature, a helper is always expanded. This one is 255 calls.
+fn large() -> String {
+    let next = (1..8).map(|i| format!("p{i}(x) ← p{}(p{}(x))\n", i - 1, i - 1));
+    next.fold("p0(x) ← if x > 0 then x else 1\n".into(), |all, line| {
+        all + &line
+    })
+}
+
+/// A sum of `count` calls, each with another first argument.
+fn sum(call: &str, count: usize) -> String {
+    let (name, rest) = call.split_once("(x").unwrap();
+    let calls: Vec<_> = (0..count)
+        .map(|i| format!("{name}(x + {i}{rest}"))
+        .collect();
+    format!("sum([{}])", calls.join(", "))
+}
+
+/// Programs that are too large with every call expanded, so that some functions
+/// are compiled once (bn-19tya).
+fn matches_large(cases: &[(&str, String, &[&str], usize)]) {
+    let packaged = Packaged::new();
+    let large = large();
+    each(cases, |(name, source, inputs, succeed)| {
+        let program = recursive(&packaged, name, &format!("{large}{source}"));
+        let cases: Vec<_> = inputs.iter().map(|input| ("", *input)).collect();
+        let runs = packaged.compare(&program, &cases);
+        let succeeded = runs.iter().filter(|run| run.status.success()).count();
+        assert_eq!(succeeded, *succeed, "{name}: {runs:?}");
+    });
+}
+
+/// A failure names the call that an expanded one would: the innermost.
+#[test]
+fn functions_compiled_once_name_the_innermost_call() {
+    let h =
+        "q(x) ← quotient(12, x)\nh(x: Int, k: Int) → Int ← quotient(20, x + 1) + q(x) + p7(k)\n";
+    let calls = sum("h(x, k)", 40);
+    matches_large(&[
+        (
+            // `two` is expanded twice, and calls `h` twice.
+            "expanded-twice",
+            format!(
+                "{h}two(x, k) ←\n  a ← h(x, k)\n  a + h(x - 1, k)\nmain(x: Int, k: Int) → Int ←\n  a ← two(x, 1)\n  b ← two(k, 2)\n  a + b + (if x > 1000 then {calls} else 0)\n"
+            ),
+            &["[5,6]", "[0,6]", "[1,6]", "[5,0]", "[5,1]"],
+            1,
+        ),
+        (
+            // Four equal bodies that would be shared if they did not call `h`.
+            "equal-bodies",
+            format!(
+                "{h}two(xs, k) ←\n  a ← fold((t, y) ↦ t + quotient(100, y) × k, 0, xs)\n  b ← sum(map(y ↦ quotient(y × 3, k) + 1, filter(y ↦ y > 1, xs)))\n  c ← length(toRunes(f\"{{a}}-{{b}}-{{k}}\"))\n  d ← fold((t, y) ↦ t + h(y, k), c, xs)\n  a + b + c + d + h(xs[0] - 1, k)\nmain(a: Seq Int, b: Seq Int) → Int ←\n  x ← two(a, 1)\n  k ← two(b, 2)\n  r ← two(a, 3)\n  s ← two(b, 4)\n  x + k + r + s + (if x > 100000 then {calls} else 0)\n"
+            ),
+            &[
+                "[[2,3],[4,5]]",
+                "[[1,3],[4,5]]",
+                "[[2,3],[1,5]]",
+                "[[2,0],[4,5]]",
+                "[[2,3],[4,0]]",
+                "[[3],[]]",
+            ],
+            1,
+        ),
+        (
+            "three-levels",
+            format!(
+                "{h}b(x: Int, k: Int) → Int ←\n  u ← h(x, k)\n  u + h(x - 1, k) + (if k > 1000 then {calls} else 0)\nc(x: Int, k: Int) → Int ←\n  u ← b(x, k)\n  u + quotient(7, x - 5) + b(x - 2, k) + (if k > 1000 then {} else 0)\nmain(x: Int) → Int ←\n  u ← c(x, 1)\n  u + c(x + 3, 2) + (if x > 1000 then {} else 0)\n",
+                sum("b(x, k)", 20),
+                sum("c(x, 1)", 20)
+            ),
+            &["[9]", "[-3]", "[-2]", "[0]", "[1]", "[2]", "[3]", "[5]"],
+            1,
+        ),
+        (
+            "predicates",
+            format!(
+                "g(x: Int) → Int\n  spec\n    requires quotient(12, x) > 1\n  ← x + 1\nh(x: Int, k: Int) → Int\n  spec\n    requires quotient(12, k) > 0\n    ensures quotient(20, result) > 0\n  ← g(x) + p7(k) - k\nmain(x: Int, k: Int) → Int ←\n  u ← h(x, k)\n  u + h(x - 1, k) + (if x > 1000 then {calls} else 0)\n"
+            ),
+            &[
+                "[3,2]", "[0,2]", "[1,2]", "[3,0]", "[12,2]", "[3,20]", "[-1,1]",
+            ],
+            1,
+        ),
+        (
+            // Owners go in and come out, also as the state of a loop.
+            "lists-and-lengths",
+            format!(
+                "h(x: Int, all: Seq Int, v: Vec Int _) → (Seq Int, Vec Int 2) ← (if p7(x) > 3 then [..all, x] else all, v)\nmain(x: Int, v: Vec Int _) → (Seq Int, Int) ←\n  all ← fold((all, x) ↦ h(x, all, v).0, [], [1, 9, x, 5])\n  n ← length(h(x, all, v).0)\n  (all, n + (if x > 1000 then {} else 0))\n",
+                sum("length(h(x, [], v).0)", 40)
+            ),
+            &["[7,[1,2]]", "[2,[1,2]]", "[7,[1]]"],
+            2,
+        ),
+    ]);
+}
+
+/// A recursive function decides with its outermost call, whatever it calls.
+#[test]
+fn functions_compiled_once_and_recursive_ones() {
+    let h =
+        "q(x) ← quotient(12, x)\nh(x: Int, k: Int) → Int ← quotient(20, x + 1) + q(x) + p7(k)\n";
+    let deep = "deep(xs: Seq Int, x: Int) → Int ← match xs\n  [] → x\n  [y, ..rest] → quotient(y, x) + deep(rest, x - 1)\n";
+    matches_large(&[
+        (
+            "recursive-calls-two-levels",
+            format!(
+                "{h}b(x: Int, k: Int) → Int ← h(x, k) + quotient(5, x - 1) + h(x - 2, k) + (if k > 1000 then {} else 0)\nf(ts: Seq Int, k: Int) → Int ← match ts\n  [] → quotient(3, k)\n  [x, ..rest] → b(x, k) + (if k > 1000 then {} else 0) + f(rest, k - 1)\ng(ts: Seq Int) → Int ←\n  u ← f(ts, 3)\n  u + f(ts, 2)\nmain(ts: Seq Int) → Int ← 2 + g(ts)\n",
+                sum("h(x, k)", 9),
+                sum("b(x, k)", 9)
+            ),
+            &[
+                "[[3]]",
+                "[[3,0]]",
+                "[[1]]",
+                "[[3,2]]",
+                "[[3,4]]",
+                "[[3,4,5]]",
+                "[[]]",
+                "[[3,-1]]",
+            ],
+            2,
+        ),
+        (
+            "calls-a-recursive-one",
+            format!(
+                "{deep}h(x: Int, xs: Seq Int) → Int ← deep(xs, x) + p7(x)\nk(x: Int, xs: Seq Int) → Int ← h(x, xs) + h(x + 1, xs) + p7(x)\nmain(x: Int, xs: Seq Int) → Int ← k(x, xs) + (if x > 1000 then {} else 0)\n",
+                sum("k(x, xs)", 40)
+            ),
+            &["[9,[1,2,3]]", "[1,[4,5]]", "[2,[4,5,6]]", "[0,[4]]"],
+            1,
+        ),
+        (
+            // The program and `f` have a body of `h` each.
+            "both",
+            format!(
+                "{h}k(x: Int) → Int ← h(x, 1) + h(x - 1, 2)\nf(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [x, ..rest] → k(x) + (if x > 1000 then {calls} else 0) + f(rest)\nmain(ts: Seq Int, x: Int) → Int ←\n  u ← f(ts)\n  u + k(x) + (if x > 1000 then {calls} else 0)\n",
+                calls = sum("h(x, 1)", 20)
+            ),
+            &[
+                "[[3,4],5]",
+                "[[3,1],5]",
+                "[[3,4],1]",
+                "[[0],0]",
+                "[[3,4],0]",
+                "[[-1],5]",
+                "[[3],-1]",
+            ],
+            1,
+        ),
+    ]);
+}
+
 /// A failure names its own line and the call from outside, not those between.
 #[test]
 fn failures_name_the_outermost_call() {
@@ -453,6 +605,48 @@ main(ts: Seq Int) → Int ← twice(ts)\n";
         assert_eq!(failure["message"], message, "{failure}");
         assert_eq!(failure["declaration"]["line"], line, "{failure}");
         assert_eq!(failure["call"]["line"], 9, "{failure}");
+    }
+}
+
+/// A failure inside a contract names the clause first and the callers after it,
+/// also when the clause belongs to a call from inside.
+#[test]
+fn failures_in_clauses_name_the_clause_before_the_callers() {
+    let packaged = Packaged::new();
+    let source = "half(n: Int, k: Int) → Int ← quotient(n, k)
+checked(n: Int, k: Int) → Int
+  spec
+    requires half(n, k) ≥ 0
+    ensures half(result, k - 1) < 9
+  ← n + k
+f(ts: Seq Int, k: Int) → Int
+  spec
+    requires half(8, k) > 0
+    ensures quotient(result, k - 3) < 50
+  ← match ts
+    [] → checked(k, k)
+    [x, ..rest] → checked(x, k) + f(rest, k - x)
+via(ts: Seq Int, k: Int) → Int ← f(ts, k)
+main(ts: Seq Int, k: Int) → Int ← via(ts, k)\n";
+    let program = recursive(&packaged, "clauses", source);
+    // The line of the failure, and those of the clause and of the caller.
+    let cases = [
+        ("[[],0]", 1, &[9, 9, 15][..]),
+        ("[[1,1],2]", 1, &[5, 5, 15]),
+        ("[[1],4]", 10, &[10, 15]),
+    ];
+    let inputs = cases.map(|(input, ..)| ("", input));
+    let runs = packaged.compare(&program, &inputs);
+    for (run, (input, line, related)) in runs.iter().zip(cases) {
+        let failure = diagnostic(run);
+        let places = failure["related"].as_array().map_or(&[][..], |all| all);
+        let places: Vec<_> = places
+            .iter()
+            .map(|at| at["line"].as_u64().unwrap())
+            .collect();
+        assert_eq!(failure["declaration"]["line"], line, "{input}: {failure}");
+        assert_eq!(failure["call"]["line"], 14, "{input}: {failure}");
+        assert_eq!(places, related, "{input}: {failure}");
     }
 }
 
@@ -608,6 +802,7 @@ main(ts: Seq Int) → Int ← task.bracket(1, hold(ts), (x, ended) ↦ printOrFa
 #[test]
 fn the_rest_is_refused_by_name() {
     let packaged = Packaged::new();
+    let large = large();
     for (name, source, why) in [
         (
             // `f` never calls itself, but it would have to go on counting.
@@ -625,6 +820,31 @@ fn the_rest_is_refused_by_name() {
             "contract",
             "len(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] → 1 + len(rest)\ng(ts: Seq Int) → Int\n  spec\n    requires len(ts) > 1\n  ← ts[1]\nmain(ts: Seq Int) → Int ← g(ts)\n",
             "cannot call a recursive function in a contract yet (bn-592ew)",
+        ),
+        (
+            "once-in-a-contract",
+            &format!(
+                "{large}h(x: Int) → Bool ← p7(x) > 0\nk(x: Int) → Int\n  spec\n    requires h(x)\n  ← x\nmain(x: Int) → Int ← k(x) + length(filter(b ↦ b, {}))\n",
+                sum("h(x)", 40).replace("sum", "")
+            ),
+            "in a contract yet that is compiled once because the program is too large",
+        ),
+        (
+            // `deep` would start again at the depth 0.
+            "recursion-behind-one",
+            &format!(
+                "{large}deep(xs: Seq Int) → Int ← match xs\n  [] → 0\n  [y, ..rest] → y + deep(rest)\nh(x: Int, xs: Seq Int) → Int ← deep(xs) + p7(x)\nf(xs: Seq Int) → Int ← match xs\n  [] → 0\n  [x, ..rest] → {} + f(rest)\nmain(xs: Seq Int) → Int ← f(xs)\n",
+                sum("h(x, xs)", 20)
+            ),
+            "cannot call 'h' from a recursive function yet",
+        ),
+        (
+            "origins",
+            &format!(
+                "use std.table as table\n{large}h(x: Int, xs: Seq Int) → Int ← table.withRows(xs, r ↦ sum(map(p ↦ p.0 × p.1, table.zipAligned(r, r)))) + p7(x)\nmain(x: Int, xs: Seq Int) → Int ← {}\n",
+                sum("h(x, xs)", 40)
+            ),
+            "do not support std.origin or table.withRows in 'h'",
         ),
     ] {
         let program = recursive(&packaged, name, source);

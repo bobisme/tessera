@@ -11,6 +11,7 @@ mod check;
 pub(crate) mod clif;
 pub(crate) mod copy;
 mod dump;
+pub(crate) mod f64_math;
 pub(crate) mod groups;
 pub(crate) mod join;
 pub(crate) mod launcher;

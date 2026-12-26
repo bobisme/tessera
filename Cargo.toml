@@ -44,6 +44,9 @@ memchr = "2"
 # std.regex. The time to find one match is linear in the text for every pattern.
 # Native programs have the same version (tests/std_regex.rs).
 regex = "=1.13.2"
+# The F64 functions of std.math. The version decides the last digit of a result, so
+# read tests/fixtures/f64-functions/README.md before changing it.
+pxfm = "=0.2.2"
 object = { version = "=0.36.7", default-features = false, features = ["elf", "read_core", "unaligned", "write_core"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }

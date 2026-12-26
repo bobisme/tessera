@@ -63,6 +63,8 @@ pub const PACK_FEATURE: &str = crate::native_ssa::launcher::flat::PACK_FEATURE;
 pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
 pub const FIND_FEATURE: &str = crate::native_ssa::launcher::flat::FIND_FEATURE;
 pub const SHA256_FEATURE: &str = crate::native_ssa::launcher::flat::SHA256_FEATURE;
+/// The F64 functions of `std.math`.
+pub const F64_MATH_FEATURE: &str = crate::native_ssa::launcher::flat::F64_MATH_FEATURE;
 /// `std.regex`.
 pub const REGEX_FEATURE: &str = crate::native_ssa::launcher::flat::REGEX_FEATURE;
 /// Functions that call themselves, on a stack of their own.
@@ -155,6 +157,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     LOSSY_FEATURE,
     FIND_FEATURE,
     SHA256_FEATURE,
+    F64_MATH_FEATURE,
     REGEX_FEATURE,
     RECURSION_FEATURE,
     TIMESTAMP_TEXT_FEATURE,
@@ -495,6 +498,11 @@ fn build_entry(
                 crate::native_ssa::bytes::uses_sha256(module),
                 SHA256_FEATURE,
                 "SHA-256 digests",
+            ),
+            (
+                !crate::native_ssa::f64_math::admitted(module).is_empty(),
+                F64_MATH_FEATURE,
+                "the F64 functions of std.math",
             ),
             (
                 crate::native_ssa::rows::uses_regex(module),

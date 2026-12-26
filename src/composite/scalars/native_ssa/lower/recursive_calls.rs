@@ -1,4 +1,4 @@
-//! Emit the call of a function that calls itself.
+//! Emit the call of a function that calls itself or is compiled once.
 use super::{Builder, Lowering, guard, joins, one};
 use crate::composite::scalars::native_ssa::recursive_calls::{Call, From, Passed};
 use crate::native_ssa::{
@@ -37,6 +37,7 @@ impl Lowering<'_> {
         let metadata = self.steps[index].metadata.clone();
         let inside = matches!(call.from, From::Inside { .. });
         let (depth, sites) = match call.from {
+            From::Once { sites } => (None, sites),
             From::Outside {
                 ready,
                 refused,
@@ -45,16 +46,16 @@ impl Lowering<'_> {
                 let no_stack = one(builder, *block, Op::Call(ready, vec![]), &metadata)?;
                 guard(builder, block, no_stack, refused, &metadata)?;
                 let zero = one(builder, *block, Op::Const(Constant::I64(0)), &metadata)?;
-                (zero, sites)
+                (Some(zero), sites)
             }
-            From::Inside { .. } => (self.deeper(builder, block, call, &metadata)?, None),
+            From::Inside { .. } => (Some(self.deeper(builder, block, call, &metadata)?), None),
         };
         let mut args = Vec::new();
         for &slot in call.args {
             args.extend(self.values(slot));
         }
         let gone = self.hand_over(builder, block, index, call, &mut args, &metadata)?;
-        args.push(depth);
+        args.extend(depth);
         let gone = if inside {
             self.release_early(builder, *block, index, &args, gone)
         } else {

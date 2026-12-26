@@ -43,6 +43,9 @@ The builder prints a JSON consumer requirement. The manifest includes:
   program that uses sockets. That one takes 7.1 MB of the package: an object of
   4.4 MB and an image of 2.6 MB.
 
+The package also has `tessera-native-NOTICES.txt`, which `tessera notices` prints
+too: the notices of what the launchers contain. See [Notices](#notices).
+
 If a [LLVM helper](native-backend-guide.md#build-the-llvm-helper) has been
 built, the package also has the feature `llvm-helper-v1`, the program
 `tessera-llvm`, and `tessera-llvm-NOTICES.txt` with the licenses of the code
@@ -50,6 +53,26 @@ inside it. The manifest lists the program under `tools` with its size and
 digest, and the requirement pins the same digest. A tool is not a component:
 nothing links it, and `verify` does not read it. Only an LLVM build does, once,
 just before it runs the program.
+
+### Notices
+
+`tests/native_notices.rs` makes `runtime/native_cpu/NOTICES.txt` from the license
+files of the crates that Cargo links into each launcher. It works offline, and the
+test fails if the file is out of date, if a crate has no license text, or if it
+offers no license on the short list `ALLOWED`. After a change of the crates, write
+the file again:
+
+```sh
+TESSERA_WRITE_NOTICES=1 cargo nextest run --test native_notices
+```
+
+Read a license before you add it to the list. It applies to every program that
+someone builds. The test also compares the toolchain's own libraries with the file.
+`runtime/native_cpu/notices_fixed.txt` has the texts that were collected by hand:
+the standard library, four crates inside it that the toolchain's page about
+licenses leaves out, and the startup files of the C toolchain. The test cannot see
+a license that is only named in a source file. For a new crate, search its sources
+for `copyright` and for code that came from elsewhere.
 
 ### Launcher forms
 

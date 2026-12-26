@@ -731,7 +731,7 @@ pub(super) fn returned_sites(body: &Body, common: usize) -> Option<Range<usize>>
 }
 
 /// The values that a body uses up: a call takes them, or an edge moves them.
-fn consumed(body: &Body, contracts: &Contracts) -> BTreeSet<ValueId> {
+pub(super) fn consumed(body: &Body, contracts: &Contracts) -> BTreeSet<ValueId> {
     let mut found = BTreeSet::new();
     let mut call = |callee: &FunctionId, args: &[ValueId]| {
         let params = contracts.get(callee).into_iter().flat_map(|c| &c.params);

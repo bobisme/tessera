@@ -41,6 +41,7 @@ mod error_sets;
 mod exact;
 pub(crate) mod examples;
 mod expectations;
+mod f64_math;
 mod flow;
 mod folding;
 pub(crate) mod generate;

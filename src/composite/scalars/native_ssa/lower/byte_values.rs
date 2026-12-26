@@ -141,6 +141,21 @@ impl Lowering<'_> {
                 }
                 Ok(vec![key])
             }
+            Operation::Real {
+                callee,
+                first,
+                failure,
+            } => {
+                let mut operands: Vec<_> = first.map(|slot| self.value(slot)).into_iter().collect();
+                operands.push(source);
+                let made = builder.emit(*block, Op::Call(callee, operands), metadata.clone())?;
+                let none = int(builder, *block, 0)?;
+                let failed = Op::Compare(Compare::Ne, made[2], none);
+                let failed = one(builder, *block, failed, metadata)?;
+                let text = [made[1], made[2]];
+                guard_pair(builder, block, failed, failure, text, metadata)?;
+                Ok(vec![made[0]])
+            }
             Operation::Timestamp {
                 callee,
                 zone,

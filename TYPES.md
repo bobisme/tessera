@@ -702,6 +702,11 @@ Native builds compile functions that call themselves or each other, also inside 
 loop such as `map`. A few cases are refused by name (`bn-592ew`): a call in a
 contract, `ensures` in a recursive function whose result declares a length, and
 parameters or results that hold a file, a task or another resource.
+
+A program that would be too large with every call expanded compiles some helpers
+once and calls them, in native builds too. Such a helper is refused by name in a
+contract, if it uses row origins (`bn-3j4s7`), and in a recursive function if it
+calls a recursive one itself (`bn-19tya`).
 The limit of 10,000 calls is the same, also in a task. Two failures can
 come at another depth than in `tessera run`: a call that needs more than about
 25 KB of stack stops earlier in a native build, and one that uses up the stack of

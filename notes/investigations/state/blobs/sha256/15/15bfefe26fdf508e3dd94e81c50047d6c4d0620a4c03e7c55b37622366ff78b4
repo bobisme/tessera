@@ -1,0 +1,60 @@
+== random packages: hostrnd.py 3 1500 10 and hostrnd.py 4 1500 10
+{'same': 1500} {'refused launch': 1745, 'unchanged': 7766, 'Denied': 45877, 'NotFound': 3590, 'done': 8192, 'changed': 4476, 'InvalidUtf8': 118, 'key': 4647, 'stopped': 3039, 'same, with replacements': 380, 'Unavailable': 128, 'skipped': 169, 'same, order of tasks not modeled': 464}
+{'same': 1500} {'changed': 4662, 'Denied': 45755, 'NotFound': 3884, 'done': 8465, 'unchanged': 7704, 'refused launch': 1608, 'stopped': 2876, 'key': 4520, 'skipped': 148, 'InvalidUtf8': 107, 'same, with replacements': 375, 'same, order of tasks not modeled': 503, 'Unavailable': 119}
+
+== random packages built with --release: hostrnd.py 5 120 8
+{'same': 120} {'changed': 290, 'Denied': 2951, 'NotFound': 259, 'done': 567, 'key': 235, 'unchanged': 423, 'same, with replacements': 29, 'stopped': 131, 'skipped': 14, 'Unavailable': 9, 'refused launch': 141, 'InvalidUtf8': 7, 'same, order of tasks not modeled': 63}
+
+== seed 3 with the first version of the model, which finished a task before the next one began
+{'same': 1494, 'MODEL': 6} {'refused launch': 1740, 'unchanged': 8011, 'Denied': 48514, 'NotFound': 3708, 'done': 8573, 'changed': 4640, 'InvalidUtf8': 120, 'key': 4780, 'stopped': 3094, 'same, with replacements': 380, 'Unavailable': 130, 'skipped': 169}
+
+== planted faults: hostfaults.py, 60 packages each; DIFFERS is run against native, MODEL is run against the model
+== the first name of a rename needs no grant | {'DIFFERS': 23, 'same': 37}
+== the bit of the first name counts for both | {'DIFFERS': 3, 'same': 57}
+== a write needs the grant to read | {'DIFFERS': 25, 'same': 35}
+== one package with the grant is enough | {'same': 43, 'DIFFERS': 17}
+== a seed needs no grant | {'same': 52, 'DIFFERS': 8}
+== shared: hard links are written | {'same': 41, 'MODEL': 19}
+== shared: a rename may name a subdirectory | {'same': 47, 'MODEL': 13}
+== shared: a write follows links | {'same': 46, 'MODEL': 14}
+
+== hand-made programs and launches: hand.py
+write-in-stream NOT BUILT /home/bob/src/tessera/.maw/workspaces/host-review/target/tmp/hand6n93rywu/write-in-stream.tes:11: native builds do not support the operation 'mapStream'
+rename-in-stream NOT BUILT /home/bob/src/tessera/.maw/workspaces/host-review/target/tmp/hand6n93rywu/rename-in-stream.tes:12: native builds do not support the operation 'mapStream'
+stream-late [2, 9] same 0 b'\xe2\x9f\xa8result: Ok([[111, 108], [100, 32], [98]])\xe2\x9f\xa9\n'
+stream-late [100, 1] same 0 b'\xe2\x9f\xa8result: Ok([[111, 108, 100, 32, 98]])\xe2\x9f\xa9\n'
+two-files [1, 2] same 0 b'\xe2\x9f\xa8result: Ok(([111, 108], [111, 108, 100, 32, 98], [100, 32, 97]))\xe2\x9f\xa9\n'
+errors-by-channel [1, 2] same 0 b'\xe2\x9f\xa8result: ([Some(Both(Denied, Denied)), Some(Io(Denied)), Some(Io(Denied)), Some(Io(Denied)), Some(Io(Denied))], [false, false, true, true], "[Some(Both(Denied, Denied)), Some(Io(Denied)), Some(Io(Denied)), Some(Io(Denied)), Some'
+error-set [0, 1] same 1 b'entry returned Err(Io(Denied))\n'
+error-set [1, 1] same 1 b'entry returned Err(Both(Denied, Denied))\n'
+error-set [2, 0] same 1 b'entry returned Err(Seed(Denied))\n'
+release-writes [0, 1] same 1 b'division by zero\n'
+release-writes [1, 1] same 0 b'\xe2\x9f\xa8result: 1\xe2\x9f\xa9\n'
+stop-in-task [1, 2] same 1 b'rename: Denied [task root/0]\n'
+many [3000, 0] same 0 b'\xe2\x9f\xa8result: (3000, Ok("2999"))\xe2\x9f\xa9\n'
+big [1, ""] same 0 b'\xe2\x9f\xa8result: (Ok(()), Ok(()), Ok("old b"))\xe2\x9f\xa9\n'
+big [1, "0123456789abcdef0123456789abcdef012 same 0 b'\xe2\x9f\xa8result: (Ok(()), Ok(()), Ok("old b"))\xe2\x9f\xa9\n'
+file-limit [1, "01234567890123456789012345678901234 same -25 b''
+file-limit [10, "0123456789"] same 0 b'\xe2\x9f\xa8result: (Ok(()), Ok(()), Ok("old b"))\xe2\x9f\xa9\n'
+few-files [10, "x"] same 0 b'\xe2\x9f\xa8result: (Ok(()), Ok(()), Ok("old b"))\xe2\x9f\xa9\n'
+umask [1, "x"] same 0 b'\xe2\x9f\xa8result: (Ok(()), Ok(()), Ok("old b"))\xe2\x9f\xa9\n'
+root-missing [1, 2] same 1 b'--fs-root="DIR/nowhere": No such file or directory (os error 2)\n'
+root-file [1, 2] same 1 b'--fs-root="DIR/outside": Not a directory (os error 20)\n'
+root-link [1, 2] same 0 b'\xe2\x9f\xa8result: (Ok(()), Ok(()), true)\xe2\x9f\xa9\n'
+root-dots [1, 2] same 0 b'\xe2\x9f\xa8result: (Ok(()), Ok(()), true)\xe2\x9f\xa9\n'
+root-empty [1, 2] same 1 b'--fs-root=DIR requires a directory path\n'
+root-slash [1, 2] same 0 b'\xe2\x9f\xa8result: (Ok(()), Ok(()), true)\xe2\x9f\xa9\n'
+root-readonly [1, 2] same 0 b'\xe2\x9f\xa8result: (Err(Denied), Err(Denied), true)\xe2\x9f\xa9\n'
+root-twice [1, 2] same 1 b'duplicate flag --fs-root\n'
+no-launch [1, 2] same 1 b'no provider bound for fs.write\n'
+only-seed [1, 2] same 1 b'no provider bound for fs.write\n'
+empty-grant [1, 2] same 1 b'--write=NAME requires an exact file name\n'
+odd-grants [1, 2] same 0 b'\xe2\x9f\xa8result: (Ok(()), Ok(()), true)\xe2\x9f\xa9\n'
+unknown-right [1, 2] same 1 b"unknown task capability 'fs.renames'\n"
+closed-out [1, 2] same 0 b''
+closed-all [1, 2] same 0 b''
+DIFFERENT: 0
+
+== a write that the system stops halfway (file-limit in hand.py, limit 4,096 bytes)
+file-limit [1, "01234567890123456789012345678901234 same -25 b'' [('a', '644', b'012345678901'), ('b', '600', b'old b'), ('big', '644', b'old big'), ('d', '755', b'')]
+

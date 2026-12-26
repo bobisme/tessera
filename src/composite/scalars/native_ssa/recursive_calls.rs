@@ -1,4 +1,5 @@
-//! Functions that call themselves (bn-592ew).
+//! Functions that call themselves (bn-592ew), and those that a program compiles
+//! once because it would be too large with every call expanded (bn-19tya).
 //!
 //! The interpreter has one checked plan for each. Such a plan becomes a module
 //! of its own, with the depth as one more argument of its entry, and that module
@@ -11,17 +12,24 @@
 //! sites, which say where in it something failed, calls inside it rename
 //! nothing, and each call from outside renames them to copies that name it.
 //! `native_ssa/groups.rs` has the rules for the depth.
+//!
+//! A function that is compiled once has no depth and belongs to no group. Its
+//! failures say what they would say if the call were expanded: a call names only
+//! the sites that name no call yet. The others become named sites of the program,
+//! or each level of calls would copy them again. Only if such a function belongs
+//! to a recursive one, every call renames all sites, because there the outermost
+//! call decides.
 use super::{
-    shared::{renamed_ends, returned_sites},
+    shared::{consumed, renamed_ends, returned_sites},
     values::shares_cells,
     *,
 };
 use crate::composite::scalars::recursion::Function;
 use crate::modules::variants::LinkedTypes;
 use crate::native_ssa::{
-    Effect, HOLE, SiteShift,
+    Effect, HOLE, SiteShift, Terminator,
     groups::{DEPTH_CHECK, Helper, LAST, TOO_DEEP},
-    join::join_known,
+    join::{join_known, name_sites},
     storage::cleanup::ScopeEnds,
 };
 use std::{
@@ -31,6 +39,8 @@ use std::{
     sync::Arc,
 };
 
+/// More than fit in a program, whose messages take at most 4 MB.
+const MOST_SITES: usize = 1 << 16;
 const NO_STACK: &str = "no stack for deeper calls";
 
 /// What the module that a function joins has to finish: where its owners end,
@@ -68,6 +78,10 @@ pub(super) struct Own<'a> {
 #[derive(Clone)]
 struct Other {
     function: Arc<Function>,
+    /// See [`Compiled::recurses`]. Not known yet within a group.
+    recurses: bool,
+    /// The sites that a call from another function can return.
+    sites: Rc<[Returned]>,
     /// The lanes of its arguments, without the depth.
     params: Vec<Type>,
     results: Vec<Type>,
@@ -88,8 +102,13 @@ pub(super) const EFFECTS: [Effect; 3] = [Effect::ReadMemory, Effect::WriteMemory
 pub(super) const STRAY: &str = "native builds do not support a recursive function that a constant condition keeps from calling itself, but not from calling another one (bn-592ew)";
 
 impl Other {
+    /// The depth of a recursive function.
+    fn depth<T>(&self, depth: T) -> Option<T> {
+        self.function.recursive.then_some(depth)
+    }
+
     fn signature(&self) -> Signature {
-        let depth = [Type::I64];
+        let depth = self.depth(Type::I64);
         Signature {
             params: self.params.iter().copied().chain(depth).collect(),
             results: self.results.clone(),
@@ -113,10 +132,41 @@ impl Other {
         };
         Contract {
             params: (self.params.iter().enumerate().map(param))
-                .chain([Param::Scalar])
+                .chain(self.depth(Param::Scalar))
                 .collect(),
             results: self.results.iter().map(result).collect(),
         }
+    }
+
+    /// Whether it takes over each lane of its arguments.
+    fn takes(&self) -> Vec<bool> {
+        let lanes = self.params.iter().enumerate();
+        lanes
+            .map(|(lane, ty)| matches!(ty, Type::Buffer(_)) && !self.lent.contains(&lane))
+            .collect()
+    }
+}
+
+/// A failure site that a call can return.
+#[derive(Clone)]
+struct Returned {
+    site: FailureSite,
+    origin: Origin,
+    clauses: Vec<SourceSpan>,
+}
+
+/// A function, and the recursive one whose source its plan belongs to. If there
+/// is none, it belongs to the program.
+#[derive(Clone)]
+struct Member {
+    function: Arc<Function>,
+    owner: Option<Arc<Function>>,
+}
+
+impl Member {
+    fn linked<'a>(&'a self, program: Option<&'a Linked>) -> Option<&'a Linked> {
+        let owner = self.owner.as_ref().and_then(|owner| owner.linked());
+        self.function.linked().or(owner).or(program)
     }
 }
 
@@ -142,12 +192,20 @@ struct Compiled {
     takes: Vec<bool>,
     /// The sites that a call can return.
     returned: Option<Range<usize>>,
+    sites: Rc<[Returned]>,
+    /// Whether it calls itself, or a function that does.
+    recurses: bool,
 }
 
 /// The recursive functions that a plan calls.
 #[derive(Default)]
 pub(super) struct Functions {
     known: Vec<(Arc<Function>, Result<Compiled, ExecutionFailure>)>,
+    /// The sites of these functions that name a call already. They are named
+    /// sites from the end of the lowering on.
+    pub(super) named: Vec<Range<usize>>,
+    /// The lanes of the arguments of each.
+    interfaces: BTreeMap<usize, Vec<Type>>,
     pub(super) open: Open,
 }
 
@@ -168,6 +226,8 @@ pub(super) struct Call<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) enum From {
+    /// A call of a function that does not call itself.
+    Once { sites: Option<SiteShift> },
     Outside {
         ready: FunctionId,
         refused: SiteId,
@@ -306,41 +366,40 @@ impl Functions {
     /// only declare the others.
     pub(super) fn compile(
         plan: &Plan,
-        own: Option<(Own<'_>, FunctionId, &[Param])>,
+        linked: Option<&Linked>,
+        own: Option<(Own<'_>, FunctionId)>,
         module: &mut Module,
         contracts: &mut Contracts,
     ) -> Result<Self, ExecutionFailure> {
         let mut functions = Self::default();
-        let Some((own, entry, modes)) = own else {
+        let Some((own, entry)) = own else {
             for group in groups(plan) {
-                functions.group(&group, module, contracts)?;
+                functions.group(&group, linked, module, contracts)?;
             }
             return Ok(functions);
         };
-        let results = module.functions[entry.0].signature.results.clone();
-        let compiled = Compiled {
-            id: entry,
-            results,
-            takes: takes(modes),
-            returned: None,
-        };
-        functions.known.push((own.function.clone(), Ok(compiled)));
         let called: Vec<_> = callees(plan).collect();
         for (index, other) in own.others.iter().enumerate() {
             let is = |function: &Arc<Function>| Arc::ptr_eq(function, &other.function);
-            if is(own.function) || !called.iter().any(is) {
+            if !called.iter().any(is) {
                 continue;
             }
-            let id = module.declare(placeholder(index), other.signature());
-            let id = id.map_err(invalid_ssa)?;
-            let contract = other.contract();
+            let id = if is(own.function) {
+                entry
+            } else {
+                let id = module.declare(placeholder(index), other.signature());
+                let id = id.map_err(invalid_ssa)?;
+                contracts.insert(id, other.contract());
+                id
+            };
             let compiled = Compiled {
                 id,
                 results: other.results.clone(),
-                takes: takes(&contract.params),
+                takes: other.takes(),
                 returned: None,
+                sites: other.sites.clone(),
+                recurses: other.recurses,
             };
-            contracts.insert(id, contract);
             let known = (other.function.clone(), Ok(compiled));
             functions.known.push(known);
         }
@@ -357,18 +416,20 @@ impl Functions {
     /// If one of them is refused, all are.
     fn group(
         &mut self,
-        group: &[Arc<Function>],
+        group: &[Member],
+        linked: Option<&Linked>,
         module: &mut Module,
         contracts: &mut Contracts,
     ) -> Result<(), ExecutionFailure> {
-        let compiled = match self.lower(group) {
+        let compiled = match self.lower(group, linked) {
             Ok((lowered, others)) => {
                 let compiled = self.install(lowered, others, module, contracts)?;
                 compiled.into_iter().map(Ok).collect()
             }
             Err(refused) => vec![Err(refused); group.len()],
         };
-        self.known.extend(group.iter().cloned().zip(compiled));
+        let functions = group.iter().map(|member| member.function.clone());
+        self.known.extend(functions.zip(compiled));
         Ok(())
     }
 
@@ -376,14 +437,15 @@ impl Functions {
     /// group and then the functions that it calls outside of it.
     fn lower(
         &self,
-        group: &[Arc<Function>],
+        group: &[Member],
+        linked: Option<&Linked>,
     ) -> Result<(Vec<Lowered>, Vec<Other>), ExecutionFailure> {
         let mut others = Vec::new();
-        for function in group {
-            others.push(interface(function)?);
+        for member in group {
+            others.push(interface(&member.function, member.linked(linked))?);
         }
         let own = group.len();
-        for callee in group.iter().flat_map(|function| callees(function.plan())) {
+        for callee in group.iter().flat_map(|one| callees(one.function.plan())) {
             if others
                 .iter()
                 .any(|other| Arc::ptr_eq(&other.function, &callee))
@@ -392,19 +454,26 @@ impl Functions {
             }
             let known = self.get(&callee).expect("groups come after what they call");
             let known = known.as_ref().map_err(Clone::clone)?;
-            let mut other = interface(&callee)?;
+            let params = &self.interfaces[&key(&callee)];
             let lanes = known.takes.iter().enumerate();
-            other.lent = lanes
-                .filter(|(_, takes)| !**takes)
-                .map(|(lane, _)| lane)
-                .collect();
-            others.push(other);
+            others.push(Other {
+                function: callee,
+                recurses: known.recurses,
+                sites: known.sites.clone(),
+                params: params.clone(),
+                results: known.results.clone(),
+                lent: lanes
+                    .filter(|(_, takes)| !**takes)
+                    .map(|(lane, _)| lane)
+                    .collect(),
+            });
         }
         // Only the code tells what a call inside can hand over. Each round lends
         // at least one more lane.
         loop {
             let mut lowered = Vec::new();
-            for function in group {
+            for member in group {
+                let function = &member.function;
                 let mut open = Open::default();
                 let lent = others
                     .iter()
@@ -416,12 +485,13 @@ impl Functions {
                 };
                 let plan = function.plan();
                 let (module, entry, contracts) = plan.lower_as(
-                    function.linked(),
+                    member.linked(linked),
                     Profile::Values(None),
                     None,
                     Some((own, &mut open)),
                 )?;
                 lowered.push(Lowered {
+                    names: !function.recursive && member.owner.is_none(),
                     module,
                     entry,
                     contracts,
@@ -429,7 +499,25 @@ impl Functions {
                 });
             }
             let mut settled = true;
-            for other in &mut others[..own] {
+            for (other, lowered) in others[..own].iter_mut().zip(&lowered) {
+                if other.function.recursive {
+                    continue;
+                }
+                // What it only reads stays with the caller.
+                let body = lowered.module.functions[lowered.entry.0].body.as_ref();
+                let body = body.expect("a lowered function");
+                let used = consumed(body, &lowered.contracts);
+                for (lane, ty) in other.params.iter().enumerate() {
+                    let param = &body.blocks[0].params[lane];
+                    if matches!(ty, Type::Buffer(_)) && !used.contains(param) {
+                        settled &= !other.lent.insert(lane);
+                    }
+                }
+            }
+            for other in others[..own]
+                .iter_mut()
+                .filter(|other| other.function.recursive)
+            {
                 let mut passed = Passed::default();
                 for lowered in &lowered {
                     if let Some(Passed { kept, new }) =
@@ -480,16 +568,27 @@ impl Functions {
             });
         }
         let members = ids[..lowered.len()].to_vec();
+        let recursive = others[0].function.recursive;
+        let mut returned: Option<Range<usize>> = None;
         for (lowered, &id) in lowered.into_iter().zip(&members) {
             let Lowered {
+                names,
                 module: mut own,
                 entry,
                 contracts: own_contracts,
                 open,
             } = lowered;
             // Every site belongs to the function, so a call renames all of them.
-            // It has no calls that rename some and rely on others to stay.
             own.common_sites = 0;
+            if names {
+                let named = named(&own, entry);
+                name_sites(&mut own, |site| named.contains(&site));
+            }
+            // Here they stay with the others of the function until the end. All
+            // functions that joined before would have to be numbered again.
+            let first = module.failure_sites.len();
+            let named = first..first + own.common_sites;
+            (own.common_sites, own.named_sites) = (0, 0);
             let mut known = BTreeMap::from([(entry, id)]);
             for (index, &id) in ids.iter().enumerate() {
                 let name = placeholder(index);
@@ -500,6 +599,32 @@ impl Functions {
             let own = (own, own_contracts);
             let moved = join_known((&mut *module, &mut *contracts), own, &known);
             let moved = moved.map_err(invalid_ssa)?;
+            // Only here do the calls learn which sites their callees return.
+            let body = module.functions[id.0].body.as_mut();
+            let blocks = &mut body.expect("a lowered function").blocks;
+            for exit in blocks.iter_mut().filter_map(|block| block.exit.as_mut()) {
+                if let Terminator::TryCall { callee, sites, .. } = &mut exit.term
+                    && let Some(shift) = sites
+                {
+                    let known = self
+                        .known
+                        .iter()
+                        .filter_map(|(_, known)| known.as_ref().ok());
+                    let mut known = known.filter(|known| known.id == *callee);
+                    let returned = known.next().and_then(|known| known.returned.as_ref());
+                    shift.from = SiteId(returned.expect("a call that can fail").start);
+                }
+            }
+            let body = module.functions[id.0].body.as_ref();
+            if let Some(own) = returned_sites(body.expect("a lowered function"), named.end) {
+                returned = Some(match returned {
+                    Some(all) => all.start.min(own.start)..all.end.max(own.end),
+                    None => own,
+                });
+            }
+            if !named.is_empty() {
+                self.named.push(named);
+            }
             let name = |id: FunctionId| moved[id.0];
             for release in open.releases {
                 let release = name(release);
@@ -509,26 +634,46 @@ impl Functions {
             }
             self.open.ends.append(&mut renamed_ends(open.ends, name));
         }
-        module.recursive.push(members.iter().copied().collect());
+        if recursive {
+            module.recursive.push(members.iter().copied().collect());
+        }
         // A failure in one of them can come back from each, and so can one in
         // the other groups that they call.
-        let own = members.iter().filter_map(|id| {
-            let body = module.functions[id.0].body.as_ref();
-            returned_sites(body.expect("a lowered function"), module.common_sites)
-        });
-        let called = others[members.len()..].iter().filter_map(|other| {
+        let callees = others[members.len()..].iter();
+        let deeper = callees
+            .clone()
+            .filter(|other| recursive && other.function.recursive);
+        let called = deeper.filter_map(|other| {
             let known = self.get(&other.function)?.as_ref().ok()?;
             known.returned.clone()
         });
-        let returned = own
+        let returned = returned
+            .into_iter()
             .chain(called)
             .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end));
+        let recurses = recursive || callees.clone().any(|other| other.recurses);
+        let sites = returned.clone().unwrap_or_default().map(|at| {
+            let site = module.failure_sites[at].clone();
+            let origin = site.origin.map(|origin| module.origins[origin.0].clone());
+            Returned {
+                origin: origin.unwrap_or_default(),
+                clauses: module.clauses.get(&SiteId(at)).cloned().unwrap_or_default(),
+                site,
+            }
+        });
+        let sites: Rc<[Returned]> = sites.collect();
         let compiled = members.into_iter().zip(others);
-        let compiled = compiled.map(|(id, other)| Compiled {
-            id,
-            takes: takes(&other.contract().params),
-            results: other.results,
-            returned: returned.clone(),
+        let compiled = compiled.map(|(id, other)| {
+            self.interfaces
+                .insert(key(&other.function), other.params.clone());
+            Compiled {
+                id,
+                takes: other.takes(),
+                results: other.results,
+                returned: returned.clone(),
+                sites: sites.clone(),
+                recurses,
+            }
         });
         Ok(compiled.collect())
     }
@@ -556,7 +701,20 @@ impl Functions {
             results,
             takes,
             returned,
+            sites,
+            recurses,
         } = known.clone()?;
+        let once = !function.recursive;
+        if inside && once && recurses {
+            // Its calls would start again at the depth 0.
+            return Err(unsupported(
+                "recursive call",
+                format!(
+                    "native builds cannot call '{}' from a recursive function yet: it is compiled once because the program is too large with every call expanded, and calls a recursive function (bn-19tya)",
+                    function.name
+                ),
+            ));
+        }
         let kinds = function.plan().inputs.iter();
         if let Some((kind, _)) =
             // The function relies on the lengths of its parameters. The steps before
@@ -577,7 +735,11 @@ impl Functions {
         let result = &plan.slots[index + 1];
         let shape = layouts.shape(result);
         let shape = shape.map_err(|why| unsupported("recursive call", why.to_owned()))?;
-        let lengths = returned_lengths(result, &shape, inside, origin, layouts, module)?;
+        let lengths = if once {
+            None
+        } else {
+            returned_lengths(result, &shape, inside, origin, layouts, module)?
+        };
         let copy = if takes.contains(&true) {
             let operation = step.op.name();
             let origin = origin.clone();
@@ -591,7 +753,11 @@ impl Functions {
             sequence::site(module, origin, class, DEPTH_CHECK, Some(message))
         };
         let name = &function.name;
-        let from = if inside {
+        let from = if once {
+            From::Once {
+                sites: copies(&sites, returned, true, linked, step, module)?,
+            }
+        } else if inside {
             let deep = site(&format!("{name}{TOO_DEEP}{} deep", LAST + 1))?;
             let full = site(&format!("{name} needs too much stack, {HOLE} calls deep"))?;
             From::Inside {
@@ -608,9 +774,7 @@ impl Functions {
                     .declare(module, contracts)
                     .map_err(invalid_ssa)?,
                 refused,
-                sites: returned
-                    .map(|returned| copies(returned, linked, step, module))
-                    .transpose()?,
+                sites: copies(&sites, returned, false, linked, step, module)?,
             }
         };
         Ok(Call {
@@ -626,8 +790,41 @@ impl Functions {
     }
 }
 
+/// The sites that a function fails at or renames others to, where they name a
+/// call already. The interpreter lets no call further out rename those.
+fn named(module: &Module, function: FunctionId) -> BTreeSet<SiteId> {
+    let named = |site: SiteId| {
+        let origin = module.failure_sites[site.0].origin;
+        origin.is_some_and(|origin| !module.origins[origin.0].inlined_at.is_empty())
+    };
+    let body = module.functions[function.0].body.as_ref();
+    let blocks = &body.expect("a lowered function").blocks;
+    let mut found = BTreeSet::new();
+    let mut others = Vec::new();
+    for block in blocks {
+        let term = &block.exit.as_ref().expect("a complete block").term;
+        let sites = match term {
+            Terminator::TryCall { sites, .. } => sites.map(SiteShift::target),
+            term => term.failure().map(|(site, _)| site.0..site.0 + 1),
+        };
+        let Some(sites) = sites else {
+            continue;
+        };
+        // One call renames to one kind.
+        if sites.clone().all(|site| named(SiteId(site))) {
+            found.extend(sites.map(SiteId));
+        } else {
+            others.push(sites);
+        }
+    }
+    found.retain(|site| !others.iter().any(|others| others.contains(&site.0)));
+    found
+}
+
 /// The module of one function, before it joins the program.
 struct Lowered {
+    /// Whether the sites that name a call already keep it.
+    names: bool,
     module: Module,
     entry: FunctionId,
     contracts: Contracts,
@@ -644,31 +841,34 @@ fn callees(plan: &Plan) -> impl Iterator<Item = Arc<Function>> {
 
 /// The functions that a plan reaches, those that call each other together, and
 /// each group after all others that it calls (Tarjan, 1972).
-fn groups(plan: &Plan) -> Vec<Vec<Arc<Function>>> {
+fn groups(plan: &Plan) -> Vec<Vec<Member>> {
     #[derive(Default)]
     struct Walk {
         /// By function: when it was found, and the oldest one that it reaches.
         found: BTreeMap<usize, [usize; 2]>,
-        open: Vec<Arc<Function>>,
-        done: Vec<Vec<Arc<Function>>>,
+        open: Vec<Member>,
+        done: Vec<Vec<Member>>,
     }
     impl Walk {
-        fn visit(&mut self, function: Arc<Function>) -> usize {
+        fn visit(&mut self, function: Arc<Function>, owner: Option<Arc<Function>>) -> usize {
             let own = self.found.len();
             self.found.insert(key(&function), [own, own]);
-            self.open.push(function.clone());
+            let owner = if function.recursive { None } else { owner };
+            self.open.push(Member {
+                function: function.clone(),
+                owner: owner.clone(),
+            });
             let mut oldest = own;
-            // Those that are compiled once are refused where they are called.
-            let plan = function.recursive.then(|| function.plan());
-            for callee in plan.into_iter().flat_map(callees) {
-                oldest = oldest.min(self.reach(callee));
+            let owner = owner.or_else(|| function.recursive.then(|| function.clone()));
+            for callee in callees(function.plan()) {
+                oldest = oldest.min(self.reach(callee, owner.clone()));
             }
             self.found.insert(key(&function), [own, oldest]);
             if oldest == own {
                 let first = self
                     .open
                     .iter()
-                    .position(|open| Arc::ptr_eq(open, &function));
+                    .position(|open| Arc::ptr_eq(&open.function, &function));
                 let group = self.open.split_off(first.expect("an open function"));
                 self.done.push(group);
             }
@@ -676,35 +876,38 @@ fn groups(plan: &Plan) -> Vec<Vec<Arc<Function>>> {
         }
 
         /// The oldest open function that a callee reaches.
-        fn reach(&mut self, callee: Arc<Function>) -> usize {
+        fn reach(&mut self, callee: Arc<Function>, owner: Option<Arc<Function>>) -> usize {
+            let open = |open: &Member| Arc::ptr_eq(&open.function, &callee);
             match self.found.get(&key(&callee)) {
-                None => self.visit(callee),
-                Some(&[at, _]) if self.open.iter().any(|open| Arc::ptr_eq(open, &callee)) => at,
+                None => self.visit(callee, owner),
+                Some(&[at, _]) if self.open.iter().any(open) => at,
                 Some(_) => usize::MAX,
             }
         }
     }
     let mut walk = Walk::default();
     for callee in callees(plan) {
-        walk.reach(callee);
+        walk.reach(callee, None);
     }
     walk.done
 }
 
 /// The lanes of a function, all of which it takes over at first. A refusal has
 /// no place yet.
-fn interface(function: &Arc<Function>) -> Result<Other, ExecutionFailure> {
+fn interface(function: &Arc<Function>, linked: Option<&Linked>) -> Result<Other, ExecutionFailure> {
     let name = &function.name;
     let refuse = |why: String| Err(unsupported("recursive call", why));
-    if !function.recursive {
-        return refuse(format!(
-            "native builds cannot call '{name}' yet, which is compiled once because the program is too large with every call expanded (bn-19tya)"
-        ));
-    }
+    let (which, bone) = if function.recursive {
+        ("which calls itself", "bn-592ew")
+    } else {
+        (
+            "which is compiled once because the program is too large with every call expanded",
+            "bn-19tya",
+        )
+    };
     let plan = function.plan();
     let mut kinds = plan.inputs.iter().chain(&plan.output_kinds);
     let none = LinkedTypes::default();
-    let linked = function.linked();
     let types = linked.and_then(|linked| linked.linked_types.as_ref());
     let mut admitted = Admitted {
         types: types.unwrap_or(&none),
@@ -712,7 +915,17 @@ fn interface(function: &Arc<Function>) -> Result<Other, ExecutionFailure> {
     };
     if let Some(kind) = kinds.find(|kind| !admitted.kind(kind)) {
         return refuse(format!(
-            "native builds do not support the type {kind} in the signature of '{name}', which calls itself, yet (bn-592ew)"
+            "native builds do not support the type {kind} in the signature of '{name}', {which}, yet ({bone})"
+        ));
+    }
+    if plan
+        .steps
+        .iter()
+        .any(|step| matches!(step.op, ScalarOp::Origin(_)))
+    {
+        // Only the entry's own plan has them taken out (`erase.rs`).
+        return refuse(format!(
+            "native builds do not support std.origin or table.withRows in '{name}', {which}, yet (bn-3j4s7)"
         ));
     }
     let ensures = |op: &ScalarOp| {
@@ -724,7 +937,8 @@ fn interface(function: &Arc<Function>) -> Result<Other, ExecutionFailure> {
             }
         )
     };
-    if plan.output_kinds.iter().any(extents::fixes)
+    if function.recursive
+        && plan.output_kinds.iter().any(extents::fixes)
         && plan.steps.iter().any(|step| ensures(&step.op))
     {
         // It reads the result before a caller could compare it.
@@ -736,65 +950,93 @@ fn interface(function: &Arc<Function>) -> Result<Other, ExecutionFailure> {
         Ok(lanes) => lanes,
         Err(why) => {
             return refuse(format!(
-                "native builds do not support the signature of '{name}', which calls itself: {why}"
+                "native builds do not support the signature of '{name}', {which}: {why}"
             ));
         }
     };
     Ok(Other {
         function: function.clone(),
+        recurses: function.recursive,
+        sites: Rc::default(),
         params,
         results,
         lent: BTreeSet::new(),
     })
 }
 
-/// Which of the arguments a function takes over. The last one is its depth.
-fn takes(modes: &[Param]) -> Vec<bool> {
-    let modes = modes.split_last().expect("a depth").1.iter();
-    modes.map(|mode| matches!(mode, Param::Take(_))).collect()
-}
-
-/// Copies of the sites of a function for one call of it from outside. They say
-/// what the interpreter says ([`ArrayCall::at_scalar_call`]): the call, after it
-/// what was related before, and then the calls around both.
+/// Copies of the sites of a function for one call of it from outside, which say
+/// what the interpreter says. For a recursive function ([`ArrayCall::at_scalar_call`])
+/// that is the call, after it what was related before, and then the calls around
+/// both. A function that is compiled `once` names the innermost call.
 fn copies(
-    returned: Range<usize>,
+    sites: &[Returned],
+    known: Option<Range<usize>>,
+    once: bool,
     linked: Option<&Linked>,
     step: &Step,
     module: &mut Module,
-) -> Result<SiteShift, ExecutionFailure> {
+) -> Result<Option<SiteShift>, ExecutionFailure> {
+    if sites.is_empty() {
+        return Ok(None);
+    }
     let place =
         |span: &Option<SourceSpan>| mapped_origin(linked, None, span.clone(), vec![]).operation;
     let (invocation, caller) = (place(&step.origin), place(&step.call));
     let to = SiteId(module.failure_sites.len());
-    for at in returned.clone() {
-        let site = module.failure_sites[at].clone();
-        let old = site.origin.map(|origin| module.origins[origin.0].clone());
-        let old = old.unwrap_or_default();
-        let mut calls = old.inlined_at.into_iter();
-        let inner = calls.next();
-        let clauses = module.clauses.get(&SiteId(at)).cloned().unwrap_or_default();
-        let origin = module.add_origin(Origin {
-            graph_slot: None,
-            operation: old.operation,
-            inlined_at: (invocation.iter().cloned())
-                .chain(calls)
-                .chain(clauses)
-                .chain(inner)
-                .chain(caller.clone())
-                .collect(),
-        });
-        let site = FailureSite {
-            origin: Some(origin),
-            ..site
-        };
-        module.add_failure_site(site).map_err(invalid_ssa)?;
+    if to.0 + sites.len() > MOST_SITES {
+        return Err(unsupported(
+            "recursive call",
+            "native builds do not support this many calls of functions that are compiled once and call each other yet (bn-19tya)",
+        ));
     }
-    Ok(SiteShift {
-        from: SiteId(returned.start),
+    for Returned {
+        site,
+        origin: old,
+        clauses,
+    } in sites
+    {
+        let mut calls = old.inlined_at.iter().cloned();
+        let origin = if !once {
+            let inner = calls.next();
+            Origin {
+                graph_slot: None,
+                operation: old.operation.clone(),
+                inlined_at: (invocation.iter().cloned())
+                    .chain(calls)
+                    .chain(clauses.iter().cloned())
+                    .chain(inner)
+                    .chain(caller.clone())
+                    .collect(),
+            }
+        } else if old.inlined_at.is_empty() {
+            Origin {
+                graph_slot: None,
+                // Only the comparison of the result has no place of its own.
+                operation: old.operation.clone().or_else(|| invocation.clone()),
+                inlined_at: invocation.iter().cloned().collect(),
+            }
+        } else {
+            Origin {
+                graph_slot: None,
+                ..old.clone()
+            }
+        };
+        let site = FailureSite {
+            origin: Some(module.add_origin(origin)),
+            ..site.clone()
+        };
+        let id = module.add_failure_site(site).map_err(invalid_ssa)?;
+        if once && !clauses.is_empty() {
+            module.clauses.insert(id, clauses.clone());
+        }
+    }
+    Ok(Some(SiteShift {
+        // Only the program has the sites of the callee. Joining the module of a
+        // function to it corrects the others.
+        from: SiteId(known.map_or(0, |known| known.start)),
         to,
-        count: returned.len(),
-    })
+        count: sites.len(),
+    }))
 }
 
 #[cfg(test)]

@@ -36,6 +36,8 @@ pub(crate) const TEST_LAUNCHER: &str = "TESSERA_TEST_NETWORK_LAUNCHER";
 #[allow(dead_code)]
 pub(crate) const TEST_INLINED: &str = "TESSERA_TEST_INLINED_LAUNCHERS";
 
+/// Licenses of the code inside the launchers, and so inside programs.
+const NOTICES_FILE: &str = "tessera-native-NOTICES.txt";
 /// Licenses of the code inside the helper.
 const LLVM_NOTICES_FILE: &str = "tessera-llvm-NOTICES.txt";
 /// Build a distribution from scratch, in a private build directory.
@@ -139,6 +141,8 @@ fn build_in(
         source.with_file_name("bytes_v1.rs"),
         source.with_file_name("tokens_v1.rs"),
         source.with_file_name("digest_v1.rs"),
+        source.with_file_name("f64_math_v1.rs"),
+        runtime_dir.join("../../src/composite/scalars/f64_math.rs"),
         source.with_file_name("timestamps_v1.rs"),
         source.with_file_name("random_v1.rs"),
         source.with_file_name("random_keys.rs"),
@@ -215,7 +219,7 @@ fn build_in(
             digest.finalize()
         ),
     };
-    let mut files = vec![CORE_FILE, "runtime-manifest.json"];
+    let mut files = vec![CORE_FILE, "runtime-manifest.json", NOTICES_FILE];
     files.extend(LAUNCHERS.iter().flat_map(|it| [it.object, it.image]));
     if helper.is_some() {
         identity.features.insert(LLVM_HELPER_FEATURE.into());
@@ -253,6 +257,9 @@ fn build_in(
         &tested,
         &|why| Err(format!("cannot leave out backtraces: {why}")),
     )?;
+    let notices = runtime_dir.join("NOTICES.txt");
+    fs::copy(&notices, stage.join(NOTICES_FILE))
+        .map_err(|e| format!("stage {}: {e}", notices.display()))?;
     let mut tools = BTreeMap::new();
     for launcher in LAUNCHERS {
         let file = launcher.image;

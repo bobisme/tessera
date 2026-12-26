@@ -463,6 +463,15 @@ are left. One stack serves all tasks, because a recursive function has no effect
 and so never waits. While the program is on it, neither the check of a task's
 stack nor the report about its guard applies.
 
+The `f64-functions` feature adds a function for each F64 function of `std.math`,
+such as `nc_f64_sin_v1`. They compile `src/composite/scalars/f64_math.rs`, which `run`
+uses too, with the same version of the `pxfm` crate (`bn-ckec8`). None of them calls the
+C library, so a result does not depend on its version. The crate has two versions
+of each function and asks the processor once which one to run: with or without
+fused multiplication (FMA). Both give the same bits, and both are in a program that calls the
+function. A function returns the value, and the address and length of the text of a
+failure, which is `Detail::Text` below. In a call that succeeds, both are zero.
+
 The `regular-expressions` feature is `std.regex`. Its launcher `native-regex-v1`
 is the network launcher with `nc_regex_spans_v1` and the form for `tessera
 bench`. The helper searches with the source that `run` uses and the same version of the

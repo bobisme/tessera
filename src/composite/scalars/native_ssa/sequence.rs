@@ -848,6 +848,7 @@ impl Dynamic {
             (TextOp::Filter, FailureClass::Precondition, Self::Filter),
             (TextOp::SortBy, FailureClass::Precondition, Self::SortBy),
             (TextOp::RegexSpans, FailureClass::Precondition, Self::Text),
+            (TextOp::RealCall, FailureClass::Arithmetic, Self::Text),
             (SUM, FailureClass::Arithmetic, Self::Overflow),
             (PRODUCT, FailureClass::Arithmetic, Self::Overflow),
         ]
@@ -892,7 +893,16 @@ pub(in crate::composite) fn failure(
         // The text is in the memory of the program that failed, which is another
         // process if `tessera bench` asks. Only its launcher reads it.
         (Some(Dynamic::Text), &[_, 0]) => String::new(),
-        (Some(Dynamic::Text), &[_, _]) => "invalid regular expression".into(),
+        (Some(Dynamic::Text), &[_, _]) => {
+            let name = &module.failure_sites.get(site.0)?.operation;
+            let regex = name == TextOp::RegexSpans.name();
+            let why = if regex {
+                "invalid regular expression"
+            } else {
+                "the result is not a finite number"
+            };
+            why.into()
+        }
         (Some(Dynamic::SortBy), &[keys, items]) => {
             value_ops::sort_length_message(keys as usize, items as usize)
         }

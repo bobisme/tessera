@@ -280,6 +280,20 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         "system seeds",
         &["nc_random_system_v1", "nc_random_refused_v1"],
     ),
+    ("arc cosine", &["nc_f64_acos_v1"]),
+    ("arc sine", &["nc_f64_asin_v1"]),
+    ("arc tangent", &["nc_f64_atan_v1"]),
+    ("angle of a point", &["nc_f64_atan2_v1"]),
+    ("cosine", &["nc_f64_cos_v1"]),
+    ("sine", &["nc_f64_sin_v1"]),
+    ("tangent", &["nc_f64_tan_v1"]),
+    ("exponential", &["nc_f64_exp_v1"]),
+    ("logarithm", &["nc_f64_ln_v1"]),
+    ("logarithm to 2", &["nc_f64_log2_v1"]),
+    ("logarithm to 10", &["nc_f64_log10_v1"]),
+    ("power", &["nc_f64_power_v1"]),
+    ("hyperbolic tangent", &["nc_f64_tanh_v1"]),
+    ("remainder of F64", &["nc_f64_remainder_v1"]),
 ];
 
 /// Groups that typical programs use together, and about how many of 50 do. A
@@ -417,6 +431,36 @@ const TYPICAL: &[(u32, &[&str])] = &[
     (
         1,
         &["flat form", "sequences and tables", "texts", "recursion"],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "numbers and texts",
+            "sine",
+            "cosine",
+            "tangent",
+            "arc sine",
+            "arc cosine",
+            "arc tangent",
+            "angle of a point",
+            "remainder of F64",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "numbers and texts",
+            "exponential",
+            "logarithm",
+            "logarithm to 2",
+            "logarithm to 10",
+            "power",
+            "hyperbolic tangent",
+        ],
     ),
     // Only `tessera bench` makes such programs, and nobody ships them. Without a
     // weight, they do not decide the order.

@@ -151,6 +151,7 @@ fn verify_calls(module: &Module) -> Result<(), Error> {
             groups::depths(&groups, FunctionId(index), body)?;
         }
     }
+    groups::restarts(module, &groups)?;
     for (group, calls) in module.recursive.iter().zip(&inside) {
         groups::connected(group, calls)?;
     }

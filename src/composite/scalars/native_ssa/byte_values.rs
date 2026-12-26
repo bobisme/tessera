@@ -1,13 +1,13 @@
 //! Admit operations between String and Bytes, and the elements and slices of
-//! both, random keys, which are stored as Bytes, and the text of a time. A String counts characters
-//! and Bytes counts bytes.
+//! both, random keys, which are stored as Bytes, the text of a time, and the
+//! F64 functions of `std.math`. A String counts characters and Bytes counts bytes.
 use super::{sequence, *};
 use crate::random::RandomError;
 use crate::{
     FailureClass,
-    composite::scalars::{ByteOp, JsonOp, RandomOp, TextOp},
+    composite::scalars::{ByteOp, JsonOp, RandomOp, Scalar, TextOp},
     modules::timestamp_text::REFUSALS,
-    native_ssa::{HOLE, bytes::Helper, text::Helper as TextHelper},
+    native_ssa::{HOLE, bytes::Helper, f64_math, text::Helper as TextHelper},
 };
 
 #[derive(Clone, Copy)]
@@ -53,6 +53,14 @@ pub(super) enum Operation {
         refused: Option<FunctionId>,
         /// The helper numbers its failures from one, in this order.
         failures: [SiteId; 2],
+    },
+    /// A function of the runtime for one or two F64. The last operand is the
+    /// source of the step.
+    Real {
+        callee: FunctionId,
+        first: Option<usize>,
+        /// Of a result that is not finite. The function makes its message.
+        failure: SiteId,
     },
     /// The text of a time in a zone.
     Timestamp {
@@ -151,6 +159,23 @@ pub(super) fn operation(
                 callee: declare(helper, module)?,
                 args,
                 refused: Some(site(module, class, Some(sequence::REFUSED))?),
+            }
+        }
+        (TextOp::RealCall, Kind::Real, [Some(name), Some(first)]) => {
+            // It is a constant wherever std.math names a function.
+            let Some(ScalarOp::Constant(Scalar::String(name), _)) =
+                name.checked_sub(1).map(|index| &plan.steps[index].op)
+            else {
+                return Ok(None);
+            };
+            let found = f64_math::declare(name, module, contracts).map_err(invalid_ssa)?;
+            let Some((callee, operands)) = found else {
+                return Ok(None);
+            };
+            Operation::Real {
+                callee,
+                first: (operands == 2).then_some(first),
+                failure: site(module, step.op.failure_class(), None)?,
             }
         }
         (TextOp::Random(RandomOp::Derive), Kind::RandomKey, args @ [Some(label), None]) => {

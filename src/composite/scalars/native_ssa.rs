@@ -264,9 +264,9 @@ impl Plan {
         self.lower_as(linked, profile, owned_cases, None)
     }
 
-    /// With `own`, the plan belongs to a function that calls itself. Its entry
-    /// takes the depth after its arguments, and whatever module it joins inserts
-    /// the releases.
+    /// With `own`, the plan belongs to a function that calls itself or that is
+    /// compiled once. The entry of the first takes the depth after its arguments.
+    /// Whatever module it joins inserts the releases.
     fn lower_as(
         &self,
         linked: Option<&Linked>,
@@ -374,7 +374,8 @@ impl Plan {
             input_shapes.push(effects::EffectPlan::hidden_input());
         }
         let (own, open) = own.unzip();
-        if own.is_some() {
+        let recursive = own.is_some_and(|own| own.function.recursive);
+        if recursive {
             input_shapes.push(Shape::Leaf(Type::I64));
         }
         let mut outputs = self.output_kinds.iter();
@@ -575,8 +576,8 @@ impl Plan {
         let mut functions = if with_values {
             recursive_calls::Functions::compile(
                 self,
-                own.zip(reserved_entry)
-                    .map(|(own, entry)| (own, entry, input_modes.as_slice())),
+                linked,
+                own.zip(reserved_entry),
                 &mut module,
                 &mut contracts,
             )?
@@ -837,9 +838,13 @@ impl Plan {
                         &mut module,
                     )?;
                     Operation::ArrayCall(call)
-                } else if let ScalarOp::Recurse(..) = &step.op && with_values {
+                } else if let ScalarOp::Recurse(callee, _) = &step.op && with_values {
                     if !enclosing.is_empty() {
-                        return Err(refuse("native builds cannot call a recursive function in a contract yet (bn-592ew)"));
+                        return Err(refuse(if callee.function().recursive {
+                            "native builds cannot call a recursive function in a contract yet (bn-592ew)"
+                        } else {
+                            "native builds cannot call a function in a contract yet that is compiled once because the program is too large with every call expanded (bn-19tya)"
+                        }));
                     }
                     if host.is_some_and(|host| host.metered) {
                         return Err(refuse("native builds cannot count the steps of a recursive function"));
@@ -848,7 +853,7 @@ impl Plan {
                         self,
                         step,
                         index,
-                        own.is_some(),
+                        recursive,
                         &layouts,
                         linked,
                         &origin,
@@ -871,7 +876,7 @@ impl Plan {
                         .map_err(refuse)?
                 };
                 // The callers of a recursive function compare its result.
-                let returned = own.is_some() && index == self.return_step();
+                let returned = recursive && index == self.return_step();
                 let op = match op {
                     Operation::Value(values::Operation::Checked(_)) if returned => {
                         Operation::Value(values::Operation::Checked(vec![]))
@@ -1252,6 +1257,10 @@ impl Plan {
         scope_ends.append(&mut helpers.ends);
         scope_ends.append(&mut functions.open.ends);
         shared.prune(&mut module, &mut contracts, &mut scope_ends);
+        if !functions.named.is_empty() {
+            let named = |site: SiteId| functions.named.iter().any(|named| named.contains(&site.0));
+            crate::native_ssa::join::name_sites(&mut module, named);
+        }
         let body = module.functions[entry.0].body.as_ref();
         // Nothing above may have skipped a comparison that a step or the entry
         // needs.

@@ -32,6 +32,8 @@ pub const LOSSY_FEATURE: &str = "utf8-lossy";
 pub const FIND_FEATURE: &str = "bytes-find";
 /// The helper that computes a SHA-256 digest.
 pub const SHA256_FEATURE: &str = "sha256";
+/// The functions behind `std.math` that return an F64.
+pub const F64_MATH_FEATURE: &str = "f64-functions";
 /// The helper behind `std.regex`, and [`Detail::Text`].
 pub const REGEX_FEATURE: &str = "regular-expressions";
 /// The stack for functions that call themselves.

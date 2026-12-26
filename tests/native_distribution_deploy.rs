@@ -457,6 +457,9 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     ).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
     let requirement = distribution::build(&root.join("runtime"), &source, "cc").unwrap();
+    let packaged = fs::read(root.join("runtime/tessera-native-NOTICES.txt")).unwrap();
+    let notices = fs::read(source.with_file_name("NOTICES.txt")).unwrap();
+    assert_eq!(packaged, notices);
     let identity: Value = serde_json::from_str(&requirement).unwrap();
     assert!(
         identity["identity"]["features"]
