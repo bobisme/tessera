@@ -3,7 +3,7 @@
 > **Decided, not built yet.** This page describes the language as it will be. The compiler of today speaks another version:
 > see [WRITING.md](../../../WRITING.md). [CHANGES.md](CHANGES.md) lists every difference, with its bone and its order.
 > If a bone says something else than this page, this page counts. A change to the language starts with a change here.
-> *(proposed)* marks what Bob has seen but not yet confirmed.
+> *(proposed)* marks what is not decided.
 
 This page is enough for an ordinary program. Outside a `test`, `expression ⇒ value` shows a result and is not program syntax.
 `#` starts a comment, also as a heading between parts of a file. `##` lines document the definition right below them.
@@ -232,7 +232,8 @@ and a space in front: `reading a.csv: NotFound`. A text goes in as it is, so con
 
 What can fail because of its input gives a `Result` or an `Option` under its plain name. `must(x)` takes the value out, or stops
 the program with the error: `must(fs.readText("schema.sql"))`. Mistakes in the program stop it too: division by zero, `xs[i]` or
-`slice` out of range, `ages["Ada"]` for a missing key, a broken promise (see below). Use `get` for an `Option`. A program that
+`slice` out of range, a broken promise (see below). Use `get` for an `Option`. A `Dict` has only `get`: whether a key is there
+depends on the data. A program that
 stops closes its files, runs its cleanup and ends with code 101, also if it is a server.
 
 ## Loops
@@ -301,7 +302,8 @@ main() → Result Unit (cli.Exit | IOError)
 - Effects: `args`, `env`, `stdin`, `stdout`, `stderr`, `fs.read`, `fs.write` (`fs` is both), `net`, `time`, `random`, `task`.
   On one line with commas, or one on each line below `uses`. `tessera check --fix` adds missing ones and says where.
   A function that takes a function has the effects of what it is given: `map(xs, f)` needs no word about it.
-- `cli.args()` is an `Array String` without the name of the program *(proposed; today a `Result` of native texts)*.
+- `cli.args()` is an `Array String` without the name of the program. If one is not valid text, the program ends with a message
+  before `main` runs. `cli.rawArgs()` gives them as they are, for tools that take any file name.
 - `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it
   *(the name is proposed)*.
 - `use std.fs` makes the module `fs` available; `use std.fs (readText)` a single name; `use self.report` a file of your own.
@@ -329,8 +331,7 @@ pub opaque type Money ← Cents(Int)
 ```
 
 - `sum(prices) × 3`, `sort(prices)`, `max(prices)` and `f"{price}"` then work for `Money`. `sum` needs `+` and `0`.
-- `a < b` gives `>`, `≤`, `≥`, `sort`, `min`, `max` and `descending` as well. `=` compares all parts and can not be changed
-  *(proposed)*.
+- `a < b` gives `>`, `≤`, `≥`, `sort`, `min`, `max` and `descending` as well. `=` compares all parts and can not be changed.
   The other side of an operator may have another type, as in `× (k: Int)`; `3 × price` needs a line of its own.
 - Arrays work item by item: `prices × 2`.
 - `cents(price)` and `Money.cents(price)` are the same call. `Money.ofCents(250)` needs the full name.
@@ -370,13 +371,12 @@ position(items: Array a, wanted: a) → Option (index: Int)
 ```
 
 - `requires` is what the caller owes, `ensures` what the function promises. One condition on each line. If one is broken, the
-  program stops and says whose mistake it is. The compiler refuses a call that is certain to break one
-  *(proposed)*.
+  program stops and says whose mistake it is. The compiler refuses a call that is certain to break one.
 - A result gets a name in the signature, like a parameter: `→ (answer: Int)`, `→ (before: Array a, after: Array a)`. The name is
   only a label. An `ensures` holds whenever all that it names is there: the one of `position` says nothing about `None`.
 - `where`, `uses`, `shrinks`, `requires` and `ensures` stand between the signature and `←`, in any order; `tessera fmt` sorts them.
 - `assert CONDITION` is a line in the middle of a function, for what has to be true there. In a pipeline, `→ assert(isSorted)`
-  hands the value on *(proposed)*. Write an assertion where you would write a comment such as "there is exactly one line here".
+  hands the value on. Write an assertion where you would write a comment such as "there is exactly one line here".
 - Try them in this order: a type that can not be wrong (`Set` instead of "no duplicates", a rule on a record), then `requires` and
   `ensures`, then `assert`. Leave out what the signature says already: `shrinks n` means `n ≥ 0`, a `Dict k v` that `k` is a `Key`.
 
@@ -475,7 +475,7 @@ isDigit(rune) → Bool  # 0 to 9 only     codePoint(rune) → Int              #
 
 ```text
 Dict.from(pairs: Array (k, v)) → Dict k v                                  # Dict.zip(keys, values)
-get(dict, key) → Option v               contains(dict, key) → Bool         # dict[key] stops without the key
+get(dict, key) → Option v               contains(dict, key) → Bool
 insert(dict, key, value) → Dict k v     remove(dict, key) → Dict k v
 entries(dict) → Array (k, v)            keys(dict) → Array k               # also values(dict)
 mapValues(dict, f: v → w) → Dict k w    merge(left, right) → Dict k v      # right wins
