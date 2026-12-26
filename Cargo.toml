@@ -42,7 +42,8 @@ rustix = { version = "1", features = ["process", "event", "fs"] }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"], optional = true }
 memchr = "2"
 # std.regex. The time to find one match is linear in the text for every pattern.
-regex = "1.13"
+# Native programs have the same version (tests/std_regex.rs).
+regex = "=1.13.2"
 object = { version = "=0.36.7", default-features = false, features = ["elf", "read_core", "unaligned", "write_core"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }

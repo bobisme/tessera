@@ -4643,7 +4643,8 @@ do, always takes time linear in the text. Finding every match can take
 quadratic time with a pattern such as `.*[^A-Z]|[A-Z]`, which looks ahead to the
 end of the text for each match. `\d`, `\w` and `\s` include characters of all
 scripts; `(?-u:\d)` keeps to ASCII. An invalid pattern fails when it is used,
-with the class `Precondition`. Native builds refuse `std.regex` for now.
+with the class `Precondition`. A native program that uses `std.regex` is about
+1.8 MB larger, because it contains the search and the tables of all scripts.
 
 Whole-number arithmetic on `F64` is in `std.math`: `floor`, `ceiling`,
 `truncate` and `round` return an Int, and `round` sends ties to the even

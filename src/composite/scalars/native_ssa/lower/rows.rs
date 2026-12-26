@@ -188,6 +188,28 @@ impl<'a> Lowering<'a> {
                 let call = Op::Call(callee, vec![source, self.value(separator)]);
                 self.build(builder, block, call, Type::ROWS, refused, metadata)
             }
+            Operation::Search {
+                callee,
+                limit,
+                pattern,
+                item,
+                refused,
+                failure,
+            } => {
+                let [descriptor, entry] = self.schema(builder, *block, item, metadata)?;
+                let [pattern, limit] = [pattern, limit].map(|slot| self.value(slot));
+                let call = Op::Call(callee, vec![pattern, source, limit, descriptor, entry]);
+                let found = builder.emit(*block, call, metadata.clone())?;
+                guard(builder, block, found[1], refused, metadata)?;
+                // There are no rows if it failed, which their release allows.
+                self.collection_owners.push((Type::ROWS, found[0]));
+                let zero = int(builder, *block, 0, metadata)?;
+                let failed = Op::Compare(Compare::Ne, found[3], zero);
+                let failed = one(builder, *block, failed, metadata)?;
+                let text = [found[2], found[3]];
+                guard_pair(builder, block, failed, failure, text, metadata)?;
+                Ok(vec![found[0]])
+            }
             Operation::Join {
                 callee,
                 separator,

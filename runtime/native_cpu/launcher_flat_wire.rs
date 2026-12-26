@@ -32,6 +32,8 @@ pub const LOSSY_FEATURE: &str = "utf8-lossy";
 pub const FIND_FEATURE: &str = "bytes-find";
 /// The helper that computes a SHA-256 digest.
 pub const SHA256_FEATURE: &str = "sha256";
+/// The helper behind `std.regex`, and [`Detail::Text`].
+pub const REGEX_FEATURE: &str = "regular-expressions";
 /// The stack for functions that call themselves.
 pub const RECURSION_FEATURE: &str = "recursion";
 /// The helper that formats a timestamp.
@@ -946,6 +948,10 @@ pub enum Detail {
     /// One lane: how many elements an array would have. The message is complete,
     /// and only the JSON form reports the number.
     Elements = 10,
+    /// Two lanes: the address and length of UTF-8 text that a helper made for
+    /// this failure. Nothing releases it: the program ends with the failure, and
+    /// what it releases before that may not include the text.
+    Text = 11,
 }
 
 impl Detail {
@@ -962,6 +968,7 @@ impl Detail {
             Self::Lengths,
             Self::Holes,
             Self::Elements,
+            Self::Text,
         ]
         .into_iter()
         .find(|detail| *detail as u8 == tag)
@@ -983,6 +990,7 @@ impl Detail {
             }
             (Self::Item, &[index]) => Some(index.to_string()),
             (Self::Elements, &[_]) => Some(String::new()),
+            (Self::Text, &[address, count]) => text_at(address, count),
             (Self::Lengths, &[left, right]) => Some(format!("{left} and {right}")),
             (Self::SortBy, &[keys, items]) => {
                 Some(format!("sortBy has {keys} keys for {items} items"))
@@ -993,6 +1001,21 @@ impl Detail {
             _ => None,
         }
     }
+}
+
+/// The text of a [`Detail::Text`] failure, unless its words cannot describe one.
+fn text_at(address: u64, count: u64) -> Option<String> {
+    if count == 0 {
+        return Some(String::new());
+    }
+    let whole = isize::try_from(count).is_ok() && address.checked_add(count).is_some();
+    if address == 0 || !whole {
+        return None;
+    }
+    // SAFETY: a helper of the runtime returned both words together, in this
+    // process. The compiler only asks for the empty text.
+    let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, count as usize) };
+    std::str::from_utf8(bytes).ok().map(str::to_owned)
 }
 
 pub struct Site<'a> {

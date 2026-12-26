@@ -4595,6 +4595,32 @@ pub(super) fn schema(descriptor: u64, bytes: u64, entry: u64) -> u64 {
     }
 }
 
+/// The matches of a regular expression: rows that hold one sequence each, whose
+/// rows are the three words of an optional pair. All have the same length.
+#[allow(dead_code)] // Only one launcher calls it.
+pub(super) fn span_rows(schema: u64, spans: &[[u64; 3]], matches: usize) -> Option<Block> {
+    if matches == 0 {
+        return Some(Block([0, 0]));
+    }
+    let child = lane(schema, 0)?.child;
+    let groups = spans.len() / matches;
+    assert!(row_width(schema) == 2 && row_width(child) == 3 && groups != 0);
+    let framing = matches.checked_mul(NESTED_HEADER * 8)?;
+    let bytes = size_of_val(spans).checked_add(framing)?;
+    let mut block = Block::with_room(schema, matches, matches, bytes)?;
+    let cells = block.cells().cast::<[u64; 2]>();
+    block.write(|arena| {
+        for (row, spans) in spans.chunks_exact(groups).enumerate() {
+            unsafe {
+                let (rows, start) = arena.nested(child, groups);
+                ptr::copy_nonoverlapping(spans.as_ptr(), rows.cast(), groups);
+                cells.add(row).write([start, groups as u64]);
+            }
+        }
+    });
+    Some(block)
+}
+
 /// `(count, descriptor, entry)` to zeroed rows of any schema.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_make_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {

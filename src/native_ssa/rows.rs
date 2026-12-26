@@ -125,6 +125,8 @@ pub(crate) enum Helper {
     Replace,
     /// The same into a lane. See `direct.rs`.
     SetReplaced,
+    /// The matches of a regular expression and their groups.
+    Search,
     /// The text of the value in a row of its own, for a constant layout.
     Show,
     /// A Result with a record that a document holds, or with its version.
@@ -148,7 +150,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 93] = [
+    const ALL: [Self; 94] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -189,6 +191,7 @@ impl Helper {
         Self::Join,
         Self::Replace,
         Self::SetReplaced,
+        Self::Search,
         Self::JoinBytes,
         Self::ToBytes,
         Self::FromBytes,
@@ -451,6 +454,14 @@ impl Helper {
                 &[STAGING, INT, INT, INT, TEXT, TEXT, TEXT],
                 &[FLAG],
                 WRITE,
+            ),
+            // The pattern, the text, the limit and a layout. The last two are the
+            // address and length of a failure's text, or zero.
+            Self::Search => (
+                "nc_regex_spans_v1",
+                &[TEXT, TEXT, INT, TEXT, INT],
+                &[OWNER, FLAG, NUMBER, NUMBER],
+                BUILD,
             ),
             Self::JoinBytes => (
                 "nc_rows_join_bytes_v1",
@@ -1070,6 +1081,11 @@ pub(crate) fn uses_join(module: Verified<'_>) -> bool {
         module,
         &[Helper::Join, Helper::Replace, Helper::SetReplaced].map(|h| h.spec().0),
     )
+}
+
+/// Whether the program searches with regular expressions.
+pub(crate) fn uses_regex(module: Verified<'_>) -> bool {
+    calls(module, &[Helper::Search.spec().0])
 }
 
 /// Whether the program joins a sequence of Bytes.

@@ -257,6 +257,32 @@ fn package(dir: &Path, backend: &str) {
     fs::write(dir.join("src/main.tes"), PLAIN).unwrap();
 }
 
+/// Such a program has another launcher. The text of a failure is in its memory,
+/// so the report does not have it.
+#[test]
+fn regular_expressions_are_timed() {
+    const SEARCH: &str = r#"use std.regex (matches)
+
+hit(t: String, p: String) → Bool ← matches(t, p)
+
+main(t: String) → Bool ← hit(t, "a")
+
+bench "search"
+  t ← "some text a1"
+  hit(t, "PATTERN")
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    for (pattern, good, shown) in [
+        ("[a-z]+[0-9]", true, "bench \"search\""),
+        ("a(", false, "invalid regular expression"),
+    ] {
+        fs::write(dir.join("x.tes"), SEARCH.replace("PATTERN", pattern)).unwrap();
+        let (ok, text) = bench(dir, &[]);
+        assert!(ok == good && text.contains(shown), "{text}");
+    }
+}
+
 /// The same rules as `tests/build_backend.rs`.
 #[test]
 fn the_backend_is_the_one_of_a_build() {

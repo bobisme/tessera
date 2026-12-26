@@ -439,14 +439,17 @@ fn each_function_comes_with_what_it_needs() {
     let source = package.source("fallible.tes", FALLIBLE);
     let mut tried = BTreeSet::new();
     let serve = Path::new(ROOT).join("tests/fixtures/network/serve.tes");
-    for (source, flags) in [
-        (&source, &[][..]),
-        (&pair, &["--native-tasks"]),
-        (&serve, &["--native-effects"]),
+    for (source, flags, other) in [
+        (&source, &[][..], None),
+        (&pair, &["--native-tasks"], None),
+        (&serve, &["--native-effects"], None),
+        // It has everything that the network launcher has.
+        (&serve, &["--native-effects"], Some("regex-launcher-v1.o")),
     ] {
         let captured = package.capture(source, flags, "system", "cranelift");
-        let image = package.image(&captured.launcher);
-        let launcher = read(package.path("runtime").join(&captured.launcher));
+        let launcher = other.unwrap_or(&captured.launcher);
+        let image = package.image(launcher);
+        let launcher = read(package.path("runtime").join(launcher));
         wrong_owners_are_noticed(&launcher);
         faults_are_noticed(&launcher, &image);
         pieces_are_in_order(&launcher, &image);

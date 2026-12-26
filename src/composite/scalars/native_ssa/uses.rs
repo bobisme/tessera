@@ -394,6 +394,7 @@ fn views(plan: &Plan, index: usize, slot: usize) -> bool {
                 | TextOp::Words
                 | TextOp::ScalarOffsets
                 | TextOp::SplitLiteral
+                | TextOp::RegexSpans
                 | TextOp::RealFromDecimal
                 | TextOp::Schema(_)
                 | TextOp::Length

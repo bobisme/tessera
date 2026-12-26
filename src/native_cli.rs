@@ -325,7 +325,8 @@ impl Options {
             native_build::PROVIDER_COMPONENT,
             native_build::NETWORK_COMPONENT,
         ];
-        if effects.contains(&report.launcher) && !self.tasks {
+        let acts = effects.contains(&report.launcher) || !report.host_effects.is_empty();
+        if acts && !self.tasks {
             inventory["host_effects"] = serde_json::json!(report.host_effects);
         }
         if report

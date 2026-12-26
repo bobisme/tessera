@@ -15,8 +15,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 # The first four are those that bn-3dwaa made fail, and their neighbours.
-# Recursion has unsafe code that changes stacks.
-TESTS = ("native_keys", "native_sorted", "native_maps", "native_recursive", "native_recursion")
+# Recursion has unsafe code that changes stacks, and regular expressions use it.
+TESTS = ("native_keys", "native_sorted", "native_maps", "native_recursive", "native_recursion",
+         "native_regex")
 MEANING = """
 FAILED: the runtime gives other results when it is compiled differently.
 

@@ -45,6 +45,9 @@ pub const PROVIDER_COMPONENT: &str = "native-provider-v1";
 /// The provider launcher with sockets. Only programs that use them select it,
 /// because parts of the code would stay in the others.
 pub const NETWORK_COMPONENT: &str = "native-network-v1";
+/// The network launcher with regular expressions, for every program that uses
+/// them. In another launcher, their tables would stay in all programs.
+pub const REGEX_COMPONENT: &str = "native-regex-v1";
 pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
 pub const FLAT_STRUCTURED_FEATURE: &str = crate::native_ssa::launcher::flat::STRUCTURED_FEATURE;
 pub const FLAT_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_FEATURE;
@@ -60,6 +63,8 @@ pub const PACK_FEATURE: &str = crate::native_ssa::launcher::flat::PACK_FEATURE;
 pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
 pub const FIND_FEATURE: &str = crate::native_ssa::launcher::flat::FIND_FEATURE;
 pub const SHA256_FEATURE: &str = crate::native_ssa::launcher::flat::SHA256_FEATURE;
+/// `std.regex`.
+pub const REGEX_FEATURE: &str = crate::native_ssa::launcher::flat::REGEX_FEATURE;
 /// Functions that call themselves, on a stack of their own.
 pub const RECURSION_FEATURE: &str = crate::native_ssa::launcher::flat::RECURSION_FEATURE;
 pub const TIMESTAMP_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TIMESTAMP_TEXT_FEATURE;
@@ -148,6 +153,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     LOSSY_FEATURE,
     FIND_FEATURE,
     SHA256_FEATURE,
+    REGEX_FEATURE,
     RECURSION_FEATURE,
     TIMESTAMP_TEXT_FEATURE,
     RANDOM_FEATURE,
@@ -488,6 +494,11 @@ fn build_entry(
                 "SHA-256 digests",
             ),
             (
+                crate::native_ssa::rows::uses_regex(module),
+                REGEX_FEATURE,
+                "regular expressions",
+            ),
+            (
                 crate::native_ssa::groups::uses_stack(module),
                 RECURSION_FEATURE,
                 "functions that call themselves",
@@ -655,11 +666,15 @@ fn build_entry(
                     "the packaged runtime does not advertise ordered effects with general values",
                 ));
             }
-            if launcher.uses_network() {
+            if crate::native_ssa::rows::uses_regex(module) {
+                REGEX_COMPONENT
+            } else if launcher.uses_network() {
                 NETWORK_COMPONENT
             } else {
                 PROVIDER_COMPONENT
             }
+        } else if crate::native_ssa::rows::uses_regex(module) {
+            REGEX_COMPONENT
         } else {
             LAUNCHER_COMPONENT
         };

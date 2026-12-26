@@ -463,6 +463,17 @@ are left. One stack serves all tasks, because a recursive function has no effect
 and so never waits. While the program is on it, neither the check of a task's
 stack nor the report about its guard applies.
 
+The `regular-expressions` feature is `std.regex`. Its launcher `native-regex-v1`
+is the network launcher with `nc_regex_spans_v1` and the form for `tessera
+bench`. The helper searches with the source that `run` uses and the same version of the
+`regex` crate (`bn-yz57o`). It is a launcher of its own because the crate's tables
+hold addresses: they lie in `.data.rel.ro`, which no program can leave out, and
+would add 330 KB to each. The helper returns the matches as rows, and for a
+pattern that is not valid the text of the failure. It runs on the stack of the
+`recursion` feature, because compiling a deeply nested pattern needs more stack
+than a task may have left. Up to 64 compiled patterns are kept, as in `run`. An
+allocation that the crate itself is refused ends the process, as in `run`.
+
 The `timestamp-text` feature adds `nc_timestamp_text_v1`, which returns an
 independent owner of the text of a timestamp in a fixed zone, or the number of
 the reason why there is none. It compiles `src/modules/timestamp_text.rs`, which
@@ -599,6 +610,12 @@ message that holds the character U+0001 for each of them, in order. A failure
 record has 18 words: the site, the number of lanes and the lanes. A launcher
 without the feature reserves four, so a build also requires it for any kernel
 with such a site, whether or not an array is an argument or a result.
+
+Site detail 11 marks a failure whose message a helper of the runtime makes. Its
+two lanes are the address and the length of UTF-8 text, which follows the
+message of the site. Nobody owns or frees this text, so what a failing program
+releases on its way out cannot include it. The launcher refuses text that is not
+UTF-8, and an address of zero with a length.
 
 The `io-error-sets` feature lets the entry return an error set with an `IOError`
 inside. The provider payload then has 2 where 1 marks a bare `IOError`.

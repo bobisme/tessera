@@ -58,7 +58,7 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_rows_json_v1",
     "-Wl,-u,nc_schema_read_v1,-u,nc_schema_print_v1",
 ];
-/// Of the launcher without a provider.
+/// Of the launchers for programs without effects.
 pub(crate) const PLAIN_ROOTS: &[&str] = &["-Wl,-u,tessera_launcher_form_bench_v1"];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1,-u,nc_effect_text_bytes_v1",
@@ -73,6 +73,8 @@ pub(crate) const PROVIDER_ROOTS: &[&str] = &[
 pub(crate) const NETWORK_ROOTS: &[&str] = &[
     "-Wl,-u,nc_net_read_v1,-u,nc_net_write_v1,-u,nc_http_receive_v1,-u,nc_http_respond_v1,-u,nc_net_resolve_v1,-u,nc_http_get_v1",
 ];
+
+pub(crate) const REGEX_ROOTS: &[&str] = &["-Wl,-u,nc_regex_spans_v1"];
 
 /// A variant of the launcher. A package has an object and an image of each, and
 /// `tessera` contains the images.
@@ -115,6 +117,17 @@ pub(crate) const LAUNCHERS: &[Launcher] = &[
         directory: "network",
         feature: Some("ordered-network"),
         roots: &[PROVIDER_ROOTS, NETWORK_ROOTS],
+        openings: &["tessera_launcher_entry_v1", "tessera_task_entry_v1"],
+    },
+    // Everything, so that one image is enough for programs with regular
+    // expressions, whatever else they use.
+    Launcher {
+        component: "native-regex-v1",
+        object: "regex-launcher-v1.o",
+        image: "regex-launcher-v1.image",
+        directory: "regex",
+        feature: Some("regex"),
+        roots: &[PLAIN_ROOTS, PROVIDER_ROOTS, NETWORK_ROOTS, REGEX_ROOTS],
         openings: &["tessera_launcher_entry_v1", "tessera_task_entry_v1"],
     },
 ];

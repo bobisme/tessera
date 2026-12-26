@@ -102,7 +102,12 @@ pub unsafe extern "C" fn nc_recursion_enter_v1(
     results: *mut u64,
     failure: *mut u64,
 ) -> u32 {
-    let call = || unsafe { callee(args, results, failure) };
+    inside(|| unsafe { callee(args, results, failure) })
+}
+
+/// Run something on this stack, once it exists.
+#[inline]
+fn inside<R>(call: impl FnOnce() -> R) -> R {
     if INSIDE.load(Relaxed) {
         return call();
     }
@@ -114,9 +119,17 @@ pub unsafe extern "C" fn nc_recursion_enter_v1(
     // Neither the check of a task's stack nor the report about its guard may
     // mistake this stack for it.
     #[cfg(feature = "ordered-provider")]
-    let status = super::provider::off_task(|| corosensei::on_stack(Deep(low), call));
+    let result = super::provider::off_task(|| corosensei::on_stack(Deep(low), call));
     #[cfg(not(feature = "ordered-provider"))]
-    let status = corosensei::on_stack(Deep(low), call);
+    let result = corosensei::on_stack(Deep(low), call);
     INSIDE.store(false, Relaxed);
-    status
+    result
+}
+
+/// Run a helper with at least [`RESERVE`] bytes of stack, wherever it is called.
+/// It must not wait for anything or call the program. `None` if the system
+/// refused the stack.
+#[allow(dead_code)] // Most launchers have no such helper.
+pub(super) fn with_room<R>(helper: impl FnOnce() -> R) -> Option<R> {
+    map().then(|| inside(helper))
 }

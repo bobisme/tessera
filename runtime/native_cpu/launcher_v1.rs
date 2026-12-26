@@ -7,7 +7,7 @@
 mod array_wire;
 #[path = "launcher_arrays.rs"]
 mod arrays;
-#[cfg(not(feature = "ordered-provider"))]
+#[cfg(any(not(feature = "ordered-provider"), feature = "regex"))]
 #[path = "launcher_bench.rs"]
 mod bench;
 #[cfg_attr(not(feature = "ordered-provider"), allow(dead_code))]
@@ -40,6 +40,8 @@ mod poll;
 mod provider;
 mod random_v1;
 mod recursion_v1;
+#[cfg(feature = "regex")]
+mod regex_v1;
 #[path = "launcher_lifetimes.rs"]
 mod lifetimes;
 mod rows_v1;
@@ -474,7 +476,7 @@ forms! {
     tessera_launcher_form_arrays_v1 Arrays arrays_form;
     tessera_launcher_form_flat_v1 Flat flat_form;
 }
-#[cfg(not(feature = "ordered-provider"))]
+#[cfg(any(not(feature = "ordered-provider"), feature = "regex"))]
 forms! {
     tessera_launcher_form_bench_v1 Bench bench::form;
 }

@@ -19,9 +19,10 @@ pub(crate) use metadata::{
     EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE, FIND_FEATURE, FROM_RUNES_FEATURE, HOLE,
     JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MATCH_FEATURE, MAX_FIELDS, MEMBER_FEATURE,
     MOVES_FEATURE, NESTED_FEATURE, Output, PACK_FEATURE, RANDOM_FEATURE, RECURSION_FEATURE,
-    ROWS_GROW_FEATURE, RowField, SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE,
-    SORTED_FEATURE, STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE,
-    TIMESTAMP_TEXT_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor, fill,
+    REGEX_FEATURE, ROWS_GROW_FEATURE, RowField, SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE,
+    SHOW_FEATURE, SORTED_FEATURE, STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE,
+    TIMESTAMP_FEATURE, TIMESTAMP_TEXT_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor,
+    fill,
 };
 
 pub(crate) fn admitted<'a>(
@@ -241,6 +242,7 @@ impl Launcher {
                 Some(Dynamic::Overflow) => Detail::Overflow,
                 Some(Dynamic::Holes) => Detail::Holes,
                 Some(Dynamic::Elements) => Detail::Elements,
+                Some(Dynamic::Text) => Detail::Text,
             };
             // Render sample lanes, then keep only the static prefix.
             let sample: &[u64] = match detail {
@@ -250,7 +252,8 @@ impl Launcher {
                 | Detail::Filter
                 | Detail::Shape
                 | Detail::SortBy
-                | Detail::Lengths => &[0, 0],
+                | Detail::Lengths
+                | Detail::Text => &[0, 0],
             };
             // A message with holes is complete as it is.
             let whole = (detail == Detail::Holes)
@@ -314,7 +317,11 @@ impl Launcher {
                         // The verifier has counted the holes.
                         | (Detail::Holes, _)
                         | (
-                            Detail::Filter | Detail::Shape | Detail::SortBy | Detail::Lengths,
+                            Detail::Filter
+                                | Detail::Shape
+                                | Detail::SortBy
+                                | Detail::Lengths
+                                | Detail::Text,
                             2
                         )
                 );

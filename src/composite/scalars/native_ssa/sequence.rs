@@ -802,6 +802,8 @@ pub(crate) enum Dynamic {
     Holes,
     /// One lane: how many elements an array would have.
     Elements,
+    /// Two lanes: the address and length of a text that a helper made.
+    Text,
 }
 
 /// Ends the message of a site whose lane is the index of an item.
@@ -845,6 +847,7 @@ impl Dynamic {
             (TextOp::Slice, FailureClass::Bounds, Self::Slice),
             (TextOp::Filter, FailureClass::Precondition, Self::Filter),
             (TextOp::SortBy, FailureClass::Precondition, Self::SortBy),
+            (TextOp::RegexSpans, FailureClass::Precondition, Self::Text),
             (SUM, FailureClass::Arithmetic, Self::Overflow),
             (PRODUCT, FailureClass::Arithmetic, Self::Overflow),
         ]
@@ -886,6 +889,10 @@ pub(in crate::composite) fn failure(
             crate::native_ssa::launcher::flat::fill(message, lanes)?
         }
         (Some(Dynamic::Elements), &[_]) => module.failure_sites.get(site.0)?.message.clone()?,
+        // The text is in the memory of the program that failed, which is another
+        // process if `tessera bench` asks. Only its launcher reads it.
+        (Some(Dynamic::Text), &[_, 0]) => String::new(),
+        (Some(Dynamic::Text), &[_, _]) => "invalid regular expression".into(),
         (Some(Dynamic::SortBy), &[keys, items]) => {
             value_ops::sort_length_message(keys as usize, items as usize)
         }

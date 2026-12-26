@@ -397,9 +397,11 @@ impl Launcher {
             (None, None) => object::Shim::Entry(self.entry.0),
             (None, Some(count)) => object::Shim::Select(count),
         };
-        // The provider launcher always refers to the bodies of tasks.
+        // A launcher with a provider always refers to the bodies of tasks, and
+        // programs with regular expressions have such a launcher.
         let bodies = self.tasks.as_deref().unwrap_or_default();
-        let bodies = self.uses_provider().then_some(bodies);
+        let provider = self.uses_provider() || super::rows::uses_regex(module);
+        let bodies = provider.then_some(bodies);
         if !self.uses_warnings() {
             return object::write(shim, bodies, &self.bytes);
         }

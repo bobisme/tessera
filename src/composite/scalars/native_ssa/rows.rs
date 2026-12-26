@@ -301,6 +301,16 @@ pub(super) enum Operation<'a> {
         separator: usize,
         refused: SiteId,
     },
+    /// The matches of a regular expression in the source.
+    Search {
+        callee: FunctionId,
+        limit: usize,
+        pattern: usize,
+        item: usize,
+        refused: SiteId,
+        /// Of a pattern that is not valid. The helper makes its message.
+        failure: SiteId,
+    },
     /// Join the pieces of a split that nothing else reads.
     Replace {
         callee: FunctionId,
@@ -557,6 +567,18 @@ pub(super) fn operation<'a>(
                     callee: declare(Helper::Split, module, contracts)?,
                     separator,
                     refused: refused(module)?,
+                })
+            }
+            (TextOp::RegexSpans, [Some(limit), Some(pattern)])
+                if values && let Some(Cell::Row(item)) = layouts.cell(result) =>
+            {
+                Some(Operation::Search {
+                    callee: declare(Helper::Search, module, contracts)?,
+                    limit,
+                    pattern,
+                    item,
+                    refused: refused(module)?,
+                    failure: site(module, step.op.failure_class(), None)?,
                 })
             }
             (TextOp::JoinLiteral, [Some(separator), None]) if values && let Some(split) = split => {

@@ -124,8 +124,8 @@ pub(crate) fn build(
             String::from_utf8_lossy(&undefined.stderr)
         ));
     }
-    let [_, provider, network] = LAUNCHERS else {
-        panic!("three launchers")
+    let [_, provider, network, _] = LAUNCHERS else {
+        panic!("four launchers")
     };
     let link = |launcher: &Launcher| {
         let (linked, output) = (stage.join(launcher.object), stage.join(launcher.image));

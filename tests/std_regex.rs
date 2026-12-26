@@ -127,6 +127,58 @@ fn agrees_with_the_cases_of_the_crate() {
     }
 }
 
+/// `run` and native programs compile the same source, so they agree if they also
+/// have the same crates with the same features.
+#[test]
+fn native_programs_have_the_same_version_of_the_crate() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |file: &str| -> toml::Table {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        text.parse().unwrap()
+    };
+    let locks = ["Cargo.lock", "runtime/native_cpu/Cargo.lock"].map(read);
+    let packages = [&locks[0], &locks[1]].map(|lock| lock["package"].as_array().unwrap());
+    for name in [
+        "regex",
+        "regex-automata",
+        "regex-syntax",
+        "aho-corasick",
+        "memchr",
+    ] {
+        let [ours, theirs] = packages.map(|packages| {
+            let mut of = packages.clone();
+            of.retain(|it| it["name"].as_str() == Some(name));
+            assert_eq!(of.len(), 1, "{name}");
+            ["version", "checksum"].map(|key| of[0][key].clone())
+        });
+        assert_eq!(ours, theirs, "{name}");
+    }
+    // Another user of these could turn on features of its own.
+    for packages in packages {
+        for package in packages {
+            let name = package["name"].as_str().unwrap();
+            let uses = package.get("dependencies").and_then(|it| it.as_array());
+            for used in uses.into_iter().flatten() {
+                let used = used.as_str().unwrap();
+                let inner = ["regex-automata", "regex-syntax", "aho-corasick"].contains(&used);
+                assert!(!inner || name.starts_with("regex"), "{name} uses {used}");
+                let ours = ["tessera", "tessera-native-launcher"].contains(&name);
+                assert!(used != "regex" || ours, "{name} uses {used}");
+            }
+        }
+    }
+    let [ours, theirs] = ["Cargo.toml", "runtime/native_cpu/Cargo.toml"].map(read);
+    let version = ours["dependencies"]["regex"].as_str().unwrap();
+    let theirs = theirs["dependencies"]["regex"].as_table().unwrap();
+    assert_eq!(theirs["version"].as_str(), Some(version));
+    let keys: Vec<_> = theirs.keys().collect();
+    assert_eq!(keys, ["optional", "version"], "the default features");
+    // The test cases belong to a version too.
+    let version = version.trim_start_matches('=');
+    let cases = root.join(format!("tests/fixtures/regex-{version}/matches.tes"));
+    assert!(cases.exists(), "{}", cases.display());
+}
+
 #[test]
 fn a_hostile_pattern_takes_linear_time() {
     let start = std::time::Instant::now();

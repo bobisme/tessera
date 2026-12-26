@@ -514,6 +514,79 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
     }
 }
 
+/// A helper can make the text of a failure while the program runs. The launcher
+/// shows it as it is, in a message and in JSON, and refuses what is no text.
+#[test]
+fn a_failure_can_bring_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let entry = root.join("main.tes");
+    fs::write(&entry, "main(xs, k) : Seq Int × Int → Int ← xs[k]\n").unwrap();
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let (object, id) = linked
+        .with_native_ssa_launcher(|module, entry, mut launcher| {
+            let decoded = Metadata::decode(&launcher.bytes).unwrap();
+            let site = decoded.site(0).unwrap();
+            assert_eq!((site.detail as u8, decoded.site_count()), (1, 1));
+            let end = launcher.bytes.len() - site.json.len() - 4 - site.message.len() - 4;
+            let mut changed = launcher.bytes[..end].to_vec();
+            *changed.last_mut().unwrap() = 11;
+            changed.extend([text("main.tes: "), text(site.json)].concat());
+            let decoded = Metadata::decode(&changed).unwrap();
+            let site = decoded.site(0).unwrap();
+            assert_eq!(site.complete(&[0, 0]).unwrap(), "main.tes: ");
+            for lanes in [&[][..], &[0], &[0, 1], &[8, u64::MAX], &[0, 0, 0]] {
+                assert!(site.complete(lanes).is_none(), "{lanes:?}");
+            }
+            launcher.bytes = changed;
+            (launcher.object(module).unwrap(), entry.0)
+        })
+        .unwrap();
+    fs::write(root.join("metadata.o"), object).unwrap();
+    let kernel = r#"
+#include <stdint.h>
+#include <string.h>
+static const char *texts[] = {"bad \"(\": \\ caf\xc3\xa9\n\x01.", "", "\xc3", "a\xff"};
+int tessera_fn_ID(const uint64_t *args, uint64_t *out, uint64_t *failure) {
+    int64_t mode = (int64_t)args[2];
+    failure[0] = 0;
+    failure[1] = 2;
+    failure[2] = mode == 4 ? 0 : (uint64_t)texts[mode];
+    failure[3] = mode == 4 ? 3 : strlen(texts[mode]);
+    return 1;
+}
+"#;
+    fs::write(root.join("kernel.c"), kernel.replace("ID", &id.to_string())).unwrap();
+    let launcher = distribution_launcher(root);
+    let executable = root.join("app");
+    checked(
+        Command::new("cc")
+            .current_dir(root)
+            .args(["kernel.c", "metadata.o"])
+            .arg(&launcher)
+            .arg("-o")
+            .arg(&executable),
+    );
+    let run = |mode: usize, args: &[&str]| {
+        let input = format!("[[], {mode}]");
+        let output = invoke(Command::new(&executable).args(args), input.as_bytes());
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let whole = "main.tes: bad \"(\": \\ café\n\u{1}.";
+    let shown = run(0, &[]);
+    assert!(shown.contains(whole), "{shown:?}");
+    let record: serde_json::Value = serde_json::from_str(&run(0, &["--json"])).unwrap();
+    assert_eq!(record["message"], whole);
+    assert_eq!(record["class"], "bounds");
+    assert!(run(1, &[]).contains("main.tes: "));
+    for mode in 2..=4 {
+        let shown = run(mode, &[]);
+        assert!(shown.contains("invalid failure lane"), "{mode}: {shown}");
+    }
+}
+
 /// The extents of a matrix have to count its cells, and a failure has to fill
 /// the record as its site says.
 #[test]

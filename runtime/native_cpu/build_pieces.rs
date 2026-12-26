@@ -275,6 +275,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ("bench form", &["tessera_launcher_form_bench_v1"]),
     ("plain file writes", &["nc_fs_write_text_v1"]),
     ("renames", &["nc_fs_rename_v1"]),
+    ("regular expressions", &["nc_regex_spans_v1"]),
 ];
 
 /// Groups that typical programs use together, and about how many of 50 do. A
@@ -539,9 +540,31 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "renames",
         ],
     ),
+    (
+        3,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "recursion",
+            "regular expressions",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "recursion",
+            "effects",
+            "regular expressions",
+        ],
+    ),
 ];
-/// A program that uses this group has another launcher than one that does not.
-const EFFECTS: &str = "effects";
+/// A program that uses such a group has another launcher than one that does not.
+/// The first one that a launcher offers decides.
+const DECIDING: [&str; 2] = ["regular expressions", "effects"];
 
 /// Groups as bits. `Groups` in `src/native_link_finish.rs` reads them.
 type Owners = u64;
@@ -768,8 +791,9 @@ fn typical(offered: Owners) -> Result<Vec<(u32, Owners)>, String> {
             GROUPS[group].0
         ));
     }
-    let effects = bit(EFFECTS)?;
-    sets.retain(|(_, set)| set & !offered == 0 && set & effects == offered & effects);
+    let [regex, effects] = [bit(DECIDING[0])?, bit(DECIDING[1])?];
+    let decides = if regex & offered != 0 { regex } else { effects };
+    sets.retain(|(_, set)| set & !offered == 0 && set & decides == offered & decides);
     Ok(sets)
 }
 
@@ -923,17 +947,24 @@ pub(crate) mod tests {
     /// Pieces that the same programs need are neighbours, whatever their numbers
     /// and sizes are, and every group counts.
     pub(crate) fn typical_programs_decide_the_order() {
-        let sets = typical(Owners::MAX >> 1).unwrap();
-        assert!(!sets.is_empty() && sets.len() < TYPICAL.len());
         let bit = |name| 1 << GROUPS.iter().position(|(group, _)| *group == name).unwrap();
-        let effects = bit(EFFECTS);
-        assert!(sets.iter().all(|(_, set)| set & effects != 0));
-        let pure = typical((Owners::MAX >> 1) & !effects).unwrap();
-        assert!(pure.iter().all(|(_, set)| set & effects == 0));
-        assert_eq!(sets.len() + pure.len(), TYPICAL.len());
+        let [regex, effects] = DECIDING.map(bit);
+        let most = (Owners::MAX >> 1) & !regex;
+        let [searching, acting, pure] =
+            [most | regex, most, most & !effects].map(|offered| typical(offered).unwrap());
+        assert!(searching.iter().all(|(_, set)| set & regex != 0));
+        // Such programs have that launcher with and without effects.
+        assert!(searching.iter().any(|(_, set)| set & effects != 0));
+        assert!(searching.iter().any(|(_, set)| set & effects == 0));
+        let decided = |set: Owners| set & (regex | effects);
+        assert!(acting.iter().all(|&(_, set)| decided(set) == effects));
+        assert!(pure.iter().all(|&(_, set)| decided(set) == 0));
+        assert!(!acting.is_empty() && !pure.is_empty());
+        let sets = searching.len() + acting.len() + pure.len();
+        assert_eq!(sets, TYPICAL.len());
         // A launcher without a group has no set with it.
         let tables = bit("sequences and tables");
-        let fewer = typical((Owners::MAX >> 1) & !effects & !tables).unwrap();
+        let fewer = typical(most & !effects & !tables).unwrap();
         assert!(!fewer.is_empty() && fewer.iter().all(|(_, set)| set & tables == 0));
 
         let sets = [(5, 0b001), (3, 0b011), (2, 0b100)];

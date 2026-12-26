@@ -130,8 +130,18 @@ mod tests {
             native_link::check_image(image.data).unwrap();
         }
         if cfg!(feature = "native-images") {
-            for component in [LAUNCHER_COMPONENT, PROVIDER_COMPONENT, NETWORK_COMPONENT] {
-                image(component).unwrap();
+            let all = [
+                LAUNCHER_COMPONENT,
+                PROVIDER_COMPONENT,
+                NETWORK_COMPONENT,
+                REGEX_COMPONENT,
+            ];
+            for component in all {
+                // Its name is in the list of functions that programs may call.
+                let name = b"nc_regex_spans_v1";
+                let mut parts = image(component).unwrap().windows(name.len());
+                let has = parts.any(|part| part == name);
+                assert_eq!(has, component == REGEX_COMPONENT, "{component}");
             }
         }
         let missing = image("native-other-v1").unwrap_err();
