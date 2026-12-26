@@ -61,6 +61,8 @@ pub(crate) const STDIN_FEATURE: &str = "host-stdin-v1";
 pub(crate) const ENV_FEATURE: &str = "host-env-v1";
 /// `std.fs.writeText` and `tryWriteText`.
 pub(crate) const WRITES_FEATURE: &str = "host-writes-v1";
+/// `std.fs.rename` and `tryRename`.
+pub(crate) const RENAME_FEATURE: &str = "host-rename-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -185,6 +187,8 @@ pub(crate) enum Op {
     GetEnv,
     WriteText,
     TryWriteText,
+    Rename,
+    TryRename,
     Bracket = 64,
     /// How the body of a bracket ended, for its release, or the item that the
     /// next function of a serve loop returned, for its work.
@@ -416,6 +420,8 @@ impl Op {
             GetEnv,
             WriteText,
             TryWriteText,
+            Rename,
+            TryRename,
             Bracket,
             Outcome,
             Serve,
@@ -443,6 +449,8 @@ impl Op {
                 | Self::GetEnv
                 | Self::WriteText
                 | Self::TryWriteText
+                | Self::Rename
+                | Self::TryRename
                 | Self::Decode
                 | Self::PathFromText
                 | Self::ReplaceFileAtomic
@@ -542,7 +550,12 @@ impl Op {
                 | Self::ReplaceFileAtomic
                 | Self::WriteText
                 | Self::TryWriteText
-        )
+        ) || self.takes_two_names()
+    }
+
+    /// Whether the second argument names a file too.
+    pub(crate) fn takes_two_names(self) -> bool {
+        matches!(self, Self::Rename | Self::TryRename)
     }
 
     /// Whether an I/O error stops the program, and is not a value of it.
@@ -553,6 +566,7 @@ impl Op {
                 | Self::ReadBytes
                 | Self::ReadText
                 | Self::WriteText
+                | Self::Rename
                 | Self::WallNow
                 | Self::MonotonicNow
                 | Self::Sleep
@@ -574,7 +588,9 @@ impl Op {
             | Self::StreamFile
             | Self::ReplaceFileAtomic
             | Self::WriteText
-            | Self::TryWriteText => FILES,
+            | Self::TryWriteText
+            | Self::Rename
+            | Self::TryRename => FILES,
             Self::Args => ARGS,
             Self::ReadStdin => STDIN,
             Self::GetEnv => ENV,
@@ -599,6 +615,7 @@ impl Op {
             Self::ReadStdin => "io.stdin",
             Self::GetEnv => "env.get",
             Self::WriteText | Self::TryWriteText => "fs.write",
+            Self::Rename | Self::TryRename => "fs.rename",
             Self::WallNow => "time.wall",
             Self::MonotonicNow => "time.monotonic",
             Self::Sleep | Self::SleepUntil => "time.timer",
@@ -635,6 +652,8 @@ impl Op {
             | Self::GetEnv
             | Self::WriteText
             | Self::TryWriteText
+            | Self::Rename
+            | Self::TryRename
             | Self::Decode
             | Self::WallNow
             | Self::MonotonicNow
@@ -670,8 +689,8 @@ pub(crate) struct Site<'a> {
     /// Lexical file scope of `withFile` and `readUpTo`.
     pub(crate) scope: usize,
     /// Whether the name of the file is a Path, which has a text form of its
-    /// own, and not a String.
-    pub(crate) path: bool,
+    /// own, and not a String. The second bit is for a second name.
+    pub(crate) paths: u8,
     pub(crate) io: Vec<Template<'a>>,
     pub(crate) checks: Vec<Diagnostic<'a>>,
     /// [`Op::NO_ROOM`], if a spawned task may run this provider call.
@@ -761,6 +780,7 @@ impl<'a> Provider<'a> {
             "fs.read",
             "fs.readFile",
             "fs.write",
+            "fs.rename",
             "fs.replace_atomic",
             "cli.args",
             "io.stdin",
@@ -833,10 +853,9 @@ impl<'a> Provider<'a> {
                 return None;
             }
             let scope = cursor.number()?;
-            let path = match op.takes_name().then(|| cursor.byte()) {
-                None | Some(Some(0)) => false,
-                Some(Some(1)) => true,
-                _ => return None,
+            let paths = match (op.takes_name(), op.takes_two_names()) {
+                (false, _) => 0,
+                (true, two) => cursor.byte().filter(|&paths| paths < 2 << u8::from(two))?,
             };
             let mut io = Vec::new();
             for _ in op.io() {
@@ -850,7 +869,7 @@ impl<'a> Provider<'a> {
                 op,
                 failure,
                 scope,
-                path,
+                paths,
                 io,
                 checks,
                 no_room: None,

@@ -118,6 +118,8 @@ pub const STDIN_FEATURE: &str = crate::native_ssa::launcher::provider_wire::STDI
 pub const ENV_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ENV_FEATURE;
 /// `std.fs.writeText` and `tryWriteText`.
 pub const WRITES_FEATURE: &str = crate::native_ssa::launcher::provider_wire::WRITES_FEATURE;
+/// `std.fs.rename` and `tryRename`.
+pub const RENAME_FEATURE: &str = crate::native_ssa::launcher::provider_wire::RENAME_FEATURE;
 /// What the runtime of this source tree can do, in a package or contained.
 pub const RUNTIME_FEATURES: &[&str] = &[
     "base",
@@ -181,6 +183,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     STDIN_FEATURE,
     ENV_FEATURE,
     WRITES_FEATURE,
+    RENAME_FEATURE,
 ];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
@@ -634,6 +637,11 @@ fn build_entry(
                 launcher.host_effects().contains(&"fs.write"),
                 WRITES_FEATURE,
                 "std.fs.writeText and tryWriteText",
+            ),
+            (
+                launcher.host_effects().contains(&"fs.rename"),
+                RENAME_FEATURE,
+                "std.fs.rename and tryRename",
             ),
         ] {
             if used && !requirement.identity.features.contains(feature) {

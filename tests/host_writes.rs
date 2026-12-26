@@ -1,5 +1,5 @@
-//! `std.fs.writeText` and `tryWriteText` in packaged builds, against
-//! `tessera run`: what they print, and what they leave in the directory.
+//! `std.fs.writeText`, `rename` and their `try` forms in packaged builds,
+//! against `tessera run`: what they print, and what they leave in the directory.
 #![cfg(all(
     feature = "native-cranelift",
     target_os = "linux",
@@ -28,12 +28,17 @@ use std::{
 /// The directory of a program, with one of everything. `outside` is not in it.
 struct Files {
     parent: tempfile::TempDir,
+    /// What the last comparison left.
+    after: std::cell::RefCell<Vec<String>>,
 }
 
 impl Files {
     fn new() -> Self {
         let parent = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        Self { parent }
+        Self {
+            parent,
+            after: Default::default(),
+        }
     }
 
     fn root(&self) -> PathBuf {
@@ -134,7 +139,10 @@ impl Files {
             let expected = after.get_or_insert_with(|| state.clone());
             assert_eq!(state, expected, "{:?} {input}", program.source);
         }
-        (output, after.unwrap() != before)
+        let after = after.unwrap();
+        let changed = after != before;
+        self.after.replace(after);
+        (output, changed)
     }
 }
 
@@ -719,4 +727,244 @@ main(n) : Int → Int ← fold(turn, 0, range(0, n))
         let shown = text(&output.stdout);
         assert_eq!(shown, "⟨result: 42000⟩\n", "{backend}: {output:?}");
     }
+}
+
+/// `rename` between a String and a String, with and without an error as a
+/// value, and between each other pair of a String and a Path.
+fn renames(packaged: &Packaged) -> Vec<Engines> {
+    let program = |(name, call): (&str, &str)| {
+        let result = if name == "stop" {
+            "Unit"
+        } else {
+            "Result Unit IOError"
+        };
+        let source = format!(
+            "use std.fs as fs\nuse std.path (fromText)\nmain(from, to) : String × String → {result} ← {call}\n"
+        );
+        Engines::new(packaged, name, &source)
+    };
+    let programs = [
+        ("try", "fs.tryRename(from, to)"),
+        ("stop", "fs.rename(from, to)"),
+        ("paths", "fs.tryRename(fromText(from), fromText(to))"),
+        ("first", "fs.tryRename(fromText(from), to)"),
+        ("second", "fs.tryRename(from, fromText(to))"),
+    ];
+    programs.into_iter().map(program).collect()
+}
+
+/// `changes` says whether the directory is another one then.
+#[test]
+fn renames_are_those_of_run() {
+    let packaged = Packaged::new();
+    let files = Files::new();
+    let programs = renames(&packaged);
+    for (from, to, changes) in [
+        ("a", "new", true),
+        ("a", "ro", true),
+        ("a", ".7317-x", true),
+        (".7317-x", "new", true),
+        ("a", "link", true),
+        ("a", "escape", true),
+        ("a", "hard", true),
+        ("a", "fifo", true),
+        ("link", "new", true),
+        ("dangling", "a", true),
+        ("way", "new", true),
+        ("fifo", "new", true),
+        ("dir", "new", true),
+        ("hard", "new", true),
+        ("empty", "dir", false),
+        ("dir", "empty", true),
+        ("a", "a", false),
+        ("dir", "dir", false),
+        ("b", "hard", false),
+        ("a", "dir", false),
+        ("a", "way", true),
+        ("dir", "a", false),
+        ("no", "new", false),
+        ("no", "a", false),
+        ("a", "dir/new", false),
+        ("dir/in", "new", false),
+        ("a", "no/new", false),
+        ("a", "../outside", false),
+        ("../outside", "new", false),
+        ("a", ".", false),
+        ("..", "new", false),
+        ("/a", "new", false),
+    ] {
+        for (at, program) in programs.iter().enumerate() {
+            // The text form of a name does not change the report.
+            for json in [false, true].into_iter().take(if at < 2 { 2 } else { 1 }) {
+                let input = format!("[{from:?}, {to:?}]");
+                let (output, changed) = files.compare(program, &input, |command| {
+                    fs::create_dir(files.root().join("empty")).unwrap();
+                    command.arg(files.flag()).arg(format!("--write={from}"));
+                    command.args((from != to).then(|| format!("--write={to}")));
+                    command.args(json.then_some("--json"));
+                });
+                // The directory `empty` is not among the files before.
+                let expected: Vec<_> = {
+                    files.reset();
+                    fs::create_dir(files.root().join("empty")).unwrap();
+                    files.state()
+                };
+                assert!(changed);
+                let after = files.after.borrow().clone();
+                assert_eq!(after != expected, changes, "{from} {to} {at}: {output:?}");
+                let shown = text(&output.stdout).to_owned() + text(&output.stderr);
+                let stopped =
+                    shown.contains("rename: ") || shown.contains("\"operation\":\"rename\"");
+                assert_eq!(stopped, at == 1 && !output.status.success(), "{shown}");
+            }
+        }
+    }
+}
+
+/// Each of the two names needs the grant of the launch and of the package, and a
+/// task the right `fs.rename`.
+#[test]
+fn both_names_of_a_rename_need_each_right() {
+    let packaged = Packaged::new();
+    let files = Files::new();
+    let programs = renames(&packaged);
+    for (from, to, flags, changes) in [
+        ("a", "new", &["--write=a", "--write=new"][..], true),
+        ("a", "new", &["--write=a"], false),
+        ("a", "new", &["--write=new"], false),
+        ("a", "new", &["--read=a", "--read=new"], false),
+        ("a", "new", &["--read=a", "--write=new"], false),
+        ("a", "new", &[], false),
+        ("a", "\\u00006e6577", &["--write=a", "--write=new"], false),
+        ("\\u000061", "new", &["--write=a", "--write=new"], false),
+        ("a", "", &["--write=a"], false),
+    ] {
+        for (at, program) in programs.iter().enumerate() {
+            for json in [false, true].into_iter().take(if at < 2 { 2 } else { 1 }) {
+                let input = format!("[\"{from}\", \"{to}\"]");
+                let (output, changed) = files.compare(program, &input, |command| {
+                    command.arg(files.flag()).args(flags);
+                    command.args(json.then_some("--json"));
+                });
+                assert_eq!(changed, changes, "{from} {to} {flags:?}: {output:?}");
+            }
+        }
+    }
+    let output = programs[0].compare(&["/dev/null"], b"");
+    assert!(text(&output.stderr).contains("no provider bound for fs.rename"));
+
+    let body = "use std.task as task
+use std.fs as fs
+tried(unit) : Unit → String ← match fs.tryRename(\"a\", \"new\")
+  Ok(_) → \"ok\"
+  Err(e) → f\"{e}\"
+stops(unit) : Unit → String ←
+  _ ← fs.rename(\"a\", \"new\")
+  \"ok\"
+main(case, rest) : Int × Int → String ←
+  if case = 0 then tried(())
+  else if case = 1 then stops(())
+  else if case = 2 then task.both(tried, unit ↦ 1, [\"fs.rename\"]).0
+  else if case = 3 then task.both(stops, unit ↦ 1, [\"fs.rename\"]).0
+  else if case = 4 then task.both(tried, unit ↦ 1, [\"fs.write\"]).0
+  else task.both(stops, unit ↦ 1, [\"fs.write\", \"fs.replace_atomic\"]).0
+";
+    let package = packaged.dir.path().join("small");
+    fs::create_dir_all(package.join("src")).unwrap();
+    fs::write(package.join("src/main.tes"), body).unwrap();
+    let head = "[package]\nname = \"small\"\nversion = \"0.1.0\"\nedition = \"1\"\n";
+    for (name, grants, granted) in [
+        ("free", "", true),
+        (
+            "from",
+            "\n[grants]\nwrites = [\"a\"]\nreads = [\"new\"]\n",
+            false,
+        ),
+        ("to", "\n[grants]\nwrites = [\"new\"]\n", false),
+        ("each", "\n[grants]\nwrites = [\"new\", \"a\"]\n", true),
+    ] {
+        fs::write(package.join("tessera.toml"), format!("{head}{grants}")).unwrap();
+        let mut program = packaged.program(name, body);
+        program.source = package.join("src/main.tes");
+        program.effects = true;
+        let program = Engines::build(&packaged, &program);
+        for case in 0..6 {
+            for json in [false, true] {
+                let input = format!("[{case}, 0]");
+                let (output, changed) = files.compare(&program, &input, |command| {
+                    command.arg(files.flag()).args(["--write=a", "--write=new"]);
+                    command.args(json.then_some("--json"));
+                });
+                assert_eq!(changed, granted && case < 4, "{name} {case}: {output:?}");
+                let shown = text(&output.stdout).to_owned() + text(&output.stderr);
+                assert_eq!(shown.contains("Denied"), !changed, "{name} {case}: {shown}");
+            }
+        }
+    }
+}
+
+/// Names that are not UTF-8, and those of unfinished replacements.
+#[test]
+fn odd_names_are_renamed_as_in_run() {
+    let packaged = Packaged::new();
+    let files = Files::new();
+    let source = "use std.fs as fs
+use std.cli (args)
+use std.path (fromNative)
+main(kept) : String → Result Unit IOError ←
+  words ← args()?
+  if kept = \"never\" then REPLACE else fs.tryRename(fromNative(words[0]), fromNative(words[1]))
+";
+    for (name, instead) in [
+        ("plain", "Ok(())"),
+        ("beside", "fs.replaceFileAtomic(\"b\", encodeUtf8(kept))"),
+    ] {
+        let program = Engines::new(&packaged, name, &source.replace("REPLACE", instead));
+        for (from, to) in [
+            (&b"a"[..], &b"odd\xff\xfe"[..]),
+            (b"a", b"\xed\xa0\x80"),
+            (b"a", b".7317-new"),
+            (b".7317-x", b"new"),
+            (b"no\xff", b"new"),
+        ] {
+            let (output, changed) = files.compare(&program, "[\"x\"]", |command| {
+                command.arg("--args").arg(files.flag());
+                for name in [from, to] {
+                    let mut grant = OsString::from("--write=");
+                    grant.push(OsStr::from_bytes(name));
+                    command.arg(grant);
+                }
+                command.arg("--").args([from, to].map(OsStr::from_bytes));
+            });
+            let staging = [from, to].iter().any(|name| name.starts_with(b".7317-"));
+            let changes = from != b"no\xff" && !(staging && name == "beside");
+            assert_eq!(changed, changes, "{name} {from:?} {to:?}: {output:?}");
+        }
+    }
+}
+
+/// Renames and writes in turn, also in tasks, many times and with few
+/// descriptors.
+#[test]
+fn renames_and_writes_take_turns() {
+    let packaged = Packaged::new();
+    let files = Files::new();
+    let source = "use std.fs as fs
+use std.task as task
+use std.seq (range)
+turn(total, i) ←
+  _ ← fs.writeText(\"new\", f\"{i}\")
+  _ ← fs.rename(\"new\", \"a\")
+  text ← fs.readText(\"a\", 9)
+  total + length(text) + (if isOk(fs.tryRename(\"new\", \"a\")) then 1000000 else 0)
+work(n) : Int → Int ← fold(turn, 0, range(0, n))
+main(n, m) : Int × Int → Int ← task.both(unit ↦ work(n), unit ↦ m, [\"fs.write\", \"fs.rename\", \"fs.read\"]).0
+";
+    let program = Engines::new(&packaged, "turns", source);
+    let (output, changed) = files.compare(&program, "[2000, 1]", |command| {
+        command.arg(files.flag());
+        command.args(["--write=a", "--write=new", "--read=a"]);
+    });
+    assert!(changed && output.status.success(), "{output:?}");
+    assert_eq!(text(&output.stdout), "⟨result: 6890⟩\n");
 }

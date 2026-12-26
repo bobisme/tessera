@@ -344,9 +344,9 @@ pub(super) fn verify(
 
     for (name, operation, text) in [
         (
-            "rename",
-            "tryRename",
-            "use std.fs (tryRename)\nmain(path) : String → Result Unit IOError ← tryRename(path, \"x\")\n",
+            "system",
+            "systemSeed",
+            "use std.random (systemSeed)\nmain(path) : String → Bool ← isOk(systemSeed())\n",
         ),
         (
             "map",

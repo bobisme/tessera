@@ -503,6 +503,11 @@ pub(super) fn file_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path
             "tryWriteText",
             "one(files.tryWriteText(\"data\", \"x\"))",
         ),
+        (
+            "nc_fs_rename_v1",
+            "tryRename",
+            "one(files.tryRename(\"data\", \"data\"))",
+        ),
     ] {
         let root = root.join(operation);
         fs::create_dir(&root).unwrap();
@@ -518,7 +523,7 @@ one(result) ← match result
 child(unit) : Unit → Int ← match {read}
   Ok(all) → length(all)
   Err(_) → 100
-main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.stdin\", \"fs.write\"]).0
+main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.stdin\", \"fs.write\", \"fs.rename\"]).0
 "
         );
         fs::write(&source, program).unwrap();

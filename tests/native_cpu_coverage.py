@@ -296,7 +296,7 @@ def stage_runtime(distribution, stage):
 
 
 # What `storage` in an inventory calls the effects on files.
-FILE_ACCESS = (("read", {"fs.read", "fs.readFile"}), ("write", {"fs.write"}), ("atomic_replace", {"fs.replace_atomic"}))
+FILE_ACCESS = (("read", {"fs.read", "fs.readFile"}), ("write", {"fs.write"}), ("rename", {"fs.rename"}), ("atomic_replace", {"fs.replace_atomic"}))
 
 
 def build_backend(tessera, row, source, backend, destination, package):

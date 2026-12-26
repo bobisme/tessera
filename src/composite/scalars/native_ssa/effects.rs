@@ -144,6 +144,7 @@ pub(super) enum Helper {
     StdinBytes,
     EnvGet,
     WriteText,
+    Rename,
 }
 
 const SERVE: &str = "nc_task_serve_v1";
@@ -158,7 +159,7 @@ pub(crate) fn uses_loops(module: crate::native_ssa::Verified<'_>) -> bool {
 }
 
 impl Helper {
-    const ALL: [Self; 29] = [
+    const ALL: [Self; 30] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -188,6 +189,7 @@ impl Helper {
         Self::StdinBytes,
         Self::EnvGet,
         Self::WriteText,
+        Self::Rename,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -271,6 +273,7 @@ impl Helper {
                 Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
             ),
             Self::WriteText => ("nc_fs_write_text_v1", &[Type::TEXT, Type::TEXT], None),
+            Self::Rename => ("nc_fs_rename_v1", &[Type::TEXT, Type::TEXT], None),
             Self::NetRead => (
                 "nc_net_read_v1",
                 &[WORD; 2],
@@ -428,6 +431,17 @@ impl<'a> EffectPlan<'a> {
                 module,
                 contracts,
             )?,
+            ScalarOp::Host(op @ (HostOp::Rename | HostOp::TryRename), [Some(second), None])
+                if text && !self.metered =>
+            {
+                host(
+                    Helper::Rename,
+                    Some(second),
+                    op.returns_result(),
+                    module,
+                    contracts,
+                )?
+            }
             ScalarOp::Host(HostOp::ReplaceFileAtomic, [Some(second), None]) if text => {
                 host(Helper::TextBytes, Some(second), true, module, contracts)?
             }

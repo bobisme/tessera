@@ -17,7 +17,7 @@ use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, arguments, the environment, clocks and sleeping, explicit file reads, writes and atomic replacement, sockets and HTTP";
+const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, arguments, the environment, clocks and sleeping, explicit file reads, writes, renames and atomic replacement, sockets and HTTP";
 
 /// In the order of `monotonic_clock::Fault`.
 const CLOCK_FAULTS: [&str; 2] = [TIME_OVERFLOW, CLOCK_REGRESSED];
@@ -63,6 +63,7 @@ impl EffectProvider for Bound {
             Capability::ReadText
             | Capability::ReadFile
             | Capability::WriteText
+            | Capability::Rename
             | Capability::ReplaceFileAtomic => wire::FILES,
             _ => return false,
         };
@@ -90,6 +91,8 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::TryReadText if named => wire::Op::TryReadText,
             HostOp::WriteText if named => wire::Op::WriteText,
             HostOp::TryWriteText if named => wire::Op::TryWriteText,
+            HostOp::Rename if named => wire::Op::Rename,
+            HostOp::TryRename if named => wire::Op::TryRename,
             HostOp::ReplaceFileAtomic if named => wire::Op::ReplaceFileAtomic,
             HostOp::Process(ProcessOp::Args) => wire::Op::Args,
             HostOp::Process(ProcessOp::EnvGet) => wire::Op::GetEnv,
@@ -360,7 +363,14 @@ impl OrderedPlan<'_> {
                 };
                 append_count(&mut payload, scope)?;
                 if op.takes_name() {
-                    payload.push((source.slots[step.src] == Kind::Path).into());
+                    let path = |slot: usize| u8::from(source.slots[slot] == Kind::Path);
+                    let second = match step.op {
+                        ScalarOp::Host(_, [Some(second), _]) if op.takes_two_names() => {
+                            path(second)
+                        }
+                        _ => 0,
+                    };
+                    payload.push(path(step.src) | second << 1);
                 }
                 for phase in op.io() {
                     let operation = match *phase {

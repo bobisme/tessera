@@ -180,9 +180,13 @@ fn plain_file_writes() {
     assert_eq!(storage["access"], json!(["write"]));
     assert_eq!(storage["grants"], "exact keys: --write=KEY");
     assert_eq!(storage["atomic_replacement_filesystems"], json!([]));
-    let all = "\n  a ← fs.tryReadText(name)?\n  _ ← fs.replaceFileAtomic(name, encodeUtf8(a))?\n  ";
+    let rename = "fs.tryRename(name, name)\n";
+    let storage = compare_effects("renames", &format!("{head}{rename}"));
+    assert_eq!(storage[0]["access"], json!(["rename"]));
+    assert_eq!(storage[0]["grants"], "exact keys: --write=KEY");
+    let all = "\n  a ← fs.tryReadText(name)?\n  _ ← fs.tryRename(name, name)?\n  _ ← fs.replaceFileAtomic(name, encodeUtf8(a))?\n  ";
     let storage = compare_effects("all", &format!("{head}{all}{write}"));
-    let access = json!(["read", "write", "atomic_replace"]);
+    let access = json!(["read", "write", "rename", "atomic_replace"]);
     assert_eq!(storage[0]["access"], access);
     let filesystems = &storage[0]["atomic_replacement_filesystems"];
     assert_eq!(filesystems.as_array().unwrap().len(), 3);

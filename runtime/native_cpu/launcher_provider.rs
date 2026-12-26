@@ -565,13 +565,18 @@ fn native_form(text: &str) -> Option<Cow<'_, OsStr>> {
     rest.is_empty().then(|| OsString::from_vec(bytes).into())
 }
 
-/// The file that the first argument names. A String is the name itself.
+/// The file that the first argument names.
 unsafe fn file_name<'a>(site: &Site<'_>, args: *const u64) -> Result<Cow<'a, OsStr>, Exit> {
-    let text = unsafe { read_text(args) }.ok_or_else(invalid)?;
-    if site.path {
-        native_form(text).ok_or_else(invalid)
+    unsafe { named(site.paths & 1 != 0, args) }.ok_or_else(invalid)
+}
+
+/// The file that a text names. A String is the name itself.
+unsafe fn named<'a>(path: bool, words: *const u64) -> Option<Cow<'a, OsStr>> {
+    let text = unsafe { read_text(words) }?;
+    if path {
+        native_form(text)
     } else {
-        Ok(OsStr::new(text).into())
+        Some(OsStr::new(text).into())
     }
 }
 

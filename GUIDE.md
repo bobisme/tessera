@@ -4951,8 +4951,8 @@ printf '%s\n' '["put","store.json","x","2"]' |
 Without `--write=store.json` this returns `Replace(Denied)` and leaves the
 file alone. Without `--fs-root` it stops with `missing_provider` before it
 does anything. `replaceFileAtomic` needs one of the file systems named below;
-on others it returns `Unavailable`. Native builds take the same flag, but
-refuse `rename` at build time. The Rust backend also refuses `writeText`.
+on others it returns `Unavailable`. Native builds take the same flag.
+The Rust backend refuses `writeText` and `rename` at build time.
 
 ### Write all bytes or replace a file durably
 

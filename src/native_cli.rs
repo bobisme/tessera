@@ -300,6 +300,7 @@ impl Options {
         let storage = crate::native_inventory::directory(&[
             ("read", uses(&["fs.read", "fs.readFile"])),
             ("write", uses(&["fs.write"])),
+            ("rename", uses(&["fs.rename"])),
             ("atomic_replace", uses(&["fs.replace_atomic"])),
         ]);
         let mut inventory = serde_json::json!({

@@ -971,6 +971,12 @@ and every package with `[grants]` must name the file, and a task needs the right
   `tryWriteText` returns it.
 - The feature is `host-writes-v1`.
 
+`std.fs.rename` and `tryRename` rename an entry of the root itself, through
+`DirectoryProvider::rename_native`. Both names need the grant for writing, and a
+task the right `fs.rename`. `nc_fs_rename_v1` works as the helper above. The
+payload has one byte for the two names, with a bit for each that is a Path. The
+feature is `host-rename-v1`.
+
 ### Sockets and HTTP
 
 The operations of `std.net` and `std.http` run the same sources as in the
@@ -1065,7 +1071,7 @@ This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`,
 `streamFile`, `takeUpTo`, `countUtf8Words` and `cancelStream`, `cli.args` and `cli.decode`,
 `path.fromText` and `path.fromNative`, `replaceFileAtomic`, and `std.time`
-without `formatTimestamp`, and what the sections above name. `rename`, `openFile`, stream transforms, other functions of
+without `formatTimestamp`, and what the sections above name. `openFile`, stream transforms, other functions of
 `std.path`, other host capabilities, fusion, snapshots and execution limits are
 refused. An entry that uses tasks
 admits fewer of these; see above. When the entry returns an error set

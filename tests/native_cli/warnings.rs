@@ -201,6 +201,15 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("tries", modeled, "native-effects", writes),
     ];
     bytes::older_package(root, backend, tools, "host-writes-v1", &programs);
+    let renames = "does not advertise std.fs.rename and tryRename";
+    let plain = plain.replace("writeText", "rename");
+    let modeled = modeled.replace("tryWriteText", "tryRename");
+    let programs = [
+        ("holds", HELD, "native-effects", ""),
+        ("renames", &plain, "native-effects", renames),
+        ("tries", &modeled, "native-effects", renames),
+    ];
+    bytes::older_package(root, backend, tools, "host-rename-v1", &programs);
     for (feature, program, missing) in [
         (
             "launcher-signals-v1",

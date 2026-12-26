@@ -67,7 +67,8 @@ other program, a signal ends the process at once, as before. The feature is
 they also make file streams, they need `task-streams-v1`, as do programs with
 tasks. For `withFile` that is `task-files-v1`. Programs that read standard input
 need `host-stdin-v1`, and those that read the environment `host-env-v1`. Those
-that call `writeText` or `tryWriteText` need `host-writes-v1`.
+that call `writeText` or `tryWriteText` need `host-writes-v1`, and
+for `rename` or `tryRename` that is `host-rename-v1`.
 
 The launcher without a provider has a fourth form too, for `tessera bench`
 (`runtime/native_cpu/launcher_bench.rs`). Such a program has two functions. The
