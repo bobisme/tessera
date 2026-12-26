@@ -88,6 +88,8 @@ agent has to decide. Programs inside Rust tests need the same rewrite.
 | `cli.args()` gives a `Result` of native texts | an `Array String`; `cli.rawArgs()` for the native ones | `bn-kqim4` | hand |
 | `env.get(name)` gives a `Result` of an `Option` of a native text | an `Option String`; `env.rawGet(name)` for the native one | `bn-kqim4` | hand |
 | `splitOn`, `joinWith`, `replaceAll` | `split`, `join`, `replace`; those with a limit get other names | `bn-2ue95` | yes, **before** the new meaning applies |
+| `mapStream(f, s)`, `streamFrom(xs)`, `unfoldStream(step, start)`, `cancelStream(s)` | `tryMap(s, f)`, `Stream.from(xs)`, `Stream.unfold(start, step)`, `Stream.cancel(s)` | `bn-1phgp` | yes |
+| `takeUpTo(10, s)` gives a list | `take(s, 10) → toArray`: `take` gives a stream | `bn-1phgp` | yes |
 
 Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 
@@ -133,6 +135,8 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Proofs that loops end; hints about weak specs | `bn-3d9rp`, `bn-1wzmq` |
 | `http.site`: a package needs no permission for a server that it is handed | `bn-4ihhe` |
 | `env.secret`, and a `Secret` in native programs | `bn-1pk81` |
+| `map`, `filter`, `fold` and the others on a `Stream`, `fs.lines`, `io.lines`; all of it in native programs | `bn-1u00k` |
+| `process.run`, to start other programs | `bn-2w82n` |
 | `tessera run` stops with a message before the memory of the machine is used up; no fixed limit | `bn-3k7ym` |
 
 Until `split(line, ",")` is found by type, programs write `String.split(line, ",")` and `Option.map(x, f)`. The names for arrays that
@@ -144,5 +148,5 @@ Ten programs, 1,900 lines, written from this description alone by authors who ha
 `~/.cache/tessera-ready/next` and `bn-gd5v2`. An independent review of the first six found no line that broke the page, 30 places where
 the page was silent, and one hole, which rules on types close. None of it has been compiled. Nobody has tried what came after the
 second round: contracts without `spec`, named results, patterns in operators and parameters, groups, `[..before, last]`, `filterMap`,
-`okOr` for a `Result`, plain records in a type's own functions, `Result Config _`, `debug`, `http.site`, `env.secret`. The refusal of a package was tried
+`okOr` for a `Result`, plain records in a type's own functions, `Result Config _`, `debug`, `http.site`, `env.secret`, streams. The refusal of a package was tried
 with twelve agents and a stand-in for `check` (`bn-x8x8z`).

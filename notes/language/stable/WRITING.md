@@ -324,6 +324,23 @@ main() → Result Unit (cli.Exit | IOError)
   `io.print(line)?`. The error output needs no entry in `uses` when it only comes from an `Err` of `main`.
 - `←` may stand at the end of the last line of the signature, on a line of its own, or in front of a body of one line.
 
+## Streams
+
+A `Stream a e` is a list whose items arrive one at a time: the lines of a big file, or of your input. It never holds all of them.
+
+```tessera
+errors ← count(fs.lines("big.log"), line ↦ contains(line, "error"))?
+
+first ← io.lines() → filter(line ↦ not isBlank(line)) → take(10) → toArray?
+```
+
+- `map`, `tryMap`, `filter`, `take` and `enumerate` give another stream and read nothing yet. `fold`, `tryFold`, `foldWhile`, `for`,
+  `length`, `count`, `any`, `find` and `toArray` use it up and give a `Result`, because reading can fail.
+- A stream can be used once. If you stop early or something fails, the file is closed.
+- What needs all items, such as `sort` or `xs[i]`, needs `toArray` first.
+- `Stream.from(items)` makes one of an array, `Stream.unfold(start, step)` of a step that gives `Ok(Some((item, next)))`, `Ok(None)` at
+  the end, or an `Err`.
+
 ## What a package may do
 
 A package that you use may do nothing outside of your program, unless `tessera.permissions.toml` allows it. The file stands
