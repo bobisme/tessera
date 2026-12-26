@@ -1,0 +1,6 @@
+# A loop that stops with a text while its state is a number.
+step(limit: Int, n: Int) → Transition Int String ←
+  if n × n > limit then Stop(f"{n} is the first") else Continue(n + 1)
+
+main(limit, fuel) : Int × Int → (Result String Int, Transition Int String) ←
+  (loopFuel(step(limit), fuel, 0), step(limit, fuel))

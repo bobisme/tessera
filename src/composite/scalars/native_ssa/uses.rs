@@ -661,6 +661,10 @@ fn reads<'a>(
             let (_, payload, range) = result.alternative(&Case::Sum(case));
             vec![part(source, payload, &needed[range])]
         }
+        ScalarOp::Transition { stop } => {
+            let (payload, range) = result.transition(*stop);
+            vec![part(source, payload, &needed[range])]
+        }
         _ => flow::operands(step).map(all).collect(),
     }
 }

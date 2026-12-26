@@ -168,6 +168,53 @@ pub(super) struct Layouts<'a> {
     pub(super) boxes: Boxes<'a>,
     /// The readers of each slot, which decide how a nested value is stored.
     pub(super) readers: Readers,
+    /// Whether both cases of a Transition have the same lanes.
+    pub(super) shared: bool,
+}
+
+/// Whether the plan makes Transitions only for its loops, and `Continue` and
+/// `Stop` always hold the same type. Then one payload serves both, which keeps
+/// loops with a large state small. The launcher never sees that form.
+fn shares_transitions(plan: &Plan) -> bool {
+    use crate::composite::scalars::{ScalarOp, Step, flow};
+    let transition = |slot: usize| matches!(plan.slots[slot], Kind::Transition(..));
+    let kept = plan.slots.iter().all(|kind| match kind {
+        Kind::Transition(state, stop) => {
+            let one = **state == Kind::Bottom || **stop == Kind::Bottom || state == stop;
+            let nested = holds_transition(state) || holds_transition(stop);
+            one && !nested && !super::extents::fixes(kind)
+        }
+        kind => !holds_transition(kind),
+    });
+    // A step with blocks passes one on, and the type of what it stores shows
+    // that. Any other step could hide one inside of a constructor.
+    let read = |step: &Step| {
+        step.op.nested().is_empty()
+            && !matches!(step.op, ScalarOp::Ascribe(..))
+            && flow::operands(step).any(transition)
+    };
+    kept && !plan.output_kinds.iter().any(holds_transition) && !plan.steps.iter().any(read)
+}
+
+fn holds_transition(kind: &Kind) -> bool {
+    match kind {
+        Kind::Transition(..) => true,
+        Kind::Seq(item)
+        | Kind::Set(item)
+        | Kind::Option(item)
+        | Kind::Dense(item, _)
+        | Kind::Branded(_, _, item)
+        | Kind::Secret(item)
+        | Kind::Task(item)
+        | Kind::Sender(item)
+        | Kind::Receiver(item) => holds_transition(item),
+        Kind::Map(a, b) | Kind::Result(a, b) | Kind::Stream(a, b) => {
+            holds_transition(a) || holds_transition(b)
+        }
+        Kind::Tuple(items) | Kind::Applied(_, items) => items.iter().any(holds_transition),
+        Kind::Record(fields) => fields.iter().any(|(_, kind)| holds_transition(kind)),
+        _ => false,
+    }
 }
 
 impl<'a> Layouts<'a> {
@@ -178,6 +225,7 @@ impl<'a> Layouts<'a> {
             items: RefCell::default(),
             boxes: Boxes::new(types),
             readers: Readers::new(plan),
+            shared: shares_transitions(plan),
         }
     }
 

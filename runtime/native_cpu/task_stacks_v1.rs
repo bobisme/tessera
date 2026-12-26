@@ -131,8 +131,8 @@ impl Fault {
     }
 }
 
-/// One stack above its guard. A finished task leaves it to the next one, and
-/// it stays mapped until the process ends.
+/// One stack above its guard. A finished task leaves it to the next one. It
+/// stays mapped until the process ends, unless a stack has been refused.
 struct Memory(ptr::NonNull<c_void>);
 
 impl Memory {
@@ -148,6 +148,22 @@ impl Memory {
             return None;
         }
         ptr::NonNull::new(start).map(Self)
+    }
+
+    /// As much address space as a stack takes, which nothing can use.
+    fn reserve() -> Option<Self> {
+        let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE;
+        let start = unsafe { libc::mmap(ptr::null_mut(), SPACE, libc::PROT_NONE, flags, -1, 0) };
+        if start == libc::MAP_FAILED {
+            return None;
+        }
+        ptr::NonNull::new(start).map(Self)
+    }
+
+    /// Give the address space back.
+    fn unmap(self) {
+        // SAFETY: the mapping is private to this value, and no task is on it.
+        unsafe { libc::munmap(self.0.as_ptr(), SPACE) };
     }
 }
 
@@ -488,6 +504,12 @@ pub(super) struct Tasks {
     delegated: Option<Rights>,
     /// Stacks of finished tasks, for the next ones.
     stacks: Vec<Memory>,
+    /// Address space to give back when a stack is refused. Cancelling the other
+    /// tasks, the report and the releases need memory, and its refusal would end
+    /// the process (bn-85nop).
+    reserve: Option<Memory>,
+    /// A stack has been refused, so finished tasks give theirs back.
+    crowded: bool,
     /// Whether the next group can have something to release.
     holds: bool,
     /// The bracket whose body comes next. Nothing switches before that.
@@ -1507,11 +1529,23 @@ impl Runtime {
     }
 
     fn stack(self, site: usize) -> Result<Memory, Report> {
-        let spare = self.with(|tasks| tasks.stacks.pop());
-        spare.or_else(Memory::new).ok_or_else(|| {
-            // The process may be out of mappings or address space.
-            self.report(site, Op::NO_STACK)
-        })
+        let new = self.with(|tasks| {
+            if let Some(spare) = tasks.stacks.pop() {
+                return Some(spare);
+            }
+            // The process may be out of mappings or address space. Without room
+            // for the reserve there is none for a stack either.
+            tasks.reserve = tasks.reserve.take().or_else(Memory::reserve);
+            let new = tasks.reserve.as_ref().and_then(|_| Memory::new());
+            if new.is_none() {
+                tasks.crowded = true;
+                if let Some(reserve) = tasks.reserve.take() {
+                    reserve.unmap();
+                }
+            }
+            new
+        });
+        new.ok_or_else(|| self.report(site, Op::NO_STACK))
     }
 
     /// Switch to a task until it waits or ends.
@@ -1560,7 +1594,13 @@ impl Runtime {
             }
             CoroutineResult::Return(outcome) => {
                 let stack = started.body.into_stack();
-                self.with(|tasks| tasks.stacks.push(stack));
+                self.with(|tasks| {
+                    if tasks.crowded {
+                        stack.unmap();
+                    } else {
+                        tasks.stacks.push(stack);
+                    }
+                });
                 Ok(outcome)
             }
         };

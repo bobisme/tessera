@@ -42,17 +42,18 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// The comparison that a loop makes with each state its body returns, also
-    /// if it stops there. The lanes are those of the state.
+    /// The comparison that a loop makes with each state its body returns, or
+    /// with what it returns to `stop`. The lanes are those of the state.
     pub(super) fn check_state(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         index: usize,
         state: &[ValueId],
+        stop: bool,
     ) -> Result<(), Error> {
         let steps = self.steps;
-        for check in &steps[index].checks {
+        for check in steps[index].checks.iter().filter(|c| c.stop == stop) {
             let lanes = state.iter().copied().enumerate().collect();
             let metadata = &steps[index].metadata;
             self.compare(builder, block, check, &check.parts, &lanes, metadata)?;

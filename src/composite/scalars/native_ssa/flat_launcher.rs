@@ -92,6 +92,18 @@ impl Layouts<'_> {
             ),
             Kind::Option(item) => Value::Option(child(item)?.into()),
             Kind::Result(ok, error) => Value::Result([child(ok)?, child(error)?].into()),
+            Kind::Transition(state, stop) if !self.argument => Value::Variant(
+                [("Continue", state), ("Stop", stop)]
+                    .into_iter()
+                    .map(|(name, kind)| {
+                        Ok(Case {
+                            name: name.into(),
+                            opaque: false,
+                            fields: vec![child(kind)?],
+                        })
+                    })
+                    .collect::<Result<_, ExecutionFailure>>()?,
+            ),
             Kind::Nominal(id) | Kind::Applied(id, _) => {
                 let variant = self.variant(kind, std::slice::from_ref(id), depth)?;
                 if self.boxes.is_boxed(kind) {

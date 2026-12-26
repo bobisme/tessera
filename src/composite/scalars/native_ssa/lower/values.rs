@@ -51,10 +51,19 @@ impl<'a> Lowering<'a> {
                 }
             }
             Operation::Transition(stop) => {
-                let stop = Op::Const(Constant::Bool(*stop));
-                let mut values = vec![one(builder, *block, stop, metadata)?];
-                values.extend_from_slice(self.values(source));
-                Ok(values)
+                let mut emit = Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                };
+                let payload = shape.transition(*stop).0;
+                let values = emit.widen(self.shape(source), payload, self.values(source))?;
+                if let Shape::Product(_) = shape {
+                    let flag = emit.one(Op::Const(Constant::Bool(*stop)))?;
+                    return Ok([vec![flag], values].concat());
+                }
+                let case = if *stop { Case::Stop } else { Case::Continue };
+                emit.tagged(shape, &case, values)
             }
             &Operation::Literal {
                 ref items,
@@ -533,7 +542,7 @@ impl<'a> Lowering<'a> {
             .widen(payload, state, &values[range])?;
             self.enter_join(builder, stop, &exit, values, None, metadata)?;
             self.collection_owners = before;
-            self.check_state(builder, &mut work, index, &widened)?;
+            self.check_state(builder, &mut work, index, &widened, false)?;
             widened
         } else {
             work = self.region_steps(builder, work, spec.body.steps.clone())?;
@@ -543,30 +552,53 @@ impl<'a> Lowering<'a> {
                 (Some(_), Advance::Transition) => {
                     let from = self.shape(result);
                     let values = self.values(result).to_vec();
-                    let (flag, _) = from.field(0);
-                    debug_assert_eq!(flag, &Shape::Leaf(Type::BOOL));
-                    let (payload, range) = from.field(1);
+                    let (payload, range) = from.transition(false);
+                    let (last, end) = from.transition(true);
+                    let go = match from {
+                        Shape::Product(_) => Constant::Bool(false),
+                        _ => Constant::I64(from.alternative(&Case::Continue).0 as i64),
+                    };
+                    let go = one(builder, work, Op::Const(go), metadata)?;
+                    let go = Op::Compare(Compare::Eq, values[0], go);
+                    let go = one(builder, work, go, metadata)?;
+                    let mut stop = builder.block(&[], metadata.clone())?;
+                    work = self.leave(builder, work, go, stop, metadata)?;
+                    let before = self.collection_owners.clone();
+                    // Both cases of the fuel, or the plain result.
+                    let target = if spec.fuel {
+                        shape.alternative(&ok).1
+                    } else {
+                        shape
+                    };
+                    let mut result = Emit {
+                        builder,
+                        block: stop,
+                        metadata,
+                    }
+                    .widen(last, target, &values[end])?;
+                    self.check_state(builder, &mut stop, index, &result, true)?;
+                    if spec.fuel {
+                        result = Emit {
+                            builder,
+                            block: stop,
+                            metadata,
+                        }
+                        .tagged(shape, &ok, result)?;
+                    }
+                    self.enter_join(builder, stop, &exit, result, None, metadata)?;
+                    self.collection_owners = before;
                     let next = Emit {
                         builder,
                         block: work,
                         metadata,
                     }
                     .widen(payload, state, &values[range])?;
-                    self.check_state(builder, &mut work, index, &next)?;
-                    let no = one(builder, work, Op::Const(Constant::Bool(false)), metadata)?;
-                    let go = Op::Compare(Compare::Eq, values[0], no);
-                    let go = one(builder, work, go, metadata)?;
-                    let stop = builder.block(&[], metadata.clone())?;
-                    work = self.leave(builder, work, go, stop, metadata)?;
-                    let before = self.collection_owners.clone();
-                    let result = finish(builder, stop, spec.fuel.then_some(&ok), &next)?;
-                    self.enter_join(builder, stop, &exit, result, None, metadata)?;
-                    self.collection_owners = before;
+                    self.check_state(builder, &mut work, index, &next, false)?;
                     next
                 }
                 (Some(_), _) => {
                     let next = self.widen(builder, work, result, state, metadata)?;
-                    self.check_state(builder, &mut work, index, &next)?;
+                    self.check_state(builder, &mut work, index, &next, false)?;
                     next
                 }
             }

@@ -3644,8 +3644,8 @@ step(limit: Int, n: Int) → Transition Int String ←
 first(limit: Int) → Result String Int ← loopFuel(step(limit), 100, 0)
 ```
 
-The interpreter and the Rust backend run such loops. The Cranelift and LLVM
-backends refuse them (bn-2ay8t).
+All backends run such loops, except that Cranelift and LLVM have no
+`loopDecreasing`.
 
 To wait for input, return a tagged state such as `Stop(Await(offset, "more input"))`.
 This is a productive handoff: the driver receives the request and resume state,

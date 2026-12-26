@@ -105,7 +105,14 @@ refused in an entry that opens a scope or a group.
   15,000 waiting tasks need about 30,000 mappings; Linux usually allows 65,530.
   A `mapConcurrent` of 256 tasks that each run another of 256 needs about
   131,000, so under that limit it fails natively. That failure is an ordinary
-  one and releases everything.
+  one and releases everything. For that, the first stack comes with a reserve of
+  another MiB of address space that nothing uses. It is given back when a stack
+  is refused, before the other tasks are cancelled, and from then on finished
+  tasks give their stacks back (`bn-85nop`).
+- Any other refusal of memory for the launcher itself aborts, as in
+  `tessera run`. With tasks that was seen in two cases: if the reserve and the
+  first stack do not fit (`ulimit -v` below about 4.4 MB), and if the heap cannot
+  grow although no stack was refused yet.
 - Thousands of tasks that all wait at once are slower than in a stock Rust
   build: 15,000 took 108 ms and 126 MB, against 24 ms and 19 MB (`bn-2qopj`).
 - A task has the rights that `spawn` names and its spawner has. An effect

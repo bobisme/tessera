@@ -86,6 +86,16 @@ main(xs) : Seq (Vec Int _) → Result (Vec Int 2, Int) String ←
         ],
     ),
     (
+        "transition",
+        "step(xs) : Seq (Vec Int _) → Transition (Vec Int _) (Vec Int _) ← if length(xs) = 1 then Continue(xs[0]) else Stop(xs[1])\nmain(xs) : Seq (Vec Int _) → Transition (Vec Int 2) (Vec Int 3) ← step(xs)\n",
+        &[
+            ("[[[1,2]]]", None),
+            ("[[[1],[1,2,3]]]", None),
+            ("[[[1,2,3]]]", result("expected [2]")),
+            ("[[[1,2],[1,2]]]", result("expected [3]")),
+        ],
+    ),
+    (
         "items",
         "main(xs) : Seq (Vec Int _) → Seq (Vec Int 2) ← xs\n",
         &[
@@ -661,6 +671,36 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
             ),
             ("[[[1,2],[9]],[0,[0,0]]]", Some(("loopFuel", "shape [1]"))),
             ("[[[1],[9,0]],[0,[0,0]]]", Some(("loopFuel", "shape [1]"))),
+        ],
+    ),
+    (
+        // Stop holds an array of another length, stored like the state. It has
+        // nothing to compare with, but a Continue has.
+        "stop-other-extent",
+        "step(xs, s) : Seq (Vec Int _) × (Int, Vec Int 2) → Transition (Int, Vec Int _) (Int, Vec Int 3) ← if s.0 = 2 then Stop((s.0, [1, 2, 3])) else Continue((s.0 + 1, xs[s.0]))\nmain(xs, z) : Seq (Vec Int _) × Vec Int 2 → Result (Int, Vec Int 3) (Int, Vec Int 2) ← loopFuel(s ↦ step(xs, s), 5, (0, z))\n",
+        &[
+            ("[[[1,2],[9,0]],[0,0]]", None),
+            ("[[[1,2],[9]],[0,0]]", Some(("loopFuel", "shape [1]"))),
+            ("[[[1,2,3],[9,0]],[0,0]]", Some(("loopFuel", "shape [3]"))),
+        ],
+    ),
+    (
+        // Continue proves its length and Stop does not.
+        "stop-loose",
+        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← foldWhile((s, x) ↦ if sum(x) = 9 then Stop(x) else Continue([s[1], sum(x)]), z, xs)\n",
+        &[
+            ("[[[1,2,3],[9,0],[1]],[0,0]]", None),
+            ("[[[1,2,3],[9],[1,2]],[0,0]]", Some(("foldWhile", "shape [1]"))),
+            ("[[[],[1]],[0,0]]", None),
+        ],
+    ),
+    (
+        // The other way round.
+        "continue-loose",
+        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← foldWhile((s, x) ↦ if sum(x) = 9 then Stop([s[1], 7]) else Continue(x), z, xs)\n",
+        &[
+            ("[[[1,2],[9,0,0],[1]],[0,0]]", None),
+            ("[[[1],[9]],[0,0]]", Some(("foldWhile", "shape [1]"))),
         ],
     ),
     (

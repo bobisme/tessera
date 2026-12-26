@@ -36,7 +36,7 @@ fn refuse(packaged: &Packaged, backend: &str, source: &str, flags: &[&str]) -> S
 
 /// Programs that Rust builds too, each with its line and reason.
 const RUST: &[(&str, &[&str], &str, &str)] = &[(
-    "\nmain(n) : Int → Transition Int Int ← if n > 0 then Continue(n) else Stop(n)\n",
+    "\nmain(t) : Transition Int Int → Int ← 1\n",
     &[],
     "2",
     "the type Transition Int as input or result of main",

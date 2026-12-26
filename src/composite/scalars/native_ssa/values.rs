@@ -23,7 +23,7 @@ pub(super) enum Operation<'a> {
     /// An aggregate operation after checking the listed run-time extents. The
     /// list is empty if the checks of the step compare them.
     Checked(Vec<Extent>),
-    /// Copy no value: stop flag, then the state.
+    /// `Continue` or `Stop` around a value, which is not copied.
     Transition(bool),
     /// A literal of pairs of Int, or of Bool, as interleaved words.
     Literal {

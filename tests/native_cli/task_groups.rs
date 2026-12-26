@@ -241,11 +241,9 @@ pub(super) fn crowded(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     let app = Entry::new(root, "native-groups", "crowded", &build);
     let input = json!(["é", 256, (0..300).collect::<Vec<_>>()]).to_string();
     success(&app.run(&input));
-    // In about 128 KB of every MiB the program aborts, because nothing is left
-    // to report with (bn-85nop). Its size decides where, so try a whole MiB: at
-    // most one of these limits is there.
-    let mut aborted = 0;
-    for limit in (0..4).map(|part| 100_000 + 256 * part) {
+    // What is left after the last stack decides what else can be refused, so try
+    // a whole MiB. In 128 KB of it, cancelling the tasks needs the reserve.
+    for limit in (100_000..101_024).step_by(64) {
         let mut command = Command::new(tool("sh").unwrap());
         command
             .arg("-c")
@@ -257,10 +255,6 @@ pub(super) fn crowded(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
         checked_heap(&mut command);
         let output = call(&mut command, Path::new(""), &input);
         assert!(output.stdout.is_empty());
-        if output.stderr.starts_with(b"memory allocation of ") {
-            aborted += 1;
-            continue;
-        }
         let refused = failure(&output);
         assert_eq!(refused["class"], "resource_limit", "{refused}");
         assert_eq!(refused["operation"], "mapConcurrent");
@@ -268,7 +262,38 @@ pub(super) fn crowded(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
         let why = "no memory for the stack of another task [task root/";
         assert!(message.starts_with(why), "{message}");
     }
-    assert!(aborted <= 1, "{aborted} limits");
+}
+
+/// The bracket around a group whose tasks do not fit releases at every limit,
+/// also if the release needs more than the reserve: the stacks go back first.
+pub(super) fn crowded_releases(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
+    const PROGRAM: &str = r#"use std.task as task
+use std.io (printOrFail as print)
+use std.seq as seq
+waiting(i) : Int → Int ←
+  _ ← task.yield()
+  _ ← task.yield()
+  i
+many(n) : Int → Int ← sum(task.mapConcurrent(256, waiting, seq.range(0, n), []))
+main(n) : Int → Int ←
+  task.bracket(n, many, (n, o) ↦ print(f"released {length(map(x ↦ x * 2, seq.range(0, 200000)))}"))
+"#;
+    let (source, app) = (root.join("releases.tes"), root.join("releases"));
+    fs::write(&source, PROGRAM).unwrap();
+    success(&build(&source, &app).output().unwrap());
+    for limit in (100_000..101_024).step_by(64) {
+        let mut command = Command::new(tool("sh").unwrap());
+        command
+            .arg("-c")
+            .arg(format!(
+                "ulimit -c 0; ulimit -v {limit}; exec \"$0\" --stdout --json -"
+            ))
+            .arg(&app);
+        let output = call(&mut command, Path::new(""), "300");
+        assert_eq!(text(&output), "released 200000\n", "{limit} KB: {output:?}");
+        let refused = failure(&output);
+        assert_eq!(refused["class"], "resource_limit", "{limit} KB: {refused}");
+    }
 }
 
 /// A group with a deadline whose results do not fit in memory leaves nothing

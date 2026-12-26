@@ -109,6 +109,8 @@ pub(super) fn add_sites<E>(
 pub(super) struct Check {
     /// The slot whose lanes are compared, unless they are the entry's result.
     pub(super) slot: Option<usize>,
+    /// Compares what a loop's step returns in `Stop`, not in `Continue`.
+    pub(super) stop: bool,
     pub(super) parts: Vec<Part>,
     pub(super) mismatch: SiteId,
     /// Reports a row that its own collection does not have.
@@ -126,6 +128,8 @@ pub(super) struct Demand<'a> {
     pub(super) expected: Cow<'a, Kind>,
     /// The record field that a failure names.
     pub(super) field: Option<&'a str>,
+    /// Whether this is what a loop's step returns in `Stop`.
+    pub(super) stop: bool,
 }
 
 impl Demand<'_> {
@@ -151,12 +155,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
         actual: &plan.slots[slot],
         expected,
         field: None,
-    };
-    let next = |slot: usize| match &plan.slots[slot] {
-        // Both are the same here, or one is missing.
-        Kind::Transition(state, stop) if **state == Kind::Bottom => stop,
-        Kind::Transition(state, _) => state,
-        state => state,
+        stop: false,
     };
     match &step.op {
         ScalarOp::Ascribe(..) | ScalarOp::ToSeq => vec![demand(step.src, Cow::Borrowed(result))],
@@ -192,16 +191,29 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
             }
             _ => vec![],
         },
-        ScalarOp::Repeat(repeat) => repeat
-            .seed
-            .map(|seed| Demand {
+        ScalarOp::Repeat(repeat) => {
+            let Some(state) = repeat.seed.map(|seed| &plan.slots[seed]) else {
+                return vec![];
+            };
+            let returned = |actual, stop| Demand {
                 slot: repeat.body.result,
-                actual: next(repeat.body.result),
-                expected: Cow::Borrowed(&plan.slots[seed]),
+                actual,
+                expected: Cow::Borrowed(state),
                 field: None,
-            })
-            .into_iter()
-            .collect(),
+                stop,
+            };
+            match &plan.slots[repeat.body.result] {
+                Kind::Transition(next, last) if repeat.kind.takes_transition() => {
+                    let mut found = vec![returned(next, false)];
+                    // A Stop of another type has nothing to compare with.
+                    if state.accepts(last) {
+                        found.push(returned(last, true));
+                    }
+                    found
+                }
+                next => vec![returned(next, false)],
+            }
+        }
         ScalarOp::TryFold { seed, body, .. } => vec![Demand {
             slot: body.result,
             // The type of the step holds the type of the seed, so it proves
@@ -212,6 +224,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
             },
             expected: Cow::Borrowed(&plan.slots[*seed]),
             field: None,
+            stop: false,
         }],
         ScalarOp::Stream(StreamOp::Unfold(region)) => {
             let next = &plan.slots[region.body.result];
@@ -227,6 +240,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
                 actual,
                 expected: Cow::Borrowed(&plan.slots[region.argument]),
                 field: None,
+                stop: false,
             }]
         }
         // The interpreter compares no declared extent in these. An array call
@@ -317,10 +331,9 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
             (Sum::None | Sum::Discard, ..) => true,
             _ => false,
         },
-        ScalarOp::Transition { .. } => match result {
+        ScalarOp::Transition { stop: stops } => match result {
             Kind::Transition(state, stop) => {
-                let value = if **state == Kind::Bottom { stop } else { state };
-                proves(value, slot(step.src))
+                proves(if *stops { stop } else { state }, slot(step.src))
             }
             _ => false,
         },
@@ -479,8 +492,8 @@ impl Walk<'_> {
             self.proved += declared(expected, &Names::new());
             return Ok(());
         }
-        let inside = |shape: &Shape, case: SumCase| {
-            let (tag, payload, range) = shape.alternative(&Case::Sum(case));
+        let inside = |shape: &Shape, case: Case| {
+            let (tag, payload, range) = shape.alternative(&case);
             let mut when = when.to_vec();
             when.push((lane, tag));
             (payload.clone(), lane + range.start, when)
@@ -538,13 +551,23 @@ impl Walk<'_> {
                 Ok(())
             }
             (Kind::Option(expected), Kind::Option(actual)) => {
-                let (shape, lane, when) = inside(shape, SumCase::Some);
+                let (shape, lane, when) = inside(shape, Case::Sum(SumCase::Some));
                 self.value(expected, actual, &shape, lane, &when, None, parts)
             }
             (Kind::Result(ok, error), Kind::Result(known_ok, known_error)) => {
                 for (expected, actual, case) in [
                     (ok, known_ok, SumCase::Ok),
                     (error, known_error, SumCase::Err),
+                ] {
+                    let (shape, lane, when) = inside(shape, Case::Sum(case));
+                    self.value(expected, actual, &shape, lane, &when, None, parts)?;
+                }
+                Ok(())
+            }
+            (Kind::Transition(state, stop), Kind::Transition(known_state, known_stop)) => {
+                for (expected, actual, case) in [
+                    (state, known_state, Case::Continue),
+                    (stop, known_stop, Case::Stop),
                 ] {
                     let (shape, lane, when) = inside(shape, case);
                     self.value(expected, actual, &shape, lane, &when, None, parts)?;
@@ -640,7 +663,8 @@ pub(super) fn proves(expected: &Kind, actual: &Kind) -> bool {
         (Kind::Seq(a), Kind::Seq(b))
         | (Kind::Map(_, a), Kind::Map(_, b))
         | (Kind::Option(a), Kind::Option(b)) => proves(a, b),
-        (Kind::Result(a, b), Kind::Result(c, d)) => proves(a, c) && proves(b, d),
+        (Kind::Result(a, b), Kind::Result(c, d))
+        | (Kind::Transition(a, b), Kind::Transition(c, d)) => proves(a, c) && proves(b, d),
         (Kind::Tuple(a), Kind::Tuple(b)) => {
             a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| proves(a, b))
         }

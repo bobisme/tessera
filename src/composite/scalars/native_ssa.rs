@@ -1271,6 +1271,7 @@ impl Plan {
                 })?;
                 checks.push(extents::Check {
                     slot: None,
+                    stop: false,
                     parts,
                     mismatch: site(
                         crate::FailureClass::Postcondition,
@@ -1424,6 +1425,7 @@ impl Plan {
             .zip(mismatches)
             .map(|((demand, parts), mismatch)| extents::Check {
                 slot: Some(demand.slot),
+                stop: demand.stop,
                 parts,
                 mismatch,
                 invalid,

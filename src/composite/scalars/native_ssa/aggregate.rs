@@ -57,6 +57,9 @@ pub(super) fn owned_parameters(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Case {
     Sum(SumCase),
+    /// What the step of a loop returns.
+    Continue,
+    Stop,
     Named(Nominal, String),
 }
 
@@ -276,15 +279,15 @@ impl Shape {
             ]),
             Kind::Nominal(id) | Kind::Applied(id, _) => nominal(std::slice::from_ref(id))?,
             Kind::ErrorSet(ids) => nominal(ids)?,
-            Kind::Transition(state, stop) if values => {
-                let state = match (&**state, &**stop) {
-                    (Kind::Bottom, stop) => stop,
-                    (state, Kind::Bottom) => state,
-                    (state, stop) if state == stop => state,
-                    _ => return Err("a loop whose Stop has another type than its state"),
-                };
-                Self::Product(vec![Self::Leaf(Type::BOOL), child(state)?])
+            // A flag for `Stop`, then the value.
+            Kind::Transition(state, stop) if values && layouts.is_some_and(|l| l.shared) => {
+                let either = if **state == Kind::Bottom { stop } else { state };
+                Self::Product(vec![Self::Leaf(Type::BOOL), child(either)?])
             }
+            Kind::Transition(state, stop) if values => Self::Tagged(vec![
+                (Case::Continue, child(state)?),
+                (Case::Stop, child(stop)?),
+            ]),
             _ => Self::Leaf(scalar_type(kind).ok_or("unsupported native aggregate leaf")?),
         })
     }
@@ -394,6 +397,16 @@ impl Shape {
         let start = fields[..index].iter().map(Self::width).sum::<usize>();
         let field = &fields[index];
         (field, start..start + field.width())
+    }
+
+    /// What a Transition holds in `Stop` or in `Continue`, in either form.
+    pub(super) fn transition(&self, stop: bool) -> (&Self, Range<usize>) {
+        if let Self::Product(_) = self {
+            return self.field(1);
+        }
+        let case = if stop { Case::Stop } else { Case::Continue };
+        let (_, payload, range) = self.alternative(&case);
+        (payload, range)
     }
 
     pub(super) fn alternative(&self, key: &Case) -> (usize, &Self, Range<usize>) {
