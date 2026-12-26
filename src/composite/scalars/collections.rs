@@ -157,7 +157,12 @@ pub(super) fn literal_kind(
         let element = rest.iter().try_fold(slots[first].clone(), |kind, &id| {
             common_element(&kind, &slots[id])
         })?;
-        return Ok(Kind::seq(element));
+        // Rows of an array have one length, which one of them can tell. Items of
+        // a sequence need not, so it has to be the length of each (bn-207x4).
+        let proved = elements
+            .iter()
+            .fold(element, |kind, &id| kind.proved_by(&slots[id]));
+        return Ok(Kind::seq(proved));
     }
     if let Some(Kind::Seq(el)) = hint {
         for &id in elements {

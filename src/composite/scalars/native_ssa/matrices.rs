@@ -167,18 +167,47 @@ fn limit_message() -> String {
     array_view::ViewError::ElementLimit(0).to_string()
 }
 
-/// Why a step that reads a matrix has no lowering yet.
-pub(super) fn refusal(plan: &Plan, step: &Step) -> Option<&'static str> {
-    let is = |slot: usize| is_matrix(&plan.slots[slot]);
-    match &step.op {
-        ScalarOp::Text(TextOp::Reduce(_), _) if is(step.src) => {
-            Some("native builds cannot add or multiply the items of a matrix yet (bn-1xv0o)")
+/// Why a step that reads a matrix has no lowering yet, and the function over
+/// arrays that does the same, if there is one. Such a function is compiled as an
+/// array program. It takes only arrays, and `_` for a length does not make one.
+pub(super) fn refusal(plan: &Plan, step: &Step) -> Option<String> {
+    let array = |slot: usize| {
+        let (cell, shape) = parts(&plan.slots[slot])?;
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+        let names = names.get(..shape.len())?;
+        let ty = match names {
+            [a, b] => format!("Matrix {cell} {a} {b}"),
+            names => format!("Array {cell} [{}]", names.join(", ")),
+        };
+        let numeric = matches!(cell, Kind::Int(None) | Kind::Real | Kind::F32);
+        Some((cell, numeric.then_some(ty)))
+    };
+    let (what, way) = match &step.op {
+        ScalarOp::Text(TextOp::Reduce(op), _) => {
+            let (cell, ty) = array(step.src)?;
+            match op {
+                Binary::Mul => ("multiply the items of a matrix", None),
+                _ => (
+                    "add up the items of a matrix here",
+                    ty.map(|ty| format!("f(m) : {ty} → {cell} ← sum(m)")),
+                ),
+            }
         }
-        &ScalarOp::Elementwise(_, rhs) if is(step.src) || is(rhs) => {
-            Some("native builds have no arithmetic on matrices yet (bn-1xv0o)")
+        &ScalarOp::Elementwise(op, rhs) => {
+            let (cell, ty) = array(step.src).or_else(|| array(rhs))?;
+            // Whole numbers have no division in an array program.
+            let ty = ty.filter(|_| op != Binary::Div || !cell.whole());
+            (
+                "do arithmetic on a matrix here",
+                ty.map(|ty| format!("f(m) : {ty} → {ty} ← m + m")),
+            )
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    let way = way.map_or_else(String::new, |example| {
+        format!("; a function that takes only arrays can, with a name for each length: {example}")
+    });
+    Some(format!("native builds cannot {what} yet{way} (bn-1xv0o)"))
 }
 
 /// Whether this step reads a matrix as a `Seq` whose items are stored as its

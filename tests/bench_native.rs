@@ -352,7 +352,7 @@ fn a_refused_bench_stops_the_run_and_says_what_else_to_do() {
         ),
         (
             matrix,
-            "bench \"matrix\": native builds cannot add or multiply the items of a matrix yet (bn-1xv0o). To leave it out, choose others with --only TITLE. To time it with Rust, which needs rustc: tessera bench x.tes --backend rust\n",
+            "bench \"matrix\": native builds cannot add up the items of a matrix here yet; a function that takes only arrays can, with a name for each length: f(m) : Matrix Int a b → Int ← sum(m) (bn-1xv0o). To leave it out, choose others with --only TITLE. To time it with Rust, which needs rustc: tessera bench x.tes --backend rust\n",
         ),
     ] {
         let source = format!(

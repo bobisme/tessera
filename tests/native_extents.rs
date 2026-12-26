@@ -1052,6 +1052,63 @@ main(k, xs) : Seq (Vec Int 2) × Seq (Vec Int _) → {ty} ← task.scope(run(k, 
     });
 }
 
+/// Items of a list need not have one length, so a length that only some of them
+/// prove is none of its type (bn-207x4). Rows of an array still need one.
+#[test]
+fn a_list_of_unlike_vectors_claims_no_length() {
+    const CASES: &[Case] = &[
+        (
+            "literal-last",
+            "main(v, s) : Vec Int _ × String → Seq (Seq Int) ← fold((t, i) ↦ [..t, v, [i]], [], [7, 8])\n",
+            &[
+                ("[[5,6],\"s\"]", None),
+                ("[[5],\"s\"]", None),
+                ("[[],\"s\"]", None),
+            ],
+        ),
+        (
+            "literal-first",
+            "main(v, s) : Vec Int _ × String → Seq (Seq Int) ← fold((t, i) ↦ [..t, [i], v], [], [7, 8])\n",
+            &[("[[5,6],\"s\"]", None)],
+        ),
+        (
+            "matrices",
+            "main(m, s) : Matrix Int _ _ × String → Seq (Matrix Int _ _) ← fold((t, i) ↦ [..t, m, [[i]]], [], [7])\n",
+            &[("[[[5,6]],\"s\"]", None), ("[[[5],[6]],\"s\"]", None)],
+        ),
+        (
+            // All of them prove this one.
+            "alike",
+            "main(v, s) : Vec Int 2 × String → Seq (Vec Int 2) ← fold((t, i) ↦ [..t, v, [i, i]], [], [7, 8])\n",
+            &[("[[5,6],\"s\"]", None)],
+        ),
+        (
+            // The result says 2, so it is compared there.
+            "declared",
+            "main(v, w, s) : Vec Int _ × Vec Int 2 × String → Seq (Vec Int 2) ← fold((t, i) ↦ [..t, v, w], [], [7, 8])\n",
+            &[
+                ("[[5,6],[1,2],\"s\"]", None),
+                (
+                    "[[5,6,7],[1,2],\"s\"]",
+                    Some(("fold", "shape [3] does not match expected [2]")),
+                ),
+            ],
+        ),
+        (
+            "rows",
+            "main(v, s) : Vec Int _ × String → (Int, String) ← (length([v, [7]]), s)\n",
+            &[
+                ("[[5],\"s\"]", None),
+                (
+                    "[[5,6],\"s\"]",
+                    Some(("literal", "element 2 has shape [1]; expected [2]")),
+                ),
+            ],
+        ),
+    ];
+    verify(CASES);
+}
+
 /// Where values meet, a length that only one of them proves is forgotten, and
 /// compared where a later type fixes it (bn-143g0). Before, the type kept it, so
 /// the interpreter and stock builds passed the wrong length on.

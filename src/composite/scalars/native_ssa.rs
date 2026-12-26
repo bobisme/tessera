@@ -585,7 +585,7 @@ impl Plan {
                     ));
                 }
                 if with_values && let Some(why) = matrices::refusal(self, step) {
-                    return Err(refuse(why));
+                    return Err(refuse(&why));
                 }
                 // Outside the value profile, a nested value must be flattened.
                 let nested = with_sequence

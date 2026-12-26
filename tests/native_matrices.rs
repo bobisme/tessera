@@ -1370,13 +1370,26 @@ fn the_rest_is_refused() {
             "add",
             "main(m, s) : Matrix Int 1 2 × String → (Matrix Int 1 2, String) ← (m + m, s)\n",
             "add",
-            "no arithmetic on matrices yet (bn-1xv0o)",
+            "cannot do arithmetic on a matrix here yet; a function that takes only arrays can, with a name for each length: f(m) : Matrix Int a b → Matrix Int a b ← m + m (bn-1xv0o)",
         ),
         (
             "sum",
             "main(m, s) : Matrix Int _ _ × String → (Int, String) ← (sum(m), s)\n",
             "sum",
-            "cannot add or multiply the items of a matrix yet (bn-1xv0o)",
+            "cannot add up the items of a matrix here yet; a function that takes only arrays can, with a name for each length: f(m) : Matrix Int a b → Int ← sum(m) (bn-1xv0o)",
+        ),
+        (
+            // No function helps with these two.
+            "product",
+            "main(m, s) : Matrix Int _ _ × String → (Int, String) ← (product(m), s)\n",
+            "product",
+            "cannot multiply the items of a matrix yet (bn-1xv0o)",
+        ),
+        (
+            "halves",
+            "main(m, s) : Matrix Int _ _ × String → (Matrix F64 _ _, String) ← (m ÷ 2, s)\n",
+            "divide",
+            "cannot do arithmetic on a matrix here yet (bn-1xv0o)",
         ),
         (
             "bytes",

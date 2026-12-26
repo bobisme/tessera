@@ -1534,7 +1534,17 @@ printf '["one two"]\n' | target/text-array
 
 Native builds can call such a helper, which takes and returns only numeric
 arrays, unless it uses `map` or `reshape`. For those, build with
-`--backend rust` (`bn-1xv0o`).
+`--backend rust` (`bn-1xv0o`). They have no `sum`, `+` or `×` of a matrix directly
+beside text or records yet, so write a helper for that too, with a name for each
+length:
+
+```text
+total(m) : Matrix F64 a b → F64 ← sum(m)
+main(m, name) : Matrix F64 _ _ × String → String ← f"{name}: {total(m)}"
+```
+
+With `Matrix F64 _ _` in the signature of `total`, it is an ordinary function and
+is refused.
 
 ### Build a pure application for the CPU
 
