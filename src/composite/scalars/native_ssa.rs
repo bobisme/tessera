@@ -18,6 +18,7 @@ use crate::{ExecutionFailure, SourceSpan};
 mod aggregate;
 mod aggregate_calls;
 mod aggregate_publish;
+mod array_calls;
 mod byte_values;
 mod codecs;
 mod comparisons;
@@ -104,12 +105,6 @@ enum Operation<'a> {
         parts: &'a [Block],
         continue_on: bool,
     },
-    Call {
-        callee: FunctionId,
-        args: &'a [usize],
-        result: Type,
-        can_fail: bool,
-    },
     Aggregate,
     Text(text::Operation<'a>),
     Effect(effects::Action),
@@ -124,6 +119,7 @@ enum Operation<'a> {
     Value(values::Operation<'a>),
     Literal(&'a str),
     BytesLiteral(&'a [u8]),
+    ArrayCall(array_calls::Call<'a>),
 }
 
 #[derive(Clone, Copy)]
@@ -181,28 +177,6 @@ enum Profile<'host, 'plan> {
     Snapshots,
 }
 
-/// A specialization request for an existing ranked helper. The adapter must
-/// bind the ranked plan with these shapes, declare and define a private SSA
-/// function, and register its storage contract. Inputs are admitted fixed-shape
-/// buffers, in argument order, with one ABI value per argument. Any result uses
-/// one ABI value as well. Callee failure sites must use the callee's authored
-/// declaration and this invocation's mapped call context.
-pub(in crate::composite) struct RetainedArrayCall<'a> {
-    pub(in crate::composite) callee: &'a ArrayCall,
-    pub(in crate::composite) args: &'a [&'a Kind],
-    pub(in crate::composite) result: &'a Kind,
-    pub(in crate::composite) origin: &'a Origin,
-    pub(in crate::composite) invocation: Option<&'a SourceSpan>,
-    pub(in crate::composite) caller: Option<&'a SourceSpan>,
-}
-
-pub(in crate::composite) type ArrayLowering<'a> = dyn FnMut(
-        RetainedArrayCall<'_>,
-        &mut Module,
-        &mut Contracts,
-    ) -> Result<FunctionId, ExecutionFailure>
-    + 'a;
-
 impl Plan {
     #[allow(dead_code)] // Used by the precompiled launcher metadata path.
     pub(in crate::composite) fn launcher_admission(
@@ -221,16 +195,8 @@ impl Plan {
         &self,
         linked: Option<&Linked>,
     ) -> Result<(Module, FunctionId), ExecutionFailure> {
-        let (module, entry, _) = self.lower_native_ssa_with_arrays(linked, None)?;
+        let (module, entry, _) = self.lower_native(linked, Profile::Primitive, None)?;
         Ok((module, entry))
-    }
-
-    pub(in crate::composite) fn lower_native_ssa_with_arrays(
-        &self,
-        linked: Option<&Linked>,
-        array_lowering: Option<&mut ArrayLowering<'_>>,
-    ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, array_lowering, Profile::Primitive, None)
     }
 
     pub(in crate::composite) fn lower_native_aggregates(
@@ -238,7 +204,7 @@ impl Plan {
         linked: &Linked,
         owned_cases: Option<&[(usize, usize)]>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(Some(linked), None, Profile::Aggregates, owned_cases)
+        self.lower_native(Some(linked), Profile::Aggregates, owned_cases)
     }
 
     /// Already-admitted immutable UTF-8 arguments. The caller links only
@@ -247,35 +213,35 @@ impl Plan {
         &self,
         linked: Option<&Linked>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, None, Profile::Text, None)
+        self.lower_native(linked, Profile::Text, None)
     }
 
     pub(in crate::composite) fn lower_native_sequence(
         &self,
         linked: &Linked,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(Some(linked), None, Profile::Sequence, None)
+        self.lower_native(Some(linked), Profile::Sequence, None)
     }
 
     pub(in crate::composite) fn lower_native_tables(
         &self,
         linked: &Linked,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(Some(linked), None, Profile::Tables, None)
+        self.lower_native(Some(linked), Profile::Tables, None)
     }
 
     pub(in crate::composite) fn lower_native_values(
         &self,
         linked: &Linked,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(Some(linked), None, Profile::Values(None), None)
+        self.lower_native(Some(linked), Profile::Values(None), None)
     }
 
     pub(in crate::composite) fn lower_native_snapshots(
         &self,
         linked: &Linked,
     ) -> Result<(Module, FunctionId), ExecutionFailure> {
-        let (module, entry, _) = self.lower_native(Some(linked), None, Profile::Snapshots, None)?;
+        let (module, entry, _) = self.lower_native(Some(linked), Profile::Snapshots, None)?;
         Ok((module, entry))
     }
 
@@ -289,7 +255,6 @@ impl Plan {
     fn lower_native(
         &self,
         linked: Option<&Linked>,
-        mut array_lowering: Option<&mut ArrayLowering<'_>>,
         profile: Profile<'_, '_>,
         owned_cases: Option<&[(usize, usize)]>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
@@ -307,7 +272,6 @@ impl Plan {
             _ => None,
         };
         let aggregates = matches!(profile, Profile::Aggregates) || with_sequence;
-        let with_arrays = array_lowering.is_some();
         let scalar_or_text = |kind: &Kind| {
             plain_type(kind).or_else(|| {
                 if with_text && *kind == Kind::String {
@@ -384,7 +348,6 @@ impl Plan {
                     });
                 }
                 scalar_or_text(kind)
-                    .or_else(|| with_arrays.then(|| dense_type(kind)).flatten())
                     .map(Shape::Leaf)
                     .ok_or_else(|| {
                         signature_error(format!("native SSA does not support input type {kind}"))
@@ -571,6 +534,12 @@ impl Plan {
             linked,
             table: std::cell::OnceCell::new(),
         };
+        let mut helpers = if with_values {
+            let inside = |index| clauses.iter().any(|(steps, _)| steps.contains(&index));
+            array_calls::Helpers::compile(self, inside, &mut module, &mut contracts)
+        } else {
+            array_calls::Helpers::default()
+        };
         // Prepare every typed step, even in lazy regions unreachable at run time.
         let steps = self
             .steps
@@ -633,7 +602,6 @@ impl Plan {
                 } else {
                     scalar_type(&self.slots[index + 1])
                         .or_else(|| scalar_or_text(&self.slots[index + 1]))
-                        .or_else(|| dense_type(&self.slots[index + 1]))
                         .map_or(Shape::Empty, Shape::Leaf)
                 };
                 // A literal of parts is stored as their concatenation instead.
@@ -809,59 +777,22 @@ impl Plan {
                     }
                     Operation::Text(op)
                 } else if let ScalarOp::ArrayCall(callee, args) = &step.op {
-                    let lower = array_lowering.as_deref_mut().ok_or_else(|| {
-                        refuse("native builds cannot call a helper that takes and returns only numeric arrays yet (bn-1xv0o); simple arithmetic on vectors builds if you write it in place of the call")
-                    })?;
-                    let args_kinds: Vec<_> = args.iter().map(|&id| &self.slots[id]).collect();
-                    let params = args_kinds
-                        .iter()
-                        .map(|kind| dense_type(kind))
-                        .collect::<Option<Vec<_>>>()
-                        .ok_or_else(|| {
-                            refuse("retained helper inputs need fixed-shape dense values")
-                        })?;
-                    let result = &self.slots[index + 1];
-                    let ty = plain_type(result)
-                        .or_else(|| dense_type(result))
-                        .ok_or_else(|| {
-                            refuse("retained helper needs one scalar or fixed-shape dense result")
-                        })?;
-                    let id = lower(
-                        RetainedArrayCall {
-                            callee,
-                            args: &args_kinds,
-                            result,
-                            origin: &origin,
-                            invocation: step.origin.as_ref(),
-                            caller: step.call.as_ref(),
-                        },
-                        &mut module,
-                        &mut contracts,
-                    )?;
-                    let function = module
-                        .functions
-                        .get(id.0)
-                        .filter(|function| {
-                            function.body.is_some()
-                                && function.signature.params == params
-                                && function.signature.results == [ty]
-                        })
-                        .ok_or_else(|| {
-                            refuse("ranked helper adapter returned an incompatible SSA function")
-                        })?;
-                    if !contracts.get(&id).is_some_and(|contract| {
-                        contract.params.iter().all(|mode| *mode == Param::Read)
-                    }) {
-                        return Err(refuse("ranked helper arguments must be read-only loans"));
+                    let cell = self.slots[args[0]].cell();
+                    if !array_calls::admits(&self.slots[args[0]]) {
+                        return Err(refuse(&format!(
+                            "native builds cannot call a helper that takes arrays of {cell} yet (bn-1xv0o)"
+                        )));
                     }
-                    effects.extend(&function.signature.effects);
-                    can_fail |= function.signature.can_fail;
-                    Operation::Call {
-                        callee: id,
-                        args,
-                        result: ty,
-                        can_fail: function.signature.can_fail,
+                    if !with_values {
+                        return Err(refuse("this kind of native build has no calls of array helpers"));
                     }
+                    let known = helpers.get(callee).filter(|_| enclosing.is_empty());
+                    let helper = match known {
+                        Some(helper) => helper?,
+                        None => helpers.body(callee, &mut module, &mut contracts)?,
+                    };
+                    let call = array_calls::Call::new(&helper, linked, step, args, &mut module)?;
+                    Operation::ArrayCall(call)
                 } else {
                     self.native_step(index, step, with_text, aggregates, with_rows)
                         .map_err(refuse)?
@@ -961,7 +892,7 @@ impl Plan {
                 .map_err(|failure| remap(linked, failure))?;
         }
         // Keep instrumented bodies expanded for snapshots and source-step metering.
-        let calls = if !uses_text && !with_arrays && !with_sequence && !snapshots && host.is_none()
+        let calls = if !uses_text && !with_sequence && !snapshots && host.is_none()
         {
             aggregate_calls::outline(
                 self,
@@ -1217,6 +1148,7 @@ impl Plan {
         }
         written.1.append(&mut shared.checked);
         scope_ends.append(&mut shared.scope_ends);
+        scope_ends.append(&mut helpers.ends);
         shared.prune(&mut module, &mut contracts, &mut scope_ends);
         let body = module.functions[entry.0].body.as_ref();
         // Nothing above may have skipped a comparison that a step or the entry
@@ -1239,7 +1171,7 @@ impl Plan {
         if let Some(refusal) = bodies.find_map(|body| cleanup::too_large(body.blocks.len())) {
             return Err(signature_error(refusal));
         }
-        if with_arrays || aggregates || with_text || !calls.is_empty() {
+        if aggregates || with_text || !calls.is_empty() {
             contracts.insert(
                 entry,
                 Contract {
@@ -1787,20 +1719,6 @@ fn scalar_type(kind: &Kind) -> Option<Type> {
     }
 }
 
-fn dense_type(kind: &Kind) -> Option<Type> {
-    let Kind::Dense(cell, shape) = kind else {
-        return None;
-    };
-    if shape.is_empty() || shape.len() > 8 {
-        return None;
-    }
-    let extents = shape.iter().copied().collect::<Option<Vec<_>>>()?;
-    crate::array_view::element_count(&extents).ok()?;
-    match plain_type(cell)? {
-        Type::Scalar(element) => Some(Type::Buffer(element)),
-        Type::Buffer(_) => None,
-    }
-}
 
 /// A checked failure inside a predicate names each enclosing clause. Host
 /// aborts and exhausted resources keep their own class.

@@ -800,10 +800,14 @@ pub(crate) enum Dynamic {
     Lengths,
     /// A lane for each hole in the site's message.
     Holes,
+    /// One lane: how many elements an array would have.
+    Elements,
 }
 
 /// Ends the message of a site whose lane is the index of an item.
 pub(super) const AT_INDEX: &str = " at logical index";
+/// Ends the message of a site whose lane is a refused number of elements.
+pub(in crate::composite) const ELEMENTS: &str = "array exceeds element limit";
 /// The message of a site whose lanes are two lengths.
 pub(super) const LENGTHS: &str = "elementwise arithmetic needs equal lengths";
 
@@ -819,6 +823,12 @@ impl Dynamic {
         if let Some(message) = &site.message {
             return match message.as_str() {
                 LENGTHS => Some(Self::Lengths),
+                // Of an array helper. What scalars make reports no count.
+                message
+                    if site.class == FailureClass::ResourceLimit && message.ends_with(ELEMENTS) =>
+                {
+                    Some(Self::Elements)
+                }
                 message if message.ends_with(SHAPE) => Some(Self::Shape),
                 message => message.ends_with(AT_INDEX).then_some(Self::Item),
             };
@@ -875,6 +885,7 @@ pub(in crate::composite) fn failure(
             let message = module.failure_sites.get(site.0)?.message.as_deref()?;
             crate::native_ssa::launcher::flat::fill(message, lanes)?
         }
+        (Some(Dynamic::Elements), &[_]) => module.failure_sites.get(site.0)?.message.clone()?,
         (Some(Dynamic::SortBy), &[keys, items]) => {
             value_ops::sort_length_message(keys as usize, items as usize)
         }

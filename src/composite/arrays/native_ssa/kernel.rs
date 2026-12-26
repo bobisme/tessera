@@ -432,12 +432,21 @@ impl LoopBuilder<'_, '_> {
         Ok(())
     }
 
+    /// Guards that let the storage verifier admit an access at `index`.
+    fn inside(&mut self, buffer: ValueId, index: ValueId, lane: ValueId) -> Result<(), Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let zero = self.int(0)?;
+        let negative = self.one(Op::Compare(Compare::Lt, index, zero))?;
+        self.guard(negative, bounds, Some(lane))?;
+        let len = self.one(Op::Len(buffer))?;
+        let outside = self.one(Op::Compare(Compare::Ge, index, len))?;
+        self.guard(outside, bounds, Some(lane))
+    }
+
     fn load(&mut self, buffer: ValueId, index: ValueId, lane: ValueId) -> Result<ValueId, Error> {
-        let results = self
-            .b
-            .emit(self.current, Op::Load(buffer, index), self.metadata.clone())?;
-        self.guard(results[1], self.sites.bounds.unwrap(), Some(lane))?;
-        Ok(results[0])
+        self.inside(buffer, index, lane)?;
+        // The guards already cover the load's own failure flag.
+        self.one(Op::Load(buffer, index))
     }
 
     fn store(
@@ -447,8 +456,8 @@ impl LoopBuilder<'_, '_> {
         value: ValueId,
         lane: ValueId,
     ) -> Result<(), Error> {
-        let bad = self.one(Op::Store(buffer, index, value))?;
-        self.guard(bad, self.sites.bounds.unwrap(), Some(lane))
+        self.inside(buffer, index, lane)?;
+        self.one(Op::Store(buffer, index, value)).map(drop)
     }
 
     fn exact_len(&mut self, buffer: ValueId, expected: ValueId) -> Result<(), Error> {

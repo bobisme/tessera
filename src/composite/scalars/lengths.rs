@@ -228,6 +228,15 @@ impl Walk<'_> {
             ScalarOp::MapItem | ScalarOp::LoopInput { item: true } if is_array(step.src) => {
                 self.from(step.src, row, result)
             }
+            // The names in the signature of the helper say which are equal.
+            ScalarOp::ArrayCall(call, args) => places(self.kind(result))
+                .into_iter()
+                .filter_map(|(path, axis)| {
+                    let (argument, from) = call.length_of(&path, axis)?;
+                    let kept = witness(&self.slots, args[argument], &(vec![], from));
+                    Some(((path, axis), kept))
+                })
+                .collect(),
             ScalarOp::Elementwise(_, rhs) => self.broadcast([step.src, *rhs], result),
             ScalarOp::Select { .. } | ScalarOp::Match(_) => {
                 self.join(&context::branch_results(&step.op), result)

@@ -1,9 +1,6 @@
 //! The opt-in boundary from existing typed plans to verified native SSA.
 use super::Program;
-use super::arrays::native_ssa::{
-    NativeArray,
-    retained::{RankedAdapter, RankedFailures},
-};
+use super::arrays::native_ssa::NativeArray;
 use crate::modules::Linked;
 use crate::native_ssa::launcher::explain::FusionBarrier;
 use crate::native_ssa::{
@@ -69,39 +66,6 @@ impl Linked {
     ) -> Result<T, ExecutionFailure> {
         self.native_ssa_program()?
             .with_native_ssa(Some(self), consume)
-    }
-
-    /// Consume a verified mixed scalar/ranked module. The caller admits
-    /// canonical dense ABI inputs and decodes returned site and lane words.
-    #[allow(dead_code)]
-    pub(crate) fn with_native_ranked_calls<T>(
-        &self,
-        consume: impl FnOnce(StorageVerified<'_>, FunctionId, &RankedFailures) -> T,
-    ) -> Result<T, ExecutionFailure> {
-        let program = self.native_ssa_program()?;
-        let plan = program.scalars.as_ref().ok_or_else(|| {
-            unsupported(
-                "entry",
-                "retained ranked calls require a typed scalar caller",
-            )
-        })?;
-        let mut adapter = RankedAdapter::new(self);
-        let (module, entry, contracts) = plan.lower_native_ssa_with_arrays(
-            Some(self),
-            Some(&mut |call, module, contracts| adapter.lower(call, module, contracts)),
-        )?;
-        let verified = module
-            .verify()
-            .map_err(invalid_ssa)?
-            .verify_storage(&contracts)
-            .map_err(|error| {
-                ExecutionFailure::new(
-                    FailureClass::Diagnostic,
-                    "native SSA storage",
-                    error.to_string(),
-                )
-            })?;
-        Ok(consume(verified, entry, adapter.failures()))
     }
 
     /// Private aggregate entry: the caller supplies already-admitted tags

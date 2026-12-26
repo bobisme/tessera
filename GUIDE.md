@@ -1527,13 +1527,14 @@ pipeline using `words`, `length`, dense literals or `stack`, and ranked calls.
 For an all-`String` entry, both executors read a JSON array of strings from stdin:
 
 ```sh
-tessera build tests/fixtures/application/text-array.tes -o target/text-array --backend rust
+tessera build tests/fixtures/application/text-array.tes -o target/text-array
 printf '["one two"]\n' | target/text-array
 # ⟨result: ([9, 1], 10)⟩
 ```
 
-This example names the Rust backend because native builds cannot yet call a
-helper that takes and returns only numeric arrays (`bn-1xv0o`).
+Native builds can call a helper that takes and returns only arrays of `Int`,
+as here. For arrays of `F64` or `F32`, or if the helper uses `map` or `reshape`,
+build with `--backend rust` (`bn-1xv0o`).
 
 ### Build a pure application for the CPU
 

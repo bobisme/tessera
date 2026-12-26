@@ -78,6 +78,8 @@ pub const BYTE_ROWS_FEATURE: &str = "bytes-rows";
 /// Arrays of rank two to eight on either side of an entry, and
 /// [`Detail::Holes`], whose record is longer than that of an earlier launcher.
 pub const SHAPE_FEATURE: &str = "flat-shapes";
+/// [`Detail::Elements`].
+pub const ELEMENTS_FEATURE: &str = "element-counts";
 /// The most integers that a failure can report.
 pub const FAILURE_LANES: usize = 16;
 /// What an entry may write when it fails: the site, the number of lanes and
@@ -934,6 +936,9 @@ pub enum Detail {
     Lengths = 8,
     /// A lane for each [`HOLE`] in the message, in order.
     Holes = 9,
+    /// One lane: how many elements an array would have. The message is complete,
+    /// and only the JSON form reports the number.
+    Elements = 10,
 }
 
 impl Detail {
@@ -949,6 +954,7 @@ impl Detail {
             Self::Item,
             Self::Lengths,
             Self::Holes,
+            Self::Elements,
         ]
         .into_iter()
         .find(|detail| *detail as u8 == tag)
@@ -969,6 +975,7 @@ impl Detail {
                 Some(format!("filter mask has length {mask}; expected {items}"))
             }
             (Self::Item, &[index]) => Some(index.to_string()),
+            (Self::Elements, &[_]) => Some(String::new()),
             (Self::Lengths, &[left, right]) => Some(format!("{left} and {right}")),
             (Self::SortBy, &[keys, items]) => {
                 Some(format!("sortBy has {keys} keys for {items} items"))
@@ -1182,6 +1189,12 @@ impl<'a> Metadata<'a> {
         let mut sites = Cursor(self.sites);
         (self.params.iter().chain(self.result.values())).any(|value| value.any(Value::is_matrix))
             || std::iter::from_fn(|| read_site(&mut sites)).any(|site| site.detail == Detail::Holes)
+    }
+
+    /// Whether a launcher without [`ELEMENTS_FEATURE`] would reject it.
+    pub fn needs_elements(&self) -> bool {
+        let mut sites = Cursor(self.sites);
+        std::iter::from_fn(|| read_site(&mut sites)).any(|site| site.detail == Detail::Elements)
     }
 
     /// Whether a launcher without [`VALUES_FEATURE`] would reject it.

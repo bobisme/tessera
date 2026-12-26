@@ -620,7 +620,6 @@ impl OrderedPlan<'_> {
         let plan = EffectPlan { source, metered };
         let (module, entry, contracts) = source.lower_native(
             Some(self.linked()),
-            None,
             super::Profile::Values(Some(&plan)),
             None,
         )?;

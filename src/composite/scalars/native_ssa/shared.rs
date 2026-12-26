@@ -360,10 +360,7 @@ impl<'a> Context<'a> {
             let prepared = &self.steps[index];
             if matches!(
                 prepared.op,
-                Operation::Effect(_)
-                    | Operation::Task(_)
-                    | Operation::Argument(_)
-                    | Operation::Call { .. }
+                Operation::Effect(_) | Operation::Task(_) | Operation::Argument(_)
             ) || prepared.meter.is_some()
             {
                 return Err(Reason::Step(step.op.name()));

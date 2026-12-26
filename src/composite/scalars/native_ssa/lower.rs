@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 mod aggregates;
+mod array_calls;
 mod byte_values;
 mod codecs;
 mod comparisons;
@@ -509,6 +510,9 @@ impl<'a> Lowering<'a> {
                     vec![]
                 }
                 Operation::Table(op) => self.table(builder, &mut block, index, op)?,
+                Operation::ArrayCall(ref call) => {
+                    self.array_call(builder, &mut block, index, call)?
+                }
                 Operation::Rows(op) => self.rows(builder, &mut block, index, op)?,
                 Operation::Literal(text) => {
                     let metadata = &self.steps[index].metadata;
@@ -648,6 +652,7 @@ impl<'a> Lowering<'a> {
             | Operation::Value(_)
             | Operation::Literal(_)
             | Operation::BytesLiteral(_)
+            | Operation::ArrayCall(_)
             | Operation::Effect(_)
             | Operation::Task(_)
             | Operation::Contract { .. }
@@ -769,31 +774,6 @@ impl<'a> Lowering<'a> {
                 continue_on,
                 metadata,
             ),
-            Operation::Call {
-                callee,
-                args,
-                result,
-                can_fail,
-            } => {
-                let args = args.iter().map(|&slot| self.value(slot)).collect();
-                if !can_fail {
-                    return emit(builder, *block, Op::Call(callee, args));
-                }
-                let success = builder.block(&[result], metadata.clone())?;
-                builder.terminate(
-                    *block,
-                    Terminator::TryCall {
-                        callee,
-                        args,
-                        success,
-                        cleanup: None,
-                        sites: None,
-                    },
-                    metadata.clone(),
-                )?;
-                *block = success;
-                Ok(builder.params(success)?[0])
-            }
         }
     }
 

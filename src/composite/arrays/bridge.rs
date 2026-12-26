@@ -4,6 +4,7 @@ use crate::composite::evaluator::Refusal;
 use crate::composite::scalars::{Kind, Scalar, product_value};
 use crate::integer::OutsideWord;
 use crate::modules::Linked;
+use crate::products::Layout;
 use crate::{ExecutionFailure, SourceSpan};
 include!("bridge_runtime.rs");
 
@@ -84,16 +85,34 @@ impl ArrayCall {
         self.plan.inputs.len()
     }
 
-    /// Specialize the same ranked plan and dimension binder used at runtime.
-    pub(super) fn bind_fixed(&self, shapes: &[Vec<usize>]) -> Result<(&Plan, &Linked), String> {
-        if shapes.len() != self.arity() {
-            return Err(format!(
-                "array crossing to {}: wrong argument count",
-                self.name
-            ));
+    pub(super) fn parts(&self) -> (&Plan, &Linked) {
+        (&self.plan, &self.linked)
+    }
+
+    /// The axis of an argument that gives an axis of the result its length: the
+    /// first with its name, as in [`Self::kind`]. `path` leads to an array of
+    /// the result.
+    pub(crate) fn length_of(&self, path: &[usize], axis: usize) -> Option<(usize, usize)> {
+        let mut layout = &self.plan.result_layout;
+        for &at in path {
+            layout = match layout {
+                Layout::Tuple(items) => items.get(at)?,
+                Layout::Record(fields) => &fields.get(at)?.1,
+                Layout::Leaf(_) => return None,
+            };
         }
-        self.bind_axes(shapes.iter().map(Vec::as_slice))?;
-        Ok((&self.plan, &self.linked))
+        let &Layout::Leaf(slot) = layout else {
+            return None;
+        };
+        let name = self.plan.slots[slot].get(axis)?;
+        if name.parse::<usize>().is_ok() {
+            return None;
+        }
+        let mut inputs = self.plan.inputs.iter().enumerate();
+        inputs.find_map(|(argument, input)| {
+            let axis = input.shape.iter().position(|axis| axis == name)?;
+            Some((argument, axis))
+        })
     }
 
     fn bind_axes<'a>(&self, shapes: impl Iterator<Item = &'a [usize]>) -> Result<Bindings, String> {

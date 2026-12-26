@@ -296,6 +296,17 @@ impl Guard {
         [self.left, self.right]
     }
 
+    /// The failure of two extents, each a number or what stands for one.
+    pub(super) fn failure(&self, left: &str, right: &str) -> ExecutionFailure {
+        let message = format!("{}: {left} conflicts with {right}", self.detail);
+        let error = TensorFailure::bounds(message);
+        let mut failure =
+            self.origin
+                .failure("array_call_shape", error.to_string(), &self.related);
+        failure.class = error.class();
+        failure
+    }
+
     pub(super) fn launcher_parts(
         &self,
         placeholder: &str,

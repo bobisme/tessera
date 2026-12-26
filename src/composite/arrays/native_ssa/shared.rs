@@ -44,7 +44,12 @@ impl<'a> NativeArray<'a> {
         if let Some((_, compiled)) = known.filter(|_| shares()) {
             return Ok(*compiled);
         }
-        let name = format!("slot{}_{}{suffix}", index + 1, plain.operation);
+        let name = format!(
+            "{}slot{}_{}{suffix}",
+            self.prefix,
+            index + 1,
+            plain.operation
+        );
         let origin = self.origin(index);
         let compiled =
             kernel::compile(&mut self.module, plain, &name, origin).map_err(invalid_ssa)?;
@@ -64,7 +69,7 @@ impl<'a> NativeArray<'a> {
         if let Some((_, compiled)) = known.filter(|_| shares()) {
             return Ok(compiled.clone());
         }
-        let name = format!("slot{}_{}", index + 1, interface.operation);
+        let name = format!("{}slot{}_{}", self.prefix, index + 1, interface.operation);
         let origin = self.origin(index);
         let (module, contracts) = (&mut self.module, &mut self.storage);
         let compiled =

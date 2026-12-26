@@ -327,6 +327,15 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "rows-deep", &programs);
 
+    let called = "f(a) : Vec Int n → Vec Int n ← a + 1\nmain(a, s) : Vec Int _ × String → (Vec Int _, String) ← ";
+    let [used, unused] = ["(f(a), s)\n", "(a, s)\n"].map(|body| format!("{called}{body}"));
+    let refused = "does not advertise calls of numeric array helpers";
+    let programs = [
+        ("helper", used.as_str(), "", refused),
+        ("no-helper", unused.as_str(), "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "element-counts", &programs);
+
     let uses = "use std.schema\npub type Row ← ⟨x: Int⟩\n  codec 1\nmain(s) : String → ";
     let bodies = [
         "Result Row String ← schema.ingest(Row(), s)\n",

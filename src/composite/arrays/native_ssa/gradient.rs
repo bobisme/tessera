@@ -335,7 +335,7 @@ impl<'a> NativeArray<'a> {
         if pulls.len() > MAX_PULLS {
             return Err(self.refuse(index, "the reverse pass has too many steps"));
         }
-        let name = format!("slot{}_grad", index + 1);
+        let name = format!("{}slot{}_grad", self.prefix, index + 1);
         let driver = (
             name.as_str(),
             self.origin(index),

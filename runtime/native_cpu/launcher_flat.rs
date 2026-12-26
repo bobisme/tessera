@@ -947,6 +947,10 @@ pub(super) fn diagnostic(
         });
     }
     let message = site.complete(lanes).ok_or_else(invalid)?;
+    if site.detail == Detail::Elements {
+        let json = super::flat_wire::fill(site.json, lanes).ok_or_else(invalid)?;
+        return Ok(Rejection::Formatted { message, json });
+    }
     let mut record: serde_json::Map<String, Value> = serde_json::from_str(site.json)
         .map_err(|_| Failure::internal("invalid native failure metadata"))?;
     record.insert("message".into(), Value::String(message.clone()));

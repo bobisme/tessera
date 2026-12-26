@@ -15,11 +15,11 @@ use crate::native_ssa::storage::Contracts;
 mod bind;
 mod fusion;
 mod gradient;
+pub(in crate::composite) mod helper;
 mod kernel;
 mod launcher;
 mod map;
 mod reshape;
-pub(crate) mod retained;
 mod shared;
 #[cfg(test)]
 mod tests;
@@ -137,6 +137,8 @@ pub(crate) struct NativeArray<'a> {
     /// Storage modes of every `Layout` kernel, from its argument roles.
     storage: Contracts,
     kernels: shared::Kernels<'a>,
+    /// Begins the names of its functions in a module that has others.
+    prefix: String,
 }
 
 /// The values that stock output prints, each of them a whole slot.
@@ -371,6 +373,7 @@ impl<'a> NativeArray<'a> {
             contracts: Vec::new(),
             storage: Contracts::new(),
             kernels: shared::Kernels::default(),
+            prefix: String::new(),
         }
     }
 

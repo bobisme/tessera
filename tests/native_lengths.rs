@@ -478,14 +478,22 @@ fn an_item_of_a_fixed_length_can_have_a_name() {
     assert!(checked.status.success(), "{checked:?}");
 }
 
-/// Only the array evaluator takes these helpers, and native does not (bn-1xv0o).
+/// A helper over arrays returns the lengths that its signature names.
 #[test]
-fn a_numeric_helper_with_names_is_still_refused_by_native() {
-    let packaged = Packaged::new();
-    let source = "h(a) : Vec Int n → Vec Int n ← a + 1\nmain(a, b, s) : Vec Int n × Vec Int n × String → (Int, String) ← (sum(h(a) × b), s)\n";
-    let program = build(&packaged, "numeric", source);
-    let why = "simple arithmetic on vectors builds if you write it in place of the call";
-    packaged.refuses(&program, ("", "[[1,2],[3,4],\"x\"]"), ("array_call", why));
+fn a_numeric_helper_keeps_the_lengths_that_it_names() {
+    let pair = "h(a, b) : Matrix Int n k × Matrix Int m k → (Vec Int m, Vec Int n) ← (b → sumAxis 1, a → sumAxis 1)\nmain(a, b, v, w, s) : Matrix Int n k × Matrix Int m k × Vec Int m × Vec Int n × String → (Int, String) ←\n  (x, y) ← h(a, b)\n  (sum(x × v) + sum(y × w), s)\n";
+    agree(&[
+        (
+            "helper",
+            "h(a) : Vec Int n → Vec Int n ← a + 1\nmain(a, b) : Vec Int n × Vec Int n → Bool ← sum(h(a) × b) > 3\n".into(),
+            PAIRS,
+        ),
+        (
+            "two",
+            pair.into(),
+            &["[[[1,2]],[[3,4],[5,6]],[1,2],[3],\"s\"]", "[[[1,2]],[[3,4],[5,6]],[1],[3],\"s\"]"],
+        ),
+    ]);
 }
 
 /// The array evaluator lacks these constructs, so the helper goes to the scalar

@@ -15,8 +15,8 @@ use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
     ARRAY_FEATURE, BOXED_FEATURE, BUILDER_FEATURE, BYTE_ROWS_FEATURE, BYTES_FEATURE,
-    COMPOSITE_KEY_FEATURE, Case, Container, DEEP_FEATURE, DURATION_FEATURE, EXTENT_FEATURE,
-    FAILURE_LANES, FAILURE_WORDS, FEATURE, FIND_FEATURE, FROM_RUNES_FEATURE, HOLE,
+    COMPOSITE_KEY_FEATURE, Case, Container, DEEP_FEATURE, DURATION_FEATURE, ELEMENTS_FEATURE,
+    EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE, FIND_FEATURE, FROM_RUNES_FEATURE, HOLE,
     JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MATCH_FEATURE, MAX_FIELDS, MOVES_FEATURE,
     NESTED_FEATURE, Output, PACK_FEATURE, RANDOM_FEATURE, ROWS_GROW_FEATURE, RowField,
     SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE, SORTED_FEATURE,
@@ -122,6 +122,11 @@ impl Launcher {
     pub(crate) fn uses_byte_rows(&self) -> bool {
         self.flat_metadata()
             .is_some_and(|flat| flat.needs_byte_rows())
+    }
+
+    pub(crate) fn uses_elements(&self) -> bool {
+        self.flat_metadata()
+            .is_some_and(|flat| flat.needs_elements())
     }
 
     pub(crate) fn uses_boxes(&self) -> bool {
@@ -234,11 +239,12 @@ impl Launcher {
                 Some(Dynamic::Shape) => Detail::Shape,
                 Some(Dynamic::Overflow) => Detail::Overflow,
                 Some(Dynamic::Holes) => Detail::Holes,
+                Some(Dynamic::Elements) => Detail::Elements,
             };
             // Render sample lanes, then keep only the static prefix.
             let sample: &[u64] = match detail {
                 Detail::Static | Detail::Holes => &[],
-                Detail::Index | Detail::Overflow | Detail::Item => &[0],
+                Detail::Index | Detail::Overflow | Detail::Item | Detail::Elements => &[0],
                 Detail::Slice
                 | Detail::Filter
                 | Detail::Shape
@@ -272,7 +278,15 @@ impl Launcher {
             details.push(detail);
             bytes.push(detail as u8);
             append_text(&mut bytes, &failure.to_string())?;
-            append_text(&mut bytes, &json(failure)?)?;
+            if detail == Detail::Elements {
+                // The launcher writes the number of elements where the zero is.
+                let failure = failure.with_counts("elements", 0, crate::array_view::LIMIT);
+                let hole = format!("\"observed\":{HOLE}");
+                let json = json(failure)?.replace("\"observed\":0", &hole);
+                append_text(&mut bytes, &json)?;
+            } else {
+                append_text(&mut bytes, &json(failure)?)?;
+            }
         }
         for body in module
             .functions
@@ -285,7 +299,7 @@ impl Launcher {
                 let agree = matches!(
                     (details[site.0], lanes),
                     (Detail::Static, 0)
-                        | (Detail::Index | Detail::Overflow | Detail::Item, 1)
+                        | (Detail::Index | Detail::Overflow | Detail::Item | Detail::Elements, 1)
                         | (Detail::Slice, 1 | 2)
                         // The verifier has counted the holes.
                         | (Detail::Holes, _)

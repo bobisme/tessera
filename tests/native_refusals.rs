@@ -79,7 +79,7 @@ fn the_command_for_rust_builds_the_same_entry(packaged: &Packaged) {
     fs::create_dir_all(folder.join("it's")).unwrap();
     fs::write(
         folder.join("it's/shown.tes"),
-        "double(xs) : Vec Int n → Vec Int n ← xs + xs\n\npub shown(xs) : Vec Int n → String ←\n  f\"{sum(double(xs))}\"\n",
+        "double(xs) : Vec Int n → Vec Int n ← map(x ↦ x + x, xs)\n\npub shown(xs) : Vec Int n → String ←\n  f\"{sum(double(xs))}\"\n",
     )
     .unwrap();
     fs::write(
@@ -92,7 +92,7 @@ fn the_command_for_rust_builds_the_same_entry(packaged: &Packaged) {
     let (place, command) = message
         .split_once(". To build with Rust instead, which needs rustc: ")
         .unwrap();
-    let expected = "it's/shown.tes:4: native builds cannot call a helper that takes and returns only numeric arrays";
+    let expected = "it's/shown.tes:1: native builds cannot call a helper that uses 'map' yet";
     assert!(place.starts_with(expected), "{message}");
     assert_eq!(
         command,

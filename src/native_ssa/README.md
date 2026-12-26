@@ -238,19 +238,21 @@ order. Unsupported typed steps refuse before the consumer runs, even if they
 appear inside a dead region. Launcher admission and metering are outside this
 kernel boundary.
 
-The scalar frontend expands ordinary scalar helpers. The private
-`Linked::with_native_ranked_calls` boundary specializes retained ranked helpers
-in the same module, with fixed-shape read-only dense loans and one scalar result.
-The admitted ranked steps are dense arguments, `flatten` and `compact` on
-canonical storage, `length`, literals, checked `sum`, and scalar arithmetic.
-The adapter checks the specialized shapes before calling the consumer and
-refuses refined inputs, dense results, and stages that need writable buffers.
-The caller supplies already-admitted, canonical buffers; the callee also checks
-their flat lengths against the specialization. Calls run only on the selected
-scalar path, and ranked operations run in plan order. The diagnostic decoder
-uses the returned site and lane to recover the authored operation, crossing
-call, and related helper spans. The scalar launcher continues to use the
-scalar-only boundary.
+The scalar frontend expands ordinary scalar helpers.
+
+### Helpers over numeric arrays
+
+A helper that takes and returns only numeric arrays belongs to the array
+evaluator. `arrays/native_ssa/helper.rs` compiles its plan into one function of
+the caller's module, which all calls share. The function computes each shape,
+makes the comparisons of the interpreter in its order, allocates the result and
+lends it to the kernel of an array program. An array is released after the last
+step that reads it. The storage verifier checks these functions and the kernels
+as it checks everything else, so a load or store in a kernel needs a guard that
+it can follow. A call renames the failure sites, as a call of a shared body
+does. A clause of a contract gets a function of its own, because its failures
+have the class of the clause. Bounded items, `reshape`, slices and `map` are
+refused.
 
 ### Aggregates and owned text
 
