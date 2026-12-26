@@ -33,7 +33,7 @@ const tstat = [
   <div class="wrap article">
     <header class="page-head">
       <h1>Benchmarks against Rust</h1>
-      <p class="lede">Tessera aims to match or beat hand-optimized Rust on the same hardware. On small single-core kernels, it wins on a regression suite and trails on unseen programs; on the first full application measured so far, the opt-in LLVM backend runs at 1.0×–1.4× an untuned Rust baseline.</p>
+      <p class="lede">Tessera aims to match or beat hand-optimized Rust on the same hardware. On small single-core kernels, it wins on a regression suite and trails on unseen programs; on the first full application measured so far, the LLVM backend runs at 1.0×–1.4× an untuned Rust baseline.</p>
     </header>
 
     <h2 id="fifty">50-kernel regression suite</h2>
@@ -59,7 +59,7 @@ const tstat = [
     <p>Wins require a ratio below 0.95 and losses above 1.05. Recorded in the <a href="https://github.com/bobisme/tessera/blob/main/performance/discovery/followup.md">held-out follow-up</a> at revision <code>084fb26</code>; not rerun since.</p>
 
     <h2 id="application">Full application: tstat</h2>
-    <p><a href="https://github.com/bobisme/tessera/tree/main/examples/packages/tstat">tstat</a> reads a CSV file and prints per-group summary statistics. The Rust baseline uses only the standard library and is untuned. Figures are user cycles per row (best of 25 interleaved single-core runs on 400,000 rows, compiled with the opt-in LLVM and Cranelift backends).</p>
+    <p><a href="https://github.com/bobisme/tessera/tree/main/examples/packages/tstat">tstat</a> reads a CSV file and prints per-group summary statistics. The Rust baseline uses only the standard library and is untuned. Figures are user cycles per row (best of 25 interleaved single-core runs on 400,000 rows, compiled with the LLVM and Cranelift backends).</p>
     <div class="scroll">
       <table class="numbers">
         <thead><tr><th>File</th><th>Rust</th><th>LLVM</th><th>vs Rust</th><th>Cranelift</th><th>vs Rust</th></tr></thead>

@@ -405,7 +405,7 @@ pub(crate) fn tag(ty: Type) -> Result<wire::Kind, ExecutionFailure> {
 
 fn metadata_too_large() -> ExecutionFailure {
     unsupported(&format!(
-        "this program is too large for the native backends: the diagnostics of its possible failures take more than {} bytes. Every call is expanded in place, so calling large functions from fewer places helps. The default backend has no such limit",
+        "this program is too large for the native backends: the diagnostics of its possible failures take more than {} bytes. Every call is expanded in place, so calling large functions from fewer places helps. The Rust backend has no such limit",
         wire::MAX_METADATA_BYTES
     ))
 }

@@ -17,13 +17,13 @@ const MAX_BLOCKS: usize = 200_000;
 /// for each million: 1.3 s at 3 million, 5.7 s at 12 and 26 s at 48.
 const MAX_LIVE_AT_FAILURES: usize = 20_000_000;
 
-pub(crate) const TOO_MANY_LIVE: &str = "this program is too large for the native backends: it keeps too many collections and strings alive at once in one function. Building them inside smaller functions helps. The default backend has no such limit";
+pub(crate) const TOO_MANY_LIVE: &str = "this program is too large for the native backends: it keeps too many collections and strings alive at once in one function. Building them inside smaller functions helps. The Rust backend has no such limit";
 
 /// Why a function is too large to build, before any time is spent on it.
 pub(crate) fn too_large(blocks: usize) -> Option<String> {
     (blocks > MAX_BLOCKS).then(|| {
         format!(
-            "this program is too large for the native backends: it needs {blocks} blocks in one function, and the limit is {MAX_BLOCKS}. Every call is expanded in place, so calling large functions from fewer places helps. The default backend has no such limit"
+            "this program is too large for the native backends: it needs {blocks} blocks in one function, and the limit is {MAX_BLOCKS}. Every call is expanded in place, so calling large functions from fewer places helps. The Rust backend has no such limit"
         )
     })
 }

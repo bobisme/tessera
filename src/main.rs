@@ -998,7 +998,7 @@ fn build_native(
         let source = std::path::Path::new(source);
         native_options.prefer(tessera::modules::Workspace::build_backend(source));
     }
-    native_options.check()?;
+    native_options.check(only_rust)?;
     if let Some(backend) = native_options.backend {
         if only_rust {
             return Err(unsupported(format!(

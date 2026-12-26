@@ -1,35 +1,41 @@
-# Experimental native CPU backends
+# Native CPU backends
 
-The default `tessera build` uses the existing Rust CPU compiler. The
-`cranelift` and `llvm` backends require explicit selection;
-unsupported programs or incompatible runtime packages fail the build. Keep the
-Rust toolchain available if you need the reference compiler.
+On x86-64 GNU/Linux, `tessera build` compiles with Cranelift, and `--release`
+compiles with LLVM. Neither needs a Rust toolchain. A program that they cannot
+compile, or an incompatible runtime package, fails the build; `tessera` never
+changes to another backend by itself. `--backend rust` selects the older backend,
+which writes Rust and runs `rustc`. On other platforms, such as ARM and macOS, a
+plain build uses it until native builds are ported to them.
+
+A package can name its backend in [`tessera.toml`](../../GUIDE.md#build-a-pure-application-for-the-cpu).
+`--profile durable`, `simulation` and `replay`, training and CUDA targets always
+use Rust.
 
 ## Release policy
 
-Keep both SSA backends opt-in. The [rollout decision](../investigations/bn-5smc.md)
-records incomplete packaged coverage and repeated LLVM regressions on
-filtering and matrix multiplication. Compiler maintainers
-must rerun the [packaged coverage gate](../../tests/native_acceptance_inventory.md#per-row-cpu-backend-gate),
-four-way conformance, and two [performance grids](../../performance/native-ir/protocol.md)
-on the same release candidate before proposing expansion. Distribution
-maintainers must verify isolated build and execution, package skew, dependency
-inventory and rollback on every proposed platform.
+Rust stays the reference implementation and the way to build what native
+backends refuse. Retiring it is a separate decision. `bn-2wla1` lists what has to
+work first.
 
-Release maintainers should withdraw an affected opt-in build if it changes
+Before a release, compiler maintainers must rerun the
+[packaged coverage gate](../../tests/native_acceptance_inventory.md#per-row-cpu-backend-gate),
+four-way conformance, and two [performance grids](../../performance/native-ir/protocol.md)
+on the same candidate. The [first rollout report](../investigations/bn-5smc.md)
+measured LLVM regressions on filtering and matrix multiplication. Distribution
+maintainers must verify isolated build and execution, package skew, dependency
+inventory and rollback on every platform with native builds.
+
+Release maintainers should withdraw a native build if it changes
 output, effect order, cleanup or failure provenance, admits an incompatible
 package, or needs undeclared tools. Preserve the last verified executable
-and rebuild explicitly with Rust. A missing required capability, unresolved
-measurement or missed performance budget blocks expansion. Keep Rust in CI
-as the reference throughout opt-in use and any later transition. Changing
-the default and retiring the Rust compiler each require separate approval.
+and rebuild explicitly with Rust. Keep Rust in CI as the reference.
 
 ## Scope and prerequisites
 
 This workflow targets **x86-64 GNU/Linux**, with a baseline x86-64 CPU target.
 The [capability matrix](capability-matrix.md) describes wider
-language coverage; an accepted program on the Rust path need not be accepted by
-either new backend. The [clean deployment gate](native-clean-deployment-gate.md)
+language coverage; a program that the Rust backend accepts need not be accepted
+by either native backend. The [clean deployment gate](native-clean-deployment-gate.md)
 describes tested cases and limitations.
 
 Build the compiler and runtime distribution with a current stable Rust/Cargo
@@ -109,7 +115,7 @@ On x86-64 GNU/Linux, `tessera` contains the launchers. A native build needs
 nothing else: no runtime package, C compiler, linker or Rust.
 
 ```sh
-tessera build main.tes -o app --backend cranelift
+tessera build main.tes -o app
 ```
 
 It always uses the [builtin linker](#choose-the-linker). `--release` also needs
@@ -306,7 +312,7 @@ for other admitted operations and explicit refusals.
 
 ## Explicit rollback
 
-Choose a **different output path** for the stock build; do not replace a
+Choose a **different output path** for the Rust build; do not replace a
 deployed executable just to switch back. Neither the source nor already built
 artifacts need to change:
 
@@ -324,7 +330,8 @@ if the Rust backend can translate the program, the command for it:
 app.tes:7: native builds do not support HTTP requests to a server ('get'). To build with Rust instead, which needs rustc: tessera build app.tes -o app --backend rust
 ```
 
-Omitting `--backend` also selects Rust. Do not pass native-only runtime or SSA
+To use Rust for every build of a package, write `backend = "rust"` under
+`[build]` in its `tessera.toml`. Do not pass native-only runtime or SSA
 options to this fallback. Returning to Rust requires `rustc` and its usual
 toolchain; existing native executables remain separate artifacts with their
 own runtime system-library requirements.

@@ -104,7 +104,7 @@ To [refine an ambiguous specification by example](verification/session.md#spike-
 
 Try the experimental [indexed reductions](performance/indexed.md): `cargo run -- plan examples/moments.tes` shows how three functions share one summary. `run` uses the guarded plan; `inspect` evaluates the original sums.
 
-To try [native compilation of a mixed report](performance/composite.md), choose a fresh output path. The experimental `build` command invokes `rustc` for the local CPU.
+To try [native compilation of a mixed report](performance/composite.md), choose a fresh output path. On x86-64 GNU/Linux, `build` compiles with Cranelift and needs no other tools.
 
 ```sh
 cargo run -- build examples/analyze.tes -o target/analyze-report
@@ -1527,10 +1527,13 @@ pipeline using `words`, `length`, dense literals or `stack`, and ranked calls.
 For an all-`String` entry, both executors read a JSON array of strings from stdin:
 
 ```sh
-tessera build tests/fixtures/application/text-array.tes -o target/text-array
+tessera build tests/fixtures/application/text-array.tes -o target/text-array --backend rust
 printf '["one two"]\n' | target/text-array
 # ⟨result: ([9, 1], 10)⟩
 ```
+
+This example names the Rust backend because native builds cannot yet call a
+helper that takes and returns only numeric arrays (`bn-1xv0o`).
 
 ### Build a pure application for the CPU
 
@@ -1555,15 +1558,22 @@ printf '%s\n' '[{"version":1,"value":"first"},{"version":1,"value":"first"},[],t
 ```
 
 The queue workload models requests as data and needs no sockets or providers.
-The full entry can take several minutes to compile. Use `--only oversized`
-to build its smaller framing-limit entry, which takes no arguments.
+It is one of the slower programs to build. Use `--only oversized` to build its
+smaller framing-limit entry, which takes no arguments.
 The JSON executable compiles the Tessera parser and writer loops. It preserves
 key order and number spelling and reports a returned `Err` with exit status 1.
 `--json` reports checked failures with operation and source spans. Malformed
 launcher JSON can have less detailed diagnostics than `tessera run`.
 
-Add `--release` for a native build with LLVM. It needs no `rustc`, and refuses by
-name what native builds do not support:
+On x86-64 GNU/Linux, a plain build is a native build with Cranelift. It needs no
+`rustc`, C compiler or linker, and refuses by name what native builds do not
+support. If the Rust backend can build the program, the message ends with the
+command for it, which has `--backend rust` and needs `rustc`. On other platforms,
+such as ARM and macOS, a plain build uses the Rust backend until native builds
+are ported to them.
+
+Add `--release` to compile with LLVM instead. The build takes longer and the
+program is usually faster:
 
 ```sh
 tessera build examples/std-json.tes -o target/json-release --release
@@ -1577,7 +1587,7 @@ A package can choose the backend of its builds in `tessera.toml`:
 
 ```toml
 [build]
-backend = "rust"
+backend = "llvm"
 ```
 
 The names are those of `--backend`: `rust`, `cranelift` and `llvm`. An option
@@ -1671,8 +1681,13 @@ printf '5 5 2 3 3 3 1 7\n' | target/day1
 # ⟨most: 30, least: 14⟩
 ```
 
-`runtime_components` lists the Tessera runtime source bundles selected during
-code generation for the entry, including checked fallback paths. For example,
+In a native build, `backend`, `linker` and `launcher` say how the program was
+made, `runtime_components` names the version of the runtime, and `host_effects`
+lists the effects that the program can use.
+
+With `--backend rust`, `runtime_components` lists the Tessera runtime source
+bundles selected during code generation for the entry, including checked
+fallback paths. For example,
 frequency queries select `vector_ordering`, scalar map and set operations
 select `scalar_collections`, `std.json` selects `scalar_json_primitives`,
 ranked helpers called from scalar code select `array_bridge`, and gradient calculations select
@@ -1684,7 +1699,7 @@ The [streaming ingestion report](#deploy-a-streaming-ingestion-report)
 combines schema migration, table joins and segmented reductions with
 bounded directory reads.
 
-The build uses `rustc` and, for the inventory, `readelf` from binutils.
+A Rust build uses `rustc` and, for the inventory, `readelf` from binutils.
 When `loopback_network`, `sha256`, or `seeded_random` is selected, the build
 uses Cargo offline with a single embedded lockfile and its local dependency
 cache. These features can be combined; only the selected dependencies are
@@ -1693,12 +1708,13 @@ compiled and their Rust code is statically linked into the executable.
 `system_libraries` lists its direct ELF dependencies. The destination system
 must supply those libraries and their transitive dependencies; the inventory
 does not resolve them or check ABI versions. `external_services` is empty for
-these entries; `storage` lists the directory binding, access mode, and kernel
-and filesystem requirements when selected. The executable uses normal output
-and diagnostic streams. It needs no Tessera executable,
-source, or development tools to run. It is built with `target-cpu=native`, so
-use a compatible CPU and OS. The inventory flag rejects non-CPU targets and
-non-Linux hosts; a failed inspection does not publish the binary.
+these entries; `storage` lists the directory binding, access
+mode, and kernel and filesystem requirements when selected, and `network` the
+binding and grants of a program that uses sockets or HTTP. The executable uses
+normal output and diagnostic streams. It needs no Tessera executable,
+source, or development tools to run. A native build runs on any x86-64 CPU. A
+Rust build has `target-cpu=native`, so use a compatible CPU and OS. The inventory
+flag rejects non-CPU targets and non-Linux hosts; a failed inspection does not publish the binary.
 
 ### Run the clean CPU release gate
 
@@ -1899,9 +1915,10 @@ also checks these applications with only the declared files mounted.
 ### Deploy the HTTP worker
 
 On x86-64 GNU/Linux, build the single-exchange
-[HTTP worker](examples/packages/http-service/src/worker.tes). Network builds
-use Cargo's offline cache for the locked HTTP and URL libraries. The executable
-links that code statically and runs with only its listed system libraries.
+[HTTP worker](examples/packages/http-service/src/worker.tes). The executable
+contains the HTTP code and runs with only its listed system libraries. With
+`--backend rust`, the build takes the locked HTTP and URL libraries from Cargo's
+offline cache.
 
 ```sh
 tessera build examples/packages/http-service/src/worker.tes -o worker \
@@ -2256,9 +2273,9 @@ src/summary::bench "summarize 4,096 rows"
   before: faster -15.2% (99% interval -19.0% to -11.4%), was 1.13 ms
 ```
 
-- Each benchmark is compiled to a native program, as `build` does by default,
-  and run in ten rounds. Every round starts a new process, warms up and times
-  up to ten samples. The time is the median for one call.
+- Each benchmark is compiled with the Rust backend, so it needs `rustc` and does
+  not time what a plain `build` makes (`bn-194k`). It is run in ten rounds.
+  Every round starts a new process, warms up and times up to ten samples. The time is the median for one call.
 - `--against` runs the saved programs again, taking turns with the new ones, so
   a slower or busier machine affects both. `faster` and `slower` mean the whole
   99% interval is on one side of zero. Expect about one false alarm in a hundred

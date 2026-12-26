@@ -19,7 +19,7 @@ POLICIES = {
     "interpreter": ("host", "default checked run"),
     "plan": ("host", "default explanation"),
     "check": ("host", "static, --no-lean"),
-    "cpu_build": ("cpu", "default native build"),
+    "cpu_build": ("cpu", "build with the Rust backend"),
     "gpu_lowering": ("cuda-tree", "tree lowering through native build"),
     "editor": ("host", "LSP didOpen diagnostics"),
 }

@@ -24,10 +24,10 @@ printf 'main(x) : Int → Int ← x + 1\n' > "$stage/main.tes"
 
 Keep the requirement as trusted distribution configuration and pass it
 separately from the runtime manifest. Use that same CLI and requirement for
-application builds. Rust is the default backend. On GNU/Linux, the explicit
+application builds. On x86-64 GNU/Linux, Cranelift is the default backend. The
 `cranelift` and `llvm` backends compile admitted scalar, ranked-array and
-integer-vector plans using the prebuilt launcher. They require the system
-C toolchain and binutils. LLVM also requires a runtime package that includes
+integer-vector plans using the prebuilt launcher. They use the builtin
+linker unless told otherwise, which needs no C toolchain or binutils. LLVM also requires a runtime package that includes
 `tessera-llvm`, the [LLVM helper](../../notes/language/native-backend-guide.md#build-the-llvm-helper).
 Application builds do not need Rust, Cargo or clang.
 

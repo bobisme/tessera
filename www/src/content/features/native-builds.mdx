@@ -5,7 +5,7 @@ group: "run"
 order: 6
 limits:
   - "Native compilation covers a defined subset of the language; see the capability matrix for exact target support."
-  - "The default CPU backend invokes `rustc`. Opt-in Cranelift and LLVM backends (no Rust toolchain required) are available on x86-64 Linux with launchers embedded directly in `tessera`."
+  - "Native builds need no Rust toolchain, and are for x86-64 Linux. On other platforms, and for programs that native builds refuse, the Rust backend (`--backend rust`) needs `rustc`."
 docs:
   - { label: "GPU compilation", href: "/docs/reference/gpu/" }
   - { label: "Capability matrix", href: "https://github.com/bobisme/tessera/blob/main/notes/language/capability-matrix.md" }
@@ -22,9 +22,9 @@ echo '61 58 64 57 60' | ./podium
 
 Compiled binaries execute the optimized plan while preserving the same checked failures as the interpreter, and print compiler warnings to stderr on exit just like `tessera run`.
 
-Full applications compile as well: [tstat](https://github.com/bobisme/tessera/tree/main/examples/packages/tstat) is a standalone CSV summary and diff CLI written in Tessera, running at 1.0×–1.4× an untuned Rust baseline with the opt-in LLVM backend. See the [benchmarks](/benchmarks/#application) for both LLVM and Cranelift figures.
+Full applications compile as well: [tstat](https://github.com/bobisme/tessera/tree/main/examples/packages/tstat) is a standalone CSV summary and diff CLI written in Tessera, running at 1.0×–1.4× an untuned Rust baseline with `--release`, which uses LLVM. See the [benchmarks](/benchmarks/#application) for both LLVM and Cranelift figures.
 
-Native builds require no external runtime package—`tessera` embeds the launchers and selects the build mode automatically from the program. Stock Rust builds support `task.bracket`, `task.serve`, and `clock.every`. Packaged native builds cover TCP sockets and the HTTP server, cooperative socket waits in tasks, `task.bracket` with signal handling (unless the body or release uses an open file), monotonic clock, durations, sleep, task deadlines, streaming word counts, `std.schema` codecs, SHA-256, random keys, `Bytes` literals and packing, bounded array inputs (`U8`), segment loops, composite-key tables/sets/groups/joins, `serializeSorted`, recursive types (including comparison, hashing, map/set keys, and tasks), and tuple/array comparisons—while the builtin linker strips unused runtime components. `task.serve` and `task.requestStop()` remain stock-only.
+On x86-64 Linux, a plain build uses Cranelift and `--release` uses LLVM. Both require no external runtime package—`tessera` embeds the launchers and selects the build mode automatically from the program. Packaged native builds cover TCP sockets and the HTTP server, cooperative socket waits in tasks, `task.bracket` and `task.serve` with signal handling (unless their functions use `withFile`), `task.requestStop()`, `clock.every`, file streams, monotonic clock, durations, sleep, task deadlines, streaming word counts, `std.schema` codecs, SHA-256, random keys, `Bytes` literals and packing, bounded array inputs (`U8`), segment loops, composite-key tables/sets/groups/joins, `serializeSorted`, recursive types (including comparison, hashing, map/set keys, and tasks), and tuple/array comparisons—while the builtin linker strips unused runtime components.
 
 ## NVIDIA GPU targets
 

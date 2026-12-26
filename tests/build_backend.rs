@@ -36,7 +36,7 @@ fn chosen(folder: &Path, program: &str, flags: &[&str]) -> String {
     let build = ["build", program, "-o", app.to_str().unwrap()];
     let ask = ["--linker", "builtin", "--dependency-inventory"];
     let (built, text) = tessera(folder, &[&build[..], &ask, flags].concat());
-    if text.trim() == "--linker requires --backend cranelift or llvm" {
+    if text.starts_with("--linker requires --backend cranelift or llvm") {
         assert!(!built && !app.exists());
         return "rust".into();
     }
@@ -51,19 +51,19 @@ fn chosen(folder: &Path, program: &str, flags: &[&str]) -> String {
 
 /// The default itself. Only this test changes when the default does.
 #[test]
-fn a_plain_build_uses_rust() {
+fn a_plain_build_uses_cranelift() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("alone.tes"), PROGRAM).unwrap();
     package(&root.join("p"), "p", "", PROGRAM);
     for program in ["alone.tes", "p", "p/tessera.toml", "p/src/main.tes"] {
-        assert_eq!(chosen(root, program, &[]), "rust", "{program}");
+        assert_eq!(chosen(root, program, &[]), "cranelift", "{program}");
     }
     let (built, text) = tessera(
         root,
         &["build", "alone.tes", "-o", "app", "--build-timings"],
     );
-    assert!(built && text.contains(r#""backend":"rust""#), "{text}");
+    assert!(built && text.contains(r#""backend":"cranelift""#), "{text}");
 }
 
 #[test]
@@ -96,7 +96,8 @@ fn a_package_chooses_and_an_option_wins() {
     }
     // The one above the program decides, not that of the current directory.
     fs::write(root.join("alone.tes"), PROGRAM).unwrap();
-    assert_eq!(chosen(&root.join("c"), "../alone.tes", &[]), "rust");
+    assert_eq!(chosen(&root.join("r"), "../alone.tes", &[]), "cranelift");
+    assert_eq!(chosen(&root.join("r"), "../c", &[]), "cranelift");
     assert_eq!(chosen(&root.join("c"), "../r", &[]), "rust");
 }
 
@@ -104,8 +105,8 @@ fn a_package_chooses_and_an_option_wins() {
 fn the_setting_of_a_dependency_is_ignored() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let cranelift = "[build]\nbackend = \"cranelift\"\n";
-    package(&root.join("util"), "util", cranelift, PROGRAM);
+    let rust = "[build]\nbackend = \"rust\"\n";
+    package(&root.join("util"), "util", rust, PROGRAM);
     fs::write(
         root.join("util/src/lib.tes"),
         "pub next(n) : Int → Int ← n + 1\n",
@@ -114,19 +115,20 @@ fn the_setting_of_a_dependency_is_ignored() {
     let main = "use util (next)\nmain(n) : Int → Int ← next(n)\n";
     let depends = "[dependencies]\nutil = { path = \"../util\" }\n";
     package(&root.join("app"), "app", depends, main);
-    assert_eq!(chosen(root, "app", &[]), "rust");
-    let depends = format!("{depends}{cranelift}");
-    package(&root.join("app"), "app", &depends, main);
     assert_eq!(chosen(root, "app", &[]), "cranelift");
+    let depends = format!("{depends}{rust}");
+    package(&root.join("app"), "app", &depends, main);
+    assert_eq!(chosen(root, "app", &[]), "rust");
 }
 
-/// A project that prefers a native backend can still use the options
-/// that only Rust has.
+/// Neither the default nor a setting stands in the way of the options that only
+/// Rust has.
 #[test]
-fn the_setting_leaves_builds_alone_that_need_rust() {
+fn builds_that_need_rust_use_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let prints = "use std.io (print)\nmain(s) : String → Result Unit IOError ← print(s)\n";
+    package(&root.join("plain"), "plain", "", prints);
     package(
         &root.join("p"),
         "p",
@@ -141,12 +143,15 @@ fn the_setting_leaves_builds_alone_that_need_rust() {
         ),
         (
             &["--profile", "simulation", "--linker", "builtin"],
-            "--linker requires --backend cranelift or llvm",
+            "--linker requires a native build, and this target, profile or training always uses Rust",
         ),
     ] {
+        for program in ["plain", "p"] {
+            let build = ["build", program, "-o", "app"];
+            let (built, text) = tessera(root, &[&build[..], flags].concat());
+            assert!(!built && text.contains(message), "{flags:?}: {text}");
+        }
         let build = ["build", "p", "-o", "app"];
-        let (built, text) = tessera(root, &[&build[..], flags].concat());
-        assert!(!built && text.contains(message), "{flags:?}: {text}");
         let named = [&build[..], &["--backend", "cranelift"], flags].concat();
         let (built, text) = tessera(root, &named);
         let refused = "--backend cranelift requires a production CPU build without training";
@@ -194,16 +199,23 @@ fn symbols_need_a_native_backend() {
         let build = ["build", "alone.tes", "-o", name];
         tessera(root, &[&build[..], flags].concat())
     };
-    let needs = "--symbols requires --backend cranelift or llvm";
-    for flags in [
-        &["--symbols"][..],
-        &["--symbols", "--backend", "rust"],
-        &["--symbols", "--profile", "simulation"],
-        &["--symbols", "--target", "cuda"],
+    let named = "--symbols requires --backend cranelift or llvm";
+    let always =
+        "--symbols requires a native build, and this target, profile or training always uses Rust";
+    for (flags, needs) in [
+        (&["--symbols", "--backend", "rust"][..], named),
+        (&["--symbols", "--profile", "simulation"], always),
+        (&["--symbols", "--target", "cuda"], always),
     ] {
         let (built, text) = build("app", flags);
         assert!(!built && text.trim() == needs, "{flags:?}: {text}");
     }
+    // The manifest is not on the command line, so the message names it.
+    let rust = "[build]\nbackend = \"rust\"\n";
+    package(&root.join("r"), "r", rust, PROGRAM);
+    let (built, text) = tessera(root, &["build", "r", "-o", "app", "--symbols"]);
+    let setting = format!("{named}; tessera.toml chooses rust");
+    assert!(!built && text.trim() == setting, "{text}");
     let (built, text) = build("app", &["--backend", "cranelift", "--symbols", "--symbols"]);
     assert!(!built && text.trim() == "duplicate --symbols", "{text}");
     assert!(!root.join("app").exists());
@@ -213,7 +225,7 @@ fn symbols_need_a_native_backend() {
         fs::metadata(root.join(name)).unwrap().len()
     };
     let small = size("small", &["--backend", "cranelift"]);
-    let large = size("large", &["--backend", "cranelift", "--symbols"]);
+    let large = size("large", &["--symbols"]);
     assert!(large > small + 50_000, "{small} {large}");
     // Built, or refused because the helper is not here.
     let (built, text) = build("release", &["--release", "--symbols"]);

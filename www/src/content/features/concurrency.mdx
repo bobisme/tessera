@@ -5,7 +5,7 @@ group: "run"
 order: 3
 limits:
   - "Deadlines do not preempt tight CPU loops, `connect`, name lookups, or blocking file syscalls."
-  - "Packaged native builds run tasks, socket waits, and `task.bracket` (unless the body or release uses an open file), with mode selection built into `tessera`. `task.serve` and `task.requestStop()` remain interpreter and stock Rust only."
+  - "Native builds run tasks, socket waits, `task.bracket`, `task.serve` and `task.requestStop()`. They refuse `withFile` in the functions of a bracket or a serve loop."
 docs:
   - { label: "Run pure callbacks in parallel", href: "/docs/reference/guide/run-pure-callbacks-in-parallel/" }
   - { label: "Task pairs, concurrent maps and deadlines", href: "/docs/reference/guide/inspect-possible-effects/#run-a-task-pair-or-bounded-concurrent-map" }

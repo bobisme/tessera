@@ -127,20 +127,23 @@ impl Options {
         }
     }
 
-    /// Take the backend that the package asks for, unless an option names one.
+    /// Take the backend that the package asks for, or the default, unless an
+    /// option names one.
     pub(super) fn prefer(&mut self, setting: Option<BuildBackend>) {
         if self.named {
             return;
         }
         self.backend = match setting {
-            None | Some(BuildBackend::Rust) => None,
+            None => Backend::DEFAULT,
+            Some(BuildBackend::Rust) => None,
             Some(BuildBackend::Cranelift) => Some(Backend::Cranelift),
             Some(BuildBackend::Llvm) => Some(Backend::Llvm),
         };
     }
 
-    /// Refuse options that the Rust backend does not have.
-    pub(super) fn check(&self) -> Result<(), ExecutionFailure> {
+    /// Refuse options that the Rust backend does not have. Some builds are
+    /// `only_rust`, whatever the options say.
+    pub(super) fn check(&self, only_rust: bool) -> Result<(), ExecutionFailure> {
         if self.backend.is_some() {
             return Ok(());
         }
@@ -159,7 +162,16 @@ impl Options {
             ),
         ];
         match native.into_iter().find(|(given, _)| *given) {
-            Some((_, option)) => Err(format!("{option} --backend cranelift or llvm").into()),
+            Some((_, option)) => Err(if only_rust {
+                format!(
+                    "{option} a native build, and this target, profile or training always uses Rust"
+                )
+            } else if self.named || Backend::DEFAULT.is_none() {
+                format!("{option} --backend cranelift or llvm")
+            } else {
+                format!("{option} --backend cranelift or llvm; tessera.toml chooses rust")
+            }
+            .into()),
             None => Ok(()),
         }
     }

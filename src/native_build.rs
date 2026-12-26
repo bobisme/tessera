@@ -192,6 +192,15 @@ impl Backend {
         target_pointer_width = "64"
     ));
 
+    /// The backend of a build that names none. It is none, so Rust, where this
+    /// compiler has no native backend and runtime of its own.
+    pub const DEFAULT: Option<Self> =
+        if Self::PLATFORM && cfg!(all(feature = "native-cranelift", feature = "native-images")) {
+            Some(Self::Cranelift)
+        } else {
+            None
+        };
+
     pub fn check(self) -> Result<(), ExecutionFailure> {
         if !Self::PLATFORM {
             return Err(refusal::platform());

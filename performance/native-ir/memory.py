@@ -2,7 +2,7 @@
 
     python3 -B performance/native-ir/memory.py cranelift,rust,interp json,chunks,text
 
-The engines are `interp` (`tessera run`), `rust` (the default build), `cranelift`
+The engines are `interp` (`tessera run`), `rust` (`--backend rust`), `cranelift`
 and `llvm`. TESSERA names the compiler for the first two, a release build. For
 the others CLI names a compiler and PACKAGE a directory with its runtime
 package: `runtime`, and `requirement.json` as `native-runtime-distribution`

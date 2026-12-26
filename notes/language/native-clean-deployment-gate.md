@@ -2,7 +2,7 @@
 
 `tests/native_distribution_deploy.rs` exercises the actual scalar
 `tessera build --backend cranelift` and `--backend llvm` paths against a
-prebuilt v1 runtime package with `native-launcher-v1` and the opt-in
+prebuilt v1 runtime package with `native-launcher-v1` and the
 `native-provider-v1` stdio launcher. The separate
 [four-way conformance gate](../../tests/fixtures/native_conformance.md)
 compares admitted program behavior against the interpreter and Rust.
@@ -124,5 +124,5 @@ The distribution advertises `text`, `snapshot`, `array-maps`, `f32-math`, `entry
 `bytes-extend`, `text-extend`, `text-tokens`, `utf8-lossy`, `bytes-find`, `sha256`, `timestamp-text`, `random-keys`, `value-text`, `sorted-values`, `rows-match`, `composite-keys`, `schema-codecs`, `rows-grow`, `rows-boxed`, `rows-deep`, `from-runes`, `bytes-join`, `bytes-pack`, `timestamp-values`, `duration-values`, `named-extents`, `flat-dense`, `flat-shapes`, `io-error-sets`, `bytes-rows` and `ordered-values-v17` for those profiles. Snapshots
 are opt-in and require an instrumented artifact and a new writable capture
 path. Source-level inspection still requires the Tessera CLI. Optional storage,
-other runtime adapters and other platforms are not qualified. Rust CPU remains the default/reference
-implementation. The test has not had independent review.
+other runtime adapters and other platforms are not qualified. The Rust backend remains the reference
+implementation. Cranelift is the default on x86-64 GNU/Linux. The test has not had independent review.
