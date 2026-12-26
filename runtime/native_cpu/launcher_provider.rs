@@ -747,8 +747,8 @@ impl Host for Invocation {
         }
     }
 
-    fn wrapped(&self, returned: Failure<'static>, errors: &[u64]) -> Rejected {
-        let (EntryError::Wrapped, &[word]) = (&self.metadata.entry_error, errors) else {
+    fn wrapped(&self, returned: Failure<'static>, word: u64) -> Rejected {
+        let EntryError::Wrapped = &self.metadata.entry_error else {
             return returned.into();
         };
         let Some(origin) = self.failure(word) else {

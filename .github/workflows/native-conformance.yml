@@ -24,13 +24,13 @@ jobs:
     outputs:
       key: ${{ steps.helper.outputs.key }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The key covers the pinned LLVM release and the helper's source. A miss
       # downloads 1.2 GB; a hit needs neither the download nor clang.
       - name: Find the LLVM helper
         id: helper
         run: echo "key=$(python3 runtime/native_llvm/build.py --key)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: cache
         with:
           path: target/tessera-llvm/${{ steps.helper.outputs.key }}
@@ -49,13 +49,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust and build tools
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y build-essential binutils
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: target/tessera-llvm/${{ needs.helper.outputs.key }}
           key: tessera-llvm-clang-${{ needs.helper.outputs.key }}
@@ -64,19 +64,21 @@ jobs:
         run: |
           export TESSERA_LLVM_PARITY="$PWD/target/tessera-llvm/${{ needs.helper.outputs.key }}/llvm/bin/clang-23"
           cargo test --locked --lib native_ssa
+      - name: Run programs on a runtime that is compiled differently
+        run: python3 -B tests/native_recompiled.py --locked
 
   programs:
     needs: helper
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust, build tools and bubblewrap
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y build-essential binutils bubblewrap strace
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: target/tessera-llvm/${{ needs.helper.outputs.key }}
           key: tessera-llvm-clang-${{ needs.helper.outputs.key }}
@@ -120,7 +122,7 @@ jobs:
             > "$RUNNER_TEMP/native-conformance/packaged-subset.json"
       - name: Upload replay inputs and diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-conformance
           path: ${{ runner.temp }}/native-conformance/

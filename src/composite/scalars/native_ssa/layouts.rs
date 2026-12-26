@@ -14,15 +14,14 @@ use super::{
     tables,
 };
 use crate::native_ssa::launcher::flat::descriptor;
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{
+    cell::{Cell as Flag, RefCell},
+    collections::BTreeSet,
+};
 
 /// Why a value cannot take a collection type that its rows do not have.
 pub(super) const CONVERT: &str =
     "a collection would need every element converted to a wider element type";
-
-/// The box of a recursive error would have to be opened where `?` passes it on.
-pub(super) const ERROR_SET: &str =
-    "a recursive error cannot be passed into an error set yet (bn-23smp)";
 
 /// How many collections and boxes inside each other the runtime compares and
 /// hashes without memory that can be refused (`NESTING` in `rows_v1.rs`).
@@ -166,6 +165,8 @@ pub(super) struct Layouts<'a> {
     /// By element and the lanes of its key. The row of a box has no key.
     items: RefCell<Vec<((Kind, usize), Slot)>>,
     pub(super) boxes: Boxes<'a>,
+    /// Whether an error set has a member with a box.
+    pub(super) members: Flag<bool>,
     /// The readers of each slot, which decide how a nested value is stored.
     pub(super) readers: Readers,
     /// Whether both cases of a Transition have the same lanes.
@@ -224,6 +225,7 @@ impl<'a> Layouts<'a> {
             leaves,
             items: RefCell::default(),
             boxes: Boxes::new(types),
+            members: Flag::new(false),
             readers: Readers::new(plan),
             shared: shares_transitions(plan),
         }

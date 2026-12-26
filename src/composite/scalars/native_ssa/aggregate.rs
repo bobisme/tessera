@@ -61,6 +61,9 @@ pub(super) enum Case {
     Continue,
     Stop,
     Named(Nominal, String),
+    /// Every value of a member of an error set that contains itself. The
+    /// payload is its box, so passing an error into the set does not open it.
+    Member(Nominal),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,25 +135,32 @@ impl Shape {
         };
         let child =
             |kind: &Kind| Self::for_kind(kind, types, 1, &Cell::new(512), leaves, Some(layouts));
-        let shape = Self::cases(kind, std::slice::from_ref(id), types, true, &child)?;
+        let ids = std::slice::from_ref(id);
+        let shape = Self::cases(kind, ids, types, true, &|_| None, &child)?;
         if shape.width() > 256 {
             return Err("aggregate layout exceeds 256 SSA values");
         }
         Ok(shape)
     }
 
-    /// The alternatives of a variant or of a set of errors.
+    /// The alternatives of a variant or of a set of errors. `boxed` finds the
+    /// row of a member that has a box.
     fn cases(
         kind: &Kind,
         ids: &[Nominal],
         types: &LinkedTypes,
         values: bool,
+        boxed: &dyn Fn(&Nominal) -> Option<Result<usize, &'static str>>,
         payload: &dyn Fn(&Kind) -> Result<Self, &'static str>,
     ) -> Result<Self, &'static str> {
         let mut cases = Vec::new();
         for id in ids {
             if id.secret || id.opaque && !values {
                 return Err("opaque variants are outside the native aggregate subset");
+            }
+            if let Some(item) = boxed(id) {
+                cases.push((Case::Member(id.clone()), Self::Boxed(item?)));
+                continue;
             }
             for ctor in types.cases.get(id).ok_or("missing linked variant layout")? {
                 let fields = ctor
@@ -206,24 +216,20 @@ impl Shape {
         let payload =
             |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, payload_leaves, layouts);
         let nominal = |ids: &[Nominal]| {
-            let boxes = layouts.filter(|_| values);
-            if let Some(layouts) = boxes {
-                match kind {
-                    Kind::ErrorSet(_)
-                        if ids
-                            .iter()
-                            .any(|id| layouts.boxes.is_boxed(&Kind::Nominal(id.clone()))) =>
-                    {
-                        return Err(super::layouts::ERROR_SET);
-                    }
-                    Kind::ErrorSet(_) => {}
-                    kind if layouts.boxes.is_boxed(kind) => {
-                        return layouts.boxed(kind).map(Self::Boxed);
-                    }
-                    _ => {}
-                }
+            let set = matches!(kind, Kind::ErrorSet(_));
+            let boxed = |kind: &Kind| {
+                let layouts = layouts.filter(|_| values)?;
+                (layouts.boxes.is_boxed(kind)).then(|| layouts.boxed(kind))
+            };
+            if !set && let Some(item) = boxed(kind) {
+                return item.map(Self::Boxed);
             }
-            Self::cases(kind, ids, types, values, &payload)
+            let member = |id: &Nominal| {
+                let item = boxed(&Kind::Nominal(id.clone())).filter(|_| set)?;
+                layouts?.members.set(true);
+                Some(item)
+            };
+            Self::cases(kind, ids, types, values, &member, &payload)
         };
         Ok(match kind {
             Kind::Unit | Kind::Bottom => Self::Empty,
@@ -409,6 +415,30 @@ impl Shape {
         (payload, range)
     }
 
+    /// The alternative of an error set for a member with a box: its number, the
+    /// layout of the box and the lane of its owner.
+    pub(super) fn member(&self, id: &Nominal) -> Option<(usize, usize, usize)> {
+        let Self::Tagged(cases) = self else {
+            return None;
+        };
+        alternatives(cases)
+            .enumerate()
+            .find_map(|(tag, (case, payload, range))| match (case, payload) {
+                (Case::Member(member), Self::Boxed(item)) if member == id => {
+                    Some((tag, *item, range.start))
+                }
+                _ => None,
+            })
+    }
+
+    /// The box that holds the payload of a constructor of `id`, and its lane.
+    pub(super) fn box_of(&self, id: &Nominal) -> Option<(usize, usize)> {
+        match self {
+            Self::Boxed(item) => Some((*item, 0)),
+            _ => self.member(id).map(|(_, item, lane)| (item, lane)),
+        }
+    }
+
     pub(super) fn alternative(&self, key: &Case) -> (usize, &Self, Range<usize>) {
         let Self::Tagged(cases) = self else {
             unreachable!("typed tagged value")
@@ -457,9 +487,20 @@ pub(super) fn vacant(kind: &Kind) -> bool {
     }
 }
 
+/// The alternative of an error set that takes a box as it is.
+fn member_with(item: usize, cases: &[(Case, Shape)]) -> Option<(usize, &Case)> {
+    let of = |(case, shape): &(Case, Shape)| {
+        matches!(case, Case::Member(_)) && *shape == Shape::Boxed(item)
+    };
+    let tag = cases.iter().position(of)?;
+    Some((tag, &cases[tag].0))
+}
+
 /// Whether widening gives some case another number.
 fn renumbers(source: &Shape, dest: &Shape) -> bool {
     match (source, dest) {
+        // A box has no number of its own.
+        (Shape::Boxed(_), Shape::Tagged(_)) => true,
         (Shape::Product(fields), Shape::Product(targets)) => {
             fields.iter().zip(targets).any(|(a, b)| renumbers(a, b))
         }
@@ -597,6 +638,16 @@ impl Emit<'_, '_> {
                     } else {
                         result.extend(self.padding(&target.padded())?);
                     }
+                }
+                Ok(result)
+            }
+            (Shape::Boxed(item), Shape::Tagged(cases))
+                if let Some((new, case)) = member_with(*item, cases) =>
+            {
+                let mut result = self.tagged(dest, case, values.to_vec())?;
+                if let Some(held) = held.filter(|_| new != 0) {
+                    let zero = self.one(Op::Const(Constant::I64(0)))?;
+                    result[0] = self.one(Op::Select(held, result[0], zero))?;
                 }
                 Ok(result)
             }

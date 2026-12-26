@@ -40,8 +40,12 @@ fn checked(command: &mut Command) {
 fn distribution_launcher(root: &Path) -> PathBuf {
     let object = root.join("launcher-v1.o");
     let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
-    let (mut command, archive) =
-        launcher_build::archive(&runtime, &launcher_build::shared().join("accounting"), None);
+    let (mut command, archive) = launcher_build::archive(
+        &runtime,
+        &launcher_build::shared().join("accounting"),
+        None,
+        &[],
+    );
     command.args(["--cfg", "tessera_launcher_test_allocations", "-Dwarnings"]);
     checked(&mut command);
     checked(

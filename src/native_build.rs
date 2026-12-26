@@ -68,6 +68,7 @@ pub const SHOW_FEATURE: &str = crate::native_ssa::launcher::flat::SHOW_FEATURE;
 pub const SORTED_FEATURE: &str = crate::native_ssa::launcher::flat::SORTED_FEATURE;
 pub const MATCH_FEATURE: &str = crate::native_ssa::launcher::flat::MATCH_FEATURE;
 pub const BOXED_FEATURE: &str = crate::native_ssa::launcher::flat::BOXED_FEATURE;
+pub const MEMBER_FEATURE: &str = crate::native_ssa::launcher::flat::MEMBER_FEATURE;
 pub const DEEP_FEATURE: &str = crate::native_ssa::launcher::flat::DEEP_FEATURE;
 pub const ELEMENTS_FEATURE: &str = crate::native_ssa::launcher::flat::ELEMENTS_FEATURE;
 pub const CELLS_FEATURE: &str = crate::native_ssa::launcher::flat::CELLS_FEATURE;
@@ -153,6 +154,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     TEXT_EXTEND_FEATURE,
     ROWS_GROW_FEATURE,
     BOXED_FEATURE,
+    MEMBER_FEATURE,
     DEEP_FEATURE,
     ELEMENTS_FEATURE,
     CELLS_FEATURE,
@@ -513,6 +515,11 @@ fn build_entry(
                 launcher.uses_boxes() || module.shared_rows,
                 BOXED_FEATURE,
                 "recursive types",
+            ),
+            (
+                module.boxed_members,
+                MEMBER_FEATURE,
+                "recursive errors in error sets",
             ),
             (
                 crate::native_ssa::rows::uses_deep(module),

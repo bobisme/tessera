@@ -178,6 +178,16 @@ impl Layouts<'_> {
         };
         let mut cases = Vec::new();
         for id in ids {
+            let member = Kind::Nominal(id.clone());
+            if member != *instance && self.boxes.is_boxed(&member) {
+                // The box of a member of an error set has the text of its own.
+                cases.push(Case {
+                    name: "".into(),
+                    opaque: false,
+                    fields: vec![payload.value(&member, depth + 1)?],
+                });
+                continue;
+            }
             for ctor in self.types.cases.get(id).into_iter().flatten() {
                 let fields = ctor
                     .payload_kinds(instance, &self.types.names)

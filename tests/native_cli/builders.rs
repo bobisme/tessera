@@ -315,6 +315,17 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "rows-boxed", &programs);
 
+    // A recursive error in an error set, and one on its own.
+    let errors = "pub type E ← Bad(Int) | In(E)\npub type F ← Other(Int)\nf(n) : Int → Result Int E ← Err(In(Bad(n)))\ng(n) : Int → Result Int F ← Ok(n)\n";
+    let set = format!("{errors}main(n) : Int → Result Int (ErrorSet (E, F)) ← Ok(g(n)? + f(n)?)\n");
+    let alone = format!("{errors}main(n) : Int → Result Int E ← f(n)\n");
+    let refused = "does not advertise recursive errors in error sets";
+    let programs = [
+        ("member", set.as_str(), "", refused),
+        ("no-member", alone.as_str(), "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "boxed-members", &programs);
+
     let list = "pub type L ← End | Cons(Int, L)\nmain(n) : Int → ";
     let equal = format!("{list}Bool ← Cons(n, End()) = End()\n");
     let key = format!("{list}Int ← length(setFromItems([Cons(n, End())]))\n");

@@ -16,6 +16,11 @@ pub(crate) const FLAGS: &[&str] = &["-Crelocation-model=pic", "-Ctarget-cpu=x86-
 /// effects too large for the end of a task's stack (`RESERVE` in
 /// `task_stacks_v1.rs`).
 const ONE_UNIT: &[&str] = &["--config", "profile.release.codegen-units=1"];
+/// For the launchers of a test. The runtime must do the same however it is
+/// compiled, and this much inlining shows LLVM most of what the code does. That
+/// is how bn-3dwaa was found (`tests/native_recompiled.py`).
+#[allow(dead_code)]
+pub(crate) const INLINED: &[&str] = &["-Cllvm-args=-inline-threshold=2000"];
 pub(crate) const ROOTS: &[&str] = &[
     "-Wl,--gc-sections,-u,main,-u,tessera_no_backtrace_v1",
     "-Wl,-u,tessera_launcher_form_scalar_v1,-u,tessera_launcher_form_arrays_v1,-u,tessera_launcher_form_flat_v1",
@@ -124,10 +129,12 @@ pub(crate) fn shared() -> PathBuf {
 }
 
 /// The command that builds one variant of the launcher, and what it writes.
+/// `more` are flags for a test.
 pub(crate) fn archive(
     source: &Path,
     target_dir: &Path,
     feature: Option<&str>,
+    more: &[&str],
 ) -> (Command, PathBuf) {
     let mut command = Command::new(cargo());
     command
@@ -145,6 +152,7 @@ pub(crate) fn archive(
     command
         .arg("--")
         .args(FLAGS)
+        .args(more)
         // A distribution build must not borrow an enclosing invocation's
         // flags or wrappers for its independently identified launcher.
         .env_remove("CARGO_ENCODED_RUSTFLAGS")

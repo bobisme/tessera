@@ -81,9 +81,17 @@ pub(crate) fn compiler(name: &str) -> Result<(PathBuf, String), String> {
     Ok((cc, triple))
 }
 
+/// What only the package of a test has.
+#[derive(Default)]
+pub(crate) struct Tested<'a> {
+    /// The network launcher in the place of the provider launcher.
+    pub(crate) swapped: bool,
+    /// More flags for the compiler of the launchers.
+    pub(crate) flags: &'a [&'a str],
+}
+
 /// Write the core object, and an object and an image of each launcher, into
-/// `stage`. Cargo builds the launchers in `launcher_target`. For some tests the
-/// network launcher is `swapped` in for the provider launcher. If the compiler is
+/// `stage`. Cargo builds the launchers in `launcher_target`. If the compiler is
 /// one whose backtraces cannot be left out, `larger` hears why and decides.
 pub(crate) fn build(
     runtime: &Path,
@@ -91,7 +99,7 @@ pub(crate) fn build(
     cc: &Path,
     launcher_target: &Path,
     stage: &Path,
-    swapped: bool,
+    tested: &Tested<'_>,
     larger: &(dyn Fn(String) -> Result<(), String> + Sync),
 ) -> Result<(), String> {
     let strip = executable("strip")?;
@@ -121,11 +129,12 @@ pub(crate) fn build(
     };
     let link = |launcher: &Launcher| {
         let (linked, output) = (stage.join(launcher.object), stage.join(launcher.image));
-        let swap = swapped && launcher.component == provider.component;
+        let swap = tested.swapped && launcher.component == provider.component;
         let launcher = if swap { network } else { launcher };
         // Each variant writes the same archive name, so each has its own directory.
         let directory = launcher_target.join(launcher.directory);
-        let (mut command, archive) = launcher_build::archive(runtime, &directory, launcher.feature);
+        let (mut command, archive) =
+            launcher_build::archive(runtime, &directory, launcher.feature, tested.flags);
         checked(&mut command)?;
         checked(
             Command::new(cc)

@@ -113,8 +113,12 @@ fn a_nested_entry_stays_and_the_ends_of_the_stack_hold() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
-    let (mut command, archive) =
-        launcher_build::archive(&runtime, &launcher_build::shared().join("accounting"), None);
+    let (mut command, archive) = launcher_build::archive(
+        &runtime,
+        &launcher_build::shared().join("accounting"),
+        None,
+        &[],
+    );
     command.args(["--cfg", "tessera_launcher_test_allocations", "-Dwarnings"]);
     checked(&mut command);
     let object = root.join("recursion.o");

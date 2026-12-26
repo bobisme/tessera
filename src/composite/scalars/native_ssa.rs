@@ -952,6 +952,7 @@ impl Plan {
                 })
             })
             .collect::<Result<Vec<_>, ExecutionFailure>>()?;
+        module.boxed_members = layouts.members.get();
         let layouts = layouts
             .finish()
             .ok_or_else(|| signature_error("a row layout exceeds the descriptor limits".into()))?;

@@ -480,10 +480,13 @@ fn regrouped<'a>(
     lane: usize,
 ) -> Option<Vec<usize>> {
     // A box is opened or made, so its lane is no lane of the other side.
-    let boxed = |slot| matches!(shape(slot), Shape::Boxed(_));
     let regroups = match &plan.steps[index].op {
-        ScalarOp::MatchProject(_) if boxed(plan.steps[index].src) => false,
-        ScalarOp::Construct(..) if boxed(index + 1) => false,
+        ScalarOp::MatchProject(Projection::Payload(ctor, _))
+            if shape(plan.steps[index].src).box_of(&ctor.nominal).is_some() =>
+        {
+            false
+        }
+        ScalarOp::Construct(..) if matches!(shape(index + 1), Shape::Boxed(_)) => false,
         ScalarOp::Field(_)
         | ScalarOp::MatchProject(_)
         | ScalarOp::Product(..)
@@ -597,8 +600,12 @@ fn reads<'a>(
             let (field, _) = plan.slots[source].field(key).expect("typed product field");
             within(shape(source).field(field).1)
         }
-        ScalarOp::MatchProject(_) if matches!(shape(source), Shape::Boxed(_)) => {
-            vec![all(source)]
+        ScalarOp::MatchProject(Projection::Payload(ctor, _))
+            if let Some((_, lane)) = shape(source).box_of(&ctor.nominal) =>
+        {
+            let mut lanes = vec![false; shape(source).width()];
+            lanes[lane] = true;
+            vec![(source, lanes)]
         }
         ScalarOp::MatchProject(Projection::Payload(ctor, at)) => {
             let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());

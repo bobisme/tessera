@@ -868,7 +868,7 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn word(self, row: usize, at: usize) -> u64 {
+    pub(super) fn word(self, row: usize, at: usize) -> u64 {
         unsafe { self.cells.add(row * row_width(self.schema) + at).read() }
     }
 

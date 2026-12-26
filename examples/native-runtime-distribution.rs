@@ -31,6 +31,11 @@ use tessera::native_build::{
 #[allow(dead_code)]
 pub(crate) const TEST_LAUNCHER: &str = "TESSERA_TEST_NETWORK_LAUNCHER";
 
+/// If this is set, the launchers of a test package are compiled with
+/// [`launcher_build::INLINED`]. See `tests/native_recompiled.py`.
+#[allow(dead_code)]
+pub(crate) const TEST_INLINED: &str = "TESSERA_TEST_INLINED_LAUNCHERS";
+
 /// Licenses of the code inside the helper.
 const LLVM_NOTICES_FILE: &str = "tessera-llvm-NOTICES.txt";
 /// Build a distribution from scratch, in a private build directory.
@@ -229,15 +234,23 @@ fn build_in(
     }
     let scratch = tempfile::tempdir_in(root).map_err(|e| format!("stage runtime: {e}"))?;
     let stage = scratch.path();
-    let launcher_target = shared.map_or_else(|| stage.join("launcher-target"), Path::to_path_buf);
-    let swapped = shared.is_some() && env::var_os(TEST_LAUNCHER).is_some();
+    let mut launcher_target =
+        shared.map_or_else(|| stage.join("launcher-target"), Path::to_path_buf);
+    let mut tested = build_package::Tested {
+        swapped: shared.is_some() && env::var_os(TEST_LAUNCHER).is_some(),
+        ..Default::default()
+    };
+    if shared.is_some() && env::var_os(TEST_INLINED).is_some() {
+        launcher_target.push("inlined");
+        tested.flags = launcher_build::INLINED;
+    }
     build_package::build(
         runtime_dir,
         source,
         &cc,
         &launcher_target,
         stage,
-        swapped,
+        &tested,
         &|why| Err(format!("cannot leave out backtraces: {why}")),
     )?;
     let mut tools = BTreeMap::new();

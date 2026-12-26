@@ -55,18 +55,18 @@ impl<'a> Lowering<'a> {
                 self.make_box(builder, block, index, *item, ctor, args)
             }
             ScalarOp::MatchProject(Projection::Payload(ctor, at))
-                if let Shape::Boxed(item) = self.shape(source) =>
+                if let Some((item, lane)) = self.shape(source).box_of(&ctor.nominal) =>
             {
                 let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());
-                let (_, payload, range) = self.layouts().shape(*item).alternative(&case);
+                let (_, payload, range) = self.layouts().shape(item).alternative(&case);
                 let (_, field) = payload.field(*at);
                 let lanes = range.start + field.start..range.start + field.end;
                 let [_, invalid] = prepared.boxed.expect("sites of a box");
                 self.read_box(
                     builder,
                     block,
-                    self.value(source),
-                    *item,
+                    self.values(source)[lane],
+                    item,
                     lanes,
                     invalid,
                     metadata,
@@ -554,6 +554,12 @@ impl Lowering<'_> {
                     self.pattern(test, pattern, field, &values)?;
                 }
                 Ok(())
+            }
+            Pattern::Case(ctor, _) if let Some(member) = shape.member(&ctor.nominal) => {
+                let (tag, item, lane) = member;
+                let matched = test.emit.tag_test(values[0], tag)?;
+                test.require(matched)?;
+                self.pattern(test, pattern, &Shape::Boxed(item), &values[lane..=lane])
             }
             Pattern::Case(ctor, fields) => {
                 let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());

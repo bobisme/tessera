@@ -621,6 +621,12 @@ that counts its owners. `Layouts::finish` marks them from the type alone, before
 the launcher knows any value. All other types keep their collections in the arena
 of the block around them. Programs with shared lanes need `rows-boxed`.
 
+An error set has the cases of its members side by side. A member that contains
+itself directly has one alternative there, which holds its box. So `?` moves the
+box into the set without opening it, and a pattern on one of its constructors
+tests the alternative and then the box. Its text is that of the box: the launcher
+prints a case without a name as its field. Such programs need `boxed-members`.
+
 Values of recursive types are compared and used as keys like any other. Their
 depth costs no stack: below 16 collections and boxes the runtime keeps a list in
 the heap, and memory for it can be refused. If the row layouts of a type nest

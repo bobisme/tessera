@@ -43,8 +43,8 @@ pub(super) trait Host {
     /// The failure of an entry that returned this I/O error.
     fn returned(&self, word: u64) -> Rejection<'static>;
 
-    /// The failure of an entry that returned another error holding these.
-    fn wrapped(&self, returned: Failure<'static>, errors: &[u64]) -> Rejection<'static>;
+    /// The failure of an entry that returned another error holding this one.
+    fn wrapped(&self, returned: Failure<'static>, word: u64) -> Rejection<'static>;
 }
 
 pub(super) fn run(
@@ -176,6 +176,15 @@ pub(super) fn run(
             if let Some(host) = &mut host {
                 host.complete()?;
             }
+            // Writing the result releases it, and an error can lie in a box.
+            let mut wrapped = (0, 0);
+            if cfg!(feature = "ordered-provider")
+                && let Output::Main(Layout::Result(cases)) = &metadata.result
+                && result[0] == 1
+            {
+                let start = 1 + cases[0].words();
+                wrapped = io_errors(&cases[1], &|at| result[start + at]);
+            }
             let show = |kind, word| host.as_deref()?.show(kind, word);
             let output = match &metadata.result {
                 Output::Single(kind) if kind.needs_host() && kind.words() == 1 => {
@@ -205,11 +214,8 @@ pub(super) fn run(
                         format!("{}entry returned Err{error}", metadata.message_prefix),
                     )
                 };
-                return Err(match (layout, &host) {
-                    (Layout::Result(cases), Some(host)) => {
-                        let words = &result[1 + cases[0].words()..];
-                        host.wrapped(returned, &io_errors(&cases[1], words))
-                    }
+                return Err(match (&host, wrapped) {
+                    (Some(host), (1, error)) => host.wrapped(returned, error),
                     _ => returned.into(),
                 });
             }
@@ -226,19 +232,27 @@ pub(super) fn run(
     }
 }
 
-/// The I/O errors directly inside the case that a variant holds.
-fn io_errors(layout: &Layout<'_>, words: &[u64]) -> Vec<u64> {
-    let (Layout::Variant(cases), Some((&tag, mut words))) = (layout, words.split_first()) else {
-        return vec![];
+/// How many I/O errors are directly inside the case that a variant holds, and
+/// the last of them. A case without a name holds the box of another variant.
+fn io_errors(layout: &Layout<'_>, word: &dyn Fn(usize) -> u64) -> (usize, u64) {
+    let mut found = (0, 0);
+    let Layout::Variant(cases) = layout else {
+        return found;
     };
-    let mut found = vec![];
-    for (at, case) in cases.iter().enumerate() {
+    let (tag, mut at) = (word(0), 1);
+    for (number, case) in cases.iter().enumerate() {
         for field in &case.fields {
-            let (held, rest) = words.split_at(field.words());
-            if at as u64 == tag && *field == Layout::Leaf(Kind::IoError) {
-                found.extend(held);
+            if number as u64 == tag {
+                match field {
+                    Layout::Leaf(Kind::IoError) => found = (found.0 + 1, word(at)),
+                    Layout::Boxed(member) if case.name.is_empty() => {
+                        let rows = unsafe { Rows::read(word(at), 1) };
+                        return io_errors(member, &|at| rows.word(0, at));
+                    }
+                    _ => {}
+                }
             }
-            words = rest;
+            at += field.words();
         }
     }
     found
@@ -1515,10 +1529,16 @@ fn render<'a>(
                     render_list(&case.fields, leaves, show, scope, &mut hidden)?;
                     write!(out, "<opaque {}>", case.name).unwrap();
                 } else {
-                    out.push_str(&case.name);
-                    out.push('(');
+                    // The text of a member's box stands for its case.
+                    let named = !case.name.is_empty();
+                    if named {
+                        out.push_str(&case.name);
+                        out.push('(');
+                    }
                     render_list(&case.fields, leaves, show, scope, out)?;
-                    out.push(')');
+                    if named {
+                        out.push(')');
+                    }
                 }
             }
             scope.pop();

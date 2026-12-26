@@ -65,7 +65,7 @@ fn build(out: &Path) -> Result<String, String> {
         &cc,
         &launchers,
         stage.path(),
-        false,
+        &build_package::Tested::default(),
         &larger,
     )?;
 

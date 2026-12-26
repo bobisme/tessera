@@ -2118,30 +2118,229 @@ main(n) : Int → Int ← length(c.groupBy(t ↦ [t], [Leaf(), Node(Leaf(), n, L
     ]);
 }
 
+const ERRORS: &str = r#"use std.collections as c
+pub type E ← Bad(String) | In(E, Seq String) | Many(Seq E) | Nil
+pub type F ← Other(Int, String) | Two(Bool)
+pub type G ← Loop(G, G) | End(Map String Int)
+e(n) : Int → Result String E ←
+  if n > 4 then Ok(f"ok {n}")
+  else if n = 4 then Err(Nil())
+  else if n = 3 then Err(Many([Bad(f"text number {n}"), Nil()]))
+  else Err(In(In(Bad(f"text number {n} on the heap"), [f"{n}"]), [f"a{n}", "b"]))
+f(n) : Int → Result String F ← if n > 3 then Ok(f"fine {n}") else if n = 2 then Err(Two(n > 1)) else Err(Other(n, f"other text {n} on the heap"))
+g(n) : Int → Result Int G ←
+  if n > 2 then Ok(n)
+  else if n = 1 then Err(End(c.mapFromEntries([("k", n)])))
+  else Err(Loop(End(c.mapFromEntries([("k", n), ("l", 2)])), Loop(End(c.mapFromEntries([])), End(c.mapFromEntries([("z", 9)])))))
+"#;
+
+/// A member of an error set that contains itself stays in its box. The other
+/// members have their cases beside it, in any order.
+#[test]
+fn error_sets_have_recursive_members() {
+    let inputs = ["0", "1", "2", "3", "4", "5"].map(|input| ("", input));
+    let packaged = Packaged::new();
+    let cases = [
+        // Passed on by `?`, alone and from a smaller set into a larger one.
+        (
+            "passed",
+            r#"main(n) : Int → Result String (ErrorSet (E, F)) ← Ok(f"{e(n)?} {f(n + 1)?}")
+"#,
+            1,
+        ),
+        (
+            "widened",
+            r#"two(n) : Int → Result String (ErrorSet (E, F)) ← Ok(f"{f(n + 2)?} {e(n)?}")
+main(n) : Int → Result String (ErrorSet (F, G, E)) ← Ok(f"{g(n + 1)?} {two(n)?}")
+"#,
+            1,
+        ),
+        // Each constructor, below the first level too, with guards and `_`.
+        (
+            "matched",
+            r#"depth(e) : E → String ←
+  match e
+    Bad(v) → f"bad {v}"
+    In(In(_, ys), xs) → f"in in {ys} {xs}"
+    In(e, _) → f"in {e}"
+    Many(es) → f"many {length(es)} {es}"
+    Nil() → "nil"
+two(n) : Int → Result String (ErrorSet (F, G, E)) ← Ok(f"{f(n + 2)?} {g(n + 1)?} {e(n)?}")
+main(n) : Int → (String, String) ←
+  r ← two(n)
+  s ← match r
+    Ok(v) → v
+    Err(In(In(e, ys), xs)) if length(xs) = n → f"guard {ys} {depth(e)}"
+    Err(In(e, xs)) → f"{depth(e)} and {xs}"
+    Err(Many([Bad(v), .._])) → v
+    Err(Many(es)) → f"{es}"
+    Err(Loop(End(m), g)) → f"{m} {g}"
+    Err(Loop(_, g)) → f"loop {g}"
+    Err(End(m)) → f"end {m}"
+    Err(Other(v, t)) → f"{v} {t}"
+    Err(other) → f"else {other}"
+  (s, f"{r}")
+"#,
+            6,
+        ),
+        // Kept by a loop and in collections, and copied from there.
+        (
+            "kept",
+            r#"two(n) : Int → Result String (ErrorSet (F, E)) ← Ok(f"{f(n + 1)?} {e(n)?}")
+deep(r) : Result String (ErrorSet (F, E)) → Bool ←
+  match r
+    Err(Many(_)) → true
+    Err(In(_, _)) → true
+    _ → false
+main(n) : Int → (Seq (Result String (ErrorSet (F, E))), Seq String, Result String (ErrorSet (F, E))) ←
+  all ← map(two, [n, n + 1, n - 1, n, n + 2])
+  (seen, last) ← fold(((seen, last), i) ↦ ([..seen, f"{last}"], if i = 3 then last else two(i)), ([], two(n)), [0, 1, 2, 3, 4, 5])
+  (filter(deep, all), seen, last)
+"#,
+            6,
+        ),
+        // A whole result takes the wider type, also one that has no error. The
+        // members are in the order of their names, so `G` is not the first.
+        (
+            "converted",
+            r#"wide(n) : Int → Result Int (ErrorSet (F, G, E)) ← g(n)
+held(n) : Int → (Option (Result Int (ErrorSet (F, G))), Int) ← (if n = 2 then None() else Some(g(n)), n)
+main(n) : Int → (Result Int (ErrorSet (F, G, E)), Bool, (Option (Result Int (ErrorSet (F, G))), Int), Bool) ←
+  (wide(n), wide(n) = wide(n + 1), held(n), held(n) = held(5))
+"#,
+            6,
+        ),
+        // The owner of a box is still there when its tag or a field is read.
+        (
+            "opened-late",
+            r#"two(n) : Int → Result String (ErrorSet (F, E)) ← Ok(f"{f(n + 2)?} {e(n)?}")
+inner(r) : Result String (ErrorSet (F, E)) → E ←
+  match r
+    Err(In(e, _)) → e
+    Err(Many([e, .._])) → e
+    _ → Nil()
+main(n) : Int → (Seq (Result String (ErrorSet (F, E))), E, Seq String, Int) ←
+  r ← two(n)
+  all ← [r, two(n + 1)]
+  names ← match r
+    Err(_) if length([r]) = n → ["guard"]
+    Err(In(In(_, xs), _)) if length([r, r]) = n → xs
+    Err(In(_, xs)) → xs
+    Err(Bad(v)) → [v]
+    _ → []
+  size ← match (r, two(n))
+    (Err(In(_, _)), Err(In(_, xs))) → length(xs)
+    (Err(Many(_)), Err(Many(es))) → 10 + length(es)
+    _ → 0
+  (all, inner(two(n)), names, size)
+"#,
+            6,
+        ),
+        (
+            "stopped",
+            r#"step(s, x) : Int × Int → Result Int (ErrorSet (E, F)) ← Ok(s + length(e(x)?) + length(f(x)?))
+main(n) : Int → Result Int (ErrorSet (E, F)) ← tryFold(step, 0, [9, 8, 7, n, 6])
+"#,
+            1,
+        ),
+        (
+            "from-tasks",
+            r#"use std.task as task
+two(n) : Int → Result String (ErrorSet (F, E)) ← Ok(f"{f(n + 1)?} {e(n)?}")
+run(n, unit) ←
+  one ← task.spawn(unit ↦ two(n), [])
+  other ← task.spawn(unit ↦ two(n + 1), [])
+  (task.join(one), task.join(other))
+main(n) : Int → (Option (Result String (ErrorSet (F, E))), Option (Result String (ErrorSet (F, E)))) ← task.scope(run(n))
+"#,
+            6,
+        ),
+        (
+            "compared",
+            r#"two(n) : Int → Result String (ErrorSet (F, E)) ← Ok(f"{f(n + 1)?} {e(n)?}")
+main(n) : Int → (Bool, Bool, Bool) ← (two(n) = two(n), two(n) = two(n + 1), [two(3), two(n)] = [two(3), two(n)])
+"#,
+            6,
+        ),
+    ];
+    each(&cases, |&(name, main, succeed)| {
+        let program = packaged.program(name, &format!("{ERRORS}{main}"));
+        let runs = packaged.compare(&program, &inputs);
+        let succeeded = runs.iter().filter(|run| run.status.success()).count();
+        assert_eq!(succeeded, succeed, "{name}: {runs:?}");
+    });
+}
+
+/// The report of a returned error set names the read that failed, also if the
+/// error is in the box of a member, but not if it lies deeper.
+#[test]
+fn a_boxed_io_error_names_its_place() {
+    let packaged = Packaged::new();
+    let source = r#"use std.fs (tryReadText)
+pub type E ← Io(IOError) | In(E) | Bad(Int)
+pub type F ← Other(Int)
+a(n) : Int → Result String E ←
+  if n = 0 then mapErr(Io, tryReadText("missing"))
+  else if n = 1 then mapErr(e ↦ In(Io(e)), tryReadText("missing"))
+  else Ok("x")
+b(n) : Int → Result Int F ← if n > 2 then Ok(n) else Err(Other(n))
+main(n) : Int → Result Unit (ErrorSet (F, E)) ←
+  _ ← a(n)?
+  _ ← b(n)?
+  Ok(())
+"#;
+    let grants = [
+        format!("--fs-root={}", packaged.dir.path().display()),
+        "--read=missing".into(),
+    ];
+    let mut program = packaged.program("io", source);
+    program.effects = true;
+    program.grants = &grants;
+    let runs = packaged.compare(&program, &[("", "0"), ("", "1"), ("", "2"), ("", "3")]);
+    let related = runs
+        .iter()
+        .map(|run| !run.status.success() && !packaged::diagnostic(run)["related"].is_null());
+    assert_eq!(related.collect::<Vec<_>>(), [true, false, false, false]);
+}
+
+/// A box that `?` or a loop forgets would stay to the end of the program. Each
+/// has 16 KB here, and all of them together do not fit in memory.
+#[test]
+fn error_sets_leave_nothing_behind() {
+    let source = "use std.seq as seq
+pub type E ← Big(Seq Int) | In(E)
+pub type F ← Other(Int)
+e(n) : Int → Result Int E ← if quotient(n, 3) × 3 = n then Ok(n) else Err(In(Big(seq.range(n, n + 2000))))
+f(n) : Int → Result Int F ← if quotient(n, 2) × 2 = n then Ok(n) else Err(Other(n))
+two(n) : Int → Result Int (ErrorSet (F, E)) ← Ok(e(n)? + f(n)?)
+size(r) : Result Int (ErrorSet (F, E)) → Int ←
+  match r
+    Err(In(Big(xs))) → length(xs)
+    Err(In(_)) → 1
+    _ → 0
+main(n) : Int → Int ←
+  (total, last) ← fold(((s, last), i) ↦ (s + size(last) + size(two(i)), two(i)), (0, two(0)), seq.range(0, n))
+  total + size(last)
+";
+    let packaged = Packaged::new();
+    packaged.compare(&packaged.program("few", source), &[("", "7")]);
+    let program = packaged.program("many", source);
+    for backend in packaged::backends() {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{backend}: {built:?}");
+        let mut command = Command::new("sh");
+        command.args(["-c", "ulimit -v 200000 && exec timeout 120 \"$0\" -"]);
+        let output = call(command.arg(&binary), "30000");
+        assert!(output.status.success(), "{backend}: {output:?}");
+        assert_eq!(text(&output.stdout), "⟨result: 80000000⟩\n", "{backend}");
+    }
+}
+
 /// Each of these runs in the interpreter. A build names what is missing.
 #[test]
 fn unsupported_uses_are_refused_by_name() {
-    const ERRORS: &str = "a recursive error cannot be passed into an error set yet (bn-23smp)";
     let packaged = Packaged::new();
-    let cases: [(&str, &str, &str, &str); 2] = [
-        (
-            "error-set-matched",
-            "pub type E ← Bad(Int) | In(E)
-pub type F ← Other(Int)
-a(n) : Int → Result Int E ← if n > 2 then Ok(n) else Err(In(Bad(n)))
-b(n) : Int → Result Int F ← if n > 1 then Ok(n) else Err(Other(n))
-both(n) : Int → Result Int (ErrorSet (E, F)) ← Ok(b(n)? + a(n)?)
-main(n) : Int → Int ←
-  match both(n)
-    Ok(v) → v
-    Err(In(Bad(v))) → 1000 + v
-    Err(In(_)) → 1500
-    Err(Bad(v)) → 2000 + v
-    Err(Other(v)) → 3000 + v
-",
-            "type ascription",
-            ERRORS,
-        ),
+    let cases: [(&str, &str, &str, &str); 1] = [
         // Its instances never end, and each is twice as large as the last.
         (
             "grows",

@@ -60,6 +60,8 @@ pub const SORTED_FEATURE: &str = "sorted-values";
 pub const MATCH_FEATURE: &str = "rows-match";
 /// Recursive values, each in a block of its own that may have several owners.
 pub const BOXED_FEATURE: &str = "rows-boxed";
+/// Error sets with a member that contains itself: a [`Case`] without a name.
+pub const MEMBER_FEATURE: &str = "boxed-members";
 /// Equality of values of any depth, and keys that hold boxes.
 pub const DEEP_FEATURE: &str = "rows-deep";
 /// The codecs of `std.schema`.
@@ -371,7 +373,8 @@ pub enum Value<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Case<'a> {
-    /// The constructor, or the type when `opaque` hides the constructor.
+    /// The constructor, or the type when `opaque` hides the constructor. Empty
+    /// if the only field is a [`Value::Boxed`] whose text stands for the case.
     pub name: Cow<'a, str>,
     pub opaque: bool,
     pub fields: Vec<Value<'a>>,

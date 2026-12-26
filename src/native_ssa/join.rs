@@ -65,6 +65,7 @@ pub(crate) fn join(
     first.origins.extend(second.origins);
     first.wide_failures |= second.wide_failures;
     first.shared_rows |= second.shared_rows;
+    first.boxed_members |= second.boxed_members;
     if moves {
         let clauses = std::mem::take(&mut first.clauses).into_iter();
         first.clauses = clauses

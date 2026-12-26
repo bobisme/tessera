@@ -494,6 +494,9 @@ pub(crate) struct Module {
     /// Some rows hold values that may have several owners. Only a runtime with
     /// `rows-boxed` has them.
     pub(crate) shared_rows: bool,
+    /// Whether an error set holds the box of a member. A package with
+    /// `boxed-members` prints it.
+    pub(crate) boxed_members: bool,
     /// Functions that may call each other in a cycle. See `groups.rs`.
     pub(crate) recursive: Vec<BTreeSet<FunctionId>>,
 }
