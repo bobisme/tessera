@@ -103,6 +103,8 @@ Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 | `check` passes a loop that never shrinks | refused | `bn-3d9rp` | hand |
 | `check` passes a call that is certain to break a `requires` | refused | `bn-39wcx` | hand |
 | An `Int` past 64 bits stops the program | any size; native builds follow, and stop with a clear error until then | `bn-23hbc`, `bn-1rkna` | - |
+| `run --json` prints the result in Tessera notation; arguments can not have cases | one JSON form for each type, in and out | `bn-12vip` | hand |
+| About 44 commands, none marked | `run`, `build`, `check`, `test`, `fmt` and `migrate` are promised, with exit codes and `--json`; the others are experimental | `bn-3lbhj` | - |
 | A package may do what the whole program may do | nothing, unless `tessera.permissions.toml` allows it; after `uses` | `bn-x8x8z` | hand |
 | An imported name that is also built in is refused | the imported one counts, so that new built-in names break nothing | `bn-1nd9d` | - |
 
@@ -139,6 +141,8 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | `fs.writeLines` and `io.printAll` for a stream; `fs.chunks`, `io.chunks`, `fs.readAt` | `bn-1u00k` |
 | `fs.list`, `info`, `createDir`, `append`, `remove`, `removeAll`, and the effect `fs.remove` | `bn-2vzs0` |
 | `process.run`, `process.lines` and `process.show`, to start other programs | `bn-2w82n` |
+| `build --ts` and `build --python`: a file that calls the program | `bn-10v0t` |
+| Packages with a WebAssembly sandbox inside *(an idea)* | `bn-3i3qu` |
 | `tessera run` stops with a message before the memory of the machine is used up; no fixed limit | `bn-3k7ym` |
 
 Until `split(line, ",")` is found by type, programs write `String.split(line, ",")` and `Option.map(x, f)`. The names for arrays that
