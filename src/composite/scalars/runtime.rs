@@ -1,9 +1,4 @@
 // structured conflict at src/composite/scalars/runtime.rs
-// base blob: 9c9382974977bfbb7f08e22071a57139dcf7a5fe
-// side epoch blob: e781ae0dc6691648bbd86f5af48c65218b37c155
-// side large-ints blob: c49d79babbf8d9831ed8bbc52587a6aa3dc7d6a1
-
-// structured conflict at src/composite/scalars/runtime.rs
 // base blob: db9a364335a8455bef27bcbf65911ded1782f149
 // side epoch blob: 9c9382974977bfbb7f08e22071a57139dcf7a5fe
 // side exact-float blob: 46643535b8192636ce88b4cae1aa39e8c0720965
@@ -1147,27 +1142,14 @@ impl Binary {
                 Self::Div => x / y,
                 _ => unreachable!("F32 result"),
             }),
-<<<<<<< epoch (current)
             (Kind::Real, Int(x), Int(y)) => match (x.word_or_error()?, y.word_or_error()?) {
                 (_, 0) => Err(zero()),
                 (x, y) => Ok(Real(crate::ratio::quotient(x, y))),
             },
-||||||| base
-=======
-            (Kind::Real, Int(_), Int(0)) => Err(zero()),
-            (Kind::Real, Int(x), Int(y)) => Ok(Real(crate::ratio::quotient(x, y))),
->>>>>>> large-ints (workspace changes)
             (Kind::Real, left, right) => {
-<<<<<<< epoch (current)
                 // The type check proved that an Int is exact here, except for the
                 // length of a range that is too long for a list.
                 let real = |v| match v {
-||||||| base
-                let mut real = |v| match v {
-=======
-<<<<<<< epoch (current)
-                let mut real = |v| match v {
->>>>>>> large-ints (workspace changes)
                     Real(x) => Ok(x),
                     Int(x) => {
                         let x = x.word_or_error()?;
@@ -1175,24 +1157,7 @@ impl Binary {
                             return Err(format!("no F64 is exactly {x}; write toF64 for the nearest one"));
                         }
                         Ok::<_, std::string::String>(x as f64)
-||||||| base
-                let mut real = |v| match v {
-                    Real(x) => x,
-                    Int(x) => {
-                        if x.unsigned_abs() > 1_u64 << 53 {
-                            warning(x);
-                        }
-                        x as f64
-=======
-                // The type check proved that an Int is exact here, except for the
-                // length of a range that is too long for a list.
-                let real = |v| match v {
-                    Real(x) => Ok(x),
-                    Int(x) if x.unsigned_abs() > 1 << 53 && x as f64 as i128 != i128::from(x) => {
-                        Err(format!("no F64 is exactly {x}; write toF64 for the nearest one"))
->>>>>>> exact-float (workspace changes)
                     }
-                    Int(x) => Ok(x as f64),
                     _ => unreachable!("F64 arithmetic operands"),
                 };
                 let (x, y) = (real(left)?, real(right)?);

@@ -1,7 +1,7 @@
 // structured conflict at src/composite/scalars/exact.rs
 // base blob: 09475c471559a6cd27366da075ac5d458cadb48a
 // side epoch blob: 2e3d7472fa5bf069fe6c2ff0df963efc9f4cca17
-// side large-ints blob: 66d14480fd2d6ca1fa0d68be5ea8e80f05edd408
+// side large-ints blob: 51784cff92562d24f9c43d12d0e51d1ceebd989d
 
 //! Which Ints convert to F64 without rounding, whatever the input is.
 //!
@@ -486,7 +486,9 @@ fn bounds(facts: Facts<'_>, id: usize, visits: &mut usize) -> Option<Range> {
             .flatten()
     };
     match &step.op {
-        ScalarOp::Constant(Scalar::Int(value), _) => Some((*value, *value)),
+        ScalarOp::Constant(Scalar::Int(value), _) => {
+            value.word_or_error().ok().map(|value| (value, value))
+        }
         ScalarOp::Text(TextOp::Length, _) => Some(LENGTH),
         ScalarOp::Ascribe(..) if let Some(ends) = facts.ranges.get(&id) => any(ends),
         // A declared Int may have any value, whatever this call passes.
