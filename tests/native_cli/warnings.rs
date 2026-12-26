@@ -175,6 +175,15 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("tasks", &tasks, "native-effects", files),
     ];
     bytes::older_package(root, backend, tools, "task-files-v1", &programs);
+    let input = "does not advertise standard input";
+    let text = "use std.io (readText)\nmain(n) : Int → Result String IOError ← readText(n)\n";
+    let octets = "use std.io (readBytes)\nmain(n) : Int → Result Bytes IOError ← readBytes(n)\n";
+    let programs = [
+        ("holds", HELD, "native-effects", ""),
+        ("text", text, "native-effects", input),
+        ("bytes", octets, "native-effects", input),
+    ];
+    bytes::older_package(root, backend, tools, "host-stdin-v1", &programs);
     for (feature, program, missing) in [
         (
             "launcher-signals-v1",

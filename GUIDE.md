@@ -5050,8 +5050,8 @@ providers. Rust embedders can use `DirectoryProvider` (supported Linux
 kernels) or `VirtualProvider` for files, `StreamProvider::with_stdin` for
 an input reader, and `VirtualProvider::with_stdin` for in-memory input.
 The simulation world models bounded files with `TextFilesV1` and standard
-input with `ProcessV1`. Native code generation does not support these
-operations.
+input with `ProcessV1`. Native builds support these operations too. The Rust
+backend refuses those on standard input.
 
 ### Bind CLI input and output
 
@@ -5066,7 +5066,8 @@ output to the process stdout. Each `print` writes a line before the CLI
 prints the final result. The launcher reads arguments from `INPUT`
 (or stdin for `-`). The argument file itself is not accessible through
 `std.io`. A top-level I/O `Err` gives a nonzero exit without
-rolling back earlier effects. Native builds of these plans are unavailable.
+rolling back earlier effects. A program from `tessera build` takes the same
+flags: `./tool --stdin --stdout < data`.
 
 For ordinary numerical randomness, `tessera random system-seed` explicitly
 requests an OS seed and prints a reusable JSON key. Save the key to replay

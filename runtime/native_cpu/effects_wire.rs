@@ -55,6 +55,9 @@ pub(crate) const NET_RESOLVE: u64 = 21;
 /// The address of the operation, a URL, a limit and a row schema in; two status
 /// words and an owner of one row out.
 pub(crate) const HTTP_GET: u64 = 22;
+/// The address of a `HostCall` and its arguments in; two status words and an
+/// owner out. The helpers of an operation of the host use this.
+pub(crate) const ADDED: u64 = 23;
 /// The second word of [`COUNTS`].
 pub(crate) const COUNTED: u64 = 0;
 pub(crate) const TOO_MANY_KEYS: u64 = 1;
@@ -69,7 +72,7 @@ pub(crate) fn returns_value(transport: u64) -> bool {
             false
         }
         BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE | CHUNKS | OWN_TEXT | COUNTS
-        | SHOW | NET_READ | HTTP_RECEIVE | OUTCOME | NET_RESOLVE | HTTP_GET => true,
+        | SHOW | NET_READ | HTTP_RECEIVE | OUTCOME | NET_RESOLVE | HTTP_GET | ADDED => true,
         _ => unreachable!("undeclared effect transport {transport}"),
     }
 }

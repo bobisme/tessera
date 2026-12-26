@@ -497,17 +497,19 @@ pub(super) fn file_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path
         ("nc_effect_chunks_v1", "takeUpTo", STREAM),
         ("nc_effect_text_v1", "withFile", FILE),
         ("nc_effect_bytes_v1", "readUpTo", FILE),
+        ("nc_stdin_bytes_v1", "readBytes", "input.readBytes(1)"),
     ] {
         let root = root.join(operation);
         fs::create_dir(&root).unwrap();
         let source = root.join("file-reserve.tes");
         let program = format!(
             "use std.fs (streamFile, withFile, readUpTo)
+use std.io as input
 use std.task as task
 child(unit) : Unit → Int ← match {read}
   Ok(all) → length(all)
   Err(_) → 100
-main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\"]).0
+main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.stdin\"]).0
 "
         );
         fs::write(&source, program).unwrap();
@@ -525,6 +527,13 @@ main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\"]).0
             checked_heap(&mut command);
             command.arg(format!("--fs-root={}", root.display()));
             command.args(["--read=data", "--json"]);
+            // Only the last program reads this input itself.
+            let own = operation == "readBytes";
+            let entry = root.join("entry");
+            fs::write(&entry, "1").unwrap();
+            command
+                .args(own.then_some(entry))
+                .args(own.then_some("--stdin"));
             let output = call(&mut command, Path::new(""), "1");
             if output.status.success() {
                 assert_eq!((text(&output), refused), ("⟨result: 1⟩\n", 0), "{deep}");

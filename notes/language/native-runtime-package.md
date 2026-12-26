@@ -29,7 +29,7 @@ the [native launchers](../../runtime/native_cpu/launcher-v1.md) into
 The builder prints a JSON consumer requirement. The manifest includes:
 
 - target `x86_64-unknown-linux-gnu`, ABI `tessera-native-cpu-v1.0`, and exact
-  package features, including `ordered-values-v17`, `task-stacks-v1`
+  package features, including `ordered-values-v18`, `task-stacks-v1`
   and `task-effects-v1`;
 - `TESSERA_BUILD_ID` from the compiler build metadata plus a digest over that
   ID, the distribution tools, their versions, runtime and launcher sources,
@@ -65,7 +65,8 @@ other program, a signal ends the process at once, as before. The feature is
 `launcher-signals-v1`. Programs with `task.bracket` need it, and
 `task-brackets-v1`. So do programs with `task.serve`, and `serve-loops-v1`. If
 they also make file streams, they need `task-streams-v1`, as do programs with
-tasks. For `withFile` that is `task-files-v1`.
+tasks. For `withFile` that is `task-files-v1`. Programs that read standard input
+need `host-stdin-v1`.
 
 - The compiler writes the constant `tessera_launcher_parts_v1` next to the
   metadata: the signed 32-bit distance from the constant to the form.

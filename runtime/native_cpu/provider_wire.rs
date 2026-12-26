@@ -5,53 +5,36 @@ use std::fmt;
 
 /// What a launch grants. Package ceilings cover exact file keys separately, and
 /// the others here.
-pub(crate) const STDOUT: u8 = 1;
-pub(crate) const STDERR: u8 = 2;
-pub(crate) const ARGS: u8 = 4;
-pub(crate) const FILES: u8 = 8;
-pub(crate) const WALL: u8 = 16;
-pub(crate) const MONOTONIC: u8 = 32;
-pub(crate) const TIMER: u8 = 64;
+pub(crate) const STDOUT: u16 = 1;
+pub(crate) const STDERR: u16 = 2;
+pub(crate) const ARGS: u16 = 4;
+pub(crate) const FILES: u16 = 8;
+pub(crate) const WALL: u16 = 16;
+pub(crate) const MONOTONIC: u16 = 32;
+pub(crate) const TIMER: u16 = 64;
 /// A transport for sockets. The targets have limits of their own, which only
 /// the network launcher reads.
-pub(crate) const NETWORK: u8 = 128;
+pub(crate) const NETWORK: u16 = 128;
 /// One provider serves every clock, so a grant of one binds all of them. The
 /// others then fail when they are called, as they do in `tessera run`.
-pub(crate) const CLOCKS: u8 = WALL | MONOTONIC | TIMER;
+pub(crate) const CLOCKS: u16 = WALL | MONOTONIC | TIMER;
+/// Standard input, for the program and not for its arguments.
+pub(crate) const STDIN: u16 = 256;
+/// Why `--stdin` is refused. `tessera run` says the same.
+pub(crate) const STDIN_TAKEN: &str =
+    "--stdin gives standard input to the program, so its arguments need a file as INPUT";
 /// What a launch binds independently.
-const PROVIDERS: [u8; 6] = [STDOUT, STDERR, ARGS, FILES, CLOCKS, NETWORK];
-
-fn providers(needed: u8) -> impl Iterator<Item = u8> {
-    PROVIDERS.into_iter().filter(move |all| needed & all != 0)
-}
-
-/// Every set of the providers that a program needs, in the order of its
-/// preflight table. No other provider changes what preflight reports.
-pub(crate) fn launches(needed: u8) -> impl Iterator<Item = u8> {
-    (0..1usize << providers(needed).count()).map(move |set| {
-        let bound = providers(needed).enumerate();
-        bound
-            .filter(|(at, _)| set >> at & 1 != 0)
-            .fold(0, |all, (_, provider)| all | provider)
-    })
-}
-
-/// The row of that table for a launch with these grants.
-pub(crate) fn launch(needed: u8, grants: u8) -> usize {
-    providers(needed)
-        .enumerate()
-        .map(|(at, all)| usize::from(grants & all != 0) << at)
-        .sum()
-}
+pub(crate) const PROVIDERS: [u16; 7] = [STDOUT, STDERR, ARGS, FILES, CLOCKS, NETWORK, STDIN];
 
 /// A provider launcher that takes general values at the entry and owns byte
 /// and argument storage. Each operation on a named file says whether the name
 /// is a Path. Package ceilings list the keys to write after the keys to read.
-/// The preflight table has a row for each set of providers that the program
-/// needs. If tasks can sleep or wait for sockets, every step that waits carries
-/// the failures of the clock. If the program uses sockets, the limits of each package end the
+/// The preflight list has what a launch reports without each provider that the
+/// program needs, in the order of the steps that first need them. If tasks can
+/// sleep or wait for sockets, every step that waits carries the failures of the
+/// clock. If the program uses sockets, the limits of each package end the
 /// payload. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v17";
+pub(crate) const FEATURE: &str = "ordered-values-v18";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -69,6 +52,8 @@ pub(crate) const TASK_STREAM_FEATURE: &str = "task-streams-v1";
 /// `withFile` in brackets, in serve loops and beside tasks. An open file belongs
 /// to the task that opened it.
 pub(crate) const TASK_FILE_FEATURE: &str = "task-files-v1";
+/// `std.io.readText` and `readBytes`.
+pub(crate) const STDIN_FEATURE: &str = "host-stdin-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -186,6 +171,10 @@ pub(crate) enum Op {
     HttpRespond,
     NetResolve,
     HttpGet,
+    /// Text or bytes, by the helper that is called. Operations that call the
+    /// provider have numbers below 64: sets of them are then one word, and every
+    /// program with effects has many such tests.
+    ReadStdin,
     Bracket = 64,
     /// How the body of a bracket ended, for its release, or the item that the
     /// next function of a serve loop returned, for its work.
@@ -413,6 +402,7 @@ impl Op {
             HttpRespond,
             NetResolve,
             HttpGet,
+            ReadStdin,
             Bracket,
             Outcome,
             Serve,
@@ -436,6 +426,7 @@ impl Op {
                 | Self::ReadText
                 | Self::TryReadText
                 | Self::Args
+                | Self::ReadStdin
                 | Self::Decode
                 | Self::PathFromText
                 | Self::ReplaceFileAtomic
@@ -537,7 +528,7 @@ impl Op {
     }
 
     /// The grant this operation needs, if it can dispatch an effect.
-    pub(crate) fn binding(self) -> u8 {
+    pub(crate) fn binding(self) -> u16 {
         match self {
             Self::PrintOrFail | Self::Print => STDOUT,
             Self::PrintError => STDERR,
@@ -550,6 +541,7 @@ impl Op {
             | Self::StreamFile
             | Self::ReplaceFileAtomic => FILES,
             Self::Args => ARGS,
+            Self::ReadStdin => STDIN,
             Self::WallNow => WALL,
             Self::MonotonicNow => MONOTONIC,
             Self::Sleep | Self::SleepUntil => TIMER,
@@ -568,6 +560,7 @@ impl Op {
             Self::ReadBytes | Self::TryReadBytes | Self::ReadText | Self::TryReadText => "fs.read",
             Self::ReplaceFileAtomic => "fs.replace_atomic",
             Self::Args => "cli.args",
+            Self::ReadStdin => "io.stdin",
             Self::WallNow => "time.wall",
             Self::MonotonicNow => "time.monotonic",
             Self::Sleep | Self::SleepUntil => "time.timer",
@@ -600,6 +593,7 @@ impl Op {
             | Self::TryReadText
             | Self::ReplaceFileAtomic
             | Self::Args
+            | Self::ReadStdin
             | Self::Decode
             | Self::WallNow
             | Self::MonotonicNow
@@ -682,13 +676,15 @@ pub(crate) struct Keys<'a> {
 }
 
 pub(crate) struct Provider<'a> {
-    pub(crate) allowed: u8,
+    pub(crate) allowed: u16,
     /// The file keys of every reachable package ceiling.
     pub(crate) packages: Vec<Keys<'a>>,
     /// The grants that some site needs.
-    pub(crate) needed: u8,
-    /// What preflight reports, by [`launch`].
-    pub(crate) preflight: Vec<Diagnostic<'a>>,
+    pub(crate) needed: u16,
+    /// Each needed provider, in the order of the steps that first need them, and
+    /// what preflight reports without it. As in `tessera run`, the first one that
+    /// the launch does not bind is reported.
+    pub(crate) preflight: Vec<(u16, Diagnostic<'a>)>,
     pub(crate) entry_error: EntryError<'a>,
     pub(crate) sites: Vec<Option<Site<'a>>>,
     /// Every capability that a task may be given, if some step spawns one.
@@ -721,6 +717,7 @@ impl<'a> Provider<'a> {
             "fs.readFile",
             "fs.replace_atomic",
             "cli.args",
+            "io.stdin",
             "time.wall",
             "time.monotonic",
             "time.timer",
@@ -739,8 +736,9 @@ impl<'a> Provider<'a> {
 
     pub(crate) fn decode(bytes: &'a [u8], slots: usize, failure_sites: usize) -> Option<Self> {
         let mut cursor = Cursor(bytes);
-        let allowed = cursor.byte()?;
-        if allowed & !(STDOUT | STDERR | ARGS | CLOCKS) != 0 {
+        let mut grants = || Some(u16::from_le_bytes([cursor.byte()?, cursor.byte()?]));
+        let allowed = grants()?;
+        if allowed & !(STDOUT | STDERR | ARGS | CLOCKS | STDIN) != 0 {
             return None;
         }
         let mut packages = Vec::new();
@@ -759,9 +757,15 @@ impl<'a> Provider<'a> {
             });
         }
         let mut preflight = Vec::new();
-        let needed = cursor.byte()?;
-        for _ in launches(needed) {
-            preflight.push(diagnostic(&mut cursor)?);
+        let mut needed = 0;
+        for _ in 0..cursor.byte()? {
+            let provider = u16::from_le_bytes([cursor.byte()?, cursor.byte()?]);
+            if needed & provider != 0 {
+                return None;
+            }
+            needed |= provider;
+            let report = diagnostic(&mut cursor).filter(|report| !report.0.is_empty())?;
+            preflight.push((provider, report));
         }
         let entry_error = match cursor.byte()? {
             0 => EntryError::Plain,
@@ -807,7 +811,10 @@ impl<'a> Provider<'a> {
             }));
         }
         let present = sites.iter().flatten();
-        if needed != present.fold(0, |all, site: &Site<'_>| all | site.op.binding()) {
+        // The list names the provider of all clocks, and a step its own clock.
+        let used = present.fold(0, |all, site: &Site<'_>| all | site.op.binding());
+        let clocks = if used & CLOCKS != 0 { CLOCKS } else { 0 };
+        if needed != used | clocks {
             return None;
         }
         let mut capabilities = Vec::new();

@@ -109,6 +109,8 @@ pub const TASK_STREAM_FEATURE: &str =
 pub const TASK_FILE_FEATURE: &str = crate::native_ssa::launcher::provider_wire::TASK_FILE_FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
 pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
+/// `std.io.readText` and `readBytes`.
+pub const STDIN_FEATURE: &str = crate::native_ssa::launcher::provider_wire::STDIN_FEATURE;
 /// What the runtime of this source tree can do, in a package or contained.
 pub const RUNTIME_FEATURES: &[&str] = &[
     "base",
@@ -167,6 +169,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     SERVE_LOOPS_FEATURE,
     TASK_STREAM_FEATURE,
     TASK_FILE_FEATURE,
+    STDIN_FEATURE,
 ];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
@@ -592,6 +595,11 @@ fn build_entry(
                 launcher.uses_task_files(),
                 TASK_FILE_FEATURE,
                 "withFile in a program with brackets, serve loops or tasks",
+            ),
+            (
+                launcher.host_effects().contains(&"io.stdin"),
+                STDIN_FEATURE,
+                "standard input",
             ),
         ] {
             if used && !requirement.identity.features.contains(feature) {

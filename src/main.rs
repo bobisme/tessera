@@ -2089,7 +2089,7 @@ fn launch_ordered(
     let reads_stdin = input == "-" && plan.takes_input();
     if requested.stdin {
         if reads_stdin {
-            return Err("--stdin gives standard input to the program, so its arguments need a file: tessera run PATH INPUT --stdin".into());
+            return Err("--stdin gives standard input to the program, so its arguments need a file as INPUT".into());
         }
         provider = provider.with_os_stdin();
         grants = grants.stdin();

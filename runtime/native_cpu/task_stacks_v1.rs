@@ -35,6 +35,8 @@ pub(crate) mod brackets;
 #[path = "../../src/task/fifo.rs"]
 #[allow(dead_code)]
 mod fifo;
+#[path = "stdin_v1.rs"]
+mod input;
 #[path = "loop_stacks_v1.rs"]
 mod loops;
 #[allow(dead_code)] // Also serves simulations.
@@ -1107,6 +1109,19 @@ impl Runtime {
         let result = wait();
         self.notice_stop()?;
         Ok(result)
+    }
+
+    /// The same in any task, for a read that holds up all of them and says whether
+    /// it has its result. If so, a request to stop does not end the intake that it
+    /// is part of, so that the result is not lost.
+    fn interruptible_read(self, read: impl FnOnce() -> bool) -> Result<(), Stop> {
+        self.notice_stop()?;
+        self.begin_wait(false);
+        let complete = read();
+        let before = self.goes_on(complete);
+        let ended = self.notice_stop();
+        self.with(|tasks| tasks.actor.kept.goes_on = before);
+        ended
     }
 
     /// Wake the tasks whose timers are due. If none below this wait is ready

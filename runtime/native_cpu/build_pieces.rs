@@ -262,6 +262,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         "serve loops",
         &["nc_task_serve_v1", "nc_task_request_stop_v1"],
     ),
+    ("standard input", &["nc_stdin_text_v1", "nc_stdin_bytes_v1"]),
 ];
 
 /// Groups that typical programs use together, and about how many of 50 do. A
@@ -477,6 +478,16 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "texts",
             "effects",
             "HTTP requests",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "effects",
+            "standard input",
         ],
     ),
 ];

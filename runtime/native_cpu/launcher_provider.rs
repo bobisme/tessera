@@ -5,7 +5,7 @@
 //! which checks the task's stack and rights before the grants.
 use super::bytes_v1;
 use super::effects_wire::{
-    ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTED, COUNTS, Context, DECODE, ERROR_TEXT, GIVE,
+    ADDED, ARGUMENTS, BYTES, CHUNKS, CONTROL, COUNTED, COUNTS, Context, DECODE, ERROR_TEXT, GIVE,
     HTTP_GET, HTTP_RECEIVE, OUTCOME, OWN_TEXT, RIGHTS, SHOW, STEP, TAKE, TEXT, TEXT_BYTES,
     TEXT_WORD, TOO_MANY_KEYS, WORD_TOO_LONG, returns_value,
 };
@@ -89,7 +89,7 @@ impl From<IoError> for Refused {
 #[derive(Default)]
 pub(super) struct Grants<'a> {
     /// What one flag grants: the streams and the clocks.
-    pub(super) flags: u8,
+    pub(super) flags: u16,
     root: Option<&'a OsStr>,
     reads: BTreeSet<&'a OsStr>,
     writes: BTreeSet<&'a OsStr>,
@@ -406,7 +406,7 @@ impl From<IoFailure> for Exit {
 /// Bound providers and the operator's exact grants. Every dispatch checks
 /// the grants before a provider sees the request.
 struct Bindings {
-    flags: u8,
+    flags: u16,
     root: Option<DirectoryProvider>,
     reads: BTreeSet<Box<OsStr>>,
     writes: BTreeSet<Box<OsStr>>,
@@ -487,7 +487,7 @@ impl Bindings {
     }
 
     /// The program's words in their text form, as one owner of rows.
-    fn arguments(&self, allowed: u8) -> Result<[u64; 2], IoError> {
+    fn arguments(&self, allowed: u16) -> Result<[u64; 2], IoError> {
         let words = self
             .args
             .as_deref()
@@ -503,14 +503,14 @@ impl Bindings {
     }
 
     /// Check that the launch and every package grant what one flag names.
-    fn granted(&self, allowed: u8, grant: u8) -> Result<(), IoError> {
+    fn granted(&self, allowed: u16, grant: u16) -> Result<(), IoError> {
         if self.flags & allowed & grant == 0 {
             return Err(IoError::Denied);
         }
         Ok(())
     }
 
-    fn print(&mut self, allowed: u8, channel: u8, text: &str) -> Result<(), IoError> {
+    fn print(&mut self, allowed: u16, channel: u16, text: &str) -> Result<(), IoError> {
         self.granted(allowed, channel)?;
         if channel == wire::STDOUT {
             stdio::write_line(&mut io::stdout().lock(), text)
@@ -610,6 +610,7 @@ impl Invocation {
         slots: usize,
         sites: usize,
         options: &Options<'_>,
+        takes_input: bool,
     ) -> Result<Box<Self>, Rejected> {
         if options.limited() || options.dims.is_some() || options.snapshot.is_some() {
             return Err(Failure::unsupported(
@@ -621,6 +622,19 @@ impl Invocation {
         }
         let metadata = Provider::decode(bytes, slots, sites).ok_or_else(protocol)?;
         let grants = &options.grants;
+        if grants.flags & wire::STDIN != 0 && takes_input && options.input.unwrap_or("-") == "-" {
+            return Err(Failure::diagnostic(wire::STDIN_TAKEN).into());
+        }
+        // Our C entry bypasses Rust's process initialization. As it does, open
+        // /dev/null for each closed standard descriptor, or a file of the program
+        // would get its number.
+        for descriptor in 0..3 {
+            unsafe {
+                if libc::fcntl(descriptor, libc::F_GETFD) < 0 {
+                    libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
+                }
+            }
+        }
         let root = grants
             .root
             .map(|root| {
@@ -640,12 +654,12 @@ impl Invocation {
             | if root.is_some() { wire::FILES } else { 0 }
             | if connected { wire::NETWORK } else { 0 }
             | if grants.args.is_some() { wire::ARGS } else { 0 };
-        let (message, json) = metadata.preflight[wire::launch(metadata.needed, bound)];
-        if !json.is_empty() {
+        let mut needed = metadata.preflight.iter();
+        if let Some(&(_, (message, json))) = needed.find(|(provider, _)| bound & provider == 0) {
             return Err(Rejection::Static { message, json });
         }
-        // Our C entry bypasses Rust's process initialization. Match the
-        // production Rust launcher: a closed pipe reports a checked error.
+        // The same for signals. Match the production Rust launcher: a closed pipe
+        // reports a checked error.
         const SIGPIPE: c_int = 13; // Linux x86-64
         const SIG_IGN: usize = 1;
         const SIG_ERR: usize = usize::MAX;
@@ -806,7 +820,7 @@ impl Invocation {
     }
 
     /// Whether the launch and the running task both have this right.
-    fn may(&self, capability: &str, grant: u8) -> bool {
+    fn may(&self, capability: &str, grant: u16) -> bool {
         self.tasks.allows(capability, &self.metadata.capabilities)
             && self.host.granted(self.metadata.allowed, grant).is_ok()
     }
@@ -1171,10 +1185,22 @@ impl Invocation {
                     Refused::Invalid => invalid(),
                 })
             }
+            (_, ADDED) => {
+                // SAFETY: only helpers of the runtime send this transport, with
+                // the address of a function of this type.
+                let operation =
+                    unsafe { std::mem::transmute::<*const (), HostCall>(args.read() as *const ()) };
+                unsafe { operation(host, metadata, args.add(1)) }.map_err(host_error)
+            }
             _ => Err(invalid()),
         }
     }
 }
+
+/// An operation of the host that a helper passes by its address, so that only
+/// programs with that helper have its code. The right of the task is checked
+/// before, and the grants of the launch and of the packages in here.
+type HostCall = unsafe fn(&mut Bindings, &Provider<'_>, *const u64) -> Result<Success, IoError>;
 
 pub(super) enum Success {
     /// Nothing, a number or a handle.

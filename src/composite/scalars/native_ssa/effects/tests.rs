@@ -1158,6 +1158,13 @@ fn helpers_and_transports_agree_on_results() {
             Helper::Outcome => shims::nc_task_outcome_v1,
             // These call the scheduler, and not `dispatch`.
             Helper::Serve | Helper::RequestStop => continue,
+            // The launcher has these, and passes the address of what they do.
+            Helper::StdinText | Helper::StdinBytes => {
+                let value = shims::wire::returns_value(shims::wire::ADDED);
+                assert_eq!(helper.spec().1.results.len(), 2 + usize::from(value));
+                transports.push(shims::wire::ADDED);
+                continue;
+            }
             Helper::NetRead => shims::nc_net_read_v1,
             Helper::NetWrite => shims::nc_net_write_v1,
             Helper::HttpReceive => receive,
@@ -1178,10 +1185,11 @@ fn helpers_and_transports_agree_on_results() {
         transports.push(transport);
     }
     transports.sort_unstable();
-    assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64 - 2));
+    transports.dedup();
+    assert!(transports.into_iter().eq(0..=shims::wire::ADDED));
 }
 
-/// The provider section of `ordered-values-v17`, written out by hand so that a
+/// The provider section of `ordered-values-v18`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -1196,7 +1204,9 @@ fn provider_payload_layout_is_frozen() {
         text(bytes, "{\"message\":\"");
         text(bytes, "\"}");
     }
-    let mut payload = vec![wire::STDOUT | wire::ARGS | wire::CLOCKS]; // Package ceilings.
+    // Package ceilings.
+    let allowed = wire::STDOUT | wire::ARGS | wire::CLOCKS | wire::STDIN;
+    let mut payload = allowed.to_le_bytes().to_vec();
     payload.extend(1u32.to_le_bytes()); // One package with one key to read
     payload.extend(1u32.to_le_bytes());
     text(&mut payload, "data");
@@ -1204,11 +1214,17 @@ fn provider_payload_layout_is_frozen() {
     text(&mut payload, "state");
     text(&mut payload, "log");
     let needed = payload.len();
-    // The sites below need files, arguments and every clock, which one provider
-    // serves: eight sets, each with the message and JSON of preflight.
-    payload.push(wire::FILES | wire::ARGS | wire::CLOCKS);
-    for set in 0..8 {
-        text(&mut payload, &format!("set {set}"));
+    // The sites below need files, arguments, every clock, which one provider
+    // serves, and standard input. Each has the message and JSON of preflight.
+    payload.push(4);
+    for (provider, name) in [
+        (wire::FILES, "files"),
+        (wire::STDIN, "input"),
+        (wire::ARGS, "arguments"),
+        (wire::CLOCKS, "clocks"),
+    ] {
+        payload.extend(provider.to_le_bytes());
+        text(&mut payload, name);
         text(&mut payload, "{}");
     }
     payload.push(1);
@@ -1268,7 +1284,11 @@ fn provider_payload_layout_is_frozen() {
         text(&mut payload, check);
         text(&mut payload, "{}");
     }
-    let decoded = wire::Provider::decode(&payload, 11, 2).unwrap();
+    payload.push(50); // Standard input at failure site one.
+    payload.extend(1u32.to_le_bytes());
+    payload.extend(0u32.to_le_bytes());
+    template(&mut payload, "input");
+    let decoded = wire::Provider::decode(&payload, 12, 2).unwrap();
     let [package] = &decoded.packages[..] else {
         panic!("one package");
     };
@@ -1279,25 +1299,30 @@ fn provider_payload_layout_is_frozen() {
         "fs.readFile",
         "fs.replace_atomic",
         "cli.args",
+        "io.stdin",
         "time.wall",
         "time.monotonic",
         "time.timer",
     ];
     assert_eq!(decoded.effects(), effects);
-    // A grant that no site needs changes nothing, and each clock binds all.
-    for (grants, row) in [
-        (0, 0),
-        (wire::STDOUT | wire::STDERR, 0),
-        (wire::ARGS, 1),
-        (wire::FILES, 2),
-        (wire::WALL, 4),
-        (wire::MONOTONIC, 4),
-        (wire::TIMER | wire::STDOUT, 4),
-        (wire::TIMER | wire::FILES, 6),
-        (u8::MAX, 7),
-    ] {
-        let found = decoded.preflight[wire::launch(decoded.needed, grants)].0;
-        assert_eq!(found, format!("set {row}"), "{grants}");
+    assert_eq!(decoded.allowed, allowed);
+    let listed: Vec<_> = decoded
+        .preflight
+        .iter()
+        .map(|&(p, report)| (p, report.0))
+        .collect();
+    let expected = [
+        (wire::FILES, "files"),
+        (wire::STDIN, "input"),
+        (wire::ARGS, "arguments"),
+        (wire::CLOCKS, "clocks"),
+    ];
+    assert_eq!(listed, expected);
+    // A provider twice, one that no step needs, and one that is not listed.
+    for (at, byte) in [(needed + 1, 9), (needed + 1, 2), (needed + 1, 0)] {
+        let mut wrong = payload.clone();
+        wrong[at] = byte;
+        assert!(wire::Provider::decode(&wrong, 12, 2).is_none(), "{byte}");
     }
     let sites: Vec<_> = decoded.sites.iter().flatten().collect();
     assert_eq!((sites[0].op, sites[0].failure), (wire::Op::StreamFile, 0));
@@ -1320,7 +1345,7 @@ fn provider_payload_layout_is_frozen() {
     );
     let paths: Vec<_> = sites.iter().map(|site| site.path).collect();
     assert_eq!(paths[..7], [true, false, false, false, false, true, false]);
-    assert_eq!(paths[7..], [false; 3]);
+    assert_eq!(paths[7..], [false; 4]);
     assert_eq!(sites[6].op, wire::Op::CountWords);
     let checks: Vec<_> = sites[6].checks.iter().map(|check| check.0).collect();
     assert_eq!(checks, ["bad limits"]);
@@ -1330,6 +1355,7 @@ fn provider_payload_layout_is_frozen() {
         wire::Op::SleepUntil,
     ];
     assert_eq!([sites[7].op, sites[8].op, sites[9].op], times);
+    assert_eq!((sites[10].op, sites[10].failure), (wire::Op::ReadStdin, 1));
     assert_eq!(sites[8].checks[0].0, "negative");
     assert_eq!(sites[9].checks[1].0, "backwards");
     let wire::EntryError::Io(entry_error) = decoded.entry_error else {
@@ -1343,24 +1369,24 @@ fn provider_payload_layout_is_frozen() {
         )
     );
     // Truncation, trailing bytes and unknown failure sites are refused.
-    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 11, 2).is_none());
-    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 11, 2).is_none());
-    assert!(wire::Provider::decode(&payload, 11, 1).is_none());
+    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 12, 2).is_none());
+    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 12, 2).is_none());
+    assert!(wire::Provider::decode(&payload, 12, 1).is_none());
     // A name is a String or a Path.
     let mut other = payload.clone();
     other[path] = 2;
-    assert!(wire::Provider::decode(&other, 11, 2).is_none());
-    // The table belongs to exactly the sites that follow.
+    assert!(wire::Provider::decode(&other, 12, 2).is_none());
+    // The list belongs to exactly the sites that follow.
     for grant in [wire::STDOUT, wire::ARGS, wire::TIMER] {
         let mut other = payload.clone();
-        other[needed] ^= grant;
-        assert!(wire::Provider::decode(&other, 11, 2).is_none());
+        other[needed + 1] ^= grant as u8;
+        assert!(wire::Provider::decode(&other, 12, 2).is_none());
     }
     // Files have exact keys, not a ceiling here.
-    for ceiling in [wire::FILES, 128] {
+    for ceiling in [wire::FILES, wire::NETWORK] {
         let mut other = payload.clone();
-        other[0] |= ceiling;
-        assert!(wire::Provider::decode(&other, 11, 2).is_none());
+        other[0] |= ceiling as u8;
+        assert!(wire::Provider::decode(&other, 12, 2).is_none());
     }
 
     let mut bytes = outer::PROVIDER_MAGIC.to_vec();
@@ -1390,11 +1416,12 @@ fn the_payload_has_clock_failures_only_for_tasks_that_wait() {
         }
     };
     // A scope, and a step that sleeps or reads the clock.
-    let payload = |tag: u8, own: usize, needed: u8| {
-        let mut bytes = vec![wire::CLOCKS];
+    let payload = |tag: u8, own: usize, needed: u16| {
+        let mut bytes = wire::CLOCKS.to_le_bytes().to_vec();
         bytes.extend(0u32.to_le_bytes());
-        bytes.push(needed);
-        checks(&mut bytes, "preflight", 2);
+        bytes.push(1);
+        bytes.extend(needed.to_le_bytes());
+        checks(&mut bytes, "preflight", 1);
         bytes.push(0);
         bytes.push(14);
         bytes.extend([0; 8]);
@@ -1416,18 +1443,18 @@ fn the_payload_has_clock_failures_only_for_tasks_that_wait() {
     };
     let none: Vec<String> = Vec::new();
 
-    let mut sleep = payload(33, 1, wire::TIMER);
+    let mut sleep = payload(33, 1, wire::CLOCKS);
     assert_eq!(clocks(&sleep), None);
     checks(&mut sleep, "in scope", 2);
     checks(&mut sleep, "in sleep", 2);
     let of = |name: &str| [0, 1].map(|fault| format!("{name} {fault}")).to_vec();
     assert_eq!(clocks(&sleep), Some(vec![of("in scope"), of("in sleep")]));
     // `sleepUntil` has its own, and a reading waits for nothing.
-    let mut until = payload(34, 2, wire::TIMER);
+    let mut until = payload(34, 2, wire::CLOCKS);
     checks(&mut until, "in scope", 2);
     assert_eq!(clocks(&until), Some(vec![of("in scope"), none.clone()]));
     // An operation with a deadline waits, and needs no task that sleeps.
-    let mut join = payload(35, 2, wire::TIMER);
+    let mut join = payload(35, 2, wire::CLOCKS);
     assert_eq!(clocks(&join), None);
     checks(&mut join, "in scope", 2);
     checks(&mut join, "in join", 2);
@@ -1438,7 +1465,7 @@ fn the_payload_has_clock_failures_only_for_tasks_that_wait() {
     checks(&mut accept, "in scope", 2);
     checks(&mut accept, "in accept", 2);
     assert_eq!(clocks(&accept), Some(vec![of("in scope"), of("in accept")]));
-    let now = payload(32, 2, wire::MONOTONIC);
+    let now = payload(32, 2, wire::CLOCKS);
     assert_eq!(clocks(&now), Some(vec![none.clone(), none]));
 }
 

@@ -66,7 +66,7 @@ pub(crate) use directory_provider::DirectoryProvider;
 pub(crate) use file_write::write_all;
 
 #[path = "../../src/modules/bounded_read.rs"]
-mod bounded_read;
+pub(crate) mod bounded_read;
 #[path = "../../src/modules/directory_provider/atomic.rs"]
 mod directory_atomic;
 #[path = "../../src/modules/directory_provider/linux.rs"]

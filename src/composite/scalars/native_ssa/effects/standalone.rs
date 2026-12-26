@@ -17,7 +17,7 @@ use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement, sockets and HTTP";
+const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, arguments, clocks and sleeping, explicit file reads and atomic replacement, sockets and HTTP";
 
 /// In the order of `monotonic_clock::Fault`.
 const CLOCK_FAULTS: [&str; 2] = [TIME_OVERFLOW, CLOCK_REGRESSED];
@@ -49,7 +49,7 @@ const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, canc
 const WAIT_IN_FILE: &str = "a packaged task cannot wait inside its own withFile";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
-struct Bound(u8);
+struct Bound(u16);
 
 impl EffectProvider for Bound {
     fn supports(&self, capability: Capability) -> bool {
@@ -57,6 +57,7 @@ impl EffectProvider for Bound {
             Capability::Stdout => wire::STDOUT,
             Capability::Stderr => wire::STDERR,
             Capability::Arguments => wire::ARGS,
+            Capability::Stdin => wire::STDIN,
             Capability::WallClock | Capability::MonotonicClock | Capability::Timer => wire::CLOCKS,
             Capability::ReadText | Capability::ReadFile | Capability::ReplaceFileAtomic => {
                 wire::FILES
@@ -80,6 +81,7 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::PrintOrFail => wire::Op::PrintOrFail,
             HostOp::Print | HostOp::TryPrint => wire::Op::Print,
             HostOp::PrintError => wire::Op::PrintError,
+            HostOp::ReadStdinText | HostOp::ReadStdinBytes => wire::Op::ReadStdin,
             HostOp::ReadBytes if named => wire::Op::ReadBytes,
             HostOp::TryReadBytes if named => wire::Op::TryReadBytes,
             HostOp::ReadText if named => wire::Op::ReadText,
@@ -244,20 +246,25 @@ impl OrderedPlan<'_> {
         let mut payload = Vec::new();
         let slots = source.slots.len();
         self.check_disclosure(false)?;
-        let allowed = with_bindings(u8::MAX, |bindings| {
+        let allowed = with_bindings(u16::MAX, |bindings| {
             self.with_bindings(bindings, |bindings| {
                 source.check_flow(bindings, false)?;
                 let permits =
                     |capability| bindings.preflight_grant(capability, &[], [None; 2]).is_ok();
-                Ok((u8::from(permits(Capability::Stdout)) * wire::STDOUT)
-                    | (u8::from(permits(Capability::Stderr)) * wire::STDERR)
-                    | (u8::from(permits(Capability::Arguments)) * wire::ARGS)
-                    | (u8::from(permits(Capability::WallClock)) * wire::WALL)
-                    | (u8::from(permits(Capability::MonotonicClock)) * wire::MONOTONIC)
-                    | (u8::from(permits(Capability::Timer)) * wire::TIMER))
+                let granted = [
+                    (Capability::Stdin, wire::STDIN),
+                    (Capability::Stdout, wire::STDOUT),
+                    (Capability::Stderr, wire::STDERR),
+                    (Capability::Arguments, wire::ARGS),
+                    (Capability::WallClock, wire::WALL),
+                    (Capability::MonotonicClock, wire::MONOTONIC),
+                    (Capability::Timer, wire::TIMER),
+                ];
+                let granted = granted.into_iter().filter(|&(each, _)| permits(each));
+                Ok(granted.fold(0, |all, (_, grant)| all | grant))
             })
         })?;
-        payload.push(allowed);
+        payload.extend(allowed.to_le_bytes());
         let ceilings = self.file_ceilings();
         append_count(&mut payload, ceilings.len())?;
         for keys in ceilings.flatten() {
@@ -271,10 +278,11 @@ impl OrderedPlan<'_> {
         }
         let effects = operations.iter().flatten();
         let needed = effects.fold(0, |all, op| all | op.binding());
-        payload.push(needed);
-        for bound in wire::launches(needed) {
-            let failure = with_bindings(bound, |bindings| self.preflight(bindings)).err();
-            append_diagnostic(&mut payload, failure.as_ref())?;
+        let reports = self.missing_providers(needed)?;
+        payload.push(reports.len() as u8);
+        for (provider, failure) in reports {
+            payload.extend(provider.to_le_bytes());
+            append_diagnostic(&mut payload, Some(&failure))?;
         }
         let entry_error = match (&source.result_layout, source.output_kinds.as_slice()) {
             (Layout::Leaf(slot), [Kind::Result(_, error)]) if **error == Kind::IoError => {
@@ -447,6 +455,35 @@ impl OrderedPlan<'_> {
 }
 
 impl OrderedPlan<'_> {
+    /// The needed providers in the order in which preflight misses them, and what
+    /// it reports then. Preflight looks at one step after the other, so a launch
+    /// without several of them gets the report of the first.
+    fn missing_providers(
+        &self,
+        needed: u16,
+    ) -> Result<Vec<(u16, ExecutionFailure)>, ExecutionFailure> {
+        let missed = |bound| with_bindings(bound, |bindings| self.preflight(bindings)).err();
+        let mut left: Vec<_> = (wire::PROVIDERS.into_iter())
+            .filter(|all| needed & all != 0)
+            .collect();
+        let mut reports = Vec::new();
+        let mut bound = 0;
+        while let Some(failure) = missed(bound) {
+            let next = left.iter().position(|provider| {
+                let then = missed(bound | provider);
+                then.is_none_or(|then| json(&then).ok() != json(&failure).ok())
+            });
+            let next = next.ok_or_else(|| {
+                unsupported("entry", "preflight misses a provider that no step needs")
+            })?;
+            let provider = left.remove(next);
+            bound |= provider;
+            reports.push((provider, failure));
+        }
+        debug_assert!(left.is_empty(), "{left:?} is needed, and never missed");
+        Ok(reports)
+    }
+
     /// The sockets that each package may use, as the flags that would grant
     /// them. No flag can name a target outside loopback or one for HTTPS, so
     /// the launch grants none of those and the limits leave them out.
@@ -493,7 +530,7 @@ fn wraps_io_error(error: &Kind, linked: &Linked) -> bool {
         })
 }
 
-fn with_bindings<T>(mask: u8, use_bindings: impl FnOnce(&mut EffectBindings<'_>) -> T) -> T {
+fn with_bindings<T>(mask: u16, use_bindings: impl FnOnce(&mut EffectBindings<'_>) -> T) -> T {
     let mut grants = EffectGrants::default();
     if mask & wire::STDOUT != 0 {
         grants = grants.stdout();
@@ -503,6 +540,9 @@ fn with_bindings<T>(mask: u8, use_bindings: impl FnOnce(&mut EffectBindings<'_>)
     }
     if mask & wire::ARGS != 0 {
         grants = grants.args();
+    }
+    if mask & wire::STDIN != 0 {
+        grants = grants.stdin();
     }
     if mask & wire::WALL != 0 {
         grants = grants.wall_clock();

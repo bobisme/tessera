@@ -128,6 +128,41 @@ fn repository(path: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
 }
 
+/// Stock refuses what these programs do, so nothing is there to compare with but
+/// the effects that `tessera effects` finds in the source.
+fn compare_effects(name: &str, source: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(format!("{name}.tes"));
+    std::fs::write(&path, source).unwrap();
+    let native = inventory(&path, "cranelift");
+    assert_eq!(native["launcher"], "native-provider-v1");
+    let given: BTreeSet<_> = (native["host_effects"].as_array().unwrap().iter())
+        .map(|name| name.as_str().unwrap().to_owned())
+        .collect();
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("effects")
+        .arg(&path)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut expected = BTreeSet::new();
+    for definition in found.as_array().unwrap() {
+        let witnesses = &definition["effects"]["suspension"]["witnesses"];
+        expected.extend(witnesses.as_object().unwrap().keys().cloned());
+    }
+    assert_eq!(given, expected, "{name}");
+}
+
+#[test]
+fn standard_input() {
+    let read = "use std.io (readText)\nmain(n) : Int → Result String IOError ← readText(n)\n";
+    compare_effects("stdin", read);
+    let both = "use std.io (readBytes, print)\nmain(n) : Int → Result Unit IOError ← print(f\"{isOk(readBytes(n))}\")\n";
+    compare_effects("both", both);
+}
+
 #[test]
 fn a_pure_program() {
     let dir = tempfile::tempdir().unwrap();

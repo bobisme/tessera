@@ -798,7 +798,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v17` and carries
+`--native-effects`. The distribution advertises `ordered-values-v18` and carries
 the separately verified `native-provider-v1` launcher. A program that uses
 [sockets](#sockets-and-http) gets `native-network-v1` instead. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
@@ -897,8 +897,31 @@ grant. Without tasks a sleep blocks the process. It never ends early.
 - With tasks, a sleep lets other tasks run; see above.
 - `formatTimestamp` is refused.
 
-The payload holds what preflight reports for every set of providers that the
-program needs: one row for a program that needs none, and at most 64.
+The payload lists the providers that the program needs, in the order of the
+steps that first need them, and what preflight reports without each. Preflight
+looks at one step after the other. So a launch without several of them reports
+the first in the list, and no table for every set of them is needed.
+
+### Standard input
+
+`std.io.readText` and `readBytes` read standard input up to its end. `--stdin`
+binds and grants it. The arguments of the entry then come from a file, because
+nothing else may read standard input. An entry without parameters needs no file.
+
+- The helpers `nc_stdin_text_v1` and `nc_stdin_bytes_v1` (`stdin_v1.rs`) pass the
+  address of the read through `dispatch`, as the transport `ADDED`. A launcher
+  has the code of the read only for programs that call them. Limits, UTF-8 and
+  errors are those of `src/modules/bounded_read.rs`, which `tessera run` uses.
+- There is no buffer: a read that is refused at its limit leaves the rest, after
+  one more byte, for the next one.
+- A read blocks the process. No other task runs meanwhile, and a deadline does
+  not end it, as in `tessera run`. In a program that handles signals, a signal
+  that cancels the task ends it, and so does a request to stop if the read is
+  part of `next` in a serve loop. What was read until then is lost. If the read
+  has its result already, the loop still gets it.
+- A task needs the right `io.stdin`, and a package with `[grants]` must have
+  `stdin = true`. Otherwise the read gives `Denied`.
+- The feature is `host-stdin-v1`.
 
 ### Sockets and HTTP
 

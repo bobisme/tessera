@@ -68,7 +68,7 @@ use effects::wire as effects_wire;
 #[cfg(feature = "ordered-provider")]
 #[path = "provider_wire.rs"]
 mod provider_wire;
-/// Only `stop` may name this.
+/// Only `stop` may name this, and the helpers of standard input.
 #[cfg(feature = "ordered-provider")]
 #[path = "../../src/modules/stop.rs"]
 #[allow(unused_imports)] // Ordinary builds take `hold` and `serve` from there.
@@ -277,6 +277,7 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
             "--clock-wall" => Some(provider_wire::WALL),
             "--clock-monotonic" => Some(provider_wire::MONOTONIC),
             "--timer" => Some(provider_wire::TIMER),
+            "--stdin" => Some(provider_wire::STDIN),
             _ => None,
         } {
             if options.grants.flags & flag != 0 {
@@ -338,9 +339,9 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
         }
         if arg.starts_with("--") || options.input.replace(arg).is_some() {
             return Err(Failure::diagnostic(if cfg!(feature = "ordered-network") {
-                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdout] [--stderr] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [--network] [--net-listen=ADDR]... [--net-connect=tcp,IP,ADDR]... [-- WORD...]"
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [--network] [--net-listen=ADDR]... [--net-connect=tcp,IP,ADDR]... [-- WORD...]"
             } else if cfg!(feature = "ordered-provider") {
-                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdout] [--stderr] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [-- WORD...]"
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]... [--write=NAME]...] [--stdin] [--stdout] [--stderr] [--clock-monotonic] [--clock-wall] [--timer] [--args] [--json] [-- WORD...]"
             } else {
                 "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]"
             }));
@@ -531,7 +532,13 @@ fn flat_with(
     if let Some((slots, provider, bytes)) = wire::split_provider(bytes) {
         let metadata = flat(bytes)?;
         let sites = metadata.site_count();
-        let mut invocation = provider::Invocation::prepare(provider, slots, sites, &options)?;
+        let mut invocation = provider::Invocation::prepare(
+            provider,
+            slots,
+            sites,
+            &options,
+            !metadata.params.is_empty(),
+        )?;
         if let Some(install) = install {
             let failed =
                 |error: io::Error| Failure::new("host_operation", "signals", error.to_string());

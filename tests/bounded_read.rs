@@ -327,7 +327,7 @@ fn launcher_binds_stdin_separately_from_program_arguments() {
         assert!(!result.status.success());
         assert_eq!(
             String::from_utf8(result.stderr).unwrap(),
-            "--stdin gives standard input to the program, so its arguments need a file: tessera run PATH INPUT --stdin\n"
+            "--stdin gives standard input to the program, so its arguments need a file as INPUT\n"
         );
         assert!(result.stdout.is_empty());
     }

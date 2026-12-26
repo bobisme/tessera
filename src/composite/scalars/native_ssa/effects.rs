@@ -135,6 +135,8 @@ pub(super) enum Helper {
     HttpRespond,
     NetResolve,
     HttpGet,
+    StdinText,
+    StdinBytes,
 }
 
 const SERVE: &str = "nc_task_serve_v1";
@@ -149,7 +151,7 @@ pub(crate) fn uses_loops(module: crate::native_ssa::Verified<'_>) -> bool {
 }
 
 impl Helper {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 27] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -175,6 +177,8 @@ impl Helper {
         Self::HttpRespond,
         Self::NetResolve,
         Self::HttpGet,
+        Self::StdinText,
+        Self::StdinBytes,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -242,6 +246,16 @@ impl Helper {
             ),
             Self::Serve => (SERVE, &[WORD, Type::ROWS, WORD, Type::ROWS], None),
             Self::RequestStop => (REQUEST_STOP, &[], None),
+            Self::StdinText => (
+                "nc_stdin_text_v1",
+                &[WORD],
+                Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
+            ),
+            Self::StdinBytes => (
+                "nc_stdin_bytes_v1",
+                &[WORD],
+                Some((Type::BYTES, crate::native_ssa::bytes::OWNED)),
+            ),
             Self::NetRead => (
                 "nc_net_read_v1",
                 &[WORD; 2],
@@ -421,6 +435,24 @@ impl<'a> EffectPlan<'a> {
                     scoped: false,
                     implied: limit.is_none().then_some(DEFAULT_READ_LIMIT),
                     modeled: op.returns_result(),
+                    failure: site(module)?,
+                }
+            }
+            // Only the packaged provider has standard input.
+            ScalarOp::Host(op @ (HostOp::ReadStdinText | HostOp::ReadStdinBytes), _)
+                if !self.metered =>
+            {
+                let (helper, owner) = match op {
+                    HostOp::ReadStdinText => (Helper::StdinText, Type::TEXT),
+                    _ => (Helper::StdinBytes, Type::BYTES),
+                };
+                Action::Acquire {
+                    function: helper.declare(module, contracts)?,
+                    args: [Some(step.src), None, None],
+                    owner,
+                    scoped: false,
+                    implied: None,
+                    modeled: true,
                     failure: site(module)?,
                 }
             }
