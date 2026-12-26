@@ -1,9 +1,11 @@
 /* Preloaded in tests. The wall clock starts at FAKE_WALL="SECONDS NANOS" and
  * advances by one nanosecond with each reading. The monotonic clock starts at
- * FAKE_MONOTONIC="SECONDS NANOS STEP". It advances when the program sleeps,
+ * FAKE_MONOTONIC="SECONDS NANOS STEP BACK". It advances when the program sleeps,
  * which takes no real time, and by STEP, which can be negative, after each
- * reading. A reading of the wall clock moves it by FAKE_WORK nanoseconds, which
- * stands for work. A clock without its variable is the real one.
+ * reading. If BACK is there, every reading shows the beginning again once the
+ * clock has moved by so many nanoseconds. A reading of the wall clock moves it
+ * by FAKE_WORK nanoseconds, which stands for work. A clock without its variable
+ * is the real one.
  *
  * Each event appends to the file FAKE_LOG: "r" for a reading of the wall
  * clock, "m" for one of the monotonic clock, "s" and the nanoseconds for a
@@ -49,7 +51,14 @@ static void advance(struct timespec *t, long long seconds, long long nanos)
 }
 
 static struct timespec monotonic, beginning;
-static long long step;
+static long long step, back;
+
+/* How far the monotonic clock has moved. */
+static long long moved(void)
+{
+    return (long long)(monotonic.tv_sec - beginning.tv_sec) * SECOND
+        + (monotonic.tv_nsec - beginning.tv_nsec);
+}
 
 /* Whether the monotonic clock is faked. */
 static int faked(void)
@@ -63,7 +72,8 @@ static int faked(void)
         started = 1;
         monotonic.tv_sec = strtoll(text, &end, 10);
         monotonic.tv_nsec = strtol(end, &end, 10);
-        step = strtoll(end, NULL, 10);
+        step = strtoll(end, &end, 10);
+        back = strtoll(end, NULL, 10);
         beginning = monotonic;
     }
     return 1;
@@ -87,8 +97,7 @@ static int pass(long long *left, int sleeps)
         until = strtoll(next, &rest, 10);
     comes = next && rest != next;
     if (comes) {
-        until -= (long long)(monotonic.tv_sec - beginning.tv_sec) * SECOND
-            + (monotonic.tv_nsec - beginning.tv_nsec);
+        until -= moved();
         if (until < 0)
             until = 0;
         comes = until <= *left;
@@ -115,7 +124,7 @@ int clock_gettime(clockid_t id, struct timespec *t)
     const char *text = getenv("FAKE_WALL");
     if (id == CLOCK_MONOTONIC && faked()) {
         note("m");
-        *t = monotonic;
+        *t = back && moved() >= back ? beginning : monotonic;
         advance(&monotonic, 0, step);
         return 0;
     }

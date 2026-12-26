@@ -22,6 +22,9 @@ use std::{
 /// different number of times, so it stands still, or fails at the second one.
 pub const STILL: &str = "5 0 0";
 pub const BACKWARDS: &str = "5 0 -1";
+/// Good until it has moved by 7 ns, and then back at the beginning for ever.
+#[allow(dead_code)] // Only `native_brackets.rs` needs it.
+pub const BREAKS: &str = "5 0 0 7";
 /// Near the end of the range of an instant, each reading counts.
 pub const MOVING: &str = "5 0 1";
 

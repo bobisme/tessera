@@ -2,6 +2,8 @@ use super::*;
 use crate::FailureClass;
 use crate::native_ssa::tests::{end, one, plain};
 
+mod refused;
+
 const BUFFER: Type = Type::Buffer(Scalar::I64);
 
 #[test]

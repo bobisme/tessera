@@ -1068,6 +1068,38 @@ fn copied_tables_drop_replaced_texts() {
     }
 }
 
+/// A table that moves because it got a row still knows how much of its arena was
+/// replaced before. Otherwise it would be rewritten later than it should.
+#[test]
+fn a_table_that_grows_remembers_what_was_replaced() {
+    const LONG: usize = 1000;
+    let schema = 1 | STRING << 2;
+    let text = "a".repeat(LONG);
+    let entries = [0, 1].map(|key| [Cell::Word(key), Cell::Text(&text)]);
+    let mut table = Block::table(schema, 2, entries.into_iter()).unwrap();
+    let mut sizes = vec![];
+    // The third row does not fit into the block of two.
+    for key in [0, 2, 0, 0, 0, 0] {
+        // Update in place: find or add the row, then set its text.
+        let mut args = table.handle().to_vec();
+        args.extend([0, 0, schema]);
+        args.extend(lanes_of(Cell::Word(key)));
+        std::mem::forget(table);
+        let [address, count, row, refused] = call(rows_v1::nc_rows_place_v1, &args);
+        assert_eq!(refused, 0);
+        let [start, bytes, _] = lanes_of(Cell::Text(&text));
+        // The text is the second lane, and a row has three words.
+        let args = [address, count, row, 1, start, bytes, 3, 1];
+        assert_eq!(call(rows_v1::nc_rows_set_text_v1, &args), [1]);
+        table = unsafe { Block::admit(schema, true, [address, count]) }.unwrap();
+        // The third word of a block is the size of its arena in use.
+        let used = unsafe { (address as *const u64).add(2).read() } as usize;
+        sizes.push(used.next_multiple_of(LONG) / LONG);
+    }
+    // More than half of seven is waste, and then the three texts are copied.
+    assert_eq!(sizes, [3, 4, 5, 6, 7, 4]);
+}
+
 /// Sequence equality is ordered whether or not a block carries an index, and
 /// table equality is not.
 #[test]

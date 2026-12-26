@@ -12,7 +12,7 @@
 mod same_clock;
 
 use same_clock::{
-    GRANTS, SLOW, STILL, Shipped,
+    BREAKS, GRANTS, SLOW, STILL, Shipped,
     packaged::{self, Packaged, call, text},
     slowly,
 };
@@ -532,6 +532,72 @@ main() : () → Unit ← task.scope(runs)
         ("cancelled-in-a-bracket", &cancel, &[""]),
         ("late-in-a-bracket", &late, &[""]),
     ]);
+}
+
+/// A channel closes when the task that receives from it has ended.
+#[test]
+fn a_channel_closes_when_its_receiver_has_ended() {
+    compare(&[
+        // The second message has no receiver, whether its sender waits or not.
+        (
+            "ended",
+            r#"
+once(receiver, unit) ← print(f"got {task.receive(receiver)}")
+sends(sender, unit) ←
+  _ ← print(f"sent {task.send(sender, 1)}")
+  _ ← print(f"sent {task.send(sender, 2)}")
+  print(f"sent {task.send(sender, 3)}")
+runs(unit) ←
+  link ← task.channel(1, 0)
+  child ← task.spawn(once(link.receiver), RIGHTS)
+  _ ← task.spawn(sends(link.sender), RIGHTS)
+  _ ← task.join(child)
+  print(f"sent {task.send(link.sender, 4)}")
+main() : () → Unit ← task.scope(runs)
+"#,
+            &[""],
+        ),
+        // The scope fails. A release sends to a task that was cancelled with it.
+        (
+            "cancelled-with-its-scope",
+            r#"
+waits(receiver, unit) ← print(f"got {task.receive(receiver)}")
+tells(sender, outcome) ←
+  _ ← print(f"release sent {task.send(sender, 1)}")
+  print(f"release sent {task.send(sender, 2)}")
+kid(sender, unit) ← task.bracket(sender, s ↦ rest(90), tells)
+runs(n, unit) ←
+  link ← task.channel(1, 0)
+  _ ← task.spawn(kid(link.sender), RIGHTS)
+  _ ← task.spawn(waits(link.receiver), RIGHTS)
+  _ ← rest(5)
+  print(f"{quotient(1, n)}")
+main(n) : Int → Unit ← task.scope(runs(n))
+"#,
+            &["0"],
+        ),
+    ]);
+}
+
+/// While two releases sleep, the clock goes back, so they are never due. A signal
+/// makes the program look at the clock, which fails. Each cancelled task had its
+/// one chance, so the program gives them up instead of trying for ever.
+#[test]
+fn releases_that_can_never_go_on_are_given_up() {
+    let packaged = Packaged::new();
+    let body = r#"
+kid(name, unit) : String × Unit → Int ← task.bracket(name, s ↦ nap(s, 90, ()), undo)
+runs(n, unit) ←
+  _ ← task.spawn(kid("a"), RIGHTS)
+  _ ← task.spawn(kid("b"), RIGHTS)
+  _ ← rest(5)
+  quotient(1, n)
+main(n) : Int → Int ← task.scope(runs(n))
+"#;
+    let body = format!("{HEAD}{body}").replace("RIGHTS", RIGHTS);
+    let program = Shipped::native(&packaged, "given-up", &body);
+    let seen = program.compare_with(BREAKS, "0", &GRANTS, &[30]);
+    assert_eq!(seen.stdout, "a cancelled\nb cancelled\n");
 }
 
 /// Refuses one allocation, counted from the line "armed".

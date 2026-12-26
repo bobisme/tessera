@@ -103,6 +103,7 @@ impl State {
             return Err(error(at, StorageProblem::LeakedOwner(value)));
         }
         self.handles.remove(&value);
+        // `join` drops these too, so no test can miss this; see `tests/refused.rs`.
         self.bounds.retain(|fact| !fact.mentions(value));
         Ok(())
     }

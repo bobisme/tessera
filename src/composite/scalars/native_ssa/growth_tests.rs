@@ -389,6 +389,22 @@ main(n) : Int → Int ←
     }
 }
 
+/// A value that has grown long in a map has an allocation of its own. The map
+/// still knows that after it has moved because it got more keys, and releases it
+/// in the end.
+#[test]
+fn a_long_value_stays_in_a_map_that_gets_more_keys() {
+    linear(
+        "main(n) : Int → Int ←
+  long ← iterate(m ↦ c.mapInsert(0, seq.append(c.mapGet(0, m), one(1)), m), 1000, c.mapFromEntries([(0, none())]))
+  m ← iterate(m ↦ c.mapInsert(length(m), none(), m), n, long)
+  length(c.mapGet(0, m)) + length(m)
+",
+        100,
+        |n| n + 1001,
+    );
+}
+
 #[test]
 fn values_grow_in_records_in_a_map() {
     // The other collection and the text of the record are not copied again,
