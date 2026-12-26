@@ -1413,7 +1413,10 @@ fn task_op(invocation: &Invocation, index: usize) -> Option<Op> {
 }
 
 /// A task operation may switch stacks and run other calls, so it holds no
-/// borrow of the invocation.
+/// borrow of the invocation. As a function of its own it would add a return after
+/// each switch, which the processor predicts wrongly: some 100 cycles for a
+/// `task.yield`.
+#[inline(always)]
 unsafe fn task_call(state: *mut Invocation, op: Op, transport: u64, args: *const u64) -> [u64; 4] {
     let runtime = Runtime(state);
     let site = unsafe { args.read() } as usize;

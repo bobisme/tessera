@@ -9,12 +9,10 @@ pub(crate) const TARGET: &str = "x86_64-unknown-linux-gnu";
 pub(crate) const CARGO_ARGS: &[&str] =
     &["rustc", "--release", "--locked", "--target", TARGET, "-j4"];
 pub(crate) const FLAGS: &[&str] = &["-Crelocation-model=pic", "-Ctarget-cpu=x86-64"];
-/// For the launcher without a provider. With several units, new code moves other
-/// functions between them, which inlines those differently and changes programs
-/// that do not use it (bn-194k). This includes the crates that it uses, which
-/// makes programs smaller. In the others, one unit makes the frames of
-/// effects too large for the end of a task's stack (`RESERVE` in
-/// `task_stacks_v1.rs`).
+/// With several units, new code moves other functions between them, which inlines
+/// those differently and changes programs that do not use it: two empty helpers
+/// made them 435 bytes larger (bn-10zoj). This includes the crates that a launcher
+/// uses, and makes programs smaller.
 const ONE_UNIT: &[&str] = &["--config", "profile.release.codegen-units=1"];
 /// For the launchers of a test. The runtime must do the same however it is
 /// compiled, and this much inlining shows LLVM most of what the code does. That
@@ -163,9 +161,7 @@ pub(crate) fn archive(
     if let Some(feature) = feature {
         command.args(["--features", feature]);
     }
-    if feature.is_none() {
-        command.args(ONE_UNIT);
-    }
+    command.args(ONE_UNIT);
     command
         .arg("--")
         .args(FLAGS)

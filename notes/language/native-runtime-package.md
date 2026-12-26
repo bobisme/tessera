@@ -107,10 +107,10 @@ uses the launchers inside `tessera`, so there is no feature for this form.
 
 New launcher code can change programs that do not use it. With several codegen
 units, any new function moves others between the units, and LLVM inlines those
-differently: the form above added 2.7 KB to other programs. So the launcher without
-a provider is compiled as one unit, which leaves 0.1 KB. The other two still have
-several (`ONE_UNIT` in `build_launcher.rs`). A function with a new caller can change
-too, so new code should share little with the forms.
+differently: two empty helpers made programs 435 bytes larger on average. So each
+launcher is compiled as one unit, with the crates that it uses (`ONE_UNIT` in
+`build_launcher.rs`). A function with a new caller can still change, so new code
+should share little with the forms.
 
 - The compiler writes the constant `tessera_launcher_parts_v1` next to the
   metadata: the signed 32-bit distance from the constant to the form.

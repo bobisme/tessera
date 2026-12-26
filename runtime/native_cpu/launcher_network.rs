@@ -158,8 +158,13 @@ impl Sockets {
 
     /// Attempt an operation for a task.
     ///
+    /// It has a buffer of 8 KiB. In the frame of its caller, every operation of
+    /// a task would take that much before the check for too little stack
+    /// (`RESERVE` in `task_stacks_v1.rs`), and end without its report.
+    ///
     /// # Safety
     /// `args` are the words that the helper of this transport passes.
+    #[inline(never)]
     pub(super) unsafe fn call(
         &mut self,
         op: Op,
