@@ -1,6 +1,8 @@
-use super.math (powerInt)
+use super.math (powerInt, remainder)
+use super.seq (flatMap)
 
-## Whole numbers as 64 bits in two's complement: -1 has all bits set.
+## Whole numbers of any size in two's complement: a negative number has endless
+## ones in front, so -1 has all bits set.
 ## The bits that are set in both.
 pub bitAnd(a: Int, b: Int) → Int ← intAnd(a, b)
 
@@ -13,21 +15,50 @@ pub bitXor(a: Int, b: Int) → Int ← intAnd(a, bitNot(b)) + intAnd(bitNot(a), 
 ## Every bit reversed.
 pub bitNot(a: Int) → Int ← -1 - a
 
-## Move the bits up by 0 to 63 places. Fails if the result does not fit; use
-## `bitAnd` first to drop the high bits.
+## Move the bits up. This is `a × 2^places`, so no bit is lost; use `bitAnd`
+## first to drop the high bits. Fails if `places` is negative.
+# A native build has no 2^63, but it has the result of the first case.
 pub shiftLeft(a: Int, places: Int) → Int ←
   if places = 63 and a = -1 then -9223372036854775808 else a × powerInt(2, if a = 0 then 0 else places)
 
-## Move the bits down by 0 to 63 places, keeping the sign, as `>>` in Java and
-## Python: `shiftRight(-1, 1)` is -1.
+## Move the bits down, keeping the sign, as `>>` in Python: `shiftRight(-1, 1)`
+## is -1. Fails if `places` is negative.
 pub shiftRight(a: Int, places: Int) → Int ←
-  if places = 63 then (if a < 0 then -1 else 0) else halved(a, powerInt(2, places))
+  if places < 63 then halved(a, powerInt(2, places)) else shiftedFar(a, places)
+
+# A number of 64 bits has no bits left, and 2^63 is too large for a native build.
+# The largest Int has 16777216 bits.
+shiftedFar(a: Int, places: Int) → Int ←
+  if (a ≥ -9223372036854775808 and a ≤ 9223372036854775807) or places ≥ 16777216
+    then (if a < 0 then -1 else 0)
+    else halved(a, powerInt(2, places))
 
 halved(a: Int, by: Int) → Int ←
   near ← quotient(a, by)
   if near × by > a then near - 1 else near
 
-## How many bits are set.
-pub countOnes(a: Int) → Int ← length(filter(at ↦ intAnd(shiftRight(a, at), 1) = 1, places()))
+## How many bits are set. Fails for a negative number, which has endless ones.
+pub countOnes(a: Int) → Int ← match ()
+  _ if a < 0 → quotient(1, 0)
+  _ if a ≤ 9223372036854775807 → onesOfWord(a)
+  _ → sum(map(onesOfWord, fold(split, [a], squares(a))))
 
-places() → Seq Int ← scan((at, _) ↦ at + 1, -1, toRunes("0123456789012345678901234567890123456789012345678901234567890123"))
+# Counts in groups of 2 bits, then of 4 and of 8, and adds up the 8 groups. For
+# this, 256 is 1 above 255.
+onesOfWord(a: Int) → Int ←
+  twos ← a - intAnd(quotient(a, 2), 6148914691236517205)
+  fours ← intAnd(twos, 3689348814741910323) + intAnd(quotient(twos, 4), 3689348814741910323)
+  eights ← intAnd(fours + quotient(fours, 16), 1085102592571150095)
+  remainder(eights, 255)
+
+# 2^62, 2^124 and so on, each the square of the one before, the largest first.
+# The square of the largest is above `a`, so both halves of a split are below it.
+# The largest Int needs 19 of them.
+squares(a: Int) → Seq Int ← foldWhile((found, _) ↦ squared(a, found), [4611686018427387904], 0..<19)
+
+squared(a, found) ←
+  power ← found[0]
+  if power ≤ quotient(a, power) then Continue([power × power, ..found]) else Stop(found)
+
+split(parts: Seq Int, power: Int) → Seq Int ←
+  flatMap(part ↦ [quotient(part, power), intAnd(part, power - 1)], parts)
