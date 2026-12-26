@@ -211,7 +211,7 @@ pub(super) fn sorted_json(value: &Scalar) -> Value {
         Unit => Value::Null,
         Rune(ch) => json!(ch),
         String(s) => json!(s.as_ref()),
-        Bytes(bytes) => json!(bytes.as_ref()),
+        Bytes(bytes) => json!(&bytes[..]),
         Seq(items) => Value::Array(items.iter().map(sorted_json).collect()),
         Tuple(items) => Value::Array(items.iter().map(sorted_json).collect()),
         Record(fields) => Value::Object(

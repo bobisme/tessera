@@ -100,6 +100,7 @@ mod table_storage;
 mod tables;
 mod tasks;
 mod text;
+mod texts;
 mod time;
 mod value_ops;
 mod words;
@@ -2470,6 +2471,29 @@ fn collection_contexts(
     }
 }
 
+/// The text of an f-string. If it begins with a long text, as in a loop that
+/// adds to one, that text grows in its storage.
+fn interpolated(parts: &[Interpolation], values: &[Scalar]) -> Scalar {
+    let write = |text: &mut String, parts: &[Interpolation]| {
+        for part in parts {
+            match part {
+                Interpolation::Text(literal) => text.push_str(literal),
+                Interpolation::Value(id) => value_ops::interpolate(text, &values[*id]),
+            }
+        }
+    };
+    let mut text = String::new();
+    if let [Interpolation::Value(first), rest @ ..] = parts
+        && let Scalar::String(first) = &values[*first]
+        && first.is_long()
+    {
+        write(&mut text, rest);
+        return Scalar::String(first.followed_by(&text));
+    }
+    write(&mut text, parts);
+    Scalar::String(text.into())
+}
+
 impl Plan {
     pub(crate) fn primitive_plan(&self) -> serde_json::Value {
         crate::catalogue::slot_catalogue(
@@ -4170,16 +4194,7 @@ impl Plan {
                 args.iter().flatten().map(|&i| values[i].clone()),
                 &self.slots[i + 1],
             ),
-            ScalarOp::Interpolate(parts) => {
-                let mut text = String::new();
-                for part in parts {
-                    match part {
-                        Interpolation::Text(literal) => text.push_str(literal),
-                        Interpolation::Value(id) => value_ops::interpolate(&mut text, &values[*id]),
-                    }
-                }
-                Ok(Scalar::String(text.into()))
-            }
+            ScalarOp::Interpolate(parts) => Ok(interpolated(parts, values)),
             ScalarOp::Host(op, args) => {
                 if let Some(provider) = run.provider.as_deref_mut() {
                     provider.replay_site(i);
@@ -4262,7 +4277,9 @@ impl Plan {
                                 })
                             }
                             HostOp::ReadText | HostOp::TryReadText if args[0].is_none() => {
-                                host_value(*op, provider.read_text(path(step.src)), Scalar::String)
+                                host_value(*op, provider.read_text(path(step.src)), |text| {
+                                    Scalar::String(text.into())
+                                })
                             }
                             HostOp::ReadText
                             | HostOp::TryReadText
@@ -6107,6 +6124,8 @@ Ok(started.elapsed().as_nanos() as u64)
                 include_str!("scalars/table_storage.rs"),
                 "\n}\nmod items {\n",
                 include_str!("scalars/items.rs"),
+                "\n}\nmod texts {\n",
+                include_str!("scalars/texts.rs"),
                 "\n}\nmod time_values {\n",
                 include_str!("../modules/time_values.rs"),
                 if host_types { "\nmod wall_clock {\n" } else { "" },
@@ -6124,7 +6143,7 @@ Ok(started.elapsed().as_nanos() as u64)
                 "\n}\nmod scalar {\n",
                 include_str!("scalars/runtime.rs"),
                 "\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n",
-                "\nuse super::{items, scalar as runtime, table_storage, json};\nmod value_ops {\n",
+                "\nuse super::{items, scalar as runtime, table_storage, texts, json};\nmod value_ops {\n",
                 include_str!("scalars/value_ops.rs"),
                 "\n}\nmod equality {\n",
                 include_str!("scalars/equality.rs"),

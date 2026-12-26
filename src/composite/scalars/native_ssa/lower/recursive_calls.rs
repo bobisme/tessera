@@ -4,7 +4,7 @@ use crate::composite::scalars::native_ssa::recursive_calls::{Call, From, Passed}
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, Metadata, Op, Terminator, Type, ValueId, groups::LAST,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl Lowering<'_> {
     /// Own the arguments that the caller handed over.
@@ -22,7 +22,7 @@ impl Lowering<'_> {
         }
     }
 
-    pub(in crate::composite::scalars::native_ssa) fn passed(&mut self) -> Passed {
+    pub(in crate::composite::scalars::native_ssa) fn passed(&mut self) -> BTreeMap<usize, Passed> {
         std::mem::take(&mut self.passed)
     }
 
@@ -79,6 +79,10 @@ impl Lowering<'_> {
             if matches!(ty, Type::Buffer(_)) {
                 self.collection_owners.push((ty, value));
             }
+        }
+        if let Some(check) = &call.lengths {
+            let lanes = values.iter().copied().enumerate().collect();
+            self.compare(builder, block, check, &check.parts, &lanes, &metadata)?;
         }
         Ok(values)
     }
@@ -142,9 +146,13 @@ impl Lowering<'_> {
         for (lane, _) in call.takes.iter().enumerate().filter(|(_, takes)| **takes) {
             let value = given[lane];
             if matches!(call.from, From::Inside { .. }) {
-                let own = self.params.iter().flatten().nth(lane);
-                if own.is_none_or(|&own| self.identity(value) != own) {
-                    self.passed.new.insert(lane);
+                let given = self.identity(value);
+                if !self.params.iter().flatten().any(|&own| own == given) {
+                    self.passed
+                        .entry(call.function)
+                        .or_default()
+                        .new
+                        .insert(lane);
                 }
             }
             let mut others = given.clone();
@@ -154,7 +162,11 @@ impl Lowering<'_> {
                 continue;
             }
             if matches!(call.from, From::Inside { .. }) && !joins::constant(builder, value) {
-                self.passed.kept.insert(lane);
+                self.passed
+                    .entry(call.function)
+                    .or_default()
+                    .kept
+                    .insert(lane);
             }
             let copy = call.copy.expect("a copy for what is taken");
             args[lane] = copy.emit(builder, block, value, builder.ty(value), metadata)?;

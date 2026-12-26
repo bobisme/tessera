@@ -242,6 +242,194 @@ main(a: Int, b: Int) → Int ← total(Node([Leaf(1), Node([Leaf(2), Leaf(a)]), 
     ]);
 }
 
+/// Functions that call each other, and groups of them that call other groups.
+#[test]
+fn groups_of_functions() {
+    matches(&[
+        (
+            "even-and-odd",
+            "even(ts: Seq Int) → Bool ← match ts\n  [] → true\n  [_, ..rest] → odd(rest)\nodd(ts: Seq Int) → Bool ← match ts\n  [] → false\n  [_, ..rest] → even(rest)\nmain(ts: Seq Int) → (Bool, Bool) ← (even(ts), odd(ts))\n",
+            &["[[1,2,3]]", "[[]]"],
+            2,
+        ),
+        (
+            // Other parameters and results in each, and a failure in either.
+            "different-signatures",
+            r#"words(ts: Seq String, k: Int) → (String, Int) ← match ts
+  [] → (".", k)
+  [x, ..rest] →
+    n ← count(k - 1, [x], rest)
+    (f"{x}{n}", quotient(12, k))
+count(k: Int, seen: Seq String, ts: Seq String) → Int ← match ts
+  [] → length(seen)
+  [x, ..rest] → if x = "s" then count(k, [..seen, x], rest) else words(rest, k).1
+main(ts: Seq String, k: Int) → ((String, Int), Int) ← (words(ts, k), count(k, ["a", "b"], ts))
+"#,
+            &[
+                r#"[["a","s","s","b","c"],5]"#,
+                r#"[["a","b","c","d"],1]"#,
+                r#"[["s","s"],0]"#,
+                r#"[[],0]"#,
+            ],
+            2,
+        ),
+        (
+            // Port luigi-6, and its table inside the tree.
+            "freeze",
+            "use std.collections as collections
+type Value ← Scalar(String) | List(Seq Value) | Tuple(Seq Value) | Dict(Map String Value) | FrozenDict(Map String Value)
+freeze(value: Value) → Value ← match value
+  Dict(entries) → FrozenDict(freezeEntries(entries))
+  FrozenDict(entries) → FrozenDict(freezeEntries(entries))
+  List(items) → Tuple(map(freeze, items))
+  Tuple(items) → Tuple(map(freeze, items))
+  _ → value
+freezeEntries(entries: Map String Value) → Map String Value ←
+  collections.mapFromEntries(map(entry ↦ (entry.0, freeze(entry.1)), collections.mapEntries(entries)))
+main(s: String) → (Value, Bool) ←
+  v ← List([Scalar(s), Dict(mapFromEntries([(s, List([Scalar(\"b\")])), (\"c\", Dict(mapFromEntries([])))]))])
+  (freeze(v), freeze(v) = freeze(freeze(v)))\n",
+            &[r#"["a"]"#, r#"["c"]"#],
+            2,
+        ),
+        (
+            // One group calls another one, which main calls too.
+            "two-groups",
+            "total(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [x, ..rest] → quotient(60, x) + total(rest)
+both(ts: Seq Int, all: Seq Int) → Int ← match ts\n  [] → total(all)\n  [_, ..rest] → total(rest) + also(all, rest)
+also(all: Seq Int, ts: Seq Int) → Int ← match ts\n  [] → 1\n  [x, ..rest] → x × both(rest, all)
+main(ts: Seq Int) → (Int, Int) ← (both(ts, [5, ..ts]), total(ts))\n",
+            &["[[4,5,6]]", "[[]]", "[[3,0]]"],
+            2,
+        ),
+        (
+            // Constants leave `f` as the only one that calls itself.
+            "fewer-calls-left",
+            "f(ts: Seq Int) → Int ← match ts\n  [] → 1\n  [x, ..rest] → if x > 4 then f(rest) else g(rest) + x
+g(ts: Seq Int) → Int ← match ts\n  [] → 2\n  [x, ..rest] → if true then length(rest) + x else f(rest)
+main(ts: Seq Int) → (Int, Int) ← (f(ts), g(ts))\n",
+            &["[[5,6,1,2]]", "[[]]"],
+            2,
+        ),
+    ]);
+}
+
+/// Lengths in parameters and results. `run` compares a result when the function
+/// returns, and names the call that gets it and the outermost one.
+#[test]
+fn declared_lengths() {
+    matches(&[
+        (
+            "vector",
+            "last(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → last(rest)\n  [] → [0, 0]\nhelp(xs) : Seq (Vec Int _) → Int ← length(last(xs))\nmain(xs) : Seq (Vec Int _) → Int ← 1 + help(xs)\n",
+            &["[[[1,2]]]", "[[[9],[1,2]]]", "[[[1]]]", "[[[9,9],[9,9],[1]]]", "[[]]"],
+            3,
+        ),
+        (
+            "nested",
+            "f(xs) : Seq (Vec Int _) → Option ⟨n: Int ∥ all: Seq (Vec Int 2)⟩ ← match xs\n  [] → None()\n  [x, ..rest] → if length(rest) = 1 then Some(⟨n: 1 ∥ all: map(k ↦ x, [1, 2])⟩) else f(rest)\nmain(xs) : Seq (Vec Int _) → Option ⟨n: Int ∥ all: Seq (Vec Int 2)⟩ ← f(xs)\n",
+            &["[[[1,2],[3]]]", "[[[1],[1,2],[3]]]", "[[[1],[2]]]", "[[[1,2],[1],[2]]]", "[[]]"],
+            3,
+        ),
+        (
+            // `?` returns the error early, and the length is in the other case.
+            "early-error",
+            "g(x) : Vec Int _ → Result (Vec Int _) Int ← if length(x) = 9 then Err(1) else Ok(x)\nlast(xs) : Seq (Vec Int _) → Result (Vec Int 2) Int ← match xs\n  [x] → Ok(g(x)?)\n  [_, ..rest] → Ok(last(rest)? + [1, 1])\n  [] → Err(0)\nmain(xs) : Seq (Vec Int _) → Result (Vec Int 2) Int ← last(xs)\n",
+            &["[[[1,2]]]", "[[[3],[1,2]]]", "[[[3],[1]]]", "[[[1,1,1,1,1,1,1,1,1]]]", "[[]]"],
+            2,
+        ),
+        (
+            // Each of the two returns another type to the other.
+            "two-functions",
+            "a(xs: Seq (Vec Int _), v: Vec Int 2) → Vec Int 2 ← match xs\n  [] → v\n  [x, ..rest] → if x[0] > 5 then x else b(rest, x).1
+b(xs: Seq (Vec Int _), v: Vec Int 2) → (Int, Vec Int 2) ← match xs\n  [] → (0, v)\n  [x, ..rest] → if x[0] > 5 then (1, x) else (2, a(rest, v))
+main(xs: Seq (Vec Int _), v: Vec Int _) → Int ← sum(a(xs, v))\n",
+            &[
+                "[[[1,2],[3,4],[5,6]],[7,8]]",
+                "[[[1,2],[3],[6]],[7,8]]",
+                "[[[1,2],[6]],[7,8]]",
+                "[[[1]],[7,8]]",
+                "[[],[7]]",
+            ],
+            1,
+        ),
+        (
+            // The entry reports its own result, and a call inside the ascription.
+            "entry",
+            "main(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → main(rest)\n  [] → [0, 0]\n",
+            &["[[[1,2]]]", "[[[1]]]", "[[[9,9],[1]]]"],
+            1,
+        ),
+        (
+            "matrix-in-a-tree",
+            "type Tree ← Leaf(Matrix F64 2 2) | Node(Seq Tree)
+total(t: Tree, m: Matrix F64 _ _) → Matrix F64 2 2 ← match t\n  Leaf(a) → if a[0][0] > 5.0 then m else a\n  Node(ts) → fold((all, x) ↦ total(x, all), m, ts)
+main(m: Matrix F64 _ _, x: F64) → Matrix F64 2 2 ← total(Node([Leaf([[x, 2.0], [3.0, 4.0]]), Node([])]), m)\n",
+            &["[[[1,2],[3,4]],1]", "[[[1,2,3],[3,4,5]],1]", "[[[1,2,3],[3,4,5]],9]"],
+            2,
+        ),
+        (
+            // The type check has compared these.
+            "small-numbers",
+            "down(ts: Seq U8, k: U8) → U8 ← match ts\n  [] → k\n  [x, ..rest] → down(rest, x) + k\nmain(ts: Seq U8) → U8 ← down(ts, 1)\n",
+            &["[[1,2]]", "[[200,100]]"],
+            1,
+        ),
+    ]);
+}
+
+/// Values with a meaning of their own, and errors that `?` passes on.
+#[test]
+fn errors_times_and_keys() {
+    matches(&[
+        (
+            "error-with-a-path",
+            r#"type Problem ← Bad(Int) | At(String, Problem)
+type Tree ← Leaf(Int) | Node(Map String Tree)
+check(t: Tree) → Result Int Problem ← match t
+  Leaf(n) → if n < 0 then Err(Bad(n)) else Ok(n)
+  Node(m) → tryFold((all, e) ↦ Ok(all + mapErr(why ↦ At(e.0, why), check(e.1))?), 0, mapEntries(m))
+main(a: Int, b: Int) → Result Int Problem ←
+  check(Node(mapFromEntries([("x", Leaf(a)), ("y", Node(mapFromEntries([("z", Leaf(b))])))])))
+"#,
+            &["[1,2]", "[1,-2]", "[-1,-2]"],
+            1,
+        ),
+        (
+            "error-set",
+            "type Bad ← Bad(Int) | More(Bad)\ntype Small ← Small(Int)\ntype All ← ErrorSet (Bad, Small)
+a(ts: Seq Int) → Result Int Bad ← match ts\n  [] → Ok(1)\n  [x, ..rest] → if x < 0 then Err(More(Bad(x))) else Ok(x + a(rest)?)
+b(ts: Seq Int) → Result Int All ← match ts\n  [] → Ok(0)\n  [x, ..rest] → if x > 9 then Err(Small(x)) else Ok(a(rest)? + b(rest)?)
+main(ts: Seq Int) → Result Int All ← b(ts)\n",
+            &["[[1,2,3]]", "[[1,2,-3]]", "[[1,2,30]]"],
+            1,
+        ),
+        (
+            "utf8-times-and-keys",
+            r#"use std.bytes as bytes
+use std.random as random
+use std.time as time
+join(ts: Seq (Seq Int)) → Result String Utf8Error ← match ts
+  [] → Ok("")
+  [x, ..rest] →
+    a ← decodeUtf8(bytes.fromSeq(map(n ↦ toU8(n), x)))?
+    b ← join(rest)?
+    Ok(f"{a}{b}")
+longest(ts: Seq Duration, d: Duration) → Duration ← match ts
+  [] → d
+  [x, ..rest] → longest(rest, if time.asNanoseconds(x) > time.asNanoseconds(d) then x else d)
+draw(ts: Seq Int, key: RandomKey) → Int ← match ts
+  [] → 0
+  [x, ..rest] → random.uniformInt(random.derive(key, x), 0, 99) + draw(rest, random.derive(key, "next"))
+main(ts: Seq (Seq Int), n: Int, key: RandomKey) → (Result String Utf8Error, Duration, Int) ←
+  (join(ts), longest([time.seconds(n), time.seconds(2)], time.seconds(1)), draw([n, 2, 3], key))
+"#,
+            &[r#"[[[97],[195,169]],5,{"generator":"philox4x32-10/1","seed":5,"path":[]}]"#, r#"[[[97],[255]],1,{"generator":"philox4x32-10/1","seed":7,"path":[]}]"#],
+            2,
+        ),
+    ]);
+}
+
 /// A failure names its own line and the call from outside, not those between.
 #[test]
 fn failures_name_the_outermost_call() {
@@ -298,6 +486,12 @@ main(n: Int) → Int ← length(up(map(i ↦ f"{i}", range(0, n))))
   (task.join(a), task.join(b))
 main(n: Int) → (Option Int, Option Int) ← task.scope(work(n))\n"
     );
+    // The depth counts the calls of both groups.
+    let groups = "use std.seq (range)
+f(ts: Seq Int) → Int ← match ts\n  [] → even(range(0, 5000))\n  [_, ..rest] → f(rest)
+even(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] → 1 + odd(rest)
+odd(ts: Seq Int) → Int ← match ts\n  [] → 1\n  [_, ..rest] → 1 + even(rest)
+main(n: Int) → Int ← f(range(0, n - 5001))\n";
     let trees = "use std.math (max)\nuse std.seq (range)
 type Tree ← Leaf(Int) | Node(Seq Tree)
 depth(t: Tree) → Int ← match t
@@ -307,6 +501,7 @@ main(n: Int) → Int ← depth(fold((t, _) ↦ Node([t]), Leaf(1), range(0, n)))
     each(
         &[
             ("trees", trees),
+            ("groups", groups),
             ("numbers", numbers.as_str()),
             ("texts", texts),
             ("tasks", tasks.as_str()),
@@ -415,19 +610,16 @@ fn the_rest_is_refused_by_name() {
     let packaged = Packaged::new();
     for (name, source, why) in [
         (
-            "mutual",
-            "even(ts: Seq Int) → Bool ← match ts\n  [] → true\n  [_, ..rest] → odd(rest)\nodd(ts: Seq Int) → Bool ← match ts\n  [] → false\n  [_, ..rest] → even(rest)\nmain(ts: Seq Int) → Bool ← even(ts)\n",
-            "do not support a recursive function that calls another one yet (bn-592ew)",
+            // `f` never calls itself, but it would have to go on counting.
+            "stray",
+            "k(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] → 1 + k(rest)\nf(ts: Seq Int) → Int ← match ts\n  [] → 1\n  [_, ..rest] → if true then k(rest) else f(rest)\nmain(ts: Seq Int) → Int ← f(ts)\n",
+            "a recursive function that a constant condition keeps from calling itself",
         ),
         (
-            "length-in-type",
-            "type Tree ← Leaf(Vec Int 2) | Node(Seq Tree)\ntotal(t: Tree) → Int ← match t\n  Leaf(v) → v[0]\n  Node(ts) → sum(map(total, ts))\nmain(n: Int) → Int ← total(Node([Leaf([n, 1])]))\n",
-            "do not support the type Tree in the signature of 'total', which calls itself, yet (bn-592ew)",
-        ),
-        (
-            "length",
-            "last(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → last(rest)\n  [] → [0, 0]\nmain(xs) : Seq (Vec Int _) → Vec Int 2 ← last(xs)\n",
-            "in the signature of 'last', which calls itself, yet (bn-592ew)",
+            // The callers compare the length, and `ensures` would come first.
+            "ensures",
+            "last(xs: Seq (Vec Int _)) → Result (Vec Int 2) Int\n  spec\n    ensures isOk(result)\n  ← match xs\n    [x] → Ok(x)\n    [_, ..rest] → last(rest)\n    [] → Err(0)\nmain(xs) : Seq (Vec Int _) → Bool ← isOk(last(xs))\n",
+            "do not support 'ensures' in 'last' yet, which calls itself and declares a length in its result (bn-592ew)",
         ),
         (
             "contract",

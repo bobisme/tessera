@@ -39,10 +39,10 @@ pub(super) fn verify_task_roots() -> std::process::ExitCode {
                     let child =
                         host.spawn(&Scalar::Seq([].into()), &[], false, site, async move {
                             child_host
-                                .exchange(&sender, Some(Scalar::String(queued)), site)
+                                .exchange(&sender, Some(Scalar::String(queued.into())), site)
                                 .await?;
                             child_host
-                                .exchange(&sender, Some(Scalar::String(parked)), site)
+                                .exchange(&sender, Some(Scalar::String(parked.into())), site)
                                 .await
                         })?;
                     host.yield_now(site).await?;

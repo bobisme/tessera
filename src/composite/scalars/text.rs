@@ -14,7 +14,7 @@ use icu_properties::{
     CodePointSetData,
     props::{Alphabetic, Lowercase, Uppercase, WhiteSpace},
 };
-use std::{borrow::Cow, sync::Arc};
+use std::borrow::Cow;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -356,7 +356,7 @@ impl TextOp {
             (Self::ByteStorage(op), value) => op.apply(value, extra),
             (Self::Json(op), value) => op.apply(value, extra),
             (Self::Schema(op), value) => op.apply(value, extra),
-            (Self::Encode, String(s)) => Bytes(s.clone().into()),
+            (Self::Encode, String(s)) => Bytes(s.bytes()),
             (Self::Decode, Bytes(b)) => value_ops::decode_utf8(b),
             (Self::DecodeLossy, Bytes(b)) => {
                 String(std::string::String::from_utf8_lossy(b).as_ref().into())
@@ -376,14 +376,14 @@ impl TextOp {
             (Self::Lower, String(s)) => {
                 let lower = CaseMapper::new().lowercase_to_string(s, &LanguageIdentifier::UNKNOWN);
                 String(match lower {
-                    Cow::Borrowed(_) => Arc::clone(s),
+                    Cow::Borrowed(_) => s.clone(),
                     Cow::Owned(lower) => lower.into(),
                 })
             }
             (Self::Upper, String(s)) => {
                 let upper = CaseMapper::new().uppercase_to_string(s, &LanguageIdentifier::UNKNOWN);
                 String(match upper {
-                    Cow::Borrowed(_) => Arc::clone(s),
+                    Cow::Borrowed(_) => s.clone(),
                     Cow::Owned(upper) => upper.into(),
                 })
             }

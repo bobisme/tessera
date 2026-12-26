@@ -342,14 +342,20 @@ impl Callee {
 }
 
 impl Plan {
+    /// The step of a recursive function that compares its result.
+    pub(super) fn return_step(&self) -> usize {
+        let slot = self.outputs[0].1;
+        match &self.steps[slot - 1].op {
+            ScalarOp::Boundary(block) => block.result - 1,
+            _ => slot - 1,
+        }
+    }
+
     /// The step that compares the result has no place of its own, because each
     /// call reports it at its own site.
     fn forget_return_site(&mut self) {
-        let mut slot = self.outputs[0].1;
-        if let ScalarOp::Boundary(block) = &self.steps[slot - 1].op {
-            slot = block.result;
-        }
-        let step = &mut self.steps[slot - 1];
+        let step = self.return_step();
+        let step = &mut self.steps[step];
         debug_assert!(matches!(step.op, ScalarOp::Ascribe(..) | ScalarOp::ToSeq));
         step.origin = None;
         step.call = None;

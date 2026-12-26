@@ -571,13 +571,12 @@ impl Plan {
             let signature = &mut module.functions[entry.0].signature;
             signature.params.clone_from(&params);
             signature.results.clone_from(&result_types);
-            module.recursive.push([entry].into());
         }
         let mut functions = if with_values {
             recursive_calls::Functions::compile(
                 self,
                 own.zip(reserved_entry)
-                    .map(|(own, entry)| (own.function, entry, input_modes.as_slice())),
+                    .map(|(own, entry)| (own, entry, input_modes.as_slice())),
                 &mut module,
                 &mut contracts,
             )?
@@ -852,7 +851,9 @@ impl Plan {
                     let call = functions.call(
                         self,
                         step,
-                        own.map(|own| own.function),
+                        index,
+                        own.is_some(),
+                        &layouts,
                         linked,
                         &origin,
                         access,
@@ -873,8 +874,17 @@ impl Plan {
                     self.native_step(index, step, with_text, aggregates, with_rows)
                         .map_err(refuse)?
                 };
+                // The callers of a recursive function compare its result.
+                let returned = own.is_some() && index == self.return_step();
+                let op = match op {
+                    Operation::Value(values::Operation::Checked(_)) if returned => {
+                        Operation::Value(values::Operation::Checked(vec![]))
+                    }
+                    op => op,
+                };
                 let checks = self
                     .step_checks(index, &op, &origin, &shape_of, &layouts, &mut module)
+                    .map(|checks| if returned { vec![] } else { checks })
                     .map_err(|why| {
                         let mut failure = refuse(why);
                         if with_values && extents::internal(why) {
@@ -1087,6 +1097,10 @@ impl Plan {
         }) {
             effects.insert(crate::native_ssa::Effect::ReadMemory);
         }
+        if own.is_some() {
+            // Those that call each other have to have the same.
+            effects.extend(recursive_calls::EFFECTS);
+        }
         let signature = Signature {
             params,
             results: result_types,
@@ -1140,7 +1154,7 @@ impl Plan {
         .map_err(invalid_ssa)?;
         let mut scope_ends = cleanup::ScopeEnds::new();
         let mut written = Default::default();
-        let mut passed = recursive_calls::Passed::default();
+        let mut passed = Default::default();
         module
             .define(entry, entry_metadata.clone(), |builder| {
                 let start = builder.entry();
@@ -1312,8 +1326,41 @@ impl Plan {
         branches::simplify(&mut module);
         direct::simplify(&mut module, &mut contracts).map_err(invalid_ssa)?;
         merges::simplify(&mut module).map_err(invalid_ssa)?;
-        crate::native_ssa::groups::settle(&mut module);
+        if crate::native_ssa::groups::settle(&mut module).is_some() {
+            let mut failure = unsupported("recursive call", recursive_calls::STRAY);
+            failure.declaration = self.signature.clone().map(Box::new);
+            return Err(remap(linked, failure));
+        }
         Ok((module, entry, contracts))
+    }
+
+    /// The lanes of the arguments and of the result, if this is the plan of a
+    /// recursive function. Its lowering has to find the same.
+    fn recursive_lanes(
+        &self,
+        linked: Option<&Linked>,
+    ) -> Result<[Vec<Type>; 2], &'static str> {
+        let empty = super::LinkedTypes::default();
+        let types = linked.and_then(|linked| linked.linked_types.as_ref());
+        let leaves = aggregate::Leaves::Spans {
+            tables: true,
+            rows: true,
+            values: true,
+            host: false,
+        };
+        let layouts = layouts::Layouts::new(self, types.unwrap_or(&empty), leaves);
+        let lanes = |kinds: &[Kind]| {
+            let mut lanes = Vec::new();
+            for kind in kinds {
+                if sequence::is_span(kind, true) {
+                    lanes.push(sequence::BUFFER);
+                } else {
+                    lanes.extend(layouts.shape(kind)?.types());
+                }
+            }
+            Ok::<_, &'static str>(lanes)
+        };
+        Ok([lanes(&self.inputs)?, lanes(&self.output_kinds)?])
     }
 
     /// What the entry compares after its body: every extent that its declared

@@ -43,7 +43,8 @@ pub(super) fn decode(chunk: &Scalar, carry: &Scalar) -> Scalar {
     Scalar::Result(
         decode_chunk(carry, chunk)
             .map(|(text, pending)| {
-                Scalar::Tuple([Scalar::String(text), Scalar::Bytes(pending)].into()).into()
+                Scalar::Tuple([Scalar::String(text.into()), Scalar::Bytes(pending.into())].into())
+                    .into()
             })
             .map_err(|offset| Scalar::int(offset as i64).into()),
     )

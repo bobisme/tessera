@@ -3,6 +3,7 @@ use super::{
     storage::{Contract, Contracts},
     *,
 };
+use std::collections::BTreeMap;
 
 /// Add the functions of `second` to `first`, whose own keep their numbers. The
 /// result has the number of every function of `second`. An external function that
@@ -11,12 +12,32 @@ use super::{
 /// Nothing but numbers changes. The verifier has to accept the result, as it
 /// has to accept any module.
 pub(crate) fn join(
+    first: (&mut Module, &mut Contracts),
+    second: (Module, Contracts),
+) -> Result<Vec<FunctionId>, Error> {
+    join_known(first, second, &BTreeMap::new())
+}
+
+/// [`join`], where some functions of `second` are `known`: they are functions of
+/// `first`, which may have only declared them. So modules can call each other.
+pub(crate) fn join_known(
     (first, contracts): (&mut Module, &mut Contracts),
     (second, others): (Module, Contracts),
+    known: &BTreeMap<FunctionId, FunctionId>,
 ) -> Result<Vec<FunctionId>, Error> {
     let numbers = Numbers::new(first, &second);
     let mut functions = Vec::with_capacity(second.functions.len());
-    for function in &second.functions {
+    for (index, function) in second.functions.iter().enumerate() {
+        if let Some(&id) = known.get(&FunctionId(index)) {
+            let own = &first.functions[id.0];
+            if own.signature != function.signature || own.body.is_some() && function.body.is_some()
+            {
+                let why = "two modules disagree about a function of both";
+                return Err(Location::function(id).error(Problem::Internal(why)));
+            }
+            functions.push(id);
+            continue;
+        }
         let same = (first.functions.iter())
             .position(|known| known.name == function.name)
             .filter(|&at| {

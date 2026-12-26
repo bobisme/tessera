@@ -4,6 +4,7 @@ use super::items::Items;
 use super::random::KeyValue;
 use super::streams::Stream;
 use super::table_storage::{Key, Table};
+use super::texts::Text;
 use super::time_values::{Duration, Instant, Timestamp};
 #[allow(unused_imports)]
 use crate::integer::prelude::*;
@@ -551,8 +552,8 @@ pub(crate) enum Scalar {
     Bool(bool),
     Unit,
     Rune(char),
-    String(Arc<str>),
-    Bytes(Arc<[u8]>),
+    String(Text),
+    Bytes(Items<u8>),
     Seq(Items<Scalar>),
     Map(Arc<Table<Scalar>>),
     Set(Arc<Table<()>>),
@@ -723,8 +724,8 @@ impl From<&Key> for Scalar {
             Key::Int(x) => Self::Int(x.clone()),
             Key::Bool(x) => Self::Bool(*x),
             Key::Rune(x) => Self::Rune(*x),
-            Key::String(x) => Self::String(x.clone()),
-            Key::Bytes(x) => Self::Bytes(x.clone()),
+            Key::String(x) => Self::String(x.clone().into()),
+            Key::Bytes(x) => Self::Bytes(x.clone().into()),
             Key::Tuple(items) => Self::Tuple(items.iter().map(Self::from).collect()),
             Key::Seq(items) => Self::Seq(items.iter().map(Self::from).collect()),
             Key::Variant(id, case, items) => Self::Variant(

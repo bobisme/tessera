@@ -698,11 +698,10 @@ function (bn-zxb3j) or have effects. Data more than 10,000 calls deep fails
 with a resource limit. Each call copies the rest of a list, so use a fold for
 long lists. `tessera test --mutate` lists the functions that it leaves unchanged.
 
-Native builds compile a function that calls itself directly, also inside a loop
-such as `map`. Its parameters and result can be numbers, Bool, texts, `Bytes`,
-variants, also those that contain themselves, and lists, maps, sets, tuples,
-records, `Option` and `Result` of them. They refuse others by name (`bn-592ew`):
-declared lengths and ranges, and several functions that call each other.
+Native builds compile functions that call themselves or each other, also inside a
+loop such as `map`. A few cases are refused by name (`bn-592ew`): a call in a
+contract, `ensures` in a recursive function whose result declares a length, and
+parameters or results that hold a file, a task or another resource.
 The limit of 10,000 calls is the same, also in a task. Two failures can
 come at another depth than in `tessera run`: a call that needs more than about
 25 KB of stack stops earlier in a native build, and one that uses up the stack of

@@ -145,8 +145,8 @@ pub(super) struct Lowering<'a> {
     /// The steps whose comparisons were written.
     checked: BTreeSet<usize>,
     joined: joined::State,
-    /// What a recursive function passes to itself.
-    passed: super::recursive_calls::Passed,
+    /// What a recursive function passes to each one that it calls.
+    passed: BTreeMap<usize, super::recursive_calls::Passed>,
 }
 
 impl<'a> Lowering<'a> {

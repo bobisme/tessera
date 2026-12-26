@@ -342,3 +342,66 @@ fn an_opening_is_no_member() {
         assert_eq!(refused.location, Location::function(FunctionId(id)));
     }
 }
+
+/// A group is divided again when calls are gone.
+#[test]
+fn only_functions_that_call_each_other_stay_together() {
+    let members = |m: &Module| m.recursive.clone();
+    let (mut m, _) = module(Fault::None, 3);
+    let whole = members(&m);
+    assert_eq!(settle(&mut m), None);
+    assert_eq!(members(&m), whole);
+    // Let the last one call itself: nothing leads back to the others.
+    let last = FunctionId(3);
+    let redirect = |m: &mut Module, from: FunctionId, to: FunctionId| {
+        let body = m.functions[from.0].body.as_mut().unwrap();
+        for block in &mut body.blocks {
+            if let Terminator::TryCall { callee, .. } = &mut block.exit.as_mut().unwrap().term {
+                *callee = to;
+            }
+        }
+    };
+    redirect(&mut m, last, last);
+    // The others pass a depth to it and are no members any more.
+    assert_eq!(settle(&mut m), Some(FunctionId(2)));
+    assert_eq!(members(&m), [[last].into()]);
+    // Two that call each other, and one that calls them.
+    let (mut m, _) = module(Fault::None, 3);
+    redirect(&mut m, last, FunctionId(2));
+    assert_eq!(settle(&mut m), Some(FunctionId(1)));
+    assert_eq!(members(&m), [[FunctionId(2), last].into()]);
+}
+
+/// A module can declare a function whose body another one brings.
+#[test]
+fn a_body_joins_its_declaration() {
+    use crate::native_ssa::{join::join_known, storage::Contracts};
+    let (second, _) = module(Fault::None, 1);
+    let member = FunctionId(1);
+    let join = |signature: Signature, times: usize| {
+        let mut first = Module::default();
+        let id = first.declare("declared", signature).unwrap();
+        let mut contracts = Contracts::new();
+        let known = BTreeMap::from([(member, id)]);
+        let mut result = Ok(vec![]);
+        for _ in 0..times {
+            let second = (second.clone(), Contracts::new());
+            result = join_known((&mut first, &mut contracts), second, &known);
+        }
+        (result, first)
+    };
+    let signature = second.functions[member.0].signature.clone();
+    let (moved, joined) = join(signature.clone(), 1);
+    let moved = moved.unwrap();
+    assert_eq!(moved[member.0], FunctionId(0));
+    assert_eq!(joined.functions[0].name, "declared");
+    joined.verify().unwrap();
+    // The member still calls itself, under its new number.
+    assert_eq!(joined.recursive, [[FunctionId(0)].into()]);
+    let why = Problem::Internal("two modules disagree about a function of both");
+    let refused = |signature, times| join(signature, times).0.unwrap_err().kind;
+    assert_eq!(refused(signature.clone(), 2), why);
+    let mut other = signature;
+    other.results.push(Type::BOOL);
+    assert_eq!(refused(other, 1), why);
+}

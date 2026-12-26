@@ -248,7 +248,7 @@ macro_rules! typed_arguments {
                     (Kind::RandomKey, value) => crate::random::decode_key(value)
                         .map(Scalar::RandomKey)
                         .ok_or_else(expected),
-                    (Kind::String, Value::String(text)) => Ok(Scalar::String(text.clone())),
+                    (Kind::String, Value::String(text)) => Ok(Scalar::String(text.clone().into())),
                     (Kind::Rune, Value::String(text)) => {
                         let mut runes = text.chars();
                         let rune = runes.next().ok_or_else(expected)?;

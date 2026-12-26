@@ -115,7 +115,7 @@ impl Sink<Scalar> for Parts {
     }
 
     fn string(&mut self, text: &Arc<str>) {
-        self.0.push(Scalar::String(text.clone()));
+        self.0.push(Scalar::String(text.clone().into()));
     }
 
     fn unit(&mut self) {

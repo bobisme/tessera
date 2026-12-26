@@ -87,14 +87,18 @@ pub(crate) struct Storage<T> {
 unsafe impl<T: Send + Sync> Send for Storage<T> {}
 unsafe impl<T: Send + Sync> Sync for Storage<T> {}
 
+/// The same box, whose cells can be written while others read their neighbours.
+fn wrapped<T>(cells: Box<[MaybeUninit<T>]>) -> Box<[UnsafeCell<MaybeUninit<T>>]> {
+    // SAFETY: `UnsafeCell` has the layout of what it holds.
+    unsafe { Box::from_raw(Box::into_raw(cells) as *mut [UnsafeCell<MaybeUninit<T>>]) }
+}
+
 impl<T> Storage<T> {
     fn new(room: usize, mark: u64) -> Self {
         #[cfg(test)]
         live::change(1);
         Self {
-            cells: (0..room)
-                .map(|_| UnsafeCell::new(MaybeUninit::uninit()))
-                .collect(),
+            cells: wrapped(Box::new_uninit_slice(room)),
             taken: AtomicUsize::new(0),
             written: AtomicUsize::new(0),
             mark,
@@ -276,6 +280,14 @@ impl<T: Clone> Iterator for Values<'_, T> {
 }
 
 impl<T: Clone> Items<T> {
+    /// The items on their own, copied if they lie in a storage.
+    pub(super) fn shared(&self) -> Arc<[T]> {
+        match self {
+            Self::Exact(items) => items.clone(),
+            _ => (**self).into(),
+        }
+    }
+
     /// The item at an offset.
     #[inline]
     pub(super) fn nth(&self, index: usize) -> Option<T> {
@@ -354,6 +366,75 @@ impl<T: Clone> Items<T> {
         let storage = Storage::new(len + len / 2 + 2, mark);
         let end = storage.extend(0, len, self.iter().cloned().chain(items));
         Self::Shared(Arc::new(storage), end.expect("new storage has room"))
+    }
+}
+
+/// The storage of bytes that an append made. See [`Items::followed_by`].
+const GROWN: u64 = 1;
+
+impl<T: Copy> Storage<T> {
+    /// [`Self::extend`] with a copy of a slice. Whether there was room.
+    fn extend_from(&self, len: usize, items: &[T]) -> bool {
+        let Some(end) = len
+            .checked_add(items.len())
+            .filter(|&end| end <= self.cells.len())
+        else {
+            return false;
+        };
+        let (from, to) = (Ordering::Relaxed, Ordering::Relaxed);
+        if self.taken.compare_exchange(len, end, from, to).is_err() {
+            return false;
+        }
+        // SAFETY: the exchange gave this call the only access to these cells,
+        // and what is read was written before, so the two do not overlap.
+        unsafe {
+            let cells = self.cells.as_ptr().add(len);
+            UnsafeCell::raw_get(cells)
+                .cast::<T>()
+                .copy_from_nonoverlapping(items.as_ptr(), items.len());
+        }
+        self.written.store(end, Ordering::Release);
+        true
+    }
+}
+
+/// A `String` or `Bytes`, whose items are bytes.
+impl<T: Copy> Items<T> {
+    /// These items and then more. Most values are extended once or never, so
+    /// the first append makes a copy without spare room. The next one takes the
+    /// value for one that grows. A second append to the same version copies.
+    pub(super) fn followed_by(&self, more: &[T]) -> Self {
+        if more.is_empty() {
+            return self.clone();
+        }
+        let len = self.len() + more.len();
+        let mut room = len;
+        let grown = |storage: &Storage<T>| {
+            #[cfg(test)]
+            if live::copies_always() {
+                return false;
+            }
+            storage.mark == GROWN
+        };
+        if let Self::Shared(storage, end) = self
+            && grown(storage)
+        {
+            if storage.extend_from(*end, more) {
+                return Self::Shared(storage.clone(), len);
+            }
+            if storage.taken.load(Ordering::Relaxed) == *end {
+                room += len / 2;
+            }
+        }
+        #[cfg(test)]
+        live::copied(self.len());
+        if len < LONG {
+            return Self::Exact([self, more].concat().into());
+        }
+        let storage = Storage::new(room, GROWN);
+        let written = storage.extend_from(0, self) && storage.extend_from(self.len(), more);
+        debug_assert!(written);
+        Self::Shared(Arc::new(storage), len)
     }
 }
 
@@ -451,6 +532,19 @@ pub(crate) mod live {
         static LIVE: Cell<isize> = const { Cell::new(0) };
         /// Items copied by appends and slices, and lists that were cut.
         static WORK: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+    }
+
+    thread_local! {
+        /// Whether every append to a text or to bytes copies.
+        static ALWAYS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn always_copy(always: bool) {
+        ALWAYS.set(always);
+    }
+
+    pub(super) fn copies_always() -> bool {
+        ALWAYS.get()
     }
 
     pub(super) fn copied(items: usize) {

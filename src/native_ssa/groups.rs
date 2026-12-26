@@ -17,7 +17,7 @@ use super::{
     storage::{Contract, Contracts, ResultMode},
     verify, *,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The greatest depth. The interpreter counts the first call as 1.
 pub(crate) const LAST: i64 = crate::composite::scalars::recursion::MAX_DEPTH as i64 - 1;
@@ -143,24 +143,46 @@ pub(super) fn of(module: &Module) -> Result<Vec<Option<usize>>, Error> {
     Ok(groups)
 }
 
-/// Forget the functions that do not call themselves after all, because a
-/// constant condition leaves out every call.
-pub(crate) fn settle(module: &mut Module) {
+/// Divide the groups again into the functions that do call each other. A constant
+/// condition can leave out a call. Returns a function that belongs to no group
+/// any more but still passes a depth to one, which only a member may do.
+pub(crate) fn settle(module: &mut Module) -> Option<FunctionId> {
     let groups = std::mem::take(&mut module.recursive);
-    let calls = |id: FunctionId| {
+    let called = |id: FunctionId| {
         let body = module.functions[id.0].body.as_ref();
         let exits = body.into_iter().flat_map(|body| &body.blocks);
-        exits.filter_map(move |block| match block.exit.as_ref()?.term {
-            Terminator::TryCall { callee, .. } => Some((id.0, callee.0)),
+        exits.filter_map(|block| match block.exit.as_ref()?.term {
+            Terminator::TryCall { callee, .. } => Some(callee),
             _ => None,
         })
     };
-    module.recursive = (groups.into_iter())
-        .filter(|group| {
-            let calls: Vec<_> = group.iter().copied().flat_map(calls).collect();
-            connected(group, &calls).is_ok()
-        })
-        .collect();
+    let mut found: Vec<BTreeSet<FunctionId>> = Vec::new();
+    for group in &groups {
+        let calls: Vec<Vec<_>> = group
+            .iter()
+            .map(|&id| called(id).filter(|callee| group.contains(callee)).collect())
+            .collect();
+        let calls: BTreeMap<_, Vec<_>> = group.iter().copied().zip(calls).collect();
+        let reach = |id: FunctionId| {
+            let (mut reached, mut work) = (BTreeSet::new(), vec![id]);
+            while let Some(id) = work.pop() {
+                work.extend(calls[&id].iter().filter(|&&callee| reached.insert(callee)));
+            }
+            reached
+        };
+        let reached: BTreeMap<_, _> = group.iter().map(|&id| (id, reach(id))).collect();
+        for (id, own) in &reached {
+            if own.contains(id) && !found.iter().any(|group| group.contains(id)) {
+                let back = |other: &&FunctionId| reached[other].contains(id);
+                found.push(own.iter().filter(back).copied().collect());
+            }
+        }
+    }
+    let member = |id: &FunctionId| found.iter().any(|group| group.contains(id));
+    let mut left = groups.iter().flatten().filter(|id| !member(id)).copied();
+    let stray = left.find(|&id| called(id).any(|callee| member(&callee)));
+    module.recursive = found;
+    stray
 }
 
 /// Whether every member reaches every other one, given the calls within groups.

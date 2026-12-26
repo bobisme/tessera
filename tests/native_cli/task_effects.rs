@@ -612,12 +612,12 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
         ),
         (
             program(
-                "even(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] → odd(rest)\nodd(ts: Seq Int) → Int ← match ts\n  [] → 1\n  [_, ..rest] → even(rest)\n",
-                "run(unit) ← task.join(task.spawn(unit ↦ even([1, 2]), []))",
+                "len(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] → 1 + len(rest)\ng(ts: Seq Int) → Int\n  spec\n    requires len(ts) > 1\n  ← ts[1]\n",
+                "run(unit) ← task.join(task.spawn(unit ↦ g([1, 2]), []))",
                 "Option Int",
             ),
             "recursive call",
-            "native builds do not support a recursive function that calls another one yet",
+            "native builds cannot call a recursive function in a contract yet",
         ),
     ] {
         let path = root.join("refused-effect.tes");

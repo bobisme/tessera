@@ -108,9 +108,10 @@ impl Plan {
             }
             match &step.op {
                 ScalarOp::Constant(Scalar::String(word), _)
-                    if (1..=LONGEST_WORD).contains(&word.len()) && !words.contains(word) =>
+                    if (1..=LONGEST_WORD).contains(&word.len())
+                        && !words.contains(&word.shared()) =>
                 {
-                    words.push(word.clone());
+                    words.push(word.shared());
                 }
                 ScalarOp::Constant(Scalar::Rune(rune), _) => {
                     let word = rune.to_string().into();
@@ -362,7 +363,7 @@ impl Domain<'_> {
             Kind::String => {
                 let word = self.string(source);
                 source.words.push(word.clone());
-                Scalar::String(word)
+                Scalar::String(word.into())
             }
             Kind::Bytes => {
                 let length = length(source);

@@ -361,9 +361,8 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
         // because no dense value is hashable, and `demands` lists the value.
         ScalarOp::Text(TextOp::Json(JsonOp::Look | JsonOp::Token | JsonOp::Quote), _)
         | ScalarOp::Text(TextOp::JoinLiteral | TextOp::DecodeLossy | TextOp::FromRunes, _) => true,
-        // The type is the one that the function declares, which proves nothing
-        // here about the value that comes back.
-        ScalarOp::Recurse(..) => !fixes(result),
+        // The call compares what comes back (`recursive_calls.rs`).
+        ScalarOp::Recurse(..) => true,
         // `demands` lists what these return.
         ScalarOp::Ascribe(..)
         | ScalarOp::ToSeq

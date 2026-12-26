@@ -1,6 +1,6 @@
 // Checked collection and text operations shared with generated CPU code.
 use super::runtime::{Binary, Kind, Scalar};
-use super::{items::LONG, table_storage::Key};
+use super::{items::LONG, table_storage::Key, texts::Text};
 #[allow(unused_imports)]
 use crate::integer::prelude::*;
 use crate::shared::Arc;
@@ -16,8 +16,8 @@ impl TryFrom<&Scalar> for Key {
             Scalar::Int(x) => Self::Int(x.clone()),
             Scalar::Bool(x) => Self::Bool(*x),
             Scalar::Rune(x) => Self::Rune(*x),
-            Scalar::String(x) => Self::String(x.clone()),
-            Scalar::Bytes(x) => Self::Bytes(x.clone()),
+            Scalar::String(x) => Self::String(x.shared()),
+            Scalar::Bytes(x) => Self::Bytes(x.shared()),
             Scalar::Tuple(items) => {
                 Self::Tuple(items.iter().map(Self::try_from).collect::<Result<_, _>>()?)
             }
@@ -156,14 +156,23 @@ pub(super) fn join_literal(pieces: &[Scalar], separator: &str) -> Scalar {
             _ => unreachable!("checked String pieces"),
         })
     };
-    let bytes: usize = texts().map(|text| text.len() + separator.len()).sum();
-    let mut joined = String::with_capacity(bytes);
-    for (index, text) in texts().enumerate() {
-        if index > 0 {
-            joined.push_str(separator);
+    let write = |from: usize| {
+        let room = |text: &str| text.len() + separator.len();
+        let mut joined = String::with_capacity(texts().skip(from).map(room).sum());
+        for (index, text) in texts().enumerate().skip(from) {
+            if index > 0 {
+                joined.push_str(separator);
+            }
+            joined.push_str(text);
         }
-        joined.push_str(text);
+        joined
+    };
+    if let Some(Scalar::String(first)) = pieces.first()
+        && first.is_long()
+    {
+        return Scalar::String(first.followed_by(&write(1)));
     }
+    let joined = write(0);
     Scalar::String(joined.into())
 }
 
@@ -181,6 +190,20 @@ pub(super) fn concat_bytes(parts: &[Scalar]) -> Result<Scalar, String> {
         .clone()
         .try_fold(0usize, |size, chunk| size.checked_add(chunk.len()))
         .ok_or("concatenated bytes exceed capacity")?;
+    // Bytes that a loop adds to grow in their storage.
+    if let [Scalar::Bytes(first), rest @ ..] = parts
+        && first.len() >= LONG
+        && size - first.len() <= first.len()
+    {
+        if let [Scalar::Bytes(more)] = rest {
+            return Ok(Scalar::Bytes(first.followed_by(more)));
+        }
+        let more = concat_bytes(rest)?;
+        let Scalar::Bytes(more) = more else {
+            unreachable!("joined bytes")
+        };
+        return Ok(Scalar::Bytes(first.followed_by(&more)));
+    }
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(size)
@@ -479,7 +502,7 @@ fn is_decimal(text: &[u8]) -> bool {
     valid && rest.is_empty()
 }
 
-pub(super) fn split_literal(text: &Arc<str>, separator: &str) -> Scalar {
+pub(super) fn split_literal(text: &Text, separator: &str) -> Scalar {
     let mut chars = separator.chars();
     match (chars.next(), chars.next()) {
         (None, _) => split_counted(text, None, text.split("")),
@@ -496,7 +519,7 @@ pub(super) fn split_literal(text: &Arc<str>, separator: &str) -> Scalar {
 }
 
 fn split_counted<'a>(
-    text: &Arc<str>,
+    text: &Text,
     count: Option<usize>,
     parts: impl Iterator<Item = &'a str>,
 ) -> Scalar {
