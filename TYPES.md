@@ -695,9 +695,17 @@ through a table, because the entry found is not a part of the name.
 
 A recursive function needs a signature with concrete types. It cannot take a
 function (bn-zxb3j) or have effects. Data more than 10,000 calls deep fails
-with a resource limit. Each call copies the rest of a list and keeps it until
-it returns: 9,999 items take about 2.5 GB. Use a fold for long lists. Native builds refuse recursive functions, and
-`tessera test --mutate` lists those it leaves unchanged.
+with a resource limit. Each call copies the rest of a list, so use a fold for
+long lists. `tessera test --mutate` lists the functions that it leaves unchanged.
+
+Native builds compile a function that calls itself directly, over numbers, Bool,
+texts, and lists, tuples, records, `Option` and `Result` of them. They refuse
+others by name (`bn-592ew`): types that contain themselves, maps, declared
+lengths, several functions that call each other, and calls inside a loop such as
+`map`. The limit of 10,000 calls is the same, also in a task. Two failures can
+come at another depth than in `tessera run`: a call that needs more than about
+25 KB of stack stops earlier in a native build, and one that uses up the stack of
+the interpreter goes on. Both say `needs too much stack`.
 
 ### Symbolic helper signatures
 

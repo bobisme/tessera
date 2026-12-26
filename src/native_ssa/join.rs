@@ -39,8 +39,19 @@ pub(crate) fn join(
         });
     }
 
+    for group in &second.recursive {
+        let moved = group.iter().map(|id| functions[id.0]).collect();
+        first.recursive.push(moved);
+    }
+    // Without them, no site of the first module moves. So joining one function
+    // after the other costs no more than all of them together.
+    let moves = second.common_sites > 0;
     let mut sites = std::mem::take(&mut first.failure_sites);
-    let mut own = sites.split_off(first.common_sites);
+    let mut own = if moves {
+        sites.split_off(first.common_sites)
+    } else {
+        Vec::new()
+    };
     let mut added = second.failure_sites;
     for site in &mut added {
         site.origin = site.origin.map(|origin| numbers.origin(origin));
@@ -54,20 +65,19 @@ pub(crate) fn join(
     first.origins.extend(second.origins);
     first.wide_failures |= second.wide_failures;
     first.shared_rows |= second.shared_rows;
-    let clauses = std::mem::take(&mut first.clauses).into_iter();
-    first.clauses = clauses
-        .map(|(site, clauses)| (numbers.first(site), clauses))
-        .chain(
-            second
-                .clauses
-                .into_iter()
-                .map(|(site, clauses)| (numbers.second(site), clauses)),
-        )
-        .collect();
-
-    for body in first.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
-        renumber(body, |site| numbers.first(site), |origin| origin);
+    if moves {
+        let clauses = std::mem::take(&mut first.clauses).into_iter();
+        first.clauses = clauses
+            .map(|(site, clauses)| (numbers.first(site), clauses))
+            .collect();
+        for body in first.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+            renumber(body, |site| numbers.first(site), |origin| origin);
+        }
     }
+    let clauses = second.clauses.into_iter();
+    first
+        .clauses
+        .extend(clauses.map(|(site, clauses)| (numbers.second(site), clauses)));
     for (function, &id) in second.functions.into_iter().zip(&functions) {
         let Some(mut body) = function.body else {
             continue;

@@ -9,6 +9,7 @@ use super::{
     verify::reached,
     *,
 };
+use std::ops::Range;
 
 pub(crate) fn simplify(module: &mut Module) {
     for function in &mut module.functions {
@@ -22,6 +23,73 @@ pub(crate) fn simplify(module: &mut Module) {
         // Each round removes an operation or a block, or is the last one.
         while decide(body) | thread(body) {
             compact(body);
+        }
+    }
+    fit(module);
+}
+
+/// Let each call rename only the sites that its callee can still return. A
+/// branch that is gone may have had the first or the last of them.
+fn fit(module: &mut Module) {
+    let common = module.common_sites;
+    let join = |a: Option<Range<usize>>, b: Option<Range<usize>>| match (a, b) {
+        (Some(a), Some(b)) => Some(a.start.min(b.start)..a.end.max(b.end)),
+        (a, b) => a.or(b),
+    };
+    let mut returned: Vec<Option<Range<usize>>> = vec![None; module.functions.len()];
+    // What a function returns follows from what it calls. Nothing calls deeper
+    // than there are functions, and most modules need two rounds.
+    loop {
+        let mut changed = false;
+        for index in 0..module.functions.len() {
+            let Some(body) = &mut module.functions[index].body else {
+                continue;
+            };
+            let mut all = None;
+            for block in &mut body.blocks {
+                let Some(exit) = &mut block.exit else {
+                    return;
+                };
+                let found = match &mut exit.term {
+                    Terminator::TryCall { callee, sites, .. } => match sites {
+                        Some(shift) => {
+                            let to = shift.delta();
+                            returned[callee.0].clone().map(|range| {
+                                let start = range.start.checked_add_signed(to as isize);
+                                let start = start.expect("a site of the caller");
+                                start..start + range.len()
+                            })
+                        }
+                        None => returned[callee.0].clone(),
+                    },
+                    term => {
+                        let site = term.failure().map(|(site, _)| site.0);
+                        site.filter(|&site| site >= common)
+                            .map(|site| site..site + 1)
+                    }
+                };
+                all = join(all, found);
+            }
+            if returned[index] != all {
+                returned[index] = all;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for body in module.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+        for exit in body.blocks.iter_mut().filter_map(|b| b.exit.as_mut()) {
+            if let Terminator::TryCall { callee, sites, .. } = &mut exit.term
+                && let Some(shift) = *sites
+            {
+                *sites = returned[callee.0].clone().map(|range| SiteShift {
+                    from: SiteId(range.start),
+                    to: SiteId((range.start as i64 + shift.delta()) as usize),
+                    count: range.len(),
+                });
+            }
         }
     }
 }

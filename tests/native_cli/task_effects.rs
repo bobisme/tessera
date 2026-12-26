@@ -595,12 +595,12 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
         ),
         (
             program(
-                "count(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] → 1 + count(rest)\n",
-                "run(unit) ← task.join(task.spawn(unit ↦ count([1, 2]), []))",
+                "even(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] → odd(rest)\nodd(ts: Seq Int) → Int ← match ts\n  [] → 1\n  [_, ..rest] → even(rest)\n",
+                "run(unit) ← task.join(task.spawn(unit ↦ even([1, 2]), []))",
                 "Option Int",
             ),
             "recursive call",
-            "native builds do not support this recursive call",
+            "native builds do not support a recursive function that calls another one yet",
         ),
     ] {
         let path = root.join("refused-effect.tes");

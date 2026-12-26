@@ -31,6 +31,7 @@ mod joins;
 pub(super) use joins::MISS_HOLDS;
 mod matrices;
 mod moves;
+mod recursive_calls;
 mod rows;
 mod rune_ids;
 mod segments;
@@ -144,6 +145,8 @@ pub(super) struct Lowering<'a> {
     /// The steps whose comparisons were written.
     checked: BTreeSet<usize>,
     joined: joined::State,
+    /// What a recursive function passes to itself.
+    passed: super::recursive_calls::Passed,
 }
 
 impl<'a> Lowering<'a> {
@@ -187,6 +190,7 @@ impl<'a> Lowering<'a> {
             returns: Default::default(),
             checked: BTreeSet::new(),
             joined: Default::default(),
+            passed: Default::default(),
         }
     }
 
@@ -229,6 +233,7 @@ impl<'a> Lowering<'a> {
             returns: Default::default(),
             checked: BTreeSet::new(),
             joined: Default::default(),
+            passed: Default::default(),
         }
     }
 
@@ -513,6 +518,9 @@ impl<'a> Lowering<'a> {
                 Operation::ArrayCall(ref call) => {
                     self.array_call(builder, &mut block, index, call)?
                 }
+                Operation::Recurse(ref call) => {
+                    self.recursive_call(builder, &mut block, index, call)?
+                }
                 Operation::Rows(op) => self.rows(builder, &mut block, index, op)?,
                 Operation::Literal(text) => {
                     let metadata = &self.steps[index].metadata;
@@ -653,6 +661,7 @@ impl<'a> Lowering<'a> {
             | Operation::Literal(_)
             | Operation::BytesLiteral(_)
             | Operation::ArrayCall(_)
+            | Operation::Recurse(_)
             | Operation::Effect(_)
             | Operation::Task(_)
             | Operation::Contract { .. }

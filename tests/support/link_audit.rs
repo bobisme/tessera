@@ -609,8 +609,15 @@ fn unchanged(image: &[u8], finished: &[u8]) {
 }
 
 /// Copies of a finished file with one fault each.
-pub fn faults(finished: &[u8], kernel: &[u8]) -> Vec<(String, Vec<u8>)> {
+/// `linked` is the same program from the system linker, which imports only what
+/// the program uses. The finished file also has the imports of code that it left
+/// out, and nothing depends on those.
+pub fn faults(finished: &[u8], linked: &[u8], kernel: &[u8]) -> Vec<(String, Vec<u8>)> {
     let file = Linked::parse("faulty", finished);
+    let used = Linked::parse("linked", linked);
+    let used: BTreeSet<_> = (used.relocations.values())
+        .filter_map(|(_, import, _)| Some(import.as_ref()?.0.clone()))
+        .collect();
     let mut faults = Vec::new();
     let mut fault = |name: &str, at: usize, value: &[u8]| {
         let mut data = finished.to_vec();
@@ -664,7 +671,11 @@ pub fn faults(finished: &[u8], kernel: &[u8]) -> Vec<(String, Vec<u8>)> {
             if entry.r_addend(LE) as u64 == metadata {
                 fault("address of the metadata", at + 16, &[finished[at + 16] ^ 1]);
             }
-            if let Some(symbol) = entry.symbol(LE, false) {
+            let import = file.relocations.get(&entry.r_offset(LE));
+            let import = import.and_then(|(_, import, _)| import.as_ref());
+            if let Some(symbol) = entry.symbol(LE, false)
+                && import.is_some_and(|(name, _)| used.contains(name))
+            {
                 imports.push((at + 12, symbol.0 as u32));
             }
         }

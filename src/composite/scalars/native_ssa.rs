@@ -34,6 +34,7 @@ mod lower;
 mod matrices;
 pub(super) mod parts;
 pub(super) mod readers;
+mod recursive_calls;
 mod rows;
 mod rune_ids;
 mod sequence;
@@ -121,6 +122,7 @@ enum Operation<'a> {
     Literal(&'a str),
     BytesLiteral(&'a [u8]),
     ArrayCall(array_calls::Call<'a>),
+    Recurse(recursive_calls::Call<'a>),
 }
 
 #[derive(Clone, Copy)]
@@ -259,6 +261,19 @@ impl Plan {
         profile: Profile<'_, '_>,
         owned_cases: Option<&[(usize, usize)]>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
+        self.lower_as(linked, profile, owned_cases, None)
+    }
+
+    /// With `own`, the plan belongs to a function that calls itself. Its entry
+    /// takes the depth after its arguments, and whatever module it joins inserts
+    /// the releases.
+    fn lower_as(
+        &self,
+        linked: Option<&Linked>,
+        profile: Profile<'_, '_>,
+        owned_cases: Option<&[(usize, usize)]>,
+        own: Option<(recursive_calls::Own<'_>, &mut recursive_calls::Open)>,
+    ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
         use aggregate::Shape;
 
         let snapshots = matches!(profile, Profile::Snapshots);
@@ -358,6 +373,10 @@ impl Plan {
         if host.is_some() {
             input_shapes.push(effects::EffectPlan::hidden_input());
         }
+        let (own, open) = own.unzip();
+        if own.is_some() {
+            input_shapes.push(Shape::Leaf(Type::I64));
+        }
         let mut outputs = self.output_kinds.iter();
         let results = if aggregates {
             self.result_layout
@@ -384,7 +403,14 @@ impl Plan {
             Layout::Leaf((*result, Shape::Leaf(ty)))
         };
         let params: Vec<_> = input_shapes.iter().flat_map(Shape::types).collect();
-        let input_modes = if let Some(cases) = owned_cases {
+        let input_modes = if let Some(own) = own {
+            let mode = |(lane, ty): (usize, &Type)| match ty {
+                Type::Buffer(_) if own.lent.contains(&lane) => Param::Read,
+                Type::Buffer(_) => Param::Take(crate::native_ssa::storage::Owner::Unique),
+                Type::Scalar(_) => Param::Scalar,
+            };
+            params.iter().enumerate().map(mode).collect()
+        } else if let Some(cases) = owned_cases {
             aggregate::owned_parameters(&input_shapes, cases)
                 .map_err(|why| signature_error(why.into()))?
         } else {
@@ -540,6 +566,23 @@ impl Plan {
             array_calls::Helpers::compile(self, inside, &mut module, &mut contracts)
         } else {
             array_calls::Helpers::default()
+        };
+        if let (Some(_), Some(entry)) = (own, reserved_entry) {
+            let signature = &mut module.functions[entry.0].signature;
+            signature.params.clone_from(&params);
+            signature.results.clone_from(&result_types);
+            module.recursive.push([entry].into());
+        }
+        let mut functions = if with_values {
+            recursive_calls::Functions::compile(
+                self,
+                own.zip(reserved_entry)
+                    .map(|(own, entry)| (own.function, entry, input_modes.as_slice())),
+                &mut module,
+                &mut contracts,
+            )?
+        } else {
+            recursive_calls::Functions::default()
         };
         // Prepare every typed step, even in lazy regions unreachable at run time.
         let steps = self
@@ -799,6 +842,33 @@ impl Plan {
                         &mut module,
                     )?;
                     Operation::ArrayCall(call)
+                } else if let ScalarOp::Recurse(..) = &step.op && with_values {
+                    if !enclosing.is_empty() {
+                        return Err(refuse("native builds cannot call a recursive function in a contract yet (bn-592ew)"));
+                    }
+                    if host.is_some_and(|host| host.metered) {
+                        return Err(refuse("native builds cannot count the steps of a recursive function"));
+                    }
+                    let call = functions.call(
+                        self,
+                        step,
+                        own.map(|own| own.function),
+                        linked,
+                        &origin,
+                        access,
+                        &mut module,
+                        &mut contracts,
+                    );
+                    let call = call.map_err(|mut failure| {
+                        // A refusal inside the function has a place there.
+                        if failure.declaration.is_none() {
+                            failure.declaration = step.origin.clone().map(Box::new);
+                            failure.call = step.call.clone().map(Box::new);
+                            failure = remap(linked, failure);
+                        }
+                        failure
+                    })?;
+                    Operation::Recurse(call)
                 } else {
                     self.native_step(index, step, with_text, aggregates, with_rows)
                         .map_err(refuse)?
@@ -944,6 +1014,11 @@ impl Plan {
         if let Some(access) = access {
             releases.extend(access.releases(&mut module, &mut contracts)?);
             releases.extend(&helpers.releases);
+            for &release in &functions.open.releases {
+                if !releases.contains(&release) {
+                    releases.push(release);
+                }
+            }
         } else if has_sequence_allocation {
             releases.push(sequence::declare(
                 sequence::Helper::Release,
@@ -1039,7 +1114,10 @@ impl Plan {
         // Snapshots and metering follow each source step.
         let entry_effects = module.functions[entry.0].signature.effects.clone();
         let sharing = match (&uses, access) {
-            (Some(uses), Some(access)) if !snapshots && !host.is_some_and(|host| host.metered) => {
+            // The sites of a recursive function all belong to it (bn-592ew).
+            (Some(uses), Some(access))
+                if !snapshots && !host.is_some_and(|host| host.metered) && own.is_none() =>
+            {
                 Some(shared::Context {
                     plan: self,
                     steps: &steps,
@@ -1061,6 +1139,7 @@ impl Plan {
         .map_err(invalid_ssa)?;
         let mut scope_ends = cleanup::ScopeEnds::new();
         let mut written = Default::default();
+        let mut passed = recursive_calls::Passed::default();
         module
             .define(entry, entry_metadata.clone(), |builder| {
                 let start = builder.entry();
@@ -1069,7 +1148,7 @@ impl Plan {
                     .iter()
                     .zip(&input_modes)
                     .filter_map(|(&value, mode)| matches!(mode, Param::Take(_)).then_some(value))
-                    .collect();
+                    .collect::<std::collections::BTreeSet<_>>();
                 let mut lowering = lower::Lowering::new(
                     self,
                     &steps,
@@ -1081,6 +1160,9 @@ impl Plan {
                     lowering.enable_rows(access, &layouts, &contracts, uses.as_ref());
                 }
                 lowering.enable_shared(&shared.calls);
+                if own.is_some() {
+                    lowering.take_arguments(builder, &taken);
+                }
                 lowering.check_results(&result_checks);
                 if let Some(collectors) = &collectors {
                     lowering.enable_snapshots(builder, start, collectors, &entry_metadata)?;
@@ -1115,6 +1197,7 @@ impl Plan {
                         }),
                 )?;
                 scope_ends = lowering.scope_ends();
+                passed = lowering.passed();
                 written = lowering.written();
                 Ok(())
             })
@@ -1156,6 +1239,7 @@ impl Plan {
         written.1.append(&mut shared.checked);
         scope_ends.append(&mut shared.scope_ends);
         scope_ends.append(&mut helpers.ends);
+        scope_ends.append(&mut functions.open.ends);
         shared.prune(&mut module, &mut contracts, &mut scope_ends);
         let body = module.functions[entry.0].body.as_ref();
         // Nothing above may have skipped a comparison that a step or the entry
@@ -1177,6 +1261,15 @@ impl Plan {
         let mut bodies = module.functions.iter().filter_map(|f| f.body.as_ref());
         if let Some(refusal) = bodies.find_map(|body| cleanup::too_large(body.blocks.len())) {
             return Err(signature_error(refusal));
+        }
+        if let Some(open) = open {
+            let contract = Contract {
+                params: input_modes,
+                results: result_modes,
+            };
+            contracts.insert(entry, contract);
+            *open = recursive_calls::Open::new(releases, scope_ends, passed);
+            return Ok((module, entry, contracts));
         }
         if aggregates || with_text || !calls.is_empty() {
             contracts.insert(
@@ -1218,6 +1311,7 @@ impl Plan {
         branches::simplify(&mut module);
         direct::simplify(&mut module, &mut contracts).map_err(invalid_ssa)?;
         merges::simplify(&mut module).map_err(invalid_ssa)?;
+        crate::native_ssa::groups::settle(&mut module);
         Ok((module, entry, contracts))
     }
 

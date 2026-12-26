@@ -42,6 +42,9 @@ pub(crate) fn emit(
         .unwrap();
     }
     ir.push_str("declare void @llvm.trap()\n");
+    if !module.recursive.is_empty() {
+        writeln!(ir, "declare i32 @{}(ptr, ptr, ptr, ptr)", groups::ENTER).unwrap();
+    }
     // Bind the C library's functions, as the reference's methods do. The call
     // sites are `nobuiltin` so LLVM cannot fold, vectorize or
     // replace them with its own approximation of the libcall.
@@ -753,11 +756,18 @@ impl FunctionEmitter<'_, '_> {
         let results_ptr = slot(&key, "results", results);
         self.pack(&args_ptr, &key, args);
         let symbol = &self.symbols[callee.0];
+        // A call from outside moves to the stack for recursion.
+        let own = self.module.is_recursive(next.0);
+        let (symbol, callee) = if self.module.is_recursive(callee) && !own {
+            (groups::ENTER, format!("ptr @{symbol}, "))
+        } else {
+            (symbol.as_str(), String::new())
+        };
         // Internal callees share the global site table and the failure record.
         // On failure no caller reads staging or publishes a result.
         writeln!(
             self.ir,
-            "  %{key}.status = call i32 @{symbol}(ptr {args_ptr}, ptr {results_ptr}, ptr %failure)"
+            "  %{key}.status = call i32 @{symbol}({callee}ptr {args_ptr}, ptr {results_ptr}, ptr %failure)"
         )
         .unwrap();
         writeln!(self.ir, "  %{key}.ok = icmp eq i32 %{key}.status, 0").unwrap();

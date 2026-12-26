@@ -133,6 +133,15 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 .map_err(codegen)
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let enter = if source.recursive.is_empty() {
+        None
+    } else {
+        let mut signature = signature.clone();
+        signature.params.insert(0, AbiParam::new(I64));
+        let name = super::groups::ENTER;
+        let id = object.declare_function(name, Linkage::Import, &signature);
+        Some(id.map_err(codegen)?)
+    };
     // The reference evaluates these with Rust's methods, which bind the C
     // library's functions. Import a symbol only when it is used so that other
     // objects keep their link dependencies.
@@ -262,13 +271,17 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 sites,
             } = term
             {
-                let status = lowering.invoke(
-                    &mut object,
-                    symbols[callee.0],
-                    args,
-                    call_args,
-                    call_results,
-                );
+                // A call from outside moves to the stack for recursion.
+                let enter = enter.filter(|_| {
+                    source.is_recursive(*callee) && !source.is_recursive(FunctionId(index))
+                });
+                let callee = symbols[callee.0];
+                let status = match enter {
+                    Some(enter) => {
+                        lowering.enter(&mut object, enter, callee, args, [call_args, call_results])
+                    }
+                    None => lowering.invoke(&mut object, callee, args, call_args, call_results),
+                };
                 lowering.try_call(status, call_results, *success, cleanup.as_ref(), *sites);
             } else {
                 lowering.terminate(term);
@@ -561,6 +574,24 @@ impl<'a, 'b> Lowering<'a, 'b> {
             .builder
             .ins()
             .call(callee, &[arg_slot, result_slot, self.failure]);
+        self.builder.inst_results(call)[0]
+    }
+
+    /// Pass the address of a function to the runtime, which calls it.
+    fn enter(
+        &mut self,
+        object: &mut ObjectModule,
+        enter: FuncId,
+        callee: FuncId,
+        args: &[ValueId],
+        [arg_slot, result_slot]: [Value; 2],
+    ) -> Value {
+        self.write_words(arg_slot, args);
+        let callee = object.declare_func_in_func(callee, self.builder.func);
+        let callee = self.builder.ins().func_addr(I64, callee);
+        let enter = object.declare_func_in_func(enter, self.builder.func);
+        let words = [callee, arg_slot, result_slot, self.failure];
+        let call = self.builder.ins().call(enter, &words);
         self.builder.inst_results(call)[0]
     }
 

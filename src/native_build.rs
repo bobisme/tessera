@@ -60,6 +60,8 @@ pub const PACK_FEATURE: &str = crate::native_ssa::launcher::flat::PACK_FEATURE;
 pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
 pub const FIND_FEATURE: &str = crate::native_ssa::launcher::flat::FIND_FEATURE;
 pub const SHA256_FEATURE: &str = crate::native_ssa::launcher::flat::SHA256_FEATURE;
+/// Functions that call themselves, on a stack of their own.
+pub const RECURSION_FEATURE: &str = crate::native_ssa::launcher::flat::RECURSION_FEATURE;
 pub const TIMESTAMP_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TIMESTAMP_TEXT_FEATURE;
 pub const RANDOM_FEATURE: &str = crate::native_ssa::launcher::flat::RANDOM_FEATURE;
 pub const SHOW_FEATURE: &str = crate::native_ssa::launcher::flat::SHOW_FEATURE;
@@ -141,6 +143,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     LOSSY_FEATURE,
     FIND_FEATURE,
     SHA256_FEATURE,
+    RECURSION_FEATURE,
     TIMESTAMP_TEXT_FEATURE,
     RANDOM_FEATURE,
     SHOW_FEATURE,
@@ -477,6 +480,11 @@ fn build_entry(
                 "SHA-256 digests",
             ),
             (
+                crate::native_ssa::groups::uses_stack(module),
+                RECURSION_FEATURE,
+                "functions that call themselves",
+            ),
+            (
                 crate::native_ssa::bytes::uses_timestamp_text(module),
                 TIMESTAMP_TEXT_FEATURE,
                 "the text of a Timestamp",
@@ -744,7 +752,7 @@ fn build_entry(
 
         let start = Instant::now();
         let metadata_object = scratch.join("metadata.o");
-        let object = launcher.object();
+        let object = launcher.object(module);
         let object = object.map_err(|e| stage("write metadata", &e))?;
         fs::write(&metadata_object, object).map_err(|e| stage("stage metadata", &e))?;
         timings.metadata_write = start.elapsed();

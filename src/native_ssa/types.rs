@@ -494,6 +494,8 @@ pub(crate) struct Module {
     /// Some rows hold values that may have several owners. Only a runtime with
     /// `rows-boxed` has them.
     pub(crate) shared_rows: bool,
+    /// Functions that may call each other in a cycle. See `groups.rs`.
+    pub(crate) recursive: Vec<BTreeSet<FunctionId>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -581,6 +583,10 @@ pub(crate) enum Problem {
     FallibleCall(FunctionId),
     ExternalTryCall(FunctionId),
     RecursiveCall,
+    /// A declared recursive group that is none.
+    RecursiveGroup(&'static str),
+    /// A call of a recursive function that could make calls endless.
+    RecursiveDepth(&'static str),
     UndeclaredFailure,
     /// A sound program that the backend does not lower.
     Unsupported(&'static str),
@@ -665,6 +671,8 @@ impl fmt::Display for Error {
                 write!(f, "checked call to external {id} is unsupported")
             }
             Problem::RecursiveCall => f.write_str("recursive native call cycle is unsupported"),
+            Problem::RecursiveGroup(why) => write!(f, "invalid recursive group: {why}"),
+            Problem::RecursiveDepth(why) => write!(f, "unbounded recursion: {why}"),
             Problem::UndeclaredFailure => f.write_str("failure not declared by signature"),
             Problem::Unsupported(why) => f.write_str(why),
             Problem::Internal(why) => write!(

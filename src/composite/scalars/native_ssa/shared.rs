@@ -360,7 +360,11 @@ impl<'a> Context<'a> {
             let prepared = &self.steps[index];
             if matches!(
                 prepared.op,
-                Operation::Effect(_) | Operation::Task(_) | Operation::Argument(_)
+                Operation::Effect(_)
+                    | Operation::Task(_)
+                    | Operation::Argument(_)
+                    // Not yet (bn-592ew). It has checks around the call.
+                    | Operation::Recurse(_)
             ) || prepared.meter.is_some()
             {
                 return Err(Reason::Step(step.op.name()));
@@ -687,6 +691,9 @@ impl Shared {
                 copy::rename(body, moved);
             }
         }
+        for group in &mut module.recursive {
+            *group = group.iter().map(|&id| moved(id)).collect();
+        }
         *contracts = std::mem::take(contracts)
             .into_iter()
             .map(|(id, contract)| (moved(id), contract))
@@ -695,7 +702,7 @@ impl Shared {
     }
 }
 
-fn renamed_ends(ends: ScopeEnds, name: impl Fn(FunctionId) -> FunctionId) -> ScopeEnds {
+pub(super) fn renamed_ends(ends: ScopeEnds, name: impl Fn(FunctionId) -> FunctionId) -> ScopeEnds {
     let ends = ends.into_iter().map(|(mut block, mut values)| {
         block.0 = name(block.0);
         values.iter_mut().for_each(|value| value.0 = name(value.0));
@@ -706,7 +713,7 @@ fn renamed_ends(ends: ScopeEnds, name: impl Fn(FunctionId) -> FunctionId) -> Sco
 
 /// The least range that holds the failure sites that a body returns, other than
 /// the common sites of the module.
-fn returned_sites(body: &Body, common: usize) -> Option<Range<usize>> {
+pub(super) fn returned_sites(body: &Body, common: usize) -> Option<Range<usize>> {
     let sites = body.blocks.iter().filter_map(|block| {
         let term = &block.exit.as_ref().expect("a complete block").term;
         match term {

@@ -147,6 +147,10 @@ impl Function {
         self.body.get().expect("compiled before any call")
     }
 
+    pub(super) fn linked(&self) -> Option<&Linked> {
+        self.body().linked.as_ref()
+    }
+
     pub(super) fn plan(&self) -> &Plan {
         &self.body().plan
     }
@@ -225,6 +229,10 @@ struct Caller {
 }
 
 impl Callee {
+    pub(super) fn function(&self) -> Arc<Function> {
+        self.function.upgrade().expect("the outer plan owns it")
+    }
+
     /// See [`Function::offsets`].
     pub(super) fn offsets(&self) -> bool {
         self.function

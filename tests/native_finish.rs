@@ -902,7 +902,7 @@ fn the_audit_notices_single_faults() {
     let launcher = read(package.path("runtime").join(&captured.launcher));
     let objects = [&captured.kernel[..], &captured.metadata];
     let (good, _) = package.audit(&captured);
-    let changes = link_audit::faults(&good, &captured.kernel);
+    let changes = link_audit::faults(&good, &captured.linked, &captured.kernel);
     assert!(changes.len() >= 11, "{}", changes.len());
     std::panic::set_hook(Box::new(|_| {}));
     let missed: Vec<_> = changes

@@ -217,6 +217,14 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         &["nc_json_look_v1", "nc_json_token_v1", "nc_json_quote_v1"],
     ),
     ("sha256", &["nc_bytes_sha256_v1"]),
+    (
+        "recursion",
+        &[
+            "nc_recursion_ready_v1",
+            "nc_recursion_room_v1",
+            "nc_recursion_enter_v1",
+        ],
+    ),
     ("timestamp texts", &["nc_timestamp_text_v1"]),
     (
         "random keys",
@@ -398,6 +406,10 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "random keys",
             "timestamp texts",
         ],
+    ),
+    (
+        1,
+        &["flat form", "sequences and tables", "texts", "recursion"],
     ),
     // Only `tessera bench` makes such programs, and nobody ships them. Without a
     // weight, they do not decide the order.

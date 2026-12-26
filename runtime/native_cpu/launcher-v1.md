@@ -131,7 +131,8 @@ refused in an entry that opens a scope or a group.
   written. Nothing else is cleaned up, and no bracket releases. The reserve above keeps this from
   happening during an effect, so each line that was written is whole.
 - The entry itself runs on the stack of the process, which has no such check.
-  Native source nests at most 64 calls, so with frames of up to 14 KiB it needs
+  Native source nests at most 64 calls, and recursion has a stack of its own, so
+  with frames of up to 14 KiB it needs
   about 1 MiB of the 8 MiB that Linux usually gives. Under a lower `ulimit -s`
   it can end with SIGSEGV, also during an effect.
 
@@ -450,6 +451,17 @@ The `sha256` feature adds `nc_bytes_sha256_v1`, which returns an independent
 owner of the digest as 64 lowercase hexadecimal digits. It compiles the source
 of the interpreter's `sha256Hex` and the same version of the `sha2` crate, which
 uses the SHA instructions of a processor that has them.
+
+The `recursion` feature adds the stack for functions that call themselves
+(`bn-592ew`). `nc_recursion_ready_v1` maps it before a call from outside and
+returns whether the system refused: 256 MiB of address space, of which only
+touched pages use memory, above a guard of 1 MiB. `nc_recursion_enter_v1` gets the
+address of the callee and the three words of a call, moves to the top of that
+stack, and comes back. If the program is on it already, it calls directly.
+`nc_recursion_room_v1`, before every call inside, returns whether less than 8 MiB
+are left. One stack serves all tasks, because a recursive function has no effects
+and so never waits. While the program is on it, neither the check of a task's
+stack nor the report about its guard applies.
 
 The `timestamp-text` feature adds `nc_timestamp_text_v1`, which returns an
 independent owner of the text of a timestamp in a fixed zone, or the number of

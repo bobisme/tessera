@@ -8,11 +8,11 @@ pub(crate) mod array_wire;
 mod bench;
 pub(crate) mod explain;
 pub(crate) mod flat;
+#[path = "../../runtime/native_cpu/launcher_lifetimes.rs"]
+mod lifetimes;
 pub(crate) mod object;
 #[path = "../../runtime/native_cpu/provider_wire.rs"]
 pub(crate) mod provider_wire;
-#[path = "../../runtime/native_cpu/launcher_lifetimes.rs"]
-mod lifetimes;
 #[path = "../../runtime/native_cpu/launcher_wire.rs"]
 pub(crate) mod wire;
 
@@ -381,7 +381,17 @@ impl Launcher {
     }
 
     /// The object that links this metadata and its entry shim to a kernel.
-    pub(crate) fn object(&self) -> Result<Vec<u8>, String> {
+    /// This is where function numbers become calls of the launcher.
+    pub(crate) fn object(&self, module: Verified<'_>) -> Result<Vec<u8>, String> {
+        let called = match (self.bench, self.array_functions) {
+            (Some(functions), _) => functions.to_vec(),
+            (None, None) => vec![self.entry.0],
+            (None, Some(count)) => (0..count).collect(),
+        };
+        let called = called.iter().chain(self.tasks.iter().flatten());
+        module
+            .openings(called.map(|&id| FunctionId(id)))
+            .map_err(|error| error.to_string())?;
         let shim = match (self.bench, self.array_functions) {
             (Some(functions), _) => object::Shim::Pair(functions),
             (None, None) => object::Shim::Entry(self.entry.0),

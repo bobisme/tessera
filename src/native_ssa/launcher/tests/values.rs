@@ -7,20 +7,20 @@ const SOURCE: &str = "type T ← Text(String) | Both(String, Int) | Hollow\nmain
 fn launcher<T>(
     root: &Path,
     source: &str,
-    consume: impl FnOnce(crate::native_ssa::FunctionId, Launcher) -> T,
+    consume: impl FnOnce(Verified<'_>, crate::native_ssa::FunctionId, Launcher) -> T,
 ) -> T {
     let entry = root.join("main.tes");
     fs::write(&entry, source).unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
     linked
-        .with_native_ssa_launcher(|_, entry, launcher| consume(entry, launcher))
+        .with_native_ssa_launcher(consume)
         .unwrap()
 }
 
 #[test]
 fn nested_layouts_are_strict_metadata_with_their_own_feature() {
     let dir = tempfile::tempdir().unwrap();
-    let bytes = launcher(dir.path(), SOURCE, |_, launcher| {
+    let bytes = launcher(dir.path(), SOURCE, |_, _, launcher| {
         assert!(launcher.uses_flat_values());
         launcher.bytes
     });
@@ -108,8 +108,8 @@ fn malformed_variants_publish_nothing_and_release_once() {
         .replace("Some(Ok(x))", "Some(x)")
         .replace("  Some(Err(s)) → Err(s)\n", "")
         .replace("  None → Ok((Hollow(), []))", "  None → Err(\"none\")");
-    let (metadata, id) = launcher(root, &source, |entry, launcher| {
-        (launcher.object().unwrap(), entry.0)
+    let (metadata, id) = launcher(root, &source, |module, entry, launcher| {
+        (launcher.object(module).unwrap(), entry.0)
     });
     fs::write(root.join("metadata.o"), metadata).unwrap();
     // Lanes: Result tag, T tag, Text(ptr, n), Both(ptr, n, Int), Seq Int, Err.

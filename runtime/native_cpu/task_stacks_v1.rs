@@ -83,7 +83,7 @@ const MAX_CAPACITY: u64 = 4096;
 const GUARD: usize = 64 << 10;
 /// Address space for one stack and its guard. Only touched pages use memory,
 /// and it is too small for a huge page.
-/// Native source has no recursion and nests at most 64 calls, so this holds a
+/// Recursion has its own stack, and other calls nest at most 64 deep, so this holds a
 /// frame of 14 KiB for each above [`RESERVE`]; a thousand live collections make
 /// one about that large.
 const SPACE: usize = 1 << 20;
@@ -210,6 +210,15 @@ fn has_room(releasing: bool) -> bool {
     let here = 0u8;
     let reserve = if releasing { RESERVE / 2 } else { RESERVE };
     low == 0 || (&raw const here).addr() >= low + GUARD + reserve
+}
+
+/// Run something on another stack that is larger than any task's. There is
+/// nothing to check there, as on the stack of the process.
+pub(crate) fn off_task<T>(run: impl FnOnce() -> T) -> T {
+    let low = RUNNING.swap(0, Relaxed);
+    let result = run();
+    RUNNING.store(low, Relaxed);
+    result
 }
 
 /// Make the stack that signal handlers run on, and report a task that uses up

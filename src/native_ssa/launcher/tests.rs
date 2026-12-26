@@ -20,6 +20,7 @@ mod flat;
 mod frees;
 mod fusion;
 mod maps;
+mod recursion;
 mod values;
 mod vectors;
 mod views;
@@ -65,7 +66,7 @@ fn application(
     linked
         .with_native_launcher(fuse, false, |module, launcher, _| {
             let metadata_object = root.join("metadata.o");
-            fs::write(&metadata_object, launcher.object().unwrap()).unwrap();
+            fs::write(&metadata_object, launcher.object(module).unwrap()).unwrap();
 
             let mut kernels = Vec::new();
             if let Some(helper) = helper {

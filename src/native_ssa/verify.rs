@@ -1,5 +1,8 @@
-use super::{check, *};
-use std::{collections::BTreeMap, ops::Deref};
+use super::{check, groups, *};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Deref,
+};
 
 /// Read-only evidence for the current module. A transformation must release
 /// the borrow, edit the module, and verify again before handing it to consumers.
@@ -107,14 +110,25 @@ impl Module {
 }
 
 fn verify_calls(module: &Module) -> Result<(), Error> {
+    let groups = groups::of(module)?;
+    // The first member stands for its group.
+    let node = |id: usize| match groups[id] {
+        Some(group) => module.recursive[group].first().expect("a member").0,
+        None => id,
+    };
     let mut callers = vec![Vec::new(); module.functions.len()];
     let mut remaining = vec![0; module.functions.len()];
+    let mut inside = vec![Vec::new(); module.recursive.len()];
     for (index, function) in module.functions.iter().enumerate() {
         let Some(body) = &function.body else { continue };
         for (block_index, block) in body.blocks.iter().enumerate() {
             let mut add_call = |callee: FunctionId| {
-                callers[callee.0].push(index);
-                remaining[index] += 1;
+                if let Some(group) = groups[index].filter(|_| groups[index] == groups[callee.0]) {
+                    inside[group].push((index, callee.0));
+                } else {
+                    callers[node(callee.0)].push(node(index));
+                    remaining[node(index)] += 1;
+                }
             };
             for instruction in &block.instructions {
                 if let Op::Call(callee, _) = instruction.op {
@@ -129,13 +143,22 @@ fn verify_calls(module: &Module) -> Result<(), Error> {
                 add_call(callee);
             }
         }
+        if !module.recursive.is_empty() {
+            groups::depths(&groups, FunctionId(index), body)?;
+        }
+    }
+    for (group, calls) in module.recursive.iter().zip(&inside) {
+        groups::connected(group, calls)?;
     }
     let mut ready: Vec<_> = (0..remaining.len())
-        .filter(|&i| remaining[i] == 0)
+        .filter(|&i| node(i) == i && remaining[i] == 0)
         .collect();
     let mut sites = Sites::new(module);
     while let Some(callee) = ready.pop() {
-        sites.function(callee)?;
+        match groups[callee] {
+            None => sites.function(callee)?,
+            Some(group) => sites.group(&module.recursive[group])?,
+        }
         for &caller in &callers[callee] {
             remaining[caller] -= 1;
             if remaining[caller] == 0 {
@@ -174,6 +197,26 @@ impl<'a> Sites<'a> {
             returned: vec![None; module.functions.len()],
             lanes,
         }
+    }
+
+    /// Visit the members of a recursive group after every other function that
+    /// they call. Each of them can return the sites of all.
+    fn group(&mut self, members: &BTreeSet<FunctionId>) -> Result<(), Error> {
+        let mut all: Option<std::ops::Range<usize>> = None;
+        for id in members {
+            // A call within the group renames nothing, and finds no range yet.
+            self.function(id.0)?;
+            if let Some(own) = self.returned[id.0].take() {
+                all = Some(match all {
+                    Some(all) => all.start.min(own.start)..all.end.max(own.end),
+                    None => own,
+                });
+            }
+        }
+        for id in members {
+            self.returned[id.0].clone_from(&all);
+        }
+        Ok(())
     }
 
     /// Visit a function after every function that it calls.

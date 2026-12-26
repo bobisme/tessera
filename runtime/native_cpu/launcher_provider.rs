@@ -49,7 +49,7 @@ use super::network::{Sockets, Waiting};
 use monotonic_clock::MonotonicClock;
 pub(crate) use tasks::Path as TaskPath;
 use tasks::{Floor, Runtime, Stop, Tasks, Ticket};
-pub(super) use tasks::{brackets, handler_stack};
+pub(super) use tasks::{brackets, handler_stack, off_task};
 
 type Rejected = Rejection<'static>;
 

@@ -358,16 +358,14 @@ the call frame on success, a lexical `Err`, or checked failure. Buffer
 captures are refused; no borrowed pointer becomes an escaping closure
 environment. The usual storage verifier handles any local cleanup.
 
-The private `recursion::lower` boundary accepts an explicitly depth-bounded,
-first-order self-call template with scalar results and immutable scalar or
-read-only buffer arguments. It emits a direct call per frame, selecting the
-next depth-specialized body; each child spends one frame on its own path.
-A call past the bound returns the nominated `resource_limit` site. This
-limits the recursive stack, not total work. Unbounded recursion, calls to
-other functions in the template, loops within a frame, host effects,
-writable captures and owned results are refused. The result must pass the
-ordinary SSA and storage verifiers. Tessera source call cycles still fail
-at resolution, and the raw SSA emitters accept no cyclic call graph.
+A function that calls itself is a member of a recursive group that the module
+lists (`groups.rs`). The verifier refuses every other call cycle. The last
+parameter of a member is its depth. A call from outside passes the constant 0, a
+call from a member its own depth plus 1 behind a check of that depth, and the
+launcher calls no member. So the depth is bounded whatever the lowering does, and
+calls end. Both backends make a call from outside through `nc_recursion_enter_v1`,
+which moves to a stack for recursion. The storage verifier has no rule for this:
+it checks every body against the contracts of what it calls.
 
 ## Flat integer sequences
 

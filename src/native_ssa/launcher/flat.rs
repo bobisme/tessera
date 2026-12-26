@@ -6,7 +6,7 @@ use super::{
 use crate::{
     ExecutionFailure,
     modules::Linked,
-    native_ssa::{FunctionId, SiteId, Type, Verified, rows, sequence, storage, text},
+    native_ssa::{FunctionId, SiteId, Type, Verified, groups, rows, sequence, storage, text},
 };
 
 #[path = "../../../runtime/native_cpu/launcher_flat_wire.rs"]
@@ -18,8 +18,8 @@ pub(crate) use metadata::{
     COMPOSITE_KEY_FEATURE, Case, Container, DEEP_FEATURE, DURATION_FEATURE, ELEMENTS_FEATURE,
     EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE, FIND_FEATURE, FROM_RUNES_FEATURE, HOLE,
     JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MATCH_FEATURE, MAX_FIELDS, MOVES_FEATURE,
-    NESTED_FEATURE, Output, PACK_FEATURE, RANDOM_FEATURE, ROWS_GROW_FEATURE, RowField,
-    SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE, SORTED_FEATURE,
+    NESTED_FEATURE, Output, PACK_FEATURE, RANDOM_FEATURE, RECURSION_FEATURE, ROWS_GROW_FEATURE,
+    RowField, SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE, SORTED_FEATURE,
     STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE,
     TIMESTAMP_TEXT_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor, fill,
 };
@@ -31,6 +31,7 @@ pub(crate) fn admitted<'a>(
     helpers.extend(text::admitted(module));
     helpers.extend(rows::admitted(module));
     helpers.extend(crate::native_ssa::bytes::admitted(module));
+    helpers.extend(groups::admitted(module));
     helpers
 }
 
@@ -274,6 +275,15 @@ impl Launcher {
                     .strip_suffix(&suffix)
                     .ok_or_else(|| unsupported("invalid flat failure diagnostic"))?
                     .to_owned();
+            }
+            let named = module.failure_sites[index].operation.as_str();
+            if detail == Detail::Static
+                && named == groups::DEPTH_CHECK
+                && !module.recursive.is_empty()
+                && failure.message.contains(groups::TOO_DEEP)
+            {
+                let last = usize::try_from(groups::LAST).expect("a positive limit");
+                failure = failure.with_counts(groups::DEPTH_CHECK, last + 2, last + 1);
             }
             details.push(detail);
             bytes.push(detail as u8);

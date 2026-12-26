@@ -39,6 +39,7 @@ mod poll;
 #[path = "launcher_provider.rs"]
 mod provider;
 mod random_v1;
+mod recursion_v1;
 #[path = "launcher_lifetimes.rs"]
 mod lifetimes;
 mod rows_v1;
