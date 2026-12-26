@@ -306,7 +306,7 @@ main() → Result Unit (cli.Exit | IOError)
   io.print(f"total {sum(scores)}")
 ```
 
-- Effects: `args`, `env`, `stdin`, `stdout`, `stderr`, `fs.read`, `fs.write`, `fs.remove` (`fs` is all three), `net`, `time`, `random`, `task`.
+- Effects: `args`, `env`, `stdin`, `stdout`, `stderr`, `fs.read`, `fs.write`, `fs.remove` (`fs` is all three), `process`, `net`, `time`, `random`, `task`.
   On one line with commas, or one on each line below `uses`. `tessera check --fix` adds missing ones and says where.
   A function that takes a function has the effects of what it is given: `map(xs, f)` needs no word about it.
 - `cli.args()` is an `Array String` without the name of the program. If one is not valid text, this call stops
@@ -354,7 +354,47 @@ report(Stream.from([sample])) → toArray?          # a test
   the end, or an `Err`.
 - A connection on which both sides talk stays a value that you read from and write to, and `fs.readAt` reads in the middle of a file.
 
+## Starting other programs
+
+```tessera
+use std.process
+
+log ← process.run("git", ["log", "--oneline"])?          # all it prints, as a String
+
+fixes ← process.lines("git", ["log", "--oneline"])        # line by line, as a Stream
+  → filter(line ↦ contains(line, "fix"))
+  → toArray?
+
+sort ← process.command("sort", ["-n"])
+sorted ← process.run(⟨..sort, input: numbers⟩)?          # also directory: "src"
+
+matches(word: String, file: String) → Result (Array String) ProcessError
+  uses process
+  ← match process.run("grep", [word, file])
+    Ok(text) → Ok(lines(text))
+    Err(Exited(out)) if out.code = 1 → Ok([])            # grep: nothing found
+    Err(why) → Err(why)
+```
+
+- A program that ends with another code than 0 gives `Err(Exited(out))` with `out.code`, `out.stdout` and `out.stderr`. As text:
+  `git log: exit code 128: fatal: not a git repository`. `NotFound` means that there is no such program.
+- `process.show(program, args)` lets the program use the terminal itself, and gives a `Result Unit ProcessError`.
+- The arguments go to the program as they are. No shell reads them, so text from a user can not become a command.
+- The program does not see your environment variables, except harmless ones and those that your program may read.
+
 ## What a package may do
+
+A package has a `tessera.toml`, and `src/lib.tes` with what it offers as `pub`. To use one, name it and write `use weather`:
+
+```toml
+[package]
+name = "blog"
+version = "0.1.0"
+edition = "1"
+
+[dependencies]
+weather = { path = "../weather" }
+```
 
 A package that you use may do nothing outside of your program, unless `tessera.permissions.toml` allows it. The file stands
 beside `tessera.toml`:
@@ -576,7 +616,28 @@ floor(x: F64) → Int                     sqrt(x) → a                        #
 formatFixed(x: F64, places: Int) → String                                  # formatFixed(2.0, 2) ⇒ "2.00"
 ```
 
-Modules, to import: `std.fs` (`fs.readText(path) → Result String IOError`), `std.io`, `std.cli`, `std.env`, `std.time`, `std.json`, `std.csv`,
+Files and input. All of these give a `Result` with an `IOError`; the arrow shows what is in `Ok`, and nothing means `Unit`:
+
+```text
+use std.fs
+fs.readText(path) → String              fs.writeText(path, text)           # the whole file, at most 8 MiB
+fs.append(path, text)                   fs.rename(old, new)
+fs.list(path) → Array String            fs.createDir(path)                 # the names in a folder; also the folders above
+fs.info(path) → Option fs.Info          # Info ← ⟨size: Int, changed: Timestamp, kind: File | Folder | Link⟩; None if not there
+fs.remove(path)                         fs.removeAll(path)                 # one file or empty folder; all that is in it
+fs.writeLines(path, lines: Stream String e)                                # fs.lines(path) → Stream String IOError itself
+use std.io
+io.print(line)                          io.printAll(lines: Stream String e)
+io.readText() → String                  # io.lines() → Stream String IOError itself
+```
+
+JSON *(the names are proposed)*: `toJson(x)` gives the text for a value of any type, `Config.fromJson(text)` a `Result Config JsonError`.
+Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`.
+
+The web: `http.get(site, path)` and `http.post(site, path, body: String)` give a `Result String HttpError`; a code from 400 on is
+`Err(Status(code, body))`. `http.site(address, headers: Dict String (Secret String))` when each request needs a key *(proposed)*.
+
+More modules, to import: `std.cli`, `std.env`, `std.time` (`time.now()`, `time.sleep(time.seconds(1))`), `std.csv`,
 `std.stats` (`stats.mean(xs: Array a) → a where Float a`: for whole numbers `stats.mean(map(ns, toF64))`), `std.random`, `std.http`, and
 
 ```text
