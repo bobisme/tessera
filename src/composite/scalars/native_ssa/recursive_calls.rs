@@ -15,6 +15,7 @@ use super::{
     *,
 };
 use crate::composite::scalars::recursion::Function;
+use crate::modules::variants::LinkedTypes;
 use crate::native_ssa::{
     HOLE, SiteShift,
     groups::{DEPTH_CHECK, Helper, LAST, TOO_DEEP},
@@ -106,16 +107,56 @@ pub(super) enum From {
 }
 
 /// Whether a parameter or result of this type is admitted. Each has one layout,
-/// whichever module describes it, and no length or range to compare.
-fn admitted(kind: &Kind) -> bool {
-    match kind {
-        Kind::Int(None) | Kind::I64 | Kind::Real | Kind::F32 | Kind::Bool => true,
-        Kind::String | Kind::Rune | Kind::Unit => true,
-        Kind::Seq(item) | Kind::Option(item) => admitted(item),
-        Kind::Result(ok, error) => admitted(ok) && admitted(error),
-        Kind::Tuple(items) => items.iter().all(admitted),
-        Kind::Record(fields) => fields.iter().all(|(_, kind)| admitted(kind)),
-        _ => false,
+/// whichever module describes it, and no length or range to compare where a call
+/// returns it.
+struct Admitted<'a> {
+    types: &'a LinkedTypes,
+    /// The variants whose payloads are known, or are being looked at.
+    seen: Vec<Kind>,
+}
+
+impl Admitted<'_> {
+    fn kind(&mut self, kind: &Kind) -> bool {
+        match kind {
+            Kind::Int(None) => true,
+            kind => self.inside(kind),
+        }
+    }
+
+    /// The same within a variant. Its constructor has compared any range.
+    fn inside(&mut self, kind: &Kind) -> bool {
+        match kind {
+            Kind::I64 | Kind::Real | Kind::F32 | Kind::Bool => true,
+            Kind::String | Kind::Rune | Kind::Bytes | Kind::Unit => true,
+            Kind::Seq(item) | Kind::Option(item) | Kind::Set(item) => self.kind(item),
+            Kind::Map(key, value) => self.kind(key) && self.kind(value),
+            Kind::Result(ok, error) => self.kind(ok) && self.kind(error),
+            Kind::Tuple(items) => items.iter().all(|kind| self.kind(kind)),
+            Kind::Record(fields) => fields.iter().all(|(_, kind)| self.kind(kind)),
+            Kind::Nominal(id) | Kind::Applied(id, _) => {
+                if self.seen.contains(kind) {
+                    return true;
+                }
+                // The layout bounds the instances of a type in the same way.
+                if self.seen.len() == layouts::TYPES {
+                    return false;
+                }
+                self.seen.push(kind.clone());
+                let types = self.types;
+                let Some(cases) = types.cases.get(id) else {
+                    return false;
+                };
+                cases.iter().all(|case| {
+                    let fields = case.payload_kinds(kind, &types.names);
+                    fields.is_ok_and(|fields| fields.iter().all(|kind| self.payload(kind)))
+                })
+            }
+            _ => false,
+        }
+    }
+
+    fn payload(&mut self, kind: &Kind) -> bool {
+        matches!(kind, Kind::Int(_) | Kind::U8) || self.kind(kind)
     }
 }
 
@@ -178,14 +219,17 @@ impl Functions {
         }
         let plan = function.plan();
         let mut kinds = plan.inputs.iter().chain(&plan.output_kinds);
-        if let Some(kind) = kinds.find(|kind| !admitted(kind)) {
+        let none = LinkedTypes::default();
+        let types = function
+            .linked()
+            .and_then(|linked| linked.linked_types.as_ref());
+        let mut admitted = Admitted {
+            types: types.unwrap_or(&none),
+            seen: vec![],
+        };
+        if let Some(kind) = kinds.find(|kind| !admitted.kind(kind)) {
             return refuse(format!(
                 "native builds do not support the type {kind} in the signature of '{name}', which calls itself, yet (bn-592ew)"
-            ));
-        }
-        if calls_in_a_loop(plan) {
-            return refuse(format!(
-                "native builds do not support '{name}' yet, which calls itself inside a loop (bn-592ew)"
             ));
         }
         // Only the code tells what a call inside can hand over. Each round lends
@@ -366,24 +410,5 @@ fn copies(
     })
 }
 
-/// Whether a step of a loop, or of a function that a step may call often, calls
-/// the function that the plan belongs to.
-fn calls_in_a_loop(plan: &Plan) -> bool {
-    let calls = |block: &Block| {
-        let mut steps = plan.steps[block.steps.clone()].iter();
-        steps.any(|step| matches!(step.op, ScalarOp::Recurse(..)))
-    };
-    let once = |op: &ScalarOp| {
-        matches!(
-            op,
-            ScalarOp::Select { .. }
-                | ScalarOp::Logical { .. }
-                | ScalarOp::Chain(_)
-                | ScalarOp::Match(_)
-                | ScalarOp::Boundary(_)
-                | ScalarOp::MapErr { .. }
-        )
-    };
-    let mut steps = plan.steps.iter();
-    steps.any(|step| !once(&step.op) && step.op.nested().iter().any(calls))
-}
+#[cfg(test)]
+mod tests;

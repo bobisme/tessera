@@ -29,7 +29,7 @@ const NESTING: usize = 16;
 
 /// How many types below a variant are searched for that variant itself, and how
 /// many parts each may have.
-const TYPES: usize = 512;
+pub(super) const TYPES: usize = 512;
 const NODES: usize = 512;
 
 /// Whether a kind has at most this many parts.

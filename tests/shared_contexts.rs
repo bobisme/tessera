@@ -368,17 +368,17 @@ go(n) : Int → (Option (Result Int IOError), Int) ← task.scope(run(n))"#,
         "(Option (Result Int IOError), Int)",
         true,
     ),
+    ("recursion", "type Tree ← Leaf(Int) | Node(Tree, Tree)
+treeSum(t) : Tree → Int ←
+  match t
+    Leaf(x) → C[x]
+    Node(a, b) → treeSum(a) + quotient(treeSum(b), 7) + C[1]
+go(n) : Int → Int ← treeSum(Node(Leaf(n), Node(Leaf(2), Leaf(n))))", "Int", false),
 ];
 
 /// Native builds refuse these for reasons of their own. Move a row to the other
 /// table when they do not.
 const REFUSED: &[Construct] = &[
-    ("recursion", "type Tree ← Leaf(Int) | Node(Tree, Tree)
-sum(t) : Tree → Int ←
-  match t
-    Leaf(x) → C[x]
-    Node(a, b) → sum(a) + quotient(sum(b), 7) + C[1]
-go(n) : Int → Int ← sum(Node(Leaf(n), Node(Leaf(2), Leaf(n))))", "Int", false),
     ("stream of a file", r#"use std.fs as fs
 go(n) : Int → Result (Seq Int) IOError ← fs.streamFile(3, "data") → mapStream(bytes ↦ Ok(C[length(bytes) + n] - C[n])) → takeUpTo(3)"#, "Result (Seq Int) IOError", true),
     ("unfolded stream", "next(n, i) ← if i < 3 then Ok(Some((C[i + n], i + 1))) else Ok(None())

@@ -127,6 +127,121 @@ main(ts: Seq String) → Result (Int, Option String) String ← count(ts)
     ]);
 }
 
+/// Types that contain themselves, tables, and inner calls in loops. The first
+/// four are functions of ports in `notes/investigations/bn-vzas6`.
+#[test]
+fn trees_tables_and_loops() {
+    matches(&[
+        (
+            "encoder",
+            r#"type Py ← Null | Text(String) | List(Seq Py) | Dict(Map String Py) | Model(Seq (String, Py))
+encode(v: Py, excludeNone: Bool) → Py ← match v
+  Model(fields) → Dict(mapFromEntries(map(((k, x)) ↦ (k, encode(x, excludeNone)), filter(((_, x)) ↦ not(excludeNone) or x ≠ Null, fields))))
+  List(items) → List(map(x ↦ encode(x, excludeNone), items))
+  Dict(entries) → Dict(mapFromEntries(map(((k, x)) ↦ (k, encode(x, excludeNone)), mapEntries(entries))))
+  _ → v
+main(s: String, b: Bool) → (Py, Bool) ←
+  v ← List([Model([("a", Null()), (s, Text(s)), ("c", Model([(s, Null())]))]), Dict(mapFromEntries([(s, Model([]))]))])
+  (encode(v, b), encode(v, b) = v)
+"#,
+            &[r#"["b",true]"#, r#"["b",false]"#, r#"["a",true]"#],
+            3,
+        ),
+        (
+            "greater-than",
+            "use std.seq as seq
+type Value ← Number(F64) | Collection(Seq Value)
+greaterThan(left: Value, right: Value) → Bool ← match (left, right)
+  (Collection(lefts), Collection(rights)) → seq.any(b ↦ seq.any(a ↦ greaterThan(a, b), lefts), rights)
+  (Collection(lefts), _) → seq.any(a ↦ greaterThan(a, right), lefts)
+  (_, Collection(rights)) → seq.any(b ↦ greaterThan(b, left), rights)
+  (Number(l), Number(r)) → l > r
+main(x: F64, y: F64) → Seq Bool ←
+  a ← Collection([Number(x), Collection([Number(y), Number(1.5)])])
+  [greaterThan(a, Number(y)), greaterThan(Number(x), a), greaterThan(a, a), greaterThan(Collection([]), a)]\n",
+            &["[1,2]", "[2,1]", "[1.5,1.5]"],
+            3,
+        ),
+        (
+            "insert-by-path",
+            r#"use std.collections as collections
+type Entry ← Leaf(Int) | Group(Map String Entry)
+childrenOf(entries: Map String Entry, name: String) → Result (Map String Entry) String ←
+  match collections.mapLookup(name, entries)
+    None → Ok(mapFromEntries([]))
+    Some(Group(children)) → Ok(children)
+    Some(Leaf(_)) → Err(f"Unexpected entry found at path '{name}'")
+insert(entries: Map String Entry, parts: Seq String, value: Int) → Result (Map String Entry) String ←
+  match parts
+    [] → Ok(entries)
+    [last] → if containsKey(last, entries) then Err(f"'{last}' already exists") else Ok(mapInsert(last, Leaf(value), entries))
+    [name, ..rest] →
+      children ← childrenOf(entries, name)?
+      Ok(mapInsert(name, Group(insert(children, rest, value)?), entries))
+main(paths: Seq (Seq String)) → Result (Map String Entry) String ←
+  tryFold((all, path) ↦ insert(all, path, length(path)), mapFromEntries([]), paths)
+"#,
+            &[
+                r#"[[["a","b","c"],["a","b","d"],["a","e"],["f"]]]"#,
+                r#"[[["a","b"],["a","b"]]]"#,
+                r#"[[["a"],["a","b","c"]]]"#,
+                "[[[],[]]]",
+            ],
+            2,
+        ),
+        (
+            "search-tree",
+            "type TreeNode ← TreeNode(⟨left: Option TreeNode ∥ val: Int ∥ right: Option TreeNode⟩)
+valueOf(tree: TreeNode) → Int ← match tree
+  TreeNode(node) → node.val
+lowest(root: Option TreeNode, p: TreeNode, q: TreeNode) → Option TreeNode ← match root
+  Some(TreeNode(node)) if node.val > valueOf(p) and node.val > valueOf(q) → lowest(node.left, p, q)
+  Some(TreeNode(node)) if node.val < valueOf(p) and node.val < valueOf(q) → lowest(node.right, p, q)
+  _ → root
+leaf(val: Int) → TreeNode ← TreeNode(⟨left: None() ∥ val: val ∥ right: None()⟩)
+branch(l: TreeNode, val: Int, r: TreeNode) → TreeNode ← TreeNode(⟨left: Some(l) ∥ val: val ∥ right: Some(r)⟩)
+main(p: Int, q: Int) → (Option TreeNode, Option TreeNode) ←
+  root ← branch(branch(leaf(0), 2, branch(leaf(3), 4, leaf(5))), 6, branch(leaf(7), 8, leaf(9)))
+  (lowest(Some(root), leaf(p), leaf(q)), lowest(None(), root, root))\n",
+            &["[2,4]", "[3,5]", "[7,9]", "[2,8]", "[20,30]"],
+            5,
+        ),
+        (
+            // A leaf with a type parameter, a table that grows, and one that is kept.
+            "generic-and-tables",
+            r#"pub opaque type Box[item] ← Box(Type item) | Nothing()
+type Tree ← Leaf(Box[String]) | Node(Seq Tree)
+count(t: Tree, skip: Set String, m: Map String Int) → Map String Int ← match t
+  Leaf(Nothing()) → m
+  Leaf(Box(s)) → if containsKey(s, skip) then m else mapInsert(s, getOr(mapGetOr(s, m), 0) + 1, m)
+  Node(items) → fold((all, x) ↦ count(x, skip, all), m, items)
+mapGetOr(s: String, m: Map String Int) → Option Int ← if containsKey(s, m) then Some(mapGet(s, m)) else None()
+main(words: Seq String, k: Int) → (Map String Int, Set String) ←
+  skip ← setFromItems(["the", "a"])
+  t ← Node(map(w ↦ Node([Leaf(Box(w)), Node([Leaf(Box(f"{w}{k}")), Leaf(Nothing())]), Leaf(Box("a"))]), words))
+  (count(t, skip, mapFromEntries([("x", quotient(6, k))])), skip)
+"#,
+            &[
+                r#"[["the","b","b","x"],1]"#,
+                r#"[[],3]"#,
+                r#"[["b"],0]"#,
+            ],
+            2,
+        ),
+        (
+            // A failure in one of the later items, at different depths.
+            "failure-in-a-loop",
+            "type Tree ← Leaf(Int) | Node(Seq Tree)
+total(t: Tree, k: Int) → Int ← match t
+  Leaf(n) → quotient(100, n)
+  Node(items) → sum(map(x ↦ k × total(x, k + 1), items))
+main(a: Int, b: Int) → Int ← total(Node([Leaf(1), Node([Leaf(2), Leaf(a)]), Leaf(b)]), 1)\n",
+            &["[4,5]", "[0,5]", "[4,0]", "[0,0]"],
+            1,
+        ),
+    ]);
+}
+
 /// A failure names its own line and the call from outside, not those between.
 #[test]
 fn failures_name_the_outermost_call() {
@@ -183,8 +298,15 @@ main(n: Int) → Int ← length(up(map(i ↦ f"{i}", range(0, n))))
   (task.join(a), task.join(b))
 main(n: Int) → (Option Int, Option Int) ← task.scope(work(n))\n"
     );
+    let trees = "use std.math (max)\nuse std.seq (range)
+type Tree ← Leaf(Int) | Node(Seq Tree)
+depth(t: Tree) → Int ← match t
+  Leaf(_) → 0
+  Node(items) → 1 + fold((n, x) ↦ max(n, depth(x)), 0, items)
+main(n: Int) → Int ← depth(fold((t, _) ↦ Node([t]), Leaf(1), range(0, n)))\n";
     each(
         &[
+            ("trees", trees),
             ("numbers", numbers.as_str()),
             ("texts", texts),
             ("tasks", tasks.as_str()),
@@ -298,19 +420,14 @@ fn the_rest_is_refused_by_name() {
             "do not support a recursive function that calls another one yet (bn-592ew)",
         ),
         (
-            "type",
-            "type Tree ← Leaf(Int) | Node(Seq Tree)\ntotal(t: Tree) → Int ← match t\n  Leaf(n) → n\n  Node(ts) → sum(map(total, ts))\nmain(n: Int) → Int ← total(Node([Leaf(n)]))\n",
+            "length-in-type",
+            "type Tree ← Leaf(Vec Int 2) | Node(Seq Tree)\ntotal(t: Tree) → Int ← match t\n  Leaf(v) → v[0]\n  Node(ts) → sum(map(total, ts))\nmain(n: Int) → Int ← total(Node([Leaf([n, 1])]))\n",
             "do not support the type Tree in the signature of 'total', which calls itself, yet (bn-592ew)",
         ),
         (
             "length",
             "last(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → last(rest)\n  [] → [0, 0]\nmain(xs) : Seq (Vec Int _) → Vec Int 2 ← last(xs)\n",
             "in the signature of 'last', which calls itself, yet (bn-592ew)",
-        ),
-        (
-            "loop",
-            "f(ts: Seq Int) → Int ← match ts\n  [] → 1\n  [x, ..rest] → sum(map(k ↦ k × f(rest), [x, 2]))\nmain(ts: Seq Int) → Int ← f(ts)\n",
-            "do not support 'f' yet, which calls itself inside a loop (bn-592ew)",
         ),
         (
             "contract",

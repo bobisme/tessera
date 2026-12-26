@@ -982,3 +982,74 @@ fn refuses_modules_that_are_malformed_invalid_or_for_another_target() {
     let error = emit(module.verify().unwrap(), &[]).unwrap_err();
     assert_eq!(error, InvalidExternalSymbol("tessera_fn_0".into()));
 }
+
+/// LLVM may give the stack of a slot to another call outside of its markers. A
+/// use there would be undefined, and would often still work.
+#[test]
+fn slots_of_calls_are_only_used_between_their_markers() {
+    use std::collections::BTreeSet;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    let source = "total(ts: Seq Int) → Int ← match ts
+  [] → 0
+  [x, ..rest] → x + total(rest)
+main(ts: Seq String, ns: Seq Int, k: Int) → (String, Seq Int, Int) ←
+  a ← f\"{ts[k]}{k}\"
+  b ← f\"{a}{a}{total(ns)}\"
+  (f\"{b}{a}\", map(n ↦ n + total([n, ..ns]), ns), length(toRunes(b)))\n";
+    std::fs::write(&path, source).unwrap();
+    let linked = crate::modules::Project::load(&path)
+        .unwrap()
+        .link()
+        .unwrap();
+    let ir = linked
+        .with_native_ssa_launcher(|module, _, _| {
+            emit(module, &crate::native_ssa::launcher::flat::admitted(module)).unwrap()
+        })
+        .unwrap();
+    let marker = |line: &str, what: &str| {
+        let slot = line
+            .split_once(&format!("@llvm.lifetime.{what}.p0(ptr "))?
+            .1;
+        slot.strip_suffix(')').map(str::to_owned)
+    };
+    let (mut ended, mut checked) = (0, 0);
+    for function in ir.split("\ndefine ").skip(1) {
+        let lines: Vec<_> = function.lines().collect();
+        let slots: BTreeSet<_> = lines
+            .iter()
+            .filter_map(|line| line.trim().split_once(" = alloca ").map(|(slot, _)| slot))
+            .filter(|slot| *slot != "%no.failure")
+            .collect();
+        let named = |line: &str| -> Vec<String> {
+            let words = line.split(|c: char| !(c.is_alphanumeric() || "%._".contains(c)));
+            let words = words.filter(|word| slots.contains(word));
+            words.map(str::to_owned).collect()
+        };
+        let mut started = BTreeSet::new();
+        let mut dead = BTreeSet::new();
+        for line in &lines {
+            if line.ends_with(':') {
+                // Another block. A slot can be live there again in a loop.
+                dead.clear();
+            } else if line.contains(" = alloca ") {
+            } else if let Some(slot) = marker(line, "start") {
+                dead.remove(&slot);
+                started.insert(slot);
+            } else if let Some(slot) = marker(line, "end") {
+                assert!(started.contains(&slot), "{line}");
+                assert!(dead.insert(slot), "{line}");
+                ended += 1;
+            } else {
+                for slot in named(line) {
+                    // The text has every start before the uses that follow it.
+                    assert!(started.contains(&slot), "before its start: {line}");
+                    assert!(!dead.contains(&slot), "after its end: {line}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(started.len(), slots.len(), "a slot without markers");
+    }
+    assert!(ended > 40 && checked > 100, "{ended} {checked}");
+}

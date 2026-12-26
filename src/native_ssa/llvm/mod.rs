@@ -15,6 +15,8 @@ const DATA_LAYOUT: &str =
     "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
 const FUNCTION_PREFIX: &str = "tessera_fn_";
 const BUFFER: &str = "{ i64, i64 }";
+const START: &str = "start";
+const END: &str = "end";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InvalidExternalSymbol(String);
@@ -42,6 +44,9 @@ pub(crate) fn emit(
         .unwrap();
     }
     ir.push_str("declare void @llvm.trap()\n");
+    for what in [START, END] {
+        writeln!(ir, "declare void @llvm.lifetime.{what}.p0(ptr)").unwrap();
+    }
     if !module.recursive.is_empty() {
         writeln!(ir, "declare i32 @{}(ptr, ptr, ptr, ptr)", groups::ENTER).unwrap();
     }
@@ -234,27 +239,38 @@ impl FunctionEmitter<'_, '_> {
         }
     }
 
+    /// Say where the slots of a call are in use, so that LLVM gives the same
+    /// stack to calls that are not live together (bn-1evza). One area for all
+    /// calls would do that too, but LLVM could then not remove the slots of a call
+    /// that it expands, which made `tstat` 10% slower.
+    fn mark(&mut self, what: &str, slots: &[&str]) {
+        for slot in slots.iter().filter(|slot| **slot != NO_SLOT) {
+            writeln!(self.ir, "  call void @llvm.lifetime.{what}.p0(ptr {slot})").unwrap();
+        }
+    }
+
     fn call_slots(&mut self) {
+        // Calls without an edge for a failure cannot fail, so nothing reads this.
+        writeln!(self.ir, "  %no.failure = alloca i64, i64 3, align 8").unwrap();
         // Allocate once per call site in the entry, including calls on backedges.
         for (block, body) in self.body.blocks.iter().enumerate() {
             for (index, instruction) in body.instructions.iter().enumerate() {
                 let Op::Call(callee, _) = &instruction.op else {
                     continue;
                 };
-                self.allocate_call(*callee, &format!("b{block}i{index}"), 3);
+                self.allocate_call(*callee, &format!("b{block}i{index}"));
             }
             if let Terminator::TryCall { callee, .. } = body.exit.as_ref().unwrap().term {
-                self.allocate_call(callee, &format!("try{block}"), 0);
+                self.allocate_call(callee, &format!("try{block}"));
             }
         }
     }
 
-    fn allocate_call(&mut self, callee: FunctionId, key: &str, failure_words: usize) {
+    fn allocate_call(&mut self, callee: FunctionId, key: &str) {
         let signature = &self.module.functions[callee.0].signature;
         for (kind, count) in [
             ("args", word_count(&signature.params)),
             ("results", word_count(&signature.results)),
-            ("failure", failure_words),
         ] {
             if count != 0 {
                 writeln!(
@@ -725,9 +741,11 @@ impl FunctionEmitter<'_, '_> {
     fn call(&mut self, callee: FunctionId, args: &[ValueId], results: &[ValueId], key: &str) {
         let args_ptr = slot(key, "args", args);
         let results_ptr = slot(key, "results", results);
+        self.mark(START, &[&args_ptr, &results_ptr]);
         self.pack(&args_ptr, key, args);
         let symbol = lanes::callee(&self.symbols[callee.0]);
-        writeln!(self.ir, "  %{key}.status = call i32 @{symbol}(ptr {args_ptr}, ptr {results_ptr}, ptr %{key}.failure)").unwrap();
+        writeln!(self.ir, "  %{key}.status = call i32 @{symbol}(ptr {args_ptr}, ptr {results_ptr}, ptr %no.failure)").unwrap();
+        self.mark(END, &[&args_ptr]);
         // Verified calls are infallible. An admitted external violating that
         // contract must not cause a read from uninitialized result storage.
         writeln!(self.ir, "  %{key}.ok = icmp eq i32 %{key}.status, 0").unwrap();
@@ -738,6 +756,7 @@ impl FunctionEmitter<'_, '_> {
         .unwrap();
         self.traps = true;
         self.unpack(&results_ptr, results, "");
+        self.mark(END, &[&results_ptr]);
     }
 
     fn try_call(
@@ -754,6 +773,7 @@ impl FunctionEmitter<'_, '_> {
         let results = &self.body.blocks[next.1].params;
         let args_ptr = slot(&key, "args", args);
         let results_ptr = slot(&key, "results", results);
+        self.mark(START, &[&args_ptr, &results_ptr]);
         self.pack(&args_ptr, &key, args);
         let symbol = &self.symbols[callee.0];
         // A call from outside moves to the stack for recursion.
@@ -770,6 +790,7 @@ impl FunctionEmitter<'_, '_> {
             "  %{key}.status = call i32 @{symbol}({callee}ptr {args_ptr}, ptr {results_ptr}, ptr %failure)"
         )
         .unwrap();
+        self.mark(END, &[&args_ptr]);
         writeln!(self.ir, "  %{key}.ok = icmp eq i32 %{key}.status, 0").unwrap();
         writeln!(
             self.ir,
@@ -777,6 +798,7 @@ impl FunctionEmitter<'_, '_> {
         )
         .unwrap();
         writeln!(self.ir, "{key}.failed:").unwrap();
+        self.mark(END, &[&results_ptr]);
         if let Some(sites) = sites.filter(|sites| sites.delta() != 0) {
             let (from, delta) = (sites.from.0, sites.delta());
             writeln!(
@@ -792,6 +814,7 @@ impl FunctionEmitter<'_, '_> {
         }
         writeln!(self.ir, "{edge}:").unwrap();
         self.unpack(&results_ptr, results, &format!(".{edge}"));
+        self.mark(END, &[&results_ptr]);
         writeln!(self.ir, "  br label %{next}").unwrap();
     }
 
@@ -846,9 +869,12 @@ impl FunctionEmitter<'_, '_> {
     }
 }
 
+/// What a call gets for arguments or results that it does not have.
+const NO_SLOT: &str = "null";
+
 fn slot(key: &str, name: &str, values: &[ValueId]) -> String {
     if values.is_empty() {
-        "null".into()
+        NO_SLOT.into()
     } else {
         format!("%{key}.{name}")
     }
