@@ -40,6 +40,9 @@ agent has to decide. Programs inside Rust tests need the same rewrite.
 | `Seq Int` | `Array Int` | `bn-ne9o6` | yes |
 | `Vec Int n`, `Vec Int 3` | `Array Int [n]`, `Array Int [3]` | `bn-ne9o6` | yes |
 | `Matrix F64 m n` | `Array F64 [m, n]` | `bn-ne9o6` | yes |
+| `sum(grid)` adds all numbers; `x → sumAxis 1` | refused; `sum(flatten(grid))`, `map(grid, sum)`, `map(transpose(grid), sum)` | `bn-3ofmy` | types |
+| `a + b` repeats an axis of length 1, or a missing one, to fit | refused; `map(a, row ↦ row + b)` | `bn-3ofmy` | types |
+| `einsum`, `swapAxes`, `sliceAxis`, `compact` | the same, experimental *(proposed)* | `bn-3ofmy` | - |
 | `Seq Seq Int` | `Array (Array Int)`: brackets around what is longer than a word | `bn-3ofmy` | yes |
 | `Box[a]`, `Box[Int]` | `Box a`, `Box Int` | `bn-1o23v` | yes |
 | `type sighting ← ...` | `type Sighting ← ...` | `bn-2x50s` | yes |

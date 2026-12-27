@@ -144,7 +144,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
 - An array may state its length: `Array Int [3]`, or a name for it: `dot(a: Array Int [n], b: Array Int [n]) → Int` takes two
   arrays of equal length. If the compiler can not know that they are equal, compare them first:
   `if length(a) = length(b) then dot(a, b) else ...`, or write `requires length(a) = length(b)` in your own signature.
-  A grid is `Array Int [rows, columns]`.
+  For grids and arithmetic with arrays see [Arrays of numbers](#arrays-of-numbers).
 - `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`. Logic is `and`, `or`, `not x`. `-x` is a negative.
   `1 ≤ n ≤ 9` works. Texts are ordered by the code of their characters: digits, capitals, small letters.
 - `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `quotient(7, 2) ⇒ 3`.
@@ -241,7 +241,8 @@ A function that can fail in several ways lists them: `Result Config (IOError | P
 does a `Result` with one of them as the value of the function. A `match` on the error has to cover the cases of all. To wrap errors in a type of your own, use `mapErr(result, Read)?` with
 `type LoadError ← Read(IOError) | Parse(Problem)`.
 
-The cases of a library's own types carry the name of the module: `fs.NotFound`, `process.NotFound`, `http.Status(code, body)`. Libraries
+The cases of a type from another module or package carry its name, also in a pattern: `fs.NotFound`, `http.Status(code, body)`,
+`rates.NoAnswer`. A type and its cases can be imported instead: `use rates (Problem)`. The standard library's types
 may get new cases later, so a `match` on them needs a line `_`; `check` asks for it. The common ones of `IOError`: `fs.NotFound`,
 `fs.Denied`, `fs.Exists`, `fs.NotEmpty`, `fs.DiskFull`, `fs.LimitExceeded`, `fs.InvalidText`, `io.Closed`.
 
@@ -355,6 +356,35 @@ main() → Result Unit (cli.Exit | IOError)
 - `←` may stand at the end of the last line of the signature, on a line of its own, or in front of a body that is one expression.
 - To undo something whatever happens, also on Ctrl-C: `task.bracket(old, body, release)` calls `body(old)`, and then always
   `release(old, outcome)`, where `outcome` is `Ok(value)`, `Err(Failed)` or `Err(Cancelled)`.
+
+## Arrays of numbers
+
+```tessera
+## How far each prediction is off: one number for each row of `inputs`.
+residuals(inputs: Array F64 [rows, columns], weights: Array F64 [columns], wanted: Array F64 [rows]) → Array F64 [rows]
+  ← map(inputs, row ↦ sum(row × weights)) - wanted
+
+grid ← [[1, 2, 3], [4, 5, 6]]
+grid × 2 ⇒ [[2, 4, 6], [8, 10, 12]]
+map(grid, sum) ⇒ [6, 15]                         # each row
+map(transpose(grid), sum) ⇒ [5, 7, 9]            # each column
+sum(flatten(grid)) ⇒ 21                          # everything
+grid @ transpose(grid) ⇒ [[14, 32], [32, 77]]    # the product of two matrices; also of a matrix and an array
+```
+
+- **A grid is an array of rows.** `Array Int [2, 3]` is exactly `Array (Array Int [3]) [2]`, so every function sees rows: `length(grid)` is
+  the number of rows, `grid[0]` the first one, `grid[0][2]` a number, and `map`, `filter` and `reverse` work on rows.
+- `+ - × ÷`, `²` and `-x` work item by item. Two arrays need the same lengths, known to the compiler. A single number goes with every item.
+  **Nothing is repeated to make sizes fit:** to add a row to every row, write `map(grid, row ↦ row + extra)`.
+- Functions do not work item by item: `map(xs, abs)`, `map(row, toF64)`.
+- `sum(grid)` is refused, because a row has no `0`: that depends on its length. Say which sum you mean, as above.
+- **What the compiler knows about lengths:** arrays written out; names in signatures; `map`, `sort`, `reverse`, `enumerate`, `scan` and
+  the operators keep a length; `transpose` turns two around; `0..<length(xs)` and `Array.repeat(length(xs), 0.0)` are as long as `xs`; a comparison
+  `if length(a) = length(b)` or a `requires` tells it. `filter`, `take` and `drop` lose it.
+- `_` is a length that nobody knows, `[_, _]` a grid of unknown size whose rows are equally long. `toGrid(rows)` gives an
+  `Option (Array a [_, _])` for rows that were read, `None` if they are not equally long *(the name is proposed)*.
+- `reshape(xs, [rows, 3])` makes a grid of a plain array and stops if the count does not fit. A length named in the signature can be used as a number
+  in the body: `toF64(rows)` *(proposed)*.
 
 ## Streams
 
@@ -720,7 +750,8 @@ f"{1 + 1} of {[1, 2]}, {{x}}" ⇒ "2 of [1, 2], {x}"
 ```
 
 `parseInt` accepts a sign and leading zeros; test with `digits` if your format does not. Keep decimals exact as an `Int` of
-hundredths, as in `metres` (for 0 or more), or in a type like `Money`. An f-string has no format after a colon. To join text write `f"{a}{b}"`; `+` adds.
+hundredths, as in `metres` (for 0 or more), or in a type like `Money`. An f-string has no format after a colon. `check` warns if an `Option` or a `Result` stands in one: `f"{price}"`
+would show `Ok(5)`, and a `?` is missing. To join text write `f"{a}{b}"`; `+` adds.
 
 ## What does not exist
 
