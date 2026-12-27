@@ -1,4 +1,0 @@
-use std.bytes as bytes
-f(n: Int) → Bytes ← bytes.writeU16BE(n)
-test "x"
-  assert length(f(1)) = 2

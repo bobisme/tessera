@@ -1,3 +1,0 @@
-use readings (readable)
-
-main(xs) ← readable(xs)

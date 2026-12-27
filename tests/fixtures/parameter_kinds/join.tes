@@ -1,6 +1,0 @@
-use std.table (innerJoin)
-
-pub joinBy(leftKey, rightKey, left, right) ←
-  keyedLeft ← map(row ↦ (leftKey(row), row.label), left)
-  keyedRight ← map(row ↦ (rightKey(row), row.paid), right)
-  innerJoin(keyedLeft, keyedRight)

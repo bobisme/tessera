@@ -1,2 +1,0 @@
-dot(a: Vec F64 n,b: Vec F64 n) → F64
-  ← sum(a × b)

@@ -1,5 +1,0 @@
-{
-  "schema": 1,
-  "classification": "synthetic",
-  "oracle": "preserve_previous_after_disk_full"
-}

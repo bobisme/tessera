@@ -1,9 +1,0 @@
-use std.stats (median, quantile)
-
-type Column ← ⟨quantiles: Seq F64 ∥ median: F64⟩
-
-column(ps: Seq F64, xs: Seq F64) → Column ←
-  ⟨quantiles: map(p ↦ quantile(xs, p), ps) ∥ median: median(xs)⟩
-
-main(ps: Seq F64, columns: Seq (Seq F64)) → Seq Column ←
-  map(xs ↦ column(ps, xs), columns)

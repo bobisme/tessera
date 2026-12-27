@@ -1,8 +1,0 @@
-[grants]
-reads = ["seed", "scratch", "host.txt", "read-only"]
-writes = ["seed", "scratch"]
-stdout = true
-
-[files]
-seed = "original"
-read-only = "leave unchanged"

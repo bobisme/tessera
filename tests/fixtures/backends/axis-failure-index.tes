@@ -1,1 +1,0 @@
-main(xs: Matrix I64 3 2) → Vec I64 2 ← xs → sumAxis(0)

@@ -1,4 +1,0 @@
-use std.schema
-use codec_record (Entry)
-
-main() → Result String String ← schema.print(Entry(), ⟨last: 1⟩)

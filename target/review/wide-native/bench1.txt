@@ -1,0 +1,44 @@
+              variant                   exe    code  emit ms    2nd | instructions  cycles
+sum fold      today                  504040    3082      2.1    0.0 | 1.0000  1.000
+sum fold      exit                   504848    3884      2.2    0.0 | 1.0056  1.005
+sum fold      join                   504888    3925      2.3    0.0 | 1.2332  1.193
+sum fold      join,band              505064    4105      2.5    0.0 | 1.4378  1.226
+sum fold      join,band,compare      506280    5317      2.9    0.0 | 1.9442  1.311
+sum fold      copy                   507624    6626      1.9    1.7
+sum fold      join,copy              508472    7469      3.4    1.9
+quotients     today                  505656    3352      2.4    0.0 | 1.0000  1.000
+quotients     exit                   506672    4368      3.8    0.0 | 0.9864  0.974
+quotients     join                   506832    4528      2.7    0.0 | 1.2044  1.053
+quotients     join,band              507040    4736      6.1    0.0 | 1.3636  1.253
+quotients     join,band,compare      508112    5808      4.7    0.0 | 1.7036  1.252
+quotients     copy                   509720    7376      4.0    2.1
+quotients     join,copy              510896    8552      2.4    3.9
+collatz       today                  515000    7576      4.6    0.0 | 1.0000  1.000
+collatz       exit                   519456   12032      8.5    0.0 | 1.0063  0.973
+collatz       join                   517120    9696      5.0    0.0 | 1.2269  1.121
+collatz       join,band              517424   10000      6.5    0.0 | 1.5421  1.351
+collatz       join,band,compare      518784   11360      5.9    0.0 | 1.8053  1.394
+collatz       copy                   523760   16296      4.1    5.7
+collatz       join,copy              525880   18416      8.5    4.2
+sum of a Seq  today                  505728    3292      4.2    0.0 | 1.0000  1.000
+sum of a Seq  exit                   507424    4992      2.4    0.0 | 1.0677  1.005
+sum of a Seq  join                   507360    4927      5.9    0.0 | 1.5413  1.418
+sum of a Seq  join,band              507560    5127      3.3    0.0 | 2.1503  1.724
+sum of a Seq  join,band,compare      508552    6118      3.3    0.0 | 2.8269  1.989
+sum of a Seq  copy                   510048    7572      2.2    2.2
+sum of a Seq  join,copy              511680    9207      2.2    1.9
+map, filter   today                  510576    6034      2.3    0.0 | 1.0000  1.000
+map, filter   exit                   512168    7623      3.5    0.0 | 1.0307  1.207
+map, filter   join                   511512    6971      3.5    0.0 | 1.0153  1.049
+map, filter   join,band              511776    7231      3.6    0.0 | 1.0000  1.034
+map, filter   join,band,compare      514656   10112      4.6    0.0 | 1.4907  1.380
+map, filter   copy                   516936   12353      3.5    3.4
+map, filter   join,copy              517872   13290      3.4    2.9
+Traceback (most recent call last):
+  File "/home/bob/src/tessera/target/review/wide-native/bench1.py", line 75, in <module>
+    n, out = perf(exes[v][0], name, text)
+             ~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/bob/src/tessera/target/review/wide-native/bench1.py", line 58, in perf
+    assert r.returncode == 0 and len(n) == 2, (exe, r.returncode, r.stderr[-300:], r.stdout[-100:])
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ('/home/bob/src/tessera/target/review/wide-native/bench/dot-product.base', 1, '/home/bob/src/tessera/target/review/wide-native/bench/dot-product.tes:line 1: this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit at logical index 376\n1181019039,,instructions:u,160282616,100.00,,\n447938617,,cycles:u,160282616,100.00,,\n', '')

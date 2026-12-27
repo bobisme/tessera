@@ -1,3 +1,0 @@
-twice(x) ← x × 2
-
-main(xs) ← twice(xs, xs)

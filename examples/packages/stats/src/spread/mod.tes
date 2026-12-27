@@ -1,6 +1,0 @@
-use super.basic (mean)
-
-center(xs) ← map(toF64, xs) - mean(xs)
-
-## Population variance.
-pub variance(xs) ← mean((center(xs))²)

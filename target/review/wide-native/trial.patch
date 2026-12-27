@@ -1,0 +1,1439 @@
+diff --git a/runtime/native_cpu/build_launcher.rs b/runtime/native_cpu/build_launcher.rs
+index fa7120235..814f20933 100644
+--- a/runtime/native_cpu/build_launcher.rs
++++ b/runtime/native_cpu/build_launcher.rs
+@@ -41,7 +41,7 @@ pub(crate) const ROOTS: &[&str] = &[
+     "-Wl,-u,nc_cells_f64_v1,-u,nc_cells_release_f64_v1,-u,nc_rows_to_f64_v1,-u,nc_rows_from_f64_v1",
+     "-Wl,-u,nc_cells_f32_v1,-u,nc_cells_release_f32_v1,-u,nc_rows_to_f32_v1,-u,nc_rows_from_f32_v1",
+     "-Wl,-u,nc_array_product_i64_v1,-u,nc_array_product_f64_v1,-u,nc_array_product_f32_v1",
+-    "-Wl,-u,nc_utf8_trim_v1,-u,nc_utf8_to_f64_v1,-u,nc_utf8_offsets_v1,-u,nc_rows_split_v1,-u,nc_rows_concat_v1,-u,nc_rows_format_i64_v1",
++    "-Wl,-u,nc_utf8_trim_v1,-u,nc_utf8_to_f64_v1,-u,nc_utf8_offsets_v1,-u,nc_rows_split_v1,-u,nc_rows_concat_v1,-u,nc_rows_format_i64_v1,-u,nc_large_v1",
+     "-Wl,-u,nc_rows_format_bool_v1,-u,nc_rows_format_rune_v1,-u,nc_rows_format_f32_v1,-u,nc_rows_format_f64_v1,-u,nc_rows_same_v1,-u,nc_seq_i64_same_v1",
+     "-Wl,-u,nc_bytes_copy_v1,-u,nc_bytes_release_v1,-u,nc_bytes_same_v1,-u,nc_bytes_encode_v1,-u,nc_bytes_decode_v1",
+     "-Wl,-u,nc_bytes_decode_chunk_v1,-u,nc_bytes_get_v1,-u,nc_bytes_slice_v1,-u,nc_bytes_rune_v1,-u,nc_bytes_extend_v1",
+diff --git a/runtime/native_cpu/build_pieces.rs b/runtime/native_cpu/build_pieces.rs
+index 06ea90518..c6ad4349c 100644
+--- a/runtime/native_cpu/build_pieces.rs
++++ b/runtime/native_cpu/build_pieces.rs
+@@ -228,6 +228,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
+         &[
+             "nc_utf8_to_f64_v1",
+             "nc_rows_format_i64_v1",
++            "nc_large_v1",
+             "nc_rows_format_bool_v1",
+             "nc_rows_format_rune_v1",
+             "nc_rows_format_f32_v1",
+diff --git a/runtime/native_cpu/launcher_flat.rs b/runtime/native_cpu/launcher_flat.rs
+index abeac3242..8da1b3072 100644
+--- a/runtime/native_cpu/launcher_flat.rs
++++ b/runtime/native_cpu/launcher_flat.rs
+@@ -175,7 +175,7 @@ pub(super) fn run(
+     };
+     drop((values, spans));
+     match status {
+-        0 => {
++        0 | 2 => {
+             if let Some(host) = &mut host {
+                 host.complete()?;
+             }
+@@ -1155,7 +1155,7 @@ fn format_time(kind: Kind, nanos: u64) -> String {
+ 
+ fn format_cell(rows: Rows<'_>, row: usize, at: usize, field: RowField) -> Option<String> {
+     match (field, rows.cell(row, at)?) {
+-        (RowField::Int, Cell::Word(word)) => Some(word.to_string()),
++        (RowField::Int, Cell::Word(word)) => Some(crate::sequence_i64_v1::large::show(word)),
+         (RowField::Rune, Cell::Word(word)) => format_rune(word as u64),
+         (RowField::String, Cell::Text(text)) => Some(format!("{text:?}")),
+         _ => None,
+@@ -1239,7 +1239,7 @@ impl Leaf {
+     fn write(&self, kind: Kind, out: &mut String) -> Option<()> {
+         match (self, kind) {
+             (Self::Word(word), Kind::Scalar(wire::Kind::I64)) => {
+-                write!(out, "{}", *word as i64).unwrap();
++                write!(out, "{}", crate::sequence_i64_v1::large::show(*word as i64)).unwrap();
+             }
+             (Self::Text(words), Kind::STRING) => {
+                 write!(out, "{:?}", str::from_utf8(text_bytes(*words)).ok()?).unwrap();
+diff --git a/runtime/native_cpu/launcher_v1.rs b/runtime/native_cpu/launcher_v1.rs
+index b2272c9d0..2b4b54f61 100644
+--- a/runtime/native_cpu/launcher_v1.rs
++++ b/runtime/native_cpu/launcher_v1.rs
+@@ -430,7 +430,7 @@ fn parse(kind: Kind, word: &str) -> Result<u64, String> {
+ 
+ fn format_result(kind: Kind, bits: u64) -> Option<String> {
+     Some(match kind {
+-        Kind::I64 => (bits as i64).to_string(),
++        Kind::I64 => sequence_i64_v1::large::show(bits as i64),
+         Kind::Bool if bits <= 1 => (bits == 1).to_string(),
+         Kind::F32 => {
+             let value = f32::from_bits(u32::try_from(bits).ok()?);
+@@ -761,7 +761,7 @@ fn run_scalar(
+         })
+         .transpose();
+     match status {
+-        0 => {
++        0 | 2 => {
+             snapshot_result?;
+             let value = if matches!(metadata.result, Kind::String) {
+                 // A verified text entry returns an independent owner. Decode
+diff --git a/runtime/native_cpu/rows_v1.rs b/runtime/native_cpu/rows_v1.rs
+index cfb217bbe..930b5ad15 100644
+--- a/runtime/native_cpu/rows_v1.rs
++++ b/runtime/native_cpu/rows_v1.rs
+@@ -4140,7 +4140,7 @@ impl Json {
+                 let rune = char::from_u32(word as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
+                 self.string(rune.encode_utf8(&mut [0; 4]))
+             }
+-            Cell::Word(word) => write!(self, "{word}"),
++            Cell::Word(word) => write!(self, "{}", super::sequence_i64_v1::large::show(word)),
+         }
+     }
+ 
+@@ -4406,7 +4406,7 @@ macro_rules! format_cells {
+ }
+ 
+ format_cells! {
+-    nc_rows_format_i64_v1: word => word as i64;
++    nc_rows_format_i64_v1: word => super::sequence_i64_v1::large::show(word as i64);
+     nc_rows_format_bool_v1: word => word != 0;
+     nc_rows_format_rune_v1: word =>
+         char::from_u32(word as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
+diff --git a/runtime/native_cpu/sequence_i64_v1.rs b/runtime/native_cpu/sequence_i64_v1.rs
+index 3bcceb639..333c02e7f 100644
+--- a/runtime/native_cpu/sequence_i64_v1.rs
++++ b/runtime/native_cpu/sequence_i64_v1.rs
+@@ -246,3 +246,148 @@ pub mod accounting {
+         RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);
+     }
+ }
++
++/// Trial of Ints beyond 64 bits (bn-ox7c5). Never to land.
++pub mod large {
++    use std::{cmp::Ordering, collections::HashMap};
++    /// The lowest 2^32 words stand for entries of a table.
++    const BAND: i64 = i64::MIN;
++    #[derive(Clone, PartialEq, Eq, Hash)]
++    struct Big {
++        negative: bool,
++        limbs: Vec<u64>,
++    }
++    static mut TABLE: Vec<Big> = Vec::new();
++    static mut FOUND: Option<HashMap<Big, u32>> = None;
++
++    impl Big {
++        fn of(word: i64) -> Self {
++            if word >> 32 == i64::from(i32::MIN) {
++                return unsafe { (&*(&raw const TABLE))[(word - BAND) as usize].clone() };
++            }
++            Self { negative: word < 0, limbs: if word == 0 { vec![] } else { vec![word.unsigned_abs()] } }
++        }
++
++        fn word(mut self) -> i64 {
++            while self.limbs.last() == Some(&0) {
++                self.limbs.pop();
++            }
++            match self.limbs[..] {
++                [] => return 0,
++                [one] if one < 1 << 63 && !(self.negative && one > (1 << 63) - (1 << 32)) => return if self.negative { -(one as i64) } else { one as i64 },
++                _ => {}
++            }
++            // Also words that lie in the band themselves.
++            let found = unsafe { (*(&raw mut FOUND)).get_or_insert_default() };
++            let table = unsafe { &mut *(&raw mut TABLE) };
++            let id = *found.entry(self).or_insert_with_key(|big| {
++                table.push(big.clone());
++                table.len() as u32 - 1
++            });
++            BAND + i64::from(id)
++        }
++
++        fn size(&self, other: &Self) -> Ordering {
++            self.limbs.len().cmp(&other.limbs.len()).then_with(|| self.limbs.iter().rev().cmp(other.limbs.iter().rev()))
++        }
++
++        fn add(self, other: Self) -> Self {
++            if self.negative == other.negative {
++                let (mut a, b) = if self.limbs.len() < other.limbs.len() { (other, self) } else { (self, other) };
++                let mut carry = 0;
++                for at in 0..a.limbs.len() {
++                    let sum = u128::from(a.limbs[at]) + u128::from(b.limbs.get(at).copied().unwrap_or(0)) + carry;
++                    a.limbs[at] = sum as u64;
++                    carry = sum >> 64;
++                }
++                if carry > 0 { a.limbs.push(carry as u64) }
++                return a;
++            }
++            let (mut a, b) = if self.size(&other).is_lt() { (other, self) } else { (self, other) };
++            let mut borrow = false;
++            for at in 0..a.limbs.len() {
++                let (less, first) = a.limbs[at].overflowing_sub(b.limbs.get(at).copied().unwrap_or(0));
++                let (less, second) = less.overflowing_sub(u64::from(borrow));
++                a.limbs[at] = less;
++                borrow = first || second;
++            }
++            a
++        }
++
++        fn mul(self, other: Self) -> Self {
++            let mut limbs = vec![0; self.limbs.len() + other.limbs.len()];
++            for (i, &a) in self.limbs.iter().enumerate() {
++                let mut carry = 0;
++                for (j, &b) in other.limbs.iter().enumerate() {
++                    let sum = u128::from(a) * u128::from(b) + u128::from(limbs[i + j]) + carry;
++                    limbs[i + j] = sum as u64;
++                    carry = sum >> 64;
++                }
++                limbs[i + other.limbs.len()] = carry as u64;
++            }
++            Self { negative: self.negative != other.negative, limbs }
++        }
++
++        /// By one limb, truncated.
++        fn div(mut self, other: Self) -> Self {
++            assert!(other.limbs.len() == 1, "the trial divides by one limb");
++            let mut rest = 0u128;
++            for limb in self.limbs.iter_mut().rev() {
++                let now = rest << 64 | u128::from(*limb);
++                *limb = (now / u128::from(other.limbs[0])) as u64;
++                rest = now % u128::from(other.limbs[0]);
++            }
++            self.negative ^= other.negative;
++            self
++        }
++    }
++
++    pub fn show(word: i64) -> String {
++        if word >> 32 != i64::from(i32::MIN) { return word.to_string() }
++        let mut big = Big::of(word);
++        let mut parts = vec![];
++        while big.limbs.iter().any(|&limb| limb != 0) {
++            let mut rest = 0u128;
++            for limb in big.limbs.iter_mut().rev() {
++                let now = rest << 64 | u128::from(*limb);
++                *limb = (now / 1_000_000_000) as u64;
++                rest = now % 1_000_000_000;
++            }
++            parts.push(rest);
++        }
++        let mut text = if big.negative { "-".to_string() } else { String::new() };
++        text += &parts.pop().unwrap_or(0).to_string();
++        parts.iter().rev().for_each(|part| text += &format!("{part:09}"));
++        text
++    }
++
++    #[unsafe(no_mangle)]
++    pub unsafe extern "C" fn nc_large_v1(args: *const i64, out: *mut i64, _: *mut u64) -> u32 {
++        let [a, b, what] = unsafe { args.cast::<[i64; 3]>().read() };
++        if what == 4 {
++            // The word of an addition that wrapped once.
++            let word = Big { negative: a >= 0, limbs: if a == 0 { vec![0, 1] } else if a > 0 { vec![(a as u64).wrapping_neg()] } else { vec![a as u64] } }.word();
++            unsafe { out.write(word) };
++            return 0;
++        }
++        let (a, b) = (Big::of(a), Big::of(b));
++        let order = |a: &Big, b: &Big| match (a.negative, b.negative) {
++            (true, false) => Ordering::Less,
++            (false, true) => Ordering::Greater,
++            (false, _) => a.size(b),
++            _ => b.size(a),
++        };
++        let word = match what {
++            0 => a.add(b).word(),
++            1 => a.add(Big { negative: !b.negative, limbs: b.limbs }).word(),
++            2 => a.mul(b).word(),
++            3 => a.div(b).word(),
++            12 => order(&a, &b).is_lt().into(),
++            13 => order(&a, &b).is_le().into(),
++            14 => order(&a, &b).is_gt().into(),
++            _ => order(&a, &b).is_ge().into(),
++        };
++        unsafe { out.write(word) };
++        0
++    }
++}
+diff --git a/src/native_ssa/clif.rs b/src/native_ssa/clif.rs
+index 283ffe76e..cd87b59a6 100644
+--- a/src/native_ssa/clif.rs
++++ b/src/native_ssa/clif.rs
+@@ -161,13 +161,70 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
+         .collect();
+     let mut context = object.make_context();
+     let mut builder_context = FunctionBuilderContext::new();
+-    for (index, function) in source.functions.iter().enumerate() {
++    let cross = object
++        .declare_function(if has("real") { "nc_large_v1" } else { "nc_seq_i64_release_v1" }, Linkage::Import, &signature)
++        .map_err(codegen)?;
++    let mut wide = vec![None; source.functions.len()];
++    let mut wide_signature = signature.clone();
++    wide_signature.params.push(AbiParam::new(I64));
++    let mut over = vec![false; source.functions.len()];
++    let mut entries = vec![vec![]; source.functions.len()];
++    if has("apart") {
++        for (index, function) in source.functions.iter().enumerate() {
++            over[index] = function.body.as_ref().is_some_and(|body| !Trial::new(source, body, index).risky.is_empty());
++        }
++        loop {
++            let before = over.clone();
++            for (index, function) in source.functions.iter().enumerate() {
++                let Some(body) = &function.body else { continue };
++                over[index] |= body.blocks.iter().any(|block| matches!(&block.exit.as_ref().unwrap().term, Terminator::TryCall { callee, .. } if before[callee.0]));
++            }
++            if before == over { break }
++        }
++        let mut needs = over.clone();
++        for (index, function) in source.functions.iter().enumerate() {
++            let Some(body) = &function.body else { continue };
++            needs[index] |= Trial::new(source, body, index).large.is_some_and(|set| !set.is_empty());
++        }
++        for (index, _) in needs.iter().enumerate().filter(|(_, needs)| **needs) {
++            let name = format!("tessera_wide_{index}");
++            wide[index] = Some(object.declare_function(&name, Linkage::Hidden, &wide_signature).map_err(codegen)?);
++        }
++        eprintln!("apart: {} functions, {} can go over, {} need a general copy", source.functions.iter().filter(|f| f.body.is_some()).count(), over.iter().filter(|x| **x).count(), needs.iter().filter(|x| **x).count());
++    }
++    if has("copy") {
++        for (index, function) in source.functions.iter().enumerate() {
++            if function.body.is_some() {
++                let name = format!("tessera_wide_{index}");
++                wide[index] = Some(object.declare_function(&name, Linkage::Hidden, &signature).map_err(codegen)?);
++            }
++        }
++    }
++    let all = source.functions.iter().enumerate();
++    let twice = all.clone().map(|it| (it, false)).chain(all.filter(|_| has("copy") || has("apart")).map(|it| (it, true)));
++    let started = std::time::Instant::now();
++    let mut half = None;
++    for ((index, function), second) in twice {
+         let Some(body) = &function.body else { continue };
+-        context.func.signature = signature.clone();
++        if second && half.is_none() {
++            half = Some(started.elapsed());
++        }
++        let apart = second && has("apart");
++        if apart && wide[index].is_none() {
++            continue;
++        }
++        context.func.signature = if apart { wide_signature.clone() } else { signature.clone() };
+         let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+         let before = Before::new(body);
+         let checks = checks::find(body, FunctionId(index), &names);
+         let mut lowering = Lowering::new(body, builder);
++        lowering.trial = Trial::new(source, body, index);
++        lowering.trial.copy = second && !apart;
++        lowering.trial.apart = apart;
++        lowering.trial.general = apart;
++        lowering.trial.over = over.clone();
++        lowering.trial.wide = wide[index];
++        lowering.trial.cross = Some(cross);
+         // Cranelift would keep the test of an owner that is always empty.
+         let instructions = body.blocks.iter().flat_map(|block| &block.instructions);
+         let empty: BTreeSet<_> = instructions
+@@ -190,23 +247,67 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
+                 reserve(callee);
+             }
+         }
++        let args_bytes = args_bytes.max(if second { 24 } else { 0 });
++        let results_bytes = results_bytes.max(if second { 16 } else { 0 });
+         let call_args = lowering.scratch(args_bytes);
+         let call_results = lowering.scratch(results_bytes);
+         // DFS discovers each strict dominator before reaching any of its uses,
+         // even when the source block IDs are not in dominance order.
+         let mut pending = vec![0];
++        // begin: every function starts in its general copy, to see how fast that is.
++        if !second && has("begin") && let Some(wide) = wide[index] {
++            pending.clear();
++            let entry = lowering.blocks[0];
++            let mut words = lowering.builder.block_params(entry).to_vec();
++            words.push(lowering.builder.ins().iconst(I64, 0));
++            let callee = object.declare_func_in_func(wide, lowering.builder.func);
++            let call = lowering.builder.ins().call(callee, &words);
++            let status = lowering.builder.inst_results(call)[0];
++            let status = lowering.builder.ins().band_imm(status, 1);
++            lowering.builder.ins().return_(&[status]);
++        }
++        if apart {
++            pending.clear();
++            lowering.start(&mut object, cross, std::mem::take(&mut entries[index]))?;
++        }
+         let mut visited = vec![false; body.blocks.len()];
+-        while let Some(block) = pending.pop() {
+-            if std::mem::replace(&mut visited[block], true) {
++        loop {
++            let block = match pending.pop() {
++                Some(_) if lowering.trial.general => continue,
++                Some(block) => block,
++                None => match lowering.trial.todo.pop() {
++                    Some(block) => {
++                        lowering.trial.general = true;
++                        block
++                    }
++                    None => break,
++                },
++            };
++            if !lowering.trial.general && std::mem::replace(&mut visited[block], true) {
+                 continue;
+             }
+-            if block != 0 {
++            if lowering.trial.general {
++                lowering.enter_copy(block);
++            } else if block != 0 {
+                 lowering.builder.switch_to_block(lowering.blocks[block]);
+             }
+             let block_index = block;
+             let block = &body.blocks[block];
+             for (at, instruction) in block.instructions.iter().enumerate() {
+                 lowering.own = checks[block_index].filter(|_| at + 1 == block.instructions.len());
++                lowering.trial.last = match instruction.op {
++                    Op::Checked(math, a, b) => Some((math, a, b, instruction.results[0])),
++                    _ => None,
++                };
++                if apart && at > 0 {
++                    lowering.keep(&block.instructions[at - 1].results);
++                }
++                if apart && at + 1 == block.instructions.len() && let Some(&middle) = lowering.trial.middle.get(&block_index) {
++                    lowering.builder.ins().jump(middle, &[]);
++                    lowering.builder.switch_to_block(middle);
++                    lowering.load_reads(block_index, at);
++                }
++                lowering.trial.now = at + 1 == block.instructions.len() && lowering.trial.limit_after(block);
+                 lowering.inside = match &instruction.op {
+                     &Op::Load(buffer, index) | &Op::Store(buffer, index, _) => {
+                         before.inside(block_index, buffer, index)
+@@ -257,10 +358,95 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
+                     lowering.constant(&mut object, text.as_bytes(), instruction.results[0])?;
+                 } else if let Op::Bytes(bytes) = &instruction.op {
+                     lowering.constant(&mut object, bytes, instruction.results[0])?;
++                } else if let Op::Checked(math, a, b) = instruction.op
++                    && second
++                    && !apart
++                    && lowering.trial.limit_after(block)
++                {
++                    // A call for each operation on Ints: the operands and its number in, a word out.
++                    let words = [lowering.value(a).scalar(), lowering.value(b).scalar(), lowering.builder.ins().iconst(I64, math as i64)];
++                    for (at, word) in words.into_iter().enumerate() {
++                        lowering.builder.ins().store(MemFlags::new(), word, call_args, 8 * at as i32);
++                    }
++                    let callee = object.declare_func_in_func(cross, lowering.builder.func);
++                    let failure = lowering.failure;
++                    lowering.builder.ins().call(callee, &[call_args, call_results, failure]);
++                    let word = lowering.builder.ins().load(I64, MemFlags::new(), call_results, 0);
++                    lowering.own = None;
++                    lowering.values[instruction.results[0].1] = Some(Repr::Scalar(word));
++                    lowering.values[instruction.results[1].1] = Some(lowering.known(false));
++                } else if let Op::Checked(math, a, b) = instruction.op
++                    && (has("join") || lowering.trial.general)
++                    && lowering.trial.now
++                    && !lowering.trial.inner[block_index]
++                    && math != Math::Div
++                {
++                    let can = |id: ValueId| lowering.trial.large.as_ref().is_none_or(|set| set.contains(&id.1));
++                    let (first, second_word) = (can(a), can(b));
++                    let risky = lowering.trial.large.is_none() || lowering.trial.risky.contains(&instruction.results[0].1);
++                    lowering.own = None;
++                    let words = [a, b].map(|id| lowering.value(id).scalar());
++                    let (raw, failed) = checked(&mut lowering.builder, math, words[0], words[1]);
++                    let mut failed = risky.then_some(failed);
++                    if has("band") || lowering.trial.general {
++                        let mut look = if risky { vec![raw] } else { vec![] };
++                        for (id, word, can) in [(a, words[0], first), (b, words[1], second_word)] {
++                            if can && !lowering.trial.constant[id.1] && !look.contains(&word) {
++                                look.push(word);
++                            }
++                        }
++                        if !look.is_empty() {
++                            let band = lowering.in_band(&look);
++                            failed = Some(failed.map_or(band, |failed| lowering.builder.ins().bor(failed, band)));
++                        }
++                    }
++                    let Some(failed) = failed else {
++                        // Proven: today's code would not need the check either.
++                        lowering.values[instruction.results[0].1] = Some(Repr::Scalar(raw));
++                        lowering.values[instruction.results[1].1] = Some(lowering.known(false));
++                        continue;
++                    };
++                    let value = lowering.go_on(&mut object, cross, failed, raw, words, math as i64, I64);
++                    lowering.values[instruction.results[0].1] = Some(Repr::Scalar(value));
++                    lowering.values[instruction.results[1].1] = Some(lowering.known(false));
++                } else if let Op::Checked(Math::Div, a, b) = instruction.op
++                    && apart
++                    && body.value_types[a.1] == Type::I64
++                    && lowering.trial.large.as_ref().is_some_and(|set| set.contains(&a.1) || set.contains(&b.1))
++                {
++                    lowering.own = None;
++                    let words = [a, b].map(|id| lowering.value(id).scalar());
++                    let (raw, _) = checked(&mut lowering.builder, Math::Div, words[0], words[1]);
++                    let zero = lowering.builder.ins().icmp_imm(IntCC::Equal, words[1], 0);
++                    let band = lowering.in_band(&words);
++                    let known = lowering.builder.ins().icmp_imm(IntCC::NotEqual, words[1], 0);
++                    let band = lowering.builder.ins().band(band, known);
++                    let value = lowering.go_on(&mut object, cross, band, raw, words, 3, I64);
++                    lowering.values[instruction.results[0].1] = Some(Repr::Scalar(value));
++                    lowering.values[instruction.results[1].1] = Some(Repr::Scalar(zero));
++                } else if let Op::Compare(order, a, b) = instruction.op
++                    && (has("compare") || lowering.trial.general)
++                    && !matches!(order, Compare::Eq | Compare::Ne)
++                    && body.value_types[a.1] == Type::I64
++                    && !(lowering.trial.length[a.1] || lowering.trial.length[b.1])
++                    && !(lowering.trial.constant[a.1] && lowering.trial.constant[b.1])
++                    && !lowering.trial.inner[block_index]
++                    && lowering.trial.large.as_ref().is_none_or(|set| set.contains(&a.1) || set.contains(&b.1))
++                {
++                    lowering.own = None;
++                    let words = [a, b].map(|id| lowering.value(id).scalar());
++                    let look: Vec<_> = [(a, words[0]), (b, words[1])].into_iter().filter(|(id, _)| !lowering.trial.constant[id.1] && lowering.trial.large.as_ref().is_none_or(|set| set.contains(&id.1))).map(|(_, word)| word).collect();
++                    let raw = compare(&mut lowering.builder, order, words[0], words[1]);
++                    let band = lowering.in_band(&look);
++                    let value = lowering.go_on(&mut object, cross, band, raw, words, 10 + order as i64, I8);
++                    lowering.values[instruction.results[0].1] = Some(Repr::Scalar(value));
+                 } else {
+                     lowering.instruction(&instruction.op, &instruction.results);
+                 }
+             }
++            if apart && let Some(last) = block.instructions.last() {
++                lowering.keep(&last.results);
++            }
+             let term = &block.exit.as_ref().expect("verified terminator").term;
+             pending.extend(term.successors().rev().map(|target| target.1));
+             if let Terminator::TryCall {
+@@ -272,29 +458,226 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
+             } = term
+             {
+                 // A call from outside moves to the stack for recursion.
++                let target = *callee;
+                 let enter = enter.filter(|_| {
+                     source.is_recursive(*callee) && !source.is_recursive(FunctionId(index))
+                 });
+-                let callee = symbols[callee.0];
++                let callee = if apart { wide[callee.0].unwrap_or(symbols[callee.0]) } else { symbols[callee.0] };
+                 let status = match enter {
+                     Some(enter) => {
+                         lowering.enter(&mut object, enter, callee, args, [call_args, call_results])
+                     }
+                     None => lowering.invoke(&mut object, callee, args, call_args, call_results),
+                 };
+-                lowering.try_call(status, call_results, *success, cleanup.as_ref(), *sites);
++                lowering.try_call(&mut object, target, status, call_results, *success, cleanup.as_ref(), *sites);
+             } else {
+-                lowering.terminate(term);
++                lowering.terminate_or_cross(&mut object, term);
+             }
+         }
++        let mut saved = std::mem::take(&mut lowering.trial.entries);
+         lowering.builder.seal_all_blocks();
+         lowering.builder.finalize();
+-        define(&mut object, symbols[index], &mut context)
++        let symbol = if second { wide[index].unwrap() } else { symbols[index] };
++        if !second {
++            entries[index] = std::mem::take(&mut saved);
++        }
++        define(&mut object, symbol, &mut context)
+             .map_err(|error| codegen(format_args!("{}: {error}", FunctionId(index))))?;
+         object.clear_context(&mut context);
+     }
++    if std::env::var_os("WIDE_TRIAL").is_some() {
++        let all = started.elapsed();
++        let first = half.unwrap_or(all);
++        eprintln!("trial: code {} bytes, first copy {:.1} ms, second {:.1} ms", CODE.swap(0, std::sync::atomic::Ordering::Relaxed), first.as_secs_f64() * 1e3, (all - first).as_secs_f64() * 1e3);
++    }
+     object.finish().emit().map_err(codegen)
+ }
++static CODE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++
++/// Trials of a wide version of native code (bn-ox7c5). Never to land.
++struct Trial {
++    /// The general copy is a function of its own, and these are its entries: a block, whether it is entered behind a call that
++    /// leads to it (else before its last instruction), and what the frame holds.
++    apart: bool,
++    raw: Option<Value>,
++    entries: Vec<(usize, u8, Vec<ValueId>)>,
++    over: Vec<bool>,
++    wide: Option<FuncId>,
++    frame: Option<(cranelift_codegen::ir::StackSlot, u32)>,
++    /// The word of the home frame where each value lives that crosses blocks.
++    homes: Vec<Option<i32>>,
++    home: Option<cranelift_codegen::ir::StackSlot>,
++    constants: Vec<Option<Constant>>,
++    edges: std::collections::VecDeque<Option<Block>>,
++    middle: BTreeMap<usize, Block>,
++    /// Whether a general block is lowered now.
++    general: bool,
++    /// The general copy of each block that something enters, and those that are not lowered yet.
++    copies: BTreeMap<usize, Block>,
++    todo: Vec<usize>,
++    last: Option<(Math, ValueId, ValueId, ValueId)>,
++    /// The values that can be large, and the results of checks that are not proven, if a file says so.
++    large: Option<BTreeSet<usize>>,
++    risky: BTreeSet<usize>,
++    inner: Vec<bool>,
++    band: bool,
++    exit: bool,
++    /// This is the second copy, in which arithmetic on Ints is a call.
++    copy: bool,
++    limit: Vec<bool>,
++    live: Vec<Vec<ValueId>>,
++    constant: Vec<bool>,
++    cross: Option<FuncId>,
++    /// The current instruction is a check for the limit of an Int.
++    now: bool,
++    length: Vec<bool>,
++    slot: Option<cranelift_codegen::ir::StackSlot>,
++}
++
++fn has(name: &str) -> bool {
++    std::env::var("WIDE_TRIAL").is_ok_and(|trials| trials.split(',').any(|trial| trial == name))
++}
++
++impl Trial {
++    /// Whether the block ends in a check for the limit of an Int.
++    fn limit_after(&self, block: &super::Block) -> bool {
++        match &block.exit.as_ref().unwrap().term {
++            Terminator::Branch(_, yes, _) => self.limit[yes.target.1],
++            _ => false,
++        }
++    }
++
++    fn new(source: Verified<'_>, body: &Body, index: usize) -> Self {
++        let mut limit: Vec<bool> = body.blocks.iter().map(|block| {
++            let term = &block.exit.as_ref().unwrap().term;
++            term.failure().is_some_and(|(site, _)| {
++                let message = source.failure_sites[site.0].message.as_deref();
++                message.is_some_and(|text| text.contains("this Int needs more than 64 bits"))
++            })
++        }).collect();
++        let mut fused = BTreeSet::new();
++        for block in &body.blocks {
++            if let Some(last) = block.instructions.last()
++                && let Op::Checked(Math::Add | Math::Sub | Math::Mul, a, _) = last.op
++                && body.value_types[a.1] == Type::I64
++                && let Terminator::Branch(flag, yes, _) = &block.exit.as_ref().unwrap().term
++                && *flag == last.results[1]
++                && body.blocks[yes.target.1].exit.as_ref().unwrap().term.failure().is_none()
++                && !matches!(body.blocks[yes.target.1].exit.as_ref().unwrap().term, Terminator::Unwind { .. })
++            {
++                limit[yes.target.1] = true;
++                fused.insert(last.results[0].1);
++            }
++        }
++        let mut constant = vec![false; body.value_types.len()];
++        for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
++            if matches!(instruction.op, Op::Const(_) | Op::Len(_)) {
++                constant[instruction.results[0].1] = true;
++            }
++        }
++        let mut length = vec![false; body.value_types.len()];
++        for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
++            if matches!(instruction.op, Op::Len(_)) {
++                length[instruction.results[0].1] = true;
++            }
++        }
++        let (mut large, mut risky) = (None, BTreeSet::new());
++        if let Ok(path) = std::env::var("WIDE_SET") {
++            let mut found = BTreeSet::new();
++            for line in std::fs::read_to_string(path).unwrap().lines() {
++                let words: Vec<_> = line.split(' ').collect();
++                let id = words[2].parse().unwrap();
++                if words[1] == index.to_string() {
++                    if words[0] == "r" { risky.insert(id) } else { found.insert(id) };
++                }
++            }
++            large = Some(found);
++            risky.extend(&fused);
++        }
++        let inner = if has("loops") { innermost(body) } else { vec![false; body.blocks.len()] };
++        let live = if has("exit") || has("two") || has("apart") { liveness(body) } else { vec![] };
++        Self { band: has("band"), exit: has("exit"), copy: false, limit, live, constant, cross: None, now: false, length, slot: None, large, risky, inner, general: false, copies: BTreeMap::new(), todo: vec![], last: None, apart: false, raw: None, entries: vec![], over: vec![], wide: None, frame: None, homes: vec![], home: None, constants: vec![], edges: Default::default(), middle: BTreeMap::new() }
++    }
++}
++
++/// The blocks of loops that contain no other loop.
++fn innermost(body: &Body) -> Vec<bool> {
++    let count = body.blocks.len();
++    let next: Vec<Vec<usize>> = body.blocks.iter().map(|b| b.exit.as_ref().unwrap().term.successors().map(|t| t.1).collect()).collect();
++    let mut before = vec![vec![]; count];
++    for (at, targets) in next.iter().enumerate() {
++        targets.iter().for_each(|&t| before[t].push(at));
++    }
++    // Back edges of a depth-first search.
++    let (mut state, mut stack, mut heads) = (vec![0u8; count], vec![(0usize, 0usize)], BTreeMap::<usize, Vec<usize>>::new());
++    state[0] = 1;
++    while let Some((at, i)) = stack.pop() {
++        if let Some(&to) = next[at].get(i) {
++            stack.push((at, i + 1));
++            match state[to] {
++                0 => { state[to] = 1; stack.push((to, 0)) }
++                1 => heads.entry(to).or_default().push(at),
++                _ => {}
++            }
++        } else {
++            state[at] = 2;
++        }
++    }
++    let loops: Vec<(usize, BTreeSet<usize>)> = heads.iter().map(|(&head, tails)| {
++        let mut all = BTreeSet::from([head]);
++        let mut todo = tails.clone();
++        while let Some(at) = todo.pop() {
++            if all.insert(at) { todo.extend(&before[at]) }
++        }
++        (head, all)
++    }).collect();
++    let mut inner = vec![false; count];
++    for (head, blocks) in &loops {
++        if !loops.iter().any(|(other, _)| other != head && blocks.contains(other)) {
++            blocks.iter().for_each(|&at| inner[at] = true);
++        }
++    }
++    inner
++}
++
++/// The values that are live where each block begins, without its parameters.
++fn liveness(body: &Body) -> Vec<Vec<ValueId>> {
++    let words = body.value_types.len().div_ceil(64);
++    let mut live = vec![vec![0u64; words]; body.blocks.len()];
++    let mut changed = true;
++    while changed {
++        changed = false;
++        for (at, block) in body.blocks.iter().enumerate().rev() {
++            let term = &block.exit.as_ref().unwrap().term;
++            let mut now = vec![0u64; words];
++            for target in term.successors() {
++                for (a, b) in now.iter_mut().zip(&live[target.1]) {
++                    *a |= b;
++                }
++            }
++            let set = |now: &mut Vec<u64>, id: ValueId, on: bool| {
++                let bit = 1 << (id.1 % 64);
++                if on { now[id.1 / 64] |= bit } else { now[id.1 / 64] &= !bit }
++            };
++            super::copy::reads(&mut term.clone(), |id| set(&mut now, *id, true));
++            for edge in term.edges() {
++                edge.args.iter().for_each(|&id| set(&mut now, id, true));
++            }
++            for instruction in block.instructions.iter().rev() {
++                instruction.results.iter().for_each(|&id| set(&mut now, id, false));
++                super::copy::operands(&mut instruction.op.clone(), |id| set(&mut now, *id, true));
++            }
++            block.params.iter().for_each(|&id| set(&mut now, id, false));
++            if now != live[at] {
++                live[at] = now;
++                changed = true;
++            }
++        }
++    }
++    let ids = |set: &Vec<u64>| (0..body.value_types.len()).filter(|id| set[id / 64] >> (id % 64) & 1 == 1).collect::<Vec<_>>();
++    let function = body.blocks.iter().flat_map(|block| &block.instructions).flat_map(|i| &i.results).next().map(|id| id.0);
++    live.iter().map(|set| ids(set).into_iter().map(|id| ValueId(function.unwrap(), id)).collect()).collect()
++}
+ 
+ /// `ObjectModule::define_function`, with one step between optimization and
+ /// register allocation.
+@@ -316,6 +699,7 @@ fn define(object: &mut ObjectModule, id: FuncId, context: &mut Context) -> Modul
+         .map(|reloc| ModuleReloc::from_mach_reloc(reloc, func, id))
+         .collect();
+     let alignment = u64::from(code.buffer.alignment);
++    CODE.fetch_add(code.buffer.data().len(), std::sync::atomic::Ordering::Relaxed);
+     object.define_function_bytes(id, alignment, code.buffer.data(), &relocs)
+ }
+ 
+@@ -432,6 +816,7 @@ struct Lowering<'a, 'b> {
+     inside: bool,
+     /// The way out of the block if its check has taken the other one.
+     passed: Option<&'a Edge>,
++    trial: Trial,
+ }
+ 
+ impl<'a, 'b> Lowering<'a, 'b> {
+@@ -439,7 +824,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
+         let blocks: Vec<_> = body.blocks.iter().map(|_| builder.create_block()).collect();
+         let entry = blocks[0];
+         builder.append_block_params_for_function_params(entry);
+-        let [args, results, failure] = *builder.block_params(entry) else {
++        let [args, results, failure, ..] = *builder.block_params(entry) else {
+             unreachable!("private ABI signature")
+         };
+         builder.switch_to_block(entry);
+@@ -453,8 +838,11 @@ impl<'a, 'b> Lowering<'a, 'b> {
+             own: None,
+             inside: false,
+             passed: None,
++            trial: Trial { band: false, exit: false, copy: false, limit: vec![], live: vec![], constant: vec![], cross: None, now: false, length: vec![], slot: None, large: None, risky: BTreeSet::new(), inner: vec![], general: false, copies: BTreeMap::new(), todo: vec![], last: None, apart: false, raw: None, entries: vec![], over: vec![], wide: None, frame: None, homes: vec![], home: None, constants: vec![], edges: Default::default(), middle: BTreeMap::new() },
+         };
+-        lowering.read_words(args, &body.blocks[0].params);
++        if lowering.builder.block_params(entry).len() == 3 {
++            lowering.read_words(args, &body.blocks[0].params);
++        }
+         for (block, &native) in body.blocks.iter().zip(&lowering.blocks).skip(1) {
+             for &param in &block.params {
+                 let representation = match body.value_types[param.1] {
+@@ -570,10 +958,12 @@ impl<'a, 'b> Lowering<'a, 'b> {
+     ) -> Value {
+         self.write_words(arg_slot, args);
+         let callee = object.declare_func_in_func(callee, self.builder.func);
+-        let call = self
+-            .builder
+-            .ins()
+-            .call(callee, &[arg_slot, result_slot, self.failure]);
++        let mut words = vec![arg_slot, result_slot, self.failure];
++        let signature = self.builder.func.dfg.ext_funcs[callee].signature;
++        if self.builder.func.dfg.signatures[signature].params.len() == 4 {
++            words.push(self.builder.ins().iconst(I64, 0));
++        }
++        let call = self.builder.ins().call(callee, &words);
+         self.builder.inst_results(call)[0]
+     }
+ 
+@@ -634,6 +1024,8 @@ impl<'a, 'b> Lowering<'a, 'b> {
+ 
+     fn try_call(
+         &mut self,
++        object: &mut ObjectModule,
++        callee: FunctionId,
+         status: Value,
+         result_slot: Value,
+         success: super::BlockId,
+@@ -642,8 +1034,47 @@ impl<'a, 'b> Lowering<'a, 'b> {
+     ) {
+         let unpack = self.builder.create_block();
+         let failure = self.builder.create_block();
+-        self.builder.ins().brif(status, failure, &[], unpack, &[]);
++        if self.trial.apart {
++            let failed = self.builder.ins().icmp_imm(IntCC::Equal, status, 1);
++            self.builder.ins().brif(failed, failure, &[], unpack, &[]);
++        } else {
++            self.builder.ins().brif(status, failure, &[], unpack, &[]);
++        }
+         self.builder.switch_to_block(failure);
++        if has("apart") && !self.trial.apart && self.trial.over[callee.0] {
++            let (over, failed) = (self.builder.create_block(), self.builder.create_block());
++            self.builder.set_cold_block(over);
++            let large = self.builder.ins().icmp_imm(IntCC::Equal, status, 2);
++            self.builder.ins().brif(large, over, &[], failed, &[]);
++            self.builder.switch_to_block(over);
++            let params = self.body.blocks[success.1].params.clone();
++            let kept: Vec<_> = params.iter().map(|id| self.values[id.1]).collect();
++            let mut offset = 0;
++            for &id in &params {
++                self.values[id.1] = Some(self.read_value(result_slot, &mut offset, id));
++            }
++            let mut ids = params.clone();
++            ids.extend(self.trial.live[success.1].iter().filter(|id| !params.contains(id)));
++            self.go_over(object, success.1, 1, ids);
++            for (id, value) in params.iter().zip(kept) {
++                self.values[id.1] = value;
++            }
++            self.builder.switch_to_block(failed);
++        }
++        if has("two") && !self.trial.general {
++            let (over, failed) = (self.builder.create_block(), self.builder.create_block());
++            self.builder.set_cold_block(over);
++            let large = self.builder.ins().icmp_imm(IntCC::Equal, status, 2);
++            self.builder.ins().brif(large, over, &[], failed, &[]);
++            self.builder.switch_to_block(over);
++            let params = self.body.blocks[success.1].params.clone();
++            let mut offset = 0;
++            let mut args: Vec<BlockArg> = params.iter().flat_map(|&id| self.read_value(result_slot, &mut offset, id).parts()).map(Into::into).collect();
++            args.extend(self.live_args(success.1));
++            let copy = self.copy_of(success.1);
++            self.builder.ins().jump(copy, &args);
++            self.builder.switch_to_block(failed);
++        }
+         // The callee has recorded its failure.
+         if let Some(sites) = sites.filter(|sites| sites.delta() != 0) {
+             let flags = MemFlags::new();
+@@ -658,7 +1089,9 @@ impl<'a, 'b> Lowering<'a, 'b> {
+             self.builder.ins().store(flags, site, self.failure, 0);
+         }
+         if let Some(cleanup) = cleanup {
+-            self.builder.ins().jump(self.blocks[cleanup.target.1], &[]);
++            let args = self.edge_args(cleanup);
++            let dest = self.dest(cleanup.target.1);
++            self.builder.ins().jump(dest, &args);
+         } else {
+             self.builder.ins().return_(&[status]);
+         }
+@@ -667,13 +1100,23 @@ impl<'a, 'b> Lowering<'a, 'b> {
+         // along the edge, leaving the destination's SSA block params intact.
+         self.builder.switch_to_block(unpack);
+         let mut offset = 0;
+-        let args: Vec<BlockArg> = self.body.blocks[success.1]
+-            .params
++        let params = self.body.blocks[success.1].params.clone();
++        let mut args: Vec<BlockArg> = params
+             .iter()
+             .flat_map(|&id| self.read_value(result_slot, &mut offset, id).parts())
+             .map(Into::into)
+             .collect();
+-        self.builder.ins().jump(self.blocks[success.1], &args);
++        if self.trial.apart {
++            let mut offset = 0;
++            args.clear();
++            let values: Vec<_> = params.iter().map(|&id| self.read_value(result_slot, &mut offset, id)).collect();
++            self.keep_as(&params, &values);
++            self.trial.edges.push_back(None);
++        } else if self.trial.general {
++            args.extend(self.live_args(success.1));
++        }
++        let dest = self.dest(success.1);
++        self.builder.ins().jump(dest, &args);
+     }
+ 
+     fn instruction(&mut self, op: &Op, results: &[ValueId]) {
+@@ -689,8 +1132,28 @@ impl<'a, 'b> Lowering<'a, 'b> {
+             Op::Const(value) => constant(&mut self.builder, value),
+             Op::Padding(scalar) => constant(&mut self.builder, Constant::zero(scalar)),
+             Op::Checked(op, lhs, rhs) => {
+-                let (raw, failed) = checked(&mut self.builder, op, scalar(lhs), scalar(rhs));
++                let (raw, mut failed) = checked(&mut self.builder, op, scalar(lhs), scalar(rhs));
++                // Neither an operand nor the result may lie in the band that stands for large Ints.
++                if self.trial.band && self.trial.now && self.builder.func.dfg.value_type(raw) == I64 {
++                    let mut words = vec![];
++                    for id in [lhs, rhs] {
++                        if !self.trial.constant[id.1] && !words.contains(&scalar(id)) {
++                            words.push(scalar(id));
++                        }
++                    }
++                    if op != Math::Div {
++                        words.push(raw);
++                    }
++                    let mut least = words[0];
++                    for &word in &words[1..] {
++                        least = self.builder.ins().smin(least, word);
++                    }
++                    let high = self.builder.ins().sshr_imm(least, 32);
++                    let band = self.builder.ins().icmp_imm(IntCC::Equal, high, i64::from(i32::MIN));
++                    failed = self.builder.ins().bor(failed, band);
++                }
+                 flag = Some(failed);
++                self.trial.raw = Some(raw);
+                 if self.own.take().is_some() {
+                     raw
+                 } else {
+@@ -816,48 +1279,482 @@ impl<'a, 'b> Lowering<'a, 'b> {
+         (self.builder.ins().iadd(address, offset), done)
+     }
+ 
+-    fn edge_args(&self, edge: &Edge) -> Vec<BlockArg> {
+-        edge.args
+-            .iter()
+-            .flat_map(|&id| self.value(id).parts())
+-            .map(Into::into)
+-            .collect()
++    fn edge_args(&mut self, edge: &Edge) -> Vec<BlockArg> {
++        if self.trial.apart {
++            if edge.args.is_empty() {
++                self.trial.edges.push_back(None);
++                return vec![];
++            }
++            let here = self.builder.current_block().unwrap();
++            let own = self.builder.create_block();
++            let values: Vec<_> = edge.args.iter().map(|&id| self.value(id)).collect();
++            self.builder.switch_to_block(own);
++            let params = self.body.blocks[edge.target.1].params.clone();
++            self.keep_as(&params, &values);
++            let dest = self.copy_of(edge.target.1);
++            self.builder.ins().jump(dest, &[]);
++            self.builder.switch_to_block(here);
++            self.trial.edges.push_back(Some(own));
++            return vec![];
++        }
++        let mut args: Vec<BlockArg> = edge.args.iter().flat_map(|&id| self.value(id).parts()).map(Into::into).collect();
++        if self.trial.general && !self.trial.apart {
++            args.extend(self.live_args(edge.target.1));
++        }
++        args
++    }
++
++    fn live_args(&self, block: usize) -> Vec<BlockArg> {
++        self.trial.live[block].iter().flat_map(|&id| self.value(id).parts()).map(Into::into).collect()
++    }
++
++    /// The block that an edge leads to, in the code that is lowered now.
++    fn dest(&mut self, block: usize) -> Block {
++        if self.trial.apart && let Some(own) = self.trial.edges.pop_front().expect("an edge") {
++            return own;
++        }
++        if self.trial.general { self.copy_of(block) } else { self.blocks[block] }
++    }
++
++    fn copy_of(&mut self, block: usize) -> Block {
++        if let Some(&copy) = self.trial.copies.get(&block) {
++            return copy;
++        }
++        let copy = self.builder.create_block();
++        if !self.trial.apart {
++            self.builder.set_cold_block(copy);
++        }
++        let live = &self.trial.live[block][..];
++        let ids: Vec<_> = self.body.blocks[block].params.iter().chain(live).copied().filter(|_| !self.trial.apart).collect();
++        for id in ids {
++            match self.body.value_types[id.1] {
++                Type::Scalar(ty) => {
++                    self.builder.append_block_param(copy, scalar_type(ty));
++                }
++                Type::Buffer(_) => {
++                    self.builder.append_block_param(copy, I64);
++                    self.builder.append_block_param(copy, I64);
++                }
++            }
++        }
++        self.trial.copies.insert(block, copy);
++        self.trial.todo.push(block);
++        copy
++    }
++
++    fn enter_copy(&mut self, block: usize) {
++        let copy = self.trial.copies[&block];
++        self.builder.switch_to_block(copy);
++        let words = self.builder.block_params(copy).to_vec();
++        let mut words = words.into_iter();
++        let live = &self.trial.live[block][..];
++        let ids: Vec<_> = self.body.blocks[block].params.iter().chain(live).copied().filter(|_| !self.trial.apart).collect();
++        for id in ids {
++            let first = words.next().unwrap();
++            self.values[id.1] = Some(match self.body.value_types[id.1] {
++                Type::Scalar(_) => Repr::Scalar(first),
++                Type::Buffer(_) => Repr::Buffer(first, words.next().unwrap()),
++            });
++        }
++        self.passed = None;
++        if self.trial.apart {
++            self.load_reads(block, 0);
++        }
++    }
++
++    /// Store the values in the frame and go on in the general copy.
++    fn go_over(&mut self, object: &mut ObjectModule, block: usize, behind: u8, ids: Vec<ValueId>) {
++        let bytes: u32 = ids.iter().map(|id| if matches!(self.body.value_types[id.1], Type::Buffer(_)) { 16 } else { 8 }).sum();
++        let slot = match &mut self.trial.frame {
++            Some((slot, size)) => {
++                *size = bytes.max(*size);
++                self.builder.func.sized_stack_slots[*slot].size = *size;
++                *slot
++            }
++            None => {
++                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, bytes.max(8), 3));
++                self.trial.frame = Some((slot, bytes.max(8)));
++                slot
++            }
++        };
++        let frame = self.builder.ins().stack_addr(I64, slot, 0);
++        self.write_words(frame, &ids);
++        self.trial.entries.push((block, behind, ids));
++        let entry = self.builder.ins().iconst(I64, self.trial.entries.len() as i64);
++        let callee = object.declare_func_in_func(self.trial.wide.unwrap(), self.builder.func);
++        let (results, failure) = (self.results, self.failure);
++        let call = self.builder.ins().call(callee, &[frame, results, failure, entry]);
++        let status = self.builder.inst_results(call)[0];
++        self.builder.ins().return_(&[status]);
++    }
++
++    /// The values that the last instruction of a block and all that follows read.
++    fn before_last(&self, block: usize) -> Vec<ValueId> {
++        let block = &self.body.blocks[block];
++        let term = &block.exit.as_ref().unwrap().term;
++        let last = block.instructions.last().unwrap();
++        let mut ids = BTreeSet::new();
++        term.successors().for_each(|target| ids.extend(self.trial.live[target.1].iter().copied()));
++        super::copy::reads(&mut term.clone(), |id| { ids.insert(*id); });
++        term.edges().for_each(|edge| ids.extend(edge.args.iter().copied()));
++        last.results.iter().for_each(|id| { ids.remove(id); });
++        super::copy::operands(&mut last.op.clone(), |id| { ids.insert(*id); });
++        ids.into_iter().collect()
++    }
++
++    /// The general copy begins: at the start of the function, or at one of the entries.
++    fn start(&mut self, object: &mut ObjectModule, cross: FuncId, entries: Vec<(usize, u8, Vec<ValueId>)>) -> Result<(), Error> {
++        let body = self.body;
++        self.trial.constants = vec![None; body.value_types.len()];
++        let mut crosses = BTreeSet::new();
++        for block in &body.blocks {
++            for instruction in &block.instructions {
++                if let Op::Const(value) = instruction.op {
++                    self.trial.constants[instruction.results[0].1] = Some(value);
++                }
++            }
++            crosses.extend(block.params.iter().copied());
++        }
++        self.trial.live.iter().for_each(|live| crosses.extend(live.iter().copied()));
++        entries.iter().for_each(|entry| crosses.extend(entry.2.iter().copied()));
++        self.trial.homes = vec![None; body.value_types.len()];
++        // Values that are never live at once could share a word. Count what that would give.
++        let mut words = 0;
++        for id in crosses {
++            if self.trial.constants[id.1].is_none() {
++                self.trial.homes[id.1] = Some(words);
++                words += if matches!(body.value_types[id.1], Type::Buffer(_)) { 2 } else { 1 };
++            }
++        }
++        let width = |ids: &[ValueId]| ids.iter().map(|id| if self.trial.homes[id.1].is_none() { 0 } else if matches!(body.value_types[id.1], Type::Buffer(_)) { 2 } else { 1 }).sum::<usize>();
++        let most = body.blocks.iter().zip(&self.trial.live).map(|(block, live)| width(live) + width(&block.params)).max().unwrap();
++        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8 * words.max(1) as u32, 3));
++        self.trial.home = Some(slot);
++        // [first word of the table for each entry, and the end], then the words.
++        let (mut firsts, mut table) = (vec![], vec![]);
++        for (.., ids) in &entries {
++            firsts.push(table.len() as u32);
++            for id in ids {
++                let Some(home) = self.trial.homes[id.1] else {
++                    // A constant is in the frame, but nothing reads it there.
++                    table.push(u16::MAX);
++                    continue;
++                };
++                table.push(home as u16);
++                if matches!(body.value_types[id.1], Type::Buffer(_)) {
++                    table.push(home as u16 + 1);
++                }
++            }
++        }
++        firsts.push(table.len() as u32);
++        eprintln!("apart: {} entries, {} words of homes, at most {most} live at once, table of {} bytes", entries.len(), words, 4 * firsts.len() + 2 * table.len());
++        let from = self.builder.current_block().unwrap();
++        let [frame, _, _, entry] = *self.builder.block_params(from) else { unreachable!() };
++        let (normal, over) = (self.builder.create_block(), self.builder.create_block());
++        self.builder.ins().brif(entry, over, &[], normal, &[]);
++        self.builder.switch_to_block(normal);
++        let params = body.blocks[0].params.clone();
++        self.read_words(frame, &params);
++        self.keep(&params);
++        let dest = self.copy_of(0);
++        self.builder.ins().jump(dest, &[]);
++        self.builder.set_cold_block(over);
++        self.builder.switch_to_block(over);
++        if entries.is_empty() {
++            self.builder.ins().trap(TrapCode::user(1).unwrap());
++            return Ok(());
++        }
++        let start = 4 * firsts.len();
++        let bytes: Vec<u8> = firsts.iter().flat_map(|n| n.to_le_bytes()).chain(table.iter().flat_map(|n| n.to_le_bytes())).collect();
++        let mut data = DataDescription::new();
++        data.define(bytes.into());
++        let id = object.declare_anonymous_data(false, false).map_err(codegen)?;
++        object.define_data(id, &data).map_err(codegen)?;
++        let bytes = object.declare_data_in_func(id, self.builder.func);
++        let address = self.builder.ins().symbol_value(I64, bytes);
++        let which = self.builder.ins().ishl_imm(entry, 2);
++        let which = self.builder.ins().iadd(address, which);
++        let flags = MemFlags::new();
++        let first = self.builder.ins().uload32(flags, which, -4);
++        let end = self.builder.ins().uload32(flags, which, 0);
++        let homes = self.builder.ins().stack_addr(I64, slot, 0);
++        let table = self.builder.ins().iadd_imm(address, start as i64);
++        let (turn, copy, skip, go) = (self.builder.create_block(), self.builder.create_block(), self.builder.create_block(), self.builder.create_block());
++        for block in [turn, copy, skip, go] {
++            self.builder.set_cold_block(block);
++        }
++        let at = self.builder.append_block_param(turn, I64);
++        self.builder.ins().jump(turn, &[first.into()]);
++        self.builder.switch_to_block(turn);
++        let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, at, end);
++        self.builder.ins().brif(more, copy, &[], go, &[]);
++        self.builder.switch_to_block(copy);
++        let from = self.builder.ins().isub(at, first);
++        let from = self.builder.ins().ishl_imm(from, 3);
++        let from = self.builder.ins().iadd(frame, from);
++        let word = self.builder.ins().load(I64, flags, from, 0);
++        let to = self.builder.ins().ishl_imm(at, 1);
++        let to = self.builder.ins().iadd(table, to);
++        let to = self.builder.ins().uload16(I64, flags, to, 0);
++        let store = self.builder.create_block();
++        self.builder.set_cold_block(store);
++        let none = self.builder.ins().icmp_imm(IntCC::Equal, to, i64::from(u16::MAX));
++        self.builder.ins().brif(none, skip, &[], store, &[]);
++        self.builder.switch_to_block(store);
++        let to = self.builder.ins().ishl_imm(to, 3);
++        let to = self.builder.ins().iadd(homes, to);
++        self.builder.ins().store(flags, word, to, 0);
++        self.builder.ins().jump(skip, &[]);
++        self.builder.switch_to_block(skip);
++        let next = self.builder.ins().iadd_imm(at, 1);
++        self.builder.ins().jump(turn, &[next.into()]);
++        self.builder.switch_to_block(go);
++        let mut switch = cranelift_frontend::Switch::new();
++        let mut wrapped = vec![];
++        for (at, (block, behind, _)) in entries.iter().enumerate() {
++            if *behind == 2 {
++                let own = self.builder.create_block();
++                self.builder.set_cold_block(own);
++                wrapped.push((own, *block));
++                switch.set_entry(at as u128 + 1, own);
++                continue;
++            }
++            let mut dest = self.copy_of(*block);
++            if *behind == 0 {
++                let middle = self.builder.create_block();
++                dest = *self.trial.middle.entry(*block).or_insert(middle);
++            }
++            switch.set_entry(at as u128 + 1, dest);
++        }
++        let never = self.builder.create_block();
++        switch.emit(&mut self.builder, entry, never);
++        self.builder.switch_to_block(never);
++        self.builder.ins().trap(TrapCode::user(1).unwrap());
++        for (own, block) in wrapped {
++            self.builder.switch_to_block(own);
++            let block = &body.blocks[block];
++            let result = block.instructions.last().unwrap().results[0];
++            let Terminator::Branch(_, _, no) = &block.exit.as_ref().unwrap().term else { unreachable!() };
++            self.load_id(result);
++            let raw = self.value(result).scalar();
++            let word = self.slow(object, cross, [raw, raw], 4, I64);
++            self.values[result.1] = Some(Repr::Scalar(word));
++            self.keep(&[result]);
++            for &id in no.args.iter().filter(|id| **id != result) {
++                self.load_id(id);
++            }
++            let _ = self.edge_args(no);
++            let dest = self.dest(no.target.1);
++            self.builder.ins().jump(dest, &[]);
++        }
++        Ok(())
++    }
++
++    /// Store values in their homes.
++    fn keep(&mut self, ids: &[ValueId]) {
++        let values: Vec<_> = ids.iter().map(|id| self.value(*id)).collect();
++        self.keep_as(ids, &values);
++    }
++
++    fn keep_as(&mut self, ids: &[ValueId], values: &[Repr]) {
++        for (id, value) in ids.iter().zip(values) {
++            let Some(home) = self.trial.homes[id.1] else { continue };
++            for (at, part) in value.parts().enumerate() {
++                self.builder.ins().stack_store(part, self.trial.home.unwrap(), 8 * (home + at as i32));
++            }
++        }
++    }
++
++    /// Load what the instructions of a block from `at` on and its end read, unless they define it.
++    fn load_reads(&mut self, block: usize, at: usize) {
++        let block = &self.body.blocks[block];
++        let (mut ids, mut own) = (BTreeSet::new(), BTreeSet::new());
++        for instruction in &block.instructions[at..] {
++            super::copy::operands(&mut instruction.op.clone(), |id| { if !own.contains(id) { ids.insert(*id); } });
++            own.extend(instruction.results.iter().copied());
++        }
++        let term = &block.exit.as_ref().unwrap().term;
++        super::copy::reads(&mut term.clone(), |id| { if !own.contains(id) { ids.insert(*id); } });
++        term.edges().for_each(|edge| ids.extend(edge.args.iter().filter(|id| !own.contains(id)).copied()));
++        for id in ids {
++            self.load_id(id);
++        }
++    }
++
++    fn load_id(&mut self, id: ValueId) {
++        {
++            let value = if let Some(value) = self.trial.constants[id.1] {
++                Repr::Scalar(constant(&mut self.builder, value))
++            } else {
++                let home = 8 * self.trial.homes[id.1].unwrap_or_else(|| panic!("{id} has no home"));
++                let slot = self.trial.home.unwrap();
++                match self.body.value_types[id.1] {
++                    Type::Scalar(ty) => Repr::Scalar(self.builder.ins().stack_load(scalar_type(ty), slot, home)),
++                    Type::Buffer(_) => Repr::Buffer(self.builder.ins().stack_load(I64, slot, home), self.builder.ins().stack_load(I64, slot, home + 8)),
++                }
++            };
++            self.values[id.1] = Some(value);
++        }
++    }
++
++    /// Whether one of the words stands for a large Int.
++    fn in_band(&mut self, words: &[Value]) -> Value {
++        let mut least = words[0];
++        for &word in &words[1..] {
++            least = self.builder.ins().smin(least, word);
++        }
++        let high = self.builder.ins().sshr_imm(least, 32);
++        self.builder.ins().icmp_imm(IntCC::Equal, high, i64::from(i32::MIN))
++    }
++
++    /// Unless `slow`, the value is `raw`. Else a call out of the way computes it, and the code goes on.
++    #[allow(clippy::too_many_arguments)]
++    fn go_on(&mut self, object: &mut ObjectModule, cross: FuncId, slow: Value, raw: Value, words: [Value; 2], what: i64, ty: cranelift_codegen::ir::Type) -> Value {
++        let (cold, done) = (self.builder.create_block(), self.builder.create_block());
++        self.builder.set_cold_block(cold);
++        let result = self.builder.append_block_param(done, ty);
++        self.builder.ins().brif(slow, cold, &[], done, &[raw.into()]);
++        self.builder.switch_to_block(cold);
++        let word = self.slow(object, cross, words, what, ty);
++        self.builder.ins().jump(done, &[word.into()]);
++        self.builder.switch_to_block(done);
++        result
++    }
++
++    /// Compute out of the way what does not fit.
++    fn slow(&mut self, object: &mut ObjectModule, cross: FuncId, words: [Value; 2], what: i64, ty: cranelift_codegen::ir::Type) -> Value {
++        let slot = match self.trial.slot {
++            Some(slot) => slot,
++            None => {
++                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 40, 3));
++                self.trial.slot = Some(slot);
++                slot
++            }
++        };
++        let what = self.builder.ins().iconst(I64, what);
++        for (at, word) in [words[0], words[1], what].into_iter().enumerate() {
++            self.builder.ins().stack_store(word, slot, 8 * at as i32);
++        }
++        let args = self.builder.ins().stack_addr(I64, slot, 0);
++        let results = self.builder.ins().stack_addr(I64, slot, 24);
++        let callee = object.declare_func_in_func(cross, self.builder.func);
++        let failure = self.failure;
++        // soft: what a call would cost that changes no register.
++        if has("soft") {
++            self.builder.ins().stack_store(args, slot, 24);
++        } else {
++            self.builder.ins().call(callee, &[args, results, failure]);
++        }
++        self.builder.ins().stack_load(ty, slot, 24)
++    }
++
++    fn terminate_or_cross(&mut self, object: &mut ObjectModule, term: &Terminator) {
++        let Terminator::Branch(cond, yes, no) = term else {
++            return self.terminate(term);
++        };
++        if has("apart") && !self.trial.apart && self.trial.limit[yes.target.1] && self.passed.is_none()
++            && let Some((math, _, _, result)) = self.trial.last
++            && math != Math::Div
++            && self.trial.risky.contains(&result.1)
++        {
++            let at = self.body.blocks.iter().position(|block| std::ptr::eq(&block.exit.as_ref().unwrap().term, term)).unwrap();
++            let cond = self.value(*cond).scalar();
++            let args = self.edge_args(no);
++            let cold = self.builder.create_block();
++            self.builder.set_cold_block(cold);
++            self.builder.ins().brif(cond, cold, &[], self.blocks[no.target.1], &args);
++            self.builder.switch_to_block(cold);
++            if math == Math::Mul || has("keepops") {
++                let ids = self.before_last(at);
++                self.go_over(object, at, 0, ids);
++                return;
++            }
++            let mut ids: BTreeSet<ValueId> = self.trial.live[no.target.1].iter().chain(&no.args).copied().collect();
++            ids.insert(result);
++            let flag = self.body.blocks[at].instructions.last().unwrap().results[1];
++            let kept = [result, flag].map(|id| self.values[id.1]);
++            self.values[result.1] = self.trial.raw.map(Repr::Scalar);
++            self.values[flag.1] = Some(self.known(false));
++            self.go_over(object, at, 2, ids.into_iter().collect());
++            self.values[result.1] = kept[0];
++            self.values[flag.1] = kept[1];
++            return;
++        }
++        if has("two") && !self.trial.general && self.trial.limit[yes.target.1] && self.passed.is_none()
++            && let Some((math, a, b, result)) = self.trial.last
++            && math != Math::Div
++            && (self.trial.large.is_none() || self.trial.risky.contains(&result.1))
++        {
++            let cond = self.value(*cond).scalar();
++            let args = self.edge_args(no);
++            let cold = self.builder.create_block();
++            self.builder.set_cold_block(cold);
++            self.builder.ins().brif(cond, cold, &[], self.blocks[no.target.1], &args);
++            self.builder.switch_to_block(cold);
++            let words = [a, b].map(|id| self.value(id).scalar());
++            let word = self.slow(object, self.trial.cross.unwrap(), words, math as i64, I64);
++            let kept = self.values[result.1];
++            self.values[result.1] = Some(Repr::Scalar(word));
++            let mut args: Vec<BlockArg> = no.args.iter().flat_map(|&id| self.value(id).parts()).map(Into::into).collect();
++            args.extend(self.live_args(no.target.1));
++            let copy = self.copy_of(no.target.1);
++            self.builder.ins().jump(copy, &args);
++            self.values[result.1] = kept;
++            return;
++        }
++        if !self.trial.exit || self.trial.copy || !self.trial.limit[yes.target.1] || self.passed.is_some() {
++            return self.terminate(term);
++        }
++        let mut live = self.trial.live[no.target.1].clone();
++        live.extend(no.args.iter().filter(|id| !live.contains(id)).copied().collect::<Vec<_>>());
++        live.retain(|id| self.values[id.1].is_some());
++        let cond = self.value(*cond).scalar();
++        let args = self.edge_args(no);
++        let cold = self.builder.create_block();
++        self.builder.set_cold_block(cold);
++        self.builder.ins().brif(cond, cold, &[], self.blocks[no.target.1], &args);
++        self.builder.switch_to_block(cold);
++        let bytes: u32 = live.iter().map(|id| if matches!(self.body.value_types[id.1], Type::Buffer(_)) { 16 } else { 8 }).sum();
++        let slot = self.scratch(bytes.max(8));
++        self.write_words(slot, &live);
++        let callee = object.declare_func_in_func(self.trial.cross.unwrap(), self.builder.func);
++        let (results, failure) = (self.results, self.failure);
++        let call = self.builder.ins().call(callee, &[slot, results, failure]);
++        let status = self.builder.inst_results(call)[0];
++        self.builder.ins().return_(&[status]);
+     }
+ 
+     fn terminate(&mut self, term: &Terminator) {
+         if let Some(edge) = self.passed.take() {
+             let args = self.edge_args(edge);
+-            self.builder.ins().jump(self.blocks[edge.target.1], &args);
++            let dest = self.dest(edge.target.1);
++            self.builder.ins().jump(dest, &args);
+             return;
+         }
+         match term {
+             Terminator::TryCall { .. } => unreachable!("checked calls need object declarations"),
+             Terminator::Jump(edge) => {
+                 let args = self.edge_args(edge);
+-                self.builder.ins().jump(self.blocks[edge.target.1], &args);
++                let dest = self.dest(edge.target.1);
++                self.builder.ins().jump(dest, &args);
+             }
+             Terminator::Branch(cond, yes, no) => {
+                 // Each edge knows the condition.
+                 let id = *cond;
+                 let cond = self.value(id).scalar();
+                 let [yes_args, no_args] = [(yes, true), (no, false)].map(|(edge, taken)| {
+-                    if edge.args.contains(&id) {
++                    if edge.args.contains(&id) || self.trial.general && !self.trial.apart {
+                         self.values[id.1] = Some(self.known(taken));
+                     }
+                     self.edge_args(edge)
+                 });
+                 self.values[id.1] = Some(Repr::Scalar(cond));
+-                self.builder.ins().brif(
+-                    cond,
+-                    self.blocks[yes.target.1],
+-                    &yes_args,
+-                    self.blocks[no.target.1],
+-                    &no_args,
+-                );
++                let (yes, no) = (self.dest(yes.target.1), self.dest(no.target.1));
++                self.builder.ins().brif(cond, yes, &yes_args, no, &no_args);
+             }
+             Terminator::Return(values) => {
+                 self.write_words(self.results, values);
+-                let status = self.builder.ins().iconst(I32, 0);
++                let status = self.builder.ins().iconst(I32, if self.trial.general { 2 } else { 0 });
+                 self.builder.ins().return_(&[status]);
+             }
+             Terminator::Fail { .. } | Terminator::FailLanes { .. } => {
+@@ -871,7 +1768,9 @@ impl<'a, 'b> Lowering<'a, 'b> {
+                 cleanup,
+             } => {
+                 self.record(*site, lanes);
+-                self.builder.ins().jump(self.blocks[cleanup.target.1], &[]);
++                let args = self.edge_args(cleanup);
++                let dest = self.dest(cleanup.target.1);
++                self.builder.ins().jump(dest, &args);
+             }
+             Terminator::Resume => self.fail(),
+         }
+diff --git a/src/native_ssa/clif/checks.rs b/src/native_ssa/clif/checks.rs
+index e06b799d4..f10abf1d9 100644
+--- a/src/native_ssa/clif/checks.rs
++++ b/src/native_ssa/clif/checks.rs
+@@ -207,10 +207,13 @@ impl<'a> Lowering<'a, '_> {
+         let access = self.builder.create_block();
+         let (outside, outside_args, done) = if let Some(check) = self.own.take() {
+             self.values[id.1] = Some(self.known(polarity));
++            if self.trial.apart {
++                self.keep(&[id]);
++            }
+             let args = self.edge_args(check.failed);
+             self.values[id.1] = Some(self.known(!polarity));
+             self.passed = Some(check.passed);
+-            (self.blocks[check.failed.target.1], args, None)
++            (self.dest(check.failed.target.1), args, None)
+         } else {
+             self.values[id.1] = Some(Repr::Scalar(flag));
+             let done = self.builder.create_block();

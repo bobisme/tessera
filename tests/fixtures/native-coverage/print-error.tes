@@ -1,2 +1,0 @@
-use std.io (printError)
-main(text: String) → Result Unit IOError ← printError(text)

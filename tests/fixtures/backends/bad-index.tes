@@ -1,1 +1,0 @@
-distance(xs) ← ∑i xs[j]²

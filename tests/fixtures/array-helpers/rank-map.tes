@@ -1,3 +1,0 @@
-use std.stats (mean)
-
-pub main(x: Matrix F64 m n) → Vec F64 m ← x → mapRows(mean)

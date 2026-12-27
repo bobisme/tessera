@@ -1,4 +1,0 @@
-square(x) ← x × x
-
-test square
-  "two": 2 ⇒ 4

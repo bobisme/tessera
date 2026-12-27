@@ -1,9 +1,0 @@
-use std.net (listen, accept)
-use std.http (receive, respond)
-
-main(endpoint: String, maxBytes: Int) → Result (⟨method: String ∥ target: String ∥ first: Result Unit IOError⟩) IOError ←
-  listener ← listen(endpoint)?
-  connection ← accept(listener)?
-  request ← receive(connection, maxBytes)?
-  first ← respond(request.reply, 200, request.body)
-  Ok(⟨method: request.method ∥ target: request.target ∥ first: first⟩)

@@ -1,2 +1,0 @@
-use std.stats
-main(ns: Seq Int, unit: F64) → (F64, F64, Seq F64) ← (stats.variance(ns), stats.stddev(ns), map(toF64, ns) ÷ unit)

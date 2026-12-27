@@ -1,4 +1,0 @@
-pub main(input)
-  spec
-    ensures result product-of input
-  ← length(input)

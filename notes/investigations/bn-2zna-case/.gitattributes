@@ -1,2 +1,0 @@
-# Retained inputs are addressed by their exact byte content.
-state/blobs/** binary

@@ -1,3 +1,0 @@
-# bn-138nh: a native build gave Ok([1]) for a state that has to be a Vec Int 2.
-main(xs: Seq (Vec Int _), t: String) → (Result (Vec Int 2) String, String) ←
-  (tryFold((s, x) ↦ if length(x) = 9 then Err("nine") else Ok(x), [0, 0], xs), t)

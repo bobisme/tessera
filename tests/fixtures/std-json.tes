@@ -1,8 +1,0 @@
-use std.json (Error, Limits, decode, encode)
-
-roundTrip(input: Bytes, limits: Limits) → Result String Error ←
-  value ← decode(input, limits)?
-  encode(value, limits)
-
-main(input: Bytes, limits: Limits) → ⟨result: Result String Error⟩ ←
-  ⟨result: roundTrip(input, limits)⟩

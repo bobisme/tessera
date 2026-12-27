@@ -1,8 +1,0 @@
-use std.bytes
-use std.bytes (Error, Span)
-
-main(input: Bytes, start: Int, end: Int, count: Int) → Result (⟨span: Span ∥ data: Bytes ∥ at: Int ∥ left: Int⟩) Error ←
-  outer ← bytes.subview(bytes.view(input), 1, length(input))?
-  inner ← bytes.subview(outer, start, end)?
-  part ← bytes.readView(bytes.cursor(inner), count)?
-  Ok(⟨span: bytes.span(part.view) ∥ data: bytes.copy(part.view) ∥ at: bytes.position(part.next) ∥ left: bytes.remaining(part.next)⟩)

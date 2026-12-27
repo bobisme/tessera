@@ -1,4 +1,0 @@
-use std.text as text
-f(s: String) → Int ← length(text.utf16(s))
-test f
-  "a" ⇒ 1

@@ -1,2 +1,0 @@
-score(a: Matrix Int m k,b: Matrix Int k n) → Int
-  ← sum(a @ b)

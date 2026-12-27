@@ -1,3 +1,0 @@
-use std.fs (tryWriteText)
-
-pub store(key) ← tryWriteText(key, "forbidden")

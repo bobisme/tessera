@@ -1,2 +1,0 @@
-main(text: String, positions: Seq Int) → String ←
-  fromRunes(map(i ↦ text[i], positions))

@@ -1,5 +1,0 @@
-pub ascending(xs)
-  spec
-    ensures permutationOf(result, xs)
-    ensures nondecreasing result
-  ← xs → sort

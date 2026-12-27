@@ -1,2 +1,0 @@
-pub square(x) ← x²
-pub same(a,b) ← a = b

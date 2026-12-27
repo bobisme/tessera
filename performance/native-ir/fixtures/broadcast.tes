@@ -1,2 +1,0 @@
-offset(x: Matrix Int 1 n,y: Int) → Matrix Int 1 n
-  ← x + y

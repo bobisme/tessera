@@ -1,1 +1,0 @@
-multiply(x: Matrix F32 m k,y: Matrix F32 k n) → Matrix F32 m n ← x @ y

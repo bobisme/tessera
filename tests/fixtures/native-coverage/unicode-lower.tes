@@ -1,3 +1,0 @@
-use std.text (lower)
-
-main(text: String) → String ← lower(text)

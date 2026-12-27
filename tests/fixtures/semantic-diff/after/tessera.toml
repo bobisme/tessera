@@ -1,6 +1,0 @@
-[package]
-name = "reviewApp"
-version = "0.2.0"
-
-[dependencies]
-calc = { path = "calc" }

@@ -1,4 +1,0 @@
-use std.io (printOrFail as print)
-
-main(n: Int, yes: Bool, narrow: F32, wide: F64) → ⟨z: Int ∥ write: Unit ∥ b: Bool ∥ f: F32 ∥ r: F64⟩ ←
-  ⟨z: n ∥ write: print("committed") ∥ b: yes ∥ f: narrow ∥ r: wide⟩

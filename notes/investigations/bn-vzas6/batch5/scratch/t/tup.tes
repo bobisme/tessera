@@ -1,3 +1,0 @@
-f((a, b): (Int, Int)) → Int ← a + b
-test f
-  ((1, 2)) ⇒ 3

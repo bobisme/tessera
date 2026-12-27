@@ -1,1 +1,0 @@
-main(xs: Vec F64 3) → Vec F64 3 ← xs → exp

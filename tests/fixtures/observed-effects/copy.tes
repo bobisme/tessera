@@ -1,3 +1,0 @@
-use std.fs (readText, writeText)
-
-main(path: String) → Unit ← writeText("destination", readText(path))

@@ -1,3 +1,0 @@
-main() → String ← r"\d"
-test "x"
-  assert main() = "\\d"

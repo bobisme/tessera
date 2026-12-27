@@ -1,6 +1,0 @@
-pub summary(xs)
-  spec
-    requires length xs ≥ 3
-  ←
-    low ← xs → sort → take(3)
-    ⟨values: low ∥ total: low → sum⟩

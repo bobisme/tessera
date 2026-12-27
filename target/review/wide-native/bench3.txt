@@ -1,0 +1,89 @@
+              variant                   exe    code  emit ms    2nd | instructions  cycles
+sum fold      today                  504040    3082      2.3    0.0 | 1.0000  1.000
+sum fold      exit                   504848    3884      2.1    0.0 | 1.0056  0.942
+sum fold      join                   504888    3925      2.3    0.0 | 1.2332  1.508
+sum fold      join,soft              504424    3464      2.2    0.0 | 1.1051  0.841
+sum fold      join,soft,band         504632    3669      2.3    0.0 | 1.3097  1.014
+sum fold      join,soft,band,compare   505760    4798      2.5    0.0 | 1.8222  1.399
+sum fold      copy                   507624    6626      2.0    1.8
+sum fold      join,copy              508472    7469      2.1    1.5
+quotients     today                  505656    3352      2.1    0.0 | 1.0000  1.000
+quotients     exit                   506672    4368      2.0    0.0 | 0.9864  0.973
+quotients     join                   506832    4528      2.4    0.0 | 1.2044  0.992
+quotients     join,soft              506112    3808      2.3    0.0 | 1.0639  1.091
+quotients     join,soft,band         506328    4024      1.8    0.0 | 1.2232  1.077
+quotients     join,soft,band,compare   507448    5144      2.1    0.0 | 1.6450  1.202
+quotients     copy                   509720    7376      1.5    1.3
+quotients     join,copy              510896    8552      1.7    1.2
+collatz       today                  515000    7576      2.6    0.0 | 1.0000  1.000
+collatz       exit                   519456   12032      3.2    0.0 | 1.0063  0.784
+collatz       join                   517120    9696      3.1    0.0 | 1.2269  0.714
+collatz       join,soft              516408    8984      2.9    0.0 | 1.1020  0.579
+collatz       join,soft,band         517192    9768      3.1    0.0 | 1.4770  0.726
+collatz       join,soft,band,compare   518232   10808      3.5    0.0 | 1.7565  0.987
+collatz       copy                   523760   16296      2.6    2.4
+collatz       join,copy              525880   18416      3.0    2.3
+sum of a Seq  today                  505728    3292      1.5    0.0 | 1.0000  1.000
+sum of a Seq  exit                   507424    4992      1.6    0.0 | 1.0677  1.606
+sum of a Seq  join                   507360    4927      1.7    0.0 | 1.5413  1.497
+sum of a Seq  join,soft              506952    4519      1.7    0.0 | 1.3383  1.937
+sum of a Seq  join,soft,band         507272    4838      1.7    0.0 | 1.9473  2.405
+sum of a Seq  join,soft,band,compare   507968    5534      1.9    0.0 | 2.3533  2.689
+sum of a Seq  copy                   510048    7572      1.4    1.3
+sum of a Seq  join,copy              511680    9207      2.3    1.8
+map, filter   today                  510576    6034      2.2    0.0 | 1.0000  1.000
+map, filter   exit                   512168    7623      2.5    0.0 | 1.0307  1.766
+map, filter   join                   511512    6971      3.1    0.0 | 1.0153  1.533
+map, filter   join,soft              511496    6948      2.3    0.0 | 1.0000  1.369
+map, filter   join,soft,band         511736    7194      2.5    0.0 | 1.0000  1.455
+map, filter   join,soft,band,compare   513136    8592      2.9    0.0 | 1.3834  1.826
+map, filter   copy                   516936   12353      2.2    1.9
+map, filter   join,copy              517872   13290      3.8    3.1
+dot product   today                  459200    3312      1.6    0.0 | 1.0000  1.000
+dot product   exit                   459200    3312      1.7    0.0 | 1.0000  0.988
+dot product   join                   459200    3312      1.2    0.0 | 1.0000  0.709
+dot product   join,soft              459200    3312      1.1    0.0 | 1.0000  0.993
+dot product   join,soft,band         459200    3312      1.2    0.0 | 1.0000  0.997
+dot product   join,soft,band,compare   460216    4326      1.5    0.0 | 1.0536  0.921
+dot product   copy                   462680    6680      1.8    1.4
+dot product   join,copy              462680    6680      1.8    1.3
+count  NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:line 3, byte 100: mapUpdate: extra argument 4
+
+count exit NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:line 3, byte 100: mapUpdate: extra argument 4
+
+count join NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:line 3, byte 100: mapUpdate: extra argument 4
+
+count join,soft NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:line 3, byte 100: mapUpdate: extra argument 4
+
+count join,soft,band NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:line 3, byte 100: mapUpdate: extra argument 4
+
+count join,soft,band,compare NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:line 3, byte 100: mapUpdate: extra argument 4
+
+count copy NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:line 3, byte 100: mapUpdate: extra argument 4
+
+count join,copy NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:line 3, byte 100: mapUpdate: extra argument 4
+
+std-json      today                  981896  242896     88.1    0.0 | 1.0000  1.000
+std-json      exit                  1078920  339920    145.5    0.0 | 1.0020  1.029
+std-json      join                   997184  258184    135.9    0.0 | 1.0064  1.000
+std-json      join,soft              993048  254048    103.5    0.0 | 1.0070  1.011
+std-json      join,soft,band         998272  259272    154.4    0.0 | 1.0160  1.115
+std-json      join,soft,band,compare  1021456  282456     99.1    0.0 | 1.0325  1.285
+std-json      copy                  1263872  492448     80.0   80.7
+std-json      join,copy             1279160  507736     85.8   80.3
+csv-totals    today                 1129880  216218     62.0    0.0 | 1.0000  1.000
+csv-totals    exit                  1417016  503358    139.4    0.0 | 1.0382  1.795
+csv-totals    join                  1167096  253438     88.0    0.0 | 1.0511  1.047
+csv-totals    join,soft             1162240  248579    107.2    0.0 | 1.0491  1.061
+csv-totals    join,soft,band        1170688  257028     81.6    0.0 | 1.0921  1.096
+csv-totals    join,soft,band,compare  1178888  265228     80.3    0.0 | 1.1118  1.096
+csv-totals    copy                  1365504  447519     65.6   68.5
+csv-totals    join,copy             1402720  484739     80.1   68.9
+tstat         today                 1812888  578861    193.7    0.0 | 1.0000  1.000
+tstat         exit                  2382264 1148233    401.3    0.0 | 0.9648  0.858
+tstat         join                  1863312  629289    195.2    0.0 | 1.0030  0.812
+tstat         join,soft             1854288  620270    187.9    0.0 | 0.9988  0.807
+tstat         join,soft,band        1865776  631751    208.4    0.0 | 1.0294  0.897
+tstat         join,soft,band,compare  1893904  659879    191.9    0.0 | 1.1923  1.156
+tstat         copy                  2435760 1181421    188.6  201.0
+tstat         join,copy             2486176 1231849    199.8  187.1

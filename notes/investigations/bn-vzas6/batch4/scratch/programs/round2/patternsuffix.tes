@@ -1,5 +1,0 @@
-f(xs: Seq Int) → Seq Int ← match xs
-  [..front, last] → front
-  [] → []
-test f
-  [1,2] ⇒ [1]

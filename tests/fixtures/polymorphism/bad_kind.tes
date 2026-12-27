@@ -1,2 +1,0 @@
-bad(x: Type n, ys: Vec Int n) → Type n ← x
-main() → Int ← bad(0, [1, 2])

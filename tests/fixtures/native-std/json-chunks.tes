@@ -1,4 +1,0 @@
-use std.json
-main(s: String) → Result String json.Error ←
-  value ← json.decodeChunks([encodeUtf8(s), encodeUtf8(" ")], json.defaults())?
-  json.encode(value, json.defaults())

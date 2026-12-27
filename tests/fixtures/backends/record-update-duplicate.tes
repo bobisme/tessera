@@ -1,3 +1,0 @@
-main(price: Int) → Int ←
-  row ← ⟨price: price⟩
-  ⟨row ∥ price: price + 1 ∥ price: price + 2⟩.price

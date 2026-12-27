@@ -1,1 +1,0 @@
-main(x: Int) → Int ← quotient(100, x) + 1

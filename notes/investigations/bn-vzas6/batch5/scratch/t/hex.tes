@@ -1,4 +1,0 @@
-use std.bytes as bytes
-h(b: Byte) → String ← bytes.toHex([b])
-test h
-  65 ⇒ "41"

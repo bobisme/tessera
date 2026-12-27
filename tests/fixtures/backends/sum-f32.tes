@@ -1,2 +1,0 @@
-total(xs: Vec F32 n) → F32
-  ← sum(xs)

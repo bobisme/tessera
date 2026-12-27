@@ -1,3 +1,0 @@
-unselected(xs) ← frequencies(xs)
-
-main(xs) ← xs → take(3) → sum

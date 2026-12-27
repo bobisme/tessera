@@ -1,2 +1,0 @@
-addN(n) ← x ↦ x + n
-main(n: Int) → Int ← addN(n)(2)

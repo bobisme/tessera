@@ -1,3 +1,0 @@
-pub opaque type Box[a] ← Wrap(Type a)
-
-main(values: Vec Int _) → Box[Vec Int 2] ← Wrap(values)

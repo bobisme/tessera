@@ -1,3 +1,0 @@
-L[1,[["device","α"],["cents",4]]]
-C{"device":"α","amount":-1,"accepted":true}
-L[7,[["device","b"],["cents",3]]]

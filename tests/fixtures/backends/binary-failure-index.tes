@@ -1,1 +1,0 @@
-main(a: Matrix I64 2 2, b: Vec I64 2) → Matrix I64 2 2 ← (a → transpose) + b

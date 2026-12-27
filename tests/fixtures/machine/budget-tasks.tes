@@ -1,9 +1,0 @@
-use std.task
-
-run(xs: Seq Int, unit: Unit) → Option (Seq Int) ←
-  unused ← task.spawn(unit ↦ xs[10], [])
-  _ ← task.cancel(unused)
-  child ← task.spawn(unit ↦ map(x ↦ x + 1, xs), [])
-  task.join(child)
-
-pub main(xs: Seq Int) → Option (Seq Int) ← task.scope(run(xs))

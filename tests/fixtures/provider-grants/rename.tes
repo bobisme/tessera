@@ -1,7 +1,0 @@
-use std.fs (tryRename)
-
-main(source: String, destination: String)
-  → Result Unit IOError
-  effects
-    fs.write
-  ← tryRename(source, destination)

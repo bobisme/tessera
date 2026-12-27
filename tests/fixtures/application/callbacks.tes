@@ -1,4 +1,0 @@
-use biases (plusOne as offset)
-
-pub apply(g, x) ← g(x)
-pub pairOf(x) ← (offset ↦ offset × x, offset(x))

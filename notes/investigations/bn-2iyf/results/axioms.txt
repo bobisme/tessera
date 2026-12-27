@@ -1,1 +1,0 @@
-35 proofs checked, all exit 0; axioms used: Classical.choice, Quot.sound, propext

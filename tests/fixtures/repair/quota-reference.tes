@@ -1,3 +1,0 @@
-firstTwo(xs) ← xs → take(2)
-
-main(xs) ← ⟨prefix: firstTwo(xs)⟩

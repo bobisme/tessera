@@ -1,3 +1,0 @@
-use std.collections (groupBy)
-
-main(items: Seq F64) → Int ← length(groupBy(item ↦ item, items))

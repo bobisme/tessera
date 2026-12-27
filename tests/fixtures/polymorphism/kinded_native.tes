@@ -1,5 +1,0 @@
-keep(x: Type a) → Type a ← x
-outer(x: Type a) → Type a ←
-  _ ← keep(0)
-  keep(x)
-main(i: Int, r: F64) → (Int, F64) ← (outer(i), outer(r))

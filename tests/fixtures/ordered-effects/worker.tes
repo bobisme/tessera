@@ -1,5 +1,0 @@
-use std.fs (readText)
-use std.io (printOrFail as print)
-
-pub fetch(path) ← readText(path)
-pub publish(text) ← text → print

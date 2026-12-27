@@ -1,9 +1,0 @@
-use std.fs (replaceFileAtomic, tryReadBytes)
-use std.io (printOrFail as print)
-use std.path (fromText)
-
-main(path: String, bytes: Bytes) → Result Bytes IOError ←
-  native ← fromText(path)
-  _ ← replaceFileAtomic(native, bytes)?
-  _ ← print("returned")
-  tryReadBytes(native, 64)

@@ -1,4 +1,0 @@
-use std.table (leftJoin)
-
-main(left: Seq (Option Int, String), right: Seq (Option Int, Bool)) → Int ←
-  length(leftJoin(left, right))

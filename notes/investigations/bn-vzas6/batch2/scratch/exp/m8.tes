@@ -1,5 +1,0 @@
-f(x: Option (Int)) → Int ← match x
-  Some(spec) → spec
-  None → 0
-test "x"
-  assert f(Some(1)) = 1

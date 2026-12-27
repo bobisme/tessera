@@ -1,2 +1,0 @@
-use std.url
-main(s: String) → (String, String, Option String, Seq (String, String), String) ← (url.encode(s), url.encodePath(s), url.decode(s), url.parseQuery(s), url.buildQuery(url.parseQuery(s)))

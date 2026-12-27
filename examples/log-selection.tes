@@ -1,5 +1,0 @@
-use std.text
-
-main(lines: Seq String, selected: Seq Int) → Int ←
-  keep ← map(i ↦ text.trim(lines[i]) ≠ "", selected)
-  length(filter(keep, selected))

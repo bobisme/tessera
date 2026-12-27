@@ -1,4 +1,0 @@
-use std.text (Error, scalarOffsets, sliceBytes, split, trim)
-
-main(text: String, separator: String, end: Int) → (String, Seq Int, Result String Error, Result (Seq String) Error) ←
-  (trim(text), scalarOffsets(text), sliceBytes(text, 0, end), split(text, separator))

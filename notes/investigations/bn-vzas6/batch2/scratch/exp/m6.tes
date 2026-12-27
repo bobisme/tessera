@@ -1,3 +1,0 @@
-f(m: Map Int Int) → Option Int ← mapLookup(1, m)
-test "x"
-  assert f(mapFromEntries([(1,2)])) = Some(2)

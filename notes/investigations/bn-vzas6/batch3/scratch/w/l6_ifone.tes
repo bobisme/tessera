@@ -1,3 +1,0 @@
-type P ← ⟨a: Int ∥ b: String⟩
-f(s: P, n: Int) → P ← if n > 0 then ⟨a: n ∥ b: "q"⟩ else s
-main(n: Int) → P ← f(⟨a: 0 ∥ b: "x"⟩, n)

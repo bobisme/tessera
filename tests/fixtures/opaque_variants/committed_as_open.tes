@@ -1,3 +1,0 @@
-use api (begin, commit, committedId)
-
-main() → Int ← committedId(commit(commit(begin(9))))

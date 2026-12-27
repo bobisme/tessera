@@ -1,4 +1,0 @@
-use std.seq as seq
-f(xs: Seq Int) → Seq Int ← getOr(seq.set(length(xs) - 1, 9, xs), xs)
-test f
-  [1,2] ⇒ [1,9]

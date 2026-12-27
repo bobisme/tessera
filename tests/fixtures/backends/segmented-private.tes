@@ -1,4 +1,0 @@
-use std.segmented (SegmentStorage)
-
-main(offsets: Seq Int, values: Seq Int) → Int ←
-  length(SegmentStorage(offsets, values))

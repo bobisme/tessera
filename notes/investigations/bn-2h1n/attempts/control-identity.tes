@@ -1,4 +1,0 @@
-pub same(n) : Int → Int
-  spec
-    ensures result = n
-  ← ?

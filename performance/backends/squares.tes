@@ -1,2 +1,0 @@
-energy(x: Matrix Int 1 n) → Int
-  ← sum(x²)

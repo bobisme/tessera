@@ -1,4 +1,0 @@
-use std.text (lower, words)
-use std.collections
-
-main(text: String) → Map String Int ← text → lower → words → collections.frequencies

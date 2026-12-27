@@ -1,7 +1,0 @@
-use std.text
-use std.text (Error)
-
-main(record: String, separator: String) → Result ⟨count: Int ∥ original: Seq String⟩ Error ←
-  fields ← text.split(record, separator)?
-  keep ← map(field ↦ text.trim(field) ≠ "", fields)
-  Ok(⟨count: length(filter(keep, fields)) ∥ original: fields⟩)

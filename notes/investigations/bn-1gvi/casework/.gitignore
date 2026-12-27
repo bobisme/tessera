@@ -1,4 +1,0 @@
-/cache/
-/local/
-*.lock
-!/state/locks/commit.lock

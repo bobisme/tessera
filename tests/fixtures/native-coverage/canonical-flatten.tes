@@ -1,3 +1,0 @@
-main(x: Matrix Int m n) → Vec Int _ ←
-  y ← x → flatten
-  y + y

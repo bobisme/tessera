@@ -1,1 +1,0 @@
-gram(x: Matrix Int rows features) → Matrix Int features features ← (x → transpose) @ x

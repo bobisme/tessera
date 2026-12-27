@@ -1,3 +1,0 @@
-f(spec: Int) → Int ← spec
-test "a"
-  assert f(1) = 1

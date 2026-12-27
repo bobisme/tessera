@@ -1,3 +1,0 @@
-use transaction as tx
-
-main(id: Int) → Int ← tx.committedId(tx.commit(tx.commit(tx.begin(id))))

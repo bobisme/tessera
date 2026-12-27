@@ -1,1 +1,0 @@
-multiply(a: Matrix Int m k, b: Matrix Int k n) → Matrix Int m n ← a @ b

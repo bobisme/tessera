@@ -1,8 +1,0 @@
-pub fives(xs)
-  spec
-    requires xs positive-count ≥ 5
-    requires xs distinct-count ≥ 5
-  ←
-    ⟨ all: xs → sort → take(5)
-      gains: xs → positive → sort → take(5)
-      unique: xs → frequencies → keysByCount(desc) → sort → take(5) ⟩

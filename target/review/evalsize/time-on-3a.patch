@@ -1,0 +1,206 @@
+diff --git a/TYPES.md b/TYPES.md
+index aedb992b5..f9ac66c2a 100644
+--- a/TYPES.md
++++ b/TYPES.md
+@@ -213,7 +213,7 @@ exact in `tessera run`, `inspect` and `test`: `product(1..=25)` is
+ | Where | Size of an `Int` |
+ | --- | --- |
+ | `run`, `inspect`, `test` | At most 16777216 bits, about 5 million digits |
+-| A native executable without effects, tasks, `std.time`, `std.regex` or array programs | As in `run` |
++| A native executable without effects, tasks, `std.regex` or array programs | As in `run` |
+ | Any other executable from `build` | At most 64 bits |
+ | Numbers in the program and patterns, program input, `parseInt`, JSON and `std.schema`, `toInt` and `math.floor` of an `F64` | At most 64 bits for now |
+ 
+@@ -233,7 +233,7 @@ large-int = false
+ 
+ A program without it stops with class `resource_limit`: `this Int needs more than 64
+ bits, the limit of native builds; tessera run has no such limit`. So do programs with
+-effects, tasks or `std.time`, array programs, the Rust backend, and a run with `--max-memory`.
++effects or tasks, array programs, the Rust backend, and a run with `--max-memory`.
+ That includes a number on the way to a smaller result, as in
+ `sum([9223372036854775807, 1, -1])`. So such a program can pass `tessera test` and still
+ stop as an executable, or in `tessera bench`, which times one. Text can hold a larger
+diff --git a/src/modules/link.rs b/src/modules/link.rs
+index c234d2bba..55200e7c3 100644
+--- a/src/modules/link.rs
++++ b/src/modules/link.rs
+@@ -614,9 +614,10 @@ impl Linked {
+     }
+ 
+     /// Whether a native build needs the launcher that performs effects and runs
+-    /// tasks. The plain launcher runs every other program.
++    /// tasks. The plain launcher runs every other program, also one that only
++    /// calculates with times.
+     pub(crate) fn needs_provider(&self) -> bool {
+-        self.has_host_calls()
++        !self.hosts.values().all(|op| op.only_calculates())
+     }
+ 
+     pub fn composite_program(&self) -> Result<crate::composite::Program, String> {
+diff --git a/src/modules/provider.rs b/src/modules/provider.rs
+index 72cccae91..c3b853955 100644
+--- a/src/modules/provider.rs
++++ b/src/modules/provider.rs
+@@ -2160,6 +2160,12 @@ pub(crate) enum HostOp {
+ }
+ 
+ impl HostOp {
++    /// Whether it is arithmetic on times, which needs neither a host nor its launcher.
++    /// `formatTimestamp` is no arithmetic: only the lowering of effects has it.
++    pub(crate) fn only_calculates(self) -> bool {
++        matches!(self, Self::Time(op) if op.capability().is_none() && op != TimeOp::FormatTimestamp)
++    }
++
+     /// Whether it is a wait that a request to stop the program can end.
+     pub(crate) fn interruptible(self) -> bool {
+         match self {
+diff --git a/src/native_build.rs b/src/native_build.rs
+index 1956d1c58..56043a08b 100644
+--- a/src/native_build.rs
++++ b/src/native_build.rs
+@@ -723,7 +723,7 @@ fn build_entry(
+         let ordinary = match mode {
+             _ if launcher_component == REGEX_COMPONENT => Err("a program with std.regex"),
+             _ if launcher_component != LAUNCHER_COMPONENT => {
+-                Err("a program with effects, tasks or std.time")
++                Err("a program with effects, tasks or formatTimestamp")
+             }
+             Mode::Snapshot => Err("a build with --native-snapshots"),
+             Mode::Bench(_) => Err("a benchmark"),
+diff --git a/tests/native_int_limits.rs b/tests/native_int_limits.rs
+index f29a752d9..433db101a 100644
+--- a/tests/native_int_limits.rs
++++ b/tests/native_int_limits.rs
+@@ -302,19 +302,11 @@ fn compare(name: &str, source: &str, inputs: &[String]) -> usize {
+     let inputs: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
+     let (runs, limited) = packaged.compare_counted(&program, &inputs);
+     if cfg!(tessera_second_run) {
+-        // The same program with the evaluator never stops there. One with std.time
+-        // has no second run yet.
++        // The same program with the evaluator never stops there.
+         program.second_run = true;
+         program.stock = false;
+-        let (built, binary) = packaged.build(&program, "cranelift");
+-        std::fs::remove_file(binary).unwrap();
+-        let said = String::from_utf8(built.stdout).unwrap();
+-        let time = said.contains("a program with effects, tasks or std.time");
+-        assert_eq!(time, source.contains("use std.time"), "{name}: {said}");
+-        if !time {
+-            let (_, limited) = packaged.compare_counted(&program, &inputs);
+-            assert_eq!(limited, 0, "{name}");
+-        }
++        let (_, limited) = packaged.compare_counted(&program, &inputs);
++        assert_eq!(limited, 0, "{name}");
+     }
+     let stopped = |run: &&std::process::Output| {
+         !run.status.success() && diagnostic(run).to_string().contains("overflow")
+diff --git a/tests/native_second_run.rs b/tests/native_second_run.rs
+index 8cad9f848..7914bd499 100644
+--- a/tests/native_second_run.rs
++++ b/tests/native_second_run.rs
+@@ -125,6 +125,15 @@ const PROGRAMS: &[(&str, &[(&str, bool)])] = &[
+         "share(n) : Int → Int\n  spec\n    requires n × n < 9223372036854775807\n    ensures result ≥ 0\n  ← n - 7\n\nmain(n) : Int → Int\n  ← share(n)\n",
+         &[("[4000000000]", true), ("[1]", false), ("[8]", false)],
+     ),
++    // Times are numbers of 64 bits, but what a program makes of them is an Int.
++    (
++        "use std.time as time\nmain(a: Int, b: Int) → Int ← time.asNanoseconds(time.seconds(a)) + b\n",
++        &[
++            ("[9223372036, 9223372036854775807]", true),
++            ("[9223372037, 1]", false),
++            ("[1, 2]", false),
++        ],
++    ),
+     (
+         "main(xs: Vec Int n, ys: Vec Int n) → (Int, String) ← (sum(xs × ys), \"a\")\n",
+         &[
+diff --git a/tests/native_timestamps.rs b/tests/native_timestamps.rs
+index f8f9547d4..b5212d70c 100644
+--- a/tests/native_timestamps.rs
++++ b/tests/native_timestamps.rs
+@@ -119,3 +119,85 @@ fn a_program_with_clocks_formats_its_time() {
+         );
+     }
+ }
++
++/// Arithmetic on times needs neither a host nor the launcher for effects (bn-ox7c5).
++/// A clock and `formatTimestamp` do.
++#[test]
++fn arithmetic_on_times_needs_no_provider() {
++    let packaged = Packaged::new();
++    let most = i64::MAX;
++    let uses = "use std.time as time\n";
++    let pairs = [
++        (1, 2),
++        (most, 1),
++        (1, most),
++        (-1, 0),
++        (9_223_372_037, 0),
++        (i64::MIN, 1),
++    ];
++    let pairs = pairs.map(|(a, b)| format!("[{a},{b}]"));
++    let lists = ["[[]]", "[[1,2]]", "[[1,9223372037,2]]"].map(str::to_owned);
++    let rows = [
++        "[[]]".to_owned(),
++        r#"[[{"at":1,"took":2}]]"#.to_owned(),
++        format!(r#"[[{{"at":1,"took":{most}}}]]"#),
++    ];
++    let programs = [
++        (
++            "units",
++            "main(a: Int, b: Int) → Seq Int ← map(d ↦ time.asNanoseconds(d), [time.nanoseconds(a), time.milliseconds(b), time.seconds(a)])\n",
++            &pairs[..],
++        ),
++        (
++            "sums",
++            "main(a: Int, b: Int) → Int ← time.asNanoseconds(time.addDuration(time.nanoseconds(a), time.subtractDuration(time.nanoseconds(b), time.seconds(1))))\n",
++            &pairs,
++        ),
++        (
++            "stamps",
++            "main(a: Int, b: Int) → (Int, String) ← (time.unixNanoseconds(time.fromUnixNanoseconds(a)), f\"{b}\")\n",
++            &pairs,
++        ),
++        (
++            "result",
++            "main(a: Int, b: Int) → Result Int String ←\n  d ← time.seconds(a)\n  if time.asNanoseconds(d) > b then Ok(a) else Err(\"short\")\n",
++            &pairs,
++        ),
++        (
++            "lists",
++            "main(xs: Seq Int) → (Seq Int, Int) ← (map(x ↦ time.asNanoseconds(time.seconds(x)), xs), time.asNanoseconds(fold((d, x) ↦ time.addDuration(d, time.nanoseconds(x)), time.seconds(0), xs)))\n",
++            &lists,
++        ),
++        (
++            "rows",
++            "type Row ← ⟨at: Timestamp ∥ took: Duration⟩\nmain(rows: Seq Row) → Seq Row ← map(r ↦ ⟨at: r.at ∥ took: time.addDuration(r.took, r.took)⟩, rows)\n",
++            &rows,
++        ),
++    ];
++    each(&programs, |(name, main, inputs)| {
++        let program = packaged.program(name, &format!("{uses}{main}"));
++        let inputs: Vec<_> = inputs.iter().map(|input| ("", &**input)).collect();
++        let runs = packaged.compare(&program, &inputs);
++        assert!(runs.iter().any(|run| run.status.success()), "{name}");
++    });
++    for (name, main, launcher) in [
++        ("plain", programs[0].1, "native-launcher-v1"),
++        (
++            "clock",
++            "main(a: Int) → Bool ← time.unixNanoseconds(time.wallNow()) > a\n",
++            "native-provider-v1",
++        ),
++        (
++            "text",
++            "main(a: Int) → String ← time.formatTimestamp(time.fromUnixNanoseconds(a), \"UTC\", \"fixed-offset-v1\")\n",
++            "native-provider-v1",
++        ),
++    ] {
++        let mut program = packaged.program(name, &format!("{uses}{main}"));
++        program.flags = &["--dependency-inventory"];
++        let (built, _) = packaged.build(&program, "cranelift");
++        assert!(built.status.success(), "{name}: {built:?}");
++        let inventory: serde_json::Value = serde_json::from_slice(&built.stdout).unwrap();
++        assert_eq!(inventory["launcher"], launcher, "{name}");
++    }
++}

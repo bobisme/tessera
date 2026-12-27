@@ -1,3 +1,0 @@
-type T ← A | B
-test "x"
-  assert A < B

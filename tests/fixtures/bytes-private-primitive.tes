@@ -1,1 +1,0 @@
-main(input: Bytes) → Option Int ← byteFind(input, ⟨source: input ∥ at: 0 ∥ end: length(input)⟩)

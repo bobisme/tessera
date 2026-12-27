@@ -1,2 +1,0 @@
-test "one line, only tests"
-  assert 1 = 1

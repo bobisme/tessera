@@ -1,2 +1,0 @@
-type J ← Plain(Int) | Arr(J)
-main(n: Int) → J ← Arr(Plain(n))

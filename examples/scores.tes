@@ -1,1 +1,0 @@
-scores(query: Array F64 [b,q,d], key: Array F64 [b,k,d]) → Array F64 [b,q,k] ← einsum[bqd,bkd→bqk](query, key)

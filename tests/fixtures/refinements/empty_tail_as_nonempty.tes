@@ -1,3 +1,0 @@
-use self.api as refine
-
-main(n: Int, items: Seq Int) → Int ← refine.first(refine.rest(refine.cons(n, items)))

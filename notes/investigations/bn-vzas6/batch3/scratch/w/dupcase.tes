@@ -1,3 +1,0 @@
-type A ← One | Seqq
-type B ← Two | Seqq
-main(n: Int) → Int ← n

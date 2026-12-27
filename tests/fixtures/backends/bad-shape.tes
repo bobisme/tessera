@@ -1,2 +1,0 @@
-main(a: Matrix F32 m 2,b: Matrix F32 3 n) → Matrix F32 m n
-  ← a @ b

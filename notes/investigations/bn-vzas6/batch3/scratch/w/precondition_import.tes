@@ -1,3 +1,0 @@
-use std.test (expectFailure, Precondition)
-test "x"
-  assert true

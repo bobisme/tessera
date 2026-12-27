@@ -1,8 +1,0 @@
-## GET over the bound transport; independently authorize each redirect.
-pub get(url: String, maxBytes: Int) → Result (⟨status: Int ∥ body: Bytes⟩) IOError ← ?
-
-## Consume an accepted connection and return one bounded request and its reply handle.
-pub receive(connection: NetHandle, maxBytes: Int) → Result (⟨method: String ∥ target: String ∥ body: Bytes ∥ reply: NetHandle⟩) IOError ← ?
-
-## Consume the reply handle and send one final response, closing the connection.
-pub respond(reply: NetHandle, status: Int, body: Bytes) → Result Unit IOError ← ?

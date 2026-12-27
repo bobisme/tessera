@@ -1,9 +1,0 @@
-use helpers as generic
-
-intSquare(x: Int) → Int ← x²
-f64Square(x: F64) → F64 ← x²
-intSame(a: Int,b: Int) → Bool ← a = b
-textSame(a: String,b: String) → Bool ← a = b
-
-main(i: Int,r: F64,t: String) → (Int, F64, Bool, Bool) ←
-  (generic.square(i), generic.square(r), generic.same(i, 7), generic.same(t, "seven"))

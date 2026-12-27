@@ -1,4 +1,0 @@
-f(x: Int) → Int ← x
-main(x: Option Int) → Int ← f(match x
-  Some(n) → n
-  None → 0)

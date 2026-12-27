@@ -1,4 +1,0 @@
-main(n: Int) → Int ← sum(map(toInt, [
-    n,
-    2
-  ]))

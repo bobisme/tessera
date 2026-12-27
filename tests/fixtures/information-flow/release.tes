@@ -1,3 +1,0 @@
-use std.fs (tryReadText)
-
-main() → Result String IOError ← tryReadText("fixture")

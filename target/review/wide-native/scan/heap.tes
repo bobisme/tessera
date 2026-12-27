@@ -1,0 +1,4 @@
+main(n: Int, k: Int) → (Int, Int, Int) ←
+  xs ← map(i ↦ i × 3 - n, 1..=n)
+  big ← product(1..=k)
+  (sum(xs), big, xs[n - 1])

@@ -1,4 +1,0 @@
-one(v: Option Int) → Int ← match v
-  Some(n) → n
-  None → 0
-main(xs: Seq (Option Int)) → Seq Int ← map(one, xs)

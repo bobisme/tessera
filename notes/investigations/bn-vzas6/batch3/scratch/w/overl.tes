@@ -1,3 +1,0 @@
-f(a: Int) → Int ← a
-f(a: Int, b: Int) → Int ← a + b
-main(n: Int) → Int ← f(n)

@@ -1,2 +1,0 @@
-magnitude(xs: Vec F64 n) → F64
-  ← sum(xs → abs)

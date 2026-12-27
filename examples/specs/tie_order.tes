@@ -1,4 +1,0 @@
-pub tieOrder(xs)
-  spec
-    ensures permutationOf(result, xs)
-  ← ?

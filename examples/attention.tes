@@ -1,1 +1,0 @@
-attend(query: Array F64 [b,h,q,d],key: Array F64 [b,h,k,d],value: Array F64 [b,h,k,v]) → Array F64 [b,h,q,v] ← attention(query,key,value)

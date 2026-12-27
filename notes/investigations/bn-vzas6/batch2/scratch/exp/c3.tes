@@ -1,3 +1,0 @@
-empty(m: Map (Type key) (Type value), k: Type key) → Bool ← containsKey(k, m)
-test "a"
-  assert empty(mapFromEntries([]), 1) = false

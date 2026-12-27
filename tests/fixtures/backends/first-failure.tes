@@ -1,5 +1,0 @@
-firstFailure(table: Matrix F32 v d,parts: Vec F32 t) → ⟨shares: Vec F32 t ∥ energy: F32⟩
-  ←
-    shares ← 1 / parts
-    energy ← sum(table²)
-    ⟨shares: shares ∥ energy: energy⟩

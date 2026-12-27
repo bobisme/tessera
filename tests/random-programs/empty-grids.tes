@@ -1,3 +1,0 @@
-# Two grids without rows. Slice 6 of bn-1xn3u changes the answer in both engines.
-rows(a: Seq (Seq Int), b: Seq (Seq Int)) → Bool ← a = b
-main(a: Matrix Int r 3, b: Matrix Int r 2, t: String) → (Bool, Bool, String) ← (a = b, rows(a, b), t)

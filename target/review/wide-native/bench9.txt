@@ -1,0 +1,57 @@
+              variant                   exe    code  emit ms    2nd | instructions  cycles
+                                 code    emit | instructions  cycles
+    ['apart: 1 functions, 1 can go over, 1 need a general copy', 'apart: 5 entries, 40 words of homes, at most 11 live at once, table of 160 bytes'] ['copy', '5.3', 'ms', 'second', '6.4', 'ms']
+sum fold      today              3082     2.0 | 1.0000  1.000   code 1.000  file 504040
+sum fold      apart             10592    11.0 | 1.0231  0.974   code 3.437  file 511816
+sum fold      general            5569     3.7 | 3.2653  1.935   code 1.807  file 506568
+sum fold      today again        3082     2.0 | 1.0000  0.990   code 1.000  file 504040
+    ['apart: 1 functions, 1 can go over, 1 need a general copy', 'apart: 7 entries, 45 words of homes, at most 11 live at once, table of 224 bytes'] ['copy', '5.6', 'ms', 'second', '6.8', 'ms']
+quotients     today              3352     2.2 | 1.0000  1.000   code 1.000  file 505656
+quotients     apart             11920    12.4 | 1.0000  1.032   code 3.556  file 514552
+quotients     general            6399     3.6 | 3.0443  1.947   code 1.909  file 508744
+quotients     today again        3352     2.2 | 1.0000  1.178   code 1.000  file 505656
+    ['apart: 1 functions, 1 can go over, 1 need a general copy', 'apart: 9 entries, 87 words of homes, at most 22 live at once, table of 456 bytes'] ['copy', '4.9', 'ms', 'second', '7.0', 'ms']
+collatz       today              7576     4.3 | 1.0000  1.000   code 1.000  file 515000
+collatz       apart             23184    11.4 | 1.0077  0.981   code 3.060  file 531128
+collatz       general           11543     6.1 | 2.5284  2.011   code 1.524  file 519008
+collatz       today again        7576     4.1 | 1.0000  0.976   code 1.000  file 515000
+    ['apart: 1 functions, 1 can go over, 1 need a general copy', 'apart: 5 entries, 42 words of homes, at most 15 live at once, table of 192 bytes'] ['copy', '2.6', 'ms', 'second', '3.8', 'ms']
+sum of a Seq  today              3292     2.2 | 1.0000  1.000   code 1.000  file 505728
+sum of a Seq  apart             11853     6.4 | 1.0677  0.995   code 3.601  file 514552
+sum of a Seq  general            5805     3.5 | 3.7065  2.592   code 1.763  file 508280
+sum of a Seq  today again        3292     2.1 | 1.0000  0.997   code 1.000  file 505728
+    ['apart: 1 functions, 1 can go over, 1 need a general copy', 'apart: 7 entries, 70 words of homes, at most 19 live at once, table of 294 bytes'] ['copy', '8.4', 'ms', 'second', '11.7', 'ms']
+map, filter   today              6034     5.3 | 1.0000  1.000   code 1.000  file 510576
+map, filter   apart             18674    11.3 | 1.0307  1.168   code 3.095  file 523616
+map, filter   general            9515    10.8 | 2.1502  1.797   code 1.577  file 514104
+map, filter   today again        6034     3.5 | 1.0000  1.011   code 1.000  file 510576
+    ['apart: 3 functions, 0 can go over, 0 need a general copy'] ['copy', '5.0', 'ms', 'second', '0.0', 'ms']
+dot product   today              3312     3.1 | 1.0000  1.000   code 1.000  file 459200
+dot product   apart              3312     2.1 | 1.0000  0.991   code 1.000  file 459200
+dot product   general            3312     3.0 | 1.0000  0.996   code 1.000  file 459200
+dot product   today again        3312     4.6 | 1.0000  1.001   code 1.000  file 459200
+    ['apart: 1 functions, 1 can go over, 1 need a general copy', 'apart: 4 entries, 46 words of homes, at most 18 live at once, table of 168 bytes'] ['copy', '3.6', 'ms', 'second', '9.8', 'ms']
+sort          today              4306     2.6 | 1.0000  1.000   code 1.000  file 519800
+sort          apart             12978    12.4 | 1.0133  0.993   code 3.014  file 528744
+sort          general            6460     6.8 | 1.1134  1.079   code 1.500  file 522000
+sort          today again        4306     2.8 | 1.0000  0.983   code 1.000  file 519800
+    ['apart: 1 functions, 1 can go over, 1 need a general copy', 'apart: 4 entries, 17 words of homes, at most 7 live at once, table of 90 bytes'] ['copy', '1.5', 'ms', 'second', '2.2', 'ms']
+rows          today              1360     1.4 | 1.0000  1.000   code 1.000  file 496912
+rows          apart              4872     3.7 | 1.0070  1.076   code 3.582  file 500656
+rows          general            2555     2.2 | 1.3366  1.149   code 1.879  file 498152
+rows          today again        1360     1.8 | 1.0000  1.041   code 1.000  file 496912
+    ['apart: 2 functions, 2 can go over, 2 need a general copy', 'apart: 57 entries, 2400 words of homes, at most 98 live at once, table of 7020 bytes', 'apart: 1 entries, 85 words of homes, at most 29 live at once, table of 44 bytes'] ['copy', '265.6', 'ms', 'second', '371.7', 'ms']
+std-json      today            242896   160.1 | 1.0000  1.000   code 1.000  file 990160
+std-json      apart            625768   602.2 | 1.0014  0.993   code 2.576  file 1412560
+std-json      general          329903   492.4 | 1.1535  1.105   code 1.358  file 1077248
+std-json      today again      242896   162.9 | 1.0000  1.006   code 1.000  file 990160
+    ['apart: 5 functions, 5 can go over, 5 need a general copy', 'apart: 146 entries, 4191 words of homes, at most 119 live at once, table of 23786 bytes', 'apart: 4 entries, 62 words of homes, at most 13 live at once, table of 88 bytes', 'apart: 7 entries, 92 words of homes, at most 37 live at once, table of 382 bytes', 'apart: 5 entries, 71 words of homes, at most 18 live at once, table of 188 bytes', 'apart: 22 entries, 389 words of homes, at most 42 live at once, table of 1210 bytes'] ['copy', '208.0', 'ms', 'second', '264.2', 'ms']
+csv-totals    today            216218   121.7 | 1.0000  1.000   code 1.000  file 1138144
+csv-totals    apart            793214   472.2 | 1.0157  1.031   code 3.669  file 1745288
+csv-totals    general          390236   316.6 | 1.9957  2.117   code 1.805  file 1312360
+csv-totals    today again      216218   130.5 | 1.0000  1.010   code 1.000  file 1138144
+    ['apart: 9 functions, 7 can go over, 8 need a general copy', 'apart: 7 entries, 3407 words of homes, at most 134 live at once, table of 1230 bytes', 'apart: 0 entries, 74 words of homes, at most 12 live at once, table of 4 bytes', 'apart: 4 entries, 62 words of homes, at most 13 live at once, table of 88 bytes', 'apart: 7 entries, 92 words of homes, at most 37 live at once, table of 382 bytes', 'apart: 5 entries, 71 words of homes, at most 18 live at once, table of 188 bytes', 'apart: 22 entries, 389 words of homes, at most 42 live at once, table of 1210 bytes', 'apart: 85 entries, 1900 words of homes, at most 75 live at once, table of 8936 bytes', 'apart: 160 entries, 3593 words of homes, at most 158 live at once, table of 39326 bytes'] ['copy', '818.6', 'ms', 'second', '897.0', 'ms']
+tstat         today            578861   523.4 | 1.0000  1.000   code 1.000  file 1821144
+tstat         apart           1853857  1715.6 | 0.9944  0.958   code 3.203  file 3167584
+tstat         general          908553  1157.1 | 1.5850  1.267   code 1.570  file 2151160
+tstat         today again      578861   315.4 | 1.0000  0.999   code 1.000  file 1821144

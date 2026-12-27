@@ -1,3 +1,0 @@
-main(xs) ←
-  fields ← ⟨total: sum(xs) ∥ size: length(xs)⟩
-  ⟨size: fields.size ∥ total: fields.total⟩

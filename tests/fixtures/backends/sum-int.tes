@@ -1,2 +1,0 @@
-total(xs: Matrix Int 1 n) → Int
-  ← sum(xs)

@@ -1,0 +1,46 @@
+              variant                   exe    code  emit ms    2nd | instructions  cycles
+                                 code    emit | instructions  cycles
+sum fold      today              3082     2.0 | 1.0000  1.000   code 1.000  file 504040
+sum fold      two                7523     8.5 | 1.2681  1.317   code 2.441  file 508480
+sum fold      two again          7523     7.1 | 1.2681  1.281   code 2.441  file 508480
+sum fold      today again        3082     2.0 | 1.0000  0.993   code 1.000  file 504040
+quotients     today              3352     2.2 | 1.0000  1.000   code 1.000  file 505656
+quotients     two                8192    11.1 | 1.2722  1.192   code 2.444  file 510496
+quotients     two again          8192     5.5 | 1.2722  1.182   code 2.444  file 510496
+quotients     today again        3352     2.2 | 1.0000  0.998   code 1.000  file 505656
+collatz       today              7576     3.0 | 1.0000  1.000   code 1.000  file 515000
+collatz       two               18112    13.4 | 1.1296  1.054   code 2.391  file 525536
+collatz       two again         18112    11.7 | 1.1296  1.062   code 2.391  file 525536
+collatz       today again        7576     5.1 | 1.0000  1.003   code 1.000  file 515000
+sum of a Seq  today              3292     1.9 | 1.0000  1.000   code 1.000  file 505728
+sum of a Seq  two                9278     5.7 | 1.3383  1.473   code 2.818  file 511712
+sum of a Seq  two again          9278     5.1 | 1.3383  1.472   code 2.818  file 511712
+sum of a Seq  today again        3292     1.9 | 1.0000  1.003   code 1.000  file 505728
+map, filter   today              6034     2.9 | 1.0000  1.000   code 1.000  file 510576
+map, filter   two               13680     9.2 | 0.8927  0.867   code 2.267  file 518224
+map, filter   two again         13680     9.0 | 0.8927  0.966   code 2.267  file 518224
+map, filter   today again        6034     2.5 | 1.0000  1.025   code 1.000  file 510576
+dot product   today              3312     1.8 | 1.0000  1.000   code 1.000  file 459200
+dot product   two                3312     2.4 | 1.0000  1.010   code 1.000  file 459200
+dot product   two again          3312     1.5 | 1.0000  1.008   code 1.000  file 459200
+dot product   today again        3312     1.5 | 1.0000  0.989   code 1.000  file 459200
+sort          today              4306     2.6 | 1.0000  1.000   code 1.000  file 515704
+sort          two                9865     5.0 | 1.0067  1.006   code 2.291  file 521264
+sort          two again          9865     7.3 | 1.0067  1.003   code 2.291  file 521264
+sort          today again        4306     1.7 | 1.0000  1.004   code 1.000  file 515704
+rows          today              1360     1.2 | 1.0000  1.000   code 1.000  file 496912
+rows          two                4064     2.6 | 1.0371  1.012   code 2.988  file 499616
+rows          two again          4064     2.6 | 1.0371  1.027   code 2.988  file 499616
+rows          today again        1360     1.0 | 1.0000  0.999   code 1.000  file 496912
+std-json      today            242896   106.5 | 1.0000  1.000   code 1.000  file 981896
+std-json      two              824320   818.9 | 1.0015  0.764   code 3.394  file 1593448
+std-json      two again        824320   803.7 | 1.0015  0.998   code 3.394  file 1593448
+std-json      today again      242896   111.3 | 1.0000  0.974   code 1.000  file 981896
+csv-totals    today            216218    83.0 | 1.0000  1.000   code 1.000  file 1129880
+csv-totals    two              889752   606.9 | 1.0027  0.996   code 4.115  file 1807432
+csv-totals    two again        889752   540.7 | 1.0027  0.996   code 4.115  file 1807432
+csv-totals    today again      216218    61.1 | 1.0000  0.998   code 1.000  file 1129880
+tstat         today            578861   198.7 | 1.0000  1.000   code 1.000  file 1812888
+tstat         two             2062683  2022.3 | 0.9727  0.911   code 3.563  file 3311816
+tstat         two again       2062683  1888.0 | 0.9725  0.920   code 3.563  file 3311816
+tstat         today again      578861   188.9 | 0.9998  0.984   code 1.000  file 1812888

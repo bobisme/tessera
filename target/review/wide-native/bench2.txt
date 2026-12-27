@@ -1,0 +1,41 @@
+              variant                   exe    code  emit ms    2nd | instructions  cycles
+sort          today                  515704    4306      2.7    0.0 | 1.0000  1.000
+sort          exit                   517200    5796      2.6    0.0 | 1.0033  1.010
+sort          join                   516992    5590      2.7    0.0 | 1.0367  0.998
+sort          join,soft              516712    5309      2.5    0.0 | 1.0367  1.011
+sort          join,soft,band         516792    5391      2.6    0.0 | 1.0534  1.033
+sort          join,soft,band,compare   517584    6180      2.9    0.0 | 1.0734  1.048
+sort          copy                   520696    9252      2.6    2.3
+sort          join,copy              521976   10536      2.6    2.1
+count  NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:2:54: unknown name 'mapUpdate'; import it with 'use std.collections (mapUpdate)'
+
+count exit NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:2:54: unknown name 'mapUpdate'; import it with 'use std.collections (mapUpdate)'
+
+count join NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:2:54: unknown name 'mapUpdate'; import it with 'use std.collections (mapUpdate)'
+
+count join,soft NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:2:54: unknown name 'mapUpdate'; import it with 'use std.collections (mapUpdate)'
+
+count join,soft,band NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:2:54: unknown name 'mapUpdate'; import it with 'use std.collections (mapUpdate)'
+
+count join,soft,band,compare NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:2:54: unknown name 'mapUpdate'; import it with 'use std.collections (mapUpdate)'
+
+count copy NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:2:54: unknown name 'mapUpdate'; import it with 'use std.collections (mapUpdate)'
+
+count join,copy NOT BUILT /home/bob/src/tessera/target/review/wide-native/bench/count.tes:2:54: unknown name 'mapUpdate'; import it with 'use std.collections (mapUpdate)'
+
+rows          today                  496912    1360      1.2    0.0 | 1.0000  1.000
+rows          exit                   497376    1824      1.3    0.0 | 1.0000  1.025
+rows          join                   497616    2064      1.4    0.0 | 1.0534  1.037
+rows          join,soft              497184    1632      1.3    0.0 | 1.0371  1.020
+rows          join,soft,band         497280    1728      1.4    0.0 | 1.1114  1.070
+rows          join,soft,band,compare   497536    1984      1.5    0.0 | 1.1532  1.100
+rows          copy                   498776    3152      1.2    0.9
+rows          join,copy              499480    3856      1.4    1.0
+Traceback (most recent call last):
+  File "/home/bob/src/tessera/target/review/wide-native/bench1.py", line 77, in <module>
+    n, out = perf(exes[v][0], name, text)
+             ~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/bob/src/tessera/target/review/wide-native/bench1.py", line 58, in perf
+    assert r.returncode == 0 and len(n) == 2, (exe, r.returncode, r.stderr[-300:], r.stdout[-100:])
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ('/home/bob/src/tessera/target/review/wide-native/bench/std-json.join-soft', 1, 'entry returned Err(⟨byteOffset: 869207 ∥ path: [Element(12499), Field("ok")] ∥ code: "nodeLimit"⟩)\n752705618,,instructions:u,84228951,100.00,,\n339259840,,cycles:u,84228951,100.00,,\n', '')

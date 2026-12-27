@@ -1,5 +1,0 @@
-f(xs: Option Int) → Int ← match xs
-  Some(test) → test
-  None → 0
-test f
-  Some(1) ⇒ 1
