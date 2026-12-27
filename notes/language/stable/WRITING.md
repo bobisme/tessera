@@ -158,8 +158,8 @@ not get in the way of the function `count(...)` or `lines(...)`.
   arrays of equal length. If the compiler cannot know that they are equal, compare them first:
   `if length(a) = length(b) then dot(a, b) else ...`, or write `requires length(a) = length(b)` in your own signature.
   For grids and arithmetic with arrays see [Arrays of numbers](#arrays-of-numbers).
-- `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`, and `fmt` writes those *(proposed)*. Logic is `a ∧ b`, `a ∨ b`, `¬a`; `and`, `or` and
-  `not` mean the same, and `fmt` writes the signs. `x ∈ xs` and `x ∉ xs`, also `x in xs` and `x not in xs`, ask whether an array, a set or a
+- `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`, and `fmt` writes the signs. Logic is `a ∧ b`, `a ∨ b`, `¬a`; `and`, `or` and
+  `not` mean the same. `x ∈ xs` and `x ∉ xs`, also `x in xs` and `x not in xs`, ask whether an array, a set or a
   text contains something, or a `Dict` a key. `-x` is a negative.
   `1 ≤ n ≤ 9` works. Texts are ordered by the code of their characters: digits, capitals, small letters.
 - What binds closest comes first: `x?`, `f(x)`, `xs[i]`; `-x`, `¬x`; `×` `÷` `//` `@`; `+` `-`; `..<` `..=`; `=` `<` `∈` `is` and the like; `∧`; `∨`; `→`.
