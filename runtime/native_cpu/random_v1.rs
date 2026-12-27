@@ -1,5 +1,8 @@
 //! Random keys, and draws from them with the source that the interpreter uses.
-use super::bytes_v1::{room, take, view};
+use super::{
+    bytes_v1::{own, room, take, view},
+    rows_v1,
+};
 
 #[path = "random_keys.rs"]
 pub(super) mod keys;
@@ -7,10 +10,9 @@ pub(super) mod keys;
 #[path = "../../src/random.rs"]
 mod random;
 
-use random::{Distribution, Error, Key, Label};
-
-/// The bytes of a label, without those of its text.
-const LABEL: usize = 9;
+use keys::LABEL;
+use random::{Distribution, Error, FloatDistribution, Key, Label};
+use serde_json::Value;
 
 /// The owner of a child of a key, and whether the allocator refused.
 unsafe fn derive(key: [u64; 2], more: usize, push: impl FnOnce(&mut Vec<u8>), out: *mut u64) {
@@ -72,7 +74,102 @@ pub unsafe extern "C" fn nc_random_int_v1(args: *const u64, out: *mut u64, _: *m
     0
 }
 
-/// Only the reader and `derive` make keys, so these bytes are one.
+/// Write an owner, or why there is none: 1 when the allocator refused, and 2 for
+/// an argument that makes no key.
+unsafe fn made(owner: Result<[u64; 2], u64>, out: *mut u64) -> u32 {
+    let [address, count] = owner.unwrap_or_default();
+    let why = owner.err().unwrap_or_default();
+    unsafe { out.cast::<[u64; 3]>().write([address, count, why]) };
+    0
+}
+
+/// The key of a seed, which must not be negative.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_random_key_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let seed = u64::try_from(unsafe { args.cast::<i64>().read() }).map_err(|_| 2);
+    let owner = seed.and_then(|seed| own(&keys::seeded(seed)).ok_or(1));
+    unsafe { made(owner, out) }
+}
+
+/// The JSON of a key, and whether the allocator refused.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_random_save_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let key = unsafe { view(args.cast::<[u64; 2]>().read()) };
+    let text = keys::print(key).expect("a random key");
+    unsafe { made(take(text.into_bytes()).ok_or(1), out) }
+}
+
+/// The key that a text describes. `run` refuses a repeated field here, while
+/// [`keys::read`] sees only the last one, as `run` does for a program's input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_random_restore_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let text = unsafe { view(args.cast::<[u64; 2]>().read()) };
+    let value = str::from_utf8(text)
+        .ok()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .filter(|value| members(value) == written_members(text));
+    let key = value.as_ref().and_then(keys::read).ok_or(2);
+    let owner = key.and_then(|key| take(key).ok_or(1));
+    unsafe { made(owner, out) }
+}
+
+/// The members of all objects in a value, which holds one of each name.
+fn members(value: &Value) -> usize {
+    match value {
+        Value::Array(items) => items.iter().map(members).sum(),
+        Value::Object(fields) => fields.len() + fields.values().map(members).sum::<usize>(),
+        _ => 0,
+    }
+}
+
+/// The members that valid JSON writes: its colons outside strings.
+fn written_members(text: &[u8]) -> usize {
+    let (mut count, mut quoted, mut escaped) = (0, false, false);
+    for &byte in text {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'"' => quoted = !quoted,
+            b':' if !quoted => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
+/// `(key, count, descriptor, entry)` to the keys that the labels from zero
+/// derive. The limit comes before any allocation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_random_split_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes, count, descriptor, length, entry] =
+        unsafe { args.cast::<[u64; 6]>().read() };
+    if count > 1_000_000 {
+        return unsafe { made(Err(2), out) };
+    }
+    let key = unsafe { view([address, bytes]) };
+    let schema = rows_v1::schema(descriptor, length, entry);
+    let last = |row| keys::int(row as i64);
+    let children = rows_v1::extensions(schema, key, count as usize, last);
+    unsafe { rows_v1::publish(children, out) }
+}
+
+/// An F64 from zero up to one, and whether the index was negative.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_random_unit_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, index] = unsafe { args.cast::<[u64; 3]>().read() };
+    let result = match u64::try_from(index as i64) {
+        Err(_) => [0, 1],
+        Ok(index) => {
+            let key = key(unsafe { view([address, count]) });
+            let draw = key.prepare_float(FloatDistribution::UniformF64);
+            [draw.at(index).to_bits(), 0]
+        }
+    };
+    unsafe { out.cast::<[u64; 2]>().write(result) };
+    0
+}
+
+/// Only the reader and these helpers make keys, so these bytes are one.
 fn key(bytes: &[u8]) -> Key {
     let (seed, labels) = keys::parts(bytes).expect("a random key");
     let label = |label| match label {

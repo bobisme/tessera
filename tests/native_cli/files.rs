@@ -344,9 +344,9 @@ pub(super) fn verify(
 
     for (name, operation, text) in [
         (
-            "display",
-            "display",
-            "use std.path (fromText, display)\nmain(path) : String → String ← display(fromText(path))\n",
+            "channel",
+            "openFile",
+            "use std.task as task\nmain(path) : String → Bool ← isOk(task.openFile(path))\n",
         ),
         (
             "map",

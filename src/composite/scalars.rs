@@ -53,6 +53,7 @@ mod items;
 mod json;
 pub(crate) use json::JsonOp;
 mod keys;
+mod known_lengths;
 mod lengths;
 mod limits;
 pub(crate) mod local_types;
@@ -64,7 +65,7 @@ pub(in crate::composite) mod native_ssa;
 pub(crate) use native_ssa::Dynamic as DynamicFailure;
 pub(crate) use native_ssa::bench;
 pub(crate) use native_ssa::effects::admitted_standalone as admitted_provider_imports;
-pub(crate) use native_ssa::effects::uses_loops;
+pub(crate) use native_ssa::effects::{uses_loops, uses_paths};
 #[cfg(test)]
 pub(crate) use native_ssa::tasks::TaskKernels;
 pub(crate) mod mutate;
@@ -104,6 +105,8 @@ mod text;
 mod texts;
 mod time;
 mod value_ops;
+#[cfg(test)]
+mod value_ops_tests;
 mod words;
 pub(crate) use repetition::{Repeat, Repetition};
 use runtime::Binary;
@@ -463,6 +466,54 @@ impl Kind {
                 }
                 _ => false,
             }
+    }
+
+    /// Whether this is a one-dimensional array and `actual` a `Seq` that can be
+    /// read as one if its length is known (`known_lengths`).
+    fn needs_length(&self, actual: &Self) -> bool {
+        matches!((self, actual), (Self::Dense(cell, shape), Self::Seq(item))
+            if shape.len() == 1 && cell.accepts(item) && **item != Self::Bottom)
+    }
+
+    /// As [`Self::takes`], or if `actual` has such a `Seq` for an array.
+    fn takes_measured(&self, actual: &Self) -> bool {
+        self.takes(actual)
+            || self.needs_length(actual)
+            || match (self, actual) {
+                (Self::Tuple(a), Self::Tuple(b)) => {
+                    a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a.takes_measured(b))
+                }
+                (Self::Record(a), Self::Record(b)) => {
+                    let mut fields = a.iter().zip(b.iter());
+                    a.len() == b.len()
+                        && fields.all(|((k, a), (l, b))| k == l && a.takes_measured(b))
+                }
+                _ => false,
+            }
+    }
+
+    /// The fields that lead to such arrays, through the products of a value.
+    fn needed_lengths(&self, actual: &Self) -> Vec<Vec<usize>> {
+        fn collect(to: &Kind, from: &Kind, path: &mut Vec<usize>, found: &mut Vec<Vec<usize>>) {
+            let mut fields = |pairs: &mut dyn Iterator<Item = (&Kind, &Kind)>| {
+                for (at, (to, from)) in pairs.enumerate() {
+                    path.push(at);
+                    collect(to, from, path, found);
+                    path.pop();
+                }
+            };
+            match (to, from) {
+                (Kind::Tuple(a), Kind::Tuple(b)) => fields(&mut a.iter().zip(b.iter())),
+                (Kind::Record(a), Kind::Record(b)) => {
+                    fields(&mut a.iter().zip(b.iter()).map(|((_, a), (_, b))| (a, b)));
+                }
+                _ if to.needs_length(from) => found.push(path.clone()),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        collect(self, actual, &mut Vec::new(), &mut found);
+        found
     }
 
     /// The kind where two values meet, reading an array as a sequence if the
@@ -1483,7 +1534,7 @@ impl ScalarOp {
                         .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?,
                 };
                 expected.check_table_keys()?;
-                if !expected.takes(&slots[src]) {
+                if !expected.takes_measured(&slots[src]) {
                     if slots[src].is_secret() {
                         return Err("type ascription cannot erase a Secret classification".into());
                     }
@@ -2420,7 +2471,7 @@ fn collection_contexts(
                 }
             }
             ScalarOp::Map { body, .. } => {
-                if let Some(Kind::Seq(element)) = hint {
+                if let Some(Kind::Seq(element) | Kind::Dense(element, _)) = hint {
                     set(body.result, Some(element.as_ref().clone()));
                 }
             }
@@ -3257,6 +3308,54 @@ impl Plan {
                 .ok_or_else(|| format!("line {line}: expected scalar output type, got {ret}"))?;
             sums::boundary_kind(&returned, &propagations, Some(&returned), |i| steps[i].line)?;
         }
+        // Where the entry declares a Vec, read a Seq as one. `known_lengths`
+        // checks that its length is the declared one.
+        let mut measured_reads = Vec::new();
+        let mut reads = Vec::new();
+        layout.matches_subtrees(&expected, &mut |&id, ty| {
+            let declared = Kind::from_layout(ty, Option::clone);
+            let read = declared.filter(|kind| id > 0 && kind.needs_length(&slots[id]));
+            reads.push((id, read));
+            true
+        });
+        if reads.iter().any(|(_, declared)| declared.is_some()) {
+            let names = (extent_signature.as_ref())
+                .map_or_else(Vec::new, |signature| signature.result_names(&layout));
+            let mut moved = BTreeMap::new();
+            for (at, (id, declared)) in reads.into_iter().enumerate() {
+                let Some(declared) = declared else {
+                    continue;
+                };
+                let name = names.get(at).and_then(|names| names.first());
+                let (step, node) = (&steps[id - 1], &graph.nodes[id - 1]);
+                let node = crate::Node {
+                    computation: node.computation.clone(),
+                    line: node.line,
+                    operation_span: node.operation_span.clone(),
+                    call_span: node.call_span.clone(),
+                    call_lines: node.call_lines.clone(),
+                    helper_depth: node.helper_depth,
+                };
+                let read = Step {
+                    src: id,
+                    op: ScalarOp::Text(TextOp::Stack, [None; 2]),
+                    line: step.line,
+                    origin: step.origin.clone(),
+                    call: step.call.clone(),
+                    call_lines: step.call_lines.clone(),
+                    helper_depth: step.helper_depth,
+                };
+                graph.nodes.push(node);
+                steps.push(read);
+                slots.push(declared);
+                hints.push(None);
+                consumed.push(true);
+                measured_reads.push((steps.len() - 1, vec![], name.map(|name| name.name.clone())));
+                moved.insert(id, steps.len());
+            }
+            graph.move_outputs(&moved);
+        }
+        let layout = graph.result_layout();
         let mut error = None;
         let mut leaves = graph.outputs.iter();
         let mut output_kinds = Vec::new();
@@ -3365,7 +3464,14 @@ impl Plan {
         let mut array_reads = BTreeSet::new();
         for (i, step) in steps.iter_mut().enumerate() {
             if matches!(step.op, ScalarOp::Ascribe(..)) && !slots[i + 1].accepts(&slots[step.src]) {
-                step.op = ScalarOp::ToSeq;
+                let measured = slots[i + 1].needed_lengths(&slots[step.src]);
+                let whole = measured.first().is_some_and(Vec::is_empty);
+                measured_reads.extend(measured.into_iter().map(|path| (i, path, None)));
+                step.op = if whole {
+                    ScalarOp::Text(TextOp::Stack, [None; 2])
+                } else {
+                    ScalarOp::ToSeq
+                };
             }
             if joined_operands(step, i, &slots).any(|(kind, id)| !kind.accepts(&slots[id])) {
                 array_reads.insert(i);
@@ -3424,6 +3530,9 @@ impl Plan {
             #[cfg(debug_assertions)]
             equal_lengths: BTreeMap::new(),
         };
+        if !measured_reads.is_empty() {
+            known_lengths::check(&plan, &measured_reads)?;
+        }
         if !length_checks.is_empty() {
             call_lengths::check(&mut plan, &length_checks, &helper_starts, linked)?;
         }

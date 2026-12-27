@@ -45,7 +45,8 @@ const HALF: usize = super::BRACKET_CASES / 2;
 #[test]
 fn the_network_launcher_stops_at_the_same_deadlines() {
     let variable = packaged::distribution::TEST_LAUNCHER;
-    network_launcher::again(&["shipped::random_programs_stop"], variable);
+    let filters = &["shipped::random_programs_stop"];
+    network_launcher::again(filters, variable, "native-network-v1");
 }
 
 /// Runs that go on side by side. Each has a process and a clock of its own.

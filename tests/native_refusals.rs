@@ -61,7 +61,7 @@ fn a_refusal_names_the_place_the_reason_and_the_command_for_rust() {
         // Rust cannot translate this one either, so there is no command.
         fs::write(
             folder.join("app.tes"),
-            "use std.text (upper)\n\nmain(s) : String → String ← upper(s)\n",
+            "use std.bits (bitAnd)\n\nmain(n) : Int → Int ← bitAnd(n, 5)\n",
         )
         .unwrap();
         let message = refuse(&packaged, backend, "app.tes", &[]);

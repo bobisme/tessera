@@ -13,7 +13,7 @@ pub(super) fn supports_text(op: TextOp) -> bool {
         | GetOr | ErrorOffset | Json(_) | Schema(_) | Lower | Trim | ScalarOffsets | SliceBytes
         | SplitLiteral | JoinLiteral | Reduce(_) | RealFromDecimal | ConcatSeq
         | BadSegmentOffset | Sha256Hex => true,
-        Random(RandomOp::Derive | RandomOp::Int) => true,
+        Random(op) => op != RandomOp::SeedKey,
         Table(op) => op != TableOp::SerializeSorted,
         ByteStorage(_) => true,
         _ => false,

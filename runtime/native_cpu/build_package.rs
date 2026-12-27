@@ -84,8 +84,8 @@ pub(crate) fn compiler(name: &str) -> Result<(PathBuf, String), String> {
 /// What only the package of a test has.
 #[derive(Default)]
 pub(crate) struct Tested<'a> {
-    /// The network launcher in the place of the provider launcher.
-    pub(crate) swapped: bool,
+    /// The component of the launcher in the place of the provider launcher.
+    pub(crate) swapped: Option<String>,
     /// More flags for the compiler of the launchers.
     pub(crate) flags: &'a [&'a str],
 }
@@ -124,13 +124,16 @@ pub(crate) fn build(
             String::from_utf8_lossy(&undefined.stderr)
         ));
     }
-    let [_, provider, network, _] = LAUNCHERS else {
-        panic!("four launchers")
+    let named = |component: &str| {
+        let found = LAUNCHERS.iter().find(|it| it.component == component);
+        found.unwrap_or_else(|| panic!("no launcher {component}"))
     };
+    let provider = named("native-provider-v1");
+    let swap = tested.swapped.as_deref().map(named);
     let link = |launcher: &Launcher| {
         let (linked, output) = (stage.join(launcher.object), stage.join(launcher.image));
-        let swap = tested.swapped && launcher.component == provider.component;
-        let launcher = if swap { network } else { launcher };
+        let swap = swap.filter(|_| launcher.component == provider.component);
+        let launcher = swap.unwrap_or(launcher);
         // Each variant writes the same archive name, so each has its own directory.
         let directory = launcher_target.join(launcher.directory);
         let (mut command, archive) =

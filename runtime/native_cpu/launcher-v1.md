@@ -472,6 +472,16 @@ fused multiplication (FMA). Both give the same bits, and both are in a program t
 function. A function returns the value, and the address and length of the text of a
 failure, which is `Detail::Text` below. In a call that succeeds, both are zero.
 
+The `unicode-text` feature adds the functions of `std.text` that need Unicode data,
+besides `lower` (`bn-72zt2`): `nc_unicode_upper_v1`, `nc_unicode_normalize_v1` with
+the number of the form, `nc_unicode_graphemes_v1`, `nc_unicode_grapheme_offsets_v1`,
+and one function for each property, such as `nc_unicode_is_letter_v1`. They use the
+crates of `run`, and a test compares the versions in both lock files. The tables lie in
+pieces of their own, so other programs leave them out. `normalize` adds about 130 KB
+to a program and the others 1 to 28 KB. For more than four combining marks in a
+row, `normalize` needs memory inside the crate. If that is refused, the process
+ends, as in `run`.
+
 The `regular-expressions` feature is `std.regex`. Its launcher `native-regex-v1`
 is the network launcher with `nc_regex_spans_v1` and the form for `tessera
 bench`. The helper searches with the source that `run` uses and the same version of the
@@ -1020,6 +1030,14 @@ needs the right `random.system`. Otherwise the result is `Err(Denied)`, and
   `systemSeed` there always is one, so it only checks the tag.
 - The feature is `system-seed-v1`.
 
+### Text of paths
+
+`std.path.join` and `display` need the bytes of a path, and only the launcher
+knows the text form of one that is not UTF-8 (see above). `nc_path_join_v1` and
+`nc_path_display_v1` (`paths_v1.rs`) pass their address through `dispatch`. They
+use no file, so they need no flag, grant or right. A child that starts with `/`
+gives `Err(RootedChild)`. The feature is `path-text-v1`.
+
 ### Sockets and HTTP
 
 The operations of `std.net` and `std.http` run the same sources as in the
@@ -1114,8 +1132,7 @@ This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`,
 `streamFile`, `takeUpTo`, `countUtf8Words` and `cancelStream`, `cli.args` and `cli.decode`,
 `path.fromText` and `path.fromNative`, `replaceFileAtomic`, and `std.time`
-without `formatTimestamp`, and what the sections above name. `openFile`, stream transforms, other functions of
-`std.path`, other host capabilities, fusion, snapshots and execution limits are
+without `formatTimestamp`, and what the sections above name. `openFile`, stream transforms, other host capabilities, fusion, snapshots and execution limits are
 refused. An entry that uses tasks
 admits fewer of these; see above. When the entry returns an error set
 whose member holds one `IOError`, the report names where that error came from,

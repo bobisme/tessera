@@ -644,7 +644,8 @@ pub(crate) fn execution_tokens(source: &str, text_values: bool) -> Result<Vec<To
             }
             _ => continue,
         };
-        return Err(Refusal::missing(format!(
+        // No array program can have these, so the scalar evaluator has the reason.
+        return Err(Refusal::missing_type(format!(
             "line {}:{}: {message}",
             token.line + 1,
             token.column + 1

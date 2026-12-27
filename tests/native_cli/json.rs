@@ -273,20 +273,56 @@ main(parts) : Seq String → Result String Error ← join(100, \", \", parts)
         ("plain", plain, "", ""),
     ];
     bytes::older_package(root, backend, tools, "sha256", &programs);
+    let missing = "does not advertise upper case, letters, normal forms or graphemes";
+    let upper = "use std.text (upper)
+main(s) : String → String ← upper(s)
+";
+    let letter = "use std.text (isLetter)
+main(r) : Rune → Bool ← isLetter(r)
+";
+    let graphemes = "main(s) : String → Int ← length(graphemes(s))
+";
+    // Older packages had this one.
+    let lower = "use std.text (lower)
+main(s) : String → String ← lower(s)
+";
+    let programs = [
+        ("upper", upper, "", missing),
+        ("letter", letter, "", missing),
+        ("graphemes", graphemes, "", missing),
+        ("lower", lower, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "unicode-text", &programs);
     // The first only passes a key on, and the second calls a helper.
     let passed = "main(root, s) : RandomKey × String → (RandomKey, String) ← (root, s)
 ";
     let drawn = "use std.random (uniformIntAt)
 main(root, n) : RandomKey × Int → Int ← uniformIntAt(root, 0, 9, n)
 ";
+    // Its entry has no key, so only the helpers that it calls need the feature.
+    let own = "use std.random (key, uniformInt)
+main(seed) : Int → Int ← uniformInt(key(seed), 0, 9)
+";
+    let saved = "use std.random (key, saveKey)
+main(seed) : Int → String ← saveKey(key(seed))
+";
     let missing = "does not advertise random keys";
     let programs = [
         ("passed", passed, "", missing),
         ("drawn", drawn, "", missing),
+        ("own", own, "", missing),
         ("digest", digest, "", ""),
         ("plain", plain, "", ""),
     ];
     bytes::older_package(root, backend, tools, "random-keys", &programs);
+    let missing = "does not advertise making, splitting and saving random keys";
+    let programs = [
+        ("own", own, "", missing),
+        ("saved", saved, "", missing),
+        ("drawn", drawn, "", ""),
+        ("plain", plain, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "random-operations", &programs);
     let searched = "use std.text (contains)
 main(a, b) : String × String → Bool ← contains(a, b)
 ";

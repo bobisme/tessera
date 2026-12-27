@@ -9,7 +9,7 @@ use bytes_layout::layout;
 mod byte_search;
 
 /// Copy bytes into an independent owner. `None` when the allocator refuses.
-fn own(bytes: &[u8]) -> Option<[u64; 2]> {
+pub(super) fn own(bytes: &[u8]) -> Option<[u64; 2]> {
     if bytes.is_empty() {
         return Some([0, 0]);
     }

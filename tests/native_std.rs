@@ -1,6 +1,5 @@
 //! Every public function of five std modules in packaged Cranelift and LLVM
-//! builds: either a program here compares it with the interpreter, or its
-//! refusal is pinned with the bone that will lift it (bn-2khyj).
+//! builds: a program here compares it with the interpreter (bn-2khyj).
 #![cfg(all(
     feature = "native-cranelift",
     target_os = "linux",
@@ -13,7 +12,7 @@ mod packaged;
 
 use packaged::{Packaged, call, diagnostic, each, limited, text};
 use serde_json::json;
-use std::{collections::BTreeSet, fmt::Write, fs, path::Path, process::Command};
+use std::{fmt::Write, fs, path::Path, process::Command};
 use tessera::modules::Project;
 
 const URLS: &[&str] = &[
@@ -28,8 +27,11 @@ const JSON: &[&str] = &[
     r#"["[1,"]"#,
 ];
 
+/// Rust builds have no Unicode tables. `native_unicode_text.rs` has more texts.
+const UNICODE: &str = "text-unicode";
+
 /// A program is named after its module, and calls each function as `module.name(…)` and returns its result.
-const COMPARED: [(&str, &str, &[&str]); 9] = [
+const COMPARED: [(&str, &str, &[&str]); 10] = [
     (
         "text",
         include_str!("fixtures/native-std/text.tes"),
@@ -39,6 +41,11 @@ const COMPARED: [(&str, &str, &[&str]); 9] = [
             r#"["ab","ab","-9e3",65]"#,
             r#"["\t 42\u2003","\t","x",233]"#,
         ],
+    ),
+    (
+        UNICODE,
+        include_str!("fixtures/native-std/text-unicode.tes"),
+        &[r#"["Straße ﬁ é"]"#, r#"[""]"#],
     ),
     (
         "bytes",
@@ -86,62 +93,6 @@ const COMPARED: [(&str, &str, &[&str]); 9] = [
     ),
 ];
 
-struct Refusal {
-    function: &'static str,
-    /// Parameters with their types, the result type and an input.
-    entry: (&'static str, &'static str, &'static str),
-    call: &'static str,
-    operation: &'static str,
-    message: &'static str,
-    bone: &'static str,
-}
-
-const fn unicode(
-    function: &'static str,
-    entry: (&'static str, &'static str, &'static str),
-    call: &'static str,
-    operation: &'static str,
-) -> Refusal {
-    Refusal {
-        function,
-        entry,
-        call,
-        operation,
-        message: "native builds do not support the operation '",
-        bone: "bn-72zt2",
-    }
-}
-
-const STRING: (&str, &str, &str) = ("x: String", "String", r#"["aé"]"#);
-const RUNE: (&str, &str, &str) = ("x: Rune", "Bool", r#"["a"]"#);
-
-/// When one of these builds, move it to a program above.
-const REFUSED: [Refusal; 8] = [
-    unicode("text.upper", STRING, "text.upper(x)", "unicodeUpper"),
-    unicode(
-        "text.normalize",
-        STRING,
-        "text.normalize(x, text.NFC)",
-        "unicodeNormalize",
-    ),
-    unicode(
-        "text.graphemes",
-        ("x: String", "Seq String", r#"["aé"]"#),
-        "text.graphemes(x)",
-        "graphemes",
-    ),
-    unicode(
-        "text.graphemeOffsets",
-        ("x: String", "Seq Int", r#"["aé"]"#),
-        "text.graphemeOffsets(x)",
-        "unicodeGraphemeOffsets",
-    ),
-    unicode("text.isLetter", RUNE, "text.isLetter(x)", "unicodeIs"),
-    unicode("text.isUpper", RUNE, "text.isUpper(x)", "unicodeIs"),
-    unicode("text.isLower", RUNE, "text.isLower(x)", "unicodeIs"),
-    unicode("text.isSpace", RUNE, "text.isSpace(x)", "unicodeIs"),
-];
-
 /// `countUtf8Words` needs a file, so `native_cli/word_counts.rs` compares it.
 /// Each part of that test is a text that must stay where it is.
 const COUNT_WORDS: (&str, &[(&str, &str)]) = (
@@ -182,13 +133,11 @@ fn functions(module: &str) -> Vec<String> {
 }
 
 #[test]
-fn every_public_function_is_compared_or_refused_by_name() {
-    let mut known: BTreeSet<_> = REFUSED.iter().map(|refusal| refusal.function).collect();
+fn every_public_function_is_compared() {
     let (elsewhere, parts) = COUNT_WORDS;
     for (file, part) in parts {
         assert!(file.contains(part), "{elsewhere} lost its test: {part}");
     }
-    known.insert(elsewhere);
     let mut missing = Vec::new();
     for (program, ..) in COMPARED {
         assert!(
@@ -206,12 +155,12 @@ fn every_public_function_is_compared_or_refused_by_name() {
             let call = format!("{name}(");
             COMPARED.iter().any(|(_, source, _)| source.contains(&call))
         };
-        let absent = |name: &String| !calls(name) && !known.contains(name.as_str());
+        let absent = |name: &String| !calls(name) && name != elsewhere;
         missing.extend(names.into_iter().filter(absent));
     }
     assert!(
         missing.is_empty(),
-        "call these in tests/fixtures/native-std, or pin their refusal with a bone: {missing:?}"
+        "call these in tests/fixtures/native-std: {missing:?}"
     );
 }
 
@@ -240,29 +189,14 @@ fn compare(module: &str) {
     let programs: Vec<_> = programs.collect();
     assert!(!programs.is_empty());
     each(&programs, |&&(name, source, inputs)| {
-        let program = packaged.program(name, source);
+        let mut program = packaged.program(name, source);
+        program.stock = name != UNICODE;
         let inputs: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
         for run in packaged.compare(&program, &inputs) {
             // Any other failure would hide the results of the program.
             let returned = || diagnostic(&run)["class"] == "returned_error";
             assert!(run.status.success() || returned(), "{name}: {run:?}");
         }
-    });
-}
-
-#[test]
-fn refused_functions_name_their_operation() {
-    let packaged = Packaged::new();
-    each(&REFUSED, |refusal| {
-        let (parameter, result, input) = refusal.entry;
-        let (module, name) = refusal.function.split_once('.').unwrap();
-        eprintln!("{}: {}", refusal.function, refusal.bone);
-        let source = format!(
-            "use std.{module} as {module}\nmain({parameter}) → {result} ← {}\n",
-            refusal.call
-        );
-        let expected = (refusal.operation, refusal.message);
-        packaged.refuses(&packaged.program(name, &source), ("", input), expected);
     });
 }
 

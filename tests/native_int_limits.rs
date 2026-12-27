@@ -463,14 +463,14 @@ const REFUSED: &[(&str, &str)] = &[
     // No source text gives it; quantiles in the library use other operations.
     ("selectRank", "bn-1rkna"),
     ("parSum", "bn-1rkna"),
-    ("intAnd", "bn-yz57o"),
-    ("std.bits.bitAnd", "bn-yz57o"),
-    ("std.bits.bitOr", "bn-yz57o"),
-    ("std.bits.bitXor", "bn-yz57o"),
-    ("std.bits.bitNot", "bn-yz57o"),
-    ("std.bits.shiftLeft", "bn-yz57o"),
-    ("std.bits.shiftRight", "bn-yz57o"),
-    ("std.bits.countOnes", "bn-yz57o"),
+    ("intAnd", "bn-2xq48"),
+    ("std.bits.bitAnd", "bn-2xq48"),
+    ("std.bits.bitOr", "bn-2xq48"),
+    ("std.bits.bitXor", "bn-2xq48"),
+    ("std.bits.bitNot", "bn-2xq48"),
+    ("std.bits.shiftLeft", "bn-2xq48"),
+    ("std.bits.shiftRight", "bn-2xq48"),
+    ("std.bits.countOnes", "bn-2xq48"),
 ];
 
 /// Public functions of the library whose stated result has an Int.

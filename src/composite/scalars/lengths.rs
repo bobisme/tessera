@@ -27,6 +27,38 @@ pub(super) enum Witness {
     Slot(usize, Place),
 }
 
+impl Kind {
+    /// The type at the end of these tuple and record fields.
+    pub(super) fn at(&self, path: &[usize]) -> Option<&Self> {
+        path.iter().try_fold(self, |kind, &at| match kind {
+            Self::Tuple(items) => items.get(at),
+            Self::Record(items) => items.get(at).map(|(_, kind)| kind),
+            _ => None,
+        })
+    }
+}
+
+impl Witness {
+    /// The type of the axis where the length first appeared: the length, or
+    /// `None` if it is unknown there. There is no axis if it was a `Seq`.
+    pub(super) fn axis(&self, plan: &Plan) -> Option<Option<usize>> {
+        let (kind, (path, axis)) = match self {
+            // Only arrays have names for their lengths.
+            Self::Named(_) => return Some(None),
+            Self::Input(argument, place) => (&plan.inputs[*argument], place),
+            Self::Slot(slot, place) => (&plan.slots[*slot], place),
+        };
+        let Kind::Dense(_, shape) = kind.at(path)? else {
+            return None;
+        };
+        shape.get(*axis).copied()
+    }
+
+    pub(super) fn fixed(&self, plan: &Plan) -> Option<usize> {
+        self.axis(plan).flatten()
+    }
+}
+
 /// The places of a slot whose length first appeared elsewhere.
 type Kept = BTreeMap<Place, Witness>;
 
@@ -216,7 +248,11 @@ impl Walk<'_> {
             ScalarOp::Field(key) | ScalarOp::MatchProject(Projection::Field(key)) => {
                 self.field(step.src, key, result)
             }
-            ScalarOp::Map { .. } if is_items(step.src) => self.from(step.src, first, result),
+            ScalarOp::Map { .. } | ScalarOp::Text(TextOp::Sort | TextOp::SortBy, _)
+                if is_items(step.src) =>
+            {
+                self.from(step.src, first, result)
+            }
             ScalarOp::Text(TextOp::Stack, _) if is_items(step.src) => {
                 self.from(step.src, first, result)
             }

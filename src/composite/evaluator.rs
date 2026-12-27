@@ -74,8 +74,9 @@ pub(super) fn maps(source: &str) -> bool {
 pub(crate) enum Refusal {
     /// The evaluator lacks a construct that the scalar evaluator has.
     Missing(ExecutionFailure),
-    /// It lacks the type of the result, so it can never run the program. If
-    /// the scalar evaluator refuses it too, that refusal is the one to show.
+    /// It lacks the type of the result, or conditions, or texts, so it can never
+    /// run the program. If the scalar evaluator refuses it too, that refusal is
+    /// the one to show.
     MissingType(ExecutionFailure),
     /// Its floats get Int arithmetic of the program wrong. Only a scalar
     /// program that compiles is better than this one.
@@ -87,6 +88,10 @@ pub(crate) enum Refusal {
 impl Refusal {
     pub(crate) fn missing(message: impl Into<ExecutionFailure>) -> Self {
         Self::Missing(message.into())
+    }
+
+    pub(crate) fn missing_type(message: impl Into<ExecutionFailure>) -> Self {
+        Self::MissingType(message.into())
     }
 
     pub(crate) fn is_missing(&self) -> bool {

@@ -55,6 +55,8 @@ pub(crate) enum Helper {
     IntFrequencies,
     Split,
     Offsets,
+    Graphemes,
+    GraphemeOffsets,
     Concat,
     /// Strings with a separator between two.
     Join,
@@ -150,7 +152,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 94] = [
+    const ALL: [Self; 96] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -187,6 +189,8 @@ impl Helper {
         Self::IntFrequencies,
         Self::Split,
         Self::Offsets,
+        Self::Graphemes,
+        Self::GraphemeOffsets,
         Self::Concat,
         Self::Join,
         Self::Replace,
@@ -425,6 +429,13 @@ impl Helper {
             ),
             Self::IntFrequencies => ("nc_rows_frequencies_i64_v1", &[SPAN], &[OWNER, FLAG], BUILD),
             Self::Split => ("nc_rows_split_v1", &[TEXT, TEXT], &[OWNER, FLAG], BUILD),
+            Self::Graphemes => ("nc_unicode_graphemes_v1", &[TEXT], &[OWNER, FLAG], BUILD),
+            Self::GraphemeOffsets => (
+                "nc_unicode_grapheme_offsets_v1",
+                &[TEXT],
+                &[(super::sequence::BUFFER, super::sequence::OWNED), FLAG],
+                BUILD,
+            ),
             Self::Offsets => (
                 "nc_utf8_offsets_v1",
                 &[TEXT],

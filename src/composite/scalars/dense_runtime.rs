@@ -45,7 +45,8 @@ pub(super) fn check_value(value: &Scalar, expected: &Kind) -> Result<(), String>
     }
 }
 
-/// Read the arrays in `value` as the sequences that `kind` has in their place.
+/// Read the arrays in `value` as the sequences that `kind` has in their place,
+/// and a sequence as a one-dimensional array if `kind` has one there.
 /// An array of plain cells shares its storage.
 pub(super) fn to_seq(value: &Scalar, kind: &Kind) -> Scalar {
     let nested = |kind: &Kind| {
@@ -69,6 +70,10 @@ pub(super) fn to_seq(value: &Scalar, kind: &Kind) -> Scalar {
                 };
                 Scalar::Seq((0..shape[0]).map(row).collect())
             }
+        },
+        (Scalar::Seq(items), Kind::Dense(..)) => Scalar::Dense {
+            shape: [items.len()].into(),
+            cells: items[..].into(),
         },
         (Scalar::Seq(items), Kind::Seq(el)) if nested(el) => {
             Scalar::Seq(items.iter().map(|item| to_seq(item, el)).collect())

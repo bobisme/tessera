@@ -151,13 +151,25 @@ impl ArrayCall {
         failure
     }
 
-    pub(crate) fn kind<'a>(&self, args: impl Iterator<Item = &'a Kind>) -> Result<Kind, String> {
-        let element = match &self.plan.inputs[0] {
+    /// The type of the numbers in every argument.
+    fn element(&self) -> Kind {
+        match &self.plan.inputs[0] {
             Input { single: true, .. } => Kind::F32,
             Input { real: true, .. } => Kind::Real,
             Input { sized: true, .. } => Kind::I64,
             _ => Kind::Int(None),
-        };
+        }
+    }
+
+    /// The type of a one-dimensional argument, of any length.
+    pub(crate) fn vector(&self, argument: usize) -> Option<String> {
+        let input = self.plan.inputs.get(argument)?;
+        let any = || Kind::Dense(self.element().into(), [None].into()).to_string();
+        (input.shape.len() == 1).then(any)
+    }
+
+    pub(crate) fn kind<'a>(&self, args: impl Iterator<Item = &'a Kind>) -> Result<Kind, String> {
+        let element = self.element();
         let mut dims = Bindings::new();
         for (i, (input, actual)) in self.plan.inputs.iter().zip(args).enumerate() {
             let Kind::Dense(cell, shape) = actual else {

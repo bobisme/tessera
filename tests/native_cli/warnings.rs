@@ -217,6 +217,16 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("seed", seed, "native-effects", seeds),
     ];
     bytes::older_package(root, backend, tools, "system-seed-v1", &programs);
+    let paths = "does not advertise std.path.join and display";
+    let join = "use std.path (fromText, join)\nmain(a) : String → Bool ← isOk(join(fromText(a), fromText(a)))\n";
+    let display =
+        "use std.path (fromText, display)\nmain(a) : String → String ← display(fromText(a))\n";
+    let programs = [
+        ("holds", HELD, "native-effects", ""),
+        ("join", join, "native-effects", paths),
+        ("display", display, "native-effects", paths),
+    ];
+    bytes::older_package(root, backend, tools, "path-text-v1", &programs);
     for (feature, program, missing) in [
         (
             "launcher-signals-v1",

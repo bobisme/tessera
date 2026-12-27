@@ -65,12 +65,16 @@ pub const FIND_FEATURE: &str = crate::native_ssa::launcher::flat::FIND_FEATURE;
 pub const SHA256_FEATURE: &str = crate::native_ssa::launcher::flat::SHA256_FEATURE;
 /// The F64 functions of `std.math`.
 pub const F64_MATH_FEATURE: &str = crate::native_ssa::launcher::flat::F64_MATH_FEATURE;
+pub const UNICODE_FEATURE: &str = crate::native_ssa::launcher::flat::UNICODE_FEATURE;
 /// `std.regex`.
 pub const REGEX_FEATURE: &str = crate::native_ssa::launcher::flat::REGEX_FEATURE;
 /// Functions that call themselves, on a stack of their own.
 pub const RECURSION_FEATURE: &str = crate::native_ssa::launcher::flat::RECURSION_FEATURE;
 pub const TIMESTAMP_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TIMESTAMP_TEXT_FEATURE;
 pub const RANDOM_FEATURE: &str = crate::native_ssa::launcher::flat::RANDOM_FEATURE;
+/// The helpers that make, split, save and restore random keys.
+pub const RANDOM_OPERATIONS_FEATURE: &str =
+    crate::native_ssa::launcher::flat::RANDOM_OPERATIONS_FEATURE;
 pub const SHOW_FEATURE: &str = crate::native_ssa::launcher::flat::SHOW_FEATURE;
 pub const SORTED_FEATURE: &str = crate::native_ssa::launcher::flat::SORTED_FEATURE;
 pub const MATCH_FEATURE: &str = crate::native_ssa::launcher::flat::MATCH_FEATURE;
@@ -129,6 +133,8 @@ pub const WRITES_FEATURE: &str = crate::native_ssa::launcher::provider_wire::WRI
 pub const RENAME_FEATURE: &str = crate::native_ssa::launcher::provider_wire::RENAME_FEATURE;
 /// `std.random.systemSeed`, and `seedKey` of its result.
 pub const SEED_FEATURE: &str = crate::native_ssa::launcher::provider_wire::SEED_FEATURE;
+/// `std.path.join` and `display`.
+pub const PATH_FEATURE: &str = crate::native_ssa::launcher::provider_wire::PATH_FEATURE;
 /// What the runtime of this source tree can do, in a package or contained.
 pub const RUNTIME_FEATURES: &[&str] = &[
     "base",
@@ -158,10 +164,12 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     FIND_FEATURE,
     SHA256_FEATURE,
     F64_MATH_FEATURE,
+    UNICODE_FEATURE,
     REGEX_FEATURE,
     RECURSION_FEATURE,
     TIMESTAMP_TEXT_FEATURE,
     RANDOM_FEATURE,
+    RANDOM_OPERATIONS_FEATURE,
     SHOW_FEATURE,
     SORTED_FEATURE,
     MATCH_FEATURE,
@@ -196,6 +204,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     WRITES_FEATURE,
     RENAME_FEATURE,
     SEED_FEATURE,
+    PATH_FEATURE,
 ];
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
@@ -505,6 +514,11 @@ fn build_entry(
                 "the F64 functions of std.math",
             ),
             (
+                crate::native_ssa::text::uses_unicode(module),
+                UNICODE_FEATURE,
+                "upper case, letters, normal forms or graphemes",
+            ),
+            (
                 crate::native_ssa::rows::uses_regex(module),
                 REGEX_FEATURE,
                 "regular expressions",
@@ -523,6 +537,11 @@ fn build_entry(
                 launcher.uses_keys() || crate::native_ssa::bytes::uses_random(module),
                 RANDOM_FEATURE,
                 "random keys",
+            ),
+            (
+                crate::native_ssa::bytes::uses_random_operations(module),
+                RANDOM_OPERATIONS_FEATURE,
+                "making, splitting and saving random keys",
             ),
             (
                 crate::native_ssa::rows::uses_show(module),
@@ -669,6 +688,11 @@ fn build_entry(
                 launcher.host_effects().contains(&"random.system"),
                 SEED_FEATURE,
                 "std.random.systemSeed",
+            ),
+            (
+                crate::composite::scalars::uses_paths(module),
+                PATH_FEATURE,
+                "std.path.join and display",
             ),
         ] {
             if used && !requirement.identity.features.contains(feature) {

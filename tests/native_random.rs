@@ -354,3 +354,193 @@ main(root, labels, n) : Key × Seq String × Int → (Key, Seq Key, Key, Int) �
     let runs = packaged.compare(&packaged.program("outlive", &source), &cases);
     assert_eq!(succeeded(&runs), inputs.len(), "{runs:?}");
 }
+
+const MAKE: &str = "use std.random (Key, derive, key, restoreKey, saveKey, split, uniformF64At, uniformInt, uniformIntAt)\n";
+
+fn messages(runs: &[Output]) -> Vec<String> {
+    let message = |run| packaged::diagnostic(run)["message"].take();
+    let text = |run| message(run).as_str().unwrap().to_owned();
+    runs.iter().map(text).collect()
+}
+
+/// A program makes its own keys. Of several faults, the first in `run` is the
+/// one that it reports.
+#[test]
+fn programs_make_keys_and_draw_from_them() {
+    let packaged = Packaged::new();
+    let source = format!(
+        "{MAKE}main(seed, label, at) : Int × String × Int → (Key, F64, F64, Int, String, Bool, Seq Key) ←
+  root ← key(seed)
+  child ← derive(derive(root, label), at)
+  saved ← saveKey(child)
+  (root, uniformF64At(root, at), uniformF64At(child, 0), uniformInt(child, -5, 5), saved, restoreKey(saved) = child, split(child, 2))
+"
+    );
+    let max = i64::MAX;
+    let good = [
+        r#"[0,"",0]"#.to_owned(),
+        format!(r#"[{max},"a\u0000\u001f\u007f\"\\/é🙂\u2028",{max}]"#),
+        r#"[42,"batch",1]"#.to_owned(),
+        format!(r#"[1,"{}",7]"#, "\\u0001".repeat(300)),
+    ];
+    let bad = [
+        r#"[-1,"",0]"#.to_owned(),
+        format!(r#"[{},"",-1]"#, i64::MIN),
+        r#"[0,"",-1]"#.to_owned(),
+    ];
+    let cases: Vec<_> = (good.iter().chain(&bad))
+        .map(|input| ("", input.as_str()))
+        .collect();
+    let runs = packaged.compare(&packaged.program("make", &source), &cases);
+    assert_eq!(succeeded(&runs), good.len(), "{runs:?}");
+    let seed = "random seed must be nonnegative";
+    let index = "random index must be nonnegative";
+    let failures = messages(&runs[good.len()..]);
+    for (message, why) in failures.iter().zip([seed, seed, index]) {
+        assert!(message.ends_with(why), "{message}");
+    }
+}
+
+/// The children of a key, and the limit of their number, which comes before
+/// any allocation.
+#[test]
+fn split_counts_and_their_limit_match() {
+    let packaged = Packaged::new();
+    let source = format!(
+        "{MAKE}main(root, count) : Key × Int → (Int, Int, Seq Key, Seq Bool) ←
+  children ← split(root, count)
+  shown ← if count > 3 then [children[0], children[count - 1]] else children
+  (length(children), sum(map(child ↦ uniformInt(child, 0, 1000), children)), shown, map(child ↦ child = derive(root, 2), shown))
+"
+    );
+    let roots = [key("7", "[]"), key("7", r#"[{"text":"é"},{"int":-1}]"#)];
+    let limit = 1_000_000;
+    let mut inputs = Vec::new();
+    for count in [0, 1, 3, 4, limit, limit + 1, -1, i64::MAX, i64::MIN] {
+        let root = &roots[usize::from(count < limit)];
+        inputs.push(format!("[{root},{count}]"));
+    }
+    let cases: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
+    let mut program = packaged.program("split", &source);
+    program.stock = false;
+    let runs = packaged.compare(&program, &cases);
+    assert_eq!(succeeded(&runs), 5, "{runs:?}");
+    for message in messages(&runs[5..]) {
+        assert!(
+            message.ends_with("split count must be in 0..=1000000"),
+            "{message}"
+        );
+    }
+}
+
+/// `restoreKey` reads a text itself, so it refuses what the reader of an input
+/// takes: a repeated field.
+#[test]
+fn restored_texts_are_the_same_keys() {
+    let packaged = Packaged::new();
+    let source = format!(
+        "{MAKE}main(saved) : String → (Key, String, Int) ←
+  restored ← restoreKey(saved)
+  (restored, saveKey(restored), uniformIntAt(restored, 0, 1000000, 3))
+"
+    );
+    let taken = [
+        key("0", "[]"),
+        key("18446744073709551615", r#"[{"int":-9223372036854775808}]"#),
+        key("1", r#"[{"text":"\ud83d\ude42\u0000é"},{"text":""}]"#),
+        // Colons that belong to no field.
+        key("1", r#"[{"text":"a:\":\\"},{"text":":"}]"#),
+        format!(" {} \n", key("1", "[]")),
+        format!(r#"[{NAME},7,[{{"int":1}}]]"#),
+        format!(r#"{{"path":[],"seed":7,"generator":{{{NAME}:null}}}}"#),
+    ];
+    let refused = [
+        String::new(),
+        "null".into(),
+        "{}".into(),
+        "\u{feff}[]".into(),
+        format!("{}x", key("1", "[]")),
+        key("1", "[]").replace("-10/1", "-10/2"),
+        key("-1", "[]"),
+        key("-0", "[]"),
+        key("7.0", "[]"),
+        key("18446744073709551616", "[]"),
+        key("1", r#"[{"int":1,"text":"a"}]"#),
+        key("1", r#"[{"text":"\ud83d"}]"#),
+        key("1", "[1]"),
+        format!(r#"{{"generator":{NAME},"seed":7,"path":[],"x":1}}"#),
+        format!(r#"{{"generator":{NAME},"seed":7,"seed":7,"path":[]}}"#),
+        key("1", r#"[{"int":2,"int":2}]"#),
+        format!(r#"{{"generator":{{{NAME}:null,{NAME}:null}},"seed":7,"path":[]}}"#),
+        "[".repeat(200),
+    ];
+    let inputs: Vec<_> = (taken.iter().chain(&refused))
+        .map(|text| format!("[{}]", Value::from(text.as_str())))
+        .collect();
+    let cases: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
+    let mut program = packaged.program("restore", &source);
+    program.stock = false;
+    let runs = packaged.compare(&program, &cases);
+    assert_eq!(succeeded(&runs), taken.len(), "{runs:?}");
+    for message in messages(&runs[taken.len()..]) {
+        let why = "invalid or unsupported versioned random key JSON";
+        assert!(message.ends_with(why), "{message}");
+    }
+}
+
+/// Made keys in loops, in functions that call themselves, on both sides of a
+/// condition, and in collections that outlive what they were made of.
+#[test]
+fn made_keys_live_in_loops_and_collections() {
+    let packaged = Packaged::new();
+    let source = format!(
+        "{MAKE}use std.collections as collections
+use std.seq (append, range)
+type Held ← Kept(Key) | Saved(String) | Many(Seq Key)
+hold(k, n) : Key × Int → Held ←
+  if n = 0 then Kept(k) else if n = 1 then Saved(saveKey(k)) else Many(split(k, n))
+walk(root: Key, ns: Seq Int) → Seq Key ← match ns
+  [] → [root]
+  [n, ..rest] → append(walk(split(root, n + 1)[n], rest), [root])
+main(seed, n) : Int × Int → (Seq Held, Seq Key, Map String Key, Seq (Seq Key), Option Key) ←
+  roots ← map(key, range(0, n))
+  path ← walk(key(seed), range(0, n))
+  folded ← fold((k, i) ↦ if uniformInt(k, 0, 2) = 0 then key(i) else split(k, i + 1)[i], key(seed), range(0, n))
+  named ← collections.mapFromEntries(map(k ↦ (saveKey(k), k), append(roots, append(split(folded, n), [key(0), key(0)]))))
+  chosen ← if n > 2 then Some(restoreKey(saveKey(folded))) else None()
+  (map(k ↦ hold(k, uniformInt(k, 0, 4)), roots), path, named, map(k ↦ split(k, 2), path), chosen)
+"
+    );
+    let inputs = ["[7,0]", "[7,1]", "[0,3]", "[123456789,30]", "[-1,2]"];
+    let cases: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
+    let mut program = packaged.program("collect", &source);
+    // Stock Rust has no functions that call themselves.
+    program.stock = false;
+    let runs = packaged.compare(&program, &cases);
+    assert_eq!(succeeded(&runs), inputs.len() - 1, "{runs:?}");
+}
+
+#[test]
+fn tasks_make_and_draw_keys() {
+    let packaged = Packaged::new();
+    let source = format!(
+        "{MAKE}use std.task as task
+draw(root, n, unit) : Key × Int × Unit → (Seq Int, Key) ←
+  children ← split(root, n)
+  (map(child ↦ uniformInt(child, 0, 1000), children), derive(root, \"done\"))
+work(seed, n, unit) ←
+  root ← key(seed)
+  a ← task.spawn(draw(derive(root, \"a\"), n), [])
+  b ← task.spawn(draw(derive(root, \"b\"), n + 1), [])
+  _ ← task.yield()
+  (task.join(b), task.join(a), root)
+main(seed, n) : Int × Int → (Option (Seq Int, Key), Option (Seq Int, Key), Key) ← task.scope(work(seed, n))
+"
+    );
+    let inputs = ["[7,0]", "[7,20]", "[7,-1]", "[7,1000000]", "[-7,2]"];
+    let cases: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
+    let mut program = packaged.program("tasks", &source);
+    program.stock = false;
+    let runs = packaged.compare(&program, &cases);
+    assert_eq!(succeeded(&runs), 2, "{runs:?}");
+}

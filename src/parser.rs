@@ -260,6 +260,8 @@ struct Parser<'a> {
     /// Set with an error about a construct that only the scalar evaluator has.
     /// The first error ends a parse, so this describes the one returned.
     lacks_construct: std::cell::Cell<bool>,
+    /// The same for a construct that no program for the others can have.
+    lacks_conditions: std::cell::Cell<bool>,
     scalars: Option<usize>,
     scalar_result: Option<&'a str>,
     scalar_ops: Vec<ScalarOp>,
@@ -716,6 +718,7 @@ fn tokens(
         array_expansions: vec![],
         array_failure: None,
         lacks_construct: Default::default(),
+        lacks_conditions: Default::default(),
         scalars,
         scalar_result: None,
         scalar_ops: vec![],
@@ -1619,6 +1622,17 @@ impl<'a> Parser<'a> {
         self.push_at(value, Op::ToF64, site).map(Some)
     }
 
+    /// Whether a `map` gives this value, which is then a `Seq`.
+    fn is_map(&self, slot: usize) -> bool {
+        let node = slot.checked_sub(1).and_then(|at| self.graph.nodes.get(at));
+        node.is_some_and(|node| match node.op {
+            Op::Stage(Stage::Array(op)) => {
+                matches!(self.scalar_ops.get(op), Some(ScalarOp::Map { .. }))
+            }
+            _ => false,
+        })
+    }
+
     /// Mark an error about a construct that only the scalar evaluator has.
     fn missing(&self, message: String) -> String {
         self.lacks_construct.set(self.scalars.is_none());
@@ -1635,7 +1649,9 @@ impl<'a> Parser<'a> {
     }
 
     fn refusal(&self, message: String) -> Refusal {
-        if self.lacks_construct.get() {
+        if self.lacks_conditions.get() {
+            Refusal::missing_type(message)
+        } else if self.lacks_construct.get() {
             Refusal::missing(message)
         } else {
             message.into()
@@ -2742,6 +2758,7 @@ impl<'a> Parser<'a> {
 
     fn if_atom(&mut self, start: usize, line: usize) -> Result<Operand, String> {
         if self.scalars.is_none() {
+            self.lacks_conditions.set(true);
             return Err(self.missing(format!(
                 "line {line}: if needs a scalar entry signature and a scalar Bool condition"
             )));
@@ -3793,7 +3810,19 @@ impl<'a> Parser<'a> {
         if let Some(call) = self.linked_types.and_then(|linked| linked.arrays.get(name)) {
             let operands = args
                 .into_iter()
-                .map(|(arg, span)| self.scalar_value(arg, &span)?.slot(span.line))
+                .enumerate()
+                .map(|(at, (arg, span))| {
+                    let slot = self.scalar_value(arg, &span)?.slot(span.line)?;
+                    // The helper checks shapes only when it runs, and takes no Seq.
+                    // The type of its parameter says that this one is an array.
+                    let read = call.vector(at).filter(|_| self.is_map(slot));
+                    let Some(ty) = read else {
+                        return Ok(slot);
+                    };
+                    let ascribed = ScalarOp::Ascribe(ty, None);
+                    self.scalar(Operand::Slot(slot), ascribed, span.clone())?
+                        .slot(span.line)
+                })
                 .collect::<Result<_, String>>()?;
             return self.scalar(
                 Operand::Slot(0),

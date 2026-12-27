@@ -69,6 +69,8 @@ pub(crate) const WRITES_FEATURE: &str = "host-writes-v1";
 pub(crate) const RENAME_FEATURE: &str = "host-rename-v1";
 /// `std.random.systemSeed`, and `seedKey` of its result.
 pub(crate) const SEED_FEATURE: &str = "system-seed-v1";
+/// `std.path.join` and `display`.
+pub(crate) const PATH_FEATURE: &str = "path-text-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -91,6 +93,7 @@ pub(crate) enum IoError {
     InvalidName,
     Protocol,
     TimedOut,
+    RootedChild,
 }
 
 impl fmt::Display for IoError {
@@ -196,6 +199,8 @@ pub(crate) enum Op {
     Rename,
     TryRename,
     SystemSeed,
+    PathJoin,
+    PathDisplay,
     Bracket = 64,
     /// How the body of a bracket ended, for its release, or the item that the
     /// next function of a serve loop returned, for its work.
@@ -430,6 +435,8 @@ impl Op {
             Rename,
             TryRename,
             SystemSeed,
+            PathJoin,
+            PathDisplay,
             Bracket,
             Outcome,
             Serve,
@@ -460,6 +467,8 @@ impl Op {
                 | Self::Rename
                 | Self::TryRename
                 | Self::SystemSeed
+                | Self::PathJoin
+                | Self::PathDisplay
                 | Self::Decode
                 | Self::PathFromText
                 | Self::ReplaceFileAtomic
@@ -666,6 +675,7 @@ impl Op {
             | Self::Rename
             | Self::TryRename
             | Self::SystemSeed
+            | Self::PathJoin
             | Self::Decode
             | Self::WallNow
             | Self::MonotonicNow

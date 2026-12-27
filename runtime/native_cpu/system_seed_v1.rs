@@ -13,7 +13,7 @@ unsafe fn seed(
 ) -> Result<Success, IoError> {
     host.granted(program.allowed, wire::RANDOM)?;
     let seed = getrandom::u64().map_err(|_| IoError::Unavailable)?;
-    let owner = bytes_v1::take(keys::seeded(seed)).ok_or(IoError::Unavailable)?;
+    let owner = bytes_v1::own(&keys::seeded(seed)).ok_or(IoError::Unavailable)?;
     Ok(Success::Value(owner))
 }
 

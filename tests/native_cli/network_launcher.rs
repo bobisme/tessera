@@ -5,12 +5,27 @@
 mod support;
 
 fn again(filters: &[&str]) {
-    support::again(filters, super::distribution::TEST_LAUNCHER);
+    let variable = super::distribution::TEST_LAUNCHER;
+    support::again(filters, variable, "native-network-v1");
 }
 
 #[test]
 fn tasks() {
     again(&["cranelift::task_"]);
+}
+
+/// The launcher of programs with regular expressions has more code still. What a
+/// task needs of its stack depends on that.
+#[test]
+fn reserve_with_regular_expressions() {
+    let variable = super::distribution::TEST_LAUNCHER;
+    let filters = [
+        "cranelift::task_reserve",
+        "cranelift::task_file_reserve",
+        "cranelift::task_release_reserve",
+        "cranelift::task_exhausted_output",
+    ];
+    support::again(&filters, variable, "native-regex-v1");
 }
 
 #[test]

@@ -367,14 +367,14 @@ fn a_baseline_of_another_backend_is_named() {
 fn a_refused_bench_stops_the_run_and_says_what_else_to_do() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    // No backend has `normalize` yet (bn-72zt2), so Rust is no way out there.
-    let curve = "bench \"curve\"\n  text ← \"é\"\n  normalize(text, NFC())\n";
+    // No backend has `bitAnd` yet (bn-2xq48), so Rust is no way out there.
+    let curve = "bench \"curve\"\n  bits ← 12\n  bitAnd(bits, 10)\n";
     // Only Rust calls a helper that uses `reshape` (bn-1xv0o).
     let matrix = "turned(a: Matrix Int m n) → Matrix Int n m ← a → reshape [n, m]\n\nbench \"matrix\"\n  m ← scaled([[1, 2], [3, 4]])\n  turned(m)\n";
     for (bench_source, refusal) in [
         (
             curve,
-            "x.tes:12: src/x::bench \"curve\": native builds do not support the operation 'unicodeNormalize'. To leave it out, choose others with --only TITLE\n",
+            "x.tes:12: src/x::bench \"curve\": native builds do not support the operation 'intAnd'. To leave it out, choose others with --only TITLE\n",
         ),
         (
             matrix,
@@ -382,7 +382,7 @@ fn a_refused_bench_stops_the_run_and_says_what_else_to_do() {
         ),
     ] {
         let source = format!(
-            "use std.text (normalize, NFC)\n{PLAIN}\nscaled(a: Matrix Int m n) → Matrix Int m n ← a + a\n\n{bench_source}"
+            "use std.bits (bitAnd)\n{PLAIN}\nscaled(a: Matrix Int m n) → Matrix Int m n ← a + a\n\n{bench_source}"
         );
         fs::write(dir.join("x.tes"), source).unwrap();
         let (ok, text) = bench(dir, &["--save", "none"]);

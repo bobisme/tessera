@@ -210,6 +210,24 @@ impl<'a> Lowering<'a> {
                 guard_pair(builder, block, failed, failure, text, metadata)?;
                 Ok(vec![found[0]])
             }
+            Operation::Children {
+                callee,
+                count,
+                item,
+                failures,
+            } => {
+                let [descriptor, entry] = self.schema(builder, *block, item, metadata)?;
+                let call = Op::Call(callee, vec![source, self.value(count), descriptor, entry]);
+                let made = builder.emit(*block, call, metadata.clone())?;
+                for (code, site) in (1..).zip(failures) {
+                    let code = int(builder, *block, code, metadata)?;
+                    let failed = Op::Compare(Compare::Eq, made[1], code);
+                    let failed = one(builder, *block, failed, metadata)?;
+                    guard(builder, block, failed, site, metadata)?;
+                }
+                self.collection_owners.push((Type::ROWS, made[0]));
+                Ok(vec![made[0]])
+            }
             Operation::Join {
                 callee,
                 separator,

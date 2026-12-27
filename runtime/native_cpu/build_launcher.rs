@@ -23,7 +23,8 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,--gc-sections,-u,main,-u,tessera_no_backtrace_v1",
     "-Wl,-u,tessera_launcher_form_scalar_v1,-u,tessera_launcher_form_arrays_v1,-u,tessera_launcher_form_flat_v1",
     "-Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1,-u,nc_utf8_extend_v1",
-    "-Wl,-u,nc_unicode_lower_v1",
+    "-Wl,-u,nc_unicode_lower_v1,-u,nc_unicode_upper_v1,-u,nc_unicode_is_letter_v1,-u,nc_unicode_is_upper_v1,-u,nc_unicode_is_lower_v1,-u,nc_unicode_is_space_v1,-u,nc_unicode_normalize_v1",
+    "-Wl,-u,nc_unicode_grapheme_offsets_v1,-u,nc_unicode_graphemes_v1",
     "-Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1",
     "-Wl,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1,-u,nc_table_i64_pair_v1",
     "-Wl,-u,nc_utf8_compare_v1,-u,nc_rows_alloc_v1,-u,nc_rows_copy_v1,-u,nc_rows_release_v1,-u,nc_rows_text_v1,-u,nc_rows_word_v1",
@@ -54,6 +55,8 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_random_derive_int_v1",
     "-Wl,-u,nc_random_derive_text_v1",
     "-Wl,-u,nc_random_int_v1",
+    "-Wl,-u,nc_random_key_v1,-u,nc_random_split_v1,-u,nc_random_unit_v1",
+    "-Wl,-u,nc_random_save_v1,-u,nc_random_restore_v1",
     "-Wl,-u,nc_rows_show_v1",
     "-Wl,-u,nc_rows_json_v1",
     "-Wl,-u,nc_schema_read_v1,-u,nc_schema_print_v1",
@@ -70,6 +73,7 @@ pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_env_get_v1",
     "-Wl,-u,nc_fs_write_text_v1,-u,nc_fs_rename_v1",
     "-Wl,-u,nc_random_system_v1,-u,nc_random_refused_v1",
+    "-Wl,-u,nc_path_join_v1,-u,nc_path_display_v1",
 ];
 pub(crate) const NETWORK_ROOTS: &[&str] = &[
     "-Wl,-u,nc_net_read_v1,-u,nc_net_write_v1,-u,nc_http_receive_v1,-u,nc_http_respond_v1,-u,nc_net_resolve_v1,-u,nc_http_get_v1",

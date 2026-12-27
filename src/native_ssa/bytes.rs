@@ -63,10 +63,24 @@ pub(crate) enum Helper {
     DeriveText,
     /// An Int that a random key draws, and why there is none.
     RandomInt,
+    /// The owner of the key of a seed or of a saved key, and why there is none.
+    RandomKey,
+    RestoreKey,
+    /// The owner of the JSON of a key.
+    SaveKey,
+    /// The rows of the first children of a key, and why there are none.
+    SplitKey,
+    /// An F64 that a random key draws, and whether the index was negative.
+    RandomUnit,
+    /// Whether a character has a Unicode property.
+    IsLetter,
+    IsUpper,
+    IsLower,
+    IsSpace,
 }
 
 impl Helper {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 29] = [
         Self::Copy,
         Self::Release,
         Self::Same,
@@ -87,6 +101,15 @@ impl Helper {
         Self::DeriveInt,
         Self::DeriveText,
         Self::RandomInt,
+        Self::RandomKey,
+        Self::RestoreKey,
+        Self::SaveKey,
+        Self::SplitKey,
+        Self::RandomUnit,
+        Self::IsLetter,
+        Self::IsUpper,
+        Self::IsLower,
+        Self::IsSpace,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -219,6 +242,41 @@ impl Helper {
                 &[WORD, WORD],
                 &[Effect::ReadMemory],
             ),
+            Self::RandomKey => (
+                "nc_random_key_v1",
+                &[INT],
+                &[(Type::BYTES, OWNED), WORD],
+                &[Effect::Host],
+            ),
+            Self::RestoreKey => (
+                "nc_random_restore_v1",
+                &[TEXT],
+                &[(Type::BYTES, OWNED), WORD],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::SaveKey => (
+                "nc_random_save_v1",
+                &[LOAN],
+                &[MADE, FLAG],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            // The count, and the schema of the rows.
+            Self::SplitKey => (
+                "nc_random_split_v1",
+                &[LOAN, INT, TEXT, INT],
+                &[(Type::ROWS, super::rows::OWNED), WORD],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::RandomUnit => (
+                "nc_random_unit_v1",
+                &[LOAN, INT],
+                &[(Type::F64, ResultMode::Scalar), WORD],
+                &[Effect::ReadMemory],
+            ),
+            Self::IsLetter => ("nc_unicode_is_letter_v1", &[INT], &[FLAG], &[]),
+            Self::IsUpper => ("nc_unicode_is_upper_v1", &[INT], &[FLAG], &[]),
+            Self::IsLower => ("nc_unicode_is_lower_v1", &[INT], &[FLAG], &[]),
+            Self::IsSpace => ("nc_unicode_is_space_v1", &[INT], &[FLAG], &[]),
         };
         let signature = Signature {
             params: params.iter().map(|p| p.0).collect(),
@@ -279,6 +337,13 @@ pub(crate) fn uses_timestamp_text(module: Verified<'_>) -> bool {
 pub(crate) fn uses_random(module: Verified<'_>) -> bool {
     use Helper::*;
     uses(module, &[DeriveInt, DeriveText, RandomInt])
+}
+
+/// Whether a program calls a helper on random keys that came after the first.
+pub(crate) fn uses_random_operations(module: Verified<'_>) -> bool {
+    use Helper::*;
+    let later = [RandomKey, RestoreKey, SaveKey, SplitKey, RandomUnit];
+    uses(module, &later)
 }
 
 fn uses(module: Verified<'_>, helpers: &[Helper]) -> bool {

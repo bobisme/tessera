@@ -26,7 +26,7 @@ noted(s: String) → String ← match io.printError("note")
   Err(_) → "no note"
 counts(words: Seq String, k: Int) → Map String Int ← mapFromEntries([("n", length(words)), ("k", quotient(10, k))])
 mean(a: Vec F64 n) → F64 ← sum(a)
-twice(a: Vec Int n) → Vec Int n ← map(x ↦ x × 2, a)
+turned(a: Vec Int n) → Vec Int n ← a → scanSum
 half(n: Int) → ⟨half: Int ∥ rest: (Int, Bool)⟩ ← ⟨half: quotient(n, 2) ∥ rest: (n, n > 2)⟩
 shape(n: Int) → Shape ← Line(n)
 three() → Int ← 3
@@ -297,7 +297,7 @@ fn examples_refuse_what_they_cannot_run() {
     for (only, list, why) in [
         ("shape", one, "an example cannot give a Shape@"),
         ("loose", one, "needs the types"),
-        ("twice", one, "only the evaluator for arrays runs it"),
+        ("turned", one, "only the evaluator for arrays runs it"),
         ("noted", one, "stderr"),
         ("nothing", one, "no local definition 'nothing'"),
         ("echo", "[]", "the list has no examples"),

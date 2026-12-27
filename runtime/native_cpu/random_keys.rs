@@ -11,12 +11,18 @@ const TEXT: u8 = 1;
 
 /// Read what `run` reads with serde, which also takes the fields as an array
 /// and the generator as `{"philox4x32-10/1": null}`. A test compares the two.
+///
+/// It is inlined for its place in the launcher, which every program with
+/// collections has. As a function it would add 600 bytes to each of them.
+#[inline(always)]
 pub fn read(value: &Value) -> Option<Vec<u8>> {
     let [generator, seed, path] = match value {
-        Value::Object(fields) if fields.len() == 3 => {
-            ["generator", "seed", "path"].map(|name| fields.get(name))
-        }
-        Value::Array(items) if items.len() == 3 => [0, 1, 2].map(|at| items.get(at)),
+        Value::Object(fields) if fields.len() == 3 => [
+            fields.get("generator"),
+            fields.get("seed"),
+            fields.get("path"),
+        ],
+        Value::Array(items) if items.len() == 3 => [items.first(), items.get(1), items.get(2)],
         _ => return None,
     };
     match generator? {
@@ -36,9 +42,16 @@ pub fn read(value: &Value) -> Option<Vec<u8>> {
     Some(key)
 }
 
+/// The bytes of a label, without those of its text.
+pub const LABEL: usize = 9;
+
+pub fn int(label: i64) -> [u8; LABEL] {
+    let [a, b, c, d, e, f, g, h] = label.to_le_bytes();
+    [INT, a, b, c, d, e, f, g, h]
+}
+
 pub fn push_int(key: &mut Vec<u8>, label: i64) {
-    key.push(INT);
-    key.extend(label.to_le_bytes());
+    key.extend(int(label));
 }
 
 pub fn push_text(key: &mut Vec<u8>, label: &[u8]) {
@@ -98,9 +111,8 @@ pub fn print(key: &[u8]) -> Option<String> {
 }
 
 /// The key with this seed and no labels.
-#[allow(dead_code)] // Only an effect makes one.
-pub fn seeded(seed: u64) -> Vec<u8> {
-    let mut key = vec![PHILOX.0];
-    key.extend(seed.to_le_bytes());
-    key
+#[allow(dead_code)] // A test compiles this file alone.
+pub fn seeded(seed: u64) -> [u8; 9] {
+    let [a, b, c, d, e, f, g, h] = seed.to_le_bytes();
+    [PHILOX.0, a, b, c, d, e, f, g, h]
 }

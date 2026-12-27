@@ -105,7 +105,7 @@ retained aliases directly. No CUDA dependency is required.
 | CPU scalar and ranked array | Scalar or array runtime as needed, with conditional text input, scalar-to-array bridge and reverse-mode support | Same Linux ELF inventory |
 | CPU grouped training | Native forward and reverse code, grouped shape admission, AdamW, and JSON launcher | Same Linux ELF inventory, plus `cpu-grouped-v1` and `json_stdio`; checkpoints are stored by the caller |
 | CPU Shakespeare corpus and batches | Bounded directory read, statically linked SHA-256 and seeded Philox integer draws, scalar text and batch assembly | x86-64 GNU/Linux ELF with an explicitly read-granted corpus directory |
-| CPU pure scalar application | Native branches, guarded matches, ordered loops, lexical callbacks and scalar `Result` contracts; conditional JSON input, ordered maps/sets, Unicode lowercase, `std.json` primitives and scoped row operations | Same Linux ELF inventory |
+| CPU pure scalar application | Native branches, guarded matches, ordered loops, lexical callbacks and scalar `Result` contracts; conditional JSON input, ordered maps/sets, the Unicode functions of `std.text`, `std.json` primitives and scoped row operations | Same Linux ELF inventory |
 | CPU whole-file word count | Bounded directory text read, pinned Unicode lowercase, word splitting, sorted JSON report, ordered arguments and stdout | x86-64 GNU/Linux ELF with an explicitly read-granted directory |
 | CPU streaming word count | File-backed byte stream, bounded word counter with the same Unicode lowercase mapping and JSON report, ordered arguments and stdout | x86-64 GNU/Linux ELF with an explicitly read-granted directory |
 | CPU heterogeneous report | Bounded file cursor, typed validation and migration, batched table join and segmented reduction | x86-64 GNU/Linux ELF with exact read grants for the registry and event stream |
@@ -436,8 +436,8 @@ and builder snapshots.
 These fixtures exercise
 [`std.text`](../../GUIDE.md#search-edit-and-build-unicode-text-with-stdtext).
 Trim, scalar byte offsets, checked byte slicing and literal splitting compile
-for standalone CPU. The combined fixtures also use interpreter-only
-grapheme segmentation, normalization, byte search or chunk storage.
+for standalone CPU, as do grapheme segmentation and normalization with the native
+backends. The combined fixtures also use byte search or chunk storage.
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|

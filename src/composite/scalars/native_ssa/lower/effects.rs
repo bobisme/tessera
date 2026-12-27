@@ -212,6 +212,27 @@ impl Lowering<'_> {
                 self.collection_owners.push((Type::TEXT, name));
                 Ok(vec![name])
             }
+            Action::Paths {
+                function,
+                child,
+                modeled,
+                failure,
+            } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let mut args = vec![context, site, self.value(source)];
+                args.extend(child.map(|child| self.value(child)));
+                let [status, error, text] = builder
+                    .emit(*block, Op::Call(function, args), metadata.clone())?
+                    .try_into()
+                    .expect("owned effect transport signature");
+                aborted(builder, block, status, failure, metadata)?;
+                self.collection_owners.push((Type::TEXT, text));
+                Ok(if modeled {
+                    vec![status, text, error]
+                } else {
+                    vec![text]
+                })
+            }
             Action::Decode { function, failure } => {
                 let site = integer(builder, *block, index, metadata)?;
                 let text = self.value(source);

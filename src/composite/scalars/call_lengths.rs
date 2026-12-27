@@ -61,7 +61,14 @@ pub(super) fn check(
                         "'{name}' is inside {head}, where nothing compares lengths; write '_' instead"
                     ));
                 }
-                (None, None) => Length::Of(table.at(step.src, &named.place)),
+                (None, None) => {
+                    let length = table.at(step.src, &named.place);
+                    // The place where the length first appeared can say it.
+                    match length.fixed(plan) {
+                        Some(n) => Length::Fixed(n),
+                        None => Length::Of(length),
+                    }
+                }
             };
             if let Length::Of(Witness::Slot(slot, _)) = &length
                 && changes(&loops, *index, starts[boundary.call()], *slot)

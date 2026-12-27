@@ -81,6 +81,13 @@ pub(super) enum Action {
         function: FunctionId,
         failure: SiteId,
     },
+    /// The text that one or two paths make. It may have an error.
+    Paths {
+        function: FunctionId,
+        child: Option<usize>,
+        modeled: bool,
+        failure: SiteId,
+    },
     /// Borrow the argument as text, or return the modeled error.
     Decode {
         function: FunctionId,
@@ -102,7 +109,7 @@ impl Action {
     pub(super) fn is_pure(self) -> bool {
         matches!(
             self,
-            Self::Decode { .. } | Self::Name { .. } | Self::CancelStream
+            Self::Decode { .. } | Self::Name { .. } | Self::Paths { .. } | Self::CancelStream
         )
     }
 }
@@ -147,6 +154,8 @@ pub(super) enum Helper {
     Rename,
     SystemSeed,
     SeedRefused,
+    PathJoin,
+    PathDisplay,
 }
 
 const SERVE: &str = "nc_task_serve_v1";
@@ -160,8 +169,15 @@ pub(crate) fn uses_loops(module: crate::native_ssa::Verified<'_>) -> bool {
         .any(|f| [SERVE, REQUEST_STOP].contains(&f.name.as_str()))
 }
 
+/// Whether the program joins or shows paths.
+pub(crate) fn uses_paths(module: crate::native_ssa::Verified<'_>) -> bool {
+    let helpers = [Helper::PathJoin, Helper::PathDisplay].map(|helper| helper.spec().0);
+    let functions = &module.functions;
+    functions.iter().any(|f| helpers.contains(&f.name.as_str()))
+}
+
 impl Helper {
-    const ALL: [Self; 32] = [
+    const ALL: [Self; 34] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -194,6 +210,8 @@ impl Helper {
         Self::Rename,
         Self::SystemSeed,
         Self::SeedRefused,
+        Self::PathJoin,
+        Self::PathDisplay,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -284,6 +302,16 @@ impl Helper {
                 Some((Type::BYTES, crate::native_ssa::bytes::OWNED)),
             ),
             Self::SeedRefused => ("nc_random_refused_v1", &[WORD], None),
+            Self::PathJoin => (
+                "nc_path_join_v1",
+                &[Type::TEXT; 2],
+                Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
+            ),
+            Self::PathDisplay => (
+                "nc_path_display_v1",
+                &[Type::TEXT],
+                Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
+            ),
             Self::NetRead => (
                 "nc_net_read_v1",
                 &[WORD; 2],
@@ -531,6 +559,21 @@ impl<'a> EffectPlan<'a> {
             ScalarOp::Host(HostOp::Process(ProcessOp::EnvGet), _) if !self.metered => {
                 Action::Find {
                     function: Helper::EnvGet.declare(module, contracts)?,
+                    failure: site(module)?,
+                }
+            }
+            ScalarOp::Host(
+                HostOp::Process(op @ (ProcessOp::Join | ProcessOp::Display)),
+                [child, _],
+            ) if !self.metered => {
+                let helper = match op {
+                    ProcessOp::Join => Helper::PathJoin,
+                    _ => Helper::PathDisplay,
+                };
+                Action::Paths {
+                    function: helper.declare(module, contracts)?,
+                    child,
+                    modeled: op.returns_result(),
                     failure: site(module)?,
                 }
             }

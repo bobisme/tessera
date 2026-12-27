@@ -516,6 +516,18 @@ impl Graph {
         )
     }
 
+    /// Return other slots in the place of these.
+    fn move_outputs(&mut self, moved: &std::collections::BTreeMap<usize, usize>) {
+        let to = |id: usize| moved.get(&id).copied().unwrap_or(id);
+        for (_, id) in &mut self.outputs {
+            *id = to(*id);
+        }
+        if let Some(layout) = self.output_layout.take() {
+            let layout = layout.try_map(&mut |&id| Ok::<_, std::convert::Infallible>(to(id)));
+            self.output_layout = layout.ok();
+        }
+    }
+
     /// Share only identical slots with unchanged dependencies. Contracts and
     /// proof eligibility always belong to the newly parsed revision.
     pub fn share_unchanged(&mut self, old: &Graph) -> usize {

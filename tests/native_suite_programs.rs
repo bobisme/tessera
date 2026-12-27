@@ -762,7 +762,7 @@ const ENTRIES: &[(&str, &[Input])] = &[
     ),
 ];
 
-/// The operations on bits are bn-yz57o.
+/// The operations on bits are bn-2xq48.
 const REFUSED: &[Refusal] = &[(
     "bit-and",
     "use std.bits (bitAnd)\nf(n) : Int → Int ← bitAnd(n, 5)\n",

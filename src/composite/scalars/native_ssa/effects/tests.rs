@@ -1164,7 +1164,12 @@ fn helpers_and_transports_agree_on_results() {
                 assert_eq!(helper.spec().1.results.len(), 2);
                 continue;
             }
-            Helper::StdinText | Helper::StdinBytes | Helper::EnvGet | Helper::SystemSeed => {
+            Helper::StdinText
+            | Helper::StdinBytes
+            | Helper::EnvGet
+            | Helper::SystemSeed
+            | Helper::PathJoin
+            | Helper::PathDisplay => {
                 let value = shims::wire::returns_value(shims::wire::ADDED);
                 assert_eq!(helper.spec().1.results.len(), 2 + usize::from(value));
                 transports.push(shims::wire::ADDED);

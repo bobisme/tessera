@@ -46,6 +46,8 @@ pub(super) enum Operation {
         /// reports the index.
         failures: [SiteId; 3],
     },
+    /// A text as an `Ok`, whose lane the result borrows.
+    WrapOk,
     /// The key of a system seed.
     SeedKey {
         /// Says why there is none. Where the plan has no `systemSeed` there should
@@ -62,14 +64,13 @@ pub(super) enum Operation {
         /// Of a result that is not finite. The function makes its message.
         failure: SiteId,
     },
-    /// The text of a time in a zone.
-    Timestamp {
+    /// A helper that reads every lane of its operands and says why it has no
+    /// result.
+    Try {
         callee: FunctionId,
-        zone: usize,
-        rules: usize,
-        /// The helper numbers its failures from one, in this order. The first
-        /// is an allocation that was refused.
-        failures: [SiteId; 4],
+        args: [Option<usize>; 2],
+        /// The helper numbers its failures from one, in this order.
+        failures: [Option<SiteId>; 4],
     },
     Length,
     Index {
@@ -99,22 +100,20 @@ pub(super) fn operation(
     let site = |module: &mut Module, class, message: Option<&str>| {
         sequence::site(module, origin, class, step.op.name(), message)
     };
-    if let ScalarOp::Host(HostOp::Time(TimeOp::FormatTimestamp), [Some(zone), Some(rules)]) =
-        step.op
-    {
+    if let ScalarOp::Host(HostOp::Time(TimeOp::FormatTimestamp), args) = step.op {
         let [first, second, third] = REFUSALS.map(|why| (FailureClass::Precondition, why));
         let refused = (FailureClass::HostAbort, sequence::REFUSED);
-        let mut failures = Vec::new();
-        for (class, message) in [refused, first, second, third] {
-            failures.push(site(module, class, Some(message))?);
+        let mut failures = [None; 4];
+        let reasons = [refused, first, second, third];
+        for (failure, (class, message)) in failures.iter_mut().zip(reasons) {
+            *failure = Some(site(module, class, Some(message))?);
         }
-        return Ok(Some(Operation::Timestamp {
+        return Ok(Some(Operation::Try {
             callee: Helper::TimestampText
                 .declare(module, contracts)
                 .map_err(invalid_ssa)?,
-            zone,
-            rules,
-            failures: failures.try_into().expect("one for each reason"),
+            args,
+            failures,
         }));
     }
     let ScalarOp::Text(op, args) = step.op else {
@@ -149,8 +148,10 @@ pub(super) fn operation(
             args,
             refused: None,
         },
-        (TextOp::DecodeLossy | TextOp::Sha256Hex, Kind::Bytes, args) => {
+        (TextOp::DecodeLossy | TextOp::Sha256Hex, Kind::Bytes, args)
+        | (TextOp::Random(RandomOp::SaveKey), Kind::RandomKey, args) => {
             let helper = match op {
+                TextOp::Random(_) => Helper::SaveKey,
                 TextOp::Sha256Hex => Helper::Sha256,
                 _ => Helper::DecodeLossy,
             };
@@ -159,6 +160,26 @@ pub(super) fn operation(
                 callee: declare(helper, module)?,
                 args,
                 refused: Some(site(module, class, Some(sequence::REFUSED))?),
+            }
+        }
+        (TextOp::Is, Kind::Rune, [Some(name), None]) => {
+            // It is a constant wherever std.text names a property.
+            let Some(ScalarOp::Constant(Scalar::String(name), _)) =
+                name.checked_sub(1).map(|index| &plan.steps[index].op)
+            else {
+                return Ok(None);
+            };
+            let helper = match &**name {
+                "letter" => Helper::IsLetter,
+                "upper" => Helper::IsUpper,
+                "lower" => Helper::IsLower,
+                "space" => Helper::IsSpace,
+                _ => return Ok(None),
+            };
+            Operation::Read {
+                callee: declare(helper, module)?,
+                args: [None; 2],
+                refused: None,
             }
         }
         (TextOp::RealCall, Kind::Real, [Some(name), Some(first)]) => {
@@ -202,6 +223,40 @@ pub(super) fn operation(
                 index,
                 bounds,
                 failures,
+            }
+        }
+        (TextOp::IoTextOk, Kind::String, _) => Operation::WrapOk,
+        (TextOp::Random(op @ (RandomOp::Key | RandomOp::RestoreKey)), _, args) => {
+            let (helper, message) = match op {
+                RandomOp::Key => (Helper::RandomKey, "random seed must be nonnegative"),
+                _ => (
+                    Helper::RestoreKey,
+                    "invalid or unsupported versioned random key JSON",
+                ),
+            };
+            let class = step.op.failure_class();
+            Operation::Try {
+                callee: declare(helper, module)?,
+                args,
+                failures: [
+                    Some(site(
+                        module,
+                        FailureClass::HostAbort,
+                        Some(sequence::REFUSED),
+                    )?),
+                    Some(site(module, class, Some(message))?),
+                    None,
+                    None,
+                ],
+            }
+        }
+        (TextOp::Random(RandomOp::UnitReal), Kind::RandomKey, args) => {
+            let class = step.op.failure_class();
+            let negative = site(module, class, Some("random index must be nonnegative"))?;
+            Operation::Try {
+                callee: declare(Helper::RandomUnit, module)?,
+                args,
+                failures: [Some(negative), None, None, None],
             }
         }
         (TextOp::Random(RandomOp::SeedKey), ..) => {

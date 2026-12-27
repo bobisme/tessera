@@ -552,6 +552,11 @@ impl Leaf {
             {
                 Ok(expected.clone())
             }
+            (Self::Concrete(expected), actual)
+                if call.follows_lengths() && expected.takes_measured(actual) =>
+            {
+                Ok(expected.clone())
+            }
             (Self::Concrete(expected), actual) => Err(format!("expected {expected}, got {actual}")),
             (Self::Whole, actual) => {
                 // U8 has no version of its own: it needs toInt or toI64.
@@ -635,6 +640,20 @@ impl Leaf {
                     })
                     .collect::<Result<Vec<_>, String>>()?;
                 Ok(Kind::Dense(element.into(), axes.into()))
+            }
+            // `known_lengths` checks the length on the finished plan.
+            (Self::Dense(element, axes), Kind::Seq(item))
+                if axes.len() == 1 && call.follows_lengths() && **item != Kind::Bottom =>
+            {
+                let element = element.check(item, call, &format!("{origin} element"))?;
+                let length = match &axes[0] {
+                    Axis::Wildcard => None,
+                    Axis::Fixed(n) => Some(*n),
+                    Axis::Symbol(name) => {
+                        call.length(name, 0, None, &format!("{origin} axis 0"))?
+                    }
+                };
+                Ok(Kind::Dense(element.into(), [length].into()))
             }
             (Self::Dense(_, axes), actual) => Err(format!(
                 "expected a dense array of rank {}, got {actual}",
@@ -775,6 +794,12 @@ impl Invocation<'_> {
         if let Some(names) = &mut self.names {
             names.inside = outer;
         }
+    }
+
+    /// Whether the finished plan will show how long this value is.
+    fn follows_lengths(&self) -> bool {
+        let names = self.names.as_ref();
+        !self.invariant && names.is_some_and(|it| it.inside.is_none())
     }
 
     /// Check a field, whose place in the value is `at`.

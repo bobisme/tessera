@@ -7,6 +7,7 @@ use crate::composite::scalars::{
         aggregate::{Case, Emit},
         byte_values::Operation,
     },
+    patterns::SumCase,
 };
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, Metadata, Op, Terminator, Type, ValueId,
@@ -117,6 +118,12 @@ impl Lowering<'_> {
                 }
                 Ok(vec![drawn[0]])
             }
+            Operation::WrapOk => Emit {
+                builder,
+                block: *block,
+                metadata,
+            }
+            .tagged(self.shape(index + 1), &Case::Sum(SumCase::Ok), vec![source]),
             Operation::SeedKey { refused, failures } => {
                 // The lanes of Result Key RandomError.
                 let lanes = self.values(slot);
@@ -156,23 +163,26 @@ impl Lowering<'_> {
                 guard_pair(builder, block, failed, failure, text, metadata)?;
                 Ok(vec![made[0]])
             }
-            Operation::Timestamp {
+            Operation::Try {
                 callee,
-                zone,
-                rules,
+                args,
                 failures,
             } => {
                 let mut operands = vec![source];
-                operands.extend(self.values(zone));
-                operands.extend(self.values(rules));
+                for arg in args.into_iter().flatten() {
+                    operands.extend(self.values(arg));
+                }
                 let made = builder.emit(*block, Op::Call(callee, operands), metadata.clone())?;
-                for (code, site) in (1..).zip(failures) {
+                for (code, site) in (1..).zip(failures.into_iter().flatten()) {
                     let code = int(builder, *block, code)?;
                     let failed = Op::Compare(Compare::Eq, made[1], code);
                     let failed = one(builder, *block, failed, metadata)?;
                     guard(builder, block, failed, site, metadata)?;
                 }
-                self.collection_owners.push((Type::TEXT, made[0]));
+                let ty = self.shape(index + 1).types()[0];
+                if ty != Type::F64 {
+                    self.collection_owners.push((ty, made[0]));
+                }
                 Ok(vec![made[0]])
             }
             Operation::Length => Ok(vec![one(builder, *block, Op::Len(source), metadata)?]),

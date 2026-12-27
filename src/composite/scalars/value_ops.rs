@@ -306,11 +306,230 @@ pub(super) fn merge_extent(a: usize, b: usize) -> Option<usize> {
     }
 }
 
+/// Arithmetic on two numbers of one type, if the result is one too. In every
+/// other case [`Binary::apply`] has to decide: it knows the failures,
+/// conversions and Ints beyond 64 bits.
+#[inline(always)]
+fn real(op: Binary, x: f64, y: f64) -> Option<f64> {
+    let value = match op {
+        Binary::Add => x + y,
+        Binary::Sub => x - y,
+        Binary::Mul => x * y,
+        // Not finite if `y` is zero.
+        Binary::Div => x / y,
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
+
+/// An operand of F64 arithmetic, unless it is an Int above 2^53.
+#[inline(always)]
+fn exact(value: &Scalar) -> Option<f64> {
+    match value {
+        &Scalar::Real(x) => Some(x),
+        Scalar::Int(x) => match x.word_or_error() {
+            Ok(x) if x.unsigned_abs() <= 1 << 53 => Some(x as f64),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// See [`real`].
+#[inline(always)]
+fn single(op: Binary, x: f32, y: f32) -> Option<f32> {
+    let value = match op {
+        Binary::Add => x + y,
+        Binary::Sub => x - y,
+        Binary::Mul => x * y,
+        Binary::Div => x / y,
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
+
+/// See [`real`]. A quotient of two Ints is an F64.
+#[inline(always)]
+fn whole(op: Binary, x: i64, y: i64, narrow: bool) -> Option<i64> {
+    let value = match op {
+        Binary::Add => x.checked_add(y)?,
+        Binary::Sub => x.checked_sub(y)?,
+        Binary::Mul => x.checked_mul(y)?,
+        _ => return None,
+    };
+    (!narrow || value & !255 == 0).then_some(value)
+}
+
+/// Pairs of cells that follow each other in the result.
+#[derive(Clone, Copy)]
+struct Row<'a> {
+    count: usize,
+    cells: [&'a [Scalar]; 2],
+    /// How far one step goes in each operand. One that is stretched stays.
+    steps: [usize; 2],
+}
+
+impl<'a> Row<'a> {
+    #[inline(always)]
+    fn pairs(self) -> impl ExactSizeIterator<Item = (&'a Scalar, &'a Scalar)> {
+        let ([a, b], [left, right]) = (self.cells, self.steps);
+        (0..self.count).map(move |step| (&a[step * left], &b[step * right]))
+    }
+}
+
+/// Append a row of elementwise arithmetic.
+fn arithmetic(
+    op: Binary,
+    cell: &Kind,
+    cells: &mut Vec<Scalar>,
+    row: Row<'_>,
+) -> Result<(), String> {
+    let start = cells.len();
+    // One pass that notes whether every cell is a plain number, and no jump out
+    // of it, takes a fraction of the time of a decision for each cell.
+    let mut plain = true;
+    match (cell, row.pairs().next()) {
+        (Kind::Real, Some(_)) => {
+            cells.extend(row.pairs().map(|pair| {
+                let value = match pair {
+                    (&Scalar::Real(x), &Scalar::Real(y)) => real(op, x, y),
+                    // Two Ints are only divided. Both are exact, so the F64
+                    // nearest to the quotient of the two is that of the Ints.
+                    (Scalar::Int(_), Scalar::Int(_)) if op != Binary::Div => None,
+                    (x, y) => match (exact(x), exact(y)) {
+                        (Some(x), Some(y)) => real(op, x, y),
+                        _ => None,
+                    },
+                };
+                plain &= value.is_some();
+                Scalar::Real(value.unwrap_or_default())
+            }));
+        }
+        (Kind::F32, Some((Scalar::F32(_), Scalar::F32(_)))) => {
+            cells.extend(row.pairs().map(|pair| {
+                let value = match pair {
+                    (&Scalar::F32(x), &Scalar::F32(y)) => single(op, x, y),
+                    _ => None,
+                };
+                plain &= value.is_some();
+                Scalar::F32(value.unwrap_or_default())
+            }));
+        }
+        // A quotient of two Ints is an F64.
+        (Kind::Int(_) | Kind::I64 | Kind::U8, Some((Scalar::Int(_), Scalar::Int(_)))) => {
+            let narrow = *cell == Kind::U8;
+            cells.extend(row.pairs().map(|pair| {
+                let value = match pair {
+                    (Scalar::Int(x), Scalar::Int(y)) => {
+                        match (x.word_or_error(), y.word_or_error()) {
+                            (Ok(x), Ok(y)) => whole(op, x, y, narrow),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                plain &= value.is_some();
+                Scalar::int(value.unwrap_or_default())
+            }));
+        }
+        _ => plain = false,
+    }
+    let ruled = |at: usize, (a, b): (&Scalar, &Scalar)| {
+        op.apply(a.clone(), b.clone(), cell.clone())
+            .map_err(|e| format!("{e} at logical index {at}"))
+    };
+    if plain {
+        debug_assert!((start..).zip(row.pairs()).all(|(at, pair)| {
+            cells
+                .get(at)
+                .is_none_or(|value| same(&ruled(at, pair), value))
+        }));
+        return Ok(());
+    }
+    cells.truncate(start);
+    for (at, pair) in (start..).zip(row.pairs()) {
+        cells.push(ruled(at, pair)?);
+    }
+    Ok(())
+}
+
+/// Whether the rules give this number, bit for bit.
+fn same(ruled: &Result<Scalar, String>, value: &Scalar) -> bool {
+    match (ruled, value) {
+        (Ok(Scalar::Real(x)), Scalar::Real(y)) => x.to_bits() == y.to_bits(),
+        (Ok(Scalar::F32(x)), Scalar::F32(y)) => x.to_bits() == y.to_bits(),
+        (Ok(Scalar::Int(x)), Scalar::Int(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// Neighbouring axes that are walked as one: how many items, and how far one
+/// step goes in each operand. An operand that is stretched stays where it is.
+type Walk = [usize; 3];
+
+/// From the innermost axis outwards, without axes of one item.
+fn walks(shape: &[usize], [a, b]: [&[usize]; 2]) -> Vec<Walk> {
+    let mut walks: Vec<Walk> = Vec::with_capacity(shape.len());
+    let mut strides = [1; 2];
+    let extents = |own| axes(own, 1, shape.len()).collect::<Vec<_>>();
+    let (a, b) = (extents(a), extents(b));
+    for (&extent, own) in shape.iter().zip(a.into_iter().zip(b)).rev() {
+        let own = [own.0, own.1];
+        let [left, right] = [0, 1].map(|side| if own[side] == 1 { 0 } else { strides[side] });
+        if extent != 1 {
+            match walks.last_mut() {
+                Some([count, a, b]) if [*a * *count, *b * *count] == [left, right] => {
+                    *count *= extent;
+                }
+                _ => walks.push([extent, left, right]),
+            }
+        }
+        strides = [0, 1].map(|side| strides[side] * own[side]);
+    }
+    walks
+}
+
+/// Combine `count` pairs of cells in the order of the result, row by row.
+#[inline(always)]
+fn rows(
+    count: usize,
+    walks: &[Walk],
+    [a, b]: [&[Scalar]; 2],
+    mut combine: impl FnMut(&mut Vec<Scalar>, Row<'_>) -> Result<(), String>,
+) -> Result<Arc<[Scalar]>, String> {
+    let mut cells = Vec::with_capacity(count);
+    if count == 0 {
+        return Ok(cells.into());
+    }
+    let (&[inner, left, right], outer) = walks.split_first().unwrap_or((&[1, 0, 0], &[]));
+    let mut turns = vec![0; outer.len()];
+    let mut at = [0; 2];
+    'rows: loop {
+        let row = Row {
+            count: inner,
+            cells: [&a[at[0]..], &b[at[1]..]],
+            steps: [left, right],
+        };
+        combine(&mut cells, row)?;
+        for (turn, [extent, left, right]) in turns.iter_mut().zip(outer) {
+            *turn += 1;
+            at = [at[0] + left, at[1] + right];
+            if *turn < *extent {
+                continue 'rows;
+            }
+            *turn = 0;
+            at = [at[0] - left * extent, at[1] - right * extent];
+        }
+        return Ok(cells.into());
+    }
+}
+
 /// Combine cells in logical order, stretching axes of extent one.
+#[inline(always)]
 fn broadcast(
     a: &Scalar,
     b: &Scalar,
-    mut combine: impl FnMut(usize, &Scalar, &Scalar) -> Result<Scalar, String>,
+    combine: impl FnMut(&mut Vec<Scalar>, Row<'_>) -> Result<(), String>,
     volume: fn(&[usize]) -> Result<usize, String>,
 ) -> Result<Scalar, String> {
     fn parts(value: &Scalar) -> (&[Scalar], &[usize]) {
@@ -328,26 +547,7 @@ fn broadcast(
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| format!("cannot broadcast shapes {shape_a:?} and {shape_b:?}"))?;
     let count = volume(&shape)?;
-    let cells = (0..count)
-        .map(|cell| {
-            let mut index = cell;
-            let mut left = 0;
-            let mut right = 0;
-            let mut left_stride = 1;
-            let mut right_stride = 1;
-            let left_axes = shape_a.iter().rev().copied().chain(std::iter::repeat(1));
-            let right_axes = shape_b.iter().rev().copied().chain(std::iter::repeat(1));
-            for ((&extent, m), n) in shape.iter().rev().zip(left_axes).zip(right_axes) {
-                let axis = index % extent;
-                index /= extent;
-                left += (axis % m) * left_stride;
-                right += (axis % n) * right_stride;
-                left_stride *= m;
-                right_stride *= n;
-            }
-            combine(cell, &a[left], &b[right])
-        })
-        .collect::<Result<_, _>>()?;
+    let cells = rows(count, &walks(&shape, [shape_a, shape_b]), [a, b], combine)?;
     Ok(Scalar::Dense {
         shape: shape.into(),
         cells,
@@ -360,7 +560,11 @@ pub(super) fn mask(
     test: impl Fn(&Scalar, &Scalar) -> bool,
     volume: fn(&[usize]) -> Result<usize, String>,
 ) -> Result<Scalar, String> {
-    broadcast(a, b, |_, a, b| Ok(Scalar::Bool(test(a, b))), volume)
+    let combine = |cells: &mut Vec<Scalar>, row: Row<'_>| {
+        cells.extend(row.pairs().map(|(a, b)| Scalar::Bool(test(a, b))));
+        Ok(())
+    };
+    broadcast(a, b, combine, volume)
 }
 
 /// Arithmetic between a collection and a number, or two collections of the
@@ -372,29 +576,19 @@ pub(super) fn elementwise(
     cell: &Kind,
     volume: fn(&[usize]) -> Result<usize, String>,
 ) -> Result<Scalar, String> {
-    let combine = |index: usize, a: &Scalar, b: &Scalar| {
-        op.apply(a.clone(), b.clone(), cell.clone()).map_err(|e| format!("{e} at logical index {index}"))
-    };
-    let items = match (a, b) {
+    let combine = |cells: &mut Vec<Scalar>, row: Row<'_>| arithmetic(op, cell, cells, row);
+    let (count, walk, items): (usize, Walk, [&[Scalar]; 2]) = match (a, b) {
         (Scalar::Seq(a), Scalar::Seq(b)) => {
             if a.len() != b.len() {
                 return Err(equal_lengths_message(a.len(), b.len()));
             }
-            a.iter()
-                .zip(b.iter())
-                .enumerate()
-                .map(|(i, (a, b))| combine(i, a, b))
-                .collect::<Result<_, _>>()?
+            (a.len(), [a.len(), 1, 1], [a, b])
         }
-        (Scalar::Seq(a), b) => (a.iter().enumerate())
-            .map(|(i, a)| combine(i, a, b))
-            .collect::<Result<_, _>>()?,
-        (a, Scalar::Seq(b)) => (b.iter().enumerate())
-            .map(|(i, b)| combine(i, a, b))
-            .collect::<Result<_, _>>()?,
+        (Scalar::Seq(a), b) => (a.len(), [a.len(), 1, 0], [a, std::slice::from_ref(b)]),
+        (a, Scalar::Seq(b)) => (b.len(), [b.len(), 0, 1], [std::slice::from_ref(a), b]),
         _ => return broadcast(a, b, combine, volume),
     };
-    Ok(Scalar::Seq(items))
+    Ok(Scalar::Seq(rows(count, &[walk], items, combine)?.into()))
 }
 
 /// A checked left fold with add or multiply, as for arrays.
@@ -429,9 +623,49 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
         }
         return Ok(Scalar::int(total));
     }
-    linear_items(value)
+    let items = linear_items(value);
+    // Bare numbers up to the first item that is not that simple.
+    let mut done = 0;
+    let start = match start {
+        Scalar::Real(mut total) => {
+            for item in items {
+                let &Scalar::Real(x) = item else { break };
+                let Some(next) = real(op, total, x) else {
+                    break;
+                };
+                (total, done) = (next, done + 1);
+            }
+            Scalar::Real(total)
+        }
+        Scalar::F32(mut total) => {
+            for item in items {
+                let &Scalar::F32(x) = item else { break };
+                let Some(next) = single(op, total, x) else {
+                    break;
+                };
+                (total, done) = (next, done + 1);
+            }
+            Scalar::F32(total)
+        }
+        Scalar::Int(start) => {
+            let mut total = start.word_or_error().expect("zero or one");
+            let narrow = *cell == Kind::U8;
+            for item in items {
+                let Scalar::Int(x) = item else { break };
+                let Ok(x) = x.word_or_error() else { break };
+                let Some(next) = whole(op, total, x, narrow) else {
+                    break;
+                };
+                (total, done) = (next, done + 1);
+            }
+            Scalar::int(total)
+        }
+        _ => unreachable!("a number"),
+    };
+    items
         .iter()
         .enumerate()
+        .skip(done)
         .try_fold(start, |total, (index, item)| {
             op.apply(total, item.clone(), cell.clone())
                 .map_err(|_| match cell {

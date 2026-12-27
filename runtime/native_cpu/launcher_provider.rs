@@ -43,6 +43,8 @@ mod environment;
 mod file_writes;
 #[path = "../../src/modules/monotonic_clock.rs"]
 mod monotonic_clock;
+#[path = "paths_v1.rs"]
+mod paths;
 #[path = "system_seed_v1.rs"]
 mod system_seed;
 #[path = "task_stacks_v1.rs"]

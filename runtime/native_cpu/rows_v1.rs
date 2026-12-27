@@ -3545,7 +3545,7 @@ fn loan(bytes: &[u8]) -> [u64; 2] {
     }
 }
 
-unsafe fn text<'a>(address: u64, bytes: u64) -> &'a str {
+pub(super) unsafe fn text<'a>(address: u64, bytes: u64) -> &'a str {
     // A verified loan always views a complete string, which was checked where
     // its bytes entered the program.
     let bytes = unsafe { raw(address, bytes) };
@@ -4497,7 +4497,7 @@ unsafe fn write_replaced(
 /// The strings between `found` separators of `width` bytes, whose offsets
 /// `each` passes on in order. The arena is one copy of the whole text, so the
 /// separators in it are waste.
-fn pieces(
+pub(super) fn pieces(
     text: &str,
     found: usize,
     width: usize,
@@ -4517,6 +4517,34 @@ fn pieces(
     };
     each(&mut write);
     write(text.len());
+    Some(block)
+}
+
+/// `count` rows of one Bytes, which begin with `first` and end with what `last`
+/// gives for the row.
+pub(super) fn extensions<const N: usize>(
+    schema: u64,
+    first: &[u8],
+    count: usize,
+    last: impl Fn(usize) -> [u8; N],
+) -> Option<Block> {
+    let size = first.len().checked_add(N)?;
+    let mut block = Block::with_room(schema, count, count, size.checked_mul(count)?)?;
+    if count == 0 {
+        return Some(block);
+    }
+    assert_eq!(row_width(schema), 2);
+    let cells = block.cells().cast::<[u64; 2]>();
+    block.write(|arena| {
+        for row in 0..count {
+            // SAFETY: the block has `count` rows, and room for as many of `size` bytes.
+            unsafe {
+                let start = arena.bytes(first.as_ptr(), first.len());
+                arena.bytes(last(row).as_ptr(), N);
+                cells.add(row).write([start, size as u64]);
+            }
+        }
+    });
     Some(block)
 }
 

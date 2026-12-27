@@ -1607,8 +1607,7 @@ postcondition. Packet scheduling and fault injection remain in the simulation
 driver. Native CPU support does not extend to legacy vector contracts or to
 operations lacking native lowering inside a predicate.
 
-This build path rejects provider and task operations, streams, `parMap`, `parSum`, Unicode
-lowercasing, normalization and grapheme segmentation, byte-search and chunk
+This build path rejects provider and task operations, streams, `parMap`, `parSum`, byte-search and chunk
 storage primitives, sorted JSON serialization, secure cryptographic
 operations, system entropy, and `Secret` values. Host-bound information flow
 policies apply to the embedded interpreter. Pure `sha256Hex` and seeded
@@ -1928,7 +1927,7 @@ reads, file-backed byte stream pulls and cancellation, Unicode word
 frequencies, atomic replacement, arguments, stdout, and
 [structured tasks and loopback HTTP](#deploy-the-http-worker). Whole-file and
 streaming word count share the pinned Unicode lowercase mapping in native
-builds. Pure CPU builds also support `std.text.lower`.
+builds.
 `withFile` and `readUpTo` lend a read-only cursor to ordered callbacks.
 Standalone entries using the structured runtime (for example, tasks,
 timers or loopback HTTP) reject `withFile` at build time, even when the
@@ -4594,7 +4593,9 @@ tessera run tests/fixtures/bytes-utf8.tes - <<<'[4,[240,159],[153,130]]'
 ### Search, edit and build Unicode text with `std.text`
 
 Import `use std.text as text`. These pure operations run on the CPU
-interpreter, and `lower` is also available in standalone CPU builds.
+interpreter and in native builds, with the same data. With `--backend rust`, `upper`,
+`normalize`, `graphemes`, `graphemeOffsets`, `isLetter`, `isUpper`, `isLower` and
+`isSpace` are refused.
 They use Unicode 18.0.0 casing, whitespace, extended grapheme and
 normalization data.
 

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     FailureClass,
-    composite::scalars::{ByteOp, TextOp, tables::TableOp},
+    composite::scalars::{ByteOp, RandomOp, TextOp, tables::TableOp},
     native_ssa::{bytes::Helper as BytesHelper, text::Helper as TextHelper},
 };
 
@@ -311,6 +311,14 @@ pub(super) enum Operation<'a> {
         /// Of a pattern that is not valid. The helper makes its message.
         failure: SiteId,
     },
+    /// The first children of a random key.
+    Children {
+        callee: FunctionId,
+        count: usize,
+        item: usize,
+        /// The helper numbers its failures from one, in this order.
+        failures: [SiteId; 2],
+    },
     /// Join the pieces of a split that nothing else reads.
     Replace {
         callee: FunctionId,
@@ -585,6 +593,22 @@ pub(super) fn operation<'a>(
                     failure: site(module, step.op.failure_class(), None)?,
                 })
             }
+            (TextOp::Random(RandomOp::Split), [Some(count), None])
+                if values && let Some(Cell::Row(item)) = layouts.cell(result) =>
+            {
+                let message = Some("split count must be in 0..=1000000");
+                Some(Operation::Children {
+                    callee: BytesHelper::SplitKey
+                        .declare(module, contracts)
+                        .map_err(super::invalid_ssa)?,
+                    count,
+                    item,
+                    failures: [
+                        refused(module)?,
+                        site(module, step.op.failure_class(), message)?,
+                    ],
+                })
+            }
             (TextOp::JoinLiteral, [Some(separator), None]) if values && let Some(split) = split => {
                 Some(Operation::Replace {
                     callee: declare(Helper::Replace, module, contracts)?,
@@ -615,6 +639,12 @@ pub(super) fn operation<'a>(
             }
             (TextOp::ScalarOffsets, _) if values && *input == Kind::String => {
                 build(Helper::Offsets, sequence::BUFFER, module, contracts)?
+            }
+            (TextOp::GraphemeOffsets, _) if values && *input == Kind::String => {
+                build(Helper::GraphemeOffsets, sequence::BUFFER, module, contracts)?
+            }
+            (TextOp::Graphemes, _) if values && *input == Kind::String => {
+                build(Helper::Graphemes, Type::ROWS, module, contracts)?
             }
             (TextOp::ToRunes, _) if *input == Kind::String => {
                 build(Helper::Runes, Type::ROWS, module, contracts)?

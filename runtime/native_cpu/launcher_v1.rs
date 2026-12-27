@@ -21,6 +21,7 @@ mod f64_math_v1;
 mod flat;
 #[path = "launcher_flat_wire.rs"]
 mod flat_wire;
+mod graphemes_v1;
 // The shared filesystem sources import their host interface by this path.
 #[cfg(feature = "ordered-provider")]
 mod io_errors;

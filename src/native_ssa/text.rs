@@ -10,6 +10,9 @@ pub(crate) enum Helper {
     Slice,
     SplitCount,
     Lower,
+    Upper,
+    /// With the number of the form.
+    Normalize,
     Trim,
     Compare,
     Real,
@@ -31,11 +34,13 @@ pub(crate) const OWNED_TEXT: ResultMode = ResultMode::Allocate {
 const OWNED: (Type, ResultMode) = (Type::TEXT, OWNED_TEXT);
 
 impl Helper {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::Length,
         Self::Slice,
         Self::SplitCount,
         Self::Lower,
+        Self::Upper,
+        Self::Normalize,
         Self::Trim,
         Self::Compare,
         Self::Real,
@@ -91,6 +96,18 @@ impl Helper {
             Self::Lower => (
                 "nc_unicode_lower_v1",
                 &[LOAN],
+                &[OWNED, STATUS],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::Upper => (
+                "nc_unicode_upper_v1",
+                &[LOAN],
+                &[OWNED, STATUS],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::Normalize => (
+                "nc_unicode_normalize_v1",
+                &[LOAN, INT],
                 &[OWNED, STATUS],
                 &[Effect::ReadMemory, Effect::Host],
             ),
@@ -158,4 +175,11 @@ pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Sign
                 .then_some((*name, signature))
         })
         .collect()
+}
+
+/// Whether a program needs more Unicode data than `lower` does.
+pub(crate) fn uses_unicode(module: Verified<'_>) -> bool {
+    module.functions.iter().any(|f| {
+        f.body.is_none() && f.name.starts_with("nc_unicode_") && f.name != "nc_unicode_lower_v1"
+    })
 }

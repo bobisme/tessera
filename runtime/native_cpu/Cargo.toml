@@ -15,6 +15,9 @@ crate-type = ["staticlib"]
 serde_json = { version = "=1.0.157", features = ["float_roundtrip", "raw_value"] }
 icu_casemap = "=2.4.0"
 icu_locale_core = "=2.4.0"
+icu_properties = "=2.4.0"
+unicode-normalization = { version = "=0.1.26", default-features = false }
+unicode-segmentation = "=1.14.0"
 writeable = "=0.6.4"
 serde = { version = "=1.0.230", features = ["derive"] }
 blake3 = { version = "=1.8.9", default-features = false, features = ["pure"] }

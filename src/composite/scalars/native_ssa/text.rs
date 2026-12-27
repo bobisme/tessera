@@ -145,6 +145,15 @@ impl<'a> Plan<'a> {
             }
             TextOp::Length if *input == Kind::String => (Helper::Length, None, None),
             TextOp::Lower if *input == Kind::String => (Helper::Lower, None, None),
+            TextOp::Upper if *input == Kind::String => (Helper::Upper, None, None),
+            // The form is a constant wherever std.text names it.
+            TextOp::Normalize
+                if args[0]
+                    .and_then(|form| self.constant_int(form))
+                    .is_some_and(|form| (0..4).contains(&form)) =>
+            {
+                (Helper::Normalize, None, None)
+            }
             TextOp::SplitLiteral if split.is_some() => (Helper::SplitCount, None, None),
             TextOp::SplitLiteral => {
                 return Err(refuse(
@@ -193,7 +202,7 @@ impl<'a> Plan<'a> {
                 )
             })
             .transpose()?;
-        let allocation = if matches!(op, TextOp::Lower) {
+        let allocation = if matches!(op, TextOp::Lower | TextOp::Upper | TextOp::Normalize) {
             Some(site(
                 module,
                 origin,

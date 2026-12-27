@@ -23,7 +23,7 @@ const REFUSAL: &str = "standalone native effects support stdin, stdout, stderr, 
 const CLOCK_FAULTS: [&str; 2] = [TIME_OVERFLOW, CLOCK_REGRESSED];
 
 /// Every modeled error the packaged provider can return, in both spellings.
-const ERRORS: [(IoError, wire::IoError); 15] = [
+const ERRORS: [(IoError, wire::IoError); 16] = [
     (IoError::Denied, wire::IoError::Denied),
     (IoError::NotFound, wire::IoError::NotFound),
     (IoError::Unavailable, wire::IoError::Unavailable),
@@ -42,6 +42,7 @@ const ERRORS: [(IoError, wire::IoError); 15] = [
     (IoError::InvalidName, wire::IoError::InvalidName),
     (IoError::Protocol, wire::IoError::Protocol),
     (IoError::TimedOut, wire::IoError::TimedOut),
+    (IoError::RootedChild, wire::IoError::RootedChild),
 ];
 
 const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, bracket, serve, requestStop, mapConcurrent, both, their forms with a deadline, and channels of values";
@@ -100,6 +101,8 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::SystemSeed => wire::Op::SystemSeed,
             HostOp::Process(ProcessOp::Decode) => wire::Op::Decode,
             HostOp::Process(ProcessOp::PathFromText) => wire::Op::PathFromText,
+            HostOp::Process(ProcessOp::Join) => wire::Op::PathJoin,
+            HostOp::Process(ProcessOp::Display) => wire::Op::PathDisplay,
             // A path has the text form of the native string.
             HostOp::Process(ProcessOp::PathFromNative) => return Ok(None),
             HostOp::Time(TimeOp::WallNow) => wire::Op::WallNow,

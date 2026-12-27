@@ -179,6 +179,16 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("lower case", &["nc_unicode_lower_v1"]),
+    ("upper case", &["nc_unicode_upper_v1"]),
+    ("letters", &["nc_unicode_is_letter_v1"]),
+    ("upper case letters", &["nc_unicode_is_upper_v1"]),
+    ("lower case letters", &["nc_unicode_is_lower_v1"]),
+    ("white space", &["nc_unicode_is_space_v1"]),
+    ("normalization", &["nc_unicode_normalize_v1"]),
+    (
+        "graphemes",
+        &["nc_unicode_grapheme_offsets_v1", "nc_unicode_graphemes_v1"],
+    ),
     (
         "numbers and texts",
         &[
@@ -232,6 +242,11 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_random_derive_int_v1",
             "nc_random_derive_text_v1",
             "nc_random_int_v1",
+            "nc_random_key_v1",
+            "nc_random_split_v1",
+            "nc_random_unit_v1",
+            "nc_random_save_v1",
+            "nc_random_restore_v1",
         ],
     ),
     (
@@ -294,6 +309,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ("power", &["nc_f64_power_v1"]),
     ("hyperbolic tangent", &["nc_f64_tanh_v1"]),
     ("remainder of F64", &["nc_f64_remainder_v1"]),
+    ("path text", &["nc_path_join_v1", "nc_path_display_v1"]),
 ];
 
 /// Groups that typical programs use together, and about how many of 50 do. A
@@ -383,6 +399,31 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "texts",
             "words and frequencies",
             "lower case",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "bytes",
+            "lower case",
+            "upper case",
+            "letters",
+            "upper case letters",
+            "lower case letters",
+            "white space",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "graphemes",
+            "normalization",
         ],
     ),
     (
@@ -617,6 +658,16 @@ const TYPICAL: &[(u32, &[&str])] = &[
             "texts",
             "effects",
             "system seeds",
+        ],
+    ),
+    (
+        1,
+        &[
+            "flat form",
+            "sequences and tables",
+            "texts",
+            "effects",
+            "path text",
         ],
     ),
 ];

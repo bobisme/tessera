@@ -25,11 +25,11 @@ use tessera::native_build::{
     LAUNCHER_COMPONENT, LLVM_HELPER, LLVM_HELPER_FEATURE, RUNTIME_FEATURES,
 };
 
-/// If this is set, a test package has the network launcher in the place of the
+/// The component of a launcher that a test package has in the place of the
 /// provider launcher too. Tests of tasks, clocks, files and stdio then run on it,
-/// although no program without sockets selects it.
+/// although their programs do not select it.
 #[allow(dead_code)]
-pub(crate) const TEST_LAUNCHER: &str = "TESSERA_TEST_NETWORK_LAUNCHER";
+pub(crate) const TEST_LAUNCHER: &str = "TESSERA_TEST_LAUNCHER";
 
 /// If this is set, the launchers of a test package are compiled with
 /// [`launcher_build::INLINED`]. See `tests/native_recompiled.py`.
@@ -142,6 +142,7 @@ fn build_in(
         source.with_file_name("tokens_v1.rs"),
         source.with_file_name("digest_v1.rs"),
         source.with_file_name("f64_math_v1.rs"),
+        source.with_file_name("graphemes_v1.rs"),
         runtime_dir.join("../../src/composite/scalars/f64_math.rs"),
         source.with_file_name("timestamps_v1.rs"),
         source.with_file_name("random_v1.rs"),
@@ -241,7 +242,7 @@ fn build_in(
     let mut launcher_target =
         shared.map_or_else(|| stage.join("launcher-target"), Path::to_path_buf);
     let mut tested = build_package::Tested {
-        swapped: shared.is_some() && env::var_os(TEST_LAUNCHER).is_some(),
+        swapped: shared.and_then(|_| env::var(TEST_LAUNCHER).ok()),
         ..Default::default()
     };
     if shared.is_some() && env::var_os(TEST_INLINED).is_some() {

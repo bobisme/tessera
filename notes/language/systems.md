@@ -220,7 +220,7 @@ stable label or an absolute index for each logical event so reordering or
 partitioning work leaves samples unchanged. The Rust API prepares a draw
 once and reads any `u64` index without allocating an array. This numerical
 interface currently runs on the CPU. The separate edition-1 `std.random`
-module exposes the same distributions through the scalar interpreter:
+module exposes the same distributions in `tessera run` and in native builds:
 
 | API | Behavior |
 |---|---|
@@ -250,11 +250,12 @@ main(seed, row)
 All operations in the table are pure. Invalid bounds, indices and saved
 keys fail with a checked precondition error. The saved format is the same
 as the numerical CLI and preserves the full unsigned 64-bit seed, including
-keys returned by `systemSeed()`. A JSON argument to a `Key` parameter is
-the key object itself. Repeating a `.tes` draw returns the same result; the
-scalar interpreter does not track reuse warnings. Use the numerical CLI or
-Rust API for full-width indices, or the CLI for shaped draws. No native
-kernels are available for the Tessera-language module.
+keys returned by `systemSeed()`. `restoreKey` refuses JSON that repeats a
+field. A JSON argument to a `Key` parameter is the key object itself, and there
+the last of a repeated field counts. Repeating a `.tes` draw returns the same
+result, and nothing warns when a key is used twice. Use the numerical CLI or
+Rust API for full-width indices, or the CLI for shaped draws. Native builds do
+all of this with the generator that `run` uses.
 
 `Key` and `RandomError` refer to numerical sampling only. `random.system`
 does not grant [secure entropy](#secure-provider-v1).

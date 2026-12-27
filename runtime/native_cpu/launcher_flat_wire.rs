@@ -34,6 +34,7 @@ pub const FIND_FEATURE: &str = "bytes-find";
 pub const SHA256_FEATURE: &str = "sha256";
 /// The functions behind `std.math` that return an F64.
 pub const F64_MATH_FEATURE: &str = "f64-functions";
+pub const UNICODE_FEATURE: &str = "unicode-text";
 /// The helper behind `std.regex`, and [`Detail::Text`].
 pub const REGEX_FEATURE: &str = "regular-expressions";
 /// The stack for functions that call themselves.
@@ -43,6 +44,8 @@ pub const TIMESTAMP_TEXT_FEATURE: &str = "timestamp-text";
 /// Random keys on either side of an entry, and the helpers that derive keys
 /// and draw from them.
 pub const RANDOM_FEATURE: &str = "random-keys";
+/// The helpers that make, split, save and restore keys, and draw an F64.
+pub const RANDOM_OPERATIONS_FEATURE: &str = "random-operations";
 /// The helpers that move a nested collection out of its block and back.
 pub const MOVES_FEATURE: &str = "flat-moves";
 /// The helper that appends to an owner of text in place.

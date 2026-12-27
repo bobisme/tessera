@@ -104,18 +104,30 @@ fn license_of(text: &str) -> Result<Option<&'static str>, String> {
 }
 
 /// What to include of a crate, from its license field and its license files.
-fn chosen(field: &str, files: &[String]) -> Result<(&'static str, Vec<String>), String> {
-    let offered: Vec<_> = field.split(" OR ").flat_map(|it| it.split('/')).collect();
-    let license = ALLOWED
-        .iter()
-        .find(|license| offered.contains(license))
-        .ok_or_else(|| format!("its license {field:?} offers none of {ALLOWED:?}"))?;
+fn chosen(field: &str, files: &[String]) -> Result<(String, Vec<String>), String> {
+    // In `(MIT OR Apache-2.0) AND Unicode-3.0`, every part of the AND has to be met,
+    // so each needs an allowed license and its text. Of an OR, one choice is enough.
+    let parts = field.split(" AND ").map(|part| {
+        let part = part
+            .strip_prefix('(')
+            .and_then(|it| it.strip_suffix(')'))
+            .unwrap_or(part);
+        part.split(" OR ").flat_map(|it| it.split('/')).collect()
+    });
+    let parts: Vec<Vec<_>> = parts.collect();
+    let licenses = parts.iter().map(|offered| {
+        let license = ALLOWED.iter().find(|license| offered.contains(license));
+        license.ok_or_else(|| format!("its license {field:?} offers none of {ALLOWED:?}"))
+    });
+    let licenses = licenses.collect::<Result<Vec<_>, _>>()?;
     let mut texts = Vec::new();
-    let mut found = false;
+    let mut found = BTreeSet::new();
     for file in files {
         match license_of(file)? {
-            Some(it) if it == *license => found = true,
-            Some(it) if offered.contains(&it) => continue,
+            Some(it) if licenses.contains(&&it) => {
+                found.insert(it);
+            }
+            Some(it) if parts.iter().any(|offered| offered.contains(&it)) => continue,
             // For a part of the crate, such as tables made from Unicode data.
             Some(it) if ALLOWED.contains(&it) => {}
             Some(it) => return Err(format!("a part of it is under {it}, which is not allowed")),
@@ -123,18 +135,18 @@ fn chosen(field: &str, files: &[String]) -> Result<(&'static str, Vec<String>), 
         }
         texts.push(file.clone());
     }
-    if found {
-        Ok((license, texts))
-    } else {
-        Err(format!(
+    if let Some(license) = licenses.iter().find(|license| !found.contains(**license)) {
+        return Err(format!(
             "it has no file with the text of its license {license}"
-        ))
+        ));
     }
+    let names: Vec<_> = licenses.into_iter().copied().collect();
+    Ok((names.join(" AND "), texts))
 }
 
 struct Crate {
     name: String,
-    license: &'static str,
+    license: String,
     /// The launchers that link it.
     launchers: BTreeSet<usize>,
     texts: Vec<String>,
@@ -468,14 +480,30 @@ fn a_license_that_is_not_allowed_is_refused() {
 
     // The text for the other choice is left out. Everything else stays.
     let kept = vec![holders, mit.clone(), unicode];
-    assert_eq!(chosen("MIT OR Apache-2.0", &all), Ok(("MIT", kept.clone())));
-    assert_eq!(chosen("Apache-2.0/MIT", &all), Ok(("MIT", kept)));
+    for (field, license) in [
+        ("MIT OR Apache-2.0", "MIT"),
+        ("Apache-2.0/MIT", "MIT"),
+        ("(MIT OR Apache-2.0) AND Unicode-3.0", "MIT AND Unicode-3.0"),
+    ] {
+        assert_eq!(chosen(field, &all), Ok((license.into(), kept.clone())));
+    }
 
     for (field, files, why) in [
         ("GPL-3.0-only", vec![mit.clone()], "offers none"),
         ("MPL-2.0", vec![mit.clone()], "offers none"),
-        // Both would apply, so this needs a person.
-        ("MIT AND Unicode-3.0", vec![mit.clone()], "offers none"),
+        // Every part of an AND has to be met: each has to be on the allowed list, with
+        // its text in the file. For a part with OR, one choice is enough.
+        (
+            "MIT AND Unicode-3.0",
+            vec![mit.clone()],
+            "no file with the text of its license Unicode-3.0",
+        ),
+        ("MIT AND GPL-3.0-only", vec![mit.clone()], "offers none"),
+        (
+            "MIT AND (Zlib OR Apache-2.0)",
+            vec![mit.clone()],
+            "offers none",
+        ),
         ("", vec![mit.clone()], "offers none"),
         ("MIT", vec![], "no file with the text"),
         (

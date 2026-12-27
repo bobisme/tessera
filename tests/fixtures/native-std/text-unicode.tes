@@ -1,0 +1,7 @@
+use std.text as text
+
+forms(s) : String → Seq String ← [text.normalize(s, text.NFC), text.normalize(s, text.NFD), text.normalize(s, text.NFKC), text.normalize(s, text.NFKD)]
+
+kinds(s) : String → Seq (Seq Bool) ← map(r ↦ [text.isLetter(r), text.isUpper(r), text.isLower(r), text.isSpace(r)], text.toRunes(s))
+
+main(s) : String → (String, Seq String, Seq (Seq Bool), Seq String, Seq Int) ← (text.upper(s), forms(s), kinds(s), text.graphemes(s), text.graphemeOffsets(s))

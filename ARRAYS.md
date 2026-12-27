@@ -113,7 +113,10 @@ passes each empty row to the callback.
 
 The ranked `map` stacks numeric results from a pure callback. The
 interpreter's sequential `map` accepts sequences and vectors, returns a `Seq`,
-and preserves callback effects. `tessera primitives map` lists both
+and preserves callback effects. Where a signature declares a `Vec`, that `Seq` fits if
+the compiler knows that it has the declared length, as in
+`relu(xs: Vec F64 n) → Vec F64 n ← map(x ↦ if x > 0.0 then x else 0.0, xs)`. `map` and
+`sort` keep a length; `filter` does not. `tessera primitives map` lists both
 overloads; `plan --primitives` shows which one the program uses.
 
 Mapping is supported by `run`, `inspect`, and generated CPU executables

@@ -356,7 +356,10 @@ impl Plan {
     fn forget_return_site(&mut self) {
         let step = self.return_step();
         let step = &mut self.steps[step];
-        debug_assert!(matches!(step.op, ScalarOp::Ascribe(..) | ScalarOp::ToSeq));
+        debug_assert!(matches!(
+            step.op,
+            ScalarOp::Ascribe(..) | ScalarOp::ToSeq | ScalarOp::Text(super::TextOp::Stack, _)
+        ));
         step.origin = None;
         step.call = None;
     }
