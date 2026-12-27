@@ -207,7 +207,7 @@ The [Tessera entry](../../examples/shakespeare.tes) and
 [CPU driver](../../examples/shakespeare_train/main.rs) exercise grouped
 gradients, validation, generation and checkpoint resume.
 
-Match the responsibilities of [batched.py](../../examples/batched.py)
+Match the responsibilities of the Python driver (`examples/batched.py` at the tag `archive/training`)
 and [batched.tes](../../examples/batched.tes) before replacing the driver:
 
 ```tessera
@@ -248,7 +248,6 @@ shape and optimizer settings. Reject incompatible restores. Use a separate
 generation key and bounded context. Compare resumed and uninterrupted
 runs under the same build and deterministic policy; compare against Python
 using imported weights and windows, not an assumed identical seed mapping.
-CPU coverage must remain available without any GPU dependency.
 
 ## What to build and measure
 
@@ -264,10 +263,7 @@ python3 -B tests/workload_gates.py > target/workloads.json
 ```
 
 If Lean is installed through mise, prefix the Python command with
-`mise x lean@4.36.0 --`. Use `--gpu` to request the NVIDIA backend
-differential. The default run needs no GPU. Device execution is reported
-separately from GPU lowering, with `unrun` and `hardware unavailable`
-distinct from a passing test.
+`mise x lean@4.36.0 --`.
 
 | Workload | What the gate runs |
 |---|---|
@@ -311,7 +307,7 @@ without requiring their full runtime in the first release.
 
 For `bn-39oa` use a matrix keyed by fixture, source snapshot, tool,
 target and policy. Columns: parse/type, interpreter, plan, check, native
-CPU, optional GPU and editor. Record `accepted`, `rejected` with diagnostic
+CPU and editor. Record `accepted`, `rejected` with diagnostic
 class, `unsupported`, `hardware unavailable`, `internal error` or `unrun`.
 An expected rejection counts only when the location and reason match.
 Keep unsupported proof fragments distinct from failed runtime tests.

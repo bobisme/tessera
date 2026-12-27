@@ -41,35 +41,32 @@ reported line and its expected reason match.
 `cargo test --test native_claims` compares the CPU build cells of every table here with
 what `tessera build` does.
 The editor column measures error diagnostics for the same saved module opened
-through LSP. The CPU column measures artifact creation. The `cuda-tree` column
-measures lowering through `build --target cuda-tree --json`, including the
-host compiler on successful lowering. It does not require a GPU;
-device execution is `unrun` in this report, whether or not a GPU is installed.
+through LSP. The CPU column measures artifact creation.
 
 ## CI proof evidence
 
 | CI policy | Supported target and tools | Imported evidence |
 |---|---|---|
-| `--ci` | Checked CPU native test graph; no Lean or CUDA required | None |
+| `--ci` | Checked CPU native test graph; no Lean required | None |
 | `--ci --prove` | CPU tests and eligible local integer-vector/list claims; Lean 4.36.0 | Fresh evidence for all eligible claims |
 | `--ci --require-proof REPORT` | Same CPU and proof boundary; identifies the local Lean installation without elaborating proofs | Every current application requires a matching receipt |
 | `--ci --reuse-proof REPORT` | Same CPU and proof boundary; Lean checks uncovered applications | Matching applications survive unrelated edits |
 
-These modes do not certify the executable, scalar/composite programs or GPU
-execution. Run the positive and negative import fixtures with
+These modes do not certify the executable, or scalar/composite
+programs. Run the positive and negative import fixtures with
 `mise x lean@4.36.0 -- cargo test --locked --test ci_evidence -- --include-ignored`.
 See [CI evidence and proof gates](../../GUIDE.md#ci-evidence-and-proof-gates)
 for the report, dependency keys and trust boundary.
 
 ## Assurance queries
 
-| Evidence | CPU | CUDA / CUDA Tree / cuBLAS |
-|---|---|---|
-| Resolved subject, source clauses, possible effects and host declarations | `assurance manifest` and `assurance assumptions`; no providers or Lean needed by default | No device analysis or execution |
-| Local list-model proof applications and receipts | Same proof scope as `test --ci`; proof flags require Lean 4.36.0 for checker identification or elaboration | No GPU proof coverage |
-| Specification adequacy | Pure scalar `Result` probe with explicit finite bounds, observations and negative/inconclusive cases; static authority comparison | No GPU probe |
-| Specification owner and promotion authority | Standalone queries report `specification_authority: not_checked`; [source review](#package-semantic-review) verifies the protected policy and separate attestations | Not required |
-| Deployment, native executable correctness and temporal guarantees | Unverified by these queries | Unverified |
+| Evidence | CPU |
+|---|---|
+| Resolved subject, source clauses, possible effects and host declarations | `assurance manifest` and `assurance assumptions`; no providers or Lean needed by default |
+| Local list-model proof applications and receipts | Same proof scope as `test --ci`; proof flags require Lean 4.36.0 for checker identification or elaboration |
+| Specification adequacy | Pure scalar `Result` probe with explicit finite bounds, observations and negative/inconclusive cases; static authority comparison |
+| Specification owner and promotion authority | Standalone queries report `specification_authority: not_checked`; [source review](#package-semantic-review) verifies the protected policy and separate attestations |
+| Deployment, native executable correctness and temporal guarantees | Unverified by these queries |
 
 Run `cargo test --locked --offline --test assurance` for the CPU-only
 fixtures. With Lean 4.36.0, add `-- --include-ignored` to exercise fresh
@@ -78,7 +75,7 @@ proofs and compatible, stale and selectively reused CI receipts. See
 
 ## Optimization assurance
 
-| Transform | Default CPU scalar interpreter | Strict CPU scalar interpreter | Native CPU / CUDA |
+| Transform | Default CPU scalar interpreter | Strict CPU scalar interpreter | Native CPU |
 |---|---|---|---|
 | Speculative folding across control | Folds known checked scalar steps; selected region must be safe to elide | Retains source dispatch | Strict policy unsupported |
 | Buffer and ranked-call reuse | Can recycle unique map buffers and use optional ranked helper fast paths | No optional reuse or ranked-call fast paths | Strict policy unsupported |
@@ -97,7 +94,7 @@ effects, grant-layer denial, untaken reads, repeated reads, protected
 outputs, untrusted control, first checked failures with declaration spans
 and exact work exhaustion. `cargo test --offline --locked -j2 --lib
 mapped_accumulators_reuse_only_unretained_states` checks buffer reuse and
-retained aliases directly. No CUDA dependency is required.
+retained aliases directly.
 
 ## Native dependency inventory
 
@@ -114,8 +111,7 @@ retained aliases directly. No CUDA dependency is required.
 | CPU single-writer store | Bounded directory read, JSON validation/encoding, atomic file replacement | x86-64 GNU/Linux ELF with explicit read/write grants and a supported local filesystem |
 | CPU loopback HTTP | Shared HTTP framing and explicit loopback bindings; can combine with SHA-256 and seeded sampling | x86-64 GNU/Linux ELF with the selected network binding and exact grants |
 | CPU other provider-backed entries | Host operations outside the ordered subset are rejected at build time | Unsupported operations publish no native artifact or inventory |
-| CPU `--profile simulation` / `--profile replay` | Generated scalar entry and structured task scheduler, virtual time, exact-key in-memory files, arguments and stdout; seeded runnable choice and optional pre-replacement `DiskFull`; strict, build-bound causal replay | x86-64 GNU/Linux ELF, no source or live application providers. The inventory lists explicit transcript read and optional create bindings; replay requires a transcript. Networking, GPU, training, restart and durable storage are unsupported. |
-| `cuda`, `cuda-tree`, `cublas` | Existing GPU build paths | `--dependency-inventory` is unsupported |
+| CPU `--profile simulation` / `--profile replay` | Generated scalar entry and structured task scheduler, virtual time, exact-key in-memory files, arguments and stdout; seeded runnable choice and optional pre-replacement `DiskFull`; strict, build-bound causal replay | x86-64 GNU/Linux ELF, no source or live application providers. The inventory lists explicit transcript read and optional create bindings; replay requires a transcript. Networking, training, restart and durable storage are unsupported. |
 | CPU outside Linux | Existing host build behavior | `--dependency-inventory` is unsupported |
 
 Run `cargo test --locked --test native_deployment` on x86-64 GNU/Linux with
@@ -159,14 +155,14 @@ on a bubblewrap host to run exploration and replay with only the executable,
 ELF loader and libraries, and an explicit transcript directory in a private
 network. See [standalone simulation and replay](../../GUIDE.md#run-standalone-simulation-and-replay).
 
-| Application fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|
-| `json_roundtrip` | A | A | A | A | A | U | A |
-| `application_checked_bounds` | A | R | A | A | A | U | A |
-| `replicated_register` | A | A | A | A | A | U | A |
-| `scalar_contract_false_precondition` | A | R | A | A | A | U | A |
-| `scalar_contract_false_postcondition` | A | R | A | A | A | U | A |
-| `scalar_contract_predicate_failure` | A | R | A | A | A | U | A |
+| Application fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|
+| `json_roundtrip` | A | A | A | A | A | A |
+| `application_checked_bounds` | A | R | A | A | A | A |
+| `replicated_register` | A | A | A | A | A | A |
+| `scalar_contract_false_precondition` | A | R | A | A | A | A |
+| `scalar_contract_false_postcondition` | A | R | A | A | A | A |
+| `scalar_contract_predicate_failure` | A | R | A | A | A | A |
 
 The bounds fixture builds successfully and fails at its checked index during
 execution. Run the native deployment test to compare the actual binary's
@@ -189,25 +185,25 @@ Tessera epoch `57db128`, Rust `1.100.1`, Linux; the CPU build cells are current.
 U = unsupported fragment or target. `*` marks an unmatched expected rejection.
 There were no internal errors in this run.
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `helpers` | A | A | A | A | A | U | A |
-| `helpers_bad_arity` | R | R | R | R* | R | R | R* |
-| `record` | A | A | A | A | A | U | A |
-| `record_bad_field` | R | R | R | R | R | R | R |
-| `indexed` | A | A | A | U | A | U | A |
-| `indexed_free_axis` | R | R | R | U* | R | R | R* |
-| `contract` | A | A | A | A | A | U | A |
-| `contract_precondition` | A | R | A | A | A | U | A |
-| `symbolic_matrix` | A | A | A | R | A | U | A |
-| `symbolic_bad_inner` | R | R | R | R | R | R | R |
-| `f32` | A | A | A | R | A | A | A |
-| `f64` | A | A | A | A | A | A | A |
-| `precision_mismatch` | R* | R* | R* | R* | R* | R* | R |
-| `gradient` | A | A | A | R | A | A | A |
-| `gradient_nonscalar_loss` | R | R | R | R | R | R | R |
-| `import_cross_package` | A | A | A | A | A | U | A |
-| `import_missing_export` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `helpers` | A | A | A | A | A | A |
+| `helpers_bad_arity` | R | R | R | R* | R | R* |
+| `record` | A | A | A | A | A | A |
+| `record_bad_field` | R | R | R | R | R | R |
+| `indexed` | A | A | A | U | A | A |
+| `indexed_free_axis` | R | R | R | U* | R | R* |
+| `contract` | A | A | A | A | A | A |
+| `contract_precondition` | A | R | A | A | A | A |
+| `symbolic_matrix` | A | A | A | R | A | A |
+| `symbolic_bad_inner` | R | R | R | R | R | R |
+| `f32` | A | A | A | R | A | A |
+| `f64` | A | A | A | A | A | A |
+| `precision_mismatch` | R* | R* | R* | R* | R* | R |
+| `gradient` | A | A | A | R | A | A |
+| `gradient_nonscalar_loss` | R | R | R | R | R | R |
+| `import_cross_package` | A | A | A | A | A | A |
+| `import_missing_export` | R | R | R | R | R | R |
 
 The smallest disagreements to rerun are `helpers_bad_arity` (`check` reports an earlier helper
 body error; LSP describes the extra argument but its range starts on line 1),
@@ -243,15 +239,14 @@ python3 tests/capability_matrix.py --fixture seq_transforms \
   --fixture ordered_collections --fixture nonhashable_group_key
 ```
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `seq_transforms` | A | A | A | A | A | U | A |
-| `ordered_collections` | A | A | A | A | A | U | A |
-| `nonhashable_group_key` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `seq_transforms` | A | A | A | A | A | A |
+| `ordered_collections` | A | A | A | A | A | A |
+| `nonhashable_group_key` | R | R | R | R | R | R |
 
 The positive fixtures compile ordered repetition and ordered map operations on CPU.
-`cuda-tree` rejects sequence scans and map operations before device
-execution. The negative fixture rejects `F64` keys during static checking
+The negative fixture rejects `F64` keys during static checking
 even when given an empty sequence. The CLI attributes the error to the
 stdlib primitive call; the editor attaches it to the entry module's first
 line. `cargo test --test data_libraries` checks exact outputs, including
@@ -268,17 +263,16 @@ python3 tests/capability_matrix.py --fixture segmented \
   --fixture segmented_invalid_offsets --fixture segmented_unfused_pipeline --fixture segmented_private
 ```
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `segmented` | A | A | A | A | A | U | A |
-| `segmented_invalid_offsets` | A | A | A | A | A | U | A |
-| `segmented_unfused_pipeline` | A | A | A | A | A | U | A |
-| `segmented_private` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `segmented` | A | A | A | A | A | A |
+| `segmented_invalid_offsets` | A | A | A | A | A | A |
+| `segmented_unfused_pipeline` | A | A | A | A | A | A |
+| `segmented_private` | R | R | R | R | R | R |
 
 Invalid input offsets produce a typed `Err` inside the successful CLI
 run. Attempting to import the opaque constructor is rejected at the import.
-The interpreter and standalone CPU binaries do not require CUDA.
-`cuda-tree` does not support these fixtures. `tessera plan` shows
+`tessera plan` shows
 segment offsets, output cardinality and any checked `Int` callback
 fused into the segment traversal. Runtime `inspect` retains its
 existing restriction on programs that construct opaque values.
@@ -304,15 +298,15 @@ python3 tests/capability_matrix.py --fixture ingest_events --fixture relational_
   --fixture table_stale_mask --fixture table_stale_join_mask
 ```
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `ingest_events` | A | A | A | A | A | U | A |
-| `relational_table` | A | A | A | A | A | U | A |
-| `table_optimization_guards` | A | A | A | A | A | U | A |
-| `table_key_mismatch` | R | R | R | R | R | R | R |
-| `table_null_key` | R | R | R | R | R | R | R |
-| `table_stale_mask` | R | R | R | R | R | R | R |
-| `table_stale_join_mask` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `ingest_events` | A | A | A | A | A | A |
+| `relational_table` | A | A | A | A | A | A |
+| `table_optimization_guards` | A | A | A | A | A | A |
+| `table_key_mismatch` | R | R | R | R | R | R |
+| `table_null_key` | R | R | R | R | R | R |
+| `table_stale_mask` | R | R | R | R | R | R |
+| `table_stale_join_mask` | R | R | R | R | R | R |
 
 `cargo test --test relational_tables`
 compares projection, filtering, both joins and aggregation against a nested-loop
@@ -337,13 +331,13 @@ These probes use typed scalar entries and check each helper call against its
 concrete record. The [positive example](../../examples/record-update.tes)
 preserves field order and types across two shapes.
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `record_update` | A | A | A | A | A | U | A |
-| `record_update_missing` | R | R | R | R | R | R | R |
-| `record_update_duplicate` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `record_update` | A | A | A | A | A | A |
+| `record_update_missing` | R | R | R | R | R | R |
+| `record_update_duplicate` | R | R | R | R | R | R |
 
-The GPU target cannot lower scalar record updates. The interpreted path can
+The interpreted path can
 preserve dense fields and opaque values; CPU builds apply the existing scalar
 native input and value restrictions. `check` checks the specialized bodies
 without generating a proof. `cargo test --test record_rows` compares the CPU
@@ -354,14 +348,14 @@ binary with the interpreter and exercises dense fields and module boundaries.
 These fixtures exercise the interpreter prototype for
 [`std.machine`](../../GUIDE.md#model-state-machines-with-stdmachine).
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `order_machine` | A | A | A | A | A | U | A |
-| `http_queue_machine` | A | A | A | A | A | U | A |
-| `machine_effect_bound` | R | R | R | R | R | R | R |
-| `parcel_history` | A | A | A | A | A | U | A |
-| `machine_batch` | A | A | A | A | U | U | A |
-| `machine_effectful_prefix` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `order_machine` | A | A | A | A | A | A |
+| `http_queue_machine` | A | A | A | A | A | A |
+| `machine_effect_bound` | R | R | R | R | R | R |
+| `parcel_history` | A | A | A | A | A | A |
+| `machine_batch` | A | A | A | A | U | A |
+| `machine_effectful_prefix` | R | R | R | R | R | R |
 
 The positive rows use ordered repetition, which compiles to native CPU loops.
 `machine_effect_bound` reports an `io.stdout` capability outside
@@ -373,21 +367,20 @@ machine properties.
 invariant-preserving reduction in `std.test`. `cargo test --locked --test
 machine_history` runs the positive reference comparison and the defective
 implementations, including the explicit replay of the reduced event list.
-CUDA lowering also rejects the numerical key operation used by this fixture.
 
 ### Explicit loop progress
 
-| Probe | CPU scalar interpreter and obligations | Native CPU | CUDA lowering |
-|---|---|---|---|
-| [`loop-progress.tes`](../../examples/loop-progress.tes), `retries` | Guarded countdown reaches zero; source-linked termination proof for admitted inputs | Unsupported | Unsupported |
-| `loop-progress.tes`, `main` | `loopFuel` returns completion, a tagged input handoff, or fuel exhaustion on the sample inputs; termination unresolved | `loopFuel` lowers for otherwise supported scalar state and callbacks | Unsupported |
-| [`zero-progress.tes`](../../tests/fixtures/machine/zero-progress.tes) | Types successfully; runtime rejects an unchanged measure on `Continue`; termination unresolved | Unsupported | Unsupported |
+| Probe | CPU scalar interpreter and obligations | Native CPU |
+|---|---|---|
+| [`loop-progress.tes`](../../examples/loop-progress.tes), `retries` | Guarded countdown reaches zero; source-linked termination proof for admitted inputs | Unsupported |
+| `loop-progress.tes`, `main` | `loopFuel` returns completion, a tagged input handoff, or fuel exhaustion on the sample inputs; termination unresolved | `loopFuel` lowers for otherwise supported scalar state and callbacks |
+| [`zero-progress.tes`](../../tests/fixtures/machine/zero-progress.tes) | Types successfully; runtime rejects an unchanged measure on `Continue`; termination unresolved | Unsupported |
 
 Run `cargo test --locked --offline -j2 --test loop_progress` and
 `python3 tests/capability_matrix.py --fixture loop_progress --fixture zero_progress`.
 For both matrix fixtures, `type`, `plan`, `check --no-lean` and the editor
 accept the source. Only running the negative fixture exposes its progress
-violation. The interpreter and obligations report require no CUDA or Lean.
+violation. The interpreter and obligations report require no Lean.
 The wait fixture hands control back with a request and a resume position;
 it does not bind a provider or establish availability.
 
@@ -396,8 +389,8 @@ it does not bind a provider or establish availability.
 [`machine_batch`](../../examples/machine-batch.tes) checks independent packed
 histories and edits against full sequential scans. `machine_effectful_prefix`
 rejects an effectful transition through `parMap`, before the original history
-can run. The CPU interpreter requires no CUDA; standalone CPU builds cannot
-lower `parMap`, and CUDA Tree rejects the ordered sequence graph. The
+can run. Standalone CPU builds cannot
+lower `parMap`. The
 `machine_history` tests also compare the first checked failure against
 sequential scans with competing overflows and division by zero.
 
@@ -407,7 +400,7 @@ python3 tests/capability_matrix.py --fixture machine_batch --fixture machine_eff
 
 ### Execution contracts
 
-| Contract | CPU scalar interpreter | Native CPU / CUDA |
+| Contract | CPU scalar interpreter | Native CPU |
 |---|---|---|
 | `--max-work=N` | Source dispatch and ordered iteration meter, shared with child tasks | No contract support |
 | `--max-memory=N` | Cumulative logical payload with shared backing and reservations spanning queued and parked frames | No contract support |
@@ -428,12 +421,12 @@ These fixtures exercise [`std.bytes`](../../GUIDE.md#read-bounded-binary-data-wi
 on the CPU interpreter and in native builds. The private view constructor is rejected at its
 import before execution or lowering.
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `byte_cursor` | A | A | A | A | A | U | A |
-| `byte_builder` | A | A | A | A | A | U | A |
-| `byte_utf8` | A | A | A | A | A | U | A |
-| `byte_private_view` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `byte_cursor` | A | A | A | A | A | A |
+| `byte_builder` | A | A | A | A | A | A |
+| `byte_utf8` | A | A | A | A | A | A |
+| `byte_private_view` | R | R | R | R | R | R |
 
 The cursor fixture reads a bounded payload after a big-endian length, and
 the builder fixture branches from a shared byte prefix.
@@ -449,13 +442,13 @@ These fixtures exercise
 They compile natively. With `--backend rust`, byte search, chunk storage, grapheme
 segmentation and normalization do not.
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `text_search` | A | A | A | A | A | U | A |
-| `text_edit` | A | A | A | A | A | U | A |
-| `text_builder` | A | A | A | A | A | U | A |
-| `text_utf8_builder` | A | A | A | A | A | U | A |
-| `text_private_builder` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `text_search` | A | A | A | A | A | A |
+| `text_edit` | A | A | A | A | A | A |
+| `text_builder` | A | A | A | A | A | A |
+| `text_utf8_builder` | A | A | A | A | A | A |
+| `text_private_builder` | R | R | R | R | R | R |
 
 [`std_text.rs`](../../tests/std_text.rs) also checks mid-scalar slices,
 trim boundaries, canonical and compatibility normalization, capacity
@@ -466,13 +459,13 @@ failures, and malformed or truncated UTF-8 across multiple chunks.
 These fixtures exercise [`std.parse`](../../GUIDE.md#compose-streaming-grammars-with-stdparse)
 on the CPU interpreter and in standalone CPU builds.
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `parse_stream` | A | A | A | A | A | U | A |
-| `parse_no_progress` | A | A | A | A | A | U | A |
-| `parse_type_error` | R | R | R | R | R | R | R |
-| `parse_frame` | A | A | A | A | A | U | A |
-| `parse_frame_invalid` | A | A | A | A | A | U | A |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `parse_stream` | A | A | A | A | A | A |
+| `parse_no_progress` | A | A | A | A | A | A |
+| `parse_type_error` | R | R | R | R | R | R |
+| `parse_frame` | A | A | A | A | A | A |
+| `parse_frame_invalid` | A | A | A | A | A | A |
 
 `parse_stream` composes typed alternatives, sequencing, bounded repetition,
 and absolute byte spans across chunks. `parse_no_progress` returns a
@@ -497,14 +490,14 @@ budget boundaries, including widths near the integer limit.
 [`std.schema`](../../GUIDE.md#ingest-and-migrate-records-with-stdschema)
 exposes versioned public record codecs to typed applications.
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `versioned_schema` | A | A | A | A | A | U | A |
-| `schema_layout_error` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `versioned_schema` | A | A | A | A | A | A |
+| `schema_layout_error` | R | R | R | R | R | R |
 
 The [heterogeneous report](../../examples/ingestion-report.tes) combines
 schema, table and segmented operations in one file-backed entry. The CPU
-interpreter and native CPU support the entry; CUDA does not lower it.
+interpreter and native CPU support the entry.
 Malformed frames and schema violations fail at execution before a report
 is emitted. The deployment gate checks file grants, result parity and the
 address-space cap.
@@ -514,7 +507,7 @@ field via an explicit migration, and rejects a reordering at the same
 version, a missing required field, and a failed application predicate.
 [`std_schema.rs`](../../tests/std_schema.rs) compares interpreter and
 standalone CPU results on valid and malformed documents, and checks
-sample round trips. No CUDA, durable journal, or migration registry is
+sample round trips. No durable journal or migration registry is
 needed to use the CPU library.
 
 ## State machine coverage
@@ -522,7 +515,7 @@ needed to use the CPU library.
 The CPU-hosted [`machine inspect`](../../GUIDE.md#inspect-transition-coverage)
 command analyzes ordinary scalar definitions and optionally
 [searches and replays concrete histories](../../GUIDE.md#find-and-replay-a-shortest-event-history)
-on the scalar interpreter. It does not lower to native CPU or CUDA code.
+on the scalar interpreter. It does not lower to native code.
 
 | Source | `machine inspect` |
 |---|---|
@@ -541,14 +534,14 @@ run in `cargo test --locked --test machine`.
 
 ### State machine safety evidence
 
-| Probe | CPU interpreter CLI | Native CPU artifact | CUDA |
-|---|---|---|---|
-| Temporal property over concrete ordered decisions | `machine monitor`; checks the empty prefix through the earliest failure or the end of the supplied history | Not used | Not used |
-| Reachable state invariant | `machine check`; shortest failing prefix, exhaustive reachable closure with a complete alphabet, or bounded unknown | Not used | Not used |
-| Inductive state invariant | `machine check`; checks the initial value and all preserving pairs in supported finite domains | Not used | Not used |
-| Temporal specification adequacy | `machine check --trigger NAME --goal NAME`; checks for a reachable trigger and a possible response from one witnessed trigger, flags omitted fairness, preserves bounded unknowns | Not used | Not used |
-| History evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine check` or `--machine monitor`; resolved snapshot, query limits, declarations and source-linked evidence | Not used | Not used |
-| [Concurrent order service versus a pure machine](../../GUIDE.md#validate-an-order-service-against-a-machine) | Rust-hosted `World` runs the Tessera service over seeded schedules, checks modeled provider effects and cleanup, and replays a minimized duplicate-shipment failure (`cargo test --offline --locked --test order_service`) | Unsupported: a build has no virtual providers | Unsupported |
+| Probe | CPU interpreter CLI | Native CPU artifact |
+|---|---|---|
+| Temporal property over concrete ordered decisions | `machine monitor`; checks the empty prefix through the earliest failure or the end of the supplied history | Not used |
+| Reachable state invariant | `machine check`; shortest failing prefix, exhaustive reachable closure with a complete alphabet, or bounded unknown | Not used |
+| Inductive state invariant | `machine check`; checks the initial value and all preserving pairs in supported finite domains | Not used |
+| Temporal specification adequacy | `machine check --trigger NAME --goal NAME`; checks for a reachable trigger and a possible response from one witnessed trigger, flags omitted fairness, preserves bounded unknowns | Not used |
+| History evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine check` or `--machine monitor`; resolved snapshot, query limits, declarations and source-linked evidence | Not used |
+| [Concurrent order service versus a pure machine](../../GUIDE.md#validate-an-order-service-against-a-machine) | Rust-hosted `World` runs the Tessera service over seeded schedules, checks modeled provider effects and cleanup, and replays a minimized duplicate-shipment failure (`cargo test --offline --locked --test order_service`) | Unsupported: a build has no virtual providers |
 
 [`duplicate-shipment.tes`](../../tests/fixtures/machine/duplicate-shipment.tes)
 demonstrates a runtime failure on a second dispatch intent, a passing fixed
@@ -567,10 +560,10 @@ for both CPU report surfaces. See the
 
 ### Conditional liveness evidence
 
-| Probe | CPU interpreter CLI | Native CPU artifact | CUDA |
-|---|---|---|---|
-| Eventual terminal state under declared fairness | [`machine liveness`](../../GUIDE.md#check-liveness-under-fairness-assumptions); exhausts the reachable finite graph, replays a fair non-progress cycle, reports an excluded cycle with unmet assumptions, or returns bounded unknown | Not used | Not used |
-| Conditional liveness evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine liveness`; binds the snapshot, checked bounds and all fairness predicates to the shared context ID | Not used | Not used |
+| Probe | CPU interpreter CLI | Native CPU artifact |
+|---|---|---|
+| Eventual terminal state under declared fairness | [`machine liveness`](../../GUIDE.md#check-liveness-under-fairness-assumptions); exhausts the reachable finite graph, replays a fair non-progress cycle, reports an excluded cycle with unmet assumptions, or returns bounded unknown | Not used |
+| Conditional liveness evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine liveness`; binds the snapshot, checked bounds and all fairness predicates to the shared context ID | Not used |
 
 [`conditional-shipment.tes`](../../tests/fixtures/machine/conditional-shipment.tes)
 demonstrates completion, a fair cycle despite modeled provider replies and
@@ -580,10 +573,10 @@ dispatches commands nor certifies external availability.
 
 ## Specification adequacy
 
-| Probe | CPU analysis CLI | Native CPU artifact | CUDA |
-|---|---|---|---|
-| Candidate and execution witnesses for pure scalar `Result` contracts | `spec --adequacy`, bounded | Not used | Not used |
-| Compare statically required provider capabilities against a review allowlist | `spec --adequacy`, no provider dispatch | Not used | Not used |
+| Probe | CPU analysis CLI | Native CPU artifact |
+|---|---|---|
+| Candidate and execution witnesses for pure scalar `Result` contracts | `spec --adequacy`, bounded | Not used |
+| Compare statically required provider capabilities against a review allowlist | `spec --adequacy`, no provider dispatch | Not used |
 
 [`tests/adequacy.rs`](../../tests/adequacy.rs) checks paired weak and strong
 receipt contracts, exhausted finite conflicts, checked failure, unexercised
@@ -596,7 +589,7 @@ for replay commands, the search fragment and the meaning of each outcome.
 The [repair harness](../../performance/authoring/repairs/README.md) verifies
 the repaired packages with the CPU interpreter and `check --no-lean`. The
 table distinguishes successful CPU builds from the checked result on the
-public example. GPU lowering and device execution were not exercised.
+public example.
 
 | Task | Starter: run / check | Repaired: run / check | Native CPU, starter → repaired | Derived editor views |
 |---|---|---|---|---|
@@ -621,11 +614,11 @@ exercised current CPU tooling against the same fixtures:
 
 ## Symbolic helper signatures
 
-| Feature | Scalar CPU interpreter | Native CPU | CUDA lowering |
-|---|---|---|---|
-| Ranked helper `Nat` extents | Supported, with runtime shape checks where needed | Supported | Existing ranked-target restrictions apply |
-| Scalar module `Type`, `Identity` (`Nominal`) and known `Nat` extents | Supported at reached calls from a concrete entry | Specialized types on the existing native scalar subset | Scalar module helpers are unsupported |
-| Opaque variants with payload and phantom `Type` arguments, including checked factories across re-exports | Supported; type arguments are erased from runtime values | Parameterized variants are rejected | Parameterized variants are rejected |
+| Feature | Scalar CPU interpreter | Native CPU |
+|---|---|---|
+| Ranked helper `Nat` extents | Supported, with runtime shape checks where needed | Supported |
+| Scalar module `Type`, `Identity` (`Nominal`) and known `Nat` extents | Supported at reached calls from a concrete entry | Specialized types on the existing native scalar subset |
+| Opaque variants with payload and phantom `Type` arguments, including checked factories across re-exports | Supported; type arguments are erased from runtime values | Parameterized variants are rejected |
 
 `tessera type` checks the same call substitutions as `run`. The
 [`polymorphism` tests](../../tests/polymorphism.rs) cover fresh mixed-kind
@@ -637,14 +630,14 @@ scalar signatures.
 
 ## Higher-order effects
 
-| Feature | Scalar CPU interpreter | Native CPU | CUDA lowering |
-|---|---|---|---|
-| Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Supported callbacks compile in input order, including supported host effects | Effectful callbacks are unsupported |
-| `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | `streamFile` supports `takeUpTo`, cancellation, and bounded word frequencies; `mapStream` and general producers are unsupported | Higher-order provider-backed streams are unsupported |
-| [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | `withFile` and `readUpTo` support read-only lexical cursor loans; a task may not wait inside its own `withFile`. File streams move once and release after EOF, early stop or failure. Task-owned sockets close on completion or cancellation. File channels are unsupported | Affine execution unsupported |
-| Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility | Same source checks before backend eligibility |
-| Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Selected provider capabilities checked before execution; exact file and endpoint grants intersect linked package and delegated task ceilings. Loopback TCP and HTTP/1.x, system clocks and timers are available in production. Standalone virtual profiles support causal replay; production bindings do not support replay or provider recovery. | Provider-backed entries unsupported |
-| Definition `noSuspend` constraint | Checked before execution, including callbacks, stream pulls, and provider calls; CLI and LSP report source witnesses | Same source checks before backend eligibility | Same source checks before backend eligibility |
+| Feature | Scalar CPU interpreter | Native CPU |
+|---|---|---|
+| Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Supported callbacks compile in input order, including supported host effects |
+| `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | `streamFile` supports `takeUpTo`, cancellation, and bounded word frequencies; `mapStream` and general producers are unsupported |
+| [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | `withFile` and `readUpTo` support read-only lexical cursor loans; a task may not wait inside its own `withFile`. File streams move once and release after EOF, early stop or failure. Task-owned sockets close on completion or cancellation. File channels are unsupported |
+| Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility |
+| Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Selected provider capabilities checked before execution; exact file and endpoint grants intersect linked package and delegated task ceilings. Loopback TCP and HTTP/1.x, system clocks and timers are available in production. Standalone virtual profiles support causal replay; production bindings do not support replay or provider recovery. |
+| Definition `noSuspend` constraint | Checked before execution, including callbacks, stream pulls, and provider calls; CLI and LSP report source witnesses | Same source checks before backend eligibility |
 
 The [effect-parameter fixtures](../../tests/fixtures/effect-parameters) run
 under `ordered_effects` and `streams`. They compare interpreter modes and
@@ -659,19 +652,18 @@ representation restrictions.
 compose closed sets of inspectable nominal variants in the scalar CPU
 interpreter and standalone CPU builds. The
 [streaming word-count CLI](../../examples/std-word-count-stream.tes) uses the
-same mechanism with explicitly bound providers in both CPU backends. CUDA does
-not lower these `Result` paths.
+same mechanism with explicitly bound providers in both CPU backends.
 
 ```sh
 python3 tests/capability_matrix.py --fixture error_sets \
   --fixture error_sets_missing --fixture error_sets_narrow
 ```
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `error_sets` | A | A | A | A | A | U | A |
-| `error_sets_missing` | R | R | R | R | R | R | R |
-| `error_sets_narrow` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `error_sets` | A | A | A | A | A | A |
+| `error_sets_missing` | R | R | R | R | R | R |
+| `error_sets_narrow` | R | R | R | R | R | R |
 
 The negative fixtures are rejected during source checking, before effects
 or target lowering. The first is missing one module's `Failed` constructor;
@@ -690,11 +682,11 @@ unsupported for parameterized variants.
 
 ## Heterogeneous entry products
 
-| Feature | CPU interpreter | Native CPU | CUDA lowering |
-|---|---|---|---|
-| JSON entry products with `Int` IDs, `F32` embeddings, `Bool` masks and text labels | Supported | Supported for pure scalar entries | Unsupported |
-| Named extents spanning record and tuple fields, including empty arrays with known inner extents | Checked at input admission; declared output shapes checked at return | Same admission and output checks | Unsupported for these entries |
-| Implicit arithmetic conversion between `F32` and typed `Int` or `F64` | Rejected during typing | — | — |
+| Feature | CPU interpreter | Native CPU |
+|---|---|---|
+| JSON entry products with `Int` IDs, `F32` embeddings, `Bool` masks and text labels | Supported | Supported for pure scalar entries |
+| Named extents spanning record and tuple fields, including empty arrays with known inner extents | Checked at input admission; declared output shapes checked at return | Same admission and output checks |
+| Implicit arithmetic conversion between `F32` and typed `Int` or `F64` | Rejected during typing | — |
 
 The [batch fixtures](../../tests/fixtures/heterogeneous-products/) cover a
 nonempty batch, an empty batch, and a mismatched mask that fails before the
@@ -702,16 +694,16 @@ entry's stdout effect. On x86-64 GNU/Linux, `cargo test --test native_training
 ordered_batch` compares the ordered binary with the interpreter and checks
 that a rejected mask leaves stdout empty. `cargo test --test heterogeneous_products` also
 checks a precision error and an output mismatch hidden by an empty outer
-axis. This CPU path does not require CUDA.
+axis.
 
 ## Grouped training deployment
 
-| Feature | CPU reference | Native CPU | CUDA lowering |
-|---|---|---|---|
-| Nested groups and tied gradients for ranked floating entries | Grouped host API | Build-time group declaration, native forward and reverse calls; explicit `cpu-grouped-v1` | This launcher is unsupported |
-| Default AdamW and checkpoint resume | Grouped host API | JSON stdio, versioned exact-bit state; the caller persists checkpoints | This checkpoint protocol is unsupported |
-| Shakespeare corpus preparation and deterministic batches | Edition-pinned file read, rune IDs and `windows/1` sampling | [Ordered corpus launcher](../../GUIDE.md#build-the-shakespeare-corpus-and-batch-launcher) on x86-64 GNU/Linux | Unsupported |
-| Full Shakespeare driver (corpus loading, sampling, validation and generation) | Rust CPU example driver | Not supplied by grouped training launcher | Separate GPU driver |
+| Feature | CPU reference | Native CPU |
+|---|---|---|
+| Nested groups and tied gradients for ranked floating entries | Grouped host API | Build-time group declaration, native forward and reverse calls; explicit `cpu-grouped-v1` |
+| Default AdamW and checkpoint resume | Grouped host API | JSON stdio, versioned exact-bit state; the caller persists checkpoints |
+| Shakespeare corpus preparation and deterministic batches | Edition-pinned file read, rune IDs and `windows/1` sampling | [Ordered corpus launcher](../../GUIDE.md#build-the-shakespeare-corpus-and-batch-launcher) on x86-64 GNU/Linux |
+| Full Shakespeare driver (corpus loading, sampling, validation and generation) | Rust CPU example driver | Not supplied by grouped training launcher |
 
 Run `cargo test --locked --offline --test native_training` for the
 [fixtures](../../tests/fixtures/native-training/). It compares heterogeneous
@@ -744,30 +736,30 @@ callback and stream calls. Suspension is conservatively inferred across
 provider bindings; this check does not introduce new target support for
 provider-backed code.
 
-| Feature | CPU interpreter | Native CPU | CUDA lowering |
-|---|---|---|---|
-| In-memory task frames for nested scalar calls | Spawned tasks can park with live slots through selected control flow, `Result` boundaries, origin scopes, and ordered repetitions including fuel, decreasing measures, and segmented callbacks. Timers and yields resume after the operation; blocked channels retry at readiness. | Generated Rust futures suspend through supported lexical control flow and callbacks. Bounded channels and child timers can park. Socket calls block cooperatively within the shorter of their provider and task budgets. | Unsupported |
-| Task frame inspection and cancellation | `World::run(..., true, ...)` lists retained slot numbers and types; cancellation drops the frame and runs task cleanup. | Scope and deadline cancellation drop suspended futures and clean up sockets and channels. Frame inspection is unsupported. | Unsupported |
-| Deferred pairs and bounded concurrent maps | `std.task.both`, `mapConcurrent` and deadline variants run separately scoped callbacks with delegated rights. Results follow argument or input order. Nested waits, cancellation and timers are replayable in `World`; live file and socket calls remain synchronous. Scalar execution contracts reject task groups before launch. | The same operations compile to separately scoped Rust futures with bounded active children and ordered results. The virtual profiles support causal replay of scheduling and provider events. Scalar execution contracts remain unsupported. | Unsupported |
-| Durable frame schemas and restore | Unsupported; interpreter slot and instruction indices are plan-local. | Unsupported | Unsupported |
+| Feature | CPU interpreter | Native CPU |
+|---|---|---|
+| In-memory task frames for nested scalar calls | Spawned tasks can park with live slots through selected control flow, `Result` boundaries, origin scopes, and ordered repetitions including fuel, decreasing measures, and segmented callbacks. Timers and yields resume after the operation; blocked channels retry at readiness. | Generated Rust futures suspend through supported lexical control flow and callbacks. Bounded channels and child timers can park. Socket calls block cooperatively within the shorter of their provider and task budgets. |
+| Task frame inspection and cancellation | `World::run(..., true, ...)` lists retained slot numbers and types; cancellation drops the frame and runs task cleanup. | Scope and deadline cancellation drop suspended futures and clean up sockets and channels. Frame inspection is unsupported. |
+| Deferred pairs and bounded concurrent maps | `std.task.both`, `mapConcurrent` and deadline variants run separately scoped callbacks with delegated rights. Results follow argument or input order. Nested waits, cancellation and timers are replayable in `World`; live file and socket calls remain synchronous. Scalar execution contracts reject task groups before launch. | The same operations compile to separately scoped Rust futures with bounded active children and ordered results. The virtual profiles support causal replay of scheduling and provider events. Scalar execution contracts remain unsupported. |
+| Durable frame schemas and restore | Unsupported; interpreter slot and instruction indices are plan-local. | Unsupported |
 
 See [resumable task calls](../../GUIDE.md#inspect-resumable-task-calls) for
 examples and limits. Pure direct execution does not allocate task frames.
 Run `cargo test --locked --offline --test tasks --test resumable_frames`
 for [structured task groups](../../GUIDE.md#run-a-task-pair-or-bounded-concurrent-map).
 
-| Task group probe | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `structured_task_groups` | A | A | A | A | A | U | A |
-| `structured_task_capture` | R | R | R | R | R | R | R |
+| Task group probe | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `structured_task_groups` | A | A | A | A | A | A |
+| `structured_task_capture` | R | R | R | R | R | R |
 
 ## Checked refinements
 
-| Feature | Scalar CPU interpreter | Native CPU | CUDA lowering |
-|---|---|---|---|
-| `std.refine.PortNumber` (`Int[1..65535]`) and recoverable `port` factory | Supported; arithmetic produces an ordinary `Int` that can be checked again | Checked intervals and the recoverable factory both compile | Library factory unsupported |
-| `std.refine.NonEmpty[a]` | Opaque head/tail witness; narrow a `Seq a` or supply its first item; tails need a new check | Compiles for supported `a` | Generic opaque variants unsupported |
-| `tessera obligations` | Static JSON report over the typed scalar entry, with `proved`, `runtime_checked` and `unresolved` statuses | No native or GPU artifact required | No CUDA toolchain or device required |
+| Feature | Scalar CPU interpreter | Native CPU |
+|---|---|---|
+| `std.refine.PortNumber` (`Int[1..65535]`) and recoverable `port` factory | Supported; arithmetic produces an ordinary `Int` that can be checked again | Checked intervals and the recoverable factory both compile |
+| `std.refine.NonEmpty[a]` | Opaque head/tail witness; narrow a `Seq a` or supply its first item; tails need a new check | Compiles for supported `a` |
+| `tessera obligations` | Static JSON report over the typed scalar entry, with `proved`, `runtime_checked` and `unresolved` statuses | No native artifact required |
 
 The [refinement fixtures](../../tests/fixtures/refinements) cover validated
 construction across re-exports, empty and out-of-range input, guarantees lost
@@ -781,23 +773,22 @@ These are the measured paths for the
 [parameter-kind fixtures](../../tests/fixtures/parameter_kinds). `R*` marks
 a rejection with the expected reason but an unmatched editor range:
 the join errors mention `join.tes:line 6`, while the editor attaches
-them to line 1 of the entry. `U` means unsupported; no GPU device
-execution was attempted.
+them to line 1 of the entry. `U` means unsupported.
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `kind_shape_list` | A | A | A | A | A | U | A |
-| `kind_shape_dense` | A | A | A | A | A | U | A |
-| `kind_shape_dense_mismatch` | R | R | R | R | R | R | R |
-| `kind_join_records` | A | A | A | A | A | U | A |
-| `kind_join_key_mismatch` | R | R | R | R | R | R | R* |
-| `kind_join_wrong_field` | A | A | A | A | A | U | A |
-| `kind_join_structural_key` | A | A | A | A | A | U | A |
-| `kind_join_structural_key_mismatch` | R | R | R | R | R | R | R* |
-| `kind_protocol_value` | A | A | A | A | A | U | A |
-| `kind_protocol_typed` | A | A | A | A | A | U | A |
-| `kind_protocol_state_mismatch` | R | R | R | R | R | R | R |
-| `kind_protocol_reuse` | A | A | A | A | A | U | A |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `kind_shape_list` | A | A | A | A | A | A |
+| `kind_shape_dense` | A | A | A | A | A | A |
+| `kind_shape_dense_mismatch` | R | R | R | R | R | R |
+| `kind_join_records` | A | A | A | A | A | A |
+| `kind_join_key_mismatch` | R | R | R | R | R | R* |
+| `kind_join_wrong_field` | A | A | A | A | A | A |
+| `kind_join_structural_key` | A | A | A | A | A | A |
+| `kind_join_structural_key_mismatch` | R | R | R | R | R | R* |
+| `kind_protocol_value` | A | A | A | A | A | A |
+| `kind_protocol_typed` | A | A | A | A | A | A |
+| `kind_protocol_state_mismatch` | R | R | R | R | R | R |
+| `kind_protocol_reuse` | A | A | A | A | A | A |
 
 `kind_join_wrong_field` and `kind_protocol_reuse` expose limits of the
 accepted encodings. The CPU-only test below asserts the results and tests
@@ -829,14 +820,14 @@ python3 tests/capability_matrix.py --fixture scoped_origins --fixture scoped_ten
 cargo test --locked --offline --test scoped_origins
 ```
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `scoped_origins` | A | A | A | A | U | U | A |
-| `scoped_tenant_restore` | A | R (no CLI provider) | A | A | U | U | A |
-| `scoped_foreign_mask` | R | R | R | R | R | R | R |
-| `scoped_foreign_state` | R | R | R | R | R | R | R |
-| `scoped_origin_escape` | R | R | R | R | R | R | R |
-| `scoped_forged_tenant` | R | R | R | R | R | R | R |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `scoped_origins` | A | A | A | A | U | A |
+| `scoped_tenant_restore` | A | R (no CLI provider) | A | A | U | A |
+| `scoped_foreign_mask` | R | R | R | R | R | R |
+| `scoped_foreign_state` | R | R | R | R | R | R |
+| `scoped_origin_escape` | R | R | R | R | R | R |
+| `scoped_forged_tenant` | R | R | R | R | R | R |
 
 The `scoped_origins` fixture includes parameter/state pairing, which
 remains interpreter-only; the native row-only case is covered under
@@ -852,7 +843,6 @@ With the same build environment:
 
 ```sh
 cargo test --locked --test backend_differential
-cargo test --locked --test backend_differential gpu_agrees_under_documented_policy -- --ignored --nocapture
 ```
 
 The CPU suite runs 96 comparisons over seven fixed programs and four seeds
@@ -868,27 +858,16 @@ binary both emit JSON with `--json`. The tests compare the typed `class`
 and `operation` fields against each case's expected first error. Neither
 failure source spans nor preceding effects are compared.
 
-The ignored GPU test runs the same inputs on supported `cuda` and
-`cuda-tree` builds without TF32. It reports unsupported lowering separately
-from a missing driver or absent device. GPU execution has no typed failure
-protocol; these tests check return versus failure on the device without
-inferring an error class from its message. On the RTX 3090, 32 comparisons ran
-per target; four programs did not lower for either target. Ordered `cuda`
-uses exact printed results. For the moderate seeded values on `cuda-tree`,
-names, order and visible shape still match and each finite number uses
-`abs(actual - expected) ≤ 2e-6 + 2e-6 × abs(expected)`. This is a test
-threshold for these inputs, not an error bound for the backend.
-
 ## Source context
 
 [`context`](../../GUIDE.md#retrieve-source-linked-context) is a source-side
 CLI; it does not measure whether a target can execute a program.
 
-| Query | CPU-hosted CLI | Native artifact | CUDA |
-|---|---|---|---|
-| Visible symbol or expression position | Source-linked declarations, supported type and checked-failure facts, package references and named tests | Not required | Not required |
-| Static failure ID | Reopens a cause on the same source snapshot; a broken resolver can report an entry-only snapshot | Not required | Not required |
-| Runtime failure, provider-backed body, or proof | No runtime incident lookup, provider execution, or proof checking | Not run | Not run |
+| Query | CPU-hosted CLI | Native artifact |
+|---|---|---|
+| Visible symbol or expression position | Source-linked declarations, supported type and checked-failure facts, package references and named tests | Not required |
+| Static failure ID | Reopens a cause on the same source snapshot; a broken resolver can report an entry-only snapshot | Not required |
+| Runtime failure, provider-backed body, or proof | No runtime incident lookup, provider execution, or proof checking | Not run |
 
 Run `cargo test --locked --offline --test context_cli` for the positive
 [`summary.tes`](../../tests/fixtures/context/summary.tes), negative
@@ -896,24 +875,17 @@ Run `cargo test --locked --offline --test context_cli` for the positive
 [`bad-import.tes`](../../tests/fixtures/backends/bad-import.tes) cases,
 and checks for pagination, stale cursors, visibility and Secret omissions.
 
-Two fixed three-element F32 sums in `sum-f32.tes` pin the effects of the
-different accumulation order. For `1e20 -1e20 1`, ordered execution
-returns `1` and `cuda-tree` returns `0` (expected numerical difference).
-For `3e38 3e38 -3e38`, ordered execution fails with arithmetic overflow
-and `cuda-tree` returns about `3e38` (checked-outcome difference, never
-accepted by numeric tolerance). See the [investigation report](../investigations/bn-3701.md).
-
 ## Package semantic review
 
 [`semantic-diff`](../../GUIDE.md#compare-package-behavior) is a static CPU
 command over resolved production snapshots.
 
-| Review surface | CPU-hosted CLI | Native artifact | CUDA |
-|---|---|---|---|
-| API, declarations, callers, contracts, authority and codec schemas | Compared across package snapshots, with source-linked reference candidates | Not required | Not required |
-| Lowered plans and diagnostics | Available frontend summaries and static diagnostics; unavailable checks remain unknown | Not executed | Not executed |
-| Suspension | Compares static immediate and latent summaries and `noSuspend` constraints when available | Not executed | Not executed |
-| Compatibility, observed behavior and proof validity | Affected evidence is flagged for rechecking | Not executed | Not executed |
+| Review surface | CPU-hosted CLI | Native artifact |
+|---|---|---|
+| API, declarations, callers, contracts, authority and codec schemas | Compared across package snapshots, with source-linked reference candidates | Not required |
+| Lowered plans and diagnostics | Available frontend summaries and static diagnostics; unavailable checks remain unknown | Not executed |
+| Suspension | Compares static immediate and latent summaries and `noSuspend` constraints when available | Not executed |
+| Compatibility, observed behavior and proof validity | Affected evidence is flagged for rechecking | Not executed |
 
 Run `cargo test --locked --offline --test semantic_diff` for the
 [two-package comparison](../../tests/fixtures/semantic-diff), staged
@@ -923,12 +895,12 @@ a rejected snapshot.
 [`review`](../../GUIDE.md#review-and-publish-a-source-patch) adds an
 approval gate for patches to committed package sources.
 
-| Review surface | CPU-hosted CLI | Native artifact | CUDA |
-|---|---|---|---|
-| Stage and compare | Ordinary unified diff in a private Git index; reports the static semantic diff | Not required | Not required |
-| Check | Full package native unit/table/property suite, selected Lean 4.36.0 claims, bounded virtual simulations. Caller-supplied CI receipts are inspection-only. | No executable proof or live integration checks | Not required |
-| Specification authority | Owner-signed baseline pinned by an operator-protected Git ref; conservative guard against changes to existing clauses, exports and resolved specification dependencies | No logical implication check | Not required |
-| Publish | Distinct author and approver signatures, local proof recheck, and one Git transaction comparing both policy and publication refs; same-tree local dependencies only | Not required | Not required |
+| Review surface | CPU-hosted CLI | Native artifact |
+|---|---|---|
+| Stage and compare | Ordinary unified diff in a private Git index; reports the static semantic diff | Not required |
+| Check | Full package native unit/table/property suite, selected Lean 4.36.0 claims, bounded virtual simulations. Caller-supplied CI receipts are inspection-only. | No executable proof or live integration checks |
+| Specification authority | Owner-signed baseline pinned by an operator-protected Git ref; conservative guard against changes to existing clauses, exports and resolved specification dependencies | No logical implication check |
+| Publish | Distinct author and approver signatures, local proof recheck, and one Git transaction comparing both policy and publication refs; same-tree local dependencies only | Not required |
 
 Fixtures in [source-review](../../tests/fixtures/source-review) exercise
 signed publication, self-approval and forged policy rejection, weakened
@@ -940,13 +912,12 @@ failed checks, stale strict proof receipts, and blocked test edits. Run
 
 Rerun with `python3 tests/capability_matrix.py --fixture billing_recovery`.
 
-| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
-|---|---|---|---|---|---|---|---|
-| `billing_recovery` | A | A | A | A | A | U | A |
+| Fixture | Type | Run | Plan | Check | CPU build | Editor |
+|---|---|---|---|---|---|---|
+| `billing_recovery` | A | A | A | A | A | A |
 
 The [billing fixtures](../../examples/packages/billing-recovery/src/scenarios.tes)
-run in the CPU interpreter and in native builds. `cuda-tree` lowering
-rejected the map used by the fake provider. The successful check is static
+run in the CPU interpreter and in native builds. The successful check is static
 (`--no-lean`). The probe's run cell records interpreter acceptance;
 `cargo test --test billing_recovery` asserts the individual scenario outcomes.
 
@@ -955,13 +926,13 @@ rejected the map used by the fake provider. The successful check is static
 | Surface | Support |
 |---|---|
 | CPU scalar frontend, `tessera durable PATH WORKFLOW VERSION` | Checks named relative timers in the entry's direct statement sequence. Reports acquisition, suspension and next use for ineligible values and effects where applicable. |
-| Rust `OrderedPlan::durable_plan` | Same check, a versioned manifest, typed state encode/decode, and the current compilation's separate slot linkage for a recovery driver. No SQLite or CUDA dependency. |
+| Rust `OrderedPlan::durable_plan` | Same check, a versioned manifest, typed state encode/decode, and the current compilation's separate slot linkage for a recovery driver. No SQLite dependency. |
 | Rust `OrderedPlan::durable_cpu_artifact` | Generates standalone native start/resume functions with checked live-slot codecs for named relative timers. Resumes across processes without source. The driver supplies timer completion and persistence. |
 | [CPU `--profile durable`](../../GUIDE.md#deploy-a-durable-timer-workflow) | x86-64 GNU/Linux; named relative timers, bundled SQLite, one writer, explicit provisioning and automatic recovery. Requires `--workflow NAME --schema-version VERSION` at build time and `--journal=PATH` at launch. |
 | [Native timer upgrades](../../GUIDE.md#upgrade-and-checkpoint-a-timer-journal) | Exact program and schema pin on normal startup. Explicit atomic migration from a trusted source descriptor: higher version, stable timer order and live fields, matching codecs or wider direct `Int` bounds. Checkpoint validates recovery and retires completed timer intent payloads, retaining deadlines for pending timers, exact input deduplication, and operation IDs. |
 | Native artifact with `CpuArtifact::include_sqlite_journal()` | The unified locked Cargo build can link the generated frames and bundled journal together. A Rust host can commit frame bytes and timer intents, reopen, and resume. |
 | [Rust `workflow_audit`](../../GUIDE.md#query-durable-workflow-operations-and-attempts), `durable-sqlite` | CPU hosts and standalone Rust drivers that opt in: source-linked operation and attempt queries, per-workflow and per-channel grants, bounded diagnostic loss and sealed transition replay into fresh SQLite. Generated timer drivers do not emit these records automatically. |
-| Ordinary interpreter, CPU launcher and CUDA execution | No automatic durable timer dispatch or journal integration. |
+| Ordinary interpreter and CPU launcher | No automatic durable timer dispatch or journal integration. |
 
 Run `cargo test --locked --offline -j2 --test durable_continuations`.
 The fixtures cover live-slot schemas across code movement, incompatible and
@@ -983,7 +954,7 @@ loss, isolated transition replay, and refusal of denied or incomplete reads.
 | Protected provider release | Embedding host requests a release; operator, package and delegation grants and an accepting audit sink are required before dispatch. The release does not endorse integrity or enable run observation. |
 | SQLite journal (`durable-sqlite`) | `commit_classified` admits only host-labeled public transitions. Generated timer frames separately reject `Secret` values during compilation. |
 | PostgreSQL journal (`durable-postgres`) | `commit_classified` and transaction staging apply the same public-only rule; extension SQL is trusted host code. |
-| Standalone native CPU, CUDA | No binding policy support; existing typed `Secret` plans are refused by native scalar lowering. |
+| Standalone native CPU | No binding policy support; existing typed `Secret` plans are refused by native scalar lowering. |
 
 Run `cargo test --locked --offline -j2 --test information_flow --test secret_data`
 for the CPU fixtures. See the [guide](../../GUIDE.md#restrict-information-flow-in-an-embedded-application)
@@ -1006,7 +977,6 @@ pending deadlines and corrupt state rejection.
 | Generated standalone CPU fulfillment driver | Can link the bundled SQLite event store with `CpuArtifact::include_workflow_events`. Application frame codecs and provider recovery belong to the driver. The native named-relative-timer driver is separate. |
 | [Isolated fulfillment gate](../../GUIDE.md#verify-fulfillment-across-crashes-and-upgrades) | Two generated worker versions, real SQLite journals and an independent test provider. Exercises process termination, payment reconciliation, duplicate carrier messages, operator evidence and explicit payment-stage upgrade. Production timer builds omit the test controls. |
 | Tessera interpreter and ordinary CPU application | `std.workflow` supplies pure wait descriptors and deadline comparison. Application code does not access SQLite through these helpers. |
-| CUDA | No durable workflow journal integration. |
 | Rust CPU host, `PostgresJournal::{create_replicated, open_replicated}` | Opt-in `remote_apply` with one named synchronous streaming physical standby. Successful workflow acknowledgments survive loss of the primary when the operator stops/fences it and promotes that standby. Protected operations refuse reduced protection, including promotion without a replacement standby. Tested on Linux with PostgreSQL 18.7. |
 
 Run `cargo test --locked --offline --lib --features durable-sqlite -j2 journal::sqlite::tests`
@@ -1029,7 +999,6 @@ standalone binary. See [the workflow API guide](../../GUIDE.md#save-fulfillment-
 | Tessera CPU interpreter and standalone CPU executable | Pure `std.workflow` retry policy, capped backoff, and decision for uncertain delivery. |
 | CPU provider host, `--features durable-sqlite` | Durable intents, attempts, replies, reconciliation and operator evidence. A standalone host can embed the activity protocol with the SQLite journal. |
 | CPU activity audit, `--features durable-sqlite` | [Source-linked operation and attempt queries](../../GUIDE.md#query-provider-activity-history) over the actual `Activities` journal, including after reopen or bounded trace loss. Requires host-provided workflow grants and a trusted source map. No activity replay or query CLI. |
-| CUDA | No durable provider activity execution. |
 
 The [activity guide](../../GUIDE.md#recover-provider-activities) links
 the SQLite and Tessera policy fixtures. The provider ledger fixture uses
@@ -1060,15 +1029,15 @@ leases, external dispatch and loss of both servers remain outside the guarantee.
 [`case repair`](../../GUIDE.md#minimize-failures-and-check-a-repair)
 rechecks staged candidates against an independently supplied reference.
 
-| Fixture input | CPU interpreter | Native executable | CUDA |
-|---|---|---|---|
-| Integer and real vectors | Check original input and a deletion-reduced witness where found; includes checked F32 overflow | Not run | Not run |
-| Public JSON-readable event sequence | Check original history and a deletion-reduced history where found; retain the first checked failure's source site | Not run | Not run |
-| Generated local repair | Propose up to 12 single-token edits at baseline failure sites; compile in memory and check all original and reduced fixtures | Not run | Not run |
-| Secret-dependent or provider-backed entry | Rejected before executing trials | Not run | Not run |
+| Fixture input | CPU interpreter | Native executable |
+|---|---|---|
+| Integer and real vectors | Check original input and a deletion-reduced witness where found; includes checked F32 overflow | Not run |
+| Public JSON-readable event sequence | Check original history and a deletion-reduced history where found; retain the first checked failure's source site | Not run |
+| Generated local repair | Propose up to 12 single-token edits at baseline failure sites; compile in memory and check all original and reduced fixtures | Not run |
+| Secret-dependent or provider-backed entry | Rejected before executing trials | Not run |
 
 `cargo test --offline --locked --test repair_cases` exercises the positive and
 negative [repair fixtures](../../tests/fixtures/repair), including a failure
 inside a package dependency, a candidate that fixes only the reduced input,
 nearby bounds and arithmetic edits, and a failure with no supported edit.
-The report is bounded fixture evidence and requires no CUDA or Lean.
+The report is bounded fixture evidence and requires no Lean.

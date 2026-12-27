@@ -56,7 +56,6 @@ export default defineConfig({
             generated("Command guide", "guide"),
             generated("Types", "types"),
             generated("Arrays", "arrays"),
-            generated("GPU", "gpu"),
           ],
         },
         { label: "Project", items: ["docs/status"] },

@@ -546,20 +546,6 @@ fn planned_types_say_so_unless_the_program_has_its_own() {
 }
 
 #[test]
-fn cuda_refuses_i64() {
-    for source in [
-        "main : Vec I64 n → I64\nmain(xs) ← xs → sum\n",
-        "main : Matrix I64 m k × Matrix I64 k n → Matrix I64 m n\nmain(a, b) ← einsum[ik,kj→ij](a, b)\n",
-    ] {
-        let program = crate::composite::Program::parse(source).unwrap();
-        let error = program.ptx(false).unwrap_err();
-        assert!(error.contains("not on I64; use --target cpu"), "{error}");
-        let error = program.gpu_rust("cuda").unwrap_err();
-        assert!(error.contains("not on I64; use --target cpu"), "{error}");
-    }
-}
-
-#[test]
 fn durable_frames_give_i64_its_own_tag() {
     use crate::durable::Codec;
     let tag = serde_json::to_value(Codec::I64).unwrap();

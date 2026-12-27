@@ -48,7 +48,6 @@ fn durable_build_requires_unambiguous_policy_and_eligible_source() {
             "--schema-version",
             "0",
         ],
-        &[DURABLE, &["--target", "cuda"]].concat(),
         &[DURABLE, &["--profile", "simulation"]].concat(),
         &[DURABLE, &["--train", "missing"]].concat(),
     ] {

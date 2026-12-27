@@ -275,11 +275,8 @@ directly, serialize it and check every truncated prefix.
 
 Record actual precision and target alongside the chosen variant. Distinguish
 inferred shapes, measured outputs, sampled summaries and reference values
-recomputed later. CUDA graph capture describes a template; count actual
-replays separately. If only graph-level completion is measured, leave
-per-kernel duration unknown. The [driver](../../src/composite/arrays/driver.rs)
-already distinguishes dispatch, graph capture, timing events and checked
-status reads. Do not insert synchronization just to fill a report.
+recomputed later. If only graph-level completion is measured, leave
+per-kernel duration unknown. Do not insert synchronization just to fill a report.
 
 ## Counting coverage
 

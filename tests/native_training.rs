@@ -492,17 +492,6 @@ fn rejects_ambiguous_policy_gpu_and_unsupported_objective_before_linking() {
             ] as &[_],
             "cpu-grouped-v1",
         ),
-        (
-            &[
-                "--grouped-training",
-                "group.json",
-                "--numerical-policy",
-                "cpu-grouped-v1",
-                "--target",
-                "cuda",
-            ],
-            "requires CPU",
-        ),
     ] {
         let error = failure(
             cli(

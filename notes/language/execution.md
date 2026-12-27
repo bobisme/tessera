@@ -148,9 +148,8 @@ index for dense elementwise arithmetic (in the result shape) and sums
 (in the input). `sumAxis`
 prioritizes the first failing output cell and then its first failing add;
 the optimized dense reduction recovers that order on failure.
-`tessera build --require-first-failure` rejects the current GPU targets
-before code generation because their shared flag cannot identify that
-first operation and index. See [GPU numerical choices](../../GPU.md#numerical-choices).
+Every CPU build reports that first operation and index, so
+`tessera build --require-first-failure` accepts them all.
 
 ## Effects and authority
 

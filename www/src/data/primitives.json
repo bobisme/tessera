@@ -588,9 +588,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -1741,9 +1739,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -1839,9 +1835,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -1861,9 +1855,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -1884,9 +1876,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -1905,9 +1895,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -1940,9 +1928,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -1972,9 +1958,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -1989,9 +1973,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -2048,9 +2030,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -2086,10 +2066,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree",
-   "cublas"
+   "cpu"
   ]
  },
  {
@@ -2123,10 +2100,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree",
-   "cublas"
+   "cpu"
   ]
  },
  {
@@ -2142,8 +2116,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -2159,9 +2132,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -2177,8 +2148,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -2209,9 +2179,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -2227,8 +2195,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {
@@ -2244,9 +2211,7 @@
   ],
   "effects": [],
   "targets": [
-   "cpu",
-   "cuda",
-   "cuda-tree"
+   "cpu"
   ]
  },
  {

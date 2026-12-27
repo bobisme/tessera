@@ -490,19 +490,14 @@ fn unsupported_profiles_publish_no_binary() {
 fn reject_unsupported_profiles() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("out");
-    for (source, extra) in [
-        (SCHEDULE, &["--target", "cuda"][..]),
-        ("examples/packages/http-service/src/worker.tes", &[][..]),
-    ] {
-        let output = tessera()
-            .args(["build", source, "--profile", "simulation", "--json", "-o"])
-            .arg(&bin)
-            .args(extra)
-            .output()
-            .unwrap();
-        assert_eq!(failure(output)["class"], "unsupported_target");
-        assert!(!bin.exists());
-    }
+    let source = "examples/packages/http-service/src/worker.tes";
+    let output = tessera()
+        .args(["build", source, "--profile", "simulation", "--json", "-o"])
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert_eq!(failure(output)["class"], "unsupported_target");
+    assert!(!bin.exists());
 }
 
 /// Simulated and replayed programs answer from a virtual clock. The preloaded

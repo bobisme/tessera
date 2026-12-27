@@ -11,7 +11,6 @@
     {"id":"products", "source":"tests/fixtures/backends/record.tes", "input":"1 2", "expected":"success", "stdout":"⟨size: 2, total: 3⟩\n", "boundary":"products and fields", "parity":"required", "owner":"bn-as6z"},
     {"id":"contracts", "source":"examples/contract.tes", "input":"1", "expected":"precondition", "operation":"requires", "boundary":"contract ordering and source provenance: preconditions before the body, promises before publication", "parity":"required", "owner":"bn-4fv4"},
     {"id":"tasks", "source":"tests/fixtures/tasks/concurrent-pair.tes", "native_tasks":true, "input":"[[1,2,3]]", "expected":"success", "stdout":"⟨result: (\"doubled\", [2, 4, 6])⟩\n", "boundary":"structured task runtime", "parity":"required", "owner":"bn-3io6"},
-    {"id":"deployment", "source":"tests/fixtures/native-deployment/numerical.tes", "input":"1 2 3 400", "expected":"deployment-test", "stdout":"⟨result: 6⟩\n", "boundary":"standalone artifact and dependency inventory", "parity":"required", "owner":"bn-3q71"},
-    {"id":"gpu", "source":"examples/gpu-product.tes", "input":"2 3", "expected":"out-of-scope", "boundary":"GPU code generation and execution", "parity":"excluded", "owner":"bn-10k"}
+    {"id":"deployment", "source":"tests/fixtures/native-deployment/numerical.tes", "input":"1 2 3 400", "expected":"deployment-test", "stdout":"⟨result: 6⟩\n", "boundary":"standalone artifact and dependency inventory", "parity":"required", "owner":"bn-3q71"}
   ]
 }

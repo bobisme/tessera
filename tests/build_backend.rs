@@ -136,7 +136,10 @@ fn builds_that_need_rust_use_it() {
         prints,
     );
     for (flags, message) in [
-        (&["--target", "cuda"][..], "print requires a CPU target"),
+        (
+            &["--profile", "replay", "--linker", "builtin"][..],
+            "--linker requires a native build, and this target, profile or training always uses Rust",
+        ),
         (
             &["--train", "p/src/main.tes"],
             "training does not support ordered CPU builds",
@@ -205,7 +208,7 @@ fn symbols_need_a_native_backend() {
     for (flags, needs) in [
         (&["--symbols", "--backend", "rust"][..], named),
         (&["--symbols", "--profile", "simulation"], always),
-        (&["--symbols", "--target", "cuda"], always),
+        (&["--symbols", "--profile", "replay"], always),
     ] {
         let (built, text) = build("app", flags);
         assert!(!built && text.trim() == needs, "{flags:?}: {text}");
@@ -234,4 +237,39 @@ fn symbols_need_a_native_backend() {
         let release = fs::metadata(root.join("release")).unwrap().len();
         assert!(release > small + 50_000, "{small} {release}");
     }
+}
+
+/// The GPU targets went with bn-8kkh6. What is said does not depend on the other
+/// options, and `--target cpu` stays.
+#[test]
+fn a_gpu_target_names_the_tag_that_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("alone.tes"), PROGRAM).unwrap();
+    let gone = "this version cannot build for the GPU; the last one that could has the tag archive/training";
+    for target in ["cuda", "cuda-tree", "cublas"] {
+        for more in [
+            &[][..],
+            &["--json"],
+            &["--symbols"],
+            &["--backend", "cranelift"],
+            &["--profile", "simulation"],
+            &["--require-first-failure"],
+            &["--dependency-inventory"],
+        ] {
+            let build = ["build", "alone.tes", "-o", "app", "--target", target];
+            let (built, text) = tessera(root, &[&build[..], more].concat());
+            assert!(!built && text.contains(gone), "{target} {more:?}: {text}");
+            assert!(!root.join("app").exists());
+        }
+    }
+    for flag in ["--ptx", "--ptx-tree"] {
+        let (planned, text) = tessera(root, &["plan", "alone.tes", flag]);
+        assert!(!planned && text.contains(gone), "{flag}: {text}");
+    }
+    let (built, text) = tessera(
+        root,
+        &["build", "alone.tes", "-o", "app", "--target", "cpu"],
+    );
+    assert!(built, "{text}");
 }

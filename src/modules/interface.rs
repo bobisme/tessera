@@ -269,7 +269,7 @@ impl Project {
                     })
             })
             .unwrap_or_default();
-        let target_support = ["cpu", "cuda", "cuda-tree", "cublas"]
+        let target_support = ["cpu"]
             .into_iter()
             .map(|target| {
                 let support = if blocked {
@@ -277,12 +277,7 @@ impl Project {
                 } else if ordered {
                     TargetSupport::Unsupported
                 } else if let Some(program) = &program {
-                    let eligible = if target == "cpu" {
-                        program.rust().is_ok()
-                    } else {
-                        program.gpu_rust(target).is_ok()
-                    };
-                    if eligible {
+                    if program.rust().is_ok() {
                         TargetSupport::Eligible
                     } else {
                         TargetSupport::Unsupported

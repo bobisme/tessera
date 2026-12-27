@@ -114,8 +114,6 @@ def inventory():
             raise ValueError(f"expected the operation that needs more than 64 bits in {name}")
         if row.get("require_first_failure", True) is not True:
             raise ValueError(f"invalid first-failure requirement in {name}")
-        if "target" in row and ("control" not in row or row["target"] != "cuda"):
-            raise ValueError(f"only a refusal control may select another target in {name}")
         if "native_effects" in row and (row["native_effects"] is not True
                                         or not provider_grants(row)):
             raise ValueError(f"expected explicit stdout, clock and file grants for provider row {name}")
@@ -328,10 +326,9 @@ def build_backend(tessera, row, source, backend, destination, package):
                   *entry, *(package if backend in PACKAGED else []),
                   *(["--native-effects"] if provider else []),
                   *(["--native-tasks"] if tasks else []),
-                  *(["--target", row["target"]] if "target" in row else []),
                   *(["--require-first-failure"] if "require_first_failure" in row else []),
                   # Refused for every other target, which would hide the reason.
-                  *([] if "target" in row else ["--dependency-inventory"]),
+                  "--dependency-inventory",
                   "--json", "-o", destination], timeout=600)
     published = os.path.lexists(destination)
     cell = {"build": result, "published": published}

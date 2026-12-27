@@ -516,12 +516,6 @@ fn standard_statistics_share_reductions_and_keep_cpu_precision() {
                 .unwrap()
                 .contains("division by zero")
         );
-        let gpu = cli(
-            root,
-            &["build", file, "--target", "cuda", "-o", "report-gpu"],
-        )
-        .unwrap_err();
-        assert!(gpu.contains("length requires --target cpu"), "{gpu}");
     }
 
     fs::write(root.join("rounding"), "16777216 1 -16777216").unwrap();

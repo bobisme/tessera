@@ -121,29 +121,3 @@ fn map_plan_catalogue_reports_the_overload_it_executes() {
         assert_eq!(selected["primitive"]["targets"], json!([target]));
     }
 }
-
-#[test]
-fn unsupported_target_identifies_the_operation_before_build() {
-    let dir = tempfile::tempdir().unwrap();
-    let dest = dir.path().join("program");
-    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args([
-            "build",
-            "examples/channels.tes",
-            "--target",
-            "cuda",
-            "--json",
-            "-o",
-        ])
-        .arg(&dest)
-        .output()
-        .unwrap();
-    assert!(!output.status.success() && !dest.exists());
-    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["class"], "unsupported_target");
-    assert_eq!(error["operation"], "sumAxis");
-    assert!(
-        error["message"].as_str().unwrap().contains("sumAxis"),
-        "{error}"
-    );
-}

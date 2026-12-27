@@ -103,30 +103,11 @@ fn std_collections_wrappers_preserve_order_and_argument_positions() {
 }
 
 #[test]
-fn std_word_count_example_and_cuda_diagnostic_use_lowered_primitives() {
+fn std_word_count_example_uses_lowered_primitives() {
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/std-word-count.tes");
     assert_eq!(
         cli("run", &example, r#"["b! A b!"]"#).trim(),
         r#"⟨result: Map [("b!", 2), ("a", 1)]⟩"#
-    );
-    let directory = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("build")
-        .arg(example)
-        .arg("-o")
-        .arg(directory.path().join("word-count"))
-        .args(["--target", "cuda", "--json"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let failure: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(failure["class"], "unsupported_target");
-    assert_eq!(failure["operation"], "unicodeLower");
-    assert!(
-        failure["declaration"]["file"]
-            .as_str()
-            .unwrap()
-            .ends_with("/1/text.tes")
     );
 }
 

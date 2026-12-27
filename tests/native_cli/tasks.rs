@@ -104,7 +104,6 @@ pub(super) fn verify(
             "--schema-version",
             "1",
         ],
-        &["--target", "cuda"],
         &["--train", "ignored.json"],
     ] {
         let output = build(backend, &pair, &rejected, tools)

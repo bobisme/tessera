@@ -353,7 +353,7 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
         "use std.io (printError)\nmain(text) : String → Result Unit IOError ← printError(text)\n",
     )
     .unwrap();
-    for (target, operation) in [("cpu", "printError"), ("cuda", "build")] {
+    for (target, operation) in [("cpu", "printError"), ("other", "build")] {
         let output = cli(
             root,
             &[
@@ -980,17 +980,6 @@ fn heterogeneous_report(isolated: bool) {
     let build = tempfile::tempdir().unwrap();
     let source = build.path().join("report.tes");
     fs::write(&source, include_str!("../examples/ingestion-report.tes")).unwrap();
-    if !isolated {
-        let rejected = cli(
-            build.path(),
-            &["build", "report.tes", "--target", "cuda", "-o", "gpu"],
-        )
-        .output()
-        .unwrap();
-        assert!(!rejected.status.success());
-        assert!(String::from_utf8_lossy(&rejected.stderr).contains("requires a CPU target"));
-        assert!(!build.path().join("gpu").exists());
-    }
     let code = generated_rust(&source);
     for operation in [
         "ordered::with_file(",

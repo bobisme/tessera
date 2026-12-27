@@ -76,23 +76,18 @@ seq 1 12 | tessera inspect examples/matmul.tes --dims m=2,k=3,n=2
 seq 1 12 | tessera run examples/channels.tes --dims h=2,w=2
 ```
 
-## GPU and training
-
-See [GPU.md](../GPU.md). These need CUDA and an NVIDIA GPU, except the offline Shakespeare program.
+## Training
 
 | Example | What it shows |
 |---|---|
-| [energy.tes](energy.tes) | The first GPU program: a sum of squares, built with `--target cuda-tree`. See [First program](../GPU.md#first-program). |
-| [gpu-product.tes](gpu-product.tes), [gpu-gradient.tes](gpu-gradient.tes), [gpu-fit.tes](gpu-fit.tes) | A matrix product and gradients compiled to CUDA. |
-| [gpu-mlp.tes](gpu-mlp.tes) with [gpu-xor.input](gpu-xor.input) | Train two matrices on XOR. See [Train two matrices on XOR](../GPU.md#train-two-matrices-on-xor). |
-| [char-lm.tes](char-lm.tes) with [char_lm.py](char_lm.py) | A character-level language model, trained from Python. |
-| [decoder.tes](decoder.tes), [stacked.tes](stacked.tes) with [decoder.py](decoder.py) | A decoder trained on real text, then a stacked decoder with incremental generation. |
-| [batched.tes](batched.tes) with [batched.py](batched.py) | Batched training on Tiny Shakespeare with AdamW. |
-| [shakespeare.tes](shakespeare.tes) with [shakespeare_file.rs](shakespeare_file.rs) and [shakespeare_train/](shakespeare_train/) | Offline CPU training on Tiny Shakespeare in Tessera, with its file and random-number providers. See [Offline CPU training](../GPU.md#offline-cpu-training-on-tiny-shakespeare). |
+| [energy.tes](energy.tes) | A sum of squares in single precision. |
+| [f32-matmul.tes](f32-matmul.tes), [gpu-gradient.tes](gpu-gradient.tes), [gpu-fit.tes](gpu-fit.tes) | A matrix product and gradients. |
+| [gpu-mlp.tes](gpu-mlp.tes) with [gpu-xor.input](gpu-xor.input) | The gradients of two matrices on XOR. |
+| [char-lm.tes](char-lm.tes), [decoder.tes](decoder.tes), [stacked.tes](stacked.tes), [batched.tes](batched.tes) | Language models, from one of characters to a batched decoder. |
+| [shakespeare.tes](shakespeare.tes) with [shakespeare_file.rs](shakespeare_file.rs) and [shakespeare_train/](shakespeare_train/README.md) | Offline CPU training on Tiny Shakespeare in Tessera, with its file and random-number providers. |
 
 ```sh
 echo '1 2 3' | tessera run examples/energy.tes
-tessera build examples/energy.tes --target cuda-tree -o target/energy
 ```
 
 ## Packages and the standard library

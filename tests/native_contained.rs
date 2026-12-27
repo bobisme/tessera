@@ -382,7 +382,6 @@ fn release_is_no_profile_and_goes_with_no_other_backend() {
         &["--profile", "simulation"][..],
         &["--profile", "replay"],
         &durable,
-        &["--target", "cuda"],
         &["--train", "main.tes"],
     ] {
         assert_eq!(

@@ -9,7 +9,7 @@ use tessera::FailureClass;
 
 #[path = "support/differential.rs"]
 mod differential;
-use differential::{Case, Failure, PROGRAMS, TreeDifference, case, cases};
+use differential::{Case, Failure, PROGRAMS, case, cases};
 
 include!("support/typed.rs");
 
@@ -42,7 +42,6 @@ fn run(exe: &Path, command: &[&str], case: &Case) -> Output {
     let mut child = Command::new(exe)
         .args(command)
         .args(["--dims", &case.dims])
-        .env_remove("TESSERA_GPU_TF32")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -184,106 +183,6 @@ f(x,y) : Vec Int n × Vec Int m → ⟨a: Vec Int 2 ∥ b: Vec Int 2 ∥ checked
                 result(&native, None, dims, true),
                 result(&reference, None, dims, true)
             );
-        }
-    }
-}
-
-fn tokens(text: &str) -> Vec<String> {
-    let mut separated = String::new();
-    for ch in text.chars() {
-        if "⟨⟩[]:,".contains(ch) {
-            separated.extend([' ', ch, ' ']);
-        } else {
-            separated.push(ch);
-        }
-    }
-    separated.split_whitespace().map(str::to_owned).collect()
-}
-
-fn compare_tree(actual: &str, expected: &str, context: &str) {
-    let actual = tokens(actual);
-    let expected = tokens(expected);
-    assert_eq!(actual.len(), expected.len(), "{context}");
-    for (a, b) in actual.iter().zip(&expected) {
-        if let (Ok(a), Ok(b)) = (a.parse::<f64>(), b.parse::<f64>()) {
-            assert!(
-                a.is_finite() && b.is_finite() && (a - b).abs() <= 2e-6 + 2e-6 * b.abs(),
-                "{context}: {a} vs {b}"
-            );
-        } else {
-            assert_eq!(a, b, "{context}");
-        }
-    }
-}
-
-#[test]
-#[ignore = "optional: requires NVIDIA driver and sm_70 or later; run with --ignored --nocapture"]
-fn gpu_agrees_under_documented_policy() {
-    for target in ["cuda", "cuda-tree"] {
-        for program in &PROGRAMS {
-            let work = tempfile::tempdir().unwrap();
-            let gpu = match build(program.source, target, work.path()) {
-                Ok(gpu) => gpu,
-                Err(output) => {
-                    let failure = failure_document(&output);
-                    assert!(!program.gpu, "{} {target}: {failure}", program.source);
-                    assert_eq!(failure["class"], "unsupported_target", "{output:?}");
-                    eprintln!(
-                        "unsupported: {} {target}: {}",
-                        program.source, failure["message"]
-                    );
-                    continue;
-                }
-            };
-            for case in cases(program) {
-                let context = case.context(program.source, target);
-                let device = run(&gpu, &[], &case);
-                let stderr = String::from_utf8_lossy(&device.stderr);
-                if stderr.contains("cannot load libcuda.so.1")
-                    || stderr.contains("cuInit failed (status 100)")
-                    || stderr.contains("cuDeviceGet failed (status 100)")
-                {
-                    eprintln!("hardware unavailable: {context}: {stderr}");
-                    return;
-                }
-                let reference = run(
-                    Path::new(CLI),
-                    &["run", program.source, "-", "--json"],
-                    &case,
-                );
-                let expected = result(&reference, case.failure, &context, true);
-                if target == "cuda" {
-                    assert_eq!(
-                        result(&device, case.failure, &context, false),
-                        expected,
-                        "{context}"
-                    );
-                    continue;
-                }
-                match case.tree_difference {
-                    Some(TreeDifference::Cancellation) => {
-                        let actual = result(&device, None, &context, false).unwrap();
-                        assert_eq!(expected, Some("⟨result: 1⟩"), "{context}");
-                        assert_eq!(actual, "⟨result: 0⟩", "{context}");
-                        eprintln!("expected approximation: {context}: 1 → 0");
-                    }
-                    Some(TreeDifference::AvoidsOrderedOverflow) => {
-                        let actual = result(&device, None, &context, false).unwrap();
-                        assert_eq!(expected, None, "{context}");
-                        compare_tree(actual, "⟨result: 3e38⟩", &context);
-                        eprintln!(
-                            "checked outcome difference: {context}: arithmetic failure → return"
-                        );
-                    }
-                    None => {
-                        let actual = result(&device, case.failure, &context, false);
-                        if let (Some(actual), Some(expected)) = (actual, expected) {
-                            compare_tree(actual, expected, &context);
-                        }
-                    }
-                }
-            }
-            eprintln!("compared: {} {target}", program.source);
         }
     }
 }

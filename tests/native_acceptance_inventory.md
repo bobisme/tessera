@@ -6,7 +6,7 @@ trial implements every row. The suite-level inventory is
 `native_cpu_suite_manifest.json` (version 1); its runner executes existing
 tests rather than reimplementing them. `required` means the roadmap needs eventual
 behavioral parity; it does not imply that the current production Rust CPU
-backend already accepts the fragment. GPU is explicitly outside this CPU work.
+backend already accepts the fragment.
 
 From the repository root, with Rust installed:
 
@@ -18,7 +18,7 @@ cargo test --no-default-features --test failure_order --test native_deployment
 ```
 
 The suite runner rejects zero-test and ignored-only results and can select a
-single row with `--run ID`. It excludes the GPU row. All rows use no default
+single row with `--run ID`. All rows use no default
 features; durability additionally enables the optional `durable-sqlite`
 feature, which is still CPU-only. A release namespace gate requiring
 bubblewrap and unprivileged namespaces remains separately ignored by default.
@@ -30,7 +30,7 @@ failures, effects, deployment, tasks, providers, durability and applications.
 The runner builds a fresh standalone Rust CPU executable for each executable
 row, executes it and the interpreter, and checks output or structured failure
 class, operation, declaration span and logical index. Rows may still name
-a documented stock build rejection, which is checked separately. Deployment and GPU rows are
+a documented stock build rejection, which is checked separately. Deployment rows are
 not executed by this runner; `native_deployment` contains the standalone and
 dependency-inventory tests, including an ignored namespace isolation release
 gate. The runner does not check effect ordering.
@@ -128,7 +128,7 @@ are retained. Message-only drift still blocks full parity.
 Expected refusal controls must reject with the expected class and message
 without publishing an executable or inventory. A control may also pin the
 refused operation, its declaration line and its call line, in that order, and
-may build with `--native-effects`, `--native-tasks` or `--target cuda`. The
+may build with `--native-effects` or `--native-tasks`. The
 `open-file-absent` and `scoped-file-absent` rows run the same shapes without the
 file, so those refusals are not explained by the surrounding program.
 
@@ -176,7 +176,7 @@ Other existing gates cover substantially more than this seed inventory:
 
 | Surface | Existing executable evidence | Roadmap boundary |
 | --- | --- | --- |
-| CLI, type, plan, check, editor and CPU/GPU build capabilities | `tests/capability_matrix.py`, `tests/fixtures/backends/matrix.json` | `bn-hz2w`, `bn-1yl9` |
+| CLI, type, plan, check, editor and CPU build capabilities | `tests/capability_matrix.py`, `tests/fixtures/backends/matrix.json` | `bn-hz2w`, `bn-1yl9` |
 | Applications, providers, storage, interfaces, lifetime | `tests/workload_gates.py` and its suite mapping | `bn-ify7`, `bn-3kk7`, `bn-1fq0` |
 | Strict first failures, source origins, printed effects | `tests/failure_order.rs`, `tests/fixtures/first-failure-order.tes` | `bn-1z5y`, `bn-2nf4` |
 | Generated binaries, dependencies and clean deployment | `tests/native_deployment.rs`, `tests/support/clean_cpu.rs` | `bn-3q71`, `bn-2ax7` |

@@ -193,39 +193,6 @@ fn arrays_report_the_first_logical_index_in_each_cpu_execution_mode() {
 }
 
 #[test]
-fn build_requires_an_ordered_backend_when_the_caller_needs_first_failure() {
-    let work = tempfile::tempdir().unwrap();
-    let dest = work.path().join("kernel");
-    let path = fixture("backends/sum-f32.tes");
-    for target in ["cuda", "cuda-tree", "cublas"] {
-        let error = failure_json(
-            Command::new(env!("CARGO_BIN_EXE_tessera"))
-                .arg("build")
-                .arg(&path)
-                .args([
-                    "--target",
-                    target,
-                    "--require-first-failure",
-                    "--json",
-                    "-o",
-                ])
-                .arg(&dest)
-                .output()
-                .unwrap(),
-        );
-        assert_eq!(error["class"], "unsupported_target", "{error}");
-        assert_eq!(error["target"], target, "{error}");
-        assert!(
-            error["message"]
-                .as_str()
-                .unwrap()
-                .contains("cannot guarantee the first checked failure")
-        );
-        assert!(!dest.exists());
-    }
-}
-
-#[test]
 fn stock_array_failures_keep_source_lines_across_helper_instances() {
     let work = tempfile::tempdir().unwrap();
     let cli = env!("CARGO_BIN_EXE_tessera");

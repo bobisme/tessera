@@ -18,7 +18,7 @@ The `bun run` commands below run in this directory.
 | The landing page | `src/pages/index.astro` |
 | A feature page, or add one | `src/content/features/*.mdx` |
 | A docs page | `src/content/docs/docs/*.mdx`, and the sidebar in `astro.config.mjs` |
-| Command guide, types, arrays, GPU | `GUIDE.md`, `TYPES.md`, `ARRAYS.md` and `GPU.md` at the top of the repo |
+| Command guide, types, arrays | `GUIDE.md`, `TYPES.md` and `ARRAYS.md` at the top of the repo |
 | Standard library pages | the `##` comments in `stdlib/1/*.tes` |
 | The image shown when a page is shared | `src/social/cards.ts` for its words, `src/pages/og/[card].png.ts` for its look |
 | The icon | `public/favicon.svg`, then `bun scripts/icons.mjs` |

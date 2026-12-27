@@ -84,7 +84,7 @@
     "reject": {"interpreter": {"line": 10, "reason": "^division by zero$"}}
   },
   "symbolic_matrix": {
-    "source": "examples/gpu-product.tes",
+    "source": "examples/f32-matmul.tes",
     "input": "2 3",
     "dims": "m=1,k=1,n=1"
   },

@@ -8,7 +8,7 @@ which writes Rust and runs `rustc`. On other platforms, such as ARM and macOS, a
 plain build uses it until native builds are ported to them.
 
 A package can name its backend in [`tessera.toml`](../../GUIDE.md#build-a-pure-application-for-the-cpu).
-`--profile durable`, `simulation` and `replay`, training and CUDA targets always
+`--profile durable`, `simulation` and `replay`, and training always
 use Rust.
 
 ## Release policy
@@ -46,8 +46,7 @@ a runtime package that includes the [LLVM helper](#build-the-llvm-helper).
 Application builds with either backend need only `cc` and
 a linker, or neither with [`--linker builtin`](#choose-the-linker): Tessera
 writes the metadata object and checks the linked file itself, so they run
-neither an assembler nor `readelf`. No CUDA toolkit is needed for
-this CPU workflow. Cargo may need network access to fetch dependencies when
+neither an assembler nor `readelf`. Cargo may need network access to fetch dependencies when
 preparing the compiler; `--locked` uses the checked-in lockfile.
 
 ## Build the LLVM helper

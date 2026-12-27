@@ -124,8 +124,8 @@ from `build`. `inspect` shows the stacked value; `type` and `plan` show
 the callback graph. CPU path recording measures the map once at its
 result slot, including its callbacks, and records an empty path when no
 callback runs. Mapping currently requires a single numeric element
-kind and precision throughout the program; explicit and grouped gradients,
-payload-budgeted execution and CUDA are not supported for these operations.
+kind and precision throughout the program; explicit and grouped gradients
+and payload-budgeted execution are not supported for these operations.
 
 ## Operations
 
@@ -135,7 +135,8 @@ Inputs can also use `Int[lo..hi]`, such as `Int[0..255]`, and produce `Int` resu
 The operations below do not take `U8` yet.
 Use `F64` throughout a signature for finite double-precision arrays.
 `F32` selects single precision for a smaller set of
-operations. See [precision and optional GPU targets](GPU.md).
+operations, and rounds each arithmetic operation to it. Decimal literals are read
+as `F64` and then converted, and inputs are read directly at that precision.
 Use `_` for any extent in an output annotation. All axes are zero-based.
 
 | Expression | Effect |
@@ -335,7 +336,7 @@ Run `mise x lean@4.36.0 -- cargo test --test attention -- --include-ignored`.
 
 `grad(loss,w)` returns the gradient of a scalar `F64` or `F32` objective
 with respect to an entry input of the same precision. Its shape is the
-shape of `w`. See the [character model](GPU.md#character-level-language-model)
+shape of `w`. See the [character model](examples/char-lm.tes)
 for F32 embedding, causal attention and cross-entropy examples. In the
 [least-squares example](examples/gradient.tes), `x` contains one row per
 observation and `w` contains one weight per feature:

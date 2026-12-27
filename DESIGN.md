@@ -7,8 +7,8 @@ calculation, to an observable result, and ask what evidence supports each
 step.
 
 **Status: working design.** This document records where we want to go.
-The [command guide](GUIDE.md), [type guide](TYPES.md), [array
-reference](ARRAYS.md) and [GPU guide](GPU.md) describe what runs today.
+The [command guide](GUIDE.md), [type guide](TYPES.md), and [array
+reference](ARRAYS.md) describe what runs today.
 Examples below illustrate the design and may use several future features
 together.
 
@@ -27,7 +27,7 @@ review; completing a design task does not imply compiler support.
 ## What a complete program should be able to do
 
 Today [the batched decoder](examples/batched.tes) expresses a Transformer
-and its gradients. [Its Python driver](examples/batched.py) reads text,
+and its gradients. Its Python driver, `examples/batched.py` at the tag `archive/training`, reads text,
 builds a vocabulary, samples windows, runs training, saves checkpoints and
 generates dialogue. Moving that driver into Tessera is a useful test of
 the language. It requires strings, files, iteration, randomness and
@@ -48,8 +48,7 @@ same definitions the editor displays.
    Explain sharing, specialization, fusion and the decisions behind them.
 3. **Preserve behavior as programs get faster.** Checked arithmetic,
    failure order and observable effects constrain optimization. Expose
-   numerical approximations explicitly. Keep CPU builds independent of
-   GPU libraries and hardware.
+   numerical approximations explicitly.
 4. **Make specifications ordinary source.** A definition can begin as a
    promise. Readers must be able to tell what was assumed, tested, proved
    or left unresolved.
@@ -549,10 +548,9 @@ input it discarded. A missing required record invalidates a claim of
 complete replay. Diagnostic collection failures should be visible without
 replacing the application's original error.
 
-On a GPU, even a single reported minimum may require a reduction and a
-synchronization. Make extra scans, copies, barriers and forced
+Make extra scans, copies, barriers and forced
 materialization explicit. Compare disabled, aggregate and detailed modes
-on small functions, the frozen CPU workloads and resident GPU training
+on small functions and the frozen CPU workloads
 before choosing defaults. Report instrumented and ordinary timings
 separately.
 
@@ -639,7 +637,7 @@ while preserving the failure being investigated.
 runtime and model versions, initial environment, relevant inputs, virtual
 time, fault events and scheduling decisions. Detect divergence at the
 first incompatible event. A seed alone may be insufficient. Replaying a
-system schedule makes no promise of bitwise equality across GPU targets
+system schedule makes no promise of bitwise equality across targets
 or floating-point policies.
 
 ### From an incident to a regression test
@@ -746,7 +744,7 @@ obligations visible when an interchange format cannot express them.
 
 **Evidence stays separate.** For each claim, identify the tested program,
 target, bounds, assumptions, numerical policy and proof boundary. A proof
-about reference semantics, successful tests on a GPU and a proof of
+about reference semantics, successful tests of a build and a proof of
 equivalence to generated code are three different results. Never merge
 them into a confidence score. See [existing verification
 boundaries](verification/README.md).
@@ -818,7 +816,7 @@ Earlier goals provide [regression examples](examples/):
 | `bn-78uy` · Consistency | Compare acceptance, diagnostics and execution across tools and targets. |
 | `bn-sim5` · Ergonomics | Measure the steps to write, inspect, break and repair real programs. |
 
-Further GPU scaling (`bn-17u6`) is deferred. Keep the [performance
+GPU builds are gone until the language is stable (`bn-8kkh6`). Keep the [performance
 protocol](performance/README.md) intact: use strong baselines, distinguish
 single-core and parallel results, include unseen workloads and report
 regressions alongside wins.

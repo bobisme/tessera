@@ -257,28 +257,3 @@ fn standalone_cpu_matches_reference_and_rejects_invalid_shapes_and_allocations()
         assert!(stderr.contains(message), "{stderr}");
     }
 }
-
-#[test]
-#[ignore = "requires NVIDIA driver and sm_70 or later"]
-fn standalone_cuda_tree_matches_cpu() {
-    let dir = tempfile::tempdir().unwrap();
-    let executable = dir.path().join("batched-cuda");
-    build("cuda-tree", &executable);
-    let source = parse_typed(BATCHED).unwrap();
-    for (batch, context) in CASES {
-        let data = inputs(batch, context);
-        let dims = format!("context={context},{MODEL}");
-        let expected = source.run_f32(&data, &dims).unwrap();
-        let result = execute(&executable, &data, &dims);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        close(
-            &numbers(&String::from_utf8(result.stdout).unwrap()),
-            &numbers(&expected),
-            3e-4,
-        );
-    }
-}

@@ -101,8 +101,7 @@ def execute(command, *, tests=False, proof=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gpu", action="store_true", help="also execute the NVIDIA differential")
-    options = parser.parse_args()
+    parser.parse_args()
     tmp = ROOT / "target/tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(tmp)
@@ -132,23 +131,13 @@ def main():
     for script in ("std", "view"):
         checks[f"editor_{script}"] = execute(
             ["nvim", "--headless", "-u", "NONE", "-l", f"editors/nvim/tests/{script}.lua"])
-    gpu = {"status": "unrun"}
-    if options.gpu:
-        if shutil.which("nvidia-smi") and execute(["nvidia-smi", "-L"])["status"] == "passed":
-            gpu = execute(cargo + ["--test", "backend_differential",
-                                   "gpu_agrees_under_documented_policy", "--", "--ignored",
-                                   "--nocapture"], tests=True)
-            if gpu["status"] != "hardware unavailable":
-                checks["gpu"] = gpu
-        else:
-            gpu = {"status": "hardware unavailable", "reason": "nvidia-smi -L unavailable or failed"}
     with tempfile.TemporaryDirectory(dir=tmp) as folder:
         manifest = Path(folder) / "workloads.json"
         manifest.write_text(json.dumps(FIXTURES))
         report = json.loads(subprocess.check_output(
             [sys.executable, str(ROOT / "tests/capability_matrix.py"), "--bin", str(binary),
              "--manifest", str(manifest)], cwd=ROOT))
-    report.update(checks=checks, gpu_execution=gpu)
+    report.update(checks=checks)
     failures = [name for name, check in checks.items() if check["status"] != "passed"]
     required_cpu = {"statistics", "register"}
     if ordered_cpu:
@@ -157,7 +146,7 @@ def main():
         for tool, cell in fixture["tools"].items():
             if "expected_rejection" in cell:
                 passed = cell["matches_expectation"]
-            elif tool in ("cpu_build", "gpu_lowering") and not (
+            elif tool == "cpu_build" and not (
                     tool == "cpu_build" and name in required_cpu):
                 passed = cell["status"] in ("accepted", "unsupported")
             else:

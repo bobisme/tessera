@@ -32,7 +32,6 @@ impl TensorFailure {
 include!("arrays/reverse.rs");
 mod budget;
 mod calls;
-mod gpu;
 mod exact;
 mod groups;
 mod integers;
@@ -2475,13 +2474,7 @@ impl Program {
         self.arrays
             .as_ref()
             .filter(|p| p.inputs[0].real)
-            .ok_or_else(|| {
-                if self.input.sized || self.arrays.as_ref().is_some_and(|p| p.inputs[0].sized) {
-                    "CUDA programs compute on F32 and F64 arrays, not on I64; use --target cpu".into()
-                } else {
-                    "expected F64 array signature".into()
-                }
-            })
+            .ok_or_else(|| "expected F64 array signature".into())
     }
     pub(crate) fn array_types(&self) -> Result<String, String> {
         Ok(self

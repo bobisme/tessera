@@ -21,7 +21,6 @@ for row in inventory["rows"]:
     assert row["parity"] in ("required", "excluded"), row
     assert re.fullmatch(r"bn-[a-z0-9]+", row["owner"]), row
     assert row["expected"] and row["boundary"] and "input" in row, row
-assert any(r["parity"] == "excluded" for r in inventory["rows"])
 print(f"inventory v{inventory['version']}: {len(ids)} rows, source links valid")
 
 parser = argparse.ArgumentParser()

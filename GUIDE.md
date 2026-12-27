@@ -124,7 +124,7 @@ For checked failures the object includes `class`, `operation` and `message`,
 plus `counts`, `declaration`, `call` and `related` where available. Counts include a
 `unit`, `observed` and `permitted` value. Source spans use one-based lines
 and zero-based, half-open UTF-8 byte columns. A successful run retains its
-usual output format. CUDA executables do not use this failure protocol.
+usual output format.
 
 On a terminal, Tessera uses aligned fields, colored headings and text glyphs. Set `NO_COLOR=1` for the same layout without color, or `TERM=dumb` for plain output. Pipes and redirected streams stay plain. `plan --lean`, `suggest --header` and `synth --source` always emit undecorated source.
 
@@ -1362,8 +1362,7 @@ argument 2 axis 0 has 1`.
 Every program reads its arguments as one JSON list with an item for each. If
 all of them are numbers or arrays of numbers, it also reads only the numbers,
 argument after argument and row by row. The body makes no difference, and
-neither does the way in which the program is built (except `--target cuda`,
-which reads only numbers):
+neither does the way in which the program is built:
 
 ```sh
 echo '[[1,2],[3,4]]' | tessera run add.tes   # main(a, b) : Vec Int n × Vec Int n → …
@@ -1598,8 +1597,8 @@ backend = "llvm"
 ```
 
 The names are those of `--backend`: `rust`, `cranelift` and `llvm`. An option
-wins over the setting. `--profile durable`, `simulation` and `replay`, training
-and CUDA targets always use Rust. The setting of a dependency is ignored.
+wins over the setting. `--profile durable`, `simulation` and `replay`, and
+training always use Rust. The setting of a dependency is ignored.
 
 The register binary accepts admitted deliveries and checks the merge
 postcondition. Packet scheduling and fault injection remain in the simulation
@@ -1679,8 +1678,7 @@ intermediates and accumulation use each CPU kernel's existing rules
 (including some widened intermediates for `F32`). Tied contributions follow
 the reference reverse order and round at input precision. Progress numbers
 round-trip in their entry precision. Checkpoints use integer float bit
-patterns. This policy does not promise parity with GPU schedules or bitwise
-agreement across platforms, Rust versions or math libraries.
+patterns. This policy does not promise bitwise agreement across platforms, Rust versions or math libraries.
 
 The executable reads one JSON object with a complete `initial` group and a
 list of `batches` containing only unselected leaves. A tensor is
@@ -1743,8 +1741,8 @@ frequency queries select `vector_ordering`, scalar map and set operations
 select `scalar_collections`, `std.json` selects `scalar_json_primitives`,
 ranked helpers called from scalar code select `array_bridge`, and gradient calculations select
 `array_reverse_mode`. The linker can discard unused routines inside any bundle.
-The standalone CPU build runs without the Tessera frontend, interpreter,
-CUDA, or a daemon. The [ordered CPU examples](#deploy-the-ordered-cpu-examples)
+The standalone CPU build runs without the Tessera frontend, interpreter
+or a daemon. The [ordered CPU examples](#deploy-the-ordered-cpu-examples)
 select directory and process providers; pure applications need none.
 The [streaming ingestion report](#deploy-a-streaming-ingestion-report)
 combines schema migration, table joins and segmented reductions with
@@ -1887,7 +1885,7 @@ Application files, output, and clocks remain virtual. The standalone
 launcher uses the host only for explicit transcript input/output and for
 reporting the result. The dependency inventory lists `--replay FILE` under
 `transcripts.read`, and `--record FILE` under `transcripts.create` for the
-simulation profile. Networking, GPU and training builds, process restart
+simulation profile. Networking, training builds, process restart
 and durable storage are unsupported by these profiles. The default
 `production` profile links the live launcher without seed, replay or fault
 controls. Standalone simulation runs the selected compiled entry; use
@@ -1901,7 +1899,7 @@ Build the whole-file and streaming word counters and the single-writer
 store on x86-64 GNU/Linux.
 Copy each executable and its relevant application data to a compatible host
 with the loader and libraries in its inventory. The deployment does not need
-the `.tes` files, Rust toolchain, Tessera, CUDA, or any daemon.
+the `.tes` files, Rust toolchain, Tessera or any daemon.
 
 ```sh
 tessera build examples/std-word-count-cli.tes -o word-count-file \
@@ -1956,7 +1954,7 @@ timers or loopback HTTP) reject `withFile` at build time, even when the
 cursor loan and structured operation occur in separate scopes.
 Standalone [simulation and replay](#run-standalone-simulation-and-replay)
 support the virtual subset of these effects. General stream callbacks
-and CUDA lowering of ordered effects are unsupported.
+are unsupported.
 `cargo test --locked --offline --test native_ordered` runs
 the applications after removing their source trees and checks denial,
 malformed input, short I/O, failure order, and cleanup. With bubblewrap
@@ -3040,7 +3038,7 @@ printf '%s\n' '[[{"device":"a","amount":2,"accepted":true},{"device":"a","amount
 ```
 
 The executable reads the JSON argument array on standard input. It needs
-no interpreter, CUDA, or external service. Applications that also use
+no interpreter or external service. Applications that also use
 supported host operations use the ordered CPU launcher and its normal grant
 checks. Parameter/state scopes and provider-backed tenant restore remain
 interpreter-only. Native builds do not add execution-contract metering to
@@ -3617,8 +3615,7 @@ source recording and providers that meter source steps or schedule
 virtual task turns retain the source schedule. Standalone CPU builds
 compile supported callbacks directly into ordered loops over the flat
 buffer. They preserve offset validation and stage order, including
-mapper failures before later scans or reductions. CUDA lowering does
-not support these operations.
+mapper failures before later scans or reductions.
 
 ```sh
 echo '[[[2,3],[],[7],[]],[["é",""],[],["🎉"]]]' | tessera run tests/fixtures/segmented.tes
@@ -3816,7 +3813,7 @@ Scalar values, structural operations, ordered sequence callbacks and basic
 task scopes, spawn, join, yield and cancel are covered. Host effects,
 channels, streams, streaming parser primitives, opaque kernels, parallel maps, ranked arrays and
 operations without a resource model are refused before execution. These
-flags do not control native binaries, replay, simulation, or CUDA.
+flags do not control native binaries, replay or simulation.
 
 #### Refuse unverified scalar optimizations
 
@@ -3852,7 +3849,7 @@ the narrower switch for comparing data rewrites.
 
 `--strict-opt` applies to `run`, `inspect` and `plan --explain` for scalar
 entries. It does not cover standalone ranked or integer-graph execution,
-native builds, CUDA, or trace capture. The policy governs optional
+native builds or trace capture. The policy governs optional
 interpreter transforms, not the implementation of each source primitive.
 It establishes no allocator, timing, or side-channel guarantee and does
 not expand the fragment supported by execution contracts or flow policies.
@@ -4234,7 +4231,7 @@ hosts. Its analysis joins all fields of policy-classified aggregates and
 conservatively tracks effects gated by checked operations. Task, stream and
 scoped file execution are refused under this policy. There is no generic
 `Secret` unwrap, user-defined endorsement, side-channel guarantee, or
-native/CUDA information-flow analysis.
+native information-flow analysis.
 
 ## Inspect possible effects
 
@@ -4603,7 +4600,7 @@ tessera run tests/fixtures/bytes-cursor.tes - <<<'[[0,3,65,66],[66]]'
 
 Both constructors return `InvalidCapacity` for a negative limit.
 Byte offsets are independent of Unicode scalar and grapheme indices.
-These APIs run on the CPU interpreter and require no provider grants or CUDA.
+These APIs run on the CPU interpreter and require no provider grants.
 
 ```sh
 tessera run tests/fixtures/bytes-utf8.tes - <<<'[4,[240,159],[153,130]]'
@@ -5755,7 +5752,7 @@ output pipe can therefore lead to repeated output on restart. Use `--json`
 for structured application failures; storage and launch errors use text.
 
 The profile accepts the named relative timers described above. It
-excludes simulation controls, training and GPU targets. Only one process
+excludes simulation controls and training. Only one process
 can hold the journal at a time. The executable checks both the compiled
 program identity and the schema identity when opening existing storage.
 
@@ -5803,7 +5800,7 @@ uses journal format 2, which requires a checkpoint-aware executable.
 
 Enable the `durable-sqlite` Cargo feature to use the Rust
 [`tessera::journal` API](src/journal.rs). It builds bundled SQLite with a C
-compiler and does not require CUDA. The feature is off by default.
+compiler. The feature is off by default.
 
 1. Provision a new path with `Journal::create(path, identity)`. Use
    `Journal::open(path, identity)` on startup thereafter. Both return with

@@ -80,8 +80,6 @@ fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
         .filter_map(|s| s["primitive"]["name"].as_str())
         .collect::<Vec<_>>();
     assert_eq!(names, ["quotient", "toU8"]);
-    let error = program.gpu_rust_with_failure("cuda").unwrap_err();
-    assert_eq!(error.class, FailureClass::UnsupportedTarget);
     assert!(
         Program::train(&[(&program, &[1])])
             .unwrap_err()

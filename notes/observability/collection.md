@@ -168,7 +168,7 @@ arguments up front; the interpreter admits later operands as their slots are
 reached. Existing application output and failure reporting stay unchanged.
 The timer is monotonic host time around each site, including its setup and
 validation. These durations exclude output formatting and do not measure
-interpreter/GPU overlap. Reverse differentiation is a single site at its
+overlap. Reverse differentiation is a single site at its
 first gradient use; its internal paths and the separate budgeted and device
 executors are outside this API. This local path recorder has no file format,
 streaming sink, sampling or replay; it is separate from checked-integer
@@ -307,11 +307,7 @@ tasks, allocator internals, persistence, or replay.
 
 ## Measurement plan
 
-Generated CUDA sessions have a separate opt-in
-[`--observe` interface](../../GPU.md#observe-a-resident-session).
-Its host call time, accepted and witnessed-completed work, device batch
-duration, and requested summary costs are separate. Its elapsed CUDA event
-durations are insufficient to infer overlap. For timestamps already
+For timestamps already
 measured against a common device epoch, `observe::device::activity`
 computes the busy union and the time covered by at least two intervals.
 Mixed or unknown clocks are rejected rather than joined.
@@ -327,7 +323,6 @@ Record build IDs, machine, policy, dropped events and output size.
 | Tiny integer calculation | Batch calls in one process, consume results, time an empty harness separately. Report ns/call and bytes/call. |
 | Files | Repeated 4 KiB reads and a missing-file case on a controlled fixture. Separate warm and cold runs, collector I/O and application I/O. Until capabilities exist, label any host harness as a proxy. |
 | [Frozen 50](../../performance/frozen/README.md) | Keep sources, inputs and prior Rust comparisons intact. Pair each Tessera variant with itself uninstrumented, report each ratio, geometric mean and worst regression. Repeat separately on unseen inputs. |
-| Optional resident GPU training | Same checkpoint, batches, precision and graph replay policy. Warm up, measure complete steps/s, launch counts, device time, extra barriers and bytes copied. Compare metadata, scalar readback and one requested tensor summary separately. |
 
 Pin single-core trials and report parallel trials separately. Start with
 five warmups and 30 alternating randomized pairs per case; increase batch
@@ -338,7 +333,7 @@ drain time separately. Stress a stalled sink and a full ring. A minimum
 over 4,096² F32 elements scans 64 MiB even if it returns four bytes.
 
 **Proposed gates:** disabled builds must have no new linked service,
-database or GPU requirement, no sink activity and no inserted probes in
+database requirement, no sink activity and no inserted probes in
 the hot loop. Investigate any repeatable slowdown above 1%. For counters
 target ≤5% geometric mean overhead and ≤10% per frozen case. For sampled
 capture target ≤10% p99 increase on the I/O fixture with no unexpected

@@ -4,9 +4,9 @@ Tessera is an experimental **array programming language for AI agents**. Write a
 
 **How fast can the clearest version run?** A program that sorts an entire array and takes three elements can keep just three candidates. Tessera can show you why that works, which assumptions it needs and, for supported programs, a machine-checked proof.
 
-**Today:** the Rust toolchain interprets array programs, compiles supported workloads for CPUs and NVIDIA GPUs, and offers synthesis and verification for selected parts of the language. The batched Transformer has an [offline CPU example](GPU.md#offline-cpu-training-on-tiny-shakespeare) for training, validation, generation and resume, and a [Python driver](examples/batched.py) for CUDA runs.
+**Today:** the Rust toolchain interprets array programs, compiles programs for CPUs, and offers synthesis and verification for selected parts of the language. The batched Transformer has an [offline CPU example](examples/shakespeare_train/README.md) for training, validation, generation and resume.
 
-**Direction:** a general-purpose array language in which you can write that driver too, inspect its effects and reproduce failures in a simulated environment. [Modules, packages and unified specifications](#where-tessera-is-going) come first.
+**Direction:** a general-purpose array language in which you can write whole applications, inspect its effects and reproduce failures in a simulated environment. [Modules, packages and unified specifications](#where-tessera-is-going) come first.
 
 [Run an example](#run-it) · [All examples](examples/README.md) · [Current language features](#current-language-features) · [Command guide](GUIDE.md) · [Types](TYPES.md) · [Arrays](ARRAYS.md) · [Agent and editor API](verification/session.md) · [Proofs](verification/README.md) · [Performance](performance/README.md) · [Design](DESIGN.md) · [Website source](www/README.md)
 
@@ -33,7 +33,7 @@ Read this one from right to left. `⊕⧻` counts, `⍖` and `⍏` rank the keys
 
 ### Run it
 
-Run from the repository root with a current stable Rust toolchain. CPU execution needs neither Lean nor CUDA. [Optional NVIDIA GPU compilation](GPU.md) emits PTX without requiring the CUDA Toolkit.
+Run from the repository root with a current stable Rust toolchain. It does not need Lean.
 
 ```sh
 printf '5 5 2 3 3 3 1 7\n' | cargo run -q -- run examples/day1.tes
@@ -179,8 +179,6 @@ Support varies by program and target. See the [capability matrix](notes/language
 - Linux CPU builds can emit a `--dependency-inventory` with selected runtime components, the ELF loader and direct shared libraries.
 - Checked symbolic extents, ranked maps, shared forward computations, backing-storage accounting, opt-in buffer reuse and memory budgets for selected CPU kernels.
 - Checked scalar and array C interfaces and typed host-array transfers on supported paths.
-- [Optional NVIDIA backends](GPU.md#numerical-choices) with ordered PTX, tree reductions and cuBLAS matrix products.
-- [Persistent GPU sessions](GPU.md#persistent-sessions) with SGD, AdamW, checkpoint restore and rollback on numerical failure.
 - `fmt` for source formatting and `rename` for scope-aware renaming.
 - `lsp` for editor diagnostics, hover, navigation and code actions.
 - [JSON-RPC sessions](verification/session.md) for speculative edits, graph inspection, plan comparisons and proof-gated promotion.

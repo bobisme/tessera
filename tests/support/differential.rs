@@ -28,18 +28,12 @@ const MAP_OVERFLOW: Failure = Failure {
     operation: "multiply",
 };
 
-pub enum TreeDifference {
-    Cancellation,
-    AvoidsOrderedOverflow,
-}
-
 pub struct Case {
     pub seed: u64,
     pub label: &'static str,
     pub dims: String,
     pub input: String,
     pub failure: Option<Failure>,
-    pub tree_difference: Option<TreeDifference>,
 }
 
 impl Case {
@@ -54,7 +48,6 @@ impl Case {
 pub struct Program {
     pub source: &'static str,
     pub cases: fn(u64) -> Vec<Case>,
-    pub gpu: bool,
 }
 
 pub fn case(seed: u64, label: &'static str, dims: &str, input: impl ToString) -> Case {
@@ -64,7 +57,6 @@ pub fn case(seed: u64, label: &'static str, dims: &str, input: impl ToString) ->
         dims: dims.into(),
         input: input.to_string(),
         failure: None,
-        tree_difference: None,
     }
 }
 
@@ -169,14 +161,13 @@ fn energy(seed: u64) -> Vec<Case> {
 }
 
 fn float_sum(seed: u64) -> Vec<Case> {
-    let mut cancellation = case(seed, "documented cancellation", "n=3", "1e20 -1e20 1");
-    cancellation.tree_difference = Some(TreeDifference::Cancellation);
-    let mut overflow = rejected(
-        case(seed, "ordered overflow", "n=3", "3e38 3e38 -3e38"),
-        SUM_OVERFLOW,
-    );
-    overflow.tree_difference = Some(TreeDifference::AvoidsOrderedOverflow);
-    vec![cancellation, overflow]
+    vec![
+        case(seed, "documented cancellation", "n=3", "1e20 -1e20 1"),
+        rejected(
+            case(seed, "ordered overflow", "n=3", "3e38 3e38 -3e38"),
+            SUM_OVERFLOW,
+        ),
+    ]
 }
 
 fn int_sum(seed: u64) -> Vec<Case> {
@@ -207,37 +198,30 @@ pub const PROGRAMS: [Program; 7] = [
     Program {
         source: "tests/fixtures/backends/repeated-helper.tes",
         cases: helpers,
-        gpu: false,
     },
     Program {
         source: "tests/fixtures/backends/lookup.tes",
         cases: lookup,
-        gpu: false,
     },
     Program {
         source: "tests/fixtures/backends/abs-gradient.tes",
         cases: gradient,
-        gpu: true,
     },
     Program {
         source: "examples/energy.tes",
         cases: energy,
-        gpu: true,
     },
     Program {
         source: FLOAT_SUM,
         cases: float_sum,
-        gpu: true,
     },
     Program {
         source: "tests/fixtures/backends/sum-word.tes",
         cases: int_sum,
-        gpu: false,
     },
     Program {
         source: "tests/fixtures/backends/first-failure.tes",
         cases: first_failure,
-        gpu: false,
     },
 ];
 

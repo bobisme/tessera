@@ -86,7 +86,6 @@ The interpreter and generated CPU kernels share the same decisions for
 fixed-width `Int`, `Bool` and `Unit` expressions. `inspect` and source
 coverage evaluate the original steps to show the source calculation. Floating
 point, text, collection and host operations are evaluated at runtime.
-Scalar programs do not have a GPU backend.
 
 The default budget visits up to 16,384 typed slots and block checks,
 retains up to 65,536 logical bytes of decisions (64 per recorded
@@ -252,7 +251,7 @@ failing.
 counts and the offsets of `enumerate` stay `Int`. Library functions with an `Int`
 in their signature, such as `std.time.seconds`, need `toInt(x)`. `range`, `modulo`,
 `remainder`, `gcd` and `powerInt` take either type and return the same one. An
-index can have either type. `I64` has no form with bounds. CUDA programs do not accept `I64`.
+index can have either type. `I64` has no form with bounds.
 
 Arithmetic on lengths alone, such as `length(xs) × length(xs)`, is an `I64` where
 its result is used as one, and an `Int` elsewhere. One such number cannot be a
@@ -875,8 +874,7 @@ still require statically known arguments.
 
 Integer-vector entries can pass products to checked helpers. `run`,
 `inspect` and CPU Rust export support nested results on their existing
-numerical paths, and native builds in general. GPU lowering of heterogeneous JSON
-entry products is unsupported.
+numerical paths, and native builds in general.
 
 ### Option and Result
 

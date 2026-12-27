@@ -1,7 +1,7 @@
 // Turns the repo's own Markdown into site pages, so there is no second copy to
 // keep up to date. Runs before `dev` and `build`; its output is not committed.
 //
-//   GUIDE.md, TYPES.md, ARRAYS.md, GPU.md  → one page per "##" section
+//   GUIDE.md, TYPES.md, ARRAYS.md          → one page per "##" section
 //   stdlib/1/*.tes                         → one page per module, from its
 //                                            public definitions and ## comments
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
@@ -17,7 +17,6 @@ const SOURCES = [
   { file: "GUIDE.md", slug: "guide", intro: "Using the command line", about: "How to run, check, test, inspect and generate Tessera programs from the command line." },
   { file: "TYPES.md", slug: "types", intro: "Types and shapes", about: "How Tessera infers types, sizes and ranges, and how to write them down where they matter." },
   { file: "ARRAYS.md", slug: "arrays", intro: "Shape-polymorphic arrays", about: "Arrays with named dimensions in Tessera: matrix products, broadcasting, contractions and gradients." },
-  { file: "GPU.md", slug: "gpu", intro: "GPU compilation", about: "Compile Tessera programs to NVIDIA GPU code, and see which programs are supported." },
 ];
 
 /** Split Markdown at its headings, ignoring "#" lines inside code blocks. */

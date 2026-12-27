@@ -190,7 +190,7 @@ metadata capture and a flight ring that freezes on checked failure.
 | Checked failure, `1 1 2` | Same first error and nonzero status. Reference fixture retains `%1` and `%2` successes, `%3` failure, no product attempt. Terminal application error with complete collection is valid. |
 | Withheld input | Run with a distinctive sentinel integer and a private filename. Inspect serialized bytes and dictionary for leaks. No raw input, path, diagnostic text, formatted expressions or derived values. |
 | Incomplete evidence | Force a tiny queue, failed sink and truncated trailer separately. Report loss or unavailable artifact. No invented completions, exact missing counts or replay claim. |
-| Disabled | No trace files or collector initialization. Build and run on a CPU without CUDA, database or telemetry service. |
+| Disabled | No trace files or collector initialization. Build and run without a database or telemetry service. |
 
 This slice excludes full expression coverage, value selectors, simulation,
 production replay, concurrent capture, device instrumentation, a binary

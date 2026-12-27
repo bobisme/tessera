@@ -670,6 +670,8 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+const NO_GPU: &str =
+    "this version cannot build for the GPU; the last one that could has the tag archive/training";
 const SPEC_USAGE: &str = "usage: tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]] | --adequacy [--account PARAM:FIELD] [--allow CAPABILITY]...]";
 
 fn spec_adequacy(
@@ -918,17 +920,18 @@ fn build_native(
         return Err("expected -o OUTPUT".into());
     }
     let unsupported = |message| ExecutionFailure::unsupported_target("build", &target, message);
-    if !matches!(target.as_str(), "cpu" | "cuda" | "cuda-tree" | "cublas") {
+    if matches!(target.as_str(), "cuda" | "cuda-tree" | "cublas") {
+        return Err(unsupported(NO_GPU.into()));
+    }
+    if target != "cpu" {
         return Err(unsupported(format!("unknown build target: {target}")));
     }
     let durable = if build_profile.as_deref() == Some("durable") {
-        if target != "cpu"
-            || !cfg!(all(
-                target_os = "linux",
-                target_env = "gnu",
-                target_arch = "x86_64"
-            ))
-            || train_input.is_some()
+        if !cfg!(all(
+            target_os = "linux",
+            target_env = "gnu",
+            target_arch = "x86_64"
+        )) || train_input.is_some()
             || grouped_training.is_some()
         {
             return Err(unsupported(
@@ -955,18 +958,16 @@ fn build_native(
         Some("replay") => Some(true),
         Some(profile) => return Err(unsupported(format!("unknown build profile: {profile}"))),
     };
-    if simulation.is_some()
-        && (target != "cpu" || train_input.is_some() || grouped_training.is_some())
-    {
+    if simulation.is_some() && (train_input.is_some() || grouped_training.is_some()) {
         return Err(unsupported(
             "simulation and replay profiles require CPU and cannot be combined with training"
                 .into(),
         ));
     }
     if grouped_training.is_some() {
-        if target != "cpu" || train_input.is_some() {
+        if train_input.is_some() {
             return Err(unsupported(
-                "--grouped-training requires CPU and cannot be combined with --train".into(),
+                "--grouped-training cannot be combined with --train".into(),
             ));
         }
         if numerical_policy.as_deref() != Some("cpu-grouped-v1") {
@@ -979,18 +980,12 @@ fn build_native(
             "--numerical-policy requires --grouped-training".into(),
         ));
     }
-    if inventory && (target != "cpu" || !cfg!(target_os = "linux")) {
+    if inventory && !cfg!(target_os = "linux") {
         return Err(unsupported(
             "--dependency-inventory requires a Linux CPU ELF build".into(),
         ));
     }
-    if require_first_failure && target != "cpu" {
-        return Err(unsupported(format!(
-            "target {target} cannot guarantee the first checked failure in source and logical index order; use --target cpu"
-        )));
-    }
-    let only_rust = target != "cpu"
-        || durable.is_some()
+    let only_rust = durable.is_some()
         || simulation.is_some()
         || train_input.is_some()
         || grouped_training.is_some();
@@ -1045,14 +1040,6 @@ fn build_native(
         None
     };
     let (code, components) = if let Some(plan) = ordered {
-        if target != "cpu" {
-            let operation = plan.first_intrinsic();
-            return Err(ExecutionFailure::unsupported_target(
-                operation,
-                &target,
-                format!("{operation} requires a CPU target"),
-            ));
-        }
         if train_input.is_some() || grouped_training.is_some() {
             return Err(unsupported(
                 "training does not support ordered CPU builds".into(),
@@ -1083,17 +1070,6 @@ fn build_native(
             .linked_cpu_training_artifact(&config, &linked)
             .map_err(|e| linked.execution_failure(e))?;
         (artifact.rust, artifact.runtime_components)
-    } else if target != "cpu" {
-        let graph = graph.expect("pure graph");
-        if train_input.is_some() {
-            return Err(unsupported("--train supports only CPU builds".into()));
-        }
-        (
-            graph
-                .gpu_rust_with_failure(&target)
-                .map_err(|e| linked.execution_failure(e))?,
-            Default::default(),
-        )
     } else {
         use tessera::composite::{NativePlan, Program};
         let graph = graph.expect("pure graph");
@@ -1710,7 +1686,7 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT] [--build-timings] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --backend cranelift|llvm [--runtime-dir DIR --runtime-requirement FILE] [--dump-ssa FILE] [--build-timings] [--dependency-inventory] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes -o OUTPUT [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT] [--build-timings] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --backend cranelift|llvm [--runtime-dir DIR --runtime-requirement FILE] [--dump-ssa FILE] [--build-timings] [--dependency-inventory] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {}\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]",
@@ -1786,6 +1762,13 @@ fn execute(
                 .is_some_and(|input| input != "-" && input.starts_with('-')))
     {
         return Err(trace_cli::RUN_USAGE.into());
+    }
+    if args[0] == "plan"
+        && args[2..]
+            .iter()
+            .any(|arg| arg == "--ptx" || arg == "--ptx-tree")
+    {
+        return Err(NO_GPU.into());
     }
     if args[0] == "plan"
         && let Some(flag @ ("--dictionary" | "--dictionary-source")) =
@@ -2310,8 +2293,6 @@ fn execute_source(
                 Ok(mixed
                     .linked_rust_array_observed(tessera::composite::NativePlan::Auto, linked)?)
             }
-            ("plan", Some("--ptx")) => Ok(mixed.ptx(false)?),
-            ("plan", Some("--ptx-tree")) => Ok(mixed.ptx(true)?),
             ("plan", Some("--lean")) => Ok(tessera::composite::Program::algebra(&[mixed])?),
             (cmd @ ("run" | "inspect"), _) if mixed.scalar_inputs() => {
                 mixed

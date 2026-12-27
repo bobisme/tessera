@@ -20,7 +20,6 @@ POLICIES = {
     "plan": ("host", "default explanation"),
     "check": ("host", "static, --no-lean"),
     "cpu_build": ("cpu", "build with the Rust backend"),
-    "gpu_lowering": ("cuda-tree", "tree lowering through native build"),
     "editor": ("host", "LSP didOpen diagnostics"),
 }
 
@@ -143,7 +142,6 @@ def probe(bin_path, fixture, work):
         "plan": ["plan", path],
         "check": ["check", path, "--no-lean"],
         "cpu_build": ["build", "--backend", "rust", path, "--target", "cpu", "-o", work / "cpu", "--json"],
-        "gpu_lowering": ["build", path, "--target", "cuda-tree", "-o", work / "gpu", "--json"],
     }
     results = {}
     for tool, (target, policy) in POLICIES.items():
@@ -153,7 +151,7 @@ def probe(bin_path, fixture, work):
             if tool == "editor":
                 cell = editor(bin_path, path)
             else:
-                cell = cli(bin_path, cmds[tool], stdin, build=tool in {"cpu_build", "gpu_lowering"})
+                cell = cli(bin_path, cmds[tool], stdin, build=tool == "cpu_build")
         except (OSError, subprocess.TimeoutExpired) as error:
             cell = response("internal error", diagnostic=localized(str(error)))
         rejections = fixture.get("reject", {})
@@ -198,7 +196,6 @@ def main():
         "tool_sha256": tool_sha256,
         "rustc": invoke(["rustc", "--version"]).stdout.decode().strip(),
         "fixtures": results,
-        "gpu_execution": {"status": "unrun", "reason": "capability probe only lowers and builds"},
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
 

@@ -88,7 +88,6 @@ bn show bn-3r7u --format text
 | Contract determination and shared holes; editable source views | `bn-1i4o`, `bn-1c1s` |
 | Plan explanations and compiler fuzzing; deferred experiments | `bn-2bnt`, `bn-1j9x` |
 | Cross-tool consistency; authoring measurements; seven application workloads | `bn-78uy`, `bn-sim5`, `bn-13cq` |
-| Deferred GPU scaling | `bn-17u6` |
 
 ## Checking the examples
 

@@ -306,15 +306,8 @@ Zero steps leave the cursor unchanged, and zero rows give an empty offset
 array per step. CLI requests are limited to 8 MiB of input and one
 million steps or offsets.
 
-To compare against the Python training driver, save the full `window-next`
-response to a file and pass `--batch-offsets FILE` to `examples/batched.py`.
-Use the driver's corpus length, a window length of 65, and rows
-`[0,1,2,3]`. The offsets must cover the run's absolute steps, including
-after a model restore. Supply the file again when resuming an explicit-batch
-run. The driver's usual Python generator stays available for runs without
-explicit offsets. `python3 tests/random_parity.py target/debug/tessera`
-checks the shifted Python inputs using the saved offsets on a synthetic
-corpus, without a model or GPU.
+`python3 tests/random_parity.py target/debug/tessera` checks shifted Python inputs using
+saved offsets on a synthetic corpus, without a model.
 
 [random123-vectors]: https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors
 
@@ -366,9 +359,9 @@ Their irreducible operations are:
 
 | Primitive | Inputs and result on CPU | Failure and target behavior |
 |---|---|---|
-| `sum` | Vector or rank-aware array → scalar of the element type, folded in logical order | Empty sum is zero; integer overflow or a nonfinite sum fails. GPU support depends on the whole graph. |
+| `sum` | Vector or rank-aware array → scalar of the element type, folded in logical order | Empty sum is zero; integer overflow or a nonfinite sum fails. |
 | `length` | Vector → `Int` in the integer-vector frontend, or a scalar of the element type in the rank-aware frontend | Empty length is zero. The rank-aware size limit keeps the conversion exact even in `F32`. Rank-aware lowering is CPU-only. |
-| `sqrt` | Floating-point scalar or array → same shape and precision | Negative inputs fail. GPU support depends on the whole graph. |
+| `sqrt` | Floating-point scalar or array → same shape and precision | Negative inputs fail. |
 | Arithmetic | Numeric scalars and arrays; scalar broadcast for statistics | Checked `Int`, finite `F64` or `F32`. Integer-vector division returns `F64`; rank-aware floating-point division preserves precision. Division by zero fails. |
 
 These primitives are deterministic given their inputs and require no
@@ -398,8 +391,7 @@ These wrappers use the existing `@`, `layerNorm`,
 Inputs must be finite and ordinary array size checks apply. Use the
 [underlying primitives](../../ARRAYS.md#transformer-attention) directly
 for other ranks or normalization axes. CPU execution is covered by
-regressions; optional GPU builds use the target's existing whole-graph
-support and numerical policy.
+regressions.
 
 The [imported attention example](../../examples/std-attention.tes) evaluates
 an F64 attention loss and gradients with respect to inputs and weights:
@@ -429,7 +421,7 @@ are explicit; only `decodeUtf8Lossy` replaces malformed UTF-8.
 
 These pure operations run in the CPU interpreter with typed entries and
 JSON arguments. The host primitives need no simulation provider; the
-native test runner and generated native/GPU kernels do not execute these
+native test runner and generated native kernels do not execute these
 text and collection values. Existing prelude names still work and need an
 alias when selectively imported from `std`. Use a qualified namespace to
 keep their standard names. See [text and bytes](../../TYPES.md#text-and-bytes)
