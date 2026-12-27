@@ -304,7 +304,8 @@ loopFuel(1, 50, n ↦ if n > 99 then Stop(n) else Continue(n × 3)) ⇒ Ok(243)
 
 - A function may call itself on a part of its argument (a field, an item, `rest`), or on a smaller number. `shrinks` says which
   number, and it is proved or checked like that of a loop; it can be left out if one `Int` argument goes down in every call. A list that is
-  split or filtered needs it: `shrinks length(xs)`. So do functions that call each other, each with its own `shrinks` *(proposed)*:
+  split or filtered needs it: `shrinks length(xs)`. So do functions that call each other: each has its own `shrinks`, and its number has to be
+  smaller than at its own call before:
 
 ```tessera
 power(base: Int, n: Int) → Int
@@ -378,13 +379,17 @@ grid @ transpose(grid) ⇒ [[14, 32], [32, 77]]    # the product of two matrices
   **Nothing is repeated to make sizes fit:** to add a row to every row, write `map(grid, row ↦ row + extra)`.
 - Functions do not work item by item: `map(xs, abs)`, `map(row, toF64)`.
 - `sum(grid)` is refused, because a row has no `0`: that depends on its length. Say which sum you mean, as above.
-- **What the compiler knows about lengths:** arrays written out; names in signatures; `map`, `sort`, `reverse`, `enumerate`, `scan` and
-  the operators keep a length; `transpose` turns two around; `0..<length(xs)` and `Array.repeat(length(xs), 0.0)` are as long as `xs`; a comparison
-  `if length(a) = length(b)` or a `requires` tells it. `filter`, `take` and `drop` lose it.
-- `_` is a length that nobody knows, `[_, _]` a grid of unknown size whose rows are equally long. `toGrid(rows)` gives an
-  `Option (Array a [_, _])` for rows that were read, `None` if they are not equally long *(the name is proposed)*.
-- `reshape(xs, [rows, 3])` makes a grid of a plain array and stops if the count does not fit. A length named in the signature can be used as a number
-  in the body: `toF64(rows)` *(proposed)*.
+- **What the compiler knows about lengths:** arrays written out; names in signatures; `map`, `tryMap`, `sort`, `reverse`, `enumerate`, `scan`, `set`,
+  `swap` and the operators keep a length, and so does `zip` of two arrays of equal length; `transpose` turns two around; `0..<n`, `Array.repeat(n, 0.0)` and
+  `take(xs, n)` with the same `n` are equally long if there are so many; `[1.0, ..row]` has one more. `filter` loses it.
+- A comparison tells it, in an `if`, a guard, an `okIf(...)?` or a `requires`: `length(a) = length(b)`, and for grids `size(a) = size(b)`, where
+  `size(grid) ⇒ (2, 3)` gives rows and columns.
+- In a signature a length may be a number that is handed over, or a sum: `zeros(n: Int) → Array F64 [n]`,
+  `withOnes(table: Array F64 [m, n]) → Array F64 [m, n + 1]`.
+- `_` is a length that nobody knows, `[_, _]` a grid of unknown size whose rows are equally long. `toGrid(rows)` gives a
+  `Result (Array a [_, _]) Uneven` for rows that were read; `Uneven(index)` is the first row that is not as long as the one before.
+- `reshape(xs, [rows, 3])` makes a grid of a plain array and stops if the count does not fit. A length named in the signature is a number
+  in the body, and mixes with an `F64` as `length(xs)` does: `sum(xs) ÷ n`.
 
 ## Streams
 
@@ -620,6 +625,8 @@ filterMap(xs, f: a → Option b) → Array b                                   #
 fold(xs, start: b, step: (b, a) → b) → b                                   # also scan, foldWhile
 tryMap(xs, f: a → Result b e) → Result (Array b) e
 tryFold(xs, start: b, step: (b, a) → Result b e) → Result b e
+partition(xs, test: a → Bool) → (Array a, Array a)                         # those for which it is true come first
+splitResults(xs: Array (Result a e)) → (Array a, Array e)                  # the good ones and the errors, each in order
 sum(xs) → a                             product(xs) → a                    # 0 and 1 for an empty array
 min(xs) → Option a                      max(xs) → Option a                 # minBy(xs, key) and maxBy → Option a
 sort(xs) → Array a                      sortBy(xs, key: a → k) → Array a   # key may be a tuple; equal keys stay in order
@@ -632,8 +639,10 @@ count(xs, holds) → Int                  distinct(xs) → Array a             #
 take(xs, n) → Array a                   drop(xs, n) → Array a              # what there is, if n is too large;
                                         # also takeLast, dropLast, takeWhile, dropWhile
 slice(xs, start, end) → Array a         set(xs, index, item) → Option (Array a)
+swap(xs, i, j) → Array a                # stops if there is no such place, like xs[i]
+flatten(parts: Array (Array a)) → Array a                                  # transpose, reshape, size and toGrid: see Arrays of numbers
 enumerate(xs) → Array (Int, a)          zip(xs, ys) → Array (a, b)         # zip stops at the shorter one
-flatMap(xs, f: a → Array b) → Array b   concat(parts: Array (Array a)) → Array a
+flatMap(xs, f: a → Array b) → Array b
 groupBy(xs, key: a → k) → Dict k (Array a)                                 # each group in the order of xs
 chunkBy(xs, key: a → k) → Array (k, Array a)                               # runs of equal keys
 chunks(xs, width) → Array (Array a)     windows(xs, width) → Array (Array a)
@@ -689,6 +698,7 @@ min(a, b)                               max(a, b)                          # eve
 gcd(a, b) → a                           toF64(n) → F64
 floor(x: F64) → Int                     sqrt(x) → a                        # also ceiling, round, truncate
 formatFixed(x: F64, places: Int) → String                                  # formatFixed(2.0, 2) ⇒ "2.00"
+                                        # halves go to the even side, as in Python: round(2.5) ⇒ 2, formatFixed(124.25, 1) ⇒ "124.2"
 ```
 
 Files and input. All of these give a `Result` with an `IOError`; the arrow shows what is in `Ok`, and nothing means `Unit`:
@@ -707,6 +717,7 @@ fs.lines(path) → Stream String IOError itself, not a Result                # a
 fs.writeLines(path, lines: Stream String e)                                # Err: IOError | e. The old file stays until all is written
 use std.io
 io.print(line)                          io.printAll(lines: Stream String e)
+io.printError(line)                     # to stderr
 io.readText() → String                  io.lines() → Stream String IOError itself
 ```
 
