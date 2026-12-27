@@ -207,10 +207,13 @@ impl<'a> Lowering<'a, '_> {
         let access = self.builder.create_block();
         let (outside, outside_args, done) = if let Some(check) = self.own.take() {
             self.values[id.1] = Some(self.known(polarity));
+            if self.trial.apart {
+                self.keep(&[id]);
+            }
             let args = self.edge_args(check.failed);
             self.values[id.1] = Some(self.known(!polarity));
             self.passed = Some(check.passed);
-            (self.blocks[check.failed.target.1], args, None)
+            (self.dest(check.failed.target.1), args, None)
         } else {
             self.values[id.1] = Some(Repr::Scalar(flag));
             let done = self.builder.create_block();

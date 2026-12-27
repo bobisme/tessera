@@ -246,3 +246,148 @@ pub mod accounting {
         RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);
     }
 }
+
+/// Trial of Ints beyond 64 bits (bn-ox7c5). Never to land.
+pub mod large {
+    use std::{cmp::Ordering, collections::HashMap};
+    /// The lowest 2^32 words stand for entries of a table.
+    const BAND: i64 = i64::MIN;
+    #[derive(Clone, PartialEq, Eq, Hash)]
+    struct Big {
+        negative: bool,
+        limbs: Vec<u64>,
+    }
+    static mut TABLE: Vec<Big> = Vec::new();
+    static mut FOUND: Option<HashMap<Big, u32>> = None;
+
+    impl Big {
+        fn of(word: i64) -> Self {
+            if word >> 32 == i64::from(i32::MIN) {
+                return unsafe { (&*(&raw const TABLE))[(word - BAND) as usize].clone() };
+            }
+            Self { negative: word < 0, limbs: if word == 0 { vec![] } else { vec![word.unsigned_abs()] } }
+        }
+
+        fn word(mut self) -> i64 {
+            while self.limbs.last() == Some(&0) {
+                self.limbs.pop();
+            }
+            match self.limbs[..] {
+                [] => return 0,
+                [one] if one < 1 << 63 && !(self.negative && one > (1 << 63) - (1 << 32)) => return if self.negative { -(one as i64) } else { one as i64 },
+                _ => {}
+            }
+            // Also words that lie in the band themselves.
+            let found = unsafe { (*(&raw mut FOUND)).get_or_insert_default() };
+            let table = unsafe { &mut *(&raw mut TABLE) };
+            let id = *found.entry(self).or_insert_with_key(|big| {
+                table.push(big.clone());
+                table.len() as u32 - 1
+            });
+            BAND + i64::from(id)
+        }
+
+        fn size(&self, other: &Self) -> Ordering {
+            self.limbs.len().cmp(&other.limbs.len()).then_with(|| self.limbs.iter().rev().cmp(other.limbs.iter().rev()))
+        }
+
+        fn add(self, other: Self) -> Self {
+            if self.negative == other.negative {
+                let (mut a, b) = if self.limbs.len() < other.limbs.len() { (other, self) } else { (self, other) };
+                let mut carry = 0;
+                for at in 0..a.limbs.len() {
+                    let sum = u128::from(a.limbs[at]) + u128::from(b.limbs.get(at).copied().unwrap_or(0)) + carry;
+                    a.limbs[at] = sum as u64;
+                    carry = sum >> 64;
+                }
+                if carry > 0 { a.limbs.push(carry as u64) }
+                return a;
+            }
+            let (mut a, b) = if self.size(&other).is_lt() { (other, self) } else { (self, other) };
+            let mut borrow = false;
+            for at in 0..a.limbs.len() {
+                let (less, first) = a.limbs[at].overflowing_sub(b.limbs.get(at).copied().unwrap_or(0));
+                let (less, second) = less.overflowing_sub(u64::from(borrow));
+                a.limbs[at] = less;
+                borrow = first || second;
+            }
+            a
+        }
+
+        fn mul(self, other: Self) -> Self {
+            let mut limbs = vec![0; self.limbs.len() + other.limbs.len()];
+            for (i, &a) in self.limbs.iter().enumerate() {
+                let mut carry = 0;
+                for (j, &b) in other.limbs.iter().enumerate() {
+                    let sum = u128::from(a) * u128::from(b) + u128::from(limbs[i + j]) + carry;
+                    limbs[i + j] = sum as u64;
+                    carry = sum >> 64;
+                }
+                limbs[i + other.limbs.len()] = carry as u64;
+            }
+            Self { negative: self.negative != other.negative, limbs }
+        }
+
+        /// By one limb, truncated.
+        fn div(mut self, other: Self) -> Self {
+            assert!(other.limbs.len() == 1, "the trial divides by one limb");
+            let mut rest = 0u128;
+            for limb in self.limbs.iter_mut().rev() {
+                let now = rest << 64 | u128::from(*limb);
+                *limb = (now / u128::from(other.limbs[0])) as u64;
+                rest = now % u128::from(other.limbs[0]);
+            }
+            self.negative ^= other.negative;
+            self
+        }
+    }
+
+    pub fn show(word: i64) -> String {
+        if word >> 32 != i64::from(i32::MIN) { return word.to_string() }
+        let mut big = Big::of(word);
+        let mut parts = vec![];
+        while big.limbs.iter().any(|&limb| limb != 0) {
+            let mut rest = 0u128;
+            for limb in big.limbs.iter_mut().rev() {
+                let now = rest << 64 | u128::from(*limb);
+                *limb = (now / 1_000_000_000) as u64;
+                rest = now % 1_000_000_000;
+            }
+            parts.push(rest);
+        }
+        let mut text = if big.negative { "-".to_string() } else { String::new() };
+        text += &parts.pop().unwrap_or(0).to_string();
+        parts.iter().rev().for_each(|part| text += &format!("{part:09}"));
+        text
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn nc_large_v1(args: *const i64, out: *mut i64, _: *mut u64) -> u32 {
+        let [a, b, what] = unsafe { args.cast::<[i64; 3]>().read() };
+        if what == 4 {
+            // The word of an addition that wrapped once.
+            let word = Big { negative: a >= 0, limbs: if a == 0 { vec![0, 1] } else if a > 0 { vec![(a as u64).wrapping_neg()] } else { vec![a as u64] } }.word();
+            unsafe { out.write(word) };
+            return 0;
+        }
+        let (a, b) = (Big::of(a), Big::of(b));
+        let order = |a: &Big, b: &Big| match (a.negative, b.negative) {
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, _) => a.size(b),
+            _ => b.size(a),
+        };
+        let word = match what {
+            0 => a.add(b).word(),
+            1 => a.add(Big { negative: !b.negative, limbs: b.limbs }).word(),
+            2 => a.mul(b).word(),
+            3 => a.div(b).word(),
+            12 => order(&a, &b).is_lt().into(),
+            13 => order(&a, &b).is_le().into(),
+            14 => order(&a, &b).is_gt().into(),
+            _ => order(&a, &b).is_ge().into(),
+        };
+        unsafe { out.write(word) };
+        0
+    }
+}

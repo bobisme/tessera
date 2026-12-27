@@ -175,7 +175,7 @@ pub(super) fn run(
     };
     drop((values, spans));
     match status {
-        0 => {
+        0 | 2 => {
             if let Some(host) = &mut host {
                 host.complete()?;
             }
@@ -1155,7 +1155,7 @@ fn format_time(kind: Kind, nanos: u64) -> String {
 
 fn format_cell(rows: Rows<'_>, row: usize, at: usize, field: RowField) -> Option<String> {
     match (field, rows.cell(row, at)?) {
-        (RowField::Int, Cell::Word(word)) => Some(word.to_string()),
+        (RowField::Int, Cell::Word(word)) => Some(crate::sequence_i64_v1::large::show(word)),
         (RowField::Rune, Cell::Word(word)) => format_rune(word as u64),
         (RowField::String, Cell::Text(text)) => Some(format!("{text:?}")),
         _ => None,
@@ -1239,7 +1239,7 @@ impl Leaf {
     fn write(&self, kind: Kind, out: &mut String) -> Option<()> {
         match (self, kind) {
             (Self::Word(word), Kind::Scalar(wire::Kind::I64)) => {
-                write!(out, "{}", *word as i64).unwrap();
+                write!(out, "{}", crate::sequence_i64_v1::large::show(*word as i64)).unwrap();
             }
             (Self::Text(words), Kind::STRING) => {
                 write!(out, "{:?}", str::from_utf8(text_bytes(*words)).ok()?).unwrap();

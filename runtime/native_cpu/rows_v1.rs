@@ -4140,7 +4140,7 @@ impl Json {
                 let rune = char::from_u32(word as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
                 self.string(rune.encode_utf8(&mut [0; 4]))
             }
-            Cell::Word(word) => write!(self, "{word}"),
+            Cell::Word(word) => write!(self, "{}", super::sequence_i64_v1::large::show(word)),
         }
     }
 
@@ -4406,7 +4406,7 @@ macro_rules! format_cells {
 }
 
 format_cells! {
-    nc_rows_format_i64_v1: word => word as i64;
+    nc_rows_format_i64_v1: word => super::sequence_i64_v1::large::show(word as i64);
     nc_rows_format_bool_v1: word => word != 0;
     nc_rows_format_rune_v1: word =>
         char::from_u32(word as u32).unwrap_or(char::REPLACEMENT_CHARACTER);

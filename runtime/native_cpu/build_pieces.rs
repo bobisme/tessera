@@ -228,6 +228,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         &[
             "nc_utf8_to_f64_v1",
             "nc_rows_format_i64_v1",
+            "nc_large_v1",
             "nc_rows_format_bool_v1",
             "nc_rows_format_rune_v1",
             "nc_rows_format_f32_v1",

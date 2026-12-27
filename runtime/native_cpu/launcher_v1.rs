@@ -430,7 +430,7 @@ fn parse(kind: Kind, word: &str) -> Result<u64, String> {
 
 fn format_result(kind: Kind, bits: u64) -> Option<String> {
     Some(match kind {
-        Kind::I64 => (bits as i64).to_string(),
+        Kind::I64 => sequence_i64_v1::large::show(bits as i64),
         Kind::Bool if bits <= 1 => (bits == 1).to_string(),
         Kind::F32 => {
             let value = f32::from_bits(u32::try_from(bits).ok()?);
@@ -761,7 +761,7 @@ fn run_scalar(
         })
         .transpose();
     match status {
-        0 => {
+        0 | 2 => {
             snapshot_result?;
             let value = if matches!(metadata.result, Kind::String) {
                 // A verified text entry returns an independent owner. Decode
