@@ -1827,10 +1827,19 @@ impl Parser<'_> {
             let operand = self.expr(8, depth + 1)?;
             self.branch(NodeKind::Negate, vec![minus, operand])
         } else {
+            // Two stages of arrays take several numbers without brackets.
+            let most = match self.peek() {
+                "swapAxes" => 2,
+                "sliceAxis" => 3,
+                _ => 1,
+            };
             let callee = self.postfixed(depth)?;
             if self.starts_argument() {
-                let argument = self.postfixed(depth)?;
-                self.branch(NodeKind::Apply, vec![callee, argument])
+                let mut children = vec![callee];
+                while children.len() <= most && self.starts_argument() {
+                    children.push(self.postfixed(depth)?);
+                }
+                self.branch(NodeKind::Apply, children)
             } else {
                 callee
             }

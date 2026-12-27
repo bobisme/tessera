@@ -59,7 +59,7 @@ fn declarations_are_independent_of_implementation() {
         "",
         "\nf(x) ← x",
         "\nf(x) ← x → positive",
-        "\nf(x) ← x → take 0 → take 1",
+        "\nf(x) ← x → take(0) → take(1)",
     ] {
         assert!(matches!(
             specification(&format!("{header}{suffix}")).unwrap(),
@@ -319,7 +319,7 @@ fn selected_products_handle_missing_results_limits_and_overflow() {
 
 #[test]
 fn json_checks_returns_failures_and_termination_independently() {
-    let source = "f(xs)\n  spec\n    ensures nondecreasing result\n  ← xs → sort → take 1";
+    let source = "f(xs)\n  spec\n    ensures nondecreasing result\n  ← xs → sort → take(1)";
     let (_, report) = json_spec(source, &[]);
     let implementation = &report["implementation"];
     assert_eq!(implementation["successful_returns"]["status"], "proved");
@@ -331,7 +331,7 @@ fn json_checks_returns_failures_and_termination_independently() {
     assert_eq!(implementation["termination"]["status"], "proved");
     assert!(implementation["body_returns_observed"].as_u64().unwrap() > 0);
 
-    let (_, report) = json_spec(&source.replace("xs → sort → take 1", "xs"), &[]);
+    let (_, report) = json_spec(&source.replace("xs → sort → take(1)", "xs"), &[]);
     let implementation = &report["implementation"];
     assert_eq!(implementation["successful_returns"]["status"], "refuted");
     assert_eq!(
@@ -341,7 +341,7 @@ fn json_checks_returns_failures_and_termination_independently() {
     assert_eq!(implementation["checked_failures"]["status"], "proved");
 
     let never_returns =
-        "f(xs)\n  spec\n    requires length xs = 0\n    ensures length result = 1\n  ← xs → take 1";
+        "f(xs)\n  spec\n    requires length xs = 0\n    ensures length result = 1\n  ← xs → take(1)";
     let (_, report) = json_spec(never_returns, &[]);
     assert_eq!(
         report["implementation"]["successful_returns"]["status"],

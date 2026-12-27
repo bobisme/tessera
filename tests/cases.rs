@@ -35,7 +35,7 @@ fn replay_sites_use_original_lines_after_linking() {
     let root = dir.path();
     fs::write(
         root.join("helper.tes"),
-        "# header\n\nprefix(xs) ← xs → take 3\n\nmain(xs) ← prefix(xs)\n",
+        "# header\n\nprefix(xs) ← xs → take(3)\n\nmain(xs) ← prefix(xs)\n",
     )
     .unwrap();
     let case = record(root, "helper.tes", "1");
@@ -137,7 +137,7 @@ fn shrinking_keeps_the_first_failing_operation() {
     let root = dir.path();
     fs::write(
         root.join("ordered.tes"),
-        "main(xs) ←\n  ⟨first: xs → take 1\n    second: xs → take 2⟩\n",
+        "main(xs) ←\n  ⟨first: xs → take(1)\n    second: xs → take(2)⟩\n",
     )
     .unwrap();
     let empty = record(root, "ordered.tes", "0");

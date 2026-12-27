@@ -142,13 +142,13 @@ Use `_` for any extent in an output annotation. All axes are zero-based.
 | Expression | Effect |
 | --- | --- |
 | `x → transpose` | Swap the final two axes. Leading batch axes stay in place. |
-| `x → swapAxes 0 2` | Exchange two axes. |
-| `x → sliceAxis 1 2 5` | Share the input storage, keeping columns 2 through 4 on axis 1. |
+| `x → swapAxes(0, 2)` | Exchange two axes. |
+| `x → sliceAxis(1, 2, 5)` | Share the input storage, keeping columns 2 through 4 on axis 1. |
 | `x → compact` | Copy just the visible elements into independent row-major storage. |
-| `x → sumAxis 1` | Sum each cell in increasing index order, removing axis 1. On overflow, report the first failing output cell in row-major order and the zero-based logical input index of its failing add. |
+| `x → sumAxis(1)` | Sum each cell in increasing index order, removing axis 1. On overflow, report the first failing output cell in row-major order and the zero-based logical input index of its failing add. |
 | `sum x` | Sum all elements in logical row-major order. |
 | `x → flatten` | Produce a vector in logical row-major order. |
-| `x → reshape [_,3]` | Infer the number of triples; reject an incomplete triple. |
+| `x → reshape([_,3])` | Infer the number of triples; reject an incomplete triple. |
 | `x + y`, `x - y`, `x × y` | Elementwise arithmetic. Align trailing axes, expanding missing axes and singleton axes. |
 | `x²`, `x → sign`, `x → abs` | Elementwise integer operations. |
 | `x @ y` | Matrix product on the final two axes. Any leading batch dimensions must match. |
@@ -159,12 +159,12 @@ Every function can use `@`, `transpose`, `swapAxes`, `sumAxis`, `einsum`, `softm
 records, effects or tasks, in `run` and in native builds:
 
 ```tessera
-layer(x: Matrix F64 m n, w: Matrix F64 n k, name: String) → String ← f"{name}: {x @ w → softmax 1}"
+layer(x: Matrix F64 m n, w: Matrix F64 n k, name: String) → String ← f"{name}: {x @ w → softmax(1)}"
 ```
 
 Their operands are arrays, not a `Seq (Seq F64)`; `stack` turns one into an array.
 `build --backend rust` refuses these operations beside text and records, by name. There,
-`reshape` takes numbers and `_`; for a length by its name, as in `reshape [n, m]`, give it a
+`reshape` takes numbers and `_`; for a length by its name, as in `reshape([n, m])`, give it a
 function of arrays only.
 
 The numbers of a stage can stand in brackets: `x → sumAxis(0)`, `x → swapAxes(0, 2)`,
@@ -193,7 +193,7 @@ or at its endpoint. An empty slice keeps its rank. Both `sliceAxis` and
 An entry signature or reshape can write a product of dimensions with `*`:
 
 ```tessera
-unpack(x: Matrix Int batch*context 2) → Array Int [batch,context,2] ← x → reshape [batch,_,2]
+unpack(x: Matrix Int batch*context 2) → Array Int [batch,context,2] ← x → reshape([batch,_,2])
 ```
 
 `--dims batch=3` lets input length infer `context` if the count is exactly
@@ -207,7 +207,7 @@ The reshape above can infer `context` by canceling `batch` and `2`.
 If cancellation cannot determine the extent, a checked exact-division
 guard remains. A zero numerator divided by a positive extent gives zero;
 a zero divisor never infers an extent. For an empty input with an explicit
-zero axis use `reshape [batch,context,2]` with both factors bound. Product
+zero axis use `reshape([batch,context,2])` with both factors bound. Product
 extents still obey the array element limit, even for empty arrays. Typed
 helper signatures and helper-local reshape syntax currently use plain
 axes; an extent passed into a helper can already be the result of a product.
@@ -288,7 +288,7 @@ block(x,wq,wk,wv,wo,gain,bias) ←
   v ← einsum[btm,mhd→bhtd](x,wv)
   heads ← attention(q,k,v)
   projected ← einsum[bhtd,hdm→btm](heads,wo)
-  ((x + projected) → layerNorm 2) × gain + bias
+  ((x + projected) → layerNorm(2)) × gain + bias
 ```
 
 The signature in the example binds batch `b`, token count `t`, model width
@@ -320,8 +320,8 @@ roots and non-finite results fail.
 |---|---|
 | `x → exp` | Elementwise natural exponential |
 | `x → sqrt` | Elementwise square root |
-| `x → softmax 1` | Subtract the maximum, exponentiate and normalize along axis 1 |
-| `x → layerNorm 2` | Center and divide by `sqrt(population variance + 1e-5)` along axis 2 |
+| `x → softmax(1)` | Subtract the maximum, exponentiate and normalize along axis 1 |
+| `x → layerNorm(2)` | Center and divide by `sqrt(population variance + 1e-5)` along axis 2 |
 
 Both normalization operations preserve shape and require a nonempty selected
 axis. Layer normalization rescales before squaring to avoid overflow. Apply

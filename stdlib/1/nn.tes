@@ -1,10 +1,10 @@
 ## Normalize each F64 row with population variance and epsilon 1e-5.
 pub layerNormRows(rows: Matrix F64 n d) → Matrix F64 n d ←
-  rows → layerNorm 1
+  rows → layerNorm(1)
 
 ## Normalize each F32 row with population variance and epsilon 1e-5.
 pub layerNormRowsF32(rows: Matrix F32 n d) → Matrix F32 n d ←
-  rows → layerNorm 1
+  rows → layerNorm(1)
 
 ## Unmasked F64 attention: stable softmax of query-key scores divided by sqrt(depth).
 pub scaledAttention(queries: Matrix F64 q d, keys: Matrix F64 k d, values: Matrix F64 k v) → Matrix F64 q v ←

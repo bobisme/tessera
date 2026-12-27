@@ -493,7 +493,7 @@ mod tests {
     fn every_operation_of_the_library_is_decided() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("p.tes");
-        fs::write(&file, "use std.io as io\nmain(x: Int) → Int ← x\n").unwrap();
+        fs::write(&file, "use std.io\nmain(x: Int) → Int ← x\n").unwrap();
         let mut project = Project::load(&file).unwrap();
         project.load_whole_std().unwrap();
         let (mut free, mut seen) = (BTreeSet::new(), 0);

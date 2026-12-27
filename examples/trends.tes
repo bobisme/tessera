@@ -1,5 +1,5 @@
 trends(readings) ←
-  changes ← readings → windowSum 7 → lagDiff 1 → positive
+  changes ← readings → windowSum(7) → lagDiff(1) → positive
   ⟨ rises: length(changes)
     total: sum(changes)
     energy: ∑i changes[i]²

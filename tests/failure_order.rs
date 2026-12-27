@@ -338,7 +338,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             )],
         ),
         (
-            "f(x: Vec I64 n) → Vec I64 _ ← (x → lagDiff 1) + (x → reverse → windowSum 2)\n",
+            "f(x: Vec I64 n) → Vec I64 _ ← (x → lagDiff(1)) + (x → reverse → windowSum(2))\n",
             &[
                 (
                     "-2 9223372036854775807",
@@ -353,7 +353,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             ],
         ),
         (
-            "f(x: Vec I64 n) → I64 ← x → scanSum → rowSum 2 → product\n",
+            "f(x: Vec I64 n) → I64 ← x → scanSum → rowSum(2) → product\n",
             &[
                 (
                     max,

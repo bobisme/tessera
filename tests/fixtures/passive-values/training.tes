@@ -10,6 +10,6 @@ helper(xs) ←
 training(xs) ←
   loss ← helper(xs)
   full ← sort(xs)
-  prefix ← full → take 2
+  prefix ← full → take(2)
   copied ← prefix
   ⟨loss: loss ∥ smallest: sum(prefix)⟩

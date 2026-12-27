@@ -1,7 +1,7 @@
 use tessera::composite::CircuitLibrary;
 use tessera::composite::Program;
 const OVERLAP: &str = include_str!("../examples/overlap.tes");
-const OTHER: &str = "f(x) ←\n  a ← x → windowSum 8\n  a + a";
+const OTHER: &str = "f(x) ←\n  a ← x → windowSum(8)\n  a + a";
 
 fn compile(source: &str, extra: &str) -> std::process::Output {
     let p = Program::parse(source).unwrap();
@@ -39,9 +39,9 @@ fn compile(source: &str, extra: &str) -> std::process::Output {
 fn compiled_circuits_agree_with_checked_graph() {
     for source in [
         OVERLAP,
-        &OVERLAP.replace("16", "32").replace(" 8", " 16"),
+        &OVERLAP.replace("16", "32").replace("(8)", "(16)"),
         &OVERLAP.replace("total + change", "total - change"),
-        "f(x) ←\n  a ← x → windowSum 8\n  a - a",
+        "f(x) ←\n  a ← x → windowSum(8)\n  a - a",
     ] {
         compile(
             source,
@@ -131,7 +131,7 @@ fn branching_circuits_preserve_shapes_and_source_errors() {
     let exact = p.reference(&xs).unwrap();
     assert_eq!(exact, "⟨result: [0]⟩");
     assert_eq!(p.run(&xs).unwrap(), exact);
-    let bad = Program::parse(&OVERLAP.replace("windowSum 16", "windowSum 15")).unwrap();
+    let bad = Program::parse(&OVERLAP.replace("windowSum(16)", "windowSum(15)")).unwrap();
     assert!(!bad.explain().contains("Shift circuit"));
     assert_eq!(bad.run(&xs), bad.reference(&xs));
 }

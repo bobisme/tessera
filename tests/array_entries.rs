@@ -350,7 +350,7 @@ main(xs: Vec Int n) → (Stats, Int) ←
         ),
         (
             "matrices",
-            "main(x) : Matrix F32 m n → (Matrix F32 n m, ⟨s: F32 ∥ row: Vec F32 m⟩) ← (x → swapAxes 0 1, ⟨s: sum x ∥ row: x → sumAxis 1⟩)\n",
+            "main(x: Matrix F32 m n) → (Matrix F32 n m, ⟨s: F32 ∥ row: Vec F32 m⟩) ← (x → swapAxes(0, 1), ⟨s: sum(x) ∥ row: x → sumAxis(1)⟩)\n",
             &[(
                 "[[[1,2],[3,4.5]]]",
                 Ok("⟨result: ([[1, 3], [2, 4.5]], ⟨s: 10.5 ∥ row: [3, 7.5]⟩)⟩"),

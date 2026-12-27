@@ -334,8 +334,8 @@ fn attached_recorder_withholds_restricted_metadata_and_omits_private_values() {
 fn local_source_identity_matches_exact_bytes_and_trivia_free_sites() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("sorted.tes");
-    let before = "# private comment\r\nf(xs) ← xs → sort → take 2\r\n";
-    let after = "# changed\r\n\r\nf(xs) ← xs → sort → take   2\r\n";
+    let before = "# private comment\r\nf(xs) ← xs → sort → take(2)\r\n";
+    let after = "# changed\r\n\r\nf(xs) ← xs → sort → take(   2)\r\n";
     let old = local(&file, before);
     let new = local(&file, after);
     let snapshot = &old.sources.as_ref().unwrap().snapshots[0];
@@ -360,8 +360,8 @@ fn local_source_identity_matches_exact_bytes_and_trivia_free_sites() {
         panic!("expected authored take expression, got {:?}", site.location);
     };
     assert_eq!(*line, 1);
-    assert_eq!(&before[bytes.clone()], "take 2");
-    let changed = local(&file, &after.replace("take   2", "take   3"));
+    assert_eq!(&before[bytes.clone()], "take(2)");
+    let changed = local(&file, &after.replace("take(   2)", "take(   3)"));
     assert_ne!(new.plan_id, changed.plan_id);
     let other_root = tempfile::tempdir().unwrap();
     assert_eq!(local(&other_root.path().join("sorted.tes"), after), new);
@@ -489,7 +489,7 @@ fn capture_intersects_grants_before_loading_or_fingerprinting_source() {
         "observation withheld by policy"
     );
 
-    let text = "# password_echo_sentinel\nf(xs) ← xs → take 987654321\n";
+    let text = "# password_echo_sentinel\nf(xs) ← xs → take(987654321)\n";
     fs::write(&path, text).unwrap();
     for (policy, source) in [
         (authorized, Public.derived_with(Unknown)),
@@ -548,7 +548,7 @@ fn metadata_capture_keeps_input_and_echoed_password_out_of_evidence() {
     let input_path = path.path().join("private-input-path-xt09");
     fs::write(&input_path, INPUT.to_string()).unwrap();
     let input = fs::read_to_string(&input_path).unwrap().parse().unwrap();
-    let graph = tessera::parse("f(xs) ← xs → sort → take 987654321\n").unwrap();
+    let graph = tessera::parse("f(xs) ← xs → sort → take(987654321)\n").unwrap();
     let run = || graph.run(vec![input; 113], false).unwrap_err();
 
     // Simulate a trusted host adding credentials to its separate application

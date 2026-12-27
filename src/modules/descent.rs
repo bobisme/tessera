@@ -641,7 +641,7 @@ impl Check<'_> {
         let args = if node.kind == NodeKind::Call {
             source.expressions(node.children[1])
         } else {
-            vec![node.children[1]]
+            node.children[1..].to_vec()
         };
         Ok((callee, self.all(source, args, env)?))
     }

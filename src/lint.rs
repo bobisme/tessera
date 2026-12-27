@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn existing_spec_blocks_gain_a_clause() {
-        let source = "pub top(xs)\n  spec\n    ensures length result = 3\n  ← xs → take 3\n";
+        let source = "pub top(xs)\n  spec\n    ensures length result = 3\n  ← xs → take(3)\n";
         let found = lint(source);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].0, "requires xs length ≥ 3");

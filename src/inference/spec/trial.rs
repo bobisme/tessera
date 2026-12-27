@@ -547,7 +547,7 @@ fn unseen_quotas() {
                     s.source
                         .contains(&format!("requires {helper}.input length ≥ {k}"))
                 );
-                assert!(s.source.contains(&format!("→ take {k}\n")));
+                assert!(s.source.contains(&format!("→ take({k})\n")));
                 candidates[0] += baseline.candidates;
                 candidates[1] += s.candidates;
                 let graphs = [baseline.graph, crate::parse(&s.source).unwrap()];

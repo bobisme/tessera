@@ -1,4 +1,4 @@
 pub unique(xs)
   spec
     requires xs distinct-count ≥ 3
-  ← xs → frequencies → keysByCount(desc) → sort → take 3
+  ← xs → frequencies → keysByCount(desc) → sort → take(3)

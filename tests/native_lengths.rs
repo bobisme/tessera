@@ -481,7 +481,7 @@ fn an_item_of_a_fixed_length_can_have_a_name() {
 /// A helper over arrays returns the lengths that its signature names.
 #[test]
 fn a_numeric_helper_keeps_the_lengths_that_it_names() {
-    let pair = "h(a: Matrix Int n k, b: Matrix Int m k) → (Vec Int m, Vec Int n) ← (b → sumAxis 1, a → sumAxis 1)\nmain(a: Matrix Int n k, b: Matrix Int m k, v: Vec Int m, w: Vec Int n, s: String) → (Int, String) ←\n  (x, y) ← h(a, b)\n  (sum(x × v) + sum(y × w), s)\n";
+    let pair = "h(a: Matrix Int n k, b: Matrix Int m k) → (Vec Int m, Vec Int n) ← (b → sumAxis(1), a → sumAxis(1))\nmain(a: Matrix Int n k, b: Matrix Int m k, v: Vec Int m, w: Vec Int n, s: String) → (Int, String) ←\n  (x, y) ← h(a, b)\n  (sum(x × v) + sum(y × w), s)\n";
     agree(&[
         (
             "helper",

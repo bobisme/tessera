@@ -236,7 +236,7 @@ fn rejects_ambiguous_inventory_and_an_edit_during_validation() {
 fn applicable_proofs_are_checked_on_the_candidate() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    put(root, "sample.tes", "main(xs)←xs→sort→take 2\n");
+    put(root, "sample.tes", "main(xs)←xs→sort→take(2)\n");
     let output = cli(root, &["migrate", "sample.tes", "--to", "1"]);
     let diagnostics = String::from_utf8_lossy(&output.stderr);
     assert!(

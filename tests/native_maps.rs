@@ -185,7 +185,7 @@ const ROWS: &[Case] = &[
     (
         // The body has no lifted form, so items always run one by one.
         "softmax",
-        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
+        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ (r → softmax(0)) * 2, x)\n",
         &[("m=3,n=2", "1 2 3 4 5 9"), ("m=2,n=0", ""), ("m=0,n=2", "")],
     ),
     (
@@ -218,8 +218,8 @@ f(x: Matrix Int m n) → Matrix Int m _ ← mapRows(r ↦ g(r * 2), x)
     ),
     (
         "bad-slice",
-        "g(r) : Vec Int n → Vec Int 2 ← r → sliceAxis 0 1 3
-f(x) : Matrix Int m n → Matrix Int m 2 ← mapRows(g, x)
+        "g(r: Vec Int n) → Vec Int 2 ← r → sliceAxis(0, 1, 3)
+f(x: Matrix Int m n) → Matrix Int m 2 ← mapRows(g, x)
 ",
         &[
             ("m=3,n=3", "1 2 3 4 5 6 7 8 9"),
@@ -229,7 +229,7 @@ f(x) : Matrix Int m n → Matrix Int m 2 ← mapRows(g, x)
     ),
     (
         "views",
-        "g(r) ← r → reshape [2,2] → transpose → sumAxis 0
+        "g(r) ← r → reshape([2,2]) → transpose → sumAxis(0)
 f(x: Matrix Int m 4) → Matrix Int m 2 ← mapRows(g, x)
 ",
         &[
@@ -240,7 +240,7 @@ f(x: Matrix Int m 4) → Matrix Int m 2 ← mapRows(g, x)
     ),
     (
         "squares",
-        "g(r) ← (r → reshape [2,2]) @ (r → reshape [2,2]) → flatten
+        "g(r) ← (r → reshape([2,2])) @ (r → reshape([2,2])) → flatten
 f(x: Matrix Int m 4) → Matrix Int m 4 ← mapRows(g, x)
 ",
         &[
@@ -412,8 +412,8 @@ fn allocations_do_not_grow_with_the_items() {
     // Blocks of rows, rows one by one, and one map inside another.
     let programs = [
         "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ r * 2 + sum(r), x)\n",
-        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
-        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ map(a ↦ a * 2, r → softmax 0), x)\n",
+        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ (r → softmax(0)) * 2, x)\n",
+        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ map(a ↦ a * 2, r → softmax(0)), x)\n",
     ];
     for (index, source) in programs.into_iter().enumerate() {
         let name = format!("allocations-{index}");
@@ -475,7 +475,7 @@ fn lifted_bodies_finish_their_blocks() {
         ("item", "Matrix F64 m 4", "mapRows(r ↦ r, x)"),
         ("capture", "Matrix F64 m 4", "mapRows(r ↦ k, x)"),
     ];
-    let views = "g(r) ← (r → reshape [2,2]) @ (r → reshape [2,2]) → transpose → sliceAxis 0 0 1 → flatten\n";
+    let views = "g(r) ← (r → reshape([2,2])) @ (r → reshape([2,2])) → transpose → sliceAxis(0, 0, 1) → flatten\n";
     each(&programs, |(name, result, body)| {
         let source = format!("{views}f(x: Matrix F64 m 4,k: Vec F64 4) → {result} ← {body}\n");
         let program = packaged.program(name, &source);

@@ -1013,7 +1013,7 @@ impl Analysis<'_> {
                 let arguments = if node.kind == Call {
                     self.expressions(children[1]).collect::<Vec<_>>()
                 } else {
-                    vec![children[1]]
+                    children[1..].to_vec()
                 };
                 let mut args = arguments
                     .into_iter()

@@ -4,8 +4,8 @@ The [overlap example](../../examples/overlap.tes) combines two paths through a g
 
 ```tessera
 f(x) ←
-  total ← x → windowSum 16
-  change ← x → windowSum 8 → lagDiff 8
+  total ← x → windowSum(16)
+  change ← x → windowSum(8) → lagDiff(8)
   total + change
 ```
 

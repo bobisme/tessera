@@ -23,7 +23,7 @@ fn trial() {
             "squares" => "f(xs) ← xs²",
             "energy" => "f(xs) ← xs² → sum",
             "double" => "f(xs) ← xs + xs",
-            "add_prefix" => "f(xs) ← xs + (xs → take 2)",
+            "add_prefix" => "f(xs) ← xs + (xs → take(2))",
             "positive" => "positive",
             "positive_sum" => "positive → sum",
             "reverse" => "reverse",
@@ -124,7 +124,7 @@ fn deliberate_edits() {
             "line 3: Take(3) expects Vector, got Counts",
         ),
         (
-            source.replacen("take 3", "take 7", 1),
+            source.replacen("take(3)", "take(7)", 1),
             "line 3: take 7 requires length ≥ 7, got 6",
         ),
     ] {

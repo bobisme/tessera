@@ -58,7 +58,7 @@ impl Packages {
 }
 
 const SLUG: &str = "\
-use std.io as io
+use std.io
 use std.io (printOrFail as put)
 pub use std.io (printOrFail as handed)
 use self.inner (deep)
@@ -87,14 +87,14 @@ pub quiet(n: Int) → Int ← length([..[n], 1]) + sum(0..<n)
 ";
 
 const INNER: &str = "\
-use std.io as io
+use std.io
 pub deep(n: Int) → Unit ← io.printOrFail(f\"pkg {n}\")
 pub deeper(n: Int) → Unit ← io.printOrFail(f\"pkg {n}\")
 ";
 
 fn app(body: &str, ty: &str) -> String {
     format!(
-        "use slug as slug\nuse slug (show as renamedShow)\nuse std.io as io\n\
+        "use slug\nuse slug (show as renamedShow)\nuse std.io\n\
          mine(n: Int) → Unit ← io.printOrFail(f\"app {{n}}\")\n\
          main() → {ty} ← {body}\n"
     )
@@ -222,7 +222,7 @@ fn the_refusal_names_the_way_to_the_operation_and_who_decides() {
 /// Names in clauses, constants, rows and tests count as well.
 #[test]
 fn names_outside_of_bodies_count() {
-    let slug = "use std.io as io\npub loud(n: Int) → Bool ←\n  io.printOrFail(\"pkg\")\n  n > 0\n\
+    let slug = "use std.io\npub loud(n: Int) → Bool ←\n  io.printOrFail(\"pkg\")\n  n > 0\n\
                 pub limit ← 3\n";
     let main = "use slug as slug\n";
     for (way, source, args) in [
@@ -264,9 +264,9 @@ fn names_outside_of_bodies_count() {
 
 #[test]
 fn a_package_answers_for_the_packages_it_uses() {
-    let weather = "use fetch as fetch\npub today(n: Int) → Unit ← fetch.send(n)\npub parse(n: Int) → Int ← n\n";
-    let fetch = "use std.io as io\npub send(n: Int) → Unit ← io.printOrFail(f\"pkg {n}\")\n";
-    let main = "use weather as weather\nmain() → Unit ← weather.today(1)\n";
+    let weather = "use fetch\npub today(n: Int) → Unit ← fetch.send(n)\npub parse(n: Int) → Int ← n\n";
+    let fetch = "use std.io\npub send(n: Int) → Unit ← io.printOrFail(f\"pkg {n}\")\n";
+    let main = "use weather\nmain() → Unit ← weather.today(1)\n";
     let all = [
         ("app", &["weather"][..], main),
         ("weather", &["fetch"], weather),
@@ -307,7 +307,7 @@ fn a_package_answers_for_the_packages_it_uses() {
 #[test]
 fn a_function_passed_on_by_a_package_counts_for_each_on_the_way() {
     let front = "pub use back (send)\n";
-    let back = "use std.io as io\npub send(n: Int) → Unit ← io.printOrFail(f\"pkg {n}\")\n";
+    let back = "use std.io\npub send(n: Int) → Unit ← io.printOrFail(f\"pkg {n}\")\n";
     let main = "use front (send)\nmain() → Unit ← send(1)\n";
     let packages = Packages::new(&[
         ("app", &["front"], main),
@@ -335,10 +335,10 @@ fn a_function_passed_on_by_a_package_counts_for_each_on_the_way() {
 /// Two packages use a third one: a permission for one says nothing of the other.
 #[test]
 fn a_shared_package_is_asked_for_on_each_way() {
-    let shared = "use std.io as io\npub send(n: Int) → Unit ← io.printOrFail(f\"pkg {n}\")\n";
-    let one = "use shared as shared\npub go(n: Int) → Unit ← shared.send(n)\n";
+    let shared = "use std.io\npub send(n: Int) → Unit ← io.printOrFail(f\"pkg {n}\")\n";
+    let one = "use shared\npub go(n: Int) → Unit ← shared.send(n)\n";
     let main =
-        "use left as left\nuse right as right\nmain() → Unit ←\n  left.go(1)\n  right.go(2)\n";
+        "use left\nuse right\nmain() → Unit ←\n  left.go(1)\n  right.go(2)\n";
     let all = [
         ("app", &["left", "right"][..], main),
         ("left", &["shared"], one),
@@ -360,9 +360,9 @@ fn a_shared_package_is_asked_for_on_each_way() {
 /// Opening needs a permission, and using what somebody else opened does not.
 #[test]
 fn an_open_file_can_be_handed_over() {
-    let slug = "use std.fs as fs\npub start(f) ← fs.readUpTo(3, f)\n\
+    let slug = "use std.fs\npub start(f) ← fs.readUpTo(3, f)\n\
                 pub all(path: String) → Result String IOError ← fs.tryReadText(path)\n";
-    let main = |body| format!("use slug as slug\nuse std.fs as fs\nmain() → Bool ← isOk({body})\n");
+    let main = |body| format!("use slug\nuse std.fs\nmain() → Bool ← isOk({body})\n");
     let grants = ["run", "app", "--fs-root=.", "--read=data"];
     let given = main("fs.withFile(\"data\", ReadOnly, f ↦ slug.start(f))");
     let packages = Packages::new(&[("app", &["slug"], &given), ("slug", &[], slug)]);
@@ -394,9 +394,9 @@ fn an_open_file_can_be_handed_over() {
 /// that this test ends if nobody asks.
 #[test]
 fn an_effect_inside_of_a_library_function_counts() {
-    let slug = "use std.time as time\n\
+    let slug = "use std.time\n\
                 pub ticks(n: Int) → Int ← time.every(time.nanoseconds(n), u ↦ (), r ↦ 1)\n";
-    let main = "use slug as slug\nmain() → Int ← slug.ticks(0)\n";
+    let main = "use slug\nmain() → Int ← slug.ticks(0)\n";
     let packages = Packages::new(&[("app", &["slug"], main), ("slug", &[], slug)]);
     let (done, said) = packages.tessera(&["run", "app", "--timer", "--clock-monotonic"]);
     assert!(
@@ -408,9 +408,9 @@ fn an_effect_inside_of_a_library_function_counts() {
 /// A package that the program never calls is not asked for anything.
 #[test]
 fn tests_and_functions_of_a_package_that_nobody_reaches_do_not_count() {
-    let slug = "use std.io as io\npub loud(n: Int) → Unit ← io.printOrFail(\"pkg\")\n\
+    let slug = "use std.io\npub loud(n: Int) → Unit ← io.printOrFail(\"pkg\")\n\
                 pub quiet(n: Int) → Int ← n\ntest \"own\"\n  assert quiet(1) = 1\n";
-    let main = "use slug as slug\nmain() → Int ← slug.quiet(1)\n";
+    let main = "use slug\nmain() → Int ← slug.quiet(1)\n";
     let packages = Packages::new(&[("app", &["slug"], main), ("slug", &[], slug)]);
     for args in [
         &["run", "app"][..],
@@ -425,7 +425,7 @@ fn tests_and_functions_of_a_package_that_nobody_reaches_do_not_count() {
 #[test]
 fn the_file_is_read_strictly() {
     let slug = "pub quiet(n: Int) → Int ← n\n";
-    let main = "use slug as slug\nmain() → Int ← slug.quiet(1)\n";
+    let main = "use slug\nmain() → Int ← slug.quiet(1)\n";
     let packages = Packages::new(&[("app", &["slug"], main), ("slug", &[], slug)]);
     for (text, says) in [
         (
@@ -477,14 +477,14 @@ fn a_package_cannot_allow_itself_anything() {
 /// Operations that only the library may name.
 #[test]
 fn a_package_cannot_name_a_private_operation() {
-    let main = "use slug as slug\nmain() → Int ← slug.quiet(1)\n";
+    let main = "use slug\nmain() → Int ← slug.quiet(1)\n";
     for (source, says) in [
         (
             "use std.task (runServe)\npub quiet(n: Int) → Int ← n\n",
             "private name 'runServe'",
         ),
         (
-            "use std.task as task\npub quiet(n) ← task.runBracket(u ↦ n, o ↦ ())\n",
+            "use std.task\npub quiet(n) ← task.runBracket(u ↦ n, o ↦ ())\n",
             "private name 'runBracket'",
         ),
         (

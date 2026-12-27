@@ -597,7 +597,7 @@ mod tests {
     #[test]
     fn spacing() {
         for (src, want) in [
-            ("f(xs)←xs→sort→take 3", "f(xs) ← xs → sort → take 3\n"),
+            ("f(xs)←xs→sort→take(3)", "f(xs) ← xs → sort → take(3)\n"),
             ("f ← sum÷length", "f ← sum ÷ length\n"),
             (
                 "d(v) ← ∑i , j (v[ i ]-v[j])²",
@@ -625,8 +625,8 @@ mod tests {
                 "f(m: Map (Type k) (Type v)) → Int ← length(m)\n",
             ),
             (
-                "f(x) ← x → reshape [_ , 3] → keysByCount( desc )",
-                "f(x) ← x → reshape [_,3] → keysByCount(desc)\n",
+                "f(x) ← x → reshape([_ , 3]) → keysByCount( desc )",
+                "f(x) ← x → reshape([_,3]) → keysByCount(desc)\n",
             ),
         ] {
             assert_eq!(format(src).unwrap(), want, "{src}");

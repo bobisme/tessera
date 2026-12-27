@@ -146,7 +146,7 @@ fn bounded_search_distinguishes_direction() {
 #[test]
 fn compare_domain_and_types() {
     let parse = |source| tessera::parse(source).unwrap();
-    let short = parse("f(x) ← x → take 7");
+    let short = parse("f(x) ← x → take(7)");
     assert!(
         short
             .compare(&short, None)
@@ -217,7 +217,7 @@ pub report(xs)
   ←
     total ← sum(xs)
     ⟨ total: total
-      counts: frequencies(xs) → keysByCount(desc) → take 3 ⟩
+      counts: frequencies(xs) → keysByCount(desc) → take(3) ⟩
 ";
     std::fs::write(&file, source).unwrap();
     let result = cli()

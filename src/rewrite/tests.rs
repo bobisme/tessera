@@ -77,11 +77,15 @@ fn applications_get_brackets() {
         ("f(x) ← sum sort(x)[0]\n", "f(x) ← sum(sort(x)[0])\n"),
         (
             "f(x) ← x → take 3 → head 1\n",
-            "f(x) ← x → take 3 → head(1)\n",
+            "f(x) ← x → take(3) → head(1)\n",
         ),
         (
             "f(x) ← x → reshape [2,3] → sumAxis 0\n",
-            "f(x) ← x → reshape [2,3] → sumAxis 0\n",
+            "f(x) ← x → reshape([2,3]) → sumAxis(0)\n",
+        ),
+        (
+            "f(x) ← (x → swapAxes 0 1) → sliceAxis 1 0 2\n",
+            "f(x) ← (x → swapAxes(0, 1)) → sliceAxis(1, 0, 2)\n",
         ),
         ("f(x) ← not x and not (x)\n", "f(x) ← not x and not (x)\n"),
         (

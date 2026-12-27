@@ -146,7 +146,7 @@ pub smallestThree(input)
 cargo run -- synth examples/specs/smallest-three.tes --input examples/prefixes.txt
 ```
 
-Tessera finds `f(xs) ← xs → sort → take 3`, checks that the declarations hold and selects bounded smallest-three execution. The sample returns `[-2, -1, 0]`. Lean 4.36.0 checks the universal selection contract and the prefix optimization. Use `--no-lean` to skip those steps. The sample is optional and plays no role in choosing the program.
+Tessera finds `f(xs) ← xs → sort → take(3)`, checks that the declarations hold and selects bounded smallest-three execution. The sample returns `[-2, -1, 0]`. Lean 4.36.0 checks the universal selection contract and the prefix optimization. Use `--no-lean` to skip those steps. The sample is optional and plays no role in choosing the program.
 
 To save and run the complete program, including its original contract:
 
@@ -292,7 +292,7 @@ ensures result frequency-nonincreasing
 ensures result ties-by-first-occurrence
 ```
 
-Tessera generates `f(xs) ← xs → frequencies → keysByCount(desc) → take 3`. For `[5, -1, 0, 3, 5, -2, 3, 7]` the answer is `[5, 3, -1]`. The two keys with count two appear in first-seen order. Of the four keys with count one, `-1` gets the last place because it appeared first.
+Tessera generates `f(xs) ← xs → frequencies → keysByCount(desc) → take(3)`. For `[5, -1, 0, 3, 5, -2, 3, 7]` the answer is `[5, 3, -1]`. The two keys with count two appear in first-seen order. Of the four keys with count one, `-1` gets the last place because it appeared first.
 
 Use `least-frequent-of input` and `frequency-nondecreasing` for the reverse frequency priority. First occurrence still wins ties. The [proof](verification/README.md#spike-18-stable-frequency-ranking) covers every quota with enough distinct input keys.
 
@@ -326,8 +326,8 @@ Tessera discovers a common count table and emits a local binding:
 ```tessera
 f(xs) ←
   counts ← xs → frequencies
-  ⟨ popular: counts → keysByCount(desc) → take 3
-    rare: counts → keysByCount(asc) → take 3 ⟩
+  ⟨ popular: counts → keysByCount(desc) → take(3)
+    rare: counts → keysByCount(asc) → take(3) ⟩
 ```
 
 The sample returns `⟨popular: [5, 3, -1], rare: [-1, 0, -2]⟩`. To see both branches reading the same slot, save the emitted program to a fresh file and inspect it:
@@ -353,8 +353,8 @@ The default plan generates:
 
 ```tessera
 f(xs) ←
-  top7 ← xs → frequencies → keysByCount(desc) → take 7
-  ⟨ shortlist: top7 → take 3
+  top7 ← xs → frequencies → keysByCount(desc) → take(7)
+  ⟨ shortlist: top7 → take(3)
     extended: top7 ⟩
 ```
 
@@ -374,7 +374,7 @@ Tessera checks each public definition and discovers this call order:
 
 ```tessera
 ordered(xs) ← xs → sort
-first(xs) ← xs → take 3
+first(xs) ← xs → take(3)
 f(xs) ← xs → ordered → first
 ```
 
@@ -391,10 +391,10 @@ cargo run -q -- learn corpus/learning
 cargo run -q -- synth examples/specs/smallest-three-desc.tes --learn corpus/learning --input examples/prefixes.txt
 ```
 
-The [six example programs](corpus/learning) all use `sort → take 3`. Tessera infers a standalone contract for that pipeline, checks where it can safely be called, and estimates whether those calls save enough to justify the helper. On the separate descending-order task, it generates:
+The [six example programs](corpus/learning) all use `sort → take(3)`. Tessera infers a standalone contract for that pipeline, checks where it can safely be called, and estimates whether those calls save enough to justify the helper. On the separate descending-order task, it generates:
 
 ```tessera
-learned1(xs) ← xs → sort → take 3
+learned1(xs) ← xs → sort → take(3)
 f(xs) ← xs → learned1 → reverse
 ```
 
@@ -409,7 +409,7 @@ cargo run -q -- learn corpus/quotas
 cargo run -q -- synth examples/specs/smallest-seven.tes --learn corpus/quotas --input examples/prefixes.txt
 ```
 
-The [training programs](corpus/quotas) use `take 2`, `take 3`, `take 4` and `take 5`. Tessera finds one parameter shared by the operation and two contract clauses:
+The [training programs](corpus/quotas) use `take(2)`, `take(3)`, `take(4)` and `take(5)`. Tessera finds one parameter shared by the operation and two contract clauses:
 
 ```tessera
 requires input length ≥ k
@@ -417,7 +417,7 @@ ensures result length = k
 ensures result smallest-of input
 ensures result nondecreasing
 
-learned1(k, xs) ← xs → sort → take k
+learned1(k, xs) ← xs → sort → take(k)
 ```
 
 The [new specification](examples/specs/smallest-seven.tes) requests exactly seven results. Tessera substitutes `7` throughout the template and checks the concrete helper before using it. The sample returns `[-2, -1, 0, 3, 3, 5, 5]`.
@@ -459,7 +459,7 @@ ensures result nonincreasing
 cargo run -q -- synth examples/specs/positive-three.tes --input examples/prefixes.txt
 ```
 
-Tessera generates `f(xs) ← xs → positive → sort → take 3 → reverse`. The sample returns `[5, 3, 3]`. The `positive-input` qualifier restricts the eligible values to those greater than zero. Both `smallest-of` and `largest-of` count repeated occurrences.
+Tessera generates `f(xs) ← xs → positive → sort → take(3) → reverse`. The sample returns `[5, 3, 3]`. The `positive-input` qualifier restricts the eligible values to those greater than zero. Both `smallest-of` and `largest-of` count repeated occurrences.
 
 Lean checks one proof assembled from the filter, sort, strict take and reversal laws. The last reversal changes presentation while preserving the selected values. A separate proof checks the bounded execution plan. To inspect both obligations:
 
@@ -543,7 +543,7 @@ Inferred on success:
 
 Three distinct keys imply at least three input elements. That settles the length checks for `smallest` and `latest`. The input still needs at least three positive entries for `gains`. The interpreter retains all its runtime checks.
 
-`check` fails if the compiler detects that no input can succeed, as in `x → take 2 → take 3`. Unresolved runtime guards alone do not fail a check. To look for an actual failure, try:
+`check` fails if the compiler detects that no input can succeed, as in `x → take(2) → take(3)`. Unresolved runtime guards alone do not fail a check. To look for an actual failure, try:
 
 ```sh
 cargo run -- check examples/stats.tes --find-failure
@@ -650,7 +650,7 @@ ensures result length = 3
 ensures result nondecreasing
 ensures result positive
 
-smallest(xs) ← xs → sort → take 3
+smallest(xs) ← xs → sort → take(3)
 ```
 
 ```sh
@@ -950,7 +950,7 @@ cargo run -- check --fresh --explain-reuse examples/day1.tes examples/day1-other
 cargo run -- check --fresh --batch --explain-reuse
 ```
 
-The first command checks two ranking claims on the named program. Switching notation retains both. In batch mode, try changing just the first `take 3` to `take 5` and resubmitting the path. One claim stays active, one becomes inactive and Lean checks one new claim. Undo the edit and Tessera restores the earlier receipt without calling Lean.
+The first command checks two ranking claims on the named program. Switching notation retains both. In batch mode, try changing just the first `take(3)` to `take(5)` and resubmitting the path. One claim stays active, one becomes inactive and Lean checks one new claim. Undo the edit and Tessera restores the earlier receipt without calling Lean.
 
 `--explain-reuse` lists the issuing revision, checker version, theorem and its axiom dependencies. The operation count compares graph slots and their inputs with the preceding checked graph. Claim counts are **distinct mathematical statements**: two sites can use one proof. The timer covers the verification session's work, including first-use Lean startup, excluding parsing, sample execution, bounded comparisons and printing.
 
@@ -974,7 +974,7 @@ In this diagnostic `Moments` describes the running power sums. `combine` describ
 ## Derive a sliding calculation
 
 ```tessera
-smooth(xs) ← xs → windowSum 31 → windowSum 31 → windowSum 31
+smooth(xs) ← xs → windowSum(31) → windowSum(31) → windowSum(31)
 ```
 
 ```sh
@@ -989,7 +989,7 @@ The Rust API can reuse these weights across edits:
 ```rust
 use tessera::composite::{Program, Workload};
 
-let p = Program::parse("smooth(xs) ← xs → windowSum 31 → windowSum 31 → windowSum 31")?;
+let p = Program::parse("smooth(xs) ← xs → windowSum(31) → windowSum(31) → windowSum(31)")?;
 let mut live = p.live(vec![0; 512], Workload { reads: 10, edits: 1000, bytes: 8192 });
 assert_eq!(live.recurrence(), Some((3, 4))); // order, maximum rows per edit
 live.edit(120, 7)?;
@@ -1006,7 +1006,7 @@ For `run` and `inspect`, omit the input path to read whitespace-separated intege
 Try saving this as `pair.tes`:
 
 ```tessera
-pair(values) ← values → take 2 → product
+pair(values) ← values → take(2) → product
 ```
 
 Integer vector stages: `frequencies` (follow with `keysByCount(asc)` or `keysByCount(desc)`), `take N`, `product`, `reverse`, `sort`, `positive` (keep values > 0). `sum` and `length` also accept real vectors. The graph checks stage types before reading input. Length checks happen at runtime: `take` requires at least N elements. Input is numeric, so `01` and `1` are the same key.
@@ -1039,7 +1039,7 @@ somewhere else: `line → text.removePrefix(_, "- ")`. If the first and the last
 parameter of a function are both `String`, the `_` is required, because a
 mix-up would have no type error.
 Fewer arguments bind a prefix when the result is used as a function:
-`firstThree ← take 3` can be used as `firstThree(xs)` or `xs → firstThree`.
+`firstThree ← take(3)` can be used as `firstThree(xs)` or `xs → firstThree`.
 Captured expressions are evaluated at binding time and reused. A pipeline still
 needs enough explicit or captured arguments to fill every parameter before the
 flowing input. `take` takes a nonnegative integer literal as its count.
@@ -6277,7 +6277,7 @@ To compare the views of either file without running it, use
 `:TesseraView graph` or `:TesseraView pipeline` in
 [Neovim](editors/nvim/README.md), or call
 [`tessera/view`](verification/session.md#source-linked-views) in a session.
-The same count slot feeds both branches. Follow a `take 3` requirement
+The same count slot feeds both branches. Follow a `take(3)` requirement
 back through its ranking and frequency table to see why it needs three
 distinct input keys.
 

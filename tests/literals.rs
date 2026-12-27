@@ -117,7 +117,7 @@ fn formatter_keeps_quoted_literals_and_numeric_boundaries() {
 
 #[test]
 fn numeric_literals_lower_through_execution_frontends() {
-    let graph = tessera::parse("f(xs) ← xs → sort → take 0x0_2").unwrap();
+    let graph = tessera::parse("f(xs) ← xs → sort → take(0x0_2)").unwrap();
     assert_eq!(graph.run(vec![3, 1, 2], false).unwrap(), "⟨result: [1, 2]⟩");
     let program = |expr: &str| {
         tessera::composite::Program::parse(&format!("f : Vec F64 0x0_2 → F64\nf(x) ← {expr}"))

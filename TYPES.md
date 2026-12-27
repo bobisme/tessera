@@ -102,7 +102,7 @@ Here is [examples/typed.tes](examples/typed.tes):
 square(x) ← x²
 apply(g, x) ← g(x)
 report(x: Vec Int[0..255] 8) → ⟨rows: Vec Int 2 ∥ power: Int⟩ ←
-  stats ← ⟨rows: x → rowSum 4 ∥ squares: x → apply(square, _)⟩
+  stats ← ⟨rows: x → rowSum(4) ∥ squares: x → apply(square, _)⟩
   ⟨rows: stats.rows ∥ power: sum(stats.squares)⟩
 ```
 

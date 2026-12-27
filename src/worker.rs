@@ -578,7 +578,7 @@ fn graph_certificates_and_mutations() {
         include_str!("../examples/prefixes.tes"),
         include_str!("../examples/stats.tes"),
         "f(xs) ← xs",
-        "f(xs) ← xs → sort → take 2 → reverse → take 1",
+        "f(xs) ← xs → sort → take(2) → reverse → take(1)",
         "f(x) ← r ← x → sort ⟨a: r → take 2 ∥ b: x + r⟩",
         "f(x) ← r ← x → sort ⟨a: r → take 2 ∥ b: r⟩",
         "f(x) ← r ← x → sort ⟨a: r → take 2 ∥ b: r → take 3⟩",

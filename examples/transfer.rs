@@ -13,7 +13,7 @@ fn main() -> Result<(), String> {
     for width in 1..=32 {
         // Each target starts from just the original library. The programs
         // have triangular or trapezoidal impulse responses for width > 1.
-        let source = format!("f(x) ←\n  a ← x → windowSum 8 → windowSum {width}\n  a + a");
+        let source = format!("f(x) ←\n  a ← x → windowSum(8) → windowSum {width}\n  a + a");
         let cold = Program::parse_with_circuits(&source, &mut CircuitLibrary::default(), 0)?;
         let warm = Program::parse_with_circuits(&source, &mut CircuitLibrary::load(&saved)?, 0)?;
         for input in [&xs[..], &[], &[i64::MAX; 64]] {

@@ -11,49 +11,49 @@ fn ordered_axis_reductions_match_interpreter_on_packaged_emitters() {
     let max = i64::MAX;
     let cases: &[(&str, &str, &[i64], &str)] = &[
         (
-            "main(x: Matrix I64 m n) → Vec I64 n ← x → sumAxis 0\n",
+            "main(x: Matrix I64 m n) → Vec I64 n ← x → sumAxis(0)\n",
             "m=3,n=2",
             &[max, max, 0, 1, 1, 0],
             "logical index 4",
         ),
         (
-            "main(x: Matrix I64 m n) → Vec I64 m ← x → sumAxis 1\n",
+            "main(x: Matrix I64 m n) → Vec I64 m ← x → sumAxis(1)\n",
             "m=2,n=3",
             &[max, 0, 1, max, 1, 0],
             "logical index 2",
         ),
         (
-            "main(x: Matrix Int m n) → Vec Int n ← x → sumAxis 0\n",
+            "main(x: Matrix Int m n) → Vec Int n ← x → sumAxis(0)\n",
             "m=3,n=2",
             &[1, 2, 3, 4, 5, 6],
             "",
         ),
         (
-            "main(x: Matrix Int m n) → Vec Int n ← x → sumAxis 0\n",
+            "main(x: Matrix Int m n) → Vec Int n ← x → sumAxis(0)\n",
             "m=0,n=2",
             &[],
             "",
         ),
         (
-            "main(x: Matrix Int m n) → Vec Int m ← x → sumAxis 1\n",
+            "main(x: Matrix Int m n) → Vec Int m ← x → sumAxis(1)\n",
             "m=2,n=0",
             &[],
             "",
         ),
         (
-            "main(x: Matrix Int m n) → Vec Int n ← x → transpose → sumAxis 1\n",
+            "main(x: Matrix Int m n) → Vec Int n ← x → transpose → sumAxis(1)\n",
             "m=2,n=3",
             &[1, 2, 3, 4, 5, 6],
             "",
         ),
         (
-            "main(x: Array Int [a,b,c]) → Matrix Int a c ← x → sumAxis 1\n",
+            "main(x: Array Int [a,b,c]) → Matrix Int a c ← x → sumAxis(1)\n",
             "a=2,b=2,c=2",
             &[1, 2, 3, 4, 5, 6, 7, 8],
             "",
         ),
         (
-            "main(x: Matrix I64 m n) → Vec I64 n ← x → transpose → sumAxis 1\n",
+            "main(x: Matrix I64 m n) → Vec I64 n ← x → transpose → sumAxis(1)\n",
             "m=2,n=2",
             &[max, 0, 1, 0],
             "logical index 1",
@@ -121,7 +121,7 @@ fn floating_axis_sum_matches_reference_and_failure() {
         let path = root.join("main.tes");
         fs::write(
             &path,
-            format!("main(x: Matrix {ty} m n) → Vec {ty} n ← x → sumAxis 0\n"),
+            format!("main(x: Matrix {ty} m n) → Vec {ty} n ← x → sumAxis(0)\n"),
         )
         .unwrap();
         let linked = Project::load(&path).unwrap().link().unwrap();

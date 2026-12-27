@@ -170,7 +170,7 @@ fn the_signature_of_a_helper_declares_it_too() {
         (
             "layer",
             format!(
-                "{RELU}affine(w: Matrix F64 n k, x: Vec F64 k) → Vec F64 n ← w × x → sumAxis 1\nmain(w: Matrix F64 n k, x: Vec F64 k, b: Vec F64 n) → Vec F64 n ← relu(affine(w, x) + b)\n"
+                "{RELU}affine(w: Matrix F64 n k, x: Vec F64 k) → Vec F64 n ← w × x → sumAxis(1)\nmain(w: Matrix F64 n k, x: Vec F64 k, b: Vec F64 n) → Vec F64 n ← relu(affine(w, x) + b)\n"
             ),
             &["[[[1.0,2.0],[4.0,3.0]],[1.0,-1.0],[0.5,0.5]]"],
             "[0, 1.5]",

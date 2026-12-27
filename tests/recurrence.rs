@@ -45,12 +45,12 @@ fn rolling_segments_preserve_non_linear_boundaries_and_errors() {
         }
     }
     let sparse = Program::parse(
-        "f(x) ← x → windowSum 15 → lagDiff 1 → windowSum 15 → lagDiff 1 → windowSum 15 → lagDiff 1",
+        "f(x) ← x → windowSum(15) → lagDiff(1) → windowSum(15) → lagDiff(1) → windowSum(15) → lagDiff(1)",
     )
     .unwrap();
     assert!(sparse.explain().contains("Selected at n=1024: d0:4"));
     assert_eq!(sparse.run(&xs), sparse.reference(&xs));
-    let rolling = Program::parse("f(x) ← x → windowSum 7 → windowSum 4").unwrap();
+    let rolling = Program::parse("f(x) ← x → windowSum(7) → windowSum(4)").unwrap();
     assert!(rolling.explain().contains("Selected at n=1024: rolling"));
     assert_eq!(rolling.run(&xs), rolling.reference(&xs));
 }
@@ -70,7 +70,7 @@ fn workload_changes_the_selected_representation() {
         ..hints
     };
     assert_eq!(p.live(vec![1; 512], read_once).recurrence(), None);
-    let mixed = Program::parse("f(x) ← x → lagDiff 2 → windowSum 19 → windowSum 17").unwrap();
+    let mixed = Program::parse("f(x) ← x → lagDiff(2) → windowSum(19) → windowSum(17)").unwrap();
     let mut xs = vec![0; 256];
     let mut live = mixed.live(
         xs.clone(),
@@ -93,8 +93,8 @@ fn workload_changes_the_selected_representation() {
 fn kernel_checks_every_order_and_rejects_a_changed_tap() {
     let programs = [
         SMOOTH,
-        "f(x) ← x → lagDiff 3 → windowSum 9 → lagDiff 1",
-        "f(x) ← x → windowSum 7 → abs → windowSum 19 → lagDiff 4 → sign",
+        "f(x) ← x → lagDiff(3) → windowSum(9) → lagDiff(1)",
+        "f(x) ← x → windowSum(7) → abs → windowSum(19) → lagDiff(4) → sign",
     ]
     .map(|s| Program::parse(s).unwrap());
     let proof = Program::algebra(&programs).unwrap();
@@ -196,6 +196,6 @@ fn higher_differences_match_ordered_windows() {
     xs[498] = 1;
     assert!(smooth.run(&xs).is_ok());
     assert_eq!(smooth.run(&xs), smooth.reference(&xs));
-    let p = Program::parse("f(x) ← x → windowSum 2 → lagDiff 400").unwrap();
+    let p = Program::parse("f(x) ← x → windowSum(2) → lagDiff(400)").unwrap();
     assert_eq!(p.run(&[i64::MAX, 1]), p.reference(&[i64::MAX, 1]));
 }

@@ -43,7 +43,7 @@ fn dictionary_reuse_and_replacements_match_cold_views() {
     }
     let edited = c.call(
         "tessera/edit",
-        json!({"revision":id,"text":SOURCE.replace("take 3","take 2")}),
+        json!({"revision":id,"text":SOURCE.replace("take(3)","take(2)")}),
     );
     let next = &edited["revision"];
     let update = c.call(

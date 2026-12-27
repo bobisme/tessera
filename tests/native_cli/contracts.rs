@@ -7,7 +7,7 @@
 use super::{TESSERA, call, fs, limit::stopped_at_limit, success};
 use std::{path::Path, process::Command};
 
-const PROMISES: &str = "pub main(input)\n  spec\n    ensures result nondecreasing\n    ensures length result = 2\n  ← input → take 3\n";
+const PROMISES: &str = "pub main(input)\n  spec\n    ensures result nondecreasing\n    ensures length result = 2\n  ← input → take(3)\n";
 const ORDER: &str = "pub main(input)\n  spec\n    requires input nonempty\n    requires input distinct-count ≥ 2\n    ensures result positive\n  ← sum(input)\n";
 const FORMULA: &str =
     "pub main(input)\n  spec\n    ensures result product-of input\n  ← length(input)\n";
@@ -15,13 +15,13 @@ const FORMULA: &str =
 const RELATION: &str = "ensures result permutation-of input\nensures result smallest-of input\nf(xs) ← xs → sort → take 2\n";
 const SORTED: &str = "pub main(input)\n  spec\n    ensures nondecreasing result\n    ensures permutationOf(result, input)\n  ← sort(input)\n";
 // Promises on both fields, not in field order.
-const RECORD: &str = "pub main(input)\n  spec\n    requires input nonempty\n    ensures length result.top = 2\n    ensures result.total positive\n    ensures result.total sum-of input\n    ensures result.top smallest-of input\n  ←\n    ⟨total: sum(input) ∥ top: input → sort → take 2⟩\n";
+const RECORD: &str = "pub main(input)\n  spec\n    requires input nonempty\n    ensures length result.top = 2\n    ensures result.total positive\n    ensures result.total sum-of input\n    ensures result.top smallest-of input\n  ←\n    ⟨total: sum(input) ∥ top: input → sort → take(2)⟩\n";
 const TYPED_RECORD: &str = "pub main(input: Vec Int n) → ⟨x: Vec Int n ∥ s: Int⟩\n  spec\n    ensures result.s positive\n    ensures result.x distinct\n  ← ⟨x: input + input ∥ s: sum(input)⟩\n";
 // `result.x` ends one fused region and feeds the next.
 const FUSED_RECORD: &str = "pub main(input)\n  spec\n    ensures result.x submultiset-of input\n    ensures result.s positive\n  ←\n    b ← (input + input) - input\n    ⟨x: b ∥ s: sum(b + b)⟩\n";
 // The input itself is published beside a derived field.
 const INPUT_FIELD: &str = "pub main(input)\n  spec\n    ensures permutationOf(result.xs, input)\n    ensures result.n count-of input\n    ensures result.xs positive\n  ← ⟨xs: input ∥ n: length(input)⟩\n";
-const FUSED_SORT: &str = "pub main(input)\n  spec\n    ensures nondecreasing result\n    ensures smallestOf(result, input)\n  ← ((input + input) - input) → sort → take 2\n";
+const FUSED_SORT: &str = "pub main(input)\n  spec\n    ensures nondecreasing result\n    ensures smallestOf(result, input)\n  ← ((input + input) - input) → sort → take(2)\n";
 // The first stage's array is freed before the last stage. The promises still
 // compare against the original input.
 const CHAINED: &str = "pub main(input)\n  spec\n    requires positive input\n    ensures permutationOf(result, input)\n  ← ((input + input) + input) - (input + input)\n";

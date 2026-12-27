@@ -114,7 +114,7 @@ unreached(values)
 alwaysFails(values)
   spec
     ensures result nondecreasing
-  ← values → take 5
+  ← values → take(5)
 
 miscounted(values)
   spec
@@ -452,7 +452,7 @@ use std.stats (mean)
 only(xs)
   spec
     requires length xs ≥ 1
-  ← xs → take 1
+  ← xs → take(1)
 divide(xs) ← sum(xs) ÷ length(xs)
 pub add(a, b) ← a + b
 id(x) ← x
@@ -515,8 +515,8 @@ fn reports_real_mismatches_and_never_accepts_the_wrong_failure() {
         "checks.tes",
         "\
 use std.test (assertNear)
-prefix(xs) ← xs → take 2
-other(xs) ← xs → take 2
+prefix(xs) ← xs → take(2)
+other(xs) ← xs → take(2)
 identity(x) ← x
 test \"worst floating point index\"
   assertNear([1.0, 2.0, 3.0], [1.25, 7.5, 2.5], 0.1, 0)

@@ -3,4 +3,4 @@ pub main(input)
     requires input nonempty
     ensures result nondecreasing
     ensures length result = 2
-  ← input → take 3
+  ← input → take(3)

@@ -5,7 +5,7 @@ keep(xs: Vec Int n) → Vec Int n
   ← xs
 
 prefix(xs) ←
-  first ← xs → take 2
+  first ← xs → take(2)
   sum(first)
 
 unimplemented(xs) ← ?

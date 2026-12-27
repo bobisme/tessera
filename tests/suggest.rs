@@ -125,7 +125,7 @@ fn separates_existing_promises_and_domain_changes() {
 #[test]
 fn reports_limits_and_refuses_broken_contracts() {
     for source in [
-        "f(x) ← x → take 1 → take 2",
+        "f(x) ← x → take(1) → take(2)",
         "ensures result positive\nf(x) ← x",
     ] {
         assert!(parse(source).unwrap().suggest().is_err());
@@ -148,11 +148,11 @@ fn reports_limits_and_refuses_broken_contracts() {
             .iter()
             .any(|s| s.contains("division by length"))
     );
-    let empty = parse("f(x) ← x → take 0").unwrap().suggest().unwrap();
+    let empty = parse("f(x) ← x → take(0)").unwrap().suggest().unwrap();
     assert_eq!(empty.promises, ["ensures result length = 0"]);
-    let shape = parse("f(x) ← x + (x → take 2)").unwrap().suggest().unwrap();
+    let shape = parse("f(x) ← x + (x → take(2))").unwrap().suggest().unwrap();
     assert_eq!(shape.requirements, ["requires input length = 2"]);
-    let one = parse("f(x) ← x → frequencies → keysByCount(desc) → take 1")
+    let one = parse("f(x) ← x → frequencies → keysByCount(desc) → take(1)")
         .unwrap()
         .suggest()
         .unwrap();

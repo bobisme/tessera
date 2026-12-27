@@ -327,7 +327,7 @@ over a matrix needs an unambiguous reduction domain.
 
 ```tessera
 square(x) ← x²
-smallestThree(xs) ← xs → sort → take 3
+smallestThree(xs) ← xs → sort → take(3)
 scaleBy(k) ← x ↦ x × k
 ```
 
@@ -709,7 +709,7 @@ instrumentation optional. A sampled production trace can demonstrate a
 path was taken; its absence cannot establish that a path went untested.
 
 ```tessera
-solve(xs) ← xs → frequencies → keysByCount(desc) → take 3 → product
+solve(xs) ← xs → frequencies → keysByCount(desc) → take(3) → product
 ```
 
 One covered line can hide a failure at `take 3` that prevented `product`

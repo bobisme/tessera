@@ -130,7 +130,7 @@ fn shared_frequency_receipts_follow_actual_table_identity() {
     let changed = s
         .source
         .replace("rare length = 3", "rare length = 2")
-        .replace("asc) → take 3", "asc) → take 2");
+        .replace("asc) → take(3)", "asc) → take(2)");
     let next = session.check(&parse(&changed).unwrap()).unwrap();
     assert_eq!((next.retained, next.restored, next.checked), (3, 1, 1));
     for edit in [
@@ -224,7 +224,7 @@ fn mixed_rules_with_one_cutoff_are_distinct() {
     let recorder = Recorder::default();
     let mut session = Session::new(&recorder);
     assert_eq!(session.check(&graph).unwrap().checked, 4);
-    let change = parse(&source.replace("positive → take 3", "positive → take 4")).unwrap();
+    let change = parse(&source.replace("positive → take(3)", "positive → take(4)")).unwrap();
     let report = session.check(&change).unwrap();
     assert_eq!(
         (report.retained, report.checked, report.inactive.len()),
@@ -261,7 +261,7 @@ fn receipts_survive_notation_renumbering_and_restoration() {
     assert_eq!((first.checked, first.changed), (2, 7));
     let other = edit(include_str!("../examples/day1-other.tes"));
     assert_eq!((other.retained, other.changed), (2, 0));
-    let cutoff = edit(&DAY.replacen("take 3", "take 5", 1));
+    let cutoff = edit(&DAY.replacen("take(3)", "take(5)", 1));
     assert_eq!(
         (
             cutoff.changed,

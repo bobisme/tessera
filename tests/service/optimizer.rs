@@ -1,6 +1,6 @@
 use super::*;
 
-const RANK: &str = "f(x) ←\n  s ← x → sort\n  ⟨a: s → take 3 b: s → take 7⟩";
+const RANK: &str = "f(x) ←\n  s ← x → sort\n  ⟨a: s → take(3) b: s → take(7)⟩";
 
 #[test]
 fn optimizer_is_fail_closed() {
@@ -29,7 +29,7 @@ fn optimizer_is_fail_closed() {
     );
     let r = c.call(
         "tessera/edit",
-        json!({"revision":1,"text":RANK.replace("take 7","take 20")}),
+        json!({"revision":1,"text":RANK.replace("take(7)","take(20)")}),
     );
     assert_eq!(r["revision"], 2);
     assert_eq!(r["head"], 1);
@@ -75,7 +75,7 @@ fn optimize_and_promote() {
     let multi = "f(x) ←
   r ← x → sort
   p ← x → positive → sort
-  ⟨a: r → take 3 b: r → take 7 c: p → take 2 d: p → take 4⟩";
+  ⟨a: r → take(3) b: r → take(7) c: p → take(2) d: p → take(4)⟩";
     c.call("tessera/open", json!({"text":multi}));
     let r = c.call("tessera/optimize", json!({"revision":3}));
     assert_eq!(r["generated"], 3);

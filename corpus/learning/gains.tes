@@ -1,4 +1,4 @@
 pub gains(xs)
   spec
     requires length xs ≥ 3
-  ← xs → sort → take 3 → positive
+  ← xs → sort → take(3) → positive

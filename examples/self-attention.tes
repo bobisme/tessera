@@ -4,4 +4,4 @@ block(x: Array F64 [b,t,m],wq: Array F64 [m,h,d],wk: Array F64 [m,h,d],wv: Array
   v ← einsum[btm,mhd→bhtd](x,wv)
   heads ← attention(q,k,v)
   projected ← einsum[bhtd,hdm→btm](heads,wo)
-  ((x + projected) → layerNorm 2) × gain + bias
+  ((x + projected) → layerNorm(2)) × gain + bias

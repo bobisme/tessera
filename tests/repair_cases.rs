@@ -178,7 +178,7 @@ fn a_candidate_that_fixes_only_the_reduction_still_fails() {
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("partial.tes"),
-        "main(xs: Vec I64 n) → ⟨total: I64⟩ ← ⟨total: xs → take 3 → reverse → sum⟩\n",
+        "main(xs: Vec I64 n) → ⟨total: I64⟩ ← ⟨total: xs → take(3) → reverse → sum⟩\n",
     )
     .unwrap();
     let fixtures = fixture_dir();

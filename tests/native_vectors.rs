@@ -549,10 +549,10 @@ main(a: Vec U8 n, m: Matrix Int[-3..9] _ 2, s: String) → (Vec U8 n, Int, Strin
 fn ranked_inputs_with_bounds_match() {
     const WIDE: &str = "Int[-9223372036854775807..9223372036854775806]";
     let packaged = Packaged::new();
-    let sums = "main(a: Matrix Int[0..255] m n, b: Matrix Int n n, c: Array Int[-3..9] [n,1]) → ⟨rows: Vec Int m ∥ all: Int⟩ ←\n  ⟨rows: a → sumAxis 1 ∥ all: sum(b) + sum(c)⟩\n";
+    let sums = "main(a: Matrix Int[0..255] m n, b: Matrix Int n n, c: Array Int[-3..9] [n,1]) → ⟨rows: Vec Int m ∥ all: Int⟩ ←\n  ⟨rows: a → sumAxis(1) ∥ all: sum(b) + sum(c)⟩\n";
     let sums = sums.replace("Array Int[-3..9] [n,1]", "Matrix Int[-3..9] n 1");
-    let guard = "main(a: Matrix Int[0..255] m n, b: Matrix Int[-1..1] p q) → Matrix Int m q ← a @ (b → reshape [n,q])\n";
-    let wide = format!("main(a: Matrix {WIDE} m n) → Vec Int m ← a → sumAxis 1\n");
+    let guard = "main(a: Matrix Int[0..255] m n, b: Matrix Int[-1..1] p q) → Matrix Int m q ← a @ (b → reshape([n,q]))\n";
+    let wide = format!("main(a: Matrix {WIDE} m n) → Vec Int m ← a → sumAxis(1)\n");
     let programs: [(&str, &str, &[(&str, &str)]); 3] = [
         (
             "sums",

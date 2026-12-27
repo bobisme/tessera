@@ -21,8 +21,8 @@ Rust can implement the same algorithm. Tessera's opportunity is to choose it aut
 ```tessera
 solve(xs) ←
   counts ← frequencies(xs)
-  ⟨ most:  counts → keysByCount(desc) → take 3 → product
-    least: counts → keysByCount(asc)  → take 3 → product ⟩
+  ⟨ most:  counts → keysByCount(desc) → take(3) → product
+    least: counts → keysByCount(asc)  → take(3) → product ⟩
 ```
 
 Run `cargo run -q -- plan examples/day1.tes`. The [planner](../src/plan.rs) selects a bounded stable prefix for both rankings. Each ranking has a single consumer; the counts themselves are shared. The current implementation scans rows from the right and inserts before ties. It keeps at most `k` rows and leaves strict `take` in place to report a short input.

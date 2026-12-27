@@ -122,9 +122,9 @@ fn cpu_agrees_with_interpreter() {
 
 #[test]
 fn native_views_preserve_sharing_and_typed_bounds_at_execution_boundaries() {
-    let source = "window(x) : Vec Int k → Vec Int 2 ← x → sliceAxis 0 1 3
-pin(y) : Vec Int 2 → Vec Int 2 ← y
-f(x,y) : Vec Int n × Vec Int m → ⟨a: Vec Int 2 ∥ b: Vec Int 2 ∥ checked: Vec Int 2⟩ ←
+    let source = "window(x: Vec Int k) → Vec Int 2 ← x → sliceAxis(0, 1, 3)
+pin(y: Vec Int 2) → Vec Int 2 ← y
+f(x: Vec Int n,y: Vec Int m) → ⟨a: Vec Int 2 ∥ b: Vec Int 2 ∥ checked: Vec Int 2⟩ ←
   a ← window(x)
   b ← window(x) → compact
   checked ← pin(y)

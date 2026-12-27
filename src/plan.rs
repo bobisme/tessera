@@ -298,13 +298,13 @@ mod tests {
                 let g = parse(&format!("f(x) ← r ← x → {producer} {body}")).unwrap();
                 assert!(g.obligations().is_empty(), "{producer} {body}");
             }
-            let g = parse(&format!("f(x) ← x → {producer} → take 17")).unwrap();
+            let g = parse(&format!("f(x) ← x → {producer} → take(17)")).unwrap();
             assert_eq!(
                 g.obligations().is_empty(),
                 !matches!(producer, "reverse" | "positive")
             );
         }
-        let g = parse("f(x) ← x → frequencies → keysByCount(desc) → reverse → take 2").unwrap();
+        let g = parse("f(x) ← x → frequencies → keysByCount(desc) → reverse → take(2)").unwrap();
         assert_eq!(g.obligations()[0].producer, 3);
         let g = parse(include_str!("../examples/day1.tes")).unwrap();
         assert_eq!(g.plan(true).matches("example ").count(), 2);

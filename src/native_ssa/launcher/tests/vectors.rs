@@ -42,19 +42,19 @@ fn emitted_vector_layouts_match_the_interpreter() {
         (
             "ranks.tes",
             "main(x) ←\n  c ← x → frequencies\n  ⟨c: c ∥ top: c → keysByCount(desc) ∥ rare: c → keysByCount(asc)\n   \
-             low: x → sort → take 1 ∥ high: x → sort → reverse → take 1 ∥ all: x → sort → reverse⟩\n",
+             low: x → sort → take(1) ∥ high: x → sort → reverse → take(1) ∥ all: x → sort → reverse⟩\n",
         ),
         (
             "stages.tes",
-            "main(x) ←\n  ⟨w: x → windowSum 3 ∥ l: x → lagDiff 2 ∥ g: x → sign⟩\n",
+            "main(x) ←\n  ⟨w: x → windowSum(3) ∥ l: x → lagDiff(2) ∥ g: x → sign⟩\n",
         ),
         // Kernels must read a view of the input, not its whole root.
         (
             "views.tes",
-            "main(x) ←\n  y ← x → take 3\n  ⟨s: y → sort ∥ w: y → windowSum 2 ∥ c: y → frequencies ∥ q: y ÷ length(y)⟩\n",
+            "main(x) ←\n  y ← x → take(3)\n  ⟨s: y → sort ∥ w: y → windowSum(2) ∥ c: y → frequencies ∥ q: y ÷ length(y)⟩\n",
         ),
         ("energy.tes", "main(x) ← ∑i x[i]²\n"),
-        ("rows.tes", "main(x) ← x → rowSum 4\n"),
+        ("rows.tes", "main(x) ← x → rowSum(4)\n"),
         ("scan.tes", "main(x) ← x → scanSum\n"),
         (
             "reals.tes",
@@ -331,7 +331,7 @@ fn only_a_sole_take_bounds_an_ordering_stage() {
             .unwrap();
     }
     // A second reader needs every row, so nothing may be dropped.
-    let shared = "main(x) ←\n  y ← x → sort\n  ⟨a: y → take 2 ∥ b: y⟩\n";
+    let shared = "main(x) ←\n  y ← x → sort\n  ⟨a: y → take(2) ∥ b: y⟩\n";
     linked(dir.path(), "main.tes", shared)
         .with_native_array_launcher(|_, launcher| {
             let program = Array::decode(&launcher.bytes).unwrap();
@@ -346,7 +346,7 @@ fn only_a_sole_take_bounds_an_ordering_stage() {
 fn vector_layout_metadata_rejects_corruption() {
     let dir = tempfile::tempdir().unwrap();
     let source =
-        "main(x) ←\n  c ← x → frequencies → keysByCount(desc)\n  ⟨q: x ÷ (x → rowSum 3) ∥ c: c⟩\n";
+        "main(x) ←\n  c ← x → frequencies → keysByCount(desc)\n  ⟨q: x ÷ (x → rowSum(3)) ∥ c: c⟩\n";
     linked(dir.path(), "main.tes", source)
         .with_native_array_launcher(|_, launcher| {
             let bytes = &launcher.bytes;

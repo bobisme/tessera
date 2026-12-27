@@ -30,7 +30,7 @@ const CASES: &[Case] = &[
     // A view keeps the array of `y` after its own last read.
     Case {
         name: "views",
-        source: "main(x: Vec Int n) → Int ←\n  y ← x + x\n  z ← y → take 2\n  w ← sum(y * y)\n  sum(z * z) + w\n",
+        source: "main(x: Vec Int n) → Int ←\n  y ← x + x\n  z ← y → take(2)\n  w ← sum(y * y)\n  sum(z * z) + w\n",
         dims: "",
         inputs: &["1 2 3", "1", "3037000500 1"],
         last: "0 2 4 3 6 5 6 E",

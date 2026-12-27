@@ -55,7 +55,7 @@ exec "$TEST_LEAN" "$@"
         let path = dir.path().join(format!("quota{k}.tes"));
         fs::write(
             &path,
-            include_str!("../examples/day1.tes").replacen("take 3", &format!("take {k}"), 1),
+            include_str!("../examples/day1.tes").replacen("take(3)", &format!("take({k})"), 1),
         )
         .unwrap();
         let start = Instant::now();
