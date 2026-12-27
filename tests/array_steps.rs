@@ -140,7 +140,7 @@ fn a_step_says_what_an_array_function_says() {
 
 /// Every step beside texts, records and options, in one program.
 const ALL: &str = r#"layer(l: ⟨w: Matrix F64 _ _ ∥ name: String⟩, x: Matrix F64 _ _) → ⟨out: Matrix F64 _ _ ∥ name: String⟩ ←
-  ⟨out: x @ l.w → softmax 1 ∥ name: f"{l.name}!"⟩
+  ⟨out: x @ l.w → softmax(1) ∥ name: f"{l.name}!"⟩
 powers(xs: Seq Int, m: Matrix Int _ _, n: Matrix Int _ _) → Matrix Int _ _ ← match xs
   [] → n
   [x, ..rest] → m @ powers(rest, m, n)
@@ -149,17 +149,17 @@ hot(xs: Seq Int, m: Matrix F64 _ _) → Matrix F64 _ _ ← match xs
   [x, ..rest] → exp(hot(rest, m))
 main(which: Int, a: Matrix Int _ _, b: Matrix Int _ _, f: Matrix F64 _ _, g: Matrix F64 _ _, xs: Seq Int) → String ← match which
   0 → f"{a @ b} {transpose(a) @ a} {length(transpose(b))}"
-  1 → f"{a → sumAxis 0} {(b → sumAxis 1) → sumAxis 0} {einsum[ij,j→i](a, b → sumAxis 0)}"
-  2 → f"{einsum[ij,ij→](a, b)} {einsum[ii→](a)} {a → swapAxes 0 1}"
+  1 → f"{a → sumAxis(0)} {(b → sumAxis(1)) → sumAxis(0)} {einsum[ij,j→i](a, b → sumAxis(0))}"
+  2 → f"{einsum[ij,ij→](a, b)} {einsum[ii→](a)} {a → swapAxes(0, 1)}"
   3 → f"{Some(f @ g)} {layer(⟨w: g ∥ name: "w"⟩, f)}"
-  4 → f"{exp(f)} {f → layerNorm 1} {sqrt(g)} {g → softmax 0}"
+  4 → f"{exp(f)} {f → layerNorm(1)} {sqrt(g)} {g → softmax(0)}"
   5 → f"{fold((s, x) ↦ s @ a, a, xs)}"
-  6 → f"{map(x ↦ (a → sumAxis 1) × x, xs)} {map(x ↦ transpose(a), xs)}"
+  6 → f"{map(x ↦ (a → sumAxis(1)) × x, xs)} {map(x ↦ transpose(a), xs)}"
   7 → f"{powers(xs, a, b)}"
   8 → f"{hot(xs, f)}"
-  9 → f"{a → flatten} {transpose(b) → reshape [_, 2]} {g → sliceAxis 0 0 1} {(f → compact) → sliceAxis(1, 0, 1)}"
-  10 → f"{a → reshape [2, 2]} {b → reshape([_, 3])}"
-  11 → f"{b → sliceAxis 1 1 3}"
+  9 → f"{a → flatten} {transpose(b) → reshape([_, 2])} {g → sliceAxis(0, 0, 1)} {(f → compact) → sliceAxis(1, 0, 1)}"
+  10 → f"{a → reshape([2, 2])} {b → reshape([_, 3])}"
+  11 → f"{b → sliceAxis(1, 1, 3)}"
   12 → f"{a → reshape([2, 2, _]) → swapAxes(0, 1) → flatten} {f → reshape([1, _])}"
   _ → ""
 "#;
@@ -231,7 +231,7 @@ main(m: Matrix F64 2 2, k: Int) → Int ←
 fn lengths_go_through_a_step() {
     // The signature says how long the results are, and `dot` needs equal lengths.
     let source = "dot(p: Vec Int k, q: Vec Int k) → Int ← sum(p × q)
-main(a: Matrix Int m n, b: Matrix Int n k, t: String) → (Matrix Int m k, Vec Int n, Int) ← (a @ b, b → sumAxis 1, dot(a → sumAxis 0, transpose(a) → sumAxis 1))\n";
+main(a: Matrix Int m n, b: Matrix Int n k, t: String) → (Matrix Int m k, Vec Int n, Int) ← (a @ b, b → sumAxis(1), dot(a → sumAxis(0), transpose(a) → sumAxis(1)))\n";
     let packaged = Packaged::new();
     let engines = engines(&packaged, "lengths", source);
     let output = engines.compare(&["-"], br#"[[[1,2,3]],[[1],[2],[3]],"x"]"#);
@@ -245,7 +245,7 @@ main(a: Matrix Int m n, b: Matrix Int n k, t: String) → (Matrix Int m k, Vec I
 #[test]
 fn moved_cells_keep_known_lengths() {
     let source = "dot(p: Vec Int k, q: Vec Int k) → Int ← sum(p × q)
-main(a: Matrix Int 2 3, t: String) → (Int, Matrix Int 3 2, Vec Int 6, Matrix Int 2 2) ← (dot(a → flatten, a → transpose → flatten), a → reshape [3, _], a → flatten, (a → sliceAxis 1 0 2) @ (a → sliceAxis(1, 1, 3) → transpose))\n";
+main(a: Matrix Int 2 3, t: String) → (Int, Matrix Int 3 2, Vec Int 6, Matrix Int 2 2) ← (dot(a → flatten, a → transpose → flatten), a → reshape([3, _]), a → flatten, (a → sliceAxis(1, 0, 2)) @ (a → sliceAxis(1, 1, 3) → transpose))\n";
     let packaged = Packaged::new();
     let engines = engines(&packaged, "moved", source);
     let output = engines.compare(&["-"], br#"[[[1,2,3],[4,5,6]],"x"]"#);
@@ -438,6 +438,38 @@ fn lengths_that_differ_when_it_runs_name_the_rule() {
         assert!(
             message.ends_with(&format!("line 1: {expected}")),
             "{message}"
+        );
+    }
+}
+
+/// The check that a recursion ends reads these stages too (bn-7ivyi).
+#[test]
+fn stages_with_several_numbers_work_in_a_recursion() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("p.tes");
+    for (stage, expected) in [
+        ("swapAxes 0 1", "[[1, 3], [2, 4]]"),
+        ("swapAxes(0, 1)", "[[1, 3], [2, 4]]"),
+        ("sliceAxis 0 0 1", "[[1, 2]]"),
+        ("sliceAxis(0, 0, 1)", "[[1, 2]]"),
+    ] {
+        let source = format!(
+            "f(xs: Seq Int, m: Matrix Int _ _) → Matrix Int _ _ ← match xs\n  [] → m\n  \
+             [x, ..rest] → (f(rest, m) → {stage}) → compact\n\
+             main(m: Matrix Int 2 2) → (Matrix Int _ _, String) ← (f([1, 2, 3], m), \"s\")\n"
+        );
+        fs::write(&file, source).unwrap();
+        fs::write(dir.path().join("in.json"), "[[[1,2],[3,4]]]").unwrap();
+        let output = Command::new(TESSERA)
+            .current_dir(dir.path())
+            .args(["run", "p.tes", "in.json"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            text(&output.stdout).trim(),
+            format!("⟨result: ({expected}, \"s\")⟩"),
+            "{stage}: {}",
+            text(&output.stderr)
         );
     }
 }

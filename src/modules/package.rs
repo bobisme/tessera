@@ -43,6 +43,9 @@ pub struct Package {
     pub dependencies: BTreeMap<String, PathBuf>,
     #[serde(skip)]
     pub(crate) grants: Option<EffectGrants>,
+    /// What it lets each of its dependencies do.
+    #[serde(skip)]
+    pub(super) permissions: super::permissions::Permissions,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +225,7 @@ impl Workspace {
             main: None,
             dependencies: BTreeMap::new(),
             grants: None,
+            permissions: Default::default(),
         };
         Self {
             lock_changes: vec![],
@@ -414,6 +418,7 @@ fn load(
         }
         dependencies.insert(alias, child);
     }
+    let permissions = super::permissions::read(root, &dependencies)?;
     let Metadata {
         name,
         version,
@@ -430,6 +435,7 @@ fn load(
             main,
             dependencies,
             grants: manifest.grants,
+            permissions,
         },
     );
     stack.pop();

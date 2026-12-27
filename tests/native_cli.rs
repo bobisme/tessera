@@ -795,7 +795,7 @@ fn nested_moves(packaged: &Packaged, backend: &str, path: &Path) {
 fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
     let map = "f(x: Matrix Int m n) → Vec Int m ← mapRows(r ↦ sum(r), x)\n";
     let nested = "f(x: Matrix Int m n) → Matrix Int m n ← mapRows(r ↦ map(a ↦ a + 1, r), x)\n";
-    let plain = "f(x: Matrix Int m n) → Vec Int m ← x → sumAxis 1\n";
+    let plain = "f(x: Matrix Int m n) → Vec Int m ← x → sumAxis(1)\n";
     let refused = "does not advertise maps over arrays";
     let programs = [
         ("map", map, "", refused),
@@ -803,9 +803,9 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
         ("plain", plain, "", ""),
     ];
     bytes::older_package(packaged.root(), backend, path, "array-maps", &programs);
-    let rows = "f(x: Matrix F32 m n) → Matrix F32 m n ← x → softmax 1\n";
+    let rows = "f(x: Matrix F32 m n) → Matrix F32 m n ← x → softmax(1)\n";
     let causal = "f(x: Matrix F32 n n) → Matrix F32 n n ← causalSoftmax(x)\n";
-    let wide = "f(x: Matrix F64 m n) → Matrix F64 m n ← x → softmax 1\n";
+    let wide = "f(x: Matrix F64 m n) → Matrix F64 m n ← x → softmax(1)\n";
     let refused = "does not advertise F32 softmax";
     let programs = [
         ("rows", rows, "", refused),
@@ -813,8 +813,8 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
         ("wide", wide, "", ""),
     ];
     bytes::older_package(packaged.root(), backend, path, "f32-math", &programs);
-    let factor = "f(x: Vec Int a*b) → Matrix Int a b ← x → reshape [a,b]\n";
-    let direct = "f(x: Matrix Int a b) → Matrix Int b a ← x → reshape [b,a]\n";
+    let factor = "f(x: Vec Int a*b) → Matrix Int a b ← x → reshape([a,b])\n";
+    let direct = "f(x: Matrix Int a b) → Matrix Int b a ← x → reshape([b,a])\n";
     let refused = "does not advertise reshapes to a factor of an input axis";
     let programs = [("factor", factor, "", refused), ("direct", direct, "", "")];
     bytes::older_package(packaged.root(), backend, path, "entry-axes", &programs);
@@ -823,7 +823,7 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
     let refused = "does not advertise nested results of array programs";
     let programs = [("nested", nested, "", refused), ("flat", flat, "", "")];
     bytes::older_package(packaged.root(), backend, path, "nested-results", &programs);
-    let ranked = "f(x: Matrix Int[0..255] m n) → Vec Int m ← x → sumAxis 1\n";
+    let ranked = "f(x: Matrix Int[0..255] m n) → Vec Int m ← x → sumAxis(1)\n";
     let vector = "main(a: Vec U8 _, s: String) → Int ← length(a)\n";
     let nested = "main(r: ⟨m: Matrix Int[0..9] _ _⟩, s: String) → Int ← length(r.m)\n";
     // These had their bounds checked before the feature.

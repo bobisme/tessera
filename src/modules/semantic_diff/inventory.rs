@@ -285,6 +285,7 @@ fn references(project: &Project, file: &Resolved, def: &Definition) -> Result<Re
                 },
                 site: def.name.clone(),
                 constant: false,
+                through: vec![],
                 edits: vec![],
             },
         );

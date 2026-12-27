@@ -3972,7 +3972,7 @@ impl<'a> Parser<'a> {
         };
         let mut item = None;
         let mut bodies = Vec::new();
-        for &index in op.callbacks() {
+        for index in op.callbacks() {
             let (callback, callback_site) = args[index].clone();
             if self.borrows_file(callback) {
                 return Err(format!(

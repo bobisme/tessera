@@ -76,6 +76,8 @@ pub(crate) enum Sum {
     GetOr(usize),
     Discard,
     Propagate,
+    /// The value, or a stop with the error.
+    Must,
 }
 
 impl Sum {
@@ -85,6 +87,7 @@ impl Sum {
             "Ok" => Self::Ok,
             "Err" => Self::Err,
             "discard" => Self::Discard,
+            "must" => Self::Must,
             _ => return None,
         })
     }
@@ -98,11 +101,12 @@ impl Sum {
             Self::GetOr(_) => "getOr",
             Self::Discard => "discard",
             Self::Propagate => "?",
+            Self::Must => "must",
         }
     }
 
     pub(super) fn kind(self, src: &Kind, slots: &[Kind]) -> Result<Kind, String> {
-        if matches!(self, Self::GetOr(_) | Self::Propagate) {
+        if matches!(self, Self::GetOr(_) | Self::Propagate | Self::Must) {
             src.require_public(self.name())?;
         }
         Ok(match (self, src) {
@@ -119,6 +123,10 @@ impl Sum {
                 })?
             }
             (Self::Discard, Kind::Result(..)) => Kind::Unit,
+            (Self::Must, Kind::Result(_, error)) if !error.formats() => {
+                return Err(format!("must cannot show an error of type {error}"));
+            }
+            (Self::Must, Kind::Option(value) | Kind::Result(value, _)) => value.as_ref().clone(),
             (Self::Propagate, Kind::Result(ok, _)) => ok.as_ref().clone(),
             (Self::Propagate, Kind::Option(_)) => {
                 return Err("postfix ? requires Result; handle Option explicitly".into());
@@ -140,11 +148,32 @@ impl Sum {
                 value.as_deref().unwrap_or(&slots[id]).clone()
             }
             (Self::Discard, _) => Scalar::Unit,
+            (Self::Must, Scalar::Option(Some(value)) | Scalar::Result(Ok(value))) => {
+                value.as_ref().clone()
+            }
+            (Self::Must, Scalar::Option(None)) => {
+                return Err(stop(FailureClass::Precondition, "there is no value"));
+            }
+            (Self::Must, Scalar::Result(Err(error))) => {
+                let mut text = String::new();
+                super::value_ops::interpolate(&mut text, error);
+                let class = if matches!(error.as_ref(), Scalar::IoError(_)) {
+                    FailureClass::HostOperation
+                } else {
+                    FailureClass::Precondition
+                };
+                return Err(stop(class, &text));
+            }
             (Self::Propagate, Scalar::Result(Ok(value))) => value.as_ref().clone(),
             (Self::Propagate, Scalar::Result(Err(_))) => return Err(Exit::Return(src.clone())),
             _ => unreachable!("checked sum operation"),
         })
     }
+}
+
+/// What `must` ends with. The step adds the places.
+fn stop(class: FailureClass, why: &str) -> Exit {
+    ExecutionFailure::new(class, "must", format!("must: {why}")).into()
 }
 
 impl Kind {
@@ -360,4 +389,4 @@ impl Plan {
     }
 }
 
-super::stored::stored! { enum Sum { None, Some, Ok, Err, GetOr(slot), Discard, Propagate } }
+super::stored::stored! { enum Sum { None, Some, Ok, Err, GetOr(slot), Discard, Propagate, Must } }

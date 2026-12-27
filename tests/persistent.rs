@@ -61,7 +61,7 @@ fn independent_processes() {
     let edit = tmp.path().join("edit.tes");
     fs::write(
         &edit,
-        include_str!("../examples/day1.tes").replacen("take 3", "take 5", 1),
+        include_str!("../examples/day1.tes").replacen("take(3)", "take(5)", 1),
     )
     .unwrap();
     let (text, mixed) = check(edit.to_str().unwrap());

@@ -105,7 +105,7 @@ fn extents_are_compared_and_repeated() {
     agree(&[
         (
             "fixed",
-            "f(a: Matrix Int n 2) → Vec Int 2 ← a → sumAxis 0\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, String) ← (f(a), s)\n",
+            "f(a: Matrix Int n 2) → Vec Int 2 ← a → sumAxis(0)\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, String) ← (f(a), s)\n",
             &["[[[1,2],[3,4]],\"s\"]", "[[[1,2,3]],\"s\"]"],
         ),
         (
@@ -118,7 +118,7 @@ fn extents_are_compared_and_repeated() {
             // Nothing follows the inner call, so the comparison is the last
             // thing that the outer helper does.
             "last",
-            "g(a: Vec Int 2) → Vec Int 2 ← a\nf(a: Matrix Int n k) → Vec Int 2 ← g(a → sumAxis 0)\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, String) ← (f(a), s)\n",
+            "g(a: Vec Int 2) → Vec Int 2 ← a\nf(a: Matrix Int n k) → Vec Int 2 ← g(a → sumAxis(0))\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, String) ← (f(a), s)\n",
             &["[[[1,2]],\"s\"]", "[[[1,2,3]],\"s\"]"],
         ),
         (
@@ -143,7 +143,7 @@ fn extents_are_compared_and_repeated() {
             // The inner helper is part of the outer one, and its extents are
             // compared where it is called.
             "nested",
-            "g(a: Vec Int 2) → Vec Int 2 ← a * a\nf(a: Matrix Int n k) → (Vec Int 2, Vec Int 2) ← (g(a → sumAxis 0), g(a → sumAxis 1))\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, Vec Int _, String) ←\n  (x, y) ← f(a)\n  (x, y, s)\n",
+            "g(a: Vec Int 2) → Vec Int 2 ← a * a\nf(a: Matrix Int n k) → (Vec Int 2, Vec Int 2) ← (g(a → sumAxis(0)), g(a → sumAxis(1)))\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, Vec Int _, String) ←\n  (x, y) ← f(a)\n  (x, y, s)\n",
             &[
                 "[[[1,2],[3,4]],\"s\"]",
                 "[[[1,2]],\"s\"]",
@@ -169,7 +169,7 @@ fn an_array_beyond_the_element_limit_is_refused_before_it_is_allocated() {
         ),
         (
             "broadcast",
-            "f(a: Matrix Int n 1, b: Matrix Int 1 m) → Vec Int m ← a + b → sumAxis 0\nmain(a: Matrix Int _ _, b: Matrix Int _ _, s: String) → (Vec Int _, String) ← (f(a, b), s)\n",
+            "f(a: Matrix Int n 1, b: Matrix Int 1 m) → Vec Int m ← a + b → sumAxis(0)\nmain(a: Matrix Int _ _, b: Matrix Int _ _, s: String) → (Vec Int _, String) ← (f(a, b), s)\n",
             &[&above, &below],
         ),
     ]);
@@ -299,7 +299,7 @@ fn kernels_with_more_buffers_match_run() {
     agree(&[
         (
             "empty",
-            "f(a: Matrix F64 n k) → Matrix F64 n k ← a → layerNorm 1\nmain(a: Matrix F64 _ _, s: String) → (Matrix F64 _ _, String) ← (f(a), s)\n",
+            "f(a: Matrix F64 n k) → Matrix F64 n k ← a → layerNorm(1)\nmain(a: Matrix F64 _ _, s: String) → (Matrix F64 _ _, String) ← (f(a), s)\n",
             &["[[[1,2]],\"s\"]", "[[[],[]],\"s\"]"],
         ),
         (
@@ -584,7 +584,7 @@ fn any_allocation_of_a_helper_can_be_refused() {
     let library = packaged.preload("refuse", REFUSE);
     let mut program = packaged.program(
         "refused",
-        "use std.io (printOrFail as print)\nf(a: Matrix Int n k) → (Matrix Int k n, Vec Int n, Matrix Int n k) ←\n  b ← a * a\n  (b → transpose, b + a → sumAxis 1, a)\nmain(a: Matrix Int _ _, s: String) → (Int, Int, Int) ←\n  _ ← print(\"armed\")\n  (x, y, z) ← f(a)\n  (length(x), sum(y), length(z))\n",
+        "use std.io (printOrFail as print)\nf(a: Matrix Int n k) → (Matrix Int k n, Vec Int n, Matrix Int n k) ←\n  b ← a * a\n  (b → transpose, b + a → sumAxis(1), a)\nmain(a: Matrix Int _ _, s: String) → (Int, Int, Int) ←\n  _ ← print(\"armed\")\n  (x, y, z) ← f(a)\n  (length(x), sum(y), length(z))\n",
     );
     program.effects = true;
     for backend in packaged::backends() {

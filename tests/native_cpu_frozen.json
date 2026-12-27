@@ -648,7 +648,7 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 59,
+          "end": 60,
           "file": "<repo>/tests/fixtures/backends/axis-failure-index.tes",
           "line": 1,
           "start": 43
@@ -1834,10 +1834,10 @@
         "report": {
           "class": "resource_limit",
           "declaration": {
-            "end": 64,
+            "end": 65,
             "file": "examples/day1.tes",
             "line": 3,
-            "start": 57
+            "start": 58
           },
           "message": "examples/day1.tes: line 3: this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit (from %3)",
           "operation": "product"
@@ -1898,10 +1898,10 @@
         "report": {
           "class": "resource_limit",
           "declaration": {
-            "end": 34,
+            "end": 35,
             "file": "<repo>/tests/fixtures/native-deployment/numerical.tes",
             "line": 3,
-            "start": 31
+            "start": 32
           },
           "message": "<repo>/tests/fixtures/native-deployment/numerical.tes:line 3: this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit (from %1)",
           "operation": "sum"
@@ -5190,7 +5190,7 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 83,
+          "end": 84,
           "file": "<repo>/tests/fixtures/native-coverage/softmax-rows.tes",
           "line": 1,
           "start": 44
@@ -6581,10 +6581,10 @@
         "report": {
           "class": "resource_limit",
           "declaration": {
-            "end": 50,
+            "end": 51,
             "file": "examples/trends.tes",
             "line": 2,
-            "start": 43
+            "start": 44
           },
           "message": "examples/trends.tes: line 2: this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit (from %1)",
           "operation": "lagDiff"
@@ -6856,12 +6856,12 @@
         },
         "class": "bounds",
         "declaration": {
-          "end": 32,
+          "end": 6,
           "file": "<repo>/tests/fixtures/native-coverage/view-boundary.tes",
           "line": 2,
-          "start": 7
+          "start": 5
         },
-        "message": "<repo>/tests/fixtures/native-coverage/view-boundary.tes:line 6: y axis 0 expects 2: 2 conflicts with 1\n  declaration: <repo>/tests/fixtures/native-coverage/view-boundary.tes:2 bytes 7..32\n  call: <repo>/tests/fixtures/native-coverage/view-boundary.tes:6 bytes 14..20\n  related: <repo>/tests/fixtures/native-coverage/view-boundary.tes:6 bytes 18..19",
+        "message": "<repo>/tests/fixtures/native-coverage/view-boundary.tes:line 6: y axis 0 expects 2: 2 conflicts with 1\n  declaration: <repo>/tests/fixtures/native-coverage/view-boundary.tes:2 bytes 5..6\n  call: <repo>/tests/fixtures/native-coverage/view-boundary.tes:6 bytes 14..20\n  related: <repo>/tests/fixtures/native-coverage/view-boundary.tes:6 bytes 18..19",
         "operation": "array_call_shape",
         "related": [
           {
@@ -6873,7 +6873,7 @@
         ]
       },
       "status": 1,
-      "stderr": "<repo>/tests/fixtures/native-coverage/view-boundary.tes:line 6: y axis 0 expects 2: 2 conflicts with 1\n  declaration: <repo>/tests/fixtures/native-coverage/view-boundary.tes:2 bytes 7..32\n  call: <repo>/tests/fixtures/native-coverage/view-boundary.tes:6 bytes 14..20\n  related: <repo>/tests/fixtures/native-coverage/view-boundary.tes:6 bytes 18..19\n",
+      "stderr": "<repo>/tests/fixtures/native-coverage/view-boundary.tes:line 6: y axis 0 expects 2: 2 conflicts with 1\n  declaration: <repo>/tests/fixtures/native-coverage/view-boundary.tes:2 bytes 5..6\n  call: <repo>/tests/fixtures/native-coverage/view-boundary.tes:6 bytes 14..20\n  related: <repo>/tests/fixtures/native-coverage/view-boundary.tes:6 bytes 18..19\n",
       "stdout": ""
     },
     "view-shared-and-compacted": {
@@ -6903,10 +6903,10 @@
         },
         "class": "bounds",
         "declaration": {
-          "end": 61,
+          "end": 63,
           "file": "<repo>/tests/fixtures/native-coverage/view-boundary.tes",
           "line": 1,
-          "start": 40
+          "start": 39
         },
         "message": "<repo>/tests/fixtures/native-coverage/view-boundary.tes:line 1: slice range outside axis extent",
         "operation": "sliceAxis"

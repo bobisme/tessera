@@ -614,6 +614,11 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
+                if matches!(step.op, ScalarOp::Sum(super::Sum::Must)) {
+                    return Err(refuse(
+                        "a built program can not stop with an error that it computes yet (bn-1387b); write a match, or run it with `tessera run`",
+                    ));
+                }
                 if self.array_reads.contains(&index)
                     && !(with_values && matrices::lists_rows(self, step, index, &layouts))
                     && super::joined_operands(step, index, &self.slots)
@@ -633,7 +638,7 @@ impl Plan {
                     Shape::Leaf(sequence::BUFFER)
                 } else if let Some(parts) = &concat {
                     shape_of(parts.kind).map_err(refuse)?
-                } else if with_values && parts::counted(self, &layouts.readers, index + 1) {
+                } else if with_values && super::counted::counted(self, &layouts.readers, index + 1) {
                     Shape::Leaf(Type::I64)
                 } else if aggregates {
                     shape_of(&self.slots[index + 1]).map_err(refuse)?

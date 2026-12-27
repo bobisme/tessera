@@ -1,7 +1,7 @@
 use std.text (words)
 
 measure(rows: Matrix Int n 2) → (Vec Int n, Int) ←
-  totals ← rows → sumAxis 1
+  totals ← rows → sumAxis(1)
   (totals, totals → sum)
 
 main(text: String) → (Vec Int _, Int) ←

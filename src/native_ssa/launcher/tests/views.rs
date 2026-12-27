@@ -11,15 +11,15 @@ fn explanations_show_view_actions_and_fusion_barriers() {
         ),
         (
             "reshape",
-            "main(x: Matrix Int m n) → Matrix Int n m ← x → reshape [n,m]\n",
+            "main(x: Matrix Int m n) → Matrix Int n m ← x → reshape([n,m])\n",
             "reshape-view",
         ),
         (
             "slice",
-            "main(x) : Matrix Int m n → Matrix Int m 2 ← x → sliceAxis 1 1 3\n",
+            "main(x: Matrix Int m n) → Matrix Int m 2 ← x → sliceAxis(1, 1, 3)\n",
             "slice-view",
         ),
-        ("take", "main(xs) ← xs → take 2 → sum\n", "take-view"),
+        ("take", "main(xs) ← xs → take(2) → sum\n", "take-view"),
     ] {
         let entry = dir.path().join(format!("{name}.tes"));
         fs::write(&entry, source).unwrap();
@@ -49,7 +49,7 @@ fn take_metadata_is_strict_and_the_emitted_view_copies_nothing() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(xs) ← (xs → take 2) + (xs → take 2 → take 1 → sum)\n",
+        "main(xs) ← (xs → take(2)) + (xs → take(2) → take(1) → sum)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -175,73 +175,73 @@ fn emitted_reshape_and_slice_views_match_interpreter() {
     let launcher = distribution_launcher(dir.path());
     let cases: &[(&str, &str, &[i64], Option<usize>)] = &[
         (
-            "main(x: Matrix Int m n) → Matrix Int n m ← x → reshape [n,m]\n",
+            "main(x: Matrix Int m n) → Matrix Int n m ← x → reshape([n,m])\n",
             "m=2,n=3",
             &[1, 2, 3, 4, 5, 6],
             Some(0),
         ),
         (
-            "main(x: Matrix Int m n) → Matrix Int _ 1 ← x → reshape [m*n,1]\n",
+            "main(x: Matrix Int m n) → Matrix Int _ 1 ← x → reshape([m*n,1])\n",
             "m=2,n=3",
             &[1, 2, 3, 4, 5, 6],
             Some(0),
         ),
         (
-            "pack(x: Vec Int local) → Matrix Int local 1 ← x → reshape [local,1]\nmain(x: Matrix Int m 2) → Matrix Int _ 1 ← pack(x → flatten)\n",
+            "pack(x: Vec Int local) → Matrix Int local 1 ← x → reshape([local,1])\nmain(x: Matrix Int m 2) → Matrix Int _ 1 ← pack(x → flatten)\n",
             "m=2",
             &[1, 2, 3, 4],
             Some(0),
         ),
         (
-            "main(x: Vec Int n) → Matrix Int 2 _ ← x → reshape [2,_]\n",
+            "main(x: Vec Int n) → Matrix Int 2 _ ← x → reshape([2,_])\n",
             "",
             &[1, 2, 3],
             None,
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int 2 n ← x → sliceAxis 0 1 3\n",
+            "main(x: Matrix Int m n) → Matrix Int 2 n ← x → sliceAxis(0, 1, 3)\n",
             "m=4,n=2",
             &[1, 2, 3, 4, 5, 6, 7, 8],
             Some(0),
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int m 2 ← x → sliceAxis 1 1 3\n",
+            "main(x: Matrix Int m n) → Matrix Int m 2 ← x → sliceAxis(1, 1, 3)\n",
             "m=2,n=4",
             &[1, 2, 3, 4, 5, 6, 7, 8],
             Some(1),
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int 2 n ←\n  y ← x → sliceAxis 0 1 3\n  y + y\n",
+            "main(x: Matrix Int m n) → Matrix Int 2 n ←\n  y ← x → sliceAxis(0, 1, 3)\n  y + y\n",
             "m=4,n=2",
             &[1, 2, 3, 4, 5, 6, 7, 8],
             Some(1),
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int m 2 ←\n  y ← x → sliceAxis 1 1 3\n  y + y\n",
+            "main(x: Matrix Int m n) → Matrix Int m 2 ←\n  y ← x → sliceAxis(1, 1, 3)\n  y + y\n",
             "m=2,n=4",
             &[1, 2, 3, 4, 5, 6, 7, 8],
             Some(2),
         ),
         (
-            "main(x) : Matrix Int m n → Vec Int _ ← x → sliceAxis 0 1 3 → sliceAxis 1 1 3 → flatten\n",
+            "main(x: Matrix Int m n) → Vec Int _ ← x → sliceAxis(0, 1, 3) → sliceAxis(1, 1, 3) → flatten\n",
             "m=4,n=4",
             &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
             Some(1),
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int 2 n ← x → sliceAxis 0 1 3\n",
+            "main(x: Matrix Int m n) → Matrix Int 2 n ← x → sliceAxis(0, 1, 3)\n",
             "m=1,n=2",
             &[1, 2],
             None,
         ),
         (
-            "main(x) : Matrix I64 m n → Matrix I64 2 n ←\n  y ← x * x\n  y → sliceAxis 0 0 2\n",
+            "main(x: Matrix I64 m n) → Matrix I64 2 n ←\n  y ← x * x\n  y → sliceAxis(0, 0, 2)\n",
             "m=1,n=1",
             &[i64::MAX],
             None,
         ),
         (
-            "main(x: Matrix Int m n) → Matrix Int n _ ← x → reshape [n,_]\n",
+            "main(x: Matrix Int m n) → Matrix Int n _ ← x → reshape([n,_])\n",
             "m=2,n=0",
             &[],
             None,
@@ -312,7 +312,7 @@ fn fused_slice_reads_logical_values_without_reusing_shared_roots() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Matrix Int m n → Matrix Int m 2 ←\n  y ← x → sliceAxis 1 1 3\n  (y + y) * y\n",
+        "main(x: Matrix Int m n) → Matrix Int m 2 ←\n  y ← x → sliceAxis(1, 1, 3)\n  (y + y) * y\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -345,7 +345,7 @@ fn emitted_floating_slice_reshape_matches_reference() {
         let root = dir.path().join(ty);
         fs::create_dir(&root).unwrap();
         let entry = root.join("main.tes");
-        fs::write(&entry, format!("main(x) : Matrix {ty} m n → Matrix {ty} 2 _ ← x → sliceAxis 1 1 3 → reshape [2,_]\n")).unwrap();
+        fs::write(&entry, format!("main(x: Matrix {ty} m n) → Matrix {ty} 2 _ ← x → sliceAxis(1, 1, 3) → reshape([2,_])\n")).unwrap();
         let linked = Project::load(&entry).unwrap().link().unwrap();
         let reference = linked.composite_program().unwrap();
         let expected = if ty == "F32" {
@@ -516,7 +516,7 @@ fn decoder_rejects_a_kernel_that_reads_an_unretained_slot() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x: Matrix F64 m n) → (Matrix F64 m n, F64) ←\n  y ← x + 1\n  s ← sum(y * y)\n  (y → softmax 1, s)\n",
+        "main(x: Matrix F64 m n) → (Matrix F64 m n, F64) ←\n  y ← x + 1\n  s ← sum(y * y)\n  (y → softmax(1), s)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();

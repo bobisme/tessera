@@ -34,7 +34,7 @@ fn learned_filtered_templates_specialize_and_compose() {
 fn positive_pool_contract_drives_search() {
     let fixture_spec = contract!("../examples/specs/positive-three.tes");
     let s = synthesize(fixture_spec).unwrap();
-    assert!(s.source.ends_with("positive → sort → take 3 → reverse"));
+    assert!(s.source.ends_with("positive → sort → take(3) → reverse"));
     assert_eq!(
         s.graph.run(vec![-9, 0, 5, 3, 7, 3, 8], false).unwrap(),
         "⟨result: [5, 3, 3]⟩"
@@ -58,8 +58,8 @@ fn positive_pool_contract_drives_search() {
         s.source.replace("smallest-of", "largest-of"),
         s.source.replace("nonincreasing", "nondecreasing"),
         s.source.replace("positive → ", ""),
-        s.source.replace("take 3", "take 2"),
-        s.source.replace("take 3", "take 3 → take 3"),
+        s.source.replace("take(3)", "take(2)"),
+        s.source.replace("take(3)", "take(3) → take(3)"),
     ] {
         assert!(parse(&edit).unwrap().contract_sites().is_empty(), "{edit}");
     }

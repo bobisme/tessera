@@ -97,7 +97,7 @@ impl Template {
         text.push_str(&format!("\n\n{name}({args}) ← xs"));
         for op in &self.ops {
             let stage = if matches!(op, Op::Take(_)) {
-                format!("take {n}")
+                format!("take({n})")
             } else {
                 spelling(op)
             };
@@ -110,7 +110,8 @@ impl Template {
     // for decoding; every actual specialization is checked independently.
     pub(super) fn read(source: &str) -> Result<Self, String> {
         let bad = "expected a single-quota helper template";
-        let src = source.trim();
+        // Templates that were saved before stages had brackets say `take k`.
+        let src = source.trim().replace("take k", "take(k)");
         let name = src
             .lines()
             .last()
@@ -126,7 +127,7 @@ impl Template {
             .replace("positive-count ≥ k", "positive-count ≥ 2")
             .replace("distinct-count ≥ k", "distinct-count ≥ 2")
             .replace("length = k", "length = 2")
-            .replace("take k", "take 2");
+            .replace("take(k)", "take(2)");
         let g = super::parse(&probe)?;
         let (t, _) = Self::abstract_graph(&g).ok_or(bad)?;
         if t.render(name, None) != src {

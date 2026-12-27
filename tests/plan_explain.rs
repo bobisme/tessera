@@ -44,7 +44,7 @@ fn cli_reports_the_same_choices_and_tie_witness() {
         ("keysByCount(asc) → reverse", 105),
     ] {
         let g = parse(&format!(
-            "f(x) ← x → frequencies → {pipeline} → take 3 → product"
+            "f(x) ← x → frequencies → {pipeline} → take(3) → product"
         ))
         .unwrap();
         for inspect in [false, true] {
@@ -57,7 +57,7 @@ fn cli_reports_the_same_choices_and_tie_witness() {
 #[test]
 fn explains_cutoff_sharing_and_checked_failure_without_changing_the_domain() {
     for (source, reason) in [
-        ("f(x) ← x → sort → take 17", "cutoff 16"),
+        ("f(x) ← x → sort → take(17)", "cutoff 16"),
         ("f(x) ← r ← x → sort ⟨all:r ∥ top:r → take 2⟩", "2 uses"),
     ] {
         let graph = parse(source).unwrap();

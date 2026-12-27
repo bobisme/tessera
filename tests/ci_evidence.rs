@@ -40,7 +40,7 @@ fn bounded_runtime_pass_leaves_required_proof_missing() {
     put(
         root,
         "main.tes",
-        r#"main(xs) ← xs → sort → take 3
+        r#"main(xs) ← xs → sort → take(3)
 
 test "example"
   assert main([3,4,2,1]) = [1,2,3]
@@ -170,7 +170,7 @@ fn a_transitive_edit_invalidates_a_confirmed_proof_even_when_claims_stay_the_sam
     put(
         root,
         "main.tes",
-        "use helper (values)\nmain(xs) ← values(xs) → sort → take 3\n\
+        "use helper (values)\nmain(xs) ← values(xs) → sort → take(3)\n\
          test \"same sorted prefix\"\n  assert main([4,3,1,2]) = [1,2,3]\n",
     );
     put(
@@ -225,9 +225,9 @@ fn independent_applications_reuse_the_same_theorem_selectively() {
     put(
         root,
         "left.tes",
-        "use leaf (values)\npub first(xs) ← values(xs) → sort → take 3\n",
+        "use leaf (values)\npub first(xs) ← values(xs) → sort → take(3)\n",
     );
-    put(root, "right.tes", "pub second(xs) ← xs → sort → take 3\n");
+    put(root, "right.tes", "pub second(xs) ← xs → sort → take(3)\n");
     put(
         root,
         "leaf.tes",
@@ -301,7 +301,7 @@ fn independent_applications_reuse_the_same_theorem_selectively() {
     put(
         root,
         "left.tes",
-        "use other (values)\npub first(xs) ← values(xs) → sort → take 3\n",
+        "use other (values)\npub first(xs) ← values(xs) → sort → take(3)\n",
     );
     let rebound = ci(root, &require, 1);
     assert_eq!(rebound["proof"]["status"], "stale");
@@ -316,7 +316,7 @@ fn rejecting_altered_assumptions_and_admission_policy() {
     let source = r#"main(xs)
   spec
     requires xs length ≥ 3
-  ← xs → sort → take 3
+  ← xs → sort → take(3)
 
 test "independent"
   assert 1 = 1
@@ -384,7 +384,7 @@ fn replacing_the_checker_with_the_same_reported_version_is_stale() {
     put(
         root,
         "main.tes",
-        "main(xs) ← xs → sort → take 3\n\
+        "main(xs) ← xs → sort → take(3)\n\
         test \"independent\"\n  assert 1 = 1\n",
     );
     let initial = ci(root, &["main.tes", "--prove"], 0);
@@ -430,7 +430,7 @@ test "independent"
     ensures result length = 17
     ensures result smallest-of xs
     ensures result nondecreasing
-  ← xs → sort → take 17
+  ← xs → sort → take(17)
 "#;
     put(root, "helper.tes", helper);
     let initial = ci(root, &["main.tes", "--prove"], 0);

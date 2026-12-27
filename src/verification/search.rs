@@ -162,8 +162,8 @@ mod tests {
     fn reparse_combined_rewrites_and_renumber_binary_edges() {
         let g = parse(
             "f(x) ←
-  a ← x → sort → take 2
-  b ← x → sort → take 4
+  a ← x → sort → take(2)
+  b ← x → sort → take(4)
   c ← x → sum
   d ← x → sum
   ⟨α: a β: b diff: c - d⟩",
@@ -188,7 +188,7 @@ mod tests {
     fn never_project_a_rank_read_by_another_operation() {
         for field in ["r", "x + r"] {
             let g = parse(&format!(
-                "f(x) ←\n  r ← x → sort\n  ⟨a: r → take 2 b: r → take 4 c: {field}⟩"
+                "f(x) ←\n  r ← x → sort\n  ⟨a: r → take(2) b: r → take(4) c: {field}⟩"
             ))
             .unwrap();
             assert!(g.proposals(32).unwrap().is_empty());
@@ -201,7 +201,7 @@ mod tests {
             "f(x) ←
   a ← x → sort
   b ← x → positive → sort
-  ⟨a1: a → take 1 a2: a → take 2 b1: b → take 2 b2: b → take 3⟩",
+  ⟨a1: a → take(1) a2: a → take(2) b1: b → take(2) b2: b → take(3)⟩",
         )
         .unwrap();
         assert!(g.proposals(0).unwrap().is_empty());

@@ -116,13 +116,13 @@ fn review_preserves_ordered_results_and_rejects_ambiguous_expansions() {
         source.replace("desc", "asc")
     );
 
-    let source = "prefix(xs) ← xs → take 3\nmain(xs) ← ⟨a: prefix(xs) ∥ b: prefix(reverse(xs))⟩\n";
+    let source = "prefix(xs) ← xs → take(3)\nmain(xs) ← ⟨a: prefix(xs) ∥ b: prefix(reverse(xs))⟩\n";
     let base = c.call("tessera/open", json!({"text":source}));
     let view = c.call("tessera/view", json!({"revision":base["revision"]}));
     let reply = c.rpc(
         "tessera/prepareViewEdit",
         json!({"revision":base["revision"],"snapshot":view["snapshot"],
-        "operation":operation(source,&view,"take 3"),"value":4}),
+        "operation":operation(source,&view,"take(3)"),"value":4}),
     );
     assert!(
         reply["error"]["message"]

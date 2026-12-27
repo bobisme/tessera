@@ -163,7 +163,7 @@ fn diamond(verify: bool) {
     let app = base.join("app");
     let leaf = base.join("leaf");
     let tag = format!("{{git='file://{}',tag='current'}}", leaf.display());
-    package(&leaf, "leaf", "", "pub prefix(xs) ← xs → sort → take 2");
+    package(&leaf, "leaf", "", "pub prefix(xs) ← xs → sort → take(2)");
     git(&leaf, &["init", "-b", "main"]);
     let old = commit(&leaf);
     git(&leaf, &["tag", "current"]);
@@ -231,7 +231,7 @@ fn diamond(verify: bool) {
     assert_eq!(original.matches("[1, 2]").count(), 3);
     fs::write(
         leaf.join("src/lib.tes"),
-        "pub prefix(xs) ← xs → sort → take 3",
+        "pub prefix(xs) ← xs → sort → take(3)",
     )
     .unwrap();
     let new = commit(&leaf);

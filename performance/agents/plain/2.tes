@@ -1,1 +1,1 @@
-f(xs) ← xs → frequencies → keysByCount(asc) → take 5
+f(xs) ← xs → frequencies → keysByCount(asc) → take(5)

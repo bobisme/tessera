@@ -529,6 +529,9 @@ main(name: String, own: Bool) → Result Unit IOError ←
     ] {
         let mut program = packaged.program(name, body);
         program.source = write(name, &manifest, "main.tes", body);
+        let allowed = program.source.ancestors().nth(2).unwrap();
+        let allowed = allowed.join("tessera.permissions.toml");
+        fs::write(allowed, "[store]\nuses = [\"fs.write\"]\n").unwrap();
         program.effects = true;
         let program = Engines::build(&packaged, &program);
         for file in ["both", "store", "app"] {

@@ -13,6 +13,7 @@ use crate::observe::{
     coverage::{BranchKind, ScalarEvent, StepShape},
 };
 use crate::products::{self, Layout};
+use crate::type_syntax::{self, Shape, Type};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
 pub(crate) use runtime::{Nominal, NominalInfo};
 use std::borrow::Cow;
@@ -33,6 +34,7 @@ pub(crate) mod contract_check;
 pub(crate) use bytes::ByteOp;
 mod collections;
 mod context;
+mod counted;
 mod crypto;
 mod data_plan;
 mod durable;
@@ -192,7 +194,7 @@ impl std::ops::Deref for TypeNames {
 impl TypeNames {
     /// Parse a type, asking `parameter` for each `Type` symbol in it.
     fn parse(&self, text: &str, parameter: &impl Fn(&str) -> Option<Kind>) -> Option<Kind> {
-        let parse = || Kind::parse_in(text, 0, &self.names, parameter);
+        let parse = || Kind::parse_in(text, &self.names, parameter);
         // The same text can stand for another type at the next call.
         if text.contains("Type") {
             return parse();
@@ -207,25 +209,10 @@ impl TypeNames {
     }
 }
 
-/// `S` and `R` in `Transition S R`, or None for `Transition Seq Int`.
-fn transition_parts(ty: &str) -> Option<(&str, &str)> {
-    let first = products::split_where(ty, char::is_whitespace).next()?;
-    let stop = ty[first.len()..].trim_start();
-    (!takes_argument(first) && !stop.is_empty()).then_some((first, stop))
-}
-
-fn takes_argument(ty: &str) -> bool {
-    matches!(
-        ty,
-        "Seq" | "Set" | "Option" | "Secret" | "Type" | "Task" | "Sender" | "Receiver"
-            | "Map" | "Result" | "Stream" | "Vec" | "Matrix" | "Array" | "Transition"
-    )
-}
-
 /// Whether a type can start with this word in every program. `Counts` is the
 /// type of `frequencies` in the vector graph.
 pub(crate) fn type_word(name: &str) -> bool {
-    takes_argument(name) || name == "Counts" || Kind::parse(name).is_some()
+    type_syntax::takes_argument(name) || name == "Counts" || Kind::parse(name).is_some()
 }
 
 impl Kind {
@@ -301,7 +288,7 @@ impl Kind {
     }
 
     pub(super) fn parse(text: &str) -> Option<Self> {
-        Self::parse_in(text, 0, &BTreeMap::new(), &|_| None)
+        Self::parse_in(text, &BTreeMap::new(), &|_| None)
     }
 
     fn parse_at(text: &str, names: &TypeNames) -> Option<Self> {
@@ -310,6 +297,14 @@ impl Kind {
 
     fn parse_in(
         text: &str,
+        names: &BTreeMap<String, Nominal>,
+        parameter: &impl Fn(&str) -> Option<Self>,
+    ) -> Option<Self> {
+        Self::of(&type_syntax::read(text), 0, names, parameter)
+    }
+
+    fn of(
+        ty: &Type<'_>,
         depth: usize,
         names: &BTreeMap<String, Nominal>,
         parameter: &impl Fn(&str) -> Option<Self>,
@@ -317,23 +312,67 @@ impl Kind {
         if depth >= 96 {
             return None;
         }
-        let text = text.trim();
-        let parse = |ty: &str| Self::parse_in(ty, depth + 1, names, parameter);
-        if text.starts_with(['(', '⟨']) {
-            return Self::from_layout(&products::parse_type_with_unit(text, true).ok()?, |ty| {
-                parse(ty)
+        // Brackets count, also those that only group.
+        if ty.written.starts_with(['(', '⟨']) {
+            return Self::from_layout(&ty.layout(true).ok()?, |ty| {
+                Self::of_leaf(ty, depth + 1, names, parameter)
             });
         }
-        if let Some((head, args)) = symbolic::application(text, names) {
-            return Some(Self::Applied(
-                head.clone(),
-                args.map(parse).collect::<Option<_>>()?,
-            ));
+        Self::of_leaf(ty, depth, names, parameter)
+    }
+
+    /// The kind of a type that is no tuple or record.
+    fn of_leaf(
+        ty: &Type<'_>,
+        depth: usize,
+        names: &BTreeMap<String, Nominal>,
+        parameter: &impl Fn(&str) -> Option<Self>,
+    ) -> Option<Self> {
+        if depth >= 96 {
+            return None;
         }
-        if let Some(("Type", symbol)) = text.split_once(char::is_whitespace) {
-            return parameter(symbol.trim());
-        }
-        Some(match text {
+        let of = |ty: &Type<'_>| Self::of(ty, depth + 1, names, parameter);
+        Some(match &ty.shape {
+            Shape::Name => return Self::named(ty.text, names),
+            &Shape::Bounded(lo, hi) => Self::Int(Some((lo, hi))),
+            Shape::Parameter(symbol) => return parameter(symbol),
+            Shape::Instance(head, arguments) => {
+                let head = names.get(*head)?;
+                if head.arity == 0 || head.arity != arguments.len() {
+                    return None;
+                }
+                let arguments = arguments.iter().map(of).collect::<Option<_>>()?;
+                Self::Applied(head.clone(), arguments)
+            }
+            Shape::Applied(head, arguments) => match (*head, &arguments[..]) {
+                ("Seq", [item]) => Self::seq(of(item)?),
+                ("Set", [item]) => Self::Set(of(item)?.into()),
+                ("Option", [item]) => Self::Option(of(item)?.into()),
+                ("Secret", [inner]) => Self::Secret(of(inner)?.into()),
+                ("Transition", [state]) => Self::transition(of(state)?),
+                ("Transition", [state, stop]) => {
+                    Self::Transition(of(state)?.into(), of(stop)?.into())
+                }
+                ("Map", [key, value]) => Self::Map(of(key)?.into(), of(value)?.into()),
+                ("Result", [value, error]) => Self::Result(of(value)?.into(), of(error)?.into()),
+                ("Stream", [item, error]) => Self::Stream(of(item)?.into(), of(error)?.into()),
+                _ => return None,
+            },
+            Shape::Either(members) => {
+                let members = members.iter().map(of).collect::<Option<Vec<_>>>()?;
+                return error_sets::of(&members);
+            }
+            Shape::Array(array) => return Self::of_array(array, of),
+            Shape::Function(..)
+            | Shape::Record(_)
+            | Shape::Tuple(_)
+            | Shape::Broken(_)
+            | Shape::Unknown => return None,
+        })
+    }
+
+    fn named(name: &str, names: &BTreeMap<String, Nominal>) -> Option<Self> {
+        Some(match name {
             "Int" => Self::INT,
             "I64" => Self::I64,
             "U8" => Self::U8,
@@ -346,13 +385,6 @@ impl Kind {
             "String" => Self::String,
             "Bytes" => Self::Bytes,
             "RandomKey" => Self::RandomKey,
-            ty if ty
-                .split_once(char::is_whitespace)
-                .is_some_and(|(head, _)| head == "Secret") =>
-            {
-                let (_, inner) = ty.split_once(char::is_whitespace)?;
-                Self::Secret(parse(inner)?.into())
-            }
             "Duration" => Self::Duration,
             "Instant" => Self::Instant,
             "Timestamp" => Self::Timestamp,
@@ -365,25 +397,9 @@ impl Kind {
             "Ed25519SigningKey" => Self::SigningKey,
             "Utf8Error" => Self::Utf8Error,
             "IOError" => Self::IoError,
-            ty => {
-                return names
-                    .get(ty)
-                    .filter(|id| id.arity == 0)
-                    .cloned()
-                    .map(Self::Nominal)
-                    .or_else(|| {
-                        types::interval(ty)
-                            .map(|range| Self::Int(Some(range)))
-                            .or_else(|| Self::parse_collection(ty, parse))
-                            .or_else(|| {
-                                let state = ty.strip_prefix("Transition ")?;
-                                if let Some(state) = parse(state) {
-                                    return Some(Self::transition(state));
-                                }
-                                let (state, stop) = transition_parts(state)?;
-                                Some(Self::Transition(parse(state)?.into(), parse(stop)?.into()))
-                            })
-                    });
+            name => {
+                let id = names.get(name).filter(|id| id.arity == 0)?;
+                Self::Nominal(id.clone())
             }
         })
     }
@@ -847,7 +863,7 @@ fn rust_copy(place: String, borrow: bool, kind: &Kind) -> String {
 }
 
 pub(crate) fn validate_type(text: &str, names: &BTreeMap<String, Nominal>) -> Result<(), String> {
-    Kind::parse_in(text, 0, names, &|_| None)
+    Kind::parse_in(text, names, &|_| None)
         .ok_or_else(|| format!("unsupported or unknown scalar type '{text}'"))?
         .check_table_keys()
 }
@@ -857,7 +873,7 @@ pub(crate) fn validate_payload(
     names: &BTreeMap<String, Nominal>,
     parameters: &[String],
 ) -> Result<(), String> {
-    Kind::parse_in(text, 0, names, &|name| {
+    Kind::parse_in(text, names, &|name| {
         parameters.iter().any(|p| p == name).then_some(Kind::Bottom)
     })
     .ok_or_else(|| format!("unsupported or unknown scalar type '{text}'"))?
@@ -1971,7 +1987,11 @@ impl Step {
         } else {
             self.op.failure_class()
         };
-        let mut failure = ExecutionFailure::new(class, self.op.name(), message);
+        self.located(ExecutionFailure::new(class, self.op.name(), message))
+    }
+
+    /// The failure with the places of this step.
+    fn located(&self, mut failure: ExecutionFailure) -> Exit {
         failure.declaration = self.origin.clone().map(Box::new);
         failure.call = self.call.clone().map(Box::new);
         failure.into()
@@ -2063,6 +2083,9 @@ struct ScalarRust<'a, 'b> {
     sites: &'a super::native::Sites<'b>,
     readers: native_ssa::readers::Readers,
     structured: bool,
+    /// Whether a journal saves slots by their type, so that a list which is only
+    /// counted is still made.
+    saved: bool,
     #[cfg(test)]
     task_kernels: Option<&'a TaskKernels>,
 }
@@ -3778,6 +3801,13 @@ impl Plan {
                         {
                             text.push_str(" [in place unless the old table is still held]");
                         }
+                        if optimize
+                            && self.data.enabled
+                            && !matches!(op, TextOp::Length)
+                            && self.data.counted.contains(&(i - 1))
+                        {
+                            text.push_str(" [only counted; makes no list]");
+                        }
                         if optimize && self.data.enabled && self.data.selected.contains(&(i - 1)) {
                             text.push_str(" [marker filter; no mask buffer]");
                         }
@@ -4142,6 +4172,17 @@ impl Plan {
                 return self.evaluate_repeat::<RECORD>(i, repeat, run, record);
             }
             ScalarOp::Constant(x, _) => Ok(x.clone()),
+            // A type in between hands the number on like any value.
+            ScalarOp::Text(
+                TextOp::Length
+                | TextOp::Table(tables::TableOp::MapEntries | tables::TableOp::SetItems),
+                _,
+            )
+            | ScalarOp::Map { .. }
+                if self.data.counted.contains(&i) && self.data_optimizations(run) =>
+            {
+                Ok(counted::value(&values[step.src]))
+            }
             #[cfg(debug_assertions)]
             ScalarOp::Ascribe(..) | ScalarOp::ToSeq
                 if let Err(failure) = self.compare_lengths(i, values, &run.inputs) =>
@@ -4510,7 +4551,14 @@ impl Plan {
                 return self.eval_file_scope::<RECORD>(step, *scope, body, run, record);
             }
             ScalarOp::ReadUpTo { scope } => return resources::eval_read(step, *scope, run),
-            ScalarOp::Sum(op) => return op.eval(&values[step.src], values),
+            ScalarOp::Sum(op) => {
+                return op
+                    .eval(&values[step.src], values)
+                    .map_err(|exit| match exit {
+                        Exit::Failure(failure) => step.located(failure),
+                        exit => exit,
+                    });
+            }
             ScalarOp::Stream(_) => return self.eval_stream::<RECORD>(i, run, record),
             ScalarOp::Boundary(block) => return self.eval_boundary::<RECORD>(block, run, record),
             ScalarOp::Near {
@@ -5783,6 +5831,12 @@ impl Plan {
                 continue;
             }
             match &step.op {
+                _ if self.data.counted.contains(&i) && !sites.saved => {
+                    let table = matches!(self.slots[src], Kind::Map(..) | Kind::Set(_));
+                    let count = if table { "length" } else { "clone" };
+                    let borrow = if borrowed && !kind.is_copy() { "&" } else { "" };
+                    write!(code, "{borrow}v{src}.{count}()").unwrap();
+                }
                 ScalarOp::Argument(index) if borrowed => write!(code, "&arg{index}").unwrap(),
                 ScalarOp::Argument(index) => write!(code, "arg{index}.clone()").unwrap(),
                 ScalarOp::Constant(Scalar::F32(x), _) => write!(code, "Scalar::F32({x:?}f32)").unwrap(),
@@ -6417,6 +6471,7 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             sites,
             readers: native_ssa::readers::Readers::new(self),
             structured,
+            saved: durable.is_some(),
             #[cfg(test)]
             task_kernels,
         };

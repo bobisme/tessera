@@ -424,7 +424,7 @@ fn imported_flow_and_residual_guards_work_in_interpreter_and_native_cpu() {
     std::fs::write(root.join("app.tes"),
         "use projection as p
 pub main(w: Matrix F32 3 2,x: Vec F32 q,y: Vec F32 2) → ⟨a: Matrix F32 2 2 ∥ b: Vec F32 _ ∥ c: Vec F32 _⟩ ←
-  packed ← x → reshape [2,_]
+  packed ← x → reshape([2,_])
   ⟨a: packed → p.project(w, _) ∥ b: p.identity(x) ∥ c: p.identity(y)⟩\n",
     ).unwrap();
     let good = "1 0 0 1 2 3 1 2 3 4 5 6 8 9";

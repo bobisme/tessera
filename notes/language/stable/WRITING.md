@@ -12,15 +12,15 @@ This page is enough for an ordinary program. Outside a `test`, `expression ⇒ v
 
 ```tessera
 ## One sighting per line: bird, place, count.
-type Sighting ← ⟨bird: String, place: String, count: Int⟩
+type Sighting ← ⟨bird: String, place: String, count: I64⟩
 ## The lines read so far.
 type Read ← ⟨good: Array Sighting, problems: Array String⟩
 
 limit ← 500
 places ← ["marsh", "lake", "forest"]
 
-parseCount(word: String) → Result Int String ←
-  match parseInt(word)
+parseCount(word: String) → Result I64 String ←
+  match parseI64(word)
     Ok(n) if 1 ≤ n ≤ limit → Ok(n)
     Ok(n) → Err(f"{n} is not in 1 to {limit}")
     Err(_) → Err(f"\"{word}\" is not a number")
@@ -33,7 +33,7 @@ parseLine(line: String) → Result Sighting String ←
       else Err(f"unknown place {place}")
     found → Err(f"expected 3 words, got {length(found)}")
 
-readLine(state: Read, (index, line): (Int, String)) → Read ←
+readLine(state: Read, (index, line): (I64, String)) → Read ←
   if isBlank(line) then state
   else
     match parseLine(line)
@@ -69,7 +69,7 @@ result can be any expressions; no brackets around the arguments, and a row ends 
 
 ```tessera
 test quotient
-  "rounds down": 7, 2 ⇒ 3
+  "whole part": 7, 2 ⇒ 3
 
 test "sorting and joining"
   words ← ["b", "a"]
@@ -79,7 +79,7 @@ test "it needs two items"
   expectFailure(Bounds, second, () ↦ second([4]))     # use std.test (expectFailure); also Arithmetic, Precondition, Assertion
 ```
 
-A property may draw several values: `for n: Int, d: Int[1..=9]`. In a test nothing can return an `Err`, so write `must(...)`, not `?`.
+A property may draw several values: `for n: I64, d: I64[1..=9]`. In a test nothing can return an `Err`, so write `must(...)`, not `?`.
 
 For the lines `owl forest 2`, `heron marsh 4`, `heron lake 11` and `owl desert 1` it returns
 
@@ -94,7 +94,8 @@ line 4: unknown place desert
 `tessera build p.tes -o report` makes a command of it. Start it like any other, `./report a.csv`: all words behind its name belong to it.
 In `tessera run p.tes -- a.csv` those behind `--` do.
 
-**A program can do what the `uses` of its `main` says, and nothing else.** Nobody has to allow it at the start, and nobody can add to it. To hold
+**A program can do what the `uses` of its `main` says, and nothing else.** Nobody has to allow it at the start, and nobody can add to it.
+Only the text that `main` takes and returns, its error and `debug` need no word there. To hold
 it to certain files or servers, start it in a sandbox such as playpen.
 
 To check a program, run the examples you were given, add short cases with outputs worked out from the request, write three to
@@ -119,9 +120,11 @@ expected result has a say in it.
 The full name is `Type.name`: `trim(line)` and `String.trim(line)` are the same call. Write the full name when there is no
 first argument of that type yet, such as `Dict.from([("a", 1)])`, `Set.from([1, 2])` or `Array.repeat(3, 0)`, or to be clear.
 A function can be passed by its name, short or full: `map(lines, trim)`, `map(texts, Date.parse)`, `map(found, Some)`.
-`_` leaves a gap: `double ← map(_, x ↦ x × 2)` is a function that waits for its array.
+`_` leaves a gap: `double ← Array.map(_, x ↦ x × 2)` is a function that waits for its array.
 
-A function of your own file, or one that you import, comes first if it fits the arguments. A value called `count` or `lines` does
+A function of your own file, or one that you import, comes first: if it takes a first argument of this type, the built-in
+one is not looked at, and a mistake in the other arguments is an error. Your own types and cases come first too: a
+`type Date` of yours goes on working if there is a built-in one some day. A value called `count` or `lines` does
 not get in the way of the function `count(...)` or `lines(...)`.
 
 ## Definitions and expressions
@@ -130,27 +133,43 @@ not get in the way of the function `count(...)` or `lines(...)`.
   a `pub` function may not *(proposed)*.
   Bodies are indented: bindings `name ← value`, then the result. A binding can take a tuple or a record apart:
   `(whole, part) ← pair`. A name is bound once in its block; another arm next to it, a later `match` or another function may use it again.
-- A binding can state its type, which an empty value needs: `seen: Set Int ← Set.from([])`.
-  Local functions: `double ← x ↦ x × 2`, `free(j: Int) → Bool ← j > n`. A constant is a top-level `limit ← 100`;
+- A binding can state its type, which an empty value needs: `seen: Set I64 ← Set.from([])`.
+  Local functions: `double ← x ↦ x × 2`, `free(j: I64) → Bool ← j > n`. A constant is a top-level `limit ← 100`;
   it may be any expression.
 - `if a then b else c`, also `else if`. After `then`, `else` and the arrow of a `match` case, several lines may follow, indented:
   bindings, then the value.
-- Types: `Int` (whole numbers of any size), `Int[1..=9]` (a part of them), `F64`, `Bool`, `String`, `Rune` (one character, `'a'`), `Unit` (its value is `()`),
-  `Array a`, `Dict k v`, `Set k`, `Option a`, `Result a e`, tuples `(Int, String)`, functions `(Int, Int) → Bool`.
+- Types: `I64` (whole numbers of 64 bits), `I64[1..=9]` (a part of them), `BigInt` (whole numbers of any size), `F64`, `Bool`, `String`, `Rune` (one character, `'a'`), `Unit` (its value is `()`),
+  `Array a`, `Dict k v`, `Set k`, `Option a`, `Result a e`, tuples `(I64, String)`, functions `(I64, I64) → Bool`.
   `pair.0` is the first part of a tuple *(proposed)*.
-  Put brackets around a compound argument: `Array (Array Int)`, `Result (Option Int) String`.
+  Put brackets around a compound argument: `Array (Array I64)`, `Result (Option I64) String`.
+- A whole number written out is an `I64`, `count ← 42`, unless another number is wanted: `share: F64 ← 42`. There is no `Int`.
+  An `I64` that would need more than 64 bits, about 9 × 10¹⁸, stops the program; it never wraps around. Take `BigInt` for larger numbers.
+  `sum` and `product` stop only if their result does not fit, not because of a step in between; a `fold` stops at the step.
+  A `BigInt` calculates with an `I64`: `big × 2 + n`. But an `I64` does not become one by itself, so write `BigInt(a) × b`: `a × b` alone
+  would be worked out in 64 bits first. Back it goes with `toI64(big)`, an `Option` *(proposed)*.
+- An `I64[1..=9]` fits wherever an `I64` is wanted. The other way around, compare first: after `if 1 ≤ n ≤ 9 then` or in the case
+  `1..=9 →` of a `match n`, `n` is an `I64[1..=9]`. `n + 1` is an `I64` again.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
-  match for in is with and or not true false assert`. `use pub opaque replaced type test property group` are special only at the start of a
-  definition, and `where uses shrinks requires ensures` only in signatures and below a type.
+  match for in is with and or not true false assert` (`with` has no use yet). `use pub opaque type test property`, and in packages
+  `replaced deprecated group`, are special only at the start of a
+  definition, `where uses shrinks requires ensures` only in signatures and below a type, and `as` behind a case.
 - A binding may take its value from a `match` or an `if` that stands below it. Comments may stand between any two lines.
-- An array may state its length: `Array Int [3]`, or a name for it: `dot(a: Array Int [n], b: Array Int [n]) → Int` takes two
-  arrays of equal length. If the compiler can not know that they are equal, compare them first:
+- An array may state its length: `Array I64 [3]`, or a name for it: `dot(a: Array I64 [n], b: Array I64 [n]) → I64` takes two
+  arrays of equal length. If the compiler cannot know that they are equal, compare them first:
   `if length(a) = length(b) then dot(a, b) else ...`, or write `requires length(a) = length(b)` in your own signature.
   For grids and arithmetic with arrays see [Arrays of numbers](#arrays-of-numbers).
 - `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`. Logic is `and`, `or`, `not x`. `-x` is a negative.
   `1 ≤ n ≤ 9` works. Texts are ordered by the code of their characters: digits, capitals, small letters.
-- `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `quotient(7, 2) ⇒ 3`.
-  An `Int` and an `F64` do not mix, except for a number written out and a `length`: write `toF64(n) × x`.
+- What binds closest comes first: `x?`, `f(x)`, `xs[i]`; `-x`, `not`; `×` `÷` `//` `@`; `+` `-`; `..<` `..=`; `=` `<` `is` and the like; `and`; `or`; `→`.
+  So `wanted - got → abs` is `abs(wanted - got)`, and `not` needs brackets in front of a comparison: `not (a < b)`. `if`, `match` and a
+  lambda reach as far as they can: in `if full then xs else ys → sort` only `ys` is sorted.
+- Arguments are worked out from left to right, all of them: `getOr(found, fetch(url)?)` always fetches; use `match`. `and` and `or` stop early.
+- `if` always has an `else`: `if verbose then io.print("reading")? else ()`. A line whose value nobody uses is refused, such as
+  `io.print("reading")` without the `?`.
+- `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `7 // 2 ⇒ 3`; it rounds
+  down, `-7 // 2 ⇒ -4`, and goes with `modulo`. `quotient` cuts toward zero and goes with `remainder`. An `F64` holds about 16 digits,
+  so for exact results with larger numbers use `//`, not `÷`.
+  An `I64` and an `F64` do not mix, except for a number written out and a `length`: write `toF64(n) × x`.
 - `[1, ..xs, ..(if long then [2] else [])]` puts the items of other arrays in.
 - Inside brackets of any kind a line may end anywhere, and a function, `match` or `if` may take several lines:
 
@@ -164,12 +183,12 @@ priced(rows: Array Row) → Array Row ←
 ## Records and cases
 
 ```tessera
-type Size ← ⟨w: Int, h: Int⟩
-type Shape ← Circle(Int) | Oval(Int, Int) | Box(Size) | Group(Array Shape) | Empty
+type Size ← ⟨w: I64, h: I64⟩
+type Shape ← Circle(I64) | Oval(I64, I64) | Box(Size) | Group(Array Shape) | Empty
 
 grow(s: Size) → Size ← ⟨..s, h: s.h + 1⟩
 
-area(shape: Shape) → Int ← match shape
+area(shape: Shape) → I64 ← match shape
   Circle(r) → 3 × r²
   Oval(a, b) → 3 × a × b
   Box(⟨w, h⟩) if w = h → w²
@@ -182,59 +201,66 @@ area(Group([Circle(1), Box(⟨w: 2, h: 5⟩), Empty])) ⇒ 13
 ```
 
 - Fields are separated by commas, or each stands on its own line. `⟨w, h⟩` is short for `⟨w: w, h: h⟩`, also in patterns.
-- `⟨..s, h: 5⟩` is `s` with another `h`.
+- `⟨..s, h: 5⟩` is `s` with another `h`. The old record stands first; at the end it is refused.
+- A record pattern names every field, `above: _` if you do not need it.
 - A field may have a default, a fixed value. Two dots at the end take the defaults of all fields that are not given:
 
 ```tessera
-type Settings ← ⟨top: Int ← 10, above: F64 ← 0.0⟩
+type Settings ← ⟨top: I64 ← 10, above: F64 ← 0.0⟩
 
 slowest(runs, ⟨top: 2, ..⟩)      # above is 0.0
 slowest(runs, ⟨..⟩)              # all defaults
 ```
 
+  The dots know nothing of settings that you have already: `⟨..settings, top: 2⟩` keeps the others, `⟨top: 2, ..⟩` resets them.
+
   Without the dots every field has to be given, and with them those that have no default. Use defaults for settings, not for data: a
   missing price is a mistake and not `0.0`. Use the dots where you choose settings, not where you copy a record field by field: there
-  the compiler should tell you about a new field. In a package, a new field with a default breaks nobody who wrote the dots, but everybody
-  who gave all fields; so tell your users to write them.
-- A record type is a type of its own: two types with the same fields can not be mixed up. A record written out,
+  the compiler should tell you about a new field.
+- A record type is a type of its own: two types with the same fields cannot be mixed up. A record written out,
   such as `⟨w: 1, h: 2⟩`, fits any record type with these fields.
 - Types can take types and lengths: `type Pair a b ← ⟨left: a, right: b⟩`, `type Image a [h, w] ← ⟨name: String, pixels: Array a [h, w]⟩`,
-  used as `Pair String Int`, `Image F64 [480, 640]`.
+  used as `Pair String I64`, `Image F64 [480, 640]`.
 - `type Names ← Array String` is only a second name for that type. For a number that must not be mixed up with others:
-  `type Metres ← Metres(F64)`.
+  `type Meters ← Meters(F64)`.
 - A record type can state a rule for its values:
 
 ```tessera
-type Score ← ⟨points: Int, most: Int⟩
+type Score ← ⟨points: I64, most: I64⟩
   requires 0 ≤ points ≤ most
   requires most ≤ 1000
 ```
 
   Every `Score` keeps the rules, so a function that takes one need not check them. `⟨points: 6, most: 9⟩` is checked by the
-  compiler. For values it can not know, `Score.make(⟨points, most⟩)` gives a `Result Score BrokenRule`; `f"{why}"` of the error
+  compiler. For values it cannot know, `Score.make(⟨points, most⟩)` gives a `Result Score BrokenRule`; `f"{why}"` of the error
   is the rule that is broken, such as `0 ≤ points ≤ most`. A plain record with such values is refused, and so is `⟨..score, points⟩`.
-  Functions that stand below the type itself may write the plain record: the compiler proves the rule, or checks it when it runs.
+  Functions that stand below the type itself may write the plain record: the compiler proves the rule, or checks it when it runs
+  and stops the program. For input use `make` there too, `Ok(Score.make(⟨points, most⟩)?)`; `check` names the places that it cannot prove.
   A rule may call your own functions. It is checked for each new value, also in a built program, unless the compiler can prove it.
   A broken rule stops the program and shows the rule with its values. `check` names the rules that go through a whole list.
+- With `<` between them the cases have an order, the smallest first: `type Level ← Debug < Info < Warning`, `Low < High`. Then `level ≥ Info`,
+  `sort` and `max` work. With `|` they have none, and the two do not mix. If some cases rank equally, write a function that gives a
+  number, and `sortBy(things, place)`.
 - `match` must cover every case. Patterns: cases, literals, `1..=9` and `1..<9`, `0 | 2 | 4` (also inside another pattern, and between
   cases, `Circle(_) | Box(_)`, but without names),
   tuples, records, `[]`, `[a, b]`, `["max", a, ..rest]`, `[..before, last]`, a name or `_`. A guard is `if` before the arrow and
   covers all alternatives of its line.
 - A name in a pattern is always a new one. One that already has a value at this place is refused, be it a parameter, a binding
-  above, a name of the pattern around it or a constant of the file: `Some(limit)` would not compare
+  above, a name of the pattern around it or a constant, also an imported one: `Some(limit)` would not compare
   with `limit`. Write `Some(n) if n = limit`. Only the matched name itself may come again: `match user` with `Some(user)`.
-- `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `and` and `then`:
+- `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `and` and `then`,
+  and behind the arrow of a guard *(proposed)*:
 
 ```tessera
 if token is Name(text) and length(text) > 3 then text else "?"
 filter(shapes, s ↦ s is Circle(_))
-assert loaded is Err(NotFound)
+assert loaded is Err(fs.NotFound)
 ```
 
   `is not` is the opposite and binds no names. To compare with a value, write `x = limit`: a lone name behind `is` is refused, and so
   is one that already exists, as in `x is Some(limit)`; write `x is Some(n) and n = limit`. Instead of a chain of `if` and
   `else if` that asks the same value again, use `match`, which tells you about a case that you forgot.
-- Tuples, records and the case of a type with only one can be taken apart in parameters too: `value(Metres(m): Metres) → F64 ← m`.
+- Tuples, records and the case of a type with only one can be taken apart in parameters too: `value(Meters(m): Meters) → F64 ← m`.
 
 ## Option and Result
 
@@ -244,9 +270,9 @@ does the same with `Some` and `None`. It may stand anywhere in an expression; af
 ```tessera
 type Problem ← TooShort | BadNumber(String)
 
-number(word: String) → Result Int Problem ← mapErr(parseInt(word), _ ↦ BadNumber(word))
-numbers(all: Array String) → Result (Array Int) Problem ← tryMap(all, number)
-third(all: Array String) → Result Int Problem ←
+number(word: String) → Result I64 Problem ← mapErr(parseI64(word), _ ↦ BadNumber(word))
+numbers(all: Array String) → Result (Array I64) Problem ← tryMap(all, number)
+third(all: Array String) → Result I64 Problem ←
   word ← okOr(get(all, 2), TooShort)?
   number(word)
 
@@ -278,11 +304,11 @@ may get new cases later, so a `match` on them needs a line `_`; `check` asks for
 
 Write `_` for the errors and let the tool list them: `→ Result Config _` and then `tessera check --fix`.
 
-Towards the top of a program, `context(result, "reading a.csv")` turns any error into text with these words, a colon
+Toward the top of a program, `context(result, "reading a.csv")` turns any error into text with these words, a colon
 and a space in front: `reading a.csv: NotFound`. A text goes in as it is, so contexts add up: `a.csv: line 4: bad amount`.
 
 What can fail because of its input gives a `Result` or an `Option` under its plain name. `must(x)` takes the value out, or stops
-the program with the error: `must(fs.readText("schema.sql"))`. Mistakes in the program stop it too: division by zero, `xs[i]` or
+the program with the error: `must(fs.readText("schema.sql"))`. Mistakes in the program stop it too: division by zero (also of an `F64`), an `I64` or an `F64` that gets too large, the root of a negative number, `xs[i]` or
 `slice` out of range, a broken promise (see below). `get(xs, i)` gives an `Option`. A program that stops closes its files, runs
 its cleanup and ends with code 101, also if it is a server.
 
@@ -292,8 +318,8 @@ A `Dict` never stops for a missing key: `ages["Ada"]` is short for `Dict.get(age
 ## Loops
 
 ```tessera
-tally(pairs: Array (String, Int)) → Dict String Int ←
-  start: Dict String Int ← Dict.from([])
+tally(pairs: Array (String, I64)) → Dict String I64 ←
+  start: Dict String I64 ← Dict.from([])
   fold(pairs, start, (counts, (key, n)) ↦ insert(counts, key, getOr(get(counts, key), 0) + n))
 
 entries(tally([("a", 1), ("b", 2), ("a", 3)])) ⇒ [("a", 4), ("b", 2)]
@@ -321,7 +347,7 @@ greet(names: Array String) → Result Unit IOError
   does not get smaller:
 
 ```tessera
-gcd(a: Int, b: Int) → Int ←
+gcd(a: I64, b: I64) → I64 ←
   loopDecreasing((a, b), ((x, y)) ↦ abs(y), ((x, y)) ↦
     if y = 0 then Stop(x) else Continue((y, remainder(x, y))))
 ```
@@ -334,12 +360,12 @@ loopFuel(1, 50, n ↦ if n > 99 then Stop(n) else Continue(n × 3)) ⇒ Ok(243)
 
 - `iterate(start, n, step)` applies a step `n` times: `iterate(1, 3, x ↦ x × 2) ⇒ 8` *(proposed)*.
 - A function may call itself on a part of its argument (a field, an item, `rest`), or on a smaller number. `shrinks` says which
-  number, and it is proved or checked like that of a loop; it can be left out if one `Int` argument goes down in every call. A list that is
+  number, and it is proved or checked like that of a loop; it can be left out if one `I64` argument goes down in every call. A list that is
   split or filtered needs it: `shrinks length(xs)`. So do functions that call each other: each has its own `shrinks`, and its number has to be
   smaller than at its own call before:
 
 ```tessera
-power(base: Int, n: Int) → Int
+power(base: I64, n: I64) → I64
   shrinks n
   ← if n = 0 then 1 else base × power(base, n - 1)
 ```
@@ -353,13 +379,13 @@ use std.cli
 use std.fs
 use std.io
 
-type Problem ← BadLine(Int)
+type Problem ← BadLine(I64)
 
-readScores(path: String) → Result (Array Int) (IOError | Problem)
+readScores(path: String) → Result (Array I64) (IOError | Problem)
   uses fs.read
   ←
   input ← fs.readText(path)?                      # at most 8 MiB; fs.lines(path) for more
-  tryMap(enumerate(lines(input)), ((index, line)) ↦ mapErr(parseInt(line), _ ↦ BadLine(index + 1)))
+  tryMap(enumerate(lines(input)), ((index, line)) ↦ mapErr(parseI64(line), _ ↦ BadLine(index + 1)))
 
 main() → Result Unit (cli.Exit | IOError)
   uses args, fs.read, stdout
@@ -375,7 +401,7 @@ main() → Result Unit (cli.Exit | IOError)
 - `cli.args()` is an `Array String` without the name of the program. If one is not valid text, this call stops
   the program with a message. `cli.rawArgs()` gives them as they are, for tools that take any file name.
 - `env.get("HOME")` is an `Option String`: `None` if the variable is not set. It stops if the value is not valid text. `env.rawGet` gives a `Result` with the value as it is.
-- `env.secret("API_KEY")` is an `Option (Secret String)`. A `Secret` can not be printed, compared or turned into text; `check`
+- `env.secret("API_KEY")` is an `Option (Secret String)`. A `Secret` cannot be printed, compared or turned into text; `check`
   refuses it. Only what needs one takes it, such as a header of a request. Text made with one is a `Secret` too: `f"Bearer {key}"`.
   `Secret.of(text)` makes one. Use it for every key and password.
 - `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it
@@ -388,7 +414,7 @@ main() → Result Unit (cli.Exit | IOError)
   `io.print(line)?`. The error output needs no entry in `uses` when it only comes from an `Err` of `main`.
 - `←` may stand at the end of the last line of the signature, on a line of its own, or in front of a body that is one expression.
 - To undo something whatever happens, also on Ctrl-C: `task.bracket(old, body, release)` calls `body(old)`, and then always
-  `release(old, outcome)`, where `outcome` is `Ok(value)`, `Err(Failed)` or `Err(Cancelled)`.
+  `release(old, outcome)`, where `outcome` is `Ok(value)`, `Err(Failed)` or `Err(Canceled)`.
 
 ## Arrays of numbers
 
@@ -405,7 +431,7 @@ sum(flatten(grid)) ⇒ 21                          # everything
 grid @ transpose(grid) ⇒ [[14, 32], [32, 77]]    # the product of two matrices; also of a matrix and an array
 ```
 
-- **A grid is an array of rows.** `Array Int [2, 3]` is exactly `Array (Array Int [3]) [2]`, so every function sees rows: `length(grid)` is
+- **A grid is an array of rows.** `Array I64 [2, 3]` is exactly `Array (Array I64 [3]) [2]`, so every function sees rows: `length(grid)` is
   the number of rows, `grid[0]` the first one, `grid[0][2]` a number, and `map`, `filter` and `reverse` work on rows.
 - `+ - × ÷`, `²` and `-x` work item by item. Two arrays need the same lengths, known to the compiler. A single number goes with every item.
   **Nothing is repeated to make sizes fit:** to add a row to every row, write `map(grid, row ↦ row + extra)`.
@@ -416,7 +442,7 @@ grid @ transpose(grid) ⇒ [[14, 32], [32, 77]]    # the product of two matrices
   `take(xs, n)` with the same `n` are equally long if there are so many; `[1.0, ..row]` has one more. `filter` loses it.
 - A comparison tells it, in an `if`, a guard, an `okIf(...)?` or a `requires`: `length(a) = length(b)`, and for grids `size(a) = size(b)`, where
   `size(grid) ⇒ (2, 3)` gives rows and columns.
-- In a signature a length may be a number that is handed over, or a sum: `zeros(n: Int) → Array F64 [n]`,
+- In a signature a length may be a number that is handed over, or a sum: `zeros(n: I64) → Array F64 [n]`,
   `withOnes(table: Array F64 [m, n]) → Array F64 [m, n + 1]`.
 - `_` is a length that nobody knows, `[_, _]` a grid of unknown size whose rows are equally long. `toGrid(rows)` gives a
   `Result (Array a [_, _]) Uneven` for rows that were read; `Uneven(index)` is the first row that is not as long as the one before.
@@ -435,8 +461,11 @@ first ← io.lines() → filter(line ↦ not isBlank(line)) → take(10) → toA
 
 - `map`, `tryMap`, `filter`, `take` and `enumerate` give another stream and read nothing yet. `fold`, `tryFold`, `foldWhile`,
   `length`, `count`, `any`, `all`, `find` and `toArray` use it up and give a `Result`, because reading can fail.
-- A stream can be used once. If you stop early or something fails, the file is closed. `Stream.cancel(s)` closes one that you do not use.
+- A stream can be used once; the compiler refuses a second use. For two results go through it once with `fold`, or keep the items with
+  `toArray`. If you stop early or something fails, the file is closed. `Stream.cancel(s)` closes one that you do not use.
   `take(n)` reads nothing behind the n-th item, and the next `io.lines()` goes on there.
+- `for line in io.lines()?` goes through a stream, too. The `?` stands for reading, which can fail at each line.
+- What is printed is printed, also if a later line of the stream fails. If nothing may appear then, use `toArray?` first.
 - **The effects of a stream count where it is made:** a function that returns `fs.lines(path)` says `uses fs.read`. One that is handed a
   stream needs no word.
 - Errors add up: `fs.lines(path) → tryMap(parseSale)` is a `Stream Sale (IOError | Problem)`. `mapErr` and `context` work on a stream, so
@@ -454,7 +483,7 @@ report(sales) → io.printAll?                      # the screen
 must(report(Stream.from([sample])) → toArray)     # a test
 ```
 
-- `Stream.from(items)` makes one of an array; it can not fail and fits every `e`. `Stream.unfold` makes one of a step:
+- `Stream.from(items)` makes one of an array; it cannot fail and fits every `e`. `Stream.unfold` makes one of a step:
   `Stream.unfold(start, step)`, where the step gives `Ok(Some((item, next)))`, `Ok(None)` at the end, or an `Err`.
 - A connection on which both sides talk stays a value that you read from and write to, and `fs.readAt` reads in the middle of a file.
 
@@ -488,10 +517,10 @@ matches(word: String, file: String) → Result (Array String) process.Error
 - The program sees `PATH`, `HOME`, the language settings, and the variables that your program reads with `env.get`; never one that is read
   with `env.secret`. If it fails, the error names those that were held back.
 
-## What a package may do
+## Using a package
 
-A package has a `tessera.toml`, `src/lib.tes` with what it offers as `pub`, and `src/main.tes` if it is a program. To use one, name it and
-write `use weather`:
+A project has a `tessera.toml` and `src/main.tes`. To use a package, name it and write `use weather`. How to write one stands in
+[PACKAGES.md](PACKAGES.md).
 
 ```toml
 [package]
@@ -513,13 +542,7 @@ beside `tessera.toml`:
 uses = ["net"]
 ```
 
-- The names are those of `uses`, except that `process` names the programs: `process = ["git"]`. Such a program can do anything, so look
-  twice; `sh` or `env` allow everything.
-- `check`, `run`, `test` and `build` refuse a package that needs more, so it never finds out while it runs and has
-  no error to handle. A file that the system does not let it read is an `Err(fs.Denied)`, as for every
-  program.
-- Only the functions that you reach count, and a function that you pass in counts as yours. A package can not allow its own
-  packages more than it may do itself. The standard library needs no entry.
+- `check`, `run`, `test` and `build` refuse a package that needs more.
 - **The owner of the project decides about this file.** Do not add a permission to make `check` pass: look at what the package does
   with it, and ask. `check --fix` does not touch the file.
 
@@ -530,59 +553,39 @@ error: slugify 1.3.0 wants to use the network. The version before it did not.
   Whether to allow this is up to the owner of the project. Ask before you change tessera.permissions.toml.
 ```
 
-- With `net`, a package needs the permission to pick an address, not to use one that you hand it. So write a package that talks to
-  a server in this way, and it needs no entry:
-
-```tessera
-pub today(site: http.Site, city: String) → Result Weather (http.Error | JsonError)
-  uses net
-  ← Weather.fromJson(http.get(site, f"/today?city={url.encode(city)}")?)
-```
-
-  The program picks: `site ← http.site(address)?` and then `weather.today(site, "Oslo")`. A `Site` leads to this one server.
-
 ## Types with their own functions
 
 Functions, operators and the look in text stand below the type. `pub` makes a name available to other files.
 
 ```tessera
-pub opaque type Money ← Cents(Int)
+pub opaque type Money ← Cents(I64)
   Cents(a) + Cents(b)  ← Cents(a + b)
   Cents(a) < Cents(b)  ← a < b
-  Cents(a) × (k: Int)  ← Cents(a × k)
+  Cents(a) × (k: I64)  ← Cents(a × k)
   0                    ← Cents(0)
   f"{Cents(n)}"        ← f"{if n < 0 then "-" else ""}{quotient(abs(n), 100)}.{padStart(f"{remainder(abs(n), 100)}", 2, '0')}"
 
-  pub cents(Cents(n): Money) → Int ← n
+  pub cents(Cents(n): Money) → I64 ← n
 
-  pub ofCents(n: Int) → Money ← Cents(n)
+  pub ofCents(n: I64) → Money ← Cents(n)
 ```
 
 - `sum(prices) × 3`, `sort(prices)`, `max(prices)` and `f"{price}"` then work for `Money`. `sum` needs `+` and `0`.
-- `a < b` gives `>`, `≤`, `≥`, `sort`, `min`, `max` and `descending` as well. `=` compares all parts and can not be changed.
-  The other side of an operator may have another type, as in `× (k: Int)`; `3 × price` needs a line of its own.
+- `a < b` gives `>`, `≤`, `≥`, `sort`, `min`, `max` and `descending` as well. `=` compares all parts and cannot be changed; for a `Dict` and a `Set` the order does not count.
+  The other side of an operator may have another type, as in `× (k: I64)`; `3 × price` needs a line of its own.
 - For a record, name the two sides: `(a: Goods) + (b: Goods) ← ⟨pieces: a.pieces + b.pieces, cents: a.cents + b.cents⟩`.
 - Arrays work item by item: `prices × 2`.
 - `cents(price)` and `Money.cents(price)` are the same call. `Money.ofCents(250)` needs the full name.
 - Amounts, units and identifiers that must not be mixed up deserve such a type.
 - `pub type` offers a type with its fields and cases. `opaque` hides the inside from other files: the case `Cents` here, or the fields of `pub opaque type Token ← ⟨...⟩`. An opaque type says what its
-  parameters need: `pub opaque type Index k ← Parts(Dict k Int)` with `where Key k` below it.
-- `replaced` keeps an old function working and says how to do without it. `check` gives a note at each call, and `check --fix` puts the
-  body in its place, here `size(⟨width: 3, height: 4⟩)` for `area(3, 4)`. The body may only use what is public:
-
-```tessera
-## Takes a record now, so nobody mixes up width and height.
-pub replaced area(width: Int, height: Int) → Int ← size(⟨width, height⟩)
-```
-
-  If the new function does something else, it needs a name of its own.
+  parameters need: `pub opaque type Index k ← Parts(Dict k I64)` with `where Key k` below it.
 - Rules come first below a type, then operators, then functions. `make` of a type with rules is as public as the type.
 
 ## What a function promises
 
 ```tessera
 ## Uploads every item, and tries the failed ones again up to `tries` times.
-pub upload(items: Set a, url: String, tries: Int)
+pub upload(items: Set a, url: String, tries: I64)
   → Result (receipts: Dict a Receipt) (Unsent a)
   where toJson(a) → String
   uses net, time
@@ -602,7 +605,7 @@ average(scores: Array F64) → F64
   requires not isEmpty(scores)
   ← sum(scores) ÷ length(scores)
 
-position(items: Array a, wanted: a) → Option (index: Int)
+position(items: Array a, wanted: a) → Option (index: I64)
   where Eq a
   ensures items[index] = wanted
   ← findIndex(items, item ↦ item = wanted)
@@ -611,12 +614,12 @@ position(items: Array a, wanted: a) → Option (index: Int)
 - `requires` is what the caller owes, `ensures` what the function promises. One condition on each line. If one is broken, the
   program stops and says whose mistake it is. They are checked each time, also in a built program, unless the compiler can prove
   them; `check` names those that go through a whole list. It refuses a call that is certain to break one.
-- A result gets a name in the signature, like a parameter: `→ (answer: Int)`, `→ (before: Array a, after: Array a)`. The name is
+- A result gets a name in the signature, like a parameter: `→ (answer: I64)`, `→ (before: Array a, after: Array a)`. The name is
   only a label. An `ensures` holds whenever all that it names is there: the one of `position` says nothing about `None`.
 - `where`, `uses`, `shrinks`, `requires` and `ensures` stand between the signature and `←`, in any order; `tessera fmt` sorts them.
 - `assert CONDITION` is a line in the middle of a function, for what has to be true there. In a pipeline, `→ assert(isSorted)`
   hands the value on. Write an assertion where you would write a comment such as "there is exactly one line here".
-- Try them in this order: a type that can not be wrong (`Set` instead of "no duplicates", a rule on a record), then `requires` and
+- Try them in this order: a type that cannot be wrong (`Set` instead of "no duplicates", a rule on a record), then `requires` and
   `ensures`, then `assert`. Leave out what the signature says already: `shrinks n` means `n ≥ 0`, a `Dict k v` that `k` is a `Key`.
 
 ## Generic functions
@@ -635,25 +638,12 @@ totalArea(shapes: Array s) → F64
   ← sum(map(shapes, area))
 ```
 
-- Built-in groups: `Eq` (`=`: everything but functions), `Ord` (`<`), `Key` (key of a `Dict`, item of a `Set`: not `F64`, `F32`, functions or a `Dict`, nor
+- Built-in groups: `Eq` (`=`: everything but functions, streams and a `Secret`), `Ord` (`<`), `Key` (key of a `Dict`, item of a `Set`: not `F64`, `F32`, functions or a `Dict`, nor
   what contains them), `Num` (`+ - ×`, `0`, `1`, `=`; no order),
   `Whole` (a `Num` with `<`, `quotient`, `remainder`, `toF64`, also a `Key`), `Float` (a `Num` with `<`, `÷`, `sqrt`, `-x`, `toF64`). Several, also mixed:
-  `where Ord s, scale(s, Int) → s`. Tuples have an order if their parts do. `f"{x}"` works for every type.
+  `where Ord s, scale(s, I64) → s`. Tuples have an order if their parts do. `f"{x}"` works for every type but a `Secret`.
 - `where area(s) → F64` accepts every type that has such a function, also one from another file. Nothing has to be declared.
-- To use a type that lacks the function, hand one over: `totalArea(boxes) with area ← boxArea`. Not for `=` and `<`.
-- Several requirements can get a name. A property below it is tested for each type that is used as a `Shape`, with random
-  values for the names that nothing explains, here `x`:
-
-```tessera
-group Shape s ←
-  area(s) → F64
-  name(s) → String
-  property area(x) ≥ 0
-
-report(shapes: Array s) → String
-  where Shape s
-  ← join(map(shapes, x ↦ f"{name(x)} {area(x)}"), "\n")
-```
+- To use a type that lacks the function, turn it into one that has it: `totalArea(map(boxes, toShape))`.
 
 ## Library
 
@@ -662,7 +652,7 @@ What a type can do. `a`, `b`, `k`, `e` are any type. No imports needed. `isEmpty
 `Array a`:
 
 ```text
-length(xs) → Int                        get(xs, index) → Option a          # also first(xs), last(xs)
+length(xs) → I64                        get(xs, index) → Option a          # also first(xs), last(xs)
 map(xs, f: a → b) → Array b             filter(xs, keep: a → Bool) → Array a
 filterMap(xs, f: a → Option b) → Array b                                   # without the None
 fold(xs, start: b, step: (b, a) → b) → b                                   # also scan, foldWhile
@@ -674,30 +664,30 @@ sum(xs) → a                             product(xs) → a                    #
 min(xs) → Option a                      max(xs) → Option a                 # minBy(xs, key) and maxBy → Option a
 sort(xs) → Array a                      sortBy(xs, key: a → k) → Array a   # key may be a tuple; equal keys stay in order
                                         # descending(x) turns one key around: (descending(r.sum), r.name)
-sortWith(xs, compare: (a, a) → Int)     reverse(xs) → Array a
-contains(xs, item) → Bool               indexOf(xs, item) → Option Int     # the first one, as with find
-find(xs, wanted: a → Bool) → Option a   findIndex(xs, wanted) → Option Int
+sortWith(xs, compare: (a, a) → I64)     reverse(xs) → Array a
+contains(xs, item) → Bool               indexOf(xs, item) → Option I64     # the first one, as with find
+find(xs, wanted: a → Bool) → Option a   findIndex(xs, wanted) → Option I64
 any(xs, holds: a → Bool) → Bool         all(xs, holds) → Bool
-count(xs, holds) → Int                  distinct(xs) → Array a             # also distinctBy(xs, key)
+count(xs, holds) → I64                  distinct(xs) → Array a             # also distinctBy(xs, key)
 take(xs, n) → Array a                   drop(xs, n) → Array a              # what there is, if n is too large;
                                         # also takeLast, dropLast, takeWhile, dropWhile
 slice(xs, start, end) → Array a         set(xs, index, item) → Option (Array a)
 swap(xs, i, j) → Array a                # stops if there is no such place, like xs[i]
 flatten(parts: Array (Array a)) → Array a                                  # transpose, reshape, size and toGrid: see Arrays of numbers
-enumerate(xs) → Array (Int, a)          zip(xs, ys) → Array (a, b)         # zip stops at the shorter one
+enumerate(xs) → Array (I64, a)          zip(xs, ys) → Array (a, b)         # zip stops at the shorter one
 flatMap(xs, f: a → Array b) → Array b
 groupBy(xs, key: a → k) → Dict k (Array a)                                 # each group in the order of xs
-frequencies(xs) → Dict a Int            # how often each item occurs (proposed)
+frequencies(xs) → Dict a I64            # how often each item occurs (proposed)
 chunkBy(xs, key: a → k) → Array (k, Array a)                               # runs of equal keys
 chunks(xs, width) → Array (Array a)     windows(xs, width) → Array (Array a)
 join(pieces: Array String, separator: String) → String
-Array.repeat(n: Int, item: a) → Array a
+Array.repeat(n: I64, item: a) → Array a
 ```
 
 `String` and `Rune`:
 
 ```text
-length(text) → Int                      slice(text, start, end) → String   # slice("abcd", 1, 3) ⇒ "bc"
+length(text) → I64                      slice(text, start, end) → String   # slice("abcd", 1, 3) ⇒ "bc"
 lines(text) → Array String              words(text) → Array String         # lines("a\n\nb\n") ⇒ ["a", "", "b"], lines("") ⇒ []
 split(text, separator) → Array String   # split("a,,b", ",") ⇒ ["a", "", "b"], split("a", ",") ⇒ ["a"]
                                         # split("ab", "") ⇒ ["", "a", "b", ""], as in Rust
@@ -708,12 +698,12 @@ contains(text, part) → Bool             replace(text, old, new) → String   #
 stripPrefix(text, prefix) → Option String                                  # None without it; also stripSuffix
 removePrefix(text, prefix) → String     # unchanged without it; also removeSuffix
 lower(text) → String                    upper(text) → String
-parseInt(text) → Result Int NumberError                                    # parseInt("+07") ⇒ Ok(7)
+parseI64(text) → Result I64 NumberError                                    # parseI64("+07") ⇒ Ok(7)
 parseF64(text) → Result F64 NumberError
 padStart(text, width, fill: Rune) → String                                 # padStart("7", 3, '0') ⇒ "007"
 padEnd(text, width, fill: Rune) → String
 toRunes(text) → Array Rune              fromRunes(runes: Array Rune) → String
-isDigit(rune) → Bool  # 0 to 9 only     codePoint(rune) → Int              # also isLetter, isUpper, isLower, isSpace
+isDigit(rune) → Bool  # 0 to 9 only     codePoint(rune) → I64              # also isLetter, isUpper, isLower, isSpace
 ```
 
 `Dict k v` and `Set k`, both in the order of insertion; `insert` keeps the place of a key that is there:
@@ -724,7 +714,7 @@ get(dict, key) → Option v               contains(dict, key) → Bool         #
 insert(dict, key, value) → Dict k v     remove(dict, key) → Dict k v
 entries(dict) → Array (k, v)            keys(dict) → Array k               # also values(dict)
 mapValues(dict, f: v → w) → Dict k w    merge(left, right) → Dict k v      # right wins
-length(dict) → Int
+length(dict) → I64
 Set.from(items: Array k) → Set k        insert(set, item) → Set k          # also remove, contains, length
 items(set) → Array k                    union(a, b) → Set k                # also intersection, difference
 ```
@@ -739,10 +729,10 @@ mapErr(result, f: e → d) → Result a d   context(result, words: String) → R
 toOption(result) → Option a             andThen(x, f)                      # f gives an Option or a Result itself
 quotient(a, b) → a                      remainder(a, b) → a                # quotient(-7, 2) ⇒ -3, remainder(-7, 2) ⇒ -1
 modulo(a, b) → a                        abs(n)                             # modulo(-7, 2) ⇒ 1
-min(a, b)                               max(a, b)                          # everything with <; also compare(a, b) → Int: -1, 0 or 1
+min(a, b)                               max(a, b)                          # everything with <; also compare(a, b) → I64: -1, 0 or 1
 gcd(a, b) → a                           toF64(n) → F64
-floor(x: F64) → Int                     sqrt(x) → a                        # also ceiling, round, truncate
-formatFixed(x: F64, places: Int) → String                                  # formatFixed(2.0, 2) ⇒ "2.00"
+floor(x: F64) → I64                     sqrt(x) → a                        # also ceiling, round, truncate
+formatFixed(x: F64, places: I64) → String                                  # formatFixed(2.0, 2) ⇒ "2.00"
                                         # halves go to the even side, as in Python: round(2.5) ⇒ 2, formatFixed(124.25, 1) ⇒ "124.2"
 ```
 
@@ -754,7 +744,7 @@ fs.readText(path) → String              fs.writeText(path, text)           # t
 fs.append(path, text)                   fs.rename(old, new)
 fs.list(path) → Array String            # the names in a folder, sorted
 fs.createDir(path)                      # also the folders above; fine if it exists
-fs.info(path) → Option fs.Info          # Info ← ⟨size: Int, changed: Timestamp, kind: fs.Kind⟩; None if nothing is there
+fs.info(path) → Option fs.Info          # Info ← ⟨size: I64, changed: Timestamp, kind: fs.Kind⟩; None if nothing is there
                                         # Kind ← File | Folder | Link | Other; time.now() is a Timestamp too, with < and -
 fs.remove(path)                         # one file, link or empty folder
 fs.removeAll(path)                      # a folder with all that is in it; does not follow links
@@ -769,24 +759,26 @@ io.readText() → String                  io.lines() → Stream String IOError i
 
 JSON *(the names are proposed)*: `toJson(x)` gives the text of a value, `Config.fromJson(text)` a `Result Config JsonError`, and
 `(Array Sale).fromJson(text)` reads a list. Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
-Fields that the type does not have are ignored, a missing `Option` is `None`, a missing field
-with a default gets it; any other missing field and a broken rule are an `Err`. For files that a person writes, take
+A type with a single case around one value is written as that value: `Meters(3.5)` is `3.5`. A second case would change that.
+Fields that the type does not have are ignored. A missing field gets its default, or `None` if it has none and is an `Option`; any other missing field and a broken rule are an `Err`. For files that a person writes, take
 `Config.fromJsonStrict(text)`: there an unknown field is an `Err` too, also in the records inside, so that a mistyped
 name does not go unnoticed. The error names all of them with their places, such as `servers[2].allowdDown: unknown field`.
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
-The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera can not write stands in
-quotes, wherever it stands: `⟨"content-type": String, size: Int⟩`, `part."content-type"`. Nothing renames a field. One type is enough while the JSON and what the program works
+The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera cannot write stands in
+quotes, wherever it stands: `⟨"content-type": String, size: I64⟩`, `part."content-type"`. Nothing renames a field. A case can have a word of its own
+for JSON: `type State ← Open as "open" | OnHold as "on-hold"`; `f"{state}"` still gives `OnHold`. One type is enough while the JSON and what the program works
 with look the same. As soon as they differ, write two types and a function between them:
 
 ```tessera
-type PostJson ← ⟨id: Int, created_at: String⟩     # what the server sends
-type Post ← ⟨id: Int, created: Date⟩              # what the program works with
+type PostJson ← ⟨id: I64, created_at: String⟩     # what the server sends
+type Post ← ⟨id: I64, created: Date⟩              # what the program works with
 
 toPost(p: PostJson) → Result Post DateError ← Ok(⟨id: p.id, created: Date.parse(p.created_at)?⟩)
 ```
 
-The web *(proposed; today only servers on the same machine can be reached, without https)*: `http.get(site, path)` and
+The web *(proposed; today only servers on the same machine can be reached, without https)*: `site ← http.site(address)?`
+leads to one server. `http.get(site, path)` and
 `http.post(site, path, body: String)` give a `Result String http.Error`. A redirect on the same server is followed; every other code
 outside of 200 to 299 is `Err(http.Status(code, body))`. No answer is `http.NoAnswer` or `http.TimedOut`.
 `http.siteWith(address, headers: Dict String (Secret String))` when each request needs a key. `url.encode(text)` for what goes into a path.
@@ -799,15 +791,15 @@ More modules, to import: `std.cli`, `std.env`, `std.url`, `std.time` (`time.now(
 `std.stats` (`stats.mean(xs: Array a) → a where Float a`: for whole numbers `stats.mean(map(ns, toF64))`), `std.random`, `std.http`, and
 
 ```text
-use std.date (Date)     # type Date ← ⟨year: Int, month: Int, day: Int⟩, with the rule that the day exists
+use std.date (Date)     # type Date ← ⟨year: I64, month: I64, day: I64⟩, with the rule that the day exists
 Date.make(⟨year, month, day⟩) → Result Date BrokenRule      # as for every type with a rule
 Date.parse(text) → Result Date DateError        # only the form 2024-02-28, and only days that exist
-addDays(date, n) → Date                         toDays(date) → Int                   # subtract two for the days between
-weekday(date) → Int                             # 1 is Monday; f"{date}" gives 2024-02-28; < compares
+addDays(date, n) → Date                         toDays(date) → I64                   # subtract two for the days between
+weekday(date) → I64                             # 1 is Monday; f"{date}" gives 2024-02-28; < compares
 use std.regex
 regex.matches(text, pattern) → Bool             # regex.matches("a12", r"^[a-z][0-9]+$") ⇒ true
 regex.split(text, pattern) → Array String       # also regex.replace(text, pattern, new)
-regex.find(text, pattern) → Option Match        # Match ← ⟨text: String, start: Int, end: Int, groups: Array (Option String)⟩
+regex.find(text, pattern) → Option Match        # Match ← ⟨text: String, start: I64, end: I64, groups: Array (Option String)⟩
 # the usual syntax: [a-z] [^,] \d \s . * + ? {1,5} ( ) | ^ $; write patterns as r"...", where \ is an ordinary character
 ```
 
@@ -815,15 +807,15 @@ regex.find(text, pattern) → Option Match        # Match ← ⟨text: String, s
 
 ```tessera
 digits(s: String) → Bool ← s ≠ "" and all(toRunes(s), isDigit)
-metres(cm: Int) → String ← f"{quotient(cm, 100)}.{padStart(f"{remainder(cm, 100)}", 2, '0')}"
+meters(cm: I64) → String ← f"{quotient(cm, 100)}.{padStart(f"{remainder(cm, 100)}", 2, '0')}"
 
 digits("+7") ⇒ false
-metres(1205) ⇒ "12.05"
+meters(1205) ⇒ "12.05"
 f"{1 + 1} of {[1, 2]}, {{x}}" ⇒ "2 of [1, 2], {x}"
 ```
 
-`parseInt` accepts a sign and leading zeros; test with `digits` if your format does not. Keep decimals exact as an `Int` of
-hundredths, as in `metres` (for 0 or more), or in a type like `Money`. An f-string has no format after a colon. `check` warns if an `Option` or a `Result` stands in one: `f"{price}"`
+`parseI64` accepts a sign and leading zeros; test with `digits` if your format does not. Keep decimals exact as an `I64` of
+hundredths, as in `meters` (for 0 or more), or in a type like `Money`. An f-string has no format after a colon. `check` warns if an `Option` or a `Result` stands in one: `f"{price}"`
 would show `Ok(5)`, and a `?` is missing. To join text write `f"{a}{b}"`; `+` adds.
 
 A pattern reads a line of a fixed form, the other way around from an f-string. Every field has a type, and the whole line has to match:
@@ -836,7 +828,7 @@ readLine(line: String) → Result Reading PatternError ← parse(line, p"{name: 
 readLine("width = 9.4mm") ⇒ Ok(⟨name: "width", value: 9.4, unit: "mm"⟩)
 ```
 
-A `String` ends where the next fixed text begins, so it can not stand directly in front of another field.
+A `String` ends where the next fixed text begins, so it cannot stand directly in front of another field.
 
 ## What does not exist
 

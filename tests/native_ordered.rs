@@ -656,6 +656,8 @@ fn package_ceiling_denial(isolated: bool) {
         fs::write(package.join("tessera.toml"), manifest).unwrap();
         fs::write(package.join("src").join(path), body).unwrap();
     }
+    let allowed = "[worker]\nuses = ['fs.write']\n";
+    fs::write(app.join("tessera.permissions.toml"), allowed).unwrap();
     let deployment = tempfile::tempdir().unwrap();
     let binary = deployment.path().join("app");
     let report = build(&app, &binary, None);

@@ -5,4 +5,4 @@ pub smallest(xs)
     ensures length result = 3
     ensures nondecreasing result
     ensures positive result
-  ← xs → sort → take 3
+  ← xs → sort → take(3)

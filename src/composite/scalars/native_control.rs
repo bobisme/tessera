@@ -33,6 +33,18 @@ impl Plan {
                     ).unwrap();
                 }
                 Sum::Discard => code.push_str("Scalar::Unit"),
+                Sum::Must => {
+                    let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
+                    write!(code,
+                        "match &v{src} {{ Scalar::Option(Some(value)) | Scalar::Result(Ok(value)) => {}, other => return Err({{ \
+                         let mut text = String::from(\"must: \"); let mut class = FailureClass::Precondition; \
+                         if let Scalar::Result(Err(error)) = other {{ \
+                         if matches!(error.as_ref(), Scalar::IoError(_)) {{ class = FailureClass::HostOperation; }} \
+                         value_ops::interpolate(&mut text, error); }} else {{ text.push_str(\"there is no value\"); }} \
+                         {site}.fail(class, text) }}) }}",
+                        super::rust_copy("value.as_ref()".into(), borrowed, kind)
+                    ).unwrap();
+                }
                 Sum::Propagate => {
                     let label = boundary.expect("typed propagation has a result boundary");
                     write!(code,

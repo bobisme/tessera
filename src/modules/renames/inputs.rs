@@ -238,8 +238,8 @@ mod tests {
                 "mean(xs) ← sum(xs) ÷ length(xs) # a ratio\n",
             ),
             (
-                "pub stats ← ⟨mean: mean ∥ top: sort → take 2⟩\nmean ← total ÷ length\ntotal ← sum\n",
-                "pub stats(xs) ← ⟨mean: mean(xs) ∥ top: xs → sort → take 2⟩\nmean(xs) ← total(xs) ÷ length(xs)\ntotal ← sum\n",
+                "pub stats ← ⟨mean: mean ∥ top: sort → take(2)⟩\nmean ← total ÷ length\ntotal ← sum\n",
+                "pub stats(xs) ← ⟨mean: mean(xs) ∥ top: xs → sort → take(2)⟩\nmean(xs) ← total(xs) ÷ length(xs)\ntotal ← sum\n",
             ),
             (
                 "xs ← 2\nboth ← (sum, length)\n",

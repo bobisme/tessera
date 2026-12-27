@@ -7,4 +7,4 @@ pub smallest(xs: Vec Int n) → Vec Int 3
     ensures length result = 3
     ensures smallestOf(result, xs)
     ensures nondecreasing result
-  ← xs → ordered → take 3
+  ← xs → ordered → take(3)

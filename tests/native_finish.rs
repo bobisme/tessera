@@ -190,7 +190,7 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
     }
 }
 
-const SOFTMAX: &str = "main(x: Matrix F32 m n) → Matrix F32 m n ← x → softmax 1\n";
+const SOFTMAX: &str = "main(x: Matrix F32 m n) → Matrix F32 m n ← x → softmax(1)\n";
 
 /// The forms of the launcher, each with a function that only it calls.
 const FORMS: [(&str, &str); 4] = [

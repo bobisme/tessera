@@ -1013,7 +1013,7 @@ impl Analysis<'_> {
                 let arguments = if node.kind == Call {
                     self.expressions(children[1]).collect::<Vec<_>>()
                 } else {
-                    vec![children[1]]
+                    children[1..].to_vec()
                 };
                 let mut args = arguments
                     .into_iter()
@@ -1337,7 +1337,7 @@ impl Project {
                         analysis.behavior.suspension.insert(reason, cause);
                     }
                     if let HostOp::Task(task) = op {
-                        for &callback in task.callbacks() {
+                        for callback in task.callbacks() {
                             let cause = analysis.cause(&definition.name, None);
                             analysis.defer(Deferred::Invoke {
                                 callee: Value::Parameter(callback),

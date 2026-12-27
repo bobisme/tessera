@@ -215,9 +215,9 @@ fn map_rows_of_an_offset_strided_view_matches_generated_cpu_and_checks_shapes() 
     let path = dir.path().join("views.tes");
     std::fs::write(
         &path,
-        "offset(c,x) : Vec Int 2 × Vec Int n → Vec Int 2 ← x + c
-pub main(x,y) : Matrix Int m 4 × Vec Int k → Matrix Int 2 2 ←
-  view ← x → sliceAxis 1 1 3 → transpose
+        "offset(c: Vec Int 2,x: Vec Int n) → Vec Int 2 ← x + c
+pub main(x: Matrix Int m 4,y: Vec Int k) → Matrix Int 2 2 ←
+  view ← x → sliceAxis(1, 1, 3) → transpose
   view → mapRows(offset(y))",
     )
     .unwrap();
@@ -295,8 +295,8 @@ fn lambda_maps_keep_symbolic_reshape_checks_and_empty_axes() {
         &path,
         "guard(w: Vec Int 2,x: Vec Int n) → Vec Int n ← x
 pub main(x: Matrix Int m b*c,w: Vec Int k) → Array Int [m,b,c] ←
-  repack ← row ↦ guard(w,row) → reshape [b,_] → flatten
-  split ← row ↦ row → reshape [b,_]
+  repack ← row ↦ guard(w,row) → reshape([b,_]) → flatten
+  split ← row ↦ row → reshape([b,_])
   x → mapRows(repack) → mapRows(split)",
     )
     .unwrap();

@@ -1072,7 +1072,7 @@ fn choose_contract_or_hole_and_check_scope() {
         ],
     )
     .unwrap();
-    assert!(body.contains("take 3"), "{body}");
+    assert!(body.contains("take(3)"), "{body}");
     fs::write(
         &file,
         format!("{}?", SMALLEST.replace("length items", "length xs")),
@@ -1127,7 +1127,7 @@ fn write_one_validated_hole_preserving_snapshot() {
     ];
     cli(root, &args).unwrap();
     let edited = fs::read_to_string(&file).unwrap();
-    assert_eq!(edited, original.replacen('?', "items → sort → take 3", 1));
+    assert_eq!(edited, original.replacen('?', "items → sort → take(3)", 1));
     assert!(cli(root, &args).is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), edited);
     let header = parse(&file, &original).unwrap().definitions[0]
@@ -1285,8 +1285,8 @@ fn typed_imports_share_by_origin_and_validate_each_argument() {
     fs::write(root.join("api.tes"), "pub use ops (rev as flip)").unwrap();
     fs::write(root.join("input"), "4 9 1 5").unwrap();
     let main = root.join("main.tes");
-    fs::write(&main,"use ops (rev, pair as pairSum)\nuse api (flip)\nmain(xs: Vec Int width) → ⟨a: Vec Int width ∥ b: Vec Int width ∥ c: Int⟩ ← ⟨a: rev(xs) ∥ b: flip(xs) ∥ c: xs → take 2 → rev → pairSum⟩").unwrap();
-    fs::write(root.join("inline.tes"),"rev(x) ← x → reverse\npair(x) ← sum(x)\nreport(xs) ← ⟨a: rev(xs) ∥ b: rev(xs) ∥ c: xs → take 2 → rev → pair⟩").unwrap();
+    fs::write(&main,"use ops (rev, pair as pairSum)\nuse api (flip)\nmain(xs: Vec Int width) → ⟨a: Vec Int width ∥ b: Vec Int width ∥ c: Int⟩ ← ⟨a: rev(xs) ∥ b: flip(xs) ∥ c: xs → take(2) → rev → pairSum⟩").unwrap();
+    fs::write(root.join("inline.tes"),"rev(x) ← x → reverse\npair(x) ← sum(x)\nreport(xs) ← ⟨a: rev(xs) ∥ b: rev(xs) ∥ c: xs → take(2) → rev → pair⟩").unwrap();
     for cmd in ["run", "plan", "inspect"] {
         let call = |path| {
             if cmd == "plan" {
@@ -1481,7 +1481,7 @@ fn no_silent_execution_of_contracts_or_holes() {
     let root = dir.path();
     fs::write(root.join("values"), "1 2").unwrap();
     let helpers = root.join("helpers.tes");
-    fs::write(&helpers,"pub ok ← sum\npub hole(xs) ← ?\npub guarded(xs)\n  spec\n    requires length xs > 0\n  ← sum(xs)\npub fail(xs) ← xs → take 3").unwrap();
+    fs::write(&helpers,"pub ok ← sum\npub hole(xs) ← ?\npub guarded(xs)\n  spec\n    requires length xs > 0\n  ← sum(xs)\npub fail(xs) ← xs → take(3)").unwrap();
     for (call, expected) in [
         ("ok", "⟨result: 3⟩"),
         ("hole", "no implementation"),
@@ -1525,8 +1525,8 @@ fn completions_share_resolved_holes_across_aliases_and_graph_edits() {
         .replace("\n\nmost", "\nuse bridge as forwarded\n\nmost")
         .replace("xs → tieOrder", "xs → forwarded.order");
     let inlined = "use tie_order (tieOrder)\nuse bridge as forwarded\nmain(xs) ←\n  \
-                   first ← tieOrder(xs) → frequencies → keysByCount(desc) → take 3 → product\n  \
-                   second ← xs → reverse → reverse → forwarded.order → frequencies → keysByCount(asc) → take 3 → product\n  \
+                   first ← tieOrder(xs) → frequencies → keysByCount(desc) → take(3) → product\n  \
+                   second ← xs → reverse → reverse → forwarded.order → frequencies → keysByCount(asc) → take(3) → product\n  \
                    first - second\n";
     let analyze = || -> serde_json::Value {
         let report = cli(
@@ -1605,7 +1605,7 @@ fn completions_share_resolved_holes_across_aliases_and_graph_edits() {
 fn completion_search_needs_a_witness_and_exhaustive_agreement() {
     use tessera::modules::CompletionStatus;
     let hole = include_str!("../examples/specs/tie_order.tes");
-    let caller = "\nmain(xs) ← tieOrder(xs) → take 3 → length\n";
+    let caller = "\nmain(xs) ← tieOrder(xs) → take(3) → length\n";
     let analyze = |source: String, input: &[i64]| {
         Project::from_stdin(source)
             .unwrap()

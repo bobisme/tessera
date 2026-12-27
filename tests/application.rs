@@ -239,7 +239,7 @@ fn a_stock_build_calls_a_float_helper_beside_text() {
         let root = dir.path();
         let source = "scale(rows: Matrix E n k, by: Vec E k) → (Matrix E n k, Vec E n, E) ←
   scaled ← rows * by
-  (scaled, scaled → sumAxis 1, scaled → sum)
+  (scaled, scaled → sumAxis(1), scaled → sum)
 main(rows: Matrix E _ _, by: Vec E _, name: String) → (Matrix E _ _, Vec E _, E, String) ←
   (scaled, each, all) ← scale(rows, by)
   (scaled, each, all, name)

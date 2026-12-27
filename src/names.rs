@@ -1692,7 +1692,7 @@ mod tests {
 
     #[test]
     fn keyword_arguments_and_brackets() {
-        let src = "f(desc) ←\n  y ← desc → frequencies → keysByCount(desc) → take 3\n  einsum_free ← y\n  einsum_free\n";
+        let src = "f(desc) ←\n  y ← desc → frequencies → keysByCount(desc) → take(3)\n  einsum_free ← y\n  einsum_free\n";
         let s = at(src, 0, 2).unwrap();
         assert_eq!(s.occurrences().len(), 2);
         let src = "m : Matrix F64 n d × Vec F64 d → Vec F64 n\nm(ij, w) ← einsum[ij,j→i](ij, w)\n";

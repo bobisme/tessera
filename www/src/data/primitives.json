@@ -1998,6 +1998,22 @@
   ]
  },
  {
+  "name": "must",
+  "glyphs": [],
+  "signature": "Option T → T; Result T E → T",
+  "laws": [
+   "Return the payload when present. Otherwise stop with the error and the place of the call. `getOr` has a fallback instead, and `?` returns the error."
+  ],
+  "failures": [
+   "precondition",
+   "host_operation"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
   "name": "None",
   "glyphs": [
    "none"

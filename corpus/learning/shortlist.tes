@@ -1,4 +1,4 @@
 pub shortlist(xs)
   spec
     requires xs positive-count ≥ 3
-  ← xs → positive → sort → take 3
+  ← xs → positive → sort → take(3)

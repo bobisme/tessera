@@ -1,6 +1,7 @@
 # From today's Tessera to the stable one
 
-Decided by Bob between 2026-12-24 and 2026-12-26. [WRITING.md](WRITING.md) shows the result as one language; this page shows each
+Decided by Bob between 2026-12-24 and 2026-12-26. [WRITING.md](WRITING.md) shows the result as one language, and
+[PACKAGES.md](PACKAGES.md) what the authors of packages need besides; this page shows each
 change beside what it replaces. The bones hold the reasons, the evidence and the open details. Where a bone and `WRITING.md`
 differ, `WRITING.md` counts. *(proposed)* marks what is not decided.
 
@@ -43,37 +44,38 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 
 | Today | New | Bone | Tool |
 |---|---|---|---|
-| `Seq Int` | `Array Int` | `bn-ne9o6` | yes |
-| `Vec Int n`, `Vec Int 3` | `Array Int [n]`, `Array Int [3]` | `bn-ne9o6` | yes |
+| `Seq Int` | `Array I64` | `bn-ne9o6` | yes |
+| `Vec Int n`, `Vec Int 3` | `Array I64 [n]`, `Array I64 [3]` | `bn-ne9o6` | yes |
 | `Matrix F64 m n` | `Array F64 [m, n]` | `bn-ne9o6` | yes |
 | `sum(grid)` adds all numbers; `x → sumAxis 1` | refused; `sum(flatten(grid))`, `map(grid, sum)`, `map(transpose(grid), sum)` | `bn-3ofmy` | types |
 | `a + b` repeats an axis of length 1, or a missing one, to fit | refused; `map(a, row ↦ row + b)` | `bn-3ofmy` | types |
 | `einsum`, `swapAxes`, `sliceAxis`, `compact` | the same, experimental *(proposed)* | `bn-3ofmy` | - |
-| `Seq Seq Int` | `Array (Array Int)`: brackets around what is longer than a word | `bn-3ofmy` | yes |
-| `Box[a]`, `Box[Int]` | `Box a`, `Box Int` | `bn-1o23v` | yes |
+| `Seq Seq Int` | `Array (Array I64)`: brackets around what is longer than a word | `bn-3ofmy` | yes |
+| `Box[a]`, `Box[Int]` | `Box a`, `Box I64` | `bn-1o23v` | yes |
 | `type sighting ← ...` | `type Sighting ← ...` | `bn-2x50s` | yes |
-| `Map String Int` | `Dict String Int` | `bn-2ue95` | yes |
+| `Map String Int` | `Dict String I64` | `bn-2ue95` | yes |
 | `Seq (Type a)` | `Array a` | `bn-2x50s` | yes |
-| `(Int × Int → Int)` | `(Int, Int) → Int` | `bn-x3gaf` | yes |
-| `((Int, Int) → Int)`: one pair | `((Int, Int)) → Int` | `bn-x3gaf` | yes, **before** the new meaning applies |
-| `Int[1..9]`, pattern `1..9` | `Int[1..=9]`, `1..=9`: the 9 is included today | `bn-371qq` | yes |
+| `(Int × Int → Int)` | `(I64, I64) → I64` | `bn-x3gaf` | yes |
+| `((Int, Int) → Int)`: one pair | `((I64, I64)) → I64` | `bn-x3gaf` | yes, **before** the new meaning applies |
+| `Int[1..9]`, pattern `1..9` | `I64[1..=9]`, `1..=9`: the 9 is included today | `bn-371qq` | yes |
+| `toInt[1..9](n)`, which stops if `n` does not fit | compare first: `if 1 ≤ n ≤ 9 then f(n) else ...` | `bn-bo8jt` | hand |
 | `ErrorSet (A, B)` | `(A \| B)`, also with `IOError` and `String` | `bn-jpuv9` | yes |
 | A record type is a name for its fields | a type of its own | `bn-215o2` | types |
 | Any record can be a `Date` | rules on types: `requires day ≤ daysIn(year, month)` | `bn-10svn` | types |
 | Lengths that may differ are compared while running, or refused | refused unless known to be equal | `bn-3ofmy` | types |
 | `assert` as a name | reserved | `bn-3756p` | yes |
-| `is` and `with` as names (in one file) | reserved *(proposed)*, for `x is Some(n)` and `f(xs) with g ← h` | `bn-307gc` | yes |
+| `is` and `with` as names (in one file) | reserved, for `x is Some(n)`; `with` has no use yet | `bn-307gc` | yes |
 
 ### Signatures
 
 | Today | New | Bone | Tool |
 |---|---|---|---|
-| `f(x) : Int → Int ← ...` | `f(x: Int) → Int ← ...` | `bn-3n4cj` | yes |
+| `f(x) : Int → Int ← ...` | `f(x: I64) → I64 ← ...` | `bn-3n4cj` | yes |
 | `sum xs`, `→ take 3` | `sum(xs)`, `→ take(3)` | `bn-3n4cj` | yes |
 | Nothing says what `Type a` must support | `where Num a, Ord a` | `bn-18awq` | types |
 | `effects` block, optional | `uses fs.read, stdout`; without it none. `fs` stands for `fs.read`, `fs.write` and `fs.remove` from the start | `bn-1zn8z` | types (`check --fix`) |
 | `spec` with `requires`, `ensures` below it | the same without `spec` | `bn-21wah` | yes |
-| `ensures result > 0` | `→ (answer: Int)` and `ensures answer > 0` | `bn-21wah` | yes, a name to improve by hand |
+| `ensures result > 0` | `→ (answer: I64)` and `ensures answer > 0` | `bn-21wah` | yes, a name to improve by hand |
 
 ### Records and cases
 
@@ -94,6 +96,7 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 | `seq.contains(x, xs)`, `mapInsert(k, v, m)`, `mapSome(f, x)` | `Array.contains(xs, x)`, `Dict.insert(m, k, v)`, `Option.map(x, f)` | `bn-2ue95` | yes |
 | `mapGet(k, m)` stops, `mapLookup(k, m)` gives an `Option` | `must(m[k])`, `m[k]`: the same as `Dict.get(m, k)`, always an `Option` | `bn-2ue95` | yes |
 | `mapFromEntries(pairs)` | `Dict.from(pairs)` | `bn-2ue95` | yes |
+| `Cancelled` in `std.task` | `Canceled` | `bn-2ue95` | yes |
 | `seq.zip(a, b)` gives a `Result`, with an `Err` for unequal lengths; `seq.zipShortest(a, b)` | `zip(a, b)` stops at the shorter one | `bn-2ue95` | hand (1 / 0 / 0); yes for `zipShortest` (5 / 0 / 0) |
 | `seq.chunks(n, xs)` gives a `Result`, with an `Err` for a width below 1 | `chunks(xs, n)` gives the array; a width below 1 stops *(proposed)* | `bn-2ue95` | hand (1 / 0 / 0) |
 | `seq.windows(n, xs)` gives a `Result` in the same way | `windows(xs, n)` gives the array, as `chunks` does | `bn-2ue95` | hand (2 / 4 / 0) |
@@ -126,12 +129,14 @@ Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 | `loopDecreasing(step, n)` carries one number | `loopDecreasing(start, size, step)` | `bn-3d9rp` | yes |
 | `check` passes a loop that never shrinks | refused | `bn-3d9rp` | hand |
 | `check` passes a call that is certain to break a `requires` | refused | `bn-39wcx` | hand |
-| An `Int` past 64 bits stops an executable with a clear error; `run`, `inspect` and `test` take any size already | any size in executables too, and in numbers in the program, input, `parseInt` and JSON | `bn-23hbc`, `bn-1rkna` | - |
+| `Int`, of any size in `run` and of 64 bits in executables | `I64`, 64 bits everywhere; `Int` is refused with a hint | `bn-2ejx2` | yes |
+| `sum` and `product` stop at a step that does not fit | only if the result does not fit | `bn-2ejx2` | - |
+| Numbers past 64 bits in `run` | `BigInt`, a type of its own; it only adds and may come later | `bn-2ejx2` | hand |
 | `run --json` prints the result in Tessera notation; arguments: `{"some": 5}`, `{"ok": 5}`, no cases of one's own | one JSON form for each type, in and out: `5`, `{"Ok": 5}`; extra fields are ignored | `bn-12vip` | hand |
 | About 44 commands, none marked | `run`, `build`, `check`, `test`, `fmt` and `migrate` are promised, with exit codes and `--json`; the others are experimental | `bn-3lbhj` | - |
 | `./tool --args --stdout --fs-root=. --read=a.csv -- a.csv`; `tessera run` with the same flags | `./tool a.csv`, `tessera run tool.tes -- a.csv`: what `main` uses is what it may do; no flags for it | `bn-2lr1w` | hand |
 | A package may do what the whole program may do | nothing, unless `tessera.permissions.toml` allows it; after `uses`. What becomes of `[grants]` is open | `bn-x8x8z` | hand |
-| An imported name that is also built in is refused | the imported one counts, so that new built-in names break nothing | `bn-1nd9d` | - |
+| An imported name that is also built in is refused | the imported one counts, as do types and cases of one's own, so that new built-in names break nothing | `bn-1nd9d` | - |
 
 Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step, 9223372036854775807, x)` becomes a
 `loopDecreasing` (`bn-3d9rp`).
@@ -142,7 +147,7 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 |---|---|
 | `split(line, ",")` for `String.split(line, ",")`: the type of the first argument picks the function | `bn-1e8yb` |
 | Functions, operators, text and zero below a type: `Cents(a) + Cents(b) ← ...` | `bn-27e3r`, `bn-3s6gg` |
-| `where area(s) → F64`, `group Shape s`, `with area ← f` | `bn-1e8yb` |
+| `where area(s) → F64`, `group Shape s` | `bn-1e8yb` |
 | `_` as a gap outside pipelines | `bn-1e8yb` |
 | `assert` in every function; `→ assert(test)` | `bn-3756p` |
 | A print for debugging that is no effect | `bn-1zn8z` |
@@ -162,13 +167,17 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Proofs that loops end; hints about weak specs | `bn-3d9rp`, `bn-1wzmq` |
 | `http.site`: a package needs no permission for a server that it is handed | `bn-4ihhe` |
 | `env.secret`, and a `Secret` in native programs | `bn-1pk81` |
-| Text patterns: `parse(line, p"{name: String} = {x: Int}")` | `bn-14uc` |
+| Text patterns: `parse(line, p"{name: String} = {x: I64}")` | `bn-14uc` |
 | A replaced file keeps its permissions | `bn-djmo1` |
 | Names of fields in quotes: `⟨"content-type": String⟩` | `bn-31sy4` |
-| Defaults for fields: `top: Int ← 10`, and `⟨top: 2, ..⟩` to take the rest | `bn-1ldg4` |
+| Defaults for fields: `top: I64 ← 10`, and `⟨top: 2, ..⟩` to take the rest | `bn-1ldg4` |
 | A pattern in a condition: `x is Some(n) and n > 3` | `bn-307gc` |
+| `a // b` and `floorDiv(a, b)`: division that rounds down | `bn-3pkg2` |
 | Old functions that say how to replace them, and `check --fix`: `pub replaced area(...)` | `bn-eafp9` |
 | `Config.fromJsonStrict(text)` refuses unknown fields, for files that people write | `bn-b07mz` |
+| `pub deprecated heavy(...)`: a note at each call, and nothing is rewritten | `bn-eafp9` |
+| Cases with an order: `type Level ← Debug < Info < Warning` | `bn-12huc` |
+| A word for a case in JSON: `Open as "open"` | `bn-1t92s` |
 | Options of a command line from a type, with `--help`: `Command.fromArgs(cli.args())` *(proposed)* | `bn-34gfw` |
 | `map`, `filter`, `fold` and the others on a `Stream`, `fs.lines`, `io.lines`; all of it in native programs | `bn-1u00k` |
 | `fs.writeLines` and `io.printAll` for a stream; `fs.chunks`, `io.chunks`, `fs.readAt` | `bn-1u00k` |

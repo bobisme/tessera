@@ -140,7 +140,7 @@ pub podium(times)
   spec
     requires times length ≥ 3
     ensures result length = 3
-  ← times → sort → take 3
+  ← times → sort → take(3)
 
 test podium
   "five times": [61, 58, 64, 57, 60] ⇒ [57, 58, 60]

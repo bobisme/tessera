@@ -188,7 +188,7 @@ argument, capture and inline parent before specializing.
 
 ```tessera
 scaleBy(k) ← x ↦ x × k
-smallestThree(xs) ← xs → sort → take 3
+smallestThree(xs) ← xs → sort → take(3)
 mean(xs) ← sum(xs) ÷ length(xs)
 ```
 

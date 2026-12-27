@@ -402,6 +402,23 @@ pub(super) struct TestEntry<'a> {
 }
 
 impl TestEntry<'_> {
+    /// What the cases name, for the permissions of packages.
+    pub fn names(&self) -> (&Path, Vec<Reference>) {
+        let tested = self.cases.iter().filter_map(|(case, _)| {
+            let target = case.target.clone()?;
+            Some(Reference {
+                site: case.site.clone(),
+                target,
+                constant: false,
+                through: case.through.clone(),
+                edits: vec![],
+            })
+        });
+        let named = self.cases.iter().flat_map(|(case, _)| case.references.iter());
+        let names = tested.chain(named.cloned()).collect();
+        (&self.cases[0].0.file, names)
+    }
+
     pub fn mentions(&self, name: &str) -> bool {
         self.cases.iter().any(|(_, test)| {
             let rows = test.rows.iter();

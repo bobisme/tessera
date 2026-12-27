@@ -91,7 +91,7 @@ fn agent_trace_query_requires_host_opt_in_and_accepts_no_paths() {
         Grant::Metadata,
         Grant::Metadata,
     );
-    let graph = tessera::parse("f(xs) ← xs → take 2").unwrap();
+    let graph = tessera::parse("f(xs) ← xs → take(2)").unwrap();
     let recorder =
         MetadataRecorder::new(&graph, Mode::Optimized, policy, Classification::Public, 5).unwrap();
     let (_, recording) = recorder.run_with(vec![1], |_| ());
@@ -132,7 +132,7 @@ fn preview_rechecks_dependencies_and_rejects_stale_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app.tes");
     let helper = dir.path().join("helper.tes");
-    let source = "use api (rank)\nmain(x) ← ⟨picked: rank(x) → take 2 ∥ total: sum(x)⟩";
+    let source = "use api (rank)\nmain(x) ← ⟨picked: rank(x) → take(2) ∥ total: sum(x)⟩";
     std::fs::write(&app, source).unwrap();
     std::fs::write(dir.path().join("api.tes"), "pub use helper (rank)").unwrap();
     std::fs::write(&helper, "pub rank(x) ← x → sort").unwrap();
@@ -205,7 +205,7 @@ fn preview_uses_current_contracts_diagnostics_and_failure_order() {
     let mut c = Client::start("lsp", false);
     c.call("initialize", json!({"capabilities":{}}));
     let uri = "untitled:preview";
-    let source = "f(x) ← ⟨prefix: x → take 3 ∥ total: sum(x)⟩";
+    let source = "f(x) ← ⟨prefix: x → take(3) ∥ total: sum(x)⟩";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
@@ -248,7 +248,7 @@ fn preview_uses_current_contracts_diagnostics_and_failure_order() {
     change(
         &mut c,
         3,
-        "f(x) ← ⟨middle: x → selectRank(1/2, lower) ∥ prefix: x → take 3⟩",
+        "f(x) ← ⟨middle: x → selectRank(1/2, lower) ∥ prefix: x → take(3)⟩",
     );
     assert_eq!(
         compare(&mut c, 3, competing)["outcome"]["failure"]["operation"],
@@ -276,8 +276,8 @@ fn preview_uses_current_contracts_diagnostics_and_failure_order() {
 #[test]
 fn shared_operations_keep_revision_local_spans() {
     let mut c = Client::start("serve", false);
-    let original = "f(xs) ← xs → take 3";
-    let edited = "f(xs) ← xs →    take 3";
+    let original = "f(xs) ← xs → take(3)";
+    let edited = "f(xs) ← xs →    take(3)";
     c.call("tessera/open", json!({"text":original}));
     let next = c.call("tessera/edit", json!({"revision":1,"text":edited}));
     assert_eq!(next["sharedNodes"], 1);
@@ -308,7 +308,7 @@ fn authoring_views_share_slots_and_trace_take_to_distinct_input_keys() {
     let named = include_str!("../examples/day1.tes");
     let other = include_str!("../examples/day1-other.tes");
     for (source, take_text, frequencies_text) in [
-        (named, "take 3", "frequencies(xs)"),
+        (named, "take(3)", "frequencies(xs)"),
         (other, "take(3)", "frequencies"),
     ] {
         let opened = c.call("tessera/open", json!({"text":source}));
@@ -370,7 +370,7 @@ fn authoring_views_share_slots_and_trace_take_to_distinct_input_keys() {
 #[test]
 fn authoring_view_does_not_treat_filtered_keys_as_all_input_keys() {
     let mut c = Client::start("serve", false);
-    let source = "f(xs) ← xs → positive → frequencies → keysByCount(desc) → take 3";
+    let source = "f(xs) ← xs → positive → frequencies → keysByCount(desc) → take(3)";
     let opened = c.call("tessera/open", json!({"text":source}));
     let result = c.call("tessera/view", json!({"revision":opened["revision"]}));
     let requirement = &result["take_requirements"][0];
@@ -396,7 +396,7 @@ fn editor_views_follow_unsaved_source_and_check_promises_statically() {
             .unwrap()
             .contains("unconfirmed")
     );
-    let edited = source.replace("→ take 3", "→    take 3");
+    let edited = source.replace("→ take(3)", "→    take(3)");
     c.notify(
         "textDocument/didChange",
         json!({
@@ -497,7 +497,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
     let max = i64::MAX;
     let cases = [
         (
-            "f(xs) ← xs → frequencies → keysByCount(desc) → take 3 → sum\n",
+            "f(xs) ← xs → frequencies → keysByCount(desc) → take(3) → sum\n",
             json!([7, 7, 9]),
             "",
             "bounds",
@@ -506,7 +506,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             json!({"unit":"elements","observed":2,"permitted":3}),
         ),
         (
-            "checked(x) ← x → take 5\nf(xs) ← ⟨first: checked(xs) ∥ later: xs → take 9⟩\n",
+            "checked(x) ← x → take(5)\nf(xs) ← ⟨first: checked(xs) ∥ later: xs → take(9)⟩\n",
             json!([max, 1]),
             "",
             "bounds",
@@ -533,7 +533,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             json!({"unit":"elements","observed":1,"permitted":2}),
         ),
         (
-            "f(a: Matrix I64 n 2) → Vec I64 n ← a → sumAxis 1\n",
+            "f(a: Matrix I64 n 2) → Vec I64 n ← a → sumAxis(1)\n",
             json!([max, 1]),
             "n=1",
             "arithmetic",
@@ -542,7 +542,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             Value::Null,
         ),
         (
-            "f(a: Matrix F64 n 1) → F64 ← sum(a → softmax 0)\n",
+            "f(a: Matrix F64 n 1) → F64 ← sum(a → softmax(0))\n",
             json!([]),
             "n=0",
             "bounds",
@@ -765,7 +765,7 @@ fn rpc_recovery_and_forks() {
     let batch = c.read();
     assert_eq!(batch[0]["error"]["code"], -32601);
     assert_eq!(batch[1]["error"]["code"], -32600);
-    let first = c.call("tessera/open", json!({"text":"f(x) ← x → sort → take 2"}));
+    let first = c.call("tessera/open", json!({"text":"f(x) ← x → sort → take(2)"}));
     assert_eq!(first["revision"], 1);
     assert!(
         c.rpc("tessera/edit", json!({"revision":1,"text":"invalid"}))
@@ -781,7 +781,7 @@ fn rpc_recovery_and_forks() {
     );
     let next = c.call(
         "tessera/edit",
-        json!({"revision":1,"text":"f(x) ← x → sort → take 3"}),
+        json!({"revision":1,"text":"f(x) ← x → sort → take(3)"}),
     );
     assert_eq!(next["revision"], 2);
     assert_eq!(next["head"], 1);
@@ -831,7 +831,7 @@ fn rpc_recovery_and_forks() {
 fn primitive_catalogue_is_shared_by_agent_hover_and_plan() {
     let mut agent = Client::start("serve", false);
     let info = agent.call("tessera/primitives", json!({"name":"take"}));
-    let text = "f(xs) ← xs → take 2";
+    let text = "f(xs) ← xs → take(2)";
     let opened = agent.call("tessera/open", json!({"text":text}));
     let plan = agent.call(
         "tessera/inspectGraph",
@@ -1059,7 +1059,7 @@ fn editor_and_agent_share_the_same_document() {
             2,
             json!([
                 {"range":range(12,16),"text":"reverse"},
-                {"range":range(19,19),"text":" → take 2"}
+                {"range":range(19,19),"text":" → take(2)"}
             ]),
         ),
     );
@@ -1070,7 +1070,7 @@ fn editor_and_agent_share_the_same_document() {
         change(1, json!([{"text":"stale"}])),
     );
     let g = c.call("tessera/inspectGraph", json!({"uri":uri,"version":2}));
-    assert_eq!(g["text"], "𝑓(x) ← x → reverse → take 2\r\n");
+    assert_eq!(g["text"], "𝑓(x) ← x → reverse → take(2)\r\n");
     assert_eq!(
         c.rpc("tessera/inspectGraph", json!({"uri":uri,"version":1}))["error"]["code"],
         -32801
@@ -1137,11 +1137,11 @@ const SPEC: &str = include_str!("../examples/specs/top-three-seven.tes");
 fn pair_round_trips() {
     let mut c = Client::start("serve", true);
     let open = |text: &str| json!({"text":text,"certify":"graph"});
-    c.call("tessera/open", open("f(x) ← x → take 3"));
-    c.call("tessera/open", open("f(x) ← x → take 7 → take 3"));
+    c.call("tessera/open", open("f(x) ← x → take(3)"));
+    c.call("tessera/open", open("f(x) ← x → take(7) → take(3)"));
     c.call(
         "tessera/edit",
-        json!({"revision":1,"text":"f(x) ← x → take 7 → take 3","certify":"graph"}),
+        json!({"revision":1,"text":"f(x) ← x → take(7) → take(3)","certify":"graph"}),
     );
     assert_eq!(
         c.call("tessera/equivalent", json!({"revision":3,"against":2}))["status"],
@@ -1349,7 +1349,7 @@ fn editor_reads_typed_composite_and_specification_documents() {
     let (diag, hover) = open(
         &mut c,
         "file:///d.tes",
-        "t(r) ←\n  c ← r → windowSum 2\n  ∑i,j (c[i] - c[j])²\n",
+        "t(r) ←\n  c ← r → windowSum(2)\n  ∑i,j (c[i] - c[j])²\n",
     );
     assert_eq!(diag, json!([]), "{diag}");
     assert!(hover.starts_with("Type: Vec Int n →"), "{hover}");
@@ -2062,7 +2062,7 @@ fn hover_explains_simulation_scenarios() {
 fn editor_warns_of_hidden_preconditions_and_declares_them() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.tes");
-    let text = "pub top(xs) ← xs → take 3\n\npub mean(xs) ← sum(xs) ÷ length(xs)\n\nhalf(xs) ← sum(xs) ÷ length(xs)\n";
+    let text = "pub top(xs) ← xs → take(3)\n\npub mean(xs) ← sum(xs) ÷ length(xs)\n\nhalf(xs) ← sum(xs) ÷ length(xs)\n";
     std::fs::write(&file, text).unwrap();
     let uri = format!("file://{}", file.display());
     let mut client = Client::start("lsp", false);
@@ -2142,7 +2142,7 @@ fn editor_warns_of_hidden_preconditions_and_declares_them() {
     fixed[line] = &replaced;
     let fixed = fixed.join("\n");
     assert!(
-        fixed.starts_with("pub top(xs)\n  spec\n    requires xs length ≥ 3\n  ← xs → take 3\n")
+        fixed.starts_with("pub top(xs)\n  spec\n    requires xs length ≥ 3\n  ← xs → take(3)\n")
     );
     // `mean` offers no fix.
     let line_two = json!({"start":{"line":2,"character":0},"end":{"line":2,"character":0}});
@@ -2508,7 +2508,7 @@ fn editor_fills_a_specified_hole_with_a_checked_candidate() {
             json!({"line":7,"character":5}),
             "{action}"
         );
-        assert_eq!(edit["newText"], "items → sort → take 3");
+        assert_eq!(edit["newText"], "items → sort → take(3)");
         // A stale version is refused instead of applied to changed text.
         if lazy {
             c.notify(

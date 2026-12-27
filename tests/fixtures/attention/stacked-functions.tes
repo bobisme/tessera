@@ -3,12 +3,12 @@ head(x: Matrix F32 t d, q: Matrix F32 d 16, k: Matrix F32 d 16, v: Matrix F32 d 
   (p @ (x @ v)) @ o
 
 feedForward(x: Matrix F32 t d, up: Matrix F32 d f, down: Matrix F32 f d) → Matrix F32 t d ←
-  z ← (x → layerNorm 1) @ up
+  z ← (x → layerNorm(1)) @ up
   activated ← (z × 0.5) × (1.0 + (z / ((1.0 + z²) → sqrt)))
   x + (activated @ down)
 
 block(x: Matrix F32 t d, q1: Matrix F32 d 16, k1: Matrix F32 d 16, v1: Matrix F32 d 16, o1: Matrix F32 16 d, q2: Matrix F32 d 16, k2: Matrix F32 d 16, v2: Matrix F32 d 16, o2: Matrix F32 16 d, q3: Matrix F32 d 16, k3: Matrix F32 d 16, v3: Matrix F32 d 16, o3: Matrix F32 16 d, q4: Matrix F32 d 16, k4: Matrix F32 d 16, v4: Matrix F32 d 16, o4: Matrix F32 16 d, up: Matrix F32 d f, down: Matrix F32 f d) → Matrix F32 t d ←
-  a ← x → layerNorm 1
+  a ← x → layerNorm(1)
   h1 ← head(a, q1, k1, v1, o1)
   h2 ← head(a, q2, k2, v2, o2)
   h3 ← head(a, q3, k3, v3, o3)
@@ -19,5 +19,5 @@ block(x: Matrix F32 t d, q1: Matrix F32 d 16, k1: Matrix F32 d 16, v1: Matrix F3
 pub model(x0: Matrix F32 t d, q11: Matrix F32 d 16, k11: Matrix F32 d 16, v11: Matrix F32 d 16, o11: Matrix F32 16 d, q12: Matrix F32 d 16, k12: Matrix F32 d 16, v12: Matrix F32 d 16, o12: Matrix F32 16 d, q13: Matrix F32 d 16, k13: Matrix F32 d 16, v13: Matrix F32 d 16, o13: Matrix F32 16 d, q14: Matrix F32 d 16, k14: Matrix F32 d 16, v14: Matrix F32 d 16, o14: Matrix F32 16 d, up1: Matrix F32 d f, down1: Matrix F32 f d, q21: Matrix F32 d 16, k21: Matrix F32 d 16, v21: Matrix F32 d 16, o21: Matrix F32 16 d, q22: Matrix F32 d 16, k22: Matrix F32 d 16, v22: Matrix F32 d 16, o22: Matrix F32 16 d, q23: Matrix F32 d 16, k23: Matrix F32 d 16, v23: Matrix F32 d 16, o23: Matrix F32 16 d, q24: Matrix F32 d 16, k24: Matrix F32 d 16, v24: Matrix F32 d 16, o24: Matrix F32 16 d, up2: Matrix F32 d f, down2: Matrix F32 f d, out: Matrix F32 d v) → ⟨loss: F32 ∥ logits: Matrix F32 t v⟩ ←
   x1 ← block(x0, q11, k11, v11, o11, q12, k12, v12, o12, q13, k13, v13, o13, q14, k14, v14, o14, up1, down1)
   x2 ← block(x1, q21, k21, v21, o21, q22, k22, v22, o22, q23, k23, v23, o23, q24, k24, v24, o24, up2, down2)
-  logits ← (x2 → layerNorm 1) @ out
+  logits ← (x2 → layerNorm(1)) @ out
   ⟨loss: sum(logits²) ∥ logits: logits⟩

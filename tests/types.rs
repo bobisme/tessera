@@ -246,7 +246,7 @@ fn the_bounds_of_64_bits_are_shown() {
         (format!("f(x: Vec {all} n) → Int ← sum(x)"), Some(all)),
         ("f(x: Vec Int n) → Int ← sum(x)".into(), None),
         (
-            "f(x: Vec Int n) → Vec Int _ ← x → windowSum 1".into(),
+            "f(x: Vec Int n) → Vec Int _ ← x → windowSum(1)".into(),
             None,
         ),
         ("f(x: Vec Int 1) → Vec Int 1 ← x → scanSum".into(), None),

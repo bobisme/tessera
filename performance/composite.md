@@ -14,7 +14,7 @@ analyze(xs) ←
     mean: μ
     variance: mean((map(toF64, ys) - μ)²)
     distance: distance(ys)
-    largest: ys → sort → reverse → take 3 ⟩
+    largest: ys → sort → reverse → take(3) ⟩
 ```
 
 ```sh

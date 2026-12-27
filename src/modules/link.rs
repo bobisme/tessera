@@ -612,9 +612,10 @@ impl Linked {
     }
 
     /// Whether a native build needs the launcher that performs effects and runs
-    /// tasks. The plain launcher runs every other program.
+    /// tasks. The plain launcher runs every other program, also one that only
+    /// calculates with times.
     pub(crate) fn needs_provider(&self) -> bool {
-        self.has_host_calls()
+        !self.hosts.values().all(|op| op.only_calculates())
     }
 
     pub fn composite_program(&self) -> Result<crate::composite::Program, String> {
@@ -1534,6 +1535,13 @@ impl Project {
         recursive: &mut BTreeMap<Target, Arc<Function>>,
     ) -> Result<Linked, Refusal> {
         let entry = start.module.clone();
+        // Asked where the program starts, and not again for the functions of
+        // other packages that are compiled on the way.
+        if (self.files.get(&entry)).is_none_or(|f| f.package_root == self.workspace.root) {
+            let names = test.map(super::test_link::TestEntry::names);
+            let names = names.as_ref().map(|(file, names)| (*file, &names[..]));
+            self.check_permissions(&reachable, names)?;
+        }
         let ranked_entry = entry_as == EntryAs::Ranked;
         let names = self.nominal_names();
         let test_entry = test

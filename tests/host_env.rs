@@ -208,6 +208,9 @@ fn each_package_must_grant_the_name() {
     ] {
         let mut program = packaged.program(name, &body);
         program.source = write(name, &manifest, "main.tes", &body);
+        let allowed = program.source.ancestors().nth(2).unwrap();
+        let allowed = allowed.join("tessera.permissions.toml");
+        fs::write(allowed, "[names]\nuses = [\"env\"]\n").unwrap();
         program.effects = true;
         let program = Engines::build(&packaged, &program);
         for wanted in ["BOTH", "LIB", "APP", "NONE"] {

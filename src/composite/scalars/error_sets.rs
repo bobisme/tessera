@@ -1,5 +1,4 @@
 use super::{IoFailure, Kind, Nominal, Scalar};
-use crate::products;
 
 // These members share the very same runtime representation as ordinary
 // variants. Do not admit applied variants: their type arguments are erased
@@ -22,11 +21,10 @@ fn normalize(mut members: Vec<Nominal>) -> Option<Kind> {
     }
 }
 
-pub(super) fn parse(tail: &str, parse: impl Fn(&str) -> Option<Kind>) -> Option<Kind> {
-    let names = tail.strip_prefix('(')?.strip_suffix(')')?;
+pub(super) fn of(kinds: &[Kind]) -> Option<Kind> {
     let mut flattened = Vec::new();
-    for name in products::split(names, ',') {
-        flattened.extend_from_slice(members(&parse(name)?)?);
+    for kind in kinds {
+        flattened.extend_from_slice(members(kind)?);
     }
     normalize(flattened)
 }

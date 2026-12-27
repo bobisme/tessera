@@ -1,7 +1,7 @@
 # A helper over arrays, called twice by a program with text and a record.
 scaled(rows: Matrix Int n k, by: Vec Int k) → (Matrix Int n k, Vec Int n) ←
   all ← rows * by
-  (all, all → sumAxis 1)
+  (all, all → sumAxis(1))
 
 main(table: ⟨name: String ∥ rows: Matrix Int _ _⟩, by: Vec Int _) → (String, Matrix Int _ _, Vec Int _) ←
   (once, _) ← scaled(table.rows, by)

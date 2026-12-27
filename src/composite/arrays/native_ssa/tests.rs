@@ -740,7 +740,7 @@ fn vector_take_is_a_checked_prefix_view_matching_the_interpreter() {
     let max = i64::MAX;
     let rows: &[(&str, &[&[i64]])] = &[
         (
-            "f(xs) ← xs → take 3 → sum\n",
+            "f(xs) ← xs → take(3) → sum\n",
             &[
                 &[1, 2, 3, 400],
                 &[1, 2, 3],
@@ -751,15 +751,15 @@ fn vector_take_is_a_checked_prefix_view_matching_the_interpreter() {
             ],
         ),
         (
-            "f(xs) ← xs → take 3 → take 2\n",
+            "f(xs) ← xs → take(3) → take(2)\n",
             &[&[5, 6, 7, 8], &[5, 6], &[-4, 9, 1]],
         ),
         (
-            "f(xs) ← (xs → take 2) + (xs → take 2)\n",
+            "f(xs) ← (xs → take(2)) + (xs → take(2))\n",
             &[&[1, 2, 3], &[1], &[max, 0]],
         ),
-        ("f(xs) ← xs → take 0 → length\n", &[&[], &[1, 2]]),
-        ("f(xs) ← xs → take 18446744073709551615 → sum\n", &[&[1]]),
+        ("f(xs) ← xs → take(0) → length\n", &[&[], &[1, 2]]),
+        ("f(xs) ← xs → take(18446744073709551615) → sum\n", &[&[1]]),
     ];
     for (source, inputs) in rows {
         let program = Program::parse(source).unwrap();
@@ -794,7 +794,7 @@ fn vector_take_is_a_checked_prefix_view_matching_the_interpreter() {
         }
     }
     // Statically impossible takes are refused before any native lowering.
-    assert!(Program::parse("f(xs: Vec Int 1) → Int ← xs → take 2 → sum\n").is_err());
+    assert!(Program::parse("f(xs: Vec Int 1) → Int ← xs → take(2) → sum\n").is_err());
 }
 
 #[test]

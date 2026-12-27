@@ -30,7 +30,7 @@ fn multiple_shortlists_share_one_cap() {
             .count(),
         2
     );
-    assert!(s.source.contains("middle: top7 → take 5"));
+    assert!(s.source.contains("middle: top7 → take(5)"));
     let input = vec![8, 2, 9, 7, 3, 6, 1, 4, 8, 2];
     assert_eq!(
         s.graph.run(input.clone(), false),
@@ -82,7 +82,7 @@ fn joint_and_local_keep_the_same_domain() {
         }
     );
     assert_eq!(joint.graph.obligations().len(), 1);
-    assert!(joint.source.contains("shortlist: top7 → take 3"));
+    assert!(joint.source.contains("shortlist: top7 → take(3)"));
     assert_eq!(
         joint.source,
         Library::default().enumerate(fixture_header).unwrap().source
@@ -97,9 +97,9 @@ fn joint_and_local_keep_the_same_domain() {
     }
     for edit in [
         joint.source.replace("≥ 7", "≥ 3"),
-        joint.source.replace("take 7", "take 2"),
-        joint.source.replace("take 7", "take 8"),
-        joint.source.replace("take 3", "take 4"),
+        joint.source.replace("take(7)", "take(2)"),
+        joint.source.replace("take(7)", "take(8)"),
+        joint.source.replace("take(3)", "take(4)"),
     ] {
         let g = parse(&edit).unwrap();
         assert!(

@@ -220,9 +220,9 @@ const ARRAYS: &[(&str, &str, &str)] = &[
     ("abs", "main(xs) ← xs → abs", ""),
     ("sign", "main(xs) ← xs → sign", ""),
     ("scanSum", "main(xs) ← xs → scanSum", ""),
-    ("lagDiff", "main(xs) ← xs → lagDiff 1", ""),
-    ("windowSum", "main(xs) ← xs → windowSum 2", ""),
-    ("rowSum", "main(xs) ← xs → rowSum 2", ""),
+    ("lagDiff", "main(xs) ← xs → lagDiff(1)", ""),
+    ("windowSum", "main(xs) ← xs → windowSum(2)", ""),
+    ("rowSum", "main(xs) ← xs → rowSum(2)", ""),
     ("positive", "main(xs) ← xs → positive → sum", ""),
     ("reverse", "main(xs) ← xs → reverse", ""),
     ("sort", "main(xs) ← xs → sort", ""),
@@ -231,7 +231,7 @@ const ARRAYS: &[(&str, &str, &str)] = &[
         "main(xs) ← xs → frequencies → keysByCount(desc)",
         "",
     ),
-    ("take", "main(xs) ← xs → take 1", ""),
+    ("take", "main(xs) ← xs → take(1)", ""),
     ("elementwise", "main(xs) ← xs × xs - xs", ""),
     ("indexed_sum", "main(xs) ← ∑i,j (xs[i] - xs[j])²", ""),
     (
@@ -241,7 +241,7 @@ const ARRAYS: &[(&str, &str, &str)] = &[
     ),
     (
         "sumAxis",
-        "main(a: Matrix Int m n) → Vec Int n ← a → sumAxis 0",
+        "main(a: Matrix Int m n) → Vec Int n ← a → sumAxis(0)",
         "m=2,n=2",
     ),
     (

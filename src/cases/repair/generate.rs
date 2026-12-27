@@ -204,6 +204,14 @@ fn edits_at(file: &Path, text: &str, span: &SourceSpan, class: FailureClass) -> 
             ("take" | "drop", [count, ..]) if count.kind == Kind::Number && !covered(count) => {
                 targets.push(count);
             }
+            ("take" | "drop", [open, count, close, ..])
+                if spelling(open) == "("
+                    && spelling(close) == ")"
+                    && count.kind == Kind::Number
+                    && !covered(count) =>
+            {
+                targets.push(count);
+            }
             ("quotient" | "remainder", [open, a, comma, b, close, ..])
                 if spelling(open) == "(" && spelling(comma) == "," && spelling(close) == ")" =>
             {

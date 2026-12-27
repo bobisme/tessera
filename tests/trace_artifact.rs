@@ -165,7 +165,7 @@ fn export_requires_explicit_private_destination_and_preserves_prefix_loss() {
 fn explain_links_only_granted_failures_and_labels_explicit_reconstruction() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    let source = "# original\nf(xs) ← xs → take 2\n";
+    let source = "# original\nf(xs) ← xs → take(2)\n";
     fs::write(dir.join("private.tes"), source).unwrap();
     fs::write(dir.join("private.in"), "2389121783").unwrap();
     let explain = |extra: &[&str]| {
@@ -196,7 +196,7 @@ fn explain_links_only_granted_failures_and_labels_explicit_reconstruction() {
     assert_eq!(failure["location"]["line"], 1);
     let bytes = &failure["location"]["bytes"];
     let boundary = |name: &str| bytes[name].as_u64().unwrap() as usize;
-    assert_eq!(&source[boundary("start")..boundary("end")], "take 2");
+    assert_eq!(&source[boundary("start")..boundary("end")], "take(2)");
     assert_eq!(linked["reconstructed"]["evidence"], "reconstructed");
     assert_eq!(linked["reconstructed"]["mode"], "reference");
     assert_ne!(linked["observed"]["run"], linked["reconstructed"]["run"]);

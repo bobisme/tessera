@@ -2,6 +2,7 @@ use super::super::arrays::checked_volume;
 use super::runtime::{Binary, Kind, Scalar};
 use super::value_ops::{axes, merge_extent};
 pub(super) use super::value_ops::{distinct, filter, linear_items, major_item, sort};
+use crate::type_syntax::{Array, Length, Type};
 use std::sync::Arc;
 include!("dense_runtime.rs");
 
@@ -14,64 +15,22 @@ impl Kind {
         self.numeric() || matches!(self, Self::Bool | Self::Rune)
     }
 
-    pub(super) fn parse_collection(
-        text: &str,
-        parse: impl Fn(&str) -> Option<Self>,
+    pub(super) fn of_array(
+        array: &Array<'_>,
+        of: impl Fn(&Type<'_>) -> Option<Self>,
     ) -> Option<Self> {
-        let (head, tail) = text.split_once(char::is_whitespace)?;
-        let tail = tail.trim();
-        match head {
-            "Seq" => return Some(Self::seq(parse(tail)?)),
-            "Set" => return Some(Self::Set(parse(tail)?.into())),
-            "Option" => return Some(Self::Option(parse(tail)?.into())),
-            "ErrorSet" => return super::error_sets::parse(tail, parse),
-            "Map" | "Result" | "Stream" => {
-                let key = crate::products::split_where(tail, char::is_whitespace).next()?;
-                let value = &tail[key.len()..];
-                let key = parse(key)?.into();
-                let value = parse(value)?.into();
-                return Some(match head {
-                    "Map" => Self::Map(key, value),
-                    "Result" => Self::Result(key, value),
-                    _ => Self::Stream(key, value),
-                });
-            }
-            _ => {}
-        }
-        let el = crate::products::split_where(tail, char::is_whitespace).next()?;
-        let dims = &tail[el.len()..];
-        let el = parse(el)?;
-        if !(el.dense_element() || head == "Vec" && el == Self::String) {
-            return None;
-        }
-        let shape = match head {
-            "Vec" | "Matrix" => dims.split_whitespace().collect::<Vec<_>>(),
-            "Array" => dims
-                .trim()
-                .strip_prefix('[')?
-                .strip_suffix(']')?
-                .split(',')
-                .map(str::trim)
-                .collect(),
-            _ => return None,
-        };
-        if !matches!(shape.len(), 1..=8)
-            || (head == "Vec" && shape.len() != 1)
-            || (head == "Matrix" && shape.len() != 2)
+        let item = of(&array.item)?;
+        if !(item.dense_element() || array.head == "Vec" && item == Self::String)
+            || !array.has_rank()
         {
             return None;
         }
-        let shape = shape
-            .into_iter()
-            .map(|dim| {
-                if dim == "_" {
-                    Some(None)
-                } else {
-                    crate::source::natural(dim).ok().map(Some)
-                }
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(Self::Dense(el.into(), shape.into()))
+        let lengths = array.lengths.iter().flatten().map(|length| match *length {
+            Length::Any => Some(None),
+            Length::Fixed(length) => Some(Some(length)),
+            Length::Named(_) | Length::Unknown(_) => None,
+        });
+        Some(Self::Dense(item.into(), lengths.collect::<Option<_>>()?))
     }
 
     pub(super) fn element(&self) -> Option<Self> {

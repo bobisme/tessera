@@ -111,7 +111,7 @@ fn shared_layout_kernels_name_their_step() {
     const PROGRAMS: &[(&str, &str, &[(&str, &str)], &[u64])] = &[
         (
             "windows",
-            "f(x: Vec I64 n) → I64 ←\n  a ← x → windowSum 2\n  b ← a → windowSum 2\n  c ← b → windowSum 2\n  sum(c)\n",
+            "f(x: Vec I64 n) → I64 ←\n  a ← x → windowSum(2)\n  b ← a → windowSum(2)\n  c ← b → windowSum(2)\n  sum(c)\n",
             &[
                 ("", "1 2 3 4 5"),
                 ("", "1 2 9223372036854775807 1 1"),
@@ -153,7 +153,7 @@ fn shared_layout_kernels_name_their_step() {
         ),
         (
             "normalized",
-            "f(x: Matrix F32 m k,s: Matrix F32 m k) → Matrix F32 m k ←\n  a ← x → layerNorm 1\n  b ← s → layerNorm 1\n  a + b\n",
+            "f(x: Matrix F32 m k,s: Matrix F32 m k) → Matrix F32 m k ←\n  a ← x → layerNorm(1)\n  b ← s → layerNorm(1)\n  a + b\n",
             &[
                 ("m=2,k=2", "1 2 3 4 0 1 1 0"),
                 ("m=2,k=2", "1 1e30 3 4 0 1 1 0"),

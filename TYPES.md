@@ -25,7 +25,7 @@ main(words: Seq String) → Int ←
   start : Map String Int ← mapFromEntries([])
   add(counts: Map String Int, word: String) → Map String Int ← mapInsert(word, 1, counts)
   counts ← fold(add, start, words)
-  length(map(((_, n): (String, Int)) ↦ n, mapEntries(counts)))
+  sum(map(((_, n): (String, Int)) ↦ n, mapEntries(counts)))
 ```
 
 The type is a check, as on a constant. It gives `[]`, `None()`, `mapFromEntries([])`
@@ -102,7 +102,7 @@ Here is [examples/typed.tes](examples/typed.tes):
 square(x) ← x²
 apply(g, x) ← g(x)
 report(x: Vec Int[0..255] 8) → ⟨rows: Vec Int 2 ∥ power: Int⟩ ←
-  stats ← ⟨rows: x → rowSum 4 ∥ squares: x → apply(square, _)⟩
+  stats ← ⟨rows: x → rowSum(4) ∥ squares: x → apply(square, _)⟩
   ⟨rows: stats.rows ∥ power: sum(stats.squares)⟩
 ```
 

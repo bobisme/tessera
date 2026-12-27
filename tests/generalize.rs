@@ -8,7 +8,7 @@ ensures result length = k
 ensures result smallest-of input
 ensures result nondecreasing
 
-smallest(k, xs) ← xs → sort → take k";
+smallest(k, xs) ← xs → sort → take(k)";
 
 #[test]
 fn discovery_pools_only_matching_safe_uses() {
@@ -51,7 +51,7 @@ fn discovery_pools_only_matching_safe_uses() {
         .synthesize(contract!("../examples/specs/smallest-seven.tes"))
         .unwrap();
     assert_eq!(s.helpers, ["learned1"]);
-    assert!(s.source.contains("learned1(xs) ← xs → sort → take 7"));
+    assert!(s.source.contains("learned1(xs) ← xs → sort → take(7)"));
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn binds_only_from_target_and_rechecks() {
             assert_eq!(s.helpers, ["low"]);
             assert!(
                 s.source
-                    .contains(&format!("low(xs) ← xs → sort → take {k}"))
+                    .contains(&format!("low(xs) ← xs → sort → take({k})"))
             );
             assert!(s.graph.run(vec![1; k - 1], false).is_err());
         }
@@ -80,11 +80,11 @@ fn binds_only_from_target_and_rechecks() {
 #[test]
 fn rejects_mismatched_parameters_and_false_contracts() {
     for bad in [
-        FAMILY.replace("take k", "take 2"),
+        FAMILY.replace("take(k)", "take(2)"),
         FAMILY.replace("≥ k", "≥ 2"),
         FAMILY.replace("= k", "= 2"),
         FAMILY.replace("smallest-of", "largest-of"),
-        FAMILY.replace("take k", "take k → take k"),
+        FAMILY.replace("take(k)", "take(k) → take(k)"),
     ] {
         assert!(Library::default().add("bad", &bad).is_err(), "{bad}");
     }
@@ -155,7 +155,7 @@ fn exported_template_checks_new_claims_and_reuses_only_matching_quotas() {
                 String::from_utf8_lossy(&out.stderr)
             );
             let text = String::from_utf8(out.stdout).unwrap();
-            assert!(text.contains(&format!("{name}(xs) ← xs → sort → take {k}\n")));
+            assert!(text.contains(&format!("{name}(xs) ← xs → sort → take({k})\n")));
             let path = dir.path().join(format!("{name}{k}.tes"));
             std::fs::write(&path, text).unwrap();
             check.arg(path);

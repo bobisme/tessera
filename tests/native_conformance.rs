@@ -199,7 +199,7 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
     let transposed = root.join("axis-transposed.tes");
     fs::write(
         &transposed,
-        "main(x: Matrix I64 2 2) → Vec I64 2 ← x → transpose → sumAxis 1\n",
+        "main(x: Matrix I64 2 2) → Vec I64 2 ← x → transpose → sumAxis(1)\n",
     )
     .unwrap();
     let case = json!({"args": [], "input": "9223372036854775807 0 1 0"});
@@ -517,7 +517,7 @@ fn named_records_publish_exp_and_take_fields_only_after_success() {
             // `take` belongs to the integer vector profile, which has no exp.
             "take-fields",
             "main(xs) ←
-  head ← xs → take 2
+  head ← xs → take(2)
   ⟨size: length(xs) ∥ head: head ∥ total: sum(xs)⟩
 ",
             &[

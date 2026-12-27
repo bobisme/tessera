@@ -2160,6 +2160,12 @@ pub(crate) enum HostOp {
 }
 
 impl HostOp {
+    /// Whether it is arithmetic on times, which needs neither a host nor its launcher.
+    /// `formatTimestamp` is no arithmetic: only the lowering of effects has it.
+    pub(crate) fn only_calculates(self) -> bool {
+        matches!(self, Self::Time(op) if op.capability().is_none() && op != TimeOp::FormatTimestamp)
+    }
+
     /// Whether it is a wait that a request to stop the program can end.
     pub(crate) fn interruptible(self) -> bool {
         match self {
@@ -2390,13 +2396,12 @@ impl TaskOp {
         matches!(self, Self::BothUntil | Self::MapConcurrentUntil)
     }
 
-    pub(crate) fn callbacks(self) -> &'static [usize] {
-        match self {
-            Self::Scope | Self::Spawn => &[0],
-            Self::Both | Self::BothUntil | Self::Bracket | Self::Serve => &[0, 1],
-            Self::MapConcurrent | Self::MapConcurrentUntil => &[1],
-            _ => &[],
-        }
+    /// The places of the functions that it calls.
+    pub(crate) fn callbacks(self) -> impl Iterator<Item = usize> {
+        let call = crate::roles::library("task", self.name());
+        call.into_iter()
+            .flat_map(|call| call.functions())
+            .map(|(at, _)| at)
     }
 }
 

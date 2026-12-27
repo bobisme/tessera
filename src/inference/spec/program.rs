@@ -58,7 +58,7 @@ fn spelling(op: &Op) -> String {
         Op::KeysByCount { descending } => {
             format!("keysByCount({})", if *descending { "desc" } else { "asc" })
         }
-        Op::Take(k) => format!("take {k}"),
+        Op::Take(k) => format!("take({k})"),
         _ => unreachable!("linear vector stage"),
     }
 }

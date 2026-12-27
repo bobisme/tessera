@@ -112,8 +112,8 @@ fn the_body_decides() {
             "p.tes:1:1: 'mean' combines functions without a name for their input; write mean(xs) ← sum(xs) ÷ length(xs)",
         ),
         (
-            "f(xs) ← low(xs)\nlow ← sort → take 2",
-            "p.tes:2:1: 'low' combines functions without a name for their input; write low(xs) ← xs → sort → take 2",
+            "f(xs) ← low(xs)\nlow ← sort → take(2)",
+            "p.tes:2:1: 'low' combines functions without a name for their input; write low(xs) ← xs → sort → take(2)",
         ),
         (
             "f ← ⟨a: sum ∥ b: length⟩",

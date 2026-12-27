@@ -43,6 +43,7 @@ pub(super) fn package() -> Package {
         main: None,
         dependencies: Default::default(),
         grants: None,
+        permissions: Default::default(),
     }
 }
 
@@ -424,6 +425,7 @@ pub const PRELUDE: &[&str] = &[
     "mapErr",
     "mapRows",
     "mapStream",
+    "must",
     "mapEntries",
     "mapFromEntries",
     "mapGet",

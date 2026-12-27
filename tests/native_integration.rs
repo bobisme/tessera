@@ -24,6 +24,10 @@ fn fixture(root: &Path) {
             include_str!("fixtures/native-integration/src/lib.tes"),
         ),
         (
+            "tessera.permissions.toml",
+            include_str!("fixtures/native-integration/tessera.permissions.toml"),
+        ),
+        (
             "worker/tessera.toml",
             include_str!("fixtures/native-integration/worker/tessera.toml"),
         ),

@@ -87,6 +87,7 @@ pub mod source;
 pub mod second_run;
 mod symbols;
 pub mod syntax_tree;
+mod type_syntax;
 pub mod testing;
 pub mod types;
 pub mod verification;

@@ -192,6 +192,7 @@ impl Finder<'_> {
                 definition: Some(name.into()),
             },
             constant: false,
+            through: vec![],
             edits,
         });
     }

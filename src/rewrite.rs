@@ -47,22 +47,6 @@ pub struct Rewritten {
     pub skipped: Vec<Left>,
 }
 
-/// Stages of a pipeline that the array evaluator reads only without brackets. Slices
-/// 1 and 1b of bn-1xn3u end that, and then this list goes.
-const BARE_STAGES: [&str; 11] = [
-    "sumAxis",
-    "softmax",
-    "layerNorm",
-    "rowSum",
-    "windowSum",
-    "lagDiff",
-    "reshape",
-    "swapAxes",
-    "sliceAxis",
-    "selectRank",
-    "take",
-];
-
 /// Give a whole program its new forms. Fails with the first problem if the text is no
 /// program.
 pub fn rewrite(text: &str) -> Result<Rewritten, Left> {
@@ -381,15 +365,15 @@ impl Writer<'_, '_> {
 
     /// `f x`. `not x` is an operator and stays.
     fn application(&mut self, id: NodeId) -> Option<String> {
-        let [function, argument] = self.children(id)[..] else {
-            return None;
-        };
-        if self.tree.text(function) == "not" || !self.certain(function) || !self.certain(argument) {
+        let children = self.children(id);
+        let (&function, arguments) = children.split_first()?;
+        if self.tree.text(function) == "not" || !children.iter().all(|&id| self.certain(id)) {
             return None;
         }
         self.site(Rule::Brackets);
-        let (function, argument) = (self.write(function), self.write(argument));
-        Some(format!("{function}({argument})"))
+        let function = self.write(function);
+        let arguments: Vec<_> = arguments.iter().map(|&id| self.write(id)).collect();
+        Some(format!("{function}({})", arguments.join(", ")))
     }
 
     /// `f (x)`, which is a call already.
@@ -416,9 +400,11 @@ impl Writer<'_, '_> {
         };
         let children = self.children(stage);
         match self.kind(stage) {
-            NodeKind::Apply if BARE_STAGES.contains(&self.tree.text(children[0])) => {
-                let stage_text = self.with(stage, &[]);
-                Some(self.with(id, &[(stage, stage_text)]))
+            // `reshape [2, 3]` has the form of `xs[2, 3]`.
+            NodeKind::Index if self.tree.text(children[0]) == "reshape" => {
+                self.site(Rule::Brackets);
+                let shape = self.write(children[1]);
+                Some(self.with(id, &[(stage, format!("reshape({shape})"))]))
             }
             NodeKind::Call => {
                 let (function, list) = (children[0], children[1]);

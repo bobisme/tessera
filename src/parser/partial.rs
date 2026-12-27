@@ -7,11 +7,7 @@ use crate::composite::scalars::{ScalarOp, Sum};
 
 /// How many arguments one of these functions takes.
 pub(super) fn arity(name: &str) -> usize {
-    match name {
-        "tryFold" => 3,
-        "streamFrom" | "cancelStream" => 1,
-        _ => 2,
-    }
+    crate::roles::built_in(name).map_or(1, |call| call.arity())
 }
 
 /// The function that `map` and its relatives call.

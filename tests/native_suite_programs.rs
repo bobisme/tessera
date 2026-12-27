@@ -68,7 +68,7 @@ fn f32_layer_norm_matches_in_a_feed_forward_step() {
 step(x: Matrix F32 t d, up: Matrix F32 d f, down: Matrix F32 f d) → ⟨y: Matrix F32 t d ∥ loss: F32⟩ ←
   z ← layerNormRowsF32(x) @ up
   activated ← (z × 0.5) × (1.0 + (z / ((1.0 + z²) → sqrt)))
-  y ← (x + (activated @ down)) → layerNorm 1
+  y ← (x + (activated @ down)) → layerNorm(1)
   ⟨y: y ∥ loss: sum((y - x)²)⟩
 ";
     let cells = |count: usize, scale: f32| {
@@ -97,10 +97,10 @@ step(x: Matrix F32 t d, up: Matrix F32 d f, down: Matrix F32 f d) → ⟨y: Matr
 fn a_causal_head_matches() {
     let packaged = Packaged::new();
     let source = "step(x: Matrix F32 t d, q: Matrix F32 d 2, k: Matrix F32 d 2, v: Matrix F32 d 2, o: Matrix F32 2 c) → ⟨scores: Matrix F32 t c ∥ weights: Matrix F32 t t⟩ ←
-  a ← x → layerNorm 1
+  a ← x → layerNorm(1)
   p ← causalSoftmax(((a @ q) @ ((a @ k) → transpose)) × 0.7)
   ⟨scores: (p @ (a @ v)) @ o ∥ weights: p⟩
-rows(x: Matrix F32 m n) → Matrix F32 m n ← x → softmax 1
+rows(x: Matrix F32 m n) → Matrix F32 m n ← x → softmax(1)
 batches(x: Array F32 [b,n,n]) → Array F32 [b,n,n] ← causalSoftmax(x)
 ";
     let cells = |count: usize, scale: f32| {
@@ -142,12 +142,12 @@ batches(x: Array F32 [b,n,n]) → Array F32 [b,n,n] ← causalSoftmax(x)
 fn a_symbolic_batch_matches() {
     let packaged = Packaged::new();
     let source = "step(x: Matrix F32 b*c d, w: Matrix F32 d v) → ⟨total: F32 ∥ scores: Matrix F32 b*c v⟩ ←
-  q ← x → reshape [b,c,d]
-  y ← (causalSoftmax(q @ (q → transpose)) @ q) → reshape [b*c,d]
+  q ← x → reshape([b,c,d])
+  y ← (causalSoftmax(q @ (q → transpose)) @ q) → reshape([b*c,d])
   scores ← y @ w
   ⟨total: sum(scores) ∥ scores: scores⟩
-sums(x: Vec Int a*b) → Vec Int a ← x → reshape [a,b] → sumAxis 1
-rows(x: Matrix Int m n, y: Vec Int a*b) → Vec Int m ← x → mapRows(r ↦ sum((y → reshape [a,b] → sumAxis 0) × (y → reshape [a,b] → sumAxis 0)) + sum(r))
+sums(x: Vec Int a*b) → Vec Int a ← x → reshape([a,b]) → sumAxis(1)
+rows(x: Matrix Int m n, y: Vec Int a*b) → Vec Int m ← x → mapRows(r ↦ sum((y → reshape([a,b]) → sumAxis(0)) × (y → reshape([a,b]) → sumAxis(0))) + sum(r))
 ";
     let weights = |count: usize| {
         let cells = (0..count).map(|i| ((i * 7 % 23) as f32 / 9. - 1.2).to_string());
@@ -419,9 +419,9 @@ const ARRAYS: &[Case] = &[
     (
         "captured-views",
         "pack(view) ← () ↦ ⟨flat: view → flatten ∥ copied: view → compact → flatten⟩
-f(x) : Matrix Int 3 4 → ⟨strided: Vec Int 4 ∥ compacted: Vec Int 4 ∥ offset: Vec Int 4⟩ ←
-  first ← x → sliceAxis 0 0 2 → sliceAxis 1 1 3 → transpose
-  offset ← x → sliceAxis 0 1 3 → sliceAxis 1 1 3 → transpose
+f(x: Matrix Int 3 4) → ⟨strided: Vec Int 4 ∥ compacted: Vec Int 4 ∥ offset: Vec Int 4⟩ ←
+  first ← x → sliceAxis(0, 0, 2) → sliceAxis(1, 1, 3) → transpose
+  offset ← x → sliceAxis(0, 1, 3) → sliceAxis(1, 1, 3) → transpose
   a ← pack(first)
   b ← pack(first → compact)
   c ← pack(offset)
@@ -486,11 +486,11 @@ fixed(x: Matrix F32 3 2) → Matrix F32 3 2 ← x
     ),
     (
         "slice-compact",
-        "f(x) : Matrix Int m 3 → ⟨rows: Vec Int 3 ∥ columns: Vec Int 2 ∥ empty: Int⟩ ←
-  rows ← x → sliceAxis 0 1 3
-  totals ← rows → sumAxis 0
-  columns ← rows → sliceAxis 1 1 3 → compact → sumAxis 0
-  empty ← rows → sliceAxis 0 2 2 → sum
+        "f(x: Matrix Int m 3) → ⟨rows: Vec Int 3 ∥ columns: Vec Int 2 ∥ empty: Int⟩ ←
+  rows ← x → sliceAxis(0, 1, 3)
+  totals ← rows → sumAxis(0)
+  columns ← rows → sliceAxis(1, 1, 3) → compact → sumAxis(0)
+  empty ← rows → sliceAxis(0, 2, 2) → sum
   ⟨rows: totals ∥ columns: columns ∥ empty: empty⟩
 ",
         &[("", "1 2 3 4 5 6 7 8 9"), ("", "1 2 3 4 5 6")],
@@ -505,10 +505,10 @@ project(w: Matrix Int 1 1,x: Matrix Int 1 1) → Matrix Int 1 1 ← x @ w
     ),
     (
         "reshaped-window",
-        "f(x,witness) : Matrix Int b*c 3 × Vec Int b → ⟨view: Matrix Int b _ ∥ packed: Matrix Int b _⟩ ←
-  window ← x → sliceAxis 1 1 3
-  view ← window → reshape [b,_]
-  packed ← window → compact → reshape [b,_]
+        "f(x: Matrix Int b*c 3,witness: Vec Int b) → ⟨view: Matrix Int b _ ∥ packed: Matrix Int b _⟩ ←
+  window ← x → sliceAxis(1, 1, 3)
+  view ← window → reshape([b,_])
+  packed ← window → compact → reshape([b,_])
   ⟨view: view ∥ packed: packed⟩
 ",
         &[

@@ -94,7 +94,7 @@ fn verifies_selected_plan_and_runs_sample() {
     );
     let text = String::from_utf8(out.stdout).unwrap();
     for part in [
-        "f(xs) ← xs → sort → take 3",
+        "f(xs) ← xs → sort → take(3)",
         "All promises inferred",
         "Lean 4.36.0 checked StableTop.smallest_correct",
         "Sample passed: ⟨result: [-2, -1, 0]⟩",
@@ -135,26 +135,26 @@ fn synthesized_plans_share_receipts() {
 fn shortest_guard_free_programs() {
     let fixture_three = contract!("../examples/specs/smallest-three.tes");
     for (header, body) in [
-        (fixture_three.to_owned(), "xs → sort → take 3"),
+        (fixture_three.to_owned(), "xs → sort → take(3)"),
         (
             fixture_three.replace("nondecreasing", "nonincreasing"),
-            "xs → sort → take 3 → reverse",
+            "xs → sort → take(3) → reverse",
         ),
         (
             fixture_three.replace("smallest", "largest"),
-            "xs → sort → reverse → take 3 → reverse",
+            "xs → sort → reverse → take(3) → reverse",
         ),
         (
             fixture_three
                 .replace("smallest", "largest")
                 .replace("nondecreasing", "nonincreasing"),
-            "xs → sort → reverse → take 3",
+            "xs → sort → reverse → take(3)",
         ),
         (
             format!("requires input nondecreasing\n{fixture_three}"),
-            "xs → take 3",
+            "xs → take(3)",
         ),
-        ("ensures result length = 0".into(), "xs → take 0"),
+        ("ensures result length = 0".into(), "xs → take(0)"),
         (
             "ensures result permutation-of input\nensures result nonincreasing".into(),
             "xs → sort → reverse",

@@ -35,7 +35,7 @@ impl Readers {
     }
 
     /// The same, for a slot that has a reader.
-    pub(super) fn only(&self, slot: usize, reader: impl Fn(usize) -> bool) -> bool {
+    pub(in super::super) fn only(&self, slot: usize, reader: impl Fn(usize) -> bool) -> bool {
         !self.slots[slot].1.is_empty() && self.all(slot, reader)
     }
 }

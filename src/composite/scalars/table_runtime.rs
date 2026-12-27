@@ -65,11 +65,17 @@ impl TableOp {
                 }
                 Map(table.into())
             }
-            (Self::MapEntries, Map(entries)) => Seq(entries
-                .iter()
-                .map(|(key, value)| Tuple([Scalar::from(key), value.clone()].into()))
-                .collect()),
+            (Self::MapEntries, Map(entries)) => {
+                #[cfg(test)]
+                super::counted::tests::list(entries.len());
+                Seq(entries
+                    .iter()
+                    .map(|(key, value)| Tuple([Scalar::from(key), value.clone()].into()))
+                    .collect())
+            }
             (Self::SetItems, Set(items)) => {
+                #[cfg(test)]
+                super::counted::tests::list(items.len());
                 Seq(items.iter().map(|(key, ())| Scalar::from(key)).collect())
             }
             (Self::MapGet, Map(table)) => table.get(&key()?).ok_or("map key is absent")?.clone(),

@@ -17,8 +17,8 @@ Find the three most frequent numbers and multiply them. Do the same for the thre
 ```tessera
 solve(xs) ←
   counts ← frequencies(xs)
-  ⟨ most:  counts → keysByCount(desc) → take 3 → product
-    least: counts → keysByCount(asc)  → take 3 → product ⟩
+  ⟨ most:  counts → keysByCount(desc) → take(3) → product
+    least: counts → keysByCount(asc)  → take(3) → product ⟩
 ```
 
 Read each pipeline from left to right. `←` binds a name, `→` passes a value to the next operation, and `⟨…⟩` returns named fields. Both branches share one frequency table.
@@ -73,7 +73,7 @@ Support varies by program and target. See the [capability matrix](notes/language
 
 ### Functions and notation
 
-- Left-to-right pipelines: `xs → sort → take 3 → product`.
+- Left-to-right pipelines: `xs → sort → take(3) → product`.
 - Named functions and indented local bindings with `←`.
 - Three ways to call a unary helper: `mean xs`, `mean(xs)` and `xs → mean`.
 - Shared results when the same helper receives the same graph input.
@@ -124,8 +124,8 @@ Support varies by program and target. See the [capability matrix](notes/language
 
 - Scalar broadcasting and trailing-axis broadcasting with singleton dimensions and CPU shape checks.
 - [Explicit element and row mapping](ARRAYS.md#map-elements-or-rows-explicitly) with `map` and `mapRows`.
-- Axis reductions such as `image → sumAxis 2`.
-- Flattening and reshaping in logical row-major order, with one inferred extent in `reshape [_,3]`.
+- Axis reductions such as `image → sumAxis(2)`.
+- Flattening and reshaping in logical row-major order, with one inferred extent in `reshape([_,3])`.
 - Transposing the last two axes or exchanging arbitrary axes with `swapAxes`.
 - Matrix products with `@`, including [batched products](examples/batches.tes) with matching batch axes.
 - One- and two-operand `einsum` with explicit output axes.
@@ -254,7 +254,7 @@ cargo run -q -- synth examples/specs/smallest-three.tes --no-lean --source
 Tessera preserves those declarations and generates the function:
 
 ```tessera
-f(xs) ← xs → sort → take 3
+f(xs) ← xs → sort → take(3)
 ```
 
 The execution plan keeps only the three smallest values. With **Lean 4.36.0** available on `PATH` or via `TESSERA_LEAN`, you can certify the optimized program and run a sample:

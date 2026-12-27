@@ -66,7 +66,7 @@ fn savings_require_safe_uses() {
         .into_iter()
         .collect::<Vec<_>>();
     for _ in 0..8 {
-        corpus.push(parse("f(x) ← x → sort → take 3").unwrap());
+        corpus.push(parse("f(x) ← x → sort → take(3)").unwrap());
         corpus.push(
             parse(
                 "requires input length ≥ 3\nf(x) ←\n  y ← x → sort\n  ⟨all:y ∥ first:y → take 3⟩",

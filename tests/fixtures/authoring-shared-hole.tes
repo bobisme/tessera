@@ -10,6 +10,6 @@ secondAlias(xs) ← xs → tieOrder
 pub main(xs) ←
   counts ← firstAlias(xs) → frequencies
   other ← secondAlias(xs) → frequencies
-  most ← counts → keysByCount(desc) → take 3 → product
-  least ← other → keysByCount(asc) → take 3 → product
+  most ← counts → keysByCount(desc) → take(3) → product
+  least ← other → keysByCount(asc) → take(3) → product
   most - least
