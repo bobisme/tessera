@@ -4700,9 +4700,10 @@ no named time zones.
 `json.field(name, value)` and `json.element(index, value)` look into a decoded value.
 
 `std.bits` has `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`
-and `countOnes` for whole numbers as 64 bits in two's complement. `shiftLeft`
-fails if the result does not fit; mask with `bitAnd` first to drop high bits.
-`shiftRight` keeps the sign. `std.bytes` writes whole numbers with
+and `countOnes` for whole numbers of any size in two's complement, where a negative
+number has endless ones in front, as in Python. `shiftLeft` loses no bit; mask with
+`bitAnd` to drop high bits. `shiftRight` keeps the sign, and `countOnes` fails for a
+negative number. `std.bytes` writes whole numbers with
 `writeU16BE(n)` and the like, one for each function that reads them, and fails
 if the number does not fit. `bytes.toHex` and `bytes.fromHex` convert to and from
 hexadecimal text, and `toBase64`, `fromBase64`, `toBase64Url` and `fromBase64Url` to

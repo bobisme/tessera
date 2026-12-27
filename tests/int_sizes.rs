@@ -132,6 +132,8 @@ fn shifts_and_powers_refuse_before_they_allocate() {
     );
     let huge = "powerInt(2, 200)";
     for (body, expected) in [
+        ("bits.shiftRight(5, n)", "⟨result: 0⟩\n"),
+        ("bits.shiftRight(-5, n)", "⟨result: -1⟩\n"),
         ("bits.shiftLeft(0, n)", "⟨result: 0⟩\n"),
         ("powerInt(1, n)", "⟨result: 1⟩\n"),
     ] {
