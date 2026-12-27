@@ -12,6 +12,8 @@ use std::{
     path::Path,
 };
 
+const NOT_FOR_EVERY_TYPE: &str = "it does not work for every type: ";
+
 /// Helpers waiting for a checked caller, in source order.
 #[derive(Default)]
 pub struct CallSites {
@@ -96,6 +98,10 @@ impl CallSites {
                 .iter()
                 .filter_map(|name| linked.definition_target(name).cloned()),
         );
+    }
+
+    pub fn is_checked(&self, target: &Target) -> bool {
+        self.checked.contains(target)
     }
 
     pub fn finish(self) -> impl Iterator<Item = Helper> {
@@ -183,6 +189,61 @@ impl Project {
         if !expanded.takes_function() || def.is_type_declaration() {
             return Ok(None);
         }
+        self.check_with_stand_ins(file, def, calls)
+    }
+
+    /// Check the body of a helper with a signature that nothing calls. Returns
+    /// what is wrong if a call could still give it types with which it works.
+    pub fn check_uncalled(
+        &self,
+        file: &Path,
+        def: &Definition,
+        calls: &mut CallSites,
+    ) -> Result<Option<String>, String> {
+        if super::link::has_symbolic_signature(&self.with_expanded_signature(file, def)?) {
+            let note = self.check_with_stand_ins(file, def, calls);
+            let note = note.unwrap_or_else(Some).unwrap_or_default();
+            let reason = note.split_once(NOT_FOR_EVERY_TYPE);
+            return Ok(reason.map(|(_, why)| why.to_owned()));
+        }
+        // The scalar evaluator takes most of them as an entry, and its errors
+        // are about the body. The others need an entry or a caller of their own.
+        let target = target(file, def);
+        let reachable = self.reachable(&target);
+        let scalar = super::link::EntryAs::Scalar;
+        let linked = self.lower_mode(target, reachable, false, false, scalar, None);
+        let linked = linked.map_err(String::from);
+        let error = match linked.and_then(|linked| Self::check_linked(&linked, calls)) {
+            Ok(()) => return Ok(None),
+            Err(error) => error,
+        };
+        if self.check_alone(file, def).is_ok()
+            || self.check_with_stand_ins(file, def, calls).is_ok()
+        {
+            return Ok(None);
+        }
+        Err(error)
+    }
+
+    fn check_linked(linked: &Linked, calls: &mut CallSites) -> Result<(), String> {
+        if let Some(plan) = linked.ordered_plan()? {
+            calls.checked(linked, Checked::Ordered(&plan));
+        } else {
+            let program = linked
+                .composite_program()
+                .map_err(|e| linked.diagnostic(e))?;
+            calls.checked(linked, Checked::Composite(&program));
+        }
+        Ok(())
+    }
+
+    fn check_with_stand_ins(
+        &self,
+        file: &Path,
+        def: &Definition,
+        calls: &mut CallSites,
+    ) -> Result<Option<String>, String> {
+        let expanded = self.with_expanded_signature(file, def)?;
         let types = expanded.signature_parts().expect("a signature").0;
         let (input, result) = def.signature_parts().ok_or("missing signature")?;
         let split = |text| products::split(text, '×').map(str::to_owned).collect();
@@ -273,15 +334,7 @@ impl Project {
         };
         let mut check = || {
             let linked = project.link_definition(file, caller)?;
-            if let Some(plan) = linked.ordered_plan()? {
-                calls.checked(&linked, Checked::Ordered(&plan));
-            } else {
-                let program = linked
-                    .composite_program()
-                    .map_err(|e| linked.diagnostic(e))?;
-                calls.checked(&linked, Checked::Composite(&program));
-            }
-            Ok(())
+            Self::check_linked(&linked, calls)
         };
         match check().map_err(clean) {
             Ok(()) if symbols.is_empty() => {
@@ -292,7 +345,7 @@ impl Project {
             )),
             Err(error) if symbols.is_empty() => Err(error),
             Err(error) => Ok(Some(format!(
-                "checked only where it is called, because it does not work for every type: {}",
+                "checked only where it is called, because {NOT_FOR_EVERY_TYPE}{}",
                 error.lines().next().unwrap_or_default()
             ))),
         }

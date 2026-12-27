@@ -41,6 +41,9 @@ zeroize = "=1.9.0"
 rustix = { version = "1", features = ["process", "event", "fs"] }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"], optional = true }
 memchr = "2"
+# Ints beyond 64 bits in `tessera run`. Only integer.rs names it.
+num-bigint = "=0.5.1"
+num-traits = { version = "0.2", default-features = false }
 # std.regex. The time to find one match is linear in the text for every pattern.
 # Native programs have the same version (tests/std_regex.rs).
 regex = "=1.13.2"

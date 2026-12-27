@@ -32,6 +32,7 @@ use std::{
 
 const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/user-programs");
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
+const INT_LIMIT: &str = "this Int needs more than 64 bits, the limit of native builds";
 
 /// A text, or a list of bytes that are not one.
 fn bytes(value: &Value) -> Vec<u8> {
@@ -122,13 +123,30 @@ fn wrong(source: &Path, write: bool) -> Vec<String> {
     for (number, case) in (1..).zip(&mut cases) {
         for json in [false, true] {
             let run = outcome(&[TESSERA, "run", program], case, json);
+            // A case with `"beyond_64_bits": true` has an Int with which `run` goes
+            // on and a build stops, until builds have large Ints (bn-ox7c5).
+            let limited = case["beyond_64_bits"] == true;
+            let mut stops = vec![];
             for (backend, binary) in &binaries {
                 let native = outcome(&[binary.to_str().unwrap()], case, json);
-                if native != run {
+                if limited {
+                    let said = native["stderr"].as_str().unwrap();
+                    if native == run || !said.contains(INT_LIMIT) {
+                        found.push(format!(
+                            "{name}, case {number}: {backend} does not stop at 64 bits\n{native:#}"
+                        ));
+                    }
+                    stops.push(native);
+                } else if native != run {
                     found.push(format!(
                         "{name}, case {number}: {backend}\n{native:#}\nbut run\n{run:#}"
                     ));
                 }
+            }
+            if stops.windows(2).any(|pair| pair[0] != pair[1]) {
+                found.push(format!(
+                    "{name}, case {number}: backends differ\n{stops:#?}"
+                ));
             }
             if json {
                 continue;

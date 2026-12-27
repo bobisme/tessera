@@ -311,7 +311,7 @@ test \"forms\"
     ⟨a: 1 ∥ b: _⟩ → ⟨p ∥ a: 7⟩
     _ → p
   xs : Seq Int ← [..1..=3, q.a]
-  assert xs → map(x ↦ x²) → sum = 63
+  assert sum(map(x ↦ x², xs)) = 63
   assert not(1 < 0 ≤ 3) and xs[3] ≠ 0
 
 property \"requires\"
@@ -422,5 +422,153 @@ fn a_value_with_an_unknown_name_beside_a_missing_import() {
         assert_eq!(code, Some(1), "{text}");
         let formatted = tessera::format::format_file(&source).unwrap();
         assert_eq!(formatted, format!("{import}\n\n{source}"));
+    }
+}
+
+/// Tests with a wrong type in their own line, among many that are right.
+#[test]
+fn wrong_types_in_tests() {
+    let mut source = String::from(
+        "type Shape ← Dot | Box(Int)
+area(shape: Shape) → Int ← match shape
+  Dot → 0
+  Box(side) → side × side
+double(n: Int) → Int ← n × 2
+main(n: Int) → Int ← n
+
+",
+    );
+    // Each body has names of its own, and these are the same in all.
+    for i in 0..40 {
+        source += &format!("test \"t{i}\"\n  side ← {i}\n  assert area(Box(side)) = side × side\n");
+    }
+    let start = source.lines().count();
+    let (code, text) = on(&["check", "p.tes", "--no-lean"], &source);
+    assert_eq!(code, Some(0), "{text}");
+    source += "test \"text\"
+  side ← \"4\"
+  assert area(Box(side)) = 16
+test \"number\"
+  assert area(3) = 9
+test area
+  Dot ⇒ 0
+  Box(2) ⇒ \"4\"
+property \"p\"
+  for n: Int
+    assert double(n)
+bench \"b\"
+  area(1.5)
+test \"other names\"
+  side ← true
+  assert if side then area(Dot) = 0 else false
+";
+    let found = errors(&source);
+    let line = |error: &String| {
+        let mut words = error.split([':', ' ']);
+        words.find_map(|word| word.trim_end_matches(',').parse::<usize>().ok())
+    };
+    let lines: Vec<_> = found.iter().filter_map(line).map(|n| n - start).collect();
+    assert_eq!(lines, [3, 5, 8, 11, 13], "{found:#?}");
+}
+
+/// One error in a function is reported there, and not again in its tests.
+#[test]
+fn a_function_that_only_a_test_calls() {
+    let source = "f(p: (Int, String)) → Int ← p.0 + p.1
+g(r: ⟨a: Int ∥ b: Int⟩) → Int ← r.a = 2
+size(xs: Vec Int n) → String ← length(xs)
+right(p: (Int, Int)) → Int ← p.0 + p.1
+main(n: Int) → Int ← n
+test \"t\"
+  assert f((1, \"a\")) = 3
+  assert size([1]) = \"1\"
+  assert right((1, 2)) = 3
+";
+    let mut found = errors(source);
+    found.retain(|line| !line.ends_with("checked at call sites"));
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "p.tes:3: expected String, inferred Int",
+            "p.tes:f: p.tes:line 1: add needs numbers, got Int and String",
+            "p.tes:g: p.tes:line 2: expected result: Int, inferred result: Bool",
+        ]
+    );
+}
+
+/// A call can still give it types with which it works.
+#[test]
+fn a_generic_function_that_nothing_calls() {
+    let source = "sum2(a: Type t, b: Type t) → Type t ← a + b
+first(a: Type t, b: Type t) → Type t ← a
+main(n: Int) → Int ← n
+";
+    let (code, text) = on(&["check", "p.tes", "--no-lean"], source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(text.matches("was not checked").count(), 1, "{text}");
+    assert!(
+        text.contains("p.tes:1: warning: sum2 was not checked"),
+        "{text}"
+    );
+}
+
+#[test]
+fn mistakes_in_a_simulation() {
+    let source = "use std.fs (tryWriteText)
+use std.sim
+
+main(path: String, n: Int) → Result Unit IOError ← tryWriteText(path, f\"{n}\")
+
+wrote(out: Option String) → Bool ← out ≠ None
+count(out: Option String) → Int ← 1
+
+sim \"writes\"
+  setup
+    sim.model(\"text-files/1\")
+    sim.grantWrite(\"out\")
+  run
+    outcome ← main(\"out\", 3)
+  expect
+    outcome is Ok
+    check wrote(sim.file(\"out\"))
+";
+    let (code, text) = on(&["check", "p.tes", "--no-lean"], source);
+    assert_eq!(code, Some(0), "{text}");
+    for (right, wrong, error) in [
+        (
+            "grantWrite",
+            "grantWritten",
+            "p.tes:12: unknown, repeated or malformed setup directive",
+        ),
+        (
+            "(\"out\", 3)",
+            "(\"out\")",
+            "p.tes:14: main: expected 2 scalar arguments, got 1",
+        ),
+        (
+            "(\"out\", 3)",
+            "(\"out\", \"3\")",
+            "p.tes:14: main: argument 2: expected Int",
+        ),
+        (
+            "check wrote",
+            "check wrotte",
+            "p.tes:17: check wrotte: no function 'wrotte' in this file",
+        ),
+        (
+            "check wrote",
+            "check count",
+            "p.tes:17: check count must return Bool",
+        ),
+        (
+            "sim.file(\"out\"))",
+            "sim.now())",
+            "p.tes:17: check wrote: argument 1: expected Option String",
+        ),
+    ] {
+        let changed = source.replace(right, wrong);
+        assert_ne!(changed, source);
+        assert_eq!(errors(&changed), [error]);
     }
 }

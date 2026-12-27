@@ -121,6 +121,17 @@ fn take_metadata_is_strict_and_the_emitted_view_copies_nothing() {
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
             match reference.run_with_failure(&xs, false) {
+                // The reference goes on where the build stops at its limit.
+                Ok(expected) if xs.first() == Some(&i64::MAX) => {
+                    assert_eq!(
+                        expected,
+                        "⟨result: [18446744073709551614, 9223372036854775807]⟩"
+                    );
+                    assert_eq!(output.status.code(), Some(1), "{output:?}");
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    assert!(stderr.contains(crate::composite::beyond::INT_LIMIT));
+                    assert_eq!(staging, ["array staging: 2"], "{output:?}");
+                }
                 Ok(expected) => {
                     assert!(output.status.success(), "{output:?}");
                     assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
@@ -224,7 +235,7 @@ fn emitted_reshape_and_slice_views_match_interpreter() {
             None,
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int 2 n ←\n  y ← x * x\n  y → sliceAxis 0 0 2\n",
+            "main(x) : Matrix I64 m n → Matrix I64 2 n ←\n  y ← x * x\n  y → sliceAxis 0 0 2\n",
             "m=1,n=1",
             &[i64::MAX],
             None,
@@ -405,7 +416,7 @@ fn executable_flatten_views_keep_shared_roots_and_staging() {
             assert_eq!(output.status.code(), Some(1), "{output:?}");
             assert!(output.stdout.is_empty());
             let failure: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(failure["class"], "arithmetic");
+            assert_eq!(failure["class"], "resource_limit");
         }
     }
 }

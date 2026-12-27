@@ -63,7 +63,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn apply(&self, values: &[Value]) -> Result<Value, ExecutionFailure> {
+    pub(crate) fn apply(&self, values: &[Value], sized: bool) -> Result<Value, ExecutionFailure> {
         match self {
             Self::Literal(value) => Ok(value.clone()),
             Self::PropertyInt => unreachable!("property inputs are supplied before execution"),
@@ -73,12 +73,13 @@ impl Node {
             Self::Contract { input, clause } => {
                 let input = &values[*input];
                 let failure = if clause.output.is_some() {
-                    clause.postcondition_failure(input, &values[clause.slot])
+                    clause.postcondition_failure(input, &values[clause.slot], sized)
                 } else {
-                    let Value::Vector(xs) = input else {
-                        unreachable!("checked vector contract")
-                    };
-                    clause.precondition_failure(xs)
+                    match input {
+                        Value::Vector(xs) => clause.precondition_failure(xs),
+                        Value::Large(xs) => clause.exact_precondition(xs),
+                        _ => unreachable!("checked vector contract"),
+                    }
                 };
                 failure.map_or(Ok(Value::Bool(true)), Err)
             }
@@ -408,21 +409,15 @@ impl NativeSuite {
 }
 
 impl NativeSuite {
-    /// The errors in the bodies of benches, and of tests and properties with a
-    /// syntax error, a line that is no statement or without an assertion, each
-    /// with its place.
+    /// The errors in the bodies of tests, properties and benches, each with its
+    /// place.
     /// Those that follow from an error in a definition are left out. Other
     /// errors, such as one of a type, show when the tests run.
     pub fn body_errors(&self, broken: &BTreeSet<Target>) -> Vec<String> {
         let project = &self.project;
         let mut places = BTreeSet::new();
         let mut errors = vec![];
-        for case in self.cases.iter().chain(&self.benches) {
-            // To compile every body makes `check` up to 20 times slower on a
-            // file with hundreds of table rows.
-            if !project.native_declaration(case).suspect() {
-                continue;
-            }
+        for case in self.unfit() {
             let Some(mut error) = self.body_error(case) else {
                 continue;
             };
@@ -433,8 +428,12 @@ impl NativeSuite {
                 Path::new(file) == case.file && lines.contains(&line)
             });
             let used = case.references.iter().map(|r| &r.target);
-            let mut used = used.flat_map(|target| project.reachable(target));
-            if !own && used.any(|target| broken.contains(&target)) {
+            let mut used = used
+                .chain(&case.target)
+                .flat_map(|target| project.reachable(target));
+            // A wrong type here can follow from an error in a helper. What a
+            // reader of the test alone calls wrong does not.
+            if !(own && test.suspect()) && used.any(|target| broken.contains(&target)) {
                 continue;
             }
             if errors::place(&error).is_none() {
@@ -450,6 +449,46 @@ impl NativeSuite {
             }
         }
         errors
+    }
+
+    /// The cases whose bodies may have an error. To compile each body alone
+    /// makes `check` up to 20 times slower on a file with hundreds of tests, so
+    /// a file's bodies are read as one program. If something in it is wrong,
+    /// its halves tell where.
+    fn unfit(&self) -> Vec<&TestCase> {
+        let project = &self.project;
+        let mut unfit = vec![];
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for (at, case) in self.cases.iter().chain(&self.benches).enumerate() {
+            let test = project.native_declaration(case);
+            if test.suspect() && !matches!(case.id.declaration, TestDeclarationId::Bench(_)) {
+                unfit.push((at, case));
+                continue;
+            }
+            let (alone, column) = match &case.id.declaration {
+                // Its inputs belong to the program.
+                TestDeclarationId::Property(_) | TestDeclarationId::Bench(_) => (at + 1, 0),
+                TestDeclarationId::Table(_) => (0, 2),
+                TestDeclarationId::Test(_) => (0, test.body.first().map_or(0, |part| part.start)),
+            };
+            let group = groups.entry((&case.file, alone, column)).or_default();
+            group.push((at, case));
+        }
+        let mut waiting: Vec<_> = groups.into_values().collect();
+        while let Some(mut group) = waiting.pop() {
+            let cases: Vec<_> = group.iter().map(|(_, case)| *case).collect();
+            if project.bodies_fit(&cases) {
+                continue;
+            }
+            if group.len() == 1 {
+                unfit.append(&mut group);
+                continue;
+            }
+            let half = group.split_off(group.len() / 2);
+            waiting.extend([half, group]);
+        }
+        unfit.sort_by_key(|(at, _)| *at);
+        unfit.into_iter().map(|(_, case)| case).collect()
     }
 
     /// Why a body cannot run, as a run would report it. None if it runs, or if
@@ -818,6 +857,7 @@ fn value_cost(value: &Value) -> usize {
             .iter()
             .fold(1usize, |cost, value| cost.saturating_add(value_cost(value))),
         Value::Counts(values) => values.len().max(1),
+        Value::Large(values) => values.entries().max(1),
         _ => value.len().unwrap_or(1).max(1),
     }
 }
@@ -826,6 +866,7 @@ fn number(value: &Value) -> f64 {
     match value {
         Value::Real(n) => *n,
         Value::Int(n) => *n as f64,
+        Value::Large(n) => n.real().expect("checked scalar"),
         _ => unreachable!("checked scalar"),
     }
 }
@@ -837,6 +878,9 @@ pub(crate) fn near(a: &Value, b: &Value, absolute: f64, relative: f64) -> Result
 
 fn numeric_order(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
+        (Value::Large(_), _) | (_, Value::Large(_)) => {
+            crate::large::order(a, b).expect("checked numbers")
+        }
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
         (Value::Int(x), Value::Real(y)) => {
             // Compare the integral part before considering a fractional tail.
@@ -896,6 +940,24 @@ fn equal(a: &Value, b: &Value, tolerance: Option<(f64, f64)>) -> Result<(), Stri
     }
 }
 
+fn is_number(value: &Value) -> bool {
+    match value {
+        Value::Int(_) | Value::Real(_) => true,
+        Value::Large(value) => value.is_int(),
+        _ => false,
+    }
+}
+
+/// The items of a list of numbers.
+fn items(value: &Value) -> Vec<Value> {
+    match value {
+        Value::Vector(xs) => xs.iter().copied().map(Value::Int).collect(),
+        Value::Reals(xs) => xs.iter().copied().map(Value::Real).collect(),
+        Value::Large(xs) => xs.items(),
+        _ => vec![],
+    }
+}
+
 type Difference = (f64, Vec<usize>, String, String);
 
 fn differences(
@@ -935,6 +997,14 @@ fn differences(
             }
             return;
         }
+        (Value::Large(x), _) | (_, Value::Large(x))
+            if !x.is_int() && a.len().is_some() && a.len() == b.len() =>
+        {
+            for (i, (a, b)) in items(a).iter().zip(&items(b)).enumerate() {
+                item(i, a, b);
+            }
+            return;
+        }
         (Value::Reals(a), Value::Reals(b)) if a.len() == b.len() => {
             for (i, (&a, &b)) in a.iter().zip(b).enumerate() {
                 item(i, &Value::Real(a), &Value::Real(b));
@@ -944,7 +1014,7 @@ fn differences(
         _ => {}
     }
     let error = match (a, b) {
-        (Value::Int(_) | Value::Real(_), Value::Int(_) | Value::Real(_)) => {
+        _ if is_number(a) && is_number(b) => {
             if numeric_order(a, b) == Ordering::Equal {
                 return;
             }

@@ -428,7 +428,7 @@ fn a_failure_names_the_call_and_keeps_its_place_among_others() {
     agree(&[
         (
             "calls",
-            "f(a) : Vec Int n → Vec Int n ← a + 1\ng(a) : Vec Int n → Vec Int n ← a + 2\nmain(a, s) : Vec Int _ × String → (Vec Int _, String) ←\n  b ← f(a)\n  c ← g(b)\n  d ← f(c)\n  (if length(s) > 1 then f(d) else d, s)\n",
+            "f(a) : Vec I64 n → Vec I64 n ← a + 1\ng(a) : Vec I64 n → Vec I64 n ← a + 2\nmain(a, s) : Vec I64 _ × String → (Vec I64 _, String) ←\n  b ← f(a)\n  c ← g(b)\n  d ← f(c)\n  (if length(s) > 1 then f(d) else d, s)\n",
             &[
                 "[[1],\"s\"]",
                 "[[BIG],\"s\"]",
@@ -440,7 +440,7 @@ fn a_failure_names_the_call_and_keeps_its_place_among_others() {
         (
             // A body of value code that two calls share, with a call inside.
             "inside",
-            "f(a) : Vec Int n → Vec Int n ← a + 1\nw(a, s) : Vec Int _ × String → (Vec Int _, String) ←\n  b ← f(a)\n  (f(b), f\"{s}{sum(b)}\")\nmain(a, s) : Vec Int _ × String → (Vec Int _, String) ←\n  (b, t) ← w(a, s)\n  w(b, t)\n",
+            "f(a) : Vec I64 n → Vec I64 n ← a + 1\nw(a, s) : Vec I64 _ × String → (Vec I64 _, String) ←\n  b ← f(a)\n  (f(b), f\"{s}{sum(b)}\")\nmain(a, s) : Vec I64 _ × String → (Vec I64 _, String) ←\n  (b, t) ← w(a, s)\n  w(b, t)\n",
             &[
                 "[[1],\"s\"]",
                 "[[BIG],\"s\"]",
@@ -508,7 +508,7 @@ fn effects_and_tasks_can_surround_a_helper() {
         ),
         (
             "tasks",
-            "use std.task as task\nf(a) : Vec Int n → Vec Int n ← a * a\nwork(v, unit) : Vec Int _ × Unit → Int ← sum(f(v))\nmain(v, w, s) : Vec Int _ × Vec Int _ × String → (Int, Int, String) ←\n  (a, b) ← task.both(work(v), work(w), [])\n  (a, b, s)\n",
+            "use std.task as task\nf(a) : Vec I64 n → Vec I64 n ← a * a\nwork(v, unit) : Vec I64 _ × Unit → I64 ← sum(f(v))\nmain(v, w, s) : Vec I64 _ × Vec I64 _ × String → (I64, I64, String) ←\n  (a, b) ← task.both(work(v), work(w), [])\n  (a, b, s)\n",
             &[
                 "[[1,2],[3],\"s\"]",
                 "[[BIG],[3],\"s\"]",

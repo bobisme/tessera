@@ -1936,7 +1936,13 @@ struct Step {
 
 impl Step {
     fn failure(&self, message: String) -> Exit {
-        let mut failure = ExecutionFailure::new(self.op.failure_class(), self.op.name(), message);
+        // An Int can be too large in any operation.
+        let class = if integer::is_limit(&message) {
+            FailureClass::ResourceLimit
+        } else {
+            self.op.failure_class()
+        };
+        let mut failure = ExecutionFailure::new(class, self.op.name(), message);
         failure.declaration = self.origin.clone().map(Box::new);
         failure.call = self.call.clone().map(Box::new);
         failure.into()
@@ -2609,7 +2615,7 @@ impl Plan {
         entry: parser::EntryBody,
     ) -> Result<Self, String> {
         // Folding a benchmark's inputs would do the measured work in advance.
-        let budget = if entry == parser::EntryBody::Bench {
+        let budget = if entry == parser::EntryBody::Bench || linked.bodies.is_some() {
             FoldBudget {
                 specializations: 0,
                 ..Default::default()
@@ -4297,6 +4303,9 @@ impl Plan {
             ScalarOp::Text(TextOp::ConcatSeq, _)
                 if self.slots[i + 1] != Kind::Bytes =>
             {
+                if let Scalar::Seq(parts) = &values[step.src] {
+                    ranges::check_join(step, parts)?;
+                }
                 return Ok(self.append(i, run));
             }
             ScalarOp::Text(op, args) => op.apply(
@@ -4621,7 +4630,7 @@ impl Plan {
                 if *parallel && run.parallel() {
                     let items = sums::snapshot(&values[step.src]);
                     if items.len() > 1 {
-                        return self.eval_par_map(&items, *item, body, run);
+                        return self.eval_par_map(i, &items, *item, body, run);
                     }
                 }
                 return self.eval_map::<RECORD>(i, *item, body, run, record);
@@ -4634,7 +4643,7 @@ impl Plan {
                 numbers
                     .try_fold((0, 0), add)
                     .map(|(_, sum)| Scalar::int(sum))
-                    .map_err(|index| format!("integer overflow at index {index}"))
+                    .or_else(|index| self.beyond_words(i, &values[step.src], index))
             }
             ScalarOp::ParSum => {
                 let workers = if run.parallel() {
@@ -4650,7 +4659,7 @@ impl Plan {
                         integer.word_or_error().ok()
                     })
                     .map(Scalar::int)
-                    .map_err(|index| format!("integer overflow at index {index}"))
+                    .or_else(|index| self.beyond_words(i, &values[step.src], index))
             }
             ScalarOp::TryFold { .. } => {
                 return self.eval_try_fold::<RECORD>(i, run, record);
@@ -4794,6 +4803,16 @@ impl ScalarOp {
 }
 
 impl Plan {
+    /// `parSum` where the words of a worker do not fit: an Int is added up
+    /// again exactly, and an I64 stops at the item.
+    #[cold]
+    fn beyond_words(&self, i: usize, items: &Scalar, index: usize) -> Result<Scalar, String> {
+        match &self.slots[i + 1] {
+            Kind::Int(_) => value_ops::reduce(Binary::Add, items, &Kind::INT),
+            _ => Err(format!("integer overflow at index {index}")),
+        }
+    }
+
     /// Show both sides when the condition compares two values.
     fn false_assertion(&self, condition: &Step, values: &[Scalar]) -> String {
         let ScalarOp::Binary(op, rhs) = condition.op else {
@@ -5062,6 +5081,15 @@ impl Plan {
             |run| self.render(run, false, true),
         )
         .map(|(output, _, result)| crate::simulation::ApplicationResult { output, result })
+    }
+
+    /// Whether a run would take these arguments.
+    pub(crate) fn accepts_json(&self, args: &[serde_json::Value]) -> Result<(), ExecutionFailure> {
+        self.read_json_inputs(args, &Default::default()).map(|_| ())
+    }
+
+    pub(crate) fn returns_bool(&self) -> bool {
+        matches!(self.result_layout, Layout::Leaf(_)) && self.output_kinds == [Kind::Bool]
     }
 
     /// Evaluate an already typed, pure machine call. A returned Result::Err
@@ -5617,6 +5645,14 @@ impl Plan {
                 format!("Scalar::Bool(Binary::{op:?}.test_order(v{src}.order(&v{rhs})))"),
                 false,
             ),
+            Some("int") if kind.integer() && kind.unbounded() && (!symbol.is_empty() || op == Binary::Quotient) => {
+                (
+                    format!(
+                        "integer::arithmetic(Binary::{op:?}, &v{src}.as_int(), &v{rhs}.as_int()).map(Scalar::Int)"
+                    ),
+                    true,
+                )
+            }
             Some("int") if kind.unbounded() && (!symbol.is_empty() || op == Binary::Quotient) => {
                 (
                     format!(
@@ -5769,6 +5805,10 @@ impl Plan {
                     write!(code, "Scalar::Bytes({:?}.as_slice().into())", &x[..]).unwrap()
                 }
                 ScalarOp::Constant(x, _) => write!(code, "Scalar::{x:?}").unwrap(),
+                // An I64 stops as an I64. `apply` takes any number for an Int.
+                ScalarOp::Unary(Unary::Neg) if *kind == Kind::I64 => write!(
+                    code, "Binary::Sub.apply(Scalar::int(0), {}, {}).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", self.rust_value(src), kind.rust()
+                ).unwrap(),
                 ScalarOp::Unary(op) => write!(
                     code, "Unary::{op:?}.apply({}).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", self.rust_value(src)
                 ).unwrap(),

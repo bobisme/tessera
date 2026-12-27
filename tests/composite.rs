@@ -36,8 +36,11 @@ fn cached_fallback_and_visible_producers() {
             bytes: 4096,
         },
     );
-    assert!(cached.values().is_err());
     assert_eq!(cached.values(), overflow.reference(&bad));
+    assert_eq!(
+        cached.values().unwrap(),
+        "⟨total: 9223372036854775807, d: 0⟩"
+    );
 }
 
 #[test]
@@ -170,7 +173,10 @@ fn native() {
         }else if i==8{assert!(!p.explain().contains("fused positive"));}
         for xs in inputs {
             let expected = p.reference(&xs).ok();
-            writeln!(code, "assert_eq!(kernel(&{xs:?}).as_deref(),{expected:?});").unwrap();
+            // The kernel stops where a number needs more than 64 bits, and the
+            // reference goes on.
+            let large = xs.iter().any(|x| x.unsigned_abs() > 1 << 31);
+            writeln!(code, "let got=kernel(&{xs:?});assert!(got.as_deref()=={expected:?}||{large}&&got.is_none(),\"{{got:?}}\");").unwrap();
         }
         writeln!(code, "}}").unwrap();
         fs::write(dir.path().join(format!("m{i}.rs")), code).unwrap();
@@ -232,8 +238,10 @@ fn feature_updates_and_windows() {
         x[i] = i as i64 % 3 - 1;
         assert_eq!(live.replace(i, x[i]), p.reference(&x));
     }
-    assert!(live.replace(1, i64::MIN).is_err());
-    assert_eq!(live.values(), p.reference(&x));
+    let old = std::mem::replace(&mut x[1], i64::MIN);
+    assert_eq!(live.replace(1, i64::MIN), p.reference(&x));
+    x[1] = old;
+    assert_eq!(live.replace(1, old), p.reference(&x));
     let q = Program::parse("f(x) ←\n  y ← x → sign → abs\n  ∑i y[i]").unwrap();
     x[17] = i64::MIN;
     let ranges = [0..64, 0..32, 11..50, 2..38];
@@ -322,8 +330,79 @@ fn transforms() {
             format!("⟨magnitude: {a}, spread: {b}, direction: {c}⟩")
         );
     }
-    assert!(p.run(&[i64::MIN]).is_err());
+    assert_eq!(p.run(&[i64::MIN]), p.reference(&[i64::MIN]));
+    let square = format!("magnitude: {}", 1_u128 << 126);
+    assert!(p.run(&[i64::MIN]).unwrap().contains(&square));
     assert!(Program::parse("f(x) ← ∑i,j abs(x[i]) * x[j]").is_err());
+}
+
+/// An index over words may not answer once a number needs more than 64 bits.
+#[test]
+fn edits_and_ranges_beyond_64_bits_match_the_reference() {
+    let far = [
+        i64::MIN,
+        i64::MAX,
+        i64::MIN + 1,
+        1 << 62,
+        -1,
+        0,
+        1,
+        3037000500,
+        -7,
+        7,
+    ];
+    let mut seed = 7_u64;
+    let mut pick = |n: usize| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % n
+    };
+    let mut large = 0;
+    for source in [
+        "f(x) ←\n  y ← x → abs → sign → positive\n  ⟨n: length y ∥ q: ∑i,j y[i]*y[j] ∥ r: y → sort → reverse → take 2⟩",
+        "f(x) ← ⟨s: sum x ∥ e: ∑i x[i]² ∥ d: ∑i,j (x[i] - x[j])²⟩",
+        "f(x) ←\n  y ← x → abs\n  ⟨a: y → sort → take 3 ∥ b: y → sort → reverse → take 3 ∥ c: sum y⟩",
+        "f(x) ← x → positive → sort → reverse → take 2",
+        "f(x) ← x → lagDiff 1 → windowSum 2 → sum",
+        "f(x) ← x → scanSum → abs → sort → reverse → take 2",
+        "f(x) ← x → windowSum 4 → lagDiff 1",
+    ] {
+        let p = Program::parse(source).unwrap();
+        let mut xs: Vec<_> = (0..40).map(|i| i % 9 - 3).collect();
+        let hints = Workload {
+            reads: 1000,
+            edits: 200,
+            bytes: 100_000,
+        };
+        let mut live = p.live(xs.clone(), hints);
+        for _ in 0..200 {
+            let (at, old) = (pick(40), xs.clone());
+            xs[at] = far[pick(far.len())];
+            let expected = p.reference(&xs);
+            assert_eq!(live.replace(at, xs[at]), expected, "{source} {xs:?}");
+            assert_eq!(p.run(&xs), expected, "{source} {xs:?}");
+            match expected {
+                Ok(text) => {
+                    large += usize::from(
+                        text.split(|c: char| !c.is_ascii_digit())
+                            .any(|n| n.len() > 19),
+                    )
+                }
+                Err(_) => xs = old,
+            }
+            let start = pick(20);
+            let ranges = [0..40, start..start + 20, 0..start, start..40];
+            let each = ranges.iter().map(|r| p.reference(&xs[r.clone()]));
+            let each: Result<Vec<_>, _> = each.collect();
+            assert_eq!(
+                p.ranges(&xs, &ranges, 100_000).ok(),
+                each.ok(),
+                "{source} {xs:?}"
+            );
+        }
+    }
+    assert!(large > 300, "{large}");
 }
 
 #[test]
@@ -366,8 +445,10 @@ fn ranges_and_edits() {
         xs[j] = i as i64 % 28 - 10;
         assert_eq!(live.replace(j, xs[j]), p.reference(&xs));
     }
-    assert!(live.replace(0, i64::MAX).is_err());
-    assert_eq!(live.values(), p.reference(&xs));
+    let old = std::mem::replace(&mut xs[0], i64::MAX);
+    assert_eq!(live.replace(0, i64::MAX), p.reference(&xs));
+    xs[0] = old;
+    assert_eq!(live.replace(0, old), p.reference(&xs));
     assert!(live.replace(99, 0).is_err());
     let mut short = p.live(vec![1, 2, 3], hints);
     assert!(short.replace(0, -1).is_err());

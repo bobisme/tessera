@@ -21,6 +21,7 @@ impl Value {
         match self {
             Self::Vector(xs) => Some(xs.len()),
             Self::Reals(xs) => Some(xs.len()),
+            Self::Large(value) => value.len(),
             _ => None,
         }
     }
@@ -72,19 +73,21 @@ impl Binary {
         })
     }
 
+    pub(super) fn unequal(self, m: usize, n: usize) -> ExecutionFailure {
+        ExecutionFailure::new(
+            FailureClass::Bounds,
+            self.operation(),
+            format!("incompatible lengths {m} and {n}"),
+        )
+        .with_counts("elements", n, m)
+    }
+
     pub(super) fn apply(self, a: &Value, b: &Value, ty: Ty) -> Result<Value, ExecutionFailure> {
         let arithmetic = |message: String| {
             ExecutionFailure::new(FailureClass::Arithmetic, self.operation(), message)
         };
         let len = match (a.len(), b.len()) {
-            (Some(m), Some(n)) if m != n => {
-                return Err(ExecutionFailure::new(
-                    FailureClass::Bounds,
-                    self.operation(),
-                    format!("incompatible lengths {m} and {n}"),
-                )
-                .with_counts("elements", n, m));
-            }
+            (Some(m), Some(n)) if m != n => return Err(self.unequal(m, n)),
             (x, y) => x.or(y).unwrap_or(1),
         };
         let integer = |i| {
@@ -141,10 +144,10 @@ fn broadcast_and_failures() {
         Value::Reals(vec![-0.5, 0.5])
     );
     assert!(g.evaluate(vec![]).unwrap_err().contains("division by zero"));
-    assert!(
-        g.evaluate(vec![i64::MAX, 1])
-            .unwrap_err()
-            .contains("overflow")
+    // The sum needs more than 64 bits, and the mean rounds once.
+    assert_eq!(
+        g.evaluate(vec![i64::MAX, 1]).unwrap()[mean],
+        Value::Real(4611686018427387904.0)
     );
     let first = g.push(0, Op::Take(1), 3).unwrap();
     g.push(0, Op::Binary(Binary::Add, first), 4).unwrap();

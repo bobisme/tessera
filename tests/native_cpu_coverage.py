@@ -19,6 +19,8 @@ BACKENDS = ("rust", "cranelift", "llvm")
 PACKAGED = BACKENDS[1:]
 TEST_RESULT = re.compile(r"test result: ok\. 1 passed; 0 failed; 0 ignored")
 SUCCESS = ("success", "deployment-test")
+INT_LIMIT = ("this Int needs more than 64 bits, the limit of native builds; "
+             "tessera run has no such limit")
 # Effects of a row that may replace files. Each engine gets files of its own.
 WRITES = (["io.stdout", "fs.replace_atomic"], ["fs.read", "fs.replace_atomic"])
 STAGING = "native-array-staging allocations={} freed={} peak_bytes={} retained_bytes={}\n"
@@ -104,9 +106,12 @@ def inventory():
             or any(type(n) is not int or n < 0 for n in row["native_staging"])
         ):
             raise ValueError(f"expected [allocations, freed, peak bytes, retained bytes] in {name}")
-        if "int_limit" in row and (row["expected"] not in ("arithmetic", "predicate_evaluation")
-                                   or not re.fullmatch(r"bn-[a-z0-9]+", row["int_limit"])):
-            raise ValueError(f"expected a failure of an Int and a bone in {name}")
+        if "int_limit" in row and (
+            not isinstance(row["int_limit"], dict) or not row["int_limit"].get("operation")
+            or row["int_limit"].keys() - {"operation", "where", "stdout"}
+            or row["expected"] == "resource_limit" or "control" in row or "native_gap" in row
+        ):
+            raise ValueError(f"expected the operation that needs more than 64 bits in {name}")
         if row.get("require_first_failure", True) is not True:
             raise ValueError(f"invalid first-failure requirement in {name}")
         if "target" in row and ("control" not in row or row["target"] != "cuda"):
@@ -242,11 +247,25 @@ def expectation_differences(row, result):
             kinds.append("failure-operation")
         if "message" in row and failure.get("message") != row["message"]:
             kinds.append("diagnostic-message")
+        if not failure.get("message", "").endswith(row.get("message_end", "")):
+            kinds.append("diagnostic-message")
         if "logical_index" in row:
             indices = INDEX.findall(failure.get("message", ""))
             if indices != [str(row["logical_index"])]:
                 kinds.append("logical-index")
     return kinds
+
+
+def expected_of_builds(row):
+    """`tessera run` gives a row with `int_limit` its exact result. A build stops
+    with this error at the operation that needs more than 64 bits. Its message
+    ends with `where`, and `stdout` is what the row wrote before."""
+    if "int_limit" not in row:
+        return row
+    limit = row["int_limit"]
+    return {**{key: value for key, value in row.items() if key not in ("logical_index", "message")},
+            "expected": "resource_limit", "operation": limit["operation"],
+            "message_end": INT_LIMIT + limit.get("where", ""), "stdout": limit.get("stdout", "")}
 
 
 def run_row(row, stage, engine, command, options):
@@ -431,14 +450,15 @@ def case_evidence(row, tessera, stage, package, suite_env):
             continue
         result = run_row(row, stage, backend, [destination], options)
         cell["run"] = result
-        expected_delta = expectation_differences(row, result)
+        expected_delta = expectation_differences(expected_of_builds(row), result)
         cell["differences_from_expectation"] = expected_delta
         if "error" in result:
             cell["kind"] = "run-unavailable"
         elif cells["interpreter"]["kind"] != "oracle":
             cell["kind"] = "oracle-mismatch"
         else:
-            delta = differences(oracle, result, effects="--stdout" in options)
+            delta = ([] if "int_limit" in row
+                     else differences(oracle, result, effects="--stdout" in options))
             cell.update(kind="mismatch" if delta or expected_delta else "match", differences=delta)
             if "native_staging" in row and backend in PACKAGED:
                 cell["staging"] = staging_evidence(row, [destination, *options], result)

@@ -91,7 +91,7 @@ when equivalence cannot be established.
 | Family | Rule and boundary |
 |---|---|
 | `Bool`, `Unit` | Distinct from integers. No truthiness. `()` is the sole unit value. |
-| `Int`, `Int[lo..hi]` | Checked signed 64-bit arithmetic. Ranges refine inputs. Arithmetic widens refinements to `Int`. Narrow explicitly with a checked conversion. |
+| `Int`, `Int[lo..hi]` | Exact whole numbers of any size in `run`, `inspect` and `test`. An executable stops with class `resource_limit` where a number needs more than 64 bits. Ranges refine inputs. Arithmetic widens refinements to `Int`. Narrow explicitly with a checked conversion. |
 | `I64`, `U8` | Sized whole numbers (bn-3jfeo). Arithmetic stays in the type and stops on overflow: `U8` 255 plus 1 stops, and `toInt(b) + 1` is 256. |
 | `F64`, `F32` | Finite binary64 and binary32. Same-kind operations preserve precision. Integer division with `÷` or `/` yields `F64`; integer quotient is explicit. Reject zero divisors and nonfinite results. |
 | Mixed arithmetic | Convert an `Int` beside an `F64` only where that is provably exact: a literal, a length, a declared range or known bounds within 2⁵³. Refuse any other, which needs `toF64` (bn-264m9). `÷` of two integers rounds the exact quotient once. Require explicit casts for typed `F32` with `F64` or `Int`. Context may type a literal as `F32`. No cross-kind key equality. |

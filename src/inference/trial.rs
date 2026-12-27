@@ -48,6 +48,26 @@ fn validate(state: &State, slots: &[Value], input_len: usize) {
                 check_values(&keys, facts, 0);
                 Some(rows.len())
             }
+            Value::Large(x) if x.is_int() => {
+                check_values(&[x.real().unwrap()], facts, 0.0);
+                None
+            }
+            // No order of numbers beyond the first 53 bits.
+            Value::Large(x) => {
+                let facts = Facts {
+                    order: Order::Unknown,
+                    unique: false,
+                    ..facts
+                };
+                let xs = x.items();
+                let reals = xs.iter().map(|x| match x {
+                    Value::Large(x) => x.real().unwrap(),
+                    Value::Int(x) => *x as f64,
+                    _ => unreachable!("an item of a vector"),
+                });
+                check_values(&reals.collect::<Vec<_>>(), facts, 0.0);
+                x.len()
+            }
             Value::Bool(_) | Value::Record(_) | Value::Tuple(_) => {
                 unreachable!("not a reference scalar or vector slot")
             }

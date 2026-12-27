@@ -5080,8 +5080,18 @@ impl<'a> Parser<'a> {
         // Only a property has inputs, so only a property has requirements.
         let property = self.scalars.is_some_and(|inputs| inputs > 0);
         let mut requirements = property;
+        let bodies = self.linked_types.and_then(|types| types.bodies.as_ref());
+        let outside = bodies.map(|_| (self.names.clone(), self.options.clone()));
         while !self.current().0.is_empty() {
             let span = self.token_span(self.pos);
+            if let Some((names, options)) = &outside
+                && bodies.is_some_and(|bodies| bodies.starts.contains(&span.line))
+                && last_assertion.take().is_some()
+            {
+                // The next test does not see the names of this one.
+                self.names.clone_from(names);
+                self.options.clone_from(options);
+            }
             if property && self.current().0 == "requires" {
                 if !requirements {
                     return Err(format!(

@@ -133,7 +133,7 @@ fn loops_and_failures() {
         &[
             (
                 "rows",
-                "main(xs) : Seq (Int, String) → (Seq String, String) ←
+                "main(xs) : Seq (I64, String) → (Seq String, String) ←
   (map(x ↦ f\"<{x}|{Some(x.1)}>\", xs), fold((t, x) ↦ f\"{t}{x};\", \"\", xs))
 ",
                 &[r#"[[[1,"a"],[2,"b"],[3,"a longer text"]]]"#, "[[]]"],
@@ -141,7 +141,7 @@ fn loops_and_failures() {
             ),
             (
                 "fails",
-                "main(xs, n) : Seq Int × Int → (Seq String, String) ←
+                "main(xs, n) : Seq I64 × I64 → (Seq String, String) ←
   (map(x ↦ f\"{(x + 9223372036854775805, x)}\", xs), f\"{(xs[n], 1)} {(n + 9223372036854775807, 1)}\")
 ",
                 &["[[1,2],0]", "[[1,2,3],0]", "[[1],5]", "[[1,2],1]"],

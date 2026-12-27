@@ -45,14 +45,12 @@ fn program_guarantees_and_failure_witnesses() {
             false,
             ["Failure witness: []", "division by zero"],
         ),
+        // The square of an Int has no limit in `tessera run`.
         (
             "x²",
             true,
-            false,
-            [
-                "Failure witness: [-9223372036854775808]",
-                "overflow at index 0",
-            ],
+            true,
+            ["length = input length", "No failure in 1555"],
         ),
     ] {
         std::fs::write(&file, format!("f(x) ← {body}")).unwrap();

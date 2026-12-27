@@ -244,6 +244,7 @@ impl Tasks {
         self.wake_group_timers(timers);
     }
 
+    #[inline(always)] // Before each step.
     pub(super) fn check_cancelled(&self) -> Result<(), Exit> {
         self.check_running_cancelled()?;
         if self
@@ -258,6 +259,7 @@ impl Tasks {
         }
     }
 
+    #[inline(always)]
     fn check_running_cancelled(&self) -> Result<(), Exit> {
         if self.intake_ended() || self.running_cancelled() {
             return Err(Exit::Cancelled);
@@ -266,6 +268,7 @@ impl Tasks {
     }
 
     /// Whether the current task or a task that waits for it was cancelled.
+    #[inline(always)]
     pub(super) fn running_cancelled(&self) -> bool {
         let cancelled =
             |(scope, slot)| self.scopes[&scope].cancelled(slot) || self.group_expired(scope);

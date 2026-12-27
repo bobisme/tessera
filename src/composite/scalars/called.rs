@@ -69,6 +69,12 @@ impl Plan {
     ) -> Result<(Graph, Self), Refused> {
         let mentions_sized = Self::mentions_sized(source, linked);
         let mut names = BTreeSet::new();
+        if linked.bodies.is_some() {
+            // Their own check has read the bodies of these helpers.
+            let helpers = linked.helpers.iter();
+            let concrete = helpers.filter(|(_, helper)| helper.is_concrete());
+            names.extend(concrete.map(|(name, _)| name.clone()));
+        }
         loop {
             // Each attempt compiles its functions anew, since they call
             // each other.
@@ -104,6 +110,9 @@ impl Plan {
     ) -> Result<(Graph, Self), Refused> {
         let (mut graph, mut plan, first) =
             Self::parse_once(source, hosts, budget, linked, entry, called, None)?;
+        if linked.bodies.is_some() {
+            return Ok((graph, plan));
+        }
         let mut waiting: Vec<_> = first.into_iter().collect();
         let mut done = BTreeSet::new();
         while let Some((key, lines)) = waiting.pop() {

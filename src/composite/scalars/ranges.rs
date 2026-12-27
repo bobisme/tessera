@@ -22,6 +22,7 @@ use crate::{
     modules::variants::LinkedTypes,
     observe::{Progress, coverage::ScalarEvent},
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What the evaluator does at a step, besides running it.
 #[derive(Clone, Debug)]
@@ -102,6 +103,80 @@ pub(super) fn too_long(operation: &str, range: Long) -> ExecutionFailure {
         range.1
     );
     refusal(operation, range.1, message)
+}
+
+/// A range that goes beyond 64 bits needs a list, whose numbers have memory of
+/// their own.
+const LONGEST_LARGE: usize = LONGEST >> 4;
+
+fn too_wide(len: Option<usize>) -> ExecutionFailure {
+    let message = format!(
+        "a range that needs numbers beyond 64 bits can have at most {LONGEST_LARGE} items, and this one has more"
+    );
+    ExecutionFailure::new(FailureClass::ResourceLimit, "range", message).with_counts(
+        "elements",
+        len.unwrap_or(usize::MAX),
+        LONGEST_LARGE,
+    )
+}
+
+/// Refuse a join before its list is made. No other step gives more items than
+/// its operands have, so this bounds every list that a program makes.
+pub(super) fn check_join(step: &Step, parts: &[Scalar]) -> Result<(), ExecutionFailure> {
+    if parts.len() == 1 {
+        return Ok(());
+    }
+    let lens = parts.iter().map(super::value_ops::linear_len);
+    let len = lens.fold(0_usize, usize::saturating_add);
+    if len <= LONGEST {
+        return Ok(());
+    }
+    Err(joined(step, "", len))
+}
+
+fn joined(step: &Step, least: &str, len: usize) -> ExecutionFailure {
+    let operation = step.op.name();
+    let message = format!(
+        "append or concat would make a list of {least}{len} items, more than the limit of {LONGEST}"
+    );
+    resources::at(step, operation, refusal(operation, len, message))
+}
+
+/// The items in the parts that a `map` has made so far, if the next step only
+/// joins them, as in `flatMap`. The parts together can take all memory before
+/// `check_join` sees them.
+pub(super) struct Parts<'a> {
+    join: Option<&'a Step>,
+    made: AtomicUsize,
+}
+
+impl<'a> Parts<'a> {
+    pub(super) fn new(plan: &'a Plan, map: usize) -> Self {
+        let join = plan.data.joined.contains(&map);
+        Self {
+            join: join.then(|| &plan.steps[map + 1]),
+            made: AtomicUsize::new(0),
+        }
+    }
+
+    /// Count a part. The threads of a parallel map share the count.
+    #[inline(always)]
+    pub(super) fn add(&self, part: &Scalar) -> Result<(), ExecutionFailure> {
+        self.join.map_or(Ok(()), |step| self.count(step, part))
+    }
+
+    fn count(&self, step: &Step, part: &Scalar) -> Result<(), ExecutionFailure> {
+        let len = super::value_ops::linear_len(part);
+        // Only a range has more, without a list. The join names it.
+        if len > LONGEST {
+            return Ok(());
+        }
+        let made = self.made.fetch_add(len, Ordering::Relaxed) + len;
+        if made <= LONGEST {
+            return Ok(());
+        }
+        Err(joined(step, "at least ", made))
+    }
 }
 
 fn check(step: &Step, found: Option<Long>) -> Result<(), ExecutionFailure> {
@@ -417,15 +492,27 @@ impl Plan {
             Some(Scalar::Int(value)) => value.word_or_error().ok(),
             Some(_) => unreachable!("checked Int range"),
         };
-        // The library makes a list that starts at a larger number, and
-        // reports a count that is no length.
-        let (Some(start), Some(count)) = (number(low), number(Some(count))) else {
-            return Ok(None);
+        let start = number(low);
+        let len = match &run.values[count] {
+            Scalar::Int(count) if count.sign() < 0 => return Ok(None),
+            Scalar::Int(count) => count.word_or_error().ok().map(|count| count as usize),
+            _ => unreachable!("checked Int range"),
         };
-        let Ok(len) = usize::try_from(count) else {
-            return Ok(None);
+        let items = match (start, len) {
+            (Some(start), Some(len)) => Items::range(start, len, Scalar::int),
+            _ => None,
         };
-        let Some(items) = Items::range(start, len, Scalar::int) else {
+        let (Some(items), Some(len)) = (items, len) else {
+            // The library makes a list of it, by doubling.
+            if len.is_some_and(|len| len <= LONGEST_LARGE) {
+                return Ok(None);
+            }
+            let step = &self.steps[i];
+            let failure = resources::at(step, "range", too_wide(len));
+            if RECORD {
+                record(ScalarEvent::Expression(i, Progress::Enter(None)));
+            }
+            self.finish_step::<RECORD>(i, Err(failure.into()), run, record)?;
             return Ok(None);
         };
         if !run.optimize && len <= SHOWN {

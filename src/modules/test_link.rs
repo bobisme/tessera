@@ -157,9 +157,9 @@ impl Project {
         };
         let entry = TestEntry {
             definition: test_definition(test),
-            case,
-            test,
+            cases: vec![(case, test)],
             requirements_only,
+            types_only: false,
         };
         let linked = self.lower_mode(
             start,
@@ -181,6 +181,65 @@ impl Project {
         )
         .map_err(|error| linked.diagnostic(error))?;
         Ok((linked, plan))
+    }
+
+    /// Whether the types in the bodies of all these cases are right, as one
+    /// program in which a helper with a full signature is not expanded. `false`
+    /// says nothing about any one of them. The cases are of one file, and their
+    /// bodies begin in the same column.
+    pub(crate) fn bodies_fit(&self, cases: &[&TestCase]) -> bool {
+        let cases: Vec<_> = cases
+            .iter()
+            .map(|case| (*case, self.native_declaration(case)))
+            .collect();
+        let Some(&(first, test)) = cases.first() else {
+            return true;
+        };
+        let used = cases.iter().flat_map(|(case, _)| {
+            let references = case.references.iter().map(|r| &r.target);
+            references.chain(&case.target)
+        });
+        let used: BTreeSet<_> = used
+            .filter(|target| stdlib::test_intrinsic(target).is_none())
+            .collect();
+        let reachable: BTreeSet<_> = used.iter().flat_map(|t| self.reachable(t)).collect();
+        // A unit test cannot use a provider, and a helper that is not expanded
+        // does not show that it does.
+        if reachable.iter().any(|target| {
+            super::link::host_op(target).is_some_and(|op| {
+                op.capability().is_some() || matches!(op, super::HostOp::Origin(_))
+            }) || self.definition(target).is_some_and(Definition::is_hole)
+        }) {
+            return false;
+        }
+        let start = Target {
+            module: first.file.clone(),
+            definition: Some("test case".into()),
+        };
+        let mut definition = test_definition(test);
+        definition.local_types = cases
+            .iter()
+            .flat_map(|(_, test)| test.local_types.clone())
+            .collect();
+        let bench = matches!(test.id, TestDeclarationId::Bench(_));
+        let entry = TestEntry {
+            definition,
+            cases,
+            requirements_only: false,
+            types_only: true,
+        };
+        let declared = super::link::EntryAs::Declared;
+        self.lower_mode(start, reachable, false, false, declared, Some(&entry))
+            .is_ok_and(|linked| {
+                let types = linked.linked_types.as_ref().unwrap();
+                let entry = if bench {
+                    EntryBody::Bench
+                } else {
+                    EntryBody::Test
+                };
+                scalars::Plan::parse_integration(&linked.source, &linked.hosts, types, entry)
+                    .is_ok_and(|plan| plan.replay_capabilities().next().is_none())
+            })
     }
 
     /// Compile a unit case for the interpreter that `run` uses, which handles
@@ -332,44 +391,54 @@ fn test_diagnostic(linked: &Linked, ids: &BTreeMap<Target, String>, error: Strin
     error
 }
 
-/// A test case as the entry of a linked scalar program.
+/// A test case as the entry of a linked scalar program, or several of them that
+/// are only checked.
 pub(super) struct TestEntry<'a> {
     pub definition: Definition,
-    case: &'a TestCase,
-    test: &'a TestDeclaration,
+    cases: Vec<(&'a TestCase, &'a TestDeclaration)>,
     requirements_only: bool,
+    types_only: bool,
 }
 
 impl TestEntry<'_> {
     pub fn mentions(&self, name: &str) -> bool {
-        self.test
-            .body
-            .iter()
-            .chain(
-                self.test
-                    .rows
-                    .iter()
-                    .flat_map(|row| [&row.arguments, &row.expected]),
-            )
-            .any(|part| part.text.contains(name))
+        self.cases.iter().any(|(_, test)| {
+            let rows = test.rows.iter();
+            let rows = rows.flat_map(|row| [&row.arguments, &row.expected]);
+            let mut parts = test.body.iter().chain(rows);
+            parts.any(|part| part.text.contains(name))
+        })
     }
 
     pub fn push_body<'a>(&self, out: &mut Linked, name: impl Fn(&Target) -> &'a str + Copy) {
-        let property = matches!(self.test.id, TestDeclarationId::Property(_));
+        if self.types_only
+            && let Some(types) = &mut out.linked_types
+        {
+            types.bodies = Some(Default::default());
+        }
         if !self.requirements_only {
-            push_case(out, self.case, self.test, name, property, true);
+            for (case, test) in &self.cases {
+                let start = out.lines() + 1;
+                let types = out.linked_types.as_mut();
+                if let Some(bodies) = types.and_then(|types| types.bodies.as_mut()) {
+                    bodies.starts.insert(start);
+                }
+                let property = matches!(test.id, TestDeclarationId::Property(_));
+                push_case(out, case, test, name, property, true);
+            }
             return;
         }
         // Everything up to the first line that starts another statement.
-        let body = &self.test.body[1..];
+        let (case, test) = self.cases[0];
+        let body = &test.body[1..];
         let indent = body[0].start;
         for part in body.iter().take_while(|part| {
             part.start > indent || part.text.split_whitespace().next() == Some("requires")
         }) {
-            push_statement(out, &self.case.file, part, &self.case.references, name);
+            push_statement(out, &case.file, part, &case.references, name);
         }
         out.push(
-            &self.case.file,
+            &case.file,
             &body[0],
             &format!("{}assert true", " ".repeat(indent)),
         );

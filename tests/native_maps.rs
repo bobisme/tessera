@@ -369,7 +369,7 @@ fn numbers(values: impl Iterator<Item = i64>) -> String {
 fn failures_in_later_blocks_match() {
     let packaged = Packaged::new();
     let source =
-        "f(x,k) : Matrix Int m n × Vec Int n → Vec Int m ← mapRows(r ↦ sum(r * 2 + k), x)\n";
+        "f(x,k) : Matrix I64 m n × Vec I64 n → Vec I64 m ← mapRows(r ↦ sum(r * 2 + k), x)\n";
     let (rows, columns) = (6000, 5);
     let cells = |failures: &[(usize, i64)]| {
         let mut cells: Vec<i64> = (0..(rows + 1) * columns).map(|i| i as i64 % 91).collect();
@@ -628,9 +628,11 @@ fn generated(element: &'static str, seed: u64) {
         // Fusion keeps fewer of the values that a block of items reads.
         program.fusion = index % 2 == 1;
         eprintln!("{name}: {source}");
-        for run in packaged.compare(&program, &inputs) {
-            outcomes.lock().unwrap()[usize::from(run.status.success())] += 1;
-        }
+        let (runs, limited) = packaged.compare_counted(&program, &inputs);
+        let passed = runs.iter().filter(|run| run.status.success()).count();
+        let mut outcomes = outcomes.lock().unwrap();
+        outcomes[0] += runs.len() - passed + limited;
+        outcomes[1] += passed - limited;
     });
     let [failed, passed] = outcomes.into_inner().unwrap();
     eprintln!("{element} seed {seed}: {passed} successes, {failed} failures");

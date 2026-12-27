@@ -296,8 +296,9 @@ impl State {
             Op::Indexed(ref p) if p.is_distance() => {
                 out.sign = Sign::Nonnegative;
                 if self.length(x).max > 1 {
-                    self.guards
-                        .push(at(format!("pair distance of %{src} must stay within i64")));
+                    self.guards.push(at(format!(
+                        "pair distance of %{src} must stay within 64 bits in an executable"
+                    )));
                 }
             }
             Op::Stage(_) | Op::Indexed(_) | Op::Abs | Op::Sign => {
@@ -613,7 +614,7 @@ fn numeric_range(ty: Ty) -> &'static str {
     if matches!(ty, Ty::Real | Ty::Reals) {
         "finite f64"
     } else {
-        "i64"
+        "64 bits in an executable"
     }
 }
 

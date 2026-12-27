@@ -326,6 +326,8 @@ pub struct TestErrors {
     pub found: Vec<String>,
     /// The line that says what `tessera fmt` adds.
     pub formatter: Option<String>,
+    /// The files with simulations, and their text.
+    pub simulations: Vec<(PathBuf, String)>,
 }
 
 struct ImportedBinding {
@@ -719,6 +721,15 @@ impl Project {
             let Some(text) = text.or_else(|| fs::read_to_string(&file).ok()) else {
                 continue;
             };
+            let is_sim = |line: &str| {
+                let line = line.strip_prefix("pub ").unwrap_or(line);
+                line.strip_prefix("sim").is_some_and(|rest| {
+                    rest.trim_start().starts_with('"') || rest.trim().is_empty()
+                })
+            };
+            if text.lines().any(is_sim) {
+                errors.simulations.push((file.clone(), text.clone()));
+            }
             if at < loaded
                 && !["test", "property", "bench"]
                     .iter()

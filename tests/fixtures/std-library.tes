@@ -135,7 +135,15 @@ test "bits"
   assert bits.shiftLeft(-1, 63) = -9223372036854775808
   assert bits.shiftRight(-1, 1) = -1 and bits.shiftRight(-256, 8) = -1 and bits.shiftRight(257, 8) = 1
   assert bits.shiftRight(-5, 63) = -1 and bits.shiftRight(5, 63) = 0
-  assert bits.countOnes(-1) = 64 and bits.countOnes(10) = 2
+  assert bits.countOnes(9223372036854775807) = 63 and bits.countOnes(10) = 2
+  expectFailure(Arithmetic, () ↦ bits.countOnes(-1))
+
+test "bits beyond 64"
+  big ← bits.shiftLeft(5, 200)
+  assert bits.shiftRight(big, 200) = 5 and bits.shiftRight(-1 - big, 202) = -2
+  assert bits.shiftRight(big, 100000000) = 0 and bits.shiftRight(-big, 100000000) = -1
+  assert bits.countOnes(big) = 2 and bits.countOnes(big - 1) = 201
+  assert bits.bitAnd(-1, big) = big and bits.bitXor(big, big) = 0
 
 property "bitwise laws"
   for a: Int, b: Int

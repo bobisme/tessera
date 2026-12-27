@@ -9,9 +9,12 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
-use tessera::modules::{
-    CallSites, Checked, Definition, HelperOutcome, Project, Resolved, Target, errors,
-    unchecked_helper,
+use tessera::{
+    modules::{
+        CallSites, Checked, Definition, HelperOutcome, Project, Resolved, Target, errors,
+        unchecked_helper,
+    },
+    simulation::native,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +51,8 @@ struct Checking<'a> {
     /// Only collect errors from here on.
     quiet: bool,
     call_sites: CallSites,
+    /// Helpers with a signature whose bodies are checked where they are called.
+    by_calls: Vec<Target>,
     checked_entry: bool,
     found: Vec<Found>,
 }
@@ -65,6 +70,7 @@ pub fn check_project<'a>(
         note: &mut note,
         quiet: false,
         call_sites: CallSites::default(),
+        by_calls: vec![],
         checked_entry: false,
         found: vec![],
     };
@@ -140,6 +146,11 @@ pub fn with_tests(
     let (suite, names) = project.with_tests(package);
     let mut found = names.found;
     found.extend(suite.body_errors(&refused.broken));
+    for (file, source) in &names.simulations {
+        // A program with errors is not compiled again.
+        let program = refused.broken.is_empty().then(|| &suite.project);
+        found.extend(native::check(file, source, program));
+    }
     if refused.first.is_none() && refused.others.is_empty() {
         if found.is_empty() {
             return Ok(());
@@ -173,6 +184,7 @@ fn all(project: &Project, first: String, within: &dyn Fn(&Target) -> bool, run: 
         note: &mut |_| {},
         quiet: true,
         call_sites: CallSites::default(),
+        by_calls: vec![],
         checked_entry: false,
         found: vec![],
     };
@@ -264,6 +276,7 @@ impl Checking<'_> {
             return Ok(());
         }
         if !selected && !def.is_hole() && project.check_symbolic_helper(source, def)? {
+            self.by_calls.push(target(source, def));
             self.note(&format!(
                 "{label}: symbolic signature checked; body checked at call sites"
             ));
@@ -283,12 +296,14 @@ impl Checking<'_> {
             }
         }
         if !selected && !def.is_hole() && project.is_row_template(source, def) {
+            self.by_calls.push(target(source, def));
             self.note(&format!("{label}: record rows checked at call sites"));
             return Ok(());
         }
         // A file without `main` falls back to its last definition, which
         // may be a library helper rather than a runnable entry.
         if (!selected || def.name.text != "main") && project.provider_helper(source, def)? {
+            self.by_calls.push(target(source, def));
             self.note(&format!(
                 "{label}: provider-backed helper checked at call sites"
             ));
@@ -306,6 +321,7 @@ impl Checking<'_> {
                 .product_input()?
             && !def.is_hole()
         {
+            self.by_calls.push(target(source, def));
             self.note(&format!(
                 "{label}: structural parameter types checked at call sites"
             ));
@@ -459,6 +475,7 @@ impl Checking<'_> {
     }
 
     fn helpers(&mut self) {
+        self.uncalled();
         for helper in std::mem::take(&mut self.call_sites).finish() {
             let file = helper.target.module.display();
             let name = helper.target.definition.as_deref().unwrap_or_default();
@@ -481,6 +498,49 @@ impl Checking<'_> {
                         target: helper.target,
                     });
                 }
+            }
+        }
+    }
+
+    /// Check the bodies that no checked definition expanded.
+    fn uncalled(&mut self) {
+        let project = self.project;
+        let mut failed = vec![];
+        for target in std::mem::take(&mut self.by_calls) {
+            let Some(def) = project.definition(&target) else {
+                continue;
+            };
+            if def.signature.is_empty() || self.call_sites.is_checked(&target) {
+                continue;
+            }
+            let checked = project.check_uncalled(&target.module, def, &mut self.call_sites);
+            match checked {
+                Ok(None) => {}
+                Ok(Some(_)) if self.quiet => {}
+                Ok(Some(why)) => eprintln!(
+                    "{}:{}: warning: {} was not checked: no function calls it, and it does not work for every type: {why}",
+                    target.module.display(),
+                    def.name.line + 1,
+                    def.name.text,
+                ),
+                Err(error) => failed.push((target, def, error)),
+            }
+        }
+        let known = self.found.iter().map(|found| &found.target);
+        let known = known.chain(failed.iter().map(|(target, ..)| target));
+        let broken: BTreeSet<_> = known.cloned().collect();
+        for (target, def, error) in failed {
+            // The error can be that of a helper which this one expands.
+            let own = self.owner(&error).is_none_or(|(owner, _)| owner == target);
+            let mut used = project.reachable(&target).into_iter();
+            if own || !used.any(|used| used != target && broken.contains(&used)) {
+                let label = format!("{}:{}", target.module.display(), def.name.text);
+                self.found(
+                    &target.module,
+                    def,
+                    Kind::Error,
+                    format!("{label}: {error}"),
+                );
             }
         }
     }

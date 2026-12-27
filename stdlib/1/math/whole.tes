@@ -50,7 +50,7 @@ pub gcd(a: Int, b: Int) → Int ←
   if found < 0 then 0 - found else found
 
 ## A whole number to a whole power: `powerInt(2, 10)` is 1024. Fails if the
-## exponent is negative or the result does not fit in 64 bits.
+## exponent is negative.
 pub powerInt(base: Int, exponent: Int) → Int ←
   match ()
     _ if exponent < 0 → quotient(1, 0)

@@ -47,13 +47,13 @@ fn lists_and_texts() {
     matches(&[
         (
             "sum-and-join",
-            r#"total(ts: Seq Int) → Int ← match ts
+            r#"total(ts: Seq I64) → I64 ← match ts
   [] → 0
   [x, ..rest] → x + total(rest)
 join(ts: Seq String) → String ← match ts
   [] → "."
   [a, ..rest] → f"{a},{join(rest)}"
-main(ns: Seq Int, ts: Seq String) → (Int, String, Seq Int) ← (total(ns), join(ts), map(n ↦ total([n, ..ns]), ns))
+main(ns: Seq I64, ts: Seq String) → (I64, String, Seq I64) ← (total(ns), join(ts), map(n ↦ total([n, ..ns]), ns))
 "#,
             &[
                 r#"[[1,2,3],["a","é",""]]"#,
@@ -748,7 +748,9 @@ work(ts, unit) ←
   _ ← task.spawn(part(ts, \"b\"), [\"io.stdout\"])
   total(ts)
 main(ts: Seq Int) → Int ← task.scope(work(ts))\n"
-    );
+    )
+    // An I64 stops in `run` as well.
+    .replace("Int", "I64");
     let mut program = recursive(&packaged, "effects", &source);
     program.effects = true;
     let runs = packaged.compare(

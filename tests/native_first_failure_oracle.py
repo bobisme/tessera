@@ -13,7 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TESS = ROOT / "target/debug/tessera"
 TRIAL = ROOT / "performance/native-ir/target/debug/native-ir"
-SOURCE = "tests/fixtures/backends/sum-int.tes"
+# An I64, which stops beyond 64 bits in every engine. An Int goes on in `run`.
+SOURCE = "tests/fixtures/backends/sum-word.tes"
 INDEX = re.compile(r"logical index (\d+)")
 
 
@@ -108,7 +109,7 @@ def main():
         ("empty", SOURCE, "n=0", "", "success"),
         ("overflow", SOURCE, "n=3", "9223372036854775807 1 -1", "overflow"),
         ("malformed", SOURCE, "n=3", "1 2", "malformed"),
-        ("fused", "performance/native-ir/fixtures/fused.tes", "n=3",
+        ("fused", "tests/fixtures/backends/fused-word.tes", "n=3",
          "0 9223372036854775807 -9223372036854775808", "overflow"),
         ("nonfinite", "tests/fixtures/backends/f64.tes", "n=3",
          "1e308 1e308 1e308", "overflow"),

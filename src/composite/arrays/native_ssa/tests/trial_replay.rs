@@ -66,6 +66,7 @@ fn compare_ranked<T: Element + Copy>(
             };
             (value, tensor.shape.clone())
         });
+    let expected = on_words(plan, expected);
     if actual == expected {
         Ok(())
     } else {
@@ -108,7 +109,13 @@ fn scalar(name: &str, xs: &[i64]) {
             }
         })
         .unwrap();
-    assert_eq!(actual, expected, "{name} {input}");
+    match (&actual, &expected) {
+        // The reference goes on where the code stops at its limit.
+        (Err(failure), Ok(_)) if stopped(failure) => {
+            assert!(xs.iter().any(|x| x.unsigned_abs() > 1 << 31), "{input}");
+        }
+        _ => assert_eq!(actual, expected, "{name} {input}"),
+    }
 }
 
 fn filter(xs: &[i64]) {
@@ -132,6 +139,8 @@ fn filter(xs: &[i64]) {
             assert_eq!(value.to_string(), expected);
         }
         (Err(a), Err(b)) => assert_eq!(a, b),
+        // The numbers of a filter are inputs, so the sum itself is too large.
+        (Err(a), Ok(sum)) if stopped(&a) => assert!(sum.parse::<i64>().is_err(), "{sum}"),
         (a, b) => panic!("SSA {a:?}; interpreter {b:?}"),
     }
 }

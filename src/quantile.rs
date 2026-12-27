@@ -24,12 +24,14 @@ impl Rank {
     pub fn tag(self) -> u8 {
         (16 + 2 * (self.p * 10 + self.q) + usize::from(self.upper)) as u8
     }
+    /// The place of the result among the sorted items.
+    pub fn index(self, len: usize) -> Option<usize> {
+        let last = (self.p as u128 * len as u128).checked_sub(u128::from(!self.upper))?;
+        (len > 0).then_some((last / self.q as u128) as usize)
+    }
     pub fn select(self, xs: &[i64], fast: bool) -> Result<i64, String> {
-        if xs.is_empty() {
-            return Err("rank selection requires nonempty input".into());
-        }
-        let k = ((self.p as u128 * xs.len() as u128 - u128::from(!self.upper)) / self.q as u128)
-            as usize;
+        let k = self.index(xs.len());
+        let k = k.ok_or("rank selection requires nonempty input")?;
         let mut work = xs.to_vec();
         if fast {
             Ok(*work.select_nth_unstable(k).1)
@@ -82,9 +84,9 @@ impl fmt::Display for Property {
     }
 }
 impl Property {
-    pub fn accepts(self, xs: &[i64], y: i64) -> bool {
+    pub fn accepts<N: Ord>(self, xs: &[N], y: &N) -> bool {
         match self {
-            Member => xs.contains(&y),
+            Member => xs.contains(y),
             Bound {
                 above,
                 p,
@@ -93,7 +95,7 @@ impl Property {
             } => {
                 let n = xs
                     .iter()
-                    .filter(|&&x| if above { x > y } else { x < y })
+                    .filter(|&x| if above { x > y } else { x < y })
                     .count();
                 n as u128 * q as u128 + u128::from(strict) <= p as u128 * xs.len() as u128
             }
@@ -318,7 +320,7 @@ pub fn validate(header: &str, xs: &[i64], ys: &[i64]) -> Result<(), String> {
     g.admit(xs)?;
     for c in g.contracts {
         if let Predicate::Rank(prop) = c.predicate
-            && !prop.accepts(xs, *y)
+            && !prop.accepts(xs, y)
         {
             return Err(format!("answer violates {}", c.text));
         }
@@ -354,7 +356,7 @@ pub fn refine(header: &str, examples: &[(Vec<i64>, Vec<i64>)]) -> Result<Report,
             let spec = format!("{}\n{clause}", header.trim_end());
             let program = synthesize(&spec)?;
             report.generated += 1;
-            if examples.iter().any(|(x, y)| !bound.accepts(x, y[0])) {
+            if examples.iter().any(|(x, y)| !bound.accepts(x, &y[0])) {
                 continue;
             }
             let y = program.graph.rank_goal()?.select(input, true)?;

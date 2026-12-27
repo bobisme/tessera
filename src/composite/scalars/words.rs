@@ -76,7 +76,18 @@ mod tests {
                     let words = op.words(a, b, &kind);
                     given += usize::from(words.is_some());
                     left_to_apply += usize::from(words.is_none());
-                    assert_eq!(words, apply(op, &kind).ok(), "{a} {op:?} {b} : {kind}");
+                    let exact = apply(op, &kind).ok();
+                    let word = exact.clone().filter(|value| match value {
+                        Scalar::Int(value) => value.word_or_error().is_ok(),
+                        _ => true,
+                    });
+                    assert_eq!(words, word, "{a} {op:?} {b} : {kind}");
+                    // An Int only stops at a division by zero.
+                    let stops = op == Quotient && b == 0;
+                    assert!(
+                        kind != Kind::INT || exact.is_none() == stops,
+                        "{a} {op:?} {b}"
+                    );
                 }
                 let result = Kind::Result(Kind::INT.into(), Kind::String.into());
                 for (op, kind) in [

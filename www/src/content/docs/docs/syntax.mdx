@@ -39,7 +39,7 @@ main(xs: Seq Int, limit: Int) → Int ←
   best → getOr(0)
 ```
 
-Built-in numeric types are `Int` (checked 64-bit today, reserved for arbitrary precision), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`. Arithmetic purely on `length` values adapts between `I64` and `Int` based on context. An `Int` beside an `F64` converts by itself only when it cannot be rounded, as a literal, a length or an `Int[0..100]`; otherwise write `toF64(n)`. `÷` of two integers gives the `F64` nearest to the exact quotient.
+Built-in numeric types are `Int` (any size in `tessera run`; an executable stops with an error beyond 64 bits), `I64` (fixed-width signed 64-bit), `U8` (checked 0..255), `F64` (finite binary64), and `F32` (finite binary32). `Real`, `Byte`, and `UInt8` have been removed in favor of `F64` and `U8`; convert explicitly with `toInt`, `toI64`, `toU8`, `toF64`, or `toF32`. Arithmetic purely on `length` values adapts between `I64` and `Int` based on context. An `Int` beside an `F64` converts by itself only when it cannot be rounded, as a literal, a length or an `Int[0..100]`; otherwise write `toF64(n)`. `÷` of two integers gives the `F64` nearest to the exact quotient.
 
 ## Pipelines and function calls
 

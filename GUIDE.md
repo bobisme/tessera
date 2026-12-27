@@ -478,7 +478,7 @@ cargo run -- check examples/stats.tes
 cargo run -- check examples/day1-glyph.tes --against examples/day1.tes
 ```
 
-`check` infers output properties and lists conditions that remain for execution, such as having three distinct keys or avoiding integer overflow. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
+`check` infers output properties and lists conditions that remain for execution, such as having three distinct keys. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
 
 ### Several errors at once
 
@@ -498,10 +498,11 @@ there are none, each definition can report one type error, or one syntax error
 inside its body. `run` and `build` only report the definitions they use. A
 definition that uses a broken one adds no error of its own.
 
-`check` also reports unknown names in tests, properties and benches, and a test
-or property with a line that is no statement or without an assertion. It does
-not compile the other bodies, which would take far longer than the rest of the
-check, so `tessera test` can still find an error such as a wrong type in one.
+`check` also reads the bodies of tests, properties and benches, and reports unknown
+names, wrong types, and a test without an assertion. A function with a signature is
+checked even if nothing calls it. In a `sim`, `check` compares the arguments of `main`
+and of each `check` line with the functions that they name. It runs none of these, and
+does not read the bodies in `tests/integration`.
 
 For an unknown name before a dot, as in `option.mapSome(…)`, the error names the
 import `use std.option as option`. `tessera fmt` adds it, unless the file uses
@@ -1022,9 +1023,9 @@ printf '2000000000 -2000000000\n' | cargo run -q -- plan examples/interaction.te
 # result = 0 · i64 prefixes safe: ordered row bounds [-4000000000000000000, 4000000000000000000].
 ```
 
-Change the input to three copies of each number, positive first. The mathematical sum is still zero. `--safety` requests replay because it cannot establish that every running sum fits. `run` reports the actual error at `(i=0, j=2)`.
+Change the input to three copies of each number, positive first. The sum is still zero. `--safety` requests replay because it cannot establish that every running sum fits. `run` gives the exact result, and an executable stops at `(i=0, j=2)`, where its 64 bits end.
 
-In this diagnostic `Moments` describes the running power sums. `combine` describes the arithmetic that converts those sums to the answer. Both are internal choices; the source still uses checked `i64`. For a record, the diagnostic analyzes one shared indexed plan. The mixed interpreter can group fields differently. [Proofs, limits and timings](verification/README.md#spike-42-accumulator-selection)
+In this diagnostic `Moments` describes the running power sums. `combine` describes the arithmetic that converts those sums to the answer. Both are internal choices; they do not change the result. For a record, the diagnostic analyzes one shared indexed plan. The mixed interpreter can group fields differently. [Proofs, limits and timings](verification/README.md#spike-42-accumulator-selection)
 
 ## Derive a sliding calculation
 
@@ -1056,7 +1057,7 @@ println!("{}", live.values()?);
 
 ## Run and inspect
 
-For `run` and `inspect`, omit the input path to read whitespace-separated signed 64-bit integers from stdin. `inspect` shows each graph node, its source, shape and full value. Both Day 1 branches read the same ordered counts. Ties retain first appearance in either direction.
+For `run` and `inspect`, omit the input path to read whitespace-separated integers of at most 64 bits from stdin. `inspect` shows each graph node, its source, shape and full value. Both Day 1 branches read the same ordered counts. Ties retain first appearance in either direction.
 
 Try saving this as `pair.tes`:
 
@@ -1295,8 +1296,8 @@ A contract on a list of integers is checked by
 [inference and Lean](#generate-a-program-from-a-contract) instead.
 
 Use `quotientResult(n, d)` when integer division is a recoverable operation.
-It returns `Err("DivisionByZero")` for a zero divisor and `Err("Overflow")`
-for `-9223372036854775808` divided by `-1`. Plain `quotient` and checked failures
+It returns `Err("DivisionByZero")` for a zero divisor, and `Err("Overflow")` for the
+smallest `I64` divided by `-1`. Plain `quotient` and checked failures
 in either argument still stop execution. An `Err` that the entry returns exits with
 status 1; `run --json` reports the error, and effects already performed remain
 visible.
@@ -1610,7 +1611,8 @@ Host-bound information flow policies apply to the embedded interpreter.
 ### What native builds refuse
 
 A native build runs what `tessera run` does, with the same results, failures and
-effects. These are the exceptions that we know of. The build stops with the line and the
+effects, except that it can do without a list that `run` makes, and then has no limit
+on its length. These are the other exceptions that we know of. The build stops with the line and the
 name in the last column, and leaves no file.
 
 | What | For example | The message names |
@@ -4583,8 +4585,7 @@ tessera run tests/fixtures/bytes-cursor.tes - <<<'[[0,3,65,66],[66]]'
 - `readU8` returns `U8`. `readI8` and the `LE` and `BE` readers for
   `U16`, `I16`, `U32`, `I32` and `I64` return `Int`. Each returns the value
   and next cursor in a record. Reads do not mutate the original cursor.
-  There is no unsigned 64-bit reader because `Int` cannot represent its
-  full range.
+  There is no unsigned 64-bit reader yet.
 - `builder(capacity)` takes a nonnegative byte limit and does not allocate
   the full limit. `append(builder, bytes)` returns a snapshot sharing the
   original chunks. Older snapshots remain usable and can branch; branching
@@ -4720,9 +4721,10 @@ no named time zones.
 `json.field(name, value)` and `json.element(index, value)` look into a decoded value.
 
 `std.bits` has `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`
-and `countOnes` for whole numbers as 64 bits in two's complement. `shiftLeft`
-fails if the result does not fit; mask with `bitAnd` first to drop high bits.
-`shiftRight` keeps the sign. `std.bytes` writes whole numbers with
+and `countOnes` for whole numbers of any size in two's complement, where a negative
+number has endless ones in front, as in Python. `shiftLeft` loses no bit; mask with
+`bitAnd` to drop high bits. `shiftRight` keeps the sign, and `countOnes` fails for a
+negative number. `std.bytes` writes whole numbers with
 `writeU16BE(n)` and the like, one for each function that reads them, and fails
 if the number does not fit. `bytes.toHex` and `bytes.fromHex` convert to and from
 hexadecimal text, and `toBase64`, `fromBase64`, `toBase64Url` and `fromBase64Url` to

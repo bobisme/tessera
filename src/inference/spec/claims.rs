@@ -603,5 +603,5 @@ pub(crate) fn implementation_claims(
 }
 
 fn witness_value(value: &Value) -> serde_json::Value {
-    json!(value)
+    crate::large::shown(value)
 }

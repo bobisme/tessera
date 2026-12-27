@@ -3,19 +3,26 @@ use crate::source::{Kind, TextLiteral, Token, lower_text, scan};
 use serde::Deserialize;
 
 pub(super) fn cases(file: &Path, source: &str) -> Result<Vec<Case>, String> {
+    let (cases, errors) = all(file, source);
+    errors.into_iter().next().map_or(Ok(cases), Err)
+}
+
+/// The scenarios, and the first error in each of the others.
+pub(super) fn all(file: &Path, source: &str) -> (Vec<Case>, Vec<String>) {
     let mut names = BTreeSet::new();
-    crate::modules::simulation_regions(source)
-        .map(|(line, text)| {
-            let case = case(file, line, text)?;
-            if !names.insert(case.name.clone()) {
-                return Err(format!(
-                    "{}:{line}: duplicate simulation name",
-                    file.display()
-                ));
-            }
-            Ok(case)
-        })
-        .collect()
+    let mut cases = vec![];
+    let mut errors = vec![];
+    for (line, text) in crate::modules::simulation_regions(source) {
+        match case(file, line, text) {
+            Ok(case) if !names.insert(case.name.clone()) => errors.push(format!(
+                "{}:{line}: duplicate simulation name",
+                file.display()
+            )),
+            Ok(case) => cases.push(case),
+            Err(error) => errors.push(error),
+        }
+    }
+    (cases, errors)
 }
 
 #[derive(Clone, Copy)]
@@ -509,7 +516,7 @@ fn add_schedule(case: &mut Case, header: Line<'_>, body: &[Line<'_>]) -> Result<
                 let (name, args) = line.tail(2).whole_call()?;
                 let binding = binding.to_owned();
                 return match (name, args.as_slice()) {
-                    ("main", _) if line.word(2) == "main" => Ok(Action::Entry { binding, args }),
+                    ("main", _) if line.word(2) == "main" => Ok(Action::Entry { line: line.number(), binding, args }),
                     ("openTruncate", [Value::String(path)]) => {
                         handles.insert(line.word(0));
                         Ok(Action::OpenTruncate { binding, path: path.clone() })

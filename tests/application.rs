@@ -339,9 +339,9 @@ fn parallel_ranked_calls_preserve_first_failure_and_committed_output() {
     fs::write(
         &path,
         r#"use std.io (printOrFail)
-dot(a,b) : Vec Int n × Vec Int n → Int ← sum(a × b)
+dot(a,b) : Vec I64 n × Vec I64 n → I64 ← sum(a × b)
 score(row) ← dot(stack(row), [2, 3])
-main(rows) : Seq (Seq Int) → Seq Int ←
+main(rows) : Seq (Seq I64) → Seq I64 ←
   _ ← printOrFail("start")
   scores ← rows → parMap(score)
   _ ← printOrFail("end")

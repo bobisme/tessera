@@ -615,7 +615,7 @@ fn stacks_in_programs_match() {
     verify(&[
         (
             "stack-equal",
-            "main(a, b, s) : Seq (Seq Int) × Seq (Seq Int) × String → (Bool, Bool) ← (stack(a) = stack(b), stack(a) ≠ stack(b))\n",
+            "main(a, b, s) : Seq (Seq I64) × Seq (Seq I64) × String → (Bool, Bool) ← (stack(a) = stack(b), stack(a) ≠ stack(b))\n",
             &[
                 ("[[[1,2]],[[1,2]],\"s\"]", None),
                 ("[[[1,2]],[[1],[2]],\"s\"]", None),
@@ -626,7 +626,7 @@ fn stacks_in_programs_match() {
         // Any body builds the items. Its failure comes before the shapes.
         (
             "stack-map",
-            "main(xs, k, s) : Seq Int × Int × String → (Matrix Int _ _, String) ← (xs → map(x ↦ if x > k then [xs[x]] else [x, k]) → stack, s)\n",
+            "main(xs, k, s) : Seq I64 × I64 × String → (Matrix I64 _ _, String) ← (xs → map(x ↦ if x > k then [xs[x]] else [x, k]) → stack, s)\n",
             &[
                 ("[[1,2],5,\"s\"]", None),
                 ("[[1,0],0,\"s\"]", Some("element 2 has shape [2]; expected [1]")),
@@ -636,7 +636,7 @@ fn stacks_in_programs_match() {
         ),
         (
             "stack-map-inside",
-            "main(xs, s) : Seq (Seq (Seq Int)) × String → (Seq (Matrix Int _ _), Array Int [_,_,_], String) ← (map(x ↦ stack(x), xs), stack(map(x ↦ stack(x), xs)), s)\n",
+            "main(xs, s) : Seq (Seq (Seq I64)) × String → (Seq (Matrix I64 _ _), Array I64 [_,_,_], String) ← (map(x ↦ stack(x), xs), stack(map(x ↦ stack(x), xs)), s)\n",
             &[
                 ("[[[[1],[2]],[[3],[4]]],\"s\"]", None),
                 (
@@ -652,7 +652,7 @@ fn stacks_in_programs_match() {
         (
             "stack-state",
             "use std.seq (range)
-main(xs, k, s) : Seq (Seq Int) × Seq Int × String → (Matrix Int _ _, String) ← (fold((m, i) ↦ stack(map(j ↦ map(q ↦ q + i, m[j]), range(0, length(m)))), stack(xs), k), s)\n",
+main(xs, k, s) : Seq (Seq I64) × Seq I64 × String → (Matrix I64 _ _, String) ← (fold((m, i) ↦ stack(map(j ↦ map(q ↦ q + i, m[j]), range(0, length(m)))), stack(xs), k), s)\n",
             &[
                 ("[[[1],[2]],[0,1],\"s\"]", None),
                 ("[[[1],[9223372036854775807]],[0,1],\"s\"]", Some("overflow")),
@@ -661,7 +661,7 @@ main(xs, k, s) : Seq (Seq Int) × Seq Int × String → (Matrix Int _ _, String)
         ),
         (
             "stack-in-a-loop",
-            "main(xs, k, s) : Seq (Seq Int) × Seq Int × String → (Int, String) ← (fold((t, i) ↦ t + stack(xs)[i][0], 0, k), s)\n",
+            "main(xs, k, s) : Seq (Seq I64) × Seq I64 × String → (I64, String) ← (fold((t, i) ↦ t + stack(xs)[i][0], 0, k), s)\n",
             &[
                 ("[[[1],[2]],[0,1,0],\"s\"]", None),
                 ("[[[1],[2,3]],[],\"s\"]", None),
@@ -671,7 +671,7 @@ main(xs, k, s) : Seq (Seq Int) × Seq Int × String → (Matrix Int _ _, String)
         ),
         (
             "stack-in-an-arm",
-            "main(xs, s) : Option (Seq (Seq Int)) × String → (Matrix Int _ _, String) ←
+            "main(xs, s) : Option (Seq (Seq I64)) × String → (Matrix I64 _ _, String) ←
   m ← match xs
     Some(x) → stack(x)
     None → [[0]]
@@ -685,7 +685,7 @@ main(xs, k, s) : Seq (Seq Int) × Seq Int × String → (Matrix Int _ _, String)
         // Nothing reads the array, but its items are compared.
         (
             "stack-unused",
-            "main(xs, s) : Seq (Seq Int) × String → String ←
+            "main(xs, s) : Seq (Seq I64) × String → String ←
   m ← stack(xs)
   s\n",
             &[
@@ -696,10 +696,10 @@ main(xs, k, s) : Seq (Seq Int) × Seq Int × String → (Matrix Int _ _, String)
         // The table replaces the sequence that the vector is.
         (
             "stack-outlives",
-            "next(t, i) : (Vec Int _, Map Int (Seq Int)) × Int → (Vec Int _, Map Int (Seq Int)) ←
+            "next(t, i) : (Vec I64 _, Map I64 (Seq I64)) × I64 → (Vec I64 _, Map I64 (Seq I64)) ←
   v ← stack(mapGet(i, t.1))
   (v, mapInsert(i, map(x ↦ x + 1, v), t.1))
-main(m, k, s) : Map Int (Seq Int) × Seq Int × String → (Vec Int _, Map Int (Seq Int)) ← fold(next, (stack(k), m), k)\n",
+main(m, k, s) : Map I64 (Seq I64) × Seq I64 × String → (Vec I64 _, Map I64 (Seq I64)) ← fold(next, (stack(k), m), k)\n",
             &[
                 ("[[[1,[5,6]],[2,[7]]],[1,2,1],\"s\"]", None),
                 ("[[],[],\"s\"]", None),
@@ -709,7 +709,7 @@ main(m, k, s) : Map Int (Seq Int) × Seq Int × String → (Vec Int _, Map Int (
         (
             "stack-shared",
             "use std.seq (concat)
-main(xs, b, s) : Seq Int × Seq U8 × String → (Vec Int _, Vec U8 _, Vec Int _, Seq Int, Seq U8) ←
+main(xs, b, s) : Seq I64 × Seq U8 × String → (Vec I64 _, Vec U8 _, Vec I64 _, Seq I64, Seq U8) ←
   (stack(xs), stack(b), stack(map(x ↦ x + 1, xs)), concat([xs, [3]]), b)\n",
             &[("[[1,2],[7],\"s\"]", None), ("[[],[],\"s\"]", None)],
         ),
@@ -1392,7 +1392,7 @@ fn arithmetic_beside_text() {
         ),
         (
             "row",
-            "main(m, r, s) : Matrix Int _ _ × Vec Int _ × String → (Matrix Int _ _, Matrix Int _ _, String) ← (m - r, r - m, s)\n",
+            "main(m, r, s) : Matrix I64 _ _ × Vec I64 _ × String → (Matrix I64 _ _, Matrix I64 _ _, String) ← (m - r, r - m, s)\n",
             &[
                 "[[[1,2],[3,4]],[5,6],\"s\"]",
                 "[[[1,2],[3,4]],[5],\"s\"]",
@@ -1447,7 +1447,7 @@ fn sums_and_products_beside_text() {
     computes(&[
         (
             "int",
-            "main(m, s) : Matrix Int _ _ × String → (Int, Int, String) ← (sum(m), product(m), s)\n",
+            "main(m, s) : Matrix I64 _ _ × String → (I64, I64, String) ← (sum(m), product(m), s)\n",
             &[
                 "[[[1,2],[3,4]],\"s\"]",
                 "[[[],[]],\"s\"]",
@@ -1490,7 +1490,7 @@ fn matrix_failures_keep_their_order() {
     computes(&[
         (
             "steps",
-            "main(m, n, k, s) : Matrix Int _ _ × Matrix Int _ _ × Int × String → (Matrix Int _ _, Int, Int, String) ←\n  a ← quotient(6, k)\n  b ← m + n\n  c ← quotient(6, k - 1)\n  (b × m + n[0], sum(b) + a, c, s)\n",
+            "main(m, n, k, s) : Matrix I64 _ _ × Matrix I64 _ _ × I64 × String → (Matrix I64 _ _, I64, I64, String) ←\n  a ← quotient(6, k)\n  b ← m + n\n  c ← quotient(6, k - 1)\n  (b × m + n[0], sum(b) + a, c, s)\n",
             &[
                 "[[[1,2]],[[3,4]],2,\"s\"]",
                 "[[[1,2]],[[3,4,5]],0,\"s\"]",
@@ -1503,7 +1503,7 @@ fn matrix_failures_keep_their_order() {
         ),
         (
             "one-expression",
-            "main(m, n, s) : Matrix Int _ _ × Matrix Int _ _ × String → (Int, String) ← (sum(m × m) - sum(n + m[0]) × sum(m - n), s)\n",
+            "main(m, n, s) : Matrix I64 _ _ × Matrix I64 _ _ × String → (I64, String) ← (sum(m × m) - sum(n + m[0]) × sum(m - n), s)\n",
             &[
                 "[[[1,2]],[[3,4]],\"s\"]",
                 "[[[9223372036854775807,2]],[[3,4,5]],\"s\"]",
@@ -1519,7 +1519,7 @@ fn matrix_failures_keep_their_order() {
         ),
         (
             "clause",
-            "f(m) : Matrix Int _ _ → Result Int String\n  spec\n    requires sum(m × m) > 4\n  ← Ok(length(m))\nmain(m, s) : Matrix Int _ _ × String → Result Int String ← f(m)\n",
+            "f(m) : Matrix I64 _ _ → Result Int String\n  spec\n    requires sum(m × m) > 4\n  ← Ok(length(m))\nmain(m, s) : Matrix I64 _ _ × String → Result Int String ← f(m)\n",
             &[
                 "[[[1,2]],\"s\"]",
                 "[[[1,1]],\"s\"]",
@@ -1542,7 +1542,7 @@ fn matrix_arithmetic_inside_other_values() {
         ),
         (
             "state",
-            "main(m, k, s) : Matrix Int _ _ × Int × String → (Matrix Int _ _, Matrix Int _ _, String) ← (fold((a, i) ↦ a × k + m, m, [1, 2, 3]), m, s)\n",
+            "main(m, k, s) : Matrix I64 _ _ × I64 × String → (Matrix I64 _ _, Matrix I64 _ _, String) ← (fold((a, i) ↦ a × k + m, m, [1, 2, 3]), m, s)\n",
             &[
                 "[[[1,2],[3,4]],2,\"s\"]",
                 "[[[1,2],[3,4000000000]],4000000,\"s\"]",
@@ -1551,14 +1551,14 @@ fn matrix_arithmetic_inside_other_values() {
         ),
         (
             "tasks",
-            "use std.task as task\nwork(m, unit) ←\n  a ← task.spawn(unit ↦ sum(m × 2), [])\n  b ← task.spawn(unit ↦ sum(m + m), [])\n  (task.join(a), task.join(b))\nmain(m, s) : Matrix Int _ _ × String → ((Option Int, Option Int), String) ← (task.scope(work(m)), s)\n",
+            "use std.task as task\nwork(m, unit) ←\n  a ← task.spawn(unit ↦ sum(m × 2), [])\n  b ← task.spawn(unit ↦ sum(m + m), [])\n  (task.join(a), task.join(b))\nmain(m, s) : Matrix I64 _ _ × String → ((Option I64, Option I64), String) ← (task.scope(work(m)), s)\n",
             &["[[[1,2]],\"s\"]", "[[[9223372036854775807,2]],\"s\"]"],
             1,
         ),
     ]);
     let packaged = Packaged::new();
     let source = "use std.io (printOrFail)
-main(m, n, s) : Matrix Int _ _ × Matrix Int _ _ × String → Unit ←
+main(m, n, s) : Matrix I64 _ _ × Matrix I64 _ _ × String → Unit ←
   printOrFail(s)
   t ← m + n
   printOrFail(f\"{t}\")

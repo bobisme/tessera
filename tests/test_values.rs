@@ -571,7 +571,7 @@ fn properties_explain_what_they_cannot_draw() {
 fn a_seed_repeats_a_failure() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("seed.tes");
-    for number in ["Int", "I64"] {
+    for number in ["I64", "I64"] {
         let source = format!(
             "property \"sum\"\n  for a : {number}, b : {number}\n    assert a + b = b + a\n"
         );

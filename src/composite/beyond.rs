@@ -1,9 +1,11 @@
 //! Which numbers stopped a native build because a result needs more than 64
-//! bits. An I64 stops there in every build. An Int will stop only in native
-//! builds, once `run` has larger ones (diff 5 of bn-1rkna), and then has a
-//! class and words of its own. Today both have those of an overflow, so the
-//! two make the same code.
+//! bits. An I64 stops there in every build. An Int stops only in native and
+//! stock builds, since `tessera run` has larger ones (bn-1rkna), so it has a
+//! class and words of its own. The two must stay apart: a check that is removed
+//! as a duplicate has to be one of the same number.
 use crate::FailureClass;
+
+pub(crate) use crate::native_ssa::launcher::wire::INT_LIMIT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Beyond {
@@ -16,14 +18,9 @@ impl Beyond {
         if sized { Self::I64 } else { Self::Int }
     }
 
-    /// What an Int reports instead of an overflow. This is the one place that
-    /// diff 5 changes for native builds.
+    /// What an Int reports instead of an overflow.
     pub(crate) fn instead(self) -> Option<(FailureClass, &'static str)> {
-        #[cfg(test)]
-        if self == Self::Int && tests::MARKED.get() {
-            return Some((FailureClass::ResourceLimit, tests::MARK));
-        }
-        None
+        (self == Self::Int).then_some((FailureClass::ResourceLimit, INT_LIMIT))
     }
 
     pub(crate) fn class(self, overflow: FailureClass) -> FailureClass {
@@ -35,15 +32,52 @@ impl Beyond {
     }
 }
 
+/// For tests that compare native code with a reference.
 #[cfg(test)]
-pub(crate) mod tests {
-    use crate::modules::Project;
-    use std::cell::Cell;
+pub(crate) mod testing {
+    use super::INT_LIMIT;
+    use crate::{ExecutionFailure, FailureClass};
 
-    pub(crate) const MARK: &str = "an Int beyond one word";
-    thread_local! {
-        /// Ints report `MARK`, as they will report the limit of native builds.
-        pub(crate) static MARKED: Cell<bool> = const { Cell::new(false) };
+    /// How a build reports the overflow of a reference on words: the same step,
+    /// place and index, with the words and class of the limit.
+    pub(crate) fn limited(mut overflow: ExecutionFailure) -> ExecutionFailure {
+        if overflow.class != FailureClass::Arithmetic || !overflow.message.contains("overflow") {
+            return overflow;
+        }
+        let text = &overflow.message;
+        let start = text.find("line ").map_or(0, |line| {
+            line + text[line..].find(": ").expect("a line and its message") + 2
+        });
+        let end = [" at logical index", " (from "]
+            .iter()
+            .filter_map(|tail| text.find(tail))
+            .min()
+            .unwrap_or(text.len());
+        overflow.message = format!("{}{INT_LIMIT}{}", &text[..start], &text[end..]);
+        overflow.class = FailureClass::ResourceLimit;
+        overflow
+    }
+
+    /// Whether native code stopped at its limit. An exact reference goes on.
+    pub(crate) fn stopped(failure: &ExecutionFailure) -> bool {
+        let limit = failure.message.contains(INT_LIMIT);
+        assert_eq!(
+            limit,
+            limit && failure.class == FailureClass::ResourceLimit,
+            "{failure:?}"
+        );
+        limit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::INT_LIMIT;
+    use crate::modules::Project;
+
+    #[test]
+    fn stock_and_native_builds_say_the_same() {
+        assert!(include_str!("native_failure.rs").contains(INT_LIMIT));
     }
 
     fn sites(source: &str) -> Vec<(String, crate::FailureClass, Option<String>)> {
@@ -62,7 +96,7 @@ pub(crate) mod tests {
     }
 
     /// Every way to leave 64 bits in scalar code is marked for Int and not for
-    /// I64 or U8, and nothing is marked today.
+    /// I64 or U8.
     #[test]
     fn native_code_tells_an_int_from_an_i64() {
         for (body, inputs, result) in [
@@ -85,22 +119,17 @@ pub(crate) mod tests {
                 }
                 let write = |text: &str| text.replace('N', number);
                 let source = format!("main({}) → {} ← {body}", write(inputs), write(result));
-                let plain = sites(&source);
-                assert!(plain.iter().all(|site| site.2.as_deref() != Some(MARK)));
-                MARKED.set(true);
                 let found = sites(&source);
-                MARKED.set(false);
                 let count = found
                     .iter()
                     .filter(|(_, class, message)| {
                         *class == crate::FailureClass::ResourceLimit
-                            && message.as_ref().is_some_and(|text| text.starts_with(MARK))
+                            && message
+                                .as_ref()
+                                .is_some_and(|text| text.starts_with(INT_LIMIT))
                     })
                     .count();
                 assert_eq!(count, marked, "{source}: {found:?}");
-                // Only these sites differ.
-                let same = plain.iter().zip(&found).filter(|(a, b)| a == b).count();
-                assert_eq!(same + marked, plain.len(), "{source}");
             }
         }
     }
@@ -122,20 +151,15 @@ pub(crate) mod tests {
         ] {
             for (number, marked) in [("Int", true), ("I64", false)] {
                 let source = format!("main(a) : {} ← {body}", inputs.replace('N', number));
-                let words = |mark| {
-                    MARKED.set(mark);
-                    let dir = tempfile::tempdir().unwrap();
-                    let path = dir.path().join("main.tes");
-                    std::fs::write(&path, format!("{source}\n")).unwrap();
-                    let linked = Project::load(&path).unwrap().link().unwrap();
-                    let found = linked.with_native_launcher(true, false, |module, launcher, _| {
-                        module.dump(None).contains(MARK) || launcher.mentions(MARK)
-                    });
-                    MARKED.set(false);
-                    found.unwrap_or_else(|error| panic!("{source}: {error}"))
-                };
-                assert!(!words(false), "{source}");
-                assert_eq!(words(true), marked, "{source}");
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("main.tes");
+                std::fs::write(&path, format!("{source}\n")).unwrap();
+                let linked = Project::load(&path).unwrap().link().unwrap();
+                let found = linked.with_native_launcher(true, false, |module, launcher, _| {
+                    module.dump(None).contains(INT_LIMIT) || launcher.mentions(INT_LIMIT)
+                });
+                let found = found.unwrap_or_else(|error| panic!("{source}: {error}"));
+                assert_eq!(found, marked, "{source}");
             }
         }
     }

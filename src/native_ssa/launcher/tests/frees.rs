@@ -117,7 +117,8 @@ fn cells_are_freed_after_their_last_read_and_never_before() {
         let root = dir.path().join(name.replace(' ', "-"));
         fs::create_dir(&root).unwrap();
         let entry = root.join("main.tes");
-        fs::write(&entry, case.source).unwrap();
+        // An I64 stops in the reference as well.
+        fs::write(&entry, case.source.replace("Int", "I64")).unwrap();
         let linked = Project::load(&entry).unwrap().link().unwrap();
         for fuse in [false, true] {
             linked

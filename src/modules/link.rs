@@ -2222,11 +2222,11 @@ impl Project {
     }
 }
 
-fn host_op(target: &Target) -> Option<HostOp> {
+pub(super) fn host_op(target: &Target) -> Option<HostOp> {
     stdlib::host_op(&target.module, target.definition.as_deref()?)
 }
 
-fn has_symbolic_signature(def: &Definition) -> bool {
+pub(super) fn has_symbolic_signature(def: &Definition) -> bool {
     def.signature
         .iter()
         .any(|part| scalars::symbolic::explicit(&part.text))

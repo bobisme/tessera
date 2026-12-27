@@ -253,24 +253,24 @@ fn failed_postcondition_skips_later_postconditions() {
 }
 
 #[test]
-fn an_undefined_contract_oracle_is_not_a_verdict() {
+fn a_contract_oracle_beyond_64_bits_is_a_verdict() {
     let graph = tessera::parse("ensures result sum-of input\nf(xs) ← length xs").unwrap();
     let mut coverage = Coverage::new(&graph, grant(), Classification::Public).unwrap();
     let failure = coverage
         .run_with(vec![i64::MAX, 1], Clone::clone)
         .err()
         .unwrap();
-    assert_eq!(failure.class, FailureClass::PredicateEvaluation);
+    assert_eq!(failure.class, FailureClass::Postcondition);
     let report = coverage.report();
     assert_eq!(
         report.postcondition_evidence,
-        PostconditionEvidence::NoVerdict
+        PostconditionEvidence::Evaluated
     );
     assert_eq!(report.entry_body.successes.value, 1);
     let clause = report.contracts[0].as_ref().unwrap();
     assert_eq!(clause.attempts.value, 1);
     assert_eq!(
-        clause.failure_classes[&FailureClass::PredicateEvaluation].value,
+        clause.failure_classes[&FailureClass::Postcondition].value,
         1
     );
 }

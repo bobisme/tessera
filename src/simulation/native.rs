@@ -145,6 +145,7 @@ struct Schedule {
 
 enum Action {
     Entry {
+        line: usize,
         binding: String,
         args: Vec<Value>,
     },
@@ -362,6 +363,81 @@ impl Exploration {
 /// Discover scenarios in the selected entry source without running the app.
 pub fn list(path: &Path) -> Result<Vec<String>, String> {
     Ok(load(path)?.1.into_iter().map(|case| case.name).collect())
+}
+
+/// The errors in the scenarios of a file that `check` can see without running
+/// one: their directives, and if the file is the entry of `program`, the calls
+/// of its functions.
+pub fn check(file: &Path, source: &str, program: Option<&Project>) -> Vec<String> {
+    let (cases, mut errors) = parse::all(file, source);
+    let program = program.filter(|project| project.workspace.entry == file);
+    let (Some(project), Some(first)) = (program, cases.first()) else {
+        return errors;
+    };
+    let mut at = |line: usize, error: &dyn std::fmt::Display| {
+        let error = error.to_string();
+        let error = match crate::modules::errors::place(&error) {
+            Some(_) => error,
+            None => format!("{}:{line}: {error}", file.display()),
+        };
+        if !errors.contains(&error) {
+            errors.push(error);
+        }
+    };
+    let accepts = |plan: &OrderedPlan<'_>, args: &[Value]| {
+        let accepted = plan.scalar_plan().accepts_json(args);
+        accepted.map_err(|failure| failure.message.clone())
+    };
+    let linked = project.link_entry(None, false);
+    match linked.as_ref().map(compile) {
+        Err(error) => at(first.line, error),
+        Ok(Err(failure)) => at(first.line, &failure),
+        Ok(Ok(main)) => {
+            let runs = cases.iter().flat_map(|case| &case.schedules);
+            for action in runs.flat_map(|schedule| &schedule.actions) {
+                if let Action::Entry { line, args, .. } = action
+                    && let Err(error) = accepts(&main, args)
+                {
+                    at(*line, &format!("main: {error}"));
+                }
+            }
+        }
+    }
+    let mut checks = BTreeMap::new();
+    for property in cases.iter().flat_map(|case| &case.properties) {
+        let name = &property.function;
+        if project.entry_definition(Some(name)).is_none() {
+            let missing = format!("check {name}: no function '{name}' in this file");
+            at(property.line, &missing);
+            continue;
+        }
+        let linked = checks
+            .entry(name)
+            .or_insert_with(|| project.link_entry(Some(name), false));
+        let plan = match linked.as_ref().map(compile) {
+            Err(error) => {
+                at(property.line, &format!("check {name}: {error}"));
+                continue;
+            }
+            Ok(Err(failure)) => {
+                at(property.line, &failure);
+                continue;
+            }
+            Ok(Ok(plan)) => plan,
+        };
+        let some = serde_json::json!({ "some": "" });
+        let given = property.arguments.iter().map(|argument| match argument {
+            Argument::Output(_) | Argument::File(_) => some.clone(),
+            Argument::Stdout | Argument::Stderr => "".into(),
+            Argument::Now => 0.into(),
+        });
+        if let Err(error) = accepts(&plan, &given.collect::<Vec<_>>()) {
+            at(property.line, &format!("check {name}: {error}"));
+        } else if !plan.scalar_plan().returns_bool() {
+            at(property.line, &format!("check {name} must return Bool"));
+        }
+    }
+    errors
 }
 
 pub fn has_cases(source: &str) -> bool {
@@ -686,7 +762,7 @@ impl Case {
         let mut handles = BTreeMap::new();
         for action in &schedule.actions {
             match action {
-                Action::Entry { binding, args } => {
+                Action::Entry { binding, args, .. } => {
                     let result = match world.with_entry(
                         [&self.grants; 3],
                         None,

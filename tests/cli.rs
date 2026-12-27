@@ -117,7 +117,11 @@ fn json_failure_is_one_document_even_when_a_name_shadows_the_prelude() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     let input = dir.path().join("input");
-    std::fs::write(&entry, "sort(xs) ← sum xs\nmain(xs) ← sort xs").unwrap();
+    std::fs::write(
+        &entry,
+        "sort(xs) : Vec I64 n → I64 ← sum xs\nmain(xs) : Vec I64 n → I64 ← sort xs",
+    )
+    .unwrap();
     std::fs::write(&input, format!("{} 1", i64::MAX)).unwrap();
     let run = |extra: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -144,7 +148,7 @@ fn structured_run_failure_keeps_linked_origins_and_first_operation() {
     std::fs::write(&helper, "# checked reducer\npub total(xs) ← sum xs\n").unwrap();
     std::fs::write(
         &entry,
-        "use reducers (total)\nmain(xs) ←\n  a ← total(xs)\n  ⟨total: a ∥ later: a ÷ length(xs)⟩\n",
+        "use reducers (total)\nmain(xs) : Vec I64 n → ⟨total: I64 ∥ later: F64⟩ ←\n  a ← total(xs)\n  ⟨total: a ∥ later: a ÷ length(xs)⟩\n",
     )
     .unwrap();
     let input = dir.path().join("input.txt");

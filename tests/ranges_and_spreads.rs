@@ -165,6 +165,19 @@ fn stock_builds_agree() {
             .output()
             .unwrap();
         let (ok, expected) = tessera(dir.path(), &["run", "p.tes", "in"]);
+        // Twice the largest I64 needs more than 64 bits, which only `run` has.
+        if input.contains("9223372036854775807") {
+            assert!(
+                ok && expected.contains("18446744073709551614"),
+                "{expected}"
+            );
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                error.contains("this Int needs more than 64 bits"),
+                "{error}"
+            );
+            continue;
+        }
         assert_eq!(output.status.success(), ok, "{input}: {output:?}");
         if ok {
             assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
@@ -223,6 +236,49 @@ fn they_equal_the_functions_of_std_seq() {
     ] {
         let run = |e: &str| run(&format!("{imports}main(n: Int) → Seq Int ← {e}\n"), "4");
         assert_eq!(run(short), run(long), "{short}");
+    }
+}
+
+/// They have no short form, so they must stop before their list is made.
+#[test]
+fn wide_ranges_beyond_64_bits_stop_at_once() {
+    let last = "(n + 9223372036854775803)";
+    for expression in [
+        "length(-9223372036854775808..<9223372036854775807)".into(),
+        format!("length(0..<{last} × 4)"),
+        format!("length({last}..<{last} + 100000000)"),
+        format!("sum({last} × 8..<{last} × 9)"),
+    ] {
+        let output = run(&format!("main(n: Int) → Int ← {expression}\n"), "4");
+        let output = format!("{output:?}");
+        assert!(
+            output.contains("at most 4194304 items"),
+            "{expression}: {output}"
+        );
+    }
+    // Each part is allowed, and together they are too long.
+    for expression in [
+        "length([..0..<60000000, ..0..<60000000])",
+        "length(concat(map(i ↦ 0..<60000000, 0..<1000)))",
+        "length(flatMap(i ↦ repeat(1000000, i), 0..<1000000))",
+        "length(concat(parMap(i ↦ repeat(1000000, i), 0..<1000000)))",
+        "length(iterate(xs ↦ append(xs, xs), 40, [1]))",
+    ] {
+        let imports = "use std.seq (append, concat, flatMap, repeat)\n";
+        let output = run(
+            &format!("{imports}main(n: Int) → Int ← {expression}\n"),
+            "4",
+        );
+        let output = format!("{output:?}");
+        let limit = "items, more than the limit of 67108864";
+        assert!(output.contains(limit), "{expression}: {output}");
+    }
+    for (expression, expected) in [
+        (format!("sum({last}..={last} + 2)"), "27670116110564327424"),
+        (format!("length({last} × 4..<{last})"), "0"),
+        (format!("length({last} × 4..<{last} × 4 + 3)"), "3"),
+    ] {
+        assert_eq!(value("Int", &expression), expected, "{expression}");
     }
 }
 
@@ -299,10 +355,10 @@ fn native_builds_agree() {
     let mut program = packaged.program("forms", PROGRAM);
     program.stock = false;
     let inputs = INPUTS.map(|input| ("", input));
-    let runs = packaged.compare(&program, &inputs);
-    // Doubling the largest Int overflows.
-    let failed: Vec<_> = runs.iter().map(|run| !run.status.success()).collect();
-    assert_eq!(failed, [false, false, true, false]);
+    let (runs, limited) = packaged.compare_counted(&program, &inputs);
+    assert!(runs.iter().all(|run| run.status.success()));
+    // Only a build stops at twice the largest I64.
+    assert_eq!(limited, 1);
 }
 
 /// A piece that is an `if` on constants. The pieces are known before the

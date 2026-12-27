@@ -264,15 +264,12 @@ fn recorder_reports_specialized_indexed_and_rank_work() {
             assert!(work.selected);
             assert_eq!(work.kind, kind);
         }
-        if specialized == WorkKind::LinearDistance {
-            let (result, recording) = record(&graph, Mode::Optimized, vec![0, i64::MAX], 64);
-            assert_eq!(
-                result.err().unwrap().class,
-                tessera::FailureClass::Arithmetic
-            );
+        if specialized == WorkKind::PartitionRank {
+            let (result, recording) = record(&graph, Mode::Optimized, vec![], 64);
+            assert_eq!(result.err().unwrap().class, tessera::FailureClass::Bounds);
             assert_eq!(
                 event_rows(&recording),
-                [(k::ADMISSION, 0, o::OK), (k::ATTEMPT, 2, o::ARITHMETIC)]
+                [(k::ADMISSION, 0, o::OK), (k::ATTEMPT, 2, o::BOUNDS)]
             );
             assert!(validate_recording(&recording).complete);
         }

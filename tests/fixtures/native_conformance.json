@@ -27,9 +27,16 @@
       "cases": [
         {"args": [], "input": ""},
         {"args": [], "input": "-2 0 3 5"},
-        {"args": [], "input": "9223372036854775807 1", "failure": true, "stock_plain_stderr": "sum overflow (i64)\n"},
+        {"args": [], "input": "9223372036854775807 1"},
         {"args": [], "input": "1 nope", "failure": true, "stock_plain_stderr": "invalid digit found in string\n"},
         {"args": [], "input": "1\r\n\n2 nope also-bad", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "precondition", "operation": "input", "message": "input - line 3: expected i64, got 'nope'"}}}
+      ]
+    },
+    {
+      "name": "vector-i64",
+      "source": "f(xs) : Vec I64 n → I64 ← xs → positive → sum\n",
+      "cases": [
+        {"args": [], "input": "9223372036854775807 1", "failure": true, "stock_plain_stderr": "sum overflow (i64)\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 53, "file": "$SOURCE", "line": 1, "start": 50}, "message": "$SOURCE:line 1: sum overflow (i64) (from %1)", "operation": "sum"}}}
       ]
     },
     {
@@ -41,8 +48,15 @@
         {"args": [], "input": "1 2 3 9223372036854775807 9223372036854775807"},
         {"args": [], "input": "", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "bounds", "counts": {"observed": 0, "permitted": 3, "unit": "elements"}, "declaration": {"end": 24, "file": "$SOURCE", "line": 3, "start": 20}, "message": "$SOURCE:line 3: take 3 requires length ≥ 3, got 0 (from %0)", "operation": "take"}}},
         {"args": [], "input": "1 2", "failure": true, "stock_plain_stderr": "take 3 requires length ≥ 3, got 2\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "bounds", "counts": {"observed": 2, "permitted": 3, "unit": "elements"}, "declaration": {"end": 24, "file": "$SOURCE", "line": 3, "start": 20}, "message": "$SOURCE:line 3: take 3 requires length ≥ 3, got 2 (from %0)", "operation": "take"}}},
-        {"args": [], "input": "9223372036854775807 1 7", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 34, "file": "$SOURCE", "line": 3, "start": 31}, "message": "$SOURCE:line 3: sum overflow (i64) (from %1)", "operation": "sum"}}},
+        {"args": [], "input": "9223372036854775807 1 7"},
         {"args": [], "input": "1 2 nope", "failure": true}
+      ]
+    },
+    {
+      "name": "vector-take-i64",
+      "source": "unselected(xs) ← frequencies xs\n\nmain(xs) : Vec I64 n → I64 ← xs → take 3 → sum\n",
+      "cases": [
+        {"args": [], "input": "9223372036854775807 1 7", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 54, "file": "$SOURCE", "line": 3, "start": 51}, "message": "$SOURCE:line 3: sum overflow (i64) (from %1)", "operation": "sum"}}}
       ]
     },
     {
@@ -68,7 +82,14 @@
       "source": "main(xs) ← xs + xs\n",
       "cases": [
         {"args": [], "input": "1 2 3"},
-        {"args": [], "input": "1 9223372036854775807 3", "failure": true, "stock_plain_stderr": "add failed\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 17, "file": "$SOURCE", "line": 1, "start": 16}, "message": "$SOURCE:line 1: Add %0 %0: integer overflow at index 1 (from %0)", "operation": "add"}}}
+        {"args": [], "input": "1 9223372036854775807 3"}
+      ]
+    },
+    {
+      "name": "vector-add-overflow-i64",
+      "source": "main(xs) : Vec I64 n → Vec I64 n ← xs + xs\n",
+      "cases": [
+        {"args": [], "input": "1 9223372036854775807 3", "failure": true, "stock_plain_stderr": "add failed\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 43, "file": "$SOURCE", "line": 1, "start": 42}, "message": "$SOURCE:line 1: Add %0 %0: integer overflow at index 1 (from %0)", "operation": "add"}}}
       ]
     },
     {
@@ -83,7 +104,14 @@
       "name": "scalar-multiply-overflow",
       "source": "main(xs) ← sum xs × sum xs\n",
       "cases": [
-        {"args": [], "input": "3100000000", "failure": true, "stock_plain_stderr": "multiply failed\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 22, "file": "$SOURCE", "line": 1, "start": 20}, "message": "$SOURCE:line 1: Mul %1 %2: integer overflow at index 0 (from %1)", "operation": "multiply"}}}
+        {"args": [], "input": "3100000000"}
+      ]
+    },
+    {
+      "name": "scalar-multiply-overflow-i64",
+      "source": "main(xs) : Vec I64 n → I64 ← sum xs × sum xs\n",
+      "cases": [
+        {"args": [], "input": "3100000000", "failure": true, "stock_plain_stderr": "multiply failed\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 42, "file": "$SOURCE", "line": 1, "start": 40}, "message": "$SOURCE:line 1: Mul %1 %2: integer overflow at index 0 (from %1)", "operation": "multiply"}}}
       ]
     },
     {
@@ -119,9 +147,17 @@
       "cases": [
         {"args": ["--dims", "n=3"], "input": "1 2 3 4"},
         {"args": ["--dims", "n=0"], "input": "4"},
-        {"args": ["--dims", "n=2"], "input": "9223372036854775807 1 1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "add", "message": "$SOURCE:line 1: elementwise overflow or division by zero at logical index 0", "declaration": {"file": "$SOURCE", "line": 1, "start": 47, "end": 48}}}},
-        {"args": ["--dims", "n=2"], "input": "4000000000 9223372036854775807 1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "add", "message": "$SOURCE:line 1: elementwise overflow or division by zero at logical index 1", "declaration": {"file": "$SOURCE", "line": 1, "start": 47, "end": 48}}}},
+        {"args": ["--dims", "n=2"], "input": "9223372036854775807 1 1"},
+        {"args": ["--dims", "n=2"], "input": "4000000000 9223372036854775807 1"},
         {"args": ["--dims", "n=2"], "input": "1 2", "failure": true}
+      ]
+    },
+    {
+      "name": "array-i64",
+      "source": "f(x, y) : Vec I64 n × I64 → I64 ← sum ((x + y) × (x - 2))\n",
+      "cases": [
+        {"args": ["--dims", "n=2"], "input": "9223372036854775807 1 1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 48, "file": "$SOURCE", "line": 1, "start": 47}, "message": "$SOURCE:line 1: elementwise overflow or division by zero at logical index 0", "operation": "add"}}},
+        {"args": ["--dims", "n=2"], "input": "4000000000 9223372036854775807 1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 48, "file": "$SOURCE", "line": 1, "start": 47}, "message": "$SOURCE:line 1: elementwise overflow or division by zero at logical index 1", "operation": "add"}}}
       ]
     },
     {
@@ -131,8 +167,16 @@
       "cases": [
         {"args": ["--dims", "m=2,k=2,n=2"], "input": "1 2 3 4 5 6 7 8"},
         {"args": ["--dims", "m=2,k=0,n=2"], "input": ""},
-        {"args": ["--dims", "m=1,k=1,n=1"], "input": "9223372036854775807 2", "failure": true, "stock_plain_stderr": "line 3: matmul product overflow\n"},
-        {"args": ["--dims", "m=1,k=2,n=1"], "input": "9223372036854775807 1 1 1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "matmul", "message": "$SOURCE:line 1: matmul sum overflow", "declaration": {"file": "$SOURCE", "line": 1, "start": 66, "end": 71}}}}
+        {"args": ["--dims", "m=1,k=1,n=1"], "input": "9223372036854775807 2"},
+        {"args": ["--dims", "m=1,k=2,n=1"], "input": "9223372036854775807 1 1 1"}
+      ]
+    },
+    {
+      "name": "matrix-i64",
+      "source": "f(a, b) : Matrix I64 m k × Matrix I64 k n → Matrix I64 m n ← a @ b\n",
+      "cases": [
+        {"args": ["--dims", "m=1,k=1,n=1"], "input": "9223372036854775807 2", "failure": true, "stock_plain_stderr": "line 3: matmul product overflow\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 71, "file": "$SOURCE", "line": 1, "start": 66}, "message": "$SOURCE:line 1: matmul product overflow", "operation": "matmul"}}},
+        {"args": ["--dims", "m=1,k=2,n=1"], "input": "9223372036854775807 1 1 1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 71, "file": "$SOURCE", "line": 1, "start": 66}, "message": "$SOURCE:line 1: matmul sum overflow", "operation": "matmul"}}}
       ]
     },
     {

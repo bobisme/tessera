@@ -14,6 +14,16 @@ pub(crate) enum Value {
 }
 
 impl Value {
+    /// Whether this is a whole number that needs more than 64 bits. Most of them
+    /// were read as the nearest F64, so they must not become an Int.
+    fn beyond_word(&self) -> bool {
+        match self {
+            Self::Unsigned(_) => true,
+            Self::Float(x) => x.fract() == 0.0 && x.abs() >= 9_223_372_036_854_775_808.0,
+            _ => false,
+        }
+    }
+
     pub(crate) fn items(&self) -> Option<&[Self]> {
         match self {
             Self::Array(items) => Some(items),
@@ -332,6 +342,9 @@ macro_rules! typed_arguments {
                         Kind::Int(_) | Kind::I64 | Kind::U8 | Kind::Real | Kind::F32,
                         Value::Integer(n),
                     ) => primitive(n.to_string()),
+                    (Kind::Int(None) | Kind::I64, value) if value.beyond_word() => {
+                        Err("expected a whole number of at most 64 bits".into())
+                    }
                     (Kind::Real | Kind::F32, Value::Unsigned(n)) => primitive(n.to_string()),
                     (Kind::Real | Kind::F32, Value::Float(n)) => primitive(n.to_string()),
                     (Kind::Set(key), _) => Err(format!("expected {}", Kind::Seq(key.clone()))),

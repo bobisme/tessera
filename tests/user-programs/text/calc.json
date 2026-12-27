@@ -12,9 +12,10 @@
     "arguments": [
       "-"
     ],
+    "beyond_64_bits": true,
     "input": "[\"9223372036854775807 + 1\"]",
-    "status": 1,
-    "stderr": "integer overflow\n",
-    "stdout": ""
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: \"9223372036854775807 + 1 = 9223372036854775808\"⟩\n"
   }
 ]

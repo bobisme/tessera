@@ -11,13 +11,13 @@ fn ordered_axis_reductions_match_interpreter_on_packaged_emitters() {
     let max = i64::MAX;
     let cases: &[(&str, &str, &[i64], &str)] = &[
         (
-            "main(x) : Matrix Int m n → Vec Int n ← x → sumAxis 0\n",
+            "main(x) : Matrix I64 m n → Vec I64 n ← x → sumAxis 0\n",
             "m=3,n=2",
             &[max, max, 0, 1, 1, 0],
             "logical index 4",
         ),
         (
-            "main(x) : Matrix Int m n → Vec Int m ← x → sumAxis 1\n",
+            "main(x) : Matrix I64 m n → Vec I64 m ← x → sumAxis 1\n",
             "m=2,n=3",
             &[max, 0, 1, max, 1, 0],
             "logical index 2",
@@ -53,7 +53,7 @@ fn ordered_axis_reductions_match_interpreter_on_packaged_emitters() {
             "",
         ),
         (
-            "main(x) : Matrix Int m n → Vec Int n ← x → transpose → sumAxis 1\n",
+            "main(x) : Matrix I64 m n → Vec I64 n ← x → transpose → sumAxis 1\n",
             "m=2,n=2",
             &[max, 0, 1, 0],
             "logical index 1",

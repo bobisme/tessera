@@ -145,6 +145,15 @@ pub(crate) struct LinkedTypes {
     pub lines: Vec<usize>,
     /// The types stated in bodies, by line and column in the linked text.
     pub local_types: BTreeMap<(usize, usize), super::local_types::LinkedType>,
+    /// Set for a program that is checked and never runs.
+    pub bodies: Option<TestBodies>,
+}
+
+/// The bodies of several tests, one after the other in one entry.
+#[derive(Default)]
+pub(crate) struct TestBodies {
+    /// The line in the linked text where each of them begins.
+    pub starts: std::collections::BTreeSet<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

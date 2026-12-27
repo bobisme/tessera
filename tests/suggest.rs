@@ -136,7 +136,12 @@ fn reports_limits_and_refuses_broken_contracts() {
         .unwrap();
     assert_eq!(stats.requirements, ["requires input nonempty"]);
     assert_eq!(stats.promises, ["ensures variance nonnegative"]);
-    assert!(stats.remaining.iter().any(|s| s.contains("i64")));
+    assert!(
+        stats
+            .remaining
+            .iter()
+            .any(|s| s.contains("64 bits in an executable"))
+    );
     assert!(
         !stats
             .remaining

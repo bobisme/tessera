@@ -38,7 +38,7 @@ fn offsets_and_failures() {
         &[
             (
                 "offsets",
-                "main(o, xs) : Seq Int × Seq (Int, Int) → Result (Seq Int, Seq Int, Int) ragged.Error ←
+                "main(o, xs) : Seq Int × Seq (I64, I64) → Result (Seq I64, Seq I64, Int) ragged.Error ←
   s ← ragged.fromFlat(o, xs)?
   Ok((ragged.reduce((t, x) ↦ t + x.0 × x.1, 1, s), ragged.values(ragged.scanAfter((t, x) ↦ t - x.1, 0, s)), ragged.count(s)))
 ",
@@ -58,7 +58,7 @@ fn offsets_and_failures() {
             ),
             (
                 "order",
-                "main(xs) : Seq (Seq Int) → (Seq Int, Seq Int) ←
+                "main(xs) : Seq (Seq I64) → (Seq I64, Seq Int) ←
   s ← ragged.fromNested(xs)
   unused ← ragged.reduce((t, x) ↦ t + x, 9223372036854775800, s)
   scanned ← ragged.scanAfter((t, x) ↦ quotient(t, x), 100, s)

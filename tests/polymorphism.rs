@@ -155,12 +155,12 @@ main() : () → Vec Int 2 ← first([1, 2], [1, 2, 3])",
 
 #[test]
 fn numeric_specializations_preserve_checked_arithmetic() {
-    let source = "main : Int × F64 → (Int, F64)
+    let source = "main : I64 × F64 → (I64, F64)
 square(x) ← x²
 main(i,r) ← (square(i), square(r))";
-    let direct = "main : Int × F64 → (Int, F64)
+    let direct = "main : I64 × F64 → (I64, F64)
 main(i,r) ← (i², r²)";
-    let sized = [source, direct].map(|source| source.replace("Int", "I64"));
+    let sized = [source, direct].map(|source| source.replace("I64", "I64"));
     for source in [source, direct, &sized[0], &sized[1]] {
         let program = Program::parse(source).unwrap();
         assert_eq!(

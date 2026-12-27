@@ -2,7 +2,7 @@
 use super::runtime::{Binary, Kind, Scalar};
 use super::{items::LONG, table_storage::Key, texts::Text};
 #[allow(unused_imports)]
-use crate::integer::prelude::*;
+use crate::integer::{self, prelude::*};
 use crate::shared::Arc;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -612,6 +612,9 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
         Kind::F32 => Scalar::F32(start as f32),
         _ => Scalar::int(i64::from(start)),
     };
+    if matches!(cell, Kind::Int(_)) {
+        return whole_total(op, value);
+    }
     if let Some(numbers) = range_numbers(value) {
         let mut total = i64::from(op == Binary::Mul);
         for (index, number) in numbers.enumerate() {
@@ -673,6 +676,34 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
                     _ => overflow_message(name, index),
                 })
         })
+}
+
+/// The same for Ints, which only stop at the largest size of one.
+fn whole_total(op: Binary, value: &Scalar) -> Result<Scalar, String> {
+    let start = integer::Integer::from(i64::from(op == Binary::Mul));
+    let next = |total: &integer::Integer, item: &integer::Integer, index: usize| {
+        integer::arithmetic(op, total, item).map_err(|e| format!("{e} at logical index {index}"))
+    };
+    let total = match range_numbers(value) {
+        Some(numbers) => {
+            let mut total = start;
+            for (index, number) in numbers.enumerate() {
+                // Zero stays zero, however long the range is.
+                if op == Binary::Mul && total.word_or_error().is_ok_and(|total| total == 0) {
+                    break;
+                }
+                total = next(&total, &number.into(), index)?;
+            }
+            Ok(total)
+        }
+        None => linear_items(value).iter().enumerate().try_fold(start, |total, (index, item)| {
+            let Scalar::Int(item) = item else {
+                unreachable!("checked Int items");
+            };
+            next(&total, item, index)
+        }),
+    };
+    total.map(Scalar::Int)
 }
 
 pub(super) fn offset(value: &Scalar) -> Result<usize, String> {

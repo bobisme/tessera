@@ -614,6 +614,7 @@ impl Program {
         if let Some(out) = self.window_kernel(xs) {
             return Ok(self.render_linear(out));
         }
+        let cache = cache.filter(|cache| cache.complete(self));
         if let Some(saved) = cache
             && let Some(answer) = saved.only(self)
         {
@@ -624,7 +625,10 @@ impl Program {
         for (i, node) in self.graph.nodes.iter().enumerate() {
             let src = node.source;
             let x = &slots[src];
+            // A route is only faster, and reads words.
+            let large = self.graph.reads_large(node, &slots);
             let fast = match (&self.schedule.routes[i], x) {
+                _ if large => None,
                 (Route::Skip, _) => Some(Value::Vector(vec![])),
                 (Route::Rank { input, k, desc }, _) => {
                     let Value::Vector(v) = &slots[*input] else {
@@ -668,6 +672,8 @@ impl Program {
             };
             let result = if let Some(value) = fast {
                 Ok(value)
+            } else if large {
+                self.graph.exact_step(node, &slots)
             } else {
                 match &node.op {
                     Op::Binary(op, r) => op.apply(x, &slots[*r], node.ty).map_err(|mut e| {
@@ -683,7 +689,8 @@ impl Program {
                     op => op.apply(x),
                 }
             };
-            let value = result.map_err(|e| self.graph.operation_failure(node, e))?;
+            let value = (self.graph.or_exact(result, node, &slots))
+                .map_err(|e| self.graph.operation_failure(node, e))?;
             slots.push(value)
         }
         Ok(self.render(&slots))

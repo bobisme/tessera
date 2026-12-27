@@ -139,6 +139,27 @@ pub base(a: Int, b: Int) → (String, Bool) ←
             ("2 9223372036854775807", None),
         ] {
             let found = run(entry, input);
+            // An Int goes on where an I64 stops.
+            let exact = match input {
+                "2 63" => Some("9223372036854775808"),
+                "2 64" => Some("18446744073709551616"),
+                _ => None,
+            };
+            if let (Some(exact), "power") = (exact, entry) {
+                assert_eq!(found, format!("⟨result: {exact}⟩"));
+                continue;
+            }
+            if (input, entry) == ("-3 1000", "power") {
+                assert!(
+                    found.starts_with("⟨result: 1322070819480806636890455259"),
+                    "{found}"
+                );
+                continue;
+            }
+            if (input, entry) == ("2 9223372036854775807", "power") {
+                assert!(found.contains("more than 16777216 bits"), "{found}");
+                continue;
+            }
             match result {
                 Some(result) => assert_eq!(found, format!("⟨result: {result}⟩"), "{input}"),
                 None => assert!(found.contains("integer overflow"), "{input}: {found}"),
