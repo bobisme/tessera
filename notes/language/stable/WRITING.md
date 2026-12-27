@@ -714,7 +714,8 @@ fs.info(path) → Option fs.Info          # Info ← ⟨size: Int, changed: Time
 fs.remove(path)                         # one file, link or empty folder
 fs.removeAll(path)                      # a folder with all that is in it; does not follow links
 fs.lines(path) → Stream String IOError itself, not a Result                # also fs.chunks(path, size) → Stream Bytes IOError
-fs.writeLines(path, lines: Stream String e)                                # Err: IOError | e. The old file stays until all is written
+fs.writeLines(path, lines: Stream String e)                                # Err: IOError | e. The old file stays until all is written;
+                                        # the new one keeps its permissions
 use std.io
 io.print(line)                          io.printAll(lines: Stream String e)
 io.printError(line)                     # to stderr
@@ -731,7 +732,8 @@ The web *(proposed; today only servers on the same machine can be reached, witho
 outside of 200 to 299 is `Err(http.Status(code, body))`. No answer is `http.NoAnswer` or `http.TimedOut`.
 `http.siteWith(address, headers: Dict String (Secret String))` when each request needs a key. `url.encode(text)` for what goes into a path.
 
-Only what this page shows is promised. Other modules, such as `std.task`, `std.net` and `std.json`, are experimental *(proposed)*.
+Only what this page shows is promised. Other modules, such as `std.task`, `std.net` and `std.json`, are experimental *(proposed)*, and so is
+`parMap(xs, f)`, a `map` that may use several cores, for an `f` without effects.
 
 More modules, to import: `std.cli`, `std.env`, `std.url`, `std.time` (`time.now()`, `time.sleep(time.seconds(1))`), `std.csv`,
 `std.stats` (`stats.mean(xs: Array a) → a where Float a`: for whole numbers `stats.mean(map(ns, toF64))`), `std.random`, `std.http`, and
@@ -763,6 +765,18 @@ f"{1 + 1} of {[1, 2]}, {{x}}" ⇒ "2 of [1, 2], {x}"
 `parseInt` accepts a sign and leading zeros; test with `digits` if your format does not. Keep decimals exact as an `Int` of
 hundredths, as in `metres` (for 0 or more), or in a type like `Money`. An f-string has no format after a colon. `check` warns if an `Option` or a `Result` stands in one: `f"{price}"`
 would show `Ok(5)`, and a `?` is missing. To join text write `f"{a}{b}"`; `+` adds.
+
+A pattern reads a line of a fixed form, the other way around from an f-string. Every field has a type, and the whole line has to match:
+
+```tessera
+type Reading ← ⟨name: String, value: F64, unit: String⟩
+
+readLine(line: String) → Result Reading PatternError ← parse(line, p"{name: String} = {value: F64}{unit: String}")
+
+readLine("width = 9.4mm") ⇒ Ok(⟨name: "width", value: 9.4, unit: "mm"⟩)
+```
+
+A `String` ends where the next fixed text begins, so it can not stand directly in front of another field.
 
 ## What does not exist
 
