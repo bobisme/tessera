@@ -149,6 +149,8 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Text patterns: `parse(line, p"{name: String} = {x: Int}")` | `bn-14uc` |
 | A replaced file keeps its permissions | `bn-djmo1` |
 | Names of fields in quotes: `⟨"content-type": String⟩` | `bn-31sy4` |
+| Defaults for fields: `top: Int ← 10`, and `⟨top: 2, ..⟩` to take the rest | `bn-1ldg4` |
+| Options of a command line from a type, with `--help`: `Command.fromArgs(cli.args())` *(proposed)* | `bn-34gfw` |
 | `map`, `filter`, `fold` and the others on a `Stream`, `fs.lines`, `io.lines`; all of it in native programs | `bn-1u00k` |
 | `fs.writeLines` and `io.printAll` for a stream; `fs.chunks`, `io.chunks`, `fs.readAt` | `bn-1u00k` |
 | `fs.list`, `info`, `createDir`, `append`, `remove`, `removeAll`, and the effect `fs.remove` | `bn-2vzs0` |

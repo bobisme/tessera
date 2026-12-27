@@ -181,6 +181,18 @@ area(Group([Circle(1), Box(⟨w: 2, h: 5⟩), Empty])) ⇒ 13
 
 - Fields are separated by commas, or each stands on its own line. `⟨w, h⟩` is short for `⟨w: w, h: h⟩`, also in patterns.
 - `⟨..s, h: 5⟩` is `s` with another `h`.
+- A field may have a default, a fixed value. Two dots at the end take the defaults of all fields that are not given:
+
+```tessera
+type Settings ← ⟨top: Int ← 10, above: F64 ← 0.0⟩
+
+slowest(runs, ⟨top: 2, ..⟩)      # above is 0.0
+slowest(runs, ⟨..⟩)              # all defaults
+```
+
+  Without the dots every field has to be given, and with them those that have no default. Use defaults for settings, not for data: a
+  missing price is a mistake and not `0.0`. Use the dots where you choose settings, not where you copy a record field by field: there
+  the compiler should tell you about a new field.
 - A record type is a type of its own: two types with the same fields can not be mixed up. A record written out,
   such as `⟨w: 1, h: 2⟩`, fits any record type with these fields.
 - Types can take types and lengths: `type Pair a b ← ⟨left: a, right: b⟩`, `type Image a [h, w] ← ⟨name: String, pixels: Array a [h, w]⟩`,
@@ -724,7 +736,8 @@ io.readText() → String                  io.lines() → Stream String IOError i
 
 JSON *(the names are proposed)*: `toJson(x)` gives the text of a value, `Config.fromJson(text)` a `Result Config JsonError`, and
 `(Array Sale).fromJson(text)` reads a list. Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
-Fields that the type does not have are ignored, a missing `Option` is `None`; any other missing field and a broken rule are an `Err`.
+Fields that the type does not have are ignored, a missing `Option` is `None`, a missing field
+with a default gets it; any other missing field and a broken rule are an `Err`.
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
 The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera can not write stands in
