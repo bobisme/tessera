@@ -452,7 +452,8 @@ first ← io.lines() → filter(line ↦ not isBlank(line)) → take(10) → toA
 
 - `map`, `tryMap`, `filter`, `take` and `enumerate` give another stream and read nothing yet. `fold`, `tryFold`, `foldWhile`,
   `length`, `count`, `any`, `all`, `find` and `toArray` use it up and give a `Result`, because reading can fail.
-- A stream can be used once. If you stop early or something fails, the file is closed. `Stream.cancel(s)` closes one that you do not use.
+- A stream can be used once; the compiler refuses a second use. For two results go through it once with `fold`, or keep the items with
+  `toArray`. If you stop early or something fails, the file is closed. `Stream.cancel(s)` closes one that you do not use.
   `take(n)` reads nothing behind the n-th item, and the next `io.lines()` goes on there.
 - What is printed is printed, also if a later line of the stream fails. If nothing may appear then, use `toArray?` first.
 - **The effects of a stream count where it is made:** a function that returns `fs.lines(path)` says `uses fs.read`. One that is handed a
