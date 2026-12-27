@@ -176,6 +176,37 @@ fn copies(body: &str, bytes: usize, result: impl Fn(i64) -> i64) {
     }
 }
 
+/// A list that is only counted is not made, so it allocates nothing (bn-10a7h).
+#[test]
+fn counting_a_table_makes_no_list() {
+    let sizes = [100, 3200];
+    let program = |count: &str| {
+        format!(
+            "main(n) : Int → Int ←
+  s ← c.setFromItems(seq.range(0, n))
+  m ← c.mapFromEntries(map(k ↦ ((k, k), f\"{{k}}\"), seq.range(0, n)))
+  fold((t, k) ↦ t + k + {count}, 0, seq.range(0, 100))
+"
+        )
+    };
+    let [short, items, keys] = [
+        "length(s) + length(m)",
+        "length(c.setItems(s)) + length(c.mapEntries(m))",
+        "length(map(k ↦ k, c.setItems(s))) + length(c.keysOf(m))",
+    ]
+    .map(|count| traffic(&program(count), &sizes));
+    for long in [items, keys] {
+        for ((n, short), long) in sizes.iter().zip(&short).zip(&long) {
+            assert_eq!(long.result, 4950 + 200 * n);
+            assert_eq!(
+                (long.result, long.copied, long.allocated),
+                (short.result, short.copied, short.allocated),
+                "{n}"
+            );
+        }
+    }
+}
+
 #[test]
 fn appending_items_and_blocks_is_linear() {
     linear(

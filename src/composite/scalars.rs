@@ -34,6 +34,7 @@ pub(crate) mod contract_check;
 pub(crate) use bytes::ByteOp;
 mod collections;
 mod context;
+mod counted;
 mod crypto;
 mod data_plan;
 mod durable;
@@ -3793,6 +3794,13 @@ impl Plan {
                         {
                             text.push_str(" [in place unless the old table is still held]");
                         }
+                        if optimize
+                            && self.data.enabled
+                            && !matches!(op, TextOp::Length)
+                            && self.data.counted.contains(&(i - 1))
+                        {
+                            text.push_str(" [only counted; makes no list]");
+                        }
                         if optimize && self.data.enabled && self.data.selected.contains(&(i - 1)) {
                             text.push_str(" [marker filter; no mask buffer]");
                         }
@@ -4157,6 +4165,13 @@ impl Plan {
                 return self.evaluate_repeat::<RECORD>(i, repeat, run, record);
             }
             ScalarOp::Constant(x, _) => Ok(x.clone()),
+            ScalarOp::Text(TextOp::Length | TextOp::Table(_), _)
+            | ScalarOp::Ascribe(..)
+            | ScalarOp::Map { .. }
+                if self.data.counted.contains(&i) && self.data_optimizations(run) =>
+            {
+                Ok(counted::value(&values[step.src]))
+            }
             #[cfg(debug_assertions)]
             ScalarOp::Ascribe(..) | ScalarOp::ToSeq
                 if let Err(failure) = self.compare_lengths(i, values, &run.inputs) =>
@@ -5798,6 +5813,12 @@ impl Plan {
                 continue;
             }
             match &step.op {
+                _ if self.data.counted.contains(&i) => {
+                    let table = matches!(self.slots[src], Kind::Map(..) | Kind::Set(_));
+                    let count = if table { "length" } else { "clone" };
+                    let borrow = if borrowed && !kind.is_copy() { "&" } else { "" };
+                    write!(code, "{borrow}v{src}.{count}()").unwrap();
+                }
                 ScalarOp::Argument(index) if borrowed => write!(code, "&arg{index}").unwrap(),
                 ScalarOp::Argument(index) => write!(code, "arg{index}.clone()").unwrap(),
                 ScalarOp::Constant(Scalar::F32(x), _) => write!(code, "Scalar::F32({x:?}f32)").unwrap(),
