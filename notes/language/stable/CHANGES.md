@@ -58,6 +58,7 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 | `(Int × Int → Int)` | `(Int, Int) → Int` | `bn-x3gaf` | yes |
 | `((Int, Int) → Int)`: one pair | `((Int, Int)) → Int` | `bn-x3gaf` | yes, **before** the new meaning applies |
 | `Int[1..9]`, pattern `1..9` | `Int[1..=9]`, `1..=9`: the 9 is included today | `bn-371qq` | yes |
+| `toInt[1..9](n)`, which stops if `n` does not fit | compare first: `if 1 ≤ n ≤ 9 then f(n) else ...` | `bn-bo8jt` | hand |
 | `ErrorSet (A, B)` | `(A \| B)`, also with `IOError` and `String` | `bn-jpuv9` | yes |
 | A record type is a name for its fields | a type of its own | `bn-215o2` | types |
 | Any record can be a `Date` | rules on types: `requires day ≤ daysIn(year, month)` | `bn-10svn` | types |

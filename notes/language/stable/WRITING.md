@@ -142,6 +142,8 @@ not get in the way of the function `count(...)` or `lines(...)`.
   `Array a`, `Dict k v`, `Set k`, `Option a`, `Result a e`, tuples `(Int, String)`, functions `(Int, Int) → Bool`.
   `pair.0` is the first part of a tuple *(proposed)*.
   Put brackets around a compound argument: `Array (Array Int)`, `Result (Option Int) String`.
+- An `Int[1..=9]` fits wherever an `Int` is wanted. The other way around, compare first: after `if 1 ≤ n ≤ 9 then` or in the case
+  `1..=9 →` of a `match n`, `n` is an `Int[1..=9]`. `n + 1` is an `Int` again.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
   match for in is with and or not true false assert` (`with` has no use yet). `use pub opaque type test property`, and in packages
   `replaced deprecated group`, are special only at the start of a
@@ -455,6 +457,7 @@ first ← io.lines() → filter(line ↦ not isBlank(line)) → take(10) → toA
 - A stream can be used once; the compiler refuses a second use. For two results go through it once with `fold`, or keep the items with
   `toArray`. If you stop early or something fails, the file is closed. `Stream.cancel(s)` closes one that you do not use.
   `take(n)` reads nothing behind the n-th item, and the next `io.lines()` goes on there.
+- `for line in io.lines()?` goes through a stream, too. The `?` stands for reading, which can fail at each line.
 - What is printed is printed, also if a later line of the stream fails. If nothing may appear then, use `toArray?` first.
 - **The effects of a stream count where it is made:** a function that returns `fs.lines(path)` says `uses fs.read`. One that is handed a
   stream needs no word.
