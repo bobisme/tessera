@@ -72,6 +72,7 @@ agent has to decide. Programs inside Rust tests need the same rewrite.
 
 | Today | New | Bone | Tool |
 |---|---|---|---|
+| `Some(limit)` in a `match`, where `limit` already has a value, binds a new name | refused; `Some(n) if n = limit` | `bn-2kx4x` | hand |
 | `⟨a: 1 ∥ b: 2⟩` | `⟨a: 1, b: 2⟩` | `bn-s4qvz` | yes |
 | `⟨row ∥ a: 3⟩` | `⟨..row, a: 3⟩` | `bn-s4qvz` | yes |
 

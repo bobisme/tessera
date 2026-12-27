@@ -128,7 +128,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
 
 - A definition starts in column one, in any order. Give every parameter and the result a type.
   Bodies are indented: bindings `name ← value`, then the result. A binding can take a tuple or a record apart:
-  `(whole, part) ← pair`. A name is bound once in its block; another arm or function may use it again.
+  `(whole, part) ← pair`. A name is bound once in its block; another arm next to it or another function may use it again.
 - A binding can state its type, which an empty value needs: `seen: Set Int ← Set.from([])`.
   Local functions: `double ← x ↦ x × 2`, `free(j: Int) → Bool ← j > n`. A constant is a top-level `limit ← 100`;
   it may be any expression.
@@ -216,6 +216,8 @@ type Score ← ⟨points: Int, most: Int⟩
 - `match` must cover every case. Patterns: cases, literals, `1..=9` and `1..<9`, `0 | 2 | 4` (also inside another pattern),
   tuples, records, `[]`, `[a, b]`, `["max", a, ..rest]`, `[..before, last]`, a name or `_`. A guard is `if` before the arrow and
   covers all alternatives of its line.
+- A name in a pattern is always a new one. One that already has a value in the function is refused: `Some(limit)` would not compare
+  with `limit`. Write `Some(n) if n = limit`. Only the matched name itself may come again: `match user` with `Some(user)`.
 - `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `and` and `then`:
 
 ```tessera
