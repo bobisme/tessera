@@ -441,6 +441,12 @@ pub(super) fn operation<'a>(
         // The step that would make the list already gave the count.
         return Ok(Some(Operation::Alias));
     }
+    if let ScalarOp::Text(TextOp::Table(TableOp::MapEntries | TableOp::SetItems), _) = step.op
+        && values
+        && counted(plan, &layouts.readers, index + 1)
+    {
+        return Ok(Some(Operation::Length));
+    }
     let makes = match &step.op {
         ScalarOp::Text(TextOp::Table(_), _) => vacant(result),
         // An item without values is never computed, nor is a list of it.
@@ -764,11 +770,6 @@ pub(super) fn operation<'a>(
                             if is_table(result) =>
                         {
                             build(Helper::Table, Type::ROWS, module, contracts)?
-                        }
-                        (TableOp::MapEntries | TableOp::SetItems, _)
-                            if table && values && counted(plan, &layouts.readers, index + 1) =>
-                        {
-                            Some(Operation::Length)
                         }
                         // Int items are a word span; others are the same rows.
                         (TableOp::MapEntries | TableOp::SetItems, _)

@@ -61,6 +61,17 @@ const CASES: &[(&str, bool, &str)] = &[
         true,
         "length(c.keysOf(mapFromEntries(map(k ↦ ((k, f\"{k}\"), k), 0..<n))))",
     ),
+    // Nothing says what the items are.
+    (
+        "undecided",
+        true,
+        "n + length(setItems(setFromItems([]))) + length(c.keysOf(mapFromEntries([])))",
+    ),
+    (
+        "undecided_values",
+        true,
+        "n + length(mapEntries(mapFromEntries([]))) + length(map(((k, _)) ↦ k, mapEntries(mapFromEntries([]))))",
+    ),
     // Something else needs the items, or a turn can fail.
     (
         "used",
