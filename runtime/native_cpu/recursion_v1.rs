@@ -90,7 +90,8 @@ pub unsafe extern "C" fn nc_recursion_room_v1(_: *const u64, out: *mut u64, _: *
     0
 }
 
-type Compiled = unsafe extern "C" fn(*const u64, *mut u64, *mut u64) -> u32;
+/// The last word is the entry of a general copy. A fast one does not read it.
+type Compiled = unsafe extern "C" fn(*const u64, *mut u64, *mut u64, u64) -> u32;
 
 /// Call a recursive function from outside. If the program is on the stack
 /// already, because a recursive function called a helper that calls this one,
@@ -102,7 +103,7 @@ pub unsafe extern "C" fn nc_recursion_enter_v1(
     results: *mut u64,
     failure: *mut u64,
 ) -> u32 {
-    inside(|| unsafe { callee(args, results, failure) })
+    inside(|| unsafe { callee(args, results, failure, 0) })
 }
 
 /// Run something on this stack, once it exists.

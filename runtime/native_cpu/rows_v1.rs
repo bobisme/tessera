@@ -3091,7 +3091,7 @@ impl Block {
         };
         // Numbers need no row numbers, because equal ones are the same, except
         // for the two zeros.
-        if rows.len == 0 || !matches!(kind, F64 | INT | RUNE) {
+        if rows.len == 0 || !matches!(kind, F64 | INT | RUNE) || kind == INT && large() {
             return Self::gather(schema, rows, picked(&order(rows)?));
         }
         let block = Self::with_room(schema, rows.len, rows.len, 0)?;
@@ -3845,6 +3845,10 @@ pub unsafe extern "C" fn nc_rows_filter_v1(args: *const u64, out: *mut u64, _: *
 
 const SIGN: u64 = 1 << 63;
 
+fn large() -> bool {
+    super::large_v1::nc_large_active_v1.load(std::sync::atomic::Ordering::Relaxed) != 0
+}
+
 /// A word whose unsigned order is that of the number in a lane. F64 values
 /// are finite, and the two zeros are equal.
 fn sortable(kind: u64, word: u64) -> u64 {
@@ -3886,7 +3890,7 @@ fn compare_lane(rows: Rows<'_>, a: usize, others: Rows<'_>, b: usize, lane: Lane
         kind if nested(kind) => unreachable!("the language does not order such a lane"),
         _ => {
             let [a, b] = words().map(|word| word as i64);
-            a.cmp(&b)
+            if lane.kind == INT { super::large_v1::compare(a, b) } else { a.cmp(&b) }
         }
     }
 }
@@ -3929,6 +3933,7 @@ fn order_by(keys: Rows<'_>, count: usize) -> Option<Vec<u64>> {
     }
     if let &[Lane { kind, at, .. }] = &lanes[..]
         && cell_width(kind) == 1
+        && !(kind == INT && large())
     {
         let mut pairs: Vec<(u64, u64)> = Vec::new();
         pairs.try_reserve_exact(keys.len).ok()?;
@@ -4067,7 +4072,13 @@ pub unsafe extern "C" fn nc_rows_sort_span_v1(
     let items = unsafe { out.read() } as *mut i64;
     if !items.is_null() {
         let items = unsafe { slice::from_raw_parts_mut(items, count as usize) };
-        if width == 2 {
+        if large() {
+            let compare = |a: &i64, b: &i64| super::large_v1::compare(*a, *b);
+            match width {
+                2 => items.as_chunks_mut::<2>().0.sort_unstable_by(|a, b| compare(&a[0], &b[0]).then_with(|| compare(&a[1], &b[1]))),
+                _ => items.sort_unstable_by(compare),
+            }
+        } else if width == 2 {
             items.as_chunks_mut::<2>().0.sort_unstable();
         } else {
             items.sort_unstable();
@@ -4140,7 +4151,7 @@ impl Json {
                 let rune = char::from_u32(word as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
                 self.string(rune.encode_utf8(&mut [0; 4]))
             }
-            Cell::Word(word) => write!(self, "{word}"),
+            Cell::Word(word) => write!(self, "{}", super::large_v1::show(word)),
         }
     }
 
@@ -4406,7 +4417,7 @@ macro_rules! format_cells {
 }
 
 format_cells! {
-    nc_rows_format_i64_v1: word => word as i64;
+    nc_rows_format_i64_v1: word => super::large_v1::show(word as i64);
     nc_rows_format_bool_v1: word => word != 0;
     nc_rows_format_rune_v1: word =>
         char::from_u32(word as u32).unwrap_or(char::REPLACEMENT_CHARACTER);

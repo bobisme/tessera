@@ -41,7 +41,7 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_cells_f64_v1,-u,nc_cells_release_f64_v1,-u,nc_rows_to_f64_v1,-u,nc_rows_from_f64_v1",
     "-Wl,-u,nc_cells_f32_v1,-u,nc_cells_release_f32_v1,-u,nc_rows_to_f32_v1,-u,nc_rows_from_f32_v1",
     "-Wl,-u,nc_array_product_i64_v1,-u,nc_array_product_f64_v1,-u,nc_array_product_f32_v1",
-    "-Wl,-u,nc_utf8_trim_v1,-u,nc_utf8_to_f64_v1,-u,nc_utf8_offsets_v1,-u,nc_rows_split_v1,-u,nc_rows_concat_v1,-u,nc_rows_format_i64_v1",
+    "-Wl,-u,nc_utf8_trim_v1,-u,nc_utf8_to_f64_v1,-u,nc_utf8_offsets_v1,-u,nc_rows_split_v1,-u,nc_rows_concat_v1,-u,nc_rows_format_i64_v1,-u,nc_large_v1,-u,nc_large_on_v1",
     "-Wl,-u,nc_rows_format_bool_v1,-u,nc_rows_format_rune_v1,-u,nc_rows_format_f32_v1,-u,nc_rows_format_f64_v1,-u,nc_rows_same_v1,-u,nc_seq_i64_same_v1",
     "-Wl,-u,nc_bytes_copy_v1,-u,nc_bytes_release_v1,-u,nc_bytes_same_v1,-u,nc_bytes_encode_v1,-u,nc_bytes_decode_v1",
     "-Wl,-u,nc_bytes_decode_chunk_v1,-u,nc_bytes_get_v1,-u,nc_bytes_slice_v1,-u,nc_bytes_rune_v1,-u,nc_bytes_extend_v1",

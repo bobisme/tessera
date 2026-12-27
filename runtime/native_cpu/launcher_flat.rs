@@ -175,7 +175,7 @@ pub(super) fn run(
     };
     drop((values, spans));
     match status {
-        0 => {
+        0 | 2 => {
             if let Some(host) = &mut host {
                 host.complete()?;
             }
@@ -1155,7 +1155,7 @@ fn format_time(kind: Kind, nanos: u64) -> String {
 
 fn format_cell(rows: Rows<'_>, row: usize, at: usize, field: RowField) -> Option<String> {
     match (field, rows.cell(row, at)?) {
-        (RowField::Int, Cell::Word(word)) => Some(word.to_string()),
+        (RowField::Int, Cell::Word(word)) => Some(crate::large_v1::show(word)),
         (RowField::Rune, Cell::Word(word)) => format_rune(word as u64),
         (RowField::String, Cell::Text(text)) => Some(format!("{text:?}")),
         _ => None,
@@ -1239,7 +1239,7 @@ impl Leaf {
     fn write(&self, kind: Kind, out: &mut String) -> Option<()> {
         match (self, kind) {
             (Self::Word(word), Kind::Scalar(wire::Kind::I64)) => {
-                write!(out, "{}", *word as i64).unwrap();
+                write!(out, "{}", crate::large_v1::show(*word as i64)).unwrap();
             }
             (Self::Text(words), Kind::STRING) => {
                 write!(out, "{:?}", str::from_utf8(text_bytes(*words)).ok()?).unwrap();
@@ -1817,7 +1817,7 @@ fn format_span(kind: Kind, words: &[i64]) -> Option<String> {
             out.push_str(", ");
         }
         if let [key, value] = entry {
-            write!(out, "({key}, {value})").unwrap();
+            write!(out, "({}, {})", crate::large_v1::show(*key), crate::large_v1::show(*value)).unwrap();
         } else {
             write_word(kind, entry[0], &mut out)?;
         }
@@ -1832,6 +1832,7 @@ fn write_word(kind: Kind, word: i64, out: &mut String) -> Option<()> {
         (Kind::Mask, 0) => out.push_str("false"),
         (Kind::Mask, 1) => out.push_str("true"),
         (Kind::Mask, _) => return None,
+        (Kind::Sequence, word) => out.push_str(&crate::large_v1::show(word)),
         (_, word) => write!(out, "{word}").unwrap(),
     }
     Some(())

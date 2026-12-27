@@ -83,6 +83,13 @@ libc = "0.2"
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_pointer_width = "64", target_env = "gnu"))'.dependencies]
 seccompiler = "0.4"
 
+[[test]]
+name = "native_memory_words"
+harness = false
+
+[dev-dependencies]
+corosensei = { version = "=0.3.4", default-features = false, features = ["default-stack"] }
+
 [build-dependencies]
 blake3 = "1.8.9"
 

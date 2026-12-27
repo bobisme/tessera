@@ -810,6 +810,15 @@ fn build_entry(
                 helper
                     .compile_object(&path, &kernel, llvm::toolchain::Optimization::O3)
                     .map_err(|e| scratch_error("compile LLVM IR", &e))?;
+                #[cfg(feature = "native-cranelift")]
+                if crate::native_ssa::clif::CROSSINGS.lock().unwrap().is_some() {
+                    let bytes = crate::native_ssa::clif::emit(module, &admitted).map_err(|e| stage("emit object", &e))?;
+                    let (wide, both) = (scratch.join("wide.o"), scratch.join("both.o"));
+                    fs::write(&wide, bytes).map_err(|e| stage("stage object", &e))?;
+                    let joined = std::process::Command::new("ld").args(["-r", "-o"]).args([&both, &kernel, &wide]).status();
+                    assert!(joined.is_ok_and(|status| status.success()), "ld -r");
+                    fs::rename(&both, &kernel).map_err(|e| stage("stage object", &e))?;
+                }
             }
             None => {
                 #[cfg(feature = "native-cranelift")]

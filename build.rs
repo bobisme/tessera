@@ -33,6 +33,8 @@ fn main() {
         "runtime/native_cpu/launcher_flat_wire.rs",
         "runtime/native_cpu/launcher_flat.rs",
         "runtime/native_cpu/sequence_i64_v1.rs",
+        "runtime/native_cpu/large_v1.rs",
+        "runtime/native_cpu/memory_words_v1.rs",
         "runtime/native_cpu/rows_v1.rs",
         "runtime/native_cpu/launcher_array_wire.rs",
         "runtime/native_cpu/launcher_v1.rs",

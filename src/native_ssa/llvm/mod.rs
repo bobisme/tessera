@@ -88,10 +88,26 @@ pub(crate) fn emit(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut texts = Vec::new();
+    let mut crossings = vec![vec![]; module.functions.len()];
+    let trial = crate::native_ssa::clif::Plan::new(module, module.functions.iter().position(|f| f.body.is_some()).unwrap()).is_some();
+    let called: std::collections::BTreeSet<usize> = module.functions.iter().filter_map(|function| function.body.as_ref()).flat_map(|body| &body.blocks).filter_map(|block| match &block.exit.as_ref().unwrap().term {
+        Terminator::TryCall { callee, .. } => Some(callee.0),
+        _ => None,
+    }).collect();
+    if trial {
+        ir.push_str("declare i32 @nc_large_on_v1(ptr, ptr, ptr)\n");
+        for (id, function) in module.functions.iter().enumerate() {
+            if function.body.is_some() {
+                writeln!(ir, "declare i32 @tessera_wide_{id}(ptr, ptr, ptr, i64)").unwrap();
+            }
+        }
+    }
     // Names that spell different keys share a symbol.
     let mut declared = std::collections::BTreeSet::new();
-    for (function, symbol) in module.functions.iter().zip(&symbols) {
+    for (id, (function, symbol)) in module.functions.iter().zip(&symbols).enumerate() {
         if let Some(body) = &function.body {
+            let from = ir.len();
+            let mut emitter_entries = vec![];
             writeln!(
                 ir,
                 "\ndefine i32 @{symbol}(ptr %args, ptr %results, ptr %failure) \"probe-stack\"=\"inline-asm\" {{"
@@ -104,12 +120,24 @@ pub(crate) fn emit(
                 symbols: &symbols,
                 texts: &mut texts,
                 traps: false,
+                plan: crate::native_ssa::clif::Plan::new(module, id),
+                id,
+                entries: &mut emitter_entries,
+                frame: 1,
+                started: !called.contains(&id) && id != 0,
             }
             .emit();
             ir.push_str("}\n");
+            let most = emitter_entries.iter().map(|(_, _, ids)| word_count(&ids.iter().map(|id: &ValueId| body.value_types[id.1]).collect::<Vec<_>>())).max().unwrap_or(1);
+            let text = ir.split_off(from).replace("FRAMEWORDS", &most.max(1).to_string());
+            ir.push_str(&text);
+            crossings[id] = emitter_entries;
         } else if declared.insert(symbol) {
             lanes::declare(&mut ir, symbol);
         }
+    }
+    if trial {
+        *crate::native_ssa::clif::CROSSINGS.lock().unwrap() = Some(crossings);
     }
     for (index, text) in texts.iter().enumerate() {
         write!(
@@ -181,6 +209,13 @@ struct FunctionEmitter<'a, 'm> {
     texts: &'a mut Vec<std::sync::Arc<[u8]>>,
     /// Whether a call can branch to the block that traps.
     traps: bool,
+    plan: Option<crate::native_ssa::clif::Plan>,
+    id: usize,
+    entries: &'a mut Vec<(usize, usize, Vec<ValueId>)>,
+    /// Numbers for names.
+    frame: usize,
+    /// Whether only the runtime calls this function.
+    started: bool,
 }
 
 impl FunctionEmitter<'_, '_> {
@@ -205,6 +240,9 @@ impl FunctionEmitter<'_, '_> {
             if index == 0 {
                 self.call_slots();
                 self.unpack("%args", &block.params, "");
+                if self.plan.is_some() && self.started {
+                    writeln!(self.ir, "  %start.on = call i32 @nc_large_on_v1(ptr null, ptr null, ptr null)\n  %start.over = icmp ne i32 %start.on, 0\n  br i1 %start.over, label %start.cross, label %start.go\nstart.cross:\n  %start.status = call i32 @tessera_wide_{}(ptr %args, ptr %results, ptr %failure, i64 0)\n  ret i32 %start.status\nstart.go:", self.id).unwrap();
+                }
             } else {
                 for (position, &param) in block.params.iter().enumerate() {
                     write!(
@@ -229,6 +267,16 @@ impl FunctionEmitter<'_, '_> {
             }
             for (instruction, op) in block.instructions.iter().enumerate() {
                 self.instruction(op, &format!("b{index}i{instruction}"));
+                if self.plan.is_some()
+                    && let Op::Call(callee, _) = &op.op
+                    && ["nc_effect_", "nc_task_", "nc_net_"].iter().any(|kind| self.module.functions[callee.0].name.starts_with(kind))
+                {
+                    let key = format!("e{index}i{instruction}");
+                    writeln!(self.ir, "  %{key}.on = call i32 @nc_large_on_v1(ptr null, ptr null, ptr null)\n  %{key}.over = icmp ne i32 %{key}.on, 0\n  br i1 %{key}.over, label %{key}.cross, label %{key}.go\n{key}.cross:").unwrap();
+                    let ids = self.plan.as_ref().unwrap().live(self.body, index, instruction + 1);
+                    self.go_over(&key, index, instruction + 4, ids, None);
+                    writeln!(self.ir, "{key}.go:").unwrap();
+                }
             }
             self.terminator(index, &block.exit.as_ref().unwrap().term);
         }
@@ -249,7 +297,30 @@ impl FunctionEmitter<'_, '_> {
         }
     }
 
+    /// Store what is live and go on in the general copy. The words of `given`
+    /// come first in the frame; they are results that lie in memory.
+    fn go_over(&mut self, key: &str, block: usize, kind: usize, ids: Vec<ValueId>, given: Option<(&str, usize)>) {
+        let mut base = "%frame".to_owned();
+        let mut own = &ids[..];
+        if let Some((from, values)) = given {
+            let words = word_count(&ids[..values].iter().map(|id| self.ty(*id)).collect::<Vec<_>>());
+            for word in 0..words {
+                self.read_word(from, word, &format!("%{key}.given{word}"));
+                self.write_word("%frame", word, &format!("%{key}.put{word}"), &format!("%{key}.given{word}"));
+            }
+            base = format!("%{key}.rest");
+            writeln!(self.ir, "  {base} = getelementptr i64, ptr %frame, i64 {words}").unwrap();
+            own = &ids[values..];
+        }
+        self.pack(&base, key, own);
+        self.entries.push((block, kind, ids.clone()));
+        writeln!(self.ir, "  %{key}.crossed = call i32 @tessera_wide_{}(ptr %frame, ptr %results, ptr %failure, i64 {})\n  ret i32 %{key}.crossed", self.id, self.entries.len()).unwrap();
+    }
+
     fn call_slots(&mut self) {
+        if self.plan.is_some() {
+            self.ir.push_str("  %frame = alloca i64, i64 FRAMEWORDS, align 8\n");
+        }
         // Calls without an edge for a failure cannot fail, so nothing reads this.
         writeln!(self.ir, "  %no.failure = alloca i64, i64 3, align 8").unwrap();
         // Allocate once per call site in the entry, including calls on backedges.
@@ -802,6 +873,13 @@ impl FunctionEmitter<'_, '_> {
         )
         .unwrap();
         writeln!(self.ir, "{key}.failed:").unwrap();
+        if let Some(plan) = &self.plan {
+            let mut ids = results.clone();
+            ids.extend(plan.live_in(next.1).iter().filter(|id| !results.contains(id)));
+            writeln!(self.ir, "  %{key}.large = icmp eq i32 %{key}.status, 2\n  br i1 %{key}.large, label %{key}.over, label %{key}.notover\n{key}.over:").unwrap();
+            self.go_over(&format!("{key}.x"), next.1, 1, ids, Some((&results_ptr, results.len())));
+            writeln!(self.ir, "{key}.notover:").unwrap();
+        }
         self.mark(END, &[&results_ptr]);
         if let Some(sites) = sites.filter(|sites| sites.delta() != 0) {
             let (from, delta) = (sites.from.0, sites.delta());
@@ -826,6 +904,19 @@ impl FunctionEmitter<'_, '_> {
         match term {
             Terminator::Jump(_) => {
                 writeln!(self.ir, "  br label %{}", edge_name(block, 0)).unwrap()
+            }
+            Terminator::Branch(cond, _, _) if self.plan.as_ref().is_some_and(|plan| plan.check(&self.body.blocks[block]).is_some()) => {
+                let plan = self.plan.as_ref().unwrap();
+                let result = plan.check(&self.body.blocks[block]).unwrap();
+                let (at, limit) = (self.body.blocks[block].instructions.len() - 1, plan.limit);
+                let ids = plan.live(self.body, block, at);
+                let mut failed = Name(*cond).to_string();
+                if let Some(limit) = limit {
+                    writeln!(self.ir, "  %x{block}.moved = add i64 {}, {limit}\n  %x{block}.beyond = icmp ugt i64 %x{block}.moved, {}\n  %x{block}.failed = or i1 {failed}, %x{block}.beyond", Name(result), 2 * limit).unwrap();
+                    failed = format!("%x{block}.failed");
+                }
+                writeln!(self.ir, "  br i1 {failed}, label %x{block}.cross, label %{}\nx{block}.cross:", edge_name(block, 1)).unwrap();
+                self.go_over(&format!("x{block}"), block, 0, ids, None);
             }
             Terminator::Branch(cond, _, _) => writeln!(
                 self.ir,

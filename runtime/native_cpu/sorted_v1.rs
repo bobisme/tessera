@@ -166,7 +166,7 @@ fn leaf(layout: &Layout<'_>, words: [u64; 2], out: &mut Json) -> std::result::Re
         }
         &Layout::Leaf(Kind::Rows(container, key, item)) => {
             let write = |field, lanes: &mut Lanes<'_>, out: &mut Json| match (field, lanes.take()) {
-                (RowField::Int, [word, _]) => write!(out, "{}", word as i64),
+                (RowField::Int, [word, _]) => out.write_str(&super::large_v1::show(word as i64)),
                 (RowField::Rune, [word, _]) => rune(word, out),
                 (RowField::String, words) => out.string(text(words)),
             };
@@ -179,7 +179,8 @@ fn leaf(layout: &Layout<'_>, words: [u64; 2], out: &mut Json) -> std::result::Re
             return rows(container, words, &row, out);
         }
         Layout::Leaf(kind) => match kind {
-            Kind::Scalar(wire::Kind::I64) | Kind::Timestamp | Kind::Duration => {
+            Kind::Scalar(wire::Kind::I64) => out.write_str(&super::large_v1::show(int)),
+            Kind::Timestamp | Kind::Duration => {
                 write!(out, "{int}")
             }
             Kind::Scalar(wire::Kind::F64 | wire::Kind::F32) | Kind::Key => {
@@ -204,7 +205,7 @@ fn leaf(layout: &Layout<'_>, words: [u64; 2], out: &mut Json) -> std::result::Re
                 list(out, count, &mut |at, out| match kind {
                     Kind::Pairs => write!(out, "[{},{}]", items[at * 2], items[at * 2 + 1]),
                     Kind::Mask => write!(out, "{}", items[at] != 0),
-                    _ => write!(out, "{}", items[at]),
+                    _ => out.write_str(&super::large_v1::show(items[at])),
                 })?;
                 return Ok(count);
             }

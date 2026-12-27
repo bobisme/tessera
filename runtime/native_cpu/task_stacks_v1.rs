@@ -1653,7 +1653,7 @@ impl Runtime {
             tessera_task_entry_v1(args.as_ptr(), value.as_mut_ptr(), failure.as_mut_ptr())
         };
         match status {
-            0 => (unsafe { Block::admit(0, false, value) })
+            0 | 2 => (unsafe { Block::admit(0, false, value) })
                 .ok_or_else(|| Stop::Failed(Report::protocol())),
             1 => Err(unsafe { (*self.0).stopped(failure) }),
             _ => Err(Stop::Failed(Report::protocol())),
