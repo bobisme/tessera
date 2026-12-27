@@ -144,6 +144,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
   Put brackets around a compound argument: `Array (Array I64)`, `Result (Option I64) String`.
 - A whole number written out is an `I64`, `count ← 42`, unless another number is wanted: `share: F64 ← 42`. There is no `Int`.
   An `I64` that would need more than 64 bits, about 9 × 10¹⁸, stops the program; it never wraps around. Take `BigInt` for larger numbers.
+  `sum` and `product` stop only if their result does not fit, not because of a step in between; a `fold` stops at the step.
   An `I64` fits wherever a `BigInt` is wanted; back it goes with `toI64(big)`, an `Option` *(proposed)*.
 - An `I64[1..=9]` fits wherever an `I64` is wanted. The other way around, compare first: after `if 1 ≤ n ≤ 9 then` or in the case
   `1..=9 →` of a `match n`, `n` is an `I64[1..=9]`. `n + 1` is an `I64` again.
