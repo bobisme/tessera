@@ -1,0 +1,17 @@
+use std.math as math
+
+# The example of the stable guide, with the library's name of `abs`.
+gcd(a: Int, b: Int) → Int ←
+  loopDecreasing((a, b), ((x, y)) ↦ math.abs(y), ((x, y)) ↦
+    if y = 0 then Stop(x) else Continue((y, math.remainder(x, y))))
+
+# Down to `last`, and then the same size again.
+same(from: Int, last: Int) → Int ←
+  loopDecreasing(from, n ↦ n, n ↦ if n > last then Continue(n - 1) else Continue(n))
+
+below(from: Int, by: Int) → Int ← loopDecreasing(from, n ↦ n, n ↦ Continue(n - by))
+
+main(which: String, a: Int, b: Int) → Int ← match which
+  "gcd" → gcd(a, b)
+  "same" → same(a, b)
+  _ → below(a, b)

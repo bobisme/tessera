@@ -322,7 +322,8 @@ stored! {
         Sum(op), Stream(op), Boundary(body), Contract { predicate, result }, MapErrInput,
         MapErr { input, mapper }, Map { item, body, parallel }, ParSum, MapItem, FoldItem,
         FoldState, TryFold { seed, arguments, body }, Select { arms }, Logical { rhs, and },
-        Chain(links), Repeat(repeat), LoopInput { item }, Transition { stop },
+        Chain(links), Repeat(repeat), LoopInput { item }, Shrinks(previous),
+        Transition { stop },
     } refused {
         ArrayCall: "a helper that the evaluator for arrays runs",
         ArrayStep: "an ArrayCall after type inference",

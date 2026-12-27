@@ -9,7 +9,7 @@ stalled(left) ←
   if left = 0 then Stop(left) else Continue(left)
 
 advance(state, event) ←
-  _ ← loopDecreasing(stalled, event)
+  _ ← loopDecreasing(event, left ↦ left, stalled)
   state + event
 
 work(histories, unit) ← ragged.reduce(advance, 0, ragged.fromNested(histories))

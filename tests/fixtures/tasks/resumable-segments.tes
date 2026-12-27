@@ -17,7 +17,7 @@ advance(state, event) ←
   delta ← match loopFuel(fuelStep, 2, event)
     Ok(_) → event
     Err(left) → 0 - left
-  _ ← loopDecreasing(measureStep, event)
+  _ ← loopDecreasing(event, left ↦ left, measureStep)
   state + delta
 
 selectTotals(rows) ←

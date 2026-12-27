@@ -1884,6 +1884,89 @@
       "stderr": "examples/day1.tes: line 3: take 3 requires length ≥ 3, got 2 (from %2)\n",
       "stdout": ""
     },
+    "decreasing-loop": {
+      "arguments": [],
+      "input": "[\"gcd\",9223372036854775806,-84]",
+      "program": "tests/fixtures/native-coverage/decreasing-loops.tes",
+      "status": 0,
+      "stderr": "",
+      "stdout": "⟨result: 6⟩\n"
+    },
+    "decreasing-loop-below-zero": {
+      "arguments": [],
+      "input": "[\"below\",5,3]",
+      "program": "tests/fixtures/native-coverage/decreasing-loops.tes",
+      "report": {
+        "call": {
+          "end": 13,
+          "file": "<repo>/tests/fixtures/native-coverage/decreasing-loops.tes",
+          "line": 17,
+          "start": 8
+        },
+        "class": "precondition",
+        "declaration": {
+          "end": 52,
+          "file": "<repo>/tests/fixtures/native-coverage/decreasing-loops.tes",
+          "line": 12,
+          "start": 38
+        },
+        "message": "loop measure must decrease and remain nonnegative: 2 → -1",
+        "operation": "loopDecreasing"
+      },
+      "status": 1,
+      "stderr": "loop measure must decrease and remain nonnegative: 2 → -1\n",
+      "stdout": ""
+    },
+    "decreasing-loop-negative-start": {
+      "arguments": [],
+      "input": "[\"below\",-1,3]",
+      "program": "tests/fixtures/native-coverage/decreasing-loops.tes",
+      "report": {
+        "call": {
+          "end": 13,
+          "file": "<repo>/tests/fixtures/native-coverage/decreasing-loops.tes",
+          "line": 17,
+          "start": 8
+        },
+        "class": "precondition",
+        "declaration": {
+          "end": 52,
+          "file": "<repo>/tests/fixtures/native-coverage/decreasing-loops.tes",
+          "line": 12,
+          "start": 38
+        },
+        "message": "loopDecreasing initial measure must be nonnegative",
+        "operation": "loopDecreasing"
+      },
+      "status": 1,
+      "stderr": "loopDecreasing initial measure must be nonnegative\n",
+      "stdout": ""
+    },
+    "decreasing-loop-stalled": {
+      "arguments": [],
+      "input": "[\"same\",5,2]",
+      "program": "tests/fixtures/native-coverage/decreasing-loops.tes",
+      "report": {
+        "call": {
+          "end": 17,
+          "file": "<repo>/tests/fixtures/native-coverage/decreasing-loops.tes",
+          "line": 16,
+          "start": 13
+        },
+        "class": "precondition",
+        "declaration": {
+          "end": 16,
+          "file": "<repo>/tests/fixtures/native-coverage/decreasing-loops.tes",
+          "line": 10,
+          "start": 2
+        },
+        "message": "loop measure must decrease and remain nonnegative: 2 → 2",
+        "operation": "loopDecreasing"
+      },
+      "status": 1,
+      "stderr": "loop measure must decrease and remain nonnegative: 2 → 2\n",
+      "stdout": ""
+    },
     "deployment": {
       "arguments": [],
       "input": "1 2 3 400",
@@ -7034,7 +7117,7 @@
         "declaration": {
           "end": 35,
           "file": "tessera-std:/0.1.0/1/text.tes",
-          "line": 438,
+          "line": 436,
           "start": 13
         },
         "message": "unicodeWordFrequencies: InvalidUtf8(byteOffset: 2)",
@@ -7065,7 +7148,7 @@
         "declaration": {
           "end": 35,
           "file": "tessera-std:/0.1.0/1/text.tes",
-          "line": 438,
+          "line": 436,
           "start": 13
         },
         "message": "word frequency limits must be nonnegative and in range",
@@ -7096,7 +7179,7 @@
         "declaration": {
           "end": 35,
           "file": "tessera-std:/0.1.0/1/text.tes",
-          "line": 438,
+          "line": 436,
           "start": 13
         },
         "message": "unicodeWordFrequencies: LimitExceeded",

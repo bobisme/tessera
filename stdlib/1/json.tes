@@ -136,9 +136,8 @@ readDocument(input: Bytes, limits: Limits) → Result Json Error ←
 
 # Every step but the last moves past at least one byte.
 read(input: Source, state: Reading) → Reading ←
-  match loopFuel(current ↦ readTick(input, current), length(input.bytes) + 1, state)
-    Ok(last) → last
-    Err(last) → last
+  end ← input.base + length(input.bytes)
+  loopDecreasing(state, current ↦ end - current.at, current ↦ readTick(input, current))
 
 # A step reads a whole member, or the end of a container. A failed step leaves
 # all but the place and the fault as they were, so if the input runs out while
@@ -535,6 +534,7 @@ nestedPlaces(parts: Seq Part) → Seq Int ←
   seq.mapIndexed((index, item) ↦ if item.1 < 0 then before[index] - 1 else -1, parts)
 
 nestedText(value: Json, limits: Limits) → String ←
+  # The limit is an answer here: what is deeper than `limits.depth` stays unread.
   outline ← match loopFuel(before ↦ addDepth(limits, before), limits.depth + 1, startOutline(value))
     Ok(all) → all
     Err(all) → all
@@ -618,9 +618,10 @@ writeProblem(value: Json, limits: Limits) → Error ←
   inner ← seq.mapIndexed((at, item) ↦ map(_ ↦ at, membersIn(texts, item)), texts)
   ups ← seq.append([-1], seq.concat(inner))
   start ← ⟨at: 0 ∥ node: 0 ∥ depth: 0 ∥ count: 0 ∥ leaving: false ∥ code: 0⟩
-  last ← match loopFuel(state ↦ walkTick(texts, ups, limits, state), 2 × length(texts), start)
-    Ok(state) → state
-    Err(state) → state
+  # A step begins a value, which counts it, or ends a container, which goes up or
+  # to a value that is not begun yet.
+  left ← state ↦ 4 × (length(texts) - state.count) + 2 × state.depth + (if state.leaving then 1 else 0)
+  last ← loopDecreasing(start, left, state ↦ walkTick(texts, ups, limits, state))
   problem(last.at, writePath(texts, ups, last), codeName(last.code))
 
 # The members of a container at the last depth are not in the list.

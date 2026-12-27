@@ -20,13 +20,11 @@ cappedDelay(policy: RetryPolicy, attempt: Int) → Int ←
 
 doubleDelay(policy: RetryPolicy, doublings: Int) → Int ←
   seed ← ⟨remaining: doublings ∥ delay: policy.initialDelayMs⟩
-  match loopFuel(state ↦ doubleStep(policy.maxDelayMs, state), 63, seed)
-    Ok(state) → state.delay
-    Err(state) → state.delay
+  loopDecreasing(seed, state ↦ state.remaining, state ↦ doubleStep(policy.maxDelayMs, state))
 
 doubleStep(cap, state) ←
   delay ← if state.delay ≥ cap - state.delay then cap else state.delay + state.delay
-  if state.remaining = 0 then Stop(state) else Continue(⟨remaining: state.remaining - 1 ∥ delay: delay⟩)
+  if state.remaining = 0 then Stop(state.delay) else Continue(⟨remaining: state.remaining - 1 ∥ delay: delay⟩)
 
 ## Choose what a failed attempt permits. ConfirmedAbsent covers every
 ## outstanding delivery of this logical operation. SameKey requires durable

@@ -1,7 +1,10 @@
 //! Operations of the general value profile, where a variant, Result, Option or
 //! product may hold any admitted lane, including owned String and collections.
 use super::{
-    super::{Interpolation, Sum, repetition::Repetition},
+    super::{
+        Interpolation, Sum,
+        repetition::{NEGATIVE_START, NOT_SMALLER, Repetition},
+    },
     aggregate::Lane,
     layouts::Layouts,
     sequence::{self, Cell, REFUSED},
@@ -10,6 +13,7 @@ use super::{
 use crate::{
     FailureClass,
     composite::scalars::{TextOp, tables::TableOp},
+    native_ssa::HOLE,
     native_ssa::rows::Helper as RowsHelper,
     native_ssa::text::Helper as TextHelper,
 };
@@ -88,6 +92,16 @@ pub(super) enum Operation<'a> {
         mapper: &'a Block,
     },
     Repeat(Repeat<'a>),
+    /// The size of a round, which has to be smaller than the one before.
+    Shrinks {
+        previous: usize,
+        /// The first round has a size below zero.
+        negative: SiteId,
+        /// Two lanes: the size before and this one.
+        grows: SiteId,
+        /// Two lanes: the size before, and this one below zero without its sign.
+        below: SiteId,
+    },
     Bytes(byte_values::Operation),
     Sort(sorting::Sort),
     Elementwise(elementwise::Elementwise),
@@ -190,6 +204,9 @@ pub(super) struct Repeat<'a> {
     pub(super) advance: Advance,
     /// Exhausting the count returns Err(state) and stopping returns Ok(state).
     pub(super) fuel: bool,
+    /// The slots of the size of the round before and of this one. Nothing else
+    /// ends such a loop but a Stop. The source is the size before the first round.
+    pub(super) size: Option<(usize, usize)>,
     /// Where a scan stores each state: the cell, and what allocates them.
     pub(super) output: Option<(Cell, FunctionId, SiteId)>,
     pub(super) segments: Option<Segments>,
@@ -650,11 +667,23 @@ pub(super) fn operation<'a>(
                 state: Some((*state, *seed)),
                 advance: Advance::Try,
                 fuel: false,
+                size: None,
                 output: None,
                 segments: None,
                 body,
                 invalid: invalid(module)?,
             })
+        }
+        &ScalarOp::Shrinks(previous) => {
+            let mut site = |message: &str| {
+                site(module, FailureClass::Precondition, Some(message))
+            };
+            Operation::Shrinks {
+                previous,
+                negative: site(NEGATIVE_START)?,
+                grows: site(&format!("{NOT_SMALLER} {HOLE} → {HOLE}"))?,
+                below: site(&format!("{NOT_SMALLER} {HOLE} → -{HOLE}"))?,
+            }
         }
         ScalarOp::Repeat(repeat)
             if matches!(
@@ -664,6 +693,7 @@ pub(super) fn operation<'a>(
                     | Repetition::Iterate
                     | Repetition::FoldWhile
                     | Repetition::LoopFuel
+                    | Repetition::LoopDecreasing
                     | Repetition::For
                     | Repetition::SegmentScan
                     | Repetition::SegmentReduce
@@ -675,7 +705,9 @@ pub(super) fn operation<'a>(
             } else {
                 Advance::State
             };
-            let (items, negative) = if input.whole() {
+            let (items, negative) = if repeat.size.is_some() {
+                (None, None)
+            } else if input.whole() {
                 let what = if repeat.kind == Repetition::LoopFuel {
                     "loopFuel budget must be nonnegative"
                 } else {
@@ -716,6 +748,7 @@ pub(super) fn operation<'a>(
                 state,
                 advance,
                 fuel: repeat.kind == Repetition::LoopFuel,
+                size: repeat.size,
                 output,
                 segments,
                 body: &repeat.body,

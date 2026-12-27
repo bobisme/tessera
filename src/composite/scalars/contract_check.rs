@@ -545,6 +545,7 @@ impl Plan {
                 | ScalarOp::Chain(_)
                 | ScalarOp::Repeat(_)
                 | ScalarOp::LoopInput { .. }
+                | ScalarOp::Shrinks(_)
                 | ScalarOp::Transition { .. } => true,
                 // A loop can build a recursive value that shares its parts.
                 // Comparing two of them takes exponential time.

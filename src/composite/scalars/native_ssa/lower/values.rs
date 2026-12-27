@@ -316,6 +316,32 @@ impl<'a> Lowering<'a> {
                 }
                 None => self.repeat(builder, block, index, spec, metadata),
             },
+            &Operation::Shrinks {
+                previous,
+                negative,
+                grows,
+                below,
+            } => {
+                let [before, size] = [previous, source].map(|slot| self.value(slot));
+                let mut emit = Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                };
+                let zero = emit.one(Op::Const(Constant::I64(0)))?;
+                let no = emit.one(Op::Const(Constant::Bool(false)))?;
+                let first = emit.one(Op::Compare(Compare::Lt, before, zero))?;
+                let under = emit.one(Op::Compare(Compare::Lt, size, zero))?;
+                let start = emit.one(Op::Select(first, under, no))?;
+                let larger = emit.one(Op::Compare(Compare::Ge, size, before))?;
+                let larger = emit.one(Op::Select(first, no, larger))?;
+                let without_sign = emit.one(Op::WrapSub(zero, size))?;
+                guard(builder, block, start, negative, metadata)?;
+                guard_pair(builder, block, larger, grows, [before, size], metadata)?;
+                let lanes = [before, without_sign];
+                guard_pair(builder, block, under, below, lanes, metadata)?;
+                Ok(vec![size])
+            }
             &Operation::BadOffset(spec) => {
                 self.bad_segment_offset(builder, block, index, spec, metadata)
             }
@@ -407,17 +433,19 @@ impl<'a> Lowering<'a> {
         let exit = self.begin_join(builder, results, copy, metadata)?;
         let mut types = vec![Type::I64];
         types.extend(state.types());
+        types.extend(spec.size.map(|_| Type::I64));
         let header = self.begin_join(builder, types, copy, metadata)?;
         let mut enter = vec![segment.map_or(zero, |(start, _)| start)];
         if let Some((_, seed)) = spec.state {
             enter.extend(self.widen(builder, *block, seed, state, metadata)?);
         }
+        enter.extend(spec.size.map(|_| self.value(source)));
         // A later segment reads the seed again.
         let at = segment.map_or_else(|| self.entry(index), |_| None);
         self.enter_join(builder, *block, &header, enter, at, metadata)?;
         let top = header.block;
         let values = self.finish_join(builder, header.clone())?;
-        let (lane, current) = (values[0], &values[1..]);
+        let (lane, current) = (values[0], &values[1..=state.width()]);
         let owners = self.collection_owners.clone();
         // The next iteration reads whatever this loop did not acquire.
         let floor = self.hold(header.owners);
@@ -426,19 +454,20 @@ impl<'a> Lowering<'a> {
             (_, Some((items, _))) => self.loop_count(builder, top, source, items, metadata)?,
             (_, None) => self.value(source),
         };
-        let more = one(
-            builder,
-            top,
-            Op::Compare(Compare::Lt, lane, count),
-            metadata,
-        )?;
         let mut work = builder.block(&[], metadata.clone())?;
-        let done = builder.block(&[], metadata.clone())?;
-        builder.terminate(
-            top,
-            Terminator::Branch(more, Edge::new(work, []), Edge::new(done, [])),
-            metadata.clone(),
-        )?;
+        // A size has no count beside it: only a Stop or a failure ends the loop.
+        let done = if spec.size.is_some() {
+            let enter = Terminator::Jump(Edge::new(work, []));
+            builder.terminate(top, enter, metadata.clone())?;
+            None
+        } else {
+            let more = Op::Compare(Compare::Lt, lane, count);
+            let more = one(builder, top, more, metadata)?;
+            let done = builder.block(&[], metadata.clone())?;
+            let next = Terminator::Branch(more, Edge::new(work, []), Edge::new(done, []));
+            builder.terminate(top, next, metadata.clone())?;
+            Some(done)
+        };
         let finish = |builder: &mut Builder<'_>, block, case: Option<&Case>, values: &[ValueId]| {
             let mut emit = Emit {
                 builder,
@@ -458,13 +487,15 @@ impl<'a> Lowering<'a> {
         } else {
             (spec.advance == Advance::Try).then_some(&ok)
         };
-        let result = if output.is_some() {
-            vec![]
-        } else {
-            finish(builder, done, last, current)?
-        };
-        self.enter_join(builder, done, &exit, result, None, metadata)?;
-        self.collection_owners.clone_from(&owners);
+        if let Some(done) = done {
+            let result = if output.is_some() {
+                vec![]
+            } else {
+                finish(builder, done, last, current)?
+            };
+            self.enter_join(builder, done, &exit, result, None, metadata)?;
+            self.collection_owners.clone_from(&owners);
+        }
 
         if spec.items.is_some() {
             let negative = Op::Compare(Compare::Lt, lane, zero);
@@ -492,6 +523,9 @@ impl<'a> Lowering<'a> {
         }
         if let Some((slot, _)) = spec.state {
             self.define(builder, slot, current.to_vec());
+        }
+        if let Some((previous, _)) = spec.size {
+            self.define(builder, previous, vec![values[1 + state.width()]]);
         }
         let next = if spec.advance == Advance::Try {
             let at = self.region_end(index, 0);
@@ -584,6 +618,7 @@ impl<'a> Lowering<'a> {
         // The header proved lane < count, so lane + 1 cannot wrap.
         let mut back = vec![one(builder, work, Op::WrapAdd(lane, step), metadata)?];
         back.extend(next);
+        back.extend(spec.size.map(|(_, now)| self.value(now)));
         self.enter_join(builder, work, &header, back, None, metadata)?;
         self.unhold(floor);
         // Header parameters dominate the exit.

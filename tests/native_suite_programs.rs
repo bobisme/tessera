@@ -362,8 +362,8 @@ main(text: String) → Int ←
         assert!(built.status.success(), "{backend}: {built:?}");
         assert_eq!(full(&binary, &[]), unwritten, "{backend}");
 
-        let source = "examples/loop-progress.tes";
-        let (built, binary) = packaged.build(&program(source, Some("retries")), backend);
+        let source = "tests/fixtures/parallel.tes";
+        let (built, binary) = packaged.build(&program(source, None), backend);
         assert_eq!(built.status.code(), Some(1), "{backend} {source}");
         assert!(built.stdout.is_empty() && !binary.exists());
         let failure = diagnostic(&built);
@@ -732,12 +732,12 @@ const ENTRIES: &[(&str, &[Input])] = &[
     ),
 ];
 
-/// Loops with a decreasing number are bn-1wed8.
+/// Parallel maps are bn-w2z85.
 const REFUSED: &[Refusal] = &[(
-    "decreasing",
-    "f(n: Int) → Int ← loopDecreasing(k ↦ if k = 0 then Stop(7) else Continue(k - 1), n)\n",
+    "parallel",
+    "f(n: Int) → Int ← length(parMap(x ↦ x + n, [1, 2]))\n",
     ("", "6"),
-    ("loopDecreasing", OUTSIDE),
+    ("parMap", OUTSIDE),
 )];
 const OUTSIDE: &str = "native builds do not support the operation '";
 

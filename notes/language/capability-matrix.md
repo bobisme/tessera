@@ -344,9 +344,9 @@ implementations, including the explicit replay of the reduced event list.
 
 | Probe | CPU scalar interpreter and obligations | Native CPU |
 |---|---|---|
-| [`loop-progress.tes`](../../examples/loop-progress.tes), `retries` | Guarded countdown reaches zero; source-linked termination proof for admitted inputs | Unsupported |
+| [`loop-progress.tes`](../../examples/loop-progress.tes), `retries` | Guarded countdown reaches zero; source-linked termination proof for admitted inputs | The same result |
 | `loop-progress.tes`, `main` | `loopFuel` returns completion, a tagged input handoff, or fuel exhaustion on the sample inputs; termination unresolved | `loopFuel` lowers for otherwise supported scalar state and callbacks |
-| [`zero-progress.tes`](../../tests/fixtures/machine/zero-progress.tes) | Types successfully; runtime rejects an unchanged measure on `Continue`; termination unresolved | Unsupported |
+| [`zero-progress.tes`](../../tests/fixtures/machine/zero-progress.tes) | Types successfully; runtime rejects an unchanged measure on `Continue`; termination unresolved | The same failure |
 
 Run `cargo test --locked --offline -j2 --test loop_progress` and
 `python3 tests/capability_matrix.py --fixture loop_progress --fixture zero_progress`.

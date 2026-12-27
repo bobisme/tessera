@@ -104,7 +104,17 @@ impl Linked {
         &self,
         consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
     ) -> Result<T, ExecutionFailure> {
-        self.with_lowered(|plan| plan.lower_native_values(self), consume)
+        self.with_lowered(false, |plan| plan.lower_native_values(self), consume)
+    }
+
+    /// The same for callers that keep the failure record of packaged programs,
+    /// which has `FAILURE_WORDS` words.
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    pub(crate) fn with_wide_native_values<T>(
+        &self,
+        consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        self.with_lowered(true, |plan| plan.lower_native_values(self), consume)
     }
 
     fn with_native_flat_collections<T>(
@@ -113,6 +123,7 @@ impl Linked {
         consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
     ) -> Result<T, ExecutionFailure> {
         self.with_lowered(
+            false,
             |plan| {
                 if tables {
                     plan.lower_native_tables(self)
@@ -126,6 +137,7 @@ impl Linked {
 
     fn with_lowered<T>(
         &self,
+        wide_failures: bool,
         lower: impl FnOnce(
             &super::scalars::Plan,
         ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure>,
@@ -136,8 +148,8 @@ impl Linked {
             unsupported("entry", "collection lowering requires a typed scalar plan")
         })?;
         let (mut module, entry, contracts) = lower(plan)?;
-        // The callers of this ABI keep a failure record of four words.
-        module.wide_failures = false;
+        // Most callers of this ABI keep a failure record of four words.
+        module.wide_failures &= wide_failures;
         let verified = module
             .verify()
             .map_err(invalid_ssa)?

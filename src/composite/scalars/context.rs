@@ -261,6 +261,12 @@ fn guess(op: &ScalarOp, slots: &[Kind]) -> Option<Kind> {
                     _ => Kind::result(state.clone(), state),
                 }
             }
+            ScalarOp::Repeat(repeat) if repeat.kind == Repetition::LoopDecreasing => {
+                match &slots[repeat.body.result] {
+                    Kind::Transition(_, stop) => state.stopped(stop),
+                    _ => state,
+                }
+            }
             ScalarOp::TryFold { .. } => Kind::result(state, Kind::Bottom),
             _ => state,
         });

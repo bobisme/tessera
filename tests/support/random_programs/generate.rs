@@ -1287,6 +1287,54 @@ impl Maker {
         Expr::bind(ty.clone(), op, &[&so_far, &item], vec![source, start, body])
     }
 
+    /// A loop with a size. It gets smaller in most of them, and the others stop with
+    /// both sizes. None has more than 255 rounds.
+    fn shrinking(&mut self, ty: &Ty, depth: usize) -> Expr {
+        let less = depth - 1;
+        let state = self.random.pick(&[Ty::Int, Ty::Text, seq(Ty::Int)]).clone();
+        let state = if ty.any(&Ty::is_array) || self.random.chance(40) {
+            state
+        } else {
+            ty.clone()
+        };
+        let int = |op, parts| Expr::new(Ty::Int, op, parts);
+        let number = |n| int(Op::Int(n), vec![]);
+        let small = |value, most| int(Op::BitAnd, vec![value, number(most)]);
+        let start = self.same(&state, less);
+        let from = if self.random.chance(60) {
+            number(self.random.below(12) as i64)
+        } else {
+            small(self.expr(&Ty::Int, less), 15)
+        };
+        let (so_far, left) = (self.fresh("z"), self.fresh("k"));
+        let vars = [(&so_far, &state), (&left, &Ty::Int)];
+        let k = Expr::name(&left, Ty::Int);
+        let size = match self.random.below(10) {
+            0 => int(Op::Add, vec![k.clone(), number(3)]),
+            1 => small(self.inside(&vars, &Ty::Int, less), 255),
+            _ => k.clone(),
+        };
+        let end = Expr::new(Ty::Bool, Op::AtMost, vec![k.clone(), number(0)]);
+        let done = match self.random.below(10) {
+            0 => self.inside(&vars, &Ty::Bool, less),
+            1..=3 => {
+                let early = self.inside(&vars, &Ty::Bool, less);
+                Expr::new(Ty::Bool, Op::Or, vec![end, early])
+            }
+            _ => end,
+        };
+        let result = self.inside(&vars, ty, less);
+        let next = self.inside(&vars, &state, less);
+        let lower = match self.random.below(12) {
+            0 => k,
+            1 => self.inside(&vars, &Ty::Int, less),
+            2..=4 => int(Op::Quotient, vec![k, number(2)]),
+            _ => int(Op::Sub, vec![k, number(1)]),
+        };
+        let parts = vec![start, from, size, done, result, next, lower];
+        Expr::bind(ty.clone(), Op::Shrinking, &[&so_far, &left], parts)
+    }
+
     /// Something to go through.
     fn items(&mut self) -> Ty {
         let arrays: Vec<_> = self
@@ -1305,6 +1353,9 @@ impl Maker {
     fn made(&mut self, ty: &Ty, depth: usize) -> Expr {
         let less = depth - 1;
         let new = |op, parts| Expr::new(ty.clone(), op, parts);
+        if !self.dense && self.random.chance(4) {
+            return self.shrinking(ty, depth);
+        }
         match ty {
             Ty::Int | Ty::F64 if self.dense => {
                 let whole = self.scope[self.random.below(self.scope.len())].1.clone();

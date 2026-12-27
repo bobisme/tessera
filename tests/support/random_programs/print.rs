@@ -251,6 +251,15 @@ pub fn expr(value: &Expr) -> String {
         Op::Fold => step("fold"),
         Op::Scan => step("scan"),
         Op::TryFold => step("tryFold"),
+        Op::Shrinking => {
+            let [state, number] = value.vars.as_slice() else {
+                unreachable!("two names")
+            };
+            let [start, from, size, done, result, next, less] = [0, 1, 2, 3, 4, 5, 6].map(part);
+            format!(
+                "loopDecreasing(({start}, {from}), (({state}, {number})) ↦ {size}, (({state}, {number})) ↦ if {done} then Stop({result}) else Continue(({next}, {less})))"
+            )
+        }
         Op::Call(name) => call(name),
         Op::MatrixProduct => infix("@"),
         Op::Transpose(true) => call("transpose"),

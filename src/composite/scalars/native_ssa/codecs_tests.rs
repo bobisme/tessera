@@ -48,7 +48,7 @@ static ALLOCATOR: Refusing = Refusing;
 
 /// One run after a first one, which decodes the layout for good.
 fn run(allowed: usize) -> (u32, i64, u64) {
-    let (mut out, mut failure) = ([71], [0; 4]);
+    let (mut out, mut failure) = ([71], [0; 18]);
     assert_eq!(invoke(20, &mut out, &mut failure), 0);
     let expected = out[0];
     let live = LIVE.load(Relaxed);
@@ -196,7 +196,7 @@ main(n: Int) → Int ← length(c.serializeSorted(c.mapFromEntries([row(1, n), r
 fn codecs_do_not_copy_their_documents() {
     let main = r#"
 fn main() {
-    let (mut out, mut failure) = ([0], [0; 4]);
+    let (mut out, mut failure) = ([0], [0; 18]);
     let before = texts::copied() + bytes::traffic();
     assert_eq!(invoke(3, &mut out, &mut failure), 0);
     println!("{} {}", out[0], texts::copied() + bytes::traffic() - before);

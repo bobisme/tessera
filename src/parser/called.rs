@@ -7,7 +7,7 @@
 //! depends only on the source, and only programs that were refused change.
 use super::{Actual, MAX_EXPANDED_NODES, MAX_EXPANSIONS, Operand, Parameter, Parser};
 use crate::SourceSpan;
-use crate::composite::scalars::{Repetition, ScalarOp, recursion, symbolic};
+use crate::composite::scalars::{ScalarOp, recursion, symbolic};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// The helpers to call, by linked name.
@@ -56,15 +56,13 @@ impl Copies {
 }
 
 /// A called function has no provider and no scheduler. Recursive functions
-/// have the same rule. That a countdown ends is often known only from the
-/// arguments of a call, so it stays there.
+/// have the same rule.
 pub(super) fn uncallable(op: &ScalarOp) -> bool {
     op.effect().is_some()
         || matches!(
             op,
             ScalarOp::Stream(_) | ScalarOp::TaskPair(_) | ScalarOp::PairInput(_)
         )
-        || matches!(op, ScalarOp::Repeat(repeat) if repeat.kind == Repetition::LoopDecreasing)
 }
 
 impl<'a> Parser<'a> {

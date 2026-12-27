@@ -3,6 +3,7 @@ use super::{
     Block, FailureClass, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, ScalarRust, Sum,
     native_effects, streams,
 };
+use super::repetition::{NEGATIVE_START, NOT_SMALLER};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -121,6 +122,14 @@ impl Plan {
                 }}").unwrap();
             }
             ScalarOp::Repeat(repeat) => self.rust_repeat(i, repeat, code, functions, sites, boundary),
+            ScalarOp::Shrinks(previous) => {
+                let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
+                let fail = format!("{site}.fail(FailureClass::Precondition,");
+                writeln!(code, "{{ let (Scalar::Int(size), Scalar::Int(previous)) = (&v{src}, &v{previous}) else {{ unreachable!() }};").unwrap();
+                writeln!(code, "if *previous < 0 && *size < 0 {{ return Err({fail} {NEGATIVE_START:?})); }}").unwrap();
+                writeln!(code, "if *previous >= 0 && (*size < 0 || size >= previous) {{ return Err({fail} format!(\"{NOT_SMALLER} {{previous}} → {{size}}\"))); }}").unwrap();
+                code.push_str("Scalar::Int(size.clone()) }");
+            }
             ScalarOp::Transition { stop } => {
                 write!(code, "Scalar::Transition {{ stop: {stop}, state: v{src}.clone().into() }}").unwrap();
             }
@@ -167,6 +176,8 @@ impl Plan {
                 "offsets.len() - 1"
             };
             writeln!(code, "let mut prefixes = Vec::with_capacity({capacity});\nlet mut start = 0;\nfor end in offsets[1..].iter().map(|value| value_ops::segment_offset(value).unwrap()) {{").unwrap();
+        } else if repeat.size.is_some() {
+            writeln!(code, "let count = u64::MAX;\nlet mut size = v{src}.clone();").unwrap();
         } else if repeat.kind.takes_count() {
             let count = if fuel {
                 "loopFuel budget"
@@ -190,6 +201,9 @@ impl Plan {
         }
         if let Some(state) = repeat.state {
             writeln!(code, "let v{state} = state;").unwrap();
+        }
+        if let Some((previous, _)) = repeat.size {
+            writeln!(code, "let v{previous} = size;").unwrap();
         }
         if let Some(item) = repeat.item {
             if segmented {
@@ -251,6 +265,9 @@ impl Plan {
             writeln!(code, "if stop {{ break 'fuel{i} Scalar::ok(state); }}").unwrap();
         } else if while_loop {
             code.push_str("if stop { break; }\n");
+            if let Some((_, now)) = repeat.size {
+                writeln!(code, "size = v{now}.clone();").unwrap();
+            }
         }
         code.push_str("}\n");
         if segmented {

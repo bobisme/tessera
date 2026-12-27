@@ -433,7 +433,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/unsupported.tes"),
-        "main(n: Int) → Int ← loopDecreasing(x ↦ if x < 1 then Stop(x) else Continue(x - 1), n)\n",
+        "main(n: Int) → Int ← length(parMap(x ↦ x + n, [1, 2]))\n",
     )
     .unwrap();
     fs::write(
@@ -1001,7 +1001,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                 .exists()
         );
         assert!(
-            String::from_utf8_lossy(&rejected.stderr).contains("the operation 'loopDecreasing'"),
+            String::from_utf8_lossy(&rejected.stderr).contains("the operation 'parMap'"),
             "{rejected:?}"
         );
     }

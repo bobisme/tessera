@@ -51,7 +51,6 @@ impl Repetition {
 
     pub(crate) fn arity(self) -> usize {
         match self {
-            Self::LoopDecreasing => 2,
             Self::SegmentReduce | Self::SegmentScan => 4,
             _ => 3,
         }
@@ -92,7 +91,7 @@ impl Repetition {
         if self == Self::Iterate && !input.whole() {
             return Err(format!("iterate needs an Int count, got {input}"));
         }
-        if matches!(self, Self::LoopFuel | Self::LoopDecreasing) && !input.whole() {
+        if self == Self::LoopFuel && !input.whole() {
             return Err(format!("{operation} needs an Int, got {input}"));
         }
         if self == Self::For {
@@ -142,6 +141,9 @@ pub(crate) struct Repeat {
     pub offsets: Option<usize>,
     pub state: Option<usize>,
     pub item: Option<usize>,
+    /// Of `loopDecreasing`: the slots of the size of the round before and of this
+    /// one. The source of the step is what the first round finds there, below zero.
+    pub size: Option<(usize, usize)>,
     pub body: Block,
 }
 
@@ -155,7 +157,6 @@ pub(super) struct Cursor {
     index: u64,
     count: u64,
     segment: usize,
-    measure: Option<Integer>,
     output: Vec<Scalar>,
 }
 
@@ -178,17 +179,15 @@ impl Cursor {
             super::ranges::check_list(step, &values[id])?;
         }
         let count = match &values[step.src] {
-            Scalar::Int(n) => {
-                let n = u64::try_from(n.word_or_error()?).map_err(|_| {
-                    let what = match repeat.kind {
-                        Repetition::LoopFuel => "loopFuel budget",
-                        Repetition::LoopDecreasing => "loopDecreasing initial measure",
-                        _ => "iterate count",
-                    };
-                    failure(step, format!("{what} must be nonnegative"))
-                })?;
-                n + u64::from(repeat.kind == Repetition::LoopDecreasing)
-            }
+            // The size ends this loop, and it has no other limit.
+            _ if repeat.size.is_some() => u64::MAX,
+            Scalar::Int(n) => u64::try_from(n.word_or_error()?).map_err(|_| {
+                let what = match repeat.kind {
+                    Repetition::LoopFuel => "loopFuel budget",
+                    _ => "iterate count",
+                };
+                failure(step, format!("{what} must be nonnegative"))
+            })?,
             Scalar::Seq(items) => items.len() as u64,
             Scalar::Dense { shape, .. } => shape[0] as u64,
             _ => unreachable!("checked repetition input"),
@@ -212,7 +211,6 @@ impl Cursor {
             index: 0,
             count,
             segment: 1,
-            measure: None,
             output: Vec::with_capacity(capacity.unwrap_or(0)),
         })
     }
@@ -245,20 +243,6 @@ impl Cursor {
         } else {
             (next, false)
         };
-        if let Some(previous) = &self.measure
-            && !stop
-        {
-            let value = measure(next);
-            if value < 0.into() || value >= *previous {
-                return Err(failure(
-                    step,
-                    format!(
-                        "loop measure must decrease and remain nonnegative: {previous} → {value}"
-                    ),
-                )
-                .into());
-            }
-        }
         if let Some(id) = repeat.seed {
             let state = &plan.slots[id];
             let actual = match &plan.slots[repeat.body.result] {
@@ -323,7 +307,10 @@ impl Cursor {
         }
         run.enter_iteration(step)?;
         let values = &mut run.values;
-        self.measure = (repeat.kind == Repetition::LoopDecreasing).then(|| measure(&state));
+        if let Some((previous, now)) = repeat.size {
+            let from = if self.index == 0 { step.src } else { now };
+            values[previous] = values[from].clone();
+        }
         if let Some(id) = repeat.state {
             let previous = std::mem::replace(&mut values[id], state);
             if recycle {
@@ -379,11 +366,32 @@ pub(super) fn seed(repeat: &Repeat, values: &[Scalar]) -> Scalar {
     repeat.seed.map_or(Scalar::Unit, |id| values[id].clone())
 }
 
-fn measure(state: &Scalar) -> Integer {
-    let Scalar::Int(value) = state else {
-        unreachable!("checked integer measure");
+/// What a round of `loopDecreasing` that starts with the wrong size reports.
+/// Native programs have the same words.
+pub(super) const NEGATIVE_START: &str = "loopDecreasing initial measure must be nonnegative";
+pub(super) const NOT_SMALLER: &str = "loop measure must decrease and remain nonnegative:";
+
+/// The size of this round, if it is smaller than that of the round before.
+/// Not a part of its caller, whose frame deep recursion repeats.
+#[inline(never)]
+pub(super) fn smaller(
+    step: &super::Step,
+    size: &Scalar,
+    previous: &Scalar,
+) -> Result<Scalar, Exit> {
+    let (Scalar::Int(size), Scalar::Int(previous)) = (size, previous) else {
+        unreachable!("checked size");
     };
-    value.clone()
+    match (previous.sign() < 0, size.sign() < 0) {
+        (true, true) => Err(failure(step, NEGATIVE_START.into()).into()),
+        (false, true) => Err(not_smaller(step, previous, size)),
+        (false, false) if size >= previous => Err(not_smaller(step, previous, size)),
+        _ => Ok(Scalar::Int(size.clone())),
+    }
+}
+
+fn not_smaller(step: &super::Step, previous: &Integer, size: &Integer) -> Exit {
+    failure(step, format!("{NOT_SMALLER} {previous} → {size}")).into()
 }
 
 fn failure(step: &super::Step, message: String) -> ExecutionFailure {
@@ -481,7 +489,7 @@ impl Plan {
     }
 }
 
-super::stored::stored! { struct Repeat { kind, seed, offsets, state, item, body } }
+super::stored::stored! { struct Repeat { kind, seed, offsets, state, item, size, body } }
 super::stored::stored! {
     enum Repetition {
         Fold, Scan, Iterate, FoldWhile, LoopFuel, LoopDecreasing, For, SegmentReduce, SegmentScan,

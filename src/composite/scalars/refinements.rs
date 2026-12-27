@@ -84,12 +84,25 @@ impl Plan {
             };
             match step.op {
                 ScalarOp::Repeat(ref repeat) if repeat.kind == Repetition::LoopDecreasing => {
-                    let nonnegative =
-                        self.proof(self.integer_subject(src), (0, i128::MAX), &active);
+                    // The size that the first round takes, of the state that
+                    // the loop starts from.
+                    let first = self.loop_size(repeat).map(|size| {
+                        let own = repeat.state == Some(self.countdown_value(size));
+                        repeat.seed.filter(|_| own).unwrap_or(size)
+                    });
+                    let nonnegative = first.and_then(|size| {
+                        let made = self.definition(self.unascribed(size));
+                        if made.is_some_and(|step| {
+                            matches!(step.op, ScalarOp::Text(TextOp::Length, _))
+                        }) {
+                            return Some(vec![]);
+                        }
+                        self.proof(self.integer_subject(size), (0, i128::MAX), &active)
+                    });
                     let (status, reason, guards) = evidence(
                         nonnegative.clone(),
                         "initial integer bounds imply nonnegativity",
-                        "the interpreter checks the initial measure before calling the step",
+                        "the loop checks the initial measure before calling the step",
                     );
                     record(
                         "initial loop measure is nonnegative".into(),
@@ -110,7 +123,7 @@ impl Plan {
                         record(
                             "loop measure strictly decreases and stays nonnegative".into(),
                             Status::RuntimeChecked,
-                            "the interpreter checks each Continue before the backedge",
+                            "the loop checks the size of each Continue before it calls the step again",
                             vec![],
                         );
                         record(
@@ -216,11 +229,21 @@ impl Plan {
         report
     }
 
+    /// What the size function of `loopDecreasing` returns.
+    fn loop_size(&self, repeat: &Repeat) -> Option<usize> {
+        let (_, checked) = repeat.size?;
+        Some(self.definition(checked)?.src)
+    }
+
     // A proof is earned only for the whole pure countdown, including its
     // stopping arm. Refuse other work within the callback, even work whose
     // result is discarded: it could fail or suspend before the backedge.
     fn countdown_proof(&self, repeat: &Repeat) -> Option<usize> {
         let state = repeat.state?;
+        // The state is its own size.
+        if self.countdown_value(self.loop_size(repeat)?) != state {
+            return None;
+        }
         let result_slot = self.countdown_value(repeat.body.result);
         let result = self.definition(result_slot)?;
         let ScalarOp::Select { arms } = &result.op else {
@@ -248,6 +271,7 @@ impl Plan {
             && repeat.body.steps.clone().all(|i| match self.steps[i].op {
                 ScalarOp::Constant(Scalar::Int(_), _)
                 | ScalarOp::LoopInput { item: false }
+                | ScalarOp::Shrinks(_)
                 | ScalarOp::Transition { .. }
                 | ScalarOp::Boundary(_) => true,
                 ScalarOp::Ascribe(..) => self.slots[i + 1] == self.slots[self.steps[i].src],

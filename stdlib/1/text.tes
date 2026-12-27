@@ -367,13 +367,11 @@ appendBase(base: Int, total: Int, digit: Int) → Result Int NumberError ←
 ## for a negative number. Fails for any other base.
 pub formatIntBase(value: Int, base: Int) → String ←
   symbols ← slice(0, base, slice(0, if base < 2 then 0 else 36, digitRunes()))
-  # Digits are taken from a negative number, which has the larger range.
+  # Digits are taken from a negative number, which has the larger range. What the
+  # first one leaves over also fits without its sign.
   from ← if value < 0 then value else 0 - value
-  step ← ((rest, runes)) ↦ if rest = 0 then Stop((rest, runes)) else Continue(nextDigit(rest, runes, base, symbols))
-  digits ← match loopFuel(step, 9223372036854775807, (from, []))
-    Ok(last) → last.1
-    Err(last) → last.1
-  body ← if value = 0 then "0" else fromRunes(reverse(digits))
+  step ← ((rest, runes)) ↦ if rest = 0 then Stop(runes) else Continue(nextDigit(rest, runes, base, symbols))
+  body ← if value = 0 then "0" else fromRunes(reverse(loopDecreasing(nextDigit(from, [], base, symbols), ((rest, _)) ↦ 0 - rest, step)))
   if value < 0 then f"-{body}" else body
 
 nextDigit(rest: Int, runes: Seq Rune, base: Int, symbols: String) → (Int, Seq Rune) ←
