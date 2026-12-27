@@ -121,7 +121,8 @@ first argument of that type yet, such as `Dict.from([("a", 1)])`, `Set.from([1, 
 A function can be passed by its name, short or full: `map(lines, trim)`, `map(texts, Date.parse)`, `map(found, Some)`.
 `_` leaves a gap: `double ← map(_, x ↦ x × 2)` is a function that waits for its array.
 
-A function of your own file, or one that you import, comes first if it fits the arguments. A value called `count` or `lines` does
+A function of your own file, or one that you import, comes first if it fits the arguments. So do your own types and cases: a
+`type Date` of yours goes on working if there is a built-in one some day. A value called `count` or `lines` does
 not get in the way of the function `count(...)` or `lines(...)`.
 
 ## Definitions and expressions
