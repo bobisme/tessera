@@ -727,6 +727,17 @@ JSON *(the names are proposed)*: `toJson(x)` gives the text of a value, `Config.
 Fields that the type does not have are ignored, a missing `Option` is `None`; any other missing field and a broken rule are an `Err`.
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
+The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera can not write stands in
+quotes: `⟨"content-type": String, size: Int⟩`. Nothing renames a field. One type is enough while the JSON and what the program works
+with look the same. As soon as they differ, write two types and a function between them:
+
+```tessera
+type PostJson ← ⟨id: Int, created_at: String⟩     # what the server sends
+type Post ← ⟨id: Int, created: Date⟩              # what the program works with
+
+toPost(p: PostJson) → Result Post DateError ← Ok(⟨id: p.id, created: Date.parse(p.created_at)?⟩)
+```
+
 The web *(proposed; today only servers on the same machine can be reached, without https)*: `http.get(site, path)` and
 `http.post(site, path, body: String)` give a `Result String http.Error`. A redirect on the same server is followed; every other code
 outside of 200 to 299 is `Err(http.Status(code, body))`. No answer is `http.NoAnswer` or `http.TimedOut`.
