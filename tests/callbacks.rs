@@ -188,6 +188,149 @@ fn a_bound_on_effects_holds_for_a_function_argument() {
     }
 }
 
+/// Functions that take the way through a record, a list, a tuple or a case.
+const HELD: &str = "\
+use std.io as io
+type Row ← ⟨name: Int ∥ kept: Option Kept⟩
+names(rows: Seq Row) → Seq Int ← sortBy(map(row ↦ row.name, rows), [5, 6])
+count(keep: (Int → Bool), xs: Seq Int) → Seq Int ← filter(map(keep, xs), xs)
+type Kept ← Kept(Seq Int) | Lost
+type Label ← Named(Seq Int) | Unnamed
+yes(n: Int) → Bool ←
+  io.printOrFail(\"seen\")
+  n > 0
+key(n: Int) → Int ←
+  io.printOrFail(\"seen\")
+  0 - n
+pure(n: Int) → Bool ← n > 0
+pick(f) ← ⟨keep: f ∥ name: 1⟩
+nested(f) ← ⟨inner: pick(f) ∥ other: 2⟩
+two(f) ← (1, f)
+useTool(tool, xs) ← filter(tool.keep, xs)
+pub opaque type Holder[item] ← Keep(Type item) | Drop
+firstOf((n, f), xs) ← filter(f, xs)
+";
+
+/// (bn-26ll6)
+#[test]
+fn an_effect_is_not_lost_in_a_value_that_holds_the_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wrong = vec![];
+    for body in [
+        "filter(pick(yes).keep, xs)",
+        "sortBy(pick(key).keep, xs)",
+        "xs → filter(pick(yes).keep)",
+        "filter(nested(yes).inner.keep, xs)",
+        "filter(two(yes).1, xs)",
+        "useTool(pick(yes), xs)",
+        "firstOf(two(yes), xs)",
+        "filter((if length(xs) > 0 then pick(yes) else pick(pure)).keep, xs)",
+        "\n    tool ← pick(yes)\n    filter(tool.keep, xs)",
+        "\n    (n, f) ← two(yes)\n    filter(f, xs)",
+        "\n    tool ← ⟨pick(pure) ∥ keep: yes⟩\n    filter(tool.keep, xs)",
+        "(((n, f)) ↦ filter(f, xs))(two(yes))",
+        "filter(n ↦ pick(yes).keep(n), xs)",
+        "match Some(yes)\n      Some(f) → filter(f, xs)\n      None → xs",
+        "match (1, yes)\n      (n, f) → filter(f, xs)",
+        "match Keep(yes)\n      Keep(f) → filter(f, xs)\n      Drop → xs",
+    ] {
+        let source =
+            |effects: &str| format!("{HELD}main(xs: Seq Int) → Seq Int{effects}\n  ← {body}\n");
+        let path = dir.path().join("p.tes");
+        std::fs::write(&path, source("")).unwrap();
+        std::fs::write(dir.path().join("in"), "[[1, 2]]").unwrap();
+        let (ok, out, err) = tessera(dir.path(), &["run", "p.tes", "in", "--stdout"]);
+        // The evaluator does not have a function in these yet.
+        let refused = err.contains("expects 1 arguments, got 0")
+            && ["if ", "∥ keep", "match "]
+                .iter()
+                .any(|part| body.contains(part));
+        if !refused && (!ok || !out.starts_with("seen\n")) {
+            wrong.push(format!("{body}: does not run: {out}{err}"));
+        }
+        if !effects_of_main(dir.path()).contains("io.stdout") {
+            wrong.push(format!("{body}: io.stdout is not reported"));
+        }
+        std::fs::write(&path, source("\n  effects\n    none")).unwrap();
+        let (ok, _, err) = tessera(dir.path(), &["run", "p.tes", "in", "--stdout"]);
+        if ok || !err.contains("effects bound") && !refused {
+            wrong.push(format!("{body}: runs with a bound: {err}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Data without a function in it, and pure functions, keep a bound.
+#[test]
+fn a_bound_accepts_what_surely_has_no_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wrong = vec![];
+    for body in [
+        "filter([true, false], xs)",
+        "filter(map(n ↦ n > 1, xs), xs)",
+        "filter(map(pure, xs), xs)",
+        "filter(pick(pure).keep, xs)",
+        "useTool(pick(pure), xs)",
+        "sortBy(map(n ↦ 0 - n, xs), xs)",
+        "sortBy([2, 1], xs)",
+        "names([⟨name: 2 ∥ kept: None()⟩, ⟨name: 1 ∥ kept: None()⟩])",
+        "count(pure, xs)",
+        "sortBy(slice(0, 2, xs), xs)",
+        "\n    keys ← ⟨by: [2, 1]⟩\n    sortBy(keys.by, xs)",
+        "\n    match Kept([2, 1])\n      Kept(keys) → sortBy(keys, [5, 6])\n      Lost → xs",
+        "\n    match Named([2, 1])\n      Named(keys) → sortBy(keys, [5, 6])\n      Unnamed → xs",
+        "\n    match map(n ↦ Kept([n, 1]), [2])[0]\n      Kept(keys) → sortBy(keys, [5, 6])\n      Lost → xs",
+    ] {
+        let source =
+            format!("{HELD}main(xs: Seq Int) → Seq Int\n  effects\n    none\n  ← {body}\n");
+        std::fs::write(dir.path().join("p.tes"), source).unwrap();
+        std::fs::write(dir.path().join("in"), "[[1, 2]]").unwrap();
+        let (ok, out, err) = tessera(dir.path(), &["run", "p.tes", "in"]);
+        if !ok {
+            wrong.push(format!("{body}: {out}{err}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The types say what the analysis can not see in the values.
+#[test]
+fn a_bound_accepts_what_the_types_exclude() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.tes");
+    let mut wrong = vec![];
+    for (source, accepted) in [
+        (
+            "type Row ← ⟨name: Int ∥ n: Int⟩\nmain(rows: Seq Row) → Seq Row\n  effects\n    none\n  ← sortBy(map(row ↦ row.name, rows), rows)\n",
+            true,
+        ),
+        (
+            "type Test ← Int → Bool\ncount(keep: Test, xs: Seq Int) → Seq Int\n  effects\n    none\n  ← filter(map(keep, xs), xs)\nmain(xs: Seq Int) → Seq Int ← count(n ↦ n > 1, xs)\n",
+            false,
+        ),
+        (
+            "type Set ← Int → Bool\ncount(keep: Set, xs: Seq Int) → Seq Int\n  effects\n    none\n  ← filter(keep, xs)\nmain(xs: Seq Int) → Seq Int ← count(n ↦ n > 1, xs)\n",
+            false,
+        ),
+        (
+            "use std.io as io\nmain(xs: Seq Int) → Result (Seq Int) IOError\n  effects\n    io.stdin\n  ←\n    key ← io.readText(100)?\n    Ok(sortBy([key, key], xs))\n",
+            true,
+        ),
+        (
+            "use std.cli as cli\nmain(xs: Seq Int) → Result (Seq Int) IOError\n  effects\n    cli.args\n  ←\n    words ← cli.args()?\n    Ok(sortBy(map(x ↦ x + length(words), xs), xs))\n",
+            true,
+        ),
+    ] {
+        std::fs::write(&path, source).unwrap();
+        let (ok, out, err) = tessera(dir.path(), &["check", "p.tes", "--no-lean"]);
+        let refused = format!("{out}{err}").contains("effects bound");
+        if ok != accepted || refused == accepted {
+            wrong.push(format!("{source}{out}{err}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_function_that_calls_itself_through_an_argument_is_refused() {
     let dir = tempfile::tempdir().unwrap();

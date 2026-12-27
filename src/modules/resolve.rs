@@ -1430,7 +1430,7 @@ impl Project {
     }
 
     /// The definition of a target that can be in the file being resolved.
-    fn declaration<'a>(
+    pub(super) fn declaration<'a>(
         &'a self,
         resolved: &'a Resolved,
         target: &Target,

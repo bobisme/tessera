@@ -432,8 +432,12 @@ fn effect_parameters(
 
 #[derive(Clone, Debug, Default)]
 enum Value {
+    /// Nothing is known about it. It can hold any function.
     #[default]
     Data,
+    /// Data that holds these functions and streams and no others, in a record, a
+    /// list or a case. Which part has which is not followed.
+    Held(Vec<Value>),
     Definition(Target, Vec<Value>),
     Primitive(String, Vec<Value>),
     Parameter(usize),
@@ -496,7 +500,64 @@ impl Value {
     }
 }
 
+/// More functions in one value are not told apart.
+const MOST_HELD: usize = 32;
+
 impl Value {
+    /// Data without a function in it, such as a number.
+    const PLAIN: Self = Self::Held(vec![]);
+
+    /// The functions and streams in this value, or None if that is not known.
+    fn inside(&self) -> Option<Vec<Self>> {
+        match self {
+            Self::Data => None,
+            Self::Held(values) => Some(values.clone()),
+            Self::Alternatives(values) => {
+                let inside = values
+                    .iter()
+                    .map(Self::inside)
+                    .collect::<Option<Vec<_>>>()?;
+                Some(inside.concat())
+            }
+            // `true`, `None` and the like are values.
+            Self::Primitive(name, _) if catalogue::find(name).any(|p| p.arity == 0) => Some(vec![]),
+            function => Some(vec![function.clone()]),
+        }
+    }
+
+    fn is_same_symbol(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Parameter(a), Self::Parameter(b)) => a == b,
+            (Self::Returned { operation: a, .. }, Self::Returned { operation: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+
+    /// Data made of these parts.
+    fn holding<'a>(parts: impl IntoIterator<Item = &'a Self>) -> Self {
+        let mut held: Vec<Self> = vec![];
+        for part in parts {
+            let Some(inside) = part.inside() else {
+                return Self::Data;
+            };
+            for value in inside {
+                if !held.iter().any(|other| value.is_same_symbol(other)) {
+                    held.push(value);
+                }
+            }
+            if held.len() > MOST_HELD {
+                return Self::Data;
+            }
+        }
+        Self::Held(held)
+    }
+
+    /// A field, an item or another part of this value: it can be any function
+    /// that the value holds.
+    fn part(&self) -> Self {
+        Self::holding([self])
+    }
+
     fn specialize(self, args: &[Value], results: &[Value]) -> Self {
         let substitute = |values: Vec<Self>| {
             values
@@ -519,6 +580,7 @@ impl Value {
                 substitute(captured),
             ),
             Self::Data => Self::Data,
+            Self::Held(values) => Self::holding(&substitute(values)),
             Self::FileStream(cause) => Self::FileStream(cause),
             Self::Stream(producer) => Self::stream(
                 producer
@@ -534,6 +596,105 @@ impl Value {
             Self::Alternatives(values) => Self::Alternatives(substitute(values)),
         }
     }
+}
+
+/// The types of the parameters, if the signature states them.
+fn parameter_types(definition: &Definition) -> Vec<String> {
+    let Some((input, _)) = definition.signature_parts() else {
+        return vec![];
+    };
+    let types = crate::products::split(&input, '×').map(|ty| ty.trim().to_owned());
+    let types: Vec<_> = types.collect();
+    let count = definition.parameters.as_ref().map_or(0, Vec::len);
+    if types.len() == count { types } else { vec![] }
+}
+
+/// Whether values of this type hold no function and no stream. `named` answers for
+/// a name that the file binds, also if there is a built-in type with that name.
+/// False when in doubt.
+fn plain_type(text: &str, named: &mut impl FnMut(&str) -> Option<bool>) -> bool {
+    // A built-in type has no function in it, and only these can have a stream.
+    let built_in = |name: &str| {
+        crate::composite::scalars::type_word(name)
+            && !matches!(name, "Type" | "Stream" | "Task" | "Transition")
+    };
+    if text.trim().is_empty() || text.contains(['→', '>', '"']) {
+        return false;
+    }
+    let mut rest = text;
+    // The names after `Vec` or `Matrix` are lengths, as the `n` in `Vec Int n`.
+    let mut lengths = false;
+    while let Some(first) = rest.chars().next() {
+        let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+        if !word(first) {
+            lengths &= first == ' ';
+            rest = &rest[first.len_utf8()..];
+            continue;
+        }
+        let end = rest.find(|c| !word(c)).unwrap_or(rest.len());
+        let (name, after) = rest.split_at(end);
+        rest = after;
+        let label = after.trim_start().starts_with(':');
+        if label || lengths && first.is_lowercase() || first.is_ascii_digit() {
+            continue;
+        }
+        let own = named(name);
+        if !own.unwrap_or_else(|| built_in(name)) {
+            return false;
+        }
+        lengths |= own.is_none() && matches!(name, "Vec" | "Matrix");
+    }
+    true
+}
+
+impl Project {
+    /// The same for a type as this file writes it.
+    fn plain_in(&self, file: &Resolved, text: &str, seen: &mut BTreeSet<Target>) -> bool {
+        plain_type(text, &mut |name| {
+            let part = |text: &str| Fragment {
+                text: text.into(),
+                line: 0,
+                start: 0,
+                end: 0,
+            };
+            let path: Vec<_> = name.split('.').map(part).collect();
+            if !file.bindings.contains_key(&path[0].text) {
+                return None;
+            }
+            let Ok(Some(reference)) = self.resolve_reference(file, &path) else {
+                return Some(false);
+            };
+            let target = reference.target;
+            let definition = self.declaration(file, &target);
+            let owner = self.files.get(&target.module).unwrap_or(file);
+            Some(definition.is_some_and(|definition| {
+                // A type that contains itself holds what its other parts hold.
+                definition.type_alias.is_some()
+                    && (!seen.insert(target)
+                        || definition
+                            .type_parts()
+                            .all(|part| self.plain_in(owner, &part.text, seen)))
+            }))
+        })
+    }
+
+    /// Whether the signature says that the result holds no function.
+    fn plain_result(&self, file: &Resolved, definition: &Definition) -> bool {
+        let parts = definition.signature_parts();
+        parts.is_some_and(|(_, result)| self.plain_in(file, &result, &mut BTreeSet::new()))
+    }
+}
+
+/// Whether the result of a built-in function is a number, a text, a truth value
+/// or a list of these: its signature gives nothing of the types of its arguments.
+fn gives_plain_data(name: &str) -> bool {
+    let mut signatures = catalogue::find(name).map(|p| p.signature).peekable();
+    signatures.peek().is_some()
+        && signatures.flat_map(|text| text.split(';')).all(|one| {
+            let result = one.rsplit('→').next().unwrap_or(one);
+            let mut words = result.split(|c: char| !c.is_alphanumeric());
+            !words.any(|word| word.len() == 1 && word.starts_with(|c: char| c.is_ascii_uppercase()))
+        })
 }
 
 // Returned closures retain the syntax and resolved references of their
@@ -779,7 +940,12 @@ impl Analysis<'_> {
         match values.len() {
             0 => Value::Data,
             1 => values.pop().unwrap(),
-            _ if values.iter().all(|value| matches!(value, Value::Data)) => Value::Data,
+            _ if values
+                .iter()
+                .all(|value| matches!(value, Value::Data | Value::Held(_))) =>
+            {
+                Value::holding(&values)
+            }
             _ => Value::Alternatives(values),
         }
     }
@@ -811,6 +977,11 @@ impl Analysis<'_> {
             }
             Value::Alternatives(values) => {
                 for value in values {
+                    self.pull(value, at, through.clone());
+                }
+            }
+            Value::Held(values) if values.iter().any(Value::may_be_stream) => {
+                for value in values.into_iter().filter(Value::may_be_stream) {
                     self.pull(value, at, through.clone());
                 }
             }
@@ -872,18 +1043,36 @@ impl Analysis<'_> {
                     }
                     _ => {}
                 }
-                for (place, takes) in call.into_iter().flat_map(|call| call.functions()) {
-                    let list = call.is_some_and(|call| call.takes_list_for_function());
+                let list = call.is_some_and(|call| call.takes_list_for_function());
+                let functions: Vec<_> = call.map_or(vec![], |call| call.functions().collect());
+                let mut parts = captured.clone();
+                for (place, _) in functions.iter().rev() {
+                    if *place < parts.len() {
+                        parts.remove(*place);
+                    }
+                }
+                // The function gets the items, and its result can be in the result.
+                let item = Value::holding(&parts);
+                for (place, takes) in functions {
                     match captured.get(place) {
                         None => {}
-                        Some(Value::Data) if list => {}
                         Some(function) => {
-                            let args = vec![Value::Data; takes];
-                            self.apply(function.clone(), args, at, through.clone());
+                            let args = vec![item.clone(); takes];
+                            let result = self.apply(function.clone(), args, at, through.clone());
+                            if !list {
+                                if matches!(name.as_str(), "map" | "parMap" | "mapRows") {
+                                    parts.clear();
+                                }
+                                parts.push(result);
+                            }
                         }
                     }
                 }
-                Value::Data
+                if gives_plain_data(&name) {
+                    Value::PLAIN
+                } else {
+                    Value::holding(&parts)
+                }
             }
             Value::Parameter(parameter) | Value::Returned { parameter, .. } => {
                 let cause = self.cause(at, through);
@@ -921,12 +1110,13 @@ impl Analysis<'_> {
                 }
                 for (p, value) in parameters.into_iter().zip(captured) {
                     if source.nodes[p].kind == NodeKind::Tuple {
+                        let value = value.part();
                         let mut parts = vec![p];
                         while let Some(part) = parts.pop() {
                             let node = &source.nodes[part];
                             parts.extend(&node.children);
                             if node.kind == NodeKind::Name {
-                                locals.insert(source.text(part).into(), Value::Data);
+                                locals.insert(source.text(part).into(), value.clone());
                             }
                         }
                     } else {
@@ -940,6 +1130,15 @@ impl Analysis<'_> {
                 self.syntax = previous;
                 result
             }
+            // Surely no function: a list of keys or truth values in place of one.
+            Value::Held(values) if values.is_empty() => Value::PLAIN,
+            Value::Held(values) => {
+                let results = values
+                    .into_iter()
+                    .map(|value| self.apply(value, args.clone(), at, through.clone()))
+                    .collect();
+                Self::join(results)
+            }
             Value::Alternatives(values) => {
                 let results = values
                     .into_iter()
@@ -947,6 +1146,7 @@ impl Analysis<'_> {
                     .collect();
                 Self::join(results)
             }
+            // Something is called that is no function, as far as this knows.
             Value::Data | Value::Stream(_) | Value::FileStream(_) => {
                 if self.behavior.unknown.is_none() {
                     self.behavior.unknown = Some(self.cause(at, through));
@@ -999,7 +1199,7 @@ impl Analysis<'_> {
                 } else {
                     let base = self.expression(children[0], locals, None);
                     self.data(&base, children[0]);
-                    Value::Data
+                    base.part()
                 };
                 if let Some(input) = piped {
                     self.apply(value, vec![input], &at, None)
@@ -1047,9 +1247,9 @@ impl Analysis<'_> {
                 let items = self.expression(children[3], locals, None);
                 self.data(&items, children[3]);
                 let mut body_locals = locals.clone();
-                body_locals.insert(syntax.text(children[1]).into(), Value::Data);
+                body_locals.insert(syntax.text(children[1]).into(), items.part());
                 self.expression(children[4], &mut body_locals, None);
-                Value::Data
+                Value::PLAIN
             }
             Match => {
                 let subject = self.expression(children[1], locals, None);
@@ -1073,7 +1273,7 @@ impl Analysis<'_> {
                             && prev != Some(".")
                             && !matches!(next, Some("." | ":" | "("))
                         {
-                            scope.insert(name.into(), Value::Data);
+                            scope.insert(name.into(), subject.part());
                         }
                     }
                     if arm.children.len() == 5 {
@@ -1100,16 +1300,16 @@ impl Analysis<'_> {
                 if syntax.nodes[children[0]].kind == Name {
                     locals.insert(syntax.text(children[0]).into(), value);
                 } else {
-                    // The parts of a pattern are data.
+                    let value = value.part();
                     let mut parts = vec![children[0]];
                     while let Some(part) = parts.pop() {
                         parts.extend(&syntax.nodes[part].children);
                         if syntax.nodes[part].kind == Name {
-                            locals.insert(syntax.text(part).into(), Value::Data);
+                            locals.insert(syntax.text(part).into(), value.clone());
                         }
                     }
                 }
-                Value::Data
+                Value::PLAIN
             }
             Group => {
                 let expression = self.expressions(id).next();
@@ -1138,7 +1338,7 @@ impl Analysis<'_> {
                     let value = self.expression(base, locals, None);
                     self.data(&value, base);
                     self.expression(children[1], locals, None);
-                    Value::Data
+                    value.part()
                 }
             }
             Error => {
@@ -1146,7 +1346,7 @@ impl Analysis<'_> {
                 Value::Data
             }
             Suite => {
-                let mut result = Value::Data;
+                let mut result = Value::PLAIN;
                 for &child in children {
                     result = self.expression(child, locals, None);
                 }
@@ -1157,6 +1357,7 @@ impl Analysis<'_> {
                     self.primitive("negate", &at, None);
                 }
                 let whole = matches!(node.kind, Tuple | List | Record | Field | RecordUpdate);
+                let mut parts = vec![];
                 for (i, &child) in children.iter().enumerate() {
                     if let Some((target, site)) = syntax.sites.get(&syntax.nodes[child].span.start)
                         && syntax.nodes[child].kind == Token
@@ -1174,9 +1375,27 @@ impl Analysis<'_> {
                         if !label && !held {
                             self.data(&value, child);
                         }
+                        if !label {
+                            parts.push(value);
+                        }
                     }
                 }
-                Value::Data
+                match node.kind {
+                    Tuple | List | Spread | Record | Field | RecordUpdate | Propagate => {
+                        Value::holding(&parts)
+                    }
+                    // Calculations take data only. The compiler refuses a function
+                    // here, so this only makes sure that it is not lost before.
+                    Number | Text | Rune | Square | Negate | Multiply | Add | Range
+                    | IndexedSum | Compare | And | Or => {
+                        if parts.iter().any(|part| self.awaits(part) > Some(0)) {
+                            Value::holding(&parts)
+                        } else {
+                            Value::PLAIN
+                        }
+                    }
+                    _ => Value::Data,
+                }
             }
         }
     }
@@ -1304,8 +1523,14 @@ impl Project {
             .iter()
             .flatten()
             .map(|name| {
+                let definition = definitions[name.as_str()];
                 let mut summary = EffectSummary {
-                    arity: definitions[name.as_str()].parameters.as_ref().map(Vec::len),
+                    arity: definition.parameters.as_ref().map(Vec::len),
+                    result: if self.plain_result(file, definition) {
+                        Value::PLAIN
+                    } else {
+                        Value::Data
+                    },
                     ..Default::default()
                 };
                 summary
@@ -1372,20 +1597,32 @@ impl Project {
                     analysis.behavior.suspension_unknown =
                         Some(analysis.cause(&definition.body[0], None));
                 }
+                let target = Target {
+                    module: file.module.file.clone(),
+                    definition: Some(name.into()),
+                };
+                let fields = self
+                    .constructor(file, &target)
+                    .map(|(_, case)| case.payload.len());
+                let plain: Vec<_> = parameter_types(definition)
+                    .iter()
+                    .map(|ty| self.plain_in(file, ty, &mut BTreeSet::new()))
+                    .collect();
+                let plain = &plain;
                 let mut locals = definition
                     .parameters
                     .iter()
                     .flatten()
                     .enumerate()
                     .flat_map(|(index, p)| {
-                        let whole = !p.text.starts_with('(');
                         p.pattern_names().into_iter().map(move |name| {
-                            // As in a lambda, the parts of a tuple are data.
-                            let part = Value::Data;
-                            (
-                                name.text,
-                                if whole { Value::Parameter(index) } else { part },
-                            )
+                            let value = match plain.get(index) {
+                                Some(true) => Value::PLAIN,
+                                // The parts of a tuple.
+                                _ if p.text.starts_with('(') => Value::Parameter(index).part(),
+                                _ => Value::Parameter(index),
+                            };
+                            (name.text, value)
                         })
                     })
                     .collect();
@@ -1394,6 +1631,8 @@ impl Project {
                     Some(super::HostOp::StreamFile)
                 ) {
                     Value::FileStream(analysis.cause(&definition.name, None))
+                } else if let Some(fields) = fields {
+                    Value::Held((0..fields).map(Value::Parameter).collect())
                 } else if let Some(&suite) = suites.get(name) {
                     analysis.expression(suite, &mut locals, None)
                 } else {
@@ -1421,6 +1660,9 @@ impl Project {
                     // The parser calls that function with the arguments.
                     let arguments = (0..gives).map(Value::Parameter).collect();
                     result = analysis.apply(result, arguments, &definition.name, None);
+                }
+                if self.plain_result(file, definition) {
+                    result = Value::PLAIN;
                 }
                 let problem = analysis.problem.take();
                 let behavior = std::mem::take(&mut analysis.behavior);
@@ -1554,15 +1796,7 @@ impl Project {
                         result,
                         constant,
                         gives,
-                        arity: self
-                            .constructor(
-                                file,
-                                &Target {
-                                    module: file.module.file.clone(),
-                                    definition: Some(name.into()),
-                                },
-                            )
-                            .map(|(_, case)| case.payload.len())
+                        arity: fields
                             .or_else(|| definition.parameters.as_ref().map(Vec::len))
                             .or_else(|| (gives > 0).then_some(gives))
                             .or_else(|| {
@@ -1708,5 +1942,76 @@ impl Project {
             }
         }
         Ok(calls)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (bn-26ll6)
+    #[test]
+    fn a_plain_type_has_no_function_and_no_stream() {
+        // The file binds `Row`, which is plain, and `Test`, a function. It also
+        // binds `Set`, a function too, and `Vec`, which has no lengths then.
+        let plain = |text: &str| {
+            plain_type(text, &mut |name| match name {
+                "Row" | "csv.Row" | "Vec" => Some(true),
+                "Test" | "Set" => Some(false),
+                _ => None,
+            })
+        };
+        for text in [
+            "Int",
+            "Int[1..65535]",
+            "Seq (String, Seq F64)",
+            "Map String (Option Bytes)",
+            "Result (Seq NativeString) IOError",
+            "Matrix F64 rows cols",
+            "⟨at: Int ∥ vec: Matrix F32 n m⟩",
+            "Seq Row",
+            "Option csv.Row",
+        ] {
+            assert!(plain(text), "{text}");
+        }
+        for text in [
+            "",
+            "Int → Int",
+            "Int -> Int",
+            "Seq (Int → Bool)",
+            "a",
+            "Seq a",
+            "(Matrix F64 n m, a)",
+            "Matrix F64 n m ∥ a",
+            "Seq (Type item)",
+            "Stream Int",
+            "Option (Task Int)",
+            "Test",
+            "Seq Test",
+            "Set",
+            "Vec a",
+            "Unheard",
+            "io.Row",
+        ] {
+            assert!(!plain(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_part_that_is_not_known_makes_the_whole_unknown() {
+        let function = |n: usize| Value::Primitive("sort".into(), vec![Value::Parameter(n)]);
+        let unknown = |value: &Value| value.inside().is_none();
+        assert!(!unknown(&Value::holding(&[Value::PLAIN, function(1)])));
+        assert!(unknown(&Value::holding(&[Value::PLAIN, Value::Data])));
+        assert!(unknown(&Value::holding(&[Value::Alternatives(vec![
+            function(1),
+            Value::Data
+        ])])));
+        let many: Vec<_> = (0..=MOST_HELD).map(function).collect();
+        assert!(!unknown(&Value::holding(&many[1..])));
+        assert!(unknown(&Value::holding(&many)));
+        // A parameter counts once, however often it is there.
+        let same = vec![Value::Parameter(0); 2 * MOST_HELD];
+        assert_eq!(Value::holding(&same).inside().unwrap().len(), 1);
     }
 }
