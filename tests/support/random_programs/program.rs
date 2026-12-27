@@ -147,6 +147,11 @@ pub enum Op {
     Mul,
     Div,
     Quotient,
+    BitAnd,
+    BitOr,
+    BitXor,
+    /// Stops for a negative number.
+    CountOnes,
     Equal,
     Unequal,
     Less,

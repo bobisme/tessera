@@ -143,6 +143,8 @@ enum BinaryOp {
     /// `÷` of two whole numbers. An operand is `small` if it is at most 2^53
     /// in size in every run.
     Quotient { small: [bool; 2] },
+    /// The bits that are set in both whole numbers.
+    BitAnd,
 }
 
 struct Prepared<'a> {
@@ -1743,6 +1745,15 @@ impl Plan {
                         }
                     };
                     Operation::Binary { rhs: *rhs, op }
+                }
+            }
+            // Both are words, or the slots do not have these types.
+            ScalarOp::Text(super::TextOp::IntAnd, [Some(rhs), _])
+                if [source, &self.slots[*rhs], kind].map(scalar_type) == [Some(Type::I64); 3] =>
+            {
+                Operation::Binary {
+                    rhs: *rhs,
+                    op: BinaryOp::BitAnd,
                 }
             }
             ScalarOp::Select { arms } => {

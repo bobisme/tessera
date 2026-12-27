@@ -174,6 +174,7 @@ impl Model<'_> {
             Op::WrapAdd(a, b) => math(Math::Add, a, b),
             Op::WrapSub(a, b) => math(Math::Sub, a, b),
             Op::WrapMul(a, b) => math(Math::Mul, a, b),
+            Op::BitAnd(a, b) => range(a).bit_and(range(b)),
             Op::Select(_, a, b) => range(a).join(range(b)),
             _ => instruction
                 .results

@@ -3,7 +3,7 @@
 use super::program::*;
 use std::fmt::Write;
 
-const IMPORTS: &str = "use std.collections as dict\nuse std.seq as seq\nuse std.text as text\n\n";
+const IMPORTS: &str = "use std.bits as bits\nuse std.collections as dict\nuse std.seq as seq\nuse std.text as text\n\n";
 
 /// The text of a program, and for each of its lines the function in it.
 pub fn print(program: &Program) -> (String, Vec<Option<String>>) {
@@ -185,6 +185,10 @@ pub fn expr(value: &Expr) -> String {
         Op::Mul => infix("×"),
         Op::Div => infix("÷"),
         Op::Quotient => call("quotient"),
+        Op::BitAnd => call("bits.bitAnd"),
+        Op::BitOr => call("bits.bitOr"),
+        Op::BitXor => call("bits.bitXor"),
+        Op::CountOnes => call("bits.countOnes"),
         Op::Equal => infix("="),
         Op::Unequal => infix("≠"),
         Op::Less => infix("<"),

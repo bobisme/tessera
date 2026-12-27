@@ -1310,7 +1310,7 @@ impl Maker {
                 let whole = self.scope[self.random.below(self.scope.len())].1.clone();
                 new(Op::Sum, vec![self.expr(&whole, less)])
             }
-            Ty::Int => match self.random.below(14) {
+            Ty::Int => match self.random.below(15) {
                 0..=2 => new(Op::Add, vec![self.expr(ty, less), self.expr(ty, less)]),
                 3 => new(Op::Sub, vec![self.expr(ty, less), self.expr(ty, less)]),
                 4 | 5 => new(Op::Mul, vec![self.expr(ty, less), self.expr(ty, less)]),
@@ -1331,6 +1331,19 @@ impl Maker {
                 11 | 12 => {
                     let of = self.items();
                     self.over(Op::Fold, ty, &of, Some(ty), ty, depth)
+                }
+                13 => {
+                    let ops = [Op::BitAnd, Op::BitAnd, Op::BitOr, Op::BitXor, Op::CountOnes];
+                    let op = self.random.pick(&ops).clone();
+                    let mut parts = vec![self.expr(ty, less)];
+                    if op == Op::CountOnes {
+                        // Of what is not negative, in most cases.
+                        let low = Expr::new(Ty::Int, Op::Int(i64::MAX), vec![]);
+                        parts = vec![Expr::new(Ty::Int, Op::BitAnd, vec![parts.remove(0), low])];
+                    } else {
+                        parts.push(self.expr(ty, less));
+                    }
+                    new(op, parts)
                 }
                 _ => new(Op::Length, vec![self.expr(&Ty::Text, less)]),
             },

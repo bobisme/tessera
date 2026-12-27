@@ -574,6 +574,7 @@ impl Flow<'_> {
             | Op::WrapAdd(..)
             | Op::WrapSub(..)
             | Op::WrapMul(..)
+            | Op::BitAnd(..)
             | Op::Compare(..)
             | Op::Select(..) => {}
         }

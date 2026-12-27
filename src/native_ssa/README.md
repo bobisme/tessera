@@ -224,8 +224,15 @@ guard builder is a proposal, not an admission proof.
 
 For signed addition, subtraction and multiplication, a successful proof
 replaces the operation with modular `wrap.add`, `wrap.sub` or `wrap.mul` and a
-false failure flag. It keeps existing edges, sites, and effect order. The
-ordered prefix rule recognizes a zero-based, unit-step loop with one update
+false failure flag. It keeps existing edges, sites, and effect order.
+
+`bit.and` gives the bits that are set in both words, and cannot fail. If one
+operand cannot be negative, the result lies between 0 and the largest value of
+that operand; otherwise it can be any word. Run `cargo kani` in
+[`verification/bit-range`](../../verification/bit-range) for the proof, which
+reads `bounds/interval.rs` itself.
+
+The ordered prefix rule recognizes a zero-based, unit-step loop with one update
 and verifies that the seed plus **every prefix** fits in `i64`. An extent bound
 alone does not bound loaded values. `[MAX, 1, -1]` must still fail at lane 1
 despite its representable final sum. Division, floating-point and memory

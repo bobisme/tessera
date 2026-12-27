@@ -12,7 +12,7 @@ pub(super) fn supports_text(op: TextOp) -> bool {
         | Slice | Stack | Filter | EqualEach | Sort | SortBy | Reverse | Distinct | IsOk
         | GetOr | ErrorOffset | Json(_) | Schema(_) | Lower | Trim | ScalarOffsets | SliceBytes
         | SplitLiteral | JoinLiteral | Reduce(_) | RealFromDecimal | ConcatSeq
-        | BadSegmentOffset | Sha256Hex => true,
+        | BadSegmentOffset | Sha256Hex | IntAnd => true,
         Random(op) => op != RandomOp::SeedKey,
         Table(op) => op != TableOp::SerializeSorted,
         ByteStorage(_) => true,
@@ -294,6 +294,10 @@ pub(super) fn emit_text(
         ),
         FromRunes => format!(
             "{{ let Scalar::Seq(runes) = &v{src} else {{ unreachable!() }}; value_ops::from_runes(runes) }}"
+        ),
+        IntAnd => format!(
+            "{{ let (Scalar::Int(b), Scalar::Int(a)) = (&v{src}, &v{}) else {{ unreachable!() }}; Scalar::Int(a & b) }}",
+            arg()
         ),
         RuneIds => format!(
             "{{ let (Scalar::String(text), Scalar::String(alphabet)) = (&v{src}, &v{}) else {{ unreachable!() }}; value_ops::rune_ids(text, alphabet) }}",

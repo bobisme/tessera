@@ -134,6 +134,19 @@ impl Interval {
         }
     }
 
+    /// The bits that are set in both. A number that is not negative has no bit set
+    /// that the result cannot have, so the result is at most that number and not
+    /// negative either. `verification/bit-range` proves it for all words.
+    pub(super) fn bit_and(self, other: Self) -> Self {
+        let high = match (self.low >= 0, other.low >= 0) {
+            (true, true) => self.high.min(other.high),
+            (true, false) => self.high,
+            (false, true) => other.high,
+            (false, false) => return Self::FULL,
+        };
+        Self { low: 0, high }
+    }
+
     pub(super) fn prefixes(self, term: Self, iterations: i64) -> Option<Self> {
         debug_assert!(iterations >= 0);
         let n = i128::from(iterations);

@@ -292,6 +292,8 @@ pub(crate) enum Op {
     WrapAdd(ValueId, ValueId),
     WrapSub(ValueId, ValueId),
     WrapMul(ValueId, ValueId),
+    /// The bits that are set in both words. It cannot fail.
+    BitAnd(ValueId, ValueId),
     Compare(Compare, ValueId, ValueId),
     Select(ValueId, ValueId, ValueId),
     Len(ValueId),

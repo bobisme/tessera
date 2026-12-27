@@ -517,11 +517,15 @@ impl FunctionEmitter<'_, '_> {
                 )
                 .unwrap();
             }
-            Op::WrapAdd(lhs, rhs) | Op::WrapSub(lhs, rhs) | Op::WrapMul(lhs, rhs) => {
+            Op::WrapAdd(lhs, rhs)
+            | Op::WrapSub(lhs, rhs)
+            | Op::WrapMul(lhs, rhs)
+            | Op::BitAnd(lhs, rhs) => {
                 let mnemonic = match instruction.op {
                     Op::WrapAdd(..) => "add",
                     Op::WrapSub(..) => "sub",
                     Op::WrapMul(..) => "mul",
+                    Op::BitAnd(..) => "and",
                     _ => unreachable!(),
                 };
                 writeln!(

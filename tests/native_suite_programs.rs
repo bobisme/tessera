@@ -732,12 +732,12 @@ const ENTRIES: &[(&str, &[Input])] = &[
     ),
 ];
 
-/// The operations on bits are bn-2xq48.
+/// Loops with a decreasing number are bn-1wed8.
 const REFUSED: &[Refusal] = &[(
-    "bit-and",
-    "use std.bits (bitAnd)\nf(n) : Int → Int ← bitAnd(n, 5)\n",
+    "decreasing",
+    "f(n: Int) → Int ← loopDecreasing(k ↦ if k = 0 then Stop(7) else Continue(k - 1), n)\n",
     ("", "6"),
-    ("intAnd", OUTSIDE),
+    ("loopDecreasing", OUTSIDE),
 )];
 const OUTSIDE: &str = "native builds do not support the operation '";
 

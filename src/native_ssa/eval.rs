@@ -388,6 +388,9 @@ fn evaluate(
         Op::WrapMul(lhs, rhs) => {
             Results::One(Constant::I64(integer(get(*lhs)).wrapping_mul(integer(get(*rhs)))).into())
         }
+        Op::BitAnd(lhs, rhs) => {
+            Results::One(Constant::I64(integer(get(*lhs)) & integer(get(*rhs))).into())
+        }
         Op::Compare(cmp, lhs, rhs) => {
             Results::One(Constant::Bool(compare(*cmp, get(*lhs), get(*rhs))).into())
         }

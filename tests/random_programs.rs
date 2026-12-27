@@ -46,11 +46,12 @@ fn trials(backend: &'static str, seeds: std::ops::Range<u64>) -> Report {
     total
 }
 
-/// Enough programs have to run, or the comparison says nothing. The marks are a
-/// little below what the generator reached when it was made.
+/// Enough programs have to run, or the comparison says nothing. Over 180 seeds
+/// `check` accepts 87 in 100 functions, but three seeds have only 30 of them, and one
+/// in five such samples has 80 or less. So the first mark is well below that.
 fn meets_the_marks(total: &Report) {
     let [accepted, built, values] = total.shares();
-    let good = accepted > 80.0 && built > 90.0 && (55.0..90.0).contains(&values);
+    let good = accepted > 70.0 && built > 90.0 && (55.0..90.0).contains(&values);
     assert!(good, "{}", total.show());
 }
 

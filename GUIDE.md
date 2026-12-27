@@ -1564,7 +1564,6 @@ name in the last column, and leaves no file.
 |---|---|---|
 | Loops with a decreasing number; `loopFuel` works | `main(n: Int) → Int ← loopDecreasing(k ↦ if k = 0 then Stop(7) else Continue(k - 1), n)` | `loopDecreasing` |
 | `parMap` and `parSum`; `map` and `sum` work | `main(xs: Seq Int) → Seq Int ← parMap(x ↦ x + 1, xs)` | `parMap` |
-| `bitAnd`, `bitOr`, `bitXor` and `countOnes`; `bitNot` and the shifts work | `use std.bits (bitOr); main(n: Int) → Int ← bitOr(n, 4)` | `intAnd` |
 | Streams that the program makes with `streamFrom` | `main(n: Int) → Result (Seq Int) Int ← takeUpTo(2, streamFrom([n, 2, 3]))` | `streamFrom` |
 | with `unfoldStream` | `main(n: Int) → Result (Seq Int) Int ← takeUpTo(2, unfoldStream(s ↦ Ok(Some((s, s + 1))), n))` | `stream callback argument` |
 | or changes with `mapStream`; `fs.streamFile` works | `use std.fs as fs; main(p: String) → Result (Seq Int) IOError ← takeUpTo(2, mapStream(b ↦ Ok(length(b)), fs.streamFile(80, p)))` | `mapStream` |

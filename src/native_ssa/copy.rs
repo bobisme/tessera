@@ -51,7 +51,8 @@ pub(crate) fn operands(op: &mut Op, mut value: impl FnMut(&mut ValueId)) {
         | Op::Load(a, b)
         | Op::WrapAdd(a, b)
         | Op::WrapSub(a, b)
-        | Op::WrapMul(a, b) => {
+        | Op::WrapMul(a, b)
+        | Op::BitAnd(a, b) => {
             value(a);
             value(b);
         }

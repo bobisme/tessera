@@ -731,6 +731,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
             Op::WrapAdd(lhs, rhs) => self.builder.ins().iadd(scalar(lhs), scalar(rhs)),
             Op::WrapSub(lhs, rhs) => self.builder.ins().isub(scalar(lhs), scalar(rhs)),
             Op::WrapMul(lhs, rhs) => self.builder.ins().imul(scalar(lhs), scalar(rhs)),
+            Op::BitAnd(lhs, rhs) => self.builder.ins().band(scalar(lhs), scalar(rhs)),
             Op::Compare(cmp, lhs, rhs) => compare(&mut self.builder, cmp, scalar(lhs), scalar(rhs)),
             Op::Select(cond, yes, no) => {
                 let (cond, yes, no) = (scalar(cond), get(yes.1), get(no.1));

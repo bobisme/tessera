@@ -216,6 +216,7 @@ fn op(f: &mut fmt::Formatter<'_>, op: &Op) -> fmt::Result {
         Op::WrapAdd(lhs, rhs) => write!(f, "wrap.add {lhs}, {rhs}"),
         Op::WrapSub(lhs, rhs) => write!(f, "wrap.sub {lhs}, {rhs}"),
         Op::WrapMul(lhs, rhs) => write!(f, "wrap.mul {lhs}, {rhs}"),
+        Op::BitAnd(lhs, rhs) => write!(f, "bit.and {lhs}, {rhs}"),
         Op::Compare(cmp, lhs, rhs) => write!(f, "cmp.{} {lhs}, {rhs}", cmp.name()),
         Op::Select(cond, yes, no) => write!(f, "select {cond}, {yes}, {no}"),
         Op::Len(buffer) => write!(f, "len {buffer}"),

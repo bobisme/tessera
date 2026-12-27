@@ -91,6 +91,19 @@ const PAIRS: &[Operation] = &[
         "time.unixNanoseconds(time.fromUnixNanoseconds(a)) + b",
     ),
     Operation(&["max", "min"], "math.max(a, b) - math.min(a, b)"),
+    Operation(&["intAnd", "std.bits.bitAnd"], "bits.bitAnd(a, b)"),
+    Operation(&["std.bits.bitOr"], "bits.bitOr(a, b)"),
+    Operation(&["std.bits.bitXor"], "bits.bitXor(a, b)"),
+    Operation(&["std.bits.bitNot"], "bits.bitNot(a)"),
+    Operation(
+        &["std.bits.shiftLeft"],
+        "bits.shiftLeft(b, if a > 64 then 64 else a)",
+    ),
+    Operation(
+        &["std.bits.shiftRight"],
+        "bits.shiftRight(b, if a > 64 then 64 else a)",
+    ),
+    Operation(&["std.bits.countOnes"], "bits.countOnes(a)"),
 ];
 
 const FROM_LISTS: &[Operation] = &[
@@ -255,7 +268,8 @@ const SQUARES: [&str; 5] = [
     "9223372036854775808 0 0 0",
 ];
 
-const USES: &str = "use std.date as date
+const USES: &str = "use std.bits as bits
+use std.date as date
 use std.math as math
 use std.segmented as segmented
 use std.seq as seq
@@ -465,14 +479,6 @@ const REFUSED: &[(&str, &str)] = &[
     // No source text gives it; quantiles in the library use other operations.
     ("selectRank", "bn-1rkna"),
     ("parSum", "bn-1rkna"),
-    ("intAnd", "bn-2xq48"),
-    ("std.bits.bitAnd", "bn-2xq48"),
-    ("std.bits.bitOr", "bn-2xq48"),
-    ("std.bits.bitXor", "bn-2xq48"),
-    ("std.bits.bitNot", "bn-2xq48"),
-    ("std.bits.shiftLeft", "bn-2xq48"),
-    ("std.bits.shiftRight", "bn-2xq48"),
-    ("std.bits.countOnes", "bn-2xq48"),
 ];
 
 /// Public functions of the library whose stated result has an Int.

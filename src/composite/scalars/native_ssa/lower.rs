@@ -726,6 +726,14 @@ impl<'a> Lowering<'a> {
             ),
             Operation::Binary {
                 rhs,
+                op: BinaryOp::BitAnd,
+            } => emit(
+                builder,
+                *block,
+                Op::BitAnd(self.value(source), self.value(rhs)),
+            ),
+            Operation::Binary {
+                rhs,
                 op:
                     BinaryOp::Math {
                         op,

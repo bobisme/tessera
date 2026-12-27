@@ -494,3 +494,47 @@ fn extent_without_element_bounds_does_not_certify_real_array_sum() {
         original.outcome
     );
 }
+
+/// The proof for all words is in `verification/bit-range`.
+#[test]
+fn the_range_of_common_bits_holds_every_result() {
+    for (low, high, c, d) in (-9..9)
+        .flat_map(|a| (a..9).map(move |b| (a, b)))
+        .flat_map(|(a, b)| (-9..9).flat_map(move |c| (c..9).map(move |d| (a, b, c, d))))
+    {
+        let (x, y) = (Interval { low, high }, Interval { low: c, high: d });
+        let range = x.bit_and(y);
+        for (a, b) in (low..=high).flat_map(|a| (c..=d).map(move |b| (a, b))) {
+            assert!(
+                range.low <= a & b && a & b <= range.high,
+                "{a} & {b}: {range}"
+            );
+        }
+        let bound = low >= 0 || c >= 0;
+        assert_eq!(range.low == 0, bound, "{x} & {y}: {range}");
+    }
+}
+
+/// A mask bounds what follows it, so a sum of two masked numbers is not checked.
+#[test]
+fn arithmetic_on_masked_numbers_needs_no_check() {
+    for (mask, retained) in [("255", 0), ("0 - 256", 1)] {
+        let source = format!(
+            "use std.bits (bitAnd)\nf(x, y) : Int × Int → Int ← bitAnd(x, {mask}) + bitAnd(y, 4611686018427387904)\n"
+        );
+        linked(&source)
+            .with_native_ssa(|module, id| {
+                let candidate = eliminate_entry(module, id, Limits::default());
+                assert_eq!(candidate.report.retained, retained, "{}", module.dump(None));
+                let optimized = candidate.verified().unwrap();
+                assert!(optimized.dump(None).contains("bit.and"));
+                for (x, y) in SCALAR_CASES {
+                    let args = [int(x), int(y)];
+                    let run =
+                        |module| eval::execute(module, id, &args, &mut [], EvalLimits::default());
+                    assert_eq!(run(optimized).outcome, run(module).outcome, "{args:?}");
+                }
+            })
+            .unwrap();
+    }
+}
