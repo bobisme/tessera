@@ -1542,7 +1542,9 @@ backend = "llvm"
 ```
 
 The names are those of `--backend`: `rust`, `cranelift` and `llvm`. An option
-wins over the setting. `--profile durable`, `simulation` and `replay`, and
+wins over the setting. `large-int = false` in the same table does what
+`--no-large-int` does: the program [stops at 64 bits](TYPES.md) and is about 1.7 MB
+smaller. `--profile durable`, `simulation` and `replay`, and
 `--train` always use Rust. The setting of a dependency is ignored.
 
 The register binary accepts admitted deliveries and checks the merge

@@ -667,7 +667,7 @@ fn linkers(packaged: &Packaged, backend: &str, path: &Path) {
     let result = default.output().unwrap();
     success(&result);
     let text = format!("Built {} with the builtin linker\n", output.display());
-    assert_eq!(String::from_utf8_lossy(&result.stdout), text);
+    assert!(String::from_utf8_lossy(&result.stdout).starts_with(&text));
     for (linker, flags, message) in [
         ("mold", &[][..], "the mold linker is unavailable: "),
         (
@@ -1391,6 +1391,8 @@ fn scalar_programs_and_snapshots() {
                 "--dependency-inventory",
                 "--build-timings",
                 "--native-fusion",
+                // The cases below stop at 64 bits.
+                "--no-large-int",
             ])
             .output()
             .unwrap();

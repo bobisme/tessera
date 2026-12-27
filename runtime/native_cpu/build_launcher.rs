@@ -92,6 +92,8 @@ pub(crate) struct Launcher {
     pub(crate) roots: &'static [&'static [&'static str]],
     /// Functions of the program that it calls.
     pub(crate) openings: &'static [&'static str],
+    /// Constants of the program that it reads, beside those that every launcher does.
+    pub(crate) constants: &'static [&'static str],
 }
 
 /// A new variant needs only an entry here.
@@ -104,6 +106,7 @@ pub(crate) const LAUNCHERS: &[Launcher] = &[
         feature: None,
         roots: &[PLAIN_ROOTS],
         openings: &["tessera_launcher_entry_v1"],
+        constants: &[],
     },
     Launcher {
         component: "native-provider-v1",
@@ -113,6 +116,7 @@ pub(crate) const LAUNCHERS: &[Launcher] = &[
         feature: Some("ordered-provider"),
         roots: &[PROVIDER_ROOTS],
         openings: &["tessera_launcher_entry_v1", "tessera_task_entry_v1"],
+        constants: &[],
     },
     Launcher {
         component: "native-network-v1",
@@ -122,6 +126,19 @@ pub(crate) const LAUNCHERS: &[Launcher] = &[
         feature: Some("ordered-network"),
         roots: &[PROVIDER_ROOTS, NETWORK_ROOTS],
         openings: &["tessera_launcher_entry_v1", "tessera_task_entry_v1"],
+        constants: &[],
+    },
+    // The plain launcher and the evaluator of `tessera run`. It is no part of the
+    // others, so that they are the same whether this one exists or not.
+    Launcher {
+        component: "native-second-run-v1",
+        object: "second-run-launcher-v1.o",
+        image: "second-run-launcher-v1.image",
+        directory: "second-run",
+        feature: Some("second-run"),
+        roots: &[PLAIN_ROOTS],
+        openings: &["tessera_launcher_entry_v1"],
+        constants: &["tessera_second_run_v1"],
     },
     // Everything, so that one image is enough for programs with regular
     // expressions, whatever else they use.
@@ -133,8 +150,22 @@ pub(crate) const LAUNCHERS: &[Launcher] = &[
         feature: Some("regex"),
         roots: &[PLAIN_ROOTS, PROVIDER_ROOTS, NETWORK_ROOTS, REGEX_ROOTS],
         openings: &["tessera_launcher_entry_v1", "tessera_task_entry_v1"],
+        constants: &[],
     },
 ];
+
+/// With the value 1, debug builds and the packages of tests have the evaluator too.
+pub(crate) const SECOND_RUN: &str = "TESSERA_SECOND_RUN";
+
+/// The launchers to build. The evaluator is made of all of `src`, so its launcher would
+/// be made again after each change there, which takes minutes. A `quick` build leaves it
+/// out, and `tessera` then says so where a program needs it.
+pub(crate) fn launchers(quick: bool) -> impl Iterator<Item = &'static Launcher> + Clone {
+    let all = !quick || env::var_os(SECOND_RUN).is_some_and(|value| value == "1");
+    LAUNCHERS
+        .iter()
+        .filter(move |it| all || it.feature != Some("second-run"))
+}
 
 pub(crate) fn cargo() -> std::ffi::OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())

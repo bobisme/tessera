@@ -105,10 +105,15 @@ fn contained_launchers_build_what_a_package_builds() {
             app == fs::read(root.join("app")).unwrap(),
             "{source:?}: the programs differ"
         );
-        assert_eq!(
-            String::from_utf8(contained.stdout).unwrap(),
-            String::from_utf8(from_package.stdout).unwrap()
-        );
+        let [contained, from_package] = [contained, from_package].map(|output| {
+            let mut inventory: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            // Each says in its own words that it has no evaluator.
+            if let Some(large_ints) = inventory["large_ints"].as_object_mut() {
+                large_ints.remove("reason");
+            }
+            inventory
+        });
+        assert_eq!(contained, from_package);
         fs::remove_file(root.join("app")).unwrap();
     }
 }

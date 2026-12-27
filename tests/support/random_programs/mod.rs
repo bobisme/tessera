@@ -16,7 +16,7 @@ use generate::{Random, input};
 
 /// Make the program of this seed and compare it on this many inputs.
 pub fn trial(tools: &Tools, seed: u64, functions: usize, inputs: usize) -> Report {
-    let program = generate::program(seed, functions);
+    let program = generate::program(seed, functions, tools.lists);
     let mut random = Random::new(!seed);
     let inputs: Vec<_> = (0..inputs)
         .map(|which| input(&mut random, &program.pool, which))

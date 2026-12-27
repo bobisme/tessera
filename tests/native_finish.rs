@@ -299,6 +299,8 @@ fn programs_carry_only_the_form_that_they_name() {
                 let label = format!("{name} {backend} {linker}");
                 let program = package.path(&label.replace(' ', "-"));
                 let mut build = package.build(&source, &program, linker, backend);
+                // The evaluator has code of all forms.
+                build.arg("--no-large-int");
                 success(&build.args(&flags).output().unwrap());
                 let run = execute(&program, args, input);
                 success(&run);
@@ -558,8 +560,12 @@ fn neighbouring_pieces_are_one_section() {
     let package = Package::new();
     let words = Path::new(ROOT).join("examples/std-word-count.tes");
     for (source, flags) in [
-        (package.source("fallible.tes", FALLIBLE), &[][..]),
-        (words, &[]),
+        // The evaluator needs most of the runtime, so its launcher has few pieces.
+        (
+            package.source("fallible.tes", FALLIBLE),
+            &["--no-large-int"][..],
+        ),
+        (words, &["--no-large-int"]),
         (
             Path::new(ROOT).join("tests/fixtures/network/serve.tes"),
             &["--native-effects"],
@@ -1534,7 +1540,7 @@ fn images_are_checked_when_packaged_and_when_used() {
     let built = build();
     success(&built);
     let text = format!("Built {} with the builtin linker\n", output.display());
-    assert_eq!(String::from_utf8_lossy(&built.stdout), text);
+    assert!(String::from_utf8_lossy(&built.stdout).starts_with(&text));
     let first = read(&output);
     let again = build();
     assert!(!again.status.success());

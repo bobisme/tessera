@@ -20,8 +20,20 @@ fn check_images() {
     }
 }
 
+/// Whether native programs of this `tessera` can start over with large Ints, for its
+/// tests. `launchers` in `runtime/native_cpu/build_launcher.rs` decides in the same way.
+fn second_run() {
+    println!("cargo::rustc-check-cfg=cfg(tessera_second_run)");
+    println!("cargo:rerun-if-env-changed=TESSERA_SECOND_RUN");
+    let asked = env::var_os("TESSERA_SECOND_RUN").is_some_and(|value| value == "1");
+    if asked || env::var("PROFILE").is_ok_and(|profile| profile != "debug") {
+        println!("cargo:rustc-cfg=tessera_second_run");
+    }
+}
+
 fn main() {
     check_images();
+    second_run();
     let mut hash = blake3::Hasher::new();
     for path in [
         "build.rs",

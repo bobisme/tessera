@@ -91,7 +91,7 @@ Support varies by program and target. See the [capability matrix](notes/language
 
 ### Numbers, types and shapes
 
-- Exact integers of any size in `tessera run`, and 64-bit integers in executables, which stop with an error instead of wrapping.
+- Exact integers of any size in `tessera run`, and in executables without effects. Other executables stop at 64 bits with an error instead of wrapping.
 - Inclusive integer ranges such as `Int[-12..12]`, and the sized types `I64` and `U8`.
 - Finite double-precision `F64` and single-precision `F32` array programs.
 - Decimal and scientific notation in real array expressions.

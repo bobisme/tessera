@@ -140,7 +140,8 @@ fn wrong(source: &Path, write: bool) -> Vec<String> {
             // A case with `"beyond_64_bits": true` has an Int with which `run` goes
             // on and a build stops, until builds have large Ints (bn-ox7c5). What
             // builds do then is in `builds`.
-            let limited = case["beyond_64_bits"] == true;
+            // A `tessera` with large Ints for native programs has no such case.
+            let limited = case["beyond_64_bits"] == true && !cfg!(tessera_second_run);
             let mut stops = vec![];
             for (backend, binary) in &binaries {
                 let native = outcome(&[binary.to_str().unwrap()], case, json);
@@ -172,6 +173,12 @@ fn wrong(source: &Path, write: bool) -> Vec<String> {
             both.insert("builds".into(), builds.into());
         }
         let case = case.as_object_mut().unwrap();
+        if cfg!(tessera_second_run)
+            && let Some(builds) = case.get("builds")
+        {
+            // Only a `tessera` without large Ints can say whether this is right.
+            both.insert("builds".into(), builds.clone());
+        }
         let mut frozen = Map::new();
         for key in ["status", "stdout", "stderr", "report", "after", "builds"] {
             frozen.extend(case.remove(key).map(|value| (key.to_owned(), value)));

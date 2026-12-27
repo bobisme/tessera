@@ -287,6 +287,21 @@ fn compare(name: &str, source: &str, inputs: &[String]) -> usize {
     program.at_limit = true;
     let inputs: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
     let (runs, limited) = packaged.compare_counted(&program, &inputs);
+    if cfg!(tessera_second_run) {
+        // The same program with the evaluator never stops there. One with std.time
+        // has no second run yet.
+        program.second_run = true;
+        program.stock = false;
+        let (built, binary) = packaged.build(&program, "cranelift");
+        std::fs::remove_file(binary).unwrap();
+        let said = String::from_utf8(built.stdout).unwrap();
+        let time = said.contains("a program with effects, tasks or std.time");
+        assert_eq!(time, source.contains("use std.time"), "{name}: {said}");
+        if !time {
+            let (_, limited) = packaged.compare_counted(&program, &inputs);
+            assert_eq!(limited, 0, "{name}");
+        }
+    }
     let stopped = |run: &&std::process::Output| {
         !run.status.success() && diagnostic(run).to_string().contains("overflow")
     };

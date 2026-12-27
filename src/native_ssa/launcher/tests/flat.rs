@@ -472,7 +472,7 @@ fn malformed_kernel_results_publish_nothing_and_release_once() {
     let linked = Project::load(entry).unwrap().link().unwrap();
     let (metadata, id) = linked
         .with_native_ssa_launcher(|module, entry, launcher| {
-            (launcher.object(module).unwrap(), entry.0)
+            (launcher.object(module, None).unwrap(), entry.0)
         })
         .unwrap();
     fs::write(root.join("metadata.o"), metadata).unwrap();
@@ -614,7 +614,7 @@ fn a_failure_can_bring_its_text() {
                 assert!(site.complete(lanes).is_none(), "{lanes:?}");
             }
             launcher.bytes = changed;
-            (launcher.object(module).unwrap(), entry.0)
+            (launcher.object(module, None).unwrap(), entry.0)
         })
         .unwrap();
     fs::write(root.join("metadata.o"), object).unwrap();
@@ -679,7 +679,11 @@ fn malformed_matrices_and_records_publish_nothing() {
             let site = (0..)
                 .map_while(|at| decoded.site(at))
                 .position(|site| site.message.contains('\u{1}'));
-            (launcher.object(module).unwrap(), site.unwrap(), entry.0)
+            (
+                launcher.object(module, None).unwrap(),
+                site.unwrap(),
+                entry.0,
+            )
         })
         .unwrap();
     fs::write(root.join("metadata.o"), metadata).unwrap();
@@ -768,7 +772,7 @@ fn malformed_rows_publish_nothing_and_release_what_they_describe() {
     let linked = Project::load(entry).unwrap().link().unwrap();
     let (metadata, id) = linked
         .with_native_ssa_launcher(|module, entry, launcher| {
-            (launcher.object(module).unwrap(), entry.0)
+            (launcher.object(module, None).unwrap(), entry.0)
         })
         .unwrap();
     fs::write(root.join("metadata.o"), metadata).unwrap();

@@ -109,7 +109,7 @@ fn malformed_variants_publish_nothing_and_release_once() {
         .replace("  Some(Err(s)) → Err(s)\n", "")
         .replace("  None → Ok((Hollow(), []))", "  None → Err(\"none\")");
     let (metadata, id) = launcher(root, &source, |module, entry, launcher| {
-        (launcher.object(module).unwrap(), entry.0)
+        (launcher.object(module, None).unwrap(), entry.0)
     });
     fs::write(root.join("metadata.o"), metadata).unwrap();
     // Lanes: Result tag, T tag, Text(ptr, n), Both(ptr, n, Int), Seq Int, Err.

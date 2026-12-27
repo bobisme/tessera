@@ -171,7 +171,7 @@ fn a_setting_that_tessera_does_not_know_makes_the_manifest_invalid() {
             "[build]\nbackend = \"fast\"\n",
             "unknown variant `fast`, expected one of `rust`, `cranelift`, `llvm`",
         ),
-        ("[build]\n", "missing field `backend`"),
+        ("[build]\nlarge-int = 1\n", "invalid type: integer `1`"),
         (
             "[build]\nbackend = \"rust\"\nlinker = \"mold\"\n",
             "unknown field `linker`",

@@ -253,6 +253,7 @@ fn generated_array_cases_match_in_packaged_builds() {
             flags: &[],
             grants: &[],
             at_limit: false,
+            second_run: false,
         };
         let outcomes = packaged.compare(&built, &inputs);
         assert_eq!(outcomes.len(), cases.len());
@@ -298,6 +299,7 @@ fn native_builds_print_error_and_refuse_the_other_profiles() {
         flags: &[],
         grants: &[],
         at_limit: false,
+        second_run: false,
     };
     // Standard error holds what the program prints, and then a diagnostic.
     let runs = |executable: &Path, arguments: &[&str]| {
@@ -775,6 +777,7 @@ fn nested_collections_and_row_pipelines_match_in_packaged_builds() {
             flags: &[],
             grants: &[],
             at_limit: false,
+            second_run: false,
         };
         let outcomes = packaged.compare(&program, cases);
         assert!(outcomes.iter().any(|run| run.status.success()), "{name}");

@@ -10,7 +10,7 @@ mod package;
 pub(crate) use build_package::backtraces;
 pub(crate) use build_package::image_build;
 use build_package::{
-    CORE_FILE, CORE_FLAGS, STRIP_FLAGS, executable, launcher_build, launcher_build::LAUNCHERS,
+    CORE_FILE, CORE_FLAGS, STRIP_FLAGS, executable, launcher_build, launcher_build::launchers,
     output,
 };
 use package::{Identity, Requirement, Spec};
@@ -22,7 +22,8 @@ use std::{
     process::ExitCode,
 };
 use tessera::native_build::{
-    LAUNCHER_COMPONENT, LLVM_HELPER, LLVM_HELPER_FEATURE, RUNTIME_FEATURES,
+    LAUNCHER_COMPONENT, LLVM_HELPER, LLVM_HELPER_FEATURE, RUNTIME_FEATURES, SECOND_RUN_COMPONENT,
+    SECOND_RUN_FEATURE,
 };
 
 /// The component of a launcher that a test package has in the place of the
@@ -64,6 +65,7 @@ fn build_in(
     compiler: &str,
     shared: Option<&Path>,
 ) -> Result<String, String> {
+    let quick = shared.is_some();
     let target = env!("TESSERA_REPLAY_TARGET");
     if target != "x86_64-unknown-linux-gnu" {
         return Err(format!("unsupported distribution target {target}"));
@@ -106,6 +108,9 @@ fn build_in(
         source.with_file_name("warnings_v1.rs"),
         source.with_file_name("unicode_v1.rs"),
         source.with_file_name("launcher_wire.rs"),
+        source.with_file_name("launcher_second_run.rs"),
+        runtime_dir.join("../evaluator/Cargo.toml"),
+        runtime_dir.join("../evaluator/Cargo.lock"),
         source.with_file_name("launcher_flat_wire.rs"),
         source.with_file_name("launcher_flat.rs"),
         source.with_file_name("task_stacks_v1.rs"),
@@ -195,11 +200,7 @@ fn build_in(
         .chain(launcher_build::CARGO_ARGS)
         .chain(launcher_build::FLAGS)
         .chain(launcher_build::ROOTS)
-        .chain(
-            LAUNCHERS
-                .iter()
-                .flat_map(|it| it.roots.iter().copied().flatten()),
-        )
+        .chain(launchers(quick).flat_map(|it| it.roots.iter().copied().flatten()))
         .chain(STRIP_FLAGS)
         .chain(image_build::FLAGS)
     {
@@ -218,9 +219,13 @@ fn build_in(
         }
         digest.update(fs::read(helper).map_err(|e| format!("read {}: {e}", helper.display()))?);
     }
+    let evaluator = launchers(quick).any(|it| it.component == SECOND_RUN_COMPONENT);
     let mut identity = Identity {
         target: target.into(),
-        features: RUNTIME_FEATURES.iter().map(|&name| name.into()).collect(),
+        features: (RUNTIME_FEATURES.iter())
+            .chain(evaluator.then_some(&SECOND_RUN_FEATURE))
+            .map(|&name| name.into())
+            .collect(),
         abi: tessera::native_build::ABI.into(),
         toolchain: format!(
             "tessera-build:{};runtime-sha256:{:x}",
@@ -229,7 +234,7 @@ fn build_in(
         ),
     };
     let mut files = vec![CORE_FILE, "runtime-manifest.json", NOTICES_FILE];
-    files.extend(LAUNCHERS.iter().flat_map(|it| [it.object, it.image]));
+    files.extend(launchers(quick).flat_map(|it| [it.object, it.image]));
     if helper.is_some() {
         identity.features.insert(LLVM_HELPER_FEATURE.into());
         files.extend([LLVM_HELPER, LLVM_NOTICES_FILE]);
@@ -250,6 +255,7 @@ fn build_in(
     let mut launcher_target =
         shared.map_or_else(|| stage.join("launcher-target"), Path::to_path_buf);
     let mut tested = build_package::Tested {
+        quick,
         swapped: shared.and_then(|_| env::var(TEST_LAUNCHER).ok()),
         filled: shared.is_some() && env::var_os(TEST_FILLED).is_some(),
         ..Default::default()
@@ -271,7 +277,7 @@ fn build_in(
     fs::copy(&notices, stage.join(NOTICES_FILE))
         .map_err(|e| format!("stage {}: {e}", notices.display()))?;
     let mut tools = BTreeMap::new();
-    for launcher in LAUNCHERS {
+    for launcher in launchers(quick) {
         let file = launcher.image;
         let data = fs::read(stage.join(file)).map_err(|e| format!("read {file}: {e}"))?;
         tessera::native_link::check_image(&data).map_err(|e| format!("{file}: {e}"))?;
@@ -292,8 +298,8 @@ fn build_in(
         tools.insert(LLVM_HELPER.into(), LLVM_HELPER.into());
     }
     let system = BTreeSet::from(["x86_64-linux-gnu-sysv".to_string()]);
-    let launchers = LAUNCHERS.iter().map(|it| (it.component, it.object));
-    let components: Vec<_> = launchers.chain([("cpu-core-v1", CORE_FILE)]).collect();
+    let objects = launchers(quick).map(|it| (it.component, it.object));
+    let components: Vec<_> = objects.chain([("cpu-core-v1", CORE_FILE)]).collect();
     package::create(
         stage,
         Spec {

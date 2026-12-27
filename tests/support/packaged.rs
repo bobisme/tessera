@@ -88,6 +88,8 @@ pub struct Program<'a> {
     /// stop a build. In others at most half do, so that a build which stops
     /// everywhere is found.
     pub at_limit: bool,
+    /// The build may contain the evaluator, to start over with large Ints.
+    pub second_run: bool,
 }
 
 impl Program<'_> {
@@ -112,7 +114,8 @@ impl Packaged {
 
     pub fn build(&self, program: &Program<'_>, backend: &str) -> (Output, PathBuf) {
         let root = self.dir.path();
-        let binary = root.join(format!("{}-{backend}", program.name));
+        let again = if program.second_run { "-again" } else { "" };
+        let binary = root.join(format!("{}-{backend}{again}", program.name));
         let mut command = Command::new(TESSERA);
         command.arg("build").arg(&program.source).arg("--json");
         program.select(&mut command);
@@ -125,6 +128,10 @@ impl Packaged {
                 command.arg("--native-effects");
             }
             command.args(program.flags);
+            // These tests are about native code, also about where it stops.
+            if !program.second_run {
+                command.arg("--no-large-int");
+            }
             // The same variable as in native_cli.rs.
             if let Ok(linker) = std::env::var("TESSERA_TEST_LINKER") {
                 let linker = if linker == "absent" { "auto" } else { &linker };
@@ -295,6 +302,7 @@ impl Packaged {
             flags: &[],
             grants: &[],
             at_limit: false,
+            second_run: false,
         }
     }
 }

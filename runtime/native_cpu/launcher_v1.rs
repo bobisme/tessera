@@ -48,6 +48,9 @@ mod regex_v1;
 mod lifetimes;
 mod rows_v1;
 mod schema_v1;
+#[cfg(feature = "second-run")]
+#[path = "launcher_second_run.rs"]
+mod second_run;
 mod sequence_i64_v1;
 mod sorted_v1;
 mod timestamps_v1;
@@ -394,6 +397,15 @@ fn read_input(path: &str) -> Result<String, Failure<'static>> {
     .map_err(|error| Failure::diagnostic(format!("input {path}: {error}")))
 }
 
+/// The input of an entry. Only a program that may run again keeps it. In the other
+/// launchers this is no function, because even a small one would change their code.
+#[cfg(not(feature = "second-run"))]
+use read_input as entry_input;
+#[cfg(feature = "second-run")]
+fn entry_input(path: &str) -> Result<std::borrow::Cow<'static, str>, Failure<'static>> {
+    Ok(second_run::keep(read_input(path)?).into())
+}
+
 /// Whether a word is a whole number, however large.
 fn whole_number(word: &str) -> bool {
     let digits = word.strip_prefix(['+', '-']).unwrap_or(word);
@@ -529,12 +541,21 @@ fn run(options: Options<'_>) -> Outcome {
     let start = named(form).ok_or_else(|| {
         Failure::internal("the program does not name the launcher form that its metadata needs")
     })?;
+    // What the first run used cannot be counted, and a snapshot is of native code.
+    #[cfg(feature = "second-run")]
+    let again = (!options.limited() && options.snapshot.is_none())
+        .then(|| options.dims.unwrap_or("").to_owned());
     let mut call = Call {
         metadata,
         options,
         outcome: None,
     };
     start(&mut call);
+    #[cfg(feature = "second-run")]
+    if let Some(dims) = again {
+        let first = call.outcome.take();
+        call.outcome = first.map(|first| second_run::instead(first, &dims));
+    }
     let output = call
         .outcome
         .unwrap_or_else(|| Err(Failure::internal("a launcher form left no result").into()))?;
@@ -636,7 +657,7 @@ fn scalar_form(bytes: &'static [u8], options: Options<'_>) -> Outcome {
     {
         return Err(Rejection::Static { message, json });
     }
-    let raw = read_input(options.input.unwrap_or("-"))?;
+    let raw = entry_input(options.input.unwrap_or("-"))?;
     let precondition = |message: String| Failure {
         declaration: metadata.declaration,
         ..Failure::new(
