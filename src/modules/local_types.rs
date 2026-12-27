@@ -13,6 +13,7 @@ use crate::{
     composite::evaluator::{Evaluator, Refusal},
     source::{self, Kind, Token},
 };
+use crate::type_syntax::{self, Length, Shape};
 use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
@@ -694,20 +695,21 @@ pub(super) enum Verdict {
 }
 
 /// The type with `Seq T` for each `Vec T _`.
-fn with_sequences(ty: &str) -> String {
-    let tokens = source::scan(ty).tokens;
-    let word = |at: usize| &ty[tokens[at].span.clone()];
-    let mut text = String::new();
+fn with_sequences(text: &str) -> String {
+    let mut out = String::new();
     let mut from = 0;
-    for at in 2..tokens.len() {
-        if word(at - 2) == "Vec" && word(at) == "_" {
-            text += &ty[from..tokens[at - 2].span.start];
-            text += "Seq ";
-            text += word(at - 1);
-            from = tokens[at].span.end;
+    type_syntax::read(text).each(&mut |ty| {
+        if let Some(Length::Any) = ty.length_of_named_items()
+            && let Shape::Array(array) = &ty.shape
+        {
+            let start = ty.text.as_ptr() as usize - text.as_ptr() as usize;
+            out += &text[from..start];
+            out += "Seq ";
+            out += array.item.written;
+            from = start + ty.text.len();
         }
-    }
-    text + &ty[from..]
+    });
+    out + &text[from..]
 }
 
 /// Whether the inferred label of an array program has the type `expected`.
@@ -827,6 +829,9 @@ mod tests {
             ("Vec Int _", "Seq Int"),
             ("(Vec F64 _, Vec Int 3)", "(Seq F64, Vec Int 3)"),
             ("Matrix Int _ _", "Matrix Int _ _"),
+            ("Seq (Vec Int _)", "Seq (Seq Int)"),
+            ("⟨a: Vec Int _ ∥ b: Vec Int n⟩", "⟨a: Seq Int ∥ b: Vec Int n⟩"),
+            ("(Vec Int[0..9] _, Vec Int _)", "(Vec Int[0..9] _, Seq Int)"),
             ("Int", "Int"),
         ] {
             assert_eq!(with_sequences(ty), expected);

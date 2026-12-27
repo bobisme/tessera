@@ -7,6 +7,7 @@ use super::{
 };
 use crate::composite::evaluator::{Evaluator, Refusal};
 use crate::composite::scalars::{self, TypeNames, recursion::Function};
+use crate::type_syntax::{self, Shape, Type};
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -1356,10 +1357,9 @@ impl Project {
             self.definition(target)
                 .and_then(Definition::signature_parts)
                 .is_some_and(|(input, _)| {
-                    crate::source::scan(&input)
-                        .tokens
-                        .iter()
-                        .any(|token| &input[token.span.clone()] == "Seq")
+                    let list = |ty: &Type<'_>| matches!(ty.shape, Shape::Applied("Seq", _));
+                    (crate::products::split(&input, '×'))
+                        .any(|ty| type_syntax::read(ty).any(&list))
                 })
         })
     }

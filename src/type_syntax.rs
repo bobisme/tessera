@@ -10,6 +10,7 @@ use crate::{
     products::{self, Layout},
     source,
 };
+use std::fmt;
 
 #[cfg(test)]
 mod tests;
@@ -65,7 +66,19 @@ pub(crate) enum Length<'a> {
     Any,
     Fixed(usize),
     Named(&'a str),
+    /// `m*n`, which only signatures of array programs have.
+    Product(&'a str),
     Unknown(&'a str),
+}
+
+impl fmt::Display for Length<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Any => f.write_str("_"),
+            Self::Fixed(length) => write!(f, "{length}"),
+            Self::Named(text) | Self::Product(text) | Self::Unknown(text) => f.write_str(text),
+        }
+    }
 }
 
 impl Array<'_> {
@@ -92,6 +105,69 @@ impl<'a> Type<'a> {
             written: text,
             text,
             shape,
+        }
+    }
+
+    /// The same type without the brackets around it. A tuple, a record or a result
+    /// can have some, as in `f(x: Int) → (Vec Int _)`; a parameter cannot yet.
+    pub fn without_brackets(&self) -> Self {
+        Self::new(self.text, self.shape.clone())
+    }
+
+    /// The array that this is, unless brackets stand around it.
+    pub fn array(&self) -> Option<&Array<'a>> {
+        match &self.shape {
+            Shape::Array(array) if self.written == self.text => Some(array),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a `Vec`, right or wrong.
+    pub fn is_vector(&self) -> bool {
+        self.array().is_some_and(|array| array.head == "Vec")
+    }
+
+    /// Show this type and then each one inside of it, in the order of the source.
+    pub fn each<'t>(&'t self, see: &mut impl FnMut(&'t Self)) {
+        see(self);
+        match &self.shape {
+            Shape::Applied(_, types)
+            | Shape::Instance(_, types)
+            | Shape::Either(types)
+            | Shape::Tuple(types) => types.iter().for_each(|ty| ty.each(see)),
+            Shape::Function(types, result) => {
+                types.iter().for_each(|ty| ty.each(see));
+                result.each(see);
+            }
+            Shape::Record(fields) => fields.iter().for_each(|(_, ty)| ty.each(see)),
+            Shape::Array(array) => array.item.each(see),
+            Shape::Name
+            | Shape::Bounded(..)
+            | Shape::Parameter(_)
+            | Shape::Broken(_)
+            | Shape::Unknown => {}
+        }
+    }
+
+    /// Whether this type or one inside of it is so.
+    pub fn any(&self, is: &impl Fn(&Self) -> bool) -> bool {
+        let mut found = false;
+        self.each(&mut |ty| found = found || is(ty));
+        found
+    }
+
+    /// The length of a `Vec` whose items have a name, such as `Vec Int n`.
+    pub fn length_of_named_items(&self) -> Option<&Length<'a>> {
+        match &self.shape {
+            Shape::Array(Array {
+                head: "Vec",
+                item,
+                lengths: Some(lengths),
+            }) if item.shape == Shape::Name && item.written == item.text => match &lengths[..] {
+                [length] => Some(length),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -248,7 +324,7 @@ fn plain<'a>(text: &'a str, read: impl Fn(&'a str) -> Type<'a>) -> Shape<'a> {
             let (item, lengths) = pair();
             let lengths: Option<Vec<_>> = match head {
                 "Array" => between(lengths, '[', ']').map(|all| all.split(',').collect()),
-                _ => Some(lengths.split_whitespace().collect()),
+                _ => Some(lengths_in_words(lengths)),
             };
             Shape::Array(Array {
                 head,
@@ -260,12 +336,29 @@ fn plain<'a>(text: &'a str, read: impl Fn(&'a str) -> Type<'a>) -> Shape<'a> {
     }
 }
 
-fn length(text: &str) -> Length<'_> {
+/// `2 m*n k` has three lengths, also if spaces stand around the `*`.
+fn lengths_in_words(text: &str) -> Vec<&str> {
+    let mut lengths: Vec<&str> = Vec::new();
+    for word in text.split_whitespace() {
+        match lengths.last_mut() {
+            Some(last) if last.ends_with('*') || word.starts_with('*') => {
+                let start = last.as_ptr() as usize - text.as_ptr() as usize;
+                let end = word.as_ptr() as usize - text.as_ptr() as usize + word.len();
+                *last = &text[start..end];
+            }
+            _ => lengths.push(word),
+        }
+    }
+    lengths
+}
+
+pub(crate) fn length(text: &str) -> Length<'_> {
     let text = text.trim();
     match source::natural(text) {
         _ if text == "_" => Length::Any,
         Ok(length) => Length::Fixed(length),
         Err(_) if source::identifier(text) => Length::Named(text),
+        Err(_) if text.contains('*') => Length::Product(text),
         Err(_) => Length::Unknown(text),
     }
 }

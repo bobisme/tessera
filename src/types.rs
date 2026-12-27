@@ -3,6 +3,7 @@
 use super::*;
 use crate::products::Layout;
 use crate::symbols::{Extents, Term};
+use crate::type_syntax::{self, Length, Shape, Type};
 use composite::evaluator::{Evaluator, Refusal};
 use composite::stages::Stage;
 use std::{collections::BTreeSet, fmt::Write};
@@ -102,11 +103,12 @@ impl Graph {
     pub(crate) fn state_numbers(&mut self, input: Input, result: &str) -> Result<(), String> {
         let mut report = infer(self, input)?;
         let slots = &report.slots;
-        let expected = products::parse_type(result)?;
+        let expected = type_syntax::read(result);
+        let expected = expected.layout(false)?;
         let mut sized: Vec<_> = slots.iter().map(|s| s.number == Number::I64).collect();
         let layout = self.result_layout();
         layout.matches(&expected, &mut |id, ty| {
-            sized[*id] |= *ty == "I64";
+            sized[*id] |= ty.text == "I64";
             true
         });
         for (at, node) in self.nodes.iter().enumerate().rev() {
@@ -123,7 +125,7 @@ impl Graph {
             }
         }
         // As for single values, one number cannot be both an Int and an I64.
-        let one_type = layout.matches(&expected, &mut |id, ty| *ty != "Int" || !sized[*id]);
+        let one_type = layout.matches(&expected, &mut |id, ty| ty.text != "Int" || !sized[*id]);
         self.i64_slots = sized;
         if !one_type {
             report.state(self);
@@ -193,25 +195,24 @@ pub(crate) fn parse_calls(
         .ok_or_else(|| {
             format!("line {line}: expected input → output")
         })?;
-    let parts = arg.split_whitespace().collect::<Vec<_>>();
-    let ["Vec", elem, dim] = parts.as_slice() else {
+    let arg = type_syntax::read(arg);
+    let Some((item, [length])) = vector(&arg) else {
         return Err("expected Vec ELEMENT LENGTH".into());
     };
-    if *elem == "U8" {
+    if item.written == "U8" {
         return Err(Refusal::missing(NO_U8));
     }
     let input = Input {
-        sized: *elem == "I64",
-        range: if matches!(*elem, "Int" | "I64") {
-            None
-        } else {
-            Some(interval(elem).ok_or("expected Int, I64, U8 or Int[lo..hi] with lo ≤ hi")?)
+        sized: item.written == "I64",
+        range: match item.shape {
+            _ if matches!(item.written, "Int" | "I64") => None,
+            Shape::Bounded(lo, hi) if item.written == item.text => Some((lo, hi)),
+            _ => return Err("expected Int, I64, U8 or Int[lo..hi] with lo ≤ hi".into()),
         },
-        len: match *dim {
-            "n" => None,
-            n => Some(
-                source::natural(n).map_err(|_| Refusal::missing("expected n or a fixed length"))?,
-            ),
+        len: match *length {
+            Length::Named("n") => None,
+            Length::Fixed(length) => Some(length),
+            _ => return Err(Refusal::missing("expected n or a fixed length")),
         },
     };
     let mut graph = parser::lower(&format!("{}{body}", "\n".repeat(line)), true, calls)?;
@@ -287,33 +288,45 @@ impl Slot {
             _ => format!("{:?}", self.ty),
         }
     }
-    fn accepts(&self, expected: &str) -> bool {
-        let parts = expected.split_whitespace().collect::<Vec<_>>();
-        match parts.as_slice() {
-            ["Vec", el, d] if matches!(self.ty, Ty::Vector | Ty::Reals) => {
-                let elem = match *el {
-                    "Int" | "I64" => self.ty == Ty::Vector && self.whole() == *el,
-                    "F64" => self.ty == Ty::Reals,
-                    _ => {
-                        self.ty == Ty::Vector
-                            && self.number != Number::I64
-                            && self
-                                .range
-                                .zip(interval(el))
-                                .is_some_and(|((a, b), (lo, hi))| a >= lo && b <= hi)
-                    }
-                };
-                elem && (*d == "_" || *d == self.size.as_ref().unwrap().to_string())
-            }
-            ["I64"] if self.ty == Ty::Int => self.number != Number::Int,
-            [el] if self.ty == Ty::Int && self.number != Number::I64 && *el != "Int" => self
-                .range
-                .zip(interval(el))
-                .is_some_and(|((a, b), (lo, hi))| a >= lo && b <= hi),
-            _ => expected == self.label(),
+    /// Whether the numbers of this array can stand in one of `item`.
+    fn accepts_items(&self, item: &Type<'_>) -> bool {
+        match item.written {
+            "Int" | "I64" => self.ty == Ty::Vector && self.whole() == item.written,
+            "F64" => self.ty == Ty::Reals,
+            _ => self.ty == Ty::Vector && self.within(item),
+        }
+    }
+
+    /// Whether all numbers are Ints between the bounds of `ty`.
+    fn within(&self, ty: &Type<'_>) -> bool {
+        let Shape::Bounded(lo, hi) = ty.shape else {
+            return false;
+        };
+        self.number != Number::I64 && self.range.is_some_and(|(a, b)| a >= lo && b <= hi)
+    }
+
+    fn accepts(&self, expected: &Type<'_>) -> bool {
+        if matches!(self.ty, Ty::Vector | Ty::Reals)
+            && let Some((item, [length])) = vector(expected)
+        {
+            let size = || self.size.as_ref().unwrap().to_string();
+            return self.accepts_items(item)
+                && (*length == Length::Any || length.to_string() == size());
+        }
+        match expected.text {
+            "I64" if self.ty == Ty::Int => self.number != Number::Int,
+            "Int" => self.label() == "Int",
+            _ if self.ty == Ty::Int && self.number != Number::I64 => self.within(expected),
+            text => text == self.label(),
         }
     }
 }
+/// The items and the lengths of a `Vec`.
+pub(crate) fn vector<'t, 'a>(ty: &'t Type<'a>) -> Option<(&'t Type<'a>, &'t [Length<'a>])> {
+    let array = ty.array().filter(|array| array.head == "Vec")?;
+    Some((&array.item, array.lengths.as_deref()?))
+}
+
 struct Report {
     slots: Vec<Slot>,
     checks: Vec<String>,
@@ -334,17 +347,16 @@ impl Report {
     fn accepts_dims(
         &self,
         actual: &Layout<usize>,
-        expected: &Layout<&str>,
+        expected: &Layout<&Type<'_>>,
         mut dims: Option<(&mut Extents<Dim, ()>, bool)>,
     ) -> bool {
         actual.matches(expected, &mut |slot, ty| {
+            let ty = &ty.without_brackets();
             let actual = &self.slots[*slot];
             if let Some((dims, bind)) = &mut dims
-                && let [kind @ "Vec", el, name] =
-                    ty.split_whitespace().collect::<Vec<_>>().as_slice()
-                && crate::source::identifier(name)
+                && let Some((item, [Length::Named(name)])) = vector(ty)
                 && let Some(dim) = &actual.size
-                && actual.accepts(&format!("{kind} {el} _"))
+                && actual.accepts_items(item)
             {
                 if let Some((expected, ())) = dims.extent(name) {
                     return expected == dim;
@@ -359,7 +371,8 @@ impl Report {
     }
 
     fn check(&self, g: &Graph, expected: &str) -> Result<(), String> {
-        if self.accepts_dims(&g.result_layout(), &products::parse_type(expected)?, None) {
+        let ty = type_syntax::read(expected);
+        if self.accepts_dims(&g.result_layout(), &ty.layout(false)?, None) {
             Ok(())
         } else {
             let inferred = self.result(g);
@@ -409,7 +422,7 @@ pub(crate) fn check_module_inputs(
             let label = |id: &usize| report.slots[*id].label();
             if !report.accepts_dims(
                 actual,
-                &products::parse_type(input)?,
+                &type_syntax::read(input).layout(false)?,
                 Some((&mut dims, true)),
             ) {
                 return Err(format!(
@@ -420,7 +433,7 @@ pub(crate) fn check_module_inputs(
             if let Some(result) = result
                 && !report.accepts_dims(
                     output,
-                    &products::parse_type(result)?,
+                    &type_syntax::read(result).layout(false)?,
                     Some((&mut dims, false)),
                 )
             {
