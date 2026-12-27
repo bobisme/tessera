@@ -38,6 +38,8 @@ reported line and its expected reason match.
 
 `type` measures parsing and typing; the interpreter runs the provided input.
 `check --no-lean` measures static checking without asking Lean for a proof.
+`cargo test --test native_claims` compares the CPU build cells of every table here with
+what `tessera build` does.
 The editor column measures error diagnostics for the same saved module opened
 through LSP. The CPU column measures artifact creation. The `cuda-tree` column
 measures lowering through `build --target cuda-tree --json`, including the
@@ -174,9 +176,8 @@ Scalar `Result` contracts run in pure and supported ordered CPU executables.
 The deployment fixtures compare the first failure and source/call spans,
 including the related clause for a predicate evaluation error, and verify
 that later effects are skipped. Top-level vector `requires`/`ensures`
-clauses, including promises on fields of a flat named record, now build with
-stock Rust and both packaged emitters (bn-3bnx), so the `contract` and
-`contract_precondition` CPU build cells in the baseline below are superseded.
+clauses, including promises on fields of a flat named record, build with
+stock Rust and both packaged emitters (bn-3bnx).
 The per-row coverage gate compares all four paths on a failing precondition,
 postcondition and predicate evaluation. Helper-scoped clauses, rank
 properties, real-valued targets and predicates using interpreter-only
@@ -184,7 +185,7 @@ operations remain unsupported.
 
 ## Measured baseline
 
-Tessera epoch `57db128`, Rust `1.100.1`, Linux. A = accepted, R = rejected,
+Tessera epoch `57db128`, Rust `1.100.1`, Linux; the CPU build cells are current. A = accepted, R = rejected,
 U = unsupported fragment or target. `*` marks an unmatched expected rejection.
 There were no internal errors in this run.
 
@@ -196,8 +197,8 @@ There were no internal errors in this run.
 | `record_bad_field` | R | R | R | R | R | R | R |
 | `indexed` | A | A | A | U | A | U | A |
 | `indexed_free_axis` | R | R | R | U* | R | R | R* |
-| `contract` | A | A | A | A | U | U | A |
-| `contract_precondition` | A | R | A | A | U | U | A |
+| `contract` | A | A | A | A | A | U | A |
+| `contract_precondition` | A | R | A | A | A | U | A |
 | `symbolic_matrix` | A | A | A | R | A | U | A |
 | `symbolic_bad_inner` | R | R | R | R | R | R | R |
 | `f32` | A | A | A | R | A | A | A |
@@ -343,16 +344,13 @@ These fixtures exercise the interpreter prototype for
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
 | `order_machine` | A | A | A | A | A | U | A |
-| `http_queue_machine` | A | A | A | A | A† | U | A |
+| `http_queue_machine` | A | A | A | A | A | U | A |
 | `machine_effect_bound` | R | R | R | R | R | R | R |
-| `parcel_history` | A | A | A | A | U | U | A |
+| `parcel_history` | A | A | A | A | A | U | A |
 | `machine_batch` | A | A | A | A | U | U | A |
 | `machine_effectful_prefix` | R | R | R | R | R | R | R |
 
 The positive rows use ordered repetition, which compiles to native CPU loops.
-† The complete HTTP queue entry builds and runs, but can exceed the matrix
-runner's 120-second timeout. The focused deployment test selects the
-package's smaller `oversized` entry.
 `machine_effect_bound` reports an `io.stdout` capability outside
 the concrete caller's empty `effects` bound before execution or lowering.
 `check` acceptance does not establish transition coverage or other
@@ -414,14 +412,14 @@ for units, exclusions, and runnable commands.
 ## Bounded byte data probes
 
 These fixtures exercise [`std.bytes`](../../GUIDE.md#read-bounded-binary-data-with-stdbytes)
-on the CPU interpreter. The private view constructor is rejected at its
+on the CPU interpreter and in native builds. The private view constructor is rejected at its
 import before execution or lowering.
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `byte_cursor` | A | A | A | A | U | U | A |
-| `byte_builder` | A | A | A | A | U | U | A |
-| `byte_utf8` | A | A | A | A | U | U | A |
+| `byte_cursor` | A | A | A | A | A | U | A |
+| `byte_builder` | A | A | A | A | A | U | A |
+| `byte_utf8` | A | A | A | A | A | U | A |
 | `byte_private_view` | R | R | R | R | R | R | R |
 
 The cursor fixture reads a bounded payload after a big-endian length, and
@@ -435,16 +433,15 @@ and builder snapshots.
 
 These fixtures exercise
 [`std.text`](../../GUIDE.md#search-edit-and-build-unicode-text-with-stdtext).
-Trim, scalar byte offsets, checked byte slicing and literal splitting compile
-for standalone CPU, as do grapheme segmentation and normalization with the native
-backends. The combined fixtures also use byte search or chunk storage.
+They compile natively. With `--backend rust`, byte search, chunk storage, grapheme
+segmentation and normalization do not.
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `text_search` | A | A | A | A | U | U | A |
-| `text_edit` | A | A | A | A | U | U | A |
-| `text_builder` | A | A | A | A | U | U | A |
-| `text_utf8_builder` | A | A | A | A | U | U | A |
+| `text_search` | A | A | A | A | A | U | A |
+| `text_edit` | A | A | A | A | A | U | A |
+| `text_builder` | A | A | A | A | A | U | A |
+| `text_utf8_builder` | A | A | A | A | A | U | A |
 | `text_private_builder` | R | R | R | R | R | R | R |
 
 [`std_text.rs`](../../tests/std_text.rs) also checks mid-scalar slices,
@@ -538,7 +535,7 @@ run in `cargo test --locked --test machine`.
 | Inductive state invariant | `machine check`; checks the initial value and all preserving pairs in supported finite domains | Not used | Not used |
 | Temporal specification adequacy | `machine check --trigger NAME --goal NAME`; checks for a reachable trigger and a possible response from one witnessed trigger, flags omitted fairness, preserves bounded unknowns | Not used | Not used |
 | History evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine check` or `--machine monitor`; resolved snapshot, query limits, declarations and source-linked evidence | Not used | Not used |
-| [Concurrent order service versus a pure machine](../../GUIDE.md#validate-an-order-service-against-a-machine) | Rust-hosted `World` runs the Tessera service over seeded schedules, checks modeled provider effects and cleanup, and replays a minimized duplicate-shipment failure (`cargo test --offline --locked --test order_service`) | Unsupported: task scopes and virtual providers | Unsupported |
+| [Concurrent order service versus a pure machine](../../GUIDE.md#validate-an-order-service-against-a-machine) | Rust-hosted `World` runs the Tessera service over seeded schedules, checks modeled provider effects and cleanup, and replays a minimized duplicate-shipment failure (`cargo test --offline --locked --test order_service`) | Unsupported: a build has no virtual providers | Unsupported |
 
 [`duplicate-shipment.tes`](../../tests/fixtures/machine/duplicate-shipment.tes)
 demonstrates a runtime failure on a second dispatch intent, a passing fixed
@@ -631,7 +628,7 @@ scalar signatures.
 |---|---|---|---|
 | Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Supported callbacks compile in input order, including supported host effects | Effectful callbacks are unsupported |
 | `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | `streamFile` supports `takeUpTo`, cancellation, and bounded word frequencies; `mapStream` and general producers are unsupported | Higher-order provider-backed streams are unsupported |
-| [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | `withFile` and `readUpTo` support read-only lexical cursor loans in ordered entries that do not use the structured runtime. File streams move once and release after EOF, early stop or failure. Task-owned sockets close on completion or cancellation. File channels are unsupported | Affine execution unsupported |
+| [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | `withFile` and `readUpTo` support read-only lexical cursor loans; a task may not wait inside its own `withFile`. File streams move once and release after EOF, early stop or failure. Task-owned sockets close on completion or cancellation. File channels are unsupported | Affine execution unsupported |
 | Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility | Same source checks before backend eligibility |
 | Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Selected provider capabilities checked before execution; exact file and endpoint grants intersect linked package and delegated task ceilings. Loopback TCP and HTTP/1.x, system clocks and timers are available in production. Standalone virtual profiles support causal replay; production bindings do not support replay or provider recovery. | Provider-backed entries unsupported |
 | Definition `noSuspend` constraint | Checked before execution, including callbacks, stream pulls, and provider calls; CLI and LSP report source witnesses | Same source checks before backend eligibility | Same source checks before backend eligibility |
@@ -776,18 +773,18 @@ execution was attempted.
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `kind_shape_list` | A | A | A | A | U | U | A |
+| `kind_shape_list` | A | A | A | A | A | U | A |
 | `kind_shape_dense` | A | A | A | A | A | U | A |
 | `kind_shape_dense_mismatch` | R | R | R | R | R | R | R |
-| `kind_join_records` | A | A | A | A | U | U | A |
+| `kind_join_records` | A | A | A | A | A | U | A |
 | `kind_join_key_mismatch` | R | R | R | R | R | R | R* |
-| `kind_join_wrong_field` | A | A | A | A | U | U | A |
-| `kind_join_structural_key` | A | A | A | A | U | U | A |
+| `kind_join_wrong_field` | A | A | A | A | A | U | A |
+| `kind_join_structural_key` | A | A | A | A | A | U | A |
 | `kind_join_structural_key_mismatch` | R | R | R | R | R | R | R* |
-| `kind_protocol_value` | A | A | A | A | U | U | A |
-| `kind_protocol_typed` | A | A | A | A | U | U | A |
+| `kind_protocol_value` | A | A | A | A | A | U | A |
+| `kind_protocol_typed` | A | A | A | A | A | U | A |
 | `kind_protocol_state_mismatch` | R | R | R | R | R | R | R |
-| `kind_protocol_reuse` | A | A | A | A | U | U | A |
+| `kind_protocol_reuse` | A | A | A | A | A | U | A |
 
 `kind_join_wrong_field` and `kind_protocol_reuse` expose limits of the
 accepted encodings. The CPU-only test below asserts the results and tests
@@ -932,11 +929,10 @@ Rerun with `python3 tests/capability_matrix.py --fixture billing_recovery`.
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `billing_recovery` | A | A | A | A | U | U | A |
+| `billing_recovery` | A | A | A | A | A | U | A |
 
 The [billing fixtures](../../examples/packages/billing-recovery/src/scenarios.tes)
-run in the CPU interpreter. This row predates native scalar application
-lowering; its CPU build rejected ordered repetition. `cuda-tree` lowering
+run in the CPU interpreter and in native builds. `cuda-tree` lowering
 rejected the map used by the fake provider. The successful check is static
 (`--no-lean`). The probe's run cell records interpreter acceptance;
 `cargo test --test billing_recovery` asserts the individual scenario outcomes.

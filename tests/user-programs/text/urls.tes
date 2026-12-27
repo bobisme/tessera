@@ -1,0 +1,17 @@
+use std.collections as collections
+use std.seq as seq
+use std.text as text
+use std.url as url
+
+## Take an address apart and put a cleaned one together.
+type Report ← ⟨host: String ∥ port: String ∥ path: String ∥ query: Map String (Seq String) ∥ clean: String⟩
+
+main(address: String) → Result Report String ←
+  match url.parseValid(address)
+    None → Err(f"not an address: {address}")
+    Some(u) →
+      pairs ← url.parseQuery(getOr(u.query, ""))
+      groups ← collections.mapValues(all ↦ map(((_, v)) ↦ v, all), collections.groupBy(((k, _)) ↦ k, pairs))
+      sorted ← sort(distinct(map(((k, _)) ↦ k, pairs)))
+      clean ← url.build(⟨u ∥ query: Some(url.buildQuery(map(k ↦ (k, mapGet(k, groups)[0]), sorted))) ∥ fragment: None()⟩)
+      Ok(⟨host: getOr(u.host, "") ∥ port: f"{u.port}" ∥ path: getOr(url.decode(u.path), "?") ∥ query: groups ∥ clean: clean⟩)

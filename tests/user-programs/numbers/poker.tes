@@ -1,0 +1,25 @@
+use std.collections as collections
+use std.random (Key, derive, key, saveKey, split, uniformF64At, uniformInt)
+use std.seq as seq
+use std.text as text
+
+## Guess chances by simulation: two dice, and pi.
+type Trial ← ⟨key: Key ∥ total: Int ∥ inside: Bool⟩
+
+trial(k: Key) → Trial ←
+  dice ← map(i ↦ uniformInt(derive(k, i), 1, 7), 0..<2)
+  (x, y) ← (uniformF64At(k, 0), uniformF64At(k, 1))
+  ⟨key: k ∥ total: sum(dice) ∥ inside: x² + y² ≤ 1.0⟩
+
+main(seed: Int, n: Int) → Result (Seq String) String ←
+  if n = 0 then Err("no trials")
+  else
+    trials ← map(trial, split(key(seed), n))
+    totals ← frequencies(map(t ↦ t.total, trials))
+    rows ← map(((t, c)) ↦ f"{text.padStart(f"{t}", 2, ' ')} {text.formatFixed(100.0 × toF64(c) / toF64(n), 1)}%", sortBy(((t, _)) ↦ t, mapEntries(totals)))
+    pi ← 4.0 × toF64(seq.count(t ↦ t.inside, trials)) / toF64(n)
+    lucky ← seq.find(t ↦ t.total = 12, trials)
+    shown ← match lucky
+      Some(t) → saveKey(t.key)
+      None → "none"
+    Ok([..rows, f"pi is about {text.formatFixed(pi, 3)}", f"first 12: {shown}"])

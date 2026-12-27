@@ -1,0 +1,37 @@
+use std.collections as collections
+use std.json as json
+use std.schema as schema
+use std.seq as seq
+use std.text as text
+
+## Apply changes to a stock list in JSON, and write JSON again.
+type Item ← ⟨sku: String ∥ qty: Int⟩
+type Stock ← ⟨items: Seq Item⟩
+
+read(j: json.Json) → Result Item String ← match (json.field("sku", j), json.field("qty", j))
+  (Some(json.Text(s)), Some(json.Number(n))) →
+    q ← json.decimalInt(n) → mapErr(_ ↦ f"quantity of {s}")
+    Ok(⟨sku: s ∥ qty: q?⟩)
+  _ → Err("an item needs sku and qty")
+
+items(j: json.Json) → Result (Seq Item) String ← match json.field("items", j)
+  Some(json.List(all)) → tryFold((done, i) ↦ Ok([..done, read(i)?]), [], all)
+  _ → Err("no items")
+
+apply(table: Map String Int, (sku, change): (String, Int)) → Result (Map String Int) String ←
+  now ← getOr(collections.mapLookup(sku, table), 0) + change
+  if now < 0 then Err(f"{sku} would be {now}") else Ok(mapInsert(sku, now, table))
+
+number(n: Int) → Result json.Json String ← match json.decimal(f"{n}")
+  Ok(d) → Ok(json.Number(d))
+  Err(_) → Err("impossible")
+
+toJson(table: Map String Int) → Result json.Json String ←
+  rows ← tryFold((done, (k, n)) ↦ Ok([..done, json.Object(mapFromEntries([("sku", json.Text(k)), ("qty", number(n)?)]))]), [], mapEntries(table))?
+  Ok(json.Object(mapFromEntries([("items", json.List(rows))])))
+
+main(source: String, changes: Seq (String, Int)) → Result String String ←
+  document ← json.decodeText(source, json.defaults()) → mapErr(e ↦ f"byte {e.byteOffset}: {e.code}")
+  table ← mapFromEntries(map(i ↦ (i.sku, i.qty), items(document?)?))
+  after ← tryFold(apply, table, changes)?
+  json.encode(toJson(after)?, json.defaults()) → mapErr(e ↦ f"{e.code}")

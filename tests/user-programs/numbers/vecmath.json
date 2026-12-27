@@ -1,0 +1,38 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[1.0,2.0,3.0],[4.0,5.0,6.0],\"v\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: (\"v: 12.93 degrees\", [0.2672612419124244, 0.5345224838248488, 0.8017837257372732], [-0.738486856419194, -0.952186327664053, -0.2769367460222595])⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[],[],\"none\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: (\"none: 90.00 degrees\", [], [])⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[1.0],[2.0,3.0],\"short\"]",
+    "status": 1,
+    "stderr": "Nat 'n' from argument 1 axis 0 is 1, but argument 2 axis 0 has 2\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[0.0,0.0],[1.0,2.0],\"zero\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: (\"zero: 90.00 degrees\", [0, 0], [1.2093504259793388, 1.0446327100622943])⟩\n"
+  }
+]

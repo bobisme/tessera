@@ -1,0 +1,29 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[[\"a\",[3,4,5]],[\"b\",[1]],[\"a\",[2]]],3]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨table: [\"1 a Some(5) 14\", \"2 b Some(1) 1\"], empty: [], all: Map [(\"a\", [3, 4, 5, 2]), (\"b\", [1])]⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[],3]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨table: [], empty: [], all: Map []⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[[\"a\",[]]],1]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨table: [\"1 a None 0\"], empty: [\"a\"], all: Map [(\"a\", [])]⟩\n"
+  }
+]

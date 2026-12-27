@@ -1,0 +1,33 @@
+use std.machine (applyEvent, scanMachine)
+use std.seq as seq
+
+## A lift as a state machine.
+type State ← Idle(Int) | Moving(Int, Int) | Halted(Int)
+type Event ← Call(Int) | Tick | Emergency
+type Command ← Motor(Int) | Door | Alarm
+type Refusal ← NoSuchFloor(Int) | OutOfOrder
+type Change ← ⟨state: State ∥ commands: Seq Command⟩
+
+go(at: Int, goal: Int) → Change ←
+  if at = goal then ⟨state: Idle(at) ∥ commands: [Door]⟩
+  else ⟨state: Moving(at, goal) ∥ commands: [Motor(if goal > at then 1 else -1)]⟩
+
+transition(state: State, event: Event) → Result (Option Change) Refusal ←
+  match (state, event)
+    (Halted(_), _) → Err(OutOfOrder)
+    (Idle(at), Emergency) → Ok(Some(⟨state: Halted(at) ∥ commands: [Alarm]⟩))
+    (Moving(at, _), Emergency) → Ok(Some(⟨state: Halted(at) ∥ commands: [Alarm]⟩))
+    (_, Call(n)) if n < 0 or n > 5 → Err(NoSuchFloor(n))
+    (Idle(at), Call(n)) → Ok(Some(go(at, n)))
+    (Idle(_), Tick) → Ok(None())
+    (Moving(at, _), Call(n)) → Ok(Some(go(at, n)))
+    (Moving(at, goal), Tick) → Ok(Some(go(if goal > at then at + 1 else at - 1, goal)))
+
+event((kind, n): (String, Int)) → Event ← match kind
+  "call" → Call(n)
+  "stop" → Emergency
+  _ → Tick
+
+main(raw: Seq (String, Int)) → Seq String ←
+  shots ← scanMachine(transition, Idle(0), map(event, raw))
+  map(s ↦ f"{s.state} {s.outcome}", shots)

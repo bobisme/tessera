@@ -1,0 +1,29 @@
+use std.collections as collections
+use std.seq as seq
+
+## An order for tasks that depend on each other.
+type Task ← ⟨name: String ∥ needs: Seq String⟩
+type Plan ← ⟨done: Seq (Seq String) ∥ left: Seq Task⟩
+type Problem ← Unknown(String, String) | Circle(Seq String)
+
+ready(finished: Set String, t: Task) → Bool ← seq.all(n ↦ containsKey(n, finished), t.needs)
+
+wave(p: Plan) → Transition Plan (Result (Seq (Seq String)) Problem) ←
+  finished ← setFromItems(seq.concat(p.done))
+  now ← filter(t ↦ ready(finished, t), p.left)
+  if length(p.left) = 0 then Stop(Ok(p.done))
+  else if length(now) = 0 then Stop(Err(Circle(map(t ↦ t.name, p.left))))
+  else Continue(⟨done: [..p.done, map(t ↦ t.name, now)] ∥ left: filter(t ↦ not(ready(finished, t)), p.left)⟩)
+
+unknown(tasks: Seq Task) → Seq Problem ←
+  names ← setFromItems(map(t ↦ t.name, tasks))
+  seq.flatMap(t ↦ map(n ↦ Unknown(t.name, n), filter(n ↦ not(containsKey(n, names)), t.needs)), tasks)
+
+main(raw: Seq (String, Seq String)) → Result (Seq (Seq String)) Problem ←
+  tasks ← map(((n, d)) ↦ ⟨name: n ∥ needs: d⟩, raw)
+  match unknown(tasks)
+    [first, .._] → Err(first)
+    [] →
+      match loopFuel(wave, length(tasks) + 1, ⟨done: [] ∥ left: tasks⟩)
+        Ok(answer) → answer
+        Err(p) → Err(Circle(map(t ↦ t.name, p.left)))

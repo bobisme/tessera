@@ -1,0 +1,33 @@
+use std.bytes as bytes
+use std.cli as cli
+use std.fs as fs
+use std.io (printOrFail as print)
+use std.seq as seq
+use std.text as text
+
+## The last lines of a file, read in pieces of 4096 bytes.
+type Keep ← ⟨rest: Bytes ∥ lines: Seq String ∥ seen: Int⟩
+
+readAll(file, n) ←
+  step ← state ↦ match fs.readUpTo(4096, file)
+    Err(e) → Stop(Err(e))
+    Ok(chunk) if length(chunk) = 0 → Stop(Ok(state))
+    Ok(chunk) → Continue([..state, chunk])
+  match loopFuel(step, 100000, [])
+    Ok(done) → done
+    Err(state) → Ok(state)
+
+joined(chunks: Seq Bytes) → Bytes ← bytes.fromSeq(seq.flatMap(bytes.toSeq, chunks))
+
+number(words: Seq NativeString) → Result Int String ← match words
+  [w] →
+    word ← cli.decode(w) → mapErr(_ ↦ "not a text")
+    text.parseInt(word?) → mapErr(_ ↦ "usage: tail N")
+  _ → Err("usage: tail N")
+
+main() → Result Unit String ←
+  given ← cli.args() → mapErr(why ↦ f"{why}")
+  n ← number(given?)?
+  chunks ← fs.withFile("big.log", ReadOnly, file ↦ readAll(file, n)) → mapErr(why ↦ f"big.log: {why}")
+  content ← decodeUtf8(joined(chunks?)) → mapErr(why ↦ f"big.log: {why}")
+  Ok(print(text.joinWith("\n", seq.takeLast(n, text.lines(content?)))))

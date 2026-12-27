@@ -1,0 +1,38 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"date,region,amount\\n2024-01-03,north,12.50\\n2024-02-29,south,7.05\\n2024-01-20,north,0.99\\n\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(\"north     2     13.49\\nsouth     1      7.05\\ntotal 20.54\")⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"date,region,amount\\n2023-02-29,north,1.00\\n2024-01-03,,5\\n2024-01-03,west,1.234\\nbad\\n\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"line 2: bad date \\\"2023-02-29\\\"\\nline 3: bad amount \\\"5\\\"\\nline 4: bad amount \\\"1.234\\\"\\nline 5: 1 cells instead of 3\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"wrong header\\n\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"unexpected header: wrong header\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"empty file\")\n",
+    "stdout": ""
+  }
+]

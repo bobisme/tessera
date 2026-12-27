@@ -1,0 +1,38 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\".....\\n..#..\\n..#..\\n..#..\\n.....\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(\".....\\n.....\\n.###.\\n.....\\n.....\\n\\n.....\\n..#..\\n..#..\\n..#..\\n.....\\n\\n.....\\n.....\\n.###.\\n.....\\n.....\\n\\n.....\\n..#..\\n..#..\\n..#..\\n.....\\n\\n.....\\n.....\\n.###.\\n.....\\n.....\")⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"##\\n#.\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(\"##\\n##\\n\\n##\\n##\\n\\n##\\n##\\n\\n##\\n##\\n\\n##\\n##\")⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"#.\\n###\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"rows of different lengths\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(\"\\n\\n\\n\\n\\n\\n\\n\\n\")⟩\n"
+  }
+]

@@ -65,6 +65,21 @@ pub(super) fn of_parts(
     if !parts.iter().any(|part| part.text.contains("..")) {
         return Ok(vec![]);
     }
+    let Some((text, base)) = definition(parts, arguments) else {
+        return Ok(vec![]);
+    };
+    find(&syntax_tree::parse_clauses(&text), base)
+}
+
+/// Whether the shared tree cannot read these parts. It misses rules that only
+/// the evaluators have, and may refuse what one of them accepts.
+pub(super) fn malformed(parts: &[Fragment], arguments: bool) -> bool {
+    definition(parts, arguments)
+        .is_some_and(|(text, _)| !syntax_tree::parse_clauses(&text).problems.is_empty())
+}
+
+/// A definition with these parts, and the line of the file where it starts.
+fn definition(parts: &[Fragment], arguments: bool) -> Option<(String, usize)> {
     // The generators of a property hold types, which use `..` themselves.
     let generators = |part: &Fragment| {
         let tokens = source::scan(&part.text).tokens;
@@ -73,9 +88,7 @@ pub(super) fn of_parts(
     };
     let parts: Vec<_> = parts.iter().filter(|part| !generators(part)).collect();
     // Keep each part in its column, under a definition that gives it a place.
-    let Some(base) = parts.first().map(|part| part.line - 1) else {
-        return Ok(vec![]);
-    };
+    let base = parts.first()?.line - 1;
     let mut text = String::from(if arguments { "t ← t(" } else { "t ←" });
     let mut line = base;
     for part in parts {
@@ -88,7 +101,7 @@ pub(super) fn of_parts(
     if arguments {
         text.push_str("\n )");
     }
-    find(&syntax_tree::parse_clauses(&text), base)
+    Some((text, base))
 }
 
 struct Finder<'a> {

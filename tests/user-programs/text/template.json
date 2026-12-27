@@ -1,0 +1,29 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"Dear {{name}}, you owe {{amount | money}}. {{#if late}}Hurry!{{/if}}\", [[\"name\",\"Zoë\"],[\"amount\",\"1250\"],[\"late\",\"yes\"]]]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(\"Dear Zoë, you owe €12.50. Hurry!\")⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"{{missing}} {{a\", [[\"a\",\"1\"]]]",
+    "status": 1,
+    "stderr": "entry returned Err(\"no value for missing\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"{{name | shout}} and {{ name|upper }}\", [[\"name\",\"ße\"]]]",
+    "status": 1,
+    "stderr": "entry returned Err(\"unknown filter shout\")\n",
+    "stdout": ""
+  }
+]

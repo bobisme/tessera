@@ -268,6 +268,68 @@ test \"also wrong itself\"
     assert_eq!(code, Some(0), "{text}");
 }
 
+/// `check` also reads the types of the values that a property draws (bn-ivi6p).
+#[test]
+fn check_finds_syntax_errors_in_tests() {
+    let source = "main(n: Int) → Int ← n
+
+test \"block\"
+  assert main(1) = = 1
+
+property \"values\"
+  for n: Int
+    assert main(n) = (n × )
+
+test main
+  \"fine\": 1 ⇒ 1
+  \"argument\": 1 + ⇒ 1
+  \"result\": 1 ⇒ [1, ,2][0]
+
+property \"type\"
+  for n: Nope, m: Seq (Option Int)
+    assert length(m) ≥ 0
+";
+    let found = errors(source);
+    let lines: Vec<_> = (found.iter())
+        .map(|error| error.split(':').nth(1).unwrap().trim_start_matches("line "))
+        .collect();
+    assert_eq!(lines, ["16", "4", "8", "12", "13"], "{found:?}");
+}
+
+/// The shared tree looks at each body first. It must not refuse a form that
+/// only the compiler knows.
+#[test]
+fn check_accepts_every_form_in_tests() {
+    let source = "type P ← ⟨a: Int ∥ b: Int⟩
+make(n: Int) → Result P String ← Ok(⟨a: n ∥ b: 2⟩)
+first(n: Int) → Result Int String ← Ok(make(n)?.a)
+second(n: Int) → Result Int String ← Ok(Ok([n])?[0])
+
+test \"forms\"
+  p ← ⟨a: 1 ∥ b: 2⟩
+  q ← match p
+    ⟨a: 1 ∥ b: _⟩ → ⟨p ∥ a: 7⟩
+    _ → p
+  xs : Seq Int ← [..1..=3, q.a]
+  assert xs → map(x ↦ x²) → sum = 63
+  assert not(1 < 0 ≤ 3) and xs[3] ≠ 0
+
+property \"requires\"
+  for n: Int[0..9], d: Int[1..9]
+    requires n > d
+    assert quotient(n, d) × d ≤ n
+
+test first
+  4 ⇒ Ok(4)
+";
+    let (code, text) = on(&["check", "p.tes", "--no-lean"], source);
+    assert_eq!(code, Some(0), "{text}");
+    let formatted = tessera::format::format_file(source).unwrap();
+    for kept in ["Ok(make(n)?.a)", "Ok(Ok([n])?[0])"] {
+        assert!(formatted.contains(kept), "{formatted}");
+    }
+}
+
 #[test]
 fn check_of_a_package_includes_its_tests_folder() {
     let dir = tempfile::tempdir().unwrap();

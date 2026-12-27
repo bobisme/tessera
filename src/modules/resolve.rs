@@ -820,8 +820,9 @@ impl Project {
                     let known = errors.count();
                     let body = &test.body;
                     let stated = test.local_types.iter().map(|local| &local.ty);
-                    let unknown = project.unknown_types(&project.files[&file], stated);
-                    for (path, error) in unknown {
+                    let drawn = test.generators.iter().map(|generator| &generator.ty);
+                    let resolved = &project.files[&file];
+                    for (path, error) in project.unknown_types(resolved, stated.chain(drawn)) {
                         errors.name(&path, error);
                     }
                     let mut references = project.test_references(&file, body, &mut errors);

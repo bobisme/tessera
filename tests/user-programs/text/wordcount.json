@@ -1,0 +1,29 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"the cat and the hat\\nThe end, and the END.\\n\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: \"   4 the          ####################\\n   2 and          ##########\\n   2 end          ##########\\n   1 cat          #####\\n   1 hat          #####\\n5 words, the is 40.0%\\n\"⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: \"no words\\n\"⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"ünïcode Ünïcode straße STRASSE\\n\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: \"   2 ünïcode      ####################\\n   1 strasse      ##########\\n   1 straße       ##########\\n3 words, ünïcode is 50.0%\\n\"⟩\n"
+  }
+]

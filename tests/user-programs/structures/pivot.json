@@ -1,0 +1,20 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[[\"2024\",\"north\",3],[\"2025\",\"south\",4],[\"2024\",\"north\",5],[\"2024\",\"south\",1]]]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨table: Map [(\"2024\", Map [(\"north\", 8), (\"south\", 1)]), (\"2025\", Map [(\"south\", 4)])], lines: [\"2024    8    1\", \"2025    0    4\"], sums: [8, 5]⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[]]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨table: Map [], lines: [], sums: []⟩\n"
+  }
+]

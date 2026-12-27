@@ -1,0 +1,44 @@
+use std.random (derive, key, uniformInt)
+use std.seq as seq
+use std.task as task
+use std.text as text
+
+## A task owns the state; the others only send messages of different kinds.
+type Message ← Add(Int, Seq Int) | Undo | Bad(String) | Finish
+type State ← ⟨values: Seq Int ∥ errors: Seq String⟩
+
+parse(line: String) → Message ← match text.words(line)
+  ["add", n] →
+    match text.parseInt(n)
+      Ok(v) → Add(v, [v, v + 1])
+      Err(_) → Bad(line)
+  ["undo"] → Undo
+  ["stop"] → Finish
+  _ → Bad(line)
+
+apply(s: State, m: Message) → State ← match m
+  Add(v, more) → ⟨s ∥ values: [..s.values, v + sum(more) + uniformInt(derive(key(5), v), 0, 3)]⟩
+  Undo → ⟨s ∥ values: seq.dropLast(1, s.values)⟩
+  Bad(line) → ⟨s ∥ errors: [..s.errors, line]⟩
+  Finish → s
+
+owner(inbox, unit) ←
+  start : State ← ⟨values: [] ∥ errors: []⟩
+  step(s: State) → Transition State State ← match task.receive(inbox)
+    None → Stop(s)
+    Some(Finish) → Stop(s)
+    Some(m) → Continue(apply(s, m))
+  loopFuel(step, 100, start)
+
+run(lines, unit) ←
+  box ← task.channel(2, Bad(""))
+  keeper ← task.spawn(owner(box.receiver), [])
+  sent ← map(l ↦ isSent(task.send(box.sender, parse(l))), lines)
+  _ ← task.closeSend(box.sender)
+  (task.join(keeper), seq.count(x ↦ x, sent))
+
+isSent(r) ← match r
+  Ok(_) → true
+  Err(_) → false
+
+main(lines: Seq String) → (Option (Result State State), Int) ← task.scope(run(lines))

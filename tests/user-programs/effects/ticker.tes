@@ -1,0 +1,15 @@
+use std.io (printOrFail as print)
+use std.task as task
+use std.time as time
+
+## Print three ticks, then ask the program to stop.
+beat(unit) : Unit → Int ←
+  _ ← time.sleep(time.milliseconds(5))
+  1
+
+show(n: Int) → Unit ←
+  _ ← print(f"tick {n}")
+  task.requestStop()
+
+main() → String ←
+  task.serve(beat, show, reason ↦ f"stopped: {reason}")

@@ -1711,16 +1711,16 @@ impl Parser<'_> {
                     let args = self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?;
                     self.chain(NodeKind::Call, vec![value, args])?
                 }
+                "²" => {
+                    let operator = self.leaf();
+                    self.chain(NodeKind::Square, vec![value, operator])?
+                }
+                "?" => {
+                    let operator = self.leaf();
+                    self.chain(NodeKind::Propagate, vec![value, operator])?
+                }
                 _ => break,
             };
-        }
-        while let Some(kind) = match self.peek() {
-            "²" => Some(NodeKind::Square),
-            "?" => Some(NodeKind::Propagate),
-            _ => None,
-        } {
-            let operator = self.leaf();
-            value = self.chain(kind, vec![value, operator])?;
         }
         Ok(value)
     }

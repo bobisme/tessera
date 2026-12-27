@@ -1,0 +1,50 @@
+use std.collections as collections
+use std.option (okOr)
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+## Transfers between accounts; money never appears or disappears.
+type Accounts ← Map String Int
+type Problem ← BadLine(String) | NoAccount(String) | TooLittle(String, Int)
+type Transfer ← ⟨from: String ∥ to: String ∥ amount: Int⟩
+
+explain(p: Problem) → String ← match p
+  BadLine(l) → f"cannot read \"{l}\""
+  NoAccount(n) → f"no account {n}"
+  TooLittle(n, missing) → f"{n} lacks {missing}"
+
+number(line: String, word: String) → Result Int Problem ← text.parseInt(word) → mapErr(_ ↦ BadLine(line))
+
+open(line: String) → Result (String, Int) Problem ← match text.words(line)
+  [name, amount] → Ok((name, number(line, amount)?))
+  _ → Err(BadLine(line))
+
+transfer(line: String) → Result Transfer Problem ←
+  match regex.find(line, r"^(\w+)>(\w+) (\d+)$")
+    Some(⟨text: _ ∥ start: _ ∥ end: _ ∥ groups: [Some(a), Some(b), Some(n)]⟩) → Ok(⟨from: a ∥ to: b ∥ amount: number(line, n)?⟩)
+    Some(m) → Err(BadLine(m.text))
+    None → Err(BadLine(line))
+
+balance(accounts: Accounts, name: String) → Result Int Problem ← okOr(collections.mapLookup(name, accounts), NoAccount(name))
+
+carryOut(accounts: Accounts, t: Transfer) → Result Accounts Problem ←
+  from ← balance(accounts, t.from)?
+  to ← balance(accounts, t.to)?
+  if from < t.amount then Err(TooLittle(t.from, t.amount - from))
+  else Ok(accounts → mapInsert(t.from, from - t.amount) → mapInsert(t.to, to + t.amount))
+
+type Book ← ⟨accounts: Map String Int ∥ notes: Seq String⟩
+
+enter(b: Book, line: String) → Book ←
+  result ← match transfer(line)
+    Ok(t) → carryOut(b.accounts, t)
+    Err(p) → Err(p)
+  match result
+    Ok(after) → ⟨b ∥ accounts: after⟩
+    Err(p) → ⟨b ∥ notes: [..b.notes, explain(p)]⟩
+
+main(start: String, lines: Seq String) → Result Book String ←
+  pairs ← tryFold((done, l) ↦ Ok([..done, open(l)?]), [], text.lines(start)) → mapErr(explain)
+  first : Book ← ⟨accounts: mapFromEntries(pairs?) ∥ notes: []⟩
+  Ok(fold(enter, first, lines))

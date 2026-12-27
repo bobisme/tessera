@@ -1,0 +1,43 @@
+use std.cli as cli
+use std.fs as fs
+use std.io as io
+use std.path as path
+use std.seq as seq
+use std.text as text
+
+## Put a prefix in front of the names that a list gives.
+type Plan ← ⟨from: String ∥ to: String⟩
+type Outcome ← Moved(Plan) | Failed(Plan, String)
+
+plan(prefix: String, name: String) → Plan ←
+  folder ← path.directoryName(name)
+  base ← f"{prefix}-{path.baseName(name)}"
+  ⟨from: name ∥ to: if folder = "" or folder = "." then base else path.joinText([folder, base])⟩
+
+carryOut(p: Plan) → Outcome ← match fs.tryRename(p.from, p.to)
+  Ok(_) → Moved(p)
+  Err(why) → Failed(p, f"{why}")
+
+isFailed(o: Outcome) → Bool ← match o
+  Failed(_, _) → true
+  _ → false
+
+describe(o: Outcome) → String ← match o
+  Moved(p) → f"{p.from} -> {p.to}"
+  Failed(p, why) → f"{p.from}: {why}"
+
+words() → Result (Seq String) IOError ←
+  given ← cli.args()?
+  tryFold((done, a) ↦ Ok([..done, cli.decode(a)?]), [], given)
+
+main() → Result Unit String ←
+  given ← words() → mapErr(why ↦ f"{why}")
+  match given?
+    [list, prefix] →
+      content ← fs.tryReadText(list, 10000) → mapErr(why ↦ f"{list}: {why}")
+      names ← filter(l ↦ not(text.isBlank(l)), text.lines(content?))
+      outcomes ← map(n ↦ carryOut(plan(prefix, n)), names)
+      failed ← seq.count(isFailed, outcomes)
+      _ ← io.print(text.joinWith("\n", map(describe, outcomes)))
+      if failed > 0 then Err(f"{failed} of {length(outcomes)} failed") else Ok(())
+    _ → Err("usage: rename LIST PREFIX")

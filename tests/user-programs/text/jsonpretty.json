@@ -1,0 +1,47 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"{\\\"b\\\":[1,2.50,{\\\"x\\\":null}],\\\"a\\\":{},\\\"t\\\":\\\"é\\\\n\\\\u0041\\\",\\\"e\\\":[]}\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(\"{\\n  \\\"b\\\": [\\n    1,\\n    2.50,\\n    {\\n      \\\"x\\\": null\\n    }\\n  ],\\n  \\\"a\\\": {},\\n  \\\"t\\\": \\\"é\\\\nA\\\",\\n  \\\"e\\\": []\\n}\\ndepth 3\\n\")⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"[1,]\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"byte 3: syntax at [Element(1)]\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"[[[[[[1]]]]]]\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(\"[\\n  [\\n    [\\n      [\\n        [\\n          [\\n            1\\n          ]\\n        ]\\n      ]\\n    ]\\n  ]\\n]\\ndepth 6\\n\")⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"{\\\"a\\\":1,\\\"a\\\":2}\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"byte 7: duplicateKey at [Field(\\\"a\\\")]\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"byte 0: unexpectedEnd at []\")\n",
+    "stdout": ""
+  }
+]

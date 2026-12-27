@@ -1,0 +1,39 @@
+use std.collections as collections
+use std.option as option
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+type Level ← Error | Warn | Info | Other(String)
+type Entry ← ⟨hour: String ∥ level: Level ∥ part: String ∥ message: String⟩
+
+level(word: String) → Level ← match word
+  "ERROR" → Error
+  "WARN" → Warn
+  "INFO" → Info
+  _ → Other(word)
+
+pattern ← r"^(\d{4}-\d\d-\d\dT\d\d):\d\d:\d\dZ (\w+) (\w+): (.*)$"
+
+entry(line: String) → Option Entry ← match regex.find(line, pattern)
+  Some(m) → Some(⟨hour: regex.group(m, 1) ∥ level: level(regex.group(m, 2)) ∥ part: regex.group(m, 3) ∥ message: regex.group(m, 4)⟩)
+  None → None()
+
+## Numbers do not matter for grouping.
+shape(message: String) → String ← regex.replace(message, r"\d+", "N")
+
+weight(l: Level) → Int ← match l
+  Error → 0
+  Warn → 1
+  Info → 2
+  Other(_) → 3
+
+main(input: String) → String ←
+  lines ← filter(l ↦ not(text.isBlank(l)), text.lines(input))
+  parsed ← map(entry, lines)
+  good ← option.values(parsed)
+  serious ← filter(e ↦ weight(e.level) ≤ 1, good)
+  groups ← mapEntries(collections.groupBy(e ↦ (e.part, shape(e.message)), serious))
+  rows ← groups → sortBy((((part, message), all)) ↦ (0 - length(all), part, message))
+  shown ← map((((part, message), all)) ↦ f"{length(all)}x {part}: {message} (first {all[0].hour}h)", rows)
+  text.joinWith("\n", [..shown, f"{length(good)} entries, {length(lines) - length(good)} unreadable"])

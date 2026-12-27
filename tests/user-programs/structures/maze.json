@@ -1,0 +1,38 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"S.#.\\n..#.\\n#...\\n##.E\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(\"S*#.\\n.*#.\\n#***\\n##.E\\n6 steps\")⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"S#E\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"no way\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"...\\n....\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"no S\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"S..\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"no E\")\n",
+    "stdout": ""
+  }
+]

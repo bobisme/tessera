@@ -1,0 +1,20 @@
+use std.csv as csv
+use std.io as io
+use std.text as text
+
+## Totals from a real CSV file with quotes.
+type Totals ← ⟨rows: Int ∥ sum: Int ∥ names: Seq String ∥ bad: Seq String⟩
+
+row(t: Totals, r: csv.Row) → Result Totals csv.Error ←
+  name ← csv.get(r, "name")?
+  qty ← csv.get(r, "qty")?
+  match text.parseInt(qty)
+    Ok(n) → Ok(⟨rows: t.rows + 1 ∥ sum: t.sum + n ∥ names: [..t.names, name] ∥ bad: t.bad⟩)
+    Err(e) → Ok(⟨t ∥ rows: t.rows + 1 ∥ bad: [..t.bad, f"row {r.number}: \"{qty}\" {e.code} at {e.offset}"]⟩)
+
+main() → Result Unit String ←
+  input ← io.readBytes(1000000) → mapErr(why ↦ f"input: {why}")
+  start : Totals ← ⟨rows: 0 ∥ sum: 0 ∥ names: [] ∥ bad: []⟩
+  totals ← csv.read(row, start, csv.defaults(), ["name", "qty"], input?) → mapErr(e ↦ f"row {e.row}, byte {e.byteOffset}: {e.code}")
+  t ← totals?
+  io.print(f"{t.rows} rows, {t.sum} pieces\n{text.joinWith("; ", t.names)}\n{text.joinWith("\n", t.bad)}") → mapErr(why ↦ f"{why}")

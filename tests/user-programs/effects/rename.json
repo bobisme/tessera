@@ -1,0 +1,81 @@
+[
+  {
+    "after": {
+      "2024-a.txt": "A",
+      "2024-b.txt": "B",
+      "list.txt": "a.txt\nb.txt\n"
+    },
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=list.txt",
+      "--write=a.txt",
+      "--write=b.txt",
+      "--write=2024-a.txt",
+      "--write=2024-b.txt",
+      "--",
+      "list.txt",
+      "2024"
+    ],
+    "files": {
+      "a.txt": "A",
+      "b.txt": "B",
+      "list.txt": "a.txt\nb.txt\n"
+    },
+    "status": 0,
+    "stderr": "effects/rename.tes:line 41: warning: unused Result in '_'; handle it or call discard\n",
+    "stdout": "a.txt -> 2024-a.txt\nb.txt -> 2024-b.txt\n⟨result: Ok(())⟩\n"
+  },
+  {
+    "after": {
+      "2024-a.txt": "A",
+      "list.txt": "a.txt\nmissing.txt\n"
+    },
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=list.txt",
+      "--write=a.txt",
+      "--write=2024-a.txt",
+      "--",
+      "list.txt",
+      "2024"
+    ],
+    "files": {
+      "a.txt": "A",
+      "list.txt": "a.txt\nmissing.txt\n"
+    },
+    "status": 1,
+    "stderr": "entry returned Err(\"1 of 2 failed\")\n",
+    "stdout": "a.txt -> 2024-a.txt\nmissing.txt: Denied\n"
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=list.txt",
+      "--",
+      "nothing.txt",
+      "2024"
+    ],
+    "status": 1,
+    "stderr": "entry returned Err(\"nothing.txt: Denied\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=list.txt",
+      "--",
+      "list.txt"
+    ],
+    "status": 1,
+    "stderr": "entry returned Err(\"usage: rename LIST PREFIX\")\n",
+    "stdout": ""
+  }
+]

@@ -1,0 +1,29 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[[1.0,-1.0],[0.5,2.0]],[[1.0,0.0],[0.0,1.0]],\"relu\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok([\"2.000 0.000\", \"1.000 4.000\"])⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[[1.0,-1.0]],[[1.0,0.0],[0.0,1.0]],\"tanh\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok([\"0.964 -0.964\"])⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[[1.0,-1.0]],[[1.0,0.0],[0.0,1.0]],\"none\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"unknown none\")\n",
+    "stdout": ""
+  }
+]

@@ -515,7 +515,7 @@ fn space(
             false
         } else if import && t == "(" {
             true
-        } else if matches!(t, "(" | "[") && (word(a) || matches!(a, ")" | "]")) {
+        } else if matches!(t, "(" | "[") && (word(a) || matches!(a, ")" | "]" | "?" | "²")) {
             // `f(x)` and `f (x)` lower identically, so keep the author's
             // choice. In a type, `Map (Type k) (Type v)` needs its space.
             spaced

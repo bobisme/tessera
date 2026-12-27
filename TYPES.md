@@ -616,9 +616,8 @@ An exactly representable integer literal can take `F64` from the other
 comparison operand.
 
 These forms run in the CPU interpreter and, for native scalar types, in
-generated CPU kernels. The interpreter also accepts collection-valued arms
-of a common type; it requires a scalar mask and does not support
-product-valued arms. `inspect` lists the operations that ran; `plan` labels
+generated CPU kernels. The interpreter and native builds also accept arms that are
+collections or products of a common type, with a scalar mask. `inspect` lists the operations that ran; `plan` labels
 the lazy and strict operations.
 
 ## How inference works
@@ -855,8 +854,8 @@ still require statically known arguments.
 
 Integer-vector entries can pass products to checked helpers. `run`,
 `inspect` and CPU Rust export support nested results on their existing
-numerical paths. Native CPU and GPU lowering of heterogeneous JSON
-entry products are unsupported.
+numerical paths, and native builds in general. GPU lowering of heterogeneous JSON
+entry products is unsupported.
 
 ### Option and Result
 
@@ -1083,7 +1082,7 @@ protocol states the same way. This rejects passing a committed value where
 an open value is required. The type parameter does not consume the original
 open value, grant authority or carry a runtime type tag.
 
-Parameterized variants are supported by the scalar CPU interpreter. Only
+Parameterized variants are supported by `tessera run` and by native builds. Only
 `Type` parameters on opaque variants are supported; a parameterized payload
 cannot require an unconstrained type parameter to be a dense element or
 hashable key. Nominal command-line inputs, serialization, native `.tes`

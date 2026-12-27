@@ -1,0 +1,56 @@
+use std.cli as cli
+use std.fs as fs
+use std.io as io
+use std.option (okOr)
+use std.seq as seq
+use std.text as text
+
+type Item ← ⟨finished: Bool ∥ title: String⟩
+type Command ← List | Add(String) | Done(Int)
+
+file ← "todo.txt"
+
+parseItem(line: String) → Option Item ←
+  match (text.stripPrefix(line, "[ ] "), text.stripPrefix(line, "[x] "))
+    (Some(t), _) → Some(⟨finished: false ∥ title: t⟩)
+    (_, Some(t)) → Some(⟨finished: true ∥ title: t⟩)
+    _ → None()
+
+showItem(i: Item) → String ← f"[{if i.finished then "x" else " "}] {i.title}"
+
+command(words: Seq String) → Result Command String ← match words
+  ["list"] → Ok(List)
+  ["add", title] if not(text.isBlank(title)) → Ok(Add(title))
+  ["done", n] → text.parseInt(n) → mapErr(_ ↦ f"{n} is not a number") → mapOk(Done)
+  _ → Err("usage: todo list | add TITLE | done NUMBER")
+
+mapOk(f: (Int → Command), r: Result Int String) → Result Command String ← match r
+  Ok(x) → Ok(f(x))
+  Err(e) → Err(e)
+
+load() → Result (Seq Item) String ←
+  match fs.tryReadText(file, 100000)
+    Ok(content) → tryFold((done, (i, l)) ↦ Ok([..done, okOr(parseItem(l), f"{file} line {i + 1} is damaged")?]), [], seq.enumerate(text.lines(content)))
+    Err(why) → if f"{why}" = "NotFound()" then Ok([]) else Err(f"reading: {why}")
+
+save(items: Seq Item) → Result Unit String ←
+  fs.tryWriteText(file, text.joinWith("", map(i ↦ f"{showItem(i)}\n", items))) → mapErr(why ↦ f"writing: {why}")
+
+apply(c: Command, items: Seq Item) → Result (Seq Item) String ← match c
+  List → Ok(items)
+  Add(title) → Ok([..items, ⟨finished: false ∥ title: title⟩])
+  Done(n) →
+    item ← okOr(seq.get(n - 1, items), f"there is no item {n}")?
+    okOr(seq.set(n - 1, ⟨item ∥ finished: true⟩, items), "impossible")
+
+arguments() → Result (Seq String) String ←
+  given ← cli.args() → mapErr(why ↦ f"arguments: {why}")
+  tryFold((done, a) ↦ Ok([..done, a?]), [], map(a ↦ cli.decode(a) → mapErr(_ ↦ "an argument is not text"), given?))
+
+main() → Result Unit String ←
+  c ← command(arguments()?)?
+  before ← load()?
+  after ← apply(c, before)?
+  _ ← if after = before then Ok(()) else save(after)
+  shown ← map(((i, item)) ↦ f"{i + 1}. {showItem(item)}", seq.enumerate(after))
+  io.print(if length(shown) = 0 then "nothing to do" else text.joinWith("\n", shown)) → mapErr(why ↦ f"printing: {why}")

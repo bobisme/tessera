@@ -1,0 +1,75 @@
+[
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=big.log",
+      "--",
+      "2"
+    ],
+    "files": {
+      "big.log": "one\ntwo\nthree\nfour\n"
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "three\nfour\n⟨result: Ok(())⟩\n"
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=big.log",
+      "--",
+      "9"
+    ],
+    "files": {
+      "big.log": "one\ntwo"
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "one\ntwo\n⟨result: Ok(())⟩\n"
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=big.log",
+      "--",
+      "2"
+    ],
+    "files": {
+      "big.log": [
+        111,
+        107,
+        10,
+        195,
+        40,
+        10,
+        122,
+        10
+      ]
+    },
+    "status": 1,
+    "stderr": "entry returned Err(\"big.log: Utf8Error(byteOffset: 3)\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=big.log",
+      "--",
+      "x"
+    ],
+    "files": {
+      "big.log": ""
+    },
+    "status": 1,
+    "stderr": "entry returned Err(\"usage: tail N\")\n",
+    "stdout": ""
+  }
+]

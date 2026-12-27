@@ -1,0 +1,38 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"https://Example.com:8080/a%20b?x=1&y=%C3%A9&x=2#top\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(⟨host: \"Example.com\" ∥ port: \"Some(\\\"8080\\\")\" ∥ path: \"/a b\" ∥ query: Map [(\"x\", [\"1\", \"2\"]), (\"y\", [\"é\"])] ∥ clean: \"https://Example.com:8080/a%20b?x=1&y=%C3%A9\"⟩)⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"nonsense\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(⟨host: \"\" ∥ port: \"None\" ∥ path: \"nonsense\" ∥ query: Map [] ∥ clean: \"nonsense?\"⟩)⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"http://h/?a=%zz\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"not an address: http://h/?a=%zz\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(⟨host: \"\" ∥ port: \"None\" ∥ path: \"\" ∥ query: Map [] ∥ clean: \"?\"⟩)⟩\n"
+  }
+]

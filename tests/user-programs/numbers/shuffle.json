@@ -1,0 +1,29 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[7, 2]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: [\"3♠ 8♣ J♦ J♠ K♠: Kind(2)\", \"5♥ 8♠ 10♣ K♦ A♠: Nothing()\"]⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[7, 0]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: []⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[-7, 2]",
+    "status": 1,
+    "stderr": "random seed must be nonnegative\n",
+    "stdout": ""
+  }
+]

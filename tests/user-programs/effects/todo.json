@@ -1,0 +1,141 @@
+[
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=todo.txt",
+      "--write=todo.txt",
+      "--",
+      "add milk"
+    ],
+    "files": {
+      "todo.txt": "[ ] bread\n"
+    },
+    "status": 1,
+    "stderr": "entry returned Err(\"usage: todo list | add TITLE | done NUMBER\")\n",
+    "stdout": ""
+  },
+  {
+    "after": {
+      "todo.txt": "[ ] bread\n[ ] buy milk\n"
+    },
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=todo.txt",
+      "--write=todo.txt",
+      "--",
+      "add",
+      "buy milk"
+    ],
+    "files": {
+      "todo.txt": "[ ] bread\n"
+    },
+    "status": 0,
+    "stderr": "effects/todo.tes:line 54: warning: unused Result in '_'; handle it or call discard\n",
+    "stdout": "1. [ ] bread\n2. [ ] buy milk\n⟨result: Ok(())⟩\n"
+  },
+  {
+    "after": {
+      "todo.txt": "[ ] bread\n[x] milk\n"
+    },
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=todo.txt",
+      "--write=todo.txt",
+      "--",
+      "done",
+      "2"
+    ],
+    "files": {
+      "todo.txt": "[ ] bread\n[ ] milk\n"
+    },
+    "status": 0,
+    "stderr": "effects/todo.tes:line 54: warning: unused Result in '_'; handle it or call discard\n",
+    "stdout": "1. [ ] bread\n2. [x] milk\n⟨result: Ok(())⟩\n"
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=todo.txt",
+      "--write=todo.txt",
+      "--",
+      "done",
+      "7"
+    ],
+    "files": {
+      "todo.txt": "[ ] bread\n[ ] milk\n"
+    },
+    "status": 1,
+    "stderr": "entry returned Err(\"there is no item 7\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=todo.txt",
+      "--write=todo.txt",
+      "--",
+      "done",
+      "x"
+    ],
+    "files": {
+      "todo.txt": "[ ] bread\nbroken\n"
+    },
+    "status": 1,
+    "stderr": "entry returned Err(\"x is not a number\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=todo.txt",
+      "--write=todo.txt",
+      "--",
+      "list"
+    ],
+    "status": 1,
+    "stderr": "entry returned Err(\"reading: NotFound\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=todo.txt",
+      "--",
+      "add",
+      "x"
+    ],
+    "files": {
+      "todo.txt": "[x] bread\n"
+    },
+    "status": 0,
+    "stderr": "effects/todo.tes:line 54: warning: unused Result in '_'; handle it or call discard\n",
+    "stdout": "1. [x] bread\n2. [ ] x\n⟨result: Ok(())⟩\n"
+  },
+  {
+    "arguments": [
+      "--args",
+      "--stdout",
+      "--fs-root=.",
+      "--read=todo.txt",
+      "--write=todo.txt",
+      "--"
+    ],
+    "status": 1,
+    "stderr": "entry returned Err(\"usage: todo list | add TITLE | done NUMBER\")\n",
+    "stdout": ""
+  }
+]

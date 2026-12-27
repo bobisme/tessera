@@ -409,7 +409,8 @@ impl NativeSuite {
 
 impl NativeSuite {
     /// The errors in the bodies of benches, and of tests and properties with a
-    /// line that is no statement or without an assertion, each with its place.
+    /// syntax error, a line that is no statement or without an assertion, each
+    /// with its place.
     /// Those that follow from an error in a definition are left out. Other
     /// errors, such as one of a type, show when the tests run.
     pub fn body_errors(&self, broken: &BTreeSet<Target>) -> Vec<String> {

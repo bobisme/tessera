@@ -1,0 +1,24 @@
+use std.random (Key, derive, key, split, uniformF64At, uniformInt, uniformIntAt)
+use std.seq as seq
+use std.stats as stats
+use std.text as text
+
+## Random walks: how far from the start do they end?
+stepOf(k: Key, i: Int) → Int ← if uniformIntAt(k, 0, 2, i) = 0 then 0 - 1 else 1
+
+position(k: Key, steps: Int) → Int ← fold((at, i) ↦ at + stepOf(k, i), 0, 0..<steps)
+
+type Summary ← ⟨mean: F64 ∥ spread: F64 ∥ furthest: Int ∥ returned: Int⟩
+
+summary(ends: Seq Int) → Option Summary ←
+  if length(ends) = 0 then None()
+  else
+    values ← map(toF64, ends)
+    Some(⟨mean: stats.mean(values) ∥ spread: sqrt(stats.variance(values)) ∥ furthest: getOr(seq.max(map(e ↦ if e < 0 then 0 - e else e, ends)), 0) ∥ returned: seq.count(e ↦ e = 0, ends)⟩)
+
+main(seed: Int, walkers: Int, steps: Int) → String ←
+  root ← derive(key(seed), "walk")
+  ends ← map(k ↦ position(k, steps), split(root, walkers))
+  match summary(ends)
+    None → "no walkers"
+    Some(s) → f"mean {text.formatFixed(s.mean, 3)}, spread {text.formatFixed(s.spread, 3)}, furthest {s.furthest}, {s.returned} came back"

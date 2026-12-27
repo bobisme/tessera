@@ -1,0 +1,40 @@
+use std.cli as cli
+use std.collections as collections
+use std.env as env
+use std.fs as fs
+use std.option (okOr)
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+## Look up a setting in an INI file; the environment can override LEVEL.
+type State ← ⟨section: String ∥ values: Map String String⟩
+
+unquote(v: String) → String ← if length(v) ≥ 2 and text.startsWith(v, "\"") and text.endsWith(v, "\"") then slice(1, length(v) - 1, v) else v
+
+line(s: State, (i, raw): (Int, String)) → Result State String ←
+  l ← text.trim(raw)
+  if l = "" or text.startsWith(l, "#") then Ok(s)
+  else
+    match (regex.find(l, r"^\[(\w+)\]$"), text.cut(l, "="))
+      (Some(m), _) → Ok(⟨s ∥ section: f"{regex.group(m, 1)}."⟩)
+      (_, Some((k, v))) → Ok(⟨s ∥ values: mapInsert(f"{s.section}{text.trim(k)}", unquote(text.trim(v)), s.values)⟩)
+      _ → Err(f"line {i + 1}: cannot read \"{l}\"")
+
+parse(content: String) → Result (Map String String) String ←
+  start : State ← ⟨section: "" ∥ values: mapFromEntries([])⟩
+  Ok(tryFold(line, start, seq.enumerate(text.lines(content)))?.values)
+
+main() → Result String String ←
+  given ← cli.args() → mapErr(why ↦ f"arguments: {why}")
+  match given?
+    [file, key] →
+      name ← (cli.decode(file) → mapErr(_ ↦ "bad name"))?
+      wanted ← (cli.decode(key) → mapErr(_ ↦ "bad key"))?
+      content ← fs.tryReadText(name, 100000) → mapErr(why ↦ f"{name}: {why}")
+      values ← parse(content?)?
+      level ← env.get("LEVEL") → mapErr(why ↦ f"LEVEL: {why}")
+      shown ← if level? = None() then "no level" else "a level"
+      value ← okOr(collections.mapLookup(wanted, values), f"no setting {wanted}")?
+      Ok(f"{value} ({shown}, {length(values)} settings)")
+    _ → Err("usage: config FILE KEY")

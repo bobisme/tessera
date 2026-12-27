@@ -1,0 +1,20 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"2026-01-02T10:00:00Z ERROR db: timeout after 30s\\n2026-01-02T10:00:01Z INFO web: GET /a 200\\n2026-01-02T10:00:09Z ERROR db: timeout after 31s\\n2026-01-02T11:00:00Z WARN web: slow 1200ms\\ngarbage\\n\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: \"2x db: timeout after Ns (first 2026-01-02T10h)\\n1x web: slow Nms (first 2026-01-02T11h)\\n4 entries, 1 unreadable\"⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"\\n\\n\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: \"0 entries, 0 unreadable\"⟩\n"
+  }
+]

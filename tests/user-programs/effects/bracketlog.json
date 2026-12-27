@@ -1,0 +1,45 @@
+[
+  {
+    "arguments": [
+      "--stdout",
+      "--args",
+      "--",
+      "ok"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "working with 7\nlock 7 released: fine\n⟨result: Ok(14)⟩\n"
+  },
+  {
+    "arguments": [
+      "--stdout",
+      "--args",
+      "--",
+      "fail"
+    ],
+    "status": 1,
+    "stderr": "entry returned Err(Refused(\"not today\"))\n",
+    "stdout": "working with 7\nlock 7 released: refused\n"
+  },
+  {
+    "arguments": [
+      "--stdout",
+      "--args",
+      "--",
+      "crash"
+    ],
+    "status": 1,
+    "stderr": "index 7 is out of bounds\n",
+    "stdout": "working with 7\nlock 7 released: failed\n"
+  },
+  {
+    "arguments": [
+      "--stdout",
+      "--args",
+      "--"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "working with 7\nlock 7 released: fine\n⟨result: Ok(14)⟩\n"
+  }
+]

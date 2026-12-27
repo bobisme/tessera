@@ -1,0 +1,42 @@
+use std.collections as collections
+use std.seq as seq
+use std.text as text
+
+## Huffman codes: a tree, the codes, and the way back.
+type Tree ← Leaf(Rune, Int) | Fork(Tree, Tree, Int)
+
+weight(t: Tree) → Int ← match t
+  Leaf(_, n) → n
+  Fork(_, _, n) → n
+
+join(trees: Seq Tree) → Transition (Seq Tree) (Option Tree) ←
+  match sortBy(weight, trees)
+    [] → Stop(None())
+    [one] → Stop(Some(one))
+    [a, b, ..rest] → Continue([..rest, Fork(a, b, weight(a) + weight(b))])
+
+codes(t: Tree, prefix: String) → Seq (Rune, String) ← match t
+  Leaf(r, _) → [(r, if prefix = "" then "0" else prefix)]
+  Fork(a, b, _) → [..codes(a, f"{prefix}0"), ..codes(b, f"{prefix}1")]
+
+decode(root: Tree, bits: Seq Rune) → String ←
+  step((now, out): (Tree, Seq Rune), bit: Rune) → (Tree, Seq Rune) ←
+    next ← match now
+      Fork(a, b, _) → if bit = '0' then a else b
+      leaf → leaf
+    match next
+      Leaf(r, _) → (root, [..out, r])
+      _ → (next, out)
+  text.fromRunes(fold(step, (root, []), bits).1)
+
+main(input: String) → Result String String ←
+  counted ← mapEntries(frequencies(toRunes(input)))
+  end ← loopFuel(join, 2000, map(((r, n)) ↦ Leaf(r, n), counted)) → mapErr(_ ↦ "too many characters")
+  match end?
+    None → Err("nothing to encode")
+    Some(tree) →
+      table ← codes(tree, "")
+      lookup ← mapFromEntries(table)
+      bits ← text.joinWith("", map(r ↦ mapGet(r, lookup), toRunes(input)))
+      same ← decode(tree, toRunes(bits)) = input
+      Ok(f"{length(bits)} bits for {length(input)} characters, {if same then "and back" else "BROKEN"}: {text.joinWith(" ", map(((r, c)) ↦ f"{r}={c}", table))}")

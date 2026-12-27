@@ -1,0 +1,38 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[1.5,2.5,2.7,9.9,3.1,2.2],4]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok([\"   1.50 *****\", \"   3.60 \", \"   5.70 \", \"   7.80 *\", \"median 2.60, 90% below 6.50\"])⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[3.0,3.0],4]",
+    "status": 1,
+    "stderr": "entry returned Err(\"nothing to divide\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[],4]",
+    "status": 1,
+    "stderr": "entry returned Err(\"no values\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[[1.0,2.0],0]",
+    "status": 1,
+    "stderr": "entry returned Err(\"nothing to divide\")\n",
+    "stdout": ""
+  }
+]

@@ -62,10 +62,15 @@ pub struct TestDeclaration {
 }
 
 impl TestDeclaration {
-    /// Whether the body may have a line that is no statement, or no assertion.
-    /// This looks only at how each statement starts, so a compiler has to
-    /// confirm it.
+    /// Whether the body or a row may have a syntax error, a line that is no
+    /// statement, or no assertion. A compiler has to confirm it.
     pub(crate) fn suspect(&self) -> bool {
+        let row = |part: &Fragment| super::forms::malformed(std::slice::from_ref(part), true);
+        if (self.rows.iter()).any(|r| row(&r.arguments) || row(&r.expected))
+            || super::forms::malformed(&self.body, false)
+        {
+            return true;
+        }
         let property = match self.id {
             TestDeclarationId::Bench(_) => return true,
             TestDeclarationId::Table(_) => return false,

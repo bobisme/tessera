@@ -35,7 +35,8 @@ and rebuild explicitly with Rust. Keep Rust in CI as the reference.
 This workflow targets **x86-64 GNU/Linux**, with a baseline x86-64 CPU target.
 The [capability matrix](capability-matrix.md) describes wider
 language coverage; a program that the Rust backend accepts need not be accepted
-by either native backend. The [clean deployment gate](native-clean-deployment-gate.md)
+by either native backend. The guide lists [what they refuse](../../GUIDE.md#what-native-builds-refuse),
+and a test tries each example. The [clean deployment gate](native-clean-deployment-gate.md)
 describes tested cases and limitations.
 
 Build the compiler and runtime distribution with a current stable Rust/Cargo

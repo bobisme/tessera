@@ -1,0 +1,38 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"a = 1 ; b = a + 2; c = (b * b) - a;\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(Map [(\"a\", 1), (\"b\", 3), (\"c\", 8)])⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"a = b;\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"unknown b\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"a = (1;\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"a ) is missing\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(Map [])⟩\n"
+  }
+]

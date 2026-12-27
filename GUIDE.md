@@ -1498,8 +1498,7 @@ until the rest fits. Results, the first failure and its place stay the same. Thi
 types or lengths, and no function parameters or effects; the message for a
 program that is still too large names the helper that repeats most. A called
 helper has some costs: each call charges memory units for its values, facts that
-depend on the arguments of one call are not used inside it, and native builds
-do not support it yet.
+depend on the arguments of one call are not used inside it.
 
 ### Call ranked array helpers from a typed entry
 
@@ -1533,8 +1532,7 @@ printf '["one two"]\n' | target/text-array
 ```
 
 Native builds can call such a helper, which takes and returns only numeric
-arrays, unless it uses `map` or `reshape`. For those, build with
-`--backend rust` (`bn-1xv0o`). Arithmetic, `sum` and `product` of a matrix need no
+arrays, with [two exceptions](#what-native-builds-refuse) (`bn-1xv0o`). Arithmetic, `sum` and `product` of a matrix need no
 helper, also beside text or records:
 
 ```text
@@ -1607,12 +1605,34 @@ postcondition. Packet scheduling and fault injection remain in the simulation
 driver. Native CPU support does not extend to legacy vector contracts or to
 operations lacking native lowering inside a predicate.
 
-This build path rejects provider and task operations, streams, `parMap`, `parSum`, byte-search and chunk
-storage primitives, sorted JSON serialization, secure cryptographic
-operations, system entropy, and `Secret` values. Host-bound information flow
-policies apply to the embedded interpreter. Pure `sha256Hex` and seeded
-integer sampling (`std.random.derive` and `std.random.uniformIntAt`, including
-`uniformInt`) also compile.
+Host-bound information flow policies apply to the embedded interpreter.
+
+### What native builds refuse
+
+A native build runs what `tessera run` does, with the same results, failures and
+effects. These are the exceptions that we know of. The build stops with the line and the
+name in the last column, and leaves no file.
+
+| What | For example | The message names |
+|---|---|---|
+| Loops with a decreasing number; `loopFuel` works | `main(n: Int) → Int ← loopDecreasing(k ↦ if k = 0 then Stop(7) else Continue(k - 1), n)` | `loopDecreasing` |
+| `parMap` and `parSum`; `map` and `sum` work | `main(xs: Seq Int) → Seq Int ← parMap(x ↦ x + 1, xs)` | `parMap` |
+| `bitAnd`, `bitOr`, `bitXor` and `countOnes`; `bitNot` and the shifts work | `use std.bits (bitOr); main(n: Int) → Int ← bitOr(n, 4)` | `intAnd` |
+| Streams that the program makes with `streamFrom` | `main(n: Int) → Result (Seq Int) Int ← takeUpTo(2, streamFrom([n, 2, 3]))` | `streamFrom` |
+| with `unfoldStream` | `main(n: Int) → Result (Seq Int) Int ← takeUpTo(2, unfoldStream(s ↦ Ok(Some((s, s + 1))), n))` | `stream callback argument` |
+| or changes with `mapStream`; `fs.streamFile` works | `use std.fs as fs; main(p: String) → Result (Seq Int) IOError ← takeUpTo(2, mapStream(b ↦ Ok(length(b)), fs.streamFile(80, p)))` | `mapStream` |
+| Files that tasks own; `fs.withFile` works | `use std.task as task; run(unit) ←; c ← task.fileChannel(1); 1; main() → Int ← task.scope(run)` | `fileChannel` |
+| Waiting in a task inside its own `withFile`; outside of tasks it works | `use std.fs as fs; use std.task as task; read(f) ←; _ ← task.yield(); fs.readUpTo(1, f); work(unit) ← isOk(fs.withFile("a", ReadOnly, read)); run(unit) ← task.join(task.spawn(work, ["fs.readFile"])); main() → Option Bool ← task.scope(run)` | `yield` |
+| `std.crypto`; `sha256Hex` works | `use std.crypto (verify); main(k: Bytes, m: Bytes, s: Bytes) → Bool ← verify(k, m, s)` | `verify` |
+| Values that hold a `Secret` | `pub type Rows ← Seq (Secret String); empty() → Rows ← []; main(n: Int) → Int ←; p ← empty(); n` | `literal` |
+| A helper over a `Vec` or `Matrix` with `map` or `reshape`, called beside text or records; arithmetic and `sum` work | `double(xs: Vec Int n) → Vec Int n ← map(x ↦ x + x, xs); main(xs: Vec Int n) → String ← f"{sum(double(xs))}"` | `map` |
+| `selectRank`; `std.stats.quantile` works | `main(x); spec;   requires length x ≥ 0; ← x → selectRank(1/2, lower)` | `select_rank` |
+
+Limits for recursive functions are [with their rules](TYPES.md#functions-that-call-themselves). A
+result can have at most 64 named fields, and a value at most 256 parts in all. Parameter
+scopes of `std.origin`, and some predicates in contracts, are refused by name too.
+`cargo test --test native_claims` tries each example: `tessera check` has to accept it,
+and a native build still has to refuse it.
 
 ### Compile heterogeneous array products and grouped CPU training
 
@@ -1976,8 +1996,8 @@ unsent value if intake closes. Timer and channel waits retain native
 continuations, and a ready handoff at the deadline wins over a timeout.
 While a task [waits for a socket](notes/language/expansion.md#waiting-for-sockets),
 other tasks run. Task exit closes owned sockets and scoped queues.
-File channels and native simulation, replay, and durable resume are
-unsupported.
+File channels are [unsupported](#what-native-builds-refuse). Simulation, replay and
+durable resume need [their own profiles](#run-standalone-simulation-and-replay).
 
 Run `cargo test --offline --locked --test native_tasks` for the worker,
 backpressure, checked failure and deterministic deadline fixtures. To run
@@ -2832,8 +2852,6 @@ Source locators carry a snapshot digest. Editor navigation checks the exact
 source bytes before using the recorded range. Markdown pages use package-relative
 locations and are limited to 8 MiB. `--grant-source-links` adds links to
 public declaration locators within the page, pinned to their source snapshot.
-For text values, CPU code generation is
-unavailable even though the interpreter can run the program.
 
 ### Run parameterized opaque variants
 
@@ -3685,7 +3703,7 @@ step(limit: Int, n: Int) → Transition Int String ←
 first(limit: Int) → Result String Int ← loopFuel(step(limit), 100, 0)
 ```
 
-All backends run such loops, except that Cranelift and LLVM have no
+All backends run `loopFuel`. [Native builds](#what-native-builds-refuse) have no
 `loopDecreasing`.
 
 To wait for input, return a tagged state such as `Stop(Await(offset, "more input"))`.
@@ -4172,7 +4190,7 @@ inputs; existing floating-point reductions keep their original order.
 `tessera plan` shows the parallel operation. Ordinary interpreter runs
 can use up to 32 CPU workers, limited by available CPUs and input
 length. Inspection, recorded runs and source-step metering use ordered
-execution. The generated native backend does not support these operations.
+execution. [Native builds](#what-native-builds-refuse) do not support these operations.
 
 ## Restrict information flow in an embedded application
 
@@ -4715,9 +4733,6 @@ and from Base64. `bytes.decodeUtf8Parts` splits bytes into `Ok(text)` and
 without looking at files: `joinText(["/a/b", "../c"])` is `"/a/c"`. See also
 `normalizeText`, `baseName`, `directoryName` and `extension`. `net.isIPv4`,
 `net.isIPv6` and `net.isAddress` test the form of an address.
-
-Native builds refuse `upper`, the rune tests other than `isDigit`, and `bitAnd`,
-`bitOr`, `bitXor` and `countOnes` for now.
 
 Exact matches compare scalars without case folding or normalization, and
 can start or end inside an extended grapheme cluster. `length` and the
@@ -5324,12 +5339,11 @@ A second Ctrl-C does not wait for `work` or `shutdown`.
 [Its rules](notes/language/expansion.md#loops-that-run-until-the-program-stops)
 say which waits end and what a second signal does.
 
-Packaged native builds run brackets and these loops, unless one of their functions
-uses an open file.
+Native builds run brackets and these loops too.
 
 `tessera run`, simulations and native builds cancel a program at the same
-points. The one exception is a `sleep` inside a `withFile` callback, which
-only `tessera run` accepts and which cannot be cancelled.
+points. The one exception is a wait of a task inside its own `withFile`: it cannot be
+cancelled, and [native builds refuse it](#what-native-builds-refuse).
 
 These groups run cooperatively in the CPU interpreter and in
 [standalone CPU builds](#deploy-the-http-worker). A deadline does not
@@ -6430,8 +6444,7 @@ suites can use pure time operations, but their virtual file and output
 provider does not bind clocks.
 
 The interpreter runs every time operation. Stock Rust builds do too, in a
-program that has effects. Packaged native builds run
-every time operation except `formatTimestamp`, with the same flags as
+program that has effects, and native builds, with the same flags as
 `tessera run`.
 
 ## Bind scoped TCP and HTTP

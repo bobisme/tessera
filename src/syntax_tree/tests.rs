@@ -27,6 +27,21 @@ fn precedence_and_associativity() {
     assert_eq!(shape(&tree, tree.root), expected);
 }
 
+/// As in the compiler, a field, an index or a call may follow `?` (bn-2eni1).
+#[test]
+fn propagation_is_a_postfix_like_the_others() {
+    let tree = clean("f ← Ok(a(n)?.b? + a(n)?.1 + a(n)?[0]²)\n");
+    assert_eq!(
+        shape(&tree, tree.root),
+        concat!(
+            "(File (Definition f ← (Suite (Call Ok (List ( (Add (Add ",
+            "(Propagate (Access (Propagate (Call a (List ( n ))) ?) . b) ?) + ",
+            "(Access (Propagate (Call a (List ( n ))) ?) . 1)) + ",
+            "(Square (Index (Propagate (Call a (List ( n ))) ?) (List [ 0 ])) ²)) ))))))"
+        )
+    );
+}
+
 #[test]
 fn lambda_call_propagation_hole_and_wildcard_are_distinct() {
     let tree = clean("f ← map((x,y) ↦ readText(x)? + y², _)\ng ← ?\nh ←\n  ?\n");

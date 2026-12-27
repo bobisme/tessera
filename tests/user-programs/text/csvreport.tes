@@ -1,0 +1,53 @@
+use std.collections as collections
+use std.date as date
+use std.math as math
+use std.seq as seq
+use std.text as text
+use std.option (okOr)
+
+type Sale ← ⟨day: Date ∥ region: String ∥ cents: Int⟩
+type Date ← ⟨year: Int ∥ month: Int ∥ day: Int⟩
+
+digits(s: String) → Bool ← s ≠ "" and seq.all(text.isDigit, toRunes(s))
+
+parseCents(word: String) → Result Int String ←
+  match text.cut(word, ".")
+    Some((whole, part)) if digits(whole) and digits(part) and length(part) = 2 →
+      a ← text.parseInt(whole) → mapErr(_ ↦ f"amount {word} is too large")
+      b ← text.parseInt(part) → mapErr(_ ↦ "impossible")
+      Ok(a? × 100 + b?)
+    _ → Err(f"bad amount \"{word}\"")
+
+parseSale(line: String) → Result Sale String ←
+  match text.splitOn(line, ",")
+    [day, region, amount] →
+      when ← okOr(date.parseDate(day), f"bad date \"{day}\"")?
+      cents ← parseCents(amount)?
+      if text.isBlank(region) then Err("no region")
+      else Ok(⟨day: ⟨year: when.year ∥ month: when.month ∥ day: when.day⟩ ∥ region: region ∥ cents: cents⟩)
+    cells → Err(f"{length(cells)} cells instead of 3")
+
+money(cents: Int) → String ← f"{quotient(cents, 100)}.{text.padStart(f"{math.remainder(cents, 100)}", 2, '0')}"
+
+report(sales: Seq Sale) → Seq String ←
+  byRegion ← mapEntries(collections.groupBy(s ↦ s.region, sales))
+  rows ← byRegion → map(((region, all)) ↦ (region, length(all), sum(map(s ↦ s.cents, all)))) → sortBy(((r, _, c)) ↦ (0 - c, r))
+  [..map(((r, n, c)) ↦ f"{text.padEnd(r, 8, ' ')}{text.padStart(f"{n}", 3, ' ')}{text.padStart(money(c), 10, ' ')}", rows), f"total {money(sum(map(((_, _, c)) ↦ c, rows)))}"]
+
+problemOf(p: Result Sale String) → Seq String ← match p
+  Ok(_) → []
+  Err(why) → [why]
+
+saleOf(p: Result Sale String) → Seq Sale ← match p
+  Ok(s) → [s]
+  Err(_) → []
+
+main(input: String) → Result String String ←
+  match text.lines(input)
+    ["date,region,amount", ..rows] →
+      parsed ← seq.enumerate(rows) → map(((i, l)) ↦ parseSale(l) → mapErr(why ↦ f"line {i + 2}: {why}"))
+      problems ← seq.flatMap(problemOf, parsed)
+      sales ← seq.flatMap(saleOf, parsed)
+      if length(problems) > 0 then Err(text.joinWith("\n", problems)) else Ok(text.joinWith("\n", report(sales)))
+    [first, .._] → Err(f"unexpected header: {first}")
+    [] → Err("empty file")

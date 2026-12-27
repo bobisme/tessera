@@ -1,0 +1,12 @@
+[
+  {
+    "arguments": [
+      "--stdout",
+      "--clock-monotonic",
+      "--timer"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "tick 1\n⟨result: \"stopped: Requested()\"⟩\n"
+  }
+]

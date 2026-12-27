@@ -1,0 +1,38 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"{\\\"items\\\":[{\\\"name\\\":\\\"a\\\",\\\"price\\\":2.5,\\\"tags\\\":[\\\"x\\\",\\\"y\\\"]},{\\\"name\\\":\\\"b\\\",\\\"price\\\":10,\\\"tags\\\":[]}]}\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: Ok(\"2 items, mean 6.25, tagged a\")⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"{\\\"items\\\":[{\\\"name\\\":1}]}\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"name is not a text\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"{\\\"items\\\": [1,\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"byte 13: unexpectedEnd\")\n",
+    "stdout": ""
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"[]\"]",
+    "status": 1,
+    "stderr": "entry returned Err(\"no field items\")\n",
+    "stdout": ""
+  }
+]

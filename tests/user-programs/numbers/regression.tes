@@ -1,0 +1,26 @@
+use std.math as math
+use std.stats as stats
+use std.text as text
+
+## A straight line through points, by least squares.
+type Line ← ⟨slope: F64 ∥ offset: F64 ∥ error: F64⟩
+
+fit(points: Seq (F64, F64)) → Result Line String ←
+  if length(points) < 2 then Err("two points are needed")
+  else
+    xs ← map(((x, _)) ↦ x, points)
+    ys ← map(((_, y)) ↦ y, points)
+    (mx, my) ← (stats.mean(xs), stats.mean(ys))
+    sxx ← fold((s, x) ↦ s + (x - mx)², 0.0, xs)
+    sxy ← fold((s, (x, y)) ↦ s + (x - mx) × (y - my), 0.0, points)
+    if sxx = 0.0 then Err("all points have the same x")
+    else
+      slope ← sxy / sxx
+      offset ← my - slope × mx
+      residuals ← map(((x, y)) ↦ (y - slope × x - offset)², points)
+      Ok(⟨slope: slope ∥ offset: offset ∥ error: sqrt(stats.mean(residuals))⟩)
+
+main(points: Seq (F64, F64)) → Result String String ←
+  line ← fit(points)?
+  sign ← if line.offset < 0.0 then "-" else "+"
+  Ok(f"y = {text.formatFixed(line.slope, 3)}x {sign} {text.formatFixed(math.abs(line.offset), 3)}, error {text.formatFixed(line.error, 4)}")

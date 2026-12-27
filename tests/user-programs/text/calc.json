@@ -1,0 +1,20 @@
+[
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"1 + 2 * 3\\n(1 + 2) * 3\\n2 * (3 - 4) / 5\\n-4 * -2\\n1 +\\n10 / 0\\n7 % 2\\n\"]",
+    "status": 0,
+    "stderr": "",
+    "stdout": "⟨result: \"1 + 2 * 3 = 7\\n(1 + 2) * 3 = 9\\n2 * (3 - 4) / 5 = 0\\n-4 * -2 = 8\\n1 +: something is missing\\n10 / 0: division by zero\\n7 % 2: unexpected %\"⟩\n"
+  },
+  {
+    "arguments": [
+      "-"
+    ],
+    "input": "[\"9223372036854775807 + 1\"]",
+    "status": 1,
+    "stderr": "integer overflow\n",
+    "stdout": ""
+  }
+]
