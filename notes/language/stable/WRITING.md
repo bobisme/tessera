@@ -74,7 +74,12 @@ test quotient
 test "sorting and joining"
   words ← ["b", "a"]
   assert join(sort(words), "+") = "a+b"
+
+test "it needs two items"
+  expectFailure(Bounds, second, () ↦ second([4]))     # use std.test (expectFailure); also Arithmetic, Precondition, Assertion
 ```
+
+A property may draw several values: `for n: Int, d: Int[1..=9]`. In a test nothing can return an `Err`, so write `must(...)`, not `?`.
 
 For the lines `owl forest 2`, `heron marsh 4`, `heron lake 11` and `owl desert 1` it returns
 
@@ -190,6 +195,8 @@ type Score ← ⟨points: Int, most: Int⟩
   compiler. For values it can not know, `Score.make(⟨points, most⟩)` gives a `Result Score BrokenRule`; `f"{why}"` of the error
   is the rule that is broken, such as `0 ≤ points ≤ most`. A plain record with such values is refused, and so is `⟨..score, points⟩`.
   Functions that stand below the type itself may write the plain record: the compiler proves the rule, or checks it when it runs.
+  A rule may call your own functions. It is checked for each new value, also in a built program, unless the compiler can prove it.
+  A broken rule stops the program and shows the rule with its values. `check` names the rules that go through a whole list.
 - `match` must cover every case. Patterns: cases, literals, `1..=9` and `1..<9`, `0 | 2 | 4` (also inside another pattern),
   tuples, records, `[]`, `[a, b]`, `["max", a, ..rest]`, `[..before, last]`, a name or `_`. A guard is `if` before the arrow and
   covers all alternatives of its line.
@@ -230,6 +237,10 @@ A function that can fail in several ways lists them: `Result Config (IOError | P
 does a `Result` with one of them as the value of the function. A `match` on the error has to cover the cases of all. To wrap errors in a type of your own, use `mapErr(result, Read)?` with
 `type LoadError ← Read(IOError) | Parse(Problem)`.
 
+The cases of a library's own types carry the name of the module: `fs.NotFound`, `process.NotFound`, `http.Status(code, body)`. Libraries
+may get new cases later, so a `match` on them needs a line `_`; `check` asks for it. The common ones of `IOError`: `fs.NotFound`,
+`fs.Denied`, `fs.Exists`, `fs.NotEmpty`, `fs.DiskFull`, `fs.LimitExceeded`, `fs.InvalidText`, `io.Closed`.
+
 Write `_` for the errors and let the tool list them: `→ Result Config _` and then `tessera check --fix`.
 
 Towards the top of a program, `context(result, "reading a.csv")` turns any error into text with these words, a colon
@@ -257,7 +268,19 @@ foldWhile(1..=100, 0, (sum, x) ↦ if sum > 9 then Stop(sum) else Continue(sum +
 ```
 
 - To count, use a range: `0..<n` or `1..=n`. A range is an array.
-- `foldWhile` and the two loops below take a step that gives `Continue(state)` or `Stop(answer)`.
+- `for name in names` with lines below it does something for each item, and has no value. `?` in it leaves the function:
+
+```tessera
+greet(names: Array String) → Result Unit IOError
+  uses stdout
+  ←
+  for name in names
+    io.print(f"hello {name}")?
+  Ok(())
+```
+
+- `foldWhile` and the two loops below take a step that gives `Continue(state)` or `Stop(answer)`. A `foldWhile` that never stops gives
+  the last state.
 - A loop until something is reached says what gets smaller in each round. The number may not go below zero:
 
 ```tessera
@@ -314,7 +337,8 @@ main() → Result Unit (cli.Exit | IOError)
 - `env.get("HOME")` is an `Option String`: `None` if the variable is not set. It stops if the value is not valid text, or if the
   program was started without `--env=HOME`. `env.rawGet` gives a `Result` with the value as it is.
 - `env.secret("API_KEY")` is an `Option (Secret String)`. A `Secret` can not be printed, compared or turned into text; `check`
-  refuses it. Only what needs one takes it, such as a header of a request. Use it for every key and password.
+  refuses it. Only what needs one takes it, such as a header of a request. Text made with one is a `Secret` too: `f"Bearer {key}"`.
+  `Secret.of(text)` makes one. Use it for every key and password.
 - `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it
   *(the name is proposed)*.
 - `use std.fs` makes the module `fs` available; `use std.fs (readText)` a single name; `use self.report` a file of your own.
@@ -322,7 +346,9 @@ main() → Result Unit (cli.Exit | IOError)
   added; an empty message prints nothing. `main` can also return `Result Unit String`: an `Err` is printed and ends with 1.
 - `io.print(line)` adds a newline and gives a `Result Unit IOError`, so it can be the last line of `main`; in between, write
   `io.print(line)?`. The error output needs no entry in `uses` when it only comes from an `Err` of `main`.
-- `←` may stand at the end of the last line of the signature, on a line of its own, or in front of a body of one line.
+- `←` may stand at the end of the last line of the signature, on a line of its own, or in front of a body that is one expression.
+- To undo something whatever happens, also on Ctrl-C: `task.bracket(old, body, release)` calls `body(old)`, and then always
+  `release(old, outcome)`, where `outcome` is `Ok(value)`, `Err(Failed)` or `Err(Cancelled)`.
 
 ## Streams
 
@@ -334,24 +360,29 @@ errors ← count(fs.lines("big.log"), line ↦ contains(line, "error"))?
 first ← io.lines() → filter(line ↦ not isBlank(line)) → take(10) → toArray?
 ```
 
-- `map`, `tryMap`, `filter`, `take` and `enumerate` give another stream and read nothing yet. `fold`, `tryFold`, `foldWhile`, `for`,
-  `length`, `count`, `any`, `find` and `toArray` use it up and give a `Result`, because reading can fail.
-- A stream can be used once. If you stop early or something fails, the file is closed.
+- `map`, `tryMap`, `filter`, `take` and `enumerate` give another stream and read nothing yet. `fold`, `tryFold`, `foldWhile`,
+  `length`, `count`, `any`, `all`, `find` and `toArray` use it up and give a `Result`, because reading can fail.
+- A stream can be used once. If you stop early or something fails, the file is closed. `Stream.cancel(s)` closes one that you do not use.
+  `take(n)` reads nothing behind the n-th item, and the next `io.lines()` goes on there.
+- **The effects of a stream count where it is made:** a function that returns `fs.lines(path)` says `uses fs.read`. One that is handed a
+  stream needs no word.
+- Errors add up: `fs.lines(path) → tryMap(parseSale)` is a `Stream Sale (IOError | Problem)`. `mapErr` and `context` work on a stream, so
+  `fs.lines(a) → context(f"reading {a}")` tells later which file it was. A line that is not valid text is an `Err`.
 - What needs all items, such as `sort` or `xs[i]`, needs `toArray` first.
 - **A function that reads takes a stream, and one that writes returns a stream.** Then the caller decides where it comes from and
   goes to, a test needs no files, and only the caller needs the effects of writing:
 
 ```tessera
-report(sales: Stream Sale IOError) → Stream String IOError
+report(sales: Stream Sale e) → Stream String e
   ← sales → filter(sale ↦ sale.amount > 0) → map(sale ↦ f"{sale.day} {sale.amount}")
 
 report(sales) → fs.writeLines("report.txt", _)?   # a file
 report(sales) → io.printAll?                      # the screen
-report(Stream.from([sample])) → toArray?          # a test
+must(report(Stream.from([sample])) → toArray)     # a test
 ```
 
-- `Stream.from(items)` makes one of an array, `Stream.unfold(start, step)` of a step that gives `Ok(Some((item, next)))`, `Ok(None)` at
-  the end, or an `Err`.
+- `Stream.from(items)` makes one of an array; it can not fail and fits every `e`. `Stream.unfold` makes one of a step:
+  `Stream.unfold(start, step)`, where the step gives `Ok(Some((item, next)))`, `Ok(None)` at the end, or an `Err`.
 - A connection on which both sides talk stays a value that you read from and write to, and `fs.readAt` reads in the middle of a file.
 
 ## Starting other programs
@@ -366,25 +397,28 @@ fixes ← process.lines("git", ["log", "--oneline"])        # line by line, as a
   → toArray?
 
 sort ← process.command("sort", ["-n"])
-sorted ← process.run(⟨..sort, input: numbers⟩)?          # also directory: "src"
+sorted ← process.runCommand(⟨..sort, input: numbers⟩)?   # also directory: "src", variables: Dict.from([...])
 
-matches(word: String, file: String) → Result (Array String) ProcessError
+matches(word: String, file: String) → Result (Array String) process.Error
   uses process
-  ← match process.run("grep", [word, file])
+  ← match process.run("grep", ["--", word, file])
     Ok(text) → Ok(lines(text))
-    Err(Exited(out)) if out.code = 1 → Ok([])            # grep: nothing found
+    Err(process.Exited(out)) if out.code = 1 → Ok([])    # grep: nothing found
     Err(why) → Err(why)
 ```
 
-- A program that ends with another code than 0 gives `Err(Exited(out))` with `out.code`, `out.stdout` and `out.stderr`. As text:
-  `git log: exit code 128: fatal: not a git repository`. `NotFound` means that there is no such program.
-- `process.show(program, args)` lets the program use the terminal itself, and gives a `Result Unit ProcessError`.
-- The arguments go to the program as they are. No shell reads them, so text from a user can not become a command.
-- The program does not see your environment variables, except harmless ones and those that your program may read.
+- A program that ends with another code than 0 gives `Err(process.Exited(out))` with `out.code`, `out.stdout` and `out.stderr`. As text:
+  `git log: exit code 128: fatal: not a git repository`. `process.NotFound` means that there is no such program. What
+  a program that succeeds writes to stderr goes to ours.
+- `process.show(program, args)` lets the program use the terminal itself, and gives a `Result Unit process.Error`.
+- No shell reads the arguments. But a text from a user that starts with `-` is still an option: write `"--"` in front of it.
+- The program sees `PATH`, `HOME`, the language settings, and the variables that your program reads with `env.get`; never one that is read
+  with `env.secret`. If it fails, the error names those that were held back.
 
 ## What a package may do
 
-A package has a `tessera.toml`, and `src/lib.tes` with what it offers as `pub`. To use one, name it and write `use weather`:
+A package has a `tessera.toml`, `src/lib.tes` with what it offers as `pub`, and `src/main.tes` if it is a program. To use one, name it and
+write `use weather`:
 
 ```toml
 [package]
@@ -404,7 +438,9 @@ beside `tessera.toml`:
 uses = ["net"]
 ```
 
-- The names are those of `uses`. `check` and `build` refuse a package that needs more, so it never finds out while it runs and has
+- The names are those of `uses`, except that `process` names the programs: `process = ["git"]`. Such a program can do anything, so look
+  twice; `sh` or `env` allow everything.
+- `check`, `run`, `test` and `build` refuse a package that needs more, so it never finds out while it runs and has
   no error to handle. Which file it may read is still decided at the start: `fs.readText` gives `Err(Denied)`.
 - Only the functions that you reach count, and a function that you pass in counts as yours. A package can not allow its own
   packages more than it may do itself. The standard library needs no entry.
@@ -422,9 +458,9 @@ error: slugify 1.3.0 wants to use the network. The version before it did not.
   a server in this way, and it needs no entry:
 
 ```tessera
-pub today(site: http.Site, city: String) → Result Weather IOError
+pub today(site: http.Site, city: String) → Result Weather (http.Error | JsonError)
   uses net
-  ← readWeather(http.get(site, f"/today?city={city}")?)
+  ← Weather.fromJson(http.get(site, f"/today?city={url.encode(city)}")?)
 ```
 
   The program picks: `site ← http.site(address)?` and then `weather.today(site, "Oslo")`. A `Site` leads to this one server.
@@ -439,7 +475,7 @@ pub opaque type Money ← Cents(Int)
   Cents(a) < Cents(b)  ← a < b
   Cents(a) × (k: Int)  ← Cents(a × k)
   0                    ← Cents(0)
-  f"{Cents(n)}"        ← f"{quotient(n, 100)}.{padStart(f"{remainder(n, 100)}", 2, '0')}"
+  f"{Cents(n)}"        ← f"{if n < 0 then "-" else ""}{quotient(abs(n), 100)}.{padStart(f"{remainder(abs(n), 100)}", 2, '0')}"
 
   pub cents(Cents(n): Money) → Int ← n
 
@@ -449,6 +485,7 @@ pub opaque type Money ← Cents(Int)
 - `sum(prices) × 3`, `sort(prices)`, `max(prices)` and `f"{price}"` then work for `Money`. `sum` needs `+` and `0`.
 - `a < b` gives `>`, `≤`, `≥`, `sort`, `min`, `max` and `descending` as well. `=` compares all parts and can not be changed.
   The other side of an operator may have another type, as in `× (k: Int)`; `3 × price` needs a line of its own.
+- For a record, name the two sides: `(a: Goods) + (b: Goods) ← ⟨pieces: a.pieces + b.pieces, cents: a.cents + b.cents⟩`.
 - Arrays work item by item: `prices × 2`.
 - `cents(price)` and `Money.cents(price)` are the same call. `Money.ofCents(250)` needs the full name.
 - Amounts, units and identifiers that must not be mixed up deserve such a type.
@@ -487,7 +524,8 @@ position(items: Array a, wanted: a) → Option (index: Int)
 ```
 
 - `requires` is what the caller owes, `ensures` what the function promises. One condition on each line. If one is broken, the
-  program stops and says whose mistake it is. The compiler refuses a call that is certain to break one.
+  program stops and says whose mistake it is. They are checked each time, also in a built program, unless the compiler can prove
+  them; `check` names those that go through a whole list. It refuses a call that is certain to break one.
 - A result gets a name in the signature, like a parameter: `→ (answer: Int)`, `→ (before: Array a, after: Array a)`. The name is
   only a label. An `ensures` holds whenever all that it names is there: the one of `position` says nothing about `None`.
 - `where`, `uses`, `shrinks`, `requires` and `ensures` stand between the signature and `←`, in any order; `tessera fmt` sorts them.
@@ -587,7 +625,7 @@ toRunes(text) → Array Rune              fromRunes(runes: Array Rune) → Strin
 isDigit(rune) → Bool  # 0 to 9 only     codePoint(rune) → Int              # also isLetter, isUpper, isLower, isSpace
 ```
 
-`Dict k v` and `Set k`, both in the order of insertion:
+`Dict k v` and `Set k`, both in the order of insertion; `insert` keeps the place of a key that is there:
 
 ```text
 Dict.from(pairs: Array (k, v)) → Dict k v                                  # Dict.zip(keys, values)
@@ -605,7 +643,7 @@ items(set) → Array k                    union(a, b) → Set k                #
 ```text
 map(x, f)                               getOr(x, other: a) → a             # for both; must(x) → a stops without a value
 filter(option, keep) → Option a         okIf(condition, error: e) → Result Unit e
-okOr(x, error: e) → Result a e          orElse(option, other) → Option a   # okOr for both; also isSome, isNone
+okOr(x, error: e) → Result a e          orElse(option, other) → Option a   # okOr for both; also isSome, isNone, isOk
 mapErr(result, f: e → d) → Result a d   context(result, words: String) → Result a String
 toOption(result) → Option a             andThen(x, f)                      # f gives an Option or a Result itself
 quotient(a, b) → a                      remainder(a, b) → a                # quotient(-7, 2) ⇒ -3, remainder(-7, 2) ⇒ -1
@@ -622,22 +660,32 @@ Files and input. All of these give a `Result` with an `IOError`; the arrow shows
 use std.fs
 fs.readText(path) → String              fs.writeText(path, text)           # the whole file, at most 8 MiB
 fs.append(path, text)                   fs.rename(old, new)
-fs.list(path) → Array String            fs.createDir(path)                 # the names in a folder; also the folders above
-fs.info(path) → Option fs.Info          # Info ← ⟨size: Int, changed: Timestamp, kind: File | Folder | Link⟩; None if not there
-fs.remove(path)                         fs.removeAll(path)                 # one file or empty folder; all that is in it
-fs.writeLines(path, lines: Stream String e)                                # fs.lines(path) → Stream String IOError itself
+fs.list(path) → Array String            # the names in a folder, sorted
+fs.createDir(path)                      # also the folders above; fine if it exists
+fs.info(path) → Option fs.Info          # Info ← ⟨size: Int, changed: Timestamp, kind: fs.Kind⟩; None if nothing is there
+                                        # Kind ← File | Folder | Link | Other; time.now() is a Timestamp too, with < and -
+fs.remove(path)                         # one file, link or empty folder
+fs.removeAll(path)                      # a folder with all that is in it; does not follow links
+fs.lines(path) → Stream String IOError itself, not a Result                # also fs.chunks(path, size) → Stream Bytes IOError
+fs.writeLines(path, lines: Stream String e)                                # Err: IOError | e. The old file stays until all is written
 use std.io
 io.print(line)                          io.printAll(lines: Stream String e)
-io.readText() → String                  # io.lines() → Stream String IOError itself
+io.readText() → String                  io.lines() → Stream String IOError itself
 ```
 
-JSON *(the names are proposed)*: `toJson(x)` gives the text for a value of any type, `Config.fromJson(text)` a `Result Config JsonError`.
-Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`.
+JSON *(the names are proposed)*: `toJson(x)` gives the text of a value, `Config.fromJson(text)` a `Result Config JsonError`, and
+`(Array Sale).fromJson(text)` reads a list. Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
+Fields that the type does not have are ignored, a missing `Option` is `None`; any other missing field and a broken rule are an `Err`.
+Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
-The web: `http.get(site, path)` and `http.post(site, path, body: String)` give a `Result String HttpError`; a code from 400 on is
-`Err(Status(code, body))`. `http.site(address, headers: Dict String (Secret String))` when each request needs a key *(proposed)*.
+The web *(proposed; today only servers on the same machine can be reached, without https)*: `http.get(site, path)` and
+`http.post(site, path, body: String)` give a `Result String http.Error`. A redirect on the same server is followed; every other code
+outside of 200 to 299 is `Err(http.Status(code, body))`. No answer is `http.NoAnswer` or `http.TimedOut`.
+`http.siteWith(address, headers: Dict String (Secret String))` when each request needs a key. `url.encode(text)` for what goes into a path.
 
-More modules, to import: `std.cli`, `std.env`, `std.time` (`time.now()`, `time.sleep(time.seconds(1))`), `std.csv`,
+Only what this page shows is promised. Other modules, such as `std.task`, `std.net` and `std.json`, are experimental *(proposed)*.
+
+More modules, to import: `std.cli`, `std.env`, `std.url`, `std.time` (`time.now()`, `time.sleep(time.seconds(1))`), `std.csv`,
 `std.stats` (`stats.mean(xs: Array a) → a where Float a`: for whole numbers `stats.mean(map(ns, toF64))`), `std.random`, `std.http`, and
 
 ```text

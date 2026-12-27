@@ -5,6 +5,7 @@ change beside what it replaces. The bones hold the reasons, the evidence and the
 differ, `WRITING.md` counts. *(proposed)* marks what is not decided.
 
 **Stable** means that programs written today keep working. So what breaks programs comes before; what only adds can come later.
+Not promised (`bn-3lbhj`): the wording of messages, speed, size, and what is marked experimental. `--json` may get more fields.
 
 Column **Tool**: `yes` if `tessera migrate` can rewrite it, `types` if it has to know types for that, `hand` if a person or an
 agent has to decide. Programs inside Rust tests need the same rewrite.
@@ -60,7 +61,7 @@ agent has to decide. Programs inside Rust tests need the same rewrite.
 | `f(x) : Int → Int ← ...` | `f(x: Int) → Int ← ...` | `bn-3n4cj` | yes |
 | `sum xs`, `→ take 3` | `sum(xs)`, `→ take(3)` | `bn-3n4cj` | yes |
 | Nothing says what `Type a` must support | `where Num a, Ord a` | `bn-18awq` | types |
-| `effects` block, optional | `uses fs.read, stdout`; without it none | `bn-1zn8z` | types (`check --fix`) |
+| `effects` block, optional | `uses fs.read, stdout`; without it none. `fs` stands for `fs.read`, `fs.write` and `fs.remove` from the start | `bn-1zn8z` | types (`check --fix`) |
 | `spec` with `requires`, `ensures` below it | the same without `spec` | `bn-21wah` | yes |
 | `ensures result > 0` | `→ (answer: Int)` and `ensures answer > 0` | `bn-21wah` | yes, a name to improve by hand |
 
@@ -82,14 +83,18 @@ agent has to decide. Programs inside Rust tests need the same rewrite.
 | `mapGet(k, m)` stops, `mapLookup(k, m)` gives an `Option` | `must(m[k])`, `m[k]`: the same as `Dict.get(m, k)`, always an `Option` | `bn-2ue95` | yes |
 | `mapFromEntries(pairs)` | `Dict.from(pairs)` | `bn-2ue95` | yes |
 | `stats.mean(ints)` and the like | `stats.mean(map(ints, toF64))` | `bn-18awq` | types |
-| `fs.readText` stops, `fs.tryReadText` gives a `Result` | `fs.readText` gives a `Result`; `must(...)` stops | `bn-kqim4` | yes |
+| `fs.readText`, `writeText`, `rename` stop; `tryReadText`, `tryWriteText`, `tryRename` give a `Result` | the plain names give a `Result`; `must(...)` stops | `bn-kqim4` | yes |
 | `io.tryPrint`, `io.printOrFail` | `io.print`, `must(io.print(...))` | `bn-kqim4` | yes |
 | `date.make(2026, 2, 28)` and `date.parseDate` give an `Option` | `Date.make(⟨year, month, day⟩)` and `Date.parse` give a `Result` | `bn-kqim4`, `bn-10svn` | types |
 | `cli.args()` gives a `Result` of native texts | an `Array String`; `cli.rawArgs()` for the native ones | `bn-kqim4` | hand |
 | `env.get(name)` gives a `Result` of an `Option` of a native text | an `Option String`; `env.rawGet(name)` for the native one | `bn-kqim4` | hand |
 | `splitOn`, `joinWith`, `replaceAll` | `split`, `join`, `replace`; those with a limit get other names | `bn-2ue95` | yes, **before** the new meaning applies |
-| `mapStream(f, s)`, `streamFrom(xs)`, `unfoldStream(step, start)`, `cancelStream(s)` | `tryMap(s, f)`, `Stream.from(xs)`, `Stream.unfold(start, step)`, `Stream.cancel(s)` | `bn-1phgp` | yes |
-| `takeUpTo(10, s)` gives a list | `take(s, 10) → toArray`: `take` gives a stream | `bn-1phgp` | yes |
+| `mapStream(f, s)`, `streamFrom(xs)`, `unfoldStream(step, start)`, `cancelStream(s)` | `Stream.tryMap(s, f)`, `Stream.from(xs)`, `Stream.unfold(start, step)`, `Stream.cancel(s)` | `bn-1phgp` | yes |
+| `takeUpTo(10, s)` gives a list | `Stream.take(s, 10) → Stream.toArray`: `take` gives a stream | `bn-1phgp` | yes |
+| `fs.streamFile(n, path)` | `fs.chunks(path, n)` | `bn-1phgp` | yes |
+| `io.readText(limit)` | `io.readText()` | `bn-1phgp` | hand |
+| `http.get(url, maxBytes)` gives `⟨status, body⟩` | `http.get(site, path)` gives the text, other codes are an `Err` *(proposed)* | `bn-4ihhe` | hand |
+| `NotFound` of an `IOError` | `fs.NotFound`; a `match` on types of the library needs a line `_` | `bn-kqim4` | yes, `_` by hand |
 
 Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 
@@ -103,9 +108,9 @@ Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 | `check` passes a loop that never shrinks | refused | `bn-3d9rp` | hand |
 | `check` passes a call that is certain to break a `requires` | refused | `bn-39wcx` | hand |
 | An `Int` past 64 bits stops the program | any size; native builds follow, and stop with a clear error until then | `bn-23hbc`, `bn-1rkna` | - |
-| `run --json` prints the result in Tessera notation; arguments can not have cases | one JSON form for each type, in and out | `bn-12vip` | hand |
+| `run --json` prints the result in Tessera notation; arguments: `{"some": 5}`, `{"ok": 5}`, no cases of one's own | one JSON form for each type, in and out: `5`, `{"Ok": 5}`; extra fields are ignored | `bn-12vip` | hand |
 | About 44 commands, none marked | `run`, `build`, `check`, `test`, `fmt` and `migrate` are promised, with exit codes and `--json`; the others are experimental | `bn-3lbhj` | - |
-| A package may do what the whole program may do | nothing, unless `tessera.permissions.toml` allows it; after `uses` | `bn-x8x8z` | hand |
+| A package may do what the whole program may do | nothing, unless `tessera.permissions.toml` allows it; after `uses`. What becomes of `[grants]` is open | `bn-x8x8z` | hand |
 | An imported name that is also built in is refused | the imported one counts, so that new built-in names break nothing | `bn-1nd9d` | - |
 
 Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step, 9223372036854775807, x)` becomes a
@@ -150,9 +155,9 @@ need no import today, such as `map`, `filter`, `fold`, `length`, `sum` and `sort
 
 ## How it was tried
 
-Ten programs, 1,900 lines, written from this description alone by authors who had not seen the language and had no compiler:
+Fifteen programs, 3,400 lines, written from this description alone by authors who had not seen the language and had no compiler:
 `~/.cache/tessera-ready/next` and `bn-gd5v2`. An independent review of the first six found no line that broke the page, 30 places where
-the page was silent, and one hole, which rules on types close. None of it has been compiled. Nobody has tried what came after the
-second round: contracts without `spec`, named results, patterns in operators and parameters, groups, `[..before, last]`, `filterMap`,
-`okOr` for a `Result`, plain records in a type's own functions, `Result Config _`, `debug`, `http.site`, `env.secret`, streams. The refusal of a package was tried
+the page was silent, and one hole, which rules on types close. None of it has been compiled. The third round tried streams,
+contracts, packages, secrets, files and starting programs, and a second review covered what was new (`round3` in the same place).
+What was repaired after it has not been tried by anyone. The refusal of a package was tried
 with twelve agents and a stand-in for `check` (`bn-x8x8z`).
