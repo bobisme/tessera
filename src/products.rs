@@ -67,6 +67,14 @@ impl<T> Layout<T> {
         }
     }
 
+    pub(crate) fn any(&self, is: &impl Fn(&T) -> bool) -> bool {
+        match self {
+            Self::Leaf(value) => is(value),
+            Self::Tuple(items) => items.iter().any(|item| item.any(is)),
+            Self::Record(fields) => fields.iter().any(|(_, item)| item.any(is)),
+        }
+    }
+
     pub(crate) fn label(&self, leaf: &impl Fn(&T) -> String) -> String {
         match self {
             Self::Leaf(value) => leaf(value),

@@ -125,11 +125,11 @@ impl Signature {
         let inputs = args
             .split('×')
             .map(|ty| {
+                let ty = &type_syntax::read(ty);
                 shape(ty, false).map_err(|message| {
                     // Arrays need a name or a number for every input extent.
-                    if ty.split([' ', ',', '[', ']']).any(|dim| dim == "_")
-                        && scalars::known_type(ty)
-                    {
+                    let mut lengths = ty.array().into_iter().flat_map(|array| &array.lengths);
+                    if lengths.any(|all| all.contains(&Length::Any)) && scalars::known_type(ty) {
                         Refusal::missing(message)
                     } else {
                         message.into()
@@ -153,7 +153,9 @@ impl Signature {
                 }
             }
         }
-        let result = crate::products::parse_type(result)?.try_map(&mut |ty| {
+        let result = type_syntax::read(result);
+        let result = result.layout(false)?.try_map(&mut |ty| {
+            let ty = &ty.without_brackets();
             let output = shape(ty, true).map_err(|message| {
                 if scalars::known_type(ty) {
                     Refusal::MissingType(message.into())

@@ -2211,12 +2211,12 @@ pub(crate) fn declared(source: &str) -> bool {
 
 pub(crate) fn signature(sig: &str) -> bool {
     sig.split_once('→').is_some_and(|(args, result)| {
-        let explicit_collection = source::scan(sig).tokens.iter().any(|t| {
-            matches!(
-                &sig[t.span.clone()],
-                "Seq" | "Map" | "Set" | "Option" | "Result"
-            )
-        });
+        let collection = |ty: &Type<'_>| {
+            let heads = ["Seq", "Map", "Set", "Option", "Result"];
+            matches!(&ty.shape, Shape::Applied(head, _) if heads.contains(head))
+        };
+        let explicit_collection = (products::split(args, '×').chain([result]))
+            .any(|ty| type_syntax::read(ty).any(&collection));
         // An existing ranked program keeps its array backend. Mixed collection
         // and dense signatures use the interpreter's JSON argument convention.
         symbolic::heterogeneous_inputs(args)
@@ -2231,14 +2231,15 @@ pub(crate) fn signature(sig: &str) -> bool {
 
 pub(crate) fn interpreter_signature(sig: &str) -> bool {
     sig.split_once('→').is_some_and(|(args, result)| {
-        products::split(args, '×').all(known_type) && known_type(result)
+        let known = |ty| known_type(&type_syntax::read(ty));
+        products::split(args, '×').all(known) && known(result)
     })
 }
 
 /// Whether this evaluator has the type, whose extents may have names.
-pub(crate) fn known_type(ty: &str) -> bool {
+pub(crate) fn known_type(ty: &Type<'_>) -> bool {
     let erased = symbolic::without_names(ty);
-    Kind::parse(erased.as_deref().unwrap_or(ty)).is_some()
+    Kind::of(erased.as_ref().unwrap_or(ty), 0, &BTreeMap::new(), &|_| None).is_some()
 }
 
 pub(crate) fn has_repetition(body: &str) -> bool {
@@ -2748,7 +2749,8 @@ impl Plan {
         let (args, ret) = sig
             .split_once('→')
             .ok_or("expected scalar inputs → output")?;
-        let named = products::split(args, '×').any(|arg| symbolic::without_names(arg).is_some());
+        let named = products::split(args, '×')
+            .any(|arg| symbolic::without_names(&type_syntax::read(arg)).is_some());
         let extent_signature = if named || symbolic::heterogeneous_inputs(args) {
             symbolic::Entry::parse(args, ret, line, &linked.names)?
         } else {

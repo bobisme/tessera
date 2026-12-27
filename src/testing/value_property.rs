@@ -42,7 +42,7 @@ pub(super) fn is_rejected(failure: &ExecutionFailure) -> bool {
 /// A generator that only the integer-vector evaluator could draw.
 pub(super) fn undrawable(property: &TestDeclaration) -> Option<&PropertyGenerator> {
     let mut generators = property.generators.iter();
-    generators.find(|g| g.ty.text.split_whitespace().next() == Some("Vec"))
+    generators.find(|g| crate::type_syntax::read(&g.ty.text).is_vector())
 }
 
 impl NativeSuite {

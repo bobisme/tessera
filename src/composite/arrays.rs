@@ -10,6 +10,7 @@ use crate::observe::arrays::{
     ArraySite, RecordArray, SelectPath,
 };
 use crate::observe::coverage::{ArrayInventory, BoundaryCase};
+use crate::type_syntax::{self, Length, Shape as Form, Type};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, parser::ArrayCallEvent, vector_input};
 use stages::Stage;
 include!("arrays/runtime.rs");
@@ -96,11 +97,7 @@ impl Input {
     }
 
     fn label_shape(&self, shape: &Shape) -> String {
-        label(shape).replacen(
-            "Int",
-            self.element(),
-            1,
-        )
+        label(shape).replacen("Int", self.element(), 1)
     }
 
     fn element(&self) -> &'static str {
@@ -264,13 +261,23 @@ pub(super) struct Plan {
 pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(line, _, sig)| {
         let lhs = sig.split('→').next().unwrap();
+        let entry = type_syntax::read(lhs);
+        let floats = |ty: &Type<'_>| matches!(ty.written, "F64" | "F32");
         lhs.contains('×')
-            || lhs.split_whitespace().next() == Some("Vec") && lhs.contains('*')
-            || matches!(lhs.split_whitespace().nth(1), Some("F64" | "F32"))
+            || match &entry.shape {
+                // Brackets around the type count, except for floats.
+                Form::Array(array) => {
+                    let mut lengths = array.lengths.iter().flatten();
+                    let product = lengths.any(|length| matches!(length, Length::Product(_)));
+                    floats(&array.item)
+                        || entry.written == entry.text && (array.head != "Vec" || product)
+                }
+                Form::Applied(_, types) => entry.written == entry.text && floats(&types[0]),
+                _ => false,
+            }
             || source
                 .split_once("einsum")
                 .is_some_and(|(_, tail)| tail.trim_start().starts_with('['))
-            || matches!(lhs.split_whitespace().next(), Some("Array" | "Matrix"))
             || array_inputs(lhs)
                 && source
                     .lines()
@@ -310,12 +317,8 @@ pub(crate) fn helper_inputs(input: &str) -> bool {
         .all(|ty| matches!(ty.trim(), "Int" | "I64" | "F64" | "F32") || array_inputs(ty))
 }
 pub(crate) fn array_inputs(input: &str) -> bool {
-    input.split('×').all(|ty| {
-        matches!(
-            ty.split_whitespace().next(),
-            Some("Vec" | "Matrix" | "Array")
-        )
-    })
+    let array = |ty| type_syntax::read(ty).array().is_some();
+    input.split('×').all(array)
 }
 
 // A ranked numeric result selects the dense map rather than the interpreted
@@ -324,13 +327,17 @@ pub(super) fn prefers_ranked_map(source: &str, signature: &str) -> bool {
     let Some((args, result)) = signature.split_once('→') else {
         return false;
     };
-    if !array_inputs(args) || !args.split('×').all(|arg| shape(arg, false).is_ok()) {
+    if !array_inputs(args)
+        || !args
+            .split('×')
+            .all(|arg| shape(&type_syntax::read(arg), false).is_ok())
+    {
         return false;
     }
     let mut dense_result = false;
-    let numeric_result = crate::products::parse_type(result).is_ok_and(|layout| {
+    let numeric_result = type_syntax::read(result).layout(false).is_ok_and(|layout| {
         layout.matches(&layout, &mut |ty, _| {
-            shape(ty, true).is_ok_and(|ty| {
+            shape(&ty.without_brackets(), true).is_ok_and(|ty| {
                 dense_result |= !ty.shape.is_empty();
                 true
             })
@@ -346,92 +353,90 @@ pub(super) fn prefers_ranked_map(source: &str, signature: &str) -> bool {
             _ => false,
         })
 }
-fn axis_factor(s: &str) -> Result<String, String> {
-    if let Ok(n) = crate::source::natural(s) {
-        volume(&[n])?;
-        return Ok(n.to_string());
-    }
-    if s != "_" && crate::source::identifier(s) {
-        return Ok(s.to_owned());
-    }
-    Err(format!("invalid extent '{s}'"))
-}
-fn axis(s: &str) -> Result<String, String> {
-    let factors = s
+/// The unit of a dimension: a number, a name, or a product of them in order.
+fn axis(length: &Length<'_>) -> Result<String, String> {
+    let factor = |factor: Length<'_>| match factor {
+        Length::Fixed(length) => {
+            volume(&[length])?;
+            Ok(factor.to_string())
+        }
+        Length::Named(name) => Ok(name.to_owned()),
+        _ => Err(format!("invalid extent '{factor}'")),
+    };
+    let Length::Product(text) = length else {
+        return factor(*length);
+    };
+    let factors = (text
         .split('*')
-        .map(|part| axis_factor(part.trim()))
-        .collect::<Result<Vec<_>, _>>()?;
-    volume(
-        &factors
-            .iter()
-            .filter_map(|s| s.parse().ok())
-            .collect::<Vec<_>>(),
-    )?;
+        .map(|text| factor(type_syntax::length(text))))
+    .collect::<Result<Vec<_>, _>>()?;
+    let known: Vec<_> = factors.iter().filter_map(|s| s.parse().ok()).collect();
+    volume(&known)?;
     Ok(products::product(factors.iter().map(String::as_str)))
 }
-fn shape(s: &str, output: bool) -> Result<Input, String> {
-    if matches!(s.trim(), "Int" | "I64" | "F64" | "F32") {
-        return Ok(Input {
-            sized: s.trim() == "I64",
-            real: matches!(s.trim(), "F64" | "F32"),
-            single: s.trim() == "F32",
-            shape: vec![],
-            range: None,
-        });
-    }
-    let (kind, rest) = s
-        .trim()
-        .split_once(char::is_whitespace)
-        .ok_or("expected array type")?;
-    let (el, d) = rest
-        .trim()
-        .split_once(char::is_whitespace)
-        .ok_or("expected array dimensions")?;
-    let range = if matches!(el, "Int" | "I64" | "F64" | "F32") {
-        None
-    } else if output {
-        return Err("array outputs require Int, I64 or F64 elements".into());
-    } else {
-        Some(types::interval(el).ok_or("expected integer element type")?)
+
+fn number(ty: &Type<'_>) -> bool {
+    matches!(ty.written, "Int" | "I64" | "F64" | "F32")
+}
+
+/// Why a type is no array of numbers. These words are for the first thing that is
+/// wrong in the order in which it is written.
+fn not_an_array(text: &str, output: bool) -> String {
+    let mut words = text.split_whitespace();
+    let Some((head, item)) = words.next().zip(words.next()) else {
+        return "expected array type".into();
     };
-    let compact;
-    let dims: Vec<_> = match kind {
-        "Vec" | "Matrix" => {
-            compact = d.split('*').map(str::trim).collect::<Vec<_>>().join("*");
-            compact.split_whitespace().collect()
-        }
-        "Array" => d
-            .trim()
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .ok_or("expected Array Int [d,...]")?
-            .split(',')
-            .map(str::trim)
-            .collect(),
-        _ => return Err(format!("unknown array type {kind}")),
-    };
-    if (kind == "Vec" && dims.len() != 1) || (kind == "Matrix" && dims.len() != 2) || dims.len() > 8
-    {
-        return Err(format!("invalid rank for {kind}"));
+    if words.next().is_none() {
+        return "expected array dimensions".into();
     }
-    let shape = dims
-        .into_iter()
-        .map(|s| {
-            if output && s == "_" {
-                Ok("_".into())
-            } else {
-                axis(s)
-            }
+    match item_range(&type_syntax::read(item), output) {
+        Err(why) => why,
+        Ok(_) => format!("unknown array type {head}"),
+    }
+}
+
+fn item_range(item: &Type<'_>, output: bool) -> Result<Option<(i64, i64)>, String> {
+    match item.shape {
+        _ if number(item) => Ok(None),
+        _ if output => Err("array outputs require Int, I64 or F64 elements".into()),
+        Form::Bounded(lo, hi) if item.written == item.text => Ok(Some((lo, hi))),
+        _ => Err("expected integer element type".into()),
+    }
+}
+
+fn shape(ty: &Type<'_>, output: bool) -> Result<Input, String> {
+    let input = |item: &str, shape, range| Input {
+        sized: item == "I64",
+        real: matches!(item, "F64" | "F32"),
+        single: item == "F32",
+        shape,
+        range,
+    };
+    if number(ty) {
+        return Ok(input(ty.text, vec![], None));
+    }
+    let Some(array) = ty
+        .array()
+        .filter(|_| ty.text.split_whitespace().nth(2).is_some())
+    else {
+        return Err(not_an_array(ty.written, output));
+    };
+    let range = item_range(&array.item, output)?;
+    let Some(lengths) = &array.lengths else {
+        return Err("expected Array Int [d,...]".into());
+    };
+    if !array.has_rank() {
+        return Err(format!("invalid rank for {}", array.head));
+    }
+    let shape = lengths
+        .iter()
+        .map(|length| match length {
+            Length::Any if output => Ok("_".into()),
+            _ => axis(length),
         })
         .collect::<Result<Shape, _>>()?;
     validate(&shape)?;
-    Ok(Input {
-        shape,
-        range,
-        real: matches!(el, "F64" | "F32"),
-        sized: el == "I64",
-        single: el == "F32",
-    })
+    Ok(input(array.item.text, shape, range))
 }
 fn validate(d: &Shape) -> Result<(), String> {
     if d.len() > 8 {
@@ -644,7 +649,7 @@ fn infer(
                 if k == "_" || local_reshape {
                     continue;
                 }
-                *k = axis(k)?;
+                *k = axis(&type_syntax::length(k))?;
                 for factor in k.split('*').filter(|s| s.parse::<usize>().is_err()) {
                     if !inputs
                         .iter()
@@ -1308,7 +1313,9 @@ impl Plan {
                 return Ok(Value::Array(vec![]));
             }
             Ok(match value.shape.get(axis) {
-                None => return serde_json::to_value(&value.data[offset]).map_err(|e| e.to_string()),
+                None => {
+                    return serde_json::to_value(&value.data[offset]).map_err(|e| e.to_string());
+                }
                 Some(n) => Value::Array(
                     (0..*n)
                         .map(|i| tensor(value, axis + 1, offset + i * value.strides[axis]))

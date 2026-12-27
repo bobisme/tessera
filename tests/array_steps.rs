@@ -474,6 +474,27 @@ fn stages_with_several_numbers_work_in_a_recursion() {
     }
 }
 
+/// Brackets around a result, and spaces inside of those around lengths (bn-e95fh).
+#[test]
+fn odd_spellings_of_array_types_are_read() {
+    for (ty, result, body, expected) in [
+        (
+            "Array Int [n]",
+            "(Vec Int _)",
+            "map(z ↦ z + z, x)",
+            "[2, 4]",
+        ),
+        ("Array Int [ n ]", "Seq Int", "map(z ↦ z + z, x)", "[2, 4]"),
+        ("Vec Int n", "((Vec Int n))", "x + x", "[2, 4]"),
+        ("Vec Int n", "(Vec Int n, (Int))", "(x, 1)", "([1, 2], 1)"),
+    ] {
+        let source = format!("main(x: {ty}) → {result} ← {body}\n");
+        let (status, output, report) = run(&source, "[[1,2]]");
+        assert_eq!(status, Some(0), "{source}{report}");
+        assert_eq!(output, format!("⟨result: {expected}⟩\n"), "{source}");
+    }
+}
+
 #[test]
 fn names_of_the_author_win() {
     let source = r#"transpose(xs: Seq (Seq Int)) → Seq Int ← xs[0]

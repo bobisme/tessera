@@ -3,42 +3,27 @@ use super::{Axis, Helper, Kind, Leaf, Pattern, TypeNames, products::Layout};
 use crate::{
     products,
     symbols::{Extents, Term},
+    type_syntax::{self, Length, Shape, Type},
 };
 use serde_json::Value;
-
-fn dense_type(ty: &str) -> bool {
-    matches!(
-        ty.split_whitespace().next(),
-        Some("Vec" | "Matrix" | "Array")
-    )
-}
 
 // Keep ordinary homogeneous numerical signatures on the ranked path,
 // including its existing precision-mismatch diagnostics.
 pub(in crate::composite::scalars) fn heterogeneous_inputs(args: &str) -> bool {
-    fn contains_dense(layout: &Layout<&str>) -> bool {
-        match layout {
-            Layout::Leaf(ty) => dense_type(ty),
-            Layout::Tuple(items) => items.iter().any(contains_dense),
-            Layout::Record(fields) => fields.iter().any(|(_, item)| contains_dense(item)),
-        }
-    }
-
     let mut dense = false;
     let mut interpreter = false;
     for arg in products::split(args, '×') {
-        let Ok(layout) = products::parse_type_with_unit(arg, true) else {
+        let ty = type_syntax::read(arg);
+        let Ok(layout) = ty.layout(true) else {
             continue;
         };
-        if layout.leaf().is_none() && contains_dense(&layout) {
+        let array = |ty: &Type<'_>| matches!(ty.shape, Shape::Array(_));
+        if layout.leaf().is_none() && layout.any(&|ty| array(ty)) {
             return true;
         }
-        if dense_type(arg) {
+        if let Some(array) = ty.array() {
             dense = true;
-            interpreter |= matches!(
-                arg.split_whitespace().nth(1),
-                Some("Bool" | "Rune" | "String")
-            );
+            interpreter |= matches!(array.item.written, "Bool" | "Rune" | "String");
         } else {
             interpreter |= Kind::parse(arg).is_some_and(|kind| kind.needs_interpreter());
         }
@@ -46,24 +31,33 @@ pub(in crate::composite::scalars) fn heterogeneous_inputs(args: &str) -> bool {
     dense && interpreter
 }
 
-/// A dense type with `_` for each extent it names, or `None` without any.
-pub(in crate::composite::scalars) fn without_names(ty: &str) -> Option<String> {
-    let words = ty.split_whitespace().collect::<Vec<_>>();
-    let (head, extents) = words.split_at_checked(2)?;
-    if !dense_type(ty) || !extents.iter().any(|word| crate::source::identifier(word)) {
-        return None;
+/// An array with `_` for each length that has a name, or `None` without any.
+pub(in crate::composite::scalars) fn without_names<'a>(ty: &Type<'a>) -> Option<Type<'a>> {
+    let head = ty.array()?.head;
+    let mut found = ty.clone();
+    let Shape::Array(array) = &mut found.shape else {
+        unreachable!("checked above")
+    };
+    // `Array Int [ n ]` counts and `Array Int [n]` does not, which is an accident
+    // of the reader before (bn-e95fh).
+    let spaced = |name: &str| {
+        let start = name.as_ptr() as usize - ty.text.as_ptr() as usize;
+        let around = [
+            ty.text[..start].chars().next_back(),
+            ty.text[start + name.len()..].chars().next(),
+        ];
+        around.iter().flatten().all(|c| c.is_whitespace())
+    };
+    let mut any = false;
+    for length in array.lengths.iter_mut().flatten() {
+        if let Length::Named(name) = length
+            && (head != "Array" || spaced(name))
+        {
+            *length = Length::Any;
+            any = true;
+        }
     }
-    let extents = extents.iter().map(|word| match word {
-        word if crate::source::identifier(word) => "_",
-        word => word,
-    });
-    Some(
-        head.iter()
-            .copied()
-            .chain(extents)
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+    any.then_some(found)
 }
 
 type Dimensions = Extents<usize, String>;

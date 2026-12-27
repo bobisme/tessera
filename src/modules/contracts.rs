@@ -1,6 +1,7 @@
 //! Translate scoped declarations to the vector checker's predicate vocabulary.
 //! Unsupported forms must stop lowering before any guarantees can be lost.
 use super::{Definition, Fragment, Module};
+use crate::type_syntax::{self, Length, Shape, Type};
 use std::collections::BTreeMap;
 
 #[derive(Debug, serde::Serialize)]
@@ -32,16 +33,11 @@ impl Definition {
     pub(crate) fn has_scalar_contract(&self) -> bool {
         self.spec.is_some()
             && self.signature_parts().is_some_and(|(input, result)| {
-                let array = |ty: &str| {
-                    crate::source::scan(ty).tokens.iter().any(|token| {
-                        matches!(
-                            &ty[token.span.clone()],
-                            "Vec" | "Matrix" | "Tensor" | "Array"
-                        )
-                    })
-                };
-                result.split_whitespace().next() == Some("Result")
-                    || !array(&input) && !array(&result)
+                let array = |ty: &Type<'_>| ty.any(&|ty| matches!(ty.shape, Shape::Array(_)));
+                let result = type_syntax::read(&result);
+                matches!(result.shape, Shape::Applied("Result", _)) && result.written == result.text
+                    || !(input.split('×')).any(|ty| array(&type_syntax::read(ty)))
+                        && !array(&result)
             })
     }
 
@@ -57,35 +53,44 @@ impl Definition {
         let Some((arg, result)) = crate::products::arrow(ty.trim_start_matches(':')) else {
             return Ok(None);
         };
-        let parts = arg.split_whitespace().collect::<Vec<_>>();
-        let ["Vec", element, dim] = parts.as_slice() else {
+        let arg = type_syntax::read(arg);
+        let Some((element, [length])) = crate::types::vector(&arg) else {
             return Ok(None);
         };
-        if !matches!(*element, "Int" | "I64") && crate::types::interval(element).is_none() {
+        let bounded =
+            matches!(element.shape, Shape::Bounded(..)) && element.written == element.text;
+        if !matches!(element.written, "Int" | "I64") && !bounded {
             return Ok(None);
         }
-        let symbolic = super::identifier(dim) && *dim != "_";
-        if !symbolic && dim.parse::<usize>().is_err() {
-            return Ok(None);
-        }
+        let dimension = match length {
+            Length::Named(name) => Some(*name),
+            Length::Fixed(_) => None,
+            _ => return Ok(None),
+        };
         let mut output = result.trim().to_owned();
-        if symbolic {
-            let tokens = crate::source::scan(&output).tokens;
-            for window in tokens.windows(3).rev() {
-                let t = &window[2];
-                if &output[window[0].span.clone()] != "Vec" {
-                    continue;
+        if let Some(dimension) = dimension {
+            let mut places = vec![];
+            type_syntax::read(result.trim()).each(&mut |ty| {
+                if let Some(Length::Named(name)) = ty.length_of_named_items() {
+                    places.push(*name);
                 }
-                if &output[t.span.clone()] == *dim {
-                    output.replace_range(t.span.clone(), "n");
-                } else if &output[t.span.clone()] == "n" {
+            });
+            for name in places.into_iter().rev() {
+                let start = name.as_ptr() as usize - result.trim().as_ptr() as usize;
+                if name == dimension {
+                    output.replace_range(start..start + name.len(), "n");
+                } else if name == "n" {
                     return Err(format!("{}: unbound output dimension 'n'", self.name.text));
                 }
             }
         }
+        let element = element.written;
         Ok(Some(VectorSignature {
-            input: format!("Vec {element} {}", if symbolic { "_" } else { dim }),
-            dimension: symbolic.then(|| dim.to_string()),
+            input: match dimension {
+                Some(_) => format!("Vec {element} _"),
+                None => format!("Vec {element} {length}"),
+            },
+            dimension: dimension.map(str::to_owned),
             result: output,
         }))
     }
@@ -445,16 +450,18 @@ impl Definition {
         let (_, result) = self
             .vector_signature()?
             .ok_or("Unsupported specification signature.")?;
-        let result = result.split_whitespace().collect::<Vec<_>>();
-        let extra = match result.as_slice() {
-            ["Vec", "Int" | "I64", "_"] => None,
-            ["Vec", "Int" | "I64", "n"] => Some("ensures result length = input".into()),
-            ["Vec", "Int" | "I64", n] if n.parse::<usize>().is_ok() => {
-                Some(format!("ensures result length = {n}"))
-            }
-            [kind @ ("Int" | "I64" | "F64")] => {
+        let result = type_syntax::read(&result);
+        let whole = |ty: &Type<'_>| matches!(ty.written, "Int" | "I64");
+        let extra = match crate::types::vector(&result) {
+            Some((item, [length])) if whole(item) => match length {
+                Length::Any => None,
+                Length::Named("n") => Some("ensures result length = input".into()),
+                Length::Fixed(length) => Some(format!("ensures result length = {length}")),
+                _ => return Err("Unsupported specification result signature.".into()),
+            },
+            None if whole(&result) || result.written == "F64" => {
                 let graph = declared(&header)?;
-                let expected = if *kind != "F64" { Ty::Int } else { Ty::Real };
+                let expected = if whole(&result) { Ty::Int } else { Ty::Real };
                 if !matches!(graph.outputs.as_slice(), [(name, id)] if name == "result" && graph.ty(*id) == expected)
                 {
                     return Err("Unsupported scalar specification signature.".into());

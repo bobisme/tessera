@@ -8,6 +8,7 @@ use crate::{
     random::{Distribution, Key, Label},
     source,
 };
+use crate::{type_syntax, types};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -28,17 +29,17 @@ impl<'a> Generators<'a> {
         let [vector, index] = test.generators.as_slice() else {
             return None;
         };
-        let ty: Vec<_> = vector.ty.text.split_whitespace().collect();
-        let ["Vec", element @ ("Int" | "I64"), length] = ty.as_slice() else {
+        let ty = type_syntax::read(&vector.ty.text);
+        let (element, [type_syntax::Length::Named(length)]) = types::vector(&ty)? else {
             return None;
         };
+        let element = element.written;
+        if !matches!(element, "Int" | "I64") {
+            return None;
+        }
         let vector = vector.name.text.as_str();
         let name = index.name.text.as_str();
-        if index.ty.text != *element
-            || !source::identifier(length)
-            || *length == vector
-            || *length == name
-        {
+        if index.ty.text != element || *length == vector || *length == name {
             return None;
         }
         let dependent_index = test.body[1..]
@@ -62,7 +63,7 @@ impl<'a> Generators<'a> {
             vector,
             length,
             index: name,
-            sized: *element == "I64",
+            sized: element == "I64",
             dependent_index,
         })
     }
