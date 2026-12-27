@@ -1,6 +1,6 @@
 //! Products have a static layout. Their evaluated leaves remain in the
 //! ordinary checked graph, in source evaluation order.
-use crate::Value;
+use crate::{Value, type_syntax};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Layout<T> {
@@ -194,72 +194,23 @@ pub(crate) fn arrow(text: &str) -> Option<(&str, &str)> {
 
 /// The arguments and result of a function type such as `(Int × Int → Bool)`.
 pub(crate) fn function_type(text: &str) -> Option<(Vec<&str>, &str)> {
-    let mut text = text.trim();
-    while let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
-        && split(inner, ',').count() == 1
-    {
-        text = inner.trim();
+    match type_syntax::read(text).shape {
+        type_syntax::Shape::Function(arguments, result) => Some((
+            arguments.iter().map(|ty| ty.written).collect(),
+            result.written,
+        )),
+        _ => None,
     }
-    let (input, result) = arrow(text)?;
-    let arguments = match input {
-        "()" => vec![],
-        input => split(input, '×').collect(),
-    };
-    Some((arguments, result))
 }
 
 pub(crate) fn parse_type(text: &str) -> Result<Layout<&str>, String> {
     parse_type_with_unit(text, false)
 }
 
+/// The records and tuples of a type, with the text of the types inside of them.
 pub(crate) fn parse_type_with_unit(text: &str, scalar_unit: bool) -> Result<Layout<&str>, String> {
-    fn parse(text: &str, depth: usize, scalar_unit: bool) -> Result<Layout<&str>, String> {
-        if depth == 96 {
-            return Err("product type nesting is too deep".into());
-        }
-        let text = text.trim();
-        if let Some(text) = text.strip_prefix('⟨').and_then(|s| s.strip_suffix('⟩')) {
-            let mut fields = Vec::new();
-            for field in split(text, '∥').filter(|_| !text.trim().is_empty()) {
-                let (key, ty) = field
-                    .split_once(':')
-                    .ok_or("expected product field label: type")?;
-                let key = key.trim();
-                if !crate::source::identifier(key) {
-                    return Err(format!("invalid field label '{key}'"));
-                }
-                if fields.iter().any(|(name, _)| name == key) {
-                    return Err(format!("duplicate field {key}"));
-                }
-                fields.push((key.into(), parse(ty, depth + 1, scalar_unit)?));
-            }
-            Ok(Layout::Record(fields))
-        } else if let Some(text) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-            let mut elements = split(text, ',').collect::<Vec<_>>();
-            if elements.len() == 1 && !elements[0].is_empty() {
-                return parse(elements[0], depth + 1, scalar_unit);
-            }
-            if elements.last() == Some(&"") {
-                elements.pop();
-            }
-            if scalar_unit && elements.is_empty() {
-                return Ok(Layout::Leaf("Unit"));
-            }
-            Ok(Layout::Tuple(
-                elements
-                    .into_iter()
-                    .map(|ty| parse(ty, depth + 1, scalar_unit))
-                    .collect::<Result<_, _>>()?,
-            ))
-        } else if text == "Unit" && !scalar_unit {
-            Ok(Layout::Tuple(vec![]))
-        } else if text.is_empty() {
-            Err("missing product member type".into())
-        } else {
-            Ok(Layout::Leaf(text))
-        }
-    }
-    parse(text, 0, scalar_unit)
+    let ty = type_syntax::read(text);
+    ty.layout(scalar_unit)?.try_map(&mut |ty| Ok(ty.text))
 }
 
 impl Layout<usize> {

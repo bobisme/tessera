@@ -4,6 +4,7 @@ use crate::{
     products::{self, Layout},
     source,
     symbols::{self, Scope, Substitution, Term},
+    type_syntax::{self, Length, Shape, Type},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -122,19 +123,6 @@ struct Names {
     inside: Option<String>,
 }
 
-pub(super) fn application<'a>(
-    text: &'a str,
-    names: &'a BTreeMap<String, Nominal>,
-) -> Option<(&'a Nominal, impl Iterator<Item = &'a str>)> {
-    let (head, args) = text.split_once('[')?;
-    let head = names.get(head.trim_end())?;
-    let args = args.strip_suffix(']')?;
-    if head.arity == 0 || products::split(args, ',').count() != head.arity {
-        return None;
-    }
-    Some((head, products::split(args, ',')))
-}
-
 /// Explicit symbolic type heads distinguish helper templates from the
 /// existing ranked signatures, which already have their own Nat inference.
 pub(crate) fn explicit(text: &str) -> bool {
@@ -157,16 +145,18 @@ impl Helper {
             .into_iter()
             .enumerate()
             .map(|(index, ty)| {
-                if products::function_type(&ty).is_some() {
+                let ty = type_syntax::read(&ty);
+                if matches!(ty.shape, Shape::Function(..)) {
                     let name = parameters.get(index).copied().unwrap_or("_");
-                    return Annotation::function(ty, name, &origin, &mut scope, names, 0);
+                    return Annotation::function(&ty, name, &origin, &mut scope, names, 0);
                 }
                 let role = format!("argument {}", index + 1);
-                Annotation::value(ty, &role, true, &mut scope, names)
+                Annotation::value(&ty, &role, true, &mut scope, names)
             })
             .collect::<Result<_, _>>()
             .map_err(|error| format!("{origin}: {error}"))?;
-        let result = Annotation::value(result, "result", false, &mut scope, names)
+        let result = type_syntax::read(&result);
+        let result = Annotation::value(&result, "result", false, &mut scope, names)
             .map_err(|error| format!("{origin}: {error}"))?;
         Ok(Self {
             arguments,
@@ -257,12 +247,13 @@ fn names_length(pattern: &Pattern, inside: bool) -> bool {
 
 impl Annotation {
     fn value(
-        text: String,
+        ty: &Type<'_>,
         role: &str,
         input: bool,
         scope: &mut Scope,
         names: &TypeNames,
     ) -> Result<Self, String> {
+        let text = ty.written.to_owned();
         if let Some(kind) = Kind::parse_at(&text, names) {
             kind.check_table_keys()?;
             return Ok(Self {
@@ -271,8 +262,7 @@ impl Annotation {
                 function: None,
             });
         }
-        let pattern = products::parse_type_with_unit(&text, true)?
-            .try_map(&mut |ty| Leaf::parse(ty, scope, role, input, names, 0))?;
+        let pattern = pattern(ty, scope, role, input, names, 0)?;
         Ok(Self {
             text,
             pattern: Some(Arc::new(pattern)),
@@ -282,7 +272,7 @@ impl Annotation {
 
     /// A function type. Its symbols are those of the helper's signature.
     fn function(
-        text: String,
+        ty: &Type<'_>,
         name: &str,
         origin: &str,
         scope: &mut Scope,
@@ -292,35 +282,35 @@ impl Annotation {
         if depth >= 96 {
             return Err("function type nesting is too deep".into());
         }
+        let Shape::Function(arguments, result) = &ty.shape else {
+            unreachable!("a function type")
+        };
+        let text = ty.written.to_owned();
         let origin = format!("{origin}, '{name}: {text}'");
-        let (arguments, result) = products::function_type(&text).expect("a function type");
-        let part = |ty: &str, scope: &mut Scope| {
+        let part = |ty: &Type<'_>, scope: &mut Scope| {
             let role = format!("the type of function '{name}'");
-            let mut part = Self::value(ty.into(), &role, true, scope, names).map_err(|error| {
-                if explicit(ty) {
+            let mut part = Self::value(ty, &role, true, scope, names).map_err(|error| {
+                if explicit(ty.written) {
                     format!("{error} in {role}")
                 } else {
-                    format!("unsupported or unknown type '{ty}' in {role}")
+                    format!("unsupported or unknown type '{}' in {role}", ty.written)
                 }
             })?;
             if part.pattern.is_none() {
                 // Always checked at the call, so that an error names the parameter.
-                let kind = Kind::parse_at(ty, names).expect("a concrete type");
+                let kind = Kind::parse_at(ty.written, names).expect("a concrete type");
                 part.pattern = Some(Arc::new(Layout::Leaf(Leaf::Concrete(kind))));
             }
             Ok::<_, String>(part)
         };
-        if products::function_type(result).is_some() {
+        if matches!(result.shape, Shape::Function(..)) {
             return Err(format!("function '{name}' cannot return a function yet"));
         }
         let arguments = arguments
-            .into_iter()
-            .map(|ty| {
-                if products::function_type(ty).is_some() {
-                    Self::function(ty.into(), name, &origin, scope, names, depth + 1)
-                } else {
-                    part(ty, scope)
-                }
+            .iter()
+            .map(|ty| match ty.shape {
+                Shape::Function(..) => Self::function(ty, name, &origin, scope, names, depth + 1),
+                _ => part(ty, scope),
             })
             .collect::<Result<_, _>>()?;
         let result = part(result, scope)?;
@@ -410,9 +400,22 @@ impl Boundary {
     }
 }
 
+/// The types inside the tuples and records of a type.
+fn pattern(
+    ty: &Type<'_>,
+    scope: &mut Scope,
+    role: &str,
+    input: bool,
+    names: &TypeNames,
+    depth: usize,
+) -> Result<Pattern, String> {
+    (ty.layout(true)?).try_map(&mut |ty| Leaf::of(ty, scope, role, input, names, depth))
+}
+
 impl Leaf {
-    fn parse(
-        ty: &str,
+    /// The type of a part that is no tuple or record.
+    fn of(
+        ty: &Type<'_>,
         scope: &mut Scope,
         role: &str,
         input: bool,
@@ -422,65 +425,56 @@ impl Leaf {
         if depth >= 96 {
             return Err("symbolic type nesting is too deep".into());
         }
-        let ty = ty.trim();
-        if let Some(kind) = Kind::parse_at(ty, names) {
+        if let Some(kind) = Kind::parse_at(ty.text, names) {
             kind.check_table_keys()?;
             return Ok(Self::Concrete(kind));
         }
-        let unsupported = || format!("unsupported or unknown scalar type '{ty}'");
-        let mut parse = |ty| {
-            products::parse_type_with_unit(ty, true)?
-                .try_map(&mut |ty| Self::parse(ty, scope, role, input, names, depth + 1))
+        let unsupported = || format!("unsupported or unknown scalar type '{}'", ty.text);
+        let mut of = |arguments: &[Type<'_>]| {
+            let patterns = arguments
+                .iter()
+                .map(|ty| pattern(ty, scope, role, input, names, depth + 1));
+            patterns.collect::<Result<Vec<_>, _>>()
         };
-        if let Some((head, args)) = application(ty, names) {
-            return Ok(Self::Applied(
-                head.clone(),
-                args.map(parse).collect::<Result<_, _>>()?,
-            ));
-        }
-        let (head, rest) = ty.split_once(char::is_whitespace).ok_or_else(unsupported)?;
-        let rest = rest.trim();
-        let args = match head {
-            "Seq" | "Set" | "Option" | "Secret" => vec![rest],
-            "Transition" => match super::transition_parts(rest) {
-                Some((state, stop)) if application(rest, names).is_none() => vec![state, stop],
-                _ => vec![rest],
-            },
-            "Map" | "Result" | "Stream" => {
-                let key = products::split_where(rest, char::is_whitespace)
-                    .next()
-                    .unwrap();
-                vec![key, rest[key.len()..].trim_start()]
+        let array = match &ty.shape {
+            Shape::Instance(head, arguments) => {
+                let head = names
+                    .get(*head)
+                    .filter(|head| head.arity != 0 && head.arity == arguments.len());
+                let head = head.ok_or_else(unsupported)?;
+                return Ok(Self::Applied(head.clone(), of(arguments)?));
             }
-            _ => vec![],
+            Shape::Applied(head, _) if matches!(*head, "Task" | "Sender" | "Receiver") => {
+                return Err(unsupported());
+            }
+            Shape::Applied(head, arguments) => {
+                return Ok(Self::Collection((*head).into(), of(arguments)?));
+            }
+            Shape::Parameter(symbol) => {
+                if !source::identifier(symbol) {
+                    return Err("expected a symbol after Type".into());
+                }
+                scope.use_symbol(symbol, symbols::Kind::Type, role.into(), input)?;
+                return Ok(Self::Type((*symbol).into()));
+            }
+            Shape::Array(array) => array,
+            _ => return Err(unsupported()),
         };
-        if !args.is_empty() {
-            return Ok(Self::Collection(
-                head.into(),
-                args.into_iter().map(&mut parse).collect::<Result<_, _>>()?,
-            ));
-        }
-        if head == "Type" {
-            if !source::identifier(rest) || rest == "_" {
-                return Err("expected a symbol after Type".into());
-            }
-            scope.use_symbol(rest, symbols::Kind::Type, role.into(), input)?;
-            return Ok(Self::Type(rest.into()));
-        }
-        if !matches!(head, "Vec" | "Matrix" | "Array") {
-            return Err(unsupported());
-        }
-        let element = products::split_where(rest, char::is_whitespace)
-            .next()
-            .unwrap();
-        let dims = rest[element.len()..].trim();
-        let element = element
+        // Without one pair of brackets, which is the most that an item can have.
+        let written = array.item.written;
+        let once = written
             .strip_prefix('(')
-            .and_then(|s| s.strip_suffix(')'))
-            .unwrap_or(element);
-        let element = Self::parse(element, scope, role, input, names, depth + 1)?;
+            .and_then(|ty| ty.strip_suffix(')'));
+        let once = once.unwrap_or(written);
+        let item = if once.trim() == array.item.text {
+            Self::of(&array.item, scope, role, input, names, depth + 1)?
+        } else {
+            let once = once.trim();
+            let unsupported = || format!("unsupported or unknown scalar type '{once}'");
+            Self::Concrete(Kind::parse_at(once, names).ok_or_else(unsupported)?)
+        };
         if !matches!(
-            &element,
+            &item,
             Self::Type(_)
                 | Self::Concrete(
                     Kind::Int(_)
@@ -491,43 +485,27 @@ impl Leaf {
                         | Kind::Bool
                         | Kind::Rune
                 )
-        ) && !matches!((&element, head), (Self::Concrete(Kind::String), "Vec"))
+        ) && !matches!((&item, array.head), (Self::Concrete(Kind::String), "Vec"))
         {
             return Err("a symbolic dense array requires a dense element Type".into());
         }
-        let dims = if head == "Array" {
-            dims.strip_prefix('[')
-                .and_then(|s| s.strip_suffix(']'))
-                .ok_or("expected Array ELEMENT [d,...]")?
-                .split(',')
-                .map(str::trim)
-                .collect::<Vec<_>>()
-        } else {
-            dims.split_whitespace().collect()
+        let Some(lengths) = &array.lengths else {
+            return Err("expected Array ELEMENT [d,...]".into());
         };
-        if !matches!(dims.len(), 1..=8)
-            || (head == "Vec" && dims.len() != 1)
-            || (head == "Matrix" && dims.len() != 2)
-        {
-            return Err(format!("invalid rank for {head}"));
+        if !array.has_rank() {
+            return Err(format!("invalid rank for {}", array.head));
         }
-        let axes = dims
-            .into_iter()
-            .map(|dim| {
-                if dim == "_" {
-                    return Ok(Axis::Wildcard);
-                }
-                if let Ok(n) = source::natural(dim) {
-                    return Ok(Axis::Fixed(n));
-                }
-                if !source::identifier(dim) {
-                    return Err(format!("invalid extent '{dim}'"));
-                }
-                scope.use_symbol(dim, symbols::Kind::Nat, role.into(), input)?;
-                Ok(Axis::Symbol(dim.into()))
-            })
-            .collect::<Result<_, String>>()?;
-        Ok(Self::Dense(Box::new(element), axes))
+        let axes = lengths.iter().map(|length| match *length {
+            Length::Any => Ok(Axis::Wildcard),
+            Length::Fixed(length) => Ok(Axis::Fixed(length)),
+            Length::Unknown(text) => Err(format!("invalid extent '{text}'")),
+            Length::Named(name) => {
+                scope.use_symbol(name, symbols::Kind::Nat, role.into(), input)?;
+                Ok(Axis::Symbol(name.into()))
+            }
+        });
+        let axes = axes.collect::<Result<_, String>>()?;
+        Ok(Self::Dense(Box::new(item), axes))
     }
 
     fn check(
@@ -1064,8 +1042,8 @@ impl Constructor {
             };
             for (index, (ty, actual)) in self.payload.iter().zip(actual.clone()).enumerate() {
                 let role = format!("{} payload {}", self.case, index + 1);
-                let pattern = products::parse_type_with_unit(ty, true)?
-                    .try_map(&mut |ty| Leaf::parse(ty, &mut scope, &role, true, names, 0))?;
+                let ty = type_syntax::read(ty);
+                let pattern = pattern(&ty, &mut scope, &role, true, names, 0)?;
                 call.check(&pattern, &actual, &role)?;
             }
             let args = self.parameters.iter().map(|name| {
