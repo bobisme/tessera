@@ -28,7 +28,7 @@ pub const ABI: &str = "tessera-native-cpu-v1.0";
 pub const LLVM_HELPER: &str = "tessera-llvm";
 pub const LLVM_HELPER_FEATURE: &str = "llvm-helper-v1";
 /// The package has an image of each launcher for the builtin linker.
-pub const LAUNCHER_IMAGE_FEATURE: &str = "launcher-images-v2";
+pub const LAUNCHER_IMAGE_FEATURE: &str = "launcher-images-v3";
 /// Every program names the form of the launcher that it needs.
 pub const LAUNCHER_PARTS_FEATURE: &str = crate::native_ssa::launcher::wire::PARTS_FEATURE;
 /// A launcher that lets a signal cancel the program.

@@ -41,6 +41,7 @@ mod error_sets;
 mod exact;
 pub(crate) mod examples;
 mod expectations;
+#[cfg(not(feature = "evaluator"))]
 mod f64_math;
 mod flow;
 mod folding;
@@ -55,18 +56,46 @@ pub(crate) use json::JsonOp;
 mod keys;
 mod known_lengths;
 mod lengths;
+#[cfg(not(feature = "evaluator"))]
+mod library;
+#[cfg(feature = "evaluator")]
+#[path = "scalars/library_table.rs"]
+pub(crate) mod library;
 mod limits;
 pub(crate) mod local_types;
 pub(crate) mod machine;
 mod native_control;
 mod native_durable;
 mod native_effects;
+#[cfg(not(feature = "evaluator"))]
 pub(in crate::composite) mod native_ssa;
+/// What the evaluator uses of it.
+#[cfg(feature = "evaluator")]
+mod native_ssa {
+    pub(super) mod readers;
+    /// Only the backend for Rust asks, which nothing here calls.
+    pub(super) mod parts {
+        use super::{super::Plan, readers::Readers};
+        pub(in super::super) struct Parts {
+            pub(in super::super) slots: Vec<usize>,
+        }
+        impl Parts {
+            pub(in super::super) fn of(_: &Plan, _: &Readers, _: usize) -> Option<Self> {
+                None
+            }
+        }
+    }
+}
+#[cfg(not(feature = "evaluator"))]
 pub(crate) use native_ssa::Dynamic as DynamicFailure;
+#[cfg(not(feature = "evaluator"))]
 pub(crate) use native_ssa::bench;
+#[cfg(not(feature = "evaluator"))]
 pub(crate) use native_ssa::effects::admitted_standalone as admitted_provider_imports;
+#[cfg(not(feature = "evaluator"))]
 pub(crate) use native_ssa::effects::{uses_loops, uses_paths};
 #[cfg(test)]
+#[cfg(not(feature = "evaluator"))]
 pub(crate) use native_ssa::tasks::TaskKernels;
 pub(crate) mod mutate;
 mod native_tasks;
@@ -80,7 +109,20 @@ pub(crate) mod patterns;
 pub(crate) mod polymorphism;
 mod process;
 mod random;
+#[cfg(any(not(feature = "evaluator"), feature = "regex"))]
 mod regex;
+#[cfg(all(feature = "evaluator", not(feature = "regex")))]
+mod regex {
+    /// Only the launcher for programs with `std.regex` has it.
+    pub(super) fn search(
+        _: &str,
+        _: &str,
+        _: usize,
+        _: impl FnMut(&mut dyn ExactSizeIterator<Item = Option<[usize; 2]>>),
+    ) -> Result<(), String> {
+        Err("this program was built without regular expressions".into())
+    }
+}
 pub(crate) mod recursion;
 mod ranges;
 pub(crate) mod regions;
@@ -4368,6 +4410,10 @@ impl Plan {
                             |value| value,
                         )
                     }
+                    // Native builds refuse a program with these.
+                    #[cfg(feature = "evaluator")]
+                    HostOp::Crypto(_) => return Err(without(step, "signatures")),
+                    #[cfg(not(feature = "evaluator"))]
                     HostOp::Crypto(crypto) => {
                         let [second, third] = args.map(|id| id.map(|i| &values[i]));
                         crypto.apply(&values[step.src], second, third, run.provider.as_deref())
@@ -4380,6 +4426,10 @@ impl Plan {
                         ),
                         |value| value,
                     ),
+                    // Only the launchers for programs with sockets have it.
+                    #[cfg(all(feature = "evaluator", not(feature = "network")))]
+                    HostOp::Network(_) => return Err(without(step, "the network")),
+                    #[cfg(any(not(feature = "evaluator"), feature = "network"))]
                     HostOp::Network(network) => {
                         let (network, args) = (*network, *args);
                         let result =
@@ -5282,7 +5332,8 @@ impl Plan {
         if RECORD {
             record(ScalarEvent::Entry(Progress::Enter(None)));
         }
-        let body = self.evaluate_steps::<RECORD>(0..self.steps.len(), &mut run, &mut record);
+        let record = &mut observer(&mut record);
+        let body = self.evaluate_steps::<RECORD>(0..self.steps.len(), &mut run, record);
         if RECORD {
             record(ScalarEvent::Entry(Progress::Finished(
                 body.as_ref().err().and_then(Exit::failure_class),
@@ -6672,4 +6723,28 @@ let argument_failure = |error: json::ArgumentError| {
         );
         writeln!(code, "let output = format!({fields:?});").unwrap();
     }
+}
+
+/// Each type of observer makes a copy of the whole evaluation. Every place that makes
+/// an observer passes it through here, so that a native program has one copy, which is
+/// 0.3 MB smaller.
+#[cfg(not(feature = "evaluator"))]
+#[inline(always)]
+fn observer(record: &mut impl FnMut(ScalarEvent)) -> &mut impl FnMut(ScalarEvent) {
+    record
+}
+#[cfg(feature = "evaluator")]
+fn observer(record: &mut dyn FnMut(ScalarEvent)) -> &mut dyn FnMut(ScalarEvent) {
+    record
+}
+
+/// What the evaluator says instead of an operation that its program cannot have.
+#[cfg(feature = "evaluator")]
+fn without(step: &Step, what: &str) -> Exit {
+    ExecutionFailure::new(
+        FailureClass::ResourceLimit,
+        step.op.name(),
+        format!("this program was built without {what}"),
+    )
+    .into()
 }

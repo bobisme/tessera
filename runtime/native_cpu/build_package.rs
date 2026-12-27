@@ -86,6 +86,8 @@ pub(crate) fn compiler(name: &str) -> Result<(PathBuf, String), String> {
 pub(crate) struct Tested<'a> {
     /// The component of the launcher in the place of the provider launcher.
     pub(crate) swapped: Option<String>,
+    /// The images keep what a program does not need, filled with a pattern.
+    pub(crate) filled: bool,
     /// More flags for the compiler of the launchers.
     pub(crate) flags: &'a [&'a str],
 }
@@ -167,6 +169,7 @@ pub(crate) fn build(
             core: &object,
             openings: launcher.openings,
             output: &output,
+            filled: tested.filled,
         };
         image_build::link(&image, cc, stage, &checked)
     };

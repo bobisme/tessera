@@ -77,7 +77,15 @@ fn build(out: &Path) -> Result<String, String> {
     used.insert(core);
     let files = ["Cargo.toml", "Cargo.lock"];
     used.extend(files.map(|name| runtime.join(name)));
-    let builders = ["package", "launcher", "images", "pieces", "backtraces"];
+    used.insert(runtime.join("typical_programs.txt"));
+    let builders = [
+        "package",
+        "launcher",
+        "images",
+        "pieces",
+        "constants",
+        "backtraces",
+    ];
     used.extend(builders.map(|name| runtime.join(format!("build_{name}.rs"))));
     let mut listed = String::new();
     for path in &used {

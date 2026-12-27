@@ -247,8 +247,9 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
     }
 }
 
-/// The runtime is built from its own lock file. A crate that differed there
-/// could bring other Unicode data than `tessera run` uses.
+/// The runtime and the evaluator for native programs are built from lock files of their
+/// own. A crate that differed there could bring other Unicode data than `tessera run`
+/// uses, or other digits of an F64.
 #[test]
 fn the_runtime_locks_the_same_crates_as_the_interpreter() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -271,6 +272,16 @@ fn the_runtime_locks_the_same_crates_as_the_interpreter() {
         found
     };
     let interpreter = locked("Cargo.lock");
+    // The evaluator has only crates of the main package, besides itself.
+    for (name, here) in locked("runtime/evaluator/Cargo.lock") {
+        if name != "tessera-evaluator" {
+            let known = interpreter.get(&name);
+            assert!(
+                known.is_some_and(|known| here.is_subset(known)),
+                "{name}: the evaluator has {here:?}, the interpreter {known:?}"
+            );
+        }
+    }
     let runtime = locked("runtime/native_cpu/Cargo.lock");
     let shared: Vec<_> = runtime
         .iter()

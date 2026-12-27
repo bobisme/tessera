@@ -5,7 +5,11 @@
 //! as a duplicate has to be one of the same number.
 use crate::FailureClass;
 
+#[cfg(not(feature = "evaluator"))]
 pub(crate) use crate::native_ssa::launcher::wire::INT_LIMIT;
+/// Nothing stops there in the evaluator.
+#[cfg(feature = "evaluator")]
+pub(crate) const INT_LIMIT: &str = "";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Beyond {

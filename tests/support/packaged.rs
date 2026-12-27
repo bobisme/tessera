@@ -285,7 +285,9 @@ impl Packaged {
             source,
             only: None,
             // Only the launcher differs then, which stock Rust does not use.
-            stock: std::env::var_os(distribution::TEST_INLINED).is_none(),
+            stock: [distribution::TEST_INLINED, distribution::TEST_FILLED]
+                .iter()
+                .all(|name| std::env::var_os(name).is_none()),
             fusion: false,
             effects: false,
             flags: &[],

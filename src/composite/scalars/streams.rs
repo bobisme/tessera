@@ -18,10 +18,9 @@ fn word_whitespace(ch: char) -> bool {
     CodePointSetData::new::<WhiteSpace>().contains(ch)
 }
 
+/// Whoever builds a program that counts the words of a stream provides the function.
 fn lowercase_word(word: &str) -> std::borrow::Cow<'_, str> {
-    use icu_casemap::CaseMapper;
-    use icu_locale_core::LanguageIdentifier;
-    CaseMapper::new().lowercase_to_string(word, &LanguageIdentifier::UNKNOWN)
+    super::library::lower(word).expect("the program contains it")
 }
 
 /// The continuation owns the producer state, including any resource guards.

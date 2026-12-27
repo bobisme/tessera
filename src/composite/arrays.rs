@@ -35,6 +35,7 @@ mod calls;
 mod exact;
 mod groups;
 mod integers;
+#[cfg(not(feature = "evaluator"))]
 pub(crate) mod native_ssa;
 mod products;
 mod specializations;

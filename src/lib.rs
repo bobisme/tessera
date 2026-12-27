@@ -1,3 +1,6 @@
+// `runtime/evaluator` compiles this source too, without what makes native programs
+// (bn-ox7c5). It uses only a part of what is left.
+#![cfg_attr(feature = "evaluator", allow(dead_code, unused_imports))]
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -5,7 +8,9 @@ pub mod abi;
 #[cfg(feature = "durable-sqlite")]
 pub mod activity_audit;
 pub mod array_view;
+#[cfg(not(feature = "evaluator"))]
 pub mod authoring;
+#[cfg(not(feature = "evaluator"))]
 pub mod bounds;
 pub mod cases;
 pub mod catalogue;
@@ -36,12 +41,16 @@ pub use inference::spec::{
 };
 pub use inference::{Analysis, Safety, Suggestions};
 pub mod format;
+#[cfg(not(feature = "evaluator"))]
 pub mod lint;
 pub mod modules;
 pub mod names;
 #[doc(hidden)]
+#[cfg(not(feature = "evaluator"))]
 pub mod native_build;
+#[cfg(not(feature = "evaluator"))]
 pub mod native_link;
+#[cfg(not(feature = "evaluator"))]
 mod native_ssa;
 mod large;
 pub use large::Large;
@@ -54,6 +63,7 @@ mod parallel;
 mod parser;
 mod plan;
 pub use plan::Explanation;
+#[cfg(not(feature = "evaluator"))]
 pub mod preview;
 mod products;
 mod quantile;
@@ -68,6 +78,8 @@ mod shared {
 pub mod replay;
 pub mod simulation;
 pub mod source;
+#[cfg(feature = "evaluator")]
+pub mod second_run;
 mod symbols;
 pub mod syntax_tree;
 pub mod testing;

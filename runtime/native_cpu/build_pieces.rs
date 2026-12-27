@@ -4,12 +4,19 @@
 //! the runtime. Here each section of the launcher object gets its *owners*: the
 //! groups of functions through which a program can reach it, or everybody.
 //! Code and constants with equal owners become one piece, an output section
-//! `tessera.code.OWNERS` or `tessera.rodata.OWNERS`. `--linker builtin` leaves
-//! out the pages of pieces whose owners a program does not use. No address
-//! changes, so nothing is linked again.
+//! `tessera.code.OWNERS` or `tessera.rodata.OWNERS`. Constants with addresses in
+//! them, which the loader fills in before it protects them, become
+//! `tessera.relro.OWNERS`. `--linker builtin` leaves out the pages of pieces whose
+//! owners a program does not use. No address changes, so nothing is linked again.
+//!
+//! Constants that a linker merges are first divided by their owners
+//! (`build_constants.rs`).
 //!
 //! What makes this safe is one rule, which `check` tests on every reference:
 //! whoever has a section also has what it refers to.
+#[path = "build_constants.rs"]
+mod constants;
+
 use object::{
     LittleEndian as LE,
     elf::{self, FileHeader64, Rela64, SectionHeader64, Sym64},
@@ -20,8 +27,10 @@ use object::{
 use std::{collections::BTreeMap, fmt::Write};
 
 /// Functions that programs use together. A program that calls one of a group
-/// keeps what all of them need. A new function needs a place here, and a new
-/// group one in [`TYPICAL`]. The order of the groups has no effect on sizes.
+/// keeps what all of them need. So a group should have functions that share code,
+/// or that the same programs call; a test refuses one with much code of its own. A
+/// new function needs a place here, and a new group one in [`TYPICAL`]. The order of
+/// the groups has no effect on sizes.
 pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     (
         "schema codecs",
@@ -42,47 +51,68 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     (
         "sequences and tables",
         &[
-            "nc_seq_i64_alloc_v1",
-            "nc_seq_i64_copy_v1",
-            "nc_seq_i64_release_v1",
-            "nc_seq_i64_extend_v1",
-            "nc_seq_i64_same_v1",
-            "nc_table_i64_pair_v1",
             "nc_rows_alloc_v1",
-            "nc_rows_copy_v1",
             "nc_rows_release_v1",
             "nc_rows_text_v1",
             "nc_rows_word_v1",
-            "nc_rows_set_text_v1",
-            "nc_rows_grow_v1",
-            "nc_rows_set_word_v1",
-            "nc_rows_table_v1",
-            "nc_rows_change_v1",
-            "nc_rows_find_v1",
-            "nc_rows_equal_v1",
-            "nc_rows_slice_v1",
-            "nc_rows_set_f64_v1",
-            "nc_rows_span_v1",
             "nc_rows_f32_v1",
             "nc_rows_f64_v1",
-            "nc_rows_set_span_v1",
+            "nc_rows_bytes_v1",
+            "nc_rows_set_text_v1",
+            "nc_rows_set_word_v1",
             "nc_rows_set_f32_v1",
-            "nc_rows_remove_v1",
-            "nc_rows_flatten_v1",
-            "nc_rows_flatten_span_v1",
+            "nc_rows_set_f64_v1",
+            "nc_rows_set_bytes_v1",
+            "nc_seq_i64_copy_v1",
+            "nc_seq_i64_release_v1",
+        ],
+    ),
+    ("copies of rows", &["nc_rows_copy_v1"]),
+    (
+        "rows in rows",
+        &[
             "nc_rows_make_v1",
             "nc_rows_child_v1",
             "nc_rows_set_child_v1",
+            "nc_rows_span_v1",
+            "nc_rows_set_span_v1",
             "nc_rows_extend_v1",
             "nc_rows_place_v1",
+            "nc_rows_remove_v1",
             "nc_rows_swap_v1",
             "nc_rows_swap_span_v1",
-            "nc_rows_bytes_v1",
-            "nc_rows_set_bytes_v1",
-            "nc_rows_from_i64_v1",
-            "nc_rows_to_i64_v1",
-            "nc_rows_concat_v1",
+            "nc_seq_i64_extend_v1",
+        ],
+    ),
+    (
+        "joining sequences",
+        &["nc_rows_concat_v1", "nc_seq_i64_alloc_v1"],
+    ),
+    (
+        "growing and slicing sequences",
+        &["nc_rows_grow_v1", "nc_rows_slice_v1"],
+    ),
+    (
+        "flattening",
+        &["nc_rows_flatten_v1", "nc_rows_flatten_span_v1"],
+    ),
+    (
+        "finding entries",
+        &[
+            "nc_rows_table_v1",
+            "nc_rows_find_v1",
             "nc_rows_same_v1",
+            "nc_rows_to_i64_v1",
+            "nc_table_i64_pair_v1",
+        ],
+    ),
+    ("changing entries", &["nc_rows_change_v1"]),
+    (
+        "comparing sequences",
+        &[
+            "nc_rows_equal_v1",
+            "nc_rows_from_i64_v1",
+            "nc_seq_i64_same_v1",
         ],
     ),
     (
@@ -106,20 +136,25 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_array_product_f32_v1",
         ],
     ),
+    ("filtering", &["nc_rows_filter_v1"]),
     (
-        "sort and group",
+        "grouping",
         &[
+            "nc_rows_group_v1",
+            "nc_rows_group_i64_v1",
+            "nc_rows_pick_span_v1",
+        ],
+    ),
+    ("sorting pairs of numbers", &["nc_rows_sort_span_v1"]),
+    (
+        "sorting",
+        &[
+            "nc_rows_sort_v1",
+            "nc_rows_sorted_v1",
             "nc_rows_order_v1",
             "nc_rows_order_span_v1",
             "nc_rows_pick_v1",
-            "nc_rows_pick_span_v1",
             "nc_rows_reorder_v1",
-            "nc_rows_sort_v1",
-            "nc_rows_sort_span_v1",
-            "nc_rows_group_v1",
-            "nc_rows_group_i64_v1",
-            "nc_rows_filter_v1",
-            "nc_rows_sorted_v1",
         ],
     ),
     (
@@ -155,27 +190,35 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_rows_frequencies_v1",
             "nc_rows_frequencies_i64_v1",
             "nc_rows_rune_frequencies_v1",
-            "nc_rows_runes_v1",
             "nc_rows_words_v1",
         ],
     ),
+    ("characters of texts", &["nc_rows_runes_v1"]),
+    ("texts", &["nc_utf8_copy_v1", "nc_utf8_release_v1"]),
     (
-        "texts",
+        "lengths and slices of texts",
+        &["nc_utf8_len_v1", "nc_utf8_slice_v1"],
+    ),
+    (
+        "comparing and extending texts",
+        &["nc_utf8_compare_v1", "nc_utf8_extend_v1"],
+    ),
+    ("splitting texts", &["nc_rows_split_v1"]),
+    (
+        "replacing in texts",
         &[
-            "nc_utf8_len_v1",
-            "nc_utf8_slice_v1",
-            "nc_utf8_split_count_v1",
-            "nc_utf8_copy_v1",
-            "nc_utf8_release_v1",
-            "nc_utf8_extend_v1",
-            "nc_utf8_compare_v1",
-            "nc_utf8_trim_v1",
-            "nc_utf8_offsets_v1",
-            "nc_rows_split_v1",
-            "nc_rows_join_v1",
             "nc_rows_replace_v1",
             "nc_rows_set_replaced_v1",
+            "nc_utf8_offsets_v1",
+            "nc_utf8_split_count_v1",
+        ],
+    ),
+    (
+        "joining and trimming texts",
+        &[
+            "nc_rows_join_v1",
             "nc_rows_from_runes_v1",
+            "nc_utf8_trim_v1",
         ],
     ),
     ("lower case", &["nc_unicode_lower_v1"]),
@@ -210,16 +253,26 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_bytes_same_v1",
             "nc_bytes_encode_v1",
             "nc_bytes_decode_v1",
-            "nc_bytes_decode_chunk_v1",
-            "nc_bytes_decode_lossy_v1",
             "nc_bytes_get_v1",
             "nc_bytes_slice_v1",
             "nc_bytes_rune_v1",
             "nc_bytes_extend_v1",
-            "nc_bytes_find_v1",
-            "nc_rows_join_bytes_v1",
+        ],
+    ),
+    (
+        "bytes and sequences",
+        &[
             "nc_rows_to_bytes_v1",
             "nc_rows_from_bytes_v1",
+            "nc_bytes_decode_chunk_v1",
+        ],
+    ),
+    (
+        "searching and joining bytes",
+        &[
+            "nc_bytes_find_v1",
+            "nc_bytes_decode_lossy_v1",
+            "nc_rows_join_bytes_v1",
         ],
     ),
     (
@@ -241,7 +294,6 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         &[
             "nc_random_derive_int_v1",
             "nc_random_derive_text_v1",
-            "nc_random_int_v1",
             "nc_random_key_v1",
             "nc_random_split_v1",
             "nc_random_unit_v1",
@@ -249,6 +301,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_random_restore_v1",
         ],
     ),
+    ("random numbers", &["nc_random_int_v1"]),
     (
         "effects",
         &[
@@ -259,13 +312,13 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_effect_bytes_v1",
             "nc_effect_args_v1",
             "nc_effect_chunks_v1",
-            "nc_effect_counts_v1",
             "nc_effect_own_text_v1",
             "nc_effect_decode_v1",
             "nc_effect_error_text_v1",
             "nc_effect_show_v1",
         ],
     ),
+    ("counting words of files", &["nc_effect_counts_v1"]),
     (
         "tasks",
         &["nc_task_give_v1", "nc_task_take_v1", "nc_task_rights_v1"],
@@ -277,10 +330,8 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ),
     ("host names", &["nc_net_resolve_v1"]),
     ("HTTP requests", &["nc_http_get_v1"]),
-    (
-        "signals and brackets",
-        &["tessera_launcher_form_flat_stop_v1", "nc_task_outcome_v1"],
-    ),
+    ("signals", &["tessera_launcher_form_flat_stop_v1"]),
+    ("outcomes of tasks", &["nc_task_outcome_v1"]),
     (
         "serve loops",
         &["nc_task_serve_v1", "nc_task_request_stop_v1"],
@@ -312,371 +363,21 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ("path text", &["nc_path_join_v1", "nc_path_display_v1"]),
 ];
 
-/// Groups that typical programs use together, and about how many of 50 do. A
-/// program leaves out whole pages, so what the same programs need should lie
-/// together: this decides the order of the pieces ([`order`]).
+/// Groups that programs use together, and how many do. A program leaves out whole
+/// pages, so what the same programs need should lie together: this decides the
+/// order of the pieces ([`order`]). `typical.py` counts them in all programs of the
+/// repository.
 ///
-/// **When you add a group,** name it in a set here, or the distribution stops.
-/// Copy the set of a program that uses it, with a weight of one, or add it to a
-/// set whose programs mostly use it. The sets need not be complete. Then build all
-/// programs of the repository before and after: if one grows by more than two
-/// pages, its set is missing.
-///
-/// The counts are those of the programs of this repository on 2026-12-25. An
-/// order made from half of them was as good for the other half (`bn-2nk61`).
-const TYPICAL: &[(u32, &[&str])] = &[
-    (4, &["scalar form"]),
-    (14, &["array form"]),
-    (1, &["array form", "snapshots"]),
-    (18, &["flat form"]),
-    (8, &["flat form", "texts"]),
-    (2, &["flat form", "bytes"]),
-    (16, &["flat form", "sequences and tables"]),
-    (12, &["flat form", "sequences and tables", "texts"]),
-    (3, &["flat form", "sequences and tables", "texts", "bytes"]),
-    (
-        3,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "numbers and texts",
-        ],
-    ),
-    (
-        1,
-        &["flat form", "sequences and tables", "arrays of floats"],
-    ),
-    (1, &["flat form", "sequences and tables", "matrix products"]),
-    (
-        2,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "bytes",
-            "sort and group",
-        ],
-    ),
-    (
-        2,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "bytes",
-            "words and frequencies",
-        ],
-    ),
-    (
-        2,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "bytes",
-            "numbers and texts",
-            "sort and group",
-            "JSON",
-        ],
-    ),
-    (
-        2,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "bytes",
-            "numbers and texts",
-            "words and frequencies",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "words and frequencies",
-            "lower case",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "bytes",
-            "lower case",
-            "upper case",
-            "letters",
-            "upper case letters",
-            "lower case letters",
-            "white space",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "graphemes",
-            "normalization",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "sort and group",
-            "composite keys",
-            "joins",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "values as text",
-        ],
-    ),
-    (
-        1,
-        &["flat form", "sequences and tables", "texts", "sorted JSON"],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "schema codecs",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "bytes",
-            "sha256",
-            "random keys",
-            "timestamp texts",
-        ],
-    ),
-    (
-        1,
-        &["flat form", "sequences and tables", "texts", "recursion"],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "numbers and texts",
-            "sine",
-            "cosine",
-            "tangent",
-            "arc sine",
-            "arc cosine",
-            "arc tangent",
-            "angle of a point",
-            "remainder of F64",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "numbers and texts",
-            "exponential",
-            "logarithm",
-            "logarithm to 2",
-            "logarithm to 10",
-            "power",
-            "hyperbolic tangent",
-        ],
-    ),
-    // Only `tessera bench` makes such programs, and nobody ships them. Without a
-    // weight, they do not decide the order.
-    (0, &["bench form"]),
-    (4, &["flat form", "effects"]),
-    (3, &["flat form", "texts", "effects"]),
-    (
-        3,
-        &["flat form", "sequences and tables", "texts", "effects"],
-    ),
-    (1, &["flat form", "bytes", "effects"]),
-    (
-        3,
-        &["flat form", "sequences and tables", "effects", "tasks"],
-    ),
-    (
-        3,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "numbers and texts",
-            "effects",
-            "tasks",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "effects",
-            "tasks",
-            "signals and brackets",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "effects",
-            "tasks",
-            "signals and brackets",
-            "serve loops",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "sockets",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "HTTP serving",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "host names",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "HTTP requests",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "standard input",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "environment",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "plain file writes",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "renames",
-        ],
-    ),
-    (
-        3,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "recursion",
-            "regular expressions",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "recursion",
-            "effects",
-            "regular expressions",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "system seeds",
-        ],
-    ),
-    (
-        1,
-        &[
-            "flat form",
-            "sequences and tables",
-            "texts",
-            "effects",
-            "path text",
-        ],
-    ),
-];
+/// **When you add a group,** give it a line there, or the distribution stops. Then
+/// build all programs of the repository before and after: if one grows by more than
+/// two pages, its set is missing.
+const TYPICAL: &str = include_str!("typical_programs.txt");
 /// A program that uses such a group has another launcher than one that does not.
 /// The first one that a launcher offers decides.
 const DECIDING: [&str; 2] = ["regular expressions", "effects"];
 
 /// Groups as bits. `Groups` in `src/native_link_finish.rs` reads them.
-type Owners = u64;
+type Owners = u128;
 /// The last bit would make [`EVERYBODY`] ambiguous.
 const _: () = assert!(GROUPS.len() < Owners::BITS as usize);
 const EVERYBODY: Owners = Owners::MAX;
@@ -862,14 +563,20 @@ impl<'a> Launcher<'a> {
     fn piece(&self, at: usize, owners: Owners) -> Option<String> {
         let (section, name) = (&self.sections[at], self.names[at]);
         let flags = section.sh_flags(LE);
-        // Everything else, such as constants that a linker merges, stays.
-        let plain = flags & !u64::from(elf::SHF_EXECINSTR) == u64::from(elf::SHF_ALLOC);
         let whole = owners == EVERYBODY || owners == 0;
-        if !plain || whole || section.sh_type(LE) != elf::SHT_PROGBITS || unwinding(name) {
+        if whole || section.sh_type(LE) != elf::SHT_PROGBITS || unwinding(name) {
             return None;
         }
-        let code = flags & u64::from(elf::SHF_EXECINSTR) != 0;
-        let kind = if code { "code" } else { "rodata" };
+        const CONSTANTS: u64 = elf::SHF_ALLOC as u64;
+        const CODE: u64 = CONSTANTS | elf::SHF_EXECINSTR as u64;
+        const WRITABLE: u64 = CONSTANTS | elf::SHF_WRITE as u64;
+        let kind = match flags {
+            CODE => "code",
+            CONSTANTS => "rodata",
+            WRITABLE if name.starts_with(b".data.rel.ro") => "relro",
+            // Everything else stays, such as merged constants of everybody.
+            _ => return None,
+        };
         Some(format!("tessera.{kind}.{owners:08x}"))
     }
 }
@@ -880,23 +587,25 @@ fn typical(offered: Owners) -> Result<Vec<(u32, Owners)>, String> {
     let bit = |name: &str| {
         let group = GROUPS.iter().position(|(group, _)| *group == name);
         let group = group.ok_or_else(|| {
-            format!("TYPICAL in build_pieces.rs names {name:?}, which is no group")
+            format!("typical_programs.txt names {name:?}, which is no group; count again with typical.py")
         })?;
         Ok::<_, String>(1 << group)
     };
     let mut sets = Vec::new();
-    for (weight, names) in TYPICAL {
+    for line in TYPICAL.lines().filter(|line| !line.starts_with('#')) {
+        let bad = || format!("typical_programs.txt has the line {line:?}");
+        let (weight, names) = line.split_once(' ').ok_or_else(bad)?;
         let mut set = 0;
-        for name in *names {
+        for name in names.split(", ") {
             set |= bit(name)?;
         }
-        sets.push((*weight, set));
+        sets.push((weight.parse::<u32>().map_err(|_| bad())?, set));
     }
     let named = sets.iter().fold(0, |all, (_, set)| all | set);
     let missing = (0..GROUPS.len()).find(|group| named & 1 << group == 0);
     if let Some(group) = missing {
         return Err(format!(
-            "the group {:?} is in no typical set; add it to TYPICAL in build_pieces.rs",
+            "the group {:?} is in no line of typical_programs.txt; that file says how to add it",
             GROUPS[group].0
         ));
     }
@@ -935,6 +644,14 @@ fn order(pieces: &BTreeMap<Owners, u64>, typical: &[(u32, Owners)]) -> Vec<Owner
     order
 }
 
+/// The kinds of pieces, each with the section that its pieces follow.
+const KINDS: [(&str, &str); 3] = [
+    ("code", ".text"),
+    ("rodata", ".rodata"),
+    // Inside the region that the loader protects.
+    ("relro", ".data.rel.ro"),
+];
+
 pub(crate) struct Pieces {
     /// The launcher object with a new name for each section of a piece.
     pub(crate) object: Vec<u8>,
@@ -947,6 +664,7 @@ pub(crate) struct Pieces {
 }
 
 pub(crate) fn divide(data: &[u8]) -> Result<Pieces, String> {
+    let data = &constants::divide(data)?[..];
     let launcher = Launcher::parse(data)?;
     let owners = launcher.owners()?;
     launcher.check(&owners)?;
@@ -982,7 +700,7 @@ pub(crate) fn divide(data: &[u8]) -> Result<Pieces, String> {
     let offered = callable.iter().fold(0, |all, (_, group, _)| all | group);
     let typical = typical(offered)?;
     let mut script = String::new();
-    for (kind, after) in [("code", ".text"), ("rodata", ".rodata")] {
+    for (kind, after) in KINDS {
         script += "SECTIONS\n{\n";
         let prefix = format!("tessera.{kind}.");
         let mut of_kind = BTreeMap::new();
@@ -1040,7 +758,8 @@ pub(crate) mod tests {
 
     /// The pieces that a function can reach, without the owners.
     pub(crate) fn reached(data: &[u8], function: &str) -> Option<BTreeSet<String>> {
-        let launcher = Launcher::parse(data).unwrap();
+        let data = constants::divide(data).unwrap();
+        let launcher = Launcher::parse(&data).unwrap();
         let owners = launcher.owners().unwrap();
         let mut waiting = vec![*launcher.defined.get(function)?];
         let mut seen = BTreeSet::new();
@@ -1062,15 +781,13 @@ pub(crate) mod tests {
         let [searching, acting, pure] =
             [most | regex, most, most & !effects].map(|offered| typical(offered).unwrap());
         assert!(searching.iter().all(|(_, set)| set & regex != 0));
-        // Such programs have that launcher with and without effects.
-        assert!(searching.iter().any(|(_, set)| set & effects != 0));
-        assert!(searching.iter().any(|(_, set)| set & effects == 0));
         let decided = |set: Owners| set & (regex | effects);
         assert!(acting.iter().all(|&(_, set)| decided(set) == effects));
         assert!(pure.iter().all(|&(_, set)| decided(set) == 0));
         assert!(!acting.is_empty() && !pure.is_empty());
         let sets = searching.len() + acting.len() + pure.len();
-        assert_eq!(sets, TYPICAL.len());
+        let lines = TYPICAL.lines().filter(|line| !line.starts_with('#'));
+        assert_eq!(sets, lines.count());
         // A launcher without a group has no set with it.
         let tables = bit("sequences and tables");
         let fewer = typical(most & !effects & !tables).unwrap();
@@ -1100,7 +817,7 @@ pub(crate) mod tests {
             .map(|line| line.split(' ').next().unwrap())
             .collect();
         let image = Launcher::parse(image).unwrap();
-        for kind in ["code", "rodata"] {
+        for (kind, _) in KINDS {
             let prefix = format!("tessera.{kind}.");
             let mut placed: Vec<_> = image.sections.iter().zip(&image.names).collect();
             placed.retain(|(_, name)| name.starts_with(prefix.as_bytes()));
@@ -1145,9 +862,61 @@ pub(crate) mod tests {
         assert!(error.contains("placed the pieces"), "{error}");
     }
 
+    /// Change a few references to constants, and a byte of a few constants.
+    pub(crate) fn wrong_constants_are_noticed(data: &[u8]) {
+        constants::tests::wrong_constants_are_noticed(data);
+    }
+
+    /// Functions with more code than this that share nothing with their group.
+    const ALONE: u64 = 4096;
+
+    /// A program that calls one function of a group pays for the others, so a
+    /// large one that has nothing to do with them needs a group of its own.
+    pub(crate) fn groups_belong_together(data: &[u8]) {
+        let launcher = Launcher::parse(data).unwrap();
+        let reach = |roots: &[&str]| {
+            let known = roots.iter().filter_map(|name| launcher.defined.get(name));
+            let mut waiting: Vec<_> = known.copied().collect();
+            let mut seen = BTreeSet::new();
+            while let Some(at) = waiting.pop() {
+                if seen.insert(at) {
+                    waiting.extend(&launcher.references[at]);
+                }
+            }
+            seen
+        };
+        // What almost every program has.
+        let base = reach(&["main", "tessera_launcher_form_flat_v1"]);
+        let mut alone = Vec::new();
+        for (group, functions) in GROUPS.iter().filter(|(_, functions)| functions.len() > 1) {
+            for function in *functions {
+                let others: Vec<_> = functions
+                    .iter()
+                    .filter(|f| *f != function)
+                    .copied()
+                    .collect();
+                let own = &reach(&[function]) - &base;
+                if own.is_disjoint(&(&reach(&others) - &base)) {
+                    let size: u64 = own
+                        .iter()
+                        .map(|&at| launcher.sections[at].sh_size(LE))
+                        .sum();
+                    if size > ALONE {
+                        alone.push(format!("{function} in {group:?}: {size} bytes"));
+                    }
+                }
+            }
+        }
+        assert!(
+            alone.is_empty(),
+            "these need a group of their own: {alone:#?}"
+        );
+    }
+
     /// Take each owner of a few sections away: the rule notices all of them.
     pub(crate) fn wrong_owners_are_noticed(data: &[u8]) {
-        let mut launcher = Launcher::parse(data).unwrap();
+        let data = constants::divide(data).unwrap();
+        let mut launcher = Launcher::parse(&data).unwrap();
         let good = launcher.owners().unwrap();
         launcher.check(&good).unwrap();
         let mut tried = 0;

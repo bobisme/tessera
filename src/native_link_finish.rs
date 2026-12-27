@@ -14,13 +14,22 @@
 //!
 //! An image has every function of the runtime. Those that only some programs
 //! use lie in *pieces*, sections whose names say which groups of functions need
-//! them (`runtime/native_cpu/build_pieces.rs`). A build leaves out the pages of
-//! the pieces that its program does not need. Addresses stay as they are, so
-//! such a file has gaps, and nothing is mapped there.
+//! them (`runtime/native_cpu/build_pieces.rs`). A build leaves out the pieces that
+//! its program does not need, in whole pages. Addresses stay as they are, so such a
+//! file has gaps, and no page inside them is mapped. What follows a gap keeps its
+//! place within a page. So it can share a page of the file with what lies before
+//! the gap, and has it in memory at two addresses.
+//!
+//! Constants with addresses in them are different. The loader fills those in and
+//! then protects the whole region with one call, which fails if something in it is
+//! not mapped. So a gap there is memory that has zeros and is not in the file. The
+//! relocations of such a piece go too. One that stays and points into a part that
+//! the program leaves out is an error.
 //!
 //! Unless a build asks for them, the unwinding tables of the runtime and the names
 //! of its inner functions go too. Only debuggers and profilers read them: a panic
-//! aborts, and nothing else walks a stack.
+//! aborts, and nothing else walks a stack. Then neighbouring pieces are also one
+//! section, because their headers and names were larger than some pieces.
 //!
 //! Only what Tessera's own emitters write is accepted. Everything else, such
 //! as writable data or constructors, is an error, never a different program.
@@ -68,6 +77,12 @@ const OPENINGS: [&[u8]; 2] = [b"tessera_launcher_entry_v1", b"tessera_task_entry
 const FUNCTIONS: &[u8] = b".tessera.functions";
 /// A piece: `PREFIX` + kind + `.` + the groups that need it, in hex.
 const PIECE: &[u8] = b"tessera.";
+/// An image for tests has this section. What a program does not need then stays in
+/// the file, filled with [`FILL`], so that a use of it shows. Zeros could pass for
+/// an empty text.
+const FILLED: &[u8] = b".tessera.filled";
+/// No address, no length and no number that a test expects. Code gets `int3`.
+const FILL: [u8; 2] = [0xa5, 0xcc];
 /// Notes that only reserve program headers.
 const SPARE: &[u8] = b".note.tessera.";
 /// Unwinding tables, which lie side by side.
@@ -172,10 +187,14 @@ struct Image<'a> {
     pieces: Vec<(usize, Groups)>,
     /// The sections of [`TABLES`].
     tables: Vec<usize>,
+    /// Loaded sections that every program has whole, with what only some of them
+    /// use: the table through which code finds others, and variables.
+    shared: Vec<Range<u64>>,
+    filled: bool,
 }
 
 /// The groups of functions that a program uses, as bits.
-type Groups = u64;
+type Groups = u128;
 
 impl<'a> Image<'a> {
     fn parse(data: &'a [u8]) -> Result<Self> {
@@ -228,6 +247,7 @@ impl<'a> Image<'a> {
         let names = names.ok_or_else(|| bad_image("it has no section names"))?;
         let (mut functions, mut pieces) = (HashMap::new(), Vec::new());
         let mut tables = Vec::new();
+        let (mut shared, mut filled) = (Vec::new(), false);
         for (index, section) in sections.iter().enumerate() {
             let name = string(names, section.sh_name(LE)).unwrap_or_default();
             if name == FUNCTIONS {
@@ -245,7 +265,10 @@ impl<'a> Image<'a> {
                 pieces.push((index, groups));
             } else if TABLES.contains(&name) {
                 tables.push(index);
+            } else if [&b".got"[..], b".data"].contains(&name) {
+                shared.push(addresses(section));
             }
+            filled |= name == FILLED;
         }
         Ok(Self {
             data,
@@ -255,6 +278,8 @@ impl<'a> Image<'a> {
             functions,
             pieces,
             tables,
+            shared,
+            filled,
             loaded,
             end,
             symbols,
@@ -263,6 +288,13 @@ impl<'a> Image<'a> {
             imports,
             import_names,
         })
+    }
+
+    fn name(&self, section: usize) -> Result<&'a [u8]> {
+        let names = self.sections.get(usize::from(self.header.e_shstrndx(LE)));
+        let names = names.and_then(|s| Some(&self.data[place(s, self.data)?]));
+        let name = names.and_then(|names| string(names, self.sections[section].sh_name(LE)));
+        name.ok_or_else(|| bad_image("it has no section names"))
     }
 
     fn sections(&self, kind: u32) -> impl Iterator<Item = &'a Section> {
@@ -310,38 +342,49 @@ impl<'a> Image<'a> {
         self.segments.iter().filter(|s| spare(s)).count()
     }
 
-    /// What a program that uses these groups does not need: the sections, and
-    /// at most `count` ranges of whole pages in the file, the largest ones. The
-    /// unwinding tables are among them if it does not keep `symbols`.
-    fn unused(
-        &self,
-        used: Groups,
-        symbols: bool,
-        count: usize,
-    ) -> Result<(BTreeSet<usize>, Vec<Range<usize>>)> {
+    /// The sections that a program with these groups does not need. The unwinding
+    /// tables are among them if it does not keep `symbols`.
+    fn unused(&self, used: Groups, symbols: bool) -> BTreeSet<usize> {
         let unused = self.pieces.iter().filter(|(_, groups)| groups & used == 0);
         let mut unused: BTreeSet<_> = unused.map(|&(index, _)| index).collect();
         if !symbols {
             unused.extend(&self.tables);
         }
+        unused
+    }
+
+    /// The part of the file that the loader makes read-only.
+    fn protected(&self) -> Range<u64> {
+        let kind = |s: &&ProgramHeader64<LE>| s.p_type(LE) == elf::PT_GNU_RELRO;
+        let found = self.segments.iter().find(kind);
+        found.map_or(0..0, |s| s.p_offset(LE)..s.p_offset(LE) + s.p_filesz(LE))
+    }
+
+    /// At most `count` ranges of the file, the largest ones, that have only these
+    /// sections, or the part of a table that is `free`. Each has a page or more.
+    fn gaps(&self, unused: &BTreeSet<usize>, free: Range<usize>, count: usize) -> Result<Vec<Gap>> {
+        let protected = self.protected();
         let mut ranges = Vec::new();
-        for &index in &unused {
+        for &index in unused {
             let section = &self.sections[index];
             let place = place(section, self.data);
             let place = place.ok_or_else(|| bad_image("a piece is outside the file"))?;
-            // It must lie in one segment that no program can write.
+            // It must lie in one segment, where no program can write.
             let inside = self.segments.iter().any(|segment| {
                 let start = segment.p_offset(LE);
+                let constant = segment.p_flags(LE) & elf::PF_W == 0
+                    && segment.p_filesz(LE) == segment.p_memsz(LE);
+                let relro =
+                    protected.start <= place.start as u64 && place.end as u64 <= protected.end;
                 segment.p_type(LE) == elf::PT_LOAD
-                    && segment.p_flags(LE) & elf::PF_W == 0
-                    && segment.p_filesz(LE) == segment.p_memsz(LE)
+                    && (constant || relro)
                     && start <= place.start as u64
                     && place.end as u64 <= start + segment.p_filesz(LE)
                     && section.sh_addr(LE).checked_sub(segment.p_vaddr(LE))
                         == Some(place.start as u64 - start)
             });
             if !inside {
-                return Err(bad_image("a piece is not in a read-only segment"));
+                return Err(bad_image("a piece is not in read-only memory"));
             }
             ranges.push((index, place));
         }
@@ -357,17 +400,31 @@ impl<'a> Image<'a> {
             }
             before = Some(index);
         }
-        // Page offsets in the file and in memory are equal.
-        let page = PAGE as usize;
-        for gap in &mut gaps {
-            *gap = gap.start.next_multiple_of(page)..gap.end / page * page;
-        }
-        gaps.retain(|gap| gap.start < gap.end);
-        gaps.sort_by_key(|gap| std::cmp::Reverse(gap.len()));
+        gaps.push(free);
+        let mut gaps: Vec<_> = gaps.into_iter().map(Gap).collect();
+        gaps.retain(|gap| gap.cut() > 0);
+        gaps.sort_by_key(|gap| std::cmp::Reverse(gap.cut()));
         gaps.truncate(count);
-        gaps.sort_by_key(|gap| gap.start);
-        Ok((unused, gaps))
+        gaps.sort_by_key(|gap| gap.0.start);
+        Ok(gaps)
     }
+}
+
+/// A range of an image that no segment of a finished file has.
+struct Gap(Range<usize>);
+
+impl Gap {
+    /// How much shorter it makes the file. Offsets in the file and addresses stay
+    /// equal within a page.
+    fn cut(&self) -> usize {
+        self.0.len() / PAGE as usize * PAGE as usize
+    }
+}
+
+/// The addresses of a section.
+fn addresses(section: &Section) -> Range<u64> {
+    let start = section.sh_addr(LE);
+    start..start.saturating_add(section.sh_size(LE))
 }
 
 fn spare(segment: &ProgramHeader64<LE>) -> bool {
@@ -386,22 +443,58 @@ fn describes_tables(segment: &ProgramHeader64<LE>) -> bool {
 struct Cut {
     /// Sections whose names and symbols go.
     sections: BTreeSet<usize>,
-    /// Ranges of the image, in order.
-    gaps: Vec<Range<usize>>,
+    /// In order.
+    gaps: Vec<Gap>,
     /// Whether the unwinding tables and the names of inner functions stay.
     symbols: bool,
+    /// Pieces that are part of another section, with that one.
+    joined: BTreeMap<usize, usize>,
 }
 
 impl Cut {
     /// Where a place of the uncut file is now.
     fn moved(&self, at: usize) -> usize {
-        let before = self.gaps.iter().take_while(|gap| gap.end <= at);
-        at - before.map(|gap| gap.len()).sum::<usize>()
+        let before = self.gaps.iter().take_while(|gap| gap.0.end <= at);
+        at - before.map(Gap::cut).sum::<usize>()
     }
 
     /// The new index of a section that stays.
     fn index(&self, section: usize) -> usize {
-        section - self.sections.range(..section).count()
+        let section = *self.joined.get(&section).unwrap_or(&section);
+        let gone = self.sections.range(..section).count() + self.joined.range(..section).count();
+        section - gone
+    }
+
+    /// Make one section of the pieces of one kind that lie side by side in the
+    /// file, with what little the program does not need between them.
+    fn join(&mut self, image: &Image<'_>, sections: &mut [Section]) -> Result<()> {
+        // The first one, its kind, and the last piece that was seen.
+        let mut open: Option<(usize, &[u8], usize)> = None;
+        for &(index, _) in &image.pieces {
+            let (start, name) = (sections[index].sh_offset(LE), image.name(index)?);
+            // `tessera.code` of `tessera.code.0000000f`.
+            let dot = name.iter().rposition(|&byte| byte == b'.').unwrap_or(0);
+            let kind = &name[..dot];
+            let beside = open.filter(|&(first, of, last)| {
+                let from = sections[first].sh_offset(LE) as usize;
+                let cut = |gap: &Gap| from <= gap.0.start && gap.0.end <= start as usize;
+                of == kind && last + 1 == index && !self.gaps.iter().any(cut)
+            });
+            let kept = !self.sections.contains(&index);
+            open = match beside {
+                Some((first, ..)) => {
+                    if kept {
+                        let end = start + sections[index].sh_size(LE);
+                        let size = end - sections[first].sh_offset(LE);
+                        sections[first].sh_size = U64::new(LE, size);
+                        self.joined.insert(index, first);
+                    }
+                    Some((first, kind, index))
+                }
+                None => kept.then_some((index, kind, index)),
+            };
+        }
+        Ok(())
     }
 }
 
@@ -755,14 +848,25 @@ pub fn finish(image: &[u8], objects: &[&[u8]], symbols: bool) -> Result<Vec<u8>>
     drop_libraries(&image, &mut out, &mut sections, math)?;
     let room = image.spare().checked_sub(program.segments.len());
     let room = room.ok_or_else(|| bad_image("it has no room for the program's segments"))?;
-    let (sections_left_out, gaps) = image.unused(used, symbols, room)?;
+    let unused = image.unused(used, symbols);
+    let free = drop_relocations(&image, &unused, &mut out, &mut sections)?;
+    let gaps = if image.filled {
+        fill(&image, &unused, &mut out)?;
+        Vec::new()
+    } else {
+        image.gaps(&unused, free, room)?
+    };
     let mut cut = Cut {
-        sections: sections_left_out,
+        sections: unused,
         gaps,
         symbols,
+        joined: BTreeMap::new(),
     };
+    if !symbols && !image.filled {
+        cut.join(&image, &mut sections)?;
+    }
     for gap in cut.gaps.iter().rev() {
-        out.drain(gap.clone());
+        out.drain(gap.0.start..gap.0.start + gap.cut());
     }
     write_segments(&image, &program, &cut, &mut out)?;
     cut.sections.extend(helpers(&image));
@@ -777,7 +881,8 @@ fn helpers(image: &Image<'_>) -> impl Iterator<Item = usize> {
     let sections = image.sections.iter().enumerate();
     let found = sections.filter(move |(_, section)| {
         let name = names.and_then(|names| string(names, section.sh_name(LE)));
-        name.is_some_and(|name| name == FUNCTIONS || name.starts_with(SPARE))
+        let helper = |name: &[u8]| [FUNCTIONS, FILLED].contains(&name) || name.starts_with(SPARE);
+        name.is_some_and(helper)
     });
     found.map(|(index, _)| index)
 }
@@ -858,6 +963,104 @@ fn drop_libraries(
     let start = section.sh_offset(LE) as usize;
     for (index, entry) in kept.iter().enumerate() {
         put(out, start + index * size_of_val(entry), bytes_of(entry))?;
+    }
+    Ok(())
+}
+
+/// Take the relocations of the sections that a program leaves out from the table
+/// of the loader. Returns the part of the file that the table no longer needs.
+///
+/// This also checks how the image was divided, without its groups: a constant that
+/// stays must not have the address of something that does not.
+fn drop_relocations(
+    image: &Image<'_>,
+    unused: &BTreeSet<usize>,
+    out: &mut [u8],
+    sections: &mut [Section],
+) -> Result<Range<usize>> {
+    let damaged = || bad_image("its relocations are damaged");
+    let dynamic = image.sections(elf::SHT_DYNAMIC).next();
+    let dynamic = dynamic.and_then(|s| Some((s, table::<Dyn64<LE>>(s, image.data)?)));
+    let (dynamic, tags) = dynamic.ok_or_else(damaged)?;
+    let tag = |tag: u32| {
+        let found = tags.iter().find(|entry| entry.d_tag(LE) == u64::from(tag));
+        found.map(|entry| entry.d_val(LE))
+    };
+    let (start, size) = (tag(elf::DT_RELA), tag(elf::DT_RELASZ));
+    let index = image.sections.iter().position(|section| {
+        let place = (Some(section.sh_addr(LE)), Some(section.sh_size(LE)));
+        section.sh_type(LE) == elf::SHT_RELA && place == (start, size)
+    });
+    let index = index.ok_or_else(damaged)?;
+    let place = place(&image.sections[index], image.data).ok_or_else(damaged)?;
+    const SIZE: usize = size_of::<Rela64<LE>>();
+    // As the program has changed them.
+    let entries = slice_from_bytes::<Rela64<LE>>(&out[place.clone()], place.len() / SIZE);
+    let entries = entries.map_err(|()| damaged())?.0.to_vec();
+
+    let mut left: Vec<_> = unused
+        .iter()
+        .map(|&s| addresses(&image.sections[s]))
+        .collect();
+    left.sort_by_key(|range| range.start);
+    let gone = |address: u64| {
+        let next = left.partition_point(|range| range.end <= address);
+        left.get(next).is_some_and(|range| range.contains(&address))
+    };
+    let relative = |entry: &Rela64<LE>| entry.r_type(LE, false) == elf::R_X86_64_RELATIVE;
+    // The loader takes so many of the first ones to be of this type.
+    let first = tag(elf::DT_RELACOUNT).unwrap_or(0) as usize;
+    if entries.len() < first || !entries[..first].iter().all(relative) {
+        return Err(damaged());
+    }
+    let (mut kept, mut kept_first) = (Vec::with_capacity(entries.len()), 0);
+    for (index, entry) in entries.iter().enumerate() {
+        let at = entry.r_offset(LE);
+        if gone(at) {
+            continue;
+        }
+        // Only code that is gone reads such an entry of a shared section.
+        let shared = image.shared.iter().any(|range| range.contains(&at));
+        if relative(entry) && !shared && gone(entry.r_addend(LE) as u64) {
+            return Err(bad_image(format!(
+                "what stays at {at:#x} has the address {:#x}, which the program leaves out",
+                entry.r_addend(LE)
+            )));
+        }
+        kept_first += usize::from(index < first);
+        kept.push(*entry);
+    }
+    let used = kept.len() * SIZE;
+    let free = place.start + used..place.end;
+    put(out, place.start, object::pod::bytes_of_slice(&kept))?;
+    out[free.clone()].fill(0);
+    sections[index].sh_size = U64::new(LE, used as u64);
+    // The libraries that go have moved the entries.
+    let start = dynamic.sh_offset(LE) as usize;
+    for at in (start..start + size_of_val(tags)).step_by(size_of::<Dyn64<LE>>()) {
+        let mut entry: Dyn64<LE> = read(out, at).ok_or_else(damaged)?;
+        let value = match entry.d_tag(LE) as u32 {
+            elf::DT_RELASZ => used,
+            elf::DT_RELACOUNT => kept_first,
+            _ => continue,
+        };
+        entry.d_val = U64::new(LE, value as u64);
+        put(out, at, bytes_of(&entry))?;
+    }
+    Ok(free)
+}
+
+/// Make a use of the pieces that a program leaves out show, for tests.
+fn fill(image: &Image<'_>, unused: &BTreeSet<usize>, out: &mut [u8]) -> Result<()> {
+    for (index, _) in &image.pieces {
+        if unused.contains(index) {
+            let section = &image.sections[*index];
+            let place = place(section, image.data).and_then(|place| out.get_mut(place));
+            let code = section.sh_flags(LE) & u64::from(elf::SHF_EXECINSTR) != 0;
+            place
+                .ok_or_else(|| bad_image("a piece is outside the file"))?
+                .fill(FILL[usize::from(code)]);
+        }
     }
     Ok(())
 }
@@ -969,13 +1172,19 @@ fn write_segments(
                 }
             };
             let end = start + segment.p_filesz(LE) as usize;
+            // Here the loader protects the gaps too, so they have memory.
+            let writable = segment.p_flags(LE) & elf::PF_W != 0;
             let mut from = start;
-            for gap in cut
-                .gaps
-                .iter()
-                .filter(|gap| start <= gap.start && gap.end <= end)
-            {
-                part(from, gap.start, (gap.start - from) as u64);
+            let gaps = cut.gaps.iter().map(|gap| &gap.0);
+            for gap in gaps.filter(|gap| start <= gap.start && gap.end <= end) {
+                if writable && gap.start == from {
+                    // Loaders differ in what they do with a part of only zeros.
+                    return Err(bad_image("its writable segment begins with a gap"));
+                }
+                // The page where the next part begins belongs to that part.
+                let next = gap.end / PAGE as usize * PAGE as usize;
+                let memory = if writable { next } else { gap.start };
+                part(from, gap.start, (memory - from) as u64);
                 from = gap.end;
             }
             let memory = segment.p_memsz(LE) - (from - start) as u64;
@@ -983,6 +1192,10 @@ fn write_segments(
         } else if !spare(segment) && (cut.symbols || !describes_tables(segment)) {
             let mut header = *segment;
             header.p_offset = word(cut.moved(start) as u64);
+            if segment.p_type(LE) == elf::PT_GNU_RELRO {
+                let end = cut.moved(start + segment.p_filesz(LE) as usize);
+                header.p_filesz = word((end - cut.moved(start)) as u64);
+            }
             headers.push(header);
         }
         if Some(index) == last {
@@ -1028,10 +1241,22 @@ fn write_sections(
     mut sections: Vec<Section>,
 ) -> Result<()> {
     let names_index = usize::from(image.header.e_shstrndx(LE));
-    let names = sections.get(names_index).and_then(|s| place(s, image.data));
-    let names = names.ok_or_else(|| bad_image("it has no section names"))?;
-    let mut names = image.data[names].to_vec();
     let first = sections.len();
+    let gone = |index: &usize| cut.sections.contains(index) || cut.joined.contains_key(index);
+    let parts: BTreeSet<_> = cut.joined.values().collect();
+    let mut names = vec![0];
+    for (index, section) in sections.iter_mut().enumerate().skip(1) {
+        if !gone(&index) {
+            let mut name = image.name(index)?;
+            if parts.contains(&index) {
+                let dot = name.iter().rposition(|&byte| byte == b'.');
+                name = &name[..dot.unwrap_or(name.len())];
+            }
+            section.sh_name = U32::new(LE, names.len() as u32);
+            names.extend(name);
+            names.push(0);
+        }
+    }
     for &(part, offset, address, size) in &program.segments {
         let word = |value: u64| U64::new(LE, value);
         let half = |value: u32| U32::new(LE, value);
@@ -1057,7 +1282,7 @@ fn write_sections(
     sections[symbols_index].sh_info = U32::new(LE, locals);
     for (index, section) in sections.iter_mut().enumerate().take(first).skip(1) {
         let loaded = section.sh_flags(LE) & u64::from(elf::SHF_ALLOC) != 0;
-        if cut.sections.contains(&index) {
+        if gone(&index) {
             continue;
         }
         if loaded || section.sh_type(LE) == elf::SHT_NOBITS {
@@ -1081,7 +1306,7 @@ fn write_sections(
         out.extend_from_slice(bytes);
     }
     out.resize(out.len().next_multiple_of(8), 0);
-    let stays = |&(index, _): &(usize, Section)| !cut.sections.contains(&index);
+    let stays = |(index, _): &(usize, Section)| !gone(index);
     let sections = sections.into_iter().enumerate().filter(stays);
     let sections: Vec<_> = sections
         .map(|(_, mut section)| {
@@ -1240,15 +1465,18 @@ pub fn check_image(data: &[u8]) -> Result<()> {
     let groups: BTreeSet<_> = image.functions.values().copied().collect();
     let groups = groups.into_iter();
     for (groups, symbols) in groups.flat_map(|groups| [(groups, true), (groups, false)]) {
-        let (unused, gaps) = image.unused(groups, symbols, usize::MAX)?;
-        for (index, section) in image.sections.iter().enumerate() {
+        let unused = image.unused(groups, symbols);
+        let (mut out, mut sections) = (data[..image.loaded].to_vec(), image.sections.to_vec());
+        let free = drop_relocations(&image, &unused, &mut out, &mut sections)?;
+        let gaps = image.gaps(&unused, free, usize::MAX)?;
+        for (index, section) in sections.iter().enumerate() {
             let loaded = section.sh_flags(LE) & u64::from(elf::SHF_ALLOC) != 0;
             let needed = loaded && section.sh_type(LE) != elf::SHT_NOBITS;
             if needed && !unused.contains(&index) {
                 let place = place(section, data).ok_or_else(|| bad_image("a section"))?;
                 if gaps
                     .iter()
-                    .any(|g| g.start < place.end && place.start < g.end)
+                    .any(|Gap(g)| g.start < place.end && place.start < g.end)
                 {
                     return Err(bad_image("a gap reaches into a section that stays"));
                 }

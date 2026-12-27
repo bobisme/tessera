@@ -68,6 +68,8 @@ pub(crate) struct Image<'a> {
     /// Functions of the program that the launcher calls.
     pub(crate) openings: &'a [&'a str],
     pub(crate) output: &'a Path,
+    /// For tests: programs keep what they do not need, filled with a pattern.
+    pub(crate) filled: bool,
 }
 
 /// Run a command, or explain why it failed.
@@ -148,6 +150,9 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
             // A function of the small C object, which every program has.
             glue += &format!(".ascii \"{name} 00000000\\n\"\n");
         }
+    }
+    if image.filled {
+        glue += ".section .tessera.filled,\"\",@progbits\n.byte 1\n";
     }
     let glue = assemble("glue", glue + &notes + STACK)?;
     roots.extend(

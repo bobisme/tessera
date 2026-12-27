@@ -406,8 +406,8 @@ fn pieces_of(program: &[u8]) -> BTreeSet<String> {
     names.filter(|name| name.starts_with("tessera.")).collect()
 }
 
-fn owners(piece: &str) -> u64 {
-    u64::from_str_radix(piece.rsplit('.').next().unwrap(), 16).unwrap()
+fn owners(piece: &str) -> u128 {
+    u128::from_str_radix(piece.rsplit('.').next().unwrap(), 16).unwrap()
 }
 
 /// Loaded ranges of memory.
@@ -416,6 +416,41 @@ fn loaded(program: &[u8]) -> Vec<std::ops::Range<u64>> {
     let file = object::File::parse(program).unwrap();
     let segments = file.segments();
     segments
+        .map(|s| s.address()..s.address() + s.size())
+        .collect()
+}
+
+/// Ranges of memory that come from the file. The rest of a segment has zeros.
+fn stored(program: &[u8]) -> Vec<std::ops::Range<u64>> {
+    use object::{Object, ObjectSegment};
+    let file = object::File::parse(program).unwrap();
+    let segments = file.segments();
+    segments
+        .map(|s| s.address()..s.address() + s.file_range().1)
+        .collect()
+}
+
+/// The table of the loader: place, type and symbol, and addend.
+fn relocations(program: &[u8]) -> Vec<(u64, u64, i64)> {
+    use object::{Object, ObjectSection};
+    let file = object::File::parse(program).unwrap();
+    let table = file.section_by_name(".rela.dyn").unwrap();
+    let words = table.data().unwrap().chunks(8);
+    let words: Vec<_> = words
+        .map(|w| u64::from_le_bytes(w.try_into().unwrap()))
+        .collect();
+    words.chunks(3).map(|e| (e[0], e[1], e[2] as i64)).collect()
+}
+
+/// The sections of an image that a finished file does not have.
+fn left_out(image: &[u8], kept: &BTreeSet<String>) -> Vec<std::ops::Range<u64>> {
+    use object::{Object, ObjectSection};
+    let file = object::File::parse(image).unwrap();
+    let pieces = file.sections().filter(|s| {
+        let name = s.name().unwrap();
+        name.starts_with("tessera.") && !kept.contains(name)
+    });
+    pieces
         .map(|s| s.address()..s.address() + s.size())
         .collect()
 }
@@ -432,9 +467,12 @@ fn each_function_comes_with_what_it_needs() {
     use distribution::image_build::pieces;
     use pieces::GROUPS;
     use pieces::tests::{
-        faults_are_noticed, pieces_are_in_order, reached, wrong_owners_are_noticed,
+        faults_are_noticed, pieces_are_in_order, reached, wrong_constants_are_noticed,
+        wrong_owners_are_noticed,
     };
     let package = Package::new();
+    // It has every function, and only functions of the others.
+    pieces::tests::groups_belong_together(&read(package.path("runtime/regex-launcher-v1.o")));
     let pair = Path::new(ROOT).join("tests/fixtures/tasks/concurrent-pair.tes");
     let source = package.source("fallible.tes", FALLIBLE);
     let mut tried = BTreeSet::new();
@@ -451,6 +489,7 @@ fn each_function_comes_with_what_it_needs() {
         let image = package.image(launcher);
         let launcher = read(package.path("runtime").join(launcher));
         wrong_owners_are_noticed(&launcher);
+        wrong_constants_are_noticed(&launcher);
         faults_are_noticed(&launcher, &image);
         pieces_are_in_order(&launcher, &image);
         let program = [&captured.kernel[..], &captured.metadata];
@@ -471,8 +510,24 @@ fn each_function_comes_with_what_it_needs() {
                 .iter()
                 .filter(|p| own.contains(*p) || owners(p) & 1 << group != 0);
             assert_eq!(found, expected.cloned().collect(), "{name}");
-            // Its pieces are loaded, whole.
-            let ranges = loaded(&finished);
+            // The loader still fills in every address of what is there, and no
+            // other.
+            let left = left_out(&image, &found);
+            let gone = |at: u64| left.iter().any(|range| range.contains(&at));
+            let kept: BTreeSet<_> = relocations(&finished).into_iter().collect();
+            let mut dropped = 0;
+            for entry in relocations(&image) {
+                let (at, kind, _) = entry;
+                if gone(at) {
+                    assert!(!kept.contains(&entry), "{name}: {entry:x?}");
+                    dropped += 1;
+                } else if kind == 8 {
+                    assert!(kept.contains(&entry), "{name}: {entry:x?}");
+                }
+            }
+            assert_eq!(kept.len() + dropped, relocations(&image).len(), "{name}");
+            // Its pieces are in the file, whole.
+            let ranges = stored(&finished);
             use object::{Object, ObjectSection};
             let file = object::File::parse(&finished[..]).unwrap();
             for section in file
@@ -495,15 +550,202 @@ fn each_function_comes_with_what_it_needs() {
     assert_eq!(tried.len(), all);
 }
 
+/// Without `--symbols` neighbouring pieces are one section. The loaded bytes are the
+/// same, every function that is there has its section, and no name is left over.
+#[test]
+fn neighbouring_pieces_are_one_section() {
+    use object::{Object, ObjectSection, ObjectSymbol};
+    let package = Package::new();
+    let words = Path::new(ROOT).join("examples/std-word-count.tes");
+    for (source, flags) in [
+        (package.source("fallible.tes", FALLIBLE), &[][..]),
+        (words, &[]),
+        (
+            Path::new(ROOT).join("tests/fixtures/network/serve.tes"),
+            &["--native-effects"],
+        ),
+    ] {
+        let captured = package.capture(&source, flags, "system", "cranelift");
+        let image = package.image(&captured.launcher);
+        let program = [&captured.kernel[..], &captured.metadata];
+        let plain = tessera::native_link::finish_image(&image, &program, false).unwrap();
+        let named = finish_image(&image, &program).unwrap();
+        let [plain, named] = [&plain, &named].map(|data| object::File::parse(&data[..]).unwrap());
+        let pieces = |file: &object::File<'_>| -> Vec<_> {
+            let found = file
+                .sections()
+                .filter(|s| s.name().unwrap().starts_with("tessera."));
+            found
+                .map(|s| {
+                    (
+                        s.name().unwrap().to_owned(),
+                        s.address()..s.address() + s.size(),
+                    )
+                })
+                .collect()
+        };
+        let (few, all) = (pieces(&plain), pieces(&named));
+        assert!(
+            few.len() < 20 && all.len() > 50,
+            "{} {}",
+            few.len(),
+            all.len()
+        );
+        for (name, piece) in &all {
+            let within = few
+                .iter()
+                .find(|(_, s)| s.start <= piece.start && piece.end <= s.end);
+            let (kind, _) = within.unwrap_or_else(|| panic!("{name}"));
+            assert!(name.starts_with(kind), "{name} {kind}");
+            // A section says where its bytes are.
+            let bytes = |file: &object::File<'_>| {
+                let mut sections = file.sections();
+                let section = sections.find(|s| {
+                    s.name().unwrap().starts_with("tessera.")
+                        && s.address() <= piece.start
+                        && piece.end <= s.address() + s.size()
+                });
+                let section = section.unwrap();
+                let at = (piece.start - section.address()) as usize;
+                section.data().unwrap()[at..at + (piece.end - piece.start) as usize].to_vec()
+            };
+            assert!(bytes(&plain) == bytes(&named), "{name}");
+        }
+        let mut functions = 0;
+        for symbol in plain
+            .symbols()
+            .filter(|s| s.is_global() && s.name().unwrap().starts_with("nc_"))
+        {
+            let section = plain
+                .section_by_index(symbol.section_index().unwrap())
+                .unwrap();
+            let range = section.address()..section.address() + section.size();
+            assert!(range.contains(&symbol.address()), "{symbol:?} {range:x?}");
+            functions += 1;
+        }
+        assert!(functions > 0);
+        let names = plain.section_by_name(".shstrtab").unwrap().data().unwrap();
+        let used: BTreeSet<_> = plain
+            .sections()
+            .map(|s| s.name().unwrap().to_owned())
+            .collect();
+        for name in names
+            .split(|&byte| byte == 0)
+            .filter(|name| !name.is_empty())
+        {
+            assert!(used.contains(std::str::from_utf8(name).unwrap()));
+        }
+    }
+}
+
+/// If a table that stays has the address of a part that goes, the image was
+/// divided wrongly, and no program is made from it.
+#[test]
+fn an_address_of_what_is_left_out_is_noticed() {
+    use object::{Object, ObjectSection};
+    let package = Package::new();
+    let source = package.source("fallible.tes", FALLIBLE);
+    let captured = package.capture(&source, &[], "system", "cranelift");
+    let image = package.image(&captured.launcher);
+    let program = [&captured.kernel[..], &captured.metadata];
+    let finished = finish_image(&image, &program).unwrap();
+    let left = left_out(&image, &pieces_of(&finished));
+    let file = object::File::parse(&image[..]).unwrap();
+    let start = file
+        .section_by_name(".rela.dyn")
+        .unwrap()
+        .file_range()
+        .unwrap()
+        .0;
+    let tables = file.section_by_name(".data.rel.ro").unwrap();
+    let tables = tables.address()..tables.address() + tables.size();
+    let entries = relocations(&image);
+    let stays = entries
+        .iter()
+        .position(|e| e.1 == 8 && tables.contains(&e.0));
+    let at = start as usize + stays.unwrap() * 24 + 16;
+    let mut tried = 0;
+    // Code, constants and other tables; the first byte and the last.
+    for part in left.iter().step_by(left.len() / 40 + 1) {
+        for target in [part.start, part.end - 1] {
+            let mut bad = image.clone();
+            bad[at..at + 8].copy_from_slice(&target.to_le_bytes());
+            let error = finish_image(&bad, &program).unwrap_err();
+            assert!(error.contains("which the program leaves out"), "{error}");
+            check_image(&bad).unwrap_err();
+            tried += 1;
+        }
+    }
+    assert!(tried > 40, "{tried}");
+}
+
+/// In this mode the parts that a program leaves out are in its file, and nothing
+/// in them looks like a value. `tests/native_recompiled.py` runs programs so.
+#[test]
+fn left_out_parts_are_filled_for_tests() {
+    use distribution::TEST_FILLED;
+    use object::{Object, ObjectSection};
+    if std::env::var_os(TEST_FILLED).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "left_out_parts_are_filled_for_tests"])
+            .env(TEST_FILLED, "1")
+            .output()
+            .unwrap();
+        success(&output);
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let package = Package::new();
+    let source = package.source("fallible.tes", FALLIBLE);
+    let captured = package.capture(&source, &[], "system", "cranelift");
+    let image = package.image(&captured.launcher);
+    let program = [&captured.kernel[..], &captured.metadata];
+    let finished = finish_image(&image, &program).unwrap();
+    let kept = pieces_of(&finished);
+    let file = object::File::parse(&image[..]).unwrap();
+    let mut kinds = BTreeSet::new();
+    for section in file.sections() {
+        let name = section.name().unwrap();
+        if name.starts_with("tessera.") {
+            let (at, size) = section.file_range().unwrap();
+            let bytes = &finished[at as usize..(at + size) as usize];
+            let code = name.starts_with("tessera.code.");
+            let pattern = if code { 0xcc } else { 0xa5 };
+            let filled = bytes.iter().all(|&byte| byte == pattern);
+            assert_eq!(filled, !kept.contains(name), "{name}");
+            kinds.insert((name.split('.').nth(1).unwrap(), filled));
+        }
+    }
+    assert_eq!(kinds.len(), 6, "{kinds:?}");
+    let path = package.path("filled");
+    fs::write(&path, &finished).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = execute(&path, &["-"], "7");
+    success(&output);
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("15"),
+        "{output:?}"
+    );
+}
+
 /// Nothing is mapped where a program has a gap, and it has few headers: older
 /// kernels accept at most a page of them.
 #[test]
 fn gaps_are_not_mapped() {
     let package = Package::new();
-    let source = package.source("fallible.tes", FALLIBLE);
-    let program = package.path("program");
-    let mut build = package.build(&source, &program, "builtin", "cranelift");
-    success(&build.output().unwrap());
+    let plain = package.source("fallible.tes", FALLIBLE);
+    mapped(&package, &plain, &[], false);
+    // Its launcher has many constants with addresses, and it needs few of them.
+    let sockets = "use std.net (connect)\nmain(x) : Int → Bool ← if x > 100 then isOk(connect(\"tcp,127.0.0.1,9\")) else false\n";
+    let sockets = package.source("sockets.tes", sockets);
+    mapped(&package, &sockets, &["--native-effects"], true);
+}
+
+/// `zeros`: it must have a gap among the constants that the loader protects.
+fn mapped(package: &Package, source: &Path, flags: &[&str], zeros: bool) {
+    let program = package.path(if zeros { "zeros" } else { "program" });
+    let mut build = package.build(source, &program, "builtin", "cranelift");
+    success(&build.args(flags).output().unwrap());
     let ranges = loaded(&read(&program));
     assert!(ranges.len() * 56 < 4096, "{}", ranges.len());
     let gaps: Vec<_> = ranges
@@ -514,6 +756,7 @@ fn gaps_are_not_mapped() {
     let size: u64 = gaps.iter().map(|gap| gap.end - gap.start).sum();
     assert!(size > 500_000, "{size}");
     let mut child = Command::new(&program)
+        .args(zeros.then_some("--network"))
         .arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -528,6 +771,7 @@ fn gaps_are_not_mapped() {
         if wait.contains("pipe") {
             break maps;
         }
+        assert!(child.try_wait().unwrap().is_none(), "it ended");
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
     let range = |line: &str| {
@@ -543,6 +787,29 @@ fn gaps_are_not_mapped() {
             let apart = mapped.end <= base + gap.start || base + gap.end <= mapped.start;
             assert!(apart, "{gap:x?} {line}");
         }
+    }
+    // A gap among constants with addresses is memory with zeros that nobody can
+    // write. The last such range has variables.
+    let file = read(&program);
+    let empty: Vec<_> = loaded(&file)
+        .into_iter()
+        .zip(stored(&file))
+        .map(|(all, stored)| stored.end..all.end)
+        .filter(|empty| empty.start < empty.end)
+        .collect();
+    let (_, empty) = empty.split_last().unwrap();
+    assert!(!zeros || !empty.is_empty(), "{empty:x?}");
+    for gap in empty {
+        assert!(gap.end % 4096 == 0, "{gap:x?}");
+        let first = gap.start.next_multiple_of(4096);
+        if first == gap.end {
+            continue; // The zeros are only in the last page of the part before it.
+        }
+        let mut lines = own.lines();
+        let line = lines.find(|line| range(line).contains(&(base + first)));
+        let line = line.unwrap();
+        assert!(line.contains(" r--p 00000000 00:00 0"), "{line}");
+        assert!(range(line).end >= base + gap.end, "{line}");
     }
     child.stdin.take().unwrap().write_all(b"7").unwrap();
     success(&child.wait_with_output().unwrap());
@@ -1214,6 +1481,19 @@ fn images_are_checked_when_packaged_and_when_used() {
     let output = package.path("program");
     let image = package.image("launcher-v1.o");
     check_image(&image).unwrap();
+    // A piece must not lie where a program could change it.
+    let mut open = image.clone();
+    let headers = 64..64 + 56 * usize::from(u16::from_le_bytes([image[56], image[57]]));
+    let protected = headers
+        .step_by(56)
+        .find(|&at| image[at..at + 4] == 0x6474_e552u32.to_le_bytes());
+    let size = protected.unwrap() + 32;
+    open[size..size + 8].copy_from_slice(&0x1000u64.to_le_bytes());
+    let error = check_image(&open).unwrap_err();
+    assert!(
+        error.contains("a piece is not in read-only memory"),
+        "{error}"
+    );
     // A name from a newer C library, of the same length.
     let version = b"\0GLIBC_2.34\0";
     let at = image.windows(version.len()).position(|w| w == version);
@@ -1274,7 +1554,7 @@ fn images_are_checked_when_packaged_and_when_used() {
     // A package from before the images existed says so.
     for name in ["runtime/runtime-manifest.json", "requirement.json"] {
         let text = fs::read_to_string(package.path(name)).unwrap();
-        fs::write(package.path(name), text.replace("launcher-images-v2", "zz")).unwrap();
+        fs::write(package.path(name), text.replace("launcher-images-v3", "zz")).unwrap();
     }
     fs::remove_file(&output).unwrap();
     refuse("the runtime package has no launcher images, which --linker builtin needs");

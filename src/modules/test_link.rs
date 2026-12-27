@@ -2,9 +2,10 @@ use super::{
     Definition, Fragment, Linked, Project, Reference, Target, TestCase, TestDeclaration,
     TestDeclarationId, stdlib,
 };
+#[cfg(not(feature = "evaluator"))]
+use crate::native_build::{Bench, BenchRefused};
 use crate::{
     composite::{CpuArtifact, scalars},
-    native_build::{Bench, BenchRefused},
     parser::{EntryBody, TestHelper},
     source,
     testing::{Program, property::Generators},
@@ -281,6 +282,7 @@ impl Project {
 
     /// The same for a native backend. `source` is the package as the user named
     /// it.
+    #[cfg(not(feature = "evaluator"))]
     pub(crate) fn lower_bench(
         &self,
         case: &TestCase,

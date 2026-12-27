@@ -371,6 +371,9 @@ fn a_program_has_only_the_functions_that_it_calls() {
         "math.power(math.sin(x), math.ln(x)) + math.tan(x) + math.exp(x) + math.acos(x) + math.atan(x) + math.tanh(x) + math.log10(x) + math.log2(x)",
     );
     eprintln!("none {none}, sine {sine}, power {power}, nearly all {all}");
+    if std::env::var_os(packaged::distribution::TEST_FILLED).is_some() {
+        return; // Those programs keep everything.
+    }
     assert!(none < sine && sine < power && power + 60_000 < all);
 }
 

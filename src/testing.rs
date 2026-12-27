@@ -6,8 +6,9 @@ use crate::{
         EffectBindings, EffectGrants, IntegrationSuite, NativeSuite, Target, TestCase, TestCaseId,
         TestDeclarationId, VirtualProvider, errors,
     },
-    native_build::{Bench, BenchRefused},
 };
+#[cfg(not(feature = "evaluator"))]
+use crate::native_build::{Bench, BenchRefused};
 use serde::Serialize;
 use std::{
     cmp::Ordering,
@@ -521,6 +522,7 @@ impl NativeSuite {
 
     /// The same for a native backend, checked and ready to build, or why there
     /// is none. `source` is the package as the user named it.
+    #[cfg(not(feature = "evaluator"))]
     pub fn native_bench(
         &self,
         case: &TestCase,

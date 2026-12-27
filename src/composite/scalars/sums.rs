@@ -298,7 +298,11 @@ impl Plan {
             let mut output = Vec::with_capacity(chunk.len());
             for value in chunk {
                 worker.values[item] = value.clone();
-                let value = self.eval_boundary::<false>(body, &mut worker, &mut |_| {})?;
+                let value = self.eval_boundary::<false>(
+                    body,
+                    &mut worker,
+                    &mut super::observer(&mut |_| {}),
+                )?;
                 parts.add(&value)?;
                 output.push(value);
             }

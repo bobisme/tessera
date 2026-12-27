@@ -196,8 +196,11 @@ impl Function {
             fold_indexes: Default::default(),
             depth: caller.depth + usize::from(self.recursive),
         };
-        let result = match plan.evaluate_steps::<false>(0..plan.steps.len(), &mut run, &mut |_| {})
-        {
+        let result = match plan.evaluate_steps::<false>(
+            0..plan.steps.len(),
+            &mut run,
+            &mut super::observer(&mut |_| {}),
+        ) {
             Ok(()) => Ok(product_value(
                 &plan.result_layout,
                 &|&id| Some(run.values[id].clone()),

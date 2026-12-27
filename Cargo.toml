@@ -18,6 +18,10 @@ native-images = ["dep:tessera-native-images"]
 durable-sqlite = ["dep:rusqlite"]
 durable-postgres = []
 
+# `runtime/evaluator` compiles the same source and has these features (bn-ox7c5).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("evaluator", "network", "regex"))'] }
+
 [lib]
 crate-type = ["rlib", "cdylib"]
 

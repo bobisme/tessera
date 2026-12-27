@@ -22,6 +22,7 @@ pub(crate) mod evaluator;
 mod extract;
 mod fusion;
 mod native;
+#[cfg(not(feature = "evaluator"))]
 mod native_entry;
 pub use native::CpuArtifact;
 mod specialize;

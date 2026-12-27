@@ -36,6 +36,12 @@ pub(crate) const TEST_LAUNCHER: &str = "TESSERA_TEST_LAUNCHER";
 #[allow(dead_code)]
 pub(crate) const TEST_INLINED: &str = "TESSERA_TEST_INLINED_LAUNCHERS";
 
+/// If this is set, programs of the builtin linker from a test package keep what
+/// they do not need, filled with a pattern: a use of it shows, where zeros could
+/// pass for an empty text. See `tests/native_recompiled.py`.
+#[allow(dead_code)]
+pub(crate) const TEST_FILLED: &str = "TESSERA_TEST_FILLED_PIECES";
+
 /// Licenses of the code inside the launchers, and so inside programs.
 const NOTICES_FILE: &str = "tessera-native-NOTICES.txt";
 /// Licenses of the code inside the helper.
@@ -91,6 +97,8 @@ fn build_in(
         source.with_file_name("build_launcher.rs"),
         source.with_file_name("build_images.rs"),
         source.with_file_name("build_pieces.rs"),
+        source.with_file_name("build_constants.rs"),
+        source.with_file_name("typical_programs.txt"),
         source.with_file_name("build_backtraces.rs"),
         source.with_file_name("Cargo.toml"),
         source.with_file_name("Cargo.lock"),
@@ -243,6 +251,7 @@ fn build_in(
         shared.map_or_else(|| stage.join("launcher-target"), Path::to_path_buf);
     let mut tested = build_package::Tested {
         swapped: shared.and_then(|_| env::var(TEST_LAUNCHER).ok()),
+        filled: shared.is_some() && env::var_os(TEST_FILLED).is_some(),
         ..Default::default()
     };
     if shared.is_some() && env::var_os(TEST_INLINED).is_some() {

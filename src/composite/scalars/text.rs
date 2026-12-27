@@ -1,23 +1,16 @@
 use super::bytes::ByteOp;
 use super::collections;
-use super::f64_math;
 use super::integer::Integer;
 use super::json::JsonOp;
+use super::library;
 use super::random::RandomOp;
 use super::runtime::{Binary, Kind, Scalar};
 use super::schema::SchemaOp;
 use super::sha256::sha256_hex;
 use super::tables::{self, TableOp};
 use super::value_ops;
-use icu_casemap::CaseMapper;
-use icu_locale_core::LanguageIdentifier;
-use icu_properties::{
-    CodePointSetData,
-    props::{Alphabetic, Lowercase, Uppercase, WhiteSpace},
-};
+use icu_properties::{CodePointSetData, props::WhiteSpace};
 use std::borrow::Cow;
-use unicode_normalization::UnicodeNormalization;
-use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TextOp {
@@ -372,39 +365,27 @@ impl TextOp {
                 value_ops::rune_ids(text, &alphabet)
             }
             (Self::Graphemes, String(s)) => {
-                Seq(s.graphemes(true).map(|s| String(s.into())).collect())
+                Seq(library::graphemes(s)?.map(|s| String(s.into())).collect())
             }
-            (Self::Lower, String(s)) => {
-                let lower = CaseMapper::new().lowercase_to_string(s, &LanguageIdentifier::UNKNOWN);
-                String(match lower {
-                    Cow::Borrowed(_) => s.clone(),
-                    Cow::Owned(lower) => lower.into(),
-                })
-            }
-            (Self::Upper, String(s)) => {
-                let upper = CaseMapper::new().uppercase_to_string(s, &LanguageIdentifier::UNKNOWN);
-                String(match upper {
-                    Cow::Borrowed(_) => s.clone(),
-                    Cow::Owned(upper) => upper.into(),
-                })
-            }
+            (Self::Lower, String(s)) => String(match library::lower(s)? {
+                Cow::Borrowed(_) => s.clone(),
+                Cow::Owned(lower) => lower.into(),
+            }),
+            (Self::Upper, String(s)) => String(match library::upper(s)? {
+                Cow::Borrowed(_) => s.clone(),
+                Cow::Owned(upper) => upper.into(),
+            }),
             (Self::Is, Rune(rune)) => {
                 let Some(String(property)) = extra.next() else {
                     unreachable!("checked property name");
                 };
-                Bool(match &*property {
-                    "letter" => CodePointSetData::new::<Alphabetic>().contains(*rune),
-                    "upper" => CodePointSetData::new::<Uppercase>().contains(*rune),
-                    "lower" => CodePointSetData::new::<Lowercase>().contains(*rune),
-                    "space" => CodePointSetData::new::<WhiteSpace>().contains(*rune),
-                    _ => return Err("unknown Unicode property".into()),
-                })
+                Bool(library::is(&property, *rune)?)
             }
             (Self::RealCall, &Real(second)) => {
                 let (Some(String(name)), Some(Real(first))) = (extra.next(), extra.next()) else {
                     unreachable!("checked operands");
                 };
-                Real(real_call(&name, first, second)?)
+                Real(library::real(&name, first, second)?)
             }
             (Self::IntAnd, Int(b)) => {
                 let Some(Int(a)) = extra.next() else {
@@ -424,20 +405,13 @@ impl TextOp {
                 let Some(Int(form)) = extra.next() else {
                     unreachable!("checked normalization form type");
                 };
-                let normalized: std::string::String = match form.word_or_error()? {
-                    0 => s.nfc().collect(),
-                    1 => s.nfd().collect(),
-                    2 => s.nfkc().collect(),
-                    3 => s.nfkd().collect(),
-                    _ => return Err("unknown Unicode normalization form".into()),
-                };
-                String(normalized.into())
+                String(library::normalize(form.word_or_error()?, s)?.into())
             }
             (Self::ScalarOffsets, String(s)) => {
                 value_ops::byte_offsets(s.char_indices().map(|(at, _)| at), s.len())
             }
             (Self::GraphemeOffsets, String(s)) => {
-                value_ops::byte_offsets(s.grapheme_indices(true).map(|(at, _)| at), s.len())
+                value_ops::byte_offsets(library::grapheme_starts(s)?, s.len())
             }
             (Self::SliceBytes, String(s)) => value_ops::slice_bytes(
                 s,
@@ -669,33 +643,6 @@ fn tagged(value: &serde_json::Value) -> Option<(&str, &serde_json::Value)> {
         .iter()
         .next()
         .map(|(tag, value)| (tag.as_str(), value))
-}
-
-fn real_call(name: &str, first: f64, second: f64) -> Result<f64, String> {
-    let (value, two) = match name {
-        "power" => (f64_math::power(first, second), true),
-        "atan2" => (f64_math::atan2(first, second), true),
-        "remainder" => {
-            let value = f64_math::remainder(first, second);
-            return f64_math::checked(value, || format!("the remainder of {first} and {second}"));
-        }
-        "exp" => (f64_math::exp(second), false),
-        "ln" => (f64_math::ln(second), false),
-        "log2" => (f64_math::log2(second), false),
-        "log10" => (f64_math::log10(second), false),
-        "sin" => (f64_math::sin(second), false),
-        "cos" => (f64_math::cos(second), false),
-        "tan" => (f64_math::tan(second), false),
-        "asin" => (f64_math::asin(second), false),
-        "acos" => (f64_math::acos(second), false),
-        "atan" => (f64_math::atan(second), false),
-        "tanh" => (f64_math::tanh(second), false),
-        _ => return Err("unknown function of an F64".into()),
-    };
-    f64_math::checked(value, || match two {
-        true => format!("{name}({first}, {second})"),
-        false => format!("{name}({second})"),
-    })
 }
 
 /// The byte spans of each match and of its groups. A limit of 0 finds all.

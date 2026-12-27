@@ -218,6 +218,7 @@ impl OrderedPlan<'_> {
     }
 
     /// For a plan that is only lowered to native code and never run.
+    #[cfg(not(feature = "evaluator"))]
     pub(crate) fn erase_origins(&mut self) {
         self.scalar.erase_origins();
     }

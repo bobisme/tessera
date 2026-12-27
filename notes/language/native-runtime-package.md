@@ -138,7 +138,7 @@ warnings needs it, and any other has the same metadata as before.
 
 ### Launcher images
 
-The feature `launcher-images-v2` means that the package has `launcher-v1.image`,
+The feature `launcher-images-v3` means that the package has `launcher-v1.image`,
 `provider-launcher-v1.image`, `network-launcher-v1.image` and
 `regex-launcher-v1.image`, for
 [`--linker builtin`](native-backend-guide.md#choose-the-linker). An image is a
@@ -193,13 +193,31 @@ it needs. A pure program is about 330 KB; the image is 1,360 KB.
   launcher object. Code and constants with the same groups become one *piece*,
   a section such as `tessera.code.00000005`; the number has a bit for each group.
   What `main`, the loader or the C library can reach is in no piece.
+- Short texts and numbers, which a linker merges, are in one section for the whole
+  launcher. They are first divided by the groups that reach each of them
+  (`build_constants.rs`). A check then compares the bytes behind every reference
+  before and after. Objects for other linkers keep them as they were.
 - It then checks every relocation of loaded sections with one rule: whoever has
   a section also has what it refers to. Unwinding tables are the exception:
   they name every function, but an unwinder looks up only those that run. A build
   leaves the tables out as one more gap, unless it has `--symbols`.
-- `--linker builtin` leaves out whole pages of the pieces whose groups the
-  program does not use, and their names and symbols. Addresses stay as they
-  are, so nothing is relocated, and nothing is mapped in the gaps.
+- `--linker builtin` leaves out the pieces whose groups the program does not use, in
+  whole pages, and their names and symbols. Addresses stay as they are, so nothing
+  is relocated, and no page inside a gap is mapped. A gap need not begin at a page:
+  what follows keeps its place within a page and can share one with what lies
+  before the gap. That page is then mapped at two addresses.
+- Constants with addresses in them (`.data.rel.ro`, pieces `tessera.relro.*`) are
+  filled in by the loader, which then protects the whole region with one call. That
+  call fails if a page is not mapped, so a gap there is memory with zeros, and only
+  the file is smaller (`p_memsz` is larger than `p_filesz`). The relocations of
+  such a piece go, and the end of their table becomes a gap like the others.
+- Each build checks that no constant that stays has the address of something
+  that goes. This finds a wrong division without the groups. What code refers to is
+  covered by the rule above only.
+- With `TESSERA_TEST_FILLED_PIECES` and `TESSERA_TEST_LINKER=builtin`, programs of the
+  tests keep what they do not need, filled with 0xa5. A wrong use then shows, where
+  zeros could pass for an empty text. `tests/native_recompiled.py` does this for a
+  few tests.
 - Each gap needs a program header. An image reserves 16 with notes; if a
   program has more gaps, the smallest ones stay in the file.
 
@@ -211,12 +229,16 @@ than 0.5 KB. These figures are from before the order below. `bn-2nk61` is about
 the unwinding tables.
 
 Pages are shared least if pieces that the same programs need are neighbours.
-`TYPICAL` in `build_pieces.rs` lists sets of groups that programs use together,
-with weights. The distribution starts with the piece that most of them need, and
-always goes on with the one that differs in the fewest. The result depends only
-on that list and the pieces, so it is the same everywhere. **A new group needs a
-place in a set;** the comment there says which. This took 36 KB off the average
-program (`bn-2nk61`).
+`typical_programs.txt` lists which groups the programs of this repository use
+together, and how many do. The distribution starts with the piece that most of them
+need, and always goes on with the one that differs in the fewest. The result depends
+only on that list and the pieces, so it is the same everywhere. **A new group needs a
+line in that file;** its head says which. `runtime/native_cpu/typical.py` counts all
+programs again.
+
+Few wide groups cost programs what they do not use, and many narrow ones cost part
+of a page for each piece. On 920 programs, 75 groups in place of 53 took 31 KB off
+the average one, and 90 took less (`bn-e6utl`).
 
 To make something optional that `main` calls, name it in the program as the
 launcher forms are, and give it a group.
