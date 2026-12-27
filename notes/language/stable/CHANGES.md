@@ -62,7 +62,7 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 | Any record can be a `Date` | rules on types: `requires day ≤ daysIn(year, month)` | `bn-10svn` | types |
 | Lengths that may differ are compared while running, or refused | refused unless known to be equal | `bn-3ofmy` | types |
 | `assert` as a name | reserved | `bn-3756p` | yes |
-| `is` and `with` as names (in one file) | reserved *(proposed)*, for `x is Some(n)` and `f(xs) with g ← h` | `bn-307gc` | yes |
+| `is` and `with` as names (in one file) | reserved, for `x is Some(n)`; `with` has no use yet | `bn-307gc` | yes |
 
 ### Signatures
 
@@ -142,7 +142,7 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 |---|---|
 | `split(line, ",")` for `String.split(line, ",")`: the type of the first argument picks the function | `bn-1e8yb` |
 | Functions, operators, text and zero below a type: `Cents(a) + Cents(b) ← ...` | `bn-27e3r`, `bn-3s6gg` |
-| `where area(s) → F64`, `group Shape s`, `with area ← f` | `bn-1e8yb` |
+| `where area(s) → F64`, `group Shape s` | `bn-1e8yb` |
 | `_` as a gap outside pipelines | `bn-1e8yb` |
 | `assert` in every function; `→ assert(test)` | `bn-3756p` |
 | A print for debugging that is no effect | `bn-1zn8z` |

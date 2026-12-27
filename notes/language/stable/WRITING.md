@@ -140,7 +140,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
   `pair.0` is the first part of a tuple *(proposed)*.
   Put brackets around a compound argument: `Array (Array Int)`, `Result (Option Int) String`.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
-  match for in is with and or not true false assert`. `use pub opaque replaced deprecated type test property group` are special only at the start of a
+  match for in is with and or not true false assert` (`with` has no use yet). `use pub opaque replaced deprecated type test property group` are special only at the start of a
   definition, and `where uses shrinks requires ensures` only in signatures and below a type.
 - A binding may take its value from a `match` or an `if` that stands below it. Comments may stand between any two lines.
 - An array may state its length: `Array Int [3]`, or a name for it: `dot(a: Array Int [n], b: Array Int [n]) → Int` takes two
@@ -650,7 +650,7 @@ totalArea(shapes: Array s) → F64
   `Whole` (a `Num` with `<`, `quotient`, `remainder`, `toF64`, also a `Key`), `Float` (a `Num` with `<`, `÷`, `sqrt`, `-x`, `toF64`). Several, also mixed:
   `where Ord s, scale(s, Int) → s`. Tuples have an order if their parts do. `f"{x}"` works for every type.
 - `where area(s) → F64` accepts every type that has such a function, also one from another file. Nothing has to be declared.
-- To use a type that lacks the function, hand one over: `totalArea(boxes) with area ← boxArea`. Not for `=` and `<`.
+- To use a type that lacks the function, turn it into one that has it: `totalArea(map(boxes, toShape))`.
 - Several requirements can get a name. A property below it is tested for each type that is used as a `Shape`, with random
   values for the names that nothing explains, here `x`:
 
