@@ -4165,8 +4165,12 @@ impl Plan {
                 return self.evaluate_repeat::<RECORD>(i, repeat, run, record);
             }
             ScalarOp::Constant(x, _) => Ok(x.clone()),
-            ScalarOp::Text(TextOp::Length | TextOp::Table(_), _)
-            | ScalarOp::Ascribe(..)
+            // A type in between hands the number on like any value.
+            ScalarOp::Text(
+                TextOp::Length
+                | TextOp::Table(tables::TableOp::MapEntries | tables::TableOp::SetItems),
+                _,
+            )
             | ScalarOp::Map { .. }
                 if self.data.counted.contains(&i) && self.data_optimizations(run) =>
             {
