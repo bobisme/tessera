@@ -1389,6 +1389,9 @@ impl<'a> Parser<'a> {
         }
 
         if let Some(input) = flowing {
+            if let Some(error) = self.old_decreasing_loop(callee, &actuals, Some(&input)) {
+                return Err(error);
+            }
             if actuals.len() == max_arity {
                 return self.extra_argument(name, arity, start, input.1);
             }
@@ -1403,7 +1406,11 @@ impl<'a> Parser<'a> {
             if given < actuals.len() {
                 self.unambiguous(callee, input.1.line)?;
             }
-            actuals.push(input);
+            let own = self.is_decreasing_loop(callee).then_some(name);
+            actuals = crate::roles::with_flowing(own, actuals, input);
+        }
+        if let Some(error) = self.old_decreasing_loop(callee, &actuals, None) {
+            return Err(error);
         }
         let site = self.expression_span(start);
         if given < actuals.len() && actuals.len() < arity {
@@ -2239,6 +2246,9 @@ impl<'a> Parser<'a> {
         site: SourceSpan,
         start: usize,
     ) -> Result<Operand, String> {
+        if kind == Repetition::LoopDecreasing {
+            return self.decreasing_loop(args, site, start);
+        }
         let Operand::Function(index) = args[0].0 else {
             return Err(format!(
                 "line {}: {} needs a step function",
@@ -2247,7 +2257,7 @@ impl<'a> Parser<'a> {
             ));
         };
         let mut callback = self.functions[index].clone();
-        let has_item = !kind.takes_count() && kind != Repetition::LoopDecreasing;
+        let has_item = !kind.takes_count();
         let callback_arity = if has_item { 2 } else { 1 };
         if self.callee_arity(callback.callee) != callback.actuals.len() + callback_arity {
             return Err(format!(
@@ -2256,15 +2266,7 @@ impl<'a> Parser<'a> {
                 kind.name()
             ));
         }
-        let (seed, input) = if kind == Repetition::LoopDecreasing {
-            let measure = self.scalar_value(args[1].0, &args[1].1)?;
-            let state = self.scalar(
-                measure,
-                ScalarOp::Ascribe(super::composite::scalars::sized::MEASURE.into(), None),
-                site.clone(),
-            )?;
-            (state, measure)
-        } else if kind.takes_count() {
+        let (seed, input) = if kind.takes_count() {
             let count = self.scalar_value(args[1].0, &args[1].1)?;
             (self.scalar_value(args[2].0, &args[2].1)?, count)
         } else {
@@ -2306,6 +2308,160 @@ impl<'a> Parser<'a> {
                 offsets,
                 state,
                 item,
+                size: None,
+                body,
+            }),
+            site,
+        )
+    }
+
+    fn is_decreasing_loop(&self, callee: Callee<'a>) -> bool {
+        matches!(callee, Callee::Named("loopDecreasing"))
+            && self.scalars.is_some()
+            && !self.defs.contains_key("loopDecreasing")
+    }
+
+    /// What to write for `loopDecreasing(step, n)`, the form that it had, or for
+    /// `n → loopDecreasing(step)`. `flowing` is the value of a pipeline.
+    fn old_decreasing_loop(
+        &self,
+        callee: Callee<'a>,
+        given: &[Actual],
+        flowing: Option<&Actual>,
+    ) -> Option<String> {
+        let (step, n) = match (given, flowing) {
+            ([step, n], None) | ([step], Some(n)) => (step, n),
+            _ => return None,
+        };
+        let is_function = |given: &Actual| matches!(given.0, Operand::Function(_));
+        if !self.is_decreasing_loop(callee) || !is_function(step) || is_function(n) {
+            return None;
+        }
+        let text = |given: &Actual, other: &str| {
+            let words = self.words(&given.1);
+            words.unwrap_or_else(|| other.to_owned())
+        };
+        Some(format!(
+            "line {}: loopDecreasing takes the start, the size of a state and the step now; write 'loopDecreasing({}, n ↦ n, {})'",
+            step.1.line,
+            text(n, "start"),
+            text(step, "step"),
+        ))
+    }
+
+    /// The text of an expression on one line, with the spaces that it has.
+    fn words(&self, span: &SourceSpan) -> Option<String> {
+        let mut text = String::new();
+        let mut end = span.start;
+        let inside = |at: usize| {
+            let place = &self.token_columns[at];
+            self.tokens[at].1 == span.line && span.start <= place.start && place.end <= span.end
+        };
+        for at in (0..self.tokens.len()).filter(|&at| inside(at)) {
+            let place = &self.token_columns[at];
+            text += &" ".repeat(place.start.checked_sub(end)?.min(1));
+            text += self.tokens[at].0;
+            end = place.end;
+        }
+        (end == span.end && !text.is_empty()).then_some(text)
+    }
+
+    /// Whether a declaration or a conversion states the type of this value.
+    fn has_stated_type(&self, value: Operand) -> bool {
+        let Operand::Slot(slot) = value else {
+            return false;
+        };
+        // The only argument of an entry has no step of its own.
+        let Some(node) = slot.checked_sub(1) else {
+            return true;
+        };
+        let Op::Stage(Stage::Array(at)) = &self.graph.nodes[node].op else {
+            return false;
+        };
+        matches!(
+            self.scalar_ops.get(*at),
+            Some(
+                ScalarOp::Argument(_) | ScalarOp::Ascribe(..) | ScalarOp::Unary(Unary::ToRange(..))
+            )
+        )
+    }
+
+    /// What a function of a loop gives for a state.
+    fn on_state(
+        &mut self,
+        mut function: Application<'a>,
+        state: Operand,
+        site: &SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        function.actuals.push((state, site.clone()));
+        let result = self.invoke_callee(
+            function.callee,
+            function.actuals,
+            function.site,
+            start,
+            function.restriction,
+        )?;
+        self.scalar_value(result, site)
+    }
+
+    /// `loopDecreasing(start, size, step)`. Each round takes the size of its state
+    /// and compares it with the round before, and then calls the step. The first
+    /// round finds a size below zero, which no state may have.
+    fn decreasing_loop(
+        &mut self,
+        args: &[Actual],
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        let [size, step] = [("size", 1), ("step", 2)].map(|(what, at)| {
+            let Operand::Function(index) = args[at].0 else {
+                return Err(format!(
+                    "line {}: loopDecreasing needs a function for the {what}, as in loopDecreasing(start, size, step)",
+                    site.line
+                ));
+            };
+            let function = self.functions[index].clone();
+            if self.callee_arity(function.callee) != function.actuals.len() + 1 {
+                return Err(format!(
+                    "line {}: the {what} of loopDecreasing must take one argument, the state",
+                    site.line
+                ));
+            }
+            Ok(function)
+        });
+        let (size, step) = (size?, step?);
+        let mut seed = self.scalar_value(args[0].0, &args[0].1)?;
+        if self.has_stated_type(seed) {
+            let start = super::composite::scalars::sized::START.into();
+            seed = self.scalar(seed, ScalarOp::Ascribe(start, None), site.clone())?;
+        }
+        let before = self.scalar(
+            Operand::Slot(0),
+            ScalarOp::literal("1", true)?,
+            site.clone(),
+        )?;
+        let mut slots = (0, 0, 0);
+        let body = self.lazy_block(|parser| {
+            let mut input =
+                |from| parser.scalar(from, ScalarOp::LoopInput { item: false }, site.clone());
+            let (state, previous) = (input(seed)?, input(before)?);
+            let measure = parser.on_state(size, state, &site, start)?;
+            let previous = previous.slot(site.line)?;
+            let now = parser.scalar(measure, ScalarOp::Shrinks(previous), site.clone())?;
+            slots = (state.slot(site.line)?, previous, now.slot(site.line)?);
+            parser.on_state(step, state, &site, start)
+        })?;
+        let (state, previous, now) = slots;
+        self.scalar(
+            before,
+            ScalarOp::Repeat(Repeat {
+                kind: Repetition::LoopDecreasing,
+                seed: Some(seed.slot(site.line)?),
+                offsets: None,
+                state: Some(state),
+                item: None,
+                size: Some((previous, now)),
                 body,
             }),
             site,
@@ -2357,6 +2513,7 @@ impl<'a> Parser<'a> {
                 seed: None,
                 state: None,
                 item,
+                size: None,
                 body: body?,
             }),
             site,

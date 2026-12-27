@@ -1562,7 +1562,6 @@ name in the last column, and leaves no file.
 
 | What | For example | The message names |
 |---|---|---|
-| Loops with a decreasing number; `loopFuel` works | `main(n: Int) → Int ← loopDecreasing(k ↦ if k = 0 then Stop(7) else Continue(k - 1), n)` | `loopDecreasing` |
 | `parMap` and `parSum`; `map` and `sum` work | `main(xs: Seq Int) → Seq Int ← parMap(x ↦ x + 1, xs)` | `parMap` |
 | Streams that the program makes with `streamFrom` | `main(n: Int) → Result (Seq Int) Int ← takeUpTo(2, streamFrom([n, 2, 3]))` | `streamFrom` |
 | with `unfoldStream` | `main(n: Int) → Result (Seq Int) Int ← takeUpTo(2, unfoldStream(s ↦ Ok(Some((s, s + 1))), n))` | `stream callback argument` |
@@ -3366,12 +3365,23 @@ These runs use the CPU interpreter. See the
 
 #### Check loop progress and termination
 
-`loopDecreasing(step, initial)` uses a nonnegative `Int` as the loop state
-and ranking measure. `Continue(next)` must satisfy `0 ≤ next < current`;
-the interpreter rejects violations before calling the step again. The step
-also runs at zero so that it can return `Stop(result)`. `Stop` returns
-its value, of any type, without making another iteration. Checked failures
-in the step propagate normally.
+`loopDecreasing(start, size, step)` repeats a step until it returns
+`Stop(result)`, and gives that result. `size` gives an `Int` for each state,
+which has to get smaller in every round and may not go below zero:
+
+```text
+gcd(a: Int, b: Int) → Int ←
+  loopDecreasing((a, b), ((x, y)) ↦ math.abs(y), ((x, y)) ↦
+    if y = 0 then Stop(x) else Continue((y, math.remainder(x, y))))
+```
+
+So the loop ends or stops the program; it never runs forever. Each round takes the
+size of its state first and compares it with the round before. A size that is not
+smaller stops the program with both numbers, as in `loop measure must decrease and
+remain nonnegative: 2 → 2`, before the step is called again. The step also runs at
+size zero, so that it can return `Stop(result)`, of any type. Checked failures in
+the size and the step propagate normally. In a pipeline the start flows in:
+`n → loopDecreasing(size, step)`.
 
 `loopFuel(step, fuel, seed)` accepts any supported invariant state type and
 calls its step at most `fuel` times. `Stop(result)` returns `Ok(result)`,
@@ -3392,8 +3402,8 @@ step(limit: Int, n: Int) → Transition Int String ←
 first(limit: Int) → Result String Int ← loopFuel(step(limit), 100, 0)
 ```
 
-All backends run `loopFuel`. [Native builds](#what-native-builds-refuse) have no
-`loopDecreasing`.
+Use `loopDecreasing` where something gets smaller, and `loopFuel` to give up after
+so many tries. All backends run both.
 
 To wait for input, return a tagged state such as `Stop(Await(offset, "more input"))`.
 This is a productive handoff: the driver receives the request and resume state,
@@ -3418,7 +3428,7 @@ for example from a refined input type. It reports initial nonnegativity
 separately. Unproved initial bounds and wider callback bodies retain runtime
 decrease checks and an unresolved termination obligation. Fuelled loops
 report unresolved termination. The proof is about evaluation in the scalar
-interpreter; it gives no wall-clock bound or guarantee against host
+interpreter and native programs; it gives no wall-clock bound or guarantee against host
 cancellation or other external limits.
 
 #### Batch machines and reuse history prefixes
@@ -4924,15 +4934,13 @@ for the execution model.
 ### Inspect resumable task calls
 
 In a spawned scalar task, ordinary calls through nested helpers, selected
-branches, `Result` boundaries, origin scopes, and ordered `map`, `tryFold`,
+branches, `Result` boundaries, and ordered `map`, `tryFold`,
 `loopFuel`, `loopDecreasing`, and segmented callbacks can suspend. A
 `sleep` or `yield` resumes after the operation; a
 blocked channel send or receive retries that operation after readiness.
 Completed arguments, earlier effects and completed iterations are not
 replayed. Ordered callbacks still visit items in input order and stop on
-the first checked failure. Segments reset the seed at each boundary;
-origin scopes retain their witnesses across resume and still reject
-callbacks that schedule tasks.
+the first checked failure. Segments reset the seed at each boundary.
 
 Set `inspect` to `true` in `World::run` to see each parked task frame beside
 the scalar steps. A `task frame` line identifies the resume operation and

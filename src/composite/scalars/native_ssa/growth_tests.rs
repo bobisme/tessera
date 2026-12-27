@@ -3,7 +3,7 @@
 //! copied bytes; allocated bytes also show a copy made by generated code.
 use crate::{
     modules::Project,
-    native_ssa::{self, FunctionId, clif, storage::StorageVerified},
+    native_ssa::{self, FAILURE_WORDS, FunctionId, clif, storage::StorageVerified},
 };
 use std::{fmt::Write, fs, path::Path, process::Command};
 
@@ -24,7 +24,7 @@ fn main() {
     for n in std::env::args().skip(1) {
         let n: i64 = n.parse().unwrap();
         let before = (blocks::traffic(), texts::copied() + bytes::traffic());
-        let (mut out, mut failure) = ([0u64; 1], [0u64; 4]);
+        let (mut out, mut failure) = ([0u64; 1], [0u64; 18]);
         let start = std::time::Instant::now();
         let status = invoke(n, &mut out, &mut failure);
         let nanos = start.elapsed().as_nanos();
@@ -90,7 +90,7 @@ pub(super) fn fixture_with<T>(
         (entry, inspect(module))
     };
     let (entry, found) = linked
-        .with_native_values(consume)
+        .with_wide_native_values(consume)
         .unwrap_or_else(|failure| panic!("{body}\n{failure:?}"));
     // The shared JSON sources name their reference count so.
     let mut fixture =
@@ -114,7 +114,7 @@ pub(super) fn fixture_with<T>(
 use sequence_i64_v1::accounting as blocks;
 use utf8_v1::accounting as texts;
 use bytes_v1::accounting as bytes;
-fn invoke(n: i64, out: &mut [u64; 1], failure: &mut [u64; 4]) -> u32 {{
+fn invoke(n: i64, out: &mut [u64; 1], failure: &mut [u64; {FAILURE_WORDS}]) -> u32 {{
     unsafe {{ tessera_fn_{0}([n as u64].as_ptr(), out.as_mut_ptr(), failure.as_mut_ptr()) }}
 }}
 {main}"#,
@@ -1526,7 +1526,7 @@ unsafe impl GlobalAlloc for Refusing {
 #[global_allocator]
 static ALLOCATOR: Refusing = Refusing;
 fn main() {
-    let (mut out, mut failure) = ([71], [0; 4]);
+    let (mut out, mut failure) = ([71], [0; 18]);
     let mut run = |allowed| {
         out = [71];
         let before = LIVE.load(Relaxed);

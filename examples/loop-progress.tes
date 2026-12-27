@@ -3,7 +3,7 @@ pub type Parse ← Advance(Int) | Finish(Int) | Await(Int, String)
 retry(remaining: Int) → Transition Int ←
   if remaining > 0 then Continue(remaining - 1) else Stop(remaining)
 
-pub retries(remaining: Int[0..10]) → Int ← loopDecreasing(retry, remaining)
+pub retries(remaining: Int[0..10]) → Int ← loopDecreasing(remaining, left ↦ left, retry)
 
 parse(available: Int, action: Parse) → Transition Parse ←
   match action

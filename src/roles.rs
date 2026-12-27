@@ -49,7 +49,7 @@ const BUILT_IN: &[Call] = &[
     call("scanSegments", &[Function(2), Start, Other, Subject]),
     call("iterate", &[Function(1), Count, Start]),
     call("loopFuel", &[Function(1), Count, Start]),
-    call("loopDecreasing", &[Function(1), Start]),
+    call("loopDecreasing", &[Start, Function(1), Function(1)]),
     call("mapErr", &[Function(1), Subject]),
     call("mapStream", &[Function(1), Subject]),
     call("unfoldStream", &[Function(1), Start]),
@@ -116,6 +116,15 @@ pub(crate) fn library(module: &str, name: &str) -> Option<&'static Call> {
     let mut rows = LIBRARY.iter();
     let row = rows.find(|(file, call)| *file == module && call.name == name);
     row.map(|(_, call)| call)
+}
+
+/// The arguments of a stage in a pipeline, with the value that flows into it. A
+/// function that begins with the start of a loop takes it first, any other last.
+pub(crate) fn with_flowing<T>(name: Option<&str>, mut args: Vec<T>, flowing: T) -> Vec<T> {
+    let call = name.and_then(built_in);
+    let first = call.is_some_and(|call| call.order.first() == Some(&Start));
+    args.insert(if first { 0 } else { args.len() }, flowing);
+    args
 }
 
 impl Call {

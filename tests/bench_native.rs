@@ -367,14 +367,14 @@ fn a_baseline_of_another_backend_is_named() {
 fn a_refused_bench_stops_the_run_and_says_what_else_to_do() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    // No backend has `loopDecreasing` yet (bn-1wed8), so Rust is no way out there.
-    let curve = "bench \"curve\"\n  n ← 12\n  loopDecreasing(k ↦ if k = 0 then Stop(7) else Continue(k - 1), n)\n";
+    // No backend has `parMap` yet (bn-w2z85), so Rust is no way out there.
+    let curve = "bench \"curve\"\n  n ← 12\n  length(parMap(x ↦ x + n, [1, 2]))\n";
     // Only Rust calls a helper that uses `map` (bn-1xv0o).
     let matrix = "twice(a: Vec Int n) → Vec Int n ← map(x ↦ x + x, a)\n\nbench \"matrix\"\n  m ← scaled([[1, 2], [3, 4]])\n  twice(m[0])\n";
     for (bench_source, refusal) in [
         (
             curve,
-            "x.tes:12: src/x::bench \"curve\": native builds do not support the operation 'loopDecreasing'. To leave it out, choose others with --only TITLE\n",
+            "x.tes:12: src/x::bench \"curve\": native builds do not support the operation 'parMap'. To leave it out, choose others with --only TITLE\n",
         ),
         (
             matrix,

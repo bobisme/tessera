@@ -392,6 +392,7 @@ impl Check<'_> {
                 | "tryFold"
                 | "iterate"
                 | "loopFuel"
+                | "loopDecreasing"
                 | "slice"
                 | "map"
                 | "parMap"
@@ -429,6 +430,14 @@ impl Check<'_> {
             ("iterate" | "loopFuel", Some(f), _, Some(start)) => {
                 self.forget(&[start], &name)?;
                 let next = self.apply(f, vec![V::Unknown])?;
+                self.forget(&[next], &name)?
+            }
+            ("loopDecreasing", Some(size), _, Some(start)) => {
+                self.forget(&[start], &name)?;
+                self.apply(size, vec![V::Unknown])?;
+                let last = call.and_then(|call| call.functions().last());
+                let step = args[last.expect("a step function").0].clone();
+                let next = self.apply(step, vec![V::Unknown])?;
                 self.forget(&[next], &name)?
             }
             ("mapErr", Some(f), ..) => {
@@ -501,12 +510,16 @@ impl Check<'_> {
             NodeKind::Pipeline => {
                 let input = self.expression(source, children[0], env)?;
                 let stage = source.nodes[children[2]].kind;
-                let (callee, mut args) = if matches!(stage, NodeKind::Call | NodeKind::Apply) {
+                let (callee, args) = if matches!(stage, NodeKind::Call | NodeKind::Apply) {
                     self.call(source, children[2], env)?
                 } else {
                     (self.expression(source, children[2], env)?, vec![])
                 };
-                args.push(input);
+                let name = match &callee {
+                    V::Primitive(name, given) if given.is_empty() => Some(name.as_str()),
+                    _ => None,
+                };
+                let args = roles::with_flowing(name, args, input);
                 self.apply(callee, args)?
             }
             NodeKind::Lambda => V::Lambda(source.clone(), id, Rc::new(env.clone()), vec![]),

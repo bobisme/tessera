@@ -1255,6 +1255,9 @@ pub(crate) enum ScalarOp {
     LoopInput {
         item: bool,
     },
+    /// The size of a round of `loopDecreasing`. It stops the program unless that
+    /// is smaller than the size of the round before, in this slot.
+    Shrinks(usize),
     Transition {
         stop: bool,
     },
@@ -1438,7 +1441,9 @@ impl ScalarOp {
     fn operands(&self) -> impl Iterator<Item = usize> + '_ {
         let mut extra = [None; 3];
         match self {
-            Self::Binary(_, rhs) | Self::Elementwise(_, rhs) => extra[0] = Some(*rhs),
+            Self::Binary(_, rhs) | Self::Elementwise(_, rhs) | Self::Shrinks(rhs) => {
+                extra[0] = Some(*rhs)
+            }
             Self::Text(_, args) | Self::Host(_, args) => extra[..2].copy_from_slice(args),
             Self::Task(_, body) => extra[0] = body.as_ref().map(|body| body.result),
             Self::TaskGroup(group) => extra = [Some(group.rights), group.limit, group.deadline],
@@ -1455,7 +1460,10 @@ impl ScalarOp {
             Self::TryFold { seed, body, .. } => extra = [Some(*seed), Some(body.result), None],
             Self::Contract { result, .. } => extra[0] = *result,
             Self::Near { expected, .. } => extra[0] = Some(*expected),
-            Self::Repeat(repeat) => extra = [repeat.seed, Some(repeat.body.result), repeat.offsets],
+            Self::Repeat(repeat) => {
+                let other = repeat.offsets.or(repeat.size.map(|(_, now)| now));
+                extra = [repeat.seed, Some(repeat.body.result), other];
+            }
             _ => {}
         }
         let (elements, links) = match self {
@@ -1574,8 +1582,8 @@ impl ScalarOp {
             }
             Self::Ascribe(ref ty, _) => {
                 let expected = match ty.as_str() {
-                    sized::MEASURE if slots[src].sized() => slots[src].clone(),
-                    sized::MEASURE => Kind::INT,
+                    sized::START if slots[src].integer() => Kind::INT,
+                    sized::START => slots[src].clone(),
                     ty => Kind::parse_at(ty, names)
                         .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?,
                 };
@@ -1866,6 +1874,16 @@ impl ScalarOp {
                 repeat.seed.map(|id| &slots[id]),
                 &slots[repeat.body.result],
             )?,
+            Self::Shrinks(_) => {
+                if !slots[src].whole() {
+                    return Err(format!(
+                        "the size of loopDecreasing must be an Int, got {}",
+                        slots[src]
+                    ));
+                }
+                slots[src].require_public("the size of loopDecreasing")?;
+                Kind::INT
+            }
             Self::Transition { stop } => {
                 let (value, other) = (slots[src].clone().into(), Kind::Bottom.into());
                 if stop {
@@ -1928,6 +1946,7 @@ impl ScalarOp {
             Self::Chain(_) => "comparison chain",
             Self::Repeat(repeat) => repeat.kind.name(),
             Self::LoopInput { item: true } => "loop item",
+            Self::Shrinks(_) => Repetition::LoopDecreasing.name(),
             Self::LoopInput { item: false } => "loop state",
             Self::Transition { stop: true } => "Stop",
             Self::Transition { stop: false } => "Continue",
@@ -2406,6 +2425,14 @@ fn collection_contexts(
                             }
                             _ => None,
                         },
+                        // The result has the type of Stop, and the state its own.
+                        Repetition::LoopDecreasing => {
+                            if let Some(stop) = hint {
+                                let step = Kind::Transition(Kind::Bottom.into(), stop.into());
+                                set(repeat.body.result, Some(step));
+                            }
+                            None
+                        }
                         _ => hint,
                     };
                     set(id, hint);
@@ -3734,6 +3761,9 @@ impl Plan {
                         if let Some(seed) = repeat.seed {
                             write!(text, ", seed %{seed}").unwrap();
                         }
+                        if let Some((_, size)) = repeat.size {
+                            write!(text, ", size %{size}").unwrap();
+                        }
                         if let Some(offsets) = repeat.offsets {
                             write!(text, ", offsets %{offsets} (reset seed per segment)").unwrap();
                         }
@@ -4153,6 +4183,9 @@ impl Plan {
                 Cow::Borrowed(args) => args[*index].clone(),
             }),
             ScalarOp::LoopInput { .. } => Ok(values[i + 1].clone()),
+            ScalarOp::Shrinks(previous) => {
+                return repetition::smaller(step, &values[step.src], &values[*previous]);
+            }
             ScalarOp::Transition { stop } => Ok(Scalar::Transition {
                 stop: *stop,
                 state: values[step.src].clone().into(),
@@ -5931,7 +5964,7 @@ impl Plan {
                 ScalarOp::Sum(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. } | ScalarOp::MapErr { .. }
                 | ScalarOp::Map { .. } | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
                 | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_)
-                | ScalarOp::WithFile { .. } =>
+                | ScalarOp::Shrinks(_) | ScalarOp::WithFile { .. } =>
                     self.rust_control(i, code, functions, sites, boundary),
                 _ if native_tasks::supports(&step.op) => self.rust_task_step(i, code, functions, sites, &site),
                 ScalarOp::Host(..) | ScalarOp::Stream(_) => {
@@ -6136,6 +6169,7 @@ Ok(started.elapsed().as_nanos() as u64)
                     || matches!(&step.op, ScalarOp::Repeat(repeat)
                     if !matches!(repeat.kind, Repetition::Fold | Repetition::FoldWhile
                         | Repetition::For | Repetition::Scan | Repetition::Iterate | Repetition::LoopFuel
+                        | Repetition::LoopDecreasing
                         | Repetition::SegmentScan | Repetition::SegmentReduce))
                     || matches!(&step.op, ScalarOp::Construct(ctor, _)
                     if ctor.checked_payload.iter().any(|kind| !kind.native_value(host_types, true)))

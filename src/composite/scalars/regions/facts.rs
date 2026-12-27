@@ -391,6 +391,7 @@ impl<'a> List<'a> {
                 offsets,
                 state,
                 item,
+                size,
                 body,
             }) => {
                 self.name(operation, "Repeat");
@@ -399,7 +400,13 @@ impl<'a> List<'a> {
                 self.optional_slot("offsets", *offsets);
                 self.optional_slot("state", *state);
                 self.optional_slot("item", *item);
+                self.optional_slot("previous size", size.map(|(previous, _)| previous));
+                self.optional_slot("size", size.map(|(_, now)| now));
                 self.block("body", body);
+            }
+            ScalarOp::Shrinks(previous) => {
+                self.name(operation, "Shrinks");
+                self.optional_slot("previous size", Some(*previous));
             }
             ScalarOp::LoopInput { item } => {
                 self.name(operation, "LoopInput");

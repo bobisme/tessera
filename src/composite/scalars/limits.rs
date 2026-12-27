@@ -386,6 +386,7 @@ impl Plan {
                 | ScalarOp::Repeat(_)
                 | ScalarOp::Recurse(..)
                 | ScalarOp::LoopInput { .. }
+                | ScalarOp::Shrinks(_)
                 | ScalarOp::Transition { .. } => true,
                 ScalarOp::Text(TextOp::Index, _) => matches!(self.slots[step.src], Kind::Seq(_)),
                 ScalarOp::TaskPair(pair) if !pair.op.serves() => true,

@@ -61,7 +61,7 @@ fn a_refusal_names_the_place_the_reason_and_the_command_for_rust() {
         // Rust cannot translate this one either, so there is no command.
         fs::write(
             folder.join("app.tes"),
-            "\n\nmain(n: Int) → Int ← loopDecreasing(k ↦ if k = 0 then Stop(7) else Continue(k - 1), n)\n",
+            "\n\nmain(n: Int) → Int ← length(parMap(x ↦ x + n, [1, 2]))\n",
         )
         .unwrap();
         let message = refuse(&packaged, backend, "app.tes", &[]);

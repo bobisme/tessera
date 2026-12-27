@@ -223,16 +223,16 @@ tally(pairs: Seq (String, Int)) → Map String Int ←
 fold(note, nothing, ["a", "b", "a"]).twice ⇒ ["a"]
 mapEntries(tally([("a", 1), ("b", 2), ("a", 3)])) ⇒ [("a", 4), ("b", 2)]
 foldWhile((s, x) ↦ if s > 9 then Stop(s) else Continue(s + x), 0, 1..=100) ⇒ 10
-loopFuel(n ↦ if n > 99 then Stop(n) else Continue(n × 3), 50, 1) ⇒ Ok(243)
+loopDecreasing(9, n ↦ n, n ↦ if n < 4 then Stop(n) else Continue(n - 4)) ⇒ 1
 scan((s, x) ↦ s + x, 0, [1, 2]) ⇒ [1, 3]
 [0, ..[7, 8], ..1..=3] ⇒ [0, 7, 8, 1, 2, 3]
 ```
 
-An empty starting map or set needs a stated type, as in `nothing` and `tally`.
-Recursion works only on part of an argument: a field, an item, `rest`. To count, fold over
-`0..<n`. Until done: `loopFuel(step, limit, start)`; `Err(state)` at the limit. A named `step` returns
-`Transition S R`: state, result.
-Until stopped: `std.task.serve`, `std.time.every`.
+An empty starting map or set needs a stated type, as in `nothing`, `tally`.
+Recursion only goes to a part: field, item, `rest`. Count: fold over `0..<n`.
+Until done: `loopDecreasing(start, size, step)`. With a limit: `loopFuel(step, limit, start)`;
+`Err(state)` then. A named `step` returns `Transition S R`.
+Endless: `std.task.serve`, `std.time.every`.
 
 ## Library
 

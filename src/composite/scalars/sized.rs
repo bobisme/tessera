@@ -21,9 +21,9 @@ use std::{collections::BTreeMap, sync::Arc};
 #[path = "sized_tests.rs"]
 mod tests;
 
-/// The type of the state of `loopDecreasing`: Int or a sized type, as the value
-/// it starts from, but without its bounds.
-pub(crate) const MEASURE: &str = "the measure of a loop";
+/// The type of a value that `loopDecreasing` starts from, without the bounds of an
+/// Int. A step such as `n - 1` has none either.
+pub(crate) const START: &str = "the start of a loop";
 
 /// How many steps to visit when looking for the bounds of one value.
 const VISITS: usize = 256;

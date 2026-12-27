@@ -60,7 +60,7 @@ const TABLE: &[(&str, With)] = &[
     ("iterate", Takes("main(a: Int, n: Int) → Int ← iterate(x ↦ x + 1, n, a)")),
     ("foldWhile", Takes("main(xs: Seq Int) → Int ← foldWhile((a, x) ↦ if a > 9 then Stop(a) else Continue(a + x), 0, xs)")),
     ("loopFuel", Takes("main(a: Int) → Result Int Int ← loopFuel(x ↦ if x > 9 then Stop(x) else Continue(x + 1), a, a)")),
-    ("loopDecreasing", Takes("main(a: Int) → Int ← loopDecreasing(x ↦ if x ≤ 0 then Stop(x) else Continue(x - 1), a)")),
+    ("loopDecreasing", Takes("main(a: Int) → Int ← loopDecreasing(a, x ↦ x, x ↦ if x ≤ 0 then Stop(x) else Continue(x - 1))")),
     ("tryFold", Takes("main(xs: Seq Int) → Result Int String ← tryFold((a, x) ↦ if x > 9 then Err(\"big\") else Ok(a + x), 0, xs)")),
     ("equalEach", Takes("main(xs: Vec Int n, ys: Vec Int n) → Vec Bool n ← equalEach(xs, ys)")),
     ("distinct", Takes("main(xs: Seq Int) → Seq Int ← distinct(xs)")),

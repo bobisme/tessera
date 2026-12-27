@@ -179,6 +179,29 @@ fn a_countdown_proof_requires_initial_nonnegativity() {
     );
 }
 
+/// The state counts down in each of these, but the size has to be the state.
+#[test]
+fn a_countdown_with_another_size_is_no_proof() {
+    for (size, status, result) in [
+        ("k", "proved", Some("0")),
+        ("5", "unresolved", None),
+        ("n", "unresolved", None),
+    ] {
+        let (_dir, path) = source(&format!(
+            "main(n: Int) → Int ←\n  if n ≥ 0 then loopDecreasing(n, k ↦ {size}, k ↦ if k > 0 then Continue(k - 1) else Stop(k)) else n\n"
+        ));
+        let rows: Vec<Value> =
+            serde_json::from_str(&success(cli(&["obligations", &path], ""))).unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row["predicate"] == "loop terminates successfully")
+            .unwrap();
+        assert_eq!(row["status"], status, "{size}: {row:#?}");
+        let run = cli(&["run", &path], "3");
+        assert_eq!(run.status.success(), result.is_some(), "{size}");
+    }
+}
+
 #[test]
 fn nested_fuel_keeps_segment_boundaries() {
     assert_eq!(
@@ -207,4 +230,126 @@ fn a_stalled_loop_in_a_segment_reports_its_own_first_failure() {
             .unwrap()
             .ends_with(SEGMENTED)
     );
+}
+
+fn source(text: &str) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.tes");
+    std::fs::write(&path, text).unwrap();
+    let path = path.to_str().unwrap().to_owned();
+    (dir, path)
+}
+
+/// What is said to write instead gives the program that it stands for.
+#[test]
+fn the_form_with_one_number_says_what_to_write() {
+    for (before, after, result) in [
+        (
+            "loopDecreasing(k ↦ if k > 2 then Continue(k - 1) else Stop(k), n + 1)",
+            "loopDecreasing(n + 1, n ↦ n, k ↦ if k > 2 then Continue(k - 1) else Stop(k))",
+            "2",
+        ),
+        (
+            "loopDecreasing(step, n)",
+            "loopDecreasing(n, n ↦ n, step)",
+            "0",
+        ),
+        (
+            "n → loopDecreasing(step)",
+            "loopDecreasing(n, n ↦ n, step)",
+            "0",
+        ),
+    ] {
+        let program = |body: &str| {
+            format!(
+                "step(k: Int) → Transition Int Int ← if k < 1 then Stop(k) else Continue(k - 1)\n\nmain(n: Int) → Int ← {body}\n"
+            )
+        };
+        let (_dir, path) = source(&program(before));
+        let refused = cli(&["check", &path, "--no-lean"], "");
+        let text = String::from_utf8(refused.stderr).unwrap();
+        assert!(!refused.status.success(), "{before}");
+        assert!(text.contains(&format!("write '{after}'")), "{text}");
+        let (_dir, path) = source(&program(after));
+        assert_eq!(
+            success(cli(&["run", &path], "5")).trim(),
+            format!("⟨result: {result}⟩")
+        );
+    }
+}
+
+#[test]
+fn a_loop_of_another_shape_is_refused_with_the_reason() {
+    for (body, why) in [
+        (
+            "loopDecreasing(n, 5, k ↦ Stop(k))",
+            "needs a function for the size",
+        ),
+        (
+            "loopDecreasing(n, k ↦ k, 5)",
+            "needs a function for the step",
+        ),
+        (
+            "loopDecreasing(n, k ↦ \"a\", k ↦ Stop(k))",
+            "the size of loopDecreasing must be an Int, got String",
+        ),
+        (
+            "loopDecreasing(n, k ↦ k, (a, b) ↦ Stop(a))",
+            "the step of loopDecreasing must take one argument",
+        ),
+        (
+            "loopDecreasing(n, (a, b) ↦ a, k ↦ Stop(k))",
+            "the size of loopDecreasing must take one argument",
+        ),
+        (
+            "loopDecreasing(n, k ↦ k, k ↦ Continue(\"a\"))",
+            "seed has type Int, step returns String",
+        ),
+        (
+            "loopDecreasing(n, k ↦ k, k ↦ k)",
+            "must return Continue(state) or Stop(result), got Int",
+        ),
+    ] {
+        let (_dir, path) = source(&format!("main(n: Int) → Int ← {body}\n"));
+        let refused = cli(&["check", &path, "--no-lean"], "");
+        let text = String::from_utf8(refused.stderr).unwrap();
+        assert!(
+            !refused.status.success() && text.contains(why),
+            "{body}: {text}"
+        );
+    }
+}
+
+/// A size of any state: the start is proved from the type of the size.
+#[test]
+fn a_size_of_a_pair_is_checked_and_a_length_never_starts_below_zero() {
+    for (body, status) in [
+        (
+            "loopDecreasing(xs, s ↦ length(s), s ↦ if length(s) = 0 then Stop(0) else Continue(slice(1, length(s), s)))",
+            "proved",
+        ),
+        (
+            "loopDecreasing((xs, 3), ((_, k)) ↦ k, ((s, k)) ↦ if k = 0 then Stop(0) else Continue((s, k - 1)))",
+            "runtime_checked",
+        ),
+    ] {
+        let (_dir, path) = source(&format!("main(xs: Seq Int) → Int ← {body}\n"));
+        assert_eq!(
+            success(cli(&["run", &path], "[[4,5]]")).trim(),
+            "⟨result: 0⟩"
+        );
+        let rows: Vec<Value> =
+            serde_json::from_str(&success(cli(&["obligations", &path], ""))).unwrap();
+        let find = |predicate: &str| {
+            let row = rows.iter().find(|row| row["predicate"] == predicate);
+            row.unwrap_or_else(|| panic!("{rows:#?}"))["status"].clone()
+        };
+        assert_eq!(
+            find("initial loop measure is nonnegative"),
+            status,
+            "{body}"
+        );
+        // Nothing proves yet that such a loop ends.
+        assert_eq!(find("loop terminates successfully"), "unresolved", "{body}");
+    }
 }

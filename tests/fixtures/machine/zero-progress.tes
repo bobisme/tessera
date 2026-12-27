@@ -1,13 +1,13 @@
 pub main(remaining: Int) → Int ←
-  loopDecreasing(parseEmptyToken, remaining)
+  loopDecreasing(remaining, left ↦ left, parseEmptyToken)
 
 # An empty token always matches. Repeating it consumes none of the input.
 parseEmptyToken(remaining: Int) → Transition Int ←
   if remaining > 0 then Continue(remaining - length("")) else Stop(remaining)
 
-pub increase(n: Int) → Int ← loopDecreasing(s ↦ Continue(s + 1), n)
-pub belowZero(n: Int) → Int ← loopDecreasing(s ↦ Continue(s - 1), n)
-pub stopImmediately(n: Int) → Int ← loopDecreasing(s ↦ Stop(s), n)
+pub increase(n: Int) → Int ← loopDecreasing(n, s ↦ s, s ↦ Continue(s + 1))
+pub belowZero(n: Int) → Int ← loopDecreasing(n, s ↦ s, s ↦ Continue(s - 1))
+pub stopImmediately(n: Int) → Int ← loopDecreasing(n, s ↦ s, s ↦ Stop(s))
 
 pub fuelBeforeFailure(fuel: Int) → Result Int Int ←
   loopFuel(n ↦ Continue(toInt(toI64(n) + 1)), fuel, 9223372036854775807)
@@ -16,11 +16,11 @@ unprovedStep(n: Int) → Transition Int ←
   _ ← toI64(n) + 9223372036854775807
   if n > 0 then Continue(n - 1) else Stop(n)
 
-pub unproved(n: Int) → Int ← loopDecreasing(unprovedStep, n)
+pub unproved(n: Int) → Int ← loopDecreasing(n, s ↦ s, unprovedStep)
 
 countdown(n: Int) → Transition Int ←
   if n > 0 then Continue(n - 1) else Stop(n)
 
-pub uncheckedInitial(n: Int) → Int ← loopDecreasing(countdown, n)
+pub uncheckedInitial(n: Int) → Int ← loopDecreasing(n, s ↦ s, countdown)
 pub guardedInitial(n: Int) → Int ←
-  if n ≥ 0 then loopDecreasing(countdown, n) else n
+  if n ≥ 0 then loopDecreasing(n, s ↦ s, countdown) else n

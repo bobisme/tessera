@@ -801,7 +801,7 @@ search(limit: Int, fuel: Int) → Result Outcome State ← loopFuel(step(limit),
 
 untyped(xs: Seq Int) → Result String Int ← loopFuel(n ↦ if n > 5 then Stop(f"at {n}") else Continue(n + 1), 20, 0)
 
-down(n: Int) → String ← loopDecreasing(k ↦ if k ≤ 2 then Stop("done") else Continue(k - 1), n)
+down(n: Int) → String ← loopDecreasing(n, k ↦ k, k ↦ if k ≤ 2 then Stop("done") else Continue(k - 1))
 
 lists(n: Int) → Result (Seq Int) (Seq Int) ← loopFuel(xs ↦ if length(xs) > 2 then Stop([]) else Continue(append(xs, [n])), 9, [])
 

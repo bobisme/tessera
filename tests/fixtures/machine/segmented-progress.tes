@@ -16,5 +16,5 @@ pub stalled(histories: Seq (Seq Int)) → Seq Int ←
   ragged.reduce(checkProgress, 0, ragged.fromNested(histories))
 
 checkProgress(state, event) ←
-  _ ← loopDecreasing(left ↦ if left > 0 then Continue(left) else Stop(left), event)
+  _ ← loopDecreasing(event, left ↦ left, left ↦ if left > 0 then Continue(left) else Stop(left))
   state + event

@@ -379,7 +379,7 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
     }
     let project = Path::new(env!("CARGO_MANIFEST_DIR"));
     let binary = root.join("unsupported-app");
-    let source = "examples/loop-progress.tes";
+    let source = "tests/fixtures/parallel.tes";
     let output = cli(
         project,
         &[
@@ -393,7 +393,6 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
             "--json",
         ],
     )
-    .args(["--only", "retries"])
     .output()
     .unwrap();
     assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
@@ -406,7 +405,10 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
     );
     assert_eq!(failure["operation"], "build", "{source}: {failure}");
     let message = failure["message"].as_str().unwrap();
-    assert!(message.contains("require the CPU interpreter"), "{failure}");
+    assert!(
+        message.contains("requires the CPU interpreter"),
+        "{failure}"
+    );
 }
 
 #[test]

@@ -1019,7 +1019,13 @@ impl Analysis<'_> {
                     .into_iter()
                     .map(|arg| self.expression(arg, locals, None))
                     .collect::<Vec<_>>();
-                args.extend(piped);
+                if let Some(piped) = piped {
+                    let name = match &value {
+                        Value::Primitive(name, given) if given.is_empty() => Some(name.as_str()),
+                        _ => None,
+                    };
+                    args = roles::with_flowing(name, args, piped);
+                }
                 self.apply(value, args, &self.fragment(children[0]), None)
             }
             Pipeline => {

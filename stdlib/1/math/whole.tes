@@ -42,11 +42,10 @@ pub remainder(a: Int, b: Int) → Int ←
 
 ## The largest whole number that divides both. `gcd(0, 0)` is 0.
 pub gcd(a: Int, b: Int) → Int ←
-  # Euclid's method. `y` comes closer to 0 in each step.
-  step ← ((x, y)) ↦ if y = 0 then Stop((x, y)) else Continue((y, remainder(x, y)))
-  found ← match loopFuel(step, 9223372036854775807, (a, b))
-    Ok(last) → last.0
-    Err(last) → last.0
+  # Euclid's method. `y` comes closer to 0 in each step. The first step stands
+  # before the loop, because the size of the smallest Int of 64 bits has 65.
+  start ← if b = 0 then (a, 0) else (b, remainder(a, b))
+  found ← loopDecreasing(start, ((_, y)) ↦ (if y < 0 then 0 - y else y), ((x, y)) ↦ if y = 0 then Stop(x) else Continue((y, remainder(x, y))))
   if found < 0 then 0 - found else found
 
 ## A whole number to a whole power: `powerInt(2, 10)` is 1024. Fails if the
@@ -64,10 +63,8 @@ pub powerInt(base: Int, exponent: Int) → Int ←
 powerBySquaring(base, exponent) ←
   step ← ((made, square, left)) ↦
     more ← if remainder(left, 2) = 0 then made else made × square
-    if left = 1 then Stop((more, square, left)) else Continue((more, square × square, quotient(left, 2)))
-  match loopFuel(step, 9223372036854775807, (1, base, exponent))
-    Ok(last) → last.0
-    Err(last) → last.0
+    if left = 1 then Stop(more) else Continue((more, square × square, quotient(left, 2)))
+  loopDecreasing((1, base, exponent), ((_, _, left)) ↦ left, step)
 
 ## The remainder with the sign of `b`, as in Python: `modulo(-7, 3)` is 2.
 ## Use it to wrap an index or a clock. Fails if `b` is zero.

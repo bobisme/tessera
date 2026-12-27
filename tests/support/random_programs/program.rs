@@ -217,6 +217,10 @@ pub enum Op {
     Fold,
     Scan,
     TryFold,
+    /// Until a condition holds. The state is a value and a number. The parts are
+    /// both at the start, and then what sees them: the size of the state, the
+    /// condition, the result, and both in the next round.
+    Shrinking,
     Call(String),
     MatrixProduct,
     /// As a call, or as a stage.

@@ -793,6 +793,8 @@ impl Plan {
                         unreachable!("lowered repetition");
                     };
                     live.extend(cursor.remaining_sources(step, repeat, values));
+                    // The next round compares its size with this one.
+                    live.extend(repeat.size.map(|(_, now)| now));
                     if cursor.may_repeat() {
                         self.live_suffix(repeat.body.steps.start, &repeat.body, live);
                     }

@@ -333,10 +333,14 @@ fn endless_implicit_input_to_match() {
 #[test]
 fn endless_through_a_captured_function_in_an_f_string() {
     must_refuse(&tree(
-        "loop(t: Tree) → Int ←\n  g ← loop\n  loopDecreasing(n ↦ Stop(length(f\"{g(t)}\")), 1)",
+        "loop(t: Tree) → Int ←\n  g ← loop\n  loopDecreasing(1, n ↦ n, n ↦ Stop(length(f\"{g(t)}\")))",
     ));
     must_refuse(&tree(
-        "loop(t: Tree) → String ←\n  g ← loop\n  h ← x ↦ f\"{g(x)}\"\n  loopDecreasing(n ↦ Stop(h(t)), 1)",
+        "loop(t: Tree) → String ←\n  g ← loop\n  h ← x ↦ f\"{g(x)}\"\n  loopDecreasing(1, n ↦ n, n ↦ Stop(h(t)))",
+    ));
+    // The size is called as well.
+    must_refuse(&tree(
+        "loop(t: Tree) → Int ← loopDecreasing(1, n ↦ loop(t), n ↦ Stop(n))",
     ));
 }
 

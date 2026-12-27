@@ -1091,9 +1091,9 @@
  {
   "name": "loopDecreasing",
   "glyphs": [],
-  "signature": "(Int → Transition Int R, Int) → R",
+  "signature": "(S, S → Int, S → Transition S R) → R",
   "laws": [
-   "Each Continue(next) requires 0 ≤ next < current. Stop(result) returns the result, of any type."
+   "Call step until it returns Stop(result), which gives the result, of any type. The size of each state has to be smaller than that of the state before, and not below zero; else the loop stops with both sizes."
   ],
   "failures": [
    "precondition"

@@ -289,6 +289,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
         | ScalarOp::Logical { .. }
         | ScalarOp::Chain(_)
         | ScalarOp::LoopInput { .. }
+        | ScalarOp::Shrinks(_)
         | ScalarOp::Transition { .. } => vec![],
     }
 }
@@ -405,7 +406,8 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
         | ScalarOp::FoldState
         | ScalarOp::Logical { .. }
         | ScalarOp::Chain(_)
-        | ScalarOp::LoopInput { .. } => true,
+        | ScalarOp::LoopInput { .. }
+        | ScalarOp::Shrinks(_) => true,
     };
     !honest
 }
