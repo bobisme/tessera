@@ -187,7 +187,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let choice = Choice::take(&mut args)?;
     let options = options(&args)?;
     let source = options.path.as_deref().unwrap_or(".");
-    let backend = choice.or(Workspace::build_backend(Path::new(source)));
+    let backend = choice.or(Workspace::build_settings(Path::new(source)).backend);
     if let Some(backend) = backend {
         backend.check().map_err(|error| error.to_string())?;
     }

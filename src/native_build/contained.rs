@@ -85,12 +85,19 @@ pub(super) fn helper() -> Result<PathBuf, String> {
     ))
 }
 
+/// A debug build leaves the evaluator out, because it takes long to make
+/// (`second_run` in `runtime/native_cpu/build_launcher.rs`).
+pub(super) const NO_SECOND_RUN: &str = "this tessera was built without large Ints for native programs; a release build has them, and so has a debug build with TESSERA_SECOND_RUN=1";
+
 /// The requirement that this runtime meets. Both come from one source tree.
 pub(super) fn requirement() -> runtime_package::Requirement {
     runtime_package::Requirement {
         identity: runtime_package::Identity {
             target: TARGET.into(),
-            features: RUNTIME_FEATURES.iter().map(|&name| name.into()).collect(),
+            features: (RUNTIME_FEATURES.iter())
+                .chain(second_run().then_some(&SECOND_RUN_FEATURE))
+                .map(|&name| name.into())
+                .collect(),
             abi: ABI.into(),
             toolchain: concat!("tessera-build:", env!("TESSERA_BUILD_ID"), ";contained").into(),
         },
@@ -98,6 +105,11 @@ pub(super) fn requirement() -> runtime_package::Requirement {
         available_system_requirements: BTreeSet::from([SYSV.into()]),
         tools: Default::default(),
     }
+}
+
+/// Whether native programs of this `tessera` can go on beyond 64 bits.
+pub(super) fn second_run() -> bool {
+    (IMAGES.iter()).any(|image| image.component == SECOND_RUN_COMPONENT)
 }
 
 /// The image of a launcher, if it is still what the compiler was given.

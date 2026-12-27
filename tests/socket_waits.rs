@@ -680,6 +680,7 @@ fn build(
         flags: &[],
         grants: &[],
         at_limit: false,
+        second_run: false,
     };
     let (output, binary) = packaged.build(&program, backend);
     let errors = String::from_utf8_lossy(&output.stderr);

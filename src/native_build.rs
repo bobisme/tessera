@@ -214,6 +214,8 @@ const SYSV: &str = "x86_64-linux-gnu-sysv";
 mod bench;
 pub use bench::{Bench, BenchRefused};
 mod contained;
+mod large_ints;
+pub use large_ints::{LargeInts, SECOND_RUN_COMPONENT, SECOND_RUN_FEATURE};
 pub mod refusal;
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 mod task_probe;
@@ -291,6 +293,8 @@ pub struct Options<'a> {
     pub linker: LinkerChoice,
     /// Keep what debuggers and profilers read about the runtime.
     pub symbols: bool,
+    /// Contain the evaluator if an Int may leave 64 bits.
+    pub large_ints: bool,
 }
 
 #[derive(Default)]
@@ -723,6 +727,43 @@ fn build_entry(
         } else {
             LAUNCHER_COMPONENT
         };
+        let ordinary = match mode {
+            _ if launcher_component == REGEX_COMPONENT => Err("a program with std.regex"),
+            _ if launcher_component != LAUNCHER_COMPONENT => {
+                Err("a program with effects, tasks or std.time")
+            }
+            Mode::Snapshot => Err("a build with --native-snapshots"),
+            Mode::Bench(_) => Err("a benchmark"),
+            _ => Ok(()),
+        };
+        let (large_ints, second_run) = large_ints::decide(
+            linked,
+            module,
+            &launcher,
+            options.large_ints,
+            ordinary,
+            || {
+                if !requirement.identity.features.contains(SECOND_RUN_FEATURE) {
+                    return Err(match options.runtime {
+                        Runtime::Contained => contained::NO_SECOND_RUN.into(),
+                        Runtime::Package { .. } => "the runtime package has no evaluator".into(),
+                    });
+                }
+                let size = |component| match options.runtime {
+                    Runtime::Contained => native_link::loaded_size(contained::image(component)?),
+                    Runtime::Package { directory, .. } => {
+                        let name = launcher_image(component);
+                        let image = runtime_package::verified_bytes(directory, &requirement, &name);
+                        native_link::loaded_size(&image?)
+                    }
+                };
+                Ok(size(SECOND_RUN_COMPONENT)?.saturating_sub(size(LAUNCHER_COMPONENT)?))
+            },
+        );
+        let launcher_component = match second_run {
+            Some(_) => SECOND_RUN_COMPONENT,
+            None => launcher_component,
+        };
         requirement.components = BTreeSet::from([launcher_component.into()]);
         let mut launcher_objects = match options.runtime {
             Runtime::Package { directory, .. } if linker != LinkerChoice::Builtin => {
@@ -835,7 +876,7 @@ fn build_entry(
 
         let start = Instant::now();
         let metadata_object = scratch.join("metadata.o");
-        let object = launcher.object(module);
+        let object = launcher.object(module, second_run.as_ref());
         let object = object.map_err(|e| stage("write metadata", &e))?;
         fs::write(&metadata_object, object).map_err(|e| stage("stage metadata", &e))?;
         timings.metadata_write = start.elapsed();
@@ -870,6 +911,7 @@ fn build_entry(
         let mut report = report.map_err(|e| scratch_error("link", &e))?;
         report.launcher = launcher_component;
         report.host_effects = launcher.host_effects();
+        report.large_ints = large_ints;
         timings.link_publish = start.elapsed();
         Ok((report, timings))
     };

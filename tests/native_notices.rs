@@ -223,7 +223,8 @@ fn linked() -> Result<Vec<Crate>, String> {
                     todo.push(dependency["pkg"].as_str().unwrap().to_owned());
                 }
             }
-            if id == root {
+            // The launcher and the evaluator are Tessera's own, from no registry.
+            if id == root || package["source"].is_null() {
                 continue;
             }
             let text = |key: &str| package[key].as_str().unwrap_or_default().to_owned();

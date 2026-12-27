@@ -99,10 +99,20 @@ fn compare(source: &Path, access: &[&str], network: bool) {
     ] {
         assert_eq!(native.remove(field), Some(value), "{field}");
     }
+    // Only native programs have an evaluator to name (`tests/native_second_run.rs`).
+    let large_ints = native.remove("large_ints").unwrap();
+    let again = large_ints["evaluator"] == "included";
+    assert!(!again || given.is_empty() && cfg!(tessera_second_run));
+    if again {
+        // The evaluator needs it.
+        let libraries = native["system_libraries"].as_array_mut().unwrap();
+        libraries.retain(|name| name != "libm.so.6");
+    }
     let launcher = native.remove("launcher").unwrap();
     let kind = match (network, given.is_empty()) {
         (true, _) => "native-network-v1",
         (false, false) => "native-provider-v1",
+        (false, true) if again => "native-second-run-v1",
         (false, true) => "native-launcher-v1",
     };
     assert_eq!(launcher, kind);

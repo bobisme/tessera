@@ -7,7 +7,8 @@
 //! cargo run --release --example random-programs -- --against OLD/tessera
 //! ```
 //!
-//! With `--against`, an older `tessera run` takes the place of the native build. The
+//! With `--lists`, programs have sequences in place of arrays, so that native ones can
+//! start over with large Ints. With `--against`, an older `tessera run` takes the place of the native build. The
 //! report then also lists programs that only one of the two accepts.
 #[path = "../tests/support/random_programs/mod.rs"]
 mod random_programs;
@@ -27,14 +28,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "usage: random-programs [--seed N] [--seconds N | --programs N] [--functions N] [--inputs N] [--threads N] [--backend cranelift|llvm] [--against TESSERA] [--tessera TESSERA] [--show N] [--explained] [--print]";
+const USAGE: &str = "usage: random-programs [--seed N] [--seconds N | --programs N] [--functions N] [--inputs N] [--threads N] [--backend cranelift|llvm] [--against TESSERA] [--tessera TESSERA] [--show N] [--explained] [--lists] [--print]";
 
 fn main() -> Result<ExitCode, String> {
     let mut options: BTreeMap<String, String> = BTreeMap::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let name = arg.strip_prefix("--").ok_or(USAGE)?.to_owned();
-        let value = if name == "print" || name == "explained" {
+        let value = if ["print", "explained", "lists"].contains(&&*name) {
             String::new()
         } else {
             args.next().ok_or(USAGE)?
@@ -49,8 +50,12 @@ fn main() -> Result<ExitCode, String> {
     let (seconds, programs) = (number("seconds", 60)?, number("programs", u64::MAX)?);
     let inputs = number("inputs", 6)? as usize;
     let (threads, most) = (number("threads", 8)?, number("show", 10)? as usize);
+    let lists = options.remove("lists").is_some();
     if options.remove("print").is_some() {
-        println!("{}", print::print(&generate::program(first, functions)).0);
+        println!(
+            "{}",
+            print::print(&generate::program(first, functions, lists)).0
+        );
         return Ok(ExitCode::SUCCESS);
     }
     let tessera = options
@@ -69,6 +74,7 @@ fn main() -> Result<ExitCode, String> {
         other: other()?,
         dir: dir.path().into(),
         threads: 1,
+        lists,
     };
     let end = Instant::now() + Duration::from_secs(seconds);
     let next = AtomicU64::new(0);

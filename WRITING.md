@@ -200,8 +200,8 @@ third(["1"]) ⇒ Err("too short")
 getOr(seq.get(9, [1, 2]), 0) ⇒ 0
 ```
 
-An `I64` or a build's `Int` over 64 bits, division by zero, `xs[i]` or `slice` out of range
-and a missing `mapGet` key stop the program without an `Err`. Test first or use `seq.get`, `mapLookup`.
+An `I64` or some builds' `Int` over 64 bits, division by zero, `xs[i]` or `slice` out of range
+and a missing `mapGet` key stop the program with no `Err`. Test first or use `seq.get`, `mapLookup`.
 
 ## Loops
 

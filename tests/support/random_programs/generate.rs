@@ -190,7 +190,8 @@ fn datum(random: &mut Random, ty: &Ty, lengths: &[usize], named: [usize; 2], edg
     }
 }
 
-pub fn program(seed: u64, tests: usize) -> Program {
+/// `lists`: no arrays, see [`Ty::listed`].
+pub fn program(seed: u64, tests: usize, lists: bool) -> Program {
     let mut maker = Maker {
         random: Random::new(seed),
         scope: vec![],
@@ -198,19 +199,36 @@ pub fn program(seed: u64, tests: usize) -> Program {
         names: 0,
         dense: false,
         exact: false,
+        lists,
     };
+    if lists {
+        let arrays = |ty: &Ty| ty.any(&|ty| ty.listed() != *ty);
+        maker.helpers.retain(|helper| {
+            let mut types = helper
+                .params
+                .iter()
+                .map(|(_, ty)| ty)
+                .chain([&helper.result]);
+            !types.any(arrays)
+        });
+    }
     for at in 0..5 {
         let helper = maker.helper(at);
         maker.helpers.push(helper);
     }
-    for at in 0..3 {
+    for at in 0..if lists { 0 } else { 3 } {
         let helper = maker.kernel(at);
         maker.helpers.push(helper);
     }
-    let pool = pool();
+    let mut pool = pool();
+    if lists {
+        pool.iter_mut().for_each(|(_, ty)| *ty = ty.listed());
+    }
     let mut tests: Vec<_> = (0..tests).map(|at| maker.test(at, &pool)).collect();
     let mut twins = vec![];
-    for at in 0..tests.len().div_ceil(15) {
+    // Both evaluators only meet in programs with arrays.
+    let pairs = if lists { 0 } else { tests.len().div_ceil(15) };
+    for at in 0..pairs {
         twins.push((tests.len(), tests.len() + 1));
         tests.extend(maker.twins(at));
     }
@@ -397,6 +415,8 @@ struct Maker {
     dense: bool,
     /// The next expression needs exactly its type, not one that can be read as it.
     exact: bool,
+    /// Sequences in place of arrays.
+    lists: bool,
 }
 
 /// What stands for the names in the signature of a helper.
@@ -521,6 +541,11 @@ impl Maker {
     /// Often a type that something in scope has, so that programs use what they
     /// are given.
     fn ty(&mut self, depth: usize) -> Ty {
+        let ty = self.any_ty(depth);
+        if self.lists { ty.listed() } else { ty }
+    }
+
+    fn any_ty(&mut self, depth: usize) -> Ty {
         if depth > 0 && !self.scope.is_empty() && self.random.chance(45) {
             let at = self.random.below(self.scope.len());
             return self.scope[at].1.clone();
@@ -622,6 +647,7 @@ impl Maker {
                 3 => vec_of(Ty::F64, Len::Any),
                 _ => self.ty(1),
             };
+            let ty = if self.lists { ty.listed() } else { ty };
             params.push((format!("p{index}"), ty));
         }
         self.function(format!("help{at}"), params)
@@ -761,7 +787,7 @@ impl Maker {
                 .collect();
             let subject = if subjects.is_empty() || self.random.chance(30) {
                 let of = match self.random.below(4) {
-                    0 | 1 => Ty::Shape,
+                    0 | 1 if !self.lists => Ty::Shape,
                     2 => Ty::Result(self.ty(1).into(), Ty::Text.into()),
                     _ => option(self.ty(1)),
                 };
@@ -866,6 +892,9 @@ impl Maker {
     }
 
     fn expr(&mut self, ty: &Ty, depth: usize) -> Expr {
+        if self.lists && ty.listed() != *ty {
+            return self.expr(&ty.listed(), depth);
+        }
         let exact = std::mem::take(&mut self.exact);
         if (depth == 0 || self.random.chance(25))
             && let Some(name) = self.found(ty, exact)

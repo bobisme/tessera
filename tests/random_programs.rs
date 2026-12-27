@@ -22,17 +22,19 @@ use std::{fs, path::Path, process::Command};
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
 
 /// Small files, because each `run` of this unoptimized compiler reads all of one.
-fn trials(backend: &'static str, seeds: std::ops::Range<u64>) -> Report {
+fn trials(backend: &'static str, seeds: std::ops::Range<u64>, lists: bool) -> Report {
     let dir = tempfile::tempdir().unwrap();
     let tools = Tools {
         tessera: TESSERA.into(),
         other: Other::Backend(backend),
         dir: dir.path().into(),
         threads: 8,
+        lists,
     };
     let mut total = Report::default();
     for seed in seeds {
-        total.add(trial(&tools, seed, 8, 4));
+        // Only the inputs after the third have numbers near 64 bits.
+        total.add(trial(&tools, seed, 8, if lists { 12 } else { 4 }));
     }
     let found: Vec<_> = total.differences.iter().chain(&total.twins).collect();
     if let Some(first) = found.first() {
@@ -56,14 +58,24 @@ fn meets_the_marks(total: &Report) {
 
 #[test]
 fn cranelift_agrees_with_run() {
-    meets_the_marks(&trials("cranelift", 100..103));
+    meets_the_marks(&trials("cranelift", 100..103, false));
 }
 
 #[test]
 fn llvm_agrees_with_run() {
     if packaged::backends().contains(&"llvm") {
-        meets_the_marks(&trials("llvm", 200..202));
+        meets_the_marks(&trials("llvm", 200..202, false));
     }
+}
+
+/// An Int may leave 64 bits in these, and then the native program starts over.
+#[test]
+#[cfg_attr(not(tessera_second_run), ignore = "needs TESSERA_SECOND_RUN=1")]
+fn programs_start_over_with_large_ints() {
+    let total = trials("cranelift", 300..308, true);
+    let [can, large] = total.second;
+    assert!(can > 300 && large > 5, "{}", total.show());
+    assert!(total.known.is_empty(), "{}", total.show());
 }
 
 /// Programs that showed a difference once. Each `NAME.tes` has a `NAME.json` with

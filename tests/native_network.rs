@@ -248,6 +248,7 @@ impl Built {
             flags: &[],
             grants: &[],
             at_limit: false,
+            second_run: false,
         };
         let linked = Project::load(source).unwrap().link().unwrap();
         let backends = rust_backend::asked()

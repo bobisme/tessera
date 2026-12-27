@@ -11,6 +11,7 @@
 mod executable;
 #[path = "native_link_finish.rs"]
 mod finish;
+pub(crate) use finish::loaded_size;
 pub use finish::{OLDEST_GLIBC, check_image, finish as finish_image};
 #[path = "native_runtime_package.rs"]
 pub mod runtime_package;
@@ -98,6 +99,8 @@ pub struct LinkReport {
     pub launcher: &'static str,
     /// Host capabilities selected by a verified launcher profile.
     pub host_effects: Vec<&'static str>,
+    /// Whether the program goes on beyond 64 bits, if the caller says so.
+    pub large_ints: crate::native_build::LargeInts,
     pub elf_interpreter: Option<String>,
     /// Direct DT_NEEDED entries; transitive dependencies are not inspected.
     pub system_libraries: BTreeSet<String>,
@@ -385,6 +388,7 @@ pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
         runtime_components: request.runtime_requirement.components.clone(),
         launcher: "",
         host_effects: Vec::new(),
+        large_ints: Default::default(),
         elf_interpreter: found.interpreter,
         system_libraries: found.libraries,
     })
@@ -463,8 +467,11 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         return Err(KERNEL_RULE.into());
     }
     let mut mains = 0;
+    // The launcher with the evaluator calls libm itself.
+    let mut imports_math = emitter_symbols.imports_math;
     for path in request.launcher_objects {
         let definitions = symbols(path)?;
+        imports_math |= definitions.imports_math;
         if definitions.has_generated {
             return Err(format!(
                 "launcher {} defines a generated function",
@@ -531,13 +538,9 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         .iter()
         .map(|path| absolute(path))
         .collect::<Result<Vec<_>, _>>()?;
-    // Link libm only for an emitter that imports one of its functions, so others
+    // Link libm only for a program that imports one of its functions, so others
     // keep their existing direct dependencies.
-    let math: &[&str] = if emitter_symbols.imports_math {
-        &["-lm"]
-    } else {
-        &[]
-    };
+    let math: &[&str] = if imports_math { &["-lm"] } else { &[] };
     let mut arguments: Vec<OsString> = [
         "-Wl,--no-undefined",
         "-Wl,--gc-sections",
@@ -569,6 +572,7 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         runtime_components: request.runtime_requirement.components.clone(),
         launcher: "",
         host_effects: Vec::new(),
+        large_ints: Default::default(),
         elf_interpreter: found.interpreter,
         system_libraries: found.libraries,
     })

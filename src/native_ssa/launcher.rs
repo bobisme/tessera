@@ -62,7 +62,6 @@ pub(crate) struct Launcher {
     bytes: Vec<u8>,
 }
 
-#[cfg(test)]
 impl Launcher {
     /// Whether the metadata has this text.
     pub(crate) fn mentions(&self, text: &str) -> bool {
@@ -382,7 +381,11 @@ impl Launcher {
 
     /// The object that links this metadata and its entry shim to a kernel.
     /// This is where function numbers become calls of the launcher.
-    pub(crate) fn object(&self, module: Verified<'_>) -> Result<Vec<u8>, String> {
+    pub(crate) fn object(
+        &self,
+        module: Verified<'_>,
+        second_run: Option<&object::SecondRun>,
+    ) -> Result<Vec<u8>, String> {
         let called = match (self.bench, self.array_functions) {
             (Some(functions), _) => functions.to_vec(),
             (None, None) => vec![self.entry.0],
@@ -403,13 +406,13 @@ impl Launcher {
         let provider = self.uses_provider() || super::rows::uses_regex(module);
         let bodies = provider.then_some(bodies);
         if !self.uses_warnings() {
-            return object::write(shim, bodies, &self.bytes);
+            return object::write(shim, bodies, &self.bytes, second_run);
         }
         let metadata = wire::join_warnings(&self.warnings.join("\n"), &self.bytes);
         if metadata.len() > wire::MAX_METADATA_BYTES {
             return Err(metadata_too_large().message);
         }
-        object::write(shim, bodies, &metadata)
+        object::write(shim, bodies, &metadata, second_run)
     }
 }
 

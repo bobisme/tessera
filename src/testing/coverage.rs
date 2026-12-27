@@ -1,4 +1,5 @@
 //! Source coverage for the isolated CPU native test graph.
+#[cfg(not(feature = "evaluator"))]
 mod diff;
 
 use super::{CoverageEvent, Report as TestReport, RunBounds, Status, relative_path};
@@ -182,6 +183,7 @@ impl Report {
     }
 }
 
+#[cfg(not(feature = "evaluator"))]
 pub fn run(path: &Path, seed: u64, base: Option<&str>) -> Result<Report, String> {
     let suite = Project::discover_tests(path)?;
     let mut collector = Collector::new(&suite.project);

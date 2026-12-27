@@ -23,6 +23,8 @@ pub struct Tools {
     pub other: Other,
     pub dir: PathBuf,
     pub threads: usize,
+    /// Programs without arrays: see `Ty::listed`.
+    pub lists: bool,
 }
 
 pub enum Other {
@@ -62,7 +64,8 @@ pub struct Difference {
 }
 
 /// Differences that a bone explains. Each condition is as narrow as it can be.
-fn known(run: &Outcome, other: &Outcome, side: &Other) -> Option<&'static str> {
+/// `again`: the native program has the evaluator, so it has no limit for an Int.
+fn known(run: &Outcome, other: &Outcome, side: &Other, again: bool) -> Option<&'static str> {
     if matches!(side, Other::Tessera(_)) {
         // An older version stopped where an Int left 64 bits.
         let old = other.report().unwrap_or_default();
@@ -84,10 +87,16 @@ fn known(run: &Outcome, other: &Outcome, side: &Other) -> Option<&'static str> {
     let limit = other
         .report()
         .is_some_and(|report| report["class"] == "resource_limit");
-    if limit && other.stderr.contains("64 bits") && *run != *other {
+    if limit && !again && other.stderr.contains("64 bits") && *run != *other {
         return Some("bn-1rkna: native programs have Ints of 64 bits");
     }
     None
+}
+
+/// Whether a text has a whole number of more than 64 bits. One of 20 digits has.
+fn large(text: &str) -> bool {
+    let mut words = text.split(|c: char| !c.is_ascii_digit() && c != '.' && c != 'e');
+    words.any(|word| word.len() >= 20 && word.bytes().all(|c| c.is_ascii_digit()))
 }
 
 impl Difference {
@@ -173,6 +182,9 @@ pub struct Report {
     /// How often each operation stood in a function that ran.
     pub operations: BTreeMap<String, usize>,
     pub known: BTreeMap<&'static str, usize>,
+    /// Runs of programs that can start over with large Ints, and how many of them gave
+    /// such an Int. More had to, on the way to a smaller result.
+    pub second: [usize; 2],
     /// Programs that some known difference is in, one for each kind.
     pub explained: BTreeMap<String, Difference>,
     /// How often an array of a run had this property.
@@ -209,6 +221,8 @@ impl Report {
             .into_iter()
             .for_each(|(key, n)| *self.known.entry(key).or_default() += n);
         self.explained.extend(other.explained);
+        self.second[0] += other.second[0];
+        self.second[1] += other.second[1];
         self.differences.extend(other.differences);
         self.twins.extend(other.twins);
         self.verdicts.extend(other.verdicts);
@@ -252,6 +266,12 @@ impl Report {
             &self.arrays,
             20,
         );
+        let [can, large] = self.second;
+        writeln!(
+            out,
+            "{can} runs could start over, {large} gave an Int beyond 64 bits"
+        )
+        .unwrap();
         for (bone, n) in &self.known {
             writeln!(out, "known difference, {n} times: {bone}").unwrap();
         }
@@ -393,7 +413,8 @@ impl Tools {
         }
     }
 
-    fn built(&self, source: &Path, backend: &str) -> Result<PathBuf, String> {
+    /// The program, and whether it can start over with large Ints.
+    fn built(&self, source: &Path, backend: &str) -> Result<(PathBuf, bool), String> {
         let binary = source.with_extension(backend);
         let said = self.call(
             &self.tessera,
@@ -409,7 +430,8 @@ impl Tools {
             false,
         );
         if said.status == Some(0) {
-            Ok(binary)
+            let again = "the program also contains the evaluator";
+            Ok((binary, said.stdout.contains(again)))
         } else {
             Err(errors(&said.stderr))
         }
@@ -430,7 +452,7 @@ impl Tools {
         }
         let _ = fs::remove_file(&source);
         // The other side sees the functions that `run` takes.
-        let binary = Mutex::new(PathBuf::new());
+        let binary = Mutex::new((PathBuf::new(), false));
         let (both, source, unbuilt) = match &self.other {
             Other::Backend(backend) => self.accepted(mine.clone(), &|source| {
                 *binary.lock().unwrap() = self.built(source, backend)?;
@@ -543,7 +565,7 @@ impl Tools {
                 *report.operations.entry(op).or_default() += 1;
             });
         }
-        let binary = binary.into_inner().unwrap();
+        let (binary, again) = binary.into_inner().unwrap();
         let cases: Vec<_> = (0..both.tests.len())
             .flat_map(|test| (0..inputs.len()).map(move |input| (test, input)))
             .collect();
@@ -617,10 +639,14 @@ impl Tools {
             } else {
                 *report.failures.entry(run.failure()).or_default() += 1;
             }
+            if again {
+                report.second[0] += 1;
+                report.second[1] += usize::from(large(&run.stdout));
+            }
             if run == other {
                 continue;
             }
-            if let Some(bone) = known(&run, &other, &self.other) {
+            if let Some(bone) = known(&run, &other, &self.other, again) {
                 *report.known.entry(bone).or_default() += 1;
                 let small = both.only(vec![both.tests[test].clone()]);
                 let input = kept(&pool, &inputs[input], &small);
@@ -664,6 +690,7 @@ impl Tools {
             tessera: self.tessera.clone(),
             other: self.other.copy(),
             dir: self.dir.clone(),
+            lists: self.lists,
             threads: 1,
         };
         let report = one.compare(was.seed, program, &[input]);

@@ -27,6 +27,7 @@ pub(crate) mod local_types;
 pub(crate) use aliases::type_paths;
 pub use local_types::{LocalType, Role as LocalRole, local_type_problems, without_local_types};
 pub mod machine;
+#[cfg(not(feature = "evaluator"))]
 pub mod migration;
 mod native;
 mod proof_dependencies;

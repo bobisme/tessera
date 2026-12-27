@@ -274,13 +274,11 @@ fn traced_profile(
 }
 
 fn inventory(binary: &Path, backend: &str, report: &Value) -> clean_cpu::Elf {
-    inventory_with_launcher(
-        binary,
-        backend,
-        report,
-        "native-launcher-v1",
-        &["cpu-core-v1"],
-    )
+    let launcher = match report["large_ints"]["evaluator"] == "included" {
+        true => "native-second-run-v1",
+        false => "native-launcher-v1",
+    };
+    inventory_with_launcher(binary, backend, report, launcher, &["cpu-core-v1"])
 }
 
 fn inventory_with_launcher(
@@ -1318,6 +1316,10 @@ fn contract_programs_are_isolated_for_both_backends() {
             let build = traced_profile(root, backend, fixture, "", flags);
             let report: Value = serde_json::from_slice(&build.stdout).unwrap();
             let binary = root.join("output").join(format!("{backend}-{fixture}"));
+            let launcher = match report["large_ints"]["evaluator"] == "included" {
+                true => "native-second-run-v1",
+                false => launcher,
+            };
             let elf =
                 inventory_with_launcher(&binary, backend, &report, launcher, &["cpu-core-v1"]);
             (backend, binary, elf)
