@@ -169,6 +169,9 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | A pattern in a condition: `x is Some(n) and n > 3` | `bn-307gc` |
 | Old functions that say how to replace them, and `check --fix`: `pub replaced area(...)` | `bn-eafp9` |
 | `Config.fromJsonStrict(text)` refuses unknown fields, for files that people write | `bn-b07mz` |
+| `pub deprecated heavy(...)`: a note at each call, and nothing is rewritten | `bn-eafp9` |
+| Cases with an order: `type Level ← Debug < Info < Warning` | `bn-12huc` |
+| A word for a case in JSON: `Open as "open"` | `bn-1t92s` |
 | Options of a command line from a type, with `--help`: `Command.fromArgs(cli.args())` *(proposed)* | `bn-34gfw` |
 | `map`, `filter`, `fold` and the others on a `Stream`, `fs.lines`, `io.lines`; all of it in native programs | `bn-1u00k` |
 | `fs.writeLines` and `io.printAll` for a stream; `fs.chunks`, `io.chunks`, `fs.readAt` | `bn-1u00k` |

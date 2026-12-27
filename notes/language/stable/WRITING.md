@@ -140,7 +140,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
   `pair.0` is the first part of a tuple *(proposed)*.
   Put brackets around a compound argument: `Array (Array Int)`, `Result (Option Int) String`.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
-  match for in is with and or not true false assert`. `use pub opaque replaced type test property group` are special only at the start of a
+  match for in is with and or not true false assert`. `use pub opaque replaced deprecated type test property group` are special only at the start of a
   definition, and `where uses shrinks requires ensures` only in signatures and below a type.
 - A binding may take its value from a `match` or an `if` that stands below it. Comments may stand between any two lines.
 - An array may state its length: `Array Int [3]`, or a name for it: `dot(a: Array Int [n], b: Array Int [n]) → Int` takes two
@@ -216,6 +216,9 @@ type Score ← ⟨points: Int, most: Int⟩
   Functions that stand below the type itself may write the plain record: the compiler proves the rule, or checks it when it runs.
   A rule may call your own functions. It is checked for each new value, also in a built program, unless the compiler can prove it.
   A broken rule stops the program and shows the rule with its values. `check` names the rules that go through a whole list.
+- With `<` between them the cases have an order, the smallest first: `type Level ← Debug < Info < Warning`. Then `level ≥ Info`,
+  `sort` and `max` work. With `|` they have none, and the two do not mix. If some cases rank equally, write a function that gives a
+  number, and `sortBy(things, place)`.
 - `match` must cover every case. Patterns: cases, literals, `1..=9` and `1..<9`, `0 | 2 | 4` (also inside another pattern, and between
   cases, `Circle(_) | Box(_)`, but without names),
   tuples, records, `[]`, `[a, b]`, `["max", a, ..rest]`, `[..before, last]`, a name or `_`. A guard is `if` before the arrow and
@@ -575,7 +578,14 @@ pub opaque type Money ← Cents(Int)
 pub replaced area(width: Int, height: Int) → Int ← size(⟨width, height⟩)
 ```
 
-  If the new function does something else, it needs a name of its own.
+  If the new function does something else, it needs a name of its own. Where a call can not be rewritten without making something up,
+  write `deprecated` instead: `check` shows the comment, and `check --fix` leaves the call alone:
+
+```tessera
+## Use isHeavy and pass the whole parcel.
+pub deprecated heavy(weight: Int) → Bool ← weight > 20000
+```
+
 - Rules come first below a type, then operators, then functions. `make` of a type with rules is as public as the type.
 
 ## What a function promises
@@ -776,7 +786,8 @@ name does not go unnoticed. The error names all of them with their places, such 
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
 The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera can not write stands in
-quotes, wherever it stands: `⟨"content-type": String, size: Int⟩`, `part."content-type"`. Nothing renames a field. One type is enough while the JSON and what the program works
+quotes, wherever it stands: `⟨"content-type": String, size: Int⟩`, `part."content-type"`. Nothing renames a field. A case can have a word of its own
+for JSON: `type State ← Open as "open" | OnHold as "on-hold"`. One type is enough while the JSON and what the program works
 with look the same. As soon as they differ, write two types and a function between them:
 
 ```tessera
