@@ -1,6 +1,7 @@
 # From today's Tessera to the stable one
 
-Decided by Bob between 2026-12-24 and 2026-12-26. [WRITING.md](WRITING.md) shows the result as one language; this page shows each
+Decided by Bob between 2026-12-24 and 2026-12-26. [WRITING.md](WRITING.md) shows the result as one language, and
+[PACKAGES.md](PACKAGES.md) what the authors of packages need besides; this page shows each
 change beside what it replaces. The bones hold the reasons, the evidence and the open details. Where a bone and `WRITING.md`
 differ, `WRITING.md` counts. *(proposed)* marks what is not decided.
 
@@ -94,6 +95,7 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 | `seq.contains(x, xs)`, `mapInsert(k, v, m)`, `mapSome(f, x)` | `Array.contains(xs, x)`, `Dict.insert(m, k, v)`, `Option.map(x, f)` | `bn-2ue95` | yes |
 | `mapGet(k, m)` stops, `mapLookup(k, m)` gives an `Option` | `must(m[k])`, `m[k]`: the same as `Dict.get(m, k)`, always an `Option` | `bn-2ue95` | yes |
 | `mapFromEntries(pairs)` | `Dict.from(pairs)` | `bn-2ue95` | yes |
+| `Cancelled` in `std.task` | `Canceled` | `bn-2ue95` | yes |
 | `seq.zip(a, b)` gives a `Result`, with an `Err` for unequal lengths; `seq.zipShortest(a, b)` | `zip(a, b)` stops at the shorter one | `bn-2ue95` | hand (1 / 0 / 0); yes for `zipShortest` (5 / 0 / 0) |
 | `seq.chunks(n, xs)` gives a `Result`, with an `Err` for a width below 1 | `chunks(xs, n)` gives the array; a width below 1 stops *(proposed)* | `bn-2ue95` | hand (1 / 0 / 0) |
 | `seq.windows(n, xs)` gives a `Result` in the same way | `windows(xs, n)` gives the array, as `chunks` does | `bn-2ue95` | hand (2 / 4 / 0) |

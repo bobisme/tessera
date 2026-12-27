@@ -143,7 +143,8 @@ not get in the way of the function `count(...)` or `lines(...)`.
   `pair.0` is the first part of a tuple *(proposed)*.
   Put brackets around a compound argument: `Array (Array Int)`, `Result (Option Int) String`.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
-  match for in is with and or not true false assert` (`with` has no use yet). `use pub opaque replaced deprecated type test property group` are special only at the start of a
+  match for in is with and or not true false assert` (`with` has no use yet). `use pub opaque type test property`, and in packages
+  `replaced deprecated group`, are special only at the start of a
   definition, `where uses shrinks requires ensures` only in signatures and below a type, and `as` behind a case.
 - A binding may take its value from a `match` or an `if` that stands below it. Comments may stand between any two lines.
 - An array may state its length: `Array Int [3]`, or a name for it: `dot(a: Array Int [n], b: Array Int [n]) → Int` takes two
@@ -206,8 +207,7 @@ slowest(runs, ⟨..⟩)              # all defaults
 
   Without the dots every field has to be given, and with them those that have no default. Use defaults for settings, not for data: a
   missing price is a mistake and not `0.0`. Use the dots where you choose settings, not where you copy a record field by field: there
-  the compiler should tell you about a new field. In a package, a new field with a default breaks nobody who wrote the dots, but everybody
-  who gave all fields; so tell your users to write them.
+  the compiler should tell you about a new field.
 - A record type is a type of its own: two types with the same fields cannot be mixed up. A record written out,
   such as `⟨w: 1, h: 2⟩`, fits any record type with these fields.
 - Types can take types and lengths: `type Pair a b ← ⟨left: a, right: b⟩`, `type Image a [h, w] ← ⟨name: String, pixels: Array a [h, w]⟩`,
@@ -225,7 +225,8 @@ type Score ← ⟨points: Int, most: Int⟩
   Every `Score` keeps the rules, so a function that takes one need not check them. `⟨points: 6, most: 9⟩` is checked by the
   compiler. For values it cannot know, `Score.make(⟨points, most⟩)` gives a `Result Score BrokenRule`; `f"{why}"` of the error
   is the rule that is broken, such as `0 ≤ points ≤ most`. A plain record with such values is refused, and so is `⟨..score, points⟩`.
-  Functions that stand below the type itself may write the plain record: the compiler proves the rule, or checks it when it runs.
+  Functions that stand below the type itself may write the plain record: the compiler proves the rule, or checks it when it runs
+  and stops the program. For input use `make` there too, `Ok(Score.make(⟨points, most⟩)?)`; `check` names the places that it cannot prove.
   A rule may call your own functions. It is checked for each new value, also in a built program, unless the compiler can prove it.
   A broken rule stops the program and shows the rule with its values. `check` names the rules that go through a whole list.
 - With `<` between them the cases have an order, the smallest first: `type Level ← Debug < Info < Warning`, `Low < High`. Then `level ≥ Info`,
@@ -404,7 +405,7 @@ main() → Result Unit (cli.Exit | IOError)
   `io.print(line)?`. The error output needs no entry in `uses` when it only comes from an `Err` of `main`.
 - `←` may stand at the end of the last line of the signature, on a line of its own, or in front of a body that is one expression.
 - To undo something whatever happens, also on Ctrl-C: `task.bracket(old, body, release)` calls `body(old)`, and then always
-  `release(old, outcome)`, where `outcome` is `Ok(value)`, `Err(Failed)` or `Err(Cancelled)`.
+  `release(old, outcome)`, where `outcome` is `Ok(value)`, `Err(Failed)` or `Err(Canceled)`.
 
 ## Arrays of numbers
 
@@ -505,10 +506,10 @@ matches(word: String, file: String) → Result (Array String) process.Error
 - The program sees `PATH`, `HOME`, the language settings, and the variables that your program reads with `env.get`; never one that is read
   with `env.secret`. If it fails, the error names those that were held back.
 
-## What a package may do
+## Using a package
 
-A package has a `tessera.toml`, `src/lib.tes` with what it offers as `pub`, and `src/main.tes` if it is a program. To use one, name it and
-write `use weather`:
+A project has a `tessera.toml` and `src/main.tes`. To use a package, name it and write `use weather`. How to write one stands in
+[PACKAGES.md](PACKAGES.md).
 
 ```toml
 [package]
@@ -530,13 +531,7 @@ beside `tessera.toml`:
 uses = ["net"]
 ```
 
-- The names are those of `uses`, except that `process` names the programs: `process = ["git"]`. Such a program can do anything, so look
-  twice; `sh` or `env` allow everything.
-- `check`, `run`, `test` and `build` refuse a package that needs more, so it never finds out while it runs and has
-  no error to handle. A file that the system does not let it read is an `Err(fs.Denied)`, as for every
-  program.
-- Only the functions that you reach count, and a function that you pass in counts as yours. A package cannot allow its own
-  packages more than it may do itself. The standard library needs no entry.
+- `check`, `run`, `test` and `build` refuse a package that needs more.
 - **The owner of the project decides about this file.** Do not add a permission to make `check` pass: look at what the package does
   with it, and ask. `check --fix` does not touch the file.
 
@@ -546,17 +541,6 @@ error: slugify 1.3.0 wants to use the network. The version before it did not.
     at slugify/src/lib.tes:8
   Whether to allow this is up to the owner of the project. Ask before you change tessera.permissions.toml.
 ```
-
-- With `net`, a package needs the permission to pick an address, not to use one that you hand it. So write a package that talks to
-  a server in this way, and it needs no entry:
-
-```tessera
-pub today(site: http.Site, city: String) → Result Weather (http.Error | JsonError)
-  uses net
-  ← Weather.fromJson(http.get(site, f"/today?city={url.encode(city)}")?)
-```
-
-  The program picks: `site ← http.site(address)?` and then `weather.today(site, "Oslo")`. A `Site` leads to this one server.
 
 ## Types with their own functions
 
@@ -584,23 +568,6 @@ pub opaque type Money ← Cents(Int)
 - Amounts, units and identifiers that must not be mixed up deserve such a type.
 - `pub type` offers a type with its fields and cases. `opaque` hides the inside from other files: the case `Cents` here, or the fields of `pub opaque type Token ← ⟨...⟩`. An opaque type says what its
   parameters need: `pub opaque type Index k ← Parts(Dict k Int)` with `where Key k` below it.
-- `replaced` keeps an old function working and says how to do without it. `check` gives a note at each call, and `check --fix` puts the
-  body in its place, here `size(⟨width: 3, height: 4⟩)` for `area(3, 4)`. Where that would change what the program does, it leaves
-  the call alone and says so. The body may only use what is public:
-
-```tessera
-## Takes a record now, so nobody mixes up width and height.
-pub replaced area(width: Int, height: Int) → Int ← size(⟨width, height⟩)
-```
-
-  If the new function does something else, it needs a name of its own. Where a call cannot be rewritten without making something up,
-  write `deprecated` instead: `check` shows the comment, and `check --fix` leaves the call alone:
-
-```tessera
-## Use isHeavy and pass the whole parcel.
-pub deprecated heavy(weight: Int) → Bool ← weight > 20000
-```
-
 - Rules come first below a type, then operators, then functions. `make` of a type with rules is as public as the type.
 
 ## What a function promises
@@ -666,19 +633,6 @@ totalArea(shapes: Array s) → F64
   `where Ord s, scale(s, Int) → s`. Tuples have an order if their parts do. `f"{x}"` works for every type but a `Secret`.
 - `where area(s) → F64` accepts every type that has such a function, also one from another file. Nothing has to be declared.
 - To use a type that lacks the function, turn it into one that has it: `totalArea(map(boxes, toShape))`.
-- Several requirements can get a name. A property below it is tested for each type that is used as a `Shape`, with random
-  values for the names that nothing explains, here `x`:
-
-```tessera
-group Shape s ←
-  area(s) → F64
-  name(s) → String
-  property area(x) ≥ 0
-
-report(shapes: Array s) → String
-  where Shape s
-  ← join(map(shapes, x ↦ f"{name(x)} {area(x)}"), "\n")
-```
 
 ## Library
 
@@ -794,6 +748,7 @@ io.readText() → String                  io.lines() → Stream String IOError i
 
 JSON *(the names are proposed)*: `toJson(x)` gives the text of a value, `Config.fromJson(text)` a `Result Config JsonError`, and
 `(Array Sale).fromJson(text)` reads a list. Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
+A type with a single case around one value is written as that value: `Meters(3.5)` is `3.5`. A second case would change that.
 Fields that the type does not have are ignored. A missing field gets its default, or `None` if it has none and is an `Option`; any other missing field and a broken rule are an `Err`. For files that a person writes, take
 `Config.fromJsonStrict(text)`: there an unknown field is an `Err` too, also in the records inside, so that a mistyped
 name does not go unnoticed. The error names all of them with their places, such as `servers[2].allowdDown: unknown field`.
@@ -811,7 +766,8 @@ type Post ← ⟨id: Int, created: Date⟩              # what the program works
 toPost(p: PostJson) → Result Post DateError ← Ok(⟨id: p.id, created: Date.parse(p.created_at)?⟩)
 ```
 
-The web *(proposed; today only servers on the same machine can be reached, without https)*: `http.get(site, path)` and
+The web *(proposed; today only servers on the same machine can be reached, without https)*: `site ← http.site(address)?`
+leads to one server. `http.get(site, path)` and
 `http.post(site, path, body: String)` give a `Result String http.Error`. A redirect on the same server is followed; every other code
 outside of 200 to 299 is `Err(http.Status(code, body))`. No answer is `http.NoAnswer` or `http.TimedOut`.
 `http.siteWith(address, headers: Dict String (Secret String))` when each request needs a key. `url.encode(text)` for what goes into a path.
