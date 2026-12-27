@@ -8,7 +8,10 @@ differ, `WRITING.md` counts. *(proposed)* marks what is not decided.
 Not promised (`bn-3lbhj`): the wording of messages, speed, size, and what is marked experimental. `--json` may get more fields.
 
 Column **Tool**: `yes` if `tessera migrate` can rewrite it, `types` if it has to know types for that, `hand` if a person or an
-agent has to decide. Programs inside Rust tests need the same rewrite.
+agent has to decide. Programs inside Rust tests need the same rewrite. Three numbers in a row are places in `.tes` files, in Rust strings and in
+pages, counted on 2026-12-27.
+
+Programs in `notes/investigations` are left alone, since they are records of what was run. A tag names the last commit whose compiler runs them.
 
 ## Order
 
@@ -73,7 +76,7 @@ agent has to decide. Programs inside Rust tests need the same rewrite.
 | Today | New | Bone | Tool |
 |---|---|---|---|
 | `Some(limit)` in a `match`, where `limit` already has a value, binds a new name | refused; `Some(n) if n = limit` | `bn-2kx4x` | hand |
-| `⟨a: 1 ∥ b: 2⟩` | `⟨a: 1, b: 2⟩` | `bn-s4qvz` | yes |
+| `⟨a: 1 ∥ b: 2⟩` in a program; what programs print changes in part 4 | `⟨a: 1, b: 2⟩` | `bn-s4qvz` | yes |
 | `⟨row ∥ a: 3⟩` | `⟨..row, a: 3⟩` | `bn-s4qvz` | yes |
 
 ### Calls and names
@@ -81,11 +84,16 @@ agent has to decide. Programs inside Rust tests need the same rewrite.
 | Today | New | Bone | Tool |
 |---|---|---|---|
 | `map(f, xs)`, `fold(step, start, xs)` | `map(xs, f)`, `fold(xs, start, step)` | `bn-21b91` | yes for the library |
-| `x → f(a)` means `f(a, x)` | `f(x, a)` | `bn-21b91` | types: for functions of one's own `x → f(a, _)` |
+| `x → f(a)` means `f(a, x)` | `f(x, a)` | `bn-21b91` | yes: for functions of one's own `x → f(a, _)` |
+| Arguments are evaluated as they are written, left to right | the same. So where they change places and two of them can fail, another failure may come first (103 calls) | `bn-21b91` | - |
 | `use std.text as text`, `text.splitOn(line, ",")` | `String.split(line, ",")`, no import | `bn-2ue95` | yes |
 | `seq.contains(x, xs)`, `mapInsert(k, v, m)`, `mapSome(f, x)` | `Array.contains(xs, x)`, `Dict.insert(m, k, v)`, `Option.map(x, f)` | `bn-2ue95` | yes |
 | `mapGet(k, m)` stops, `mapLookup(k, m)` gives an `Option` | `must(m[k])`, `m[k]`: the same as `Dict.get(m, k)`, always an `Option` | `bn-2ue95` | yes |
 | `mapFromEntries(pairs)` | `Dict.from(pairs)` | `bn-2ue95` | yes |
+| `seq.zip(a, b)` gives a `Result`, with an `Err` for unequal lengths; `seq.zipShortest(a, b)` | `zip(a, b)` stops at the shorter one | `bn-2ue95` | hand (1 / 0 / 0); yes for `zipShortest` (5 / 0 / 0) |
+| `seq.chunks(n, xs)` gives a `Result`, with an `Err` for a width below 1 | `chunks(xs, n)` gives the array; a width below 1 stops *(proposed)* | `bn-2ue95` | hand (1 / 0 / 0) |
+| `seq.windows(n, xs)` gives a `Result` in the same way | `windows(xs, n)` gives the array, as `chunks` does | `bn-2ue95` | hand (2 / 4 / 0) |
+| The built-in `take 5` stops on an array that is shorter; `seq.take` gives what there is | `take(xs, 5)` gives what there is | `bn-2ue95` | types (53 / 309 / 43): a program that relies on the stop says so with `requires` or an `assert` |
 | `stats.mean(ints)` and the like | `stats.mean(map(ints, toF64))` | `bn-18awq` | types |
 | `fs.readText`, `writeText`, `rename` stop; `tryReadText`, `tryWriteText`, `tryRename` give a `Result` | the plain names give a `Result`; `must(...)` stops | `bn-kqim4` | yes |
 | `io.tryPrint`, `io.printOrFail` | `io.print`, `must(io.print(...))` | `bn-kqim4` | yes |
@@ -99,6 +107,9 @@ agent has to decide. Programs inside Rust tests need the same rewrite.
 | `io.readText(limit)` | `io.readText()` | `bn-1phgp` | hand |
 | `http.get(url, maxBytes)` gives `⟨status, body⟩` | `http.get(site, path)` gives the text, other codes are an `Err` *(proposed)* | `bn-4ihhe` | hand |
 | `NotFound` of an `IOError` | `fs.NotFound`; a `match` on types of the library needs a line `_` | `bn-kqim4` | yes, `_` by hand |
+
+New in the same step: a line may end between two parameters, as inside of all brackets (`bn-2v524`); `must(x)` (`bn-kqim4`), which can come
+before; and `filterMap` (`bn-1nd9d`).
 
 Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 
@@ -136,9 +147,9 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | `?` on an `Option` | `bn-1u0pv` |
 | `shrinks n`: recursion on a number | `bn-1ws44` |
 | `⟨place, value⟩` for `⟨place: place, value: value⟩` | `bn-12i2j` |
-| Line breaks between parameters; blocks inside brackets; text blocks | `bn-2v524` |
+| Blocks inside brackets; text blocks | `bn-2v524` |
 | `[..before, last]`; cases in parameters | `bn-3s6gg` |
-| `filterMap`, `descending`, `isEmpty`, `okIf`, `okOr` for a `Result` | `bn-1nd9d` |
+| `descending`, `isEmpty`, `okIf`, `okOr` for a `Result` | `bn-1nd9d` |
 | `tryMap` | `bn-6qd67` |
 | Type and length parameters on every type; a rule on cases | `bn-1o23v`, `bn-10svn` |
 | `Option` and `Result` written in Tessera | `bn-11jdw` |
@@ -162,7 +173,7 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Packages with a WebAssembly sandbox inside *(an idea)* | `bn-3i3qu` |
 | `tessera run` stops with a message before the memory of the machine is used up; no fixed limit | `bn-3k7ym` |
 
-Until `split(line, ",")` is found by type, programs write `String.split(line, ",")` and `Option.map(x, f)`. The names for arrays that
+Until `split(line, ",")` is found by type, programs write `String.split(line, ",")` and `Option.map(x, f)`, and the guide shows these full names. The names for arrays that
 need no import today, such as `map`, `filter`, `fold`, `length`, `sum` and `sort`, keep their short form from the start.
 
 ## How it was tried

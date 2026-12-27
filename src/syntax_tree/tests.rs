@@ -15,6 +15,7 @@ fn shape(tree: &Tree<'_>, id: NodeId) -> String {
     format!("({:?} {})", node.kind, children.join(" "))
 }
 
+// rewrite:keep, this is about the text itself.
 #[test]
 fn precedence_and_associativity() {
     let tree = clean("f ← -sum xs[i].value² + b × c - d ≤ e <= g && ok ∨ bad → sqrt → out");
@@ -90,7 +91,9 @@ fn header_and_nested_suites_with_continuations() {
     let project = shape(&tree, items[0]);
     assert!(project.contains("(Signature : (TypeFunction (TypeProduct (TypeApply Matrix F32 k n) × (TypeApply Matrix F32 m k)) → (TypeApply Matrix F32 m n)))"), "{project}");
     assert!(
-        project.contains("(Effects effects (Clause read)) (Spec spec (Clause requires k > 0))"),
+        project.contains(
+            "(Effects effects (Clause read)) (Spec spec (Clause requires (Compare k > 0)))"
+        ),
         "{project}"
     );
     assert!(project.contains("(Suite (Binding result ← (Suite (Pipeline (Call mul (List ( xs , w ))) → normalize))) (Pipeline result → finish))"), "{project}");
@@ -253,4 +256,173 @@ fn ranges_and_spreads_are_nodes() {
     ] {
         assert_eq!(shape_of(&clean(lines)), one);
     }
+}
+
+/// The shape of one part of a program without its tokens.
+fn part(source: &str, kind: NodeKind) -> String {
+    let tree = clean(source);
+    let id = tree.nodes.iter().position(|node| node.kind == kind);
+    shape(
+        &tree,
+        id.unwrap_or_else(|| panic!("no {kind:?} in {source}")),
+    )
+}
+
+#[test]
+fn types_inside_a_body_are_beside_what_has_them() {
+    assert_eq!(
+        part(
+            "f(n) ←\n  add : Int → Int ← x ↦ x + n\n  add(1)\n",
+            NodeKind::Binding
+        ),
+        "(Binding (TypedParameter add : (TypeFunction Int → Int)) ← (Lambda x ↦ (Add x + n)))"
+    );
+    assert_eq!(
+        part(
+            "f(xs) ←\n  (a, b): (Int, Seq Int) ← (1, xs)\n  a\n",
+            NodeKind::Binding
+        ),
+        "(Binding (TypedParameter (Tuple ( a , b )) : (Tuple ( Int , (TypeApply Seq Int) ))) ← (Tuple ( 1 , xs )))"
+    );
+    assert_eq!(
+        part(
+            "f(xs) ← fold((t: Int, (a, b): (Int, Bool)) ↦ t + a, 0, xs)\n",
+            NodeKind::Lambda
+        ),
+        "(Lambda (Parameters ( (TypedParameter t : Int) , (TypedParameter (Tuple ( a , b )) : (Tuple ( Int , Bool ))) )) ↦ (Add t + a))"
+    );
+    let source = "main(n: Int) → Bool ←\n  small(j: Int, k: Seq Int) → Bool ←\n    m ← j\n    m < n\n  small(3, [])\n";
+    let tree = clean(source);
+    let inner = tree
+        .nodes
+        .iter()
+        .position(|node| node.kind == NodeKind::Definition);
+    assert_eq!(
+        shape(&tree, inner.unwrap()),
+        "(Definition small (Parameters ( (TypedParameter j : Int) , (TypedParameter k : (TypeApply Seq Int)) )) (Signature → Bool) ← (Suite (Binding m ← j) (Compare m < n)))"
+    );
+    let names: Vec<_> = tree.bindings().map(|(_, names, _)| names.len()).collect();
+    assert_eq!(names, [1]);
+    // A call and a comparison are neither.
+    clean("f(x) ←\n  g(x) = x\n");
+}
+
+// rewrite:keep, this is about the text itself.
+#[test]
+fn declarations_have_their_types_tests_and_clauses() {
+    for (source, kind, expected) in [
+        (
+            "pub opaque type Tree[a] ←\n  | Leaf(Type a)\n  | Node(Seq Tree, Int[0..9])\n  | Empty\n  codec 2\n",
+            NodeKind::Declaration,
+            "(Declaration pub opaque type Tree (List [ a ]) ← (TypeCases | (TypeCase Leaf (Tuple ( (TypeApply Type a) ))) | (TypeCase Node (Tuple ( (TypeApply Seq Tree) , (TypeIndex Int (List [ (TypeRange 0 .. 9) ])) ))) | (TypeCase Empty)) codec 2)",
+        ),
+        (
+            "type Metres ← Metres(F64)\n",
+            NodeKind::TypeCases,
+            "(TypeCases (TypeCase Metres (Tuple ( F64 ))))",
+        ),
+        (
+            "type Pairs ← Seq (Int, Int)\n",
+            NodeKind::TypeApply,
+            "(TypeApply Seq (Tuple ( Int , Int )))",
+        ),
+        (
+            "type Row ← ⟨\n  a: Int\n  b: Seq Int\n⟩\n",
+            NodeKind::Record,
+            "(Record ⟨ (Field a : Int) (Field b : (TypeApply Seq Int)) ⟩)",
+        ),
+        (
+            "test add\n  \"two\": 1, sum xs ⇒ Ok(3)\n",
+            NodeKind::TestRow,
+            "(TestRow \"two\" : 1 , (Apply sum xs) ⇒ (Call Ok (List ( 3 ))))",
+        ),
+        (
+            "test std.add\n  1, 2 ⇒ 3\n",
+            NodeKind::Declaration,
+            "(Declaration test std . add (TestRow 1 , 2 ⇒ 3))",
+        ),
+        (
+            "test \"a\"\n  x: Int ← 1\n  assert x = 1\n",
+            NodeKind::Suite,
+            "(Suite (Binding (TypedParameter x : Int) ← 1) (Compare x = 1))",
+        ),
+        (
+            "property \"p\"\n  for x: Int, xs: Seq Int\n    requires x > 0\n    assert x > 0\n",
+            NodeKind::Declaration,
+            "(Declaration property \"p\" (Generators for (TypedParameter x : Int) , (TypedParameter xs : (TypeApply Seq Int))) (Suite (Compare x > 0) (Compare x > 0)))",
+        ),
+        (
+            "f(x: Int) → Int\n  spec\n    requires length x > 0\n    requires input length ≥ 3\n    ensures result nonempty\n    ensures a.b sum-of xs\n    ensures a - b\n  ← x\n",
+            NodeKind::Spec,
+            "(Spec spec (Clause requires (Compare (Apply length x) > 0)) (Clause requires input length ≥ 3) (Clause ensures result nonempty) (Clause ensures a . b sum - of xs) (Clause ensures (Add a - b)))",
+        ),
+        (
+            "f(x) ← ⟨a: ∑i,j x[i] × x[j] + x[i] ∥ b: 1⟩\n",
+            NodeKind::IndexedSum,
+            "(IndexedSum ∑ i , j (Add (Multiply (Index x (List [ i ])) × (Index x (List [ j ]))) + (Index x (List [ i ]))))",
+        ),
+    ] {
+        assert_eq!(part(source, kind), expected, "{source}");
+    }
+}
+
+/// Their own parser reports it, so the tree keeps the tokens and says nothing.
+#[test]
+fn what_a_declaration_cannot_have_stays_a_row_of_tokens() {
+    for (source, tokens) in [
+        ("type T ← ⟨a: ⟩\n", 7),
+        ("type T ← A(Int) B\n", 8),
+        ("test f\n  1, ⇒ 3\n", 6),
+        ("property \"p\"\n  x > 0\n", 5),
+        ("test \"a\"\n  assert (x\n", 5),
+        ("sim \"s\"\n  run main(1)\n", 7),
+        ("use std.seq as seq\n", 6),
+    ] {
+        let tree = clean(source);
+        let declaration = &tree.nodes[tree.nodes[tree.root].children[0]];
+        assert_eq!(declaration.kind, NodeKind::Declaration);
+        assert_eq!(declaration.children.len(), tokens, "{source}");
+        let leaf = |&id: &NodeId| tree.nodes[id].children.is_empty();
+        assert!(declaration.children.iter().all(leaf), "{source}");
+    }
+}
+
+/// The library and the examples have no form that the tree cannot read.
+#[test]
+fn reads_every_part_of_the_library_and_the_examples() {
+    let mut folders = vec![std::path::PathBuf::from("stdlib"), "examples".into()];
+    let mut declarations = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "tes") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let tree = parse(&source);
+            assert!(tree.problems.is_empty(), "{path:?}: {:?}", tree.problems);
+            for node in &tree.nodes {
+                if node.kind != NodeKind::Declaration {
+                    continue;
+                }
+                let word = |id: &NodeId| matches!(tree.text(*id), "use" | "sim");
+                let read = |id: &NodeId| !tree.nodes[*id].children.is_empty();
+                let alias = |id: &NodeId| tree.nodes[*id].kind == NodeKind::Name;
+                let last = node.children.last().unwrap();
+                assert!(
+                    node.children.iter().take(2).any(word)
+                        || node.children.iter().any(read)
+                        || alias(last),
+                    "{path:?}: {}",
+                    &source[node.span.clone()]
+                );
+                declarations += 1;
+            }
+        }
+    }
+    assert!(declarations > 300, "{declarations}");
 }

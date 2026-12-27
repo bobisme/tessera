@@ -151,3 +151,44 @@ fn an_alias_is_one_argument() {
     let (ok, text) = tessera(dir.path(), &["run", "x.tes", "in"]);
     assert!(ok && text.contains("Some([[4]])"), "{text}");
 }
+
+/// The forms that `tessera::rewrite` replaces mean the same until they go (bn-3lzjl).
+// rewrite:keep, this is about the text itself.
+#[test]
+fn older_forms_mean_what_the_newer_ones_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = "use std.seq as seq
+
+less(a, b) : Int × Int → Int ← b - a
+
+apply(f, x)
+  : (Int → Int) × Int
+  → Int
+  ← f(x)
+
+nothing() : () → Int ← 4
+
+main(xs) : Seq Int → (Int, Int, Int, Bool) ←
+  total ← sum xs
+  (total → less(1), apply(x ↦ x + 1, length xs), nothing(), xs → seq.contains(3))
+";
+    let new = tessera::rewrite::rewrite(old).unwrap();
+    assert!(new.left.is_empty(), "{:?}", new.left);
+    for form in [" as seq", ") :", "sum xs", "length xs", "less(1)", ": ()"] {
+        assert!(
+            old.contains(form) && !new.text.contains(form),
+            "{form}: {}",
+            new.text
+        );
+    }
+    let file = dir.path().join("x.tes");
+    for text in [old, &new.text] {
+        fs::write(&file, text).unwrap();
+        fs::write(dir.path().join("in.json"), "[[1, 2, 3]]").unwrap();
+        let (ok, out) = tessera(dir.path(), &["run", "x.tes", "in.json"]);
+        assert!(
+            ok && out.trim() == "⟨result: (5, 4, 4, true)⟩",
+            "{text}{out}"
+        );
+    }
+}

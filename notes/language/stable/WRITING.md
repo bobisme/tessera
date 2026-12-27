@@ -126,7 +126,8 @@ not get in the way of the function `count(...)` or `lines(...)`.
 
 ## Definitions and expressions
 
-- A definition starts in column one, in any order. Give every parameter and the result a type.
+- A definition starts in column one, in any order. Give every parameter and the result a type. A helper may leave them all out,
+  a `pub` function may not *(proposed)*.
   Bodies are indented: bindings `name ← value`, then the result. A binding can take a tuple or a record apart:
   `(whole, part) ← pair`. A name is bound once in its block; another arm next to it or another function may use it again.
 - A binding can state its type, which an empty value needs: `seen: Set Int ← Set.from([])`.
@@ -136,6 +137,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
   bindings, then the value.
 - Types: `Int` (whole numbers of any size), `Int[1..=9]` (a part of them), `F64`, `Bool`, `String`, `Rune` (one character, `'a'`), `Unit` (its value is `()`),
   `Array a`, `Dict k v`, `Set k`, `Option a`, `Result a e`, tuples `(Int, String)`, functions `(Int, Int) → Bool`.
+  `pair.0` is the first part of a tuple *(proposed)*.
   Put brackets around a compound argument: `Array (Array Int)`, `Result (Option Int) String`.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
   match for in and or not true false assert`. `use pub opaque replaced type test property group` are special only at the start of a
@@ -327,6 +329,7 @@ gcd(a: Int, b: Int) → Int ←
 loopFuel(1, 50, n ↦ if n > 99 then Stop(n) else Continue(n × 3)) ⇒ Ok(243)
 ```
 
+- `iterate(start, n, step)` applies a step `n` times: `iterate(1, 3, x ↦ x × 2) ⇒ 8` *(proposed)*.
 - A function may call itself on a part of its argument (a field, an item, `rest`), or on a smaller number. `shrinks` says which
   number, and it is proved or checked like that of a loop; it can be left out if one `Int` argument goes down in every call. A list that is
   split or filtered needs it: `shrinks length(xs)`. So do functions that call each other: each has its own `shrinks`, and its number has to be
@@ -375,6 +378,7 @@ main() → Result Unit (cli.Exit | IOError)
 - `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it
   *(the name is proposed)*.
 - `use std.fs` makes the module `fs` available; `use std.fs (readText)` a single name; `use self.report` a file of your own.
+  `pub use self.report (total)` offers a name of another file as your own *(proposed)*.
 - `Err(cli.exit(code, message))` from `main` prints the message to stderr and ends with that code, 1 to 125. A newline is
   added; an empty message prints nothing. `main` can also return `Result Unit String`: an `Err` is printed and ends with 1.
 - `io.print(line)` adds a newline and gives a `Result Unit IOError`, so it can be the last line of `main`; in between, write
@@ -678,6 +682,7 @@ flatten(parts: Array (Array a)) → Array a                                  # t
 enumerate(xs) → Array (Int, a)          zip(xs, ys) → Array (a, b)         # zip stops at the shorter one
 flatMap(xs, f: a → Array b) → Array b
 groupBy(xs, key: a → k) → Dict k (Array a)                                 # each group in the order of xs
+frequencies(xs) → Dict a Int            # how often each item occurs (proposed)
 chunkBy(xs, key: a → k) → Array (k, Array a)                               # runs of equal keys
 chunks(xs, width) → Array (Array a)     windows(xs, width) → Array (Array a)
 join(pieces: Array String, separator: String) → String
@@ -690,6 +695,7 @@ Array.repeat(n: Int, item: a) → Array a
 length(text) → Int                      slice(text, start, end) → String   # slice("abcd", 1, 3) ⇒ "bc"
 lines(text) → Array String              words(text) → Array String         # lines("a\n\nb\n") ⇒ ["a", "", "b"], lines("") ⇒ []
 split(text, separator) → Array String   # split("a,,b", ",") ⇒ ["a", "", "b"], split("a", ",") ⇒ ["a"]
+                                        # split("ab", "") ⇒ ["", "a", "b", ""], as in Rust
 cut(text, separator) → Option (String, String)                             # cut("a=b=c", "=") ⇒ Some(("a", "b=c"))
 trim(text) → String                     isBlank(text) → Bool
 startsWith(text, prefix) → Bool         endsWith(text, suffix) → Bool
@@ -780,6 +786,7 @@ outside of 200 to 299 is `Err(http.Status(code, body))`. No answer is `http.NoAn
 
 Only what this page shows is promised. Other modules, such as `std.task`, `std.net` and `std.json`, are experimental *(proposed)*, and so is
 `parMap(xs, f)`, a `map` that may use several cores, for an `f` without effects.
+Experimental are also *(proposed)*: `∑i,j x[i] × x[j]`, `sim` and `bench` declarations, `noSuspend`, and `discard(result)`.
 
 More modules, to import: `std.cli`, `std.env`, `std.url`, `std.time` (`time.now()`, `time.sleep(time.seconds(1))`), `std.csv`,
 `std.stats` (`stats.mean(xs: Array a) → a where Float a`: for whole numbers `stats.mean(map(ns, toF64))`), `std.random`, `std.http`, and

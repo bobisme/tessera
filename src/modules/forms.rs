@@ -197,6 +197,13 @@ impl Finder<'_> {
     }
 
     fn visit(&mut self, id: NodeId) {
+        // `of_parts` reads the clauses of a contract and the tests.
+        if matches!(
+            self.tree.nodes[id].kind,
+            NodeKind::Spec | NodeKind::Declaration
+        ) {
+            return;
+        }
         let tree = self.tree;
         let node = &tree.nodes[id];
         match node.kind {

@@ -245,6 +245,7 @@ mod tests {
     use super::rewrite;
     use std::path::Path;
 
+    // rewrite:keep, this is about the text itself.
     #[test]
     fn rewrites_only_the_names_of_the_library() {
         for (before, after) in [

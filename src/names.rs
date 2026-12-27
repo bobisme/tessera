@@ -2118,6 +2118,8 @@ mod tree_agreement {
     fn declared(tree: &Tree, id: usize, out: &mut Vec<(Kind, Span)>) {
         let node = &tree.nodes[id];
         match node.kind {
+            // The resolver reads a file without its tests.
+            NodeKind::Declaration => return,
             NodeKind::Lambda => {
                 // Parenthesized lambdas have a Parameters child handled below.
                 let head = node.children[0];

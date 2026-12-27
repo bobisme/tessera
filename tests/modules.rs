@@ -1747,11 +1747,13 @@ fn public_interfaces_reject_private_structural_type_paths() {
     );
 }
 
+// rewrite:keep, this is about the text itself.
 const STATS: &str = "use std.math (sqrt)\n\
 pub use super.basic (mean as μ, variance)\n\
 ## Population standard deviation.\n\
 pub stddev(xs) : Vec F64 n → F64\n  spec\n    requires n > 0\n    ensures result ≥ 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²) → sqrt\n";
 
+// rewrite:keep, this is about the text itself.
 #[test]
 fn source_locations_and_contract_ownership() {
     let input =
@@ -1785,6 +1787,7 @@ fn source_locations_and_contract_ownership() {
     assert!(missing.is_hole());
 }
 
+// rewrite:keep, this is about the text itself.
 #[test]
 fn format_module_layout() {
     let format = tessera::format::format;

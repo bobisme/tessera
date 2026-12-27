@@ -111,6 +111,7 @@ fn other_names_are_left_alone() {
     }
 }
 
+// rewrite:keep, this is about the text itself.
 #[test]
 fn a_module_before_a_dot_is_imported() {
     formats(

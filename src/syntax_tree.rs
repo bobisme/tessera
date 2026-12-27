@@ -1,7 +1,10 @@
 //! Recoverable source syntax for tools. Parsing records syntax and byte spans;
 //! it does not resolve names, interpret contracts or lower executable graphs.
 
-use crate::source::{self, Kind, Problem, Token};
+use crate::{
+    modules::variants::type_application_head,
+    source::{self, Kind, Problem, Token},
+};
 use std::ops::Range;
 
 pub type NodeId = usize;
@@ -11,11 +14,21 @@ pub enum NodeKind {
     File,
     Definition,
     Parameters,
-    /// A parameter written with its type, as in `f(x: Int) → Int`.
+    /// A name or a pattern with its type: a parameter, as in `f(x: Int) → Int`,
+    /// or what a binding binds.
     TypedParameter,
     Signature,
-    /// An import, type, test, property or sim declaration, with its tokens intact.
+    /// An import, type, test, property, bench or sim. A `sim`, an import and what
+    /// the tree cannot read are the tokens after the keyword.
     Declaration,
+    /// The cases of a type, with a `|` before each of them or between them.
+    TypeCases,
+    /// `Circle(Int)` or `Empty`.
+    TypeCase,
+    /// `"label": arguments ⇒ result` in a table of tests.
+    TestRow,
+    /// `for x: Int, y: Bool` above a property.
+    Generators,
     Effects,
     NoSuspend,
     Spec,
@@ -47,6 +60,8 @@ pub enum NodeKind {
     Add,
     /// `a..<b` or `a..=b`.
     Range,
+    /// `∑i,j xs[i] × xs[j]`.
+    IndexedSum,
     Compare,
     And,
     Or,
@@ -102,8 +117,15 @@ impl<'a> Tree<'a> {
             }
             let head = node.children[0];
             let parameters = &self.nodes[head];
-            let parameter =
-                |kind| matches!(kind, NodeKind::Name | NodeKind::Wildcard | NodeKind::Tuple);
+            let parameter = |kind| {
+                matches!(
+                    kind,
+                    NodeKind::Name
+                        | NodeKind::Wildcard
+                        | NodeKind::Tuple
+                        | NodeKind::TypedParameter
+                )
+            };
             let children = if parameter(parameters.kind) {
                 &node.children[..1]
             } else {
@@ -139,6 +161,7 @@ impl<'a> Tree<'a> {
         let node = &self.nodes[id];
         match node.kind {
             NodeKind::Name => vec![id],
+            NodeKind::TypedParameter => self.pattern_names(node.children[0]),
             NodeKind::Group | NodeKind::Tuple | NodeKind::Record => {
                 let parts = node.children.iter();
                 parts.flat_map(|&id| self.pattern_names(id)).collect()
@@ -659,9 +682,7 @@ impl Parser<'_> {
                 && self.tokens[self.pos + 1].kind == Kind::Text
             || self.peek() == "opaque" && self.peek_at(1) == "type"
         {
-            self.end = lines.last().unwrap().end;
-            children.extend(self.rest());
-            return Ok(self.branch(NodeKind::Declaration, children));
+            return Ok(self.declaration(lines, children));
         }
         if matches!(self.peek(), "requires" | "ensures") {
             return Err(self.error("contract clauses must be inside a 'spec' block"));
@@ -726,6 +747,155 @@ impl Parser<'_> {
         let body = self.body(lines, row, true, self.tree.nodes[arrow].span.start)?;
         children.push(body);
         Ok(self.branch(NodeKind::Definition, children))
+    }
+
+    /// A declaration that has a keyword. Its own parser reports what is wrong in
+    /// it, so what cannot be read here stays a row of tokens.
+    fn declaration(&mut self, lines: &[Line], mut children: Vec<NodeId>) -> NodeId {
+        let start = self.pos;
+        let (nodes, problems) = (self.tree.nodes.len(), self.tree.problems.len());
+        let clauses = std::mem::replace(&mut self.clauses, true);
+        let inside = match self.peek() {
+            "use" | "sim" => None,
+            "test" | "property" | "bench" => self.test(lines).ok(),
+            _ => self.type_declaration(lines).ok(),
+        };
+        self.clauses = clauses;
+        let read = inside.filter(|_| self.tree.problems.len() == problems);
+        children.extend(read.unwrap_or_else(|| {
+            self.tree.nodes.truncate(nodes);
+            self.tree.problems.truncate(problems);
+            self.range(start, lines.last().unwrap().end);
+            self.rest()
+        }));
+        self.branch(NodeKind::Declaration, children)
+    }
+
+    /// `opaque type Tree[a] ← Leaf(Type a) | Node(Seq Tree)`, and `codec 2` below.
+    fn type_declaration(&mut self, lines: &[Line]) -> Result<Vec<NodeId>, Problem> {
+        let mut children = vec![];
+        let (mut end, mut codec) = (lines.last().unwrap().end, None);
+        if let [_, .., last] = lines
+            && self.first(*last) == "codec"
+        {
+            (end, codec) = (last.start, Some(*last));
+        }
+        self.end = end;
+        if self.peek() == "opaque" {
+            children.push(self.leaf());
+        }
+        children.push(self.expect("type")?);
+        children.push(self.name()?);
+        if self.peek() == "[" {
+            children.push(self.delimited(NodeKind::List, Self::name)?);
+        }
+        children.push(self.expect("←")?);
+        // `Circle(Int)` is a case and `Seq (Int, Int)` is not.
+        let mut depth = 0usize;
+        let several = (self.pos..end).any(|i| {
+            match self.word(i) {
+                "(" | "[" | "⟨" => depth += 1,
+                ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
+                "|" => return depth == 0,
+                _ => {}
+            }
+            false
+        });
+        let touching = |at: usize| self.tokens[at].span.end == self.tokens[at + 1].span.start;
+        let one = self.peek().starts_with(char::is_uppercase)
+            && self.peek_at(1) == "("
+            && (touching(self.pos) || !type_application_head(self.peek()));
+        if !several && !one {
+            children.push(self.ty(0, 0)?);
+        } else {
+            let mut cases = vec![];
+            if self.peek() == "|" {
+                cases.push(self.leaf());
+            }
+            loop {
+                let mut case = vec![self.name()?];
+                if self.peek() == "(" {
+                    case.push(self.delimited(NodeKind::Tuple, |p| p.ty(0, 0))?);
+                }
+                cases.push(self.branch(NodeKind::TypeCase, case));
+                if self.peek() != "|" {
+                    break;
+                }
+                cases.push(self.leaf());
+            }
+            children.push(self.branch(NodeKind::TypeCases, cases));
+        }
+        if self.pos < self.end {
+            return Err(self.error("unexpected token after a type"));
+        }
+        if let Some(codec) = codec {
+            self.range(codec.start, codec.end);
+            children.extend(self.rest());
+        }
+        Ok(children)
+    }
+
+    /// The rows of a table, or the statements of a test, a property or a bench.
+    fn test(&mut self, lines: &[Line]) -> Result<Vec<NodeId>, Problem> {
+        let keyword = self.peek().to_owned();
+        let mut children = self.rest();
+        let table = keyword == "test" && self.tokens[lines[0].start + 1].kind == Kind::Name;
+        let mut rest = &lines[1..];
+        if table {
+            for line in rest {
+                self.range(line.start, line.end);
+                children.push(self.test_row()?);
+            }
+            return Ok(children);
+        }
+        if keyword == "property" {
+            let Some((line, below)) = rest.split_first() else {
+                return Err(self.error("expected 'for' generators"));
+            };
+            self.range(line.start, line.end);
+            let mut generators = vec![self.expect("for")?];
+            loop {
+                generators.push(self.parameter()?);
+                if self.peek() != "," {
+                    break;
+                }
+                generators.push(self.leaf());
+            }
+            if self.pos < self.end {
+                return Err(self.error("unexpected token after generators"));
+            }
+            children.push(self.branch(NodeKind::Generators, generators));
+            rest = below;
+        }
+        let Some(first) = rest.first() else {
+            return Err(self.error("expected an indented native test body"));
+        };
+        let mut index = 0;
+        children.push(self.suite(rest, &mut index, first.indent, 0));
+        if index < rest.len() {
+            return Err(self.error("invalid native test indentation"));
+        }
+        Ok(children)
+    }
+
+    fn test_row(&mut self) -> Parsed {
+        let mut row = vec![];
+        if self.peek_kind() == Some(Kind::Text) && self.peek_at(1) == ":" {
+            row.extend([self.leaf(), self.leaf()]);
+        }
+        loop {
+            row.push(self.expr(0, 0)?);
+            if self.peek() != "," {
+                break;
+            }
+            row.push(self.leaf());
+        }
+        row.push(self.expect("⇒")?);
+        row.push(self.expr(0, 0)?);
+        if self.pos < self.end {
+            return Err(self.error("unexpected token after a test row"));
+        }
+        Ok(self.branch(NodeKind::TestRow, row))
     }
 
     fn signature(&mut self, lines: &[Line], row: &mut usize) -> Parsed {
@@ -820,14 +990,63 @@ impl Parser<'_> {
                 );
             }
             self.range(line.start, line.end);
-            let tokens = self.rest();
-            children.push(self.branch(NodeKind::Clause, tokens));
+            let clause = self.clause(kind);
+            children.push(clause);
             *row += 1;
         }
         if children.len() == 1 && kind != NodeKind::Effects {
             self.report(header.start, "expected an indented clause suite");
         }
         self.branch(kind, children)
+    }
+
+    /// The words of an effect, or `requires` or `ensures` with an expression. A
+    /// predicate in words, such as `result smallest-of input`, stays tokens.
+    fn clause(&mut self, kind: NodeKind) -> NodeId {
+        let start = self.pos;
+        let (nodes, problems) = (self.tree.nodes.len(), self.tree.problems.len());
+        if kind == NodeKind::Spec && !self.predicate_in_words() {
+            let keyword = self.leaf();
+            if let Ok(predicate) = self.expr(0, 0)
+                && self.pos == self.end
+            {
+                return self.branch(NodeKind::Clause, vec![keyword, predicate]);
+            }
+            self.tree.nodes.truncate(nodes);
+            self.tree.problems.truncate(problems);
+            self.pos = start;
+        }
+        let tokens = self.rest();
+        self.branch(NodeKind::Clause, tokens)
+    }
+
+    /// Whether a clause has a word such as `nonempty` or `sum-of` behind its subject,
+    /// as in `ensures result.total sum-of input`.
+    fn predicate_in_words(&self) -> bool {
+        let mut at = self.pos + 2;
+        while at < self.end && self.word(at) == "." {
+            at += 2;
+        }
+        if at >= self.end || self.tokens[at].kind != Kind::Name {
+            return false;
+        }
+        let next = |ahead: usize| (at + ahead < self.end).then(|| &self.tokens[at + ahead]);
+        let hyphen = next(1).filter(|token| {
+            self.word(at + 1) == "-" && token.span.start == self.tokens[at].span.end
+        });
+        if let Some(hyphen) = hyphen {
+            return next(2).is_some_and(|token| token.span.start == hyphen.span.end);
+        }
+        matches!(
+            self.word(at),
+            "length"
+                | "nonempty"
+                | "positive"
+                | "nonnegative"
+                | "distinct"
+                | "nondecreasing"
+                | "nonincreasing"
+        ) && next(1).is_none_or(|_| self.word(at + 1) != "(")
     }
 
     fn body(&mut self, lines: &[Line], row: usize, allow_hole: bool, arrow_at: usize) -> Parsed {
@@ -903,8 +1122,14 @@ impl Parser<'_> {
                     let problem = self.error("contract clauses must be inside a 'spec' block");
                     self.recover(problem, line.start, line.end)
                 }
+                _ if self.local_function_head() => {
+                    match self.local_function(lines, index, indent, depth) {
+                        Ok(function) => function,
+                        Err(problem) => self.recover(problem, line.start, line.end),
+                    }
+                }
                 _ if self.peek() != "for" && self.binding_head() => {
-                    let pattern = match self.pattern(0) {
+                    let pattern = match self.typed_pattern() {
                         Ok(pattern) => pattern,
                         Err(problem) => {
                             statements.push(self.recover(problem, line.start, line.end));
@@ -918,13 +1143,7 @@ impl Parser<'_> {
                             continue;
                         }
                     };
-                    let value = if self.pos == self.end
-                        && let Some(next) = lines.get(*index).filter(|l| l.indent > indent)
-                    {
-                        self.suite(lines, index, next.indent, depth + 1)
-                    } else {
-                        self.statement_expr(lines, index, indent, indent, depth)
-                    };
+                    let value = self.bound_value(lines, index, indent, depth);
                     self.branch(NodeKind::Binding, vec![pattern, arrow, value])
                 }
                 _ => self.statement_expr(lines, index, indent, indent, depth),
@@ -932,6 +1151,73 @@ impl Parser<'_> {
             statements.push(statement);
         }
         self.branch(NodeKind::Suite, statements)
+    }
+
+    /// What stands after the `←` of a statement, on its line or in a block below.
+    fn bound_value(
+        &mut self,
+        lines: &[Line],
+        index: &mut usize,
+        indent: usize,
+        depth: usize,
+    ) -> NodeId {
+        if self.pos == self.end
+            && let Some(next) = lines.get(*index).filter(|l| l.indent > indent)
+        {
+            self.suite(lines, index, next.indent, depth + 1)
+        } else {
+            self.statement_expr(lines, index, indent, indent, depth)
+        }
+    }
+
+    /// Whether `f(x: Int) → Int ← value` starts here, a function in a body.
+    fn local_function_head(&self) -> bool {
+        if self.peek_kind() != Some(Kind::Name) || self.peek_at(1) != "(" {
+            return false;
+        }
+        let mut depth = 0usize;
+        for i in self.pos + 1..self.end {
+            match self.word(i) {
+                "(" | "[" | "⟨" => depth += 1,
+                ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if depth == 0 {
+                return i + 1 < self.end && self.word(i + 1) == "→" && self.binding_head();
+            }
+        }
+        false
+    }
+
+    fn local_function(
+        &mut self,
+        lines: &[Line],
+        index: &mut usize,
+        indent: usize,
+        depth: usize,
+    ) -> Parsed {
+        let name = self.name()?;
+        let parameters = self.delimited(NodeKind::Parameters, Self::parameter)?;
+        let start = self.leaf();
+        let ty = self.ty(0, 0)?;
+        let signature = self.branch(NodeKind::Signature, vec![start, ty]);
+        let arrow = self.expect("←")?;
+        let body = self.bound_value(lines, index, indent, depth);
+        Ok(self.branch(
+            NodeKind::Definition,
+            vec![name, parameters, signature, arrow, body],
+        ))
+    }
+
+    /// What a binding binds, and its type if one is given.
+    fn typed_pattern(&mut self) -> Parsed {
+        let pattern = self.pattern(0)?;
+        if self.peek() != ":" {
+            return Ok(pattern);
+        }
+        let colon = self.leaf();
+        let ty = self.ty(0, 0)?;
+        Ok(self.branch(NodeKind::TypedParameter, vec![pattern, colon, ty]))
     }
 
     /// Parse the expression of one statement. `indent` is the column of the
@@ -1493,7 +1779,7 @@ impl Parser<'_> {
 
     fn lambda_start(&mut self) -> Result<(NodeId, NodeId), Problem> {
         let parameters = if self.peek() == "(" {
-            self.delimited(NodeKind::Parameters, |p| p.lambda_parameter())?
+            self.delimited(NodeKind::Parameters, Self::typed_lambda_parameter)?
         } else {
             self.lambda_parameter()?
         };
@@ -1591,6 +1877,32 @@ impl Parser<'_> {
         }
     }
 
+    /// A parameter of a lambda in brackets, with its type if one is given.
+    fn typed_lambda_parameter(&mut self) -> Parsed {
+        let parameter = self.lambda_parameter()?;
+        if self.peek() != ":" {
+            return Ok(parameter);
+        }
+        let colon = self.leaf();
+        let ty = self.ty(0, 0)?;
+        Ok(self.branch(NodeKind::TypedParameter, vec![parameter, colon, ty]))
+    }
+
+    /// The `,` or `)` after the type that starts at `index`.
+    fn after_type(&self, mut index: usize) -> usize {
+        let mut depth = 0usize;
+        while index < self.end {
+            match self.word(index) {
+                "(" | "[" | "⟨" => depth += 1,
+                "," | ")" if depth == 0 => break,
+                ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            index += 1;
+        }
+        index
+    }
+
     /// The token after the lambda parameter at `index`, if one is there.
     fn after_parameter(&self, mut index: usize) -> Option<usize> {
         if index >= self.end {
@@ -1622,6 +1934,9 @@ impl Parser<'_> {
         let mut index = self.pos;
         loop {
             match self.after_parameter(index + 1) {
+                Some(next) if next < self.end && self.word(next) == ":" => {
+                    index = self.after_type(next + 1);
+                }
                 Some(next) => index = next,
                 None => return false,
             }
@@ -1630,6 +1945,17 @@ impl Parser<'_> {
             }
         }
         index < self.end && self.word(index) == ")" && arrow(index + 1)
+    }
+
+    /// `∑i,j body`. The body goes on over `+` and `×`.
+    fn indexed_sum(&mut self, depth: usize) -> Parsed {
+        let mut children = vec![self.leaf(), self.name()?];
+        while self.peek() == "," {
+            children.push(self.leaf());
+            children.push(self.name()?);
+        }
+        children.push(self.expr(6, depth + 1)?);
+        Ok(self.branch(NodeKind::IndexedSum, children))
     }
 
     fn starts_argument(&self) -> bool {
@@ -1661,6 +1987,7 @@ impl Parser<'_> {
             "(" => self.parenthesized(|p| p.expr(0, depth + 1))?,
             "[" => self.delimited(NodeKind::List, |p| p.list_item(depth + 1))?,
             "⟨" => self.record_expression(depth)?,
+            "∑" => return self.indexed_sum(depth),
             _ => self.atom_leaf()?,
         };
         loop {

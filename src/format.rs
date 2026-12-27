@@ -641,6 +641,7 @@ mod tests {
         assert_eq!(format(want).unwrap(), want);
     }
 
+    // rewrite:keep, this is about the text itself.
     #[test]
     fn older_forms_are_aligned() {
         for (src, want) in [
