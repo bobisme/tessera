@@ -68,7 +68,8 @@ fn takes_apart(plan: &Plan, body: &Block) -> bool {
 }
 
 /// The steps between a map or a set and the `length` of its list, with both ends.
-/// The evaluator and generated Rust count these without a list.
+/// The evaluator and generated Rust count these without a list, except in a durable
+/// build, whose journal saves the list.
 pub(super) fn steps(plan: &Plan) -> BTreeSet<usize> {
     let mut found = BTreeSet::new();
     if !(0..plan.steps.len()).any(|index| lists_table(plan, index)) {

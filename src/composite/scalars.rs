@@ -2079,6 +2079,9 @@ struct ScalarRust<'a, 'b> {
     sites: &'a super::native::Sites<'b>,
     readers: native_ssa::readers::Readers,
     structured: bool,
+    /// Whether a journal saves slots by their type, so that a list which is only
+    /// counted is still made.
+    saved: bool,
     #[cfg(test)]
     task_kernels: Option<&'a TaskKernels>,
 }
@@ -5817,7 +5820,7 @@ impl Plan {
                 continue;
             }
             match &step.op {
-                _ if self.data.counted.contains(&i) => {
+                _ if self.data.counted.contains(&i) && !sites.saved => {
                     let table = matches!(self.slots[src], Kind::Map(..) | Kind::Set(_));
                     let count = if table { "length" } else { "clone" };
                     let borrow = if borrowed && !kind.is_copy() { "&" } else { "" };
@@ -6457,6 +6460,7 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             sites,
             readers: native_ssa::readers::Readers::new(self),
             structured,
+            saved: durable.is_some(),
             #[cfg(test)]
             task_kernels,
         };

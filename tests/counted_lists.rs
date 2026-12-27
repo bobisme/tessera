@@ -121,3 +121,33 @@ fn counting_gives_what_the_list_gave() {
         assert_eq!(plan.contains("[only counted"), counted, "{name}\n{plan}");
     });
 }
+
+/// A journal saves the list by its type if a wait comes before the count.
+#[test]
+fn a_durable_workflow_saves_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let source = "use std.time (sleep, nanoseconds)
+main(n: Int) → Int ←
+  entries ← mapEntries(mapFromEntries(map(k ↦ (k, k), 0..<n)))
+  items ← setItems(setFromItems(0..<n))
+  wait ← sleep(nanoseconds(5))
+  length(entries) + 10 × length(items)
+";
+    std::fs::write(&file, source).unwrap();
+    let program = dir.path().join("count");
+    let mut build = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    build.arg("build").arg(&file).arg("-o").arg(&program);
+    build.args(["--profile", "durable", "--workflow", "count"]);
+    let built = call(build.args(["--schema-version", "1"]), "");
+    assert!(built.status.success(), "{built:?}");
+    let run = |option: &str, input: &str| {
+        let mut run = Command::new(&program);
+        run.current_dir(&dir).arg("--journal=count.db").arg(option);
+        call(&mut run, input)
+    };
+    let created = run("--create", "");
+    assert!(created.status.success(), "{created:?}");
+    let done = run("--start=one", "7");
+    assert_eq!(done.stdout, "⟨result: 77⟩\n".as_bytes(), "{done:?}");
+}
