@@ -612,9 +612,10 @@ impl Linked {
     }
 
     /// Whether a native build needs the launcher that performs effects and runs
-    /// tasks. The plain launcher runs every other program.
+    /// tasks. The plain launcher runs every other program, also one that only
+    /// calculates with times.
     pub(crate) fn needs_provider(&self) -> bool {
-        self.has_host_calls()
+        !self.hosts.values().all(|op| op.only_calculates())
     }
 
     pub fn composite_program(&self) -> Result<crate::composite::Program, String> {
