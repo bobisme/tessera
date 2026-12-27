@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     catalogue,
+    roles::{self, Role},
     source::{self, Kind},
     syntax_tree::{self, Node, NodeId, NodeKind},
 };
@@ -852,44 +853,35 @@ impl Analysis<'_> {
                     return Value::Primitive(name, captured);
                 }
                 self.primitive(&name, at, through.clone());
-                match (name.as_str(), captured.as_slice()) {
-                    ("streamFrom", [_]) => {
+                let call = roles::built_in(&name);
+                let subject = call.and_then(|call| call.argument(&captured, Role::Subject));
+                let function = call.and_then(|call| call.function(&captured));
+                match (name.as_str(), function, subject) {
+                    ("streamFrom", ..) if captured.len() == 1 => {
                         return Value::stream(None, None, self.cause(at, through));
                     }
-                    ("unfoldStream", [callback, _]) => {
+                    ("unfoldStream" | "mapStream", Some(callback), upstream) => {
                         return Value::stream(
-                            None,
+                            upstream.cloned(),
                             Some(callback.clone()),
                             self.cause(at, through),
                         );
                     }
-                    ("mapStream", [callback, upstream]) => {
-                        return Value::stream(
-                            Some(upstream.clone()),
-                            Some(callback.clone()),
-                            self.cause(at, through),
-                        );
-                    }
-                    ("takeUpTo" | "unicodeWordFrequencies", [_, producer]) => {
+                    ("takeUpTo" | "unicodeWordFrequencies", _, Some(producer)) => {
                         self.pull(producer.clone(), at, through.clone())
                     }
                     _ => {}
                 }
-                let callback_arity = match name.as_str() {
-                    "map" | "mapRows" | "parMap" | "iterate" | "loopFuel" | "loopDecreasing"
-                    | "mapErr" => 1,
-                    "filter" | "sortBy" if !matches!(captured[0], Value::Data) => 1,
-                    "fold" | "scan" | "foldWhile" | "tryFold" | "reduceSegments"
-                    | "scanSegments" => 2,
-                    _ => 0,
-                };
-                if callback_arity != 0 {
-                    self.apply(
-                        captured.remove(0),
-                        vec![Value::Data; callback_arity],
-                        at,
-                        through,
-                    );
+                for (place, takes) in call.into_iter().flat_map(|call| call.functions()) {
+                    let list = call.is_some_and(|call| call.takes_list_for_function());
+                    match captured.get(place) {
+                        None => {}
+                        Some(Value::Data) if list => {}
+                        Some(function) => {
+                            let args = vec![Value::Data; takes];
+                            self.apply(function.clone(), args, at, through.clone());
+                        }
+                    }
                 }
                 Value::Data
             }
@@ -1355,7 +1347,11 @@ impl Project {
                         }
                     }
                     let callback = match op {
-                        super::HostOp::WithFile => Some(2),
+                        super::HostOp::WithFile => {
+                            let call = roles::library("fs", "withFile");
+                            call.and_then(|call| call.functions().next())
+                                .map(|(at, _)| at)
+                        }
                         _ => None,
                     };
                     if let Some(callback) = callback {

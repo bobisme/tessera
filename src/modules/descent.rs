@@ -14,6 +14,7 @@
 use super::{Project, Resolved, Target, stdlib};
 use crate::{
     composite::scalars::symbolic,
+    roles::{self, Role},
     source,
     syntax_tree::{self, Node, NodeId, NodeKind},
 };
@@ -380,53 +381,77 @@ impl Check<'_> {
     }
 
     fn primitive(&mut self, name: String, args: Vec<V>) -> Eval {
-        let arity = match name.as_str() {
-            "Some" | "Ok" | "Err" | "Stop" | "Continue" | "None" => return Ok(V::Tuple(args)),
-            "fold" | "scan" | "foldWhile" | "tryFold" | "iterate" | "loopFuel" | "slice" => 3,
-            "map" | "parMap" | "filter" | "sortBy" | "getOr" | "mapGet" | "mapRemove"
-            | "mapErr" => 2,
-            _ => 1,
-        };
-        if args.len() < arity {
+        if let "Some" | "Ok" | "Err" | "Stop" | "Continue" | "None" = name.as_str() {
+            return Ok(V::Tuple(args));
+        }
+        let understood = matches!(
+            name.as_str(),
+            "fold"
+                | "scan"
+                | "foldWhile"
+                | "tryFold"
+                | "iterate"
+                | "loopFuel"
+                | "slice"
+                | "map"
+                | "parMap"
+                | "filter"
+                | "sortBy"
+                | "getOr"
+                | "mapGet"
+                | "mapRemove"
+                | "mapErr"
+        );
+        let call = roles::built_in(&name).filter(|_| understood);
+        if args.len() < call.map_or(1, |call| call.arity()) {
             return Ok(V::Primitive(name, args));
         }
         let last = args.last().cloned().unwrap_or(V::Unknown);
-        Ok(match (name.as_str(), args.as_slice()) {
-            ("map" | "parMap", [f, xs]) => V::Seq(self.apply(f.clone(), vec![inside(xs)])?.into()),
-            ("filter" | "sortBy", [f, xs]) => {
+        let role = |role| call.and_then(|call| call.argument(&args, role));
+        let function = call.and_then(|call| call.function(&args)).cloned();
+        let (subject, start) = (role(Role::Subject).cloned(), role(Role::Start).cloned());
+        Ok(match (name.as_str(), function, subject, start) {
+            ("map" | "parMap", Some(f), Some(xs), _) => {
+                V::Seq(self.apply(f, vec![inside(&xs)])?.into())
+            }
+            ("filter" | "sortBy", Some(f), Some(xs), _) => {
                 if !matches!(f, V::Unknown | V::Seq(_) | V::Part(_)) {
-                    self.apply(f.clone(), vec![inside(xs)])?;
+                    self.apply(f, vec![inside(&xs)])?;
                 }
-                last
+                xs
             }
-            ("fold" | "scan" | "foldWhile" | "tryFold", [f, seed, xs]) => {
-                self.forget(std::slice::from_ref(seed), &name)?;
-                let next = self.apply(f.clone(), vec![V::Unknown, inside(xs)])?;
+            ("fold" | "scan" | "foldWhile" | "tryFold", Some(f), Some(xs), Some(start)) => {
+                self.forget(&[start], &name)?;
+                let next = self.apply(f, vec![V::Unknown, inside(&xs)])?;
                 self.forget(&[next], &name)?
             }
-            ("iterate" | "loopFuel", [f, _, seed]) => {
-                self.forget(std::slice::from_ref(seed), &name)?;
-                let next = self.apply(f.clone(), vec![V::Unknown])?;
+            ("iterate" | "loopFuel", Some(f), _, Some(start)) => {
+                self.forget(&[start], &name)?;
+                let next = self.apply(f, vec![V::Unknown])?;
                 self.forget(&[next], &name)?
             }
-            ("mapErr", [f, _]) => {
-                self.apply(f.clone(), vec![V::Unknown])?;
+            ("mapErr", Some(f), ..) => {
+                self.apply(f, vec![V::Unknown])?;
                 V::Unknown
             }
             // These keep or drop items, so the result is no larger.
+            ("slice" | "mapRemove", _, subject, _) => subject.unwrap_or(last),
             (
                 "reverse" | "sort" | "distinct" | "mapEntries" | "mapFromEntries" | "setItems"
-                | "setFromItems" | "slice" | "mapRemove",
-                _,
+                | "setFromItems",
+                ..,
             ) => last,
             // Joining the parts of a value drops only the inner boundaries.
-            ("concatSeq", [V::Part(_)]) => last,
-            ("concatSeq", [V::Seq(parts)]) => V::Seq(inside(parts).into()),
-            ("mapGet", [_, table]) => match inside(table) {
+            ("concatSeq", ..) if matches!(args[..], [V::Part(_)]) => last,
+            ("concatSeq", ..) if let [V::Seq(parts)] = &args[..] => V::Seq(inside(parts).into()),
+            ("mapGet", _, Some(table), _) => match inside(&table) {
                 V::Tuple(entry) => entry.get(1).cloned().unwrap_or(V::Unknown),
                 value => value,
             },
-            ("getOr", [option, fallback]) => join(payload(option, 0), fallback.clone()),
+            ("getOr", _, Some(option), _) => join(
+                payload(&option, 0),
+                role(Role::Other).cloned().unwrap_or(V::Unknown),
+            ),
             _ => self.forget(&args, &name)?,
         })
     }

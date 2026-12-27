@@ -77,6 +77,7 @@ mod shared {
     pub(crate) use std::sync::Arc;
 }
 pub mod replay;
+mod roles;
 pub mod simulation;
 pub mod source;
 #[cfg(feature = "evaluator")]
