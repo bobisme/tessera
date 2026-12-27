@@ -43,6 +43,7 @@ pub(super) fn package() -> Package {
         main: None,
         dependencies: Default::default(),
         grants: None,
+        permissions: Default::default(),
     }
 }
 

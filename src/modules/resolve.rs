@@ -122,6 +122,9 @@ pub struct Reference {
     /// Whether the target is a value and not a function.
     #[serde(skip)]
     pub(super) constant: bool,
+    /// Other packages that pass the name on with `pub use`, the nearest first.
+    #[serde(skip)]
+    pub(super) through: Vec<PathBuf>,
     /// How to write a range or a list with `..xs` as a call of the target.
     /// Otherwise the name of the target replaces the site.
     #[serde(skip)]
@@ -797,7 +800,8 @@ impl Project {
                         errors.push(super::constants::called_value(&at, &value.site.text));
                         continue;
                     }
-                    let target = reference.map(|r| r.target);
+                    let (target, through) = reference.map(|r| (r.target, r.through)).unzip();
+                    let through = through.unwrap_or_default();
                     for row in &test.rows {
                         let known = errors.count();
                         let mut refs = vec![];
@@ -817,6 +821,7 @@ impl Project {
                             file: file.clone(),
                             site: row.arguments.clone(),
                             target: target.clone(),
+                            through: through.clone(),
                             references: refs,
                         });
                     }
@@ -847,6 +852,7 @@ impl Project {
                         file: file.clone(),
                         site: test.header.clone(),
                         target: None,
+                        through: vec![],
                         references,
                     });
                 }
@@ -1067,6 +1073,7 @@ impl Project {
             return Err(error(&site, false, format!("unknown name '{name}'{hint}")));
         };
         let mut target = &binding.target;
+        let mut through: Vec<_> = binding.upstream.iter().map(|hop| &*hop.module).collect();
         for part in &path[1..] {
             if target.definition.is_some() {
                 break; // field projection
@@ -1075,6 +1082,9 @@ impl Project {
             target = owner
                 .exported(&part.text)
                 .map_err(|e| error(part, owner.bindings.contains_key(&part.text), e))?;
+            through.push(&owner.module.file);
+            let upstream = &owner.bindings[&part.text].upstream;
+            through.extend(upstream.iter().map(|hop| &*hop.module));
             site.end = part.end;
             site.text.push('.');
             site.text.push_str(&part.text);
@@ -1090,6 +1100,7 @@ impl Project {
             site,
             target: target.clone(),
             constant: self.definition(&target).is_some_and(|d| d.constant),
+            through: super::permissions::passed_on(&self.files, &through, &resolved.package_root),
             edits: vec![],
         }))
     }

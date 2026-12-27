@@ -1337,7 +1337,7 @@ impl Project {
                         analysis.behavior.suspension.insert(reason, cause);
                     }
                     if let HostOp::Task(task) = op {
-                        for &callback in task.callbacks() {
+                        for callback in task.callbacks() {
                             let cause = analysis.cause(&definition.name, None);
                             analysis.defer(Deferred::Invoke {
                                 callee: Value::Parameter(callback),

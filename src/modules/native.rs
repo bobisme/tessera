@@ -121,6 +121,9 @@ pub struct TestCase {
     /// The callable under test, for table cases.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<Target>,
+    /// See [`Reference::through`], for the target.
+    #[serde(skip)]
+    pub(super) through: Vec<PathBuf>,
     /// Direct helper references in this case's expressions.
     pub references: Vec<Reference>,
 }

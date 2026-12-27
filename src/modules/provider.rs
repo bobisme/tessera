@@ -2396,13 +2396,12 @@ impl TaskOp {
         matches!(self, Self::BothUntil | Self::MapConcurrentUntil)
     }
 
-    pub(crate) fn callbacks(self) -> &'static [usize] {
-        match self {
-            Self::Scope | Self::Spawn => &[0],
-            Self::Both | Self::BothUntil | Self::Bracket | Self::Serve => &[0, 1],
-            Self::MapConcurrent | Self::MapConcurrentUntil => &[1],
-            _ => &[],
-        }
+    /// The places of the functions that it calls.
+    pub(crate) fn callbacks(self) -> impl Iterator<Item = usize> {
+        let call = crate::roles::library("task", self.name());
+        call.into_iter()
+            .flat_map(|call| call.functions())
+            .map(|(at, _)| at)
     }
 }
 

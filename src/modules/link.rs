@@ -1535,6 +1535,13 @@ impl Project {
         recursive: &mut BTreeMap<Target, Arc<Function>>,
     ) -> Result<Linked, Refusal> {
         let entry = start.module.clone();
+        // Asked where the program starts, and not again for the functions of
+        // other packages that are compiled on the way.
+        if (self.files.get(&entry)).is_none_or(|f| f.package_root == self.workspace.root) {
+            let names = test.map(super::test_link::TestEntry::names);
+            let names = names.as_ref().map(|(file, names)| (*file, &names[..]));
+            self.check_permissions(&reachable, names)?;
+        }
         let ranked_entry = entry_as == EntryAs::Ranked;
         let names = self.nominal_names();
         let test_entry = test

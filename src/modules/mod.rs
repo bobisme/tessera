@@ -41,6 +41,7 @@ pub use effects::{EffectParameters, EffectSummary};
 pub use interface::{InterfaceItem, InterfaceSource};
 pub use native::*;
 mod package;
+mod permissions;
 pub use git::Fetch;
 pub use link::Linked;
 pub use link::OrderedPlan;

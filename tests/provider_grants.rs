@@ -44,6 +44,8 @@ pub issue(path: String) → ⟨ticket: Receipt ∥ admitted: Bool⟩
 pub type Ticket ← Receipt
 "#;
     write_package(&issuer, manifest, "lib.tes", source);
+    let allowed = "[issuer]\nuses = ['fs.read']\n";
+    fs::write(app.join("tessera.permissions.toml"), allowed).unwrap();
     let project = Project::load(&app).unwrap();
     let linked = project.link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
@@ -175,6 +177,8 @@ fn package_restriction_cannot_be_overridden_and_denied_operations_do_not_dispatc
         "lib.tes",
         "use std.fs (tryWriteText)\npub store(path) ← tryWriteText(path, \"changed\")\n",
     );
+    let allowed = "[worker]\nuses = ['fs.write']\n";
+    fs::write(root.join("tessera.permissions.toml"), allowed).unwrap();
     let linked = Project::load_package(&root).unwrap().link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
     let grants = EffectGrants::default().write("data").stdout();

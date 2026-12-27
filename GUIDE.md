@@ -4037,7 +4037,40 @@ bundled `VirtualProvider` stores files and output in memory and never
 opens OS paths. Use `OrderedPlan::reference` with a separate, identically
 initialized provider to compare results and committed effects.
 
-A package can further restrict the run in `tessera.toml`:
+A package that you use may do nothing outside of your program, unless a file
+`tessera.permissions.toml` beside your `tessera.toml` allows it:
+
+```toml
+[weather]
+uses = ["net"]
+```
+
+The names are `args`, `env`, `stdin`, `stdout`, `stderr`, `fs.read`,
+`fs.write`, `fs.remove`, `net`, `time`, `random`, and `fs` for the three of
+files. `check`, `run`, `test` and `build` refuse a package that needs more and
+show the way from your code to the operation:
+
+```text
+app/src/main.tes:5:21: weather 1.2.0 wants to use the network.
+  main uses weather.today
+    at app/src/main.tes:5:21
+  weather.today uses http.get
+    at weather/src/lib.tes:8:3
+  Whether to allow this is up to the owner of the project. Ask before you change tessera.permissions.toml.
+```
+
+- An effect belongs to the package in whose code the name of the operation
+  stands. So a function of yours that you hand to a package needs nothing, and
+  a function of the package needs the permission wherever you call it.
+- It counts what the code names, also in a call that never happens. Functions
+  that you do not reach do not count; `check` looks at all of your functions.
+- A package has a file of its own for the packages that it uses, and what they
+  need counts for it too. So you list only your direct dependencies.
+- Opening a file or a connection needs the permission. Using one that somebody
+  hands over does not. Tasks need none.
+
+This says what a package may name. What the whole run may do is still decided by
+the grants of the launcher, and a package can restrict them in `tessera.toml`:
 
 ```toml
 [grants]

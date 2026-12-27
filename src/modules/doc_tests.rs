@@ -462,6 +462,7 @@ impl Project {
                     file: file.to_owned(),
                     site: row.arguments.clone(),
                     target: Some(reference.target.clone()),
+                    through: reference.through.clone(),
                     references,
                 });
             }
@@ -471,6 +472,7 @@ impl Project {
                 file: file.to_owned(),
                 site: test.header.clone(),
                 target: None,
+                through: vec![],
                 references: self.doc_references(&consumer, &test.body, false)?,
             });
         }
