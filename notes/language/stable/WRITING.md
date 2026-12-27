@@ -69,7 +69,7 @@ result can be any expressions; no brackets around the arguments, and a row ends 
 
 ```tessera
 test quotient
-  "rounds down": 7, 2 ⇒ 3
+  "whole part": 7, 2 ⇒ 3
 
 test "sorting and joining"
   words ← ["b", "a"]
@@ -94,7 +94,8 @@ line 4: unknown place desert
 `tessera build p.tes -o report` makes a command of it. Start it like any other, `./report a.csv`: all words behind its name belong to it.
 In `tessera run p.tes -- a.csv` those behind `--` do.
 
-**A program can do what the `uses` of its `main` says, and nothing else.** Nobody has to allow it at the start, and nobody can add to it. To hold
+**A program can do what the `uses` of its `main` says, and nothing else.** Nobody has to allow it at the start, and nobody can add to it.
+Only the text that `main` takes and returns, its error and `debug` need no word there. To hold
 it to certain files or servers, start it in a sandbox such as playpen.
 
 To check a program, run the examples you were given, add short cases with outputs worked out from the request, write three to
@@ -119,9 +120,10 @@ expected result has a say in it.
 The full name is `Type.name`: `trim(line)` and `String.trim(line)` are the same call. Write the full name when there is no
 first argument of that type yet, such as `Dict.from([("a", 1)])`, `Set.from([1, 2])` or `Array.repeat(3, 0)`, or to be clear.
 A function can be passed by its name, short or full: `map(lines, trim)`, `map(texts, Date.parse)`, `map(found, Some)`.
-`_` leaves a gap: `double ← map(_, x ↦ x × 2)` is a function that waits for its array.
+`_` leaves a gap: `double ← Array.map(_, x ↦ x × 2)` is a function that waits for its array.
 
-A function of your own file, or one that you import, comes first if it fits the arguments. So do your own types and cases: a
+A function of your own file, or one that you import, comes first: if it takes a first argument of this type, the built-in
+one is not looked at, and a mistake in the other arguments is an error. Your own types and cases come first too: a
 `type Date` of yours goes on working if there is a built-in one some day. A value called `count` or `lines` does
 not get in the way of the function `count(...)` or `lines(...)`.
 
@@ -142,7 +144,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
   Put brackets around a compound argument: `Array (Array Int)`, `Result (Option Int) String`.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
   match for in is with and or not true false assert` (`with` has no use yet). `use pub opaque replaced deprecated type test property group` are special only at the start of a
-  definition, and `where uses shrinks requires ensures` only in signatures and below a type.
+  definition, `where uses shrinks requires ensures` only in signatures and below a type, and `as` behind a case.
 - A binding may take its value from a `match` or an `if` that stands below it. Comments may stand between any two lines.
 - An array may state its length: `Array Int [3]`, or a name for it: `dot(a: Array Int [n], b: Array Int [n]) → Int` takes two
   arrays of equal length. If the compiler can not know that they are equal, compare them first:
@@ -150,6 +152,12 @@ not get in the way of the function `count(...)` or `lines(...)`.
   For grids and arithmetic with arrays see [Arrays of numbers](#arrays-of-numbers).
 - `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`. Logic is `and`, `or`, `not x`. `-x` is a negative.
   `1 ≤ n ≤ 9` works. Texts are ordered by the code of their characters: digits, capitals, small letters.
+- What binds closest comes first: `x?`, `f(x)`, `xs[i]`; `-x`, `not`; `×` `÷` `@`; `+` `-`; `..<` `..=`; `=` `<` `is` and the like; `and`; `or`; `→`.
+  So `wanted - got → abs` is `abs(wanted - got)`, and `not` needs brackets in front of a comparison: `not (a < b)`. `if`, `match` and a
+  lambda reach as far as they can: in `if full then xs else ys → sort` only `ys` is sorted.
+- Arguments are worked out from left to right, all of them: `getOr(found, fetch(url)?)` always fetches; use `match`. `and` and `or` stop early.
+- `if` always has an `else`: `if verbose then io.print("reading")? else ()`. A line whose value nobody uses is refused, such as
+  `io.print("reading")` without the `?`.
 - `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `quotient(7, 2) ⇒ 3`.
   An `Int` and an `F64` do not mix, except for a number written out and a `length`: write `toF64(n) × x`.
 - `[1, ..xs, ..(if long then [2] else [])]` puts the items of other arrays in.
@@ -183,7 +191,8 @@ area(Group([Circle(1), Box(⟨w: 2, h: 5⟩), Empty])) ⇒ 13
 ```
 
 - Fields are separated by commas, or each stands on its own line. `⟨w, h⟩` is short for `⟨w: w, h: h⟩`, also in patterns.
-- `⟨..s, h: 5⟩` is `s` with another `h`.
+- `⟨..s, h: 5⟩` is `s` with another `h`. The old record stands first; at the end it is refused.
+- A record pattern names every field, `above: _` if you do not need it.
 - A field may have a default, a fixed value. Two dots at the end take the defaults of all fields that are not given:
 
 ```tessera
@@ -192,6 +201,8 @@ type Settings ← ⟨top: Int ← 10, above: F64 ← 0.0⟩
 slowest(runs, ⟨top: 2, ..⟩)      # above is 0.0
 slowest(runs, ⟨..⟩)              # all defaults
 ```
+
+  The dots know nothing of settings that you have already: `⟨..settings, top: 2⟩` keeps the others, `⟨top: 2, ..⟩` resets them.
 
   Without the dots every field has to be given, and with them those that have no default. Use defaults for settings, not for data: a
   missing price is a mistake and not `0.0`. Use the dots where you choose settings, not where you copy a record field by field: there
@@ -217,7 +228,7 @@ type Score ← ⟨points: Int, most: Int⟩
   Functions that stand below the type itself may write the plain record: the compiler proves the rule, or checks it when it runs.
   A rule may call your own functions. It is checked for each new value, also in a built program, unless the compiler can prove it.
   A broken rule stops the program and shows the rule with its values. `check` names the rules that go through a whole list.
-- With `<` between them the cases have an order, the smallest first: `type Level ← Debug < Info < Warning`. Then `level ≥ Info`,
+- With `<` between them the cases have an order, the smallest first: `type Level ← Debug < Info < Warning`, `Low < High`. Then `level ≥ Info`,
   `sort` and `max` work. With `|` they have none, and the two do not mix. If some cases rank equally, write a function that gives a
   number, and `sortBy(things, place)`.
 - `match` must cover every case. Patterns: cases, literals, `1..=9` and `1..<9`, `0 | 2 | 4` (also inside another pattern, and between
@@ -225,14 +236,15 @@ type Score ← ⟨points: Int, most: Int⟩
   tuples, records, `[]`, `[a, b]`, `["max", a, ..rest]`, `[..before, last]`, a name or `_`. A guard is `if` before the arrow and
   covers all alternatives of its line.
 - A name in a pattern is always a new one. One that already has a value at this place is refused, be it a parameter, a binding
-  above, a name of the pattern around it or a constant of the file: `Some(limit)` would not compare
+  above, a name of the pattern around it or a constant, also an imported one: `Some(limit)` would not compare
   with `limit`. Write `Some(n) if n = limit`. Only the matched name itself may come again: `match user` with `Some(user)`.
-- `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `and` and `then`:
+- `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `and` and `then`,
+  and behind the arrow of a guard *(proposed)*:
 
 ```tessera
 if token is Name(text) and length(text) > 3 then text else "?"
 filter(shapes, s ↦ s is Circle(_))
-assert loaded is Err(NotFound)
+assert loaded is Err(fs.NotFound)
 ```
 
   `is not` is the opposite and binds no names. To compare with a value, write `x = limit`: a lone name behind `is` is refused, and so
@@ -286,7 +298,7 @@ Towards the top of a program, `context(result, "reading a.csv")` turns any error
 and a space in front: `reading a.csv: NotFound`. A text goes in as it is, so contexts add up: `a.csv: line 4: bad amount`.
 
 What can fail because of its input gives a `Result` or an `Option` under its plain name. `must(x)` takes the value out, or stops
-the program with the error: `must(fs.readText("schema.sql"))`. Mistakes in the program stop it too: division by zero, `xs[i]` or
+the program with the error: `must(fs.readText("schema.sql"))`. Mistakes in the program stop it too: division by zero (also of an `F64`), an `F64` that gets too large, the root of a negative number, `xs[i]` or
 `slice` out of range, a broken promise (see below). `get(xs, i)` gives an `Option`. A program that stops closes its files, runs
 its cleanup and ends with code 101, also if it is a server.
 
@@ -441,6 +453,7 @@ first ← io.lines() → filter(line ↦ not isBlank(line)) → take(10) → toA
   `length`, `count`, `any`, `all`, `find` and `toArray` use it up and give a `Result`, because reading can fail.
 - A stream can be used once. If you stop early or something fails, the file is closed. `Stream.cancel(s)` closes one that you do not use.
   `take(n)` reads nothing behind the n-th item, and the next `io.lines()` goes on there.
+- What is printed is printed, also if a later line of the stream fails. If nothing may appear then, use `toArray?` first.
 - **The effects of a stream count where it is made:** a function that returns `fs.lines(path)` says `uses fs.read`. One that is handed a
   stream needs no word.
 - Errors add up: `fs.lines(path) → tryMap(parseSale)` is a `Stream Sale (IOError | Problem)`. `mapErr` and `context` work on a stream, so
@@ -563,7 +576,7 @@ pub opaque type Money ← Cents(Int)
 ```
 
 - `sum(prices) × 3`, `sort(prices)`, `max(prices)` and `f"{price}"` then work for `Money`. `sum` needs `+` and `0`.
-- `a < b` gives `>`, `≤`, `≥`, `sort`, `min`, `max` and `descending` as well. `=` compares all parts and can not be changed.
+- `a < b` gives `>`, `≤`, `≥`, `sort`, `min`, `max` and `descending` as well. `=` compares all parts and can not be changed; for a `Dict` and a `Set` the order does not count.
   The other side of an operator may have another type, as in `× (k: Int)`; `3 × price` needs a line of its own.
 - For a record, name the two sides: `(a: Goods) + (b: Goods) ← ⟨pieces: a.pieces + b.pieces, cents: a.cents + b.cents⟩`.
 - Arrays work item by item: `prices × 2`.
@@ -572,7 +585,8 @@ pub opaque type Money ← Cents(Int)
 - `pub type` offers a type with its fields and cases. `opaque` hides the inside from other files: the case `Cents` here, or the fields of `pub opaque type Token ← ⟨...⟩`. An opaque type says what its
   parameters need: `pub opaque type Index k ← Parts(Dict k Int)` with `where Key k` below it.
 - `replaced` keeps an old function working and says how to do without it. `check` gives a note at each call, and `check --fix` puts the
-  body in its place, here `size(⟨width: 3, height: 4⟩)` for `area(3, 4)`. The body may only use what is public:
+  body in its place, here `size(⟨width: 3, height: 4⟩)` for `area(3, 4)`. Where that would change what the program does, it leaves
+  the call alone and says so. The body may only use what is public:
 
 ```tessera
 ## Takes a record now, so nobody mixes up width and height.
@@ -646,10 +660,10 @@ totalArea(shapes: Array s) → F64
   ← sum(map(shapes, area))
 ```
 
-- Built-in groups: `Eq` (`=`: everything but functions), `Ord` (`<`), `Key` (key of a `Dict`, item of a `Set`: not `F64`, `F32`, functions or a `Dict`, nor
+- Built-in groups: `Eq` (`=`: everything but functions, streams and a `Secret`), `Ord` (`<`), `Key` (key of a `Dict`, item of a `Set`: not `F64`, `F32`, functions or a `Dict`, nor
   what contains them), `Num` (`+ - ×`, `0`, `1`, `=`; no order),
   `Whole` (a `Num` with `<`, `quotient`, `remainder`, `toF64`, also a `Key`), `Float` (a `Num` with `<`, `÷`, `sqrt`, `-x`, `toF64`). Several, also mixed:
-  `where Ord s, scale(s, Int) → s`. Tuples have an order if their parts do. `f"{x}"` works for every type.
+  `where Ord s, scale(s, Int) → s`. Tuples have an order if their parts do. `f"{x}"` works for every type but a `Secret`.
 - `where area(s) → F64` accepts every type that has such a function, also one from another file. Nothing has to be declared.
 - To use a type that lacks the function, turn it into one that has it: `totalArea(map(boxes, toShape))`.
 - Several requirements can get a name. A property below it is tested for each type that is used as a `Shape`, with random
@@ -780,15 +794,14 @@ io.readText() → String                  io.lines() → Stream String IOError i
 
 JSON *(the names are proposed)*: `toJson(x)` gives the text of a value, `Config.fromJson(text)` a `Result Config JsonError`, and
 `(Array Sale).fromJson(text)` reads a list. Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
-Fields that the type does not have are ignored, a missing `Option` is `None`, a missing field
-with a default gets it; any other missing field and a broken rule are an `Err`. For files that a person writes, take
+Fields that the type does not have are ignored. A missing field gets its default, or `None` if it has none and is an `Option`; any other missing field and a broken rule are an `Err`. For files that a person writes, take
 `Config.fromJsonStrict(text)`: there an unknown field is an `Err` too, also in the records inside, so that a mistyped
 name does not go unnoticed. The error names all of them with their places, such as `servers[2].allowdDown: unknown field`.
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
 The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera can not write stands in
 quotes, wherever it stands: `⟨"content-type": String, size: Int⟩`, `part."content-type"`. Nothing renames a field. A case can have a word of its own
-for JSON: `type State ← Open as "open" | OnHold as "on-hold"`. One type is enough while the JSON and what the program works
+for JSON: `type State ← Open as "open" | OnHold as "on-hold"`; `f"{state}"` still gives `OnHold`. One type is enough while the JSON and what the program works
 with look the same. As soon as they differ, write two types and a function between them:
 
 ```tessera
