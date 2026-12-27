@@ -614,6 +614,11 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
+                if matches!(step.op, ScalarOp::Sum(super::Sum::Must)) {
+                    return Err(refuse(
+                        "a built program can not stop with an error that it computes yet (bn-1387b); write a match, or run it with `tessera run`",
+                    ));
+                }
                 if self.array_reads.contains(&index)
                     && !(with_values && matrices::lists_rows(self, step, index, &layouts))
                     && super::joined_operands(step, index, &self.slots)

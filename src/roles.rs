@@ -56,6 +56,7 @@ const BUILT_IN: &[Call] = &[
     call("takeUpTo", &[Count, Subject]),
     call("unicodeWordFrequencies", &[Other, Subject]),
     call("getOr", &[Subject, Other]),
+    call("must", &[Subject]),
     call("take", &[Count, Subject]),
     call("slice", &[Other, Other, Subject]),
     call("keysByCount", &[Other, Subject]),

@@ -292,7 +292,9 @@ impl Check<'_> {
                     self.take(i, src, floor, moves)?;
                     self.take(i, *fallback, floor, moves)?;
                 }
-                ScalarOp::Sum(Sum::Some | Sum::Ok | Sum::Err | Sum::Propagate | Sum::Discard)
+                ScalarOp::Sum(
+                    Sum::Some | Sum::Ok | Sum::Err | Sum::Propagate | Sum::Discard | Sum::Must,
+                )
                 | ScalarOp::Transition { .. }
                 | ScalarOp::Text(
                     TextOp::Index

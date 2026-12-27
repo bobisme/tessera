@@ -3130,6 +3130,11 @@ larger(best, x) ← match best
 main(xs: Seq Int) → Int ← getOr(fold(larger, None(), xs), 0)
 ```
 
+`must(value)` returns the value inside `Some` or `Ok`, or stops the program
+with the error, such as `must: NotFound`. Use it where an error means that the
+program is wrong or can not go on. Native builds refuse it so far; `tessera run`
+and builds with Rust have it.
+
 `getOr(value, fallback)` returns the value inside `Some` or `Ok`, and the
 fallback for `None` or `Err`. Both arguments are always evaluated.
 

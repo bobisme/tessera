@@ -398,6 +398,7 @@ impl Check<'_> {
                 | "filter"
                 | "sortBy"
                 | "getOr"
+                | "must"
                 | "mapGet"
                 | "mapRemove"
                 | "mapErr"
@@ -448,6 +449,7 @@ impl Check<'_> {
                 V::Tuple(entry) => entry.get(1).cloned().unwrap_or(V::Unknown),
                 value => value,
             },
+            ("must", _, Some(result), _) => payload(&result, 0),
             ("getOr", _, Some(option), _) => join(
                 payload(&option, 0),
                 role(Role::Other).cloned().unwrap_or(V::Unknown),

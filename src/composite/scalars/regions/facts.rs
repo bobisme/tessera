@@ -306,6 +306,7 @@ impl<'a> List<'a> {
                     }
                     Sum::Discard => self.name("sum operation", "Discard"),
                     Sum::Propagate => self.name("sum operation", "Propagate"),
+                    Sum::Must => self.name("sum operation", "Must"),
                 }
             }
             ScalarOp::Stream(op) => {

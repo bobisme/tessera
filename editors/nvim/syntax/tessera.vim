@@ -68,7 +68,7 @@ syntax keyword tesBuiltin sum product length reverse positive sort frequencies t
 syntax keyword tesBuiltin keysByCount selectRank lagDiff windowSum rowSum scanSum
 syntax keyword tesBuiltin abs sign exp sqrt softmax layerNorm causalSoftmax
 syntax keyword tesBuiltin transpose swapAxes sumAxis reshape flatten
-syntax keyword tesBuiltin attention getOr pair some none count
+syntax keyword tesBuiltin attention getOr must pair some none count
 syntax keyword tesBuiltin map fold scan tryFold foldWhile iterate where equalEach mapErr
 syntax keyword tesConstant asc desc upper lower
 

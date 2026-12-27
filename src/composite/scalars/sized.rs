@@ -379,6 +379,10 @@ impl Program<'_> {
                 SumCase::None => return None,
             },
             ScalarOp::Sum(Sum::Propagate) => Part::Ok,
+            ScalarOp::Sum(Sum::Must) => match &slots[step.src] {
+                Kind::Option(_) => Part::Some,
+                _ => Part::Ok,
+            },
             ScalarOp::MapErrInput => Part::Err,
             ScalarOp::Text(TextOp::Index, _)
             | ScalarOp::MapItem
@@ -907,6 +911,13 @@ impl Sized {
                 };
                 let whole = part.placed(&slots[step.src], target.clone())?;
                 vec![(step.src, whole), (*other, target)]
+            }
+            ScalarOp::Sum(Sum::Must) => {
+                let part = match slots[step.src] {
+                    Kind::Option(_) => Part::Some,
+                    _ => Part::Ok,
+                };
+                vec![(step.src, part.placed(&slots[step.src], target)?)]
             }
             ScalarOp::RecordUpdate(_) => vec![(step.src, target)],
             ScalarOp::Text(TextOp::ConcatSeq, [Some(other), _]) => {

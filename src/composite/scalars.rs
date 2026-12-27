@@ -1986,7 +1986,11 @@ impl Step {
         } else {
             self.op.failure_class()
         };
-        let mut failure = ExecutionFailure::new(class, self.op.name(), message);
+        self.located(ExecutionFailure::new(class, self.op.name(), message))
+    }
+
+    /// The failure with the places of this step.
+    fn located(&self, mut failure: ExecutionFailure) -> Exit {
         failure.declaration = self.origin.clone().map(Box::new);
         failure.call = self.call.clone().map(Box::new);
         failure.into()
@@ -4525,7 +4529,14 @@ impl Plan {
                 return self.eval_file_scope::<RECORD>(step, *scope, body, run, record);
             }
             ScalarOp::ReadUpTo { scope } => return resources::eval_read(step, *scope, run),
-            ScalarOp::Sum(op) => return op.eval(&values[step.src], values),
+            ScalarOp::Sum(op) => {
+                return op
+                    .eval(&values[step.src], values)
+                    .map_err(|exit| match exit {
+                        Exit::Failure(failure) => step.located(failure),
+                        exit => exit,
+                    });
+            }
             ScalarOp::Stream(_) => return self.eval_stream::<RECORD>(i, run, record),
             ScalarOp::Boundary(block) => return self.eval_boundary::<RECORD>(block, run, record),
             ScalarOp::Near {

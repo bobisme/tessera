@@ -232,6 +232,7 @@ pub static PRIMITIVES: &[Primitive] = &[
     entry!("pair", ["first","second"], &[], "(A, B) → Pair A B", "two fields", NA, "preserve empty fields", &[], "Project by first or second.", CPU, None),
     entry!("Some", ["value"], &["some"], "T → Option T", "one payload", NA, "an empty value is present", &[], "Wrap a present value.", CPU, None),
     entry!("getOr", ["option","fallback"], &[], "(Option T, T) → T; (Result T E, T) → T", "payload shape", NA, "None or Err selects fallback", &[], "Return the payload when present, or the fallback for None or Err. Both arguments are evaluated.", CPU, None),
+    entry!("must", ["value"], &[], "Option T → T; Result T E → T", "payload shape", NA, "None or Err stops the program", &["precondition","host_operation"], "Return the payload when present. Otherwise stop with the error and the place of the call. `getOr` has a fallback instead, and `?` returns the error.", CPU, None),
     entry!("None", [], &["none"], "() → Option T", "no payload", NA, "absent", &[], "Construct an absent value.", CPU, None),
     entry!("Ok", ["value"], &[], "T → Result T E", "one payload", NA, "not applicable", &[], "Construct a successful result.", CPU, None),
     entry!("Err", ["error"], &[], "E → Result T E", "one payload", NA, "not applicable", &[], "Construct a recoverable error.", CPU, None),

@@ -425,6 +425,7 @@ pub const PRELUDE: &[&str] = &[
     "mapErr",
     "mapRows",
     "mapStream",
+    "must",
     "mapEntries",
     "mapFromEntries",
     "mapGet",

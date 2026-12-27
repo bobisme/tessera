@@ -114,6 +114,7 @@ const TABLE: &[(&str, With)] = &[
     ("Ok", Takes("main(a: Int) → Result Int String ← if a > 1 then Ok(a) else Ok(1)")),
     ("Err", Takes("main(a: Int) → Result Int Int ← if a > 1 then Err(a) else Err(1)")),
     ("getOr", Takes("main(a: Int) → Int ← getOr(Some(a), 1)")),
+    ("must", Takes("main(a: Int) → Int ← must(Some(a))")),
     ("mapErr", Takes("main(a: Int) → Result Int Int ← mapErr(e ↦ e + 1, if a > 1 then Err(a) else Ok(a))")),
     ("pair", Takes("main(a: Int) → ⟨first: Int ∥ second: Int⟩ ← pair(a, 1)")),
     ("isOk", NoInt),
