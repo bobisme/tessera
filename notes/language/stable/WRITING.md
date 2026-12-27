@@ -147,7 +147,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
   definition, `where uses shrinks requires ensures` only in signatures and below a type, and `as` behind a case.
 - A binding may take its value from a `match` or an `if` that stands below it. Comments may stand between any two lines.
 - An array may state its length: `Array Int [3]`, or a name for it: `dot(a: Array Int [n], b: Array Int [n]) → Int` takes two
-  arrays of equal length. If the compiler can not know that they are equal, compare them first:
+  arrays of equal length. If the compiler cannot know that they are equal, compare them first:
   `if length(a) = length(b) then dot(a, b) else ...`, or write `requires length(a) = length(b)` in your own signature.
   For grids and arithmetic with arrays see [Arrays of numbers](#arrays-of-numbers).
 - `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`. Logic is `and`, `or`, `not x`. `-x` is a negative.
@@ -208,12 +208,12 @@ slowest(runs, ⟨..⟩)              # all defaults
   missing price is a mistake and not `0.0`. Use the dots where you choose settings, not where you copy a record field by field: there
   the compiler should tell you about a new field. In a package, a new field with a default breaks nobody who wrote the dots, but everybody
   who gave all fields; so tell your users to write them.
-- A record type is a type of its own: two types with the same fields can not be mixed up. A record written out,
+- A record type is a type of its own: two types with the same fields cannot be mixed up. A record written out,
   such as `⟨w: 1, h: 2⟩`, fits any record type with these fields.
 - Types can take types and lengths: `type Pair a b ← ⟨left: a, right: b⟩`, `type Image a [h, w] ← ⟨name: String, pixels: Array a [h, w]⟩`,
   used as `Pair String Int`, `Image F64 [480, 640]`.
 - `type Names ← Array String` is only a second name for that type. For a number that must not be mixed up with others:
-  `type Metres ← Metres(F64)`.
+  `type Meters ← Meters(F64)`.
 - A record type can state a rule for its values:
 
 ```tessera
@@ -223,7 +223,7 @@ type Score ← ⟨points: Int, most: Int⟩
 ```
 
   Every `Score` keeps the rules, so a function that takes one need not check them. `⟨points: 6, most: 9⟩` is checked by the
-  compiler. For values it can not know, `Score.make(⟨points, most⟩)` gives a `Result Score BrokenRule`; `f"{why}"` of the error
+  compiler. For values it cannot know, `Score.make(⟨points, most⟩)` gives a `Result Score BrokenRule`; `f"{why}"` of the error
   is the rule that is broken, such as `0 ≤ points ≤ most`. A plain record with such values is refused, and so is `⟨..score, points⟩`.
   Functions that stand below the type itself may write the plain record: the compiler proves the rule, or checks it when it runs.
   A rule may call your own functions. It is checked for each new value, also in a built program, unless the compiler can prove it.
@@ -250,7 +250,7 @@ assert loaded is Err(fs.NotFound)
   `is not` is the opposite and binds no names. To compare with a value, write `x = limit`: a lone name behind `is` is refused, and so
   is one that already exists, as in `x is Some(limit)`; write `x is Some(n) and n = limit`. Instead of a chain of `if` and
   `else if` that asks the same value again, use `match`, which tells you about a case that you forgot.
-- Tuples, records and the case of a type with only one can be taken apart in parameters too: `value(Metres(m): Metres) → F64 ← m`.
+- Tuples, records and the case of a type with only one can be taken apart in parameters too: `value(Meters(m): Meters) → F64 ← m`.
 
 ## Option and Result
 
@@ -294,7 +294,7 @@ may get new cases later, so a `match` on them needs a line `_`; `check` asks for
 
 Write `_` for the errors and let the tool list them: `→ Result Config _` and then `tessera check --fix`.
 
-Towards the top of a program, `context(result, "reading a.csv")` turns any error into text with these words, a colon
+Toward the top of a program, `context(result, "reading a.csv")` turns any error into text with these words, a colon
 and a space in front: `reading a.csv: NotFound`. A text goes in as it is, so contexts add up: `a.csv: line 4: bad amount`.
 
 What can fail because of its input gives a `Result` or an `Option` under its plain name. `must(x)` takes the value out, or stops
@@ -391,7 +391,7 @@ main() → Result Unit (cli.Exit | IOError)
 - `cli.args()` is an `Array String` without the name of the program. If one is not valid text, this call stops
   the program with a message. `cli.rawArgs()` gives them as they are, for tools that take any file name.
 - `env.get("HOME")` is an `Option String`: `None` if the variable is not set. It stops if the value is not valid text. `env.rawGet` gives a `Result` with the value as it is.
-- `env.secret("API_KEY")` is an `Option (Secret String)`. A `Secret` can not be printed, compared or turned into text; `check`
+- `env.secret("API_KEY")` is an `Option (Secret String)`. A `Secret` cannot be printed, compared or turned into text; `check`
   refuses it. Only what needs one takes it, such as a header of a request. Text made with one is a `Secret` too: `f"Bearer {key}"`.
   `Secret.of(text)` makes one. Use it for every key and password.
 - `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it
@@ -471,7 +471,7 @@ report(sales) → io.printAll?                      # the screen
 must(report(Stream.from([sample])) → toArray)     # a test
 ```
 
-- `Stream.from(items)` makes one of an array; it can not fail and fits every `e`. `Stream.unfold` makes one of a step:
+- `Stream.from(items)` makes one of an array; it cannot fail and fits every `e`. `Stream.unfold` makes one of a step:
   `Stream.unfold(start, step)`, where the step gives `Ok(Some((item, next)))`, `Ok(None)` at the end, or an `Err`.
 - A connection on which both sides talk stays a value that you read from and write to, and `fs.readAt` reads in the middle of a file.
 
@@ -535,7 +535,7 @@ uses = ["net"]
 - `check`, `run`, `test` and `build` refuse a package that needs more, so it never finds out while it runs and has
   no error to handle. A file that the system does not let it read is an `Err(fs.Denied)`, as for every
   program.
-- Only the functions that you reach count, and a function that you pass in counts as yours. A package can not allow its own
+- Only the functions that you reach count, and a function that you pass in counts as yours. A package cannot allow its own
   packages more than it may do itself. The standard library needs no entry.
 - **The owner of the project decides about this file.** Do not add a permission to make `check` pass: look at what the package does
   with it, and ask. `check --fix` does not touch the file.
@@ -576,7 +576,7 @@ pub opaque type Money ← Cents(Int)
 ```
 
 - `sum(prices) × 3`, `sort(prices)`, `max(prices)` and `f"{price}"` then work for `Money`. `sum` needs `+` and `0`.
-- `a < b` gives `>`, `≤`, `≥`, `sort`, `min`, `max` and `descending` as well. `=` compares all parts and can not be changed; for a `Dict` and a `Set` the order does not count.
+- `a < b` gives `>`, `≤`, `≥`, `sort`, `min`, `max` and `descending` as well. `=` compares all parts and cannot be changed; for a `Dict` and a `Set` the order does not count.
   The other side of an operator may have another type, as in `× (k: Int)`; `3 × price` needs a line of its own.
 - For a record, name the two sides: `(a: Goods) + (b: Goods) ← ⟨pieces: a.pieces + b.pieces, cents: a.cents + b.cents⟩`.
 - Arrays work item by item: `prices × 2`.
@@ -593,7 +593,7 @@ pub opaque type Money ← Cents(Int)
 pub replaced area(width: Int, height: Int) → Int ← size(⟨width, height⟩)
 ```
 
-  If the new function does something else, it needs a name of its own. Where a call can not be rewritten without making something up,
+  If the new function does something else, it needs a name of its own. Where a call cannot be rewritten without making something up,
   write `deprecated` instead: `check` shows the comment, and `check --fix` leaves the call alone:
 
 ```tessera
@@ -641,7 +641,7 @@ position(items: Array a, wanted: a) → Option (index: Int)
 - `where`, `uses`, `shrinks`, `requires` and `ensures` stand between the signature and `←`, in any order; `tessera fmt` sorts them.
 - `assert CONDITION` is a line in the middle of a function, for what has to be true there. In a pipeline, `→ assert(isSorted)`
   hands the value on. Write an assertion where you would write a comment such as "there is exactly one line here".
-- Try them in this order: a type that can not be wrong (`Set` instead of "no duplicates", a rule on a record), then `requires` and
+- Try them in this order: a type that cannot be wrong (`Set` instead of "no duplicates", a rule on a record), then `requires` and
   `ensures`, then `assert`. Leave out what the signature says already: `shrinks n` means `n ≥ 0`, a `Dict k v` that `k` is a `Key`.
 
 ## Generic functions
@@ -799,7 +799,7 @@ Fields that the type does not have are ignored. A missing field gets its default
 name does not go unnoticed. The error names all of them with their places, such as `servers[2].allowdDown: unknown field`.
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
-The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera can not write stands in
+The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera cannot write stands in
 quotes, wherever it stands: `⟨"content-type": String, size: Int⟩`, `part."content-type"`. Nothing renames a field. A case can have a word of its own
 for JSON: `type State ← Open as "open" | OnHold as "on-hold"`; `f"{state}"` still gives `OnHold`. One type is enough while the JSON and what the program works
 with look the same. As soon as they differ, write two types and a function between them:
@@ -840,15 +840,15 @@ regex.find(text, pattern) → Option Match        # Match ← ⟨text: String, s
 
 ```tessera
 digits(s: String) → Bool ← s ≠ "" and all(toRunes(s), isDigit)
-metres(cm: Int) → String ← f"{quotient(cm, 100)}.{padStart(f"{remainder(cm, 100)}", 2, '0')}"
+meters(cm: Int) → String ← f"{quotient(cm, 100)}.{padStart(f"{remainder(cm, 100)}", 2, '0')}"
 
 digits("+7") ⇒ false
-metres(1205) ⇒ "12.05"
+meters(1205) ⇒ "12.05"
 f"{1 + 1} of {[1, 2]}, {{x}}" ⇒ "2 of [1, 2], {x}"
 ```
 
 `parseInt` accepts a sign and leading zeros; test with `digits` if your format does not. Keep decimals exact as an `Int` of
-hundredths, as in `metres` (for 0 or more), or in a type like `Money`. An f-string has no format after a colon. `check` warns if an `Option` or a `Result` stands in one: `f"{price}"`
+hundredths, as in `meters` (for 0 or more), or in a type like `Money`. An f-string has no format after a colon. `check` warns if an `Option` or a `Result` stands in one: `f"{price}"`
 would show `Ok(5)`, and a `?` is missing. To join text write `f"{a}{b}"`; `+` adds.
 
 A pattern reads a line of a fixed form, the other way around from an f-string. Every field has a type, and the whole line has to match:
@@ -861,7 +861,7 @@ readLine(line: String) → Result Reading PatternError ← parse(line, p"{name: 
 readLine("width = 9.4mm") ⇒ Ok(⟨name: "width", value: 9.4, unit: "mm"⟩)
 ```
 
-A `String` ends where the next fixed text begins, so it can not stand directly in front of another field.
+A `String` ends where the next fixed text begins, so it cannot stand directly in front of another field.
 
 ## What does not exist
 
