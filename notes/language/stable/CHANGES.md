@@ -62,6 +62,7 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 | Any record can be a `Date` | rules on types: `requires day ≤ daysIn(year, month)` | `bn-10svn` | types |
 | Lengths that may differ are compared while running, or refused | refused unless known to be equal | `bn-3ofmy` | types |
 | `assert` as a name | reserved | `bn-3756p` | yes |
+| `is` and `with` as names (in one file) | reserved *(proposed)*, for `x is Some(n)` and `f(xs) with g ← h` | `bn-307gc` | yes |
 
 ### Signatures
 

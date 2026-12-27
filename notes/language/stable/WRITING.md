@@ -65,7 +65,7 @@ property "each line that is not blank is counted or reported"
 ```
 
 Three forms of test: rows for one function (a name, its arguments separated by commas, `⇒`, the result; the arguments and the
-result can be any expressions), a block with `assert`, and a property for random values of any type:
+result can be any expressions; no brackets around the arguments, and a row ends with its line except inside brackets), a block with `assert`, and a property for random values of any type:
 
 ```tessera
 test quotient
@@ -129,7 +129,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
 - A definition starts in column one, in any order. Give every parameter and the result a type. A helper may leave them all out,
   a `pub` function may not *(proposed)*.
   Bodies are indented: bindings `name ← value`, then the result. A binding can take a tuple or a record apart:
-  `(whole, part) ← pair`. A name is bound once in its block; another arm next to it or another function may use it again.
+  `(whole, part) ← pair`. A name is bound once in its block; another arm next to it, a later `match` or another function may use it again.
 - A binding can state its type, which an empty value needs: `seen: Set Int ← Set.from([])`.
   Local functions: `double ← x ↦ x × 2`, `free(j: Int) → Bool ← j > n`. A constant is a top-level `limit ← 100`;
   it may be any expression.
@@ -140,7 +140,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
   `pair.0` is the first part of a tuple *(proposed)*.
   Put brackets around a compound argument: `Array (Array Int)`, `Result (Option Int) String`.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
-  match for in and or not true false assert`. `use pub opaque replaced type test property group` are special only at the start of a
+  match for in is with and or not true false assert`. `use pub opaque replaced type test property group` are special only at the start of a
   definition, and `where uses shrinks requires ensures` only in signatures and below a type.
 - A binding may take its value from a `match` or an `if` that stands below it. Comments may stand between any two lines.
 - An array may state its length: `Array Int [3]`, or a name for it: `dot(a: Array Int [n], b: Array Int [n]) → Int` takes two
@@ -194,7 +194,8 @@ slowest(runs, ⟨..⟩)              # all defaults
 
   Without the dots every field has to be given, and with them those that have no default. Use defaults for settings, not for data: a
   missing price is a mistake and not `0.0`. Use the dots where you choose settings, not where you copy a record field by field: there
-  the compiler should tell you about a new field.
+  the compiler should tell you about a new field. In a package, a new field with a default breaks nobody who wrote the dots, but everybody
+  who gave all fields; so tell your users to write them.
 - A record type is a type of its own: two types with the same fields can not be mixed up. A record written out,
   such as `⟨w: 1, h: 2⟩`, fits any record type with these fields.
 - Types can take types and lengths: `type Pair a b ← ⟨left: a, right: b⟩`, `type Image a [h, w] ← ⟨name: String, pixels: Array a [h, w]⟩`,
@@ -215,10 +216,12 @@ type Score ← ⟨points: Int, most: Int⟩
   Functions that stand below the type itself may write the plain record: the compiler proves the rule, or checks it when it runs.
   A rule may call your own functions. It is checked for each new value, also in a built program, unless the compiler can prove it.
   A broken rule stops the program and shows the rule with its values. `check` names the rules that go through a whole list.
-- `match` must cover every case. Patterns: cases, literals, `1..=9` and `1..<9`, `0 | 2 | 4` (also inside another pattern),
+- `match` must cover every case. Patterns: cases, literals, `1..=9` and `1..<9`, `0 | 2 | 4` (also inside another pattern, and between
+  cases, `Circle(_) | Box(_)`, but without names),
   tuples, records, `[]`, `[a, b]`, `["max", a, ..rest]`, `[..before, last]`, a name or `_`. A guard is `if` before the arrow and
   covers all alternatives of its line.
-- A name in a pattern is always a new one. One that already has a value in the function is refused: `Some(limit)` would not compare
+- A name in a pattern is always a new one. One that already has a value at this place is refused, be it a parameter, a binding
+  above, a name of the pattern around it or a constant of the file: `Some(limit)` would not compare
   with `limit`. Write `Some(n) if n = limit`. Only the matched name itself may come again: `match user` with `Some(user)`.
 - `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `and` and `then`:
 
@@ -229,8 +232,8 @@ assert loaded is Err(NotFound)
 ```
 
   `is not` is the opposite and binds no names. To compare with a value, write `x = limit`: a lone name behind `is` is refused, and so
-  is one that already exists, as in `x is Some(limit)`; write `x is Some(n) and n = limit`. For a second question about the same value
-  use `match`, which tells you about a case that you forgot.
+  is one that already exists, as in `x is Some(limit)`; write `x is Some(n) and n = limit`. Instead of a chain of `if` and
+  `else if` that asks the same value again, use `match`, which tells you about a case that you forgot.
 - Tuples, records and the case of a type with only one can be taken apart in parameters too: `value(Metres(m): Metres) → F64 ← m`.
 
 ## Option and Result
@@ -355,7 +358,7 @@ type Problem ← BadLine(Int)
 readScores(path: String) → Result (Array Int) (IOError | Problem)
   uses fs.read
   ←
-  input ← fs.readText(path)?
+  input ← fs.readText(path)?                      # at most 8 MiB; fs.lines(path) for more
   tryMap(enumerate(lines(input)), ((index, line)) ↦ mapErr(parseInt(line), _ ↦ BadLine(index + 1)))
 
 main() → Result Unit (cli.Exit | IOError)
@@ -562,7 +565,7 @@ pub opaque type Money ← Cents(Int)
 - Arrays work item by item: `prices × 2`.
 - `cents(price)` and `Money.cents(price)` are the same call. `Money.ofCents(250)` needs the full name.
 - Amounts, units and identifiers that must not be mixed up deserve such a type.
-- `opaque` hides the inside from other files: the case `Cents` here, or the fields of `pub opaque type Token ← ⟨...⟩`. An opaque type says what its
+- `pub type` offers a type with its fields and cases. `opaque` hides the inside from other files: the case `Cents` here, or the fields of `pub opaque type Token ← ⟨...⟩`. An opaque type says what its
   parameters need: `pub opaque type Index k ← Parts(Dict k Int)` with `where Key k` below it.
 - `replaced` keeps an old function working and says how to do without it. `check` gives a note at each call, and `check --fix` puts the
   body in its place, here `size(⟨width: 3, height: 4⟩)` for `area(3, 4)`. The body may only use what is public:
@@ -768,11 +771,12 @@ JSON *(the names are proposed)*: `toJson(x)` gives the text of a value, `Config.
 `(Array Sale).fromJson(text)` reads a list. Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
 Fields that the type does not have are ignored, a missing `Option` is `None`, a missing field
 with a default gets it; any other missing field and a broken rule are an `Err`. For files that a person writes, take
-`Config.fromJsonStrict(text)`: there an unknown field is an `Err` too, so that a mistyped name does not go unnoticed.
+`Config.fromJsonStrict(text)`: there an unknown field is an `Err` too, also in the records inside, so that a mistyped
+name does not go unnoticed. The error names all of them with their places, such as `servers[2].allowdDown: unknown field`.
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
 The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera can not write stands in
-quotes: `⟨"content-type": String, size: Int⟩`. Nothing renames a field. One type is enough while the JSON and what the program works
+quotes, wherever it stands: `⟨"content-type": String, size: Int⟩`, `part."content-type"`. Nothing renames a field. One type is enough while the JSON and what the program works
 with look the same. As soon as they differ, write two types and a function between them:
 
 ```tessera
