@@ -170,7 +170,10 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Text patterns: `parse(line, p"{name: String} = {x: I64}")` | `bn-14uc` |
 | A replaced file keeps its permissions | `bn-djmo1` |
 | Names of fields in quotes: `⟨"content-type": String⟩` | `bn-31sy4` |
+| `fmt` writes `×`, `÷`, `=`, `≠`, `≤`, `≥` for `*`, `/`, `==`, `!=`, `<=`, `>=` *(proposed)* | `bn-wxvb0` |
 | Defaults for fields: `top: I64 ← 10`, and `⟨top: 2, ..⟩` to take the rest | `bn-1ldg4` |
+| `x ∈ xs`, `x ∉ xs`, also `x in xs`: the same as `contains(xs, x)` | `bn-2ne5m` |
+| `¬a` for `not a`; `fmt` writes `∧`, `∨` and `¬` for `and`, `or` and `not` | `bn-wxvb0` |
 | A pattern in a condition: `x is Some(n) and n > 3` | `bn-307gc` |
 | `a // b` and `floorDiv(a, b)`: division that rounds down | `bn-3pkg2` |
 | Old functions that say how to replace them, and `check --fix`: `pub replaced area(...)` | `bn-eafp9` |

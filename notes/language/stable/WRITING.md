@@ -29,7 +29,7 @@ parseLine(line: String) → Result Sighting String ←
   match words(line)
     [bird, place, word] →
       count ← parseCount(word)?
-      if contains(places, place) then Ok(⟨bird, place, count⟩)
+      if place ∈ places then Ok(⟨bird, place, count⟩)
       else Err(f"unknown place {place}")
     found → Err(f"expected 3 words, got {length(found)}")
 
@@ -61,7 +61,7 @@ test parseLine
 property "each line that is not blank is counted or reported"
   for input: String
     read ← fold(enumerate(lines(input)), ⟨good: [], problems: []⟩, readLine)
-    assert length(read.good) + length(read.problems) = count(lines(input), l ↦ not isBlank(l))
+    assert length(read.good) + length(read.problems) = count(lines(input), l ↦ ¬isBlank(l))
 ```
 
 Three forms of test: rows for one function (a name, its arguments separated by commas, `⇒`, the result; the arguments and the
@@ -158,12 +158,14 @@ not get in the way of the function `count(...)` or `lines(...)`.
   arrays of equal length. If the compiler cannot know that they are equal, compare them first:
   `if length(a) = length(b) then dot(a, b) else ...`, or write `requires length(a) = length(b)` in your own signature.
   For grids and arithmetic with arrays see [Arrays of numbers](#arrays-of-numbers).
-- `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`. Logic is `and`, `or`, `not x`. `-x` is a negative.
+- `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`, and `fmt` writes those *(proposed)*. Logic is `a ∧ b`, `a ∨ b`, `¬a`; `and`, `or` and
+  `not` mean the same, and `fmt` writes the signs. `x ∈ xs` and `x ∉ xs`, also `x in xs` and `x not in xs`, ask whether an array, a set or a
+  text contains something, or a `Dict` a key. `-x` is a negative.
   `1 ≤ n ≤ 9` works. Texts are ordered by the code of their characters: digits, capitals, small letters.
-- What binds closest comes first: `x?`, `f(x)`, `xs[i]`; `-x`, `not`; `×` `÷` `//` `@`; `+` `-`; `..<` `..=`; `=` `<` `is` and the like; `and`; `or`; `→`.
-  So `wanted - got → abs` is `abs(wanted - got)`, and `not` needs brackets in front of a comparison: `not (a < b)`. `if`, `match` and a
+- What binds closest comes first: `x?`, `f(x)`, `xs[i]`; `-x`, `¬x`; `×` `÷` `//` `@`; `+` `-`; `..<` `..=`; `=` `<` `∈` `is` and the like; `∧`; `∨`; `→`.
+  So `wanted - got → abs` is `abs(wanted - got)`, and `¬` needs brackets in front of a comparison: `¬(a < b)`. `if`, `match` and a
   lambda reach as far as they can: in `if full then xs else ys → sort` only `ys` is sorted.
-- Arguments are worked out from left to right, all of them: `getOr(found, fetch(url)?)` always fetches; use `match`. `and` and `or` stop early.
+- Arguments are worked out from left to right, all of them: `getOr(found, fetch(url)?)` always fetches; use `match`. `∧` and `∨` stop early.
 - `if` always has an `else`: `if verbose then io.print("reading")? else ()`. A line whose value nobody uses is refused, such as
   `io.print("reading")` without the `?`.
 - `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `7 // 2 ⇒ 3`; it rounds
@@ -248,17 +250,17 @@ type Score ← ⟨points: I64, most: I64⟩
 - A name in a pattern is always a new one. One that already has a value at this place is refused, be it a parameter, a binding
   above, a name of the pattern around it or a constant, also an imported one: `Some(limit)` would not compare
   with `limit`. Write `Some(n) if n = limit`. Only the matched name itself may come again: `match user` with `Some(user)`.
-- `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `and` and `then`,
+- `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `∧` and `then`,
   and behind the arrow of a guard *(proposed)*:
 
 ```tessera
-if token is Name(text) and length(text) > 3 then text else "?"
+if token is Name(text) ∧ length(text) > 3 then text else "?"
 filter(shapes, s ↦ s is Circle(_))
 assert loaded is Err(fs.NotFound)
 ```
 
   `is not` is the opposite and binds no names. To compare with a value, write `x = limit`: a lone name behind `is` is refused, and so
-  is one that already exists, as in `x is Some(limit)`; write `x is Some(n) and n = limit`. Instead of a chain of `if` and
+  is one that already exists, as in `x is Some(limit)`; write `x is Some(n) ∧ n = limit`. Instead of a chain of `if` and
   `else if` that asks the same value again, use `match`, which tells you about a case that you forgot.
 - Tuples, records and the case of a type with only one can be taken apart in parameters too: `value(Meters(m): Meters) → F64 ← m`.
 
@@ -288,7 +290,7 @@ map(Some(4), n ↦ n + 1) ⇒ Some(5)
 
 ```tessera
 checkName(name: String) → Result String String ←
-  okIf(not isEmpty(name), "empty name")?
+  okIf(¬isEmpty(name), "empty name")?
   okIf(length(name) ≤ 20, f"{name} is too long")?
   Ok(lower(name))
 ```
@@ -456,7 +458,7 @@ A `Stream a e` is a list whose items arrive one at a time: the lines of a big fi
 ```tessera
 errors ← count(fs.lines("big.log"), line ↦ contains(line, "error"))?
 
-first ← io.lines() → filter(line ↦ not isBlank(line)) → take(10) → toArray?
+first ← io.lines() → filter(line ↦ ¬isBlank(line)) → take(10) → toArray?
 ```
 
 - `map`, `tryMap`, `filter`, `take` and `enumerate` give another stream and read nothing yet. `fold`, `tryFold`, `foldWhile`,
@@ -602,7 +604,7 @@ pub upload(items: Set a, url: String, tries: I64)
     Ok(merge(sent, rest))
 
 average(scores: Array F64) → F64
-  requires not isEmpty(scores)
+  requires ¬isEmpty(scores)
   ← sum(scores) ÷ length(scores)
 
 position(items: Array a, wanted: a) → Option (index: I64)
@@ -806,7 +808,7 @@ regex.find(text, pattern) → Option Match        # Match ← ⟨text: String, s
 ## Text and numbers
 
 ```tessera
-digits(s: String) → Bool ← s ≠ "" and all(toRunes(s), isDigit)
+digits(s: String) → Bool ← s ≠ "" ∧ all(toRunes(s), isDigit)
 meters(cm: I64) → String ← f"{quotient(cm, 100)}.{padStart(f"{remainder(cm, 100)}", 2, '0')}"
 
 digits("+7") ⇒ false
@@ -833,4 +835,4 @@ A `String` ends where the next fixed text begins, so it cannot stand directly in
 ## What does not exist
 
 Mutation, `while`, `return`, `null`, exceptions, classes, traits, `x.f()`, default or named arguments, list comprehensions, `%`,
-`!`, `+` on text, gradients and GPU builds.
+`!`, `&&`, `||`, `+` on text, gradients and GPU builds.
