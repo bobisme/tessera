@@ -70,7 +70,7 @@ fn application(
     linked
         .with_native_launcher(fuse, false, |module, launcher, _| {
             let metadata_object = root.join("metadata.o");
-            fs::write(&metadata_object, launcher.object(module).unwrap()).unwrap();
+            fs::write(&metadata_object, launcher.object(module, None).unwrap()).unwrap();
 
             let mut kernels = Vec::new();
             if let Some(helper) = helper {

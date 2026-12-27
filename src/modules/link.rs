@@ -7,6 +7,8 @@ use super::{
 };
 use crate::composite::evaluator::{Evaluator, Refusal};
 use crate::composite::scalars::{self, TypeNames, recursion::Function};
+#[cfg(not(feature = "evaluator"))]
+use crate::native_ssa::launcher::object::SecondRun;
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -612,9 +614,10 @@ impl Linked {
     }
 
     /// Whether a native build needs the launcher that performs effects and runs
-    /// tasks. The plain launcher runs every other program.
+    /// tasks. The plain launcher runs every other program, also one that only
+    /// calculates with times.
     pub(crate) fn needs_provider(&self) -> bool {
-        self.has_host_calls()
+        !self.hosts.values().all(|op| op.only_calculates())
     }
 
     pub fn composite_program(&self) -> Result<crate::composite::Program, String> {
@@ -645,10 +648,10 @@ impl Linked {
         Ok(graph)
     }
 
-    /// The plan that a native program needs to run again with Ints of any size, as
-    /// bytes (bn-ox7c5), or what it has that has no second run. It is the plan that
-    /// `tessera run` uses.
-    pub fn second_run_plan(&self) -> Result<Vec<u8>, String> {
+    /// What a native program needs to run again with Ints of any size (bn-ox7c5), or
+    /// what it has that has no second run. It is the plan that `tessera run` uses.
+    #[cfg(not(feature = "evaluator"))]
+    pub(crate) fn second_run(&self) -> Result<SecondRun, String> {
         let plan = if self.needs_provider() {
             self.scalar_plan()?.scalar
         } else {
@@ -656,7 +659,16 @@ impl Linked {
             let program = program.map_err(|failure| self.execution_failure(failure).message)?;
             (program.into_scalar_plan()).ok_or("arrays of numbers alone, or a pipeline of them")?
         };
-        scalars::stored::write(&plan, self).map_err(|refused| refused.0)
+        Ok(SecondRun {
+            plan: scalars::stored::write(&plan, self).map_err(|refused| refused.0)?,
+            symbols: plan.library_symbols().into_iter().collect(),
+        })
+    }
+
+    /// The bytes of that plan.
+    #[cfg(not(feature = "evaluator"))]
+    pub fn second_run_plan(&self) -> Result<Vec<u8>, String> {
+        Ok(self.second_run()?.plan)
     }
 
     /// The program of any entry, also of one with host calls.

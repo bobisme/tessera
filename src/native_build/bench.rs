@@ -56,6 +56,7 @@ impl Bench {
             source_root: None,
             linker: LinkerChoice::Auto,
             symbols: false,
+            large_ints: false,
         };
         build_entry(&self.linked, &options, Mode::Bench(self)).map(|_| ())
     }

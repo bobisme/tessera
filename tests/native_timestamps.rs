@@ -119,3 +119,85 @@ fn a_program_with_clocks_formats_its_time() {
         );
     }
 }
+
+/// Arithmetic on times needs neither a host nor the launcher for effects (bn-ox7c5).
+/// A clock and `formatTimestamp` do.
+#[test]
+fn arithmetic_on_times_needs_no_provider() {
+    let packaged = Packaged::new();
+    let most = i64::MAX;
+    let uses = "use std.time as time\n";
+    let pairs = [
+        (1, 2),
+        (most, 1),
+        (1, most),
+        (-1, 0),
+        (9_223_372_037, 0),
+        (i64::MIN, 1),
+    ];
+    let pairs = pairs.map(|(a, b)| format!("[{a},{b}]"));
+    let lists = ["[[]]", "[[1,2]]", "[[1,9223372037,2]]"].map(str::to_owned);
+    let rows = [
+        "[[]]".to_owned(),
+        r#"[[{"at":1,"took":2}]]"#.to_owned(),
+        format!(r#"[[{{"at":1,"took":{most}}}]]"#),
+    ];
+    let programs = [
+        (
+            "units",
+            "main(a: Int, b: Int) → Seq Int ← map(d ↦ time.asNanoseconds(d), [time.nanoseconds(a), time.milliseconds(b), time.seconds(a)])\n",
+            &pairs[..],
+        ),
+        (
+            "sums",
+            "main(a: Int, b: Int) → Int ← time.asNanoseconds(time.addDuration(time.nanoseconds(a), time.subtractDuration(time.nanoseconds(b), time.seconds(1))))\n",
+            &pairs,
+        ),
+        (
+            "stamps",
+            "main(a: Int, b: Int) → (Int, String) ← (time.unixNanoseconds(time.fromUnixNanoseconds(a)), f\"{b}\")\n",
+            &pairs,
+        ),
+        (
+            "result",
+            "main(a: Int, b: Int) → Result Int String ←\n  d ← time.seconds(a)\n  if time.asNanoseconds(d) > b then Ok(a) else Err(\"short\")\n",
+            &pairs,
+        ),
+        (
+            "lists",
+            "main(xs: Seq Int) → (Seq Int, Int) ← (map(x ↦ time.asNanoseconds(time.seconds(x)), xs), time.asNanoseconds(fold((d, x) ↦ time.addDuration(d, time.nanoseconds(x)), time.seconds(0), xs)))\n",
+            &lists,
+        ),
+        (
+            "rows",
+            "type Row ← ⟨at: Timestamp ∥ took: Duration⟩\nmain(rows: Seq Row) → Seq Row ← map(r ↦ ⟨at: r.at ∥ took: time.addDuration(r.took, r.took)⟩, rows)\n",
+            &rows,
+        ),
+    ];
+    each(&programs, |(name, main, inputs)| {
+        let program = packaged.program(name, &format!("{uses}{main}"));
+        let inputs: Vec<_> = inputs.iter().map(|input| ("", &**input)).collect();
+        let runs = packaged.compare(&program, &inputs);
+        assert!(runs.iter().any(|run| run.status.success()), "{name}");
+    });
+    for (name, main, launcher) in [
+        ("plain", programs[0].1, "native-launcher-v1"),
+        (
+            "clock",
+            "main(a: Int) → Bool ← time.unixNanoseconds(time.wallNow()) > a\n",
+            "native-provider-v1",
+        ),
+        (
+            "text",
+            "main(a: Int) → String ← time.formatTimestamp(time.fromUnixNanoseconds(a), \"UTC\", \"fixed-offset-v1\")\n",
+            "native-provider-v1",
+        ),
+    ] {
+        let mut program = packaged.program(name, &format!("{uses}{main}"));
+        program.flags = &["--dependency-inventory"];
+        let (built, _) = packaged.build(&program, "cranelift");
+        assert!(built.status.success(), "{name}: {built:?}");
+        let inventory: serde_json::Value = serde_json::from_slice(&built.stdout).unwrap();
+        assert_eq!(inventory["launcher"], launcher, "{name}");
+    }
+}

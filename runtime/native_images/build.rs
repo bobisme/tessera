@@ -1,7 +1,7 @@
 //! Make the images. This runs again only if a source of the launchers changed.
 #[path = "../native_cpu/build_package.rs"]
 mod build_package;
-use build_package::launcher_build::{LAUNCHERS, TARGET};
+use build_package::launcher_build::{SECOND_RUN, TARGET, launchers};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -14,6 +14,7 @@ use std::{
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-env-changed={SECOND_RUN}");
     let images = if env::var("TARGET").unwrap() == TARGET {
         match build(&out) {
             Ok(images) => images,
@@ -39,12 +40,13 @@ fn build(out: &Path) -> Result<String, String> {
     let core = runtime.join("package_core_v1.c");
     // Tests keep their launchers there, so a change is compiled once for both.
     // Anything else is made from scratch, in a directory of its own.
-    let launchers = if env::var("PROFILE").is_ok_and(|profile| profile == "debug") {
+    let quick = env::var("PROFILE").is_ok_and(|profile| profile == "debug");
+    let directory = if quick {
         repository.join("target/test-launcher")
     } else {
         out.join("launchers")
     };
-    let before = sources(&runtime, &launchers).unwrap_or_default();
+    let before = sources(&runtime, &directory, quick).unwrap_or_default();
     let known: Vec<_> = before.iter().map(|path| digest(path)).collect();
 
     let (cc, _) = build_package::compiler("cc")?;
@@ -63,14 +65,17 @@ fn build(out: &Path) -> Result<String, String> {
         &runtime,
         &core,
         &cc,
-        &launchers,
+        &directory,
         stage.path(),
-        &build_package::Tested::default(),
+        &build_package::Tested {
+            quick,
+            ..Default::default()
+        },
         &larger,
     )?;
 
     // The compiler lists what it read, so no source can be forgotten here.
-    let mut used = sources(&runtime, &launchers)?;
+    let mut used = sources(&runtime, &directory, quick)?;
     if used == before && before.iter().map(|path| digest(path)).ne(known) {
         return Err("a source changed during the build; build again".into());
     }
@@ -98,7 +103,7 @@ fn build(out: &Path) -> Result<String, String> {
     println!("cargo::metadata=sources={}", list.display());
 
     let mut images = String::from("pub static IMAGES: &[Image] = &[\n");
-    for launcher in LAUNCHERS {
+    for launcher in launchers(quick) {
         let data = fs::read(stage.path().join(launcher.image)).map_err(|e| e.to_string())?;
         fs::write(out.join(launcher.image), &data).map_err(|e| e.to_string())?;
         writeln!(
@@ -119,10 +124,10 @@ fn digest(path: &Path) -> Result<String, String> {
 }
 
 /// Every source of the launchers, from what rustc wrote beside each archive.
-fn sources(runtime: &Path, launchers: &Path) -> Result<BTreeSet<PathBuf>, String> {
+fn sources(runtime: &Path, built: &Path, quick: bool) -> Result<BTreeSet<PathBuf>, String> {
     let mut found = BTreeSet::new();
-    for launcher in LAUNCHERS {
-        let directory = launchers.join(launcher.directory);
+    for launcher in launchers(quick) {
+        let directory = built.join(launcher.directory);
         let list = directory
             .join(TARGET)
             .join("release/libtessera_native_launcher.d");
@@ -133,8 +138,21 @@ fn sources(runtime: &Path, launchers: &Path) -> Result<BTreeSet<PathBuf>, String
         for file in files.split(' ').filter(|file| !file.is_empty()) {
             let path = runtime.join(file.replace('\0', " "));
             let path = fs::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            found.insert(path);
+            add(path, &mut found)?;
         }
     }
     Ok(found)
+}
+
+/// The evaluator depends on the whole folder of its source, whose digest is in it.
+fn add(path: PathBuf, found: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+    if !path.is_dir() {
+        found.insert(path);
+        return Ok(());
+    }
+    let entries = fs::read_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    for entry in entries {
+        add(entry.map_err(|e| e.to_string())?.path(), found)?;
+    }
+    Ok(())
 }

@@ -52,14 +52,16 @@ struct Manifest {
     #[serde(default)]
     dependencies: BTreeMap<String, Dependency>,
     grants: Option<EffectGrants>,
-    build: Option<Build>,
+    build: Option<BuildSettings>,
 }
 
 /// How `tessera build` builds this package when no option says so.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Build {
-    backend: BuildBackend,
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct BuildSettings {
+    pub backend: Option<BuildBackend>,
+    /// Whether a native program goes on when an Int leaves 64 bits.
+    pub large_int: Option<bool>,
 }
 
 /// The names that `--backend` takes.
@@ -240,18 +242,20 @@ impl Workspace {
         }
         Ok(owning.is_some())
     }
-    /// The `[build]` backend of the package that has this source, or nothing if
-    /// its manifest cannot be read, which loading the package then reports.
-    pub fn build_backend(input: &Path) -> Option<BuildBackend> {
-        let path = canonical(input).ok()?;
-        let folder = if path.is_dir() {
-            &*path
-        } else {
-            path.parent()?
+    /// The `[build]` table of the package that has this source. It is empty if the
+    /// manifest cannot be read, which loading the package then reports.
+    pub fn build_settings(input: &Path) -> BuildSettings {
+        let read = || {
+            let path = canonical(input).ok()?;
+            let folder = if path.is_dir() {
+                &*path
+            } else {
+                path.parent()?
+            };
+            let root = owner(folder).ok()??;
+            read_manifest(root, &root.join(MANIFEST)).ok()?.build
         };
-        let root = owner(folder).ok()??;
-        let manifest = read_manifest(root, &root.join(MANIFEST)).ok()?;
-        manifest.build.map(|build| build.backend)
+        read().unwrap_or_default()
     }
 
     pub fn discover(input: impl AsRef<Path>) -> Result<Self, String> {

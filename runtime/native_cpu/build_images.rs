@@ -64,6 +64,8 @@ pub(crate) struct Image<'a> {
     pub(crate) core: &'a Path,
     /// Functions of the program that the launcher calls.
     pub(crate) openings: &'a [&'a str],
+    /// Constants of the program that this launcher reads beside [`CONSTANTS`].
+    pub(crate) constants: &'a [&'a str],
     pub(crate) output: &'a Path,
     /// For tests: programs keep what they do not need, filled with a pattern.
     pub(crate) filled: bool,
@@ -114,7 +116,7 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
     let objects = [&launcher, image.core];
     // The launcher reads these through imports, which a build redirects.
     let mut stub = String::from(".data\n");
-    for name in CONSTANTS {
+    for name in CONSTANTS.iter().chain(image.constants) {
         stub +=
             &format!(".globl {name}\n.type {name},@object\n{name}:\n  .quad 0\n.size {name},8\n");
     }
@@ -152,6 +154,15 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
         glue += ".section .tessera.filled,\"\",@progbits\n.byte 1\n";
     }
     let glue = assemble("glue", glue + &notes + STACK)?;
+    // A launcher that calls one of these itself would get the newest version of it.
+    let wanted = run(Command::new("nm")
+        .args(["--undefined-only", "--format=posix"])
+        .arg(image.launcher))?;
+    let wanted = String::from_utf8(wanted).map_err(|e| e.to_string())?;
+    let own = wanted
+        .lines()
+        .any(|line| line.split(' ').next() == Some("hypot"));
+    let own = own.then_some("-Wl,--defsym=hypot=tessera_import_hypot");
     roots.extend(
         IMPORTS
             .iter()
@@ -160,6 +171,7 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
     run(Command::new(cc)
         .args(FLAGS)
         .args(roots.iter().map(|root| format!("-Wl,-u,{root}")))
+        .args(own)
         .arg("-o")
         .arg(image.output)
         .args(objects)

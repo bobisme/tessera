@@ -2160,6 +2160,12 @@ pub(crate) enum HostOp {
 }
 
 impl HostOp {
+    /// Whether it is arithmetic on times, which needs neither a host nor its launcher.
+    /// `formatTimestamp` is no arithmetic: only the lowering of effects has it.
+    pub(crate) fn only_calculates(self) -> bool {
+        matches!(self, Self::Time(op) if op.capability().is_none() && op != TimeOp::FormatTimestamp)
+    }
+
     /// Whether it is a wait that a request to stop the program can end.
     pub(crate) fn interruptible(self) -> bool {
         match self {

@@ -213,15 +213,31 @@ exact in `tessera run`, `inspect` and `test`: `product(1..=25)` is
 | Where | Size of an `Int` |
 | --- | --- |
 | `run`, `inspect`, `test` | At most 16777216 bits, about 5 million digits |
-| An executable from `build` | At most 64 bits |
+| A native executable without effects, tasks, `std.regex` or array programs | As in `run` |
+| Any other executable from `build` | At most 64 bits |
 | Numbers in the program and patterns, program input, `parseInt`, JSON and `std.schema`, `toInt` and `math.floor` of an `F64` | At most 64 bits for now |
 
-An executable never rounds or wraps. It gives the same result as `run`, or it stops
-with class `resource_limit`: `this Int needs more than 64 bits, the limit of native
-builds; tessera run has no such limit`. That includes a number on the way to a
-smaller result, as in `sum([9223372036854775807, 1, -1])`. So a program can pass
-`tessera test` and still stop as an executable, or in `tessera bench`, which times one.
-Text can hold a larger number: `f"{n}"` writes all its digits.
+An executable never rounds or wraps. Native code calculates with 64 bits. If an `Int`
+needs more, a program without effects starts over with the evaluator of `tessera run`,
+which it contains for this, and gives the same result or failure as `run`. Such a
+number costs the time of the first attempt and then that of `run`.
+
+The evaluator adds about 1.7 MB. Only programs in which an `Int` may need more than 64
+bits have it, and `build` says so, with the first such place. To leave it out, use
+`tessera build --no-large-int`, or in `tessera.toml`:
+
+```toml
+[build]
+large-int = false
+```
+
+A program without it stops with class `resource_limit`: `this Int needs more than 64
+bits, the limit of native builds; tessera run has no such limit`. So do programs with
+effects or tasks, array programs, the Rust backend, and a run with `--max-memory`.
+That includes a number on the way to a smaller result, as in
+`sum([9223372036854775807, 1, -1])`. So such a program can pass `tessera test` and still
+stop as an executable, or in `tessera bench`, which times one. Text can hold a larger
+number: `f"{n}"` writes all its digits.
 
 Arithmetic on numbers above 64 bits is slower and takes memory of its own. A range
 of such numbers can have at most 4194304 items.

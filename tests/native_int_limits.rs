@@ -301,6 +301,13 @@ fn compare(name: &str, source: &str, inputs: &[String]) -> usize {
     program.at_limit = true;
     let inputs: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
     let (runs, limited) = packaged.compare_counted(&program, &inputs);
+    if cfg!(tessera_second_run) {
+        // The same program with the evaluator never stops there.
+        program.second_run = true;
+        program.stock = false;
+        let (_, limited) = packaged.compare_counted(&program, &inputs);
+        assert_eq!(limited, 0, "{name}");
+    }
     let stopped = |run: &&std::process::Output| {
         !run.status.success() && diagnostic(run).to_string().contains("overflow")
     };

@@ -274,13 +274,11 @@ fn traced_profile(
 }
 
 fn inventory(binary: &Path, backend: &str, report: &Value) -> clean_cpu::Elf {
-    inventory_with_launcher(
-        binary,
-        backend,
-        report,
-        "native-launcher-v1",
-        &["cpu-core-v1"],
-    )
+    let launcher = match report["large_ints"]["evaluator"] == "included" {
+        true => "native-second-run-v1",
+        false => "native-launcher-v1",
+    };
+    inventory_with_launcher(binary, backend, report, launcher, &["cpu-core-v1"])
 }
 
 fn inventory_with_launcher(
@@ -630,6 +628,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();
         let executable = root.join("output").join(format!("{backend}-main"));
         let elf = inventory(&executable, backend, &report);
+        let again = report["large_ints"]["evaluator"] == "included";
         println!(
             "{backend} runtime: interpreter={} direct-libraries={:?}",
             elf.interpreter, elf.libraries
@@ -658,7 +657,11 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
             ("6 3", Some("⟨result: 4⟩\n")),
             ("-7 0", Some("⟨result: -7⟩\n")),
             ("1 0", None),
-            ("9223372036854775807 1", None),
+            // It starts over with the evaluator, if it has one.
+            (
+                "9223372036854775807 1",
+                again.then_some("⟨result: 18446744073709551614⟩\n"),
+            ),
             ("one two", None),
         ] {
             let reference = run(
@@ -674,7 +677,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                 execution_sandbox(&executable, &elf).arg("--json"),
                 input.as_bytes(),
             );
-            if input == "9223372036854775807 1" {
+            if input == "9223372036854775807 1" && expected_output.is_none() {
                 // An Int has any size in `run` (bn-1rkna).
                 ok(&reference);
                 assert_eq!(
@@ -746,14 +749,21 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
             .into_iter()
             .enumerate()
         {
-            let expected = run(
-                execution_sandbox(&executable, &elf).arg("--json"),
-                input.as_bytes(),
-            );
             let off = run(
                 execution_sandbox(&instrumented, &snapshot_elf).arg("--json"),
                 input.as_bytes(),
             );
+            // Snapshots are of native code, so this build never starts over.
+            let limited = input == "9223372036854775807 1" && again;
+            let expected = if limited {
+                assert!(String::from_utf8_lossy(&off.stderr).contains("resource_limit"));
+                off.clone()
+            } else {
+                run(
+                    execution_sandbox(&executable, &elf).arg("--json"),
+                    input.as_bytes(),
+                )
+            };
             assert_eq!(
                 (off.status, &off.stdout, &off.stderr),
                 (expected.status, &expected.stdout, &expected.stderr),
@@ -1318,6 +1328,10 @@ fn contract_programs_are_isolated_for_both_backends() {
             let build = traced_profile(root, backend, fixture, "", flags);
             let report: Value = serde_json::from_slice(&build.stdout).unwrap();
             let binary = root.join("output").join(format!("{backend}-{fixture}"));
+            let launcher = match report["large_ints"]["evaluator"] == "included" {
+                true => "native-second-run-v1",
+                false => launcher,
+            };
             let elf =
                 inventory_with_launcher(&binary, backend, &report, launcher, &["cpu-core-v1"]);
             (backend, binary, elf)

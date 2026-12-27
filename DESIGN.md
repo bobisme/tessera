@@ -66,6 +66,10 @@ same definitions the editor displays.
 9. **Ship standalone native applications.** Every production feature must
    have a native path. Required durability travels with the executable.
    Never silently substitute volatile execution or an interpreter.
+   There is one exception, which each build and its dependency inventory name. A
+   program whose Ints may need more than 64 bits also contains the evaluator of
+   `tessera run`. If one does, the program starts over with it, as long as nothing
+   that the first run did can be seen. `--no-large-int` leaves it out.
 
 The [application design](notes/language/next.md) develops these decisions
 through a typed data pipeline, an order machine and a recoverable service.

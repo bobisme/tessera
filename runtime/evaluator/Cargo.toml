@@ -49,10 +49,8 @@ semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 sha2 = "=0.10.9"
-similar = "2.7"
 tempfile = "3.27.0"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
-toml_edit = "0.25"
 ureq-proto = "=0.7.2"
 url = "=2.5.9"
 icu_casemap = "=2.4.0"

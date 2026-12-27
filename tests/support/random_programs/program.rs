@@ -128,6 +128,26 @@ impl Ty {
         }
     }
 
+    /// The type with lists in place of arrays, for programs that call no helper of the
+    /// array evaluator. Only those can start over with large Ints (bn-ox7c5).
+    pub fn listed(&self) -> Ty {
+        match self {
+            Self::Vec(item, _) | Self::Seq(item) => seq(item.listed()),
+            Self::Grid(item, ..) => seq(seq(item.listed())),
+            Self::Option(item) => option(item.listed()),
+            Self::Result(a, b) => Self::Result(a.listed().into(), b.listed().into()),
+            Self::Map(a, b) => Self::Map(a.listed().into(), b.listed().into()),
+            Self::Tuple(items) => Self::Tuple(items.iter().map(Ty::listed).collect()),
+            Self::Record(fields) => {
+                let fields = fields.iter();
+                Self::Record(fields.map(|(name, ty)| (*name, ty.listed())).collect())
+            }
+            // Its cases hold arrays.
+            Self::Shape => Self::Int,
+            other => other.clone(),
+        }
+    }
+
     pub fn is_array(&self) -> bool {
         matches!(self, Self::Seq(_) | Self::Vec(..) | Self::Grid(..))
     }
