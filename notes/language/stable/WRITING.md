@@ -285,7 +285,9 @@ greet(names: Array String) → Result Unit IOError
 
 - `foldWhile` and the two loops below take a step that gives `Continue(state)` or `Stop(answer)`. A `foldWhile` that never stops gives
   the last state.
-- A loop until something is reached says what gets smaller in each round. The number may not go below zero:
+- A loop until something is reached says what gets smaller in each round. The compiler proves that it does, or it is checked in each round:
+  if the number does not get smaller, or goes below zero, the program stops and shows both numbers. `check` refuses only a loop that certainly
+  does not get smaller:
 
 ```tessera
 gcd(a: Int, b: Int) → Int ←
@@ -300,7 +302,8 @@ loopFuel(1, 50, n ↦ if n > 99 then Stop(n) else Continue(n × 3)) ⇒ Ok(243)
 ```
 
 - A function may call itself on a part of its argument (a field, an item, `rest`), or on a smaller number. `shrinks` says which
-  number; it can be left out if one `Int` argument goes down in every call:
+  number, and it is proved or checked like that of a loop; it can be left out if one `Int` argument goes down in every call. A list that is
+  split or filtered needs it: `shrinks length(xs)`. So do functions that call each other, each with its own `shrinks` *(proposed)*:
 
 ```tessera
 power(base: Int, n: Int) → Int
