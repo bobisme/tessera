@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     FailureClass,
-    composite::scalars::{ByteOp, RandomOp, TextOp, tables::TableOp},
+    composite::scalars::{ByteOp, RandomOp, TextOp, counted::counted, tables::TableOp},
     native_ssa::{bytes::Helper as BytesHelper, text::Helper as TextHelper},
 };
 
@@ -433,12 +433,19 @@ pub(super) fn operation<'a>(
             refused: refused(module)?,
         }))
     };
-    if let ScalarOp::Text(TextOp::Length, _) | ScalarOp::Ascribe(..) = step.op
+    if let ScalarOp::Text(TextOp::Length, _) | ScalarOp::Ascribe(..) | ScalarOp::Map { .. } =
+        step.op
         && values
-        && parts::counted(plan, &layouts.readers, step.src)
+        && counted(plan, &layouts.readers, step.src)
     {
-        // The split already gave the count.
+        // The step that would make the list already gave the count.
         return Ok(Some(Operation::Alias));
+    }
+    if let ScalarOp::Text(TextOp::Table(TableOp::MapEntries | TableOp::SetItems), _) = step.op
+        && values
+        && counted(plan, &layouts.readers, index + 1)
+    {
+        return Ok(Some(Operation::Length));
     }
     let makes = match &step.op {
         ScalarOp::Text(TextOp::Table(_), _) => vacant(result),
@@ -557,7 +564,7 @@ pub(super) fn operation<'a>(
                 build(Helper::Words, Type::ROWS, module, contracts)?
             }
             (TextOp::SplitLiteral, [Some(separator), None])
-                if values && parts::counted(plan, &layouts.readers, index + 1) =>
+                if values && counted(plan, &layouts.readers, index + 1) =>
             {
                 Some(Operation::CountPieces {
                     callee: TextHelper::SplitCount

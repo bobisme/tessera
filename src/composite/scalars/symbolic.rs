@@ -498,7 +498,7 @@ impl Leaf {
         let axes = lengths.iter().map(|length| match *length {
             Length::Any => Ok(Axis::Wildcard),
             Length::Fixed(length) => Ok(Axis::Fixed(length)),
-            Length::Unknown(text) => Err(format!("invalid extent '{text}'")),
+            Length::Product(text) | Length::Unknown(text) => Err(format!("invalid extent '{text}'")),
             Length::Named(name) => {
                 scope.use_symbol(name, symbols::Kind::Nat, role.into(), input)?;
                 Ok(Axis::Symbol(name.into()))

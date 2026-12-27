@@ -272,24 +272,3 @@ fn split_for(plan: &Plan, readers: &Readers, index: usize) -> Option<([usize; 2]
         }
     }
 }
-
-/// Whether a slot holds the pieces of a split, perhaps ascribed a type, that
-/// are only counted, so that nothing needs the pieces themselves.
-pub(super) fn counted(plan: &Plan, readers: &Readers, slot: usize) -> bool {
-    let Some(step) = slot.checked_sub(1).map(|index| &plan.steps[index]) else {
-        return false;
-    };
-    match step.op {
-        ScalarOp::Text(TextOp::SplitLiteral, _) => only_counted(plan, readers, slot),
-        ScalarOp::Ascribe(_, None) => counted(plan, readers, step.src),
-        _ => false,
-    }
-}
-
-fn only_counted(plan: &Plan, readers: &Readers, slot: usize) -> bool {
-    readers.only(slot, |index| match plan.steps[index].op {
-        ScalarOp::Text(TextOp::Length, _) => true,
-        ScalarOp::Ascribe(_, None) => only_counted(plan, readers, index + 1),
-        _ => false,
-    })
-}

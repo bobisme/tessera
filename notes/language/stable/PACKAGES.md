@@ -44,7 +44,7 @@ what the program does, it leaves the call alone and says so. The body may only u
 
 ```tessera
 ## Takes a record now, so nobody mixes up width and height.
-pub replaced area(width: Int, height: Int) → Int ← size(⟨width, height⟩)
+pub replaced area(width: I64, height: I64) → I64 ← size(⟨width, height⟩)
 ```
 
 **No call can be rewritten without making something up:** write `deprecated`. `check` shows the comment, and `check --fix` leaves the
@@ -52,7 +52,7 @@ call alone:
 
 ```tessera
 ## Use isHeavy and pass the whole parcel.
-pub deprecated heavy(weight: Int) → Bool ← weight > 20000
+pub deprecated heavy(weight: I64) → Bool ← weight > 20000
 ```
 
 **Another result:** a function that does something else needs a name of its own. Do not change what an old name does.

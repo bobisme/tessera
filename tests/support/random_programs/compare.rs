@@ -415,6 +415,36 @@ impl Tools {
         }
     }
 
+    /// What `tessera fmt` cannot read. Every program is right in its notation, so
+    /// this is a fault, although `check` may take the program: it asks the syntax
+    /// tree only if there is a lambda (bn-7ivyi).
+    fn unreadable(&self, seed: u64, program: &Program) -> Option<String> {
+        let path = self.dir.join(format!(
+            "notation-{}.tes",
+            FILES.fetch_add(1, Ordering::Relaxed)
+        ));
+        let (source, lines) = print(program);
+        fs::write(&path, &source).expect("a place for programs");
+        let said = self.call(&self.tessera, &["fmt", self::path(&path)], "", false);
+        let _ = fs::remove_file(&path);
+        if said.status == Some(0) {
+            return None;
+        }
+        let message = errors(&said.stderr);
+        let names = guilty(&message, &lines, program);
+        let mut tests = program.tests.clone();
+        tests.retain(|test| names.contains(&test.name));
+        let shown = if tests.is_empty() {
+            source
+        } else {
+            print(&program.only(tests)).0
+        };
+        let message = message.trim();
+        Some(format!(
+            "UNREADABLE for fmt, seed {seed}: {message}\n{shown}"
+        ))
+    }
+
     /// Compare one program on these inputs.
     pub fn compare(&self, seed: u64, program: Program, inputs: &[Vec<Datum>]) -> Report {
         let mut report = Report {
@@ -422,6 +452,7 @@ impl Tools {
             ..Report::default()
         };
         let pool = program.pool.clone();
+        report.verdicts.extend(self.unreadable(seed, &program));
         let (mine, source, refused) = self.accepted(program.clone(), &|source| {
             self.compiles(&self.tessera, source, &pool)
         });
@@ -780,7 +811,7 @@ fn path(path: &Path) -> &str {
 fn guilty(message: &str, lines: &[Option<String>], program: &Program) -> Vec<String> {
     let mut named = vec![];
     for (at, _) in message.match_indices(".tes:") {
-        let rest = &message[at + 5..];
+        let rest = message[at + 5..].trim_start();
         let rest = rest.strip_prefix("line ").unwrap_or(rest);
         let digits = rest
             .split(|c: char| !c.is_ascii_digit())

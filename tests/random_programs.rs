@@ -43,6 +43,8 @@ fn trials(backend: &'static str, seeds: std::ops::Range<u64>) -> Report {
             small.show()
         );
     }
+    let verdicts = &total.verdicts;
+    assert!(verdicts.is_empty(), "{backend}: {}", verdicts.join("\n"));
     total
 }
 

@@ -1,7 +1,7 @@
 # Writing a Tessera program
 
 This page is enough for an ordinary program. Search [GUIDE.md](GUIDE.md) and [TYPES.md](TYPES.md) only for
-what is missing here. Outside a `test`, `expression ⇒ value` shows a result and is not program syntax.
+what is missing. Outside a `test`, `expression ⇒ value` shows a result and is not program syntax.
 
 ## A complete program
 
@@ -109,7 +109,7 @@ To check a tool:
 4. When a property fails, decide from the request whether it or the program is wrong.
 5. Run one large input. Reread the request, sentence by sentence, against the program.
 6. Then you are done. Do not write the tool again in another language to compare: in 61 programs that
-   found two mistakes, and a misread rule is in both.
+   found two mistakes; a misread rule is in both.
 
 ```tessera
 use std.test (expectFailure)
@@ -123,7 +123,7 @@ test "it needs two items"
   expectFailure(Bounds, second, () ↦ second([4]))
 ```
 
-Other failure classes: `Arithmetic`, `Precondition`. To compare with an older `old.tes`:
+Other classes: `Arithmetic`, `Precondition`. To compare with an older `old.tes`:
 `pub main` there, `use old (main as before)` here.
 
 ## Definitions and expressions
@@ -255,15 +255,15 @@ mapErr(f: (e → b), result: Result a e) → Result a b
 toF64(n: Int) → F64
 toRunes(text: String) → Seq Rune
 mapFromEntries(pairs: Seq (k, a)) → Map k a
-mapEntries(table: Map k a) → Seq (k, a)  # in the order of insertion
+mapEntries(table: Map k a) → Seq (k, a)  # in order of insertion
 mapInsert(key: k, value: a, table: Map k a) → Map k a
 mapGet(key: k, table: Map k a) → a
-containsKey(key: k, table: Map k a) → Bool  # also for a Set
+containsKey(key: k, table: Map k a) → Bool  # or a Set
 setFromItems(items: Seq k) → Set k
 setInsert(key: k, items: Set k) → Set k
 ```
 
-`length`, `slice` and `xs[i]` take a `Seq` or a `String`. `/` gives an `F64`. Write `toF64(n) × 0.5`.
+`length`, `slice` and `xs[i]` take a `Seq` or a `String`, `length` also a `Map` or `Set`. `/` gives an `F64`. Write `toF64(n) × 0.5`.
 
 `use std.text as text`:
 
@@ -358,7 +358,7 @@ as an `Int` of hundredths, as in `metres` (for 0 or more). An f-string has no fo
 
 ## Common refusals
 
-Here `;` stands for a new line.
+`;` stands for a new line.
 
 | You wrote | Tessera says | Write |
 |---|---|---|

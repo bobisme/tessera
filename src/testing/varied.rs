@@ -575,7 +575,7 @@ impl NativeSuite {
             failure: None,
             trials: None,
         };
-        let vector = |ty: &str| ty.split_whitespace().next() == Some("Vec");
+        let vector = |ty: &str| crate::type_syntax::read(ty).is_vector();
         match self.project.compile_values(case, false) {
             Ok((linked, plan)) if plan.same_inputs(called) => Some((result, Some((linked, plan)))),
             Ok(_) => None,

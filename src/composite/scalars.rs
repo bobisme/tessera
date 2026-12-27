@@ -34,6 +34,7 @@ pub(crate) mod contract_check;
 pub(crate) use bytes::ByteOp;
 mod collections;
 mod context;
+mod counted;
 mod crypto;
 mod data_plan;
 mod durable;
@@ -2101,6 +2102,9 @@ struct ScalarRust<'a, 'b> {
     sites: &'a super::native::Sites<'b>,
     readers: native_ssa::readers::Readers,
     structured: bool,
+    /// Whether a journal saves slots by their type, so that a list which is only
+    /// counted is still made.
+    saved: bool,
     #[cfg(test)]
     task_kernels: Option<&'a TaskKernels>,
 }
@@ -2226,12 +2230,12 @@ pub(crate) fn declared(source: &str) -> bool {
 
 pub(crate) fn signature(sig: &str) -> bool {
     sig.split_once('→').is_some_and(|(args, result)| {
-        let explicit_collection = source::scan(sig).tokens.iter().any(|t| {
-            matches!(
-                &sig[t.span.clone()],
-                "Seq" | "Map" | "Set" | "Option" | "Result"
-            )
-        });
+        let collection = |ty: &Type<'_>| {
+            let heads = ["Seq", "Map", "Set", "Option", "Result"];
+            matches!(&ty.shape, Shape::Applied(head, _) if heads.contains(head))
+        };
+        let explicit_collection = (products::split(args, '×').chain([result]))
+            .any(|ty| type_syntax::read(ty).any(&collection));
         // An existing ranked program keeps its array backend. Mixed collection
         // and dense signatures use the interpreter's JSON argument convention.
         symbolic::heterogeneous_inputs(args)
@@ -2246,14 +2250,15 @@ pub(crate) fn signature(sig: &str) -> bool {
 
 pub(crate) fn interpreter_signature(sig: &str) -> bool {
     sig.split_once('→').is_some_and(|(args, result)| {
-        products::split(args, '×').all(known_type) && known_type(result)
+        let known = |ty| known_type(&type_syntax::read(ty));
+        products::split(args, '×').all(known) && known(result)
     })
 }
 
 /// Whether this evaluator has the type, whose extents may have names.
-pub(crate) fn known_type(ty: &str) -> bool {
+pub(crate) fn known_type(ty: &Type<'_>) -> bool {
     let erased = symbolic::without_names(ty);
-    Kind::parse(erased.as_deref().unwrap_or(ty)).is_some()
+    Kind::of(erased.as_ref().unwrap_or(ty), 0, &BTreeMap::new(), &|_| None).is_some()
 }
 
 pub(crate) fn has_repetition(body: &str) -> bool {
@@ -2771,7 +2776,8 @@ impl Plan {
         let (args, ret) = sig
             .split_once('→')
             .ok_or("expected scalar inputs → output")?;
-        let named = products::split(args, '×').any(|arg| symbolic::without_names(arg).is_some());
+        let named = products::split(args, '×')
+            .any(|arg| symbolic::without_names(&type_syntax::read(arg)).is_some());
         let extent_signature = if named || symbolic::heterogeneous_inputs(args) {
             symbolic::Entry::parse(args, ret, line, &linked.names)?
         } else {
@@ -3827,6 +3833,13 @@ impl Plan {
                         {
                             text.push_str(" [in place unless the old table is still held]");
                         }
+                        if optimize
+                            && self.data.enabled
+                            && !matches!(op, TextOp::Length)
+                            && self.data.counted.contains(&(i - 1))
+                        {
+                            text.push_str(" [only counted; makes no list]");
+                        }
                         if optimize && self.data.enabled && self.data.selected.contains(&(i - 1)) {
                             text.push_str(" [marker filter; no mask buffer]");
                         }
@@ -4194,6 +4207,17 @@ impl Plan {
                 return self.evaluate_repeat::<RECORD>(i, repeat, run, record);
             }
             ScalarOp::Constant(x, _) => Ok(x.clone()),
+            // A type in between hands the number on like any value.
+            ScalarOp::Text(
+                TextOp::Length
+                | TextOp::Table(tables::TableOp::MapEntries | tables::TableOp::SetItems),
+                _,
+            )
+            | ScalarOp::Map { .. }
+                if self.data.counted.contains(&i) && self.data_optimizations(run) =>
+            {
+                Ok(counted::value(&values[step.src]))
+            }
             #[cfg(debug_assertions)]
             ScalarOp::Ascribe(..) | ScalarOp::ToSeq
                 if let Err(failure) = self.compare_lengths(i, values, &run.inputs) =>
@@ -5842,6 +5866,12 @@ impl Plan {
                 continue;
             }
             match &step.op {
+                _ if self.data.counted.contains(&i) && !sites.saved => {
+                    let table = matches!(self.slots[src], Kind::Map(..) | Kind::Set(_));
+                    let count = if table { "length" } else { "clone" };
+                    let borrow = if borrowed && !kind.is_copy() { "&" } else { "" };
+                    write!(code, "{borrow}v{src}.{count}()").unwrap();
+                }
                 ScalarOp::Argument(index) if borrowed => write!(code, "&arg{index}").unwrap(),
                 ScalarOp::Argument(index) => write!(code, "arg{index}.clone()").unwrap(),
                 ScalarOp::Constant(Scalar::F32(x), _) => write!(code, "Scalar::F32({x:?}f32)").unwrap(),
@@ -6477,6 +6507,7 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             sites,
             readers: native_ssa::readers::Readers::new(self),
             structured,
+            saved: durable.is_some(),
             #[cfg(test)]
             task_kernels,
         };

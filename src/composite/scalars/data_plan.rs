@@ -26,6 +26,7 @@ pub(super) struct DataPlan {
     pub selected: BTreeSet<usize>,
     pub segments: BTreeMap<usize, (usize, Binary)>, // repeat step -> arithmetic site
     pub sorted_folds: BTreeMap<usize, sorted_folds::Kernel>, // fold step -> body
+    pub counted: BTreeSet<usize>, // steps that hand on the length of a map or set, not its list
     pub owned_tables: BTreeMap<usize, owned_tables::Release>, // step that takes a value -> what to clear
     pub owned_lists: OnceLock<BTreeMap<usize, owned_tables::Release>>, // the same for lists, planned when one is long
     pub enabled: bool,
@@ -41,6 +42,7 @@ impl DataPlan {
             return data;
         }
         data.sorted_folds = sorted_folds::recognize(plan);
+        data.counted = super::counted::steps(plan);
         data.owned_tables = owned_tables::plan(plan);
         let mut uses = vec![0; plan.slots.len()];
         // Consecutive steps can straddle a lazy arm or callback. Never

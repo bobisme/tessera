@@ -28,7 +28,7 @@ impl Kind {
         let lengths = array.lengths.iter().flatten().map(|length| match *length {
             Length::Any => Some(None),
             Length::Fixed(length) => Some(Some(length)),
-            Length::Named(_) | Length::Unknown(_) => None,
+            Length::Named(_) | Length::Product(_) | Length::Unknown(_) => None,
         });
         Some(Self::Dense(item.into(), lengths.collect::<Option<_>>()?))
     }
