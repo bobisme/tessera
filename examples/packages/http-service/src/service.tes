@@ -48,8 +48,8 @@ pub load(service: Service) → Load ←
     Stopped → ⟨working: 0 ∥ queued: 0 ∥ accepting: false ∥ stopped: true⟩
 
 loadState(current: State) → Load ←
-  working ← length(mapEntries(current.workers))
-  queued ← length(mapEntries(current.waiting))
+  working ← length(current.workers)
+  queued ← length(current.waiting)
   stopping ← match current.stopping
     Some(_) → true
     None → false

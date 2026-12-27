@@ -36,7 +36,7 @@ charge(provider: Provider, attempt: AttemptId, amount: Int, key: Option Operatio
     _ if length(matches) > 0 →
       ⟨provider: ⟨calls: calls ∥ ledger: provider.ledger⟩ ∥ event: Outcome(attempt, Charged(matches[0].receipt))⟩
     _ →
-      receipt ← length(mapEntries(provider.ledger)) + 1
+      receipt ← length(provider.ledger) + 1
       record ← ⟨attempt: attempt ∥ receipt: receipt ∥ key: key⟩
       ledger ← mapInsert(receipt, record, provider.ledger)
       ⟨provider: ⟨calls: calls ∥ ledger: ledger⟩ ∥ event: Outcome(attempt, Charged(receipt))⟩

@@ -25,7 +25,7 @@ main(words: Seq String) → Int ←
   start : Map String Int ← mapFromEntries([])
   add(counts: Map String Int, word: String) → Map String Int ← mapInsert(word, 1, counts)
   counts ← fold(add, start, words)
-  length(map(((_, n): (String, Int)) ↦ n, mapEntries(counts)))
+  sum(map(((_, n): (String, Int)) ↦ n, mapEntries(counts)))
 ```
 
 The type is a check, as on a constant. It gives `[]`, `None()`, `mapFromEntries([])`
