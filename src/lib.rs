@@ -59,6 +59,7 @@ pub use large::json as value_json;
 mod numeric;
 pub(crate) use composite::scalars::integer;
 pub mod observe;
+mod os;
 mod parallel;
 mod parser;
 mod plan;

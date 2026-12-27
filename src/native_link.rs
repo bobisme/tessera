@@ -352,7 +352,7 @@ pub struct FinishRequest<'a> {
 /// Connect one program to a verified launcher image. On success the new
 /// executable is atomically installed without clobbering.
 pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
-    use std::{io::Write, os::unix::fs::PermissionsExt};
+    use std::io::Write;
     let emitter = symbols(request.emitter_object)?;
     if !emitter.kernel_entry || emitter.main.is_some() {
         return Err(KERNEL_RULE.into());
@@ -365,12 +365,13 @@ pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
     let data = finish::finish(request.image, &[&kernel, &metadata], request.symbols)?;
     let found = executable::inspect(&data)?;
     let parent = staging_parent(request.destination);
-    let staged = tempfile::Builder::new()
-        .prefix(".tessera-link-")
-        .permissions(fs::Permissions::from_mode(0o777))
-        .tempfile_in(parent);
-    let mut staged =
-        staged.map_err(|e| format!("cannot stage executable in {}: {e}", parent.display()))?;
+    let mut staged = tempfile::Builder::new();
+    staged.prefix(".tessera-link-");
+    // A call of its own for the browser build of the website.
+    crate::os::executable(&mut staged);
+    let mut staged = staged
+        .tempfile_in(parent)
+        .map_err(|e| format!("cannot stage executable in {}: {e}", parent.display()))?;
     staged
         .write_all(&data)
         .map_err(|e| format!("cannot write executable: {e}"))?;

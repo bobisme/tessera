@@ -199,7 +199,8 @@ impl TaskId {
 #[serde(tag = "kind", content = "resource", rename_all = "snake_case")]
 pub enum Operation {
     ReadText(String),
-    ReadNative(OsString),
+    // `crate::os` is for the browser build of the website, here and below.
+    ReadNative(#[serde(serialize_with = "crate::os::json")] OsString),
     OpenFile(String),
     ReadFile,
     WriteText(String),
@@ -211,7 +212,7 @@ pub enum Operation {
     SyncFile(String),
     SyncDirectory,
     CloseHandle(String),
-    ReplaceFileAtomic(OsString),
+    ReplaceFileAtomic(#[serde(serialize_with = "crate::os::json")] OsString),
     Stdout,
     Stderr,
     Stdin,
@@ -242,6 +243,7 @@ pub struct FaultRule {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReplacementFault {
     pub task: TaskId,
+    #[serde(serialize_with = "crate::os::json")]
     pub destination: OsString,
     pub occurrence: NonZeroUsize,
     pub writes: Vec<WriteStep>,

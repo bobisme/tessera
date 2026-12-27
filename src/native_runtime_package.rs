@@ -109,17 +109,21 @@ fn single_filename(name: &str) -> bool {
 
 /// A program is a position-independent executable that its owner may run.
 fn tool_file(root: &Path, name: &str) -> Result<(u64, String), String> {
-    use std::os::unix::fs::PermissionsExt;
     if !single_filename(name) {
         return Err(format!("tool file {name:?} must be a single filename"));
     }
     let found = elf_file(root, name, ET_DYN, "position-independent ELF executable")?;
-    let mode = fs::metadata(root.join(name))
-        .map_err(|e| format!("tool {name:?}: {e}"))?
-        .permissions()
-        .mode();
-    if mode & 0o100 == 0 {
-        return Err(format!("tool {name:?} is not executable"));
+    // Files have no modes in the browser build of the website.
+    #[cfg(not(target_os = "wasi"))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(root.join(name))
+            .map_err(|e| format!("tool {name:?}: {e}"))?
+            .permissions()
+            .mode();
+        if mode & 0o100 == 0 {
+            return Err(format!("tool {name:?} is not executable"));
+        }
     }
     Ok(found)
 }

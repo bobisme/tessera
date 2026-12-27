@@ -2,11 +2,11 @@ use super::{Baseline, BaselineMatch, Kind, Match, OldSite, Site, definitions, ro
 use crate::modules::{
     Definition, Module, Project, Selection, Target, parse, production_source, std_source,
 };
+use crate::os::OsStrExt; // For the browser build of the website.
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Command,
 };

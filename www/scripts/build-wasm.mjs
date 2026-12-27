@@ -3,9 +3,9 @@
 //   bun run wasm [revision]
 //
 // Builds a committed revision (HEAD by default) from a scratch copy, so
-// uncommitted work is never touched or published. wasi.patch holds the few
-// lines WASI needs; if it stops applying, update the patch. Takes a few
-// minutes. Requires: rustup target add wasm32-wasip1
+// uncommitted work is never touched or published. src/os.rs has what this
+// build needs instead of Unix calls. Takes a few minutes. Requires:
+// rustup target add wasm32-wasip1
 import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -19,7 +19,6 @@ const revision = (await $`git -C ${repo} rev-parse --short ${process.argv[2] ?? 
 const source = await mkdtemp(join(tmpdir(), "tessera-wasm-"));
 try {
   await $`git -C ${repo} archive ${revision} | tar -x -C ${source}`;
-  await $`git apply ${join(import.meta.dir, "wasi.patch")}`.cwd(source);
   await $`cargo build --release --locked --no-default-features --bin tessera --target wasm32-wasip1`.cwd(source).env({
     ...process.env,
     // The copy has a mise.toml, which mise would otherwise refuse to load.

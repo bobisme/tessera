@@ -3,7 +3,6 @@ use std::{
     ffi::OsStr,
     fmt,
     io::{self, Read},
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     sync::mpsc,
@@ -50,7 +49,8 @@ impl fmt::Display for Error {
                 write!(f, "could not run {}: {source}", program.display())
             }
             Self::Failed { status, stderr } => {
-                match status.signal() {
+                // `crate::os` is for the browser build of the website.
+                match crate::os::signal(*status) {
                     Some(signal) => write!(f, "tessera-llvm was ended by signal {signal}")?,
                     None => write!(f, "tessera-llvm failed ({status})")?,
                 }

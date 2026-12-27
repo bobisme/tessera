@@ -535,9 +535,16 @@ impl From<ExecutionFailure> for ProviderError {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EffectGrants {
-    #[serde(deserialize_with = "native_keys")]
+    // `crate::os` is for the browser build of the website.
+    #[serde(
+        deserialize_with = "native_keys",
+        serialize_with = "crate::os::json_set"
+    )]
     reads: BTreeSet<OsString>,
-    #[serde(deserialize_with = "native_keys")]
+    #[serde(
+        deserialize_with = "native_keys",
+        serialize_with = "crate::os::json_set"
+    )]
     writes: BTreeSet<OsString>,
     stdin: bool,
     stdout: bool,
