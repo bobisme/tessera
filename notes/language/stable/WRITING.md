@@ -767,7 +767,8 @@ io.readText() → String                  io.lines() → Stream String IOError i
 JSON *(the names are proposed)*: `toJson(x)` gives the text of a value, `Config.fromJson(text)` a `Result Config JsonError`, and
 `(Array Sale).fromJson(text)` reads a list. Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
 Fields that the type does not have are ignored, a missing `Option` is `None`, a missing field
-with a default gets it; any other missing field and a broken rule are an `Err`.
+with a default gets it; any other missing field and a broken rule are an `Err`. For files that a person writes, take
+`Config.fromJsonStrict(text)`: there an unknown field is an `Err` too, so that a mistyped name does not go unnoticed.
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
 The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera can not write stands in

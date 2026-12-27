@@ -167,6 +167,7 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Defaults for fields: `top: Int ← 10`, and `⟨top: 2, ..⟩` to take the rest | `bn-1ldg4` |
 | A pattern in a condition: `x is Some(n) and n > 3` | `bn-307gc` |
 | Old functions that say how to replace them, and `check --fix`: `pub replaced area(...)` | `bn-eafp9` |
+| `Config.fromJsonStrict(text)` refuses unknown fields, for files that people write | `bn-b07mz` |
 | Options of a command line from a type, with `--help`: `Command.fromArgs(cli.args())` *(proposed)* | `bn-34gfw` |
 | `map`, `filter`, `fold` and the others on a `Stream`, `fs.lines`, `io.lines`; all of it in native programs | `bn-1u00k` |
 | `fs.writeLines` and `io.printAll` for a stream; `fs.chunks`, `io.chunks`, `fs.readAt` | `bn-1u00k` |
