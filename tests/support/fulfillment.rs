@@ -46,14 +46,8 @@ fn deploy(app: &Path, version: u32) -> Value {
     );
     fs::copy(binary, app).unwrap();
     work.close().unwrap();
-    let inventory = native_inventory::report(
-        app,
-        app,
-        &artifact.runtime_components,
-        None,
-        Some("durable"),
-    )
-    .unwrap();
+    let inventory =
+        native_inventory::report(app, app, &artifact.runtime_components, Some("durable")).unwrap();
     serde_json::from_str(&inventory).unwrap()
 }
 

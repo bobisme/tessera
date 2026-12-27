@@ -1,7 +1,0 @@
-fit(x,w,y) : Matrix F64 n d × Vec F64 d × Vec F64 n → ⟨loss: F64 ∥ gradient: Vec F64 d ∥ next: Vec F64 d⟩ ←
-  error ← einsum[ij,j→i](x,w) - y
-  loss ← sum (error²)
-  dw ← grad(loss,w)
-  ⟨ loss: loss
-    gradient: dw
-    next: w - 0.05 × dw ⟩

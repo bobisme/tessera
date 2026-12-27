@@ -1,14 +1,12 @@
 ---
-title: "Shaped arrays and gradients"
-summary: "Symbolic array dimensions checked in types, einsum contractions, and reverse-mode automatic differentiation."
+title: "Shaped arrays"
+summary: "Symbolic array dimensions checked in types, einsum contractions, and attention."
 group: "write"
 order: 4
 limits:
   - "Shapes are verified statically when known and checked at runtime when symbolic."
-  - "Reverse-mode differentiation supports numeric array graphs with a scalar objective."
 docs:
   - { label: "Shape-polymorphic arrays", href: "/docs/reference/arrays/" }
-  - { label: "Reverse-mode differentiation", href: "/docs/reference/arrays/reverse-mode-differentiation/" }
   - { label: "Transformer attention", href: "/docs/reference/arrays/transformer-attention/" }
 ---
 
@@ -24,10 +22,6 @@ Shared dimension variables like `k` enforce matching inner extents across inputs
 
 <Example id="einsum" />
 
-## Reverse-mode differentiation
+## Attention
 
-`grad(loss, w)` produces a gradient matching the shape of `w`, and `inspect` displays forward values alongside their derivatives:
-
-<Example id="gradient" />
-
-Softmax, layer normalization, and scaled dot-product attention are built in. The [examples](https://github.com/bobisme/tessera/blob/main/examples/README.md) scale up to a small Transformer trained on Tiny Shakespeare.
+Softmax, layer normalization, and scaled dot-product attention are built in. The [examples](https://github.com/bobisme/tessera/blob/main/examples/README.md) show a block of a Transformer.

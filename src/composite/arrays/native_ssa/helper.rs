@@ -99,7 +99,6 @@ enum Form {
     Number,
     SumAxis(usize),
     Matmul(SiteId),
-    Embedding,
     Swap([usize; 2]),
     /// One site for each trailing axis, from the last.
     Broadcast(Vec<SiteId>),
@@ -126,11 +125,6 @@ enum Next {
         checks: Vec<SiteId>,
         limit: SiteId,
         refused: SiteId,
-    },
-    /// Another buffer of a layout step before.
-    Result {
-        stage: usize,
-        result: usize,
     },
 }
 
@@ -167,7 +161,6 @@ fn last_reads(steps: &[Step], results: &[usize]) -> BTreeMap<usize, Vec<Made>> {
         }
         let made = match next {
             Next::Flatten(slot) => slots[*slot],
-            Next::Result { stage, result } => (Some(*stage), *result),
             _ => (Some(index), 0),
         };
         if let Next::Layout { layout, .. } = next {
@@ -426,23 +419,12 @@ impl<'a> NativeArray<'a> {
         let functions = self.module.functions.len();
         let before = self.steps.len();
         let sites = self.module.failure_sites.len();
-        let layout = if let Grad(loss) = step.op {
-            // The stage of a later gradient is found by the number of its step.
-            while self.steps.len() < index {
-                self.steps.push(StepAction::Flatten(0));
-            }
-            self.reverse_layout(plan, index, loss)?;
-            true
-        } else {
-            self.forward_layout(plan, index)?
-        };
+        let layout = self.forward_layout(plan, index)?;
         if layout {
             let action = self.steps.pop().expect("a lowered step");
-            // Later gradients look at the plan, not at these.
             self.steps.truncate(before);
             let stage = match action {
                 StepAction::Layout(stage) => stage,
-                StepAction::Result { stage, result } => return Ok(Next::Result { stage, result }),
                 _ => unreachable!("a layout step"),
             };
             for (site, failure) in stage.failures {
@@ -511,10 +493,6 @@ impl<'a> NativeArray<'a> {
             }
             self.name_site(known, site, failure);
         }
-        if let Some(site) = stage.sites.token {
-            let failure = self.token_failure(index);
-            self.name_site(known, site, failure);
-        }
         if let Some(site) = stage.sites.bounds {
             let message = self.module.failure_sites[site.0].message.clone();
             self.name_site(
@@ -537,7 +515,6 @@ impl<'a> NativeArray<'a> {
             }
             Kernel::SumAxis { axis } => Form::SumAxis(axis),
             Kernel::SwapAxes { axes, .. } => Form::Swap(axes),
-            Kernel::Embedding => Form::Embedding,
             Kernel::Matmul => Form::Matmul(self.site_for(
                 known,
                 failure(TensorFailure::bounds("matmul dimension mismatch")),
@@ -741,7 +718,7 @@ fn internal(mut failure: ExecutionFailure, message: Option<String>) -> Execution
 /// Reads are loans, and the buffer that a kernel fills is an exclusive one.
 fn plain_contract(module: &Module, function: FunctionId, kernel: Kernel) -> Contract {
     let output = match kernel {
-        Kernel::Matmul | Kernel::Embedding | Kernel::Binary { .. } => 2,
+        Kernel::Matmul | Kernel::Binary { .. } => 2,
         _ => 1,
     };
     let signature = &module.functions[function.0].signature;
@@ -1061,7 +1038,6 @@ impl Body<'_, '_> {
                     buffers.insert(index, made);
                     first
                 }
-                Next::Result { stage, result } => buffers[stage][*result].clone(),
             };
             slots.push(slot);
             // Its scope ends with this block, which something always follows.
@@ -1157,11 +1133,6 @@ impl Body<'_, '_> {
                 let count = self.count(&extents)?;
                 let inner = self.count(&from[axis + 1..])?;
                 (extents, vec![count, depth, inner])
-            }
-            Form::Embedding => {
-                let (rows, width, tokens) = (from[0], from[1], operands[1].extents[0]);
-                self.limit(&[tokens, width], limit)?;
-                (vec![tokens, width], vec![rows, width, tokens])
             }
             &Form::Matmul(mismatch) => {
                 let right = &operands[1].extents;

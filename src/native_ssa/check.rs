@@ -188,10 +188,6 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
             Op::CheckedExp(value) | Op::CheckedSqrt(value) => {
                 vec![self.float(*value)?, Type::BOOL]
             }
-            Op::CheckedLog(value) => {
-                self.expect(*value, Type::F32)?;
-                vec![Type::F32, Type::BOOL]
-            }
             Op::CheckedFloatToI64(value) => {
                 self.float(*value)?;
                 vec![Type::I64, Type::BOOL]

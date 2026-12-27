@@ -174,8 +174,7 @@ fn main() {
     fs::copy(&bin, &app).unwrap();
     work.close().unwrap();
     let inventory =
-        crate::native_inventory::report(&app, &app, &artifact.runtime_components, None, None)
-            .unwrap();
+        crate::native_inventory::report(&app, &app, &artifact.runtime_components, None).unwrap();
     let inventory: serde_json::Value = serde_json::from_str(&inventory).unwrap();
     assert_eq!(inventory["storage"][0]["provider"], "sqlite");
     assert!(
@@ -365,14 +364,9 @@ fn main() {
     fs::copy(bin, &app).unwrap();
     work.close().unwrap();
 
-    let inventory = crate::native_inventory::report(
-        &app,
-        &app,
-        &artifact.runtime_components,
-        None,
-        Some("durable"),
-    )
-    .unwrap();
+    let inventory =
+        crate::native_inventory::report(&app, &app, &artifact.runtime_components, Some("durable"))
+            .unwrap();
     let inventory: serde_json::Value = serde_json::from_str(&inventory).unwrap();
     assert_eq!(inventory["storage"][0]["provider"], "sqlite");
     assert!(

@@ -233,7 +233,7 @@ constraints in the expanded interface.
 |---|---|
 | `a.mean([1,2])` and `b.mean([1,2,3])` with each declaring `n` | `a.n₁=2`, `b.n₂=3`; no exported global `n`. Repeat both with `a` to test fresh calls. |
 | `project(w,x)` with `w:[3,4]`, `x:[2,3]` | Result `[2,4]`, also via imported `x → p.project(w)`. |
-| `project(w,w)` with `w:[3,3]` | One input value, two uses, result `[3,3]`. Both contributions count in differentiation. |
+| `project(w,w)` with `w:[3,3]` | One input value, two uses, result `[3,3]`. |
 | `project(w,x)` with `w:[3,4]`, `x:[2,5]` | `k=3 from w axis 0 conflicts with k=5 from x axis 1`; show both argument spans and declaration. |
 | `project(w,1)` or `project(w,x,y)` | Expected rank two at argument 2 or extra argument 3. No fallback overload. |
 | `project(w,project(v,x))` with `v` typed `F64` | Require `F32` at the inner argument, show its declaration and both calls. A same-named caller binding cannot replace a captured `v`. |
@@ -249,14 +249,15 @@ growth with an explicit diagnostic; never silently truncate a calculation.
 ### Measuring the signature problem
 
 Counting the first line of each existing source, splitting inputs at `×`
-and record fields at `∥`, gives:
+and record fields at `∥`, gave this for two training examples (now at the tag
+`archive/training`):
 
 | Source | Inputs | Output fields | Repeated projection type | Reverse projection |
 |---|---:|---:|---|---|
-| [stacked](../../examples/stacked.tes) | 41 | 39 | `Matrix F32 d 16` ×48 | `Matrix F32 16 d` ×16 |
-| [batched](../../examples/batched.tes) | 42 | 39 | `Matrix F32 d 32` ×48 | `Matrix F32 32 d` ×16 |
+| stacked | 41 | 39 | `Matrix F32 d 16` ×48 | `Matrix F32 16 d` ×16 |
+| batched | 42 | 39 | `Matrix F32 d 32` ×48 | `Matrix F32 32 d` ×16 |
 
-Each program has 39 weight inputs mirrored by gradients. Infer local
+Each program had 39 weight inputs, and a gradient for each of them. Infer local
 results and unambiguous public signatures. At a public boundary prefer a
 named structural alias when several fields travel together:
 
@@ -272,4 +273,4 @@ precision in a public hole. Require an annotation where inference fails.
 Spelling every result duplicates the weights; inferring everything obscures
 intent at holes and external boundaries. Keep ordered field expansion
 available for the current positional adapter. Compare expanded shapes,
-element types, failures and gradients against both original programs.
+element types and failures against both original programs.

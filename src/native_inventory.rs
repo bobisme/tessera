@@ -5,7 +5,6 @@ pub(crate) fn report(
     binary: &Path,
     destination: &Path,
     components: &BTreeSet<&str>,
-    numerical_policy: Option<&str>,
     profile: Option<&str>,
 ) -> Result<String, String> {
     let output = Command::new("readelf")
@@ -67,10 +66,6 @@ pub(crate) fn report(
         "external_services": [],
         "storage": storage,
     });
-    if let Some(policy) = numerical_policy {
-        report["numerical_policy"] = policy.into();
-        report["checkpoint_transport"] = "json_stdio".into();
-    }
     if let Some(profile) = profile {
         report["profile"] = profile.into();
         if components.contains("standalone_simulation_replay") {

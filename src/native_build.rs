@@ -426,12 +426,9 @@ fn build_entry(
                 "nested results of array programs",
             ),
             (
-                module
-                    .libm()
-                    .keys()
-                    .any(|name| ["expf", "logf"].contains(name)),
+                module.libm().contains_key("expf"),
                 FLOAT_MATH_FEATURE,
-                "F32 softmax and cross entropy",
+                "F32 softmax",
             ),
             (
                 launcher.uses_flat(),

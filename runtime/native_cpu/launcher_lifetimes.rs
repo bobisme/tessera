@@ -26,9 +26,6 @@ fn reads(stage: &Stage<'_>, mut read: impl FnMut(usize)) {
         | Action::Take
         | Action::Each
         | Action::Stack => read(stage.index),
-        // The first result of the stage before slot `index + 1`. That slot
-        // holds the roots of all of them.
-        Action::Result => read(stage.index + 1),
         Action::Scalar
         | Action::Sum
         | Action::LengthF32
@@ -38,7 +35,6 @@ fn reads(stage: &Stage<'_>, mut read: impl FnMut(usize)) {
         | Action::SwapAxes
         | Action::SumAxis
         | Action::Exp
-        | Action::Embedding
         | Action::Layout => stage.operands.iter().for_each(|&slot| read(slot)),
     }
 }

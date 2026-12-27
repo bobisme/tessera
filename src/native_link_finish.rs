@@ -64,11 +64,11 @@ const STUB: &[u8] = b"libtessera_app.so";
 const MATH: &[u8] = b"libm.so.6";
 /// An image reaches the C library for a program through `PREFIX` + name.
 const PREFIX: &[u8] = b"tessera_import_";
-const IMPORTS: [&[u8]; 9] = [
-    b"memcpy", b"memmove", b"memset", b"memcmp", b"bcmp", b"exp", b"expf", b"logf", b"hypot",
+const IMPORTS: [&[u8]; 8] = [
+    b"memcpy", b"memmove", b"memset", b"memcmp", b"bcmp", b"exp", b"expf", b"hypot",
 ];
 /// The imports from libm, which other programs do not load.
-pub(super) const MATH_IMPORTS: [&[u8]; 4] = [b"exp", b"expf", b"logf", b"hypot"];
+pub(super) const MATH_IMPORTS: [&[u8]; 3] = [b"exp", b"expf", b"hypot"];
 /// The forms of a launcher, one of which a program names.
 const FORM: &[u8] = b"tessera_launcher_form_";
 /// Functions of the program that an image can call.

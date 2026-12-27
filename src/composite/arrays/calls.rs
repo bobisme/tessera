@@ -35,13 +35,10 @@ impl Invocation {
         let call = &mut invocations[current];
         call.result = Some((steps.len(), result));
         // Arguments have already been evaluated and checked in source order.
-        // Reuse only a completed body with no guards, reverse calls, maps or explicit copies.
-        // Keep distinct graph slots/rules for the reverse pass: coalescing
-        // adjoints could change floating point rounding or the first failure.
+        // Reuse only a completed body with no guards, maps or explicit copies.
         if guard_count != call.guard_count
             || steps[call.start..].iter().any(|step| {
-                matches!(step.op, Grad(_) | MapInput { .. } | Compact)
-                    || step.broadcast_check.is_some()
+                matches!(step.op, MapInput { .. } | Compact) || step.broadcast_check.is_some()
             })
         {
             return;

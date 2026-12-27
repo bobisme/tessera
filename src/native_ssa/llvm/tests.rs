@@ -616,24 +616,15 @@ fn checked_exp_calls_the_c_library_at_o0_and_o3() {
 }
 
 #[test]
-fn f32_exp_and_log_match_the_reference_at_o0_and_o3() {
-    let (module, ids, main) = crate::native_ssa::tests::float_math_fixture();
+fn f32_exp_matches_the_reference_at_o0_and_o3() {
+    let (module, id, main) = crate::native_ssa::tests::float_math_fixture();
     let verified = module.verify().unwrap();
     let ir = emit(verified, &[]).unwrap();
-    for call in [
-        "call float @expf(float %v0) #0",
-        "call float @logf(float %v0) #0",
-    ] {
-        assert!(ir.contains(call), "{ir}");
-    }
-    let mut source = String::from("#include <assert.h>\n#include <stdint.h>\n");
-    for id in ids {
-        source.push_str(&format!(
-            "extern uint32_t tessera_fn_{}(const uint64_t *, uint64_t *, uint64_t *);\n",
-            id.0
-        ));
-    }
-    source.push_str(&main);
+    assert!(ir.contains("call float @expf(float %v0) #0"), "{ir}");
+    let source = format!(
+        "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_{}(const uint64_t *, uint64_t *, uint64_t *);\n{main}",
+        id.0
+    );
     with_llvm_libraries(
         tempfile::tempdir().unwrap().path(),
         verified,

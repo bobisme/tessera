@@ -1,3 +1,0 @@
-fit(w, x) : Vec F64 1 × Vec F64 1 → F64 ←
-  magnitude ← abs w
-  sum (magnitude × x)

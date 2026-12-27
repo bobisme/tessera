@@ -32,47 +32,17 @@ Flatten, reshape, slice and take all refuse
 the opt-in reuse planner for the whole plan, even after a view's last use.
 Fusion treats each view as a barrier and accounts for source and shape witnesses.
 
-## Reverse passes
+## Kernels with several buffers
 
-`grad` lowers the interpreter's own reverse plan. The first `grad` of a loss
-runs one generated driver. The driver seeds the loss with 1 and calls one
-kernel per step that has an adjoint, in descending slot order. Every other
-`grad` of that loss publishes another result of the same driver. A program
-can differentiate several losses and several inputs, and use the gradients in
-later stages.
-
-These operations have a native reverse rule, for F32 and F64 unless noted:
-
-- `+`, `-`, `*` and `/`, with broadcasting
-- `sum`, `sumAxis`, `abs`, `sqrt`, `einsum`, and matrix product
-- `flatten`, `reshape`, `compact`, `transpose`, `swapAxes` and `sliceAxis`
-- `softmax` and `layerNorm`; `exp` and `attention`, for F64
-- `causalSoftmax` and `crossEntropy`, for F32
-
-Values, signed zeros, the first failure and its source span match the
-interpreter. Each adjoint starts at +0 and takes one checked addition per
-contribution, in the interpreter's order. Tied operands share one adjoint
-buffer. No contribution is fused or reassociated.
-
-The tape is the set of forward values that the rules read. A rule that only
-moves or adds adjoints retains no value, and a product retains only the
-operand it needs. The launcher keeps every forward buffer until the result is
-printed, so the tape needs no copies. Three checks protect it:
-
-- Each kernel's storage contract comes from what its arguments are: a
-  retained value or incoming adjoint is a read loan; an outgoing adjoint or
-  scratch buffer is an exclusive private write. The storage verifier checks
-  the driver and every kernel it calls against these contracts before the
-  build is admitted. It rejects a store into a loan, an access without a
-  bounds check, and a call that passes one buffer as both.
-- Fusion counts every retained value, and every shape the reverse pass
-  reads, as a use at the `grad` step. The launcher decoder independently
-  rejects a pass that reads a later slot or one hidden by a fused region.
-- The reuse planner refuses the whole program.
-
-The pull of `embedding` adds rows in token order, so repeated tokens round as
-in the interpreter. Programs that use `sign` are refused, before anything is written,
-with or without `grad`, because the forward operation has no native lowering.
+`einsum`, `softmax`, `layerNorm`, `attention` and `causalSoftmax` run as kernels whose
+buffers and extents the launcher reads from metadata. Values, signed zeros, the first
+failure and its source span match the interpreter. The storage contract of a kernel
+comes from what its arguments are: an operand is a read loan, a result or a scratch
+buffer an exclusive private write. The storage verifier checks every kernel against its
+contract before the build is admitted. It rejects a store into a loan, an access without a
+bounds check, and a call that passes one buffer as both. Fusion counts every operand of
+such a kernel as a use, and the launcher decoder rejects a kernel that reads a later slot
+or one hidden by a fused region.
 
 Noncanonical raw input strides, directly retained noncontiguous views,
 and scalar/buffer reshape

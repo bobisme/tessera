@@ -1,6 +1,6 @@
 //! Lower integer-vector operations to `Layout` stages. One launcher action
 //! runs them all; the metadata gives each result's shape and cell kind.
-use super::gradient::LayoutStage;
+use super::layouts::LayoutStage;
 use super::*;
 use crate::composite::stages::Stage as Pipeline;
 use crate::native_ssa::launcher::array_wire::{Cells, DETAIL};
@@ -246,7 +246,6 @@ impl<'a> NativeArray<'a> {
                 slots: scalars,
                 measured,
             }),
-            tokens: false,
         };
         let forward = Forward::Vector(source, kernel);
         let Compiled {

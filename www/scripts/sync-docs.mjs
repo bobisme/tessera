@@ -16,7 +16,7 @@ const BLOB = "https://github.com/bobisme/tessera/blob/main/";
 const SOURCES = [
   { file: "GUIDE.md", slug: "guide", intro: "Using the command line", about: "How to run, check, test, inspect and generate Tessera programs from the command line." },
   { file: "TYPES.md", slug: "types", intro: "Types and shapes", about: "How Tessera infers types, sizes and ranges, and how to write them down where they matter." },
-  { file: "ARRAYS.md", slug: "arrays", intro: "Shape-polymorphic arrays", about: "Arrays with named dimensions in Tessera: matrix products, broadcasting, contractions and gradients." },
+  { file: "ARRAYS.md", slug: "arrays", intro: "Shape-polymorphic arrays", about: "Arrays with named dimensions in Tessera: matrix products, broadcasting and contractions." },
 ];
 
 /** Split Markdown at its headings, ignoring "#" lines inside code blocks. */

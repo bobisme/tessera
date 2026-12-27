@@ -21,6 +21,22 @@ const RENAMED: [(&str, &str, &str); 9] = [
     ("text", "parseReal", "parseF64"),
 ];
 
+/// Built-in names that went without another name in their place (bn-8kkh6).
+const REMOVED: [(&str, &str); 3] = [
+    (
+        "grad",
+        "this version has no gradients; the last one that had them has the tag archive/training",
+    ),
+    (
+        "embedding",
+        "it is no longer built in; for a table of type Seq (Seq F32) and IDs of type Seq Int, write 'map(i ↦ table[i], ids)'",
+    ),
+    (
+        "crossEntropy",
+        "it is no longer built in; the last version that had it has the tag archive/training",
+    ),
+];
+
 fn successor(module: &str, name: &str) -> Option<&'static str> {
     RENAMED
         .iter()
@@ -31,6 +47,9 @@ fn successor(module: &str, name: &str) -> Option<&'static str> {
 /// What to add to the refusal of a name that is not known, or that a module of
 /// the standard library does not export.
 pub(crate) fn hint(name: &str) -> Option<String> {
+    if let Some((_, why)) = REMOVED.iter().find(|(old, _)| *old == name) {
+        return Some(format!("; {why}"));
+    }
     let (module, _, new) = RENAMED.iter().find(|(_, old, _)| *old == name)?;
     Some(if module.is_empty() {
         format!("; it is now called '{new}'")

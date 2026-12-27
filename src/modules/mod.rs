@@ -122,6 +122,7 @@ mod resolve;
 mod stdlib;
 pub(crate) mod timestamp_text;
 mod wall_clock;
+pub(crate) use renames::hint as removed;
 pub(crate) use stdlib::{in_library, std_alternative};
 mod syntax;
 pub use package::*;

@@ -168,8 +168,7 @@ arguments up front; the interpreter admits later operands as their slots are
 reached. Existing application output and failure reporting stay unchanged.
 The timer is monotonic host time around each site, including its setup and
 validation. These durations exclude output formatting and do not measure
-overlap. Reverse differentiation is a single site at its
-first gradient use; its internal paths and the separate budgeted and device
+overlap. The separate budgeted
 executors are outside this API. This local path recorder has no file format,
 streaming sink, sampling or replay; it is separate from checked-integer
 `Collection` channels.

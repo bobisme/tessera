@@ -1598,7 +1598,7 @@ backend = "llvm"
 
 The names are those of `--backend`: `rust`, `cranelift` and `llvm`. An option
 wins over the setting. `--profile durable`, `simulation` and `replay`, and
-training always use Rust. The setting of a dependency is ignored.
+`--train` always use Rust. The setting of a dependency is ignored.
 
 The register binary accepts admitted deliveries and checks the merge
 postcondition. Packet scheduling and fault injection remain in the simulation
@@ -1635,7 +1635,7 @@ scopes of `std.origin`, and some predicates in contracts, are refused by name to
 `cargo test --test native_claims` tries each example: `tessera check` has to accept it,
 and a native build still has to refuse it.
 
-### Compile heterogeneous array products and grouped CPU training
+### Compile heterogeneous array products
 
 A pure scalar entry can accept a JSON product containing dense `Int`, `F32`,
 `Bool` and text vectors or matrices. Named `Nat` extents are bound across
@@ -1645,57 +1645,11 @@ declared result shapes against the same bindings, even for empty results.
 Conversions between numeric types still have to be explicit.
 
 ```sh
-fixtures=tests/fixtures/native-training
-tessera build "$fixtures/batch.tes" -o target/batch
-target/batch < tests/fixtures/heterogeneous-products/full.json
-target/batch --json < tests/fixtures/heterogeneous-products/bad-extent.json
+fixtures=tests/fixtures/heterogeneous-products
+tessera build "$fixtures/tuple-batch.tes" -o target/batch
+target/batch < "$fixtures/full.json"
+target/batch --json < "$fixtures/bad-extent.json"
 ```
-
-For grouped training, compile a forward array program and a build-time
-[group declaration](tests/fixtures/native-training/group.json):
-
-```sh
-tessera build "$fixtures/train.tes" -o target/train \
-  --grouped-training "$fixtures/group.json" --numerical-policy cpu-grouped-v1 \
-  --dependency-inventory > target/train-deps.json
-target/train < "$fixtures/request.json" > target/training-result.json
-```
-
-The group declaration maps entry inputs by name using ordered `[field, child]`
-pairs. A child is an input name or another list of pairs. `objective` names a
-scalar floating result (`result` for an unnamed return); `parameters` lists
-paths to leaves or subrecords to optimize. Optional `ties` list sets of leaf
-paths that share a weight; the first leaf in group declaration order owns the
-shared state. Grouped training supports homogeneous ranked `F32` or `F64`
-entries accepted by the CPU grouped-gradient checker, with default AdamW
-options. It rejects discrete ID parameters, maps inside a gradient request,
-and entries that already calculate `grad`. `--train INPUT` is a separate
-integer planning option.
-
-`cpu-grouped-v1` selects the existing optimized CPU grouped-gradient schedule
-and AdamW semantics. The entry fixes the storage precision; checked
-intermediates and accumulation use each CPU kernel's existing rules
-(including some widened intermediates for `F32`). Tied contributions follow
-the reference reverse order and round at input precision. Progress numbers
-round-trip in their entry precision. Checkpoints use integer float bit
-patterns. This policy does not promise bitwise agreement across platforms, Rust versions or math libraries.
-
-The executable reads one JSON object with a complete `initial` group and a
-list of `batches` containing only unselected leaves. A tensor is
-`{"shape":[...],"values":[...]}` with flat row-major values. A successful
-run returns pre-update losses and nested gradients in `steps`, and a final
-`checkpoint` containing the weights, moments and absolute committed step.
-To resume, send the returned `checkpoint` alongside `initial` and the
-remaining `batches`; `initial` still supplies the schema and concrete shape
-witnesses. Restore validates the recipe, version, shape, step and payload.
-The binary emits no partial result on a failed batch, backward pass or update.
-The caller stores checkpoints and chooses publication boundaries; requests
-and results are buffered in memory.
-
-The binary needs only the loader and system libraries listed in its inventory.
-Neither the `.tes` file nor group declaration is needed at runtime. The
-inventory records `numerical_policy` and `checkpoint_transport: "json_stdio"`.
-This launcher has no corpus reader, sampler, validation or generation driver.
 
 ### Give a program to others
 
@@ -1739,8 +1693,7 @@ bundles selected during code generation for the entry, including checked
 fallback paths. For example,
 frequency queries select `vector_ordering`, scalar map and set operations
 select `scalar_collections`, `std.json` selects `scalar_json_primitives`,
-ranked helpers called from scalar code select `array_bridge`, and gradient calculations select
-`array_reverse_mode`. The linker can discard unused routines inside any bundle.
+ranked helpers called from scalar code select `array_bridge`. The linker can discard unused routines inside any bundle.
 The standalone CPU build runs without the Tessera frontend, interpreter
 or a daemon. The [ordered CPU examples](#deploy-the-ordered-cpu-examples)
 select directory and process providers; pure applications need none.
@@ -1784,7 +1737,7 @@ unavailable and checks the corpus edition as part of the workload.
 | --- | --- |
 | Numerical | Successful output, bounds and arithmetic failures; missing loader or libc prevents startup |
 | Replicated register and contracts | Convergence, stale and repeated deliveries, conflicts, failed contracts and effect order |
-| Training and heterogeneous input | Grouped gradients, AdamW and checkpoint/resume parity, and checked shape and state failures |
+| Heterogeneous input | Checked shape failures, before any output |
 | Table, segmented and file ingestion | Joins, empty and ragged inputs, checked arithmetic, and framed input and migration errors; bounded streaming under a 32 MiB address-space cap |
 | Ordered directory applications | Whole-file and streaming word counts, exact grants, atomic replacement and staging cleanup |
 | HTTP workers | Wire parity, missing binding and denied grant, malformed request and deadline cancellation; mixed HTTP, SHA-256 and seeded random status with socket cleanup |
@@ -1826,7 +1779,6 @@ limit, checks its SHA-256 before decoding, and returns the training alphabet,
 split lengths, prompt IDs and four deterministic `windows/1` rows. A denied
 read returns `Read(Denied)` and a readable file within the limit with the
 wrong digest returns `WrongEdition`; add `--json` for structured diagnostics.
-Training, checkpoint persistence, validation and generation remain separate.
 
 With `bwrap`, unprivileged namespaces and the pinned file available locally,
 the isolated test checks repeated and out-of-order steps and failure cases
@@ -1885,7 +1837,7 @@ Application files, output, and clocks remain virtual. The standalone
 launcher uses the host only for explicit transcript input/output and for
 reporting the result. The dependency inventory lists `--replay FILE` under
 `transcripts.read`, and `--record FILE` under `transcripts.create` for the
-simulation profile. Networking, training builds, process restart
+simulation profile. Networking, `--train`, process restart
 and durable storage are unsupported by these profiles. The default
 `production` profile links the live launcher without seed, replay or fault
 controls. Standalone simulation runs the selected compiled entry; use
@@ -5752,7 +5704,7 @@ output pipe can therefore lead to repeated output on restart. Use `--json`
 for structured application failures; storage and launch errors use text.
 
 The profile accepts the named relative timers described above. It
-excludes simulation controls and training. Only one process
+excludes simulation controls and `--train`. Only one process
 can hold the journal at a time. The executable checks both the compiled
 program identity and the schema identity when opening existing storage.
 

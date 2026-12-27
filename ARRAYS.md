@@ -124,8 +124,8 @@ from `build`. `inspect` shows the stacked value; `type` and `plan` show
 the callback graph. CPU path recording measures the map once at its
 result slot, including its callbacks, and records an empty path when no
 callback runs. Mapping currently requires a single numeric element
-kind and precision throughout the program; explicit and grouped gradients
-and payload-budgeted execution are not supported for these operations.
+kind and precision throughout the program; payload-budgeted
+execution is not supported for these operations.
 
 ## Operations
 
@@ -172,8 +172,7 @@ the dimensions when the printed values alone are ambiguous.
 `sliceAxis` takes a zero-based axis and a half-open range of literal
 indices. The start may equal the end, and both must be within the extent
 or at its endpoint. An empty slice keeps its rank. Both `sliceAxis` and
-`compact` support CPU execution, inspection, standalone Rust builds and
-reverse differentiation of floating-point arrays.
+`compact` work in `run`, in `inspect` and in builds.
 
 An entry signature or reshape can write a product of dimensions with `*`:
 
@@ -196,7 +195,7 @@ zero axis use `reshape [batch,context,2]` with both factors bound. Product
 extents still obey the array element limit, even for empty arrays. Typed
 helper signatures and helper-local reshape syntax currently use plain
 axes; an extent passed into a helper can already be the result of a product.
-The grouped CPU interface binds plain axes from leaf shapes, then checks
+A native build binds plain axes from the shapes of its inputs, then checks
 product extents or infers a single missing factor from an exact quotient.
 Other product equations can use that binding; an unresolved product is
 rejected as ambiguous. Reshape uses the logical element count when its
@@ -204,28 +203,14 @@ input is a slice, with or without `compact`.
 
 ## F64 arrays and contractions
 
-[`batched-symbolic.tes`](examples/batched-symbolic.tes) is the shape-polymorphic
-version of the two-block F32 training graph. It accepts flat token, label,
-and position vectors of length `batch*context`, followed by the 39 parameter
-tensors. Supply each vector in sequence-major order, with position IDs
-starting at zero for each sequence. The position embedding table has
-`context` rows. Each head reshapes its projections to `[batch,context,32]`
-before transposing the keys and masking the future; it then packs its
-result back into the same flat token order. The returned gradients are for
-the sum of all token losses.
-
-```sh
-cargo run -q -- plan examples/batched-symbolic.tes
-cargo run -q -- build examples/batched-symbolic.tes -o target/batched-symbolic
-target/batched-symbolic --dims batch=2,context=3,v=5,d=3,f=7 < input.txt
-```
-
-Use the signature's parameter order for `input.txt`. Reuse the same
-executable for another batch or context length with a matching input and
-position table. With `context`, `v`, `d`, and `f` bound, the executable
-can also infer `batch` from the input length. The CPU comparison lives
-in `cargo test --test batched_symbolic`; it runs the same source at several
-shapes and compares against independent rank-two sequence runs.
+[`batched-symbolic.tes`](tests/fixtures/attention/batched-symbolic.tes) is a two-block
+decoder in F32 whose batch and context can have any length. Its input has
+`batch*context` rows, one sequence after the other, and is followed by the weights.
+Each head reshapes its projections to `[batch,context,32]` before it transposes the
+keys and masks the future, and then packs its result back into rows. With `context`,
+`v`, `d` and `f` bound, a built program finds `batch` from the length of the input.
+`cargo test --test batched_symbolic` compares the batches with the same sequences one
+at a time.
 
 The [scores example](examples/scores.tes) takes a batch of queries and keys.
 Each query has `d` features. The result contains one dot product for each
@@ -332,101 +317,7 @@ result or failure. It assumes independent rows and leaves floating-point
 operations, indexing, diagnostics and generated Rust outside the proof.
 Run `mise x lean@4.36.0 -- cargo test --test attention -- --include-ignored`.
 
-## Reverse-mode differentiation
-
-`grad(loss,w)` returns the gradient of a scalar `F64` or `F32` objective
-with respect to an entry input of the same precision. Its shape is the
-shape of `w`. See the [character model](examples/char-lm.tes)
-for F32 embedding, causal attention and cross-entropy examples. In the
-[least-squares example](examples/gradient.tes), `x` contains one row per
-observation and `w` contains one weight per feature:
-
-```tessera
-fit(x,w,y) : Matrix F64 n d × Vec F64 d × Vec F64 n → ⟨loss: F64 ∥ gradient: Vec F64 d ∥ next: Vec F64 d⟩ ←
-  error ← einsum[ij,j→i](x,w) - y
-  loss ← sum (error²)
-  dw ← grad(loss,w)
-  ⟨ loss: loss
-    gradient: dw
-    next: w - 0.05 × dw ⟩
-```
-
-```sh
-echo '1 0 0 1 0 0 1 2' | cargo run -q -- inspect examples/gradient.tes --dims n=2,d=2
-# Last line: ⟨loss: 5, gradient: [-2, -4], next: [0.1, 0.2]⟩
-```
-
-`inspect` interleaves forward values with derivatives. For example,
-`d%6/d%4` gives the derivative of the scalar in slot 6 with respect to
-the array in slot 4. Intermediate gradients print in flat row-major order
-alongside their shapes. `plan` shows which targets share one reverse pass.
-Name a loss once to share it across calls. Repeating the source expression
-can create distinct graph slots.
-
-The [reverse pass](src/composite/arrays/reverse.rs) starts with seed 1,
-visits dependent operations in reverse graph order, sums contributions from
-shared inputs and releases intermediate gradients after their last use.
-The forward slots remain available during differentiation. Broadcast axes
-accumulate into the original shape, repeated `einsum` labels scatter onto
-diagonals and attention recomputes one probability row at a time. An input
-independent of the objective has a zero gradient.
-
-These are first-order derivatives of the mathematical operations evaluated
-with `f64` arithmetic. Rounding and implementation details such as the
-softmax shift are outside the differentiated function. Non-finite gradients
-fail. On a differentiated path `abs`, `sign` and `sqrt` reject zero even
-when the incoming gradient is zero. Higher derivatives, gradients with
-respect to intermediate expressions and vector objectives are unsupported.
-
-### Training a self-attention layer
-
-The [stacked decoder with helpers](examples/stacked-functions.tes) keeps
-the same 41 inputs and 39 gradients as the [inline fixture](examples/stacked.tes).
-It defines the causal head and feed-forward update once, then calls the
-same four-head block with two distinct sets of weights. Compare them with
-`tessera plan examples/stacked-functions.tes`: both expand to 203 operation
-slots (plus slot `%0`, the first input). The composed plan adds call-site
-information. When a head receives the same ordered argument slots twice,
-the CPU can reuse its forward values; reverse contributions still follow
-both uses and a tied weight receives their sum.
-
-[attention-step.tes](examples/attention-step.tes) takes the seven layer
-inputs plus a target tensor. It returns the pre-update sum of squared
-errors and six parameter arrays after a simultaneous gradient descent
-update with learning rate 0.001. There is no implicit mutation.
-
-```sh
-cargo run -q -- plan examples/attention-step.tes
-cargo run -q -- build examples/attention-step.tes -o target/attention-step
-cargo run -q --example train_attention
-```
-
-The [Rust loop](examples/train_attention.rs) uses `Program::real_outputs`
-to read field names, shapes and flat values in declaration order. It
-reuses the same batch of three tokens, two heads and 72 trainable parameters:
-
-| Updates | Squared-error loss |
-|---:|---:|
-| 0 | 9.935842336 |
-| 1 | 9.786581004 |
-| 10 | 8.551152111 |
-| 100 | 2.570658311 |
-
-This checks training on a fixed example. It gives no estimate of generalization.
-The CLI `build --train` flag still refers to the separate integer compiler
-specialization experiment.
-
-[Gradient tests](tests/gradients.rs) compare centered finite differences
-for all 72 parameters and for individual tensor operations. [Lean](verification/Gradients.lean)
-checks exact pairing identities for multiplication, shared inputs,
-broadcasting and composition. The floating-point derivatives, attention
-implementation and generated code remain outside those proofs.
-
-```sh
-mise x lean@4.36.0 -- cargo test --test gradients -- --include-ignored
-```
-
-### More examples
+## More examples
 
 - [Gram matrix](examples/gram.tes): `(x → transpose) @ x` computes all
   column dot products. The [batched form](examples/batches.tes) computes
@@ -522,44 +413,3 @@ host read to retain its owner until that use finishes. Use `compact`
 to retain only a small slice's data, then drop the remaining views into
 the original allocation. This API does not import raw foreign pointers
 or provide a device buffer or C handle.
-
-## Grouped AdamW from Rust
-
-Bind a source entry with `Program::group_inputs` and an `InputGroup`
-schema that maps each named entry input to one record leaf. For distinct
-entry arguments that represent one logical weight, use
-`Program::group_inputs_with_ties` and pass a `ParameterTie` containing
-their record paths. Every member must have the same shape and bitwise
-logical values, including the sign of zero. Separate parameters can
-start with identical values or share an immutable `ArrayView` owner
-without becoming tied.
-
-```rust
-use tessera::composite::AdamWOptions;
-
-let request = group.gradients("result", &[&["weights"]])?;
-let mut optimizer = request.adamw_f32(initial, AdamWOptions::<f32>::default())?;
-let loss_before_update = optimizer.step(batch)?;
-let checkpoint = optimizer.checkpoint();
-optimizer.restore(&checkpoint)?;
-```
-
-The initial record contains all inputs. Each `step` takes only the
-unselected leaves, retaining their nesting and omitting empty branches;
-pass `ArrayRecord::Record(vec![])` when there are no batch leaves. A tie
-contributes one gradient, weight and pair of moments at the earliest
-schema path, even if the request names a later member. The order is
-available in `request.optimizer_slots()`. Use `adamw_real` for `F64`
-(`f64`) programs or `adamw_f32_views` / `adamw_real_views` to initialize
-from checked owning views supplied in entry argument order. The gradient
-request also accepts views in that order via `run_f32_views` or
-`run_real_views`. `apply_gradients` takes a gradient record in the same
-pruned layout returned by the request.
-
-`step` and `apply_gradients` commit weights, moments and step together.
-A checked failure leaves their previous values intact. A weight view
-cloned before the update retains its immutable payload. Use Serde to save
-the versioned checkpoint; restore requires the same checked program,
-group layout, ties, gradient selection, precision, hyperparameters and
-selected weight shapes. The checkpoint does not contain the batch or
-other caller state.

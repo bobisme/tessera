@@ -79,15 +79,15 @@ f(x) ← pack(x → flatten)";
 }
 
 #[test]
-fn preserves_strict_argument_evaluation_and_repeated_reverse_contributions() {
+fn preserves_strict_argument_evaluation_and_a_repeated_argument() {
     let source = "f : Matrix F32 2 2 → Matrix F32 2 2
 project : Matrix F32 k n × Matrix F32 m k → Matrix F32 m n
 project(w,x) ← x @ w
-f(x) ← grad(sum project(x,x), x)";
+f(x) ← project(x,x)";
     let plan = parse_typed(source).unwrap();
     assert_eq!(
         plan.run_f32(&[1., 2., 3., 4.], "").unwrap(),
-        "⟨result: [[7, 11], [9, 13]]⟩"
+        "⟨result: [[7, 10], [15, 22]]⟩"
     );
 
     let source = "f : Vec F64 2 × Vec F64 2 → Vec F64 2
@@ -196,7 +196,7 @@ fn command(process: &mut Command, input: &str) -> std::process::Output {
 }
 
 #[test]
-fn nested_sharing_matches_inline_cpu_gradient_and_finite_differences() {
+fn nested_sharing_matches_inline_calculations() {
     let source = include_str!("fixtures/array-helpers/shared-loss.tes");
     let helper = parse_typed(source).unwrap();
     let inline = parse_typed(include_str!("fixtures/array-helpers/inline-loss.tes")).unwrap();
@@ -207,21 +207,11 @@ fn nested_sharing_matches_inline_cpu_gradient_and_finite_differences() {
     let input = [1., 2., 3., 4.];
     let expected = inline.real_outputs(&input, "").unwrap();
     assert_eq!(helper.real_outputs(&input, "").unwrap(), expected);
-    assert_eq!(expected[1].values, [6., 14., 10., 18.]);
+    assert_eq!(expected[0].values, [78.]);
     assert_eq!(
         helper.inspect_real(&input, "").unwrap(),
         inline.inspect_real(&input, "").unwrap()
     );
-    for (i, &gradient) in expected[1].values.iter().enumerate() {
-        let delta = 1e-5;
-        let mut plus = input;
-        let mut minus = input;
-        plus[i] += delta;
-        minus[i] -= delta;
-        let high = helper.real_outputs(&plus, "").unwrap()[0].values[0];
-        let low = helper.real_outputs(&minus, "").unwrap()[0].values[0];
-        assert!(((high - low) / (2. * delta) - gradient).abs() < 1e-8);
-    }
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -310,7 +300,7 @@ pub main(x,y) : Vec F64 1 × Vec F64 1 → ⟨a: Vec F64 1 ∥ b: Vec F64 1 ∥ 
 }
 
 #[test]
-fn sharing_keeps_strict_unused_failures_and_reverse_failure_order() {
+fn sharing_keeps_strict_unused_failures() {
     let source = "f : Vec I64 2 → Vec I64 2
 check : Vec I64 n → Vec I64 n
 check(x) ←
@@ -329,30 +319,10 @@ f(x) ←
         assert_eq!(failure.declaration.unwrap().line, 4);
         assert_eq!(failure.call.unwrap().line, 7);
     }
-
-    let source = "f : Vec F64 1 → Vec F64 1
-root : Vec F64 n → Vec F64 n
-root(x) ← x → sqrt
-f(x) ← grad(sum (root(x) + root(x)),x)";
-    let helper = parse_typed(source).unwrap();
-    let inline =
-        parse_typed("f : Vec F64 1 → Vec F64 1\nf(x) ← grad(sum ((x → sqrt) + (x → sqrt)),x)")
-            .unwrap();
-    assert!(helper.explain().contains("CPU forward shares call 1"));
-    for failure in [
-        helper.run_real(&[0.], "").unwrap_err(),
-        helper.inspect_real(&[0.], "").unwrap_err(),
-        inline.run_real(&[0.], "").unwrap_err(),
-    ] {
-        assert!(
-            failure.contains("(%2): sqrt derivative undefined at zero"),
-            "{failure}"
-        );
-    }
 }
 
 #[test]
-fn guarded_and_reverse_call_bodies_are_not_reused() {
+fn guarded_call_bodies_are_not_reused() {
     let helper = parse_typed(
         "f : Matrix F64 m 2 → Vec F64 6
 fixed : Vec F64 6 → Vec F64 6
@@ -368,31 +338,6 @@ f(x) ←
     assert!(!plan.contains("CPU forward shares"), "{plan}");
     let failure = helper.run_real(&[1., 2.], "").unwrap_err();
     assert!(failure.contains("6 conflicts with 2"), "{failure}");
-
-    let helper = parse_typed(
-        "f : Vec F64 n → Vec F64 n
-derivative : Vec F64 n → Vec F64 n
-derivative(x) ← grad(sum (x²),x)
-f(x) ← derivative(x) + derivative(x)",
-    )
-    .unwrap();
-    assert!(!helper.explain().contains("CPU forward shares"));
-    assert_eq!(helper.run_real(&[1., 2.], "").unwrap(), "⟨result: [4, 8]⟩");
-}
-
-#[test]
-fn shared_forward_values_keep_reverse_rounding() {
-    let helper = parse_typed(
-        "f : Vec F64 1 → Vec F64 1
-scale : Vec F64 n → Vec F64 n
-scale(x) ← x × 0.1
-f(x) ← grad(sum (scale(x) × 5 + scale(x)),x)",
-    )
-    .unwrap();
-    assert!(helper.explain().contains("CPU forward shares call 1"));
-    // Merging the reverse slots would multiply 0.1 by the combined adjoint
-    // of 6, rounding differently from the two original contributions.
-    assert_eq!(helper.real_outputs(&[1.], "").unwrap()[0].values, [0.6]);
 }
 
 #[test]

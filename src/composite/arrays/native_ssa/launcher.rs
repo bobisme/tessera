@@ -191,7 +191,7 @@ impl NativeArray<'_> {
                         append_count(&mut bytes, site.0)?;
                         let sample = usize::MAX.to_string();
                         let marker = match lanes {
-                            0 | &Layout::TOKEN => "",
+                            0 => "",
                             1 => &sample,
                             _ => array_wire::DETAIL,
                         };
@@ -227,17 +227,11 @@ impl NativeArray<'_> {
                     bytes.extend([0, 0]);
                     continue;
                 }
-                if let StepAction::Result { stage, result } = next {
-                    operation(&mut bytes, Action::Result, *stage, &[*result])?;
-                    bytes.extend([0, 0]);
-                    continue;
-                }
                 let (action, input) = match next {
                     StepAction::Input(input) => (Action::Input, *input),
                     StepAction::Flatten(slot) => (Action::Flatten, *slot),
                     StepAction::Run(_)
                     | StepAction::Layout(_)
-                    | StepAction::Result { .. }
                     | StepAction::Each(_)
                     | StepAction::Stack { .. }
                     | StepAction::Reshape { .. }
@@ -249,17 +243,12 @@ impl NativeArray<'_> {
                 continue;
             };
             let action = kernel(&mut bytes, stage, self.element)?;
-            // An embedding stage has no arithmetic; its one site is the
-            // bad-ID failure, which the launcher classifies by action.
-            let sites = match stage.sites.token {
-                Some(token) => [Some(token), None, None],
-                // A fused stage has no accumulation, so two sites at most.
-                None => [
-                    stage.sites.arithmetic,
-                    stage.sites.accumulation,
-                    stage.fused,
-                ],
-            };
+            // A fused stage has no accumulation, so two sites at most.
+            let sites = [
+                stage.sites.arithmetic,
+                stage.sites.accumulation,
+                stage.fused,
+            ];
             bytes.push(sites.iter().flatten().count() as u8);
             for (i, site) in sites
                 .into_iter()
@@ -270,13 +259,9 @@ impl NativeArray<'_> {
                 // at the end of their message; vector sum has no lane text.
                 let sample = usize::MAX;
                 append_count(&mut bytes, site.0)?;
-                let failure = if stage.sites.token.is_some() {
-                    self.token_failure(index)
-                } else {
-                    self.arithmetic_failure(index, stage.kernel, sample, i == 1)
-                };
+                let failure = self.arithmetic_failure(index, stage.kernel, sample, i == 1);
                 let lane = sample.to_string();
-                let marker = if matches!(stage.kernel, Kernel::Embedding | Kernel::Matmul)
+                let marker = if matches!(stage.kernel, Kernel::Matmul)
                     || matches!(self.source, Source::Vector(..))
                         && matches!(stage.kernel, Kernel::Sum)
                 {
@@ -288,11 +273,7 @@ impl NativeArray<'_> {
             }
             if matches!(
                 action,
-                Action::Pointwise
-                    | Action::Matmul
-                    | Action::SwapAxes
-                    | Action::SumAxis
-                    | Action::Embedding
+                Action::Pointwise | Action::Matmul | Action::SwapAxes | Action::SumAxis
             ) {
                 bytes.push(1);
                 let failure = match self.source {
@@ -452,7 +433,6 @@ fn kernel(
         Kernel::Sum => Action::Sum,
         Kernel::SumAxis { .. } => Action::SumAxis,
         Kernel::Matmul => Action::Matmul,
-        Kernel::Embedding => Action::Embedding,
         Kernel::SwapAxes { .. } => Action::SwapAxes,
         Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
         // `Exp` names the shared elementwise unary layout.

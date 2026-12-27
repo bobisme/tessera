@@ -1,9 +1,9 @@
 diff --git a/src/lib.rs b/src/lib.rs
-index 1b91e46..fb60f6b 100644
+index bec2b3e90..202be5d08 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -924,3 +924,17 @@ mod tests {
-         );
+@@ -1056,3 +1056,17 @@ mod tests {
+         assert_eq!(large[p].to_string(), "18446744073709551614");
      }
  }
 +
@@ -21,10 +21,10 @@ index 1b91e46..fb60f6b 100644
 +    out.collect_seq(texts.iter().map(|text| text.to_string_lossy()))
 +}
 diff --git a/src/modules/provider.rs b/src/modules/provider.rs
-index d1df9c6..cc14f3b 100644
+index c863cd59b..ff67d8af0 100644
 --- a/src/modules/provider.rs
 +++ b/src/modules/provider.rs
-@@ -489,9 +489,9 @@ impl From<ExecutionFailure> for ProviderError {
+@@ -535,9 +535,9 @@ impl From<ExecutionFailure> for ProviderError {
  #[derive(Clone, Debug, Default, Deserialize, Serialize)]
  #[serde(default, deny_unknown_fields)]
  pub struct EffectGrants {
@@ -37,9 +37,10 @@ index d1df9c6..cc14f3b 100644
      stdin: bool,
      stdout: bool,
 diff --git a/src/native_link.rs b/src/native_link.rs
+index 6269244e5..f92574bbd 100644
 --- a/src/native_link.rs
 +++ b/src/native_link.rs
-@@ -348,7 +348,7 @@ pub struct FinishRequest<'a> {
+@@ -352,7 +352,7 @@ pub struct FinishRequest<'a> {
  /// Connect one program to a verified launcher image. On success the new
  /// executable is atomically installed without clobbering.
  pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
@@ -48,7 +49,7 @@ diff --git a/src/native_link.rs b/src/native_link.rs
      let emitter = symbols(request.emitter_object)?;
      if !emitter.kernel_entry || emitter.main.is_some() {
          return Err(KERNEL_RULE.into());
-@@ -363,7 +363,6 @@ pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
+@@ -367,7 +367,6 @@ pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
      let parent = staging_parent(request.destination);
      let staged = tempfile::Builder::new()
          .prefix(".tessera-link-")
@@ -57,7 +58,7 @@ diff --git a/src/native_link.rs b/src/native_link.rs
      let mut staged =
          staged.map_err(|e| format!("cannot stage executable in {}: {e}", parent.display()))?;
 diff --git a/src/native_runtime_package.rs b/src/native_runtime_package.rs
-index adf7e05..8d21148 100644
+index 442be98d2..18ee26d32 100644
 --- a/src/native_runtime_package.rs
 +++ b/src/native_runtime_package.rs
 @@ -109,18 +109,10 @@ fn single_filename(name: &str) -> bool {
@@ -80,7 +81,7 @@ index adf7e05..8d21148 100644
  }
  
 diff --git a/src/native_ssa/llvm/toolchain.rs b/src/native_ssa/llvm/toolchain.rs
-index 6971b2d..deaa1d0 100644
+index 6971b2d4c..deaa1d09a 100644
 --- a/src/native_ssa/llvm/toolchain.rs
 +++ b/src/native_ssa/llvm/toolchain.rs
 @@ -3,7 +3,6 @@ use std::{
@@ -104,7 +105,7 @@ index 6971b2d..deaa1d0 100644
                      write!(f, ": {stderr}")?;
                  }
 diff --git a/src/simulation.rs b/src/simulation.rs
-index 3ba9992..d090b8f 100644
+index cb8141e39..613d618fd 100644
 --- a/src/simulation.rs
 +++ b/src/simulation.rs
 @@ -199,7 +199,7 @@ impl TaskId {
@@ -134,7 +135,7 @@ index 3ba9992..d090b8f 100644
      pub occurrence: NonZeroUsize,
      pub writes: Vec<WriteStep>,
 diff --git a/src/testing/coverage/diff.rs b/src/testing/coverage/diff.rs
-index 8a31cdc..91f40ce 100644
+index 8a31cdc4a..91f40ce23 100644
 --- a/src/testing/coverage/diff.rs
 +++ b/src/testing/coverage/diff.rs
 @@ -6,7 +6,7 @@ use std::{

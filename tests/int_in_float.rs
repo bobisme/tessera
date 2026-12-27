@@ -61,11 +61,6 @@ fn constants_are_exact() {
             vector("F32", "x * (4 * length(x) + 4)"),
             "[18, 24]",
         ),
-        (
-            "gradient",
-            "main(x) : Vec F64 n → Vec F64 n ←\n  loss ← sum(x * (9007199254740993 - 9007199254740992))\n  grad(loss, x)\n".into(),
-            "[1, 1]",
-        ),
     ];
     let packaged = Packaged::new();
     each(&cases, |(name, source, expected)| {

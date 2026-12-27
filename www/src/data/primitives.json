@@ -2168,53 +2168,6 @@
   ]
  },
  {
-  "name": "embedding",
-  "glyphs": [],
-  "signature": "(Matrix F32, Vec F32) → Matrix F32",
-  "laws": [
-   "Gather weight rows by integer-valued IDs."
-  ],
-  "failures": [
-   "bounds"
-  ],
-  "effects": [],
-  "targets": [
-   "cpu"
-  ]
- },
- {
-  "name": "crossEntropy",
-  "glyphs": [],
-  "signature": "(Matrix F32, Vec F32) → Vec F32",
-  "laws": [
-   "Negative log probability of the labeled class."
-  ],
-  "failures": [
-   "bounds",
-   "arithmetic"
-  ],
-  "effects": [],
-  "targets": [
-   "cpu"
-  ]
- },
- {
-  "name": "grad",
-  "glyphs": [],
-  "signature": "(Float, Array Float) → Array Float",
-  "laws": [
-   "First derivative of scalar loss with respect to an input."
-  ],
-  "failures": [
-   "arithmetic",
-   "resource_limit"
-  ],
-  "effects": [],
-  "targets": [
-   "cpu"
-  ]
- },
- {
   "name": "pair",
   "glyphs": [],
   "signature": "(A, B) → Pair A B",

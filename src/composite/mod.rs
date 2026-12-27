@@ -11,10 +11,6 @@ pub(crate) mod beyond;
 mod circuit;
 pub use circuit::CircuitLibrary;
 
-pub use arrays::{
-    AdamWCheckpoint, AdamWOptions, ArrayRecord, GradientSlot, GroupGradient, GroupedAdamW,
-    GroupedGradient, GroupedProgram, InputGroup, ParameterTie, TensorLeaf,
-};
 #[cfg(test)]
 #[path = "../../performance/discovery/trial.rs"]
 mod discovery;

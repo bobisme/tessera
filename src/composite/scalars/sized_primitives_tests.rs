@@ -97,9 +97,6 @@ const TABLE: &[(&str, With)] = &[
     ("layerNorm", NoInt),
     ("causalSoftmax", NoInt),
     ("attention", NoInt),
-    ("embedding", NoInt),
-    ("crossEntropy", NoInt),
-    ("grad", NoInt),
     // Maps and sets.
     ("mapFromEntries", Takes("main(a: Int) → Map Int Int ← mapFromEntries([(a, 1), (2, a)])")),
     ("mapInsert", Takes("main(m: Map Int Int) → Map Int Int ← mapInsert(1, 2, m)")),

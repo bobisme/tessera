@@ -286,15 +286,13 @@ fn arithmetic_on_floats_matches_run() {
     );
 }
 
-/// Kernels with several buffers: normalization, attention and reverse passes.
+/// Kernels with several buffers: normalization and attention.
 #[test]
 fn kernels_with_more_buffers_match_run() {
     floats(
         &[
             ("normalized", "Matrix E n k", "a → layerNorm 1"),
             ("softmax", "Matrix E n k", "a → softmax 1"),
-            ("gradient", "Matrix E n k", "grad(sum((a @ b)²), a)"),
-            ("other", "Matrix E k m", "grad(sum((a @ b)²), b)"),
         ],
         FLOATS,
     );
@@ -303,35 +301,6 @@ fn kernels_with_more_buffers_match_run() {
             "empty",
             "f(a) : Matrix F64 n k → Matrix F64 n k ← a → layerNorm 1\nmain(a, s) : Matrix F64 _ _ × String → (Matrix F64 _ _, String) ← (f(a), s)\n",
             &["[[[1,2]],\"s\"]", "[[[],[]],\"s\"]"],
-        ),
-        (
-            // One reverse pass gives both gradients.
-            "both",
-            "f(a, b) : Matrix F64 n k × Matrix F64 k m → (F64, Matrix F64 n k, Matrix F64 k m) ←\n  loss ← sum((a @ b)²)\n  (loss, grad(loss, a), grad(loss, b))\nmain(a, b, s) : Matrix F64 _ _ × Matrix F64 _ _ × String → (F64, Matrix F64 _ _, Matrix F64 _ _, String) ←\n  (l, x, y) ← f(a, b)\n  (l, x, y, s)\n",
-            &[
-                "[[[1,2],[3,4]],[[0.5],[-1]],\"s\"]",
-                "[[[1e200,1]],[[1e200],[1]],\"s\"]",
-                "[[[1e100,1]],[[1e100],[1]],\"s\"]",
-            ],
-        ),
-        (
-            "trained",
-            "f(scores, labels) : Matrix F32 n k × Vec F32 n → (Vec F32 n, Matrix F32 n k) ←\n  losses ← crossEntropy(scores, labels)\n  (losses, grad(sum(losses), scores))\nmain(a, b, s) : Matrix F32 _ _ × Vec F32 _ × String → (Vec F32 _, Matrix F32 _ _, String) ←\n  (x, y) ← f(a, b)\n  (x, y, s)\n",
-            &[
-                "[[[1,2,3],[0.5,0,-1]],[2,0],\"s\"]",
-                "[[[1,2,3]],[3],\"s\"]",
-                "[[[1,2,3]],[0.5],\"s\"]",
-                "[[[1,2,3]],[1,2],\"s\"]",
-            ],
-        ),
-        (
-            "tokens",
-            "f(table, ids) : Matrix F32 v k × Vec F32 t → Matrix F32 t k ← embedding(table, ids)\nmain(a, b, s) : Matrix F32 _ _ × Vec F32 _ × String → (Matrix F32 _ _, String) ← (f(a, b), s)\n",
-            &[
-                "[[[1,2],[3,4]],[1,0,1],\"s\"]",
-                "[[[1,2],[3,4]],[2],\"s\"]",
-                "[[[1,2],[3,4]],[],\"s\"]",
-            ],
         ),
         (
             "masked",

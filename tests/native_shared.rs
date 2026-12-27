@@ -152,13 +152,13 @@ fn shared_layout_kernels_name_their_step() {
             &[2, 3, 4],
         ),
         (
-            "tokens",
-            "f(x,s,t) : Matrix F32 m k × Vec F32 m × Vec F32 m → Vec F32 m ←\n  a ← crossEntropy(x,s)\n  b ← crossEntropy(x,t)\n  a + b\n",
+            "normalized",
+            "f(x,s) : Matrix F32 m k × Matrix F32 m k → Matrix F32 m k ←\n  a ← x → layerNorm 1\n  b ← s → layerNorm 1\n  a + b\n",
             &[
                 ("m=2,k=2", "1 2 3 4 0 1 1 0"),
-                ("m=2,k=2", "1 2 3 4 0 2 1 0"),
-                ("m=2,k=2", "1 2 3 4 0 1 1 7"),
-                ("m=2,k=2", "1 2 3 4 0 0.5 9 9"),
+                ("m=2,k=2", "1 1e30 3 4 0 1 1 0"),
+                ("m=2,k=2", "1 2 3 4 0 1 1 1e30"),
+                ("m=2,k=2", "1 1e30 3 4 0 1 1 1e30"),
             ],
             &[2, 3],
         ),

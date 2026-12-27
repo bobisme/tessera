@@ -265,19 +265,19 @@ The Rust runtime initializes its internal hash table seed before confinement;
 source and arguments arrive afterward, and the worker cannot request entropy
 after the filter is installed.
 
-## Memory and differentiation
+## Memory
 
 Immutable values have value semantics. Scalars copy; arrays and large
 records may share backing storage. Represent a view by owner, element
 type, offset, extents and strides. Validate reachable addresses with
 checked arithmetic, including empty axes. Retain owners while slices,
-closures, gradient tapes, pending kernels or inspection snapshots refer
+closures, pending kernels or inspection snapshots refer
 to them. `compact` explicitly copies a small retained view out of a large
 backing allocation. Do not promise zero-copy reshape of a transpose.
 
 The CPU array runtime implements checked immutable host views, `sliceAxis`
 and `compact`. Interpreter slots retain their backing storage through
-inspection and the reverse pass. The Rust result-view API can also retain
+inspection. The Rust result-view API can also retain
 an owner after evaluation returns; see [owning CPU views](../../ARRAYS.md#owning-cpu-views-from-rust).
 
 Prefer static lifetime planning in dense graphs and reference counting
@@ -310,8 +310,8 @@ Plain `Budget::new` keeps the allocation-by-allocation reference behavior.
 later reads (including returned fields), shared or pending owners and
 incompatible layouts. Both the payload and its accounting lease must be
 exclusive. A checked error discards the private buffer, including any
-already updated elements. This permission never extends to caller slices
-or live optimizer state. Compare `host.peak` with a fresh budget per run.
+already updated elements. This permission never extends to caller slices.
+Compare `host.peak` with a fresh budget per run.
 
 For example, for 1,024 F32 values, `a ← x → abs` followed by
 `b ← a → sign` peaks at 4,096 payload bytes when returning `b`, or
@@ -326,51 +326,6 @@ owner exists. A `scan` retains each prefix, so its outputs cannot be
 overwritten. Reference, inspection and recording runs disable this
 optimization. The host array budget above counts dense array payloads
 only; sequence reuse is tested separately by counting actual overwrites.
-
-The CPU host interface `Program::group_inputs` binds an `InputGroup`
-record to a checked array entry. Declare each input exactly once by its
-entry parameter name. For example, `first.weight → w1` and
-`second.weight → w2` are two paths in one record. Supply values as
-`ArrayRecord`s with shaped, row-major `TensorLeaf`s. Fields project by
-full path; the two `weight` names live in separate scopes, and duplicates
-within a scope are rejected. The record is structural: values carry no
-nominal type or identity. The schema supplies declaration order and
-maps fields to entry argument slots; value construction order does not
-affect binding. Tensor extents must satisfy the array signature, including
-equal occurrences of a symbolic axis. The existing flat APIs still
-consume payloads in entry argument order.
-
-On a grouped forward program, `.gradients("result", &[&["weights"]])`
-selects the `weights` subtree for differentiation of the single scalar
-output. A request may instead select several nonoverlapping paths.
-Executing the request evaluates the forward graph once and runs one
-reverse sweep for all selected floating leaves. The result contains
-the loss and a pruned gradient record with the original paths, shapes
-and precision. The request's `optimizer_slots()` lists those paths
-and their original entry input indices in depth-first declaration
-order. Leave metadata out of the selection; inputs that feed discrete
-token IDs or labels are rejected if selected.
-
-A parameter used twice, including through a local alias, accumulates
-both contributions to one logical leaf. Two distinct parameters with
-equal contents or shared physical storage remain distinct. Mapping one
-input under multiple record paths is rejected. Use
-`Program::group_inputs_with_ties` to declare distinct entry inputs as one
-parameter. Their supplied shapes and logical values must agree exactly.
-The earliest declared member represents the tie; selecting any member
-returns that one canonical gradient, with every contribution accumulated
-in the shared reverse sweep at the original precision.
-
-The CPU `GroupedAdamW` owns one weight and two moments per selected
-canonical leaf. It evaluates the grouped objective with caller-supplied
-batch leaves and stages all replacements before committing weights,
-moments and step together. Previously retained immutable views still read
-the old values. Checkpoints preserve the bits of both floating
-precisions, validate compatibility before restore, and leave batch
-ownership with the caller. The CPU decoder regression compares the
-grouped state against an independent flat AdamW oracle, including resume
-and a numerical failure in the last slot. See
-[grouped AdamW from Rust](../../ARRAYS.md#grouped-adamw-from-rust).
 
 ## Resources and durability
 

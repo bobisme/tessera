@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Arrays, a gradient, text, records, bytes and CSV: small enough to verify
+/// Arrays, attention, text, records, bytes and CSV: small enough to verify
 /// after every pass, and between them they use most of the emitter.
 const REPRESENTATIVE: [&str; 7] = [
     "examples/matmul.tes",
@@ -17,7 +17,7 @@ const REPRESENTATIVE: [&str; 7] = [
     "performance/native-ir/fixtures/filter.tes",
     "tests/fixtures/backends/repeated-helper.tes",
     "tests/fixtures/native-deployment/numerical.tes",
-    "examples/attention-step.tes",
+    "examples/attention-block.tes",
 ];
 
 fn repository(path: &str) -> PathBuf {
@@ -147,7 +147,7 @@ fn a_helper_that_is_killed_fails_the_build() {
         let build = packaged
             .build(
                 "llvm",
-                &repository("examples/attention-step.tes"),
+                &repository("examples/attention-block.tes"),
                 &destination,
                 tools,
             )

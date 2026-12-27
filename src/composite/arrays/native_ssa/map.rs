@@ -130,14 +130,14 @@ impl Lift<'_> {
         let operands = match step.op {
             // A length depends on the shape, which every item shares.
             Literal(_) | IntLiteral(_) | Length => vec![],
-            Binary(_, rhs) | Matmul(rhs) | Embedding(rhs) | CrossEntropy(rhs) => {
+            Binary(_, rhs) | Matmul(rhs) => {
                 vec![step.src, rhs]
             }
             Contract(_, _, rhs) => [step.src].into_iter().chain(rhs).collect(),
             Attention(key, value) => vec![step.src, key, value],
             Unary(_) | Sum | Reduce(_) | Swap(..) | Compact | Slice(..) | Flatten | Reshape(_)
             | Normalize(..) | Causal => vec![step.src],
-            Argument(_) | MapInput { .. } | Map { .. } | Grad(_) | Transpose => return None,
+            Argument(_) | MapInput { .. } | Map { .. } | Transpose => return None,
         };
         let operands: Vec<_> = operands.iter().map(|&slot| self.value(slot)).collect();
         let mut levels: Vec<_> = operands

@@ -45,12 +45,7 @@ fn stages(entry: &NativeArray<'_>) -> Vec<(usize, ssa::FunctionId, Vec<ssa::Site
     let mut all = vec![];
     let run = |index, stage: &Stage| {
         let sites = stage.sites;
-        let listed = [
-            sites.arithmetic,
-            sites.accumulation,
-            sites.token,
-            sites.bounds,
-        ];
+        let listed = [sites.arithmetic, sites.accumulation, sites.bounds];
         (
             index,
             stage.function,
@@ -169,6 +164,7 @@ fn every_step_uses_the_body_that_its_own_lowering_gives() {
     files.sort();
     let mut programs = 0;
     let mut sharing = 0;
+    let mut stacked = false;
     for file in files {
         // Some fixtures are refused, or need a package around them.
         let Some(linked) = crate::modules::Project::load(&file)
@@ -190,11 +186,13 @@ fn every_step_uses_the_body_that_its_own_lowering_gives() {
         println!("{name}: {steps} stages, {used} functions, {distinct} distinct");
         programs += 1;
         sharing += usize::from(used < steps);
-        if name == "examples/stacked.tes" {
+        if name == "tests/fixtures/attention/stacked.tes" {
             assert!(steps > 100 && used < 20, "{name}: {steps} and {used}");
+            stacked = true;
         }
     }
     assert!(programs >= 60 && sharing >= 10, "{programs} and {sharing}");
+    assert!(stacked, "the largest program is not among them");
 }
 
 /// Two uses that differ in one thing, and whether they share a kernel.
@@ -295,7 +293,7 @@ fn a_step_with_the_wrong_kernel_is_refused() {
         change(stage);
     };
     let layout =
-        |entry: &mut NativeArray<'_>, at: usize, change: &dyn Fn(&mut gradient::LayoutStage)| {
+        |entry: &mut NativeArray<'_>, at: usize, change: &dyn Fn(&mut layouts::LayoutStage)| {
             let StepAction::Layout(stage) = &mut entry.steps[at] else {
                 unreachable!()
             };

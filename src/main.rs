@@ -891,8 +891,14 @@ fn build_native(
         .position(|arg| arg == "--require-first-failure")
         .map(|i| args.remove(i))
         .is_some();
-    let grouped_training = build_option(&mut args, "--grouped-training")?;
-    let numerical_policy = build_option(&mut args, "--numerical-policy")?;
+    let learns = |arg: &String| arg == "--grouped-training" || arg == "--numerical-policy";
+    if args.iter().any(learns) {
+        let message =
+            "this version has no training; the last one that had it has the tag archive/training";
+        return Err(ExecutionFailure::unsupported_target(
+            "build", "cpu", message,
+        ));
+    }
     let build_profile = build_option(&mut args, "--profile")?;
     let workflow = build_option(&mut args, "--workflow")?;
     let schema_version = build_option(&mut args, "--schema-version")?;
@@ -912,7 +918,7 @@ fn build_native(
     };
     let [_, source, flag, dest] = args else {
         return Err(
-            "usage: tessera build PROGRAM.tes -o OUTPUT [--release | --backend rust|cranelift|llvm] [--runtime-dir DIR --runtime-requirement FILE] [--linker auto|mold|system|builtin] [--symbols] [--native-fusion|--native-snapshots|--native-effects|--native-tasks] [--dump-ssa FILE] [--build-timings] [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
+            "usage: tessera build PROGRAM.tes -o OUTPUT [--release | --backend rust|cranelift|llvm] [--runtime-dir DIR --runtime-requirement FILE] [--linker auto|mold|system|builtin] [--symbols] [--native-fusion|--native-snapshots|--native-effects|--native-tasks] [--dump-ssa FILE] [--build-timings] [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT]"
                 .into(),
         );
     };
@@ -932,7 +938,6 @@ fn build_native(
             target_env = "gnu",
             target_arch = "x86_64"
         )) || train_input.is_some()
-            || grouped_training.is_some()
         {
             return Err(unsupported(
                 "durable execution requires an x86-64 GNU/Linux CPU build without training".into(),
@@ -958,26 +963,10 @@ fn build_native(
         Some("replay") => Some(true),
         Some(profile) => return Err(unsupported(format!("unknown build profile: {profile}"))),
     };
-    if simulation.is_some() && (train_input.is_some() || grouped_training.is_some()) {
+    if simulation.is_some() && train_input.is_some() {
         return Err(unsupported(
             "simulation and replay profiles require CPU and cannot be combined with training"
                 .into(),
-        ));
-    }
-    if grouped_training.is_some() {
-        if train_input.is_some() {
-            return Err(unsupported(
-                "--grouped-training cannot be combined with --train".into(),
-            ));
-        }
-        if numerical_policy.as_deref() != Some("cpu-grouped-v1") {
-            return Err(unsupported(
-                "--grouped-training requires --numerical-policy cpu-grouped-v1".into(),
-            ));
-        }
-    } else if numerical_policy.is_some() {
-        return Err(unsupported(
-            "--numerical-policy requires --grouped-training".into(),
         ));
     }
     if inventory && !cfg!(target_os = "linux") {
@@ -985,10 +974,7 @@ fn build_native(
             "--dependency-inventory requires a Linux CPU ELF build".into(),
         ));
     }
-    let only_rust = durable.is_some()
-        || simulation.is_some()
-        || train_input.is_some()
-        || grouped_training.is_some();
+    let only_rust = durable.is_some() || simulation.is_some() || train_input.is_some();
     if !only_rust {
         let source = std::path::Path::new(source);
         native_options.prefer(tessera::modules::Workspace::build_backend(source));
@@ -1040,7 +1026,7 @@ fn build_native(
         None
     };
     let (code, components) = if let Some(plan) = ordered {
-        if train_input.is_some() || grouped_training.is_some() {
+        if train_input.is_some() {
             return Err(unsupported(
                 "training does not support ordered CPU builds".into(),
             ));
@@ -1062,13 +1048,6 @@ fn build_native(
         } else {
             plan.cpu_artifact()?
         };
-        (artifact.rust, artifact.runtime_components)
-    } else if let Some(config) = grouped_training {
-        let config = fs::read_to_string(&config).map_err(|e| format!("{config}: {e}"))?;
-        let artifact = graph
-            .expect("pure graph")
-            .linked_cpu_training_artifact(&config, &linked)
-            .map_err(|e| linked.execution_failure(e))?;
         (artifact.rust, artifact.runtime_components)
     } else {
         use tessera::composite::{NativePlan, Program};
@@ -1110,13 +1089,7 @@ fn build_native(
     let compile_time = start.elapsed();
     let start = std::time::Instant::now();
     let output = if inventory {
-        native_inventory::report(
-            &bin,
-            dest,
-            &components,
-            numerical_policy.as_deref(),
-            build_profile.as_deref(),
-        )?
+        native_inventory::report(&bin, dest, &components, build_profile.as_deref())?
     } else {
         format!("Built {}", dest.display())
     };
@@ -1686,7 +1659,7 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes -o OUTPUT [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT] [--build-timings] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --backend cranelift|llvm [--runtime-dir DIR --runtime-requirement FILE] [--dump-ssa FILE] [--build-timings] [--dependency-inventory] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes -o OUTPUT [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT] [--build-timings] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --backend cranelift|llvm [--runtime-dir DIR --runtime-requirement FILE] [--dump-ssa FILE] [--build-timings] [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {}\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]",

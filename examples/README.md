@@ -65,9 +65,8 @@ See [ARRAYS.md](../ARRAYS.md). Array programs take their dimensions with `--dims
 | [gram.tes](gram.tes), [batches.tes](batches.tes) | `transpose` and products, unbatched and batched. |
 | [row-bias.tes](row-bias.tes), [channels.tes](channels.tes) | Broadcasting a row, and per-axis sums over an image. |
 | [trace.tes](trace.tes), [scores.tes](scores.tes) | `einsum` contractions: a matrix trace and batched attention scores. |
-| [attention.tes](attention.tes), [self-attention.tes](self-attention.tes), [attention-step.tes](attention-step.tes) | Multi-head attention, then a training step with its gradient. See [Transformer attention](../ARRAYS.md#transformer-attention). |
-| [stacked-functions.tes](stacked-functions.tes), [batched-symbolic.tes](batched-symbolic.tes) | Transformer blocks as reusable typed helpers, and with symbolic batch sizes. |
-| [gradient.tes](gradient.tes) | Loss, gradient and one update for least squares. See [Reverse-mode differentiation](../ARRAYS.md#reverse-mode-differentiation). |
+| [attention.tes](attention.tes), [self-attention.tes](self-attention.tes), [attention-block.tes](attention-block.tes) | Multi-head attention, then a block with a normalized residual and its error. See [Transformer attention](../ARRAYS.md#transformer-attention). |
+| [stacked-functions.tes](../tests/fixtures/attention/stacked-functions.tes), [batched-symbolic.tes](../tests/fixtures/attention/batched-symbolic.tes) | Transformer blocks as reusable typed helpers, and with symbolic batch sizes. |
 
 Try:
 
@@ -76,15 +75,13 @@ seq 1 12 | tessera inspect examples/matmul.tes --dims m=2,k=3,n=2
 seq 1 12 | tessera run examples/channels.tes --dims h=2,w=2
 ```
 
-## Training
+## Single precision and data
 
 | Example | What it shows |
 |---|---|
 | [energy.tes](energy.tes) | A sum of squares in single precision. |
-| [f32-matmul.tes](f32-matmul.tes), [gpu-gradient.tes](gpu-gradient.tes), [gpu-fit.tes](gpu-fit.tes) | A matrix product and gradients. |
-| [gpu-mlp.tes](gpu-mlp.tes) with [gpu-xor.input](gpu-xor.input) | The gradients of two matrices on XOR. |
-| [char-lm.tes](char-lm.tes), [decoder.tes](decoder.tes), [stacked.tes](stacked.tes), [batched.tes](batched.tes) | Language models, from one of characters to a batched decoder. |
-| [shakespeare.tes](shakespeare.tes) with [shakespeare_file.rs](shakespeare_file.rs) and [shakespeare_train/](shakespeare_train/README.md) | Offline CPU training on Tiny Shakespeare in Tessera, with its file and random-number providers. |
+| [f32-matmul.tes](f32-matmul.tes) | A matrix product in single precision. |
+| [shakespeare.tes](shakespeare.tes) with [shakespeare_file.rs](shakespeare_file.rs) | Read, check and split Tiny Shakespeare, and draw the batches of a training step, with file and random-number providers. |
 
 ```sh
 echo '1 2 3' | tessera run examples/energy.tes
@@ -113,7 +110,7 @@ echo '1 2 3' | tessera run examples/energy.tes
 | [textFormats.tes](textFormats.tes), [text-format-roundtrips.tes](text-format-roundtrips.tes) | Parse and print text formats with ordinary functions. See [Round-trip text](../GUIDE.md#round-trip-text-with-ordinary-tessera-functions). | see the guide |
 | [field-count.tes](field-count.tes), [rune-gather.tes](rune-gather.tes) | Count nonempty fields in a record, and gather characters by position from UTF-8 text. | `echo '["a, ,b", ","]' \| tessera run examples/field-count.tes` |
 | [log-markers.tes](log-markers.tes), [log-filter.tes](log-filter.tes), [log-records.tes](log-records.tes), [log-matches.tes](log-matches.tes), [log-selection.tes](log-selection.tes) | Find log lines containing `ERROR`, `WARN` or `FATAL`: flag them, keep them, count matching records in one string, return the matching lines, or count nonempty selected lines. | `echo '[["x ERROR", "ok"]]' \| tessera run examples/log-filter.tes` |
-| [std-attention.tes](std-attention.tes) | Attention from `std.linalg` and `std.nn`, with gradients. | `seq 1 12 \| tessera run examples/std-attention.tes` |
+| [std-attention.tes](std-attention.tes) | Attention from `std.linalg` and `std.nn`. | `seq 1 12 \| tessera run examples/std-attention.tes` |
 
 ## Tests
 
@@ -168,7 +165,6 @@ Run them with `cargo run --release --example NAME`; each study explains its argu
 | [sliding.rs](sliding.rs) | Sliding recurrences: [state](../performance/state/README.md) |
 | [array_bench.rs](array_bench.rs), [frozen.rs](frozen.rs) | Array and frozen-kernel benchmarks against Rust: [arrays](../performance/arrays/README.md), [frozen](../performance/frozen/README.md) |
 | [field_benchmark.rs](field_benchmark.rs), [rune_benchmark.rs](rune_benchmark.rs), [marker_benchmark.rs](marker_benchmark.rs), [log_filter_benchmark.rs](log_filter_benchmark.rs), [log_records_benchmark.rs](log_records_benchmark.rs), with [bench_support/](bench_support/) for allocation counting | UTF-8 text workloads against hand-written Rust: [fields](../notes/investigations/bn-1dx0/report.md), [rune indexing](../notes/investigations/bn-16ao/report.md), [rune output](../notes/investigations/bn-2d5m/report.md), [markers](../notes/investigations/bn-3ow0/report.md), [filtering](../notes/investigations/bn-2rda/report.md), [record counts](../notes/investigations/bn-17o4/report.md), [matching records](../notes/investigations/bn-zir2/report.md) |
-| [train_attention.rs](train_attention.rs) | Repeated full-batch updates of an attention block from Rust: [ARRAYS.md](../ARRAYS.md) |
 
 ## Input files
 
@@ -178,4 +174,3 @@ Run them with `cargo run --release --example NAME`; each study explains its argu
 | [day1.txt](day1.txt) | Day 1 and the CLI file examples |
 | [prefixes.txt](prefixes.txt) | prefixes and many `synth --input` runs |
 | [ranking.txt](ranking.txt) | `specs/top-three-seven.tes` |
-| [gpu-xor.input](gpu-xor.input) | gpu-mlp |

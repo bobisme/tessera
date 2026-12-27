@@ -154,7 +154,7 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
         "exponent.tes",
         "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n",
     );
-    let entropy = package.source("entropy.tes", ENTROPY);
+    let softmax = package.source("softmax.tes", SOFTMAX);
     let words = Path::new(ROOT).join("examples/std-word-count.tes");
     let tasks = Path::new(ROOT).join("tests/fixtures/tasks");
     let pair = tasks.join("concurrent-pair.tes");
@@ -164,7 +164,7 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
     for (source, flags) in [
         (&fallible, &[][..]),
         (&exponent, &[]),
-        (&entropy, &[]),
+        (&softmax, &[]),
         (&words, &[]),
         (&pair, &["--native-tasks"]),
         (&cancel, &["--native-tasks"]),
@@ -190,7 +190,7 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
     }
 }
 
-const ENTROPY: &str = "main(x, t) : Matrix F32 m n × Vec F32 m → Vec F32 m ← crossEntropy(x, t)\n";
+const SOFTMAX: &str = "main(x) : Matrix F32 m n → Matrix F32 m n ← x → softmax 1\n";
 
 /// The forms of the launcher, each with a function that only it calls.
 const FORMS: [(&str, &str); 4] = [
@@ -1120,14 +1120,14 @@ fn math_imports(program: &Path) -> Vec<String> {
     found
 }
 
-/// glibc has two versions of `expf` and `logf`. With every linker, a program
-/// must bind the ones that the interpreter binds. Those can be indirect
-/// functions, which the loader resolves at start under `-z now`.
+/// glibc has two versions of `expf`. With every linker, a program must bind the one
+/// that the interpreter binds. That can be an indirect function, which the loader
+/// resolves at start under `-z now`.
 #[test]
 fn f32_math_binds_the_functions_of_the_interpreter() {
     let package = Package::new();
-    let source = package.source("entropy.tes", ENTROPY);
-    let expected = ["expf@GLIBC_2.27", "logf@GLIBC_2.27"];
+    let source = package.source("softmax.tes", SOFTMAX);
+    let expected = ["expf@GLIBC_2.27"];
     assert_eq!(math_imports(Path::new(TESSERA)), expected);
     let run = |command: &mut Command| {
         let mut child = command
@@ -1138,7 +1138,7 @@ fn f32_math_binds_the_functions_of_the_interpreter() {
             .spawn()
             .unwrap();
         let mut input = child.stdin.take().unwrap();
-        input.write_all(b"0.5 -1.25 3 100 -3e38 99 2 1").unwrap();
+        input.write_all(b"0.5 -1.25 3 100 -3e38 99").unwrap();
         drop(input);
         let output = child.wait_with_output().unwrap();
         success(&output);
@@ -1150,7 +1150,7 @@ fn f32_math_binds_the_functions_of_the_interpreter() {
     linkers.extend(mold().then_some("mold"));
     for backend in distribution::llvm_helper::backends() {
         for linker in &linkers {
-            let output = package.path(&format!("entropy-{backend}-{linker}"));
+            let output = package.path(&format!("softmax-{backend}-{linker}"));
             let mut build = package.build(&source, &output, linker, backend);
             success(&build.output().unwrap());
             assert_eq!(math_imports(&output), expected, "{backend} {linker}");

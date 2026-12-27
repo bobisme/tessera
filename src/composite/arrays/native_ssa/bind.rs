@@ -64,7 +64,7 @@ impl InputBinding {
             .collect::<TensorResult<Vec<_>>>()
             .map_err(|error| plan.input_failure("input_shape", error))?;
         let shapes = inputs.iter().map(|input| input.shape.as_slice());
-        let env = groups::bind_native_shapes(plan, shapes)?;
+        let env = shapes::bind_native_shapes(plan, shapes)?;
         Ok(Self { inputs, env })
     }
 }

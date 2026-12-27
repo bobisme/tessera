@@ -273,3 +273,83 @@ fn a_gpu_target_names_the_tag_that_has_it() {
     );
     assert!(built, "{text}");
 }
+
+/// So did `--grouped-training`. `--train INPUT` tries variants of a program on an
+/// input. It has nothing to do with learning, and stays.
+#[test]
+fn training_names_the_tag_that_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("alone.tes"), PROGRAM).unwrap();
+    let gone =
+        "this version has no training; the last one that had it has the tag archive/training";
+    let policy = ["--numerical-policy", "cpu-grouped-v1"];
+    let group = ["--grouped-training", "missing.json"];
+    for flags in [&group[..], &policy, &[group, policy].concat()] {
+        for more in [&[][..], &["--backend", "rust"], &["--json"]] {
+            let build = ["build", "alone.tes", "-o", "app"];
+            let (built, text) = tessera(root, &[&build[..], flags, more].concat());
+            assert!(!built && text.contains(gone), "{flags:?} {more:?}: {text}");
+            assert!(!root.join("app").exists());
+        }
+    }
+}
+
+/// `grad` is an unknown name now, so a program can have a function of that name.
+#[test]
+fn a_gradient_names_the_tag_that_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let gone = "unknown name 'grad'; this version has no gradients; the last one that had them has the tag archive/training";
+    for source in [
+        "main(x: Vec F64 n) → Vec F64 n ← grad(sum (x × x), x)\n",
+        "fit(x, w) : Vec F64 n × Vec F64 n → Vec F64 n ←\n  loss ← sum (x × w)\n  grad(loss, w)\n",
+        "slope(x: Vec F64 n) → Vec F64 n ← grad(sum x, x)\nmain(x: Vec F64 _, s: String) → Vec F64 _ ← slope(x)\n",
+    ] {
+        fs::write(root.join("g.tes"), source).unwrap();
+        for args in [
+            &["check", "g.tes", "--no-lean"][..],
+            &["build", "g.tes", "-o", "g"],
+        ] {
+            let (ok, text) = tessera(root, args);
+            assert!(!ok && text.contains(gone), "{args:?} {source}: {text}");
+        }
+    }
+    let own = "grad(a: Int, b: Int) → Int ← b - a\nmain(x: Int) → Int ← grad(x, 9)\n";
+    fs::write(root.join("own.tes"), own).unwrap();
+    let (ok, text) = tessera(root, &["check", "own.tes", "--no-lean"]);
+    assert!(ok && !text.contains("shadows"), "{text}");
+}
+
+/// The same for `embedding` and `crossEntropy`. What is said to write instead of the
+/// first gives the rows that it gave.
+#[test]
+fn embeddings_and_cross_entropy_say_what_to_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = "write 'map(i ↦ table[i], ids)'";
+    let tag = "the last version that had it has the tag archive/training";
+    for (name, result, said) in [
+        ("embedding", "Matrix F32 t d", write),
+        ("crossEntropy", "Vec F32 v", tag),
+    ] {
+        let source =
+            format!("f(table, ids) : Matrix F32 v d × Vec F32 t → {result} ← {name}(table, ids)\n");
+        fs::write(root.join("f.tes"), source).unwrap();
+        let (ok, text) = tessera(root, &["check", "f.tes", "--no-lean"]);
+        let unknown = format!("unknown name '{name}'; it is no longer built in");
+        assert!(
+            !ok && text.contains(&unknown) && text.contains(said),
+            "{text}"
+        );
+    }
+    let rows =
+        "main(table: Seq (Seq F32), ids: Seq Int) → Seq (Seq F32) ← map(i ↦ table[i], ids)\n";
+    fs::write(root.join("rows.tes"), rows).unwrap();
+    fs::write(root.join("input"), "[[[1,2],[3,4],[5,6]],[2,0,2]]").unwrap();
+    let (ok, text) = tessera(root, &["run", "rows.tes", "input"]);
+    assert!(
+        ok && text.trim() == "⟨result: [[5, 6], [1, 2], [5, 6]]⟩",
+        "{text}"
+    );
+}

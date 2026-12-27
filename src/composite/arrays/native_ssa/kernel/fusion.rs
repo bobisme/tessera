@@ -87,7 +87,6 @@ pub(in crate::composite::arrays::native_ssa) fn compile(
         bounds: Some(bounds),
         arithmetic: None,
         accumulation: None,
-        token: None,
     };
     let metadata = Metadata {
         origin: None,

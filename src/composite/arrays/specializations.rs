@@ -1,6 +1,5 @@
 //! Out-of-line code for repeated, straight-line CPU array helpers. Graph
-//! slots and source sites stay per call, including every intermediate used
-//! by reverse mode. This table never caches a result.
+//! slots and source sites stay per call. This table never caches a result.
 use super::{ArrayPath, ArrayPrecision, Shape, Step, calls::Guard, located};
 use crate::{
     ExecutionFailure, FailureClass,

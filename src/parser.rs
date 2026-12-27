@@ -3138,30 +3138,15 @@ impl<'a> Parser<'a> {
                 Leading::Partial(function) => function,
                 Leading::All(args) => self.quotient_call(name, args, self.token_span(start))?,
             }
-        } else if self.arrays.is_some() && name == "grad" && self.eat("(") {
-            let loss = self.pipeline()?;
-            self.expect(",")?;
-            let target = self.pipeline()?;
-            self.expect(")")?;
-            self.array(target, ArrayOp::Grad(loss.slot(line)?), line)?
         } else if self.arrays.is_some()
-            && matches!(name, "embedding" | "crossEntropy" | "causalSoftmax")
-            && self.eat("(")
+            && !self.defs.contains_key(name)
+            && let Some(hint) = crate::modules::removed(name)
         {
+            return Err(format!("line {line}: unknown name '{name}'{hint}"));
+        } else if self.arrays.is_some() && name == "causalSoftmax" && self.eat("(") {
             let x = self.pipeline()?;
-            let op = if name == "causalSoftmax" {
-                ArrayOp::Causal
-            } else {
-                self.expect(",")?;
-                let ids = self.pipeline()?;
-                if name == "embedding" {
-                    ArrayOp::Embedding(ids.slot(line)?)
-                } else {
-                    ArrayOp::CrossEntropy(ids.slot(line)?)
-                }
-            };
             self.expect(")")?;
-            self.array(x, op, line)?
+            self.array(x, ArrayOp::Causal, line)?
         } else if self.arrays.is_some() && name == "attention" && self.eat("(") {
             let q = self.pipeline()?;
             self.expect(",")?;

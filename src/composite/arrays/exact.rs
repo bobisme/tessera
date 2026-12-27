@@ -67,9 +67,6 @@ impl Element for Integer {
             "input outside [{low}, {high}]"
         )))
     }
-    fn same_value(self, other: Self) -> bool {
-        self == other
-    }
     fn checked_add(self, b: Self) -> Option<Self> {
         self.plus(&b).ok()
     }

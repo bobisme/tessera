@@ -29,20 +29,15 @@ impl TensorFailure {
         }
     }
 }
-include!("arrays/reverse.rs");
 mod budget;
 mod calls;
 mod exact;
-mod groups;
 mod integers;
 #[cfg(not(feature = "evaluator"))]
 pub(crate) mod native_ssa;
 mod products;
+mod shapes;
 mod specializations;
-pub use groups::{
-    AdamWCheckpoint, AdamWOptions, ArrayRecord, GradientSlot, GroupGradient, GroupedAdamW,
-    GroupedGradient, GroupedProgram, InputGroup, ParameterTie, TensorLeaf,
-};
 type Shape = Vec<String>;
 
 #[derive(Clone, Debug)]
@@ -50,9 +45,6 @@ pub(crate) enum ArrayOp {
     Argument(usize),
     MapInput { rows: bool, end: usize },
     Map { input: usize, result: usize },
-    Grad(usize),
-    Embedding(usize),
-    CrossEntropy(usize),
     Causal,
     Literal(f64),
     IntLiteral((i64, bool)),
@@ -151,14 +143,12 @@ impl Step {
         path: &str,
     ) -> Option<String> {
         let method = match &self.op {
-            Grad(_) | Argument(_) | Reshape(_) | Transpose | MapInput { .. } | Map { .. } => {
+            Argument(_) | Reshape(_) | Transpose | MapInput { .. } | Map { .. } => {
                 return None;
             }
             Literal(x) => return Some(format!("Tensor::new(vec![],vec![{x:?}f64 as Scalar])")),
             IntLiteral((x, _)) => return Some(format!("Tensor::new(vec![],vec![{x}i64])")),
-            Embedding(i) => format!("embedding(&{})", slot(*i)),
-            CrossEntropy(i) => format!("row_loss(Some(&{}))", slot(*i)),
-            Causal => "row_loss(None)".into(),
+            Causal => "causal_softmax()".into(),
             Normalize(axis, layer) => format!("normalize_path({axis},{layer},{path})"),
             Attention(k, v) => format!("attention_path(&{},&{},{fast},{path})", slot(*k), slot(*v)),
             Contract(labels, out, b) => format!(
@@ -228,9 +218,6 @@ impl Step {
             MapInput { .. } => {
                 return crate::catalogue::find("map").find(|p| p.targets.contains(&"cpu"));
             }
-            Grad(_) => "grad",
-            Embedding(_) => "embedding",
-            CrossEntropy(_) => "crossEntropy",
             Causal => "causalSoftmax",
             Normalize(_, true) => "layerNorm",
             Normalize(_, false) => "softmax",
@@ -254,38 +241,11 @@ impl Step {
         };
         crate::catalogue::find(name).next()
     }
-
-    fn rule(&self) -> Rule<'_> {
-        match &self.op {
-            Argument(_) => Rule::Input,
-            Literal(_) | IntLiteral(_) | MapInput { .. } | Map { .. } => Rule::Constant,
-            Grad(_) => Rule::Gradient,
-            Embedding(i) => Rule::Embedding(*i),
-            CrossEntropy(i) => Rule::CrossEntropy(*i),
-            Causal => Rule::Causal,
-            Unary(s) => Rule::Unary(s),
-            Binary(s, b) => Rule::Binary(s, *b),
-            Reduce(i) => Rule::Reduce(*i),
-            Normalize(i, l) => Rule::Normalize(*i, *l),
-            Swap(i, j) => Rule::Swap(*i, *j),
-            Slice(axis, start, _) => Rule::Slice(*axis, *start),
-            Reshape(_) | Flatten | Compact => Rule::Reshape,
-            Matmul(b) => Rule::Product(*b),
-            Contract(names, out, b) => {
-                Rule::Contract(&names[0], b.map(|id| (id, names[1].as_str())), out)
-            }
-            Attention(k, v) => Rule::Attention(*k, *v),
-            Sum => Rule::Sum,
-            Length => Rule::Constant,
-            Transpose => unreachable!(),
-        }
-    }
 }
 mod bridge;
 pub(crate) use bridge::ArrayCall;
 
 pub(super) struct Plan {
-    source_id: blake3::Hash,
     inputs: Vec<Input>,
     input_names: Vec<String>,
     steps: Vec<Step>,
@@ -556,27 +516,12 @@ fn infer(
     }
     match op {
         Causal if inputs[0].single && rank == 3 && a[1] == a[2] => (),
-        Embedding(_) | CrossEntropy(_) | Causal if !inputs[0].single || rank != 2 => {
+        Causal if !inputs[0].single || rank != 2 => {
             return Err("expected an F32 matrix".into());
-        }
-        Embedding(i) | CrossEntropy(i) if *i >= inputs.len() || slots[*i].len() != 1 => {
-            return Err("token IDs must be a vector input".into());
-        }
-        Embedding(i) => d[0] = slots[*i][0].clone(),
-        CrossEntropy(i) => {
-            if slots[*i][0] != a[0] {
-                return Err("expected one label per row".into());
-            }
-            d.pop();
         }
         Causal => {
             if a[0] != a[1] {
                 return Err("causalSoftmax requires a square matrix".into());
-            }
-        }
-        Grad(loss) => {
-            if !inputs[0].real || !slots[*loss].is_empty() {
-                return Err("grad requires a scalar F64 objective".into());
             }
         }
         Argument(i) => d = inputs[*i].shape.clone(),
@@ -829,7 +774,6 @@ impl Plan {
         graph.set_source_spans(source);
         let mut slots = vec![inputs[0].shape.clone()];
         let mut steps = vec![];
-        let mut differentiated = vec![false];
         let mut guards = BTreeMap::<usize, Vec<calls::Guard>>::new();
         let mut refined = BTreeMap::new();
         let mut invocations: Vec<calls::Invocation> = vec![];
@@ -940,20 +884,6 @@ impl Plan {
                     )));
                 }
             };
-            if let Grad(loss) = op {
-                if node.source >= inputs.len() {
-                    return Err(
-                        format!("line {}: grad target must be an entry input", node.line).into(),
-                    );
-                }
-                if differentiated[loss] {
-                    return Err(format!(
-                        "line {}: higher-order differentiation is unsupported",
-                        node.line
-                    )
-                    .into());
-                }
-            }
             let reshape_axes = if let Reshape(axes) = &mut op
                 && let Op::Stage(Stage::Array(op_id)) = node.op
                 && let Some(owner) = reshape_owners.get(&op_id)
@@ -1083,31 +1013,10 @@ impl Plan {
                 broadcast_check,
                 shared_forward: None,
             });
-            let rule = steps.last().unwrap().rule();
-            differentiated.push(
-                matches!(rule, Rule::Gradient)
-                    || rule
-                        .sources(node.source)
-                        .into_iter()
-                        .flatten()
-                        .any(|id| differentiated[id]),
-            );
             slots.push(d);
             hidden.push(false);
         }
-        if steps.iter().any(|s| matches!(s.op, MapInput { .. }))
-            && steps.iter().any(|s| matches!(s.op, Grad(_)))
-        {
-            return Err("grad is not supported in programs using map or mapRows".into());
-        }
         let outputs = graph.outputs.clone();
-        for s in &steps {
-            if let Grad(loss) = s.op
-                && uses_as_id(&steps[..loss], s.src)
-            {
-                return Err("token IDs are discrete and cannot be differentiated".into());
-            }
-        }
         let result_layout = graph.result_layout();
         let structured = graph.output_layout.is_some();
         if !result_layout.matches(&entry.result, &mut |id, annotation| {
@@ -1151,7 +1060,6 @@ impl Plan {
         Ok((
             graph,
             Self {
-                source_id: blake3::hash(source.as_bytes()),
                 inputs: signatures.remove(name).unwrap().inputs,
                 input_names,
                 steps,
@@ -1166,21 +1074,6 @@ impl Plan {
                 inexact,
             },
         ))
-    }
-    fn targets(&self, loss: usize) -> Vec<usize> {
-        let mut targets = vec![];
-        for s in &self.steps {
-            if matches!(s.op,Grad(i) if i==loss) && !targets.contains(&s.src) {
-                targets.push(s.src)
-            }
-        }
-        targets
-    }
-    fn rules(&self, loss: usize) -> Vec<(usize, usize, Rule<'_>)> {
-        self.steps[..loss]
-            .iter()
-            .map(|s| (s.src, s.line, s.rule()))
-            .collect()
     }
     /// The type of every slot, as `describe` prints it.
     pub(crate) fn labels(&self) -> Vec<String> {
@@ -1245,21 +1138,7 @@ impl Plan {
                 _ => "",
             };
             let op = match &s.op {
-                Grad(loss) => format!(
-                    "grad(%{loss}, %{}){}",
-                    s.src,
-                    if plan {
-                        format!(
-                            " (reverse seed 1; shared targets {:?})",
-                            self.targets(*loss)
-                        )
-                    } else {
-                        String::new()
-                    }
-                ),
                 Argument(i) => format!("input {}", i + 1),
-                Embedding(i) => format!("embedding(%{}, %{i})", s.src),
-                CrossEntropy(i) => format!("crossEntropy(%{}, %{i})", s.src),
                 Causal => format!("causalSoftmax(%{})", s.src),
                 Literal(x) => format!("{x:?}"),
                 Normalize(i, layer) => format!(
@@ -1578,7 +1457,6 @@ impl Plan {
     ) -> Result<(), ExecutionFailure> {
         let (env, fast) = dispatch;
         let precision = self.precision();
-        let mut gradients = BTreeMap::new();
         let mut index = *range.start();
         let end = *range.end();
         while index <= end {
@@ -1676,26 +1554,8 @@ impl Plan {
             };
             let v = recorder.measure(site, precision, step.op.initial_path(), |path| {
                 let result = match &step.op {
-                    Grad(loss) => {
-                        let adj = match gradients.entry(*loss) {
-                            std::collections::btree_map::Entry::Vacant(e) => {
-                                e.insert(self.reverse_at(
-                                    slots,
-                                    *loss,
-                                    &self.targets(*loss),
-                                    fast,
-                                    trace.as_deref_mut(),
-                                    Some(step),
-                                )?)
-                            }
-                            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                        };
-                        adj.get(step.src, x)
-                    }
                     Argument(i) => return input(*i),
-                    Embedding(i) => x.embedding(&slots[*i]),
-                    CrossEntropy(i) => x.row_loss(Some(&slots[*i])),
-                    Causal => x.row_loss(None),
+                    Causal => x.causal_softmax(),
                     Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
                     IntLiteral((x, _)) => Tensor::new(vec![], vec![T::from_int(*x)]),
                     Normalize(i, layer) => x.normalize_path(*i, *layer, path),
@@ -1738,36 +1598,6 @@ impl Plan {
                 _ => slot + 1,
             })
         })
-    }
-
-    fn reverse_at<T: Element>(
-        &self,
-        slots: &[Tensor<T>],
-        loss: usize,
-        targets: &[usize],
-        fast: bool,
-        trace: Option<&mut String>,
-        site: Option<&Step>,
-    ) -> Result<Adjoints<'static>, ExecutionFailure> {
-        reverse(
-            &slots.iter().collect::<Vec<_>>(),
-            targets,
-            &self.rules(loss),
-            fast,
-            trace,
-        )
-        .map_err(|error| self.backward_failure(error, site))
-    }
-
-    fn backward_failure(&self, error: TensorFailure, site: Option<&Step>) -> ExecutionFailure {
-        let origin = error
-            .backward_slot()
-            .map(|slot| &self.steps[slot - 1])
-            .or(site);
-        match origin {
-            Some(origin) => origin.failure(error),
-            None => self.input_failure("grad", error),
-        }
     }
 
     // A helper can return directly from a bound slot. The last boundary
@@ -1827,7 +1657,7 @@ impl Plan {
             .push_str("#![allow(dead_code,unused_variables)]\n");
         artifact.checked_stdio();
         artifact.array_view();
-        self.rust_module(&mut artifact, fast, sites, observed, None, None);
+        self.rust_module(&mut artifact, fast, sites, observed, None);
         if observed {
             artifact.rust.push_str(
                 "pub use array_runtime::{ArrayFallback,ArrayGuard,ArrayPath,ArrayPrecision,ArrayRecord,ArrayRecorder,ArraySite};\n\
@@ -1878,7 +1708,6 @@ fn main()->std::process::ExitCode{
         sites: &super::native::Sites<'_>,
         observed: bool,
         embedded: Option<(usize, &str)>,
-        grouped: Option<&GroupedGradient<'_, '_>>,
     ) {
         let module = embedded.map_or("array_runtime".into(), |(id, _)| format!("array_call_{id}"));
         writeln!(artifact.rust, "mod {module} {{").unwrap();
@@ -1958,18 +1787,11 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
 }
 "#,
         );
-        if grouped.is_some() || self.steps.iter().any(|s| matches!(s.op, Grad(_))) {
-            artifact.include("array_reverse_mode", &[include_str!("arrays/reverse.rs")]);
-        }
         let code = &mut artifact.rust;
         let precision = self.precision();
         if fast {
-            self.specializations.rust(
-                code,
-                observed,
-                precision,
-                grouped.is_some() || embedded.is_some(),
-            );
+            self.specializations
+                .rust(code, observed, precision, embedded.is_some());
         }
         let dims = self
             .inputs
@@ -1994,11 +1816,6 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             for (i, input) in self.inputs.iter().enumerate() {
                 writeln!(code, "let cells: Vec<Scalar> = cells{i}.iter().map(|cell| match cell {{ Value::{variant}(number) => *number, _ => unreachable!(\"checked dense element\") }}).collect();\nlet v{i} = Scalar::validate(&cells, {:?}).and_then(|()| Tensor::new(shape{i}.to_vec(),cells)).map_err(|e|tensor_failure(e,INPUT_SITE,None))?;", input.range).unwrap();
             }
-        } else if grouped.is_some() {
-            code.push_str("fn evaluate(ordered: Vec<Tensor<Scalar>>) -> Result<(Scalar, Vec<Tensor<Scalar>>), NativeFailure> {\nlet (env, ordered) = admit(ordered)?;\n");
-            for i in 0..self.inputs.len() {
-                writeln!(code, "let v{i}=ordered[{i}].clone();").unwrap();
-            }
         } else if observed {
             code.push_str(
                 "pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{run_recorded(xs,dims,&mut ())}\n\
@@ -2009,7 +1826,7 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
         } else {
             code.push_str("pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{\n");
         }
-        if embedded.is_none() && grouped.is_none() {
+        if embedded.is_none() {
             let bind = measured(
                 ArraySite::Bind,
                 ArrayPath::Direct,
@@ -2030,10 +1847,9 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                 writeln!(code, "let v{i}={load}?;").unwrap();
             }
         }
-        // Embedded and grouped kernels carry the location in the message;
+        // Embedded kernels carry the location in the message;
         // standalone ones add it to JSON and keep the graph line in plain text.
-        let prefixed = grouped.is_some() || embedded.is_some();
-        let mut generated = std::collections::BTreeSet::new();
+        let prefixed = embedded.is_some();
         let step_site = |s: &Step| sites.site(s.operation(), s.origin.clone(), s.call.clone());
         let mut map_depth = 0;
         let mut emitted_to = 0;
@@ -2100,44 +1916,6 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                 )
             };
             let expr = match &s.op {
-                Grad(loss) => {
-                    if generated.insert(*loss) {
-                        let refs = (0..=*loss)
-                            .map(|j| format!("&v{j}"))
-                            .collect::<Vec<_>>()
-                            .join(",");
-                        let rules = self
-                            .rules(*loss)
-                            .iter()
-                            .map(|(src, line, rule)| format!("({src},{line},Rule::{rule:?})"))
-                            .collect::<Vec<_>>()
-                            .join(",");
-                        let origins = self.steps[..*loss]
-                            .iter()
-                            .map(|s| {
-                                let prefix = sites.line_prefix(s.line);
-                                format!("({}, {prefix:?}, {})", step_site(s), s.line)
-                            })
-                            .collect::<Vec<_>>()
-                            .join(",");
-                        let prefix = sites.line_prefix(line);
-                        let failure =
-                            located("Err::<(),_>(e)".into(), "site", "prefix", "line", prefixed);
-                        let reverse = format!(
-                            "reverse(&[{refs}],&{:?},&[{rules}],{fast},None).map_err(|e|{{let (site,prefix,line)=e.backward_slot().map_or(({site},{prefix:?},{line}),|slot|[{origins}][slot-1]);{failure}.unwrap_err()}})",
-                            self.targets(*loss)
-                        );
-                        let value = typed(format!("adj.get({},&{x})", s.src));
-                        let work = at_step(format!(
-                            "{{let adj={reverse}?;let value={value}?;Ok::<_,NativeFailure>((adj,value))}}"
-                        ));
-                        writeln!(code, "let (adj{loss},v{slot})={work}?;").unwrap();
-                    } else {
-                        let work = at_step(typed(format!("adj{loss}.get({},&{x})", s.src)));
-                        writeln!(code, "let v{slot}={work}?;").unwrap();
-                    }
-                    continue;
-                }
                 Argument(_) => continue,
                 MapInput { end, .. } => {
                     let axes = self.steps[*end].map_axes.as_ref().map(|axes| {
@@ -2200,11 +1978,6 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             let work = at_step(typed(expr));
             writeln!(code, "let v{slot}={work}?;").unwrap();
         }
-        if let Some(request) = grouped {
-            request.emit_reverse(code, sites, fast);
-            code.push_str("}\n");
-            return;
-        }
         let result = if embedded.is_some() {
             scalars::rust_product(
                 &self.result_layout,
@@ -2237,12 +2010,6 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
 
 fn refs(shape: &Shape) -> Vec<&str> {
     shape.iter().map(String::as_str).collect()
-}
-
-fn uses_as_id(steps: &[Step], target: usize) -> bool {
-    steps
-        .iter()
-        .any(|node| matches!(node.op, Embedding(i) | CrossEntropy(i) if i == target))
 }
 
 /// One named result in logical row-major order. Scalars have an empty shape.

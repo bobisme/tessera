@@ -123,7 +123,7 @@ struct Symbols {
     kernel_entry: bool,
     main: Option<bool>,
     has_generated: bool,
-    /// The object references `exp`, `expf`, `logf` or `hypot` of the C library
+    /// The object references `exp`, `expf` or `hypot` of the C library
     /// (the functions bound by the reference's methods), which are in libm.
     imports_math: bool,
 }

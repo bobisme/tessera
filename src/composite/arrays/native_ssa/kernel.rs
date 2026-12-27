@@ -6,7 +6,6 @@ pub(super) mod fusion;
 pub(super) mod layout;
 mod nest;
 pub(super) mod order;
-pub(super) mod reverse;
 pub(super) mod vector;
 
 #[derive(Clone, Copy, Debug)]
@@ -14,8 +13,6 @@ pub(super) struct Sites {
     pub(super) arithmetic: Option<SiteId>,
     pub(super) accumulation: Option<SiteId>,
     pub(super) bounds: Option<SiteId>,
-    /// A fractional, negative or too-large embedding token ID.
-    pub(super) token: Option<SiteId>,
 }
 
 /// Everything that the lowering of a kernel without a storage contract reads.
@@ -95,13 +92,6 @@ fn abi(kernel: Kernel, element: Scalar, scalar_sum: bool) -> Abi {
             true,
         ),
         Kernel::Positive => (vec![buffer, buffer], vec![Type::I64], true, true, false),
-        Kernel::Embedding => (
-            vec![buffer, buffer, buffer, Type::I64, Type::I64, Type::I64],
-            vec![],
-            true,
-            true,
-            false,
-        ),
         Kernel::Matmul => (
             vec![
                 buffer,
@@ -204,22 +194,11 @@ pub(super) fn compile(
             })
         })
         .transpose()?;
-    let token = matches!(kernel, Kernel::Embedding)
-        .then(|| {
-            module.add_failure_site(FailureSite {
-                class: FailureClass::Bounds,
-                operation: operation.into(),
-                message: Some("invalid token ID".into()),
-                origin: Some(origin),
-            })
-        })
-        .transpose()?;
     let function = module.declare(name, plain.signature())?;
     let sites = Sites {
         arithmetic,
         accumulation,
         bounds,
-        token,
     };
     let metadata = Metadata {
         origin: Some(origin),
@@ -254,10 +233,6 @@ pub(super) fn compile(
                 vec![]
             }
             Kernel::Positive => vec![builder.positive(args[0], args[1])?],
-            Kernel::Embedding => {
-                builder.embedding(&args)?;
-                vec![]
-            }
             Kernel::Matmul => {
                 builder.matmul(&args, element)?;
                 vec![]
@@ -647,49 +622,6 @@ impl LoopBuilder<'_, '_> {
                     },
                 )?;
                 b.store(dest, lane, total.unwrap(), lane)?;
-                Ok(None)
-            })?;
-            Ok(None)
-        })?;
-        Ok(())
-    }
-
-    /// Validate and copy one row per token, in token order. Every ID is
-    /// checked even when rows have no elements, and the first bad ID stops
-    /// the kernel.
-    fn embedding(&mut self, args: &[ValueId]) -> Result<(), Error> {
-        let [table, ids, dest, rows, width, tokens] = *args else {
-            unreachable!("embedding kernel signature")
-        };
-        let bounds = self.sites.bounds.unwrap();
-        let token = self.sites.token.unwrap();
-        let zero = self.int(0)?;
-        for extent in [rows, width, tokens] {
-            let negative = self.one(Op::Compare(Compare::Lt, extent, zero))?;
-            self.guard(negative, bounds, None)?;
-        }
-        let table_len = self.checked(Math::Mul, rows, width, bounds, zero)?;
-        let dest_len = self.checked(Math::Mul, tokens, width, bounds, zero)?;
-        self.exact_len(table, table_len)?;
-        self.exact_len(ids, tokens)?;
-        self.exact_len(dest, dest_len)?;
-        self.fold(tokens, None, |b, position, _| {
-            let value = b.load(ids, position, position)?;
-            let converted =
-                b.b.emit(b.current, Op::CheckedFloatToI64(value), b.metadata.clone())?;
-            b.guard(converted[1], token, Some(position))?;
-            let id = converted[0];
-            let negative = b.one(Op::Compare(Compare::Lt, id, zero))?;
-            b.guard(negative, token, Some(position))?;
-            let too_large = b.one(Op::Compare(Compare::Ge, id, rows))?;
-            b.guard(too_large, token, Some(position))?;
-            let from = b.checked(Math::Mul, id, width, bounds, position)?;
-            let to = b.checked(Math::Mul, position, width, bounds, position)?;
-            b.fold(width, None, |b, column, _| {
-                let source = b.checked(Math::Add, from, column, bounds, position)?;
-                let target = b.checked(Math::Add, to, column, bounds, position)?;
-                let cell = b.load(table, source, position)?;
-                b.store(dest, target, cell, position)?;
                 Ok(None)
             })?;
             Ok(None)

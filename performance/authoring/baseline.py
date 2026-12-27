@@ -101,17 +101,15 @@ main(xs) : Vec Int n → Vec Int 4
 
 
 def decoder_input(variant):
-    # Same shape as tests/gpu.rs::decoder_inputs, with a second deterministic
-    # weight vector. Neither case needs a GPU, training text or downloaded data.
-    tokens = [0, 1, 2, 1, 1, 2, 1, 0]
-    count = 3 * 4 + 4 * 4 + 8 * 4 * 16 + 2 * 4 * 7 + 4 * 3
+    # The input of t=4 rows, two heads, the feed-forward pair and the output.
+    count = 4 * 4 + 8 * 4 * 16 + 2 * 4 * 7 + 4 * 3
     weights = [((i * 47 + i * i * 3 + variant * i) % 101) / 200 - 0.25
                for i in range(count)]
-    return " ".join(map(str, tokens + weights))
+    return " ".join(map(str, weights))
 
 
 def decoder(r):
-    original = (ROOT / "examples/decoder.tes").read_text(encoding="utf-8")
+    original = (ROOT / "tests/fixtures/attention/decoder.tes").read_text(encoding="utf-8")
     assert original.count("× 0.25)") == 2
     assert original.count("  p1 ←") == 1
     r.write("decoder.tes", original)
@@ -131,7 +129,7 @@ def decoder(r):
         expected = r.call("run", "literal.tes", "--dims", DIMS, data=data)
         if actual != expected:
             raise RuntimeError("shared scale changed the output of the literal edit")
-        print(f"  gradient output {variant}: {hashlib.sha256(actual.encode()).hexdigest()}")
+        print(f"  output {variant}: {hashlib.sha256(actual.encode()).hexdigest()}")
     # A silent one-head edit must not pass the two-head check.
     r.write("decoder.tes", edited.replace("× headScale)", "× 0.25)", 1))
     wrong = r.call("run", "decoder.tes", "--dims", DIMS, data=data)

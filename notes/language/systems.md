@@ -270,7 +270,7 @@ absolute step, append `"batch"`, the step, and the row to the root path
 using the typed labels above. Draw at element index zero. Step and row
 are nonnegative `i64` labels, independent of the worker and request order.
 The sampler returns starts; the caller supplies the corpus and can slice
-the indicated full windows. The existing Shakespeare driver uses
+the indicated full windows. The [Shakespeare entry](../../examples/shakespeare.tes) uses
 65-token windows for 64 next-token predictions per row.
 
 Pass `{sampler, positions:[{step,row},...]}` as JSON to
@@ -305,9 +305,6 @@ sentinel `i64::MAX + 1`; it can be restored, but cannot advance further.
 Zero steps leave the cursor unchanged, and zero rows give an empty offset
 array per step. CLI requests are limited to 8 MiB of input and one
 million steps or offsets.
-
-`python3 tests/random_parity.py target/debug/tessera` checks shifted Python inputs using
-saved offsets on a synthetic corpus, without a model.
 
 [random123-vectors]: https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors
 
@@ -376,8 +373,8 @@ for the floating-point entry signature.
 ### Linear algebra and neural networks
 
 `std.linalg` and `std.nn` expose typed, pure matrix wrappers. Dimensions
-are inferred at each call; repeated dimensions must agree. Each function preserves its declared precision, including the
-reverse pass for a caller's `grad`.
+are inferred at each call; repeated dimensions must agree. Each function
+preserves its declared precision.
 
 | Export | Matrix shapes and calculation | Checked failures |
 |---|---|---|
@@ -394,7 +391,7 @@ for other ranks or normalization axes. CPU execution is covered by
 regressions.
 
 The [imported attention example](../../examples/std-attention.tes) evaluates
-an F64 attention loss and gradients with respect to inputs and weights:
+an F64 attention loss:
 
 ```sh
 echo '1 2 -1 3 0 4  0.5 1 2 -2 1 0.5' | tessera run examples/std-attention.tes -

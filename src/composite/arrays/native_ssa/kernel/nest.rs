@@ -112,17 +112,17 @@ impl LoopBuilder<'_, '_> {
         }
     }
 
-    /// Add one contribution to an adjoint cell, as `Adjoints::add` does.
+    /// Add one contribution to a cell.
     pub(super) fn accumulate(
         &mut self,
-        adjoint: ValueId,
+        cells: ValueId,
         index: ValueId,
         value: ValueId,
     ) -> Result<(), Error> {
-        self.prove(adjoint, index)?;
-        let old = self.one(Op::Load(adjoint, index))?;
+        self.prove(cells, index)?;
+        let old = self.one(Op::Load(cells, index))?;
         let new = self.calc(Math::Add, old, value, self.sites.arithmetic.unwrap())?;
-        self.one(Op::Store(adjoint, index, new)).map(drop)
+        self.one(Op::Store(cells, index, new)).map(drop)
     }
 
     /// `base + index * step`. Each loop index is below an extent whose
@@ -371,26 +371,8 @@ impl LoopBuilder<'_, '_> {
         .map(drop)
     }
 
-    /// The token ID in cell `at`, below `limit`, or a failure at `site`.
-    pub(super) fn token(
-        &mut self,
-        ids: Cells,
-        at: ValueId,
-        limit: ValueId,
-        site: SiteId,
-    ) -> Result<ValueId, Error> {
-        let value = self.read(ids, at)?;
-        let id = self.flagged(Op::CheckedFloatToI64(value), site)?;
-        let zero = self.int(0)?;
-        let negative = self.one(Op::Compare(Compare::Lt, id, zero))?;
-        self.guard(negative, site, None)?;
-        let large = self.one(Op::Compare(Compare::Ge, id, limit))?;
-        self.guard(large, site, None)?;
-        Ok(id)
-    }
-
     /// The reference `layer_norm` over `count >= 1` binary64 cells, returning
-    /// the reciprocal standard deviation that the reverse pass needs.
+    /// the reciprocal standard deviation.
     pub(super) fn layer_lane(
         &mut self,
         count: ValueId,

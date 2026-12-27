@@ -255,9 +255,6 @@ pub(crate) enum Op {
     /// `f32::exp`. Results are `(value, failed)`; a non-finite result sets
     /// `failed` with a zero payload, as for `Checked`.
     CheckedExp(ValueId),
-    /// Binary32 natural logarithm through the C library's `logf`, the
-    /// function bound by the reference `f32::ln`, with the same convention.
-    CheckedLog(ValueId),
     /// Correctly rounded IEEE square root at the operand's width, as the
     /// reference `sqrt`. A negative nonzero operand sets `failed`.
     CheckedSqrt(ValueId),
@@ -471,7 +468,6 @@ impl Op {
         Some(match *self {
             Self::CheckedExp(x) if ty == Type::F32 => ("expf", vec![x]),
             Self::CheckedExp(x) => ("exp", vec![x]),
-            Self::CheckedLog(x) => ("logf", vec![x]),
             Self::CheckedHypot(x, y) => ("hypot", vec![x, y]),
             _ => return None,
         })

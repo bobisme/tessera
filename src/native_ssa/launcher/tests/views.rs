@@ -492,18 +492,18 @@ fn fused_region_consumes_flattened_shape() {
 }
 
 #[test]
-fn gradient_through_an_unsupported_operation_is_refused_before_native_entry() {
+fn an_unsupported_operation_is_refused_before_native_entry() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Matrix F32 v d → Matrix F32 v d ← grad((sum x) → compact, x)\n",
+        "main(x) : Matrix F32 v d → F32 ← (sum x) → compact\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
     let error = linked
         .with_native_launcher(false, false, |_, _, _| {
-            panic!("reverse pass reached native entry")
+            panic!("an operation without a kernel reached native entry")
         })
         .unwrap_err();
     assert_eq!(error.class, FailureClass::UnsupportedTarget);
@@ -511,12 +511,12 @@ fn gradient_through_an_unsupported_operation_is_refused_before_native_entry() {
 }
 
 #[test]
-fn decoder_rejects_a_tape_that_reads_an_unretained_slot() {
+fn decoder_rejects_a_kernel_that_reads_an_unretained_slot() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Vec F64 n → Vec F64 n ←\n  y ← x + 1\n  grad(sum (y * y),x)\n",
+        "main(x) : Matrix F64 m n → (Matrix F64 m n, F64) ←\n  y ← x + 1\n  s ← sum (y * y)\n  (y → softmax 1, s)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -533,12 +533,13 @@ fn decoder_rejects_a_tape_that_reads_an_unretained_slot() {
                         stage.layout.as_ref().map(|_| (index, stage))
                     })
                     .unwrap();
-                // The product's pull reads `y`, so fusion must keep it.
+                // The softmax reads `y`, so fusion must keep it.
                 let [primal] = stage.operands[..] else {
                     panic!("{:?}", stage.operands)
                 };
                 assert!(primal > 0 && primal < index);
-                assert!(program.fusions.is_empty());
+                assert_eq!(program.fusions.len(), usize::from(fuse));
+                assert!(!program.fusions.iter().any(|fusion| fusion.start < primal));
                 let word = |value: usize| (value as u32).to_le_bytes();
                 let mut needle = vec![array_wire::Action::Layout as u8];
                 for value in [stage.index, 1, primal] {
@@ -560,96 +561,22 @@ fn decoder_rejects_a_tape_that_reads_an_unretained_slot() {
                 // The stage's own result and later slots do not exist yet.
                 assert!(!tampered(index + 1));
                 assert!(!tampered(usize::MAX));
-                // Fusing the squares into their sum would hide `y * y`,
-                // whose extents the reverse pass reads.
-                let mut fused = launcher.bytes.clone();
-                fused.extend_from_slice(array_wire::FUSION);
-                for value in [1, primal, primal + 2, 0] {
-                    fused.extend(word(value));
+                // The squares and their sum are one loop. With `y` in it as well,
+                // nothing would make `y`.
+                for fusion in &program.fusions {
+                    let mut bytes = launcher.bytes.clone();
+                    let marker = bytes
+                        .windows(array_wire::FUSION.len())
+                        .rposition(|bytes| bytes == array_wire::FUSION)
+                        .unwrap();
+                    // The number of fusions, and then where this one begins.
+                    let start = marker + array_wire::FUSION.len() + 4;
+                    assert_eq!(bytes[start..start + 4], word(fusion.start));
+                    bytes[start..start + 4].copy_from_slice(&word(primal - 1));
+                    assert!(array_wire::Array::decode(&bytes).is_none());
                 }
-                assert!(array_wire::Array::decode(&fused).is_none());
             })
             .unwrap();
-    }
-}
-
-#[test]
-fn emitted_square_reverse_accumulates_shared_target() {
-    let helper = Helper::for_tests();
-    if helper.is_none() && !cfg!(feature = "native-cranelift") {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let launcher = distribution_launcher(dir.path());
-    for ty in ["F32", "F64"] {
-        let root = dir.path().join(ty);
-        fs::create_dir(&root).unwrap();
-        let source = format!("main(x) : Vec {ty} n → Vec {ty} n ← grad(sum (x * x),x)\n");
-        let entry = root.join("main.tes");
-        fs::write(&entry, source).unwrap();
-        let linked = Project::load(&entry).unwrap().link().unwrap();
-        let ordered_root = root.join("ordered");
-        let fused_root = root.join("fused");
-        fs::create_dir(&ordered_root).unwrap();
-        fs::create_dir(&fused_root).unwrap();
-        let ordered = application(&ordered_root, &launcher, &linked, helper.as_ref(), false);
-        let fused = application(&fused_root, &launcher, &linked, helper.as_ref(), true);
-        assert!(!ordered.is_empty());
-        for (ordered, fused) in ordered.iter().zip(&fused) {
-            let mut a = Command::new(ordered);
-            let mut b = Command::new(fused);
-            let a = invoke(&mut a, b"-0 1.5 -2");
-            let b = invoke(&mut b, b"-0 1.5 -2");
-            assert!(a.status.success(), "{a:?}");
-            assert_eq!(a.stdout, "⟨result: [0, 3, -4]⟩\n".as_bytes());
-            assert_eq!(a.stdout, b.stdout);
-            let overflow_inputs: &[&[u8]] = if ty == "F32" {
-                &[b"3.4e38", b"1.5e19 1.5e19"]
-            } else {
-                &[b"1.79e308", b"1.2e154 1.2e154"]
-            };
-            for &input in overflow_inputs {
-                for json in [false, true] {
-                    let mut a = Command::new(ordered);
-                    let mut b = Command::new(fused);
-                    if json {
-                        a.arg("--json");
-                        b.arg("--json");
-                    }
-                    let a = invoke(&mut a, input);
-                    let b = invoke(&mut b, input);
-                    assert_eq!(a.status.code(), Some(1), "{a:?}");
-                    assert_eq!(a.status.code(), b.status.code());
-                    assert_eq!(a.stdout, b.stdout);
-                    assert_eq!(a.stderr, b.stderr);
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn emitted_square_reverse_through_retained_view() {
-    let helper = Helper::for_tests();
-    if helper.is_none() && !cfg!(feature = "native-cranelift") {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let entry = dir.path().join("main.tes");
-    fs::write(
-        &entry,
-        "main(x) : Matrix F64 m n → Matrix F64 m n ←\n  y ← x → flatten\n  grad(sum (y * y),x)\n",
-    )
-    .unwrap();
-    let linked = Project::load(&entry).unwrap().link().unwrap();
-    let launcher = distribution_launcher(dir.path());
-    for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
-        let mut command = Command::new(&executable);
-        command.args(["--dims", "m=2,n=2"]);
-        command.env("TESSERA_NATIVE_ARRAY_STATS", "1");
-        let output = invoke(&mut command, b"1 -2 3 -4");
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(output.stdout, "⟨result: [[2, -4], [6, -8]]⟩\n".as_bytes());
     }
 }
 

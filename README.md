@@ -4,7 +4,7 @@ Tessera is an experimental **array programming language for AI agents**. Write a
 
 **How fast can the clearest version run?** A program that sorts an entire array and takes three elements can keep just three candidates. Tessera can show you why that works, which assumptions it needs and, for supported programs, a machine-checked proof.
 
-**Today:** the Rust toolchain interprets array programs, compiles programs for CPUs, and offers synthesis and verification for selected parts of the language. The batched Transformer has an [offline CPU example](examples/shakespeare_train/README.md) for training, validation, generation and resume.
+**Today:** the Rust toolchain interprets array programs, compiles programs for CPUs, and offers synthesis and verification for selected parts of the language.
 
 **Direction:** a general-purpose array language in which you can write whole applications, inspect its effects and reproduce failures in a simulated environment. [Modules, packages and unified specifications](#where-tessera-is-going) come first.
 
@@ -142,17 +142,10 @@ Support varies by program and target. See the [capability matrix](notes/language
 - Diagonals, [traces](examples/trace.tes) and axis permutations through index labels.
 - [Batched query–key scores](examples/scores.tes) and multi-head projections through tensor contractions.
 
-### Differentiation and machine learning
+### Attention
 
-- Reverse-mode differentiation of scalar objectives with `grad(loss, w)`.
-- Gradients with the same shape as the differentiated input.
-- [Loss, gradient and updated weights](examples/gradient.tes) returned together.
-- Inspection of forward values and derivatives in the same calculation.
 - Softmax and layer normalization along a selected axis.
 - [Scaled dot-product attention](examples/attention.tes) and [multi-head self-attention](examples/self-attention.tes).
-- F32 embeddings, causal attention and cross-entropy in [character language models](examples/char-lm.tes).
-- [Stacked decoder blocks](examples/stacked.tes) and [batched Transformer training graphs](examples/batched.tes).
-- [CPU Shakespeare training](examples/shakespeare_train/main.rs) with grouped gradients, AdamW, rollback, checkpoint resume, validation and generation. The driver combines Rust and [Tessera](examples/shakespeare.tes).
 
 ### Contracts, synthesis and verification
 
@@ -412,9 +405,9 @@ Three applications guide the next design decisions:
 |---|---|
 | Word-count CLI | Unicode text, byte streams, recoverable errors and [inferred effects with runtime permissions](notes/language/execution.md#effects-and-authority). |
 | Persistent store | [Deterministic simulation](notes/language/systems.md#deterministic-simulation) of failed writes and restarts. Turn a sufficiently complete [execution trace](notes/observability/replay.md) into a regression test without touching live files. |
-| Shakespeare training driver | Reusable functions, structured parameters, explicit random streams and checkpoints. [Built-in observability](notes/observability/README.md) should explain a run without forcing every intermediate tensor into memory. |
+| Training driver for a language model | Reusable functions, structured parameters, explicit random streams and checkpoints. [Built-in observability](notes/observability/README.md) should explain a run without forcing every intermediate tensor into memory. |
 
-The [language design index](notes/language/README.md) connects these proposals to [seven application reviews](notes/language/programs.md). Run the [workload gates](notes/language/programs.md#what-to-build-and-measure) to check the executable examples, expected diagnostics, cross-package proof, editor integration and CPU checkpoint resume. The implementation is still experimental.
+The [language design index](notes/language/README.md) connects these proposals to [seven application reviews](notes/language/programs.md). Run the [workload gates](notes/language/programs.md#what-to-build-and-measure) to check the executable examples, expected diagnostics, cross-package proof, and editor integration. The implementation is still experimental.
 
 ## Scope and further reading
 

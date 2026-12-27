@@ -99,10 +99,10 @@ fn checked_exp_calls_the_c_library_and_flags_nonfinite_results() {
 }
 
 #[test]
-fn f32_exp_and_log_match_the_reference_bits() {
-    let (module, ids, main) = crate::native_ssa::tests::float_math_fixture();
+fn f32_exp_matches_the_reference_bits() {
+    let (module, id, main) = crate::native_ssa::tests::float_math_fixture();
     let object = emit(module.verify().unwrap(), &[]).unwrap();
-    run_object_with(&object, &ids, &main, &["-lm"]);
+    run_object_with(&object, &[id], &main, &["-lm"]);
 }
 
 #[test]

@@ -564,15 +564,6 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             Value::Null,
         ),
         (
-            "f(x) : Vec F64 n → Vec F64 n ←\n  loss ← x → abs → sum\n  grad(loss,x)\n",
-            json!([0]),
-            "n=1",
-            "arithmetic",
-            "abs",
-            2,
-            Value::Null,
-        ),
-        (
             "f(a,b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
             json!([]),
             "m=5000,k=0,n=5000",

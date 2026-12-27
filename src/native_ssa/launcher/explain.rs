@@ -106,12 +106,6 @@ fn explain_array(
                 stage.count.unwrap_or_default()
             )
             .unwrap(),
-            Action::Result => writeln!(
-                out,
-                "result source-stage={} result={}",
-                stage.index, stage.operands[0]
-            )
-            .unwrap(),
             Action::Each => {
                 let each = stage.each.as_ref().expect("decoded map stage");
                 let blocks = each.lifted.as_ref().map(|lifted| lifted.boundaries.len());
@@ -176,7 +170,6 @@ fn explain_array(
                     Action::Pointwise => "pointwise",
                     Action::Filter => "filter",
                     Action::Matmul => "matmul",
-                    Action::Embedding => "embedding",
                     Action::SwapAxes if stage.axes.is_some_and(|[a, b]| a == b) => "compact-copy",
                     Action::SwapAxes => "swap-axes",
                     Action::Exp => operation.unwrap_or("unary"),
@@ -185,7 +178,6 @@ fn explain_array(
                     | Action::Layout
                     | Action::Each
                     | Action::Stack
-                    | Action::Result
                     | Action::Flatten
                     | Action::Reshape
                     | Action::Slice

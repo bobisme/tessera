@@ -26,9 +26,8 @@ review; completing a design task does not imply compiler support.
 
 ## What a complete program should be able to do
 
-Today [the batched decoder](examples/batched.tes) expresses a Transformer
-and its gradients. Its Python driver, `examples/batched.py` at the tag `archive/training`, reads text,
-builds a vocabulary, samples windows, runs training, saves checkpoints and
+At the tag `archive/training`, `examples/batched.tes` expresses a Transformer
+and its gradients, and a Python driver beside it reads text, builds a vocabulary, samples windows, runs training, saves checkpoints and
 generates dialogue. Moving that driver into Tessera is a useful test of
 the language. It requires strings, files, iteration, randomness and
 recoverable errors without giving up the mathematical clarity of the model.
@@ -345,11 +344,8 @@ different batch sizes. Infer common single-unknown cases, check exact
 division, reject ambiguous zero extents and preserve allocation limits.
 Show which constraints were proved statically and which survive as guards.
 
-Named records should let a decoder group related parameters. A structured
-gradient request should expose which leaves are trainable, how shared
-weights accumulate gradients and where each leaf lives in optimizer state.
-Use transparent aliases and ordered structural records. Keep parameter
-identity independent of [physical storage](notes/language/execution.md#memory-and-differentiation).
+Named records should let a decoder group related parameters. Use transparent aliases and ordered structural records. Keep parameter
+identity independent of [physical storage](notes/language/execution.md#memory).
 
 ### Text and collections
 
@@ -810,7 +806,7 @@ Earlier goals provide [regression examples](examples/):
 
 | Goal | Acceptance example |
 |---|---|
-| `bn-q067` · Composition | Extract reusable heads and blocks; compare outputs, gradients and failures. |
+| `bn-q067` · Composition | Extract reusable heads and blocks; compare outputs and failures. |
 | `bn-2hry` · Abstraction | Replace repeated signatures and positional weights with inspectable groups. |
 | `bn-1grt` · Shapes | Run one attention source at several batch sizes and context lengths. |
 | `bn-78uy` · Consistency | Compare acceptance, diagnostics and execution across tools and targets. |

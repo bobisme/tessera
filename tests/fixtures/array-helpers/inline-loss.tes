@@ -1,5 +1,5 @@
-score(x) : Matrix F64 2 2 → ⟨loss: F64 ∥ gradient: Matrix F64 2 2⟩ ←
+score(x) : Matrix F64 2 2 → ⟨loss: F64 ∥ both: Matrix F64 2 2⟩ ←
   left ← x × (x → transpose) + x
   right ← x × (x → transpose) + x
-  loss ← sum (left + right)
-  ⟨loss: loss ∥ gradient: grad(loss,x)⟩
+  both ← left + right
+  ⟨loss: sum both ∥ both: both⟩

@@ -1,8 +1,8 @@
-# One step of least squares: a product, its gradient and text around them.
-step(x, w, y) : Matrix F64 n k × Matrix F64 k 1 × Matrix F64 n 1 → (Matrix F64 k 1, F64) ←
-  loss ← sum((x @ w - y)²)
-  (w - grad(loss, w) * 0.125, loss)
+# The error of a linear model: a product, its loss and text around them.
+step(x, w, y) : Matrix F64 n k × Matrix F64 k 1 × Matrix F64 n 1 → (Matrix F64 n 1, F64) ←
+  error ← x @ w - y
+  (error * 0.125, sum(error²))
 
 main(name, x, w, y) : String × Matrix F64 _ _ × Matrix F64 _ 1 × Matrix F64 _ 1 → (String, Matrix F64 _ _, F64) ←
-  (next, loss) ← step(x, w, y)
-  (f"{name}: {length(x)}", next, loss)
+  (scaled, loss) ← step(x, w, y)
+  (f"{name}: {length(x)}", scaled, loss)

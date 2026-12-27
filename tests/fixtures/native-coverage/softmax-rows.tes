@@ -1,0 +1,1 @@
+f(x) : Matrix F64 3 4 → Matrix F64 3 3 ← (x @ (x → transpose) → softmax 1)²

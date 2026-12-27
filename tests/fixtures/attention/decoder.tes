@@ -1,0 +1,12 @@
+model(x, q1, k1, v1, o1, q2, k2, v2, o2, up, down, out) : Matrix F32 t d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d f × Matrix F32 f d × Matrix F32 d v → ⟨loss: F32 ∥ logits: Matrix F32 t v⟩ ←
+  a ← x → layerNorm 1
+  p1 ← causalSoftmax(((a @ q1) @ ((a @ k1) → transpose)) × 0.25)
+  p2 ← causalSoftmax(((a @ q2) @ ((a @ k2) → transpose)) × 0.25)
+  h1 ← (p1 @ (a @ v1)) @ o1
+  h2 ← (p2 @ (a @ v2)) @ o2
+  hidden ← x + (h1 + h2)
+  z ← (hidden → layerNorm 1) @ up
+  activated ← (z × 0.5) × (1.0 + (z / ((1.0 + z²) → sqrt)))
+  residual ← hidden + (activated @ down)
+  logits ← (residual → layerNorm 1) @ out
+  ⟨loss: sum (logits²) ∥ logits: logits⟩

@@ -203,12 +203,10 @@ guarantee, and the minimizer refuses the original.
 
 ## 7. The Shakespeare training driver
 
-The [Tessera entry](../../examples/shakespeare.tes) and
-[CPU driver](../../examples/shakespeare_train/main.rs) exercise grouped
-gradients, validation, generation and checkpoint resume.
-
-Match the responsibilities of the Python driver (`examples/batched.py` at the tag `archive/training`)
-and [batched.tes](../../examples/batched.tes) before replacing the driver:
+Training left the language for now (`bn-8kkh6`). The CPU driver, the Python driver and
+their programs are at the tag `archive/training`, in `examples/shakespeare_train` and
+`examples/batched.py`. The [Tessera entry](../../examples/shakespeare.tes) still reads the
+corpus and draws the batches. A driver in Tessera would look like this:
 
 ```tessera
 step(state, absoluteStep) ←
@@ -273,7 +271,7 @@ If Lean is installed through mise, prefix the Python command with
 | Store | Restricted directory access, crash and recovery boundaries, replay, minimization and reviewed regression proposals |
 | HTTP | A simulated four-worker queue and a single worker bound to an in-memory HTTP transport |
 | Register | Partition, delivery, retry, causal replay, reduction and the permanent-loss control |
-| Training | Grouped gradients, rollback, validation and CPU checkpoint resume on test data |
+| Corpus | Edition check, split and deterministic batches on test data |
 
 The JSON report identifies the binary, source dependencies, input, tool
 and policy. The unbound interpreter probes for effectful entries must fail
@@ -300,10 +298,10 @@ without requiring their full runtime in the first release.
 | Gate | Required evidence before expanding |
 |---|---|
 | Modules and source | Two packages, moved working directory, alias collision, changed dependency, locked offline Git build, one hole edit and all 17 `.spec` fixtures migrated. |
-| Functions and values | Same projection locally and imported; reject incorrect rank and conflicting axes. Compare expanded decoder interfaces, failures and gradients. |
+| Functions and values | Same projection locally and imported; reject incorrect rank and conflicting axes. Compare expanded decoder interfaces and failures. |
 | Execution | Scalar lazy branch, checked failures, stream cancellation, retained view and budget failure. Compare results with and without optimization. |
 | Host and tests | Word count and replacement under restricted and virtual providers. Replay the same failed write, prove no host mutation, minimize and rerun the regression. |
-| Expansion | Bounded HTTP shutdown, fair replica schedules, foreign descriptor checks, edition change and a verified resume path. |
+| Expansion | Bounded HTTP shutdown, fair replica schedules, foreign descriptor checks, and edition change. |
 
 For `bn-39oa` use a matrix keyed by fixture, source snapshot, tool,
 target and policy. Columns: parse/type, interpreter, plan, check, native

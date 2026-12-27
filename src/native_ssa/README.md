@@ -39,9 +39,8 @@ supplies up to 16, so only a launcher that reserves the failure words for them
 Sites with a completely static diagnostic also carry the interpreter message.
 `checked.exp` takes one `f64` or `f32` and produces `(value, failed)` like the
 binary checked operations. Both emitters call the C library's `exp` or `expf`,
-the functions bound by the reference `f64::exp` and `f32::exp`; `checked.log`
-takes an `f32` and calls `logf`, as `f32::ln` does. No width is computed at the
-other one and rounded. The LLVM call site is
+the functions bound by the reference `f64::exp` and `f32::exp`. No width is
+computed at the other one and rounded. The LLVM call site is
 `nobuiltin` so the optimizer cannot fold or replace it. A non-finite result
 sets `failed` with a zero payload. Only an emitted object that uses such an
 operation (`Op::libm` lists them, with `hypot`) imports its function, and only
@@ -757,7 +756,7 @@ Each step keeps its own operands and diagnostics. It lists the function's
 failure sites, and the launcher looks a site up in the step that it ran.
 Every build checks that a step's own roles imply the signature and storage
 contract of its function, and that it lists the sites which that function
-returns and none that another one returns. Reverse passes do not share yet.
+returns and none that another one returns.
 
 For each invocation, flatten operand scalars/buffers, then the optional
 private staging buffer, then the bound scalar metadata, in the private
@@ -791,9 +790,8 @@ uses lane 0. As with arithmetic stages, a failure publishes nothing and
 stops any later stage. Fusion treats `exp` as a region barrier. `sqrt` works
 the same way at either width.
 
-`einsum`, `layerNorm`, `softmax`, `causalSoftmax`, `crossEntropy`, F64
-`attention`, and reverse passes use
-one kernel form: read-only operands, private zeroed buffers, then `i64`
+`einsum`, `layerNorm`, `softmax`, `causalSoftmax` and F64
+`attention` use one kernel form: read-only operands, private zeroed buffers, then `i64`
 extents. The kernel derives its strides from the extents and checks every
 buffer length against them. `checked.sqrt` is the correctly rounded square
 root at either width, `checked.hypot` calls the C library function that `f64::hypot`
@@ -838,7 +836,7 @@ rather than running them unchecked.
 For dense ranks two through eight, [axis reductions](../../notes/language/native-cpu-axis-reduction.md)
 iterate output cells in row-major order and report the failing input's
 logical index. A zero-length reduction axis contributes the additive identity.
-The [view and gradient profile](../../notes/language/native-cpu-views.md)
+The [view profile](../../notes/language/native-cpu-views.md)
 describes retained roots, materialization and reuse restrictions. It also
 covers the checked integer vector `take` prefix view, which emits no kernel.
 

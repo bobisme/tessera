@@ -257,9 +257,9 @@ fn stock_array_failures_keep_source_lines_across_helper_instances() {
             )],
         ),
         (
-            "main(x) : Vec F64 n → Vec F64 n\n  ← grad(sum (x × 1e308 + x × 1e308), x)\n".into(),
+            "main(x) : Vec F64 n → F64\n  ← sum (x × 1e308 + x × 1e308)\n".into(),
             n1,
-            vec![("0", "line 3: backward line 3 (%2): non-finite gradient".into())],
+            vec![("1", format!("line 3: {overflow}"))],
         ),
     ]
     .into_iter()

@@ -119,9 +119,8 @@ impl<'a> NativeArray<'a> {
                 arithmetic,
                 accumulation,
                 bounds,
-                token,
             } = stage.sites;
-            let listed = [arithmetic, accumulation, bounds, token];
+            let listed = [arithmetic, accumulation, bounds];
             let listed: Vec<_> = listed.into_iter().flatten().collect();
             check(index, stage.function, &stage.signature, None, &listed)
         };
@@ -148,7 +147,6 @@ impl<'a> NativeArray<'a> {
                 | StepAction::Reshape { .. }
                 | StepAction::Slice { .. }
                 | StepAction::Take { .. }
-                | StepAction::Result { .. }
                 | StepAction::Stack { .. } => {}
             }
         }

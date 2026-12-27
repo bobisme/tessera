@@ -7,8 +7,7 @@ pub use super::wire::ARRAY_MAGIC as MAGIC;
 pub const MAPS_FEATURE: &str = "array-maps";
 /// Advertised by a launcher that knows [`ViewFactor::Entry`].
 pub const ENTRY_AXES_FEATURE: &str = "entry-axes";
-/// Advertised by a launcher that knows [`Layout::TOKEN`] and whose image has
-/// `expf` and `logf`.
+/// Advertised by a launcher whose image has `expf`.
 pub const FLOAT_MATH_FEATURE: &str = "f32-math";
 /// Advertised by a launcher that knows [`AROUND`].
 pub const NESTED_FEATURE: &str = "nested-results";
@@ -53,12 +52,10 @@ pub enum Action {
     /// Checked F64 `exp` over a canonical dense operand.
     Exp = 16,
     // 17 was the full integer sort; `Layout` runs every ordering kernel.
-    /// Gather one weight row per integer-valued F32 token ID.
-    Embedding = 18,
+    // 18 gathered rows for embeddings.
     /// A kernel whose private buffers and extents `Layout` describes.
     Layout = 19,
-    /// Another result of an earlier `Layout` stage, already computed.
-    Result = 20,
+    // 20 published another gradient of an earlier stage.
     /// Run the stages up to `Stack` once per item of the source's first axis.
     Each = 21,
     /// Close a map, stacking one slot of every item.
@@ -83,9 +80,7 @@ impl Action {
             14 => Self::SumAxis,
             15 => Self::Take,
             16 => Self::Exp,
-            18 => Self::Embedding,
             19 => Self::Layout,
-            20 => Self::Result,
             21 => Self::Each,
             22 => Self::Stack,
             _ => return None,
@@ -236,7 +231,6 @@ pub struct Layout<'a> {
 impl<'a> Layout<'a> {
     /// Bound one kernel's metadata before allocating for it.
     pub const MAX_BUFFERS: usize = 4096;
-    pub const TOKEN: u8 = 3;
 
     fn decode(cursor: &mut Cursor<'a>) -> Option<Self> {
         let checks = (0..cursor.byte()?)
@@ -278,7 +272,7 @@ impl<'a> Layout<'a> {
             return None;
         }
         let lanes = (0..sites)
-            .map(|_| cursor.byte().filter(|&lanes| lanes <= Self::TOKEN))
+            .map(|_| cursor.byte().filter(|&lanes| lanes <= 2))
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
             checks,
@@ -510,11 +504,7 @@ impl<'a> Stage<'a> {
             return None;
         }
         if matches!(action, Action::Slice) && operands != 3
-            || matches!(
-                action,
-                Action::Exp | Action::Result | Action::Each | Action::Stack
-            ) && operands != 1
-            || matches!(action, Action::Embedding) && operands != 2
+            || matches!(action, Action::Exp | Action::Each | Action::Stack) && operands != 1
             || matches!(action, Action::Reshape | Action::Flatten | Action::Take) && operands != 0
         {
             return None;
@@ -606,7 +596,6 @@ impl<'a> Stage<'a> {
             });
             if layout.lanes.len() != count
                 || !checked
-                || element != Kind::F32 && layout.lanes.contains(&Layout::TOKEN)
                 || !(vector && element == Kind::I64) && layout.cells != Cells::Element
             {
                 return None;
@@ -923,12 +912,6 @@ fn tape_order(boundaries: &[Boundary<'_>], fusions: &[Fusion]) -> Option<()> {
                 .any(|slot| slot > index || hidden(slot))
         {
             return None;
-        }
-        if matches!(stage.action, Action::Result) {
-            let source = boundaries[..index].get(stage.index)?.stage.as_ref()?;
-            if stage.operands[0] >= source.layout.as_ref()?.results {
-                return None;
-            }
         }
     }
     Some(())

@@ -1,3 +1,0 @@
-main(x) : Matrix F64 m n → Matrix F64 m n ←
-  y ← x → flatten
-  grad(sum (y * y),x)

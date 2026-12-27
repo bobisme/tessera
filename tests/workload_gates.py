@@ -37,11 +37,8 @@ FIXTURES = {
         "input": "[[123,125]]",
     },
     "register": BASE["replicated_register"],
-    "training": {
+    "corpus": {
         "source": "examples/shakespeare.tes",
-        "dependencies": ["examples/batched-symbolic.tes",
-                         *sorted(str(p.relative_to(ROOT)) for p in
-                                 (ROOT / "examples/shakespeare_train").glob("*.rs"))],
         "input": '["tiny.txt","A",{"generator":"philox4x32-10/1","seed":42,"path":[]},0]',
     },
     **{name: BASE[name] for name in
@@ -50,7 +47,7 @@ FIXTURES = {
 
 for name, line, capability in [
     ("word_count", 32, "cli.args"), ("streaming", 26, "cli.args"),
-    ("store", 26, "fs.read"), ("training", 80, "fs.read"),
+    ("store", 26, "fs.read"), ("corpus", 80, "fs.read"),
 ]:
     FIXTURES[name]["reject"] = {"interpreter": {
         "line": line, "reason": "^no provider bound for " + re.escape(capability) + "$",
@@ -63,7 +60,7 @@ SUITES = {
     "store": "persistent_store atomic_replacement files_v2 replay replay_minimize replay_regression native_simulation billing_recovery",
     "http": "http_service tasks network simulation_tasks machine",
     "register": "replicated_register simulation_scheduler simulation_network simulation_network_scheduler simulation_replay",
-    "training": "shakespeare batched_symbolic gradients parameter_groups",
+    "corpus": "shakespeare batched_symbolic",
     "execution": "application backend_differential results failure_order array_helpers array_rank flow polymorphism",
     "lifetime": "memory reuse array_view resources",
     "interfaces": "abi edition edition_migration service",
@@ -120,8 +117,6 @@ def main():
             suites += " native_tasks"
         checks[name] = execute(cargo + [arg for suite in suites.split() for arg in ("--test", suite)],
                                tests=True)
-    checks["resume"] = execute(cargo + ["--example", "shakespeare_train", "--", "--include-ignored"],
-                               tests=True)
     checks["selection_proof"] = execute(
         [str(binary), "check", "examples/packages/analysis/src/selection.tes"], proof=True)
     checks["stale_proof"] = execute(
@@ -141,7 +136,7 @@ def main():
     failures = [name for name, check in checks.items() if check["status"] != "passed"]
     required_cpu = {"statistics", "register"}
     if ordered_cpu:
-        required_cpu.update(("word_count", "streaming", "store", "training"))
+        required_cpu.update(("word_count", "streaming", "store", "corpus"))
     for name, fixture in report["fixtures"].items():
         for tool, cell in fixture["tools"].items():
             if "expected_rejection" in cell:

@@ -41,7 +41,6 @@ pub(crate) fn operands(op: &mut Op, mut value: impl FnMut(&mut ValueId)) {
         | Op::F32ToF64(a)
         | Op::CheckedF64ToF32(a)
         | Op::CheckedExp(a)
-        | Op::CheckedLog(a)
         | Op::CheckedSqrt(a)
         | Op::SignBit(a)
         | Op::CheckedFloatToI64(a)

@@ -204,7 +204,7 @@ contexts:
             - match: '\]'
               scope: punctuation.section.brackets.end.tessera
               pop: true
-    - match: '\b(?:sum|product|length|reverse|positive|sort|frequencies|take|keysByCount|selectRank|lagDiff|windowSum|rowSum|scanSum|abs|sign|exp|sqrt|softmax|layerNorm|causalSoftmax|crossEntropy|embedding|transpose|swapAxes|sumAxis|flatten|grad|attention|getOr|pair|some|none|count|map|fold|scan|tryFold|foldWhile|iterate|where|equalEach|mapErr)\b'
+    - match: '\b(?:sum|product|length|reverse|positive|sort|frequencies|take|keysByCount|selectRank|lagDiff|windowSum|rowSum|scanSum|abs|sign|exp|sqrt|softmax|layerNorm|causalSoftmax|transpose|swapAxes|sumAxis|flatten|attention|getOr|pair|some|none|count|map|fold|scan|tryFold|foldWhile|iterate|where|equalEach|mapErr)\b'
       scope: support.function.tessera
     - match: '\b(?:asc|desc|upper|lower)\b'
       scope: constant.language.tessera

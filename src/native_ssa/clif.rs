@@ -770,7 +770,6 @@ impl<'a, 'b> Lowering<'a, 'b> {
             }
             Op::Call(..)
             | Op::CheckedExp(_)
-            | Op::CheckedLog(_)
             | Op::CheckedHypot(..)
             | Op::Text(_)
             | Op::Bytes(_) => {

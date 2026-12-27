@@ -28,7 +28,7 @@ The [stable language](stable/WRITING.md) as decided in December 2026, not built 
 | [Branches, folds and streams](execution.md#control-flow) | `bn-2znc` | `bn-3dsj`, `bn-334s` |
 | [Results and failure order](execution.md#error-boundaries) | `bn-34la` | `bn-2cix`, `bn-28op` |
 | [Effect inference and enforcement](execution.md#effects-and-authority) | `bn-3j80` | `bn-1md4`, `bn-uy9w` |
-| [Memory and gradients](execution.md#memory-and-differentiation) | `bn-67v7` | `bn-1nno`, `bn-1wwp` |
+| [Memory](execution.md#memory) | `bn-67v7` | `bn-1nno`, `bn-1wwp` |
 | [Resources and durability](execution.md#resources-and-durability) | `bn-1b3n` | `bn-1x5y`, `bn-3ia1` |
 
 ## Systems
@@ -78,7 +78,7 @@ bn show bn-3r7u --format text
 | Array composition; general functions and lifting | `bn-q067`, `bn-19qv` |
 | Signatures and parameter groups; symbolic shapes | `bn-2hry`, `bn-1grt` |
 | Control flow and streams; results and failures | `bn-18jt`, `bn-lwh1` |
-| Effects and authority; storage and gradients; resource lifetimes | `bn-mi3r`, `bn-df18`, `bn-b5e6` |
+| Effects and authority; storage; resource lifetimes | `bn-mi3r`, `bn-df18`, `bn-b5e6` |
 | Randomness and secure providers; standard library and host interfaces | `bn-nk8s`, `bn-126n` |
 | Structured concurrency; deterministic simulation | `bn-1zuw`, `bn-2058` |
 | Native tests, property generation, fuzzing and mutation; coverage | `bn-1c3b`, `bn-29nh` |

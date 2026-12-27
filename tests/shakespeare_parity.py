@@ -1,18 +1,33 @@
-"""Compare Tessera to the Python Tiny Shakespeare driver with a local corpus."""
+"""Compare Tessera to Python with a local copy of Tiny Shakespeare."""
 
+import hashlib
 import json
 from pathlib import Path
 import random
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "examples"))
-from batched import B, T, batch, corpus, windows_from_offsets
-
 SOURCE = ROOT / "examples" / "shakespeare.tes"
+# Rows of a batch, and the tokens that each row predicts.
+B, T = 4, 64
+DIGEST = "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"
+
+
+def corpus(data):
+    if hashlib.sha256(data).hexdigest() != DIGEST:
+        raise ValueError("unexpected Tiny Shakespeare edition")
+    text = data.decode("utf-8")
+    split = len(text) * 9 // 10
+    alphabet = sorted(set(text[:split]))
+    ids = {c: i for i, c in enumerate(alphabet)}
+    tokens = [ids[c] for c in text]
+    return alphabet, tokens[:split], tokens[split:]
+
+
+def windows_from_offsets(train, offsets):
+    return [train[i:i+T+1] for i in offsets]
 
 
 def run(binary, args, data, **options):
@@ -50,11 +65,7 @@ def file_run(launcher, path, prompt, seed, step, **options):
 
 def check(binary, launcher, path):
     data = path.read_bytes()
-    # Run the actual Python oracle with this explicit path and prohibit a download.
-    with patch("batched.Path", return_value=path), patch(
-        "batched.urllib.request.urlopen", side_effect=AssertionError("network access")
-    ):
-        alphabet, train, valid = corpus()
+    alphabet, train, valid = corpus(data)
     alphabet_json = json.dumps("".join(alphabet))
     assert (len(alphabet), len(train), len(valid)) == (65, 1003854, 111540)
     byte_values = list(data)
@@ -67,7 +78,7 @@ def check(binary, launcher, path):
     step = fixture["step"]
     rng = random.Random(9001 + step)
     offsets = [rng.randrange(len(train) - T) for _ in range(B)]
-    windows = batch(train, step)
+    windows = windows_from_offsets(train, offsets)
     assert (offsets, windows) == (fixture["offsets"], fixture["windows"])
     assert tessera(binary, [train, offsets], "batchFromOffsets") == result(
         batch_record(offsets, windows)

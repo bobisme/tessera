@@ -677,7 +677,7 @@ There is no generated Rust/C code at application build:
 cc kernel.o metadata.o launcher-v1.o -o application
 ```
 
-Append `-lm` when `kernel.o` imports `exp`, `expf`, `logf` or `hypot`. `--linker builtin` does
+Append `-lm` when `kernel.o` imports `exp`, `expf` or `hypot`. `--linker builtin` does
 the same from an image, without `cc`; see
 [the runtime package](../../notes/language/native-runtime-package.md#launcher-images).
 Pass `-Wl,--gc-sections` to leave out the
@@ -710,10 +710,8 @@ helper origins. Matrix lanes distinguish product from accumulation failures
 through their site IDs; stock matrix diagnostics omit the cell number.
 Invalid status, lane or site values are infrastructure failures.
 
-The `f32-math` feature adds the index count 3 of a `Layout` failure site. It
-marks a bad token ID, which is a `bounds` failure without an index. The launcher
-images of such a package also supply `expf` and `logf`. A program that imports
-either function needs it.
+The launcher images of a package with the `f32-math` feature supply `expf`. A
+program that imports it needs that feature.
 
 The `entry-axes` feature adds view axis 4 and product factor 3 of a `Reshape`
 stage. Each is followed by the name of a dimension of the entry signature,
@@ -804,12 +802,7 @@ Limits of the pure launcher:
   `f64::exp` binds, so its executable links `libm`; F32 `exp`
   and `sign` refuse. `sqrt` is admitted for F64 and F32. `einsum` is admitted for every element type;
   `softmax` and `layerNorm` for F64 and F32; `attention` for F64 only;
-  `causalSoftmax` and `crossEntropy` for F32, their only type. `grad` is admitted
-  through every operation in the [reverse profile](../../notes/language/native-cpu-views.md#reverse-passes).
-  F32 `embedding` gathers weight rows for a vector
-  of F32 token IDs. The result extent is bounded first; then every ID is
-  checked in order, including for zero-width rows, and a fractional,
-  negative or too-large ID fails as `bounds`. Integer vectors support every stage the language has: filters,
+  `causalSoftmax` for F32, its only type. Integer vectors support every stage the language has: filters,
   maps, windows, scans, products, indexed sums, frequency tables, ordering,
   checked `take` prefix views, and F64 arithmetic and sums over them. A
   vector input may have a fixed length and an element range such as `Int[0..255]`;
@@ -834,13 +827,12 @@ Limits of the pure launcher:
   extents are listed in the metadata as shape witnesses. The launcher checks
   the listed shape conditions in order, then passes the retained operands,
   one fresh zeroed allocation per buffer, and the extents. The first buffers
-  are results; the rest are scratch and are dropped. Action 20 publishes
-  another result of an earlier action-19 stage. The decoder rejects a stage
+  are results; the rest are scratch and are dropped. The decoder rejects a stage
   that names a later slot, or one hidden inside a fused region. In integer
   vector programs an extent can also be a window count or a bounded prefix
   length, and the metadata says whether result cells hold integers, binary64
   values or key/count rows, whether the kernel returns a row count, and how
-  many indices each failure names. Actions 11 and 17 are retired.
+  many indices each failure names. Actions 11, 17, 18 and 20 are retired.
 - Scalar `--max-work` and `--require-termination` are still unsupported;
   this launcher does not implement the stock scalar source-step meter.
 - Private metadata is capped at 4 MiB. Ordinary fallible staging allocation

@@ -14,10 +14,10 @@ use crate::composite::beyond::Beyond;
 
 mod bind;
 mod fusion;
-mod gradient;
 pub(in crate::composite) mod helper;
 mod kernel;
 mod launcher;
+mod layouts;
 mod map;
 mod reshape;
 mod shared;
@@ -44,8 +44,6 @@ enum Kernel {
     },
     Positive,
     Matmul,
-    /// Copy the weight row named by each integer-valued F32 token ID.
-    Embedding,
     /// Swapping an axis with itself is a fresh logical-order copy (`compact`).
     SwapAxes {
         axes: [usize; 2],
@@ -105,13 +103,8 @@ enum StepAction {
     },
     Run(Stage),
     /// A kernel with metadata-described buffers: contraction, normalization,
-    /// attention, a whole reverse pass, or most vector operations.
-    Layout(gradient::LayoutStage),
-    /// Another gradient computed by the `Layout` stage of an earlier step.
-    Result {
-        stage: usize,
-        result: usize,
-    },
+    /// attention, or most vector operations.
+    Layout(layouts::LayoutStage),
     /// Run the steps up to `end` once per item of the source's first axis.
     Each(map::Each),
     /// Close the map that `start` opened, stacking this slot of every item.
@@ -264,10 +257,6 @@ impl<'a> NativeArray<'a> {
                 });
                 continue;
             }
-            if let Grad(loss) = step.op {
-                entry.reverse_layout(plan, index, loss)?;
-                continue;
-            }
             if entry.forward_layout(plan, index)? {
                 continue;
             }
@@ -280,9 +269,9 @@ impl<'a> NativeArray<'a> {
         }
         entry.check_kernels()?;
         if !entry.storage.is_empty() {
-            // Refuse before any artifact exists if a tape read or an adjoint
-            // write could leave its buffer or reach a borrowed primal.
-            gradient::verify_kernels(&entry.module, &entry.storage)?;
+            // Refuse before any artifact exists if a read or a write could
+            // leave its buffer or change an operand.
+            layouts::verify_kernels(&entry.module, &entry.storage)?;
         }
         Ok(entry)
     }
@@ -349,7 +338,7 @@ impl<'a> NativeArray<'a> {
         }
         entry.check_kernels()?;
         if !entry.storage.is_empty() {
-            gradient::verify_kernels(&entry.module, &entry.storage)?;
+            layouts::verify_kernels(&entry.module, &entry.storage)?;
         }
         Ok(entry)
     }
@@ -620,11 +609,6 @@ impl<'a> NativeArray<'a> {
         self.vector_failure(index, Op::take_failure(count, len))
     }
 
-    /// The interpreter's failure for a bad token ID. It names no position.
-    fn token_failure(&self, index: usize) -> ExecutionFailure {
-        self.array_failure(index, TensorFailure::bounds("invalid token ID"))
-    }
-
     fn arithmetic_failure(
         &self,
         index: usize,
@@ -692,20 +676,6 @@ impl<'a> NativeArray<'a> {
                 let count =
                     volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
                 scalars.extend([count, depth, inner].map(|n| ssa::Constant::I64(n as i64)));
-                (shape, Some(count))
-            }
-            Kernel::Embedding => {
-                let &[rows, width] = shapes[stage.operands[0]].as_slice() else {
-                    return Err(protocol_error());
-                };
-                let &[tokens] = shapes[stage.operands[1]].as_slice() else {
-                    return Err(protocol_error());
-                };
-                // The reference bounds the result before reading any ID.
-                let shape = vec![tokens, width];
-                let count =
-                    volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
-                scalars.extend([rows, width, tokens].map(|n| ssa::Constant::I64(n as i64)));
                 (shape, Some(count))
             }
             Kernel::Matmul => {
@@ -939,18 +909,6 @@ impl BoundArray<'_, '_> {
                         _ => return Err(protocol_error()),
                     }
                 }
-                StepAction::Result { stage, result } => {
-                    let StepAction::Layout(source) = &entry.steps[*stage] else {
-                        return Err(protocol_error());
-                    };
-                    let shape = source.layout.buffers[*result].iter().map(|extent| {
-                        let Extent::Axis(slot, axis) = *extent else {
-                            unreachable!("gradient shapes name slots")
-                        };
-                        shapes[slot][axis]
-                    });
-                    (roots[stage + 1] + result, shape.collect())
-                }
                 StepAction::Each(_) | StepAction::Stack { .. } => return Err(protocol_error()),
                 StepAction::Run(stage) => {
                     let call = entry.prepare(index, stage, &shapes)?;
@@ -972,14 +930,6 @@ impl BoundArray<'_, '_> {
                             (values.len() - 1, shape)
                         }
                         KernelReply::Buffers(_) => return Err(protocol_error()),
-                        KernelReply::Failed { site, lane } if Some(site) == stage.sites.token => {
-                            let tokens = volume_checked(&shapes[stage.operands[1]])
-                                .expect("bound token IDs");
-                            lane.and_then(|i| usize::try_from(i).ok())
-                                .filter(|&i| i < tokens)
-                                .ok_or_else(protocol_error)?;
-                            return Err(entry.token_failure(index));
-                        }
                         KernelReply::Failed { site, lane }
                             if Some(site) == stage.sites.arithmetic
                                 || Some(site) == stage.sites.accumulation =>
@@ -1070,7 +1020,6 @@ fn ranked_kernel(
         Length => (Kernel::Length, vec![step.src]),
         Matmul(rhs) => (Kernel::Matmul, vec![step.src, rhs]),
         // Array inputs share one precision, so the F32 table has F32 IDs.
-        Embedding(ids) => (Kernel::Embedding, vec![step.src, ids]),
         Swap(a, b) => (
             Kernel::SwapAxes {
                 axes: [a, b],

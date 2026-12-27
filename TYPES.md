@@ -777,9 +777,9 @@ ordered argument slots, inferred shapes, and lexical references from the
 defining module. The CPU interpreter and generated Rust reuse the forward
 values of an earlier completed call with the same resolved definition
 and specialization. Calls whose expanded body contains runtime shape guards,
-`grad`, `map`, `mapRows` or `compact` are excluded. The budgeted CPU runner
-shares the payload and its lease for reused values. Reverse rules and the reference graph
-keep their original slots. There is no persistent cache or reuse based
+`map`, `mapRows` or `compact` are excluded. The budgeted CPU runner
+shares the payload and its lease for reused values. The reference graph
+keeps its original slots. There is no persistent cache or reuse based
 on runtime equality of distinct slots. Recursive expansion is diagnosed
 with its call chain. Array lowering caps the active expansion stack at 64
 definitions and graphs with typed helpers at 4,096 expanded helper calls.

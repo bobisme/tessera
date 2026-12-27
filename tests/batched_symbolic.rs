@@ -8,29 +8,22 @@ use tessera::FailureClass;
 
 include!("support/typed.rs");
 
-const BATCHED: &str = include_str!("../examples/batched-symbolic.tes");
+const BATCHED: &str = include_str!("fixtures/attention/batched-symbolic.tes");
 const MODEL: &str = "v=5,d=3,f=7";
 const CASES: [(usize, usize); 4] = [(1, 1), (1, 5), (2, 3), (3, 5)];
 
-fn parameter_count(context: usize, vocabulary: usize) -> usize {
-    // Token and position embeddings, 32 head matrices, four feed-forward
-    // matrices, and the final projection.
-    vocabulary * 3 + context * 3 + 32 * 3 * 32 + 4 * 3 * 7 + 3 * vocabulary
+fn parameter_count(vocabulary: usize) -> usize {
+    // 32 head matrices, four feed-forward matrices, and the final projection.
+    32 * 3 * 32 + 4 * 3 * 7 + 3 * vocabulary
 }
 
 fn inputs(batch: usize, context: usize) -> Vec<f32> {
-    let tokens = batch * context;
-    let mut data = (0..tokens)
-        .map(|i| ((i * 7 + i / context) % 5) as f32)
-        .collect::<Vec<_>>();
-    data.extend((0..tokens).map(|i| ((i * 3 + 1 + i / context) % 5) as f32));
-    data.extend((0..tokens).map(|i| (i % context) as f32));
-    data.extend(weights(context, 5));
-    data
+    let rows = (0..batch * context * 3).map(|i| ((i * 29 + 5) % 47) as f32 / 40. - 0.5);
+    rows.chain(weights(5)).collect()
 }
 
-fn weights(context: usize, vocabulary: usize) -> impl Iterator<Item = f32> {
-    (0..parameter_count(context, vocabulary)).map(|i| ((i * 37 + 7) % 53) as f32 / 200. - 0.13)
+fn weights(vocabulary: usize) -> impl Iterator<Item = f32> {
+    (0..parameter_count(vocabulary)).map(|i| ((i * 37 + 7) % 53) as f32 / 200. - 0.13)
 }
 
 fn numbers(text: &str) -> Vec<f64> {
@@ -39,18 +32,11 @@ fn numbers(text: &str) -> Vec<f64> {
         .collect()
 }
 
-fn outputs(result: &Value) -> Vec<f64> {
-    result["fields"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|field| {
-            field[1]
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(|row| row.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()))
-        })
+fn logits(result: &Value) -> Vec<f64> {
+    let fields = result["fields"].as_array().unwrap();
+    let field = fields.iter().find(|field| field[0] == "logits").unwrap();
+    let rows = field[1].as_array().unwrap().iter();
+    rows.flat_map(|row| row.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()))
         .collect()
 }
 
@@ -64,16 +50,6 @@ fn trace(result: &Value, operation: &str) -> Vec<Vec<f64>> {
         .collect()
 }
 
-fn close(actual: &[f64], expected: &[f64], tolerance: f64) {
-    assert_eq!(actual.len(), expected.len());
-    for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
-        assert!(
-            (a - b).abs() <= tolerance * (1. + b.abs()),
-            "{i}: {a} vs {b}"
-        );
-    }
-}
-
 #[test]
 fn symbolic_batch_matches_independent_rank_two_sequences() {
     for (batch, context) in CASES {
@@ -82,22 +58,9 @@ fn symbolic_batch_matches_independent_rank_two_sequences() {
 }
 
 #[test]
-fn shakespeare_python_windows_match_independent_rank_two_sequences() {
-    let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/shakespeare-python.json")).unwrap();
-    let windows: Vec<Vec<u8>> = serde_json::from_value(fixture["windows"].clone()).unwrap();
-    assert_eq!(windows.len(), 4);
-    assert!(windows.iter().all(|window| window.len() == 65));
-    let mut data = Vec::new();
-    for shift in 0..=1 {
-        data.extend(
-            windows
-                .iter()
-                .flat_map(|window| window[shift..shift + 64].iter().copied().map(f32::from)),
-        );
-    }
-    data.extend((0..4).flat_map(|_| (0..64).map(|position| position as f32)));
-    data.extend(weights(64, 65));
+fn a_long_context_matches_independent_rank_two_sequences() {
+    let rows = (0..4 * 64 * 3).map(|i| ((i * 31 + 3) % 61) as f32 / 50. - 0.6);
+    let data: Vec<_> = rows.chain(weights(65)).collect();
     match_independent_rows(4, 64, 65, &data);
 }
 
@@ -114,20 +77,15 @@ fn match_independent_rows(batch: usize, context: usize, vocabulary: usize, data:
     let reference = batched.run_array_json(&json!(data), &dims, true).unwrap();
     let fast = batched.run_array_json(&json!(data), &dims, false).unwrap();
     assert_eq!(fast["fields"], reference["fields"]);
-    assert_eq!(reference["fields"].as_array().unwrap().len(), 39);
     let transposes = trace(&reference, "swapAxes");
     let probabilities = trace(&reference, "causalSoftmax");
     assert_eq!(transposes.len(), 8);
     assert_eq!(probabilities.len(), 8);
-    let mut gradient_sum = vec![0.; parameter_count(context, vocabulary)];
-    let tokens = batch * context;
+    let mut separately = vec![];
+    let cells = context * 3;
     for sequence in 0..batch {
-        let mut separate = vec![];
-        for offset in [0, tokens, 2 * tokens] {
-            let start = offset + sequence * context;
-            separate.extend_from_slice(&data[start..start + context]);
-        }
-        separate.extend_from_slice(&data[3 * tokens..]);
+        let mut separate = data[sequence * cells..][..cells].to_vec();
+        separate.extend_from_slice(&data[batch * cells..]);
         let expected = unbatched
             .run_array_json(
                 &json!(separate),
@@ -148,12 +106,11 @@ fn match_independent_rows(batch: usize, context: usize, vocabulary: usize, data:
                 assert!(values[row + 1..].iter().all(|p| *p == 0.));
             }
         }
-        for (sum, gradient) in gradient_sum.iter_mut().zip(outputs(&expected)) {
-            *sum += gradient;
-        }
+        separately.extend(logits(&expected));
     }
-    close(&outputs(&reference), &gradient_sum, 1e-5);
-    assert!(gradient_sum.iter().any(|g| g.abs() > 1e-3));
+    let together = logits(&reference);
+    assert_eq!(together, separately);
+    assert!(together.iter().any(|x| x.abs() > 1e-3));
 }
 
 fn build(target: &str, executable: &Path) {
@@ -162,7 +119,7 @@ fn build(target: &str, executable: &Path) {
             "build",
             "--backend",
             "rust",
-            "examples/batched-symbolic.tes",
+            "tests/fixtures/attention/batched-symbolic.tes",
             "--target",
             target,
             "-o",
@@ -207,7 +164,7 @@ fn standalone_cpu_matches_reference_and_rejects_invalid_shapes_and_allocations()
     let source = parse_typed(BATCHED).unwrap();
     for (batch, context) in CASES {
         let data = inputs(batch, context);
-        // The executable infers batch from the flat token count.
+        // The executable infers batch from the count of cells.
         let dims = format!("context={context},{MODEL}");
         let expected = source.inspect_f32(&data, &dims).unwrap();
         let result = execute(&executable, &data, &dims);

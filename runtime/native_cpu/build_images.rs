@@ -14,7 +14,7 @@ pub(crate) const FLAGS: &[&str] = &[
 ];
 
 /// The C library functions that a program may call. Those of libm have a fixed
-/// version. For `exp`, `expf` and `logf` it is the one that the interpreter
+/// version. For `exp` and `expf` it is the one that the interpreter
 /// binds: glibc also keeps wrappers from before 2.27 and 2.29. glibc 2.35 gave
 /// `hypot` a newer one with the same results.
 const IMPORTS: &[(&str, &str)] = &[
@@ -25,16 +25,13 @@ const IMPORTS: &[(&str, &str)] = &[
     ("bcmp", "bcmp"),
     ("exp", "tessera_exp"),
     ("expf", "tessera_expf"),
-    ("logf", "tessera_logf"),
     ("hypot", "tessera_hypot"),
 ];
 const VERSIONS: &str = ".symver tessera_exp,exp@GLIBC_2.29
 .symver tessera_expf,expf@GLIBC_2.27
-.symver tessera_logf,logf@GLIBC_2.27
 .symver tessera_hypot,hypot@GLIBC_2.2.5
 .weak tessera_exp
 .weak tessera_expf
-.weak tessera_logf
 .weak tessera_hypot
 ";
 /// Neighbouring notes with different alignments get a program header each. GNU

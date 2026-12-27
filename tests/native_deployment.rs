@@ -295,7 +295,7 @@ fn reachability_changes_the_selected_runtime_components() {
             "bridge.tes",
             include_str!("fixtures/application/text-array.tes"),
         ),
-        ("gradient.tes", include_str!("../examples/gradient.tes")),
+        ("matrix.tes", include_str!("../examples/f32-matmul.tes")),
     ] {
         fs::write(root.join(file), source).unwrap();
     }
@@ -331,13 +331,12 @@ fn reachability_changes_the_selected_runtime_components() {
             "scalar_values"
         ])
     );
-    let report = inventory(root, "gradient.tes", "gradient");
+    let report = inventory(root, "matrix.tes", "matrix");
     assert_eq!(
         report["runtime_components"],
         json!([
             "array_driver",
             "array_kernels",
-            "array_reverse_mode",
             "array_view",
             "checked_stdio"
         ])

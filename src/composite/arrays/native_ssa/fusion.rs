@@ -105,13 +105,7 @@ impl NativeArray<'_> {
                 StepAction::Reshape { .. } => Err("reshape-view"),
                 StepAction::Slice { .. } => Err("slice-view"),
                 StepAction::Take { .. } => Err("take-view"),
-                StepAction::Layout(_)
-                    if matches!(ranked.map(|p| &p.steps[index].op), Some(Grad(_))) =>
-                {
-                    Err("reverse-pass")
-                }
                 StepAction::Layout(_) => Err("whole-buffer-kernel"),
-                StepAction::Result { .. } => Err("reverse-pass"),
                 StepAction::Each(_) | StepAction::Stack { .. } => Err("map-boundary"),
             }
         };
@@ -250,7 +244,6 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::Length => "length",
         Kernel::Positive => "filter",
         Kernel::Matmul => "matmul",
-        Kernel::Embedding => "embedding",
         Kernel::SwapAxes { .. } => "layout-change",
         Kernel::Exp { .. } => "unary-exp",
         Kernel::Abs { .. } => "unary-abs",

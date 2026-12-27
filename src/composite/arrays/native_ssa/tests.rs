@@ -2,7 +2,7 @@ use super::*;
 use crate::composite::beyond::testing::{limited, stopped};
 use crate::native_ssa::{Constant, Verified, eval};
 
-mod reverse;
+mod kernels;
 mod shared;
 mod trial_replay;
 mod vector;
@@ -212,64 +212,6 @@ fn ranked<T: Element + Copy>(
     let expected = on_words(plan, expected);
     assert_eq!(got, expected, "{source}\nargs: {dims}");
     (got, sites.into_iter().map(|(_, lane)| lane).collect())
-}
-
-#[test]
-fn square_sum_reverse_accumulates_shared_target_in_order() {
-    use Constant::{F32, F64};
-    let real = "f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum (x * x),x)\n";
-    let encode64 = |x: f64| F64(x.to_bits());
-    let (result, _) = ranked(real, &[-0.0, 1.5, -2.0], "", encode64);
-    assert_eq!(
-        result.unwrap(),
-        (
-            Value::Dense(vec![encode64(0.0), encode64(3.0), encode64(-4.0)]),
-            vec![3]
-        )
-    );
-    assert_eq!(
-        ranked(real, &[], "", encode64).0.unwrap(),
-        (Value::Dense(vec![]), vec![0])
-    );
-    let single = "f : Vec F32 n → Vec F32 n\nf(x) ← grad(sum (x * x),x)\n";
-    let encode32 = |x: f32| F32(x.to_bits());
-    let (result, _) = ranked(single, &[-0.0, 1.5, -2.0], "", encode32);
-    assert_eq!(
-        result.unwrap(),
-        (
-            Value::Dense(vec![encode32(0.0), encode32(3.0), encode32(-4.0)]),
-            vec![3]
-        )
-    );
-    assert!(ranked(single, &[f32::MAX], "", encode32).0.is_err());
-    let edge32 = [f32::from_bits(1), -f32::from_bits(1), 1.5e19];
-    assert!(ranked(single, &edge32, "", encode32).0.is_ok());
-    assert!(ranked(single, &[1.5e19, 1.5e19], "", encode32).0.is_err());
-    let edge64 = [f64::from_bits(1), -f64::from_bits(1), 1.2e154];
-    assert!(ranked(real, &edge64, "", encode64).0.is_ok());
-    assert!(ranked(real, &[1.2e154, 1.2e154], "", encode64).0.is_err());
-    let shared_view =
-        "f : Matrix F64 m n → Matrix F64 m n\nf(x) ←\n  y ← x → flatten\n  grad(sum (y * y),x)\n";
-    let (result, _) = ranked(shared_view, &[1.0, -2.0, 3.0, -4.0], "m=2,n=2", encode64);
-    assert_eq!(
-        result.unwrap(),
-        (
-            Value::Dense(vec![
-                encode64(2.0),
-                encode64(-4.0),
-                encode64(6.0),
-                encode64(-8.0)
-            ]),
-            vec![2, 2]
-        )
-    );
-    let flat = "f : Matrix F64 m n → Matrix F64 m n\nf(x) ← grad(sum ((x → flatten) * (x → flatten)),x)\n";
-    // Two distinct views of one input accumulate through separate adjoints.
-    let inputs = [1.0, -2.0, 3.0, -4.0];
-    assert_eq!(
-        ranked(flat, &inputs, "m=2,n=2", encode64).0,
-        ranked(shared_view, &inputs, "m=2,n=2", encode64).0
-    );
 }
 
 #[test]
@@ -510,38 +452,6 @@ fn ranked_binary_diagnostics_keep_step_then_lane_order() {
 }
 
 #[test]
-fn embedding_gathers_rows_and_stops_at_the_first_bad_token() {
-    let encode = |x: f32| Constant::F32(x.to_bits());
-    let source =
-        "f : Matrix F32 v d × Vec F32 t → Matrix F32 t d\nf(table,ids) ← embedding(table,ids)\n";
-    let table = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
-    let with = |ids: &[f32]| [table.as_slice(), ids].concat();
-    let (got, lanes) = ranked(source, &with(&[2.0, -0.0, 2.0]), "v=3,d=2,t=3", encode);
-    assert_eq!(
-        got,
-        Ok((
-            Value::Dense([5.0, 6.0, 1.0, 2.0, 5.0, 6.0].map(encode).to_vec()),
-            vec![3, 2]
-        ))
-    );
-    assert!(lanes.is_empty());
-    for bad in [-1.0, 3.0, 0.5, f32::MAX] {
-        let (got, lanes) = ranked(source, &with(&[1.0, bad, -1.0]), "v=3,d=2,t=3", encode);
-        assert_eq!(got.unwrap_err().operation.as_deref(), Some("embedding"));
-        assert_eq!(lanes, [Some(1)], "{bad}");
-    }
-    // Zero-width rows and an empty table still check every ID.
-    let (got, lanes) = ranked(source, &[0.0f32, 3.0], "v=3,d=0,t=2", encode);
-    assert_eq!(got.unwrap_err().class, FailureClass::Bounds);
-    assert_eq!(lanes, [Some(1)]);
-    let (got, lanes) = ranked(source, &[0.0f32], "v=0,d=2,t=1", encode);
-    assert_eq!(got.unwrap_err().class, FailureClass::Bounds);
-    assert_eq!(lanes, [Some(0)]);
-    let (got, _) = ranked::<f32>(source, &[], "v=0,d=2,t=0", encode);
-    assert_eq!(got.unwrap().1, [0, 2]);
-}
-
-#[test]
 fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     let encode = |x: f64| Constant::F64(x.to_bits());
     let dense = "f : Matrix F64 m n → Matrix F64 m n\nf(x) ← exp x\n";
@@ -599,7 +509,7 @@ fn checked_exp_matches_reference_bits_and_first_failing_lane() {
 }
 
 #[test]
-fn sign_and_its_reverse_match_the_oracle_at_either_zero() {
+fn sign_matches_the_oracle_at_either_zero() {
     let int = "f : Matrix Int m n → Matrix Int n m\nf(x) ← x → transpose → sign\n";
     let (got, _) = ranked(int, &[-3, i64::MAX, 0, i64::MIN], "m=2,n=2", Constant::I64);
     let expected = [-1, 0, 1, -1].map(Constant::I64);
@@ -610,25 +520,10 @@ fn sign_and_its_reverse_match_the_oracle_at_either_zero() {
     let (got, _) = ranked(single, &inputs, "", encode32);
     let expected = [0.0, 0.0, -1.0, 1.0].map(encode32);
     assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![4])));
-    let encode = |x: f64| Constant::F64(x.to_bits());
-    let reverse = "f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum ((x → sign) × x),x)\n";
-    let (got, _) = ranked(reverse, &[-0.5, 1e300], "", encode);
-    assert_eq!(
-        got,
-        Ok((Value::Dense([-1.0, 1.0].map(encode).to_vec()), vec![2]))
-    );
-    let (got, _) = ranked(reverse, &[-0.5, -0.0], "", encode);
-    let failure = got.unwrap_err();
-    assert!(
-        failure
-            .message
-            .contains("sign derivative undefined at zero"),
-        "{failure}"
-    );
 }
 
 #[test]
-fn sqrt_and_its_reverse_match_the_oracle_at_zero_and_below() {
+fn sqrt_matches_the_oracle_at_zero_and_below() {
     let encode32 = |x: f32| Constant::F32(x.to_bits());
     let encode64 = |x: f64| Constant::F64(x.to_bits());
     let single = "f : Vec F32 n → Vec F32 n\nf(x) ← x → sqrt\n";
@@ -653,25 +548,10 @@ fn sqrt_and_its_reverse_match_the_oracle_at_zero_and_below() {
     let (got, lanes) = ranked(scalar, &[1.0, -3.0], "", encode64);
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("sqrt"));
     assert_eq!(lanes, [Some(0)]);
-
-    let reverse = "f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum (x → sqrt),x)\n";
-    let (got, _) = ranked(reverse, &[4.0, 0.25], "", encode64);
-    let expected = [0.25, 1.0].map(encode64);
-    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2])));
-    for zero in [0.0, -0.0] {
-        let (got, lanes) = ranked(reverse, &[1.0, zero], "", encode64);
-        let failure = got.unwrap_err();
-        assert!(
-            failure
-                .message
-                .contains("sqrt derivative undefined at zero")
-        );
-        assert_eq!(lanes, [None]);
-    }
 }
 
 #[test]
-fn abs_and_its_reverse_match_the_oracle_at_zero_and_the_integer_minimum() {
+fn abs_matches_the_oracle_at_zero_and_the_integer_minimum() {
     let int = "f : Matrix Int m n → Matrix Int n m\nf(x) ← x → transpose → abs\n";
     let (got, lanes) = ranked(int, &[-3, i64::MAX, 0, -i64::MAX], "m=2,n=2", Constant::I64);
     let expected = [3, 0, i64::MAX, i64::MAX].map(Constant::I64);
@@ -693,31 +573,6 @@ fn abs_and_its_reverse_match_the_oracle_at_zero_and_the_integer_minimum() {
     let (got, _) = ranked(double, &inputs, "", encode64);
     let expected = [0.0, 0.0, f64::from_bits(1), f64::MAX].map(encode64);
     assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![4])));
-
-    for flat in ["x", "x → flatten"] {
-        let source =
-            format!("f : Matrix F64 m n → Matrix F64 m n\nf(x) ← grad(sum ({flat} → abs),x)\n");
-        let (got, _) = ranked(&source, &[-0.5, 2.0, 1e-300, -1e300], "m=2,n=2", encode64);
-        let expected = [-1.0, 1.0, 1.0, -1.0].map(encode64);
-        assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2, 2])));
-        // The forward sum fails before a zero reaches the reverse pass.
-        let inputs = [0.0, f64::MAX, f64::MAX, 0.0];
-        let (got, _) = ranked(&source, &inputs, "m=2,n=2", encode64);
-        assert_eq!(got.unwrap_err().operation.as_deref(), Some("sum"));
-        let (got, lanes) = ranked(&source, &[1.0, -0.0, 0.0, 1.0], "m=2,n=2", encode64);
-        let failure = got.unwrap_err();
-        assert!(failure.message.contains("abs derivative undefined at zero"));
-        // The reference names the step, not a position.
-        assert_eq!(lanes, [None]);
-    }
-    let single = "f : Vec F32 n → Vec F32 n\nf(x) ← grad(sum (x → abs),x)\n";
-    let (got, _) = ranked(single, &[-0.5, 2.0], "", encode32);
-    let expected = [-1.0, 1.0].map(encode32);
-    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2])));
-    assert!(ranked(single, &[], "", encode32).0.is_ok());
-    let weighted = "f : Vec F64 n → Vec F64 n\nf(x) ← grad(sum ((x → abs) * x),x)\n";
-    assert!(ranked(weighted, &[-0.5, 2.0], "", encode64).0.is_ok());
-    assert!(ranked(weighted, &[-0.5, 0.0], "", encode64).0.is_err());
 }
 
 #[test]
@@ -748,16 +603,6 @@ fn f32_layer_norm_matches_the_oracle_at_its_limits() {
         assert_eq!(got.unwrap_err().class, FailureClass::Bounds);
     }
     assert!(ranked(forward, &[], "m=0,n=3", encode).0.is_ok());
-
-    let reverse = "f : Matrix F32 m n × Matrix F32 m n → Matrix F32 m n\n\
-                   f(x,z) ← grad(sum ((x → layerNorm 1) × z),x)\n";
-    // The norm of a constant row is zero, so only the factor reaches the
-    // gradient, multiplied by 1 / sqrt(1e-5).
-    let flat = [2.0, 2.0, 1e36, -1e36];
-    assert!(ranked(reverse, &flat, "m=1,n=2", encode).0.is_ok());
-    let steep = [2.0, 2.0, 2e36, -2e36];
-    let (got, _) = ranked(reverse, &steep, "m=1,n=2", encode);
-    assert!(got.unwrap_err().message.contains("non-finite gradient"));
 }
 
 /// `a` occurs only in the product `a*b`, so it comes from the entry.
@@ -794,43 +639,6 @@ fn reshapes_take_a_factor_of_an_input_axis_from_the_entry() {
     ] {
         let failure = run(result, axes, count, dims).unwrap_err();
         assert!(failure.message.contains(message), "{axes}: {failure}");
-    }
-}
-
-#[test]
-fn cross_entropy_reports_the_first_failing_row() {
-    let encode = |x: f32| Constant::F32(x.to_bits());
-    let source = "f : Matrix F32 m n × Vec F32 m → Vec F32 m\nf(x,t) ← crossEntropy(x,t)\n";
-    let run = |rows: [f32; 4], labels: [f32; 2]| {
-        let cells = [&rows[..], &labels].concat();
-        ranked(source, &cells, "m=2,n=2", encode)
-    };
-    // The distance to the maximum overflows for a label, not for a weight.
-    let wide = [f32::MAX, f32::MIN, 1.0, 1.0];
-    let (got, _) = run(wide, [0.0, 1.0]);
-    let expected = [0.0, 2f32.ln()].map(encode).to_vec();
-    assert_eq!(got, Ok((Value::Dense(expected), vec![2])));
-    for (rows, labels, class, message) in [
-        (
-            wide,
-            [1.0, 1.0],
-            FailureClass::Arithmetic,
-            "non-finite cross entropy",
-        ),
-        (
-            wide,
-            [1.0, 2.0],
-            FailureClass::Arithmetic,
-            "non-finite cross entropy",
-        ),
-        (wide, [2.0, 1.0], FailureClass::Bounds, "invalid token ID"),
-        (wide, [0.0, 0.5], FailureClass::Bounds, "invalid token ID"),
-    ] {
-        let (got, lanes) = run(rows, labels);
-        let failure = got.unwrap_err();
-        assert_eq!(failure.class, class, "{labels:?}");
-        assert!(failure.message.contains(message), "{labels:?}: {failure}");
-        assert_eq!(lanes, [None]);
     }
 }
 

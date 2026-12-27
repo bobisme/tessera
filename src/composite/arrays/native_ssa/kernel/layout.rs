@@ -1,5 +1,5 @@
 //! Kernels whose private buffers and extents the launcher reads from metadata:
-//! contraction, normalization and attention here, reverse passes in `reverse`.
+//! contraction, normalization and attention.
 //!
 //! A kernel's storage contract comes from the role of each argument, never
 //! from its body, so the storage verifier can reject a body that writes to a
@@ -13,8 +13,6 @@ use crate::native_ssa::storage::{Contract, Contracts, Param, ResultMode};
 pub(in super::super) enum Arg {
     /// A retained slot value: a read loan, or a scalar at rank zero.
     Primal(usize),
-    /// The private adjoint buffer of a slot. It is never a scalar.
-    Adjoint(usize),
     /// The private result of a forward operation.
     Output,
     Scratch(usize),
@@ -32,6 +30,16 @@ pub(in super::super) fn retained(slot: usize, ranks: &[usize]) -> (Arg, Param) {
         Param::Read
     };
     (Arg::Primal(slot), mode)
+}
+
+pub(in super::super) fn unique(slots: impl IntoIterator<Item = usize>) -> Vec<usize> {
+    let mut result = vec![];
+    for slot in slots {
+        if !result.contains(&slot) {
+            result.push(slot);
+        }
+    }
+    result
 }
 
 /// Every extent of the given slots, in order.
@@ -95,7 +103,6 @@ impl Frame<'_> {
             .iter()
             .filter(|(role, _)| match role {
                 Arg::Primal(id) => *id == slot && self.ranks[slot] != 0,
-                Arg::Adjoint(id) => *id == slot,
                 _ => false,
             })
             .map(|&(_, value)| value)
@@ -113,8 +120,6 @@ pub(in super::super) struct Interface {
     pub(in super::super) ranks: Vec<usize>,
     pub(in super::super) roles: Roles,
     pub(in super::super) mixed: Option<Mixed>,
-    /// Whether the kernel reads token IDs that nothing has checked yet.
-    pub(in super::super) tokens: bool,
 }
 
 impl Interface {
@@ -126,7 +131,6 @@ impl Interface {
             ranks: _,
             roles,
             mixed,
-            tokens: _,
         } = self;
         let cell = |arg: &Arg| match (mixed, arg) {
             (Some(mixed), Arg::Primal(slot)) => mixed.slots[*slot],
@@ -181,7 +185,6 @@ pub(super) fn define(
         ref ranks,
         ref roles,
         ref mixed,
-        tokens,
     } = interface;
     let origin = module.add_origin(origin);
     let mut site = |class, message: Option<&str>| {
@@ -199,9 +202,6 @@ pub(super) fn define(
             FailureClass::Diagnostic,
             Some("invalid native array kernel extent or bounds"),
         )?),
-        token: tokens
-            .then(|| site(FailureClass::Bounds, None))
-            .transpose()?,
     };
     let (signature, contract) = interface.abi();
     let function = module.declare(name, signature)?;
@@ -253,8 +253,6 @@ pub(in super::super) enum Forward<'a> {
     /// Uses one scratch row with a cell per key.
     Attention([usize; 3]),
     Causal(usize),
-    /// Scores by row and class, and a label per row.
-    CrossEntropy(usize, usize),
     /// An operation of an integer-vector program on this slot.
     Vector(usize, Vector<'a>),
 }
@@ -278,7 +276,6 @@ impl<'a> Key<'a> {
             ranks,
             roles,
             mixed,
-            tokens,
         } = interface;
         let mut slots = Vec::new();
         let roles = roles
@@ -293,7 +290,6 @@ impl<'a> Key<'a> {
                 };
                 let arg = match arg {
                     Arg::Primal(slot) => Arg::Primal(number(slot)),
-                    Arg::Adjoint(slot) => Arg::Adjoint(number(slot)),
                     Arg::Extent(slot, axis) => Arg::Extent(number(slot), axis),
                     Arg::Output => Arg::Output,
                     Arg::Scratch(at) => Arg::Scratch(at),
@@ -340,9 +336,6 @@ impl<'a> Key<'a> {
             },
             &Forward::Attention(slots) => Forward::Attention(slots.map(number)),
             &Forward::Causal(source) => Forward::Causal(number(source)),
-            &Forward::CrossEntropy(source, labels) => {
-                Forward::CrossEntropy(number(source), number(labels))
-            }
             &Forward::Vector(source, vector) => {
                 Forward::Vector(number(source), vector.renumber(number))
             }
@@ -354,7 +347,6 @@ impl<'a> Key<'a> {
                 ranks: slots.iter().map(|&slot| ranks[slot]).collect(),
                 roles,
                 mixed,
-                tokens: *tokens,
             },
             forward,
         }
@@ -402,7 +394,6 @@ pub(in super::super) fn compile(
             } => b.normalize(frame, source, axis, layer),
             Forward::Attention(slots) => b.attention(frame, slots),
             Forward::Causal(source) => b.causal(frame, source),
-            Forward::CrossEntropy(source, labels) => b.cross_entropy(frame, source, labels),
             Forward::Vector(source, vector) => {
                 return b.vector(frame, source, vector, &steps);
             }
@@ -436,7 +427,7 @@ pub(super) fn lanes(extents: &[ValueId], strides: &[ValueId], axis: usize) -> Ve
 }
 
 /// The loops and tracked operands of a contraction. Offset zero belongs to
-/// the result (or its adjoint); operand `i` uses offset `i + 1`.
+/// the result; operand `i` uses offset `i + 1`.
 pub(super) struct Contraction {
     pub(super) kept: Vec<Axis>,
     pub(super) reduced: Vec<Axis>,
@@ -605,48 +596,6 @@ impl LoopBuilder<'_, '_> {
         })
     }
 
-    fn cross_entropy(
-        &mut self,
-        frame: &Frame<'_>,
-        source: usize,
-        labels: usize,
-    ) -> Result<(), Error> {
-        let bounds = self.sites.bounds.unwrap();
-        let site = self.sites.arithmetic.unwrap();
-        let token = self.sites.token.unwrap();
-        let output = frame.value(Arg::Output);
-        let (input, ids) = (frame.primal(source), frame.primal(labels));
-        let extents = frame.extents(source);
-        let strides = self.strides(&extents, frame.buffers(source))?;
-        self.strides(
-            &extents[..1],
-            frame.buffers(labels).into_iter().chain([output]),
-        )?;
-        let width = extents[1];
-        let zero = self.number(Scalar::F32, 0.)?;
-        self.fold(extents[0], None, |b, row, _| {
-            let label = b.token(ids, row, width, token)?;
-            let base = b.one(Op::WrapMul(row, strides[0]))?;
-            let read = |b: &mut Self, i| {
-                let at = b.one(Op::WrapAdd(base, i))?;
-                b.read(input, at)
-            };
-            let max = b.largest(Scalar::F32, width, &read)?;
-            let total = b.total(width, Type::F32, zero, |b, i, total| {
-                let x = read(b, i)?;
-                let weight = b.weight32(x, max)?;
-                b.calc(Math::Add, total, weight, bounds)
-            })?;
-            // The total is at least 1, so its logarithm is finite.
-            let log = b.flagged(Op::CheckedLog(total), bounds)?;
-            let score = read(b, label)?;
-            let gap = b.calc(Math::Sub, max, score, site)?;
-            let loss = b.calc(Math::Add, gap, log, site)?;
-            b.put(output, row, loss).map(|()| None)
-        })
-        .map(drop)
-    }
-
     /// Scaled scores of one query against every key, normalized in `row`.
     pub(super) fn attention_row(
         &mut self,
@@ -675,8 +624,8 @@ impl LoopBuilder<'_, '_> {
         self.softmax_lane(shape.keys, (row, origin, unit), |b, j| b.get(row, j))
     }
 
-    /// Check that query, key and value agree, and that `rows` (the result or
-    /// its adjoint) has one cell per batch, query and value column.
+    /// Check that query, key and value agree, and that `rows`, the
+    /// result, has one cell per batch, query and value column.
     pub(super) fn attention_shape(
         &mut self,
         frame: &Frame<'_>,

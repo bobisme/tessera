@@ -176,7 +176,7 @@ With `builtin`:
 
 - The program runs with glibc 2.34 or later, whatever the build host has. It
   still needs `libc.so.6` and `libgcc_s.so.1`, and `libm.so.6` if it uses `exp`,
-  `expf`, `logf` or `hypot`. The `hypot` of glibc 2.34 rounds some results differently from
+  `expf` or `hypot`. The `hypot` of glibc 2.34 rounds some results differently from
   that of 2.36 and later, so the last digit of such an F64 may differ there.
 - A program that calls C code other than Tessera's runtime is refused with a
   message that it needs `cc`. So is a package made before images existed. No
@@ -270,7 +270,7 @@ clean deployment gate for that evidence.
 A packaged executable that uses F64 `exp` dynamically imports glibc's
 `exp` from `libm`, the same function the interpreter's `f64::exp` calls.
 `softmax`, `attention` and `exp` use it; `layerNorm` imports `hypot` the same way,
-and F32 `softmax`, `causalSoftmax` and `crossEntropy` import `expf` and `logf`.
+and F32 `softmax` and `causalSoftmax` import `expf`.
 Its results are bit-identical to the interpreter on the same host; no
 host-independent `exp` is bundled in the runtime package. Only these
 executables list `libm.so.6` in the dependency inventory.

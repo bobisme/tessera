@@ -441,7 +441,7 @@ impl FunctionEmitter<'_, '_> {
                 .unwrap()
             }
             Op::Checked(op, lhs, rhs) => self.checked(*op, *lhs, *rhs, results),
-            Op::CheckedExp(_) | Op::CheckedLog(_) | Op::CheckedHypot(..) => {
+            Op::CheckedExp(_) | Op::CheckedHypot(..) => {
                 let ty = self.ty(results[0]);
                 let (symbol, args) = instruction.op.libm(ty).expect("C library operation");
                 let args = args

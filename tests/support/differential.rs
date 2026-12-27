@@ -11,13 +11,9 @@ pub struct Failure {
     pub operation: &'static str,
 }
 
-const INVALID_ID: Failure = Failure {
-    class: FailureClass::Bounds,
-    operation: "embedding",
-};
-const ABS_AT_ZERO: Failure = Failure {
+const DIVISION: Failure = Failure {
     class: FailureClass::Arithmetic,
-    operation: "abs",
+    operation: "divide",
 };
 const SUM_OVERFLOW: Failure = Failure {
     class: FailureClass::Arithmetic,
@@ -108,44 +104,15 @@ fn helpers(seed: u64) -> Vec<Case> {
     ]
 }
 
-fn lookup(seed: u64) -> Vec<Case> {
-    let table = words(samples(seed, 6));
-    let id = seed % 3;
-    let mut cases = vec![
-        case(
-            seed,
-            "repeated ID",
-            "v=3,d=2,t=2",
-            format!("{table} {id} {id}"),
-        ),
-        case(seed, "no IDs", "v=3,d=2,t=0", &table),
-        case(seed, "empty vocabulary with no IDs", "v=0,d=2,t=0", ""),
-    ];
-    for (label, input) in [
-        ("negative ID", "-1"),
-        ("upper-bound ID", "3"),
-        ("fractional ID", "0.5"),
-    ] {
-        cases.push(rejected(
-            case(seed, label, "v=3,d=2,t=1", format!("{table} {input}")),
-            INVALID_ID,
-        ));
-    }
-    cases.push(rejected(
-        case(seed, "ID in an empty vocabulary", "v=0,d=2,t=1", 0),
-        INVALID_ID,
-    ));
-    cases
-}
-
-fn gradient(seed: u64) -> Vec<Case> {
-    let values = samples(seed, 7)
-        .into_iter()
-        .map(|x| if x >= 0 { x + 1 } else { x });
+fn magnitudes(seed: u64) -> Vec<Case> {
+    let values = samples(seed, 7);
     vec![
-        case(seed, "away from zero", "n=7", words(values)),
-        case(seed, "empty gradient", "n=0", ""),
-        rejected(case(seed, "abs at zero", "n=1", 0), ABS_AT_ZERO),
+        case(seed, "either sign", "n=7", words(values)),
+        case(seed, "empty sum of magnitudes", "n=0", ""),
+        rejected(
+            case(seed, "magnitudes overflow", "n=2", "-1.7e308 1.7e308"),
+            SUM_OVERFLOW,
+        ),
     ]
 }
 
@@ -184,28 +151,24 @@ fn int_sum(seed: u64) -> Vec<Case> {
 fn first_failure(seed: u64) -> Vec<Case> {
     vec![
         rejected(
-            case(seed, "bad ID before overflow", "v=1,d=1,t=1", "3e38 -1"),
-            INVALID_ID,
+            case(seed, "division before overflow", "v=1,d=1,t=1", "3e38 0"),
+            DIVISION,
         ),
         rejected(
-            case(seed, "overflow after valid ID", "v=1,d=1,t=1", "3e38 0"),
+            case(seed, "overflow after a division", "v=1,d=1,t=1", "3e38 1"),
             MAP_OVERFLOW,
         ),
     ]
 }
 
-pub const PROGRAMS: [Program; 7] = [
+pub const PROGRAMS: [Program; 6] = [
     Program {
         source: "tests/fixtures/backends/repeated-helper.tes",
         cases: helpers,
     },
     Program {
-        source: "tests/fixtures/backends/lookup.tes",
-        cases: lookup,
-    },
-    Program {
-        source: "tests/fixtures/backends/abs-gradient.tes",
-        cases: gradient,
+        source: "tests/fixtures/backends/abs-sum.tes",
+        cases: magnitudes,
     },
     Program {
         source: "examples/energy.tes",

@@ -1,5 +1,4 @@
-//! `sign` of arrays and `sumAxis 0` of a vector, with their gradients, in
-//! packaged programs against the interpreter (bn-lhhu9, bn-1ygvk).
+//! `sign` of arrays and `sumAxis 0` of a vector in packaged programs against the interpreter (bn-lhhu9, bn-1ygvk).
 #![cfg(all(
     feature = "native-cranelift",
     target_os = "linux",
@@ -41,19 +40,12 @@ const SIGNS: &[Case] = &[
         0,
     ),
     (
-        // Undefined at zero, as the gradient of abs is.
-        "gradient",
-        "main(x) : Matrix F32 v d → Matrix F32 v d ← grad(sum ((x → sign) × x), x)\n",
-        &["[[[1,-2],[0.5,3]]]", "[[[1,-2],[0,3]]]", "[[[-0.0,0]]]"],
-        2,
-    ),
-    (
         "helper",
-        "f(x) : Vec F64 n → (Vec F64 n, Vec F64 n) ← (x → sign, grad(sum ((x → sign) × x × x), x))
+        "f(x) : Vec F64 n → (Vec F64 n, Vec F64 n) ← (x → sign, (x → sign) × x × x)
 main(x, s) : Vec F64 n × String → (Vec F64 n, Vec F64 n, String) ←
   (a, b) ← f(x)
   (a, b, s)\n",
-        &["[[2,-3],\"s\"]", "[[2,0],\"s\"]"],
+        &["[[2,-3],\"s\"]", "[[2,1e200],\"s\"]"],
         1,
     ),
 ];
@@ -81,12 +73,6 @@ const SUMS: &[Case] = &[
         "main(x) : Vec Int n → Int ← x → sumAxis 0\n",
         &["[[1,2,3]]", "[[9223372036854775807,-1,1]]"],
         0,
-    ),
-    (
-        "sum-gradient",
-        "main(x) : Vec F64 n → Vec F64 n ← grad((x × x → sumAxis 0) × (x → sumAxis 0), x)\n",
-        &["[[1,2,3]]", "[[]]", "[[1e200]]"],
-        1,
     ),
     (
         "both-axes",
@@ -125,7 +111,7 @@ fn verify(cases: &[Case]) {
 }
 
 #[test]
-fn signs_and_their_gradients_match_run() {
+fn signs_match_run() {
     verify(SIGNS);
 }
 

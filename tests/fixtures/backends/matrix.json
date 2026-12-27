@@ -173,17 +173,6 @@
     "dims": "n=1",
     "reject": {"all": {"line": 1, "reason": "expected F64, inferred F32"}}
   },
-  "gradient": {
-    "source": "examples/gpu-gradient.tes",
-    "input": "1 2 3 4",
-    "dims": "n=2"
-  },
-  "gradient_nonscalar_loss": {
-    "source": "tests/fixtures/backends/bad-gradient.tes",
-    "input": "1",
-    "dims": "n=1",
-    "reject": {"all": {"line": 2, "reason": "grad requires a scalar F64 objective"}}
-  },
   "import_cross_package": {
     "source": "examples/packages/analysis/src/main.tes",
     "dependencies": [

@@ -50,14 +50,6 @@ const CASES: &[Case] = &[
         inputs: &["1 2 3 4 5 6 7", "1 2 3 4 5 9223372036854775807 7"],
         last: "2 3 4 3 5 5 E",
     },
-    // Two results of one kernel.
-    Case {
-        name: "results",
-        source: "main(x,y) : Vec F64 n × Vec F64 n → ⟨a: Vec F64 n ∥ b: Vec F64 n⟩ ←\n  l ← sum ((x * y) * y)\n  ⟨a: grad(l, x) + 1 ∥ b: grad(l, y) * 2⟩\n",
-        dims: "n=2",
-        inputs: &["1 2 3 4", "1e200 1 1e200 1"],
-        last: "4 4 4 3 3 7 6 E 9 9 E",
-    },
     // Every item reads `k`, and so does a block that fails and runs again.
     Case {
         name: "map",

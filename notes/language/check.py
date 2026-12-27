@@ -139,14 +139,6 @@ class DesignCases(unittest.TestCase):
             self.assertEqual(list(state.values()), [2, 2, 2])
 
     def test_training(self):
-        for name, width, inputs in (("stacked", 16, 41), ("batched", 32, 42)):
-            source = (ROOT / "examples" / f"{name}.tes").read_text()
-            header = source.splitlines()[0]
-            args, outputs = header.split("→")
-            self.assertEqual(len(args.split("×")), inputs)
-            self.assertEqual(len(outputs.split("∥")), 39)
-            self.assertEqual(header.count(f"Matrix F32 d {width}"), 48)
-            self.assertEqual(header.count(f"Matrix F32 {width} d"), 16)
         v, t, d, h, f = 65, 64, 256, 32, 768
         shapes = [(v, d), (t, d)] + (
             ([(d, h)] * 3 + [(h, d)]) * 4 + [(d, f), (f, d)]

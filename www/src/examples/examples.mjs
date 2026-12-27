@@ -311,18 +311,6 @@ pub main(path) : String → Unit
     files: { "scores.tes": "scores(query, key) : Array F64 [b,q,d] × Array F64 [b,k,d] → Array F64 [b,q,k] ←\n  einsum[bqd,bkd→bqk](query, key)\n" },
     args: "type scores.tes",
   },
-  gradient: {
-    files: {
-      "fit.tes": `fit(x,w,y) : Matrix F64 n d × Vec F64 d × Vec F64 n → ⟨loss: F64 ∥ next: Vec F64 d⟩ ←
-  error ← einsum[ij,j→i](x,w) - y
-  loss ← sum (error²)
-  ⟨ loss: loss
-    next: w - 0.05 × grad(loss,w) ⟩
-`,
-    },
-    args: "inspect fit.tes --dims n=2,d=2",
-    stdin: "1 0 0 1 0 0 1 2",
-  },
 
   // Agents
   serve: {

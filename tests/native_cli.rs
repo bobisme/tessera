@@ -803,12 +803,12 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
         ("plain", plain, "", ""),
     ];
     bytes::older_package(packaged.root(), backend, path, "array-maps", &programs);
-    let entropy = "f(x, t) : Matrix F32 m n × Vec F32 m → Vec F32 m ← crossEntropy(x, t)\n";
+    let rows = "f(x) : Matrix F32 m n → Matrix F32 m n ← x → softmax 1\n";
     let causal = "f(x) : Matrix F32 n n → Matrix F32 n n ← causalSoftmax(x)\n";
     let wide = "f(x) : Matrix F64 m n → Matrix F64 m n ← x → softmax 1\n";
-    let refused = "does not advertise F32 softmax and cross entropy";
+    let refused = "does not advertise F32 softmax";
     let programs = [
-        ("entropy", entropy, "", refused),
+        ("rows", rows, "", refused),
         ("causal", causal, "", refused),
         ("wide", wide, "", ""),
     ];

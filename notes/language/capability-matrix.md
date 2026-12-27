@@ -101,8 +101,7 @@ retained aliases directly.
 | Build path | Tessera components | Deployment inventory |
 |---|---|---|
 | CPU numerical vector/report | Checked stdin/stdout protocol; vector helpers selected by the lowered operations and checked fallbacks | Linux ELF: selected components, loader path and direct system libraries; no external service or persistent storage |
-| CPU scalar and ranked array | Scalar or array runtime as needed, with conditional text input, scalar-to-array bridge and reverse-mode support | Same Linux ELF inventory |
-| CPU grouped training | Native forward and reverse code, grouped shape admission, AdamW, and JSON launcher | Same Linux ELF inventory, plus `cpu-grouped-v1` and `json_stdio`; checkpoints are stored by the caller |
+| CPU scalar and ranked array | Scalar or array runtime as needed, with conditional text input, and scalar-to-array bridge | Same Linux ELF inventory |
 | CPU Shakespeare corpus and batches | Bounded directory read, statically linked SHA-256 and seeded Philox integer draws, scalar text and batch assembly | x86-64 GNU/Linux ELF with an explicitly read-granted corpus directory |
 | CPU pure scalar application | Native branches, guarded matches, ordered loops, lexical callbacks and scalar `Result` contracts; conditional JSON input, ordered maps/sets, the Unicode functions of `std.text`, `std.json` primitives and scoped row operations | Same Linux ELF inventory |
 | CPU whole-file word count | Bounded directory text read, pinned Unicode lowercase, word splitting, sorted JSON report, ordered arguments and stdout | x86-64 GNU/Linux ELF with an explicitly read-granted directory |
@@ -111,7 +110,7 @@ retained aliases directly.
 | CPU single-writer store | Bounded directory read, JSON validation/encoding, atomic file replacement | x86-64 GNU/Linux ELF with explicit read/write grants and a supported local filesystem |
 | CPU loopback HTTP | Shared HTTP framing and explicit loopback bindings; can combine with SHA-256 and seeded sampling | x86-64 GNU/Linux ELF with the selected network binding and exact grants |
 | CPU other provider-backed entries | Host operations outside the ordered subset are rejected at build time | Unsupported operations publish no native artifact or inventory |
-| CPU `--profile simulation` / `--profile replay` | Generated scalar entry and structured task scheduler, virtual time, exact-key in-memory files, arguments and stdout; seeded runnable choice and optional pre-replacement `DiskFull`; strict, build-bound causal replay | x86-64 GNU/Linux ELF, no source or live application providers. The inventory lists explicit transcript read and optional create bindings; replay requires a transcript. Networking, training, restart and durable storage are unsupported. |
+| CPU `--profile simulation` / `--profile replay` | Generated scalar entry and structured task scheduler, virtual time, exact-key in-memory files, arguments and stdout; seeded runnable choice and optional pre-replacement `DiskFull`; strict, build-bound causal replay | x86-64 GNU/Linux ELF, no source or live application providers. The inventory lists explicit transcript read and optional create bindings; replay requires a transcript. Networking, `--train`, restart and durable storage are unsupported. |
 | CPU outside Linux | Existing host build behavior | `--dependency-inventory` is unsupported |
 
 Run `cargo test --locked --test native_deployment` on x86-64 GNU/Linux with
@@ -200,8 +199,6 @@ There were no internal errors in this run.
 | `f32` | A | A | A | R | A | A |
 | `f64` | A | A | A | A | A | A |
 | `precision_mismatch` | R* | R* | R* | R* | R* | R |
-| `gradient` | A | A | A | R | A | A |
-| `gradient_nonscalar_loss` | R | R | R | R | R | R |
 | `import_cross_package` | A | A | A | A | A | A |
 | `import_missing_export` | R | R | R | R | R | R |
 
@@ -690,29 +687,25 @@ unsupported for parameterized variants.
 
 The [batch fixtures](../../tests/fixtures/heterogeneous-products/) cover a
 nonempty batch, an empty batch, and a mismatched mask that fails before the
-entry's stdout effect. On x86-64 GNU/Linux, `cargo test --test native_training
+entry's stdout effect. On x86-64 GNU/Linux, `cargo test --test native_heterogeneous
 ordered_batch` compares the ordered binary with the interpreter and checks
 that a rejected mask leaves stdout empty. `cargo test --test heterogeneous_products` also
 checks a precision error and an output mismatch hidden by an empty outer
 axis.
 
-## Grouped training deployment
+## Heterogeneous products and the Shakespeare corpus
 
 | Feature | CPU reference | Native CPU |
 |---|---|---|
-| Nested groups and tied gradients for ranked floating entries | Grouped host API | Build-time group declaration, native forward and reverse calls; explicit `cpu-grouped-v1` |
-| Default AdamW and checkpoint resume | Grouped host API | JSON stdio, versioned exact-bit state; the caller persists checkpoints |
 | Shakespeare corpus preparation and deterministic batches | Edition-pinned file read, rune IDs and `windows/1` sampling | [Ordered corpus launcher](../../GUIDE.md#build-the-shakespeare-corpus-and-batch-launcher) on x86-64 GNU/Linux |
-| Full Shakespeare driver (corpus loading, sampling, validation and generation) | Rust CPU example driver | Not supplied by grouped training launcher |
 
-Run `cargo test --locked --offline --test native_training` for the
-[fixtures](../../tests/fixtures/native-training/). It compares heterogeneous
-results and failure spans, as well as grouped losses, gradient leaves and
-exact resumed state, using binaries deployed without their build files. On
+Run `cargo test --locked --offline --test native_heterogeneous` for the
+[fixtures](../../tests/fixtures/heterogeneous-products/). It compares results and
+failure spans, using binaries deployed without their build files. On
 x86-64 glibc Linux with bubblewrap and namespaces, add
-`isolated_training_and_heterogeneous_apps -- --ignored` to run in a restricted
+`heterogeneous_apps_in_clean_cpu_namespace -- --ignored` to run in a restricted
 filesystem with only the inventoried libraries. See the
-[build and protocol guide](../../GUIDE.md#compile-heterogeneous-array-products-and-grouped-cpu-training).
+[build guide](../../GUIDE.md#compile-heterogeneous-array-products).
 
 `tests/workload_gates.py` requires the Shakespeare `cpu_build` probe on
 x86-64 GNU/Linux. `cargo test --locked --offline --test shakespeare` checks the

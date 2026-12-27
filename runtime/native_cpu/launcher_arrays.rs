@@ -786,20 +786,6 @@ impl<'r, T: Cell> Run<'r, T> {
                 roots.extend(results.into_iter().map(Some));
                 continue;
             }
-            if matches!(stage.action, Action::Result) {
-                // Results of one stage occupy consecutive roots; the decoder
-                // checked that the stage precedes this one and has this result.
-                let first = *slots.get(stage.index + 1).ok_or_else(protocol)?;
-                let root = first + stage.operands.first().ok_or_else(protocol)?;
-                let value = roots
-                    .get(root)
-                    .and_then(Option::as_ref)
-                    .ok_or_else(protocol)?;
-                slots.push(root);
-                shapes.push(value.shape.clone());
-                ranges.push(0..value.cells.len());
-                continue;
-            }
             if matches!(stage.action, Action::Reshape) {
                 let root = *slots.get(stage.index).ok_or_else(protocol)?;
                 let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
@@ -1330,10 +1316,6 @@ fn arithmetic_failure(
     if failure[1] != 1 || failure[2] >= logical_limit as u64 {
         return Err(protocol());
     }
-    // The only embedding site is a bad token ID, which names no position.
-    if matches!(stage.action, Action::Embedding) {
-        return Ok(describe(diagnostic, "bounds", ""));
-    }
     // These reference diagnostics do not name a lane.
     let lane = if matches!(stage.action, Action::Matmul)
         || vector && matches!(stage.action, Action::Sum)
@@ -1410,10 +1392,7 @@ fn run_layout<T: Cell>(
                 .zip(&layout.lanes)
                 .find(|((site, _), _)| *site as u64 == failure[0])
                 .ok_or_else(protocol)?;
-            let (class, lanes) = match *lanes {
-                Layout::TOKEN => ("bounds", 0),
-                lanes => (arithmetic(diagnostic), usize::from(lanes)),
-            };
+            let (class, lanes) = (arithmetic(diagnostic), usize::from(*lanes));
             let [_, count, indices @ ..] = failure;
             if count != lanes as u64 || indices[..lanes].iter().any(|&i| i >= longest as u64) {
                 return Err(protocol());
@@ -1479,23 +1458,6 @@ fn invoke<T: Cell>(
                 coordinates.extend([axis, a, b].map(|n| n as u64));
             }
             result_shape = axes;
-            count
-        }
-        Action::Embedding => {
-            let [table, ids] = operands else {
-                return Err(protocol());
-            };
-            let (&[rows, width], &[tokens]) = (table.shape.as_slice(), ids.shape.as_slice()) else {
-                return Err(protocol());
-            };
-            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
-            // The reference bounds the result before reading any ID.
-            result_shape = vec![tokens, width];
-            let count =
-                volume_checked(&result_shape).map_err(|error| tensor_failure(site, error))?;
-            coordinates.extend([rows, width, tokens].map(|n| n as u64));
-            // Failure lanes are token positions, even for zero-width rows.
-            failure_limit = Some(tokens);
             count
         }
         Action::Matmul => {
@@ -1589,7 +1551,6 @@ fn invoke<T: Cell>(
             | Action::SwapAxes
             | Action::SumAxis
             | Action::Exp
-            | Action::Embedding
     ) {
         output = pool.take(logical_limit, allocations)?;
         if let (Action::Matmul, [left, right], [.., rows, columns]) =
@@ -1632,8 +1593,7 @@ fn invoke<T: Cell>(
             | Action::Matmul
             | Action::SwapAxes
             | Action::SumAxis
-            | Action::Exp
-            | Action::Embedding => {}
+            | Action::Exp => {}
             _ => output.push(T::decode(scalar).ok_or_else(protocol)?),
         },
         1 => {

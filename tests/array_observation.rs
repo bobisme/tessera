@@ -1,7 +1,7 @@
 use std::{fs, process::Command};
 use tessera::{
     FailureClass,
-    composite::{ArrayRecord, InputGroup, NativePlan, TensorLeaf},
+    composite::NativePlan,
     observe::{
         CapturePolicy, Classification, Grant, Mode,
         arrays::{
@@ -151,26 +151,12 @@ fn records_actual_product_fallback_and_empty_work() {
 #[test]
 fn records_first_failed_guard_including_terminal_boundary() {
     let plan = parse_typed(GUARD).unwrap();
-    let grouped = plan
-        .group_inputs(&InputGroup::Record(vec![(
-            "weight".into(),
-            InputGroup::Input("x".into()),
-        )]))
-        .unwrap();
     let mut recorder = recorder(8);
     for input in [&[1., 2.][..], &[1., 2., 3., 4., 5., 6.]] {
         let expected = plan.run_f32_with_failure(input, "", false);
         let result =
             plan.run_array_observed(ArrayInput::F32(input), "", Mode::Optimized, &mut recorder);
         assert_eq!(result, expected);
-        let value = ArrayRecord::Record(vec![(
-            "weight".into(),
-            ArrayRecord::Tensor(TensorLeaf {
-                shape: vec![input.len() / 2, 2],
-                values: input.to_vec(),
-            }),
-        )]);
-        assert_eq!(grouped.run_f32(&value), expected);
         let guard = recorder.records().last().unwrap();
         assert!(matches!(guard.site, ArraySite::Guard(_, _)));
         assert_eq!(guard.succeeded, result.is_ok());

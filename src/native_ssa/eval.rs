@@ -350,7 +350,6 @@ fn evaluate(
         | Op::Bytes(_) => Results::One(Value::Buffer(usize::MAX)),
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
         Op::CheckedExp(value) => checked_float(get(*value), f32::exp, f64::exp),
-        Op::CheckedLog(value) => checked_float(get(*value), f32::ln, f64::ln),
         Op::CheckedSqrt(value) => checked_float(get(*value), f32::sqrt, f64::sqrt),
         Op::CheckedHypot(lhs, rhs) => checked_real(real(get(*lhs)).hypot(real(get(*rhs)))),
         Op::SignBit(value) => Results::One(

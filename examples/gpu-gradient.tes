@@ -1,1 +1,0 @@
-gradient(x,target) : Vec F64 n × Vec F64 n → Vec F64 n ← grad(sum ((x × 2.0 - target)²),x)

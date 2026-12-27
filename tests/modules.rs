@@ -624,18 +624,18 @@ fn standard_statistics_check_empty_and_integer_inputs() {
 }
 
 #[test]
-fn standard_array_wrappers_match_local_operations_and_gradients() {
+fn standard_array_wrappers_match_local_operations() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let double = include_str!("../examples/std-attention.tes");
     let single = "use std.linalg (projectF32)
 use std.nn as nn
-main(x,w) : Matrix F32 2 3 × Matrix F32 3 2 → ⟨value: Matrix F32 2 2 ∥ loss: F32 ∥ dw: Matrix F32 3 2 ∥ dx: Matrix F32 2 3⟩ ←
+main(x,w) : Matrix F32 2 3 × Matrix F32 3 2 → ⟨value: Matrix F32 2 2 ∥ loss: F32⟩ ←
   q ← x → projectF32(w)
   k ← nn.layerNormRowsF32(q)
   value ← nn.causalAttentionF32((q @ (k → transpose)) × 0.75,q)
   loss ← sum (value²)
-  ⟨value: value ∥ loss: loss ∥ dw: grad(loss,w) ∥ dx: grad(loss,x)⟩";
+  ⟨value: value ∥ loss: loss⟩";
     fs::write(root.join("input"), "1 2 -1 3 0 4  0.5 1 2 -2 1 0.5").unwrap();
     for (source, projection, norm, attention, reference) in [
         (
@@ -667,7 +667,7 @@ main(x,w) : Matrix F32 2 3 × Matrix F32 3 2 → ⟨value: Matrix F32 2 2 ∥ lo
         let actual = cli(root, &["run", "imported.tes", "input"]).unwrap();
         assert_eq!(actual, expected);
         assert!(
-            actual.contains("loss: ") && actual.contains("dw: [[") && actual.contains("dx: [["),
+            actual.contains("value: [[") && actual.contains("loss: "),
             "{actual}"
         );
         let plan = cli(root, &["plan", "imported.tes"]).unwrap();

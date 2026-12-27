@@ -22,7 +22,7 @@ of errors or time to complete a task.
 |---|---|---:|---:|
 | [Statistics pipeline](fixtures/statistics.tes) | Create a report, run and inspect it, fix an unknown binding, check another input and exercise empty input | 5 | 3 |
 | [Checked helper](fixtures/selection.tes) | Discover a dependency export, create and import the helper, propagate its requirement to the entry, run and inspect, fix a private import, check duplicate and short inputs | 8 | 5 |
-| Decoder | Run and inspect `examples/decoder.tes`, change two attention scales to one named value, fix a typo, compare every gradient field with the equivalent literal edit, detect a stale scale | 8 | 6 |
+| Decoder | Run and inspect a decoder, change two attention scales to one named value, fix a typo, compare the output with the equivalent literal edit, detect a stale scale | 8 | 6 |
 
 The first two workflows need no application driver. The decoder replay
 generates flat CPU tensors in Python; it does not use the training driver,

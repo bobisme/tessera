@@ -30,7 +30,7 @@ fn storage_verifier_rejects_corrupted_vector_kernels() {
         let program = Program::parse(&format!("f(x) ← {body}\n")).unwrap();
         let entry = program.native_array(None).unwrap();
         assert!(!entry.storage.is_empty(), "{body}");
-        gradient::verify_kernels(&entry.module, &entry.storage).unwrap();
+        layouts::verify_kernels(&entry.module, &entry.storage).unwrap();
         for (id, contract) in &entry.storage {
             let original = entry.module.functions[id.0].body.as_ref().unwrap();
             let params = &original.blocks[0].params;
@@ -46,7 +46,7 @@ fn storage_verifier_rejects_corrupted_vector_kernels() {
             let mut reject = |kind: usize, body: ssa::Body| {
                 let mut module = entry.module.clone();
                 module.functions[id.0].body = Some(body);
-                let verified = gradient::verify_kernels(&module, &entry.storage);
+                let verified = layouts::verify_kernels(&module, &entry.storage);
                 assert!(verified.is_err(), "{id} accepted corruption {kind}");
                 rejected[kind] += 1;
             };

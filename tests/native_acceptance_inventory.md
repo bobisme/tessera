@@ -24,7 +24,7 @@ feature, which is still CPU-only. A release namespace gate requiring
 bubblewrap and unprivileged namespaces remains separately ignored by default.
 The unsupported profile rows assert existing rejection behavior, not eventual
 permission to reject a required language feature. Each row names its owning
-roadmap bone. The suite manifest covers arithmetic, views, gradients, strict
+roadmap bone. The suite manifest covers arithmetic, views, attention, strict
 failures, effects, deployment, tasks, providers, durability and applications.
 
 The runner builds a fresh standalone Rust CPU executable for each executable
@@ -153,11 +153,10 @@ features remain blockers even when the interpreter or Rust handles them.
 Private ABI/ownership probes and interpreter-only cases do not fill packaged
 cells. The suite mapping names missing packaged evidence explicitly; even a
 passing representative cannot replace an unmapped part of a larger suite.
-The canonical view, reshape, shared square-sum gradient and scalar Unicode
+The canonical view, reshape and scalar Unicode
 lowercase rows pin their output without claiming coverage of the corresponding
 full Rust suites. For example, the `2×3` to `3×2` reshape keeps input order
-rather than transposing it, and the gradient row checks that both edges of the
-square contribute to the same input.
+rather than transposing it.
 
 The flat collection rows cover an order-sensitive fold, an integer sequence
 map and ordered map entries after duplicate-key replacement. The `flat-seq-*`
@@ -180,7 +179,7 @@ Other existing gates cover substantially more than this seed inventory:
 | Applications, providers, storage, interfaces, lifetime | `tests/workload_gates.py` and its suite mapping | `bn-ify7`, `bn-3kk7`, `bn-1fq0` |
 | Strict first failures, source origins, printed effects | `tests/failure_order.rs`, `tests/fixtures/first-failure-order.tes` | `bn-1z5y`, `bn-2nf4` |
 | Generated binaries, dependencies and clean deployment | `tests/native_deployment.rs`, `tests/support/clean_cpu.rs` | `bn-3q71`, `bn-2ax7` |
-| Array views, gradients and memory | `tests/array_view.rs`, `tests/gradients.rs`, `tests/memory.rs` | `bn-368a`, `bn-1fq0` |
+| Array views, attention and memory | `tests/array_view.rs`, `tests/attention.rs`, `tests/memory.rs` | `bn-368a`, `bn-1fq0` |
 | Unicode and collections | `tests/std_text.rs`, `tests/collections.rs` | `bn-1w26` |
 
 Existing differences are not trial regressions. Top-level vector contracts

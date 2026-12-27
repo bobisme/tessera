@@ -36,12 +36,6 @@ enum TensorFailure {
         message: &'static str,
         index: usize,
     },
-    UnsupportedDerivative,
-    Backward {
-        slot: usize,
-        line: usize,
-        failure: Box<Self>,
-    },
     View(ViewError),
 }
 
@@ -60,18 +54,8 @@ impl fmt::Display for TensorFailure {
             Self::LargeAt { message, index } => {
                 write!(f, "{message} at logical index {index}")
             }
-            Self::UnsupportedDerivative => {
-                f.write_str("higher-order differentiation is unsupported")
-            }
             Self::InputCount { observed, expected } => {
                 write!(f, "expected {expected} elements, got {observed}")
-            }
-            Self::Backward {
-                slot,
-                line,
-                failure,
-            } => {
-                write!(f, "backward line {line} (%{slot}): {failure}")
             }
             Self::View(error) => error.fmt(f),
         }
@@ -242,7 +226,6 @@ trait Element: Clone + Default + fmt::Display {
         xs: impl Iterator<Item = Self>,
         range: Option<(i64, i64)>,
     ) -> TensorResult<()>;
-    fn same_value(self, other: Self) -> bool;
     fn checked_add(self, b: Self) -> Option<Self>;
     fn checked_sub(self, b: Self) -> Option<Self>;
     fn checked_mul(self, b: Self) -> Option<Self>;
@@ -282,9 +265,6 @@ impl Element for i64 {
         }
         Ok(())
     }
-    fn same_value(self, other: Self) -> bool {
-        self == other
-    }
     fn checked_add(self, b: Self) -> Option<Self> {
         self.checked_add(b)
     }
@@ -314,12 +294,6 @@ fn finite(x: f64) -> Option<f64> {
 }
 fn finite32(x: f32) -> Option<f32> {
     x.is_finite().then_some(x)
-}
-fn token(x: f64, limit: usize) -> TensorResult<usize> {
-    if x.fract() != 0. || x < 0. || x >= limit as f64 {
-        return Err(TensorFailure::bounds("invalid token ID"));
-    }
-    Ok(x as usize)
 }
 impl<T: Element> Tensor<T> {
     fn map_leading<E>(
@@ -372,19 +346,7 @@ impl<T: Element> Tensor<T> {
         Self::new(shape, data).map_err(fail)
     }
 
-    fn embedding(&self, ids: &Self) -> TensorResult<Self> {
-        let width = self.shape[1];
-        let shape = vec![ids.len(), width];
-        let mut data = Vec::with_capacity(volume_checked(&shape)?);
-        for id in ids.values() {
-            let row = token(id.real(), self.shape[0])?;
-            for j in 0..width {
-                data.push(self.data[self.offset(row * width + j)].clone())
-            }
-        }
-        Self::new(shape, data)
-    }
-    fn probabilities(&self, row: usize, len: usize) -> TensorResult<(Vec<f32>, f32, f32)> {
+    fn probabilities(&self, row: usize, len: usize) -> TensorResult<Vec<f32>> {
         let start = row * self.shape.last().unwrap();
         let mut p = (0..len)
             .map(|j| self.data[self.offset(start + j)].real() as f32)
@@ -402,35 +364,23 @@ impl<T: Element> Tensor<T> {
         for x in &mut p {
             *x /= total;
         }
-        Ok((p, max, total.ln()))
+        Ok(p)
     }
-    fn row_loss(&self, labels: Option<&Self>) -> TensorResult<Self> {
+    /// Normalize row `r` of each square matrix over its first `r + 1` cells.
+    fn causal_softmax(&self) -> TensorResult<Self> {
         let (dims, last) = self.shape.split_at(self.shape.len() - 1);
         let (rows, width) = (volume_checked(dims)?, last[0]);
-        let shape = if labels.is_some() {
-            vec![rows]
-        } else {
-            self.shape.clone()
-        };
-        let mut data = vec![T::default(); volume_checked(&shape)?];
+        let mut data = vec![T::default(); volume_checked(&self.shape)?];
         for r in 0..rows {
-            if let Some(ids) = labels {
-                let label = token(ids.data[ids.offset(r)].real(), width)?;
-                let (_, max, log) = self.probabilities(r, width)?;
-                let value = max - self.data[self.offset(r * width + label)].real() as f32 + log;
-                data[r] = T::from_real(
-                    finite32(value)
-                        .ok_or_else(|| TensorFailure::arithmetic("non-finite cross entropy"))?
-                        as f64,
-                );
-            } else {
-                let (p, _, _) = self.probabilities(r, r % width + 1)?;
-                for (j, x) in p.into_iter().enumerate() {
-                    data[r * width + j] = T::from_real(x as f64)
-                }
+            for (j, x) in self
+                .probabilities(r, r % width + 1)?
+                .into_iter()
+                .enumerate()
+            {
+                data[r * width + j] = T::from_real(x as f64)
             }
         }
-        Self::new(shape, data)
+        Self::new(self.shape.clone(), data)
     }
 }
 impl Element for f32 {
@@ -453,9 +403,6 @@ impl Element for f32 {
         } else {
             Err(TensorFailure::precondition("non-finite F32 input"))
         }
-    }
-    fn same_value(self, other: Self) -> bool {
-        self.to_bits() == other.to_bits()
     }
     fn checked_add(self, b: Self) -> Option<Self> {
         finite32(self + b)
@@ -536,9 +483,6 @@ impl Element for f64 {
         } else {
             Err(TensorFailure::precondition("non-finite F64 input"))
         }
-    }
-    fn same_value(self, other: Self) -> bool {
-        self.to_bits() == other.to_bits()
     }
     fn checked_add(self, b: Self) -> Option<Self> {
         finite(self + b)
@@ -966,7 +910,7 @@ impl<T: Element> Tensor<T> {
     }
     // Center around the first element so constant rows normalize to exact
     // zero. Reject overflowing row statistics even if their inverse is zero.
-    fn layer32(&self, row: usize) -> TensorResult<(Vec<f32>, f32)> {
+    fn layer32(&self, row: usize) -> TensorResult<Vec<f32>> {
         let width = self.shape[1];
         let first = self.data[self.offset(row * width)].real() as f32;
         let mut values = (0..width)
@@ -985,7 +929,7 @@ impl<T: Element> Tensor<T> {
         for x in &mut values {
             *x *= inv;
         }
-        Ok((values, inv))
+        Ok(values)
     }
     fn normalize(&self, axis: usize, layer: bool) -> TensorResult<Self> {
         self.normalize_path(axis, layer, &mut ())
@@ -1016,9 +960,9 @@ impl<T: Element> Tensor<T> {
             let mut data = Vec::with_capacity(self.len());
             for r in 0..self.shape[0] {
                 let p = if layer {
-                    self.layer32(r)?.0
+                    self.layer32(r)?
                 } else {
-                    self.probabilities(r, width)?.0
+                    self.probabilities(r, width)?
                 };
                 data.extend(p.into_iter().map(|x| T::from_real(x as f64)));
             }
@@ -1194,7 +1138,7 @@ fn softmax(row: &mut [f64]) {
         *x /= total;
     }
 }
-// Return the reciprocal standard deviation for the reverse pass.
+// Return the reciprocal standard deviation.
 fn layer_norm(row: &mut [f64]) -> f64 {
     if row.iter().all(|x| *x == row[0]) {
         row.fill(0.);
