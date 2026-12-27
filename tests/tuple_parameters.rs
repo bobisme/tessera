@@ -36,7 +36,7 @@ fn run(source: &str, input: &str) -> (bool, String) {
 
 const PROGRAM: &str = r#"typed((x, y): (Int, Int), k: Int) → Int ← k × (x × x + y × y)
 
-older(k, (x, y)) : Int × (Int, Int) → Int ← k × (x - y)
+older(k: Int, (x, y): (Int, Int)) → Int ← k × (x - y)
 
 untyped((x, y), k) ← x × k + y
 
@@ -222,7 +222,7 @@ property \"swap\"
     assert!(ok, "{text}");
     assert!(text.contains("3 passed; 0 failed"), "{text}");
 
-    let source = "use std.time as time
+    let source = "use std.time
 
 late((a, b): (Int, Int)) → Int
   effects

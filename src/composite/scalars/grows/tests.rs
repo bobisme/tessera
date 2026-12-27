@@ -9,7 +9,7 @@ use std::{fs, process::Command};
 
 /// Each `case` appends items that hold the sequence they are added to. The
 /// last two have no recursive type: one is widened, the other is linear.
-const SOURCE: &str = "use std.seq as seq
+const SOURCE: &str = "use std.seq
 use std.collections as c
 type Direct ← DirectLeaf(Int) | DirectNode(Seq Direct)
 type Mapped ← MappedLeaf(Int) | MappedNode(Map String (Seq Mapped))
@@ -18,28 +18,28 @@ type Other ← Down(Seq Outer)
 type Outer ← OuterLeaf(Int) | Up(Other)
 pub opaque type Rose[a] ← RoseLeaf(Type a) | RoseNode(Seq (Rose[Type a]))
 pub opaque type Sealed ← SealedLeaf(Int) | SealedNode(Seq Sealed)
-odd(i) : Int → Bool ← i = 3 ∨ i = 7
-steps() : () → Seq Int ← [0, 1, 2, 3, 4, 5, 6, 7]
-direct(xs, i) : Seq Direct × Int → Seq Direct ← seq.append(xs, [if odd(i) then DirectNode(xs) else DirectLeaf(i)])
-named(xs) : Seq Mapped → Map String (Seq Mapped) ← c.mapFromEntries([(\"a\", xs)])
-mapped(xs, i) : Seq Mapped × Int → Seq Mapped ← seq.append(xs, [if odd(i) then MappedNode(named(xs)) else MappedLeaf(i)])
-maybe(xs, i) : Seq (Option Maybe) × Int → Seq (Option Maybe) ← seq.append(xs, [Some(if odd(i) then MaybeNode(⟨kids: xs⟩) else MaybeLeaf(i))])
-outer(xs, i) : Seq Outer × Int → Seq Outer ← seq.append(xs, [if odd(i) then Up(Down(xs)) else OuterLeaf(i)])
-rose(xs, i) : Seq Rose[Int] × Int → Seq Rose[Int] ← seq.append(xs, [if odd(i) then RoseNode(xs) else RoseLeaf(i)])
-sealed(xs, i) : Seq Sealed × Int → Seq Sealed ← seq.append(xs, [if odd(i) then SealedNode(xs) else SealedLeaf(i)])
-linear(xs, i) : Seq (Option Int) × Int → Seq (Option Int) ← seq.append(xs, [Some(i)])
-directCount() : () → Int ← length(fold((xs, i) ↦ direct(xs, i), [DirectLeaf(0)], steps()))
-mappedCount() : () → Int ← length(fold((xs, i) ↦ mapped(xs, i), [MappedLeaf(0)], steps()))
-maybeCount() : () → Int ← length(fold((xs, i) ↦ maybe(xs, i), [Some(MaybeLeaf(0))], steps()))
-outerCount() : () → Int ← length(fold((xs, i) ↦ outer(xs, i), [OuterLeaf(0)], steps()))
-roseCount() : () → Int ← length(fold((xs, i) ↦ rose(xs, i), [RoseLeaf(0)], steps()))
-sealedCount() : () → Int ← length(fold((xs, i) ↦ sealed(xs, i), [SealedLeaf(0)], steps()))
-linearCount() : () → Int ← length(fold((xs, i) ↦ linear(xs, i), [Some(0)], steps()))
-widened() : () → Int ←
+odd(i: Int) → Bool ← i = 3 ∨ i = 7
+steps() → Seq Int ← [0, 1, 2, 3, 4, 5, 6, 7]
+direct(xs: Seq Direct, i: Int) → Seq Direct ← seq.append(xs, [if odd(i) then DirectNode(xs) else DirectLeaf(i)])
+named(xs: Seq Mapped) → Map String (Seq Mapped) ← c.mapFromEntries([(\"a\", xs)])
+mapped(xs: Seq Mapped, i: Int) → Seq Mapped ← seq.append(xs, [if odd(i) then MappedNode(named(xs)) else MappedLeaf(i)])
+maybe(xs: Seq (Option Maybe), i: Int) → Seq (Option Maybe) ← seq.append(xs, [Some(if odd(i) then MaybeNode(⟨kids: xs⟩) else MaybeLeaf(i))])
+outer(xs: Seq Outer, i: Int) → Seq Outer ← seq.append(xs, [if odd(i) then Up(Down(xs)) else OuterLeaf(i)])
+rose(xs: Seq Rose[Int], i: Int) → Seq Rose[Int] ← seq.append(xs, [if odd(i) then RoseNode(xs) else RoseLeaf(i)])
+sealed(xs: Seq Sealed, i: Int) → Seq Sealed ← seq.append(xs, [if odd(i) then SealedNode(xs) else SealedLeaf(i)])
+linear(xs: Seq (Option Int), i: Int) → Seq (Option Int) ← seq.append(xs, [Some(i)])
+directCount() → Int ← length(fold((xs, i) ↦ direct(xs, i), [DirectLeaf(0)], steps()))
+mappedCount() → Int ← length(fold((xs, i) ↦ mapped(xs, i), [MappedLeaf(0)], steps()))
+maybeCount() → Int ← length(fold((xs, i) ↦ maybe(xs, i), [Some(MaybeLeaf(0))], steps()))
+outerCount() → Int ← length(fold((xs, i) ↦ outer(xs, i), [OuterLeaf(0)], steps()))
+roseCount() → Int ← length(fold((xs, i) ↦ rose(xs, i), [RoseLeaf(0)], steps()))
+sealedCount() → Int ← length(fold((xs, i) ↦ sealed(xs, i), [SealedLeaf(0)], steps()))
+linearCount() → Int ← length(fold((xs, i) ↦ linear(xs, i), [Some(0)], steps()))
+widened() → Int ←
   one ← [None()]
   xs ← seq.append(seq.append(seq.append(one, one), one), one)
   length(seq.append(xs, [Some(xs)])) + length(seq.append(xs, [Some(1)])) - 1
-once(which) : Int → Int ←
+once(which: Int) → Int ←
   if which = 0 then directCount()
   else if which = 1 then mappedCount()
   else if which = 2 then maybeCount()
@@ -48,7 +48,7 @@ once(which) : Int → Int ←
   else if which = 5 then sealedCount()
   else if which = 6 then linearCount()
   else widened()
-main(which) : Int → Int ← iterate(total ↦ total + once(which), 3, 0)
+main(which: Int) → Int ← iterate(total ↦ total + once(which), 3, 0)
 ";
 const CASES: i64 = 8;
 
@@ -152,7 +152,7 @@ fn only_element_types_that_can_hold_their_sequence_copy() {
     );
     // Recursive items that cannot reach a sequence of themselves still grow.
     let json = growing(
-        "use std.json as json\nmain(s) : String → Bool ← isOk(json.decodeText(s, json.defaults()))\n",
+        "use std.json\nmain(s: String) → Bool ← isOk(json.decodeText(s, json.defaults()))\n",
     );
     assert!(
         json.iter().any(|kind| kind.starts_with("(Int, Json@")),

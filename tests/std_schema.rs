@@ -189,9 +189,9 @@ fn nullary_schema_program_uses_an_empty_record_at_the_maximum_revision() {
 pub type Empty ← ⟨⟩
   codec 4294967295
 
-same(value) : Empty → Result Empty String ← Ok(value)
+same(value: Empty) → Result Empty String ← Ok(value)
 
-main() : () → ⟨wire: Result String String ∥ law: Result Bool String ∥ migration: Result String String⟩ ←
+main() → ⟨wire: Result String String ∥ law: Result Bool String ∥ migration: Result String String⟩ ←
   revision ← Empty()
   ⟨wire: schema.print(revision, ⟨⟩) ∥ law: schema.roundTrip(revision, ⟨⟩) ∥ migration: schema.migrate(revision, revision, same, "[4294967295,[]]")⟩
 "#,

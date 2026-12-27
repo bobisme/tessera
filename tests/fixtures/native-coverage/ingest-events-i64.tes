@@ -1,18 +1,18 @@
 # examples/ingest-events.tes with amounts that stop beyond 64 bits.
 use std.table (innerJoin)
-use std.segmented as segmented
+use std.segmented
 use std.collections (multimapFromEntries)
 
 type Event ← ⟨device: String ∥ amount: I64 ∥ accepted: Bool⟩
 type Report ← ⟨sites: Seq String ∥ offsets: Seq Int ∥ running: Seq I64 ∥ totals: Seq I64⟩
 
-main(events, devices) : Seq Event × Seq (String, String) → Report ←
+main(events: Seq Event, devices: Seq (String, String)) → Report ←
   accepted ← filter(event ↦ event.accepted, events)
   keyed ← map(event ↦ (event.device, event.amount), accepted)
   readings ← map(row ↦ (row.2, row.1), innerJoin(keyed, devices))
   summarize(mapEntries(multimapFromEntries(readings)))
 
-summarize(groups) : Seq (String, Seq I64) → Report ←
+summarize(groups: Seq (String, Seq I64)) → Report ←
   sites ← map(group ↦ group.0, groups)
   histories ← map(group ↦ group.1, groups)
   packed ← segmented.fromNested(histories)

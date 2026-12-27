@@ -20,19 +20,19 @@ fn compare(
 #[test]
 fn variant_payloads_move_or_copy_at_every_join() {
     compare(
-        "pick(x, s) : Int × String → T ←
+        "pick(x: Int, s: String) → T ←
   held ← f\"{s}{x}\"
   if x = 0 then Text(s) else if x = 1 then Both(held, held) else if x = 2 then Num(length(held)) else Hollow()
-show(t) : T → (String, Option String) ← match t
+show(t: T) → (String, Option String) ← match t
   Text(a) if length(a) > 2 → (f\"long {a}\", Some(a))
   Text(a) → (a, None())
   Both(a, b) → (a, Some(f\"{b}.\"))
   Num(n) → (digits(6, n - 2), None())
   Hollow → (\"\", Some(\"\"))
-digits(a, b) : Int × Int → String ←
+digits(a: Int, b: Int) → String ←
   q ← quotient(a, b)
   f\"{q}\"
-main(x, s) : Int × String → (String, Option String) ← show(pick(x, s))
+main(x: Int, s: String) → (String, Option String) ← show(pick(x, s))
 ",
         &["Int", "String"],
         &[("⟨result: (", "String"), (", ", "?String")],
@@ -52,16 +52,16 @@ main(x, s) : Int × String → (String, Option String) ← show(pick(x, s))
 #[test]
 fn early_result_exits_release_the_owners_in_scope() {
     compare(
-        "step(x, s) : Int × String → Result String T ←
+        "step(x: Int, s: String) → Result String T ←
   if x < 0 then Err(Both(f\"{s}<\", s)) else if x > 9 then Err(Num(x)) else Ok(divide(x, f\"{s}:\"))
-divide(x, s) : Int × String → String ←
+divide(x: Int, s: String) → String ←
   q ← quotient(12, x)
   f\"{s}{q}\"
-both(a, b, s) : Int × Int × String → Result String T ←
+both(a: Int, b: Int, s: String) → Result String T ←
   p ← step(a, s)?
   q ← step(b, p)?
   Ok(f\"{p}|{q}\")
-main(a, b, s) : Int × Int × String → (Option String, Option String, Int) ← match both(a, b, s)
+main(a: Int, b: Int, s: String) → (Option String, Option String, Int) ← match both(a, b, s)
   Ok(v) → (Some(v), None(), 0)
   Err(Both(l, r)) → (Some(l), Some(r), 1)
   Err(Num(n)) → (None(), None(), n)
@@ -85,14 +85,14 @@ main(a, b, s) : Int × Int × String → (Option String, Option String, Int) ←
 #[test]
 fn loop_states_hold_one_owner_for_each_live_payload() {
     compare(
-        "next(t, w) : T × String → T ← match t
+        "next(t: T, w: String) → T ← match t
   Hollow → Text(w)
   Text(s) → Both(s, f\"{s}{w}\")
   Both(a, b) if length(a) = length(b) → Num(quotient(4, length(a) - 1))
   Both(a, b) → Both(b, a)
   Num(n) → Num(n + 1)
-add(s, w) : String × String → Result String T ← if w = \"stop\" then Err(Text(s)) else Ok(f\"{s}{w}\")
-main(ws) : Seq String → (String, Option String, String) ←
+add(s: String, w: String) → Result String T ← if w = \"stop\" then Err(Text(s)) else Ok(f\"{s}{w}\")
+main(ws: Seq String) → (String, Option String, String) ←
   t ← fold(next, Hollow(), ws)
   r ← tryFold(add, \"^\", ws)
   e ← foldWhile((s, w) ↦ if length(s) > 3 then Stop(f\"{s}!\") else Continue(f\"{w}{s}\"), \"-\", ws)
@@ -129,8 +129,8 @@ main(ws) : Seq String → (String, Option String, String) ←
 #[test]
 fn fallbacks_mapped_errors_and_views_stay_owned() {
     compare(
-        "parse(s) : String → Result String Int ← if length(s) > 3 then Err(length(s)) else Ok(text.trim(f\" {s} \"))
-main(o, k) : String × Int → (String, Option String, Option (Seq Int)) ←
+        "parse(s: String) → Result String Int ← if length(s) > 3 then Err(length(s)) else Ok(text.trim(f\" {s} \"))
+main(o: String, k: Int) → (String, Option String, Option (Seq Int)) ←
   held ← f\"{o}?\"
   kept ← if k > 0 then Some(o) else None()
   a ← kept → getOr(held)
@@ -165,9 +165,9 @@ fn entries_that_share_a_table_block_stay_ordered_and_owned() {
     compare(
         "use std.collections as c
 type R ← Rows(Seq (String, Int)) | Table(Map String Int) | Words(Seq Int)
-hold(m, k) : Map String Int × Int → R ←
+hold(m: Map String Int, k: Int) → R ←
   if k = 0 then Rows(c.mapEntries(m)) else if k = 1 then Table(m) else Words([k, k])
-main(a, b, k) : Map String Int × Map String Int × Int → (Bool, Bool, Int, String) ←
+main(a: Map String Int, b: Map String Int, k: Int) → (Bool, Bool, Int, String) ←
   x ← hold(a, k)
   y ← hold(b, k)
   n ← match (x, Some(c.mapEntries(b)))
@@ -211,7 +211,7 @@ fn each_segment_starts_from_the_seed_and_ends_with_its_owners() {
     let dir = tempfile::tempdir().unwrap();
     let mut linked = link(
         dir.path(),
-        "main(o, xs, k) : Seq Int × Seq String × Int → (Seq String, Seq String, String) ←
+        "main(o: Seq Int, xs: Seq String, k: Int) → (Seq String, Seq String, String) ←
   seed ← f\"{k}é\"
   last ← scan((s, x) ↦ f\"{s}{x}\", seed, xs)
   every ← scan((s, x) ↦ if length(x) = 1 then f\"{quotient(k, length(s) - 2)}{x}\" else s, seed, xs)
@@ -257,8 +257,8 @@ fn each_segment_starts_from_the_seed_and_ends_with_its_owners() {
 #[test]
 fn joined_rows_are_released_after_every_refusal() {
     let program = "use std.table (innerJoin, leftJoin)
-labels(n) : Int → Seq String ← [f\"label {n} on the heap\", \"\"]
-main(names, ids, n) : Seq (String, Int) × Seq (String, Int) × Int → ⟨a: Seq String ∥ b: Seq Int ∥ c: Seq Int ∥ d: Seq String ∥ e: Int⟩ ←
+labels(n: Int) → Seq String ← [f\"label {n} on the heap\", \"\"]
+main(names: Seq (String, Int), ids: Seq (String, Int), n: Int) → ⟨a: Seq String ∥ b: Seq Int ∥ c: Seq Int ∥ d: Seq String ∥ e: Int⟩ ←
   tagged ← map(p ↦ (p.0, labels(p.1)), ids)
   last ← map(row ↦ row.2[0], innerJoin(names, tagged))
   kept ← leftJoin(names, ids)
@@ -297,11 +297,11 @@ main(names, ids, n) : Seq (String, Int) × Seq (String, Int) × Int → ⟨a: Se
 #[test]
 fn recursive_keys_are_released_after_every_refusal() {
     let program = "use std.collections as c
-use std.seq as seq
+use std.seq
 use std.table (innerJoin, leftJoin)
 type T ← Leaf(String) | Node(T, Seq T, Int)
-make(s, n) : String × Int → T ← fold((t, i) ↦ Node(t, [Leaf(s)], i), Leaf(s), seq.range(0, n))
-main(names, n) : Seq String × Int → ⟨a: Int ∥ b: Seq Int ∥ c: Seq Int ∥ d: Bool ∥ e: Int⟩ ←
+make(s: String, n: Int) → T ← fold((t, i) ↦ Node(t, [Leaf(s)], i), Leaf(s), seq.range(0, n))
+main(names: Seq String, n: Int) → ⟨a: Int ∥ b: Seq Int ∥ c: Seq Int ∥ d: Bool ∥ e: Int⟩ ←
   keys ← map(s ↦ make(s, n), names)
   entries ← map(k ↦ (k, [n, 1]), keys)
   t ← c.mapInsert(make(\"new\", n), [n, 2], c.mapFromEntries(entries))
@@ -364,9 +364,9 @@ fn composite_keys_are_released_after_every_refusal() {
     let program = "use std.collections as c
 use std.table (innerJoin, leftJoin)
 type Key ← ⟨name: String ∥ parts: Seq String ∥ id: Int⟩
-key(s, n) : String × Int → Key ← ⟨name: s ∥ parts: [s, \"on the heap\"] ∥ id: n⟩
-labels(s) : String → Seq String ← [s, \"\"]
-main(names, n) : Seq String × Int → ⟨a: Seq String ∥ b: Seq Int ∥ c: Seq String ∥ d: Seq String ∥ e: Int⟩ ←
+key(s: String, n: Int) → Key ← ⟨name: s ∥ parts: [s, \"on the heap\"] ∥ id: n⟩
+labels(s: String) → Seq String ← [s, \"\"]
+main(names: Seq String, n: Int) → ⟨a: Seq String ∥ b: Seq Int ∥ c: Seq String ∥ d: Seq String ∥ e: Int⟩ ←
   keys ← map(s ↦ key(s, n), names)
   entries ← map(k ↦ (k, labels(k.name)), keys)
   t ← c.mapInsert(key(\"new\", n), names, c.mapFromEntries(entries))

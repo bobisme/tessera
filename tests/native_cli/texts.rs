@@ -447,20 +447,20 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     for (name, program) in [
         (
             "result",
-            "main(name) : String → Path ← path.fromText(name)\n",
+            "main(name: String) → Path ← path.fromText(name)\n",
         ),
         // Stored like a `Seq String`, which the launcher can show.
         (
             "sequence",
-            "main(name) : String → Seq Path ← [path.fromText(name)]\n",
+            "main(name: String) → Seq Path ← [path.fromText(name)]\n",
         ),
         (
             "nested",
-            "main(name) : String → Seq (Option Path) ← [Some(path.fromText(name))]\n",
+            "main(name: String) → Seq (Option Path) ← [Some(path.fromText(name))]\n",
         ),
         (
             "argument",
-            "main(at) : Path → Bool ← at = path.fromText(\"a\")\n",
+            "main(at: Path) → Bool ← at = path.fromText(\"a\")\n",
         ),
     ] {
         let source = root.join(format!("{name}.tes"));

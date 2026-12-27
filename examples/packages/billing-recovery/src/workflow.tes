@@ -17,20 +17,20 @@ pub type Step ← Result (Option Change) Decision
 
 ## Record one charge intent. The driver commits the returned workflow before
 ## calling step and commits every next workflow before acting on its command.
-pub queue(id, amount, policy) : Int × Int × Policy → Workflow ←
+pub queue(id: Int, amount: Int, policy: Policy) → Workflow ←
   operation ← ⟨workflow: id ∥ activity: "billing.charge"⟩
   Billing(⟨operation: operation ∥ amount: amount ∥ policy: policy ∥ ordinal: 0 ∥ phase: Ready()⟩)
 
-pub snapshot(workflow) : Workflow → Snapshot ←
+pub snapshot(workflow: Workflow) → Snapshot ←
   match workflow
     Billing(current) → current
 
-pub step(workflow, event) : Workflow × Event → Step
+pub step(workflow: Workflow, event: Event) → Step
   effects
   ←
     transition(workflow, event)
 
-transition(workflow, event) : Workflow × Event → Step ←
+transition(workflow: Workflow, event: Event) → Step ←
   current ← snapshot(workflow)
   attempt ← ⟨operation: current.operation ∥ ordinal: current.ordinal⟩
   match (current.phase, event)
@@ -47,25 +47,25 @@ transition(workflow, event) : Workflow × Event → Step ←
     (_, Reconciled(_, _)) → Ok(None())
     _ → Err(Rejected())
 
-begin(current) : Snapshot → Step ←
+begin(current: Snapshot) → Step ←
   id ← ⟨operation: current.operation ∥ ordinal: current.ordinal + 1⟩
   key ← if current.policy = SameKey() then Some(id.operation) else None()
   next ← ⟨operation: id.operation ∥ amount: current.amount ∥ policy: current.policy ∥ ordinal: id.ordinal ∥ phase: InFlight()⟩
   Ok(Some(⟨state: Billing(next) ∥ commands: [Charge(id, current.amount, key)]⟩))
 
-receive(current, reply) : Snapshot × Reply → Step ←
+receive(current: Snapshot, reply: Reply) → Step ←
   match reply
     Charged(receipt) → update(current, Paid(receipt), None())
     Refused() → update(current, Declined(), None())
     Uncertain() → update(current, Unknown(current.operation), None())
 
-resolve(current, evidence) : Snapshot × Evidence → Step ←
+resolve(current: Snapshot, evidence: Evidence) → Step ←
   match evidence
     Found(receipt) → update(current, Paid(receipt), None())
     ConfirmedAbsent() → update(current, Ready(), None())
     Unavailable() → update(current, current.phase, None())
 
-update(current, phase, command) : Snapshot × Phase × Option Command → Step ←
+update(current: Snapshot, phase: Phase, command: Option Command) → Step ←
   next ← ⟨operation: current.operation ∥ amount: current.amount ∥ policy: current.policy ∥ ordinal: current.ordinal ∥ phase: phase⟩
   commands ← match command
     Some(value) → [value]

@@ -1,7 +1,7 @@
 use helpers (withInput, batch)
 use std.fs (tryReadText)
 
-pub main(paths)
-  : Seq String → Seq (Result String IOError)
+pub main(paths: Seq String)
+  → Seq (Result String IOError)
   effects
   ← withInput(batch, tryReadText, paths)

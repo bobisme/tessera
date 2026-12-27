@@ -1,8 +1,8 @@
-use std.bytes as bytes
-use std.io as io
-use std.math as math
-use std.seq as seq
-use std.text as text
+use std.bytes
+use std.io
+use std.math
+use std.seq
+use std.text
 
 ## Bytes as hexadecimal numbers with their characters.
 visible(b: Int) → String ← if 32 ≤ b < 127 then text.fromRunes(option(text.fromCodePoint(b))) else "."

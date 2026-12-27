@@ -1,4 +1,4 @@
-pub main() : () → ⟨words: Seq String ∥ rows: Seq (Seq Int) ∥ matrix: Matrix Int 2 2 ∥ empty: Matrix Int 0 3 ∥ runes: String⟩
+pub main() → ⟨words: Seq String ∥ rows: Seq (Seq Int) ∥ matrix: Matrix Int 2 2 ∥ empty: Matrix Int 0 3 ∥ runes: String⟩
   ←
     ⟨words: ["a", "long"]
     ∥ rows: [[1], [2, 3]]

@@ -105,31 +105,31 @@ fn extents_are_compared_and_repeated() {
     agree(&[
         (
             "fixed",
-            "f(a) : Matrix Int n 2 → Vec Int 2 ← a → sumAxis 0\nmain(a, s) : Matrix Int _ _ × String → (Vec Int _, String) ← (f(a), s)\n",
+            "f(a: Matrix Int n 2) → Vec Int 2 ← a → sumAxis 0\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, String) ← (f(a), s)\n",
             &["[[[1,2],[3,4]],\"s\"]", "[[[1,2,3]],\"s\"]"],
         ),
         (
             // The length of a flattened array is a product.
             "flattened",
-            "f(a) : Matrix Int n k → (Vec Int _, Int) ←\n  b ← a → flatten\n  (b + 1, length(b))\nmain(a, s) : Matrix Int _ _ × String → (Vec Int _, Int, String) ←\n  (b, c) ← f(a)\n  (b, c, s)\n",
+            "f(a: Matrix Int n k) → (Vec Int _, Int) ←\n  b ← a → flatten\n  (b + 1, length(b))\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, Int, String) ←\n  (b, c) ← f(a)\n  (b, c, s)\n",
             &["[[[1,2],[3,4],[5,6]],\"s\"]", "[[[],[]],\"s\"]"],
         ),
         (
             // Nothing follows the inner call, so the comparison is the last
             // thing that the outer helper does.
             "last",
-            "g(a) : Vec Int 2 → Vec Int 2 ← a\nf(a) : Matrix Int n k → Vec Int 2 ← g(a → sumAxis 0)\nmain(a, s) : Matrix Int _ _ × String → (Vec Int _, String) ← (f(a), s)\n",
+            "g(a: Vec Int 2) → Vec Int 2 ← a\nf(a: Matrix Int n k) → Vec Int 2 ← g(a → sumAxis 0)\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, String) ← (f(a), s)\n",
             &["[[[1,2]],\"s\"]", "[[[1,2,3]],\"s\"]"],
         ),
         (
             "sized",
-            "f(a) : Vec I64 n → (Vec I64 n, I64) ← (a * a, a → sum)\nmain(a, s) : Vec I64 _ × String → (Vec I64 _, I64, String) ←\n  (b, c) ← f(a)\n  (b, c, s)\n",
+            "f(a: Vec I64 n) → (Vec I64 n, I64) ← (a * a, a → sum)\nmain(a: Vec I64 _, s: String) → (Vec I64 _, I64, String) ←\n  (b, c) ← f(a)\n  (b, c, s)\n",
             &["[[1,2],\"s\"]", "[[BIG],\"s\"]", "[[BIG,1],\"s\"]"],
         ),
         (
             // Two operands that disagree, or repeat along either axis.
             "broadcast",
-            "f(a, b) : Matrix Int n k × Vec Int m → Matrix Int _ _ ← a + b\nmain(a, b, s) : Matrix Int _ _ × Vec Int _ × String → (Matrix Int _ _, String) ← (f(a, b), s)\n",
+            "f(a: Matrix Int n k, b: Vec Int m) → Matrix Int _ _ ← a + b\nmain(a: Matrix Int _ _, b: Vec Int _, s: String) → (Matrix Int _ _, String) ← (f(a, b), s)\n",
             &[
                 "[[[1,2]],[1,2],\"s\"]",
                 "[[[1,2]],[5],\"s\"]",
@@ -143,7 +143,7 @@ fn extents_are_compared_and_repeated() {
             // The inner helper is part of the outer one, and its extents are
             // compared where it is called.
             "nested",
-            "g(a) : Vec Int 2 → Vec Int 2 ← a * a\nf(a) : Matrix Int n k → (Vec Int 2, Vec Int 2) ← (g(a → sumAxis 0), g(a → sumAxis 1))\nmain(a, s) : Matrix Int _ _ × String → (Vec Int _, Vec Int _, String) ←\n  (x, y) ← f(a)\n  (x, y, s)\n",
+            "g(a: Vec Int 2) → Vec Int 2 ← a * a\nf(a: Matrix Int n k) → (Vec Int 2, Vec Int 2) ← (g(a → sumAxis 0), g(a → sumAxis 1))\nmain(a: Matrix Int _ _, s: String) → (Vec Int _, Vec Int _, String) ←\n  (x, y) ← f(a)\n  (x, y, s)\n",
             &[
                 "[[[1,2],[3,4]],\"s\"]",
                 "[[[1,2]],\"s\"]",
@@ -164,12 +164,12 @@ fn an_array_beyond_the_element_limit_is_refused_before_it_is_allocated() {
     agree(&[
         (
             "product",
-            "f(a, b) : Matrix Int n 1 × Matrix Int 1 m → Int ← a @ b → sum\nmain(a, b, s) : Matrix Int _ _ × Matrix Int _ _ × String → (Int, String) ← (f(a, b), s)\n",
+            "f(a: Matrix Int n 1, b: Matrix Int 1 m) → Int ← a @ b → sum\nmain(a: Matrix Int _ _, b: Matrix Int _ _, s: String) → (Int, String) ← (f(a, b), s)\n",
             &[&above, &below],
         ),
         (
             "broadcast",
-            "f(a, b) : Matrix Int n 1 × Matrix Int 1 m → Vec Int m ← a + b → sumAxis 0\nmain(a, b, s) : Matrix Int _ _ × Matrix Int _ _ × String → (Vec Int _, String) ← (f(a, b), s)\n",
+            "f(a: Matrix Int n 1, b: Matrix Int 1 m) → Vec Int m ← a + b → sumAxis 0\nmain(a: Matrix Int _ _, b: Matrix Int _ _, s: String) → (Vec Int _, String) ← (f(a, b), s)\n",
             &[&above, &below],
         ),
     ]);
@@ -179,7 +179,7 @@ fn an_array_beyond_the_element_limit_is_refused_before_it_is_allocated() {
 fn arrays_of_rank_three_match_run() {
     let one = |body: &str, result: &str| {
         format!(
-            "f(a) : Array Int [p,n,k] → {result} ← {body}\nmain(a, s) : Array Int [_,_,_] × String → ({}, String) ← (f(a), s)\n",
+            "f(a: Array Int [p,n,k]) → {result} ← {body}\nmain(a: Array Int [_,_,_], s: String) → ({}, String) ← (f(a), s)\n",
             result.replace(['p', 'n', 'k'], "_").replace("I_t", "Int"),
         )
     };
@@ -191,7 +191,7 @@ fn arrays_of_rank_three_match_run() {
     });
     let two = |a: &str, b: &str, result: &str, body: &str| {
         format!(
-            "f(a, b) : Array Int [{a}] × Array Int [{b}] → Array Int [{result}] ← {body}\nmain(a, b, s) : Array Int [_,_,_] × Array Int [_,_,_] × String → (Array Int [_,_,_], String) ← (f(a, b), s)\n"
+            "f(a: Array Int [{a}], b: Array Int [{b}]) → Array Int [{result}] ← {body}\nmain(a: Array Int [_,_,_], b: Array Int [_,_,_], s: String) → (Array Int [_,_,_], String) ← (f(a, b), s)\n"
         )
     };
     let batches = two("p,n,k", "p,k,m", "p,n,m", "a @ b");
@@ -225,7 +225,7 @@ fn arrays_of_rank_three_match_run() {
     // Two of the three extents alone are too many.
     let pairs = vec!["[1,1]"; 4097].join(",");
     let input = format!("[[{}],[[{pairs}]],\"s\"]", vec!["[[1]]"; 4096].join(","));
-    let source = "f(a, b) : Array Int [n,1,1] × Array Int [1,k,m] → Int ← a + b → sum\nmain(a, b, s) : Array Int [_,_,_] × Array Int [_,_,_] × String → (Int, String) ← (f(a, b), s)\n";
+    let source = "f(a: Array Int [n,1,1], b: Array Int [1,k,m]) → Int ← a + b → sum\nmain(a: Array Int [_,_,_], b: Array Int [_,_,_], s: String) → (Int, String) ← (f(a, b), s)\n";
     agree(&[("limited", source, &[&input])]);
 }
 
@@ -236,7 +236,7 @@ fn floats(helpers: &[(&str, &str, &str)], inputs: &[&str]) {
         for (name, result, body) in helpers {
             let open = result.replace(['n', 'k', 'm'], "_");
             let source = format!(
-                "f(a, b) : Matrix E n k × Matrix E k m → {result} ← {body}\nmain(a, b, s) : Matrix E _ _ × Matrix E _ _ × String → ({open}, String) ← (f(a, b), s)\n"
+                "f(a: Matrix E n k, b: Matrix E k m) → {result} ← {body}\nmain(a: Matrix E _ _, b: Matrix E _ _, s: String) → ({open}, String) ← (f(a, b), s)\n"
             );
             sources.push((
                 format!("{name}-{element}"),
@@ -299,12 +299,12 @@ fn kernels_with_more_buffers_match_run() {
     agree(&[
         (
             "empty",
-            "f(a) : Matrix F64 n k → Matrix F64 n k ← a → layerNorm 1\nmain(a, s) : Matrix F64 _ _ × String → (Matrix F64 _ _, String) ← (f(a), s)\n",
+            "f(a: Matrix F64 n k) → Matrix F64 n k ← a → layerNorm 1\nmain(a: Matrix F64 _ _, s: String) → (Matrix F64 _ _, String) ← (f(a), s)\n",
             &["[[[1,2]],\"s\"]", "[[[],[]],\"s\"]"],
         ),
         (
             "masked",
-            "f(a) : Matrix F32 n n → Matrix F32 n n ← causalSoftmax(a)\nmain(a, s) : Matrix F32 _ _ × String → (Matrix F32 _ _, String) ← (f(a), s)\n",
+            "f(a: Matrix F32 n n) → Matrix F32 n n ← causalSoftmax(a)\nmain(a: Matrix F32 _ _, s: String) → (Matrix F32 _ _, String) ← (f(a), s)\n",
             &["[[[1,2],[3,4]],\"s\"]", "[[[1,2]],\"s\"]"],
         ),
     ]);
@@ -360,7 +360,7 @@ fn products_of_every_size_match_run() {
     let inputs: Vec<_> = inputs.iter().map(String::as_str).collect();
     floats(&[("sized", "Matrix E n m", "a @ b")], &inputs);
     // Ints that overflow in a product, in a sum, or only by the bound.
-    let source = "f(a, b) : Matrix Int n k × Matrix Int k m → Matrix Int n m ← a @ b\nmain(a, b, s) : Matrix Int _ _ × Matrix Int _ _ × String → (Matrix Int _ _, String) ← (f(a, b), s)\n";
+    let source = "f(a: Matrix Int n k, b: Matrix Int k m) → Matrix Int n m ← a @ b\nmain(a: Matrix Int _ _, b: Matrix Int _ _, s: String) → (Matrix Int _ _, String) ← (f(a, b), s)\n";
     agree(&[(
         "whole",
         source,
@@ -380,12 +380,12 @@ fn a_helper_can_return_an_argument_or_one_array_twice() {
     agree(&[
         (
             "argument",
-            "f(a) : Vec Int n → (Vec Int n, Vec Int n) ← (a, a)\nmain(a, s) : Vec Int _ × String → (Vec Int _, Vec Int _, Vec Int _) ←\n  (b, c) ← f(a)\n  (a, b, c)\n",
+            "f(a: Vec Int n) → (Vec Int n, Vec Int n) ← (a, a)\nmain(a: Vec Int _, s: String) → (Vec Int _, Vec Int _, Vec Int _) ←\n  (b, c) ← f(a)\n  (a, b, c)\n",
             &["[[1,2],\"s\"]", "[[],\"s\"]"],
         ),
         (
             "twice",
-            "f(a) : Matrix Int n k → (Matrix Int n k, Vec Int _, Matrix Int n k) ←\n  b ← a + 1\n  (b, b → flatten, b)\nmain(a, s) : Matrix Int _ _ × String → (Matrix Int _ _, Vec Int _, Matrix Int _ _) ← f(a)\n",
+            "f(a: Matrix Int n k) → (Matrix Int n k, Vec Int _, Matrix Int n k) ←\n  b ← a + 1\n  (b, b → flatten, b)\nmain(a: Matrix Int _ _, s: String) → (Matrix Int _ _, Vec Int _, Matrix Int _ _) ← f(a)\n",
             &["[[[1,2],[3,4]],\"s\"]"],
         ),
     ]);
@@ -397,7 +397,7 @@ fn a_failure_names_the_call_and_keeps_its_place_among_others() {
     agree(&[
         (
             "calls",
-            "f(a) : Vec I64 n → Vec I64 n ← a + 1\ng(a) : Vec I64 n → Vec I64 n ← a + 2\nmain(a, s) : Vec I64 _ × String → (Vec I64 _, String) ←\n  b ← f(a)\n  c ← g(b)\n  d ← f(c)\n  (if length(s) > 1 then f(d) else d, s)\n",
+            "f(a: Vec I64 n) → Vec I64 n ← a + 1\ng(a: Vec I64 n) → Vec I64 n ← a + 2\nmain(a: Vec I64 _, s: String) → (Vec I64 _, String) ←\n  b ← f(a)\n  c ← g(b)\n  d ← f(c)\n  (if length(s) > 1 then f(d) else d, s)\n",
             &[
                 "[[1],\"s\"]",
                 "[[BIG],\"s\"]",
@@ -409,7 +409,7 @@ fn a_failure_names_the_call_and_keeps_its_place_among_others() {
         (
             // A body of value code that two calls share, with a call inside.
             "inside",
-            "f(a) : Vec I64 n → Vec I64 n ← a + 1\nw(a, s) : Vec I64 _ × String → (Vec I64 _, String) ←\n  b ← f(a)\n  (f(b), f\"{s}{sum(b)}\")\nmain(a, s) : Vec I64 _ × String → (Vec I64 _, String) ←\n  (b, t) ← w(a, s)\n  w(b, t)\n",
+            "f(a: Vec I64 n) → Vec I64 n ← a + 1\nw(a: Vec I64 _, s: String) → (Vec I64 _, String) ←\n  b ← f(a)\n  (f(b), f\"{s}{sum(b)}\")\nmain(a: Vec I64 _, s: String) → (Vec I64 _, String) ←\n  (b, t) ← w(a, s)\n  w(b, t)\n",
             &[
                 "[[1],\"s\"]",
                 "[[BIG],\"s\"]",
@@ -420,7 +420,7 @@ fn a_failure_names_the_call_and_keeps_its_place_among_others() {
         ),
         (
             "between",
-            "f(a) : Vec Int n → Vec Int n ← a + 1\nmain(a, n, s) : Vec Int _ × Int × String → (Vec Int _, Int) ←\n  q ← quotient(1, n)\n  b ← f(a)\n  (b, quotient(q, n - 1))\n",
+            "f(a: Vec Int n) → Vec Int n ← a + 1\nmain(a: Vec Int _, n: Int, s: String) → (Vec Int _, Int) ←\n  q ← quotient(1, n)\n  b ← f(a)\n  (b, quotient(q, n - 1))\n",
             &[
                 "[[1],0,\"s\"]",
                 "[[BIG],0,\"s\"]",
@@ -432,7 +432,7 @@ fn a_failure_names_the_call_and_keeps_its_place_among_others() {
         (
             // The loops would be written as one if none called a helper.
             "loops",
-            "f(a) : Vec Int n → Vec Int n ← a * a\nmain(xs, v, s) : Seq Int × Vec Int _ × String → (Int, String) ←\n  ys ← map(x ↦ quotient(100, x), xs)\n  zs ← map(y ↦ y + sum(f(v)), ys)\n  (fold((t, z) ↦ t + z, 0, zs), s)\n",
+            "f(a: Vec Int n) → Vec Int n ← a * a\nmain(xs: Seq Int, v: Vec Int _, s: String) → (Int, String) ←\n  ys ← map(x ↦ quotient(100, x), xs)\n  zs ← map(y ↦ y + sum(f(v)), ys)\n  (fold((t, z) ↦ t + z, 0, zs), s)\n",
             &[
                 "[[1,2],[3],\"s\"]",
                 "[[1,0],[BIG],\"s\"]",
@@ -442,7 +442,7 @@ fn a_failure_names_the_call_and_keeps_its_place_among_others() {
         ),
         (
             "state",
-            "use std.seq (range)\nf(a, b) : Vec Int n × Vec Int n → Vec Int n ← a + b\nmain(k, v, s) : Int × Vec Int 2 × String → (Vec Int 2, String) ← (fold((t, i) ↦ f(t, v), v, range(0, k)), s)\n",
+            "use std.seq (range)\nf(a: Vec Int n, b: Vec Int n) → Vec Int n ← a + b\nmain(k: Int, v: Vec Int 2, s: String) → (Vec Int 2, String) ← (fold((t, i) ↦ f(t, v), v, range(0, k)), s)\n",
             &[
                 "[0,[1,2],\"s\"]",
                 "[5,[1,2],\"s\"]",
@@ -458,7 +458,7 @@ fn a_failure_names_the_call_and_keeps_its_place_among_others() {
 fn a_clause_of_a_contract_can_call_a_helper() {
     agree(&[(
         "clause",
-        "f(a) : Vec Int n → Vec Int n ← a * a\ntotal(v) : Vec Int _ → Int ← sum(f(v))\ntop(v, s) : Vec Int _ × String → Result Int String\n  spec\n    requires total(v) > 3\n    ensures isOk(result)\n  ←\n    Ok(total(v))\nmain(v, s) : Vec Int _ × String → Result Int String ← top(v, s)\n",
+        "f(a: Vec Int n) → Vec Int n ← a * a\ntotal(v: Vec Int _) → Int ← sum(f(v))\ntop(v: Vec Int _, s: String) → Result Int String\n  spec\n    requires total(v) > 3\n    ensures isOk(result)\n  ←\n    Ok(total(v))\nmain(v: Vec Int _, s: String) → Result Int String ← top(v, s)\n",
         &["[[2],\"s\"]", "[[1],\"s\"]", "[[BIG],\"s\"]"],
     )]);
 }
@@ -468,7 +468,7 @@ fn effects_and_tasks_can_surround_a_helper() {
     agree(&[
         (
             "printed",
-            "use std.io (printOrFail as print)\nf(a) : Vec Int n → Vec Int n ← a + 1\nmain(a, s) : Vec Int _ × String → (Vec Int _, String) ←\n  _ ← print(\"before\")\n  b ← f(a)\n  _ ← print(f\"sum {sum(b)}\")\n  c ← f(b)\n  (c, s)\n",
+            "use std.io (printOrFail as print)\nf(a: Vec Int n) → Vec Int n ← a + 1\nmain(a: Vec Int _, s: String) → (Vec Int _, String) ←\n  _ ← print(\"before\")\n  b ← f(a)\n  _ ← print(f\"sum {sum(b)}\")\n  c ← f(b)\n  (c, s)\n",
             &[
                 "[[1,2],\"s\"]",
                 "[[BIG],\"s\"]",
@@ -477,7 +477,7 @@ fn effects_and_tasks_can_surround_a_helper() {
         ),
         (
             "tasks",
-            "use std.task as task\nf(a) : Vec I64 n → Vec I64 n ← a * a\nwork(v, unit) : Vec I64 _ × Unit → I64 ← sum(f(v))\nmain(v, w, s) : Vec I64 _ × Vec I64 _ × String → (I64, I64, String) ←\n  (a, b) ← task.both(work(v), work(w), [])\n  (a, b, s)\n",
+            "use std.task\nf(a: Vec I64 n) → Vec I64 n ← a * a\nwork(v: Vec I64 _, unit: Unit) → I64 ← sum(f(v))\nmain(v: Vec I64 _, w: Vec I64 _, s: String) → (I64, I64, String) ←\n  (a, b) ← task.both(work(v), work(w), [])\n  (a, b, s)\n",
             &[
                 "[[1,2],[3],\"s\"]",
                 "[[BIG],[3],\"s\"]",
@@ -536,7 +536,7 @@ fn a_copied_argument_is_released_after_its_last_use() {
     let packaged = Packaged::new();
     let program = packaged.program(
         "copied",
-        "use std.seq\nf(a) : Vec F64 n → F64 ←\n  b ← a + 1\n  c ← b * 2\n  d ← c + 1\n  d → sum\nmain(n, s) : Int × String → (F64, String) ← (f(stack(map(i ↦ 0.5, seq.range(0, n)))), s)\n",
+        "use std.seq\nf(a: Vec F64 n) → F64 ←\n  b ← a + 1\n  c ← b * 2\n  d ← c + 1\n  d → sum\nmain(n: Int, s: String) → (F64, String) ← (f(stack(map(i ↦ 0.5, seq.range(0, n)))), s)\n",
     );
     for backend in packaged::backends() {
         let (built, binary) = packaged.build(&program, backend);
@@ -584,7 +584,7 @@ fn any_allocation_of_a_helper_can_be_refused() {
     let library = packaged.preload("refuse", REFUSE);
     let mut program = packaged.program(
         "refused",
-        "use std.io (printOrFail as print)\nf(a) : Matrix Int n k → (Matrix Int k n, Vec Int n, Matrix Int n k) ←\n  b ← a * a\n  (b → transpose, b + a → sumAxis 1, a)\nmain(a, s) : Matrix Int _ _ × String → (Int, Int, Int) ←\n  _ ← print(\"armed\")\n  (x, y, z) ← f(a)\n  (length(x), sum(y), length(z))\n",
+        "use std.io (printOrFail as print)\nf(a: Matrix Int n k) → (Matrix Int k n, Vec Int n, Matrix Int n k) ←\n  b ← a * a\n  (b → transpose, b + a → sumAxis 1, a)\nmain(a: Matrix Int _ _, s: String) → (Int, Int, Int) ←\n  _ ← print(\"armed\")\n  (x, y, z) ← f(a)\n  (length(x), sum(y), length(z))\n",
     );
     program.effects = true;
     for backend in packaged::backends() {
@@ -620,7 +620,7 @@ fn any_allocation_of_a_helper_can_be_refused() {
 /// Lengths by their names too, which only a helper can write.
 #[test]
 fn reshapes_and_slices_match_run() {
-    let main = "main(a, s) : Matrix Int _ _ × String → (Matrix Int _ _, String) ← (f(a), s)\n";
+    let main = "main(a: Matrix Int _ _, s: String) → (Matrix Int _ _, String) ← (f(a), s)\n";
     let bodies = [
         ("turned", "Matrix Int n m ← a → reshape [n, m]"),
         (
@@ -662,16 +662,16 @@ fn reshapes_and_slices_match_run() {
 #[test]
 fn unsupported_helpers_are_refused_by_name() {
     let packaged = Packaged::new();
-    let main = "main(a, s) : Vec Int _ × String → (Vec Int _, String) ← (f(a), s)\n";
+    let main = "main(a: Vec Int _, s: String) → (Vec Int _, String) ← (f(a), s)\n";
     let cases = [
         (
             "mapped",
-            "f(a) : Vec Int n → Vec Int n ← map(x ↦ x + x, a)\n",
+            "f(a: Vec Int n) → Vec Int n ← map(x ↦ x + x, a)\n",
             "map",
         ),
         (
             "bounded",
-            "f(a) : Vec Int[0..9] n → Vec Int n ← a + 1\n",
+            "f(a: Vec Int[0..9] n) → Vec Int n ← a + 1\n",
             "array_call",
         ),
     ];
@@ -684,7 +684,7 @@ fn unsupported_helpers_are_refused_by_name() {
         packaged.refuses(&program, ("", "[[1,2],\"s\"]"), (operation, why));
     }
     // The language keeps contracts out of these helpers.
-    let source = "f(a) : Vec Int n → Vec Int n\n  spec\n    requires sum(a) > 0\n  ←\n    a + 1\n";
+    let source = "f(a: Vec Int n) → Vec Int n\n  spec\n    requires sum(a) > 0\n  ←\n    a + 1\n";
     let program = packaged.program("contract", &format!("{source}{main}"));
     let mut check = Command::new(env!("CARGO_BIN_EXE_tessera"));
     let checked = call(

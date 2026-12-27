@@ -1,6 +1,6 @@
-use std.math as math
-use std.seq as seq
-use std.text as text
+use std.math
+use std.seq
+use std.text
 
 ## A small neural network: layers are records with a matrix and a name.
 type Layer ← ⟨name: String ∥ weights: Matrix F64 2 2⟩

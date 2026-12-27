@@ -374,17 +374,17 @@ fn native_builds_agree() {
 fn a_piece_can_be_a_choice_between_constants() {
     const CHOICES: &str = r#"limit ← 5
 
-kept(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← [..if limit > 3 then s else [("c", 2)], ("a", i)]
-fresh(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← [..if limit < 3 then s else [("c", i)], ("a", i)]
-last(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← [("a", i), ..if limit ≠ 5 then [("c", 2)] else s]
-alone(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← [..if limit = 5 then s else [("c", i)]]
-nested(s, i) : Seq (String, Int) × Int → Seq (String, Int) ←
+kept(s: Seq (String, Int), i: Int) → Seq (String, Int) ← [..if limit > 3 then s else [("c", 2)], ("a", i)]
+fresh(s: Seq (String, Int), i: Int) → Seq (String, Int) ← [..if limit < 3 then s else [("c", i)], ("a", i)]
+last(s: Seq (String, Int), i: Int) → Seq (String, Int) ← [("a", i), ..if limit ≠ 5 then [("c", 2)] else s]
+alone(s: Seq (String, Int), i: Int) → Seq (String, Int) ← [..if limit = 5 then s else [("c", i)]]
+nested(s: Seq (String, Int), i: Int) → Seq (String, Int) ←
   x ← 5
   [..if limit ≥ 3 then if x > x then [("d", i)] else s else [("c", 2)], ("a", i), ..if x ≤ x then s else []]
-inArm(s, i) : Seq (String, Int) × Int → Seq (String, Int) ← if i > 1 then fresh(kept(s, i), i) else kept(s, i)
-twice(s, i) : Seq Int × Int → Seq Int ← [..if limit > 3 then s else [2], i, ..if limit > 3 then [i] else s]
+inArm(s: Seq (String, Int), i: Int) → Seq (String, Int) ← if i > 1 then fresh(kept(s, i), i) else kept(s, i)
+twice(s: Seq Int, i: Int) → Seq Int ← [..if limit > 3 then s else [2], i, ..if limit > 3 then [i] else s]
 
-main(n) : Int → (Seq Seq (String, Int), Seq Int) ←
+main(n: Int) → (Seq Seq (String, Int), Seq Int) ←
   start ← [("b", 1)]
   chosen ← [
     fold(kept, start, 0..<n),

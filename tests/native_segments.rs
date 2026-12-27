@@ -38,7 +38,7 @@ fn offsets_and_failures() {
         &[
             (
                 "offsets",
-                "main(o, xs) : Seq Int × Seq (I64, I64) → Result (Seq I64, Seq I64, Int) ragged.Error ←
+                "main(o: Seq Int, xs: Seq (I64, I64)) → Result (Seq I64, Seq I64, Int) ragged.Error ←
   s ← ragged.fromFlat(o, xs)?
   Ok((ragged.reduce((t, x) ↦ t + x.0 × x.1, 1, s), ragged.values(ragged.scanAfter((t, x) ↦ t - x.1, 0, s)), ragged.count(s)))
 ",
@@ -58,7 +58,7 @@ fn offsets_and_failures() {
             ),
             (
                 "order",
-                "main(xs) : Seq (Seq I64) → (Seq I64, Seq Int) ←
+                "main(xs: Seq (Seq I64)) → (Seq I64, Seq Int) ←
   s ← ragged.fromNested(xs)
   unused ← ragged.reduce((t, x) ↦ t + x, 9223372036854775800, s)
   scanned ← ragged.scanAfter((t, x) ↦ quotient(t, x), 100, s)
@@ -78,7 +78,7 @@ fn states_of_every_storage() {
         &[
             (
                 "sized",
-                "main(xs) : Seq (Seq I64) → (Seq I64, Seq (I64, Int), Seq I64) ←
+                "main(xs: Seq (Seq I64)) → (Seq I64, Seq (I64, Int), Seq I64) ←
   s ← ragged.fromNested(xs)
   one ← toI64(1)
   pairs ← ragged.reduce((t, x) ↦ (t.0 - x, t.1 + 1), (toI64(0), 0), s)
@@ -95,8 +95,8 @@ fn states_of_every_storage() {
             (
                 "records",
                 "type S ← ⟨n: Int ∥ last: Option String ∥ all: Seq String⟩
-start(all) : Seq String → S ← ⟨n: 0 ∥ last: None() ∥ all: all⟩
-main(xs) : Seq (Seq String) → (Seq S, Seq Bool, Seq (Int, Int)) ←
+start(all: Seq String) → S ← ⟨n: 0 ∥ last: None() ∥ all: all⟩
+main(xs: Seq (Seq String)) → (Seq S, Seq Bool, Seq (Int, Int)) ←
   s ← ragged.fromNested(xs)
   flags ← ragged.scanAfter((t, x) ↦ t = (length(x) = 1), true, s)
   pairs ← ragged.reduce((t, x) ↦ (t.1 + 1, t.0 + length(x)), (0, 0), s)
@@ -107,7 +107,7 @@ main(xs) : Seq (Seq String) → (Seq S, Seq Bool, Seq (Int, Int)) ←
             ),
             (
                 "maps",
-                "main(xs, k) : Seq (Seq String) × Int → (Seq (Map String Int), Option (Seq String), Seq Int) ←
+                "main(xs: Seq (Seq String), k: Int) → (Seq (Map String Int), Option (Seq String), Seq Int) ←
   s ← ragged.fromNested(xs)
   seed ← c.mapFromEntries(map(i ↦ (f\"k{i}\", i), range(0, k)))
   (ragged.reduce((m, x) ↦ c.mapInsert(x, length(c.mapEntries(m)), m), seed, s), ragged.get(k, s), ragged.values(ragged.mapValues(length, s)))
@@ -128,11 +128,11 @@ main(xs) : Seq (Seq String) → (Seq S, Seq Bool, Seq (Int, Int)) ←
 fn segments_in_a_shared_body() {
     matches(
         false,
-        &[("shared", "part(xs, k) : Seq (Seq String) × Int → (Seq String, Seq Int) ←
+        &[("shared", "part(xs: Seq (Seq String), k: Int) → (Seq String, Seq Int) ←
   y ← 1 × (k + 1) + 2 × (k + 2) + 3 × (k + 3) + 4 × (k + 4) + 5 × (k + 5) + 6 × (k + 6) + 7 × (k + 7) + 8 × (k + 8) + 9 × (k + 9) + 10 × (k + 10) + 11 × (k + 11) + 12 × (k + 12)
   s ← ragged.fromNested(xs)
   (ragged.reduce((t, x) ↦ f\"{t}{x}\", f\"{y}\", s), ragged.values(ragged.scanAfter((t, x) ↦ quotient(t, length(x)), y, s)))
-main(a, b, k) : Seq (Seq String) × Seq (Seq String) × Int → ((Seq String, Seq Int), (Seq String, Seq Int), Seq (Seq String, Seq Int)) ← (part(a, k), part(b, k + 1), map(i ↦ part(a, i), [1, 2]))
+main(a: Seq (Seq String), b: Seq (Seq String), k: Int) → ((Seq String, Seq Int), (Seq String, Seq Int), Seq (Seq String, Seq Int)) ← (part(a, k), part(b, k + 1), map(i ↦ part(a, i), [1, 2]))
 ", &["[[[\"a\",\"bc\"],[],[\"é\"]],[[\"x\"]],3]", "[[],[[]],0]", "[[[\"a\"]],[[\"b\",\"\"]],1]"], 2)],
     );
 }
@@ -145,7 +145,7 @@ fn segments_inside_other_loops() {
         &[(
             "loops",
             "join(xs, seed) ← ragged.reduce((t, x) ↦ f\"{t}{x}\", seed, ragged.fromNested(xs))
-main(xss, z) : Seq (Seq (Seq String)) × String → (Seq (Seq String), Seq String, Seq Int) ←
+main(xss: Seq (Seq (Seq String)), z: String) → (Seq (Seq String), Seq String, Seq Int) ←
   seed ← f\"{z}{z}\"
   rows ← map(xs ↦ join(xs, seed), xss)
   folded ← fold((t, xs) ↦ join([t, ..xs], f\"{length(t)}\"), [seed], xss)

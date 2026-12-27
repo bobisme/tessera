@@ -45,7 +45,7 @@ fn with<'a>(name: &'a str, value: Option<&'a [u8]>) -> impl Fn(&mut Command) -> 
 #[test]
 fn values_and_names_are_those_of_run() {
     let packaged = Packaged::new();
-    let source = format!("{SHOWN}main(name) : String → String ← shown(get(name))\n");
+    let source = format!("{SHOWN}main(name: String) → String ← shown(get(name))\n");
     let program = Engines::new(&packaged, "get", &source);
     let input = packaged.dir.path().join("name");
     let file = input.to_str().unwrap();
@@ -85,12 +85,12 @@ fn values_and_names_are_those_of_run() {
 #[test]
 fn a_launch_is_refused_as_in_run() {
     let packaged = Packaged::new();
-    let source = format!("{SHOWN}main(name) : String → String ← shown(get(name))\n");
+    let source = format!("{SHOWN}main(name: String) → String ← shown(get(name))\n");
     let program = Engines::new(&packaged, "get", &source);
     let pure = Engines::new(
         &packaged,
         "other",
-        "use std.io (print)\nmain(name) : String → Result Unit IOError ← print(name)\n",
+        "use std.io (print)\nmain(name: String) → Result Unit IOError ← print(name)\n",
     );
     let input = packaged.dir.path().join("name");
     fs::write(&input, "[\"TT\"]").unwrap();
@@ -190,7 +190,7 @@ fn each_package_must_grant_the_name() {
         fs::write(package.join("src").join(file), source).unwrap();
         package.join("src").join(file)
     };
-    let lib = "use std.env as env\npub look(name) : String → Result (Option NativeString) IOError ← env.get(name)\n";
+    let lib = "use std.env\npub look(name: String) → Result (Option NativeString) IOError ← env.get(name)\n";
     write(
         "names",
         "\n[grants]\nenv = [\"BOTH\", \"LIB\"]\n",
@@ -199,7 +199,7 @@ fn each_package_must_grant_the_name() {
     );
     let body = SHOWN.replace("use std.env (get)", "use names (look)\nuse std.env (get)");
     let body =
-        format!("{body}main(name) : String → Seq String ← [shown(look(name)), shown(get(name))]\n");
+        format!("{body}main(name: String) → Seq String ← [shown(look(name)), shown(get(name))]\n");
     let depends = "\n[dependencies]\nnames = { path = \"../names\" }\n";
     let grants = "\n[grants]\nenv = [\"APP\", \"BOTH\"]\n";
     for (name, manifest, found) in [
@@ -235,7 +235,7 @@ fn each_package_must_grant_the_name() {
 fn results_compare_as_in_run() {
     let packaged = Packaged::new();
     let source = "use std.env (get)
-main(unit) : Int → Seq Bool ←
+main(unit: Int) → Seq Bool ←
   a ← get(\"TT\")
   b ← get(\"UU\")
   c ← get(\"\")
@@ -266,8 +266,8 @@ fn a_value_keeps_its_bytes_as_a_path() {
         "path",
         "use std.env (get)
 use std.path (fromNative)
-use std.fs as fs
-main() : () → Result Int IOError ←
+use std.fs
+main() → Result Int IOError ←
   match get(\"TT\")?
     Some(name) → fs.tryReadBytes(fromNative(name), 9) → size
     None → Ok(-1)
@@ -305,7 +305,7 @@ fn a_refused_allocation_is_reported() {
         "refused",
         "use std.env (get)
 use std.io (printOrFail)
-main() : () → String ←
+main() → String ←
   _ ← printOrFail(\"armed\")
   match get(\"TT\")
     Ok(Some(_)) → \"some\"
@@ -349,7 +349,7 @@ one(name) ← match get(name)
   Ok(None) → 10
   Err(_) → 100
 turn(total, i) ← total + one(\"TT\") + one(\"UU\") + one(\"VV\")
-main(n) : Int → Int ← fold(turn, 0, range(0, n))
+main(n: Int) → Int ← fold(turn, 0, range(0, n))
 ",
     );
     let input = packaged.dir.path().join("turns");

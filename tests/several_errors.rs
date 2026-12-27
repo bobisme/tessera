@@ -181,7 +181,7 @@ test \"if\"
 
 test \"match\"
   match main(\"a\")
-    _ → assert true
+    _ → assert(true)
 
 test \"requires\"
   requires true
@@ -399,7 +399,7 @@ main(n: Int) → Result Int Int ← loopFuel(step, 50, n)
 
 #[test]
 fn a_function_that_an_option_calls_otherwise() {
-    let source = "use std.option as option
+    let source = "use std.option
 main(n: Int) → Option Int ← option.map(x ↦ x, Some(n))
 ";
     assert_eq!(

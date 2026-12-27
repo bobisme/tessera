@@ -24,7 +24,7 @@ type Case = (&'static str, &'static str, &'static [Input]);
 const VECTORS: &[Case] = &[
     (
         "increment",
-        "main(xs) : Vec Int n → Vec Int n ← map(x ↦ x + 1, xs)\n",
+        "main(xs: Vec Int n) → Vec Int n ← map(x ↦ x + 1, xs)\n",
         &[
             ("", ""),
             ("n=0", ""),
@@ -38,7 +38,7 @@ const VECTORS: &[Case] = &[
     (
         // Item 1 fails at the third step and item 2 at the first.
         "competing-steps",
-        "main(xs) : Vec Int n → Vec Int n ← map(x ↦ (x * 4) + (x - 9000000000000000000), xs)\n",
+        "main(xs: Vec Int n) → Vec Int n ← map(x ↦ (x * 4) + (x - 9000000000000000000), xs)\n",
         &[
             ("", "1 2 3 4"),
             ("", "1 -9000000000000000000 3000000000000000000 4"),
@@ -47,7 +47,7 @@ const VECTORS: &[Case] = &[
     ),
     (
         "magnitudes",
-        "main(xs) : Vec Int n → Vec Int n ← map(x ↦ abs(x) + 1, xs)\n",
+        "main(xs: Vec Int n) → Vec Int n ← map(x ↦ abs(x) + 1, xs)\n",
         &[
             ("", "3 -4 0"),
             ("", "1 -9223372036854775807 -9223372036854775808"),
@@ -55,7 +55,7 @@ const VECTORS: &[Case] = &[
     ),
     (
         "reals",
-        "main(xs) : Vec F64 n → Vec F64 n ← map(x ↦ exp(x) / x, xs)\n",
+        "main(xs: Vec F64 n) → Vec F64 n ← map(x ↦ exp(x) / x, xs)\n",
         &[
             ("", "1 2 -0.5"),
             ("", "1 1000 0"),
@@ -65,7 +65,7 @@ const VECTORS: &[Case] = &[
     ),
     (
         "roots",
-        "f(x) : Matrix F32 m n → Matrix F32 m n ← mapRows(r ↦ sqrt(r) / 2, x)\n",
+        "f(x: Matrix F32 m n) → Matrix F32 m n ← mapRows(r ↦ sqrt(r) / 2, x)\n",
         &[
             ("m=2,n=2", "1 2 -0.0 1e-45"),
             // Row 1 fails after a full row, at its second element.
@@ -75,18 +75,18 @@ const VECTORS: &[Case] = &[
     ),
     (
         "singles",
-        "main(xs) : Vec F32 n → Vec F32 n ← map(x ↦ x * 0.1 - 1, xs)\n",
+        "main(xs: Vec F32 n) → Vec F32 n ← map(x ↦ x * 0.1 - 1, xs)\n",
         &[("", "1 2 3 1e38"), ("", "")],
     ),
     (
         "constant",
-        "main(xs) : Vec Int n → Vec Int n ← map(x ↦ 7, xs)\n",
+        "main(xs: Vec Int n) → Vec Int n ← map(x ↦ 7, xs)\n",
         &[("", "1 2 3"), ("", "")],
     ),
     (
         // The captured computation fails only if there are items.
         "captured-scalar",
-        "f(x,k) : Vec Int m × Vec Int n → Vec Int m ← map(a ↦ a * sum(k * 2) + length(k), x)\n",
+        "f(x: Vec Int m,k: Vec Int n) → Vec Int m ← map(a ↦ a * sum(k * 2) + length(k), x)\n",
         &[
             ("m=3,n=2", "1 2 3 3 4"),
             ("m=2,n=2", "1 2 3 9223372036854775807"),
@@ -96,7 +96,7 @@ const VECTORS: &[Case] = &[
     ),
     (
         "captured-array",
-        "f(x,k) : Vec Int m × Vec Int n → Matrix Int m n ← map(a ↦ k * a, x)\n",
+        "f(x: Vec Int m,k: Vec Int n) → Matrix Int m n ← map(a ↦ k * a, x)\n",
         &[
             ("m=3,n=2", "1 2 3 4 5"),
             ("m=3,n=1", "1 2 3 4"),
@@ -107,7 +107,7 @@ const VECTORS: &[Case] = &[
     ),
     (
         "shared-row",
-        "f(x,k) : Vec Int m × Vec Int n → Matrix Int m n ← map(x ↦ k, x)\n",
+        "f(x: Vec Int m,k: Vec Int n) → Matrix Int m n ← map(x ↦ k, x)\n",
         &[("m=3,n=2", "1 2 3 4 5"), ("m=0,n=2", "4 5")],
     ),
 ];
@@ -126,7 +126,7 @@ const ROWS: &[Case] = &[
     ),
     (
         "steps",
-        "f(x,k) : Matrix Int m n × Vec Int n → Matrix Int m n ← mapRows(r ↦ (r * 2 + k) - sum(r), x)\n",
+        "f(x: Matrix Int m n,k: Vec Int n) → Matrix Int m n ← mapRows(r ↦ (r * 2 + k) - sum(r), x)\n",
         &[
             ("m=3,n=2", "1 2 3 4 5 6 7 8"),
             ("m=1,n=1", "1 2"),
@@ -145,7 +145,7 @@ const ROWS: &[Case] = &[
     ),
     (
         "row-sums",
-        "f(x) : Matrix Int m n → Vec Int m ← mapRows(r ↦ r → abs → sum, x)\n",
+        "f(x: Matrix Int m n) → Vec Int m ← mapRows(r ↦ r → abs → sum, x)\n",
         &[
             ("m=3,n=2", "1 -2 3 -4 5 6"),
             ("m=2,n=0", ""),
@@ -162,7 +162,7 @@ const ROWS: &[Case] = &[
     ),
     (
         "normalized",
-        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ r / sum(r), x)\n",
+        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ r / sum(r), x)\n",
         &[
             ("m=3,n=2", "1 2 3 4 0.1 0.2"),
             ("m=3,n=2", "1 2 1 -1 1e308 1e308"),
@@ -172,25 +172,25 @@ const ROWS: &[Case] = &[
     ),
     (
         "negative-zeros",
-        "f(x) : Matrix F64 m n → ⟨row: Matrix F64 m n ∥ sum: Vec F64 m⟩ ←
+        "f(x: Matrix F64 m n) → ⟨row: Matrix F64 m n ∥ sum: Vec F64 m⟩ ←
   ⟨row: mapRows(r ↦ r * 1, x) ∥ sum: mapRows(r ↦ sum(r), x)⟩
 ",
         &[("m=3,n=1", "-0.0 -0.0 -0.0")],
     ),
     (
         "single-rows",
-        "f(x) : Matrix F32 m n → Matrix F32 m n ← mapRows(r ↦ r * 0.1 + sum(r), x)\n",
+        "f(x: Matrix F32 m n) → Matrix F32 m n ← mapRows(r ↦ r * 0.1 + sum(r), x)\n",
         &[("m=3,n=2", "1 2 3 4 5 6"), ("m=3,n=2", "1 2 3 4 3e38 3e38")],
     ),
     (
         // The body has no lifted form, so items always run one by one.
         "softmax",
-        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
+        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
         &[("m=3,n=2", "1 2 3 4 5 9"), ("m=2,n=0", ""), ("m=0,n=2", "")],
     ),
     (
         "run-time-broadcast",
-        "f(x,k) : Matrix Int m n × Vec Int j → Matrix Int m _ ← mapRows(r ↦ (r + 1) + k, x)\n",
+        "f(x: Matrix Int m n,k: Vec Int j) → Matrix Int m _ ← mapRows(r ↦ (r + 1) + k, x)\n",
         &[
             ("m=3,n=2,j=2", "1 2 3 4 5 6 7 8"),
             ("m=2,n=3,j=1", "1 2 3 4 5 6 7"),
@@ -205,8 +205,8 @@ const ROWS: &[Case] = &[
     ),
     (
         "guarded-call",
-        "g(r) : Vec Int 3 → Vec Int 3 ← r + 1
-f(x) : Matrix Int m n → Matrix Int m _ ← mapRows(r ↦ g(r * 2), x)
+        "g(r: Vec Int 3) → Vec Int 3 ← r + 1
+f(x: Matrix Int m n) → Matrix Int m _ ← mapRows(r ↦ g(r * 2), x)
 ",
         &[
             ("m=2,n=3", "1 2 3 4 5 6"),
@@ -230,7 +230,7 @@ f(x) : Matrix Int m n → Matrix Int m 2 ← mapRows(g, x)
     (
         "views",
         "g(r) ← r → reshape [2,2] → transpose → sumAxis 0
-f(x) : Matrix Int m 4 → Matrix Int m 2 ← mapRows(g, x)
+f(x: Matrix Int m 4) → Matrix Int m 2 ← mapRows(g, x)
 ",
         &[
             ("", "1 2 3 4 5 6 7 8 9 10 11 12"),
@@ -241,7 +241,7 @@ f(x) : Matrix Int m 4 → Matrix Int m 2 ← mapRows(g, x)
     (
         "squares",
         "g(r) ← (r → reshape [2,2]) @ (r → reshape [2,2]) → flatten
-f(x) : Matrix Int m 4 → Matrix Int m 4 ← mapRows(g, x)
+f(x: Matrix Int m 4) → Matrix Int m 4 ← mapRows(g, x)
 ",
         &[
             ("", "1 2 3 4 5 6 7 8 9 10 11 12"),
@@ -250,7 +250,7 @@ f(x) : Matrix Int m 4 → Matrix Int m 4 ← mapRows(g, x)
     ),
     (
         "later-stages",
-        "f(x) : Matrix Int m n → ⟨a: Matrix Int m n ∥ t: Vec Int m ∥ s: Int⟩ ←
+        "f(x: Matrix Int m n) → ⟨a: Matrix Int m n ∥ t: Vec Int m ∥ s: Int⟩ ←
   y ← mapRows(r ↦ r * 2, x)
   t ← mapRows(r ↦ sum(r), y) + 1
   ⟨a: y ∥ t: t ∥ s: sum(t)⟩
@@ -263,7 +263,7 @@ f(x) : Matrix Int m 4 → Matrix Int m 4 ← mapRows(g, x)
     ),
     (
         "bad-dims",
-        "f(x) : Matrix Int m n → Matrix Int m n ← mapRows(r ↦ r + 1, x)\n",
+        "f(x: Matrix Int m n) → Matrix Int m n ← mapRows(r ↦ r + 1, x)\n",
         &[
             ("m=2,n=2", "1 2 3"),
             ("m=1,n=2", "1 2"),
@@ -277,7 +277,7 @@ f(x) : Matrix Int m 4 → Matrix Int m 4 ← mapRows(g, x)
 const NESTED: &[Case] = &[
     (
         "row-of-items",
-        "f(x,w) : Matrix Int m n × Vec Int n → Matrix Int m n ← mapRows(r ↦ map(y ↦ y * 2 + sum(r), r) + w, x)\n",
+        "f(x: Matrix Int m n,w: Vec Int n) → Matrix Int m n ← mapRows(r ↦ map(y ↦ y * 2 + sum(r), r) + w, x)\n",
         &[
             ("m=3,n=2", "1 2 3 4 5 6 10 20"),
             ("m=3,n=1", "1 2 3 4"),
@@ -293,7 +293,7 @@ const NESTED: &[Case] = &[
     ),
     (
         "table",
-        "f(x,w) : Vec Int m × Vec Int n → Matrix Int m n ← map(a ↦ map(b ↦ a * b + 1, w), x)\n",
+        "f(x: Vec Int m,w: Vec Int n) → Matrix Int m n ← map(a ↦ map(b ↦ a * b + 1, w), x)\n",
         &[
             ("m=3,n=2", "1 2 3 4 5"),
             ("m=0,n=2", "4 5"),
@@ -303,7 +303,7 @@ const NESTED: &[Case] = &[
     ),
     (
         "differences",
-        "f(x) : Matrix F64 m n → Array F64 [m,n,n] ← mapRows(r ↦ map(a ↦ r - a, r), x)\n",
+        "f(x: Matrix F64 m n) → Array F64 [m,n,n] ← mapRows(r ↦ map(a ↦ r - a, r), x)\n",
         &[
             ("m=3,n=2", "1 2 3 4 5 6"),
             ("m=2,n=0", ""),
@@ -313,7 +313,7 @@ const NESTED: &[Case] = &[
     (
         // The inner map ignores its item but not the row.
         "repeated-row",
-        "f(x) : Matrix Int m n → Array Int [m,n,n] ← mapRows(r ↦ map(a ↦ r * 2, r), x)\n",
+        "f(x: Matrix Int m n) → Array Int [m,n,n] ← mapRows(r ↦ map(a ↦ r * 2, r), x)\n",
         &[
             ("m=3,n=2", "1 2 3 4 5 6"),
             ("m=2,n=2", "1 2 3 9223372036854775807"),
@@ -321,13 +321,13 @@ const NESTED: &[Case] = &[
     ),
     (
         "maps-of-maps",
-        "f(x) : Matrix F64 m n → Matrix F64 n m ← mapRows(r ↦ exp(r), mapRows(r ↦ r / 2, x)) → transpose\n",
+        "f(x: Matrix F64 m n) → Matrix F64 n m ← mapRows(r ↦ exp(r), mapRows(r ↦ r / 2, x)) → transpose\n",
         &[("m=3,n=2", "1 2 3 4 5 6"), ("m=3,n=2", "1 2 3 4 5 6000")],
     ),
     (
         "three-levels",
         "g(x,r) ← map(a ↦ sum(mapRows(q ↦ sum(q) * a, x)), r)
-f(x) : Matrix Int m n → Matrix Int m n ← mapRows(r ↦ g(x,r), x)
+f(x: Matrix Int m n) → Matrix Int m n ← mapRows(r ↦ g(x,r), x)
 ",
         &[
             ("m=3,n=2", "1 2 3 4 5 6"),
@@ -369,7 +369,7 @@ fn numbers(values: impl Iterator<Item = i64>) -> String {
 fn failures_in_later_blocks_match() {
     let packaged = Packaged::new();
     let source =
-        "f(x,k) : Matrix I64 m n × Vec I64 n → Vec I64 m ← mapRows(r ↦ sum(r * 2 + k), x)\n";
+        "f(x: Matrix I64 m n,k: Vec I64 n) → Vec I64 m ← mapRows(r ↦ sum(r * 2 + k), x)\n";
     let (rows, columns) = (6000, 5);
     let cells = |failures: &[(usize, i64)]| {
         let mut cells: Vec<i64> = (0..(rows + 1) * columns).map(|i| i as i64 % 91).collect();
@@ -411,9 +411,9 @@ fn allocations_do_not_grow_with_the_items() {
     let packaged = Packaged::new();
     // Blocks of rows, rows one by one, and one map inside another.
     let programs = [
-        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ r * 2 + sum(r), x)\n",
-        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
-        "f(x) : Matrix F64 m n → Matrix F64 m n ← mapRows(r ↦ map(a ↦ a * 2, r → softmax 0), x)\n",
+        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ r * 2 + sum(r), x)\n",
+        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ (r → softmax 0) * 2, x)\n",
+        "f(x: Matrix F64 m n) → Matrix F64 m n ← mapRows(r ↦ map(a ↦ a * 2, r → softmax 0), x)\n",
     ];
     for (index, source) in programs.into_iter().enumerate() {
         let name = format!("allocations-{index}");
@@ -477,7 +477,7 @@ fn lifted_bodies_finish_their_blocks() {
     ];
     let views = "g(r) ← (r → reshape [2,2]) @ (r → reshape [2,2]) → transpose → sliceAxis 0 0 1 → flatten\n";
     each(&programs, |(name, result, body)| {
-        let source = format!("{views}f(x,k) : Matrix F64 m 4 × Vec F64 4 → {result} ← {body}\n");
+        let source = format!("{views}f(x: Matrix F64 m 4,k: Vec F64 4) → {result} ← {body}\n");
         let program = packaged.program(name, &source);
         let (built, binary) = packaged.build(&program, optimized());
         assert!(built.status.success(), "{built:?}");

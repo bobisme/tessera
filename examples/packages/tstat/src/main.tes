@@ -1,10 +1,10 @@
-use std.cli as cli
+use std.cli
 use std.error (context)
-use std.fs as fs
-use std.io as io
-use std.seq as seq
+use std.fs
+use std.io
+use std.seq
 use self.arguments (Command, Table, parse)
-use self.arguments as arguments
+use self.arguments
 use self.errors (describe)
 use self.measurements (Measurement, Reading, feed, finish, start)
 use self.report (changeTable, summaryTable)

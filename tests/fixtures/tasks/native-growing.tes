@@ -1,9 +1,9 @@
-use std.task as task
+use std.task
 use std.seq (append)
 
 # A list that was appended to has room for more items, and every version shares
 # it. Tasks that continue from one version must not see each other's items.
-grown(steps) : Seq Int → Seq String ← fold((acc, x) ↦ append(acc, [f"{x}"]), [], steps)
+grown(steps: Seq Int) → Seq String ← fold((acc, x) ↦ append(acc, [f"{x}"]), [], steps)
 
 extend(base, name, unit) ←
   a ← append(base, [f"{name}1"])
@@ -25,7 +25,7 @@ capture(steps, unit) ←
   b ← task.join(y)
   (base, more, a, b)
 
-pub captured(steps) : Seq Int → (Seq String, Seq String, Option (Seq String, Seq String, Seq String), Option (Seq String, Seq String, Seq String)) ←
+pub captured(steps: Seq Int) → (Seq String, Seq String, Option (Seq String, Seq String, Seq String), Option (Seq String, Seq String, Seq String)) ←
   task.scope(capture(steps))
 
 # The sender goes on from a version after it sent it. The last one is refused.
@@ -51,7 +51,7 @@ exchange(steps, unit) ←
   sent ← task.join(h)
   (first, more, second, both, sent)
 
-pub sent(steps) : Seq Int → (Seq String, Seq String, Seq String, Seq String, Option (Seq String, (Result Unit (Seq String), Result Unit (Seq String), Result Unit (Seq String)))) ←
+pub sent(steps: Seq Int) → (Seq String, Seq String, Seq String, Seq String, Option (Seq String, (Result Unit (Seq String), Result Unit (Seq String), Result Unit (Seq String)))) ←
   task.scope(exchange(steps))
 
 # A task is cancelled while it waits with the version that has taken the room.
@@ -72,5 +72,5 @@ abandon(steps, unit) ←
   b ← task.join(y)
   (base, mine, a, b)
 
-pub cancelled(steps) : Seq Int → (Seq String, Seq String, Option (Seq String, Option Int), Option (Seq String, Seq String, Seq String)) ←
+pub cancelled(steps: Seq Int) → (Seq String, Seq String, Option (Seq String, Option Int), Option (Seq String, Seq String, Seq String)) ←
   task.scope(abandon(steps))

@@ -1,7 +1,7 @@
-use std.bytes as bytes
+use std.bytes
 use std.bytes (Error)
 
-main(capacity, common, left, right) : Int × Bytes × Bytes × Bytes → Result (Bytes, Bytes, Bytes, Bytes) Error ←
+main(capacity: Int, common: Bytes, left: Bytes, right: Bytes) → Result (Bytes, Bytes, Bytes, Bytes) Error ←
   seed ← bytes.builder(capacity)?
   base ← bytes.append(seed, common)?
   a ← bytes.append(base, left)?

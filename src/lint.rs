@@ -222,13 +222,13 @@ mod tests {
 
     #[test]
     fn one_line_definitions_gain_a_spec_block() {
-        let found = lint("pub mean(xs) ← sum xs ÷ length xs\n");
+        let found = lint("pub mean(xs) ← sum(xs) ÷ length(xs)\n");
         assert_eq!(
             found,
             [(
                 // Callers of a contracted arithmetic helper do not check yet.
                 "requires xs nonempty (undeclarable)".into(),
-                "pub mean(xs)\n  spec\n    requires xs nonempty\n  ← sum xs ÷ length xs\n".into()
+                "pub mean(xs)\n  spec\n    requires xs nonempty\n  ← sum(xs) ÷ length(xs)\n".into()
             )]
         );
         // The declared condition satisfies the lint.
@@ -237,10 +237,10 @@ mod tests {
 
     #[test]
     fn edits_use_byte_columns() {
-        let found = lint("pub mean(μs) : Vec Int n → F64 ← sum μs ÷ length μs\n");
+        let found = lint("pub mean(μs: Vec Int n) → F64 ← sum(μs) ÷ length(μs)\n");
         assert_eq!(
             found[0].1,
-            "pub mean(μs) : Vec Int n → F64\n  spec\n    requires μs nonempty\n  ← sum μs ÷ length μs\n"
+            "pub mean(μs: Vec Int n) → F64\n  spec\n    requires μs nonempty\n  ← sum(μs) ÷ length(μs)\n"
         );
         assert_eq!(lint(&found[0].1), []);
     }
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn private_and_total_definitions_are_quiet() {
-        assert_eq!(lint("mean(xs) ← sum xs ÷ length xs\n"), []);
-        assert_eq!(lint("pub total(xs) ← sum xs\n"), []);
+        assert_eq!(lint("mean(xs) ← sum(xs) ÷ length(xs)\n"), []);
+        assert_eq!(lint("pub total(xs) ← sum(xs)\n"), []);
     }
 }

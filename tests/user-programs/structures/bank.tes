@@ -1,8 +1,8 @@
-use std.collections as collections
+use std.collections
 use std.option (okOr)
-use std.regex as regex
-use std.seq as seq
-use std.text as text
+use std.regex
+use std.seq
+use std.text
 
 ## Transfers between accounts; money never appears or disappears.
 type Accounts ← Map String Int

@@ -29,8 +29,8 @@ fn only_a_name_for_an_unknown_length_makes_a_table() {
     let dir = tempfile::tempdir().unwrap();
     for (extents, expected) in [("n", 1), ("_", 0), ("2", 0)] {
         let entry = dir.path().join("entry.tes");
-        let helper = format!("label(a) : Vec Int {extents} → String ← f\"{{sum(a)}}\"\n");
-        let source = helper + "main(a, s) : Vec Int _ × String → String ← label(a)\n";
+        let helper = format!("label(a: Vec Int {extents}) → String ← f\"{{sum(a)}}\"\n");
+        let source = helper + "main(a: Vec Int _, s: String) → String ← label(a)\n";
         std::fs::write(&entry, source).unwrap();
         let project = Project::load(&entry).unwrap();
         let before = TABLES.get();
@@ -45,7 +45,7 @@ fn only_a_name_for_an_unknown_length_makes_a_table() {
 fn run_finds_a_wrong_table() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("entry.tes");
-    let body = "main(a, s) : Vec Int n × String → (Int, String) ← (over((a, filter(x ↦ x > 1, a)), 1), s)\n";
+    let body = "main(a: Vec Int n, s: String) → (Int, String) ← (over((a, filter(x ↦ x > 1, a)), 1), s)\n";
     let source =
         format!("over(p, k) : (Vec Int n, Vec Int n) × Int → Int ← length(p.0) + k\n{body}");
     std::fs::write(&entry, source).unwrap();

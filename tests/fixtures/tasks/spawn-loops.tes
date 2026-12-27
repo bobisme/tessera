@@ -1,10 +1,10 @@
 use std.math (remainder)
 use std.seq (range)
-use std.task as task
+use std.task
 
 # Each case starts its tasks in another way, for every item of a long loop. The
 # loop lets them end before the next item.
-work(item, unit) : Int × Unit → Unit ← ()
+work(item: Int, unit: Unit) → Unit ← ()
 double(item, unit) ← item * 2
 started(item) ← task.spawn(double(item), [])
 got(value) ← match value
@@ -70,4 +70,4 @@ run(which, count, unit) ←
     "patient" → patient(count, ())
     other → 0 - 1
 
-main(which, count) : String × Int → Int ← task.scope(run(which, count))
+main(which: String, count: Int) → Int ← task.scope(run(which, count))

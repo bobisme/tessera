@@ -1,9 +1,9 @@
-use std.bytes as bytes
+use std.bytes
 use std.json (Error, Json, Limits, decode, decodeChunks, decodeText, encode)
 
 type Outcome ← ⟨stage: String ∥ result: Result Bytes Error⟩
 
-finish(decoded, limits) : Result Json Error × Limits → Outcome ←
+finish(decoded: Result Json Error, limits: Limits) → Outcome ←
   match decoded
     Err(error) → ⟨stage: "decode" ∥ result: Err(error)⟩
     Ok(value) →
@@ -12,7 +12,7 @@ finish(decoded, limits) : Result Json Error × Limits → Outcome ←
         Err(error) → Err(error)
       ⟨stage: "encode" ∥ result: encoded⟩
 
-main(input, text, chunks, limits) : Bytes × Option String × Option (Seq Bytes) × Limits → ⟨stage: String ∥ result: Result Bytes Error⟩ ←
+main(input: Bytes, text: Option String, chunks: Option (Seq Bytes), limits: Limits) → ⟨stage: String ∥ result: Result Bytes Error⟩ ←
   decoded ← match (text, chunks)
     (_, Some(parts)) → decodeChunks(parts, limits)
     (Some(source), None) → decodeText(source, limits)

@@ -200,7 +200,7 @@ fn an_array_name_used_on_other_values_names_the_library() {
 #[test]
 fn a_long_range_takes_linear_time() {
     let dir = tempfile::tempdir().unwrap();
-    let source = "use std.seq as seq\nmain(n: Int) → Int ← length(seq.range(0, n))\n";
+    let source = "use std.seq\nmain(n: Int) → Int ← length(seq.range(0, n))\n";
     fs::write(dir.path().join("main.tes"), source).unwrap();
     fs::write(dir.path().join("input"), "300000").unwrap();
     let started = std::time::Instant::now();
@@ -218,8 +218,8 @@ fn options_and_maps() {
     let dir = dir.path();
     let source = r##"use std.option (mapSome, andThen, orElse, okOr, toOption)
 use std.collections as c
-use std.text as text
-use std.seq as seq
+use std.text
+use std.seq
 
 type Bad ← Missing | Other(Int)
 

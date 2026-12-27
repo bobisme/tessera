@@ -116,8 +116,8 @@ pub(super) fn reports(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     // error set the report also names the read that failed, in the task.
     let program = fs::read_to_string(source()).unwrap();
     let program = program
-        .replace("pub main(k)", "pub other(k)")
-        .replace("pub wrapped(k)", "pub main(k)");
+        .replace("pub main(k:", "pub other(k:")
+        .replace("pub wrapped(k:", "pub main(k:");
     let read = program
         .lines()
         .position(|line| line.contains("tryReadBytes(key"));
@@ -253,21 +253,21 @@ pub(super) fn chunks(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     const DOCUMENT: &str = "{\"é\": [1, 2.5, \"\\n😀\"], \"\": null}\n";
     const FOLDED: &str = "use std.fs (streamFile)
 
-main(size) : Int → Result (Int, Int) IOError ←
+main(size: Int) → Result (Int, Int) IOError ←
   chunks ← takeUpTo(1000, streamFile(size, \"json\"))?
   Ok((length(chunks), fold((n, chunk) ↦ n + length(chunk), 0, chunks)))
 ";
     const DECODED: &str = "use std.fs (streamFile)
 use std.json (Error, Json, decodeChunks, defaults)
 
-main(size) : Int → Result (Result Json Error) IOError ←
+main(size: Int) → Result (Result Json Error) IOError ←
   chunks ← takeUpTo(1000, streamFile(size, \"json\"))?
   Ok(decodeChunks(chunks, defaults()))
 ";
     const COUNTED: &str = "use std.fs (streamFile)
 use std.io (printOrFail)
 
-main(size) : Int → Result Int IOError ←
+main(size: Int) → Result Int IOError ←
   kept ← takeUpTo(2, streamFile(size, \"json\"))?
   _ ← printOrFail(f\"{length(kept)}\")
   chunks ← takeUpTo(1000, streamFile(size, \"json\"))?
@@ -275,7 +275,7 @@ main(size) : Int → Result Int IOError ←
 ";
     const GIVEN: &str = "use std.json (Error, Json, decodeChunks, defaults)
 
-main(chunks) : Seq Bytes → Result Json Error ← decodeChunks(chunks, defaults())
+main(chunks: Seq Bytes) → Result Json Error ← decodeChunks(chunks, defaults())
 ";
     let files = root.join("chunk-files");
     fs::create_dir(&files).unwrap();

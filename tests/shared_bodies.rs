@@ -86,15 +86,15 @@ fn compare(name: &str, text: &str, effects: bool, count: usize, cases: &[(&str, 
 fn contracts_of_a_shared_body_name_their_caller() {
     let work = work("x");
     let text = format!(
-        "bounded(x) : I64 → I64
+        "bounded(x: I64) → I64
   spec
     ensures result ≤ 9000
   ← {work}
-work(x, s) : I64 × Map String (Option I64) → I64
+work(x: I64, s: Map String (Option I64)) → I64
   spec
     requires x ≥ 0
   ← bounded(x) + length(s)
-main(a, b, s) : I64 × I64 × Map String (Option I64) → I64 ←
+main(a: I64, b: I64, s: Map String (Option I64)) → I64 ←
   first ← work(a, s)
   second ← work(b, s)
   first + second
@@ -118,9 +118,9 @@ main(a, b, s) : I64 × I64 × Map String (Option I64) → I64 ←
 fn a_shared_lambda_can_end_with_a_shared_body() {
     let [inner, outer] = ["x", "y"].map(work);
     let text = format!(
-        "inner(x) : I64 → I64 ← {inner}
+        "inner(x: I64) → I64 ← {inner}
 both(f, a, b) ← f(a) + 3 * f(b)
-main(a, b, s) : I64 × I64 × String → (I64, String) ←
+main(a: I64, b: I64, s: String) → (I64, String) ←
   p ← both(y ↦ inner({outer}), a, b)
   (p + inner(a) + inner(b), s)
 "
@@ -177,11 +177,11 @@ fn a_shared_body_does_not_answer_for_the_lengths_of_another_call() {
 fn an_early_return_ends_only_the_shared_body() {
     let work = work("n");
     let text = format!(
-        "half(x) : I64 → Result I64 String ← if x > 3 then Ok(x - 3) else Err(f\"{{x}} is small\")
-work(x, log) : I64 × Seq String → Result (I64, Seq String) String ←
+        "half(x: I64) → Result I64 String ← if x > 3 then Ok(x - 3) else Err(f\"{{x}} is small\")
+work(x: I64, log: Seq String) → Result (I64, Seq String) String ←
   n ← half(x)?
   Ok(({work}, [f\"{{n}}\", log[0]]))
-main(a, b, s) : I64 × I64 × String → (Result (I64, Seq String) String, Result (I64, Seq String) String, String) ←
+main(a: I64, b: I64, s: String) → (Result (I64, Seq String) String, Result (I64, Seq String) String, String) ←
   first ← work(a, [\"start\"])
   second ← work(b, [\"again\"])
   (first, second, s)
@@ -204,11 +204,11 @@ fn effects_stay_around_shared_bodies() {
     let work = work("x");
     let text = format!(
         "use std.io (printOrFail, tryPrint)
-use std.seq as seq
-work(x, log) : I64 × Seq String → (I64, Seq String) ←
+use std.seq
+work(x: I64, log: Seq String) → (I64, Seq String) ←
   n ← {work}
   (n, seq.append(log, [f\"{{n}}\"]))
-main(a, b) : I64 × I64 → Result I64 IOError ←
+main(a: I64, b: I64) → Result I64 IOError ←
   (n, first) ← work(a, [\"start\"])
   _ ← printOrFail(f\"{{n}} {{length(first)}};\")
   (m, second) ← work(b, first)
@@ -232,10 +232,10 @@ main(a, b) : I64 × I64 → Result I64 IOError ←
 fn matrices_cross_the_call_of_a_shared_body() {
     let work = work("x");
     let text = format!(
-        "work(m, x, s) : Matrix Int _ _ × Int × Seq String → Matrix Int _ _ ←
+        "work(m: Matrix Int _ _, x: Int, s: Seq String) → Matrix Int _ _ ←
   y ← {work}
   if x > 50 then m else [[y + m[0][x], length(s)]]
-main(m, a, b, s) : Matrix Int _ _ × Int × Int × Seq String → (Matrix Int _ _, Matrix Int _ _, Int) ←
+main(m: Matrix Int _ _, a: Int, b: Int, s: Seq String) → (Matrix Int _ _, Matrix Int _ _, Int) ←
   own ← [m[0], m[1]]
   x ← work(own, a, s)
   y ← work(own, b, s)
@@ -389,10 +389,10 @@ impl Random {
 #[test]
 fn joined_loops_around_shared_bodies_keep_the_first_failure() {
     let inside = format!(
-        "part(x, d) : I64 × I64 → I64 ←
+        "part(x: I64, d: I64) → I64 ←
   y ← {}
   quotient(y, x)
-main(xs, s) : Seq I64 × String → (I64, String) ←
+main(xs: Seq I64, s: String) → (I64, String) ←
   a ← map(x ↦ x + 1, xs)
   b ← map(x ↦ part(x - 1, 1) + part(x - 1, 2), a)
   (fold((t, x) ↦ t + x, 0, b), s)
@@ -411,10 +411,10 @@ main(xs, s) : Seq I64 × String → (I64, String) ←
     ];
     compare("inside", &inside, false, 2, &cases);
     let last = format!(
-        "total(xs, d) : Seq I64 × I64 → I64 ←
+        "total(xs: Seq I64, d: I64) → I64 ←
   y ← {}
   fold((t, x) ↦ t + x * y, 0, xs)
-main(xs, s) : Seq I64 × String → (I64, I64, I64, String) ←
+main(xs: Seq I64, s: String) → (I64, I64, I64, String) ←
   n ← length(s)
   m ← n + 1
   c ← fold((t, x) ↦ t + x, 0, xs)
@@ -433,7 +433,7 @@ main(xs, s) : Seq I64 × String → (I64, I64, I64, String) ←
         "total(xs, d) ←
   y ← {}
   fold((t, x) ↦ t + x * y, 0, xs)
-main(xs, n, m, s) : Seq I64 × I64 × I64 × String → (I64, I64, I64, I64, String) ←
+main(xs: Seq I64, n: I64, m: I64, s: String) → (I64, I64, I64, I64, String) ←
   c ← fold((t, x) ↦ t + x, 0, xs)
   a ← total(xs, n)
   b ← total(xs, m)
@@ -449,7 +449,7 @@ main(xs, n, m, s) : Seq I64 × I64 × I64 × String → (I64, I64, I64, I64, Str
         "part(xs, d) ←
   y ← {}
   map(x ↦ x + y, map(x ↦ x * y, xs))
-main(xs, n, m, s) : Seq I64 × I64 × I64 × String → (I64, I64, String) ←
+main(xs: Seq I64, n: I64, m: I64, s: String) → (I64, I64, String) ←
   a ← part(xs, n)
   b ← part(xs, m)
   (fold((t, x) ↦ t + x, 0, b), length(xs), s)
@@ -464,14 +464,14 @@ main(xs, n, m, s) : Seq I64 × I64 × I64 × String → (I64, I64, String) ←
 #[test]
 fn tasks_and_contracts_use_shared_bodies() {
     let part = format!(
-        "part(x, k) : I64 × I64 → I64 ←
+        "part(x: I64, k: I64) → I64 ←
   fold((t, i) ↦ t + i * x, k, seq.range(0, 5)) + {}
 ",
         work("x")
     );
     let tasks = format!(
-        "use std.seq as seq
-use std.task as task
+        "use std.seq
+use std.task
 {part}both(n, unit) ← part(n, 1) + part(n + 1, 2)
 each(n, x) ← part(x, n) - part(n, x)
 inner(n, unit) ←
@@ -481,8 +481,8 @@ inner(n, unit) ←
 run(n, unit) ←
   a ← task.spawn(unit ↦ task.scope(inner(n)), [])
   (task.join(a), task.mapConcurrent(2, each(n), [n, 1, 2], []))
-go(n) : I64 → (Option (Option I64, Option I64, I64), Seq I64) ← task.scope(run(n))
-main(n) : I64 → (Option (Option I64, Option I64, I64), Seq I64) ← go(n)
+go(n: I64) → (Option (Option I64, Option I64, I64), Seq I64) ← task.scope(run(n))
+main(n: I64) → (Option (Option I64, Option I64, I64), Seq I64) ← go(n)
 "
     );
     // What the tasks capture is the value in `go`, not slot 0. The empty list
@@ -491,13 +491,13 @@ main(n) : I64 → (Option (Option I64, Option I64, I64), Seq I64) ← go(n)
     let cases = [("3", &[][..]), ("-7", &[]), (large.as_str(), &[4])];
     compare("tasks", &tasks, true, 6, &cases);
     let contracts = format!(
-        "use std.seq as seq
-{part}sure(n) : I64 → I64
+        "use std.seq
+{part}sure(n: I64) → I64
   spec
     requires part(n, 3) > 0
     ensures part(result, 3) ≥ part(n, 3)
   ← n + part(n, 3)
-main(n) : I64 → I64 ← sure(n) + sure(n + 1)
+main(n: I64) → I64 ← sure(n) + sure(n + 1)
 "
     );
     let cases = [("3", &[][..]), ("-9", &[6]), (large.as_str(), &[3, 6])];
@@ -510,10 +510,10 @@ main(n) : I64 → I64 ← sure(n) + sure(n + 1)
 fn codecs_in_shared_bodies_match() {
     let trip = format!(
         "use std.schema
-use std.task as task
+use std.task
 pub type Row ← ⟨x: I64 ∥ s: String⟩
   codec 1
-trip(text, k) : String × I64 → Result (I64, Row, String) String ←
+trip(text: String, k: I64) → Result (I64, Row, String) String ←
   row ← schema.ingest(Row(), text)?
   wire ← schema.print(Row(), ⟨row ∥ s: f\"{{row.s}}, copy {{k}}\"⟩)?
   again ← schema.parse(Row(), wire)?

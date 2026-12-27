@@ -391,11 +391,11 @@ mod tests {
         for (function, imported, literal) in [("choose", "pick", 17), ("changed", "other", 29)] {
             fs::write(
                 &helper,
-                format!("pub {imported}(x) : Int → Int ← {literal}\n"),
+                format!("pub {imported}(x: Int) → Int ← {literal}\n"),
             )
             .unwrap();
             fs::write(&entry, format!(
-                "use helper ({imported} as local)\n{function}(input) : Int → Int ← local(input)\n"
+                "use helper ({imported} as local)\n{function}(input: Int) → Int ← local(input)\n"
             )).unwrap();
             let linked = Project::load(&entry).unwrap().link().unwrap();
             linked
@@ -655,10 +655,10 @@ mod tests {
         let helper = root.join("helper.tes");
         fs::write(
             &main,
-            "use helper (double)\nmain(x) : I64 → I64 ← double(x)\n",
+            "use helper (double)\nmain(x: I64) → I64 ← double(x)\n",
         )
         .unwrap();
-        fs::write(&helper, "pub double(x) : I64 → I64 ← x + x\n").unwrap();
+        fs::write(&helper, "pub double(x: I64) → I64 ← x + x\n").unwrap();
         let linked = Project::load(&main).unwrap().link().unwrap();
         let program = linked.composite_program().unwrap();
         assert_eq!(
@@ -677,7 +677,7 @@ mod tests {
         let main = dir.path().join("main.tes");
         fs::write(
             &main,
-            "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n",
+            "use std.io (printOrFail as print)\nmain(x: String) → Unit ← print(x)\n",
         )
         .unwrap();
         let linked = Project::load(&main).unwrap().link().unwrap();

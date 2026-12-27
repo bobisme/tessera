@@ -1,6 +1,6 @@
 use std.crypto (EntropyError, generateSigningKey, publicKey, signMessage, verify)
 
-main(text) : String → Result Bool EntropyError
+main(text: String) → Result Bool EntropyError
   effects
     crypto.entropy
   ←

@@ -128,9 +128,9 @@ fn names_a_weaker_specification_and_a_weaker_function_behind_it() {
     let root = tempfile::tempdir().unwrap();
     let old = root.path().join("old");
     let new = root.path().join("new");
-    let source = "positive(value) : Int → Bool ← value ≥ 0\n\
-        valid(value) : Int → Bool ← positive(value)\n\
-        pub guarded(value) : Int → Int\n  spec\n    requires value ≥ 0\n    \
+    let source = "positive(value: Int) → Bool ← value ≥ 0\n\
+        valid(value: Int) → Bool ← positive(value)\n\
+        pub guarded(value: Int) → Int\n  spec\n    requires value ≥ 0\n    \
         ensures valid(result)\n  ← value\n";
     package(&old, source);
     for (strong, weak, reason) in [
@@ -164,8 +164,8 @@ fn compares_inferred_requirements_and_graph_sharing() {
     let dir = tempfile::tempdir().unwrap();
     let old = dir.path().join("old");
     let new = dir.path().join("new");
-    package(&old, "pub measure(xs) ← length xs\n");
-    package(&new, "pub measure(xs) ← sum xs ÷ length xs\n");
+    package(&old, "pub measure(xs) ← length(xs)\n");
+    package(&new, "pub measure(xs) ← sum(xs) ÷ length(xs)\n");
     let report = review(&old, &new);
     let measure = change(&report, "measure");
     assert!(has(measure, "contracts_changed") && has(measure, "plan_changed"));
@@ -189,8 +189,8 @@ fn unresolved_candidate_fails_and_missing_implementations_remain_unknown() {
     let dir = tempfile::tempdir().unwrap();
     let old = dir.path().join("old");
     let new = dir.path().join("new");
-    package(&old, "helper(xs) ← sum xs\npub total(xs) ← helper xs\n");
-    package(&new, "helper(xs) ← ?\npub total(xs) ← helper xs\n");
+    package(&old, "helper(xs) ← sum(xs)\npub total(xs) ← helper(xs)\n");
+    package(&new, "helper(xs) ← ?\npub total(xs) ← helper(xs)\n");
     let report = review(&old, &new);
     let total = change(&report, "total");
     assert_eq!(total["old"]["plan"]["status"], "available");
@@ -201,7 +201,7 @@ fn unresolved_candidate_fails_and_missing_implementations_remain_unknown() {
             && row["site"]["line"] == 1
             && row["definition"]["name"] == "total"
     }));
-    package(&new, "pub total(xs) ← absent xs\n");
+    package(&new, "pub total(xs) ← absent(xs)\n");
     let out = run(&old, &new);
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
@@ -219,9 +219,9 @@ fn changed_implementation_or_ambiguous_matches_are_not_renames() {
     let b = dir.path().join("b");
     package(
         &a,
-        "pub older(xs) ← length xs\npub prior(xs) ← sum xs\npub first(xs) ← sum xs\n",
+        "pub older(xs) ← length(xs)\npub prior(xs) ← sum(xs)\npub first(xs) ← sum(xs)\n",
     );
-    package(&b, "pub newer(xs) ← reverse xs\npub next(xs) ← sum xs\n");
+    package(&b, "pub newer(xs) ← reverse(xs)\npub next(xs) ← sum(xs)\n");
     let report = review(&a, &b);
     assert!(rows(&report, "renames").is_empty());
     assert!(has(change(&report, "older"), "removed"));
@@ -231,13 +231,13 @@ fn changed_implementation_or_ambiguous_matches_are_not_renames() {
 #[test]
 fn compares_staged_buffers_and_detects_stale_snapshots_without_writes() {
     let dir = tempfile::tempdir().unwrap();
-    let original = "pub tally(xs) ← length xs\n";
+    let original = "pub tally(xs) ← length(xs)\n";
     package(dir.path(), original);
     let path = dir.path().join("src/lib.tes").canonicalize().unwrap();
     let old = semantic_diff::load(dir.path()).unwrap();
     let staged = semantic_diff::load_with_overlays(
         dir.path(),
-        BTreeMap::from([(path.clone(), "pub tally(xs) ← sum xs\n".into())]),
+        BTreeMap::from([(path.clone(), "pub tally(xs) ← sum(xs)\n".into())]),
     )
     .unwrap();
     let compared = semantic_diff::compare(&old, &staged).unwrap();
@@ -255,7 +255,7 @@ fn compares_staged_buffers_and_detects_stale_snapshots_without_writes() {
         compared.before,
         semantic_diff::SnapshotId::of(&semantic_diff::load(dir.path()).unwrap()).unwrap()
     );
-    fs::write(&path, "## Count the entries.\npub tally(xs) ← length  xs\n").unwrap();
+    fs::write(&path, "## Count the entries.\npub tally(xs) ← length(xs)\n").unwrap();
     let fresh = semantic_diff::load(dir.path()).unwrap();
     let trivia = semantic_diff::compare(&old, &fresh).unwrap();
     assert_ne!(compared.before, trivia.after);

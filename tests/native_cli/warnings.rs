@@ -61,7 +61,7 @@ main(n: Int) → Int ←
         "tasks",
         "native-effects",
         "use std.io (printOrFail as print)
-use std.task as task
+use std.task
 child(n: I64) → I64 ←
   y ← Err(\"b\")
   _ ← print(\"child\")
@@ -77,14 +77,14 @@ main(n: I64) → (I64, I64) ←
 ];
 
 const HELD: &str = "use std.io (printOrFail as print)
-use std.task as task
+use std.task
 main(n: Int) → (F64, Int) ←
   x ← Err(\"a\")
   a ← toF64(n) + 0.5
   (a, task.bracket(n, k ↦ quotient(12, k), (k, outcome) ↦ print(\"released\")))
 ";
 
-const LOOP: &str = "use std.task as task
+const LOOP: &str = "use std.task
 main(n: Int) → Int ←
   _ ← task.requestStop()
   _ ← task.serve(unit ↦ n, k ↦ (), reason ↦ ())
@@ -144,16 +144,16 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     let programs = [("quiet", quiet, "", ""), ("loud", loud, "", missing)];
     bytes::older_package(root, backend, tools, "launcher-warnings-v1", &programs);
     let streams = "does not advertise file streams in brackets, serve loops or beside tasks";
-    let read = "use std.fs (streamFile)\nuse std.task as task\nn(r) : Result (Seq Bytes) IOError → Int ← match r\n  Ok(all) → length(all)\n  Err(_) → 0\n";
-    let plain = format!("{read}main(p) : String → Int ← n(takeUpTo(1, streamFile(1, p)))\n");
+    let read = "use std.fs (streamFile)\nuse std.task\nn(r: Result (Seq Bytes) IOError) → Int ← match r\n  Ok(all) → length(all)\n  Err(_) → 0\n";
+    let plain = format!("{read}main(p: String) → Int ← n(takeUpTo(1, streamFile(1, p)))\n");
     let bracket = format!(
-        "{read}main(p) : String → Int ← task.bracket(p, p ↦ n(takeUpTo(1, streamFile(1, p))), (p, o) ↦ ())\n"
+        "{read}main(p: String) → Int ← task.bracket(p, p ↦ n(takeUpTo(1, streamFile(1, p))), (p, o) ↦ ())\n"
     );
     let tasks = format!(
-        "{read}main(p) : String → (Int, Int) ← task.both(u ↦ n(takeUpTo(1, streamFile(1, p))), u ↦ 1, [])\n"
+        "{read}main(p: String) → (Int, Int) ← task.both(u ↦ n(takeUpTo(1, streamFile(1, p))), u ↦ 1, [])\n"
     );
     let serve = format!(
-        "{read}main(p) : String → Unit ← task.serve(u ↦ n(takeUpTo(1, streamFile(1, p))), n ↦ task.requestStop(), r ↦ ())\n"
+        "{read}main(p: String) → Unit ← task.serve(u ↦ n(takeUpTo(1, streamFile(1, p))), n ↦ task.requestStop(), r ↦ ())\n"
     );
     let programs = [
         ("holds", HELD, "native-effects", ""),
@@ -164,10 +164,10 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     ];
     bytes::older_package(root, backend, tools, "task-streams-v1", &programs);
     let files = "does not advertise withFile in a program with brackets, serve loops or tasks";
-    let read = "use std.fs (withFile, readUpTo)\nuse std.task as task\nn(p) : String → Int ← match withFile(p, ReadOnly, f ↦ readUpTo(1, f))\n  Ok(all) → length(all)\n  Err(_) → 0\n";
-    let plain = format!("{read}main(p) : String → Int ← n(p)\n");
-    let bracket = format!("{read}main(p) : String → Int ← task.bracket(p, n, (p, o) ↦ ())\n");
-    let tasks = format!("{read}main(p) : String → (Int, Int) ← task.both(u ↦ n(p), u ↦ 1, [])\n");
+    let read = "use std.fs (withFile, readUpTo)\nuse std.task\nn(p: String) → Int ← match withFile(p, ReadOnly, f ↦ readUpTo(1, f))\n  Ok(all) → length(all)\n  Err(_) → 0\n";
+    let plain = format!("{read}main(p: String) → Int ← n(p)\n");
+    let bracket = format!("{read}main(p: String) → Int ← task.bracket(p, n, (p, o) ↦ ())\n");
+    let tasks = format!("{read}main(p: String) → (Int, Int) ← task.both(u ↦ n(p), u ↦ 1, [])\n");
     let programs = [
         ("holds", HELD, "native-effects", ""),
         ("plain", &plain, "native-effects", ""),
@@ -176,8 +176,8 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     ];
     bytes::older_package(root, backend, tools, "task-files-v1", &programs);
     let input = "does not advertise standard input";
-    let text = "use std.io (readText)\nmain(n) : Int → Result String IOError ← readText(n)\n";
-    let octets = "use std.io (readBytes)\nmain(n) : Int → Result Bytes IOError ← readBytes(n)\n";
+    let text = "use std.io (readText)\nmain(n: Int) → Result String IOError ← readText(n)\n";
+    let octets = "use std.io (readBytes)\nmain(n: Int) → Result Bytes IOError ← readBytes(n)\n";
     let programs = [
         ("holds", HELD, "native-effects", ""),
         ("text", text, "native-effects", input),
@@ -185,16 +185,16 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     ];
     bytes::older_package(root, backend, tools, "host-stdin-v1", &programs);
     let environment = "does not advertise the environment";
-    let get = "use std.env (get)\nmain(name) : String → Bool ← isOk(get(name))\n";
+    let get = "use std.env (get)\nmain(name: String) → Bool ← isOk(get(name))\n";
     let programs = [
         ("holds", HELD, "native-effects", ""),
         ("get", get, "native-effects", environment),
     ];
     bytes::older_package(root, backend, tools, "host-env-v1", &programs);
     let writes = "does not advertise std.fs.writeText and tryWriteText";
-    let plain = "use std.fs (writeText)\nmain(name) : String → Unit ← writeText(name, \"x\")\n";
+    let plain = "use std.fs (writeText)\nmain(name: String) → Unit ← writeText(name, \"x\")\n";
     let modeled =
-        "use std.fs (tryWriteText)\nmain(name) : String → Bool ← isOk(tryWriteText(name, \"x\"))\n";
+        "use std.fs (tryWriteText)\nmain(name: String) → Bool ← isOk(tryWriteText(name, \"x\"))\n";
     let programs = [
         ("holds", HELD, "native-effects", ""),
         ("writes", plain, "native-effects", writes),
@@ -211,16 +211,16 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     ];
     bytes::older_package(root, backend, tools, "host-rename-v1", &programs);
     let seeds = "does not advertise std.random.systemSeed";
-    let seed = "use std.random (systemSeed)\nmain(n) : Int → Bool ← isOk(systemSeed())\n";
+    let seed = "use std.random (systemSeed)\nmain(n: Int) → Bool ← isOk(systemSeed())\n";
     let programs = [
         ("holds", HELD, "native-effects", ""),
         ("seed", seed, "native-effects", seeds),
     ];
     bytes::older_package(root, backend, tools, "system-seed-v1", &programs);
     let paths = "does not advertise std.path.join and display";
-    let join = "use std.path (fromText, join)\nmain(a) : String → Bool ← isOk(join(fromText(a), fromText(a)))\n";
+    let join = "use std.path (fromText, join)\nmain(a: String) → Bool ← isOk(join(fromText(a), fromText(a)))\n";
     let display =
-        "use std.path (fromText, display)\nmain(a) : String → String ← display(fromText(a))\n";
+        "use std.path (fromText, display)\nmain(a: String) → String ← display(fromText(a))\n";
     let programs = [
         ("holds", HELD, "native-effects", ""),
         ("join", join, "native-effects", paths),

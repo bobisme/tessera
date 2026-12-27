@@ -1,7 +1,7 @@
 use std.random (Key, derive, key, split, uniformF64At, uniformInt, uniformIntAt)
-use std.seq as seq
-use std.stats as stats
-use std.text as text
+use std.seq
+use std.stats
+use std.text
 
 ## Random walks: how far from the start do they end?
 stepOf(k: Key, i: Int) → Int ← if uniformIntAt(k, 0, 2, i) = 0 then 0 - 1 else 1

@@ -1,5 +1,5 @@
-use std.math as math
-use std.text as text
+use std.math
+use std.text
 
 ## Angles between vectors whose lengths the compiler knows to be equal.
 dot(a: Vec F64 n, b: Vec F64 n) → F64 ← sum(a × b)

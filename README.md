@@ -16,7 +16,7 @@ Find the three most frequent numbers and multiply them. Do the same for the thre
 
 ```tessera
 solve(xs) ←
-  counts ← frequencies xs
+  counts ← frequencies(xs)
   ⟨ most:  counts → keysByCount(desc) → take 3 → product
     least: counts → keysByCount(asc)  → take 3 → product ⟩
 ```
@@ -293,8 +293,8 @@ Functions can combine whole-array arithmetic with local bindings. This [populati
 mean(xs) ← sum(xs) ÷ length(xs)
 
 variance(xs) ←
-  μ ← mean xs
-  mean ((map(toF64, xs) - μ)²)
+  μ ← mean(xs)
+  mean((map(toF64, xs) - μ)²)
 
 stats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩
 ```
@@ -378,13 +378,13 @@ The [next language design](notes/language/next.md) covers agent editing, symboli
 use stats (mean)
 
 ## Population standard deviation.
-pub stddev(xs) : Vec F64 n → F64
+pub stddev(xs: Vec F64 n) → F64
   spec
     requires n > 0
     ensures result ≥ 0
   ←
-    μ ← mean xs
-    mean ((xs - μ)²) → sqrt
+    μ ← mean(xs)
+    mean((xs - μ)²) → sqrt
 ```
 
 An unfinished definition can use `← ?`. The checker should show which callers depend on that promise. The guarantee above describes successful returns; it leaves open whether the calculation can overflow. It also admits a function that always returns zero. [Checking what a specification actually determines](DESIGN.md#what-does-the-contract-determine) matters as much as checking the implementation.

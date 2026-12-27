@@ -33,7 +33,7 @@ fn diff(root: &Path, args: &[&str]) -> Vec<Value> {
 fn removing_a_suspension_constraint_changes_the_public_contract() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let source = "pub identity(x) : Int → Int\n  noSuspend\n  ← x\n";
+    let source = "pub identity(x: Int) → Int\n  noSuspend\n  ← x\n";
     package(root, "old", "1.0.0", "", source);
     package(
         root,
@@ -54,7 +54,7 @@ fn removing_a_suspension_constraint_changes_the_public_contract() {
 fn ignores_version_labels_docs_and_formatting_but_checks_expanded_types() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let source = "pub type Pair ← ⟨x: F32 ∥ y: F32⟩\npub identity(p) : Pair → Pair ← p\n";
+    let source = "pub type Pair ← ⟨x: F32 ∥ y: F32⟩\npub identity(p: Pair) → Pair ← p\n";
     package(root, "old", "1.0.0", "", source);
     package(
         root,
@@ -120,7 +120,7 @@ pub type Row ← ⟨id: Int ∥ fields: Fields⟩
         "app",
         "1.0.0",
         "dep={path='../old'}",
-        "use dep (Event as Incoming)\nread(x) : Incoming → Incoming ← x\n",
+        "use dep (Event as Incoming)\nread(x: Incoming) → Incoming ← x\n",
     );
     let changes = diff(root, &["old", "new", "--consumer", "app"]);
     assert_eq!(changes.len(), 1, "{changes:?}");
@@ -177,14 +177,14 @@ pub type Row ← ⟨id: Int ∥ fields: Fields⟩
 fn finds_wildcard_collision_and_renamed_call_at_consumer_source() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    package(root, "old", "1.0.0", "", "pub total(xs) ← sum xs\n");
-    package(root, "new", "1.0.0", "", "pub local(xs) ← length xs\n");
+    package(root, "old", "1.0.0", "", "pub total(xs) ← sum(xs)\n");
+    package(root, "new", "1.0.0", "", "pub local(xs) ← length(xs)\n");
     package(
         root,
         "app",
         "1.0.0",
         "dep={path='../old'}",
-        "use dep (*)\nuse dep (total as measure)\nlocal(xs) ← measure xs\n",
+        "use dep (*)\nuse dep (total as measure)\nlocal(xs) ← measure(xs)\n",
     );
     let changes = diff(root, &["old", "new", "--consumer", "app"]);
     assert_eq!(changes.len(), 2);
@@ -205,8 +205,8 @@ fn finds_wildcard_collision_and_renamed_call_at_consumer_source() {
 fn tracks_promises_and_authority_without_claiming_proof() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let old = "pub f(xs)\n  spec\n    requires length xs > 0\n    ensures result nondecreasing\n  ← sort xs\npub emit(x) ← x\n";
-    let new = "use std.io (printOrFail as print)\npub f(xs)\n  spec\n    ensures result nondecreasing\n    ensures result permutation-of xs\n  ← sort xs\npub emit(x) ← print(x)\n";
+    let old = "pub f(xs)\n  spec\n    requires length xs > 0\n    ensures result nondecreasing\n  ← sort(xs)\npub emit(x) ← x\n";
+    let new = "use std.io (printOrFail as print)\npub f(xs)\n  spec\n    ensures result nondecreasing\n    ensures result permutation-of xs\n  ← sort(xs)\npub emit(x) ← print(x)\n";
     package(root, "old", "1.0.0", "", old);
     package(root, "new", "1.0.0", "", new);
     let changes = diff(root, &["old", "new"]);
@@ -247,15 +247,15 @@ fn tracks_added_and_removed_cases_in_resolved_consumer_matches() {
         "\
 use bridge (Approval as Choice, Yes as Used, No)
 use other as unrelated
-strict(x) : Choice → Int ←
+strict(x: Choice) → Int ←
   match (true, x)
     (_, Used(n)) → n
     (_, No) → 0
-fallback(x) : Choice → Int ← match x
+fallback(x: Choice) → Int ← match x
   Used(n) if n > 0 → n
   No → 0
   _ → -1
-unrelatedMatch(x) : unrelated.Decision → Int ←
+unrelatedMatch(x: unrelated.Decision) → Int ←
   match x
     unrelated.Accept(n) → n
     unrelated.Decline → 0
@@ -355,7 +355,7 @@ fn reports_an_arm_that_case_removal_makes_unreachable() {
         "dep={path='../old'}",
         "\
 use dep (Flag, On)
-classify(x) : Flag → Int ←
+classify(x: Flag) → Int ←
   match x
     On → 1
     _ → 0

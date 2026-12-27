@@ -357,7 +357,7 @@ fn stdin_needs_no_input_file_if_the_program_has_no_parameters() {
     let source = dir.path().join("tool.tes");
     std::fs::write(
         &source,
-        "use std.io (readText, readBytes)\nmain() : () → (Result String IOError, Result Bytes IOError) ←\n  text ← readText(2)\n  (text, readBytes(9))\n",
+        "use std.io (readText, readBytes)\nmain() → (Result String IOError, Result Bytes IOError) ←\n  text ← readText(2)\n  (text, readBytes(9))\n",
     )
     .unwrap();
     let file = dir.path().join("input");

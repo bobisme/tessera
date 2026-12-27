@@ -1,9 +1,9 @@
 use std.net (listen, accept)
 use std.http (receive, respond)
-use std.task as task
+use std.task
 use std.time as clock
 
-serve(endpoint, unit) : String × Unit → Result Unit IOError ←
+serve(endpoint: String, unit: Unit) → Result Unit IOError ←
   listener ← listen(endpoint)?
   connection ← accept(listener)?
   request ← receive(connection, 4)?
@@ -19,7 +19,7 @@ run(endpoint, unit) ←
   afterCancel ← listen(endpoint)
   ⟨timedOut: waited.timedOut ∥ rebound: isOk(afterCancel)⟩
 
-main(endpoint) : String → ⟨timedOut: Bool ∥ rebound: Bool ∥ outer: Bool⟩ ←
+main(endpoint: String) → ⟨timedOut: Bool ∥ rebound: Bool ∥ outer: Bool⟩ ←
   ended ← task.scope(run(endpoint))
   outer ← listen(endpoint)
   ⟨timedOut: ended.timedOut ∥ rebound: ended.rebound ∥ outer: isOk(outer)⟩

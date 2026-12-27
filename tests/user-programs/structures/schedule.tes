@@ -1,5 +1,5 @@
-use std.collections as collections
-use std.seq as seq
+use std.collections
+use std.seq
 
 ## An order for tasks that depend on each other.
 type Task ← ⟨name: String ∥ needs: Seq String⟩

@@ -1,8 +1,8 @@
-use std.collections as collections
-use std.math as math
-use std.regex as regex
-use std.seq as seq
-use std.text as text
+use std.collections
+use std.math
+use std.regex
+use std.seq
+use std.text
 
 type Vars ← Map String String
 type Problem ← Missing(String) | BadFilter(String) | NotANumber(String)

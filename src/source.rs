@@ -1003,16 +1003,16 @@ mod tests {
 
     #[test]
     fn frontends_share_unicode_identifier_rules() {
-        let src = "_℘(q\u{301}) ← sum q\u{301}";
+        let src = "_℘(q\u{301}) ← sum(q\u{301})";
         assert!(crate::parse(src).is_ok());
         assert!(crate::parse(&crate::format::format(src).unwrap()).is_ok());
         assert!(crate::modules::parse("test.tes", &format!("pub {src}")).is_ok());
         assert!(crate::indexed::Program::parse("_℘(_x) ← ∑i _x[i]²").is_ok());
         assert!(crate::parse("_(xs) ← sum xs").is_err());
         assert!(crate::parse("f(_) ← sum _").is_err());
-        let original = "# sum\r\nf(q\u{301}) ←\n  sum q\u{301}\r\n";
+        let original = "# sum\r\nf(q\u{301}) ←\n  sum(q\u{301})\r\n";
         let (_, renamed) = crate::names::rename(original, 1, 2, "_xs").unwrap();
-        assert_eq!(renamed, "# sum\r\nf(_xs) ←\n  sum _xs\r\n");
+        assert_eq!(renamed, "# sum\r\nf(_xs) ←\n  sum(_xs)\r\n");
 
         let decomposed = "f(cafe\u{301}) ← sum café";
         for err in [
@@ -1093,7 +1093,7 @@ mod tests {
 
     #[test]
     fn docs_attach_to_module_declarations() {
-        let src = "## Import.\nuse stats.basic (mean as μ)\n\n## Spread.\n# reviewed\npub variance(xs)\n  : Vec F64 n\n  → F64\n  spec\n    requires n > 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²)\n\n## Point.\ntype Point ← ⟨x: F64 ∥ y: F64⟩\n\n## Empty input.\ntest \"empty # average\"\n  expectFailure(Precondition, () ↦ mean([]))\n\n## Ratio.\npub e : F64 ← 2.718\n";
+        let src = "## Import.\nuse stats.basic (mean as μ)\n\n## Spread.\n# reviewed\npub variance(xs: Vec F64 n)\n  → F64\n  spec\n    requires n > 0\n  ←\n    μ ← mean(xs)\n    mean((xs - μ)²)\n\n## Point.\ntype Point ← ⟨x: F64 ∥ y: F64⟩\n\n## Empty input.\ntest \"empty # average\"\n  expectFailure(Precondition, () ↦ mean([]))\n\n## Ratio.\npub e : F64 ← 2.718\n";
         let s = split(src).unwrap();
         let names: Vec<(&str, usize)> =
             s.docs.iter().map(|d| (d.name.as_str(), d.target)).collect();
@@ -1102,9 +1102,9 @@ mod tests {
             vec![
                 ("stats.basic", 2),
                 ("variance", 6),
-                ("Point", 16),
-                ("empty # average", 19),
-                ("e", 23)
+                ("Point", 15),
+                ("empty # average", 18),
+                ("e", 22)
             ]
         );
     }
@@ -1112,7 +1112,7 @@ mod tests {
     #[test]
     fn programs_accept_comments() {
         let graph =
-            crate::parse("## Sum of squares.\n# energy\nf(xs) ← sum (xs²) # done\n").unwrap();
+            crate::parse("## Sum of squares.\n# energy\nf(xs) ← sum(xs²) # done\n").unwrap();
         assert_eq!(graph.run(vec![1, 2, 3], false).unwrap(), "⟨result: 14⟩");
         let err = crate::parse("# one\n# two\nf(xs) ← xs → bogus")
             .err()

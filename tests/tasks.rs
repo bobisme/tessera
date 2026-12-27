@@ -150,10 +150,10 @@ fn ran(project: &Project, entry: &str, input: &str) -> (Result<String, Execution
 #[test]
 fn group_callbacks_are_deferred_and_rights_are_intersected_at_each_level() {
     let (result, stdout) = execute(
-        r#"use std.task as task
+        r#"use std.task
 use std.io (tryPrint, printOrFail)
 inner(unit) ← task.both(unit ↦ tryPrint("denied"), unit ↦ 7, ["io.stdout"])
-main() : () → ((Result Unit IOError, Int), String) ←
+main() → ((Result Unit IOError, Int), String) ←
   value ← task.both(inner, unit ↦ "right", [])
   _ ← printOrFail("owner")
   value
@@ -167,9 +167,9 @@ main() : () → ((Result Unit IOError, Int), String) ←
 #[test]
 fn task_group_result_types_reach_deferred_lambda_bodies() {
     let (result, _) = execute(
-        r#"use std.task as task
-step(x) : Int → Int ← x + 1
-main() : () → (Seq Int, Seq Bool) ←
+        r#"use std.task
+step(x: Int) → Int ← x + 1
+main() → (Seq Int, Seq Bool) ←
   task.both(unit ↦ task.mapConcurrent(1, step, [1], []), unit ↦ [], [])
 "#,
         &EffectGrants::default(),
@@ -179,8 +179,8 @@ main() : () → (Seq Int, Seq Bool) ←
 
 #[test]
 fn concurrent_map_reuses_finished_slots_and_handles_empty_input() {
-    let source = r#"use std.task as task
-main(items) : Seq Int → Seq Int ← task.mapConcurrent(2, x ↦ x + 1, items, [])
+    let source = r#"use std.task
+main(items: Seq Int) → Seq Int ← task.mapConcurrent(2, x ↦ x + 1, items, [])
 "#;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");
@@ -239,14 +239,14 @@ fn task_group_rejects_foreign_scope_capture() {
 #[test]
 fn timed_map_joins_before_deadline_and_does_not_admit_more_items_after_expiry() {
     let (result, stdout) = execute(
-        r#"use std.task as task
+        r#"use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 pause(x) ←
   _ ← print(f"start {x}")
   _ ← clock.sleep(clock.nanoseconds(x))
   x
-main() : () → (Option (Seq Int), Option (Seq Int)) ←
+main() → (Option (Seq Int), Option (Seq Int)) ←
   first ← clock.after(clock.monotonicNow(), clock.nanoseconds(4))
   done ← task.mapConcurrentUntil(1, pause, [1, 2], ["io.stdout", "time.timer"], first)
   second ← clock.after(clock.monotonicNow(), clock.nanoseconds(4))
@@ -265,10 +265,10 @@ fn group_effect_summary_includes_every_deferred_callback_and_deadline() {
     let path = dir.path().join("main.tes");
     fs::write(
         &path,
-        r#"use std.task as task
+        r#"use std.task
 use std.io (readText, printOrFail)
 entry(deadline) ← task.bothUntil(unit ↦ readText(1), unit ↦ printOrFail("done"), ["io.stdin", "io.stdout"], deadline)
-main() : () → Unit ← ()
+main() → Unit ← ()
 "#,
     )
     .unwrap();
@@ -300,10 +300,10 @@ fn task_schedule_does_not_hide_channel_io_or_timer_effects() {
     let path = dir.path().join("main.tes");
     fs::write(
         &path,
-        r#"use std.task as task
+        r#"use std.task
 wait(receiver, deadline) ← task.receiveUntil(receiver, deadline)
 open(path) ← task.openFile(path)
-main() : () → Int ← 0
+main() → Int ← 0
 "#,
     )
     .unwrap();
@@ -327,7 +327,7 @@ main() : () → Int ← 0
 
 #[test]
 fn deadline_receive_records_simultaneous_handoff_and_distinguishes_timeout() {
-    let source = r#"use std.task as task
+    let source = r#"use std.task
 use std.time as clock
 produce(sender, unit) ←
   _ ← clock.sleep(clock.nanoseconds(5))
@@ -339,7 +339,7 @@ run(unit) ←
   hit ← task.receiveUntil(fifo.receiver, clock.after(start, clock.nanoseconds(5)))
   missed ← task.receiveUntil(fifo.receiver, clock.after(start, clock.nanoseconds(10)))
   ⟨hit: hit ∥ missed: missed⟩
-main() : () → ⟨hit: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ missed: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩⟩ ← task.scope(run)
+main() → ⟨hit: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ missed: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩⟩ ← task.scope(run)
 "#;
     let grants = EffectGrants::default().timer().monotonic_clock();
     let (result, _) = execute(source, &grants);
@@ -353,7 +353,7 @@ main() : () → ⟨hit: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool�
 
 #[test]
 fn deadline_join_cancels_a_loser_at_yield_and_joins_before_return() {
-    let source = r#"use std.task as task
+    let source = r#"use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 lose(unit) ←
@@ -365,7 +365,7 @@ run(unit) ←
   start ← clock.monotonicNow()
   child ← task.spawn(lose, ["time.timer", "io.stdout"])
   task.joinUntil(child, clock.after(start, clock.nanoseconds(5)))
-main() : () → ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run)
+main() → ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run)
 "#;
     let grants = EffectGrants::default().timer().monotonic_clock().stdout();
     let (result, stdout) = execute(source, &grants);
@@ -378,7 +378,7 @@ main() : () → ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ← ta
 
 #[test]
 fn a_handoff_after_the_deadline_is_left_in_the_queue() {
-    let source = r#"use std.task as task
+    let source = r#"use std.task
 use std.time as clock
 produce(sender, unit) ←
   _ ← clock.sleep(clock.nanoseconds(10))
@@ -390,7 +390,7 @@ run(unit) ←
   race ← task.receiveUntil(fifo.receiver, clock.after(start, clock.nanoseconds(5)))
   late ← task.receive(fifo.receiver)
   ⟨race: race ∥ late: late⟩
-main() : () → ⟨race: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ late: Option Int⟩ ← task.scope(run)
+main() → ⟨race: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ late: Option Int⟩ ← task.scope(run)
 "#;
     let (result, _) = execute(source, &EffectGrants::default().timer().monotonic_clock());
     assert_eq!(
@@ -401,7 +401,7 @@ main() : () → ⟨race: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool�
 
 #[test]
 fn draining_shutdown_closes_intake_and_returns_the_uncommitted_value() {
-    let source = r#"use std.task as task
+    let source = r#"use std.task
 use std.time as clock
 produce(sender, unit) ←
   _ ← discard(task.send(sender, "A"))
@@ -414,7 +414,7 @@ run(unit) ←
   drained ← task.drainUntil(fifo.receiver, deadline)
   done ← task.join(producer)
   ⟨drained: drained ∥ done: done⟩
-main() : () → ⟨drained: ⟨value: Seq String ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ done: Option (Result Unit String)⟩ ← task.scope(run)
+main() → ⟨drained: ⟨value: Seq String ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ done: Option (Result Unit String)⟩ ← task.scope(run)
 "#;
     let (result, _) = execute(source, &EffectGrants::default().timer().monotonic_clock());
     assert_eq!(
@@ -436,20 +436,20 @@ fn scope_drains_unjoined_tasks_and_returns_child_err_as_join_data() {
 #[test]
 fn checked_child_failure_cancels_pending_and_running_siblings() {
     let (result, output) = execute(
-        r#"use std.task as task
+        r#"use std.task
 use std.io (printOrFail as print)
-failing(unit) : Unit → Int ← toInt(toI64(9223372036854775807) + 1)
-running(unit) : Unit → Unit ←
+failing(unit: Unit) → Int ← toInt(toI64(9223372036854775807) + 1)
+running(unit: Unit) → Unit ←
   _ ← print("started")
   _ ← task.yield()
   print("running sibling continued")
-pending(unit) : Unit → Unit ← print("pending sibling ran")
-run(unit) : Unit → Unit ←
+pending(unit: Unit) → Unit ← print("pending sibling ran")
+run(unit: Unit) → Unit ←
   _ ← task.spawn(running, ["io.stdout"])
   _ ← task.spawn(failing, [])
   _ ← task.spawn(pending, ["io.stdout"])
   task.yield()
-main() : () → Unit ← task.scope(run)
+main() → Unit ← task.scope(run)
 "#,
         &EffectGrants::default().stdout(),
     );
@@ -463,15 +463,15 @@ main() : () → Unit ← task.scope(run)
 #[test]
 fn body_checked_exit_cancels_children_and_ticket_can_only_be_joined_once() {
     let (result, output) = execute(
-        r#"use std.task as task
+        r#"use std.task
 use std.io (printOrFail as print)
-pending(unit) : Unit → Unit ← print("pending child ran")
-run(unit) : Unit → Option Int ←
+pending(unit: Unit) → Unit ← print("pending child ran")
+run(unit: Unit) → Option Int ←
   done ← task.spawn(unit ↦ 7, [])
   _ ← task.join(done)
   _ ← task.spawn(pending, ["io.stdout"])
   task.join(done)
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 "#,
         &EffectGrants::default().stdout(),
     );
@@ -484,17 +484,17 @@ main() : () → Option Int ← task.scope(run)
 #[test]
 fn child_and_grandchild_authority_is_bounded_and_parent_authority_restored() {
     let (result, output) = execute(
-        r#"use std.task as task
+        r#"use std.task
 use std.io (printOrFail as print, tryPrint)
-nested(unit) : Unit → Option (Result Unit IOError) ←
+nested(unit: Unit) → Option (Result Unit IOError) ←
   grandchild ← task.spawn(unit ↦ tryPrint("grandchild"), ["io.stdout"])
   task.join(grandchild)
-run(unit) : Unit → Option (Option (Result Unit IOError)) ←
+run(unit: Unit) → Option (Option (Result Unit IOError)) ←
   child ← task.spawn(unit ↦ task.scope(nested), [])
   value ← task.join(child)
   _ ← print("owner")
   value
-main() : () → Option (Option (Result Unit IOError)) ← task.scope(run)
+main() → Option (Option (Result Unit IOError)) ← task.scope(run)
 "#,
         &EffectGrants::default().stdout(),
     );
@@ -518,7 +518,7 @@ fn capacity_one_suspends_children_and_preserves_fifo_after_close() {
 #[test]
 fn cancelled_consumer_and_receiver_close_return_the_parked_payload() {
     let (result, output) = execute(
-        r#"use std.task as task
+        r#"use std.task
 use std.io (printOrFail as print)
 producer(sender, unit) ←
   _ ← discard(task.send(sender, "A"))
@@ -526,14 +526,14 @@ producer(sender, unit) ←
 consumer(receiver, unit) ←
   _ ← print("consumer ran")
   task.receive(receiver)
-run(unit) : Unit → Option (Result Unit String) ←
+run(unit: Unit) → Option (Result Unit String) ←
   fifo ← task.channel(1, "")
   sender ← task.spawn(producer(fifo.sender), [])
   reader ← task.spawn(consumer(fifo.receiver), ["io.stdout"])
   _ ← task.yield()
   _ ← task.cancel(reader)
   task.join(sender)
-main() : () → Option (Result Unit String) ← task.scope(run)
+main() → Option (Result Unit String) ← task.scope(run)
 "#,
         &EffectGrants::default().stdout(),
     );
@@ -547,11 +547,11 @@ fn par_map_rejects_task_scheduling_even_inside_the_callback() {
     let path = dir.path().join("main.tes");
     fs::write(
         &path,
-        r#"use std.task as task
+        r#"use std.task
 work(x) ←
   _ ← task.yield()
   x
-main(xs) : Seq Int → Seq Int ← parMap(work, xs)
+main(xs: Seq Int) → Seq Int ← parMap(work, xs)
 "#,
     )
     .unwrap();
@@ -569,13 +569,13 @@ fn task_spawn_cannot_duplicate_streams() {
     let path = dir.path().join("main.tes");
     fs::write(
         &path,
-        r#"use std.task as task
+        r#"use std.task
 consume(source, unit) ← cancelStream(source)
-run(unit) : Unit → Unit ←
+run(unit: Unit) → Unit ←
   source ← streamFrom([1, 2])
   _ ← task.spawn(consume(source), [])
   cancelStream(source)
-main() : () → Unit ← task.scope(run)
+main() → Unit ← task.scope(run)
 "#,
     )
     .unwrap();
@@ -597,12 +597,12 @@ fn delegated_stdin_is_still_subject_to_the_package_policy() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        r#"use std.task as task
+        r#"use std.task
 use std.io (readText)
 run(unit) ←
   child ← task.spawn(unit ↦ readText(64), ["io.stdin"])
   task.join(child)
-main() : () → Option (Result String IOError) ← task.scope(run)
+main() → Option (Result String IOError) ← task.scope(run)
 "#,
     )
     .unwrap();
@@ -626,11 +626,11 @@ main() : () → Option (Result String IOError) ← task.scope(run)
 #[test]
 fn cancelling_a_parked_sender_cannot_drop_its_committed_message_or_commit_the_next() {
     let (result, output) = execute(
-        r#"use std.task as task
+        r#"use std.task
 producer(sender, unit) ←
   _ ← discard(task.send(sender, "A"))
   task.send(sender, "B")
-run(unit) : Unit → ⟨first: Option String ∥ end: Option String ∥ done: Option (Result Unit String)⟩ ←
+run(unit: Unit) → ⟨first: Option String ∥ end: Option String ∥ done: Option (Result Unit String)⟩ ←
   fifo ← task.channel(1, "")
   child ← task.spawn(producer(fifo.sender), [])
   _ ← task.yield()
@@ -640,7 +640,7 @@ run(unit) : Unit → ⟨first: Option String ∥ end: Option String ∥ done: Op
   end ← task.receive(fifo.receiver)
   done ← task.join(child)
   ⟨first: first ∥ end: end ∥ done: done⟩
-main() : () → ⟨first: Option String ∥ end: Option String ∥ done: Option (Result Unit String)⟩ ← task.scope(run)
+main() → ⟨first: Option String ∥ end: Option String ∥ done: Option (Result Unit String)⟩ ← task.scope(run)
 "#,
         &EffectGrants::default(),
     );
@@ -654,22 +654,22 @@ main() : () → ⟨first: Option String ∥ end: Option String ∥ done: Option 
 #[test]
 fn cancellation_does_not_turn_into_a_member_of_a_childs_error_set() {
     let (result, _) = execute(
-        r#"use std.task as task
+        r#"use std.task
 type StartError ← AlreadyStarted()
 type EndError ← AlreadyEnded()
-start() : () → Result Unit StartError ← Ok(())
-finish() : () → Result Unit EndError ← Err(AlreadyEnded)
+start() → Result Unit StartError ← Ok(())
+finish() → Result Unit EndError ← Err(AlreadyEnded)
 worker(receiver, unit) ←
   _ ← start()?
   _ ← task.receive(receiver)
   Ok(finish()?)
-run(unit) : Unit → Option (Result Unit (ErrorSet (StartError, EndError))) ←
+run(unit: Unit) → Option (Result Unit (ErrorSet (StartError, EndError))) ←
   fifo ← task.channel(1, "")
   child ← task.spawn(worker(fifo.receiver), [])
   _ ← task.yield()
   _ ← task.cancel(child)
   task.join(child)
-main() : () → Option (Result Unit (ErrorSet (StartError, EndError))) ← task.scope(run)
+main() → Option (Result Unit (ErrorSet (StartError, EndError))) ← task.scope(run)
 "#,
         &EffectGrants::default(),
     );
@@ -678,12 +678,12 @@ main() : () → Option (Result Unit (ErrorSet (StartError, EndError))) ← task.
 
 #[test]
 fn parked_children_are_cancelled_on_checked_failure_and_deadlock() {
-    let base = r#"use std.task as task
+    let base = r#"use std.task
 use std.io (printOrFail as print)
 read(receiver, unit) ←
   _ ← task.receive(receiver)
   print("unexpected message")
-run(unit) : Unit → Unit ←
+run(unit: Unit) → Unit ←
   a ← task.channel(1, 0)
   b ← task.channel(1, 0)
   _ ← task.spawn(read(a.receiver), ["io.stdout"])

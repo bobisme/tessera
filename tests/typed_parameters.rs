@@ -21,7 +21,7 @@ pick(both: (Int, Int), r: ⟨a: Int ∥ b: String⟩)
 
 grow(x: Int, n: Int) → Int ← x + n + zero()
 
-dot(xs: Vec Int n, ys: Vec Int n) → Int ← sum (xs * ys)
+dot(xs: Vec Int n, ys: Vec Int n) → Int ← sum(xs * ys)
 
 main(n: Int) → Int ← grow(n, pick((1, 2), ⟨a: 3 ∥ b: "x"⟩))
 
@@ -29,19 +29,18 @@ test "grow"
   assert grow(1, 2) = 3
 "#;
 
-const AFTER: &str = r#"zero() : () → Int ← 0
+const AFTER: &str = r#"zero() → Int ← 0
 
-pick(both, r) : (Int, Int) × ⟨a: Int ∥ b: String⟩
-  → Int
+pick(both: (Int, Int), r: ⟨a: Int ∥ b: String⟩) → Int
   spec
     ensures result ≥ 1
   ← if r.a > 1 then r.a else 1
 
-grow(x, n) : Int × Int → Int ← x + n + zero()
+grow(x: Int, n: Int) → Int ← x + n + zero()
 
-dot(xs, ys) : Vec Int n × Vec Int n → Int ← sum (xs * ys)
+dot(xs: Vec Int n, ys: Vec Int n) → Int ← sum(xs * ys)
 
-main(n) : Int → Int ← grow(n, pick((1, 2), ⟨a: 3 ∥ b: "x"⟩))
+main(n: Int) → Int ← grow(n, pick((1, 2), ⟨a: 3 ∥ b: "x"⟩))
 
 test "grow"
   assert grow(1, 2) = 3
@@ -79,7 +78,7 @@ fn both_forms_check_run_and_test_alike() {
 #[test]
 fn exports_show_types_beside_names() {
     let dir = tempfile::tempdir().unwrap();
-    let source = "pub dot(xs, ys) : Vec Int n × Vec Int n → Int ← sum (xs * ys)\npub zero() : () → Int ← 0\n";
+    let source = "pub dot(xs: Vec Int n, ys: Vec Int n) → Int ← sum(xs * ys)\npub zero() → Int ← 0\n";
     fs::write(dir.path().join("x.tes"), source).unwrap();
     let (ok, text) = tessera(dir.path(), &["exports", "x.tes"]);
     assert!(ok, "{text}");

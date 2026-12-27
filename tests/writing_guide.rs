@@ -123,7 +123,7 @@ fn a_program_can_print_and_import_an_older_version() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("p.tes"),
-        "use std.io as io\n\nmain(s: String) → Unit ←\n  report ← f\"<{s}>\"\n  io.printOrFail(report)\n",
+        "use std.io\n\nmain(s: String) → Unit ←\n  report ← f\"<{s}>\"\n  io.printOrFail(report)\n",
     )
     .unwrap();
     let (ok, output) = tessera(
@@ -402,7 +402,7 @@ fn operators_have_an_ascii_form_and_arrows_do_not() {
 
 #[test]
 fn a_parameter_hides_a_module_with_the_same_name() {
-    let source = "use std.text as text\n\nf(text: String) → String ← text.trim(text)\n";
+    let source = "use std.text\n\nf(text: String) → String ← text.trim(text)\n";
     let (ok, output) = command("check", source);
     assert!(!ok && output.contains("unexpected '('"), "{output}");
 }

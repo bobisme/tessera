@@ -1,7 +1,7 @@
-use std.collections as collections
-use std.option as option
-use std.seq as seq
-use std.text as text
+use std.collections
+use std.option
+use std.seq
+use std.text
 
 ## Merge score lists, rank with ties, best n.
 type Player ← ⟨name: String ∥ scores: Seq Int ∥ best: Option Int⟩

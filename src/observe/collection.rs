@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn overflow_preserves_counts_and_never_reuses_invocation_ids() {
-        let graph = crate::parse("f(xs) ← sum xs").unwrap();
+        let graph = crate::parse("f(xs) ← sum(xs)").unwrap();
         let g = Grant::Metadata;
         let mut collection = Collection::new(
             &graph,

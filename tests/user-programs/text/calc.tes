@@ -1,5 +1,5 @@
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 ## A calculator: one expression on each line.
 type Token ← Number(Int) | Sign(Rune)

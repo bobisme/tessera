@@ -71,7 +71,7 @@ fn a_backslash_is_an_ordinary_character() {
 
 #[test]
 fn a_name_before_a_string_is_still_a_call() {
-    let source = "r(s: String) → Int ← length(s)\n\nfor2(r: Int) → Int ← r\n\nmain(n: Int) → (Int, Int) ← (r \"a\\n\", for2(n))\n";
+    let source = "r(s: String) → Int ← length(s)\n\nfor2(r: Int) → Int ← r\n\nmain(n: Int) → (Int, Int) ← (r(\"a\\n\"), for2(n))\n";
     let (ok, text) = on("run", source, "4");
     assert!(ok, "{text}");
     assert_eq!(text.trim(), "⟨result: (2, 4)⟩");

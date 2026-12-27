@@ -25,7 +25,7 @@ use tessera::native_link::check_image;
 
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
-const FALLIBLE: &str = "main(x) : Int → Int ← quotient(100, x) + 1\n";
+const FALLIBLE: &str = "main(x: Int) → Int ← quotient(100, x) + 1\n";
 
 struct Package {
     dir: tempfile::TempDir,
@@ -152,7 +152,7 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
     let fallible = package.source("fallible.tes", FALLIBLE);
     let exponent = package.source(
         "exponent.tes",
-        "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n",
+        "main(xs: Vec F64 n) → Vec F64 n ← exp(xs)\n",
     );
     let softmax = package.source("softmax.tes", SOFTMAX);
     let words = Path::new(ROOT).join("examples/std-word-count.tes");
@@ -190,7 +190,7 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
     }
 }
 
-const SOFTMAX: &str = "main(x) : Matrix F32 m n → Matrix F32 m n ← x → softmax 1\n";
+const SOFTMAX: &str = "main(x: Matrix F32 m n) → Matrix F32 m n ← x → softmax 1\n";
 
 /// The forms of the launcher, each with a function that only it calls.
 const FORMS: [(&str, &str); 4] = [
@@ -250,13 +250,13 @@ fn execute(program: &Path, args: &[&str], input: &str) -> Output {
 #[test]
 fn programs_carry_only_the_form_that_they_name() {
     let package = Package::new();
-    let text = "main(xs) : Seq String → Seq String ← map(x ↦ f\"{x}.\", xs)\n";
-    let print = "use std.io (printOrFail as print)\nmain(n) : Int → Int ←\n  _ ← print(f\"n is {n}\")\n  n\n";
-    let contract = "f(n) : Int → Int\n  spec\n    requires n > 0\n    ensures result > 2\n  ← n + 1\nmain(n) : Int → Int ← f(n)\n";
-    let array = "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n";
+    let text = "main(xs: Seq String) → Seq String ← map(x ↦ f\"{x}.\", xs)\n";
+    let print = "use std.io (printOrFail as print)\nmain(n: Int) → Int ←\n  _ ← print(f\"n is {n}\")\n  n\n";
+    let contract = "f(n: Int) → Int\n  spec\n    requires n > 0\n    ensures result > 2\n  ← n + 1\nmain(n: Int) → Int ← f(n)\n";
+    let array = "main(xs: Vec F64 n) → Vec F64 n ← exp(xs)\n";
     // Array entries with a contract have no native build.
-    let items = "f(xs) : Seq Int → Int\n  spec\n    requires length(xs) > 0\n  ← xs[0]\nmain(xs) : Seq Int → Int ← f(xs)\n";
-    let keys = "use std.random (Key, derive, uniformInt)\nmain(k) : Key → Int ← uniformInt(derive(k, \"a\"), 0, 100)\n";
+    let items = "f(xs: Seq Int) → Int\n  spec\n    requires length(xs) > 0\n  ← xs[0]\nmain(xs: Seq Int) → Int ← f(xs)\n";
+    let keys = "use std.random (Key, derive, uniformInt)\nmain(k: Key) → Int ← uniformInt(derive(k, \"a\"), 0, 100)\n";
     let pair = Path::new(ROOT).join("tests/fixtures/tasks/concurrent-pair.tes");
     let pair = fs::read_to_string(pair).unwrap();
     let key = r#"[{"generator":"philox4x32-10/1","seed":7,"path":[]}]"#;
@@ -336,8 +336,8 @@ fn programs_carry_only_the_form_that_they_name() {
 #[test]
 fn a_form_that_does_not_fit_the_metadata_never_runs() {
     let package = Package::new();
-    let array = "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n";
-    let text = "main(xs) : Seq String → Seq String ← map(x ↦ f\"{x}.\", xs)\n";
+    let array = "main(xs: Vec F64 n) → Vec F64 n ← exp(xs)\n";
+    let text = "main(xs: Seq String) → Seq String ← map(x ↦ f\"{x}.\", xs)\n";
     let mut linkers = vec!["system", "builtin"];
     linkers.extend(mold().then_some("mold"));
     for (own, (source, input)) in [(FALLIBLE, "7"), (array, "[[1,0]]"), (text, r#"[["a"]]"#)]
@@ -736,7 +736,7 @@ fn gaps_are_not_mapped() {
     let plain = package.source("fallible.tes", FALLIBLE);
     mapped(&package, &plain, &[], false);
     // Its launcher has many constants with addresses, and it needs few of them.
-    let sockets = "use std.net (connect)\nmain(x) : Int → Bool ← if x > 100 then isOk(connect(\"tcp,127.0.0.1,9\")) else false\n";
+    let sockets = "use std.net (connect)\nmain(x: Int) → Bool ← if x > 100 then isOk(connect(\"tcp,127.0.0.1,9\")) else false\n";
     let sockets = package.source("sockets.tes", sockets);
     mapped(&package, &sockets, &["--native-effects"], true);
 }
@@ -926,17 +926,17 @@ fn call_with_place(start: u64, panic: u64) -> Vec<u8> {
 /// backend and linker.
 #[test]
 fn programs_do_the_same_with_and_without_symbols() {
-    const FAILS: &str = r#"use std.task as task
+    const FAILS: &str = r#"use std.task
 use std.io (printOrFail as print)
-item(n, x) : Int × Int → Int ← quotient(x, n - x)
-held(n) : Int → Int ← sum(task.mapConcurrent(2, x ↦ item(n, x), [1, 2, 3, 4], []))
-main(n) : Int → Int ←
+item(n: Int, x: Int) → Int ← quotient(x, n - x)
+held(n: Int) → Int ← sum(task.mapConcurrent(2, x ↦ item(n, x), [1, 2, 3, 4], []))
+main(n: Int) → Int ←
   _ ← print("start")
   task.bracket(n, held, (n, how) ↦ print("released"))
 "#;
     let package = Package::new();
     let fallible = package.source("fallible.tes", FALLIBLE);
-    let array = package.source("array.tes", "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n");
+    let array = package.source("array.tes", "main(xs: Vec F64 n) → Vec F64 n ← exp(xs)\n");
     let fails = package.source("fails.tes", FAILS);
     let requests = package.source("requests.tes", include_str!("fixtures/network/get.tes"));
     let mut linkers = vec!["system", "builtin"];
@@ -1561,18 +1561,18 @@ fn images_are_checked_when_packaged_and_when_used() {
 }
 
 /// Tasks that switch all the time, and one that prints on a stack of its own.
-const SWITCHING: &str = r#"use std.task as task
+const SWITCHING: &str = r#"use std.task
 use std.time as clock
 use std.io (printOrFail as print)
-turns(n, unit) : Int × Unit → Int ← iterate(turn, n, 0)
-turn(n) : Int → Int ←
+turns(n: Int, unit: Unit) → Int ← iterate(turn, n, 0)
+turn(n: Int) → Int ←
   _ ← task.yield()
   _ ← clock.sleep(clock.nanoseconds(1000))
   n + 1
-line(unit) : Unit → Int ←
+line(unit: Unit) → Int ←
   _ ← print("in a task")
   1
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   both ← task.both(line, turns(3), ["io.stdout", "time.timer"])
   _ ← print("switching")
   more ← task.both(turns(n), turns(n), ["time.timer"])

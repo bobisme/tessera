@@ -1,8 +1,8 @@
 use std.fs (readText, writeText)
 use std.io (printOrFail as print)
 
-main(enabled, path)
-  : Bool × String → String
+main(enabled: Bool, path: String)
+  → String
   ←
     text ← if enabled then readText(path) else "disabled"
     _ ← writeText("copy", text)

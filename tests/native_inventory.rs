@@ -158,21 +158,21 @@ fn compare_effects(name: &str, source: &str) -> Value {
 
 #[test]
 fn standard_input() {
-    let read = "use std.io (readText)\nmain(n) : Int → Result String IOError ← readText(n)\n";
+    let read = "use std.io (readText)\nmain(n: Int) → Result String IOError ← readText(n)\n";
     compare_effects("stdin", read);
-    let both = "use std.io (readBytes, print)\nmain(n) : Int → Result Unit IOError ← print(f\"{isOk(readBytes(n))}\")\n";
+    let both = "use std.io (readBytes, print)\nmain(n: Int) → Result Unit IOError ← print(f\"{isOk(readBytes(n))}\")\n";
     compare_effects("both", both);
 }
 
 #[test]
 fn the_environment() {
-    let get = "use std.env (get)\nmain(name) : String → Bool ← isOk(get(name))\n";
+    let get = "use std.env (get)\nmain(name: String) → Bool ← isOk(get(name))\n";
     compare_effects("environment", get);
 }
 
 #[test]
 fn system_seeds() {
-    let seed = "use std.random (systemSeed)\nmain(n) : Int → Bool ← isOk(systemSeed())\n";
+    let seed = "use std.random (systemSeed)\nmain(n: Int) → Bool ← isOk(systemSeed())\n";
     compare_effects("seed", seed);
 }
 
@@ -202,7 +202,7 @@ fn plain_file_writes() {
 fn a_pure_program() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("pure.tes");
-    std::fs::write(&source, "main(n) : Int → Int ← n + 1\n").unwrap();
+    std::fs::write(&source, "main(n: Int) → Int ← n + 1\n").unwrap();
     compare(&source, &[], false);
 }
 

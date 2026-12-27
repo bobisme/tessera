@@ -1,8 +1,8 @@
 type Choice ← Empty | Both(Int, Int)
 
-choose(first, second) : Int × Int → Choice ← Both(first, second)
+choose(first: Int, second: Int) → Choice ← Both(first, second)
 
-main() : () → (Int, Choice) ←
+main() → (Int, Choice) ←
   withFirst ← choose(7)
   choice ← 42 → withFirst
   result ← match choice

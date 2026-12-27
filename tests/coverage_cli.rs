@@ -325,7 +325,7 @@ fn diff_counts_dependency_drift_and_reports_deleted_modules() {
     .unwrap();
     fs::write(
         root.join("src/lib.tes"),
-        "use self.ops (step)\nanswer(x) ← step x\ntest \"answer\"\n  assert answer(3) = 4\n",
+        "use self.ops (step)\nanswer(x) ← step(x)\ntest \"answer\"\n  assert answer(3) = 4\n",
     )
     .unwrap();
     fs::write(root.join("src/ops.tes"), "pub step(x) ← x + 1\n").unwrap();

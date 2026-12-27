@@ -90,7 +90,7 @@ fn overlay_target(app: &Path, dep: &str) -> String {
     let mut input = child.stdin.take().unwrap();
     for msg in [
         json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
-        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":format!("use {dep} (prefix)\nmain(xs) ← prefix xs")}}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":format!("use {dep} (prefix)\nmain(xs) ← prefix(xs)")}}}),
         json!({"id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":1,"character":12}}}),
         json!({"id":3,"method":"shutdown","params":null}),
         json!({"method":"exit","params":null}),
@@ -130,7 +130,7 @@ fn std_identity_survives_offline_git_reexport_and_editor_overlay() {
     let origin = local.public_definitions().into_iter().next().unwrap();
     git(&leaf, &["init", "-b", "main"]);
     commit(&leaf);
-    let src = "use dep (prefix)\nmain(xs) ← prefix xs";
+    let src = "use dep (prefix)\nmain(xs) ← prefix(xs)";
     let deps = format!("dep={{git='file://{}'}}", leaf.display());
     package(&app, "app", &deps, src);
     cli(&app, &["fetch"]).unwrap();
@@ -180,7 +180,7 @@ fn diamond(verify: bool) {
         commit(&repo);
         deps.push_str(&format!("\n{name}={{git='file://{}'}}", repo.display()));
     }
-    let src = "use left (prefix as a)\nuse right (prefix as b)\nuse direct (prefix as c)\nmain(xs) ← ⟨a: a xs ∥ b: b xs ∥ c: c xs⟩";
+    let src = "use left (prefix as a)\nuse right (prefix as b)\nuse direct (prefix as c)\nmain(xs) ← ⟨a: a(xs) ∥ b: b(xs) ∥ c: c(xs)⟩";
     package(&app, "app", &deps, src);
     fs::write(app.join("input"), "4 1 3 2").unwrap();
     cli(&app, &["fetch"]).unwrap();
@@ -313,7 +313,7 @@ fn locked_fetch_update_and_cache_miss() {
             &app,
             "app",
             &format!("dep={{git='file://{}'{selector}}}", repo.display()),
-            "use dep (calc)\nmain(xs) ← calc xs",
+            "use dep (calc)\nmain(xs) ← calc(xs)",
         )
     };
     manifest("");
@@ -379,7 +379,7 @@ fn nominal_types_stay_distinct_across_locked_revisions_of_one_repository() {
         &repo,
         "identifiers",
         "",
-        "pub type UserId ← UserId(Int)\npub keep(x) : UserId → UserId ← x",
+        "pub type UserId ← UserId(Int)\npub keep(x: UserId) → UserId ← x",
     );
     git(&repo, &["init", "-b", "main"]);
     let old = commit(&repo);
@@ -397,7 +397,7 @@ fn nominal_types_stay_distinct_across_locked_revisions_of_one_repository() {
             repo.display(),
             repo.display(),
         ),
-        "use old as a\nuse new as b\nmain(x) : Int → a.UserId ← a.keep(b.UserId(x))",
+        "use old as a\nuse new as b\nmain(x: Int) → a.UserId ← a.keep(b.UserId(x))",
     );
     cli(&app, &["fetch"]).unwrap();
     cli(&app, &["fetch", "--locked", "--offline"]).unwrap();
@@ -476,7 +476,7 @@ fn transitive_commits_and_cycles() {
     let a = temp.path().join("a");
     let b = temp.path().join("b");
     let edge = |dir: &Path| format!("dep={{git='file://{}'}}", dir.display());
-    package(&app, "app", &edge(&a), "use dep (calc)\nmain(x) ← calc x");
+    package(&app, "app", &edge(&a), "use dep (calc)\nmain(x) ← calc(x)");
     package(&a, "first", &edge(&b), "pub use dep (calc)");
     package(&b, "second", "", "pub calc ← sum");
     for repo in [&a, &b] {

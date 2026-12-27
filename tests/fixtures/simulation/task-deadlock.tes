@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 
 wait(receiver, unit) ← task.receive(receiver)
 
@@ -9,4 +9,4 @@ run(unit) ←
   _ ← task.spawn(wait(b.receiver), [])
   task.join(first)
 
-main() : () → Option (Option String) ← task.scope(run)
+main() → Option (Option String) ← task.scope(run)

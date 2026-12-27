@@ -19,7 +19,7 @@ fn cli(cwd: &Path, args: &[&str]) -> Result<String, String> {
 
 #[test]
 fn effects_suites_preserve_order_and_empty_bounds_across_formatting() {
-    let text = "pub total(xs)\n  : Vec Int n → Int\n  effects\n  spec\n    requires length xs ≥ 1\n  ← sum xs\n";
+    let text = "pub total(xs: Vec Int n)\n  → Int\n  effects\n  spec\n    requires length xs ≥ 1\n  ← sum(xs)\n";
     let formatted = tessera::format::format(text).unwrap();
     for source in [text, &formatted] {
         assert!(tessera::syntax_tree::parse(source).problems.is_empty());
@@ -191,7 +191,7 @@ fn check_reports_identifier_warnings_and_rejects_invalid_source() {
             .unwrap()
     };
     for prefix in ["", "pub "] {
-        let src = format!("{prefix}A(xs) ← xs\r\n{prefix}Α(xs) ← A xs\r\n");
+        let src = format!("{prefix}A(xs) ← xs\r\n{prefix}Α(xs) ← A(xs)\r\n");
         fs::write(&path, src).unwrap();
         let out = check();
         let err = String::from_utf8(out.stderr).unwrap();
@@ -313,7 +313,7 @@ fn import_errors_have_both_origins() {
     fs::write(root.join("a.tes"), "pub f ← sum\nhidden ← sort\n").unwrap();
     fs::write(root.join("b.tes"), "pub f ← length\n").unwrap();
     let file = root.join("program.tes");
-    fs::write(&file, "use a (f)\nmain(x) ←\n  f ← f x\n  f").unwrap();
+    fs::write(&file, "use a (f)\nmain(x) ←\n  f ← f(x)\n  f").unwrap();
     let p = Project::load(&file).unwrap();
     assert_eq!(p.files[&p.workspace.entry].references["main"].len(), 1);
     assert!(
@@ -340,7 +340,7 @@ fn import_errors_have_both_origins() {
             assert!(err.contains("a.tes") && err.contains("b.tes"));
         }
     }
-    fs::write(&file, "use a (f)\nmain(x) ← f x").unwrap();
+    fs::write(&file, "use a (f)\nmain(x) ← f(x)").unwrap();
     fs::write(root.join("a.tes"), "pub use b (f)").unwrap();
     fs::write(root.join("b.tes"), "pub use a (f)").unwrap();
     let error = Project::load(&file).unwrap_err();
@@ -367,7 +367,7 @@ fn edition_prelude_and_embedded_std_resolve_offline() {
     fs::write(&bridge, "pub use std.array (sum as reduce)").unwrap();
     fs::write(
         &file,
-        "use std.array as arr\nuse bridge (reduce)\nsum(xs) ← length xs\nmain(xs) ← ⟨local: sum xs ∥ qualified: arr.sum xs ∥ reexport: reduce xs⟩",
+        "use std.array as arr\nuse bridge (reduce)\nsum(xs) ← length(xs)\nmain(xs) ← ⟨local: sum(xs) ∥ qualified: arr.sum(xs) ∥ reexport: reduce(xs)⟩",
     )
     .unwrap();
     fs::write(root.join("input"), "1 2 3").unwrap();
@@ -439,7 +439,7 @@ fn edition_prelude_and_embedded_std_resolve_offline() {
 
     fs::write(
         root.join("local.tes"),
-        "main(xs) ←\n  length ← length xs\n  length",
+        "main(xs) ←\n  length ← length(xs)\n  length",
     )
     .unwrap();
     let local = Project::load(root.join("local.tes")).unwrap();
@@ -537,7 +537,7 @@ fn standard_statistics_check_empty_and_integer_inputs() {
     for (function, result) in [("mean", "-3.5"), ("variance", "0"), ("stddev", "0")] {
         fs::write(
             root.join("one.tes"),
-            format!("use std.stats ({function})\nmain(xs) : Vec F64 n → F64 ← {function} xs"),
+            format!("use std.stats ({function})\nmain(xs: Vec F64 n) → F64 ← {function} xs"),
         )
         .unwrap();
         let err = cli(root, &["run", "one.tes", "empty"]).unwrap_err();
@@ -553,7 +553,7 @@ fn standard_statistics_check_empty_and_integer_inputs() {
 
     fs::write(
         root.join("int.tes"),
-        "use std.stats (mean, variance)\nmain(xs) ← ⟨mean: mean xs ∥ variance: variance xs⟩",
+        "use std.stats (mean, variance)\nmain(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩",
     )
     .unwrap();
     fs::write(root.join("integers"), "1 2").unwrap();
@@ -572,7 +572,7 @@ fn standard_statistics_check_empty_and_integer_inputs() {
 
     fs::write(
         root.join("reductions.tes"),
-        "use std.array as a\nmain(xs) : Vec F32 n → ⟨sum: F32 ∥ count: F32⟩ ← ⟨sum: a.sum xs ∥ count: a.length xs⟩",
+        "use std.array as a\nmain(xs: Vec F32 n) → ⟨sum: F32 ∥ count: F32⟩ ← ⟨sum: a.sum(xs) ∥ count: a.length(xs)⟩",
     )
     .unwrap();
     assert_eq!(
@@ -583,7 +583,7 @@ fn standard_statistics_check_empty_and_integer_inputs() {
     );
     fs::write(
         root.join("roots.tes"),
-        "use std.math (sqrt as root)\nmain(xs) : Vec F32 n → Vec F32 n ← root xs",
+        "use std.math (sqrt as root)\nmain(xs: Vec F32 n) → Vec F32 n ← root(xs)",
     )
     .unwrap();
     fs::write(root.join("squares"), "4 9").unwrap();
@@ -629,12 +629,12 @@ fn standard_array_wrappers_match_local_operations() {
     let root = dir.path();
     let double = include_str!("../examples/std-attention.tes");
     let single = "use std.linalg (projectF32)
-use std.nn as nn
-main(x,w) : Matrix F32 2 3 × Matrix F32 3 2 → ⟨value: Matrix F32 2 2 ∥ loss: F32⟩ ←
+use std.nn
+main(x: Matrix F32 2 3,w: Matrix F32 3 2) → ⟨value: Matrix F32 2 2 ∥ loss: F32⟩ ←
   q ← x → projectF32(w)
   k ← nn.layerNormRowsF32(q)
   value ← nn.causalAttentionF32((q @ (k → transpose)) × 0.75,q)
-  loss ← sum (value²)
+  loss ← sum(value²)
   ⟨value: value ∥ loss: loss⟩";
     fs::write(root.join("input"), "1 2 -1 3 0 4  0.5 1 2 -2 1 0.5").unwrap();
     for (source, projection, norm, attention, reference) in [
@@ -712,7 +712,7 @@ fn standard_array_wrappers_preserve_precision_and_checked_failures() {
     for (precision, name, value) in [("F64", "project", 1), ("F32", "projectF32", 0)] {
         let source = format!(
             "use std.linalg ({name})\n\
-             main(w,x) : Matrix {precision} 3 1 × Matrix {precision} 1 3 → Matrix {precision} 1 1 ← {name}(w,x)"
+             main(w: Matrix {precision} 3 1,x: Matrix {precision} 1 3) → Matrix {precision} 1 1 ← {name}(w,x)"
         );
         fs::write(root.join("project.tes"), &source).unwrap();
         let actual = cli(root, &["run", "project.tes", "input"]).unwrap();
@@ -734,25 +734,25 @@ fn standard_array_wrappers_preserve_precision_and_checked_failures() {
 
     for (source, dims, input, diagnostic) in [
         (
-            "use std.linalg (projectF32)\nmain(w,x) : Matrix F32 1 1 × Matrix F32 1 1 → Matrix F32 1 1 ← projectF32(w,x)",
+            "use std.linalg (projectF32)\nmain(w: Matrix F32 1 1,x: Matrix F32 1 1) → Matrix F32 1 1 ← projectF32(w,x)",
             "",
             "2e20 2e20",
             "non-finite matrix product",
         ),
         (
-            "use std.nn (layerNormRowsF32)\nmain(x) : Matrix F32 1 d → Matrix F32 1 d ← layerNormRowsF32(x)",
+            "use std.nn (layerNormRowsF32)\nmain(x: Matrix F32 1 d) → Matrix F32 1 d ← layerNormRowsF32(x)",
             "d=0",
             "",
             "normalization needs a nonempty axis",
         ),
         (
-            "use std.nn (layerNormRowsF32)\nmain(x) : Matrix F32 1 2 → Matrix F32 1 2 ← layerNormRowsF32(x)",
+            "use std.nn (layerNormRowsF32)\nmain(x: Matrix F32 1 2) → Matrix F32 1 2 ← layerNormRowsF32(x)",
             "",
             "-2e20 2e20",
             "non-finite layerNorm statistics",
         ),
         (
-            "use std.nn (scaledAttention)\nmain(q,k,v) : Matrix F64 1 1 × Matrix F64 n 1 × Matrix F64 n 1 → Matrix F64 1 1 ← scaledAttention(q,k,v)",
+            "use std.nn (scaledAttention)\nmain(q: Matrix F64 1 1,k: Matrix F64 n 1,v: Matrix F64 n 1) → Matrix F64 1 1 ← scaledAttention(q,k,v)",
             "n=0",
             "1",
             "attention needs nonempty depth and keys",
@@ -795,8 +795,8 @@ fn std_roots_and_conflicting_import_bindings_are_rejected() {
         let err = Project::load(&file).unwrap_err();
         assert!(err.contains(expected), "{err}");
     }
-    fs::write(&file, "use std.array as arr\nmain(xs) ← arr.length xs").unwrap();
-    fs::write(pkg.join("src/std.tes"), "pub array(xs) ← reverse xs").unwrap();
+    fs::write(&file, "use std.array as arr\nmain(xs) ← arr.length(xs)").unwrap();
+    fs::write(pkg.join("src/std.tes"), "pub array(xs) ← reverse(xs)").unwrap();
     assert!(Project::load(&file).is_ok());
     assert!(
         Project::load_package(&pkg)
@@ -840,7 +840,7 @@ fn qualified_names_and_diamond_reexports_preserve_scope() {
     )
     .unwrap();
     let file = app.join("src/main.tes");
-    fs::write(&file,"use dep (*)\nuse dep.api as s\nmain(x) ←\n  total ← s.total x\n  ⟨count: count x ∥ size: size x ∥ total: total⟩").unwrap();
+    fs::write(&file,"use dep (*)\nuse dep.api as s\nmain(x) ←\n  total ← s.total(x)\n  ⟨count: count(x) ∥ size: size(x) ∥ total: total⟩").unwrap();
     fs::write(root.join("input"), "1 2 3").unwrap();
     let project = Project::load(&file).unwrap();
     let scope = &project.files[&project.workspace.entry];
@@ -853,7 +853,7 @@ fn qualified_names_and_diamond_reexports_preserve_scope() {
         cli(root, &["run", "client", "input"]).unwrap().trim(),
         "⟨count: 3, size: 3, total: 6⟩"
     );
-    fs::write(&file, "use dep.base (total)\nmain(x) ← total x").unwrap();
+    fs::write(&file, "use dep.base (total)\nmain(x) ← total(x)").unwrap();
     assert!(
         Project::load(&file)
             .unwrap_err()
@@ -872,9 +872,9 @@ fn cycles_include_unused_definitions_and_callback_sites() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("cycle.tes");
     for body in [
-        "a(x) ← a x",
-        "a(x) ← b x\nb(x) ← c x\nc(x) ← a x",
-        "a(x) ← x → apply(a)\napply(g,x) ← g x",
+        "a(x) ← a(x)",
+        "a(x) ← b(x)\nb(x) ← c(x)\nc(x) ← a(x)",
+        "a(x) ← x → apply(a, _)\napply(g,x) ← g(x)",
     ] {
         fs::write(&file, format!("main ← sum\n{body}")).unwrap();
         let e = Project::load(&file).unwrap_err();
@@ -891,7 +891,7 @@ fn cycles_include_unused_definitions_and_callback_sites() {
     }
     fs::write(
         &file,
-        "main(x) ← a x + b x\na(x) ← c x\nb(x) ← c x\nc ← sum",
+        "main(x) ← a(x) + b(x)\na(x) ← c(x)\nb(x) ← c(x)\nc ← sum",
     )
     .unwrap();
     Project::load(&file).unwrap();
@@ -1000,7 +1000,7 @@ fn scoped_operands_are_resolved_before_backend_selection() {
     use tessera::modules::ContractBinding::*;
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("pairs.tes");
-    let src = "pub pair(α, β) : Vec Int m × Vec Int n → ⟨left: Vec Int m ∥ right: Vec Int n⟩\n  spec\n    requires m ≥ n\n    ensures same(result.right, β, α)\n  ← ?\nmain(x) ← pair(x, x)";
+    let src = "pub pair(α: Vec Int m, β: Vec Int n) → ⟨left: Vec Int m ∥ right: Vec Int n⟩\n  spec\n    requires m ≥ n\n    ensures same(result.right, β, α)\n  ← ?\nmain(x) ← pair(x, x)";
     fs::write(&file, src).unwrap();
     let project = Project::load(&file).unwrap();
     let refs = &project.files[&project.workspace.entry].contracts["pair"];
@@ -1034,7 +1034,7 @@ fn scoped_operands_are_resolved_before_backend_selection() {
         ("m ≥ n", "m - missing ≥ n", "out-of-scope"),
         ("result.right", "result.missing", "unknown result field"),
         ("Int n⟩", "Int k⟩", "unbound output dimension"),
-        ("Int m ×", "Int β ×", "collides"),
+        ("Int m,", "Int β,", "collides"),
     ] {
         fs::write(&file, src.replace(from, to)).unwrap();
         let e = Project::load(&file).err().unwrap();
@@ -1153,7 +1153,7 @@ fn check_package_includes_unimported_modules_and_excludes_nested_packages() {
     let src = app.join("src");
     let nested = package(&src, "nested", "");
     fs::write(nested.join("src/lib.tes"), "invalid").unwrap();
-    fs::write(src.join("unused.tes"), "bad(x) ← missing x").unwrap();
+    fs::write(src.join("unused.tes"), "bad(x) ← missing(x)").unwrap();
     cli(root, &["check", "app/src/lib.tes", "--no-lean"]).unwrap();
     assert!(
         cli(root, &["check", "app", "--no-lean"])
@@ -1193,7 +1193,7 @@ fn batch_reloads_transitive_sources_samples_and_comparisons() {
     fs::write(&reference, "f(x) ← x → reverse").unwrap();
     fs::write(&sample, "2 1").unwrap();
     fs::write(root.join("api.tes"), "pub use leaf (apply)").unwrap();
-    fs::write(root.join("app.tes"), "use api (apply)\nmain(x) ← apply x").unwrap();
+    fs::write(root.join("app.tes"), "use api (apply)\nmain(x) ← apply(x)").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .current_dir(root)
         .args([
@@ -1281,12 +1281,12 @@ fn batch_reloads_transitive_sources_samples_and_comparisons() {
 fn typed_imports_share_by_origin_and_validate_each_argument() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("ops.tes"),"pub rev(x) : Vec Int width → Vec Int width ← x → reverse\npub pair(x) : Vec Int 2 → Int ← sum x\npub byteSum(x) : Vec Int[0..255] width → Int ← sum x\npub keep(x) : Vec Int n → Vec Int n ← x").unwrap();
+    fs::write(root.join("ops.tes"),"pub rev(x: Vec Int width) → Vec Int width ← x → reverse\npub pair(x: Vec Int 2) → Int ← sum(x)\npub byteSum(x: Vec Int[0..255] width) → Int ← sum(x)\npub keep(x: Vec Int n) → Vec Int n ← x").unwrap();
     fs::write(root.join("api.tes"), "pub use ops (rev as flip)").unwrap();
     fs::write(root.join("input"), "4 9 1 5").unwrap();
     let main = root.join("main.tes");
-    fs::write(&main,"use ops (rev, pair as pairSum)\nuse api (flip)\nmain(xs) : Vec Int width → ⟨a: Vec Int width ∥ b: Vec Int width ∥ c: Int⟩ ← ⟨a: rev xs ∥ b: flip xs ∥ c: xs → take 2 → rev → pairSum⟩").unwrap();
-    fs::write(root.join("inline.tes"),"rev(x) ← x → reverse\npair(x) ← sum x\nreport(xs) ← ⟨a: rev xs ∥ b: rev xs ∥ c: xs → take 2 → rev → pair⟩").unwrap();
+    fs::write(&main,"use ops (rev, pair as pairSum)\nuse api (flip)\nmain(xs: Vec Int width) → ⟨a: Vec Int width ∥ b: Vec Int width ∥ c: Int⟩ ← ⟨a: rev(xs) ∥ b: flip(xs) ∥ c: xs → take 2 → rev → pairSum⟩").unwrap();
+    fs::write(root.join("inline.tes"),"rev(x) ← x → reverse\npair(x) ← sum(x)\nreport(xs) ← ⟨a: rev(xs) ∥ b: rev(xs) ∥ c: xs → take 2 → rev → pair⟩").unwrap();
     for cmd in ["run", "plan", "inspect"] {
         let call = |path| {
             if cmd == "plan" {
@@ -1315,7 +1315,7 @@ fn typed_imports_share_by_origin_and_validate_each_argument() {
     }
     fs::write(
         &main,
-        "use ops (byteSum)\nmain(xs) : Vec Int[0..255] count → Int ← byteSum xs",
+        "use ops (byteSum)\nmain(xs: Vec Int[0..255] count) → Int ← byteSum(xs)",
     )
     .unwrap();
     assert!(
@@ -1337,17 +1337,17 @@ fn native_import_keeps_checked_failure_and_sharing() {
     let root = dir.path();
     fs::write(
         root.join("ops.tes"),
-        "pub total(x) : Vec Int width → F64 ← sum x ÷ length x",
+        "pub total(x: Vec Int width) → F64 ← sum(x) ÷ length(x)",
     )
     .unwrap();
     fs::write(
         root.join("split.tes"),
-        "use ops (total)\nmain(xs) ← ⟨a: total xs ∥ b: total xs⟩",
+        "use ops (total)\nmain(xs) ← ⟨a: total(xs) ∥ b: total(xs)⟩",
     )
     .unwrap();
     fs::write(
         root.join("inline.tes"),
-        "report(xs) ←\n  t ← sum xs ÷ length xs\n  ⟨a: t ∥ b: t⟩",
+        "report(xs) ←\n  t ← sum(xs) ÷ length(xs)\n  ⟨a: t ∥ b: t⟩",
     )
     .unwrap();
     assert_eq!(
@@ -1416,7 +1416,7 @@ fn vector_signatures_bind_local_dimensions_and_check_results() {
     fs::write(&file, format!("{typed}?")).unwrap();
     cli(root, &["synth", "helpers.tes", "--write", "--no-lean"]).unwrap();
     fs::write(root.join("input"), "7 8 2 4").unwrap();
-    fs::write(root.join("app.tes"),"use helpers (smallest)\nmain(values) : Vec Int count → Vec Int 3\n  spec\n    requires count ≥ 3\n  ← smallest values").unwrap();
+    fs::write(root.join("app.tes"),"use helpers (smallest)\nmain(values: Vec Int count) → Vec Int 3\n  spec\n    requires count ≥ 3\n  ← smallest(values)").unwrap();
     assert!(
         cli(root, &["run", "app.tes", "input"])
             .unwrap()
@@ -1451,7 +1451,7 @@ fn imported_vector_contracts_and_conditional_holes() {
     fs::write(root.join("short"), "1 2").unwrap();
     let helpers = root.join("helpers.tes");
     fs::write(&helpers, format!("{SMALLEST}items → sort → take 3")).unwrap();
-    let app = "use helpers (smallest as first)\nmain(xs)\n  spec\n    requires length xs ≥ 3\n  ← first xs";
+    let app = "use helpers (smallest as first)\nmain(xs)\n  spec\n    requires length xs ≥ 3\n  ← first(xs)";
     fs::write(root.join("app.tes"), app).unwrap();
     cli(root, &["check", "app.tes", "--no-lean"]).unwrap();
     assert!(
@@ -1481,7 +1481,7 @@ fn no_silent_execution_of_contracts_or_holes() {
     let root = dir.path();
     fs::write(root.join("values"), "1 2").unwrap();
     let helpers = root.join("helpers.tes");
-    fs::write(&helpers,"pub ok ← sum\npub hole(xs) ← ?\npub guarded(xs)\n  spec\n    requires length xs > 0\n  ← sum xs\npub fail(xs) ← xs → take 3").unwrap();
+    fs::write(&helpers,"pub ok ← sum\npub hole(xs) ← ?\npub guarded(xs)\n  spec\n    requires length xs > 0\n  ← sum(xs)\npub fail(xs) ← xs → take 3").unwrap();
     for (call, expected) in [
         ("ok", "⟨result: 3⟩"),
         ("hole", "no implementation"),
@@ -1637,12 +1637,12 @@ fn public_interface_tracks_aliases_and_keeps_private_holes_conditional() {
     let root = dir.path();
     let origin = root.join("origin.tes");
     let source = "## Arithmetic mean.\n\
-        pub average(xs) ← sum xs ÷ length xs\n\
+        pub average(xs) ← sum(xs) ÷ length(xs)\n\
         ## An unfinished part of the public API.\n\
-        pub pending(xs) : Vec Int n → Int\n  spec\n    requires n > 0\n  ← ?\n\
+        pub pending(xs: Vec Int n) → Int\n  spec\n    requires n > 0\n  ← ?\n\
         secret(xs) ← ?\n\
-        pub blocked(xs) ← secret xs\n\
-        pub forwarded(xs) ← pending xs\n";
+        pub blocked(xs) ← secret(xs)\n\
+        pub forwarded(xs) ← pending(xs)\n";
     fs::write(&origin, source).unwrap();
     fs::write(
         root.join("bridge.tes"),
@@ -1663,7 +1663,7 @@ fn public_interface_tracks_aliases_and_keeps_private_holes_conditional() {
     let link = item.source.unwrap();
     assert!(link.matches(source));
     // The old declaration still has the same name and position.
-    let changed = source.replace("sum xs", "product xs");
+    let changed = source.replace("sum(xs)", "product(xs)");
     fs::write(&origin, &changed).unwrap();
     assert!(!link.matches(&fs::read_to_string(&origin).unwrap()));
     fs::write(&origin, source).unwrap();
@@ -1720,7 +1720,7 @@ fn public_interfaces_reject_private_structural_type_paths() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     for source in [
-        "type Hidden ← ⟨field: Int⟩\npub id(x) : Hidden → Hidden ← x",
+        "type Hidden ← ⟨field: Int⟩\npub id(x: Hidden) → Hidden ← x",
         "type Hidden ← ⟨field: Int⟩\npub type Exposed ← Hidden",
     ] {
         fs::write(root.join("api.tes"), source).unwrap();
@@ -1737,7 +1737,7 @@ fn public_interfaces_reject_private_structural_type_paths() {
     }
     fs::write(
         root.join("api.tes"),
-        "type Hidden ← ⟨field: Int⟩\nid(x) : Hidden → Hidden ← x\npub total(xs) ← sum xs",
+        "type Hidden ← ⟨field: Int⟩\nid(x: Hidden) → Hidden ← x\npub total(xs) ← sum(xs)",
     )
     .unwrap();
     let exports = cli(root, &["exports", "api.tes", "--expanded"]).unwrap();
@@ -1847,7 +1847,7 @@ fn nominal_variants_check_constructor_arguments_and_helper_boundaries() {
     let write = |result, body| {
         fs::write(
             root.join("main.tes"),
-            format!("type UserId ← UserId(Int)\nkeep(x) : UserId → UserId ← x\nmain(x) : Int → {result} ← {body}\n"),
+            format!("type UserId ← UserId(Int)\nkeep(x: UserId) → UserId ← x\nmain(x: Int) → {result} ← {body}\n"),
         ).unwrap();
     };
     write("UserId", "x → UserId → keep");
@@ -1888,7 +1888,7 @@ fn guarded_json_variants_execute_and_unguarded_cycles_are_rejected() {
     write(
         "type Children ← Seq Json\n\
            type Json ← Null | Number(Int) | ArrayNode(Children)\n\
-           main() : () → Json ← ArrayNode([Null(), Number(7), ArrayNode([])])",
+           main() → Json ← ArrayNode([Null(), Number(7), ArrayNode([])])",
     );
     assert_eq!(
         cli(root, &["run", "tree.tes", "empty"]).unwrap().trim(),
@@ -1923,8 +1923,8 @@ fn opaque_exports_hide_constructors_and_reject_private_type_leaks() {
     let write_api = |source: &str| fs::write(root.join("ids.tes"), source).unwrap();
     let api = "type PrivateInt ← Int\n\
                pub opaque type UserId ← UserId(PrivateInt) | Reserved(PrivateInt)\n\
-               pub make(x) : Int → UserId ← UserId(x)\n\
-               pub same(x, y) : UserId × UserId → Bool ← x = y";
+               pub make(x: Int) → UserId ← UserId(x)\n\
+               pub same(x: UserId, y: UserId) → Bool ← x = y";
     let formatted = tessera::format::format(api).unwrap();
     assert_eq!(tessera::format::format(&formatted).unwrap(), formatted);
     write_api(api);
@@ -1944,7 +1944,7 @@ fn opaque_exports_hide_constructors_and_reject_private_type_leaks() {
     let main = |result: &str, body: &str| {
         fs::write(
             root.join("main.tes"),
-            format!("use ids as api\nmain(x) : Int → {result} ← {body}"),
+            format!("use ids as api\nmain(x: Int) → {result} ← {body}"),
         )
         .unwrap();
     };
@@ -1970,7 +1970,7 @@ fn opaque_exports_hide_constructors_and_reject_private_type_leaks() {
     }
     for (declaration, message) in [
         (
-            "pub leak(x) : Int → ⟨id: PrivateInt⟩ ← ⟨id: x⟩",
+            "pub leak(x: Int) → ⟨id: PrivateInt⟩ ← ⟨id: x⟩",
             "exposes private type",
         ),
         (
@@ -2001,7 +2001,7 @@ fn variant_identity_is_package_instance_and_definition_not_import_spelling() {
         .unwrap();
         fs::write(
             path.join("src/lib.tes"),
-            "pub type UserId ← UserId(Int)\npub type Other ← Other(Int)\npub keep(x) : UserId → UserId ← x",
+            "pub type UserId ← UserId(Int)\npub type Other ← Other(Int)\npub keep(x: UserId) → UserId ← x",
         ).unwrap();
     }
     let app = package(
@@ -2015,7 +2015,7 @@ fn variant_identity_is_package_instance_and_definition_not_import_spelling() {
         fs::write(
             app.join("src/main.tes"),
             format!(
-                "use old as a\nuse new as b\nuse bridge (Alias)\nmain(x) : Int → a.UserId ← {body}"
+                "use old as a\nuse new as b\nuse bridge (Alias)\nmain(x: Int) → a.UserId ← {body}"
             ),
         )
         .unwrap();
@@ -2159,10 +2159,10 @@ fn helpers_without_parameter_types_are_checked_where_they_are_called() {
     .unwrap();
     let file = dir.path().join("main.tes");
     for source in [
-        "use util (twice, add)\n\nmain(x) : Int → Int ← twice(n ↦ add(n, 2), x)\n",
-        "use util as util\n\nmain(x, k) : Int × Int → Int ← util.twice(n ↦ util.add(n, k), x)\n",
-        "twice(f, x) ← f(f(x))\n\nadd(a, b) ← twice(n ↦ n + b, a)\n\nmain(x) : Int → Int ← twice(y ↦ add(y, 1), x)\n",
-        "twice(f, x) ← f(f(x))\n\nadd(r) ← r.a + 1\n\nmain(x) : Int → Int ← twice(n ↦ add(⟨a: n⟩), x)\n",
+        "use util (twice, add)\n\nmain(x: Int) → Int ← twice(n ↦ add(n, 2), x)\n",
+        "use util\n\nmain(x: Int, k: Int) → Int ← util.twice(n ↦ util.add(n, k), x)\n",
+        "twice(f, x) ← f(f(x))\n\nadd(a, b) ← twice(n ↦ n + b, a)\n\nmain(x: Int) → Int ← twice(y ↦ add(y, 1), x)\n",
+        "twice(f, x) ← f(f(x))\n\nadd(r) ← r.a + 1\n\nmain(x: Int) → Int ← twice(n ↦ add(⟨a: n⟩), x)\n",
     ] {
         std::fs::write(&file, source).unwrap();
         let (ok, text) = check_file(&file);
@@ -2183,8 +2183,8 @@ fn helpers_no_checked_code_applies_are_reported_as_unchecked() {
     let file = dir.path().join("main.tes");
     // `bad` is ill-typed, and naming it does not check it.
     for source in [
-        "bad(a, b) ← a + b + \"x\"\n\nmain(x) : Int → Int ← x + 1\n",
-        "bad(a, b) ← a + b + \"x\"\n\nignore(f, x) ← x\n\nmain(x) : Int → Int ← ignore(bad, x)\n",
+        "bad(a, b) ← a + b + \"x\"\n\nmain(x: Int) → Int ← x + 1\n",
+        "bad(a, b) ← a + b + \"x\"\n\nignore(f, x) ← x\n\nmain(x: Int) → Int ← ignore(bad, x)\n",
     ] {
         std::fs::write(&file, source).unwrap();
         let (ok, text) = check_file(&file);
@@ -2207,7 +2207,7 @@ fn errors_inside_a_helper_name_the_call() {
         ("(a, b) ↦ a + b", "line 1: expected data, got a function"),
     ] {
         let source =
-            format!("next(f, x) ← f(x) + 1\n\nmain(x) : Int → Int ← next({argument}, x)\n");
+            format!("next(f, x) ← f(x) + 1\n\nmain(x: Int) → Int ← next({argument}, x)\n");
         std::fs::write(&file, &source).unwrap();
         let (ok, text) = check_file(&file);
         assert!(!ok, "{text}");
@@ -2223,7 +2223,7 @@ fn failing_callback_reports_its_own_source_line() {
     let file = dir.path().join("main.tes");
     std::fs::write(
         &file,
-        "twice(f, x) ← f(f(x))\n\nmain(x) : Int → Int ←\n  twice(n ↦\n    quotient(6, n), x)\n",
+        "twice(f, x) ← f(f(x))\n\nmain(x: Int) → Int ←\n  twice(n ↦\n    quotient(6, n), x)\n",
     )
     .unwrap();
     let (ok, text) = check_file(&file);
@@ -2243,7 +2243,7 @@ fn unsupported_spec_signatures_say_what_is_supported() {
     let file = dir.path().join("main.tes");
     std::fs::write(
         &file,
-        "same(n) : Int → Int\n  spec\n    ensures result = n\n  ← ?\n",
+        "same(n: Int) → Int\n  spec\n    ensures result = n\n  ← ?\n",
     )
     .unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))

@@ -1,7 +1,7 @@
-use std.fs as fs
+use std.fs
 use std.io (print, printOrFail)
 
-main(path, count) : String × Int → Result Int IOError ←
+main(path: String, count: Int) → Result Int IOError ←
   _ ← printOrFail("before")
   size ← fs.withFile(path, ReadOnly, outer ↦ header(outer, count))?
   _ ← printOrFail("after")

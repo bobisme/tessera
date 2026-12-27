@@ -154,9 +154,9 @@ fn quantile_can_state_its_bounds() {
     let source = |body: &str| {
         format!(
             "use std.stats (quantile)
-least(xs) : Seq F64 → F64 ← sort(xs)[0]
-greatest(xs) : Seq F64 → F64 ← sort(xs)[length(xs) - 1]
-pub at(xs, p) : Seq F64 × F64 → F64
+least(xs: Seq F64) → F64 ← sort(xs)[0]
+greatest(xs: Seq F64) → F64 ← sort(xs)[length(xs) - 1]
+pub at(xs: Seq F64, p: F64) → F64
   spec
     requires length(xs) > 0 and p ≥ 0.0 and p ≤ 1.0
     ensures result ≥ least(xs) and result ≤ greatest(xs)
@@ -176,7 +176,7 @@ pub at(xs, p) : Seq F64 × F64 → F64
 #[test]
 fn programs_that_cannot_be_tested_say_why() {
     let effect = "use std.io (printOrFail as print)
-pub main(n) : Int → Int
+pub main(n: Int) → Int
   spec
     ensures result = n + 5
   ←

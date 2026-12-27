@@ -3,4 +3,4 @@ peaks(xs) ←
   ⟨ high: y → sort → reverse → take 2
     energy: ∑i y[i]²
     pairs: ∑i,j y[i] × y[j]
-    total: sum y ⟩
+    total: sum(y) ⟩

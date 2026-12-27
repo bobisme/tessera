@@ -106,7 +106,7 @@ fn public_cases_jointly_shrink_and_replay_only_the_same_failure() {
         "[package]\nname = 'sums'\nversion = '1.0.0'\n",
     )
     .unwrap();
-    let helper = "pub boundedSum(xs) ← sum xs\n";
+    let helper = "pub boundedSum(xs) ← sum(xs)\n";
     fs::write(root.join("src/lib.tes"), helper).unwrap();
     fs::write(
         root.join("tests/property.tes"),
@@ -180,7 +180,7 @@ fn replay_checks_dependency_bindings_even_when_all_files_are_unchanged() {
             format!("[package]\nname='{name}'\nversion='1.0.0'\n"),
         )
         .unwrap();
-        fs::write(package.join("src/lib.tes"), "pub size(xs) ← length xs\n").unwrap();
+        fs::write(package.join("src/lib.tes"), "pub size(xs) ← length(xs)\n").unwrap();
     }
     let app = root.join("app");
     fs::write(app.join("src/lib.tes"), "use a as first\nuse b as second\nproperty \"both\"\n  for xs : Vec Int n, k : Int\n    assert first.size(xs) ≠ second.size(xs)\n").unwrap();

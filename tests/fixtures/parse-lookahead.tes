@@ -3,9 +3,9 @@ use std.parse
 type Token ← ⟨value: U8 ∥ span: parse.Span⟩
 type Parsed ← Result (⟨value: Token ∥ span: parse.Span⟩) parse.Error
 
-digit(byte) : U8 → Bool ← toInt(byte) ≥ 48 ∧ toInt(byte) ≤ 57
+digit(byte: U8) → Bool ← toInt(byte) ≥ 48 ∧ toInt(byte) ≤ 57
 
-main(left, right) : Bytes × Bytes → ⟨before: Option Parsed ∥ after: Parsed⟩ ←
+main(left: Bytes, right: Bytes) → ⟨before: Option Parsed ∥ after: Parsed⟩ ←
   look ← parse.spanned(parse.peek(digit, "digit"))
   take ← parse.satisfy(digit, "digit")
   grammar ← parse.mapValue(parts ↦ parts.0, parse.sequence(look, take))

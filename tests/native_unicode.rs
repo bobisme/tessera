@@ -113,7 +113,7 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
     )
     .unwrap();
     let ordinary_source = root.join("ordinary.tes");
-    fs::write(&ordinary_source, "main(x) : Int → Int ← x + 1\n").unwrap();
+    fs::write(&ordinary_source, "main(x: Int) → Int ← x + 1\n").unwrap();
     for backend in distribution::llvm_helper::backends() {
         let exe = root.join(format!("ordinary-{backend}"));
         ok(&run(
@@ -165,7 +165,7 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
         };
         fs::write(
             &source,
-            format!("use std.text (lower)\nmain(text) : String → {result_type} ← {body}\n"),
+            format!("use std.text (lower)\nmain(text: String) → {result_type} ← {body}\n"),
         )
         .unwrap();
         let stock = root.join(format!("{name}-stock"));
@@ -321,7 +321,7 @@ fn only_programs_that_count_words_link_the_counter() {
     let required = distribution::build_shared(&runtime, &core, "cc").unwrap();
     fs::write(&requirement, required).unwrap();
     let print = root.join("print.tes");
-    let source = "use std.io (printOrFail)\nmain(s) : String → Unit ← printOrFail(s)\n";
+    let source = "use std.io (printOrFail)\nmain(s: String) → Unit ← printOrFail(s)\n";
     fs::write(&print, source).unwrap();
     let count = project.join("examples/std-word-count-stream.tes");
     for backend in distribution::llvm_helper::backends() {

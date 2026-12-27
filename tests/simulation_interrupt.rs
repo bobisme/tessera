@@ -3,19 +3,19 @@
 use serde_json::Value;
 use std::process::{Command, Output};
 
-const SHIP: &str = r#"use std.task as task
+const SHIP: &str = r#"use std.task
 use std.time as clock
-use std.text as text
+use std.text
 use std.io (printOrFail as print)
 
-ship(unit) : Unit → Int ←
+ship(unit: Unit) → Int ←
   _ ← print("reserve")
   _ ← clock.sleep(clock.nanoseconds(50))
   _ ← print("confirm")
   1
 
-has(output, word) : String × String → Bool ← text.find(output, word) ≠ None()
-wholeEffect(output) : String → Bool ← has(output, "reserve") = has(output, "confirm")
+has(output: String, word: String) → Bool ← text.find(output, word) ≠ None()
+wholeEffect(output: String) → Bool ← has(output, "reserve") = has(output, "confirm")
 "#;
 
 const DEADLINE: &str = r#"
@@ -24,7 +24,7 @@ run(unit) ←
   child ← task.spawn(ship, ["io.stdout", "time.timer"])
   task.joinUntil(child, clock.after(start, clock.nanoseconds(100))).value
 
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 "#;
 
 const JOIN: &str = r#"
@@ -32,17 +32,17 @@ run(unit) ←
   child ← task.spawn(ship, ["io.stdout", "time.timer"])
   task.join(child)
 
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 "#;
 
 /// `both` cancels the sibling of a task that fails.
 const SIBLINGS: &str = r#"
-audit(unit) : Unit → Int ←
+audit(unit: Unit) → Int ←
   _ ← clock.sleep(clock.nanoseconds(20))
   _ ← print("audited")
   1
 
-main() : () → Int ←
+main() → Int ←
   both ← task.both(ship, audit, ["io.stdout", "time.timer"])
   both.0 + both.1
 "#;
@@ -64,9 +64,9 @@ run(unit) ←
   start ← clock.monotonicNow()
   task.joinUntil(child, clock.after(start, clock.nanoseconds(100))).value
 
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 
-bothHandled(output) : String → Bool ← has(output, "handled a") and has(output, "handled b")
+bothHandled(output: String) → Bool ← has(output, "handled a") and has(output, "handled b")
 "#;
 
 struct Program {
@@ -198,7 +198,7 @@ fn a_failed_effect_cancels_its_sibling() {
 #[test]
 fn a_group_deadline_inside_a_child_is_passed() {
     let main = r#"
-quick(unit) : Unit → Int ← 1
+quick(unit: Unit) → Int ← 1
 
 group(unit) ←
   start ← clock.monotonicNow()
@@ -209,7 +209,7 @@ run(unit) ←
   child ← task.spawn(group, ["io.stdout", "time.timer", "time.monotonic"])
   task.join(child)
 
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 "#;
     let program = Program::new(main, WHOLE);
     let (code, report) = sweep(&program, &[]);
@@ -224,7 +224,7 @@ main() : () → Option Int ← task.scope(run)
 #[test]
 fn a_delay_past_an_outer_join_wakes_other_sleepers() {
     let main = r#"
-grand(unit) : Unit → Int ←
+grand(unit: Unit) → Int ←
   _ ← clock.sleep(clock.nanoseconds(200))
   1
 
@@ -232,11 +232,11 @@ inner(unit) ←
   child ← task.spawn(grand, ["time.timer"])
   task.join(child)
 
-nested(unit) : Unit → Int ←
+nested(unit: Unit) → Int ←
   _ ← task.scope(inner)
   1
 
-sibling(unit) : Unit → Int ←
+sibling(unit: Unit) → Int ←
   _ ← clock.sleep(clock.nanoseconds(150))
   1
 
@@ -248,9 +248,9 @@ run(unit) ←
   _ ← task.joinUntil(child, clock.after(start, clock.nanoseconds(100)))
   task.join(other)
 
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 
-both(now) : Int → Bool ← now < 100
+both(now: Int) → Bool ← now < 100
 "#;
     let program = Program::new(
         &main.replace("now < 100", "now ≥ 150"),
@@ -274,20 +274,20 @@ both(now) : Int → Bool ← now < 100
 #[test]
 fn a_group_can_finish_its_work_and_still_time_out() {
     let main = r#"
-work(unit) : Unit → Int ←
+work(unit: Unit) → Int ←
   _ ← print("done")
   1
 
-quick(unit) : Unit → Int ← 1
+quick(unit: Unit) → Int ← 1
 
-main() : () → Unit ←
+main() → Unit ←
   start ← clock.monotonicNow()
   both ← task.bothUntil(work, quick, ["io.stdout"], clock.after(start, clock.nanoseconds(100)))
   match both
     Some(_) → print("some")
     None → print("none")
 
-agree(output) : String → Bool ← not (has(output, "done") and has(output, "none"))
+agree(output: String) → Bool ← not (has(output, "done") and has(output, "none"))
 "#;
     let program = Program::new(main, "check agree(sim.stdout())");
     let (code, report) = sweep(&program, &[]);
@@ -298,14 +298,14 @@ agree(output) : String → Bool ← not (has(output, "done") and has(output, "no
 #[test]
 fn a_failure_in_an_error_handler_is_reported() {
     let main = r#"
-recover(n) : Int → Int ← toInt(toI64(9223372036854775807) + 1 - toI64(n))
+recover(n: Int) → Int ← toInt(toI64(9223372036854775807) + 1 - toI64(n))
 
-main() : () → Int ←
+main() → Int ←
   match io.print("a")
     Ok(_) → 1
     Err(_) → recover(0)
 
-any(output) : String → Bool ← true
+any(output: String) → Bool ← true
 "#;
     let program = Program::new(
         &main.replace("io.print", "tryPrint"),
@@ -324,14 +324,14 @@ any(output) : String → Bool ← true
 #[test]
 fn a_later_fault_of_the_scenario_is_not_hidden() {
     let main = r#"
-main() : () → Int ←
+main() → Int ←
   match tryPrint("a")
     Ok(_) → 1
     Err(_) →
       _ ← print("b")
       2
 
-any(output) : String → Bool ← true
+any(output: String) → Bool ← true
 "#;
     let program = Program::new(main, "check any(sim.stdout())");
     let source = std::fs::read_to_string(&program.path).unwrap();
@@ -411,9 +411,9 @@ undo(name, outcome) ← match outcome
     _ ← print("undo")
     print("undone")
 
-order(unit) : Unit → Int ← task.bracket("order", name ↦ pack(name), undo)
+order(unit: Unit) → Int ← task.bracket("order", name ↦ pack(name), undo)
 
-pack(name) : String → Int ←
+pack(name: String) → Int ←
   _ ← clock.sleep(clock.nanoseconds(50))
   1
 
@@ -422,9 +422,9 @@ run(unit) ←
   child ← task.spawn(order, ["io.stdout", "time.timer"])
   task.joinUntil(child, clock.after(start, clock.nanoseconds(100))).value
 
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 
-undone(output) : String → Bool ← has(output, "undo\n") = has(output, "undone")
+undone(output: String) → Bool ← has(output, "undo\n") = has(output, "undone")
 "#;
     let program = Program::new(main, "check undone(sim.stdout())");
     let (code, report) = sweep(&program, &[]);
@@ -464,19 +464,19 @@ stopped(name, reason) ← print(f"{name} stopped")
 
 loop(start, name, n, unit) ← task.serve(next(start, n), handle(name), stopped(name))
 
-main() : () → Int ←
+main() → Int ←
   start ← clock.monotonicNow()
   rights ← ["io.stdout", "time.timer", "time.monotonic"]
   _ ← task.both(loop(start, "a", 10), loop(start, "b", 7), rights)
   1
 
-count(output, line) : String × String → Int ← match text.split(output, line)
+count(output: String, line: String) → Int ← match text.split(output, line)
   Ok(parts) → length(parts)
   Err(_) → 0
 
-whole(output, name) : String × String → Bool ←
+whole(output: String, name: String) → Bool ←
   count(output, f"{name} begins") = count(output, f"{name} ends") and has(output, f"{name} stopped")
-bothWhole(output) : String → Bool ← whole(output, "a") and whole(output, "b")
+bothWhole(output: String) → Bool ← whole(output, "a") and whole(output, "b")
 "#;
     let program = Program::new(main, "check bothWhole(sim.stdout())");
     let output = program.sim(&["--schedules", "40"]);

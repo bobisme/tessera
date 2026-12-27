@@ -2,7 +2,7 @@
 use super::*;
 use crate::native_ssa::launcher::flat::metadata::{Case, Kind, Metadata, Output, Value};
 
-const SOURCE: &str = "type T ← Text(String) | Both(String, Int) | Hollow\nmain(o, n) : Option (Result Int String) × Int[1..3] → Result (T, Seq Int) String ← match o\n  Some(Ok(x)) → Ok((Both(\"é\", x), [x, n]))\n  Some(Err(s)) → Err(s)\n  None → Ok((Hollow(), []))\n";
+const SOURCE: &str = "type T ← Text(String) | Both(String, Int) | Hollow\nmain(o: Option (Result Int String), n: Int[1..3]) → Result (T, Seq Int) String ← match o\n  Some(Ok(x)) → Ok((Both(\"é\", x), [x, n]))\n  Some(Err(s)) → Err(s)\n  None → Ok((Hollow(), []))\n";
 
 fn launcher<T>(
     root: &Path,
@@ -99,12 +99,11 @@ fn nested_layouts_are_strict_metadata_with_their_own_feature() {
 fn malformed_variants_publish_nothing_and_release_once() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let source = SOURCE.replacen(
-        "Option (Result Int String) × Int[1..3]",
-        "Option Int × Int",
-        1,
-    );
-    let source = source
+    let source = SOURCE
+        .replace(
+            "o: Option (Result Int String), n: Int[1..3]",
+            "o: Option Int, n: Int",
+        )
         .replace("Some(Ok(x))", "Some(x)")
         .replace("  Some(Err(s)) → Err(s)\n", "")
         .replace("  None → Ok((Hollow(), []))", "  None → Err(\"none\")");

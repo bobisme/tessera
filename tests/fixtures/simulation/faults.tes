@@ -1,7 +1,7 @@
 use std.fs (tryReadText, tryWriteText)
 
-main(read, path, replacement)
-  : Bool × String × String → ⟨read: Result String IOError ∥ write: Result Unit IOError⟩
+main(read: Bool, path: String, replacement: String)
+  → ⟨read: Result String IOError ∥ write: Result Unit IOError⟩
   ←
     previous ← if read then tryReadText(path) else ioTextOk("skipped")
     stored ← tryWriteText(path, replacement)

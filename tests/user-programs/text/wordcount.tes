@@ -1,6 +1,6 @@
-use std.collections as collections
-use std.seq as seq
-use std.text as text
+use std.collections
+use std.seq
+use std.text
 
 ## Words are runs of letters, compared in lower case.
 clean(word: String) → String ← text.trimWhere(r ↦ not(text.isLetter(r)), text.lower(word))

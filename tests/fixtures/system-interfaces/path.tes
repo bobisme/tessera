@@ -2,7 +2,7 @@ use std.cli (args)
 use std.fs (tryReadText, tryWriteText, tryRename)
 use std.path (fromText, fromNative, join, display)
 
-main() : () → Result (⟨shown: String ∥ original: Result String IOError ∥ displayRead: Result String IOError ∥ write: Result Unit IOError ∥ move: Result Unit IOError ∥ moved: Result String IOError⟩) IOError ←
+main() → Result (⟨shown: String ∥ original: Result String IOError ∥ displayRead: Result String IOError ∥ write: Result Unit IOError ∥ move: Result Unit IOError ∥ moved: Result String IOError⟩) IOError ←
   argv ← args()?
   original ← fromNative(argv[0])
   child ← fromNative(argv[1])

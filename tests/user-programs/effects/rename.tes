@@ -1,9 +1,9 @@
-use std.cli as cli
-use std.fs as fs
-use std.io as io
-use std.path as path
-use std.seq as seq
-use std.text as text
+use std.cli
+use std.fs
+use std.io
+use std.path
+use std.seq
+use std.text
 
 ## Put a prefix in front of the names that a list gives.
 type Plan ← ⟨from: String ∥ to: String⟩

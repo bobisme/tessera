@@ -84,7 +84,7 @@ fn native_emitters_refuse_workflow_profiles() {
     )
     .unwrap();
     let pure = root.join("pure.tes");
-    fs::write(&pure, "main(x) : Int → Int ← x + 1\n").unwrap();
+    fs::write(&pure, "main(x: Int) → Int ← x + 1\n").unwrap();
     let source = |name: &str| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name);
     let schedule = source("tests/fixtures/native-simulation/schedule.tes");
     let failure = source("tests/fixtures/native-simulation/failure.tes");

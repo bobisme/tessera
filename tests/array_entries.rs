@@ -45,7 +45,7 @@ fn text_results_match() {
     verify(&[
         (
             "interpolated",
-            "main(a) : Vec I64 n → String ← f\"{sum(a)}\"\n",
+            "main(a: Vec I64 n) → String ← f\"{sum(a)}\"\n",
             &[
                 ("[[1,2,3]]", Ok("⟨result: \"6\"⟩")),
                 ("1 2 3", Ok("⟨result: \"6\"⟩")),
@@ -55,22 +55,22 @@ fn text_results_match() {
         ),
         (
             "tuple",
-            "main(a) : Vec I64 n → (I64, String) ← (sum(a), \"x\")\n",
+            "main(a: Vec I64 n) → (I64, String) ← (sum(a), \"x\")\n",
             &[("[[1,2,3]]", Ok("⟨result: (6, \"x\")⟩"))],
         ),
         (
             "record",
-            "main(a) : Vec I64 n → ⟨total: I64 ∥ label: String⟩ ← ⟨total: sum(a) ∥ label: \"x\"⟩\n",
+            "main(a: Vec I64 n) → ⟨total: I64 ∥ label: String⟩ ← ⟨total: sum(a) ∥ label: \"x\"⟩\n",
             &[("[[1,2,3]]", Ok("⟨total: 6, label: \"x\"⟩"))],
         ),
         (
             "with-a-number",
-            "main(a, k) : Vec I64 n × I64 → String ← f\"{sum(a) + k}\"\n",
+            "main(a: Vec I64 n, k: I64) → String ← f\"{sum(a) + k}\"\n",
             &[("[[1,2,3],4]", Ok("⟨result: \"10\"⟩"))],
         ),
         (
             "rows",
-            "use std.array as arr\nmain(m) : Matrix I64 a b → String ← f\"{length(m)} {arr.length(m)}\"\n",
+            "use std.array as arr\nmain(m: Matrix I64 a b) → String ← f\"{length(m)} {arr.length(m)}\"\n",
             &[
                 ("[[[1,2],[3,4],[5,6]]]", Ok("⟨result: \"3 3\"⟩")),
                 ("[[]]", Err("cannot infer Nat 'b' from empty input axes")),
@@ -78,7 +78,7 @@ fn text_results_match() {
         ),
         (
             "printed",
-            "use std.io (printOrFail)\nmain(a) : Vec I64 n → I64 ←\n  printOrFail(\"x\")\n  sum(a)\n",
+            "use std.io (printOrFail)\nmain(a: Vec I64 n) → I64 ←\n  printOrFail(\"x\")\n  sum(a)\n",
             &[("[[1,2,3]]", Ok("x\n⟨result: 6⟩"))],
         ),
     ]);
@@ -89,7 +89,7 @@ fn numbers_and_conditions_match() {
     verify(&[
         (
             "compared",
-            "main(a) : Vec Int n → Bool ← sum(a) > 3\n",
+            "main(a: Vec Int n) → Bool ← sum(a) > 3\n",
             &[
                 ("[[1,2,3]]", Ok("⟨result: true⟩")),
                 ("1 2", Ok("⟨result: false⟩")),
@@ -98,7 +98,7 @@ fn numbers_and_conditions_match() {
         ),
         (
             "compared-real",
-            "main(a) : Vec F64 n → Bool ← sum(a) > 3.0\n",
+            "main(a: Vec F64 n) → Bool ← sum(a) > 3.0\n",
             &[
                 ("[[1.5,2]]", Ok("⟨result: true⟩")),
                 ("1.5 1", Ok("⟨result: false⟩")),
@@ -106,7 +106,7 @@ fn numbers_and_conditions_match() {
         ),
         (
             "option",
-            "main(a) : Vec Int n → Option Int ← if length(a) > 0 then Some(a[0]) else None()\n",
+            "main(a: Vec Int n) → Option Int ← if length(a) > 0 then Some(a[0]) else None()\n",
             &[
                 ("[[7,8]]", Ok("⟨result: Some(7)⟩")),
                 ("[[]]", Ok("⟨result: None⟩")),
@@ -114,7 +114,7 @@ fn numbers_and_conditions_match() {
         ),
         (
             "block",
-            "main(a) : Vec Int n → Int ←\n  t ← sum(a)\n  t + 1\n",
+            "main(a: Vec Int n) → Int ←\n  t ← sum(a)\n  t + 1\n",
             &[
                 ("[[1,2,3]]", Ok("⟨result: 7⟩")),
                 ("[[]]", Ok("⟨result: 1⟩")),
@@ -123,7 +123,7 @@ fn numbers_and_conditions_match() {
         // This was refused with "declare the input as a Seq".
         (
             "item",
-            "main(xs) : Vec Int n → Int ← xs[1]\n",
+            "main(xs: Vec Int n) → Int ← xs[1]\n",
             &[
                 ("1 2", Ok("⟨result: 2⟩")),
                 ("[[1]]", Err("index 1 is out of bounds")),
@@ -131,7 +131,7 @@ fn numbers_and_conditions_match() {
         ),
         (
             "item-real",
-            "main(xs) : Vec F64 n → F64 ← xs[1]\n",
+            "main(xs: Vec F64 n) → F64 ← xs[1]\n",
             &[
                 ("1 2.5", Ok("⟨result: 2.5⟩")),
                 ("[[1]]", Err("index 1 is out of bounds")),
@@ -145,7 +145,7 @@ fn sequences_and_shared_extents_match() {
     verify(&[
         (
             "sequence",
-            "main(a) : Vec I64 n → Seq I64 ← map(x ↦ x + 1, a)\n",
+            "main(a: Vec I64 n) → Seq I64 ← map(x ↦ x + 1, a)\n",
             &[
                 ("[[1,2]]", Ok("⟨result: [2, 3]⟩")),
                 ("[[]]", Ok("⟨result: []⟩")),
@@ -153,7 +153,7 @@ fn sequences_and_shared_extents_match() {
         ),
         (
             "scaled",
-            "main(a) : Vec I64 n → Vec I64 n ← a * 2\n",
+            "main(a: Vec I64 n) → Vec I64 n ← a * 2\n",
             &[
                 ("[[1,2]]", Ok("⟨result: [2, 4]⟩")),
                 (
@@ -165,7 +165,7 @@ fn sequences_and_shared_extents_match() {
         // The array evaluators check a shared name too.
         (
             "shared",
-            "main(a, b) : Vec I64 n × Vec I64 n → String ← f\"{sum(a) + sum(b)}\"\n",
+            "main(a: Vec I64 n, b: Vec I64 n) → String ← f\"{sum(a) + sum(b)}\"\n",
             &[
                 ("[[1,2],[3,4]]", Ok("⟨result: \"10\"⟩")),
                 (
@@ -176,7 +176,7 @@ fn sequences_and_shared_extents_match() {
         ),
         (
             "helper",
-            "count(s) : String → I64 ← length(s)\nmain(a) : Vec I64 n → I64 ← sum(a) + count(\"ab\")\n",
+            "count(s: String) → I64 ← length(s)\nmain(a: Vec I64 n) → I64 ← sum(a) + count(\"ab\")\n",
             &[("[[1,2]]", Ok("⟨result: 5⟩"))],
         ),
     ]);
@@ -190,7 +190,7 @@ fn float_conversions_match() {
     verify(&[
         (
             "narrow",
-            "main(x) : F64 → F32 ← toF32(x)\n",
+            "main(x: F64) → F32 ← toF32(x)\n",
             &[
                 ("[0.1]", Ok("⟨result: 0.1⟩")),
                 ("[-0.0]", Ok("⟨result: -0⟩")),
@@ -211,7 +211,7 @@ fn float_conversions_match() {
         ),
         (
             "widen",
-            "main(x) : F32 → F64 ← toF64(x)\n",
+            "main(x: F32) → F64 ← toF64(x)\n",
             &[
                 ("[0.1]", Ok("⟨result: 0.10000000149011612⟩")),
                 ("[-0.0]", Ok("⟨result: -0⟩")),
@@ -219,7 +219,7 @@ fn float_conversions_match() {
         ),
         (
             "each",
-            "main(xs) : Seq F64 → Seq F32 ← map(x ↦ toF32(x), xs)\n",
+            "main(xs: Seq F64) → Seq F32 ← map(x ↦ toF32(x), xs)\n",
             &[
                 (
                     "[[0.1,16777217,-1e-50]]",
@@ -232,7 +232,7 @@ fn float_conversions_match() {
         (
             // A step that the program does not take cannot fail.
             "guarded",
-            "main(x, y) : F64 × F32 → F32 ← if x > 1e30 then y else toF32(x * 2) + y\n",
+            "main(x: F64, y: F32) → F32 ← if x > 1e30 then y else toF32(x * 2) + y\n",
             &[
                 ("[1e39,2]", Ok("⟨result: 2⟩")),
                 ("[1.5,2]", Ok("⟨result: 5⟩")),
@@ -240,17 +240,17 @@ fn float_conversions_match() {
         ),
         (
             "narrow-sum",
-            "main(xs) : Vec F64 n → F32 ← toF32(sum(xs))\n",
+            "main(xs: Vec F64 n) → F32 ← toF32(sum(xs))\n",
             &[("[[0.1,2]]", Ok("⟨result: 2.1⟩")), ("[[1e39,0]]", BEYOND)],
         ),
         (
             "widen-sum",
-            "main(xs) : Vec F32 n → F64 ← toF64(sum(xs))\n",
+            "main(xs: Vec F32 n) → F64 ← toF64(sum(xs))\n",
             &[("[[0.1,0]]", Ok("⟨result: 0.10000000149011612⟩"))],
         ),
         (
             "folded",
-            "main(xs) : Seq F64 → F32 ← fold((s, x) ↦ s + toF32(x), toF32(0), xs)\n",
+            "main(xs: Seq F64) → F32 ← fold((s, x) ↦ s + toF32(x), toF32(0), xs)\n",
             &[
                 ("[[0.1,0.2,0.3]]", Ok("⟨result: 0.6⟩")),
                 ("[[1,1e39]]", BEYOND),
@@ -265,7 +265,7 @@ fn float_conversions_match() {
 fn int_and_real_vectors_combine() {
     let packaged = Packaged::new();
     let source =
-        "main(a, b) : Vec Int n × Vec F64 n → Bool ← sum(stack(map(toF64, a)) + b) > 1.0\n";
+        "main(a: Vec Int n, b: Vec F64 n) → Bool ← sum(stack(map(toF64, a)) + b) > 1.0\n";
     let program = packaged.program("mixed", source);
     let large = "[[9007199254740993,-9007199254740995],[1,2]]";
     let cases = [("", large), ("", "[[1,2],[3,4]]"), ("", "[[1],[-1]]")];
@@ -280,7 +280,7 @@ fn nested_results_match() {
     verify(&[
         (
             "pair",
-            "main(xs) : Vec I64 n → (I64, I64) ← (sum xs, length xs)\n",
+            "main(xs: Vec I64 n) → (I64, I64) ← (sum(xs), length(xs))\n",
             &[
                 ("[[1,2,3]]", Ok("⟨result: (6, 3)⟩")),
                 ("[[]]", Ok("⟨result: (0, 0)⟩")),
@@ -289,20 +289,20 @@ fn nested_results_match() {
         ),
         (
             "one-member",
-            "main(xs) : Vec Int n → (Int,) ← (sum xs,)\n",
+            "main(xs: Vec Int n) → (Int,) ← (sum(xs),)\n",
             &[("[[1,2,3]]", Ok("⟨result: (6,)⟩"))],
         ),
         (
             "one-value",
-            "main(xs) : Vec Int n → ⟨a: ⟨b: Int⟩⟩ ← ⟨a: ⟨b: sum xs⟩⟩\n",
+            "main(xs: Vec Int n) → ⟨a: ⟨b: Int⟩⟩ ← ⟨a: ⟨b: sum(xs)⟩⟩\n",
             &[("[[1,2,3]]", Ok("⟨a: ⟨b: 6⟩⟩"))],
         ),
         (
             // The example in TYPES.md.
             "stats",
             "type Stats ← ⟨total: Int ∥ count: Int⟩
-main(xs) : Vec Int n → (Stats, Int) ←
-  stats ← ⟨total: sum xs ∥ count: length xs⟩
+main(xs: Vec Int n) → (Stats, Int) ←
+  stats ← ⟨total: sum(xs) ∥ count: length(xs)⟩
   ⟨total: total ∥ count: _⟩ ← stats
   (_, count) ← (total, stats.count)
   (stats, count)\n",
@@ -311,9 +311,9 @@ main(xs) : Vec Int n → (Stats, Int) ←
         (
             // Fields of the record are separated by a comma, inner ones by a bar.
             "arrays",
-            "main(xs) : Vec I64 n → ⟨a: (Vec I64 n, (I64, Vec I64 n)) ∥ b: I64 ∥ c: ⟨d: Vec I64 n⟩⟩ ←
+            "main(xs: Vec I64 n) → ⟨a: (Vec I64 n, (I64, Vec I64 n)) ∥ b: I64 ∥ c: ⟨d: Vec I64 n⟩⟩ ←
   ys ← xs * xs
-  ⟨a: (ys, (sum ys, xs)) ∥ b: length xs ∥ c: ⟨d: ys⟩⟩\n",
+  ⟨a: (ys, (sum(ys), xs)) ∥ b: length(xs) ∥ c: ⟨d: ys⟩⟩\n",
             &[
                 (
                     "[[3,-2]]",
@@ -325,7 +325,7 @@ main(xs) : Vec Int n → (Stats, Int) ←
         ),
         (
             "reals",
-            "main(xs) : Vec F64 n → ((F64, Vec F64 n), F64) ← ((sum xs, xs), sum (xs + xs))\n",
+            "main(xs: Vec F64 n) → ((F64, Vec F64 n), F64) ← ((sum(xs), xs), sum(xs + xs))\n",
             &[
                 ("[[1.5,-0.0,0.1]]", Ok("⟨result: ((1.6, [1.5, -0, 0.1]), 3.2)⟩")),
                 ("[[2,1]]", Ok("⟨result: ((3, [2, 1]), 6)⟩")),
@@ -334,7 +334,7 @@ main(xs) : Vec Int n → (Stats, Int) ←
         ),
         (
             "tables",
-            "main(xs) ← ⟨t: (frequencies xs, xs → positive)⟩\n",
+            "main(xs) ← ⟨t: (frequencies(xs), xs → positive)⟩\n",
             &[
                 ("[[2,-1,2]]", Ok("⟨t: ([(2, 2), (-1, 1)], [2, 2])⟩")),
                 ("[[]]", Ok("⟨t: ([], [])⟩")),
@@ -342,7 +342,7 @@ main(xs) : Vec Int n → (Stats, Int) ←
         ),
         (
             "two-inputs",
-            "main(a, b) : Vec Int n × Vec Int m → ⟨p: ⟨q: Vec Int n⟩ ∥ r: (Vec Int m, Vec Int n)⟩ ← ⟨p: ⟨q: a⟩ ∥ r: (b, a)⟩\n",
+            "main(a: Vec Int n, b: Vec Int m) → ⟨p: ⟨q: Vec Int n⟩ ∥ r: (Vec Int m, Vec Int n)⟩ ← ⟨p: ⟨q: a⟩ ∥ r: (b, a)⟩\n",
             &[
                 ("[[1,2],[3]]", Ok("⟨p: ⟨q: [1, 2]⟩, r: ([3], [1, 2])⟩")),
                 ("[[],[3]]", Ok("⟨p: ⟨q: []⟩, r: ([3], [])⟩")),
@@ -364,12 +364,12 @@ main(xs) : Vec Int n → (Stats, Int) ←
 #[test]
 fn nested_results_match_with_fusion() {
     let packaged = Packaged::new();
-    let source = "main(a) : Vec Int n → ((Vec Int n, Int), Vec Int n)
+    let source = "main(a: Vec Int n) → ((Vec Int n, Int), Vec Int n)
   spec
     requires a distinct
   ←
     b ← (a + a) * a
-    ((b, sum (b + a)), b + a)\n";
+    ((b, sum(b + a)), b + a)\n";
     let mut program = packaged.program("fused", source);
     program.fusion = true;
     let cases = [

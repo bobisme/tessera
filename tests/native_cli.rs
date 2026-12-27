@@ -244,12 +244,12 @@ const TEXT_CASES: &[TextCase<'_>] = &[
     ),
     (
         "substring",
-        "main(text) : String → String ← slice(1, 3, text)\n",
+        "main(text: String) → String ← slice(1, 3, text)\n",
         &["[\"a😀\\u0000é\"]".as_bytes(), br#"["ab"]"#, br#"["abc"]"#],
     ),
     (
         "byte-boundaries",
-        "use std.text (sliceBytes)\nmain(text, start, end) : String × Int × Int → Int ←\n  match sliceBytes(text, start, end)\n    Ok(part) → length(part)\n    Err(_) → -1\n",
+        "use std.text (sliceBytes)\nmain(text: String, start: Int, end: Int) → Int ←\n  match sliceBytes(text, start, end)\n    Ok(part) → length(part)\n    Err(_) → -1\n",
         &[
             "[\"a😀\\u0000\",1,6]".as_bytes(),
             "[\"a😀\",2,5]".as_bytes(),
@@ -260,7 +260,7 @@ const TEXT_CASES: &[TextCase<'_>] = &[
     ),
     (
         "split-count",
-        "use std.text (split)\nmain(text, sep) : String × String → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
+        "use std.text (split)\nmain(text: String, sep: String) → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
         &[
             br#"["\u0000a\u0000\u0000","\u0000"]"#,
             br#"["",","]"#,
@@ -274,12 +274,12 @@ const TEXT_CASES: &[TextCase<'_>] = &[
 const REFUSED_PRODUCTS: &[(&str, &str, &str)] = &[
     (
         "wide-vector",
-        "sixteen(n) ← ((n, n, n, n), (n, n, n, n), (n, n, n, n), (n, n, n, n))\nmain(xs) ←\n  s ← sixteen(sum xs)\n  (s, s, s, s, length xs)\n",
+        "sixteen(n) ← ((n, n, n, n), (n, n, n, n), (n, n, n, n), (n, n, n, n))\nmain(xs) ←\n  s ← sixteen(sum(xs))\n  (s, s, s, s, length(xs))\n",
         "the result of a program over vectors needs 1 to 64 arrays or numbers",
     ),
     (
         "wide-array",
-        "type Four ← (F64, F64, F64, F64)\ntype All ← (Four, Four, Four, Four)\nmain(a, b) : Vec F64 n × Vec F64 m → (All, All, All, All, F64) ←\n  t ← sum a\n  f ← (t, t, t, t)\n  s ← (f, f, f, f)\n  (s, s, s, s, sum b)\n",
+        "type Four ← (F64, F64, F64, F64)\ntype All ← (Four, Four, Four, Four)\nmain(a: Vec F64 n, b: Vec F64 m) → (All, All, All, All, F64) ←\n  t ← sum(a)\n  f ← (t, t, t, t)\n  s ← (f, f, f, f)\n  (s, s, s, s, sum(b))\n",
         "the result of a program over arrays needs 1 to 64 arrays or numbers",
     ),
 ];
@@ -300,11 +300,11 @@ impl Packaged {
         let source = root.join("main.tes");
         fs::write(
         &source,
-        "use helper (twice)\nmain(x, y) : Int × Int → Int ← if x < 0 then x else twice(quotient(x, y))\n",
+        "use helper (twice)\nmain(x: Int, y: Int) → Int ← if x < 0 then x else twice(quotient(x, y))\n",
     ).unwrap();
         fs::write(
             root.join("helper.tes"),
-            "pub twice(x) : Int → Int ← x + x\n",
+            "pub twice(x: Int) → Int ← x + x\n",
         )
         .unwrap();
         fs::write(root.join("vector.tes"), "f(xs) ← xs → positive → sum\n").unwrap();
@@ -316,18 +316,18 @@ impl Packaged {
         .unwrap();
         fs::write(
             root.join("array.tes"),
-            "f(xs) : Matrix Int 2 0 → Matrix Int 2 0 ← xs\n",
+            "f(xs: Matrix Int 2 0) → Matrix Int 2 0 ← xs\n",
         )
         .unwrap();
         fs::write(
             root.join("matrix.tes"),
-            "main(x,y) : Matrix Int k m × Matrix Int k n → Matrix Int m n ← (x → transpose) @ y\n",
+            "main(x: Matrix Int k m,y: Matrix Int k n) → Matrix Int m n ← (x → transpose) @ y\n",
         )
         .unwrap();
         let unsupported = root.join("unsupported.tes");
         fs::write(
             &unsupported,
-            "use std.io (print)\nf(s) : String → Result Unit IOError ← print(s)\n",
+            "use std.io (print)\nf(s: String) → Result Unit IOError ← print(s)\n",
         )
         .unwrap();
         for (name, source, _) in TEXT_CASES {
@@ -335,12 +335,12 @@ impl Packaged {
         }
         fs::write(
             root.join("fusion.tes"),
-            "main(x,k) : Vec Int n × Int → Int ← sum ((x + k) * k)\n",
+            "main(x: Vec Int n,k: Int) → Int ← sum((x + k) * k)\n",
         )
         .unwrap();
         fs::write(
             root.join("chain.tes"),
-            "main(x) : Vec Int n → Vec Int n ← ((x + x) + x) + x\n",
+            "main(x: Vec Int n) → Vec Int n ← ((x + x) + x) + x\n",
         )
         .unwrap();
         // Flat named records: two helper calls, reordered vector fields, and a
@@ -357,7 +357,7 @@ impl Packaged {
         .unwrap();
         fs::write(
         root.join("fields.tes"),
-        "main(a) : Vec Int n → ⟨x: Vec Int n ∥ s: Int⟩ ←\n  b ← (a + a) * a\n  ⟨x: b ∥ s: sum (b + a)⟩\n",
+        "main(a: Vec Int n) → ⟨x: Vec Int n ∥ s: Int⟩ ←\n  b ← (a + a) * a\n  ⟨x: b ∥ s: sum(b + a)⟩\n",
     )
     .unwrap();
         for (name, source, _) in REFUSED_PRODUCTS {
@@ -365,7 +365,7 @@ impl Packaged {
         }
         fs::write(
             root.join("effect.tes"),
-            "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n",
+            "use std.io (printOrFail as print)\nmain(x: String) → Unit ← print(x)\n",
         )
         .unwrap();
         let runtime = root.join("runtime");
@@ -611,7 +611,7 @@ fn linkers(packaged: &Packaged, backend: &str, path: &Path) {
     }
     fs::write(
         root.join("exponent.tes"),
-        "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n",
+        "main(xs: Vec F64 n) → Vec F64 n ← exp(xs)\n",
     )
     .unwrap();
     let task = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tasks");
@@ -710,7 +710,7 @@ fn failure_lanes(packaged: &Packaged, backend: &str, path: &Path) {
     let cases: &[(&str, &str, &[&str])] = &[
         (
             "range-from-owner",
-            "main(ks, xs) : Seq Int × Seq Int → Int ←
+            "main(ks: Seq Int, xs: Seq Int) → Int ←
   ends ← map(k ↦ k × 3, ks)
   held ← map(x ↦ f\"held {x}\", xs)
   length(slice(ends[0], ends[1], xs)) + length(held)
@@ -725,7 +725,7 @@ fn failure_lanes(packaged: &Packaged, backend: &str, path: &Path) {
         ),
         (
             "range-of-text",
-            "main(s, t) : String × String → String ←
+            "main(s: String, t: String) → String ←
   held ← f\"{s}{t}{s}\"
   other ← f\"[{held}]\"
   part ← slice(length(held), length(t), other)
@@ -735,7 +735,7 @@ fn failure_lanes(packaged: &Packaged, backend: &str, path: &Path) {
         ),
         (
             "lengths-of-owners",
-            "main(a, b) : Seq Int × Seq Int → Seq Int ←
+            "main(a: Seq Int, b: Seq Int) → Seq Int ←
   p ← map(x ↦ x + 1, a)
   q ← filter(map(x ↦ x > 0, b), b)
   names ← map(x ↦ f\"n{x}\", a)
@@ -746,7 +746,7 @@ fn failure_lanes(packaged: &Packaged, backend: &str, path: &Path) {
         ),
         (
             "keys-of-owners",
-            "main(a, b) : Seq Int × Seq Int → Seq String ←
+            "main(a: Seq Int, b: Seq Int) → Seq String ←
   names ← map(x ↦ f\"n{x}\", a)
   keys ← filter(map(x ↦ x > 0, b), b)
   sortBy(keys, names)
@@ -755,7 +755,7 @@ fn failure_lanes(packaged: &Packaged, backend: &str, path: &Path) {
         ),
         (
             "mask-of-owners",
-            "main(a, b) : Seq Int × Seq Int → Seq String ←
+            "main(a: Seq Int, b: Seq Int) → Seq String ←
   names ← map(x ↦ f\"n{x}\", a)
   filter(map(x ↦ x > 0, b), names)
 ",
@@ -793,9 +793,9 @@ fn nested_moves(packaged: &Packaged, backend: &str, path: &Path) {
 }
 
 fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
-    let map = "f(x) : Matrix Int m n → Vec Int m ← mapRows(r ↦ sum(r), x)\n";
-    let nested = "f(x) : Matrix Int m n → Matrix Int m n ← mapRows(r ↦ map(a ↦ a + 1, r), x)\n";
-    let plain = "f(x) : Matrix Int m n → Vec Int m ← x → sumAxis 1\n";
+    let map = "f(x: Matrix Int m n) → Vec Int m ← mapRows(r ↦ sum(r), x)\n";
+    let nested = "f(x: Matrix Int m n) → Matrix Int m n ← mapRows(r ↦ map(a ↦ a + 1, r), x)\n";
+    let plain = "f(x: Matrix Int m n) → Vec Int m ← x → sumAxis 1\n";
     let refused = "does not advertise maps over arrays";
     let programs = [
         ("map", map, "", refused),
@@ -803,9 +803,9 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
         ("plain", plain, "", ""),
     ];
     bytes::older_package(packaged.root(), backend, path, "array-maps", &programs);
-    let rows = "f(x) : Matrix F32 m n → Matrix F32 m n ← x → softmax 1\n";
-    let causal = "f(x) : Matrix F32 n n → Matrix F32 n n ← causalSoftmax(x)\n";
-    let wide = "f(x) : Matrix F64 m n → Matrix F64 m n ← x → softmax 1\n";
+    let rows = "f(x: Matrix F32 m n) → Matrix F32 m n ← x → softmax 1\n";
+    let causal = "f(x: Matrix F32 n n) → Matrix F32 n n ← causalSoftmax(x)\n";
+    let wide = "f(x: Matrix F64 m n) → Matrix F64 m n ← x → softmax 1\n";
     let refused = "does not advertise F32 softmax";
     let programs = [
         ("rows", rows, "", refused),
@@ -813,22 +813,22 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
         ("wide", wide, "", ""),
     ];
     bytes::older_package(packaged.root(), backend, path, "f32-math", &programs);
-    let factor = "f(x) : Vec Int a*b → Matrix Int a b ← x → reshape [a,b]\n";
-    let direct = "f(x) : Matrix Int a b → Matrix Int b a ← x → reshape [b,a]\n";
+    let factor = "f(x: Vec Int a*b) → Matrix Int a b ← x → reshape [a,b]\n";
+    let direct = "f(x: Matrix Int a b) → Matrix Int b a ← x → reshape [b,a]\n";
     let refused = "does not advertise reshapes to a factor of an input axis";
     let programs = [("factor", factor, "", refused), ("direct", direct, "", "")];
     bytes::older_package(packaged.root(), backend, path, "entry-axes", &programs);
-    let nested = "main(xs) : Vec Int n → (Int, Int) ← (sum xs, length xs)\n";
-    let flat = "main(xs) : Vec Int n → ⟨a: Int ∥ b: Int⟩ ← ⟨a: sum xs ∥ b: length xs⟩\n";
+    let nested = "main(xs: Vec Int n) → (Int, Int) ← (sum(xs), length(xs))\n";
+    let flat = "main(xs: Vec Int n) → ⟨a: Int ∥ b: Int⟩ ← ⟨a: sum(xs) ∥ b: length(xs)⟩\n";
     let refused = "does not advertise nested results of array programs";
     let programs = [("nested", nested, "", refused), ("flat", flat, "", "")];
     bytes::older_package(packaged.root(), backend, path, "nested-results", &programs);
-    let ranked = "f(x) : Matrix Int[0..255] m n → Vec Int m ← x → sumAxis 1\n";
-    let vector = "main(a, s) : Vec U8 _ × String → Int ← length(a)\n";
-    let nested = "main(r, s) : ⟨m: Matrix Int[0..9] _ _⟩ × String → Int ← length(r.m)\n";
+    let ranked = "f(x: Matrix Int[0..255] m n) → Vec Int m ← x → sumAxis 1\n";
+    let vector = "main(a: Vec U8 _, s: String) → Int ← length(a)\n";
+    let nested = "main(r: ⟨m: Matrix Int[0..9] _ _⟩, s: String) → Int ← length(r.m)\n";
     // These had their bounds checked before the feature.
-    let sum = "f(x) : Vec Int[0..255] n → Int ← sum x\n";
-    let seq = "main(a, s) : Seq U8 × String → (Vec U8 _, U8) ← (stack(a), a[0])\n";
+    let sum = "f(x: Vec Int[0..255] n) → Int ← sum(x)\n";
+    let seq = "main(a: Seq U8, s: String) → (Vec U8 _, U8) ← (stack(a), a[0])\n";
     let refused = "does not advertise array arguments whose items have bounds";
     let programs = [
         ("ranked", ranked, "", refused),
@@ -1317,7 +1317,7 @@ fn vector_inputs(packaged: &Packaged, backend: &str, path: &Path) {
     ] {
         let source = root.join(format!("vector-{name}.tes"));
         let program = root.join(format!("vector-{name}-{backend}"));
-        fs::write(&source, format!("main(xs) : Vec Int n → Int ← {body}\n")).unwrap();
+        fs::write(&source, format!("main(xs: Vec Int n) → Int ← {body}\n")).unwrap();
         success(
             &packaged
                 .build(backend, &source, &program, path)

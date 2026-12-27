@@ -57,7 +57,7 @@ fn clock_sample_captured_by_a_lambda_survives_timer_advance() {
     let (_dir, entry) = fixture(
         "\
 use std as s
-main() : () → ⟨before: Int ∥ after: Int⟩ ←
+main() → ⟨before: Int ∥ after: Int⟩ ←
   start ← s.time.monotonicNow()
   elapsed ← () ↦ s.time.asNanoseconds(s.time.since(s.time.monotonicNow(), start))
   before ← elapsed()
@@ -274,10 +274,10 @@ fn grants_intersect_and_missing_support_is_checked_before_an_untaken_branch() {
 fn time_intrinsics_use_unified_application_and_flowing_last() {
     let (_dir, entry) = fixture(
         r#"use std.time as t
-main() : () → ⟨direct: String ∥ piped: String ∥ captured: String ∥ duration: Duration⟩ ←
+main() → ⟨direct: String ∥ piped: String ∥ captured: String ∥ duration: Duration⟩ ←
   stamp ← t.fromUnixNanoseconds(-1)
   formatUtc ← t.formatTimestamp(stamp, "UTC")
-  ⟨direct: t.formatTimestamp(stamp, "UTC", "fixed-offset-v1") ∥ piped: "fixed-offset-v1" → t.formatTimestamp(stamp, "UTC") ∥ captured: "fixed-offset-v1" → formatUtc ∥ duration: t.seconds 1⟩
+  ⟨direct: t.formatTimestamp(stamp, "UTC", "fixed-offset-v1") ∥ piped: "fixed-offset-v1" → t.formatTimestamp(stamp, "UTC") ∥ captured: "fixed-offset-v1" → formatUtc ∥ duration: t.seconds(1)⟩
 "#,
     );
     let date = "\"1969-12-31T23:59:59.999999999Z\"";
@@ -293,7 +293,7 @@ main() : () → ⟨direct: String ∥ piped: String ∥ captured: String ∥ dur
     ] {
         fs::write(
             &entry,
-            format!("use std.time as t\nmain() : () → Instant ← {body}\n"),
+            format!("use std.time as t\nmain() → Instant ← {body}\n"),
         )
         .unwrap();
         let output = cli(&entry, "plan", &[]);
@@ -310,7 +310,7 @@ fn ordered_time_keeps_nominal_types_and_rejects_opaque_values_in_sorted_json() {
     let (_dir, entry) = fixture(
         "use std.time as clock\n\
          type Stamp ← Stamp(Timestamp)\n\
-         main() : () → Stamp ← Stamp(clock.wallNow())\n",
+         main() → Stamp ← Stamp(clock.wallNow())\n",
     );
     assert!(
         successful(cli(&entry, "run", &["--clock-wall"])).starts_with("⟨result: Stamp(Timestamp(")
@@ -327,7 +327,7 @@ fn ordered_time_keeps_nominal_types_and_rejects_opaque_values_in_sorted_json() {
             format!(
                 "use std.time as clock\n\
                  type Stamp ← Stamp(Timestamp)\n\
-                 main() : () → String ← serializeSorted(mapFromEntries([(1, {value})]))\n"
+                 main() → String ← serializeSorted(mapFromEntries([(1, {value})]))\n"
             ),
         )
         .unwrap();
@@ -386,7 +386,7 @@ fn independent_domains_cannot_be_subtracted_compared_or_used_as_timer_deadlines(
         }
     }
     let (_dir, entry) = fixture(
-        "use std.time (monotonicNow, since)\nmain() : () → Duration ← since(monotonicNow(), monotonicNow())\n",
+        "use std.time (monotonicNow, since)\nmain() → Duration ← since(monotonicNow(), monotonicNow())\n",
     );
     let linked = Project::load(entry.to_str().unwrap())
         .unwrap()
@@ -426,7 +426,7 @@ fn virtual_relative_sleep_advances_both_clocks_and_past_deadlines_return_immedia
 #[test]
 fn signed_units_and_date_rules_are_checked_in_the_standard_module() {
     let (_dir, entry) = fixture(
-        "use std.time as t\nmain() : () → ⟨same: Bool ∥ nanos: Int ∥ date: String⟩ ← \
+        "use std.time as t\nmain() → ⟨same: Bool ∥ nanos: Int ∥ date: String⟩ ← \
         ⟨same: t.seconds(1) = t.milliseconds(1000) ∥ nanos: t.asNanoseconds(t.subtractDuration(t.nanoseconds(-7), t.nanoseconds(-2))) ∥ \
         date: t.formatTimestamp(t.fromUnixNanoseconds(-1), \"+01:00\", \"fixed-offset-v1\")⟩\n",
     );
@@ -463,7 +463,7 @@ fn signed_units_and_date_rules_are_checked_in_the_standard_module() {
     ] {
         fs::write(
             &entry,
-            format!("use std.time as t\nmain() : () → {result} ← {body}\n"),
+            format!("use std.time as t\nmain() → {result} ← {body}\n"),
         )
         .unwrap();
         let failure = failed(cli(&entry, "run", &["--json"]));
@@ -493,7 +493,7 @@ fn signed_units_and_date_rules_are_checked_in_the_standard_module() {
 #[test]
 fn cli_can_grant_each_clock_independently_and_manifest_denial_wins() {
     let (_dir, entry) = fixture(
-        "use std.time as t\nmain() : () → Bool ←\n  start ← t.monotonicNow()\n  _ ← t.sleepUntil(start)\n  t.reached(t.monotonicNow(), start)\n",
+        "use std.time as t\nmain() → Bool ←\n  start ← t.monotonicNow()\n  _ ← t.sleepUntil(start)\n  t.reached(t.monotonicNow(), start)\n",
     );
     let missing = failed(cli(&entry, "run", &["--json"]));
     assert_eq!(missing["class"], "missing_provider");
@@ -507,7 +507,7 @@ fn cli_can_grant_each_clock_independently_and_manifest_denial_wins() {
     );
     fs::write(
         &entry,
-        "use std.time as t\nmain() : () → Unit ← t.sleep(t.nanoseconds(-1))\n",
+        "use std.time as t\nmain() → Unit ← t.sleep(t.nanoseconds(-1))\n",
     )
     .unwrap();
     let negative = failed(cli(&entry, "run", &["--timer", "--json"]));
@@ -520,7 +520,7 @@ fn cli_can_grant_each_clock_independently_and_manifest_denial_wins() {
     fs::create_dir(&src).unwrap();
     fs::write(
         src.join("main.tes"),
-        "use std.time as t\nmain() : () → Timestamp ← t.wallNow()\n",
+        "use std.time as t\nmain() → Timestamp ← t.wallNow()\n",
     )
     .unwrap();
     let manifest = dir.path().join("tessera.toml");

@@ -17,32 +17,32 @@ type Case = (&'static str, &'static str, &'static [&'static str], usize);
 const SIGNS: &[Case] = &[
     (
         "f64",
-        "main(x) : Vec F64 n → Vec F64 n ← x → sign\n",
+        "main(x: Vec F64 n) → Vec F64 n ← x → sign\n",
         &["[[3,-1.5,0,-0.0,5e-324,-5e-324,1.7e308]]", "[[]]"],
         0,
     ),
     (
         "f32-matrix",
-        "main(x) : Matrix F32 n k → Matrix F32 k n ← x → transpose → sign\n",
+        "main(x: Matrix F32 n k) → Matrix F32 k n ← x → transpose → sign\n",
         &["[[[3,-1.5,0],[-0.0,1e-45,-3.4e38]]]", "[[[],[]]]"],
         0,
     ),
     (
         "int-matrix",
-        "main(x) : Matrix Int n k → (Matrix Int n k, Int) ← (x → sign, sum(x → sign))\n",
+        "main(x: Matrix Int n k) → (Matrix Int n k, Int) ← (x → sign, sum(x → sign))\n",
         &["[[[3,-1],[0,-9223372036854775807]]]"],
         0,
     ),
     (
         "rows",
-        "main(x) : Matrix F64 n k → Matrix F64 n k ← mapRows(r ↦ r → sign, x)\n",
+        "main(x: Matrix F64 n k) → Matrix F64 n k ← mapRows(r ↦ r → sign, x)\n",
         &["[[[3,-1.5],[0,2]]]"],
         0,
     ),
     (
         "helper",
-        "f(x) : Vec F64 n → (Vec F64 n, Vec F64 n) ← (x → sign, (x → sign) × x × x)
-main(x, s) : Vec F64 n × String → (Vec F64 n, Vec F64 n, String) ←
+        "f(x: Vec F64 n) → (Vec F64 n, Vec F64 n) ← (x → sign, (x → sign) × x × x)
+main(x: Vec F64 n, s: String) → (Vec F64 n, Vec F64 n, String) ←
   (a, b) ← f(x)
   (a, b, s)\n",
         &["[[2,-3],\"s\"]", "[[2,1e200],\"s\"]"],
@@ -53,7 +53,7 @@ main(x, s) : Vec F64 n × String → (Vec F64 n, Vec F64 n, String) ←
 const SUMS: &[Case] = &[
     (
         "f64-sum",
-        "main(x) : Vec F64 n → F64 ← x → sumAxis 0\n",
+        "main(x: Vec F64 n) → F64 ← x → sumAxis 0\n",
         &[
             "[[0.1,0.2,0.3]]",
             "[[-0.0]]",
@@ -64,26 +64,26 @@ const SUMS: &[Case] = &[
     ),
     (
         "f32-sum",
-        "main(x) : Vec F32 n → (F32, Vec F32 n) ← (x → sumAxis 0, x)\n",
+        "main(x: Vec F32 n) → (F32, Vec F32 n) ← (x → sumAxis 0, x)\n",
         &["[[0.1,0.2,0.3]]", "[[3e38,1,3e38,3e38]]"],
         1,
     ),
     (
         "int-sum",
-        "main(x) : Vec Int n → Int ← x → sumAxis 0\n",
+        "main(x: Vec Int n) → Int ← x → sumAxis 0\n",
         &["[[1,2,3]]", "[[9223372036854775807,-1,1]]"],
         0,
     ),
     (
         "both-axes",
-        "main(x) : Matrix F64 n k → F64 ← x → sumAxis 1 → sumAxis 0\n",
+        "main(x: Matrix F64 n k) → F64 ← x → sumAxis 1 → sumAxis 0\n",
         &["[[[1,2],[3,4]]]", "[[[1,2],[1.7e308,1],[1.7e308,1]]]"],
         1,
     ),
     (
         "sum-helper",
-        "f(x) : Vec F64 n → F64 ← x → sumAxis 0
-main(x, s) : Vec F64 n × String → (F64, String) ← (f(x), s)\n",
+        "f(x: Vec F64 n) → F64 ← x → sumAxis 0
+main(x: Vec F64 n, s: String) → (F64, String) ← (f(x), s)\n",
         &["[[1,2],\"s\"]", "[[1,1.7e308,1.7e308],\"s\"]"],
         1,
     ),

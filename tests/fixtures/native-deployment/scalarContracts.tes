@@ -1,11 +1,11 @@
 # Contracts on functions that return plain numbers, not Results.
-share(n) : Int → F64
+share(n: Int) → F64
   spec
     requires n < 8
     ensures result ≤ 3.0
   ← toF64(quotient(12, n - 4))
 
-main(n) : Int → Int
+main(n: Int) → Int
   spec
     requires n ≥ 0
     ensures result < 4

@@ -1,4 +1,4 @@
 use std.table (innerJoin)
 
-main(left, right) : Seq (Int, String) × Seq (String, Bool) → Int ←
+main(left: Seq (Int, String), right: Seq (String, Bool)) → Int ←
   length(innerJoin(left, right))

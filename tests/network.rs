@@ -720,21 +720,21 @@ fn handles_cannot_escape_task_scope_or_be_captured_by_a_child() {
     for (source, expected) in [
         (
             r#"use std.net (listen)
-use std.task as task
+use std.task
 acquire(endpoint, unit) ← listen(endpoint)
-main(endpoint) : String → Result NetHandle IOError ← task.scope(acquire(endpoint))
+main(endpoint: String) → Result NetHandle IOError ← task.scope(acquire(endpoint))
 "#,
             "cannot leave its owning task scope",
         ),
         (
             r#"use std.net (listen)
-use std.task as task
-run(endpoint, unit) : String × Unit → Result Unit IOError ←
+use std.task
+run(endpoint: String, unit: Unit) → Result Unit IOError ←
   listener ← listen(endpoint)?
   wrapped ← Some(listener)
   _ ← task.spawn(unit ↦ (unit, wrapped), ["net.listen"])
   Ok(())
-main(endpoint) : String → Result Unit IOError ← task.scope(run(endpoint))
+main(endpoint: String) → Result Unit IOError ← task.scope(run(endpoint))
 "#,
             "spawn cannot capture a NetHandle",
         ),

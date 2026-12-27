@@ -68,7 +68,7 @@ fn explains_cutoff_sharing_and_checked_failure_without_changing_the_domain() {
             "{report}"
         );
     }
-    let g = parse("f(x) ← sum x").unwrap();
+    let g = parse("f(x) ← sum(x)").unwrap();
     let report = serde_json::to_value(g.explain_plan()).unwrap();
     assert_eq!(report["additional_assumptions"], serde_json::json!([]));
     assert!(

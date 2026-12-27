@@ -1,27 +1,27 @@
-use super.seq as seq
+use super.seq
 pub use super.bytes (Span)
 
 pub type Error ← ⟨span: Span ∥ code: String ∥ expected: Seq String ∥ committed: Bool⟩
 type Input ← ⟨at: Int ∥ byte: Option U8⟩
 
-event(at, byte) : Int × Option U8 → Input ← ⟨at: at ∥ byte: byte⟩
+event(at: Int, byte: Option U8) → Input ← ⟨at: at ∥ byte: byte⟩
 
-problem(start, end, code, expected, committed) : Int × Int × String × Seq String × Bool → Error ←
+problem(start: Int, end: Int, code: String, expected: Seq String, committed: Bool) → Error ←
   ⟨span: ⟨start: start ∥ end: end⟩ ∥ code: code ∥ expected: expected ∥ committed: committed⟩
 
-expect(input, labels) : Input × Seq String → Error ←
+expect(input: Input, labels: Seq String) → Error ←
   match input.byte
     None → problem(input.at, input.at, "unexpectedEnd", labels, false)
     Some(_) → problem(input.at, input.at + 1, "mismatch", labels, false)
 
-commit(error, consumed) : Error × Bool → Error ←
+commit(error: Error, consumed: Bool) → Error ←
   problem(error.span.start, error.span.end, error.code, error.expected, error.committed ∨ consumed)
 
 advance(state) ← Ok((state, None()))
 accept(state, value, consumed) ← Ok((state, Some((value, consumed))))
 
 emptyOf(value) ← slice(0, 0, map(ignored ↦ value, [0]))
-noneOf(items) : Seq (Type item) → Option (Type item) ← None()
+noneOf(items: Seq (Type item)) → Option (Type item) ← None()
 emptyPairs(left, right) ← map(value ↦ (value, right[0]), left)
 
 # A grammar carries its initial state, a transition and an empty sequence
@@ -39,7 +39,7 @@ pub satisfy(predicate, label) ←
 pub peek(predicate, label) ←
   ((), (state, input) ↦ testByte(predicate, label, false, state, input), emptyBytes())
 
-emptyBytes() : () → Seq U8 ← []
+emptyBytes() → Seq U8 ← []
 
 testByte(predicate, label, consumed, state, input) ←
   match input.byte
@@ -191,7 +191,7 @@ pub start(grammar) ←
   matched ← seq.get(0, map(value ↦ withSpan(value, 0, 0), grammar.2))
   ⟨at: 0 ∥ state: grammar.0 ∥ matched: matched ∥ failure: noError()⟩
 
-noError() : () → Option Error ← None()
+noError() → Option Error ← None()
 
 active(session) ←
   match (session.matched, session.failure)
@@ -248,7 +248,7 @@ pub type FrameMatch ← ⟨value: Bytes ∥ span: Span⟩
 type FrameLayout ← ⟨payloadStart: Int ∥ payloadEnd: Int ∥ wireEnd: Int⟩
 
 # Subtract from the budget before adding any widths, including Int.MAX.
-frameLayout(format, limit) : Frame × Int → Result FrameLayout Error ←
+frameLayout(format: Frame, limit: Int) → Result FrameLayout Error ←
   prefixSize ← length(format.prefix)
   suffixSize ← length(format.suffix)
   width ← format.payloadWidth
@@ -260,24 +260,24 @@ frameLayout(format, limit) : Frame × Int → Result FrameLayout Error ←
     _ → Ok(⟨payloadStart: prefixSize ∥ payloadEnd: prefixSize + width ∥ wireEnd: prefixSize + width + suffixSize⟩)
 
 ## Print one fixed-width binary payload with literal framing and a byte budget.
-pub printFrame(format, limit, payload) : Frame × Int × Bytes → Result Bytes Error ←
+pub printFrame(format: Frame, limit: Int, payload: Bytes) → Result Bytes Error ←
   layout ← frameLayout(format, limit)?
   match length(payload) = layout.payloadEnd - layout.payloadStart
     true → Ok(joinFrame(format, payload))
     false → Err(problem(0, 0, "invalidPayloadLength", [], true))
 
-joinFrame(format, payload) : Frame × Bytes → Bytes ←
+joinFrame(format: Frame, payload: Bytes) → Bytes ←
   part ← index ↦ framePart(format, payload, index)
   parts ← map(part, [0,1,2])
   seq.concat(parts)
 
-framePart(format, payload, index) : Frame × Bytes × Int → Bytes ←
+framePart(format: Frame, payload: Bytes, index: Int) → Bytes ←
   match index
     0 → format.prefix
     1 → payload
     _ → format.suffix
 
-frameInput(format, limit, source) : Frame × Int × Bytes → Result FrameLayout Error ←
+frameInput(format: Frame, limit: Int, source: Bytes) → Result FrameLayout Error ←
   layout ← frameLayout(format, limit)?
   if length(source) > limit then Err(problem(limit, limit + 1, "capacityExceeded", [], true)) else Ok(layout)
 
@@ -293,7 +293,7 @@ fixedPayloadStep(remaining, input) ←
     None → Err(expect(input, ["payload byte"]))
 
 ## Read a complete fixed frame by composing the streaming grammar combinators.
-pub parseFrameReference(format, limit, source) : Frame × Int × Bytes → Result FrameMatch Error ←
+pub parseFrameReference(format: Frame, limit: Int, source: Bytes) → Result FrameMatch Error ←
   match frameInput(format, limit, source)
     Err(error) → Err(error)
     Ok(_) → referenceFrame(format, source)
@@ -308,7 +308,7 @@ referenceFrame(format, source) ←
   Ok(withSpan(slice(payload.start, payload.end, source), 0, parsed.span.end))
 
 ## Read the same frame with one loop over available literal bytes.
-pub parseFrame(format, limit, source) : Frame × Int × Bytes → Result FrameMatch Error ←
+pub parseFrame(format: Frame, limit: Int, source: Bytes) → Result FrameMatch Error ←
   layout ← frameInput(format, limit, source)?
   fusedFrame(format, layout, source)
 
@@ -333,7 +333,7 @@ scanFrameLiteral(format, layout, source, cursor) ←
       offset ← index - layout.payloadStart
       compareFrameByte(source, cursor, layout.payloadEnd + offset, format.suffix[offset], "suffix")
 
-compareFrameByte(source, cursor, at, expected, label) : Bytes × (Int, Option Error) × Int × U8 × String → (Int, Option Error) ←
+compareFrameByte(source: Bytes, cursor: (Int, Option Error), at: Int, expected: U8, label: String) → (Int, Option Error) ←
   byte ← source[at]
   match byte = expected
     true → (cursor.0 + 1, cursor.1)
@@ -355,7 +355,7 @@ endFrame(layout, source, size) ←
 pub frameRoundTrip(format, limit) ←
   payload ↦ checkFrameRoundTrip(format, limit, payload)
 
-checkFrameRoundTrip(format, limit, payload) : Frame × Int × Bytes → Result Bool Error ←
+checkFrameRoundTrip(format: Frame, limit: Int, payload: Bytes) → Result Bool Error ←
   wire ← printFrame(format, limit, payload)?
   match (parseFrame(format, limit, wire), parseFrameReference(format, limit, wire))
     (Ok(fused), Ok(reference)) →

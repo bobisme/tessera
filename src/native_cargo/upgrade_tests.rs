@@ -38,7 +38,7 @@ fn build_timer(work: &Path, deploy: &Path, version: u32, max: i64) -> PathBuf {
         format!(
             "use std.time (sleep, nanoseconds)\n\
              \n\
-             main(request) : Int[0..{max}] → Int ←\n\
+             main(request: Int[0..{max}]) → Int ←\n\
              \x20 first ← sleep(nanoseconds(0))\n\
              \x20 total ← request + 2\n\
              \x20 second ← sleep(nanoseconds(1))\n\

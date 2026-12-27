@@ -1,5 +1,5 @@
-use super.bytes as bytes
-use super.seq as seq
+use super.bytes
+use super.seq
 
 ## Sizes in UTF-8 bytes. `row` excludes the final newline; `total` is the input.
 pub type Limits ← ⟨field: Int ∥ row: Int ∥ total: Int⟩

@@ -1,8 +1,8 @@
 use std.net (listen, accept)
-use std.task as task
+use std.task
 use std.io (printOrFail as print)
 
-serve(endpoint) : String → Result Int IOError ←
+serve(endpoint: String) → Result Int IOError ←
   listener ← listen(endpoint)?
   connection ← accept(listener)?
   _ ← print("accepted")
@@ -17,4 +17,4 @@ run(endpoint, unit) ←
   _ ← task.spawn(say, ["io.stdout"])
   ()
 
-main(endpoint) : String → Unit ← task.scope(run(endpoint))
+main(endpoint: String) → Unit ← task.scope(run(endpoint))

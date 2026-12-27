@@ -61,7 +61,7 @@ fn tuples_are_ordered_by_their_first_difference() {
     ];
     each(programs, |(name, ty, values)| {
         let source = format!(
-            "main(a, b) : {ty} × {ty} → (Bool, Bool, Bool, Bool) ← (a < b, a ≤ b, a > b, a ≥ b)\n"
+            "main(a: {ty}, b: {ty}) → (Bool, Bool, Bool, Bool) ← (a < b, a ≤ b, a > b, a ≥ b)\n"
         );
         let pairs = values
             .iter()
@@ -104,7 +104,7 @@ fn masks_stretch_axes_of_extent_one() {
         let less = if ordered { "a < b" } else { "equalEach(b, a)" };
         let source = format!(
             "\
-main(a, b) : Array {ty} [_,_,_] × Matrix {ty} _ _ → (Array Bool [_,_,_], Array Bool [_,_,_]) ← (equalEach(a, b), {less})
+main(a: Array {ty} [_,_,_], b: Matrix {ty} _ _) → (Array Bool [_,_,_], Array Bool [_,_,_]) ← (equalEach(a, b), {less})
 "
         );
         let shapes: &[[&[usize]; 2]] = &[
@@ -135,7 +135,7 @@ main(a, b) : Array {ty} [_,_,_] × Matrix {ty} _ _ → (Array Bool [_,_,_], Arra
         };
         let source = format!(
             "\
-main(m, r, c, x) : Matrix {ty} 2 3 × Vec {ty} 3 × Matrix {ty} 2 1 × {ty} → (Matrix Bool 2 3, Matrix Bool 2 3, Matrix Bool 2 3, Matrix Bool 2 3, Vec Bool 3, Matrix Bool 2 3) ←
+main(m: Matrix {ty} 2 3, r: Vec {ty} 3, c: Matrix {ty} 2 1, x: {ty}) → (Matrix Bool 2 3, Matrix Bool 2 3, Matrix Bool 2 3, Matrix Bool 2 3, Vec Bool 3, Matrix Bool 2 3) ←
   ({}, {}, {}, {}, {}, {})
 ",
             part("m", "r"),
@@ -162,7 +162,7 @@ main(m, r, c, x) : Matrix {ty} 2 3 × Vec {ty} 3 × Matrix {ty} 2 1 × {ty} → 
 fn a_failure_names_both_shapes_of_rank_eight() {
     let files = Packaged::new();
     let source = "\
-main(a, b) : Array Int [_,_,_,_,_,_,_,_] × Array Int [_,_,_,_,_,_,_,_] → Array Bool [_,_,_,_,_,_,_,_] ← equalEach(a, b)
+main(a: Array Int [_,_,_,_,_,_,_,_], b: Array Int [_,_,_,_,_,_,_,_]) → Array Bool [_,_,_,_,_,_,_,_] ← equalEach(a, b)
 ";
     let ones = [1; 8];
     let mut last = ones;
@@ -183,7 +183,7 @@ fn the_limit_counts_the_cells_of_the_mask() {
     let files = Packaged::new();
     let source = "\
 count(m: Matrix Bool _ _) → Int ← length(m)
-main(a, b) : Matrix Int _ 1 × Vec Int _ → Int ← count(equalEach(a, b))
+main(a: Matrix Int _ 1, b: Vec Int _) → Int ← count(equalEach(a, b))
 ";
     let inputs: Vec<_> = [(3, 4), (4097, 4096), (1, 0)]
         .iter()
@@ -205,7 +205,7 @@ use std.seq (flatMap)
 pick(n, a, b, s, t) ←
   m ← a < b
   if n == 0 then s else t
-main(a, b, s, t) : Vec Int _ × Vec Int _ × Seq String × Seq String → Seq String ←
+main(a: Vec Int _, b: Vec Int _, s: Seq String, t: Seq String) → Seq String ←
   flatMap(n ↦ pick(n, a, b, s, t), [0, 1])
 ";
     let inputs = [

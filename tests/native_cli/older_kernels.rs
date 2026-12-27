@@ -9,13 +9,13 @@ use rustix::fs::{CWD, FileType, Mode, mknodat};
 use std::os::unix::{fs::PermissionsExt, net::UnixListener};
 
 const READ: &str = "use std.fs (tryReadText)
-main(name) : String → String ←
+main(name: String) → String ←
   match tryReadText(name, 100)
     Ok(text) → text
     Err(error) → f\"{error}\"
 ";
 const REPLACE: &str = "use std.fs (replaceFileAtomic)
-main(name) : String → String ←
+main(name: String) → String ←
   match replaceFileAtomic(name, encodeUtf8(\"new\"))
     Ok(_) → \"replaced\"
     Err(error) → f\"{error}\"

@@ -1,6 +1,6 @@
 use std.net (resolve, connect, read, write, close)
 
-main(host, port, endpoint, count) : String × Int × String × Int → Result (⟨answers: Seq String ∥ body: Bytes⟩) IOError ←
+main(host: String, port: Int, endpoint: String, count: Int) → Result (⟨answers: Seq String ∥ body: Bytes⟩) IOError ←
   answers ← resolve(host, port)?
   socket ← connect(endpoint)?
   mapped ← parMap(x ↦ x + 1, [1,2])

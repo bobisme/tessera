@@ -14,7 +14,7 @@ use crate::{
 };
 use std::{fmt::Write, path::Path};
 
-const SOURCE: &str = "main(a, b) : Vec Int n × Vec Int n → Int ←
+const SOURCE: &str = "main(a: Vec Int n, b: Vec Int n) → Int ←
   total ← sum(a)
   if total > 100 then 0 else sum(a × b)
 ";
@@ -196,7 +196,7 @@ fn fixed_lengths_are_not_compared() {
 /// table shows which length its result has.
 #[test]
 fn broadcasting_keeps_only_a_length_that_it_can_not_stretch() {
-    let source = "main(a, b, c, one) : Vec Int n × Vec Int n × Vec Int m × Vec Int 1 → Bool ←
+    let source = "main(a: Vec Int n, b: Vec Int n, c: Vec Int m, one: Vec Int 1) → Bool ←
   toF64(sum(a + b) + sum(a - c) + sum(c × a)) + sum(one ÷ b) + toF64(sum(c + one) + sum(2 - a)) > 3
 ";
     let dir = tempfile::tempdir().unwrap();

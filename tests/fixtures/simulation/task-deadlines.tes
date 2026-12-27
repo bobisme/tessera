@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.time as clock
 
 produce(sender, delay, value, unit) ←
@@ -16,4 +16,4 @@ run(unit) ←
   elapsed ← clock.asNanoseconds(clock.since(clock.monotonicNow(), start))
   ⟨hit: hit ∥ missed: missed ∥ late: late ∥ elapsed: elapsed⟩
 
-main() : () → ⟨hit: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ missed: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ late: Option Int ∥ elapsed: Int⟩ ← task.scope(run)
+main() → ⟨hit: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ missed: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ late: Option Int ∥ elapsed: Int⟩ ← task.scope(run)

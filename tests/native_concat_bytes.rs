@@ -35,7 +35,7 @@ fn bytes_are_joined_wherever_they_come_from() {
         (
             "argument",
             seq,
-            "main(s) : Seq Bytes → (Bytes, Seq Bytes) ← (seq.concat(s), s)",
+            "main(s: Seq Bytes) → (Bytes, Seq Bytes) ← (seq.concat(s), s)",
             &[
                 "[[]]",
                 "[[[]]]",
@@ -47,39 +47,39 @@ fn bytes_are_joined_wherever_they_come_from() {
         (
             "literal",
             seq,
-            "main(a, b) : Bytes × Bytes → Bytes ← seq.concat([a, b, a])",
+            "main(a: Bytes, b: Bytes) → Bytes ← seq.concat([a, b, a])",
             &["[[],[]]", "[[1,200],[3]]"],
         ),
         (
             "made",
             seq,
-            "main(s) : Seq String → Bytes ← seq.concat(map(x ↦ seq.append(encodeUtf8(x), encodeUtf8(\"é\")), s))",
+            "main(s: Seq String) → Bytes ← seq.concat(map(x ↦ seq.append(encodeUtf8(x), encodeUtf8(\"é\")), s))",
             &["[[]]", r#"[["a","","日本"]]"#],
         ),
         (
             "helper",
             seq,
-            "main(rows) : Seq ⟨n: Int ∥ b: Seq Bytes⟩ → Seq ⟨n: Int ∥ b: Bytes⟩ ← map(r ↦ ⟨n: r.n ∥ b: joined(r.b)⟩, rows)
+            "main(rows: Seq ⟨n: Int ∥ b: Seq Bytes⟩) → Seq ⟨n: Int ∥ b: Bytes⟩ ← map(r ↦ ⟨n: r.n ∥ b: joined(r.b)⟩, rows)
 
-joined(parts) : Seq Bytes → Bytes ← seq.concat(parts)",
+joined(parts: Seq Bytes) → Bytes ← seq.concat(parts)",
             &[r#"[[{"n":1,"b":[[1],[2]]},{"n":2,"b":[]}]]"#, "[[]]"],
         ),
         (
             "nested",
             seq,
-            "main(s) : Seq (Seq Bytes) → Bytes ← seq.concat(seq.concat(s))",
+            "main(s: Seq (Seq Bytes)) → Bytes ← seq.concat(seq.concat(s))",
             &["[[]]", "[[[[1],[255]],[],[[3,4]]]]"],
         ),
         (
             "state",
             seq,
-            "main(s, k) : Seq Bytes × Int → Bytes ← iterate(b ↦ seq.concat([b, seq.concat(s)]), k, seq.concat(s))",
+            "main(s: Seq Bytes, k: Int) → Bytes ← iterate(b ↦ seq.concat([b, seq.concat(s)]), k, seq.concat(s))",
             &["[[[1],[2]],3]", "[[],2]", "[[[9]],0]"],
         ),
         (
             "arm",
             seq,
-            "main(s, k) : Seq Bytes × Int → Result Bytes Int ← if k > 0 then Ok(seq.concat(s)) else Err(length(seq.concat(s)))",
+            "main(s: Seq Bytes, k: Int) → Result Bytes Int ← if k > 0 then Ok(seq.concat(s)) else Err(length(seq.concat(s)))",
             &["[[[1],[2]],3]", "[[[1],[2]],0]"],
         ),
     ]);
@@ -91,7 +91,7 @@ fn the_library_joins_and_replaces() {
         (
             "join",
             "std.text (joinWith)",
-            "main(by, s) : String × Seq String → String ← joinWith(by, s)",
+            "main(by: String, s: Seq String) → String ← joinWith(by, s)",
             &[
                 r#"["-",[]]"#,
                 r#"["-",["a"]]"#,
@@ -102,7 +102,7 @@ fn the_library_joins_and_replaces() {
         (
             "replace",
             "std.text (replaceAll)",
-            "main(s, a, b) : String × String × String → String ← replaceAll(s, a, b)",
+            "main(s: String, a: String, b: String) → String ← replaceAll(s, a, b)",
             &[
                 r#"["banana","an","é"]"#,
                 r#"["abc","","-"]"#,
@@ -113,7 +113,7 @@ fn the_library_joins_and_replaces() {
         (
             "split",
             "std.text (splitOn)",
-            "main(s, by) : String × String → (Seq String, Int, Int) ← (splitOn(s, by), length(splitOn(s, by)), length(splitOn(s, \"\")))",
+            "main(s: String, by: String) → (Seq String, Int, Int) ← (splitOn(s, by), length(splitOn(s, by)), length(splitOn(s, \"\")))",
             &[
                 r#"["aé日",""]"#,
                 r#"["",""]"#,
@@ -132,7 +132,7 @@ fn many_parts_are_joined_in_one_pass() {
         "many",
         "use std.seq (range)
 use std.text (joinWith)
-main(n) : Int → (Int, String) ←
+main(n: Int) → (Int, String) ←
   s ← joinWith(\", \", map(i ↦ f\"part {i}\", range(0, n)))
   (length(s), slice(length(s) - 12, length(s), s))
 ",
@@ -151,37 +151,37 @@ fn sequences_of_bytes_convert_both_ways() {
         (
             "pack",
             import,
-            "main(s) : Seq U8 → (Bytes, Seq U8) ← (bytes.fromSeq(s), s)",
+            "main(s: Seq U8) → (Bytes, Seq U8) ← (bytes.fromSeq(s), s)",
             inputs,
         ),
         (
             "unpack",
             import,
-            "main(b) : Bytes → (Seq U8, Bytes, Int) ← (bytes.toSeq(b), b, sum(map(x ↦ toInt(x), bytes.toSeq(b))))",
+            "main(b: Bytes) → (Seq U8, Bytes, Int) ← (bytes.toSeq(b), b, sum(map(x ↦ toInt(x), bytes.toSeq(b))))",
             inputs,
         ),
         (
             "both",
             import,
-            "main(b) : Bytes → Bool ← bytes.fromSeq(bytes.toSeq(b)) = b",
+            "main(b: Bytes) → Bool ← bytes.fromSeq(bytes.toSeq(b)) = b",
             inputs,
         ),
         (
             "rows",
             import,
-            "main(all) : Seq Bytes → (Seq (Seq U8), Seq Bytes) ← (map(b ↦ bytes.toSeq(b), all), map(b ↦ bytes.fromSeq(reverse(bytes.toSeq(b))), all))",
+            "main(all: Seq Bytes) → (Seq (Seq U8), Seq Bytes) ← (map(b ↦ bytes.toSeq(b), all), map(b ↦ bytes.fromSeq(reverse(bytes.toSeq(b))), all))",
             &["[[[1,2,3],[],[255]]]", "[[]]"],
         ),
         (
             "state",
             import,
-            "main(b, k) : Bytes × Int → Bytes ← iterate(x ↦ bytes.fromSeq(seq.append(bytes.toSeq(x), bytes.toSeq(b))), k, b)",
+            "main(b: Bytes, k: Int) → Bytes ← iterate(x ↦ bytes.fromSeq(seq.append(bytes.toSeq(x), bytes.toSeq(b))), k, b)",
             &["[[1,2],3]", "[[],2]", "[[9],0]"],
         ),
         (
             "arm",
             import,
-            "main(b, k) : Bytes × Int → Option (Seq U8) ← if k > 0 then Some(bytes.toSeq(b)) else None()",
+            "main(b: Bytes, k: Int) → Option (Seq U8) ← if k > 0 then Some(bytes.toSeq(b)) else None()",
             &["[[1,2],3]", "[[1,2],0]"],
         ),
     ]);
@@ -224,13 +224,13 @@ fn text_of_bytes_is_written_and_read() {
         (
             "hex",
             "std.bytes (toHex)",
-            "main(b) : Bytes → String ← toHex(b)",
+            "main(b: Bytes) → String ← toHex(b)",
             &["[[]]", "[[0,9,10,171,255]]"],
         ),
         (
             "unhex",
             "std.bytes (fromHex)",
-            "main(s) : String → Option Bytes ← fromHex(s)",
+            "main(s: String) → Option Bytes ← fromHex(s)",
             &[
                 r#"[""]"#,
                 r#"["00ffAb9F"]"#,
@@ -242,13 +242,13 @@ fn text_of_bytes_is_written_and_read() {
         (
             "encode",
             "std.url (encode)",
-            "main(s) : String → String ← encode(s)",
+            "main(s: String) → String ← encode(s)",
             &[r#"[""]"#, r#"["a-Z_0.~ /é日%"]"#],
         ),
         (
             "decode",
             "std.url (decode)",
-            "main(s) : String → Option String ← decode(s)",
+            "main(s: String) → Option String ← decode(s)",
             &[
                 r#"["a%20b%C3%A9"]"#,
                 r#"["%"]"#,
@@ -260,13 +260,13 @@ fn text_of_bytes_is_written_and_read() {
         (
             "query",
             "std.url (parseQuery)",
-            "main(s) : String → Seq (String, String) ← parseQuery(s)",
+            "main(s: String) → Seq (String, String) ← parseQuery(s)",
             &[r#"["a=1&b=%20x&c"]"#, r#"[""]"#, r#"["a=%"]"#],
         ),
         (
             "build",
             "std.url (buildQuery)",
-            "main(s) : Seq (String, String) → String ← buildQuery(s)",
+            "main(s: Seq (String, String)) → String ← buildQuery(s)",
             &[r#"[[["a","1 &"],["é",""]]]"#, "[[]]"],
         ),
     ]);

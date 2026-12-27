@@ -43,7 +43,7 @@ const PROGRAMS: [(&str, &str, &str); 17] = [
         "1",
     ),
     (
-        "use std.seq as seq\nh(v: Vec Int 2) → Seq Int ← seq.append(v, [7])\nmain(u: Int) → Seq Int ← h([u, 1])\n",
+        "use std.seq\nh(v: Vec Int 2) → Seq Int ← seq.append(v, [7])\nmain(u: Int) → Seq Int ← h([u, 1])\n",
         "3",
         "[3, 1, 7]",
     ),

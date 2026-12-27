@@ -44,7 +44,7 @@ fn finishes(name: &str, command: &mut Command) -> String {
 fn pure_programs_without_parameters_do_not_wait_for_a_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("three.tes");
-    std::fs::write(&file, "main() : () → Int ← 3\n").unwrap();
+    std::fs::write(&file, "main() → Int ← 3\n").unwrap();
     for command in ["run", "inspect"] {
         let output = finishes(
             command,

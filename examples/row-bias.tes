@@ -1,1 +1,1 @@
-shift(x, bias) : Matrix Int rows cols × Vec Int cols → Matrix Int rows cols ← x + bias
+shift(x: Matrix Int rows cols, bias: Vec Int cols) → Matrix Int rows cols ← x + bias

@@ -1,5 +1,5 @@
 use std.machine (applyEvent, scanMachine)
-use std.seq as seq
+use std.seq
 
 ## A lift as a state machine.
 type State ← Idle(Int) | Moving(Int, Int) | Halted(Int)

@@ -91,7 +91,7 @@ fn sequences_match_vectors_and_native_code() {
 
         // And matches the array frontend, which runs different code.
         let mean = run(
-            "use std.stats (stddev)\n\nmain(xs) : Vec F64 n → F64 ← stddev(xs)\n",
+            "use std.stats (stddev)\n\nmain(xs: Vec F64 n) → F64 ← stddev(xs)\n",
             &reals.replace(',', ""),
         );
         let stddev = mean
@@ -127,12 +127,12 @@ fn empty_and_failing_sequences_behave_like_vectors() {
             "product overflow at logical index 1",
         ),
     ] {
-        let source = format!("main(xs) : Seq {element} → {element} ← {body}\n");
+        let source = format!("main(xs: Seq {element}) → {element} ← {body}\n");
         assert_eq!(run(&source, input), expected, "{body} {input}");
     }
-    let mean = "use std.stats (mean)\n\nmain(xs) : Seq F64 → F64 ← mean(xs)\n";
+    let mean = "use std.stats (mean)\n\nmain(xs: Seq F64) → F64 ← mean(xs)\n";
     assert_eq!(run(mean, "[[]]"), "division by zero");
-    let add = "main(xs, ys) : Seq I64 × Seq I64 → Seq I64 ← xs + ys\n";
+    let add = "main(xs: Seq I64, ys: Seq I64) → Seq I64 ← xs + ys\n";
     assert_eq!(run(add, "[[1, 2], [3, 4]]"), "⟨result: [4, 6]⟩");
     assert_eq!(
         run(add, "[[1, 2], [3]]"),
@@ -143,7 +143,7 @@ fn empty_and_failing_sequences_behave_like_vectors() {
 #[test]
 fn wrong_elements_are_reported_at_the_callers_line() {
     let output = run(
-        "use std.stats as stats\n\naverage(xs) ← stats.mean(xs)\n\nmain(words) : Seq String → F64 ←\n  average(words)\n",
+        "use std.stats\n\naverage(xs) ← stats.mean(xs)\n\nmain(words: Seq String) → F64 ←\n  average(words)\n",
         "[[\"a\"]]",
     );
     assert!(
@@ -156,10 +156,10 @@ fn wrong_elements_are_reported_at_the_callers_line() {
 
 #[test]
 fn square_roots_of_numbers() {
-    let source = "main(x) : F64 → F64 ← sqrt(x)\n";
+    let source = "main(x: F64) → F64 ← sqrt(x)\n";
     assert_eq!(run(source, "2"), "⟨result: 1.4142135623730951⟩");
     assert_eq!(run(source, "-1"), "sqrt of a negative number");
-    let output = run("main(n) : Int → F64 ← sqrt(n)\n", "4");
+    let output = run("main(n: Int) → F64 ← sqrt(n)\n", "4");
     assert_eq!(
         output,
         "main.tes:line 1: sqrt needs an F64 or F32, got Int; use toF64"
@@ -198,9 +198,9 @@ fn statistics_refuse_a_matrix() {
         }
     }
     // The primitive behind it is not a name programs can use.
-    let output = run("main(x) : Seq Int → Int ← vectorOnly(x)\n", "[[1]]");
+    let output = run("main(x: Seq Int) → Int ← vectorOnly(x)\n", "[[1]]");
     assert!(output.contains("unknown name 'vectorOnly'"), "{output}");
-    let own = "vectorOnly(x) : Int → Int ← x + 1\n\nmain(x) : Int → Int ← vectorOnly(x)\n";
+    let own = "vectorOnly(x: Int) → Int ← x + 1\n\nmain(x: Int) → Int ← vectorOnly(x)\n";
     assert_eq!(run(own, "1"), "⟨result: 2⟩");
 }
 
@@ -251,7 +251,7 @@ fn a_length_divides_an_f32_and_another_int_does_not() {
             "main.tes:line 1: cannot mix typed F32 with Int; use an explicit numeric conversion",
         ),
     ] {
-        let source = format!("main(x, k) : Seq F32 × Int → F32 ← {body}\n");
+        let source = format!("main(x: Seq F32, k: Int) → F32 ← {body}\n");
         assert_eq!(run(&source, "[[1, 2, 3, 4], 2]"), expected, "{body}");
     }
 }

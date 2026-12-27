@@ -85,7 +85,7 @@ inTurn(next, unit) ←
   _ ← yield()
   next(())
 
-stopReason(code) : Int → StopReason ←
+stopReason(code: Int) → StopReason ←
   if code = 0 then Interrupted()
   else if code = 1 then Terminated()
   else if code = 2 then Disconnected()
@@ -93,6 +93,6 @@ stopReason(code) : Int → StopReason ←
 
 runServe(next, work) ← ?
 
-stopped(cancelled) : Bool → Stopped ← if cancelled then Cancelled() else Failed()
+stopped(cancelled: Bool) → Stopped ← if cancelled then Cancelled() else Failed()
 
 runBracket(body, release) ← ?

@@ -47,9 +47,7 @@ paths and checks that the selected values are public before formatting them.
 ### Layout and precedence
 
 ```tessera
-pub project(w, xs)
-  : Matrix F32 k n
-  × Matrix F32 m k
+pub project(w: Matrix F32 k n, xs: Matrix F32 m k)
   → Matrix F32 m n
   spec
     requires k > 0
@@ -259,7 +257,7 @@ named structural alias when several fields travel together:
 
 ```tessera
 type Head d h ← ⟨q: Matrix F32 d h ∥ k: Matrix F32 d h ∥ v: Matrix F32 d h ∥ out: Matrix F32 h d⟩
-pub projectQ(head, x) : Head d h × Matrix F32 t d → Matrix F32 t h
+pub projectQ(head: Head d h, x: Matrix F32 t d) → Matrix F32 t h
   ← x @ head.q
 ```
 

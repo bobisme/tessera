@@ -11,7 +11,7 @@ fn with_word(bytes: &[u8], at: usize, word: usize) -> Vec<u8> {
 fn map_intervals_are_strictly_nested_metadata() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("maps.tes");
-    let source = "f(x) : Matrix Int m n → Matrix Int m n ← mapRows(r ↦ map(a ↦ a + 1, r), x)\n";
+    let source = "f(x: Matrix Int m n) → Matrix Int m n ← mapRows(r ↦ map(a ↦ a + 1, r), x)\n";
     fs::write(&entry, source).unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
     linked

@@ -775,7 +775,7 @@ mod tests {
     fn other_colons_stay() {
         for text in [
             "f(x: Int) → Int ← x\nlimit : Int ← 3",
-            "f(x)\n  : Int → Int\n  ← x",
+            "f(x: Int)\n  → Int\n  ← x",
             "f(x) ←\n  ⟨a: x\n   b : x ⟩",
             "f(x) ← ⟨a: 1 ∥ g: y ↦ y⟩",
             "f(x) ← ⟨a: (1, 2)⟩ → (y ↦ y.a)",

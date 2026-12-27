@@ -118,7 +118,7 @@ fn native_unicode_lower_matches_interpreter_in_context() {
     let binary = directory.path().join("lower");
     std::fs::write(
         &source,
-        "use std.text (lower)\nmain(text) : String → String ← lower(text)\n",
+        "use std.text (lower)\nmain(text: String) → String ← lower(text)\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))

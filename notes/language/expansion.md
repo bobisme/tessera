@@ -38,13 +38,13 @@ equivalence for a race.
 The CPU scalar interpreter supports `std.task`:
 
 ```tessera
-use std.task as task
+use std.task
 
-work(unit) : Unit → Option Int ←
+work(unit: Unit) → Option Int ←
   child ← task.spawn(unit ↦ 6 × 7, [])
   task.join(child)
 
-main() : () → Option Int ← task.scope(work)
+main() → Option Int ← task.scope(work)
 ```
 
 `scope` runs a callback with `Unit` and owns its children. `spawn` queues a

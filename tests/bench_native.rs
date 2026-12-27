@@ -43,7 +43,7 @@ fn backends(dir: &Path) -> Vec<&'static str> {
 }
 
 /// `at` fails with the value that it gets, so a run shows what was computed.
-const HELPERS: &str = r#"use std.seq as seq
+const HELPERS: &str = r#"use std.seq
 use std.text (words)
 
 type Shape ← Circle(Int) | Named(String, Seq Int) | Empty

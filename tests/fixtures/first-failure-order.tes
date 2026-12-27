@@ -8,22 +8,22 @@ before(n) ←
   _ ← if true then 6 × 7 else quotient(1, 0)
   print("committed")
 
-bindings(n) : Int → Unit ←
+bindings(n: Int) → Unit ←
   _ ← before(n)
   _ ← over(n)
   _ ← zero(n)
   print("later")
 
-arguments(n) : Int → Unit ←
+arguments(n: Int) → Unit ←
   _ ← before(n)
   _ ← combine(over(n), zero(n))
   print("later")
 
-pipeline(n) : Int → Unit ←
+pipeline(n: Int) → Unit ←
   _ ← before(n)
-  _ ← over(n) → combine(zero(n))
+  _ ← over(n) → combine(zero(n), _)
   print("later")
 
-fields(n) : Int → ⟨a: Int ∥ b: Int ∥ c: Unit⟩ ←
+fields(n: Int) → ⟨a: Int ∥ b: Int ∥ c: Unit⟩ ←
   _ ← before(n)
   ⟨a: over(n) ∥ b: zero(n) ∥ c: print("later")⟩

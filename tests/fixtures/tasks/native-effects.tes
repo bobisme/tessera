@@ -1,7 +1,7 @@
-use std.task as task
+use std.task
 use std.io (printOrFail, tryPrint, printError)
-use std.fs as fs
-use std.cli as cli
+use std.fs
+use std.cli
 
 ## Each kind of effect, in a child with some rights and then in the owner.
 unitText(r) ←
@@ -59,7 +59,7 @@ kindsIn(n, k, unit) ←
   first ← task.join(child)
   (first, several(k, ()))
 
-pub kinds(n, k) : Int × Int → (Option String, String) ← task.scope(kindsIn(n, k))
+pub kinds(n: Int, k: Int) → (Option String, String) ← task.scope(kindsIn(n, k))
 
 ## Effects of several tasks happen in the order of their turns.
 steps(name, unit) ←
@@ -98,7 +98,7 @@ ordering(k, unit) ←
   _ ← printOrFail("end")
   (x, y)
 
-pub turns(k) : Int → (Option String, Option String) ← task.scope(ordering(k))
+pub turns(k: Int) → (Option String, Option String) ← task.scope(ordering(k))
 
 ## A peer fails before, between and after the effects of two others.
 failing(k, unit) ←
@@ -117,7 +117,7 @@ racing(k, unit) ←
   y ← task.join(a)
   (x, y)
 
-pub peers(k) : Int → (Option String, Option String) ← task.scope(racing(k))
+pub peers(k: Int) → (Option String, Option String) ← task.scope(racing(k))
 
 ## Rights only shrink, and a task has its own again after an inner scope.
 tagged(tag, unit) ←
@@ -147,7 +147,7 @@ family(k, unit) ←
   y ← task.join(b)
   (x, y, tagged("owner", ()))
 
-pub nested(k) : Int → (Option (String, (Option String, String, Option String), String), Option (String, (Option String, String, Option String), String), String) ←
+pub nested(k: Int) → (Option (String, (Option String, String, Option String), String), Option (String, (Option String, String, Option String), String), String) ←
   task.scope(family(k))
 
 ## The inner scope of the first child fails while its peer waits. The peer and
@@ -176,7 +176,7 @@ unwinding(k, unit) ←
   _ ← task.join(a)
   task.join(q)
 
-pub unwound(k) : Int → Option String ← task.scope(unwinding(k))
+pub unwound(k: Int) → Option String ← task.scope(unwinding(k))
 
 ## A misspelt right is an error of the spawn, before the child runs.
 asked(k, unit) ←
@@ -184,7 +184,7 @@ asked(k, unit) ←
   a ← task.spawn(steps("a"), [(if k = 0 then "io.stdout" else "io.stdou\"t")])
   task.join(a)
 
-pub unknown(k) : Int → Option String ← task.scope(asked(k))
+pub unknown(k: Int) → Option String ← task.scope(asked(k))
 
 ## Lines much longer than a pipe holds. Two captured strings also take the
 ## small form of a row (bn-2wru7).
@@ -200,7 +200,7 @@ writing(text, unit) ←
   y ← task.join(a)
   (x, y)
 
-pub long(text) : String → (Option Int, Option Int) ← task.scope(writing(text))
+pub long(text: String) → (Option Int, Option Int) ← task.scope(writing(text))
 
 ## A line that is out before the task runs out of stack.
 making(k, unit) ←
@@ -211,7 +211,7 @@ exhausting(k, unit) ←
   _ ← printOrFail("owner")
   task.join(task.spawn(making(k), ["io.stdout"]))
 
-pub exhausted(k) : Int → Option String ← task.scope(exhausting(k))
+pub exhausted(k: Int) → Option String ← task.scope(exhausting(k))
 
 ## The last effect may find too little stack.
 deepCall(k, unit) ←
@@ -235,4 +235,4 @@ reserving(k, unit) ←
   _ ← printOrFail("after")
   got
 
-pub reserve(k) : Int → Option (Seq String) ← task.scope(reserving(k))
+pub reserve(k: Int) → Option (Seq String) ← task.scope(reserving(k))

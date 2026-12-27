@@ -457,8 +457,8 @@ fn native_effects_stop_when_failures_run_out_of_words() {
     let (_dir, linked) = source(
         "use std.fs (tryReadBytes)
 use std.seq (range)
-failed(k) : Int → Result Bytes IOError ← if k = 0 then tryReadBytes(\"data\", 1) else tryReadBytes(\"data\", 2)
-main(n) : Int → Int ←
+failed(k: Int) → Result Bytes IOError ← if k = 0 then tryReadBytes(\"data\", 1) else tryReadBytes(\"data\", 2)
+main(n: Int) → Int ←
   first ← failed(0)
   fold((total, k) ↦ (if failed(k) = first then total + 1 else total), 0, range(1, n + 1))
 ",
@@ -493,9 +493,9 @@ fn native_effects_scope_partial_reads_early_returns_and_release() {
     let objects = Objects::new();
     let (_dir, linked) = source(
         r#"
-use std.fs as fs
+use std.fs
 use std.io (printOrFail)
-main(path, n) : String × Int → Result Int IOError ←
+main(path: String, n: Int) → Result Int IOError ←
   _ ← printOrFail("before")
   count ← fs.withFile(path, ReadOnly, file ↦ useFile(file, n))?
   _ ← printOrFail("after")
@@ -587,8 +587,8 @@ fn native_effects_unwind_nested_scopes_inside_out() {
     let objects = Objects::new();
     let (_dir, linked) = source(
         r#"
-use std.fs as fs
-main(n) : Int → Result Int IOError ← fs.withFile("outer", ReadOnly, file ↦ outer(file, n))
+use std.fs
+main(n: Int) → Result Int IOError ← fs.withFile("outer", ReadOnly, file ↦ outer(file, n))
 outer(file, n) ←
   bytes ← fs.readUpTo(3, file)?
   inner ← fs.withFile("inner", ReadOnly, file ↦ finish(file, n))?
@@ -639,7 +639,7 @@ fn native_effects_write_result_and_later_output_follow_production_order() {
         r#"
 use std.fs (tryWriteText)
 use std.io (printOrFail)
-main(path, text) : String × String → Result Int IOError ←
+main(path: String, text: String) → Result Int IOError ←
   _ ← printOrFail("before")
   _ ← tryWriteText(path, text)?
   _ ← printOrFail("after")
@@ -683,7 +683,7 @@ fn native_effects_transfer_actual_bounded_bytes_to_atomic_replacement() {
         r#"
 use std.fs (tryReadBytes, replaceFileAtomic)
 use std.io (printOrFail)
-main(limit) : Int → Result Bytes IOError ←
+main(limit: Int) → Result Bytes IOError ←
   bytes ← tryReadBytes("data", limit)?
   _ ← replaceFileAtomic("output", bytes)?
   _ ← printOrFail("after")
@@ -731,7 +731,7 @@ fn native_effects_refuse_unsupported_operations_before_consumer() {
             "tryReadText",
             r#"
 use std.fs (tryReadText)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   if n = 0 then 1 else
     match tryReadText("data")
       Ok(_) → 2
@@ -744,7 +744,7 @@ main(n) : Int → Int ←
             r#"
 use std.fs (streamFile)
 use std.text (countUtf8Words)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   match countUtf8Words((n, n, n), streamFile(4, "data"))
     Ok(_) → 2
     Err(_) → 3
@@ -767,17 +767,17 @@ main(n) : Int → Int ←
 /// A task that owns a scope there can, and so can the entry.
 #[test]
 fn packaged_tasks_refuse_to_wait_in_their_files() {
-    const HEAD: &str = "use std.task as task
+    const HEAD: &str = "use std.task
 use std.fs (withFile, readUpTo)
-use std.time as time
+use std.time
 size(file) ← Ok(length(readUpTo(4, file)?))
 open(inside) ← match withFile(\"data\", ReadOnly, file ↦ Ok(inside(file)))
   Ok(n) → n
   Err(_) → 0
-rest(n) : Int → Int ←
+rest(n: Int) → Int ←
   _ ← time.sleep(time.milliseconds(n))
   n
-turn(n) : Int → Int ←
+turn(n: Int) → Int ←
   _ ← task.yield()
   n
 one(job) ← task.both(job, unit ↦ 1, []).0
@@ -785,7 +785,7 @@ group(n) ← one(unit ↦ n)
 held(n) ← task.bracket(n, i ↦ rest(i), (i, o) ↦ ())
 undone(n) ← task.bracket(n, i ↦ i, (i, o) ↦ task.yield())
 owned(n, unit) ← rest(n)
-alone(n, unit) : Int × Unit → Int ← open(file ↦ rest(n))
+alone(n: Int, unit: Unit) → Int ← open(file ↦ rest(n))
 ";
     for (operation, body) in [
         ("sleep", "one(unit ↦ open(file ↦ rest(n)))"),
@@ -817,7 +817,7 @@ alone(n, unit) : Int × Unit → Int ← open(file ↦ rest(n))
             "one(unit ↦ open(file ↦ task.bracket(n, i ↦ i, (i, o) ↦ ())))",
         ),
     ] {
-        let (_dir, linked) = source(&format!("{HEAD}main(n) : Int → Int ← {body}\n"));
+        let (_dir, linked) = source(&format!("{HEAD}main(n: Int) → Int ← {body}\n"));
         let plan = linked.ordered_plan().unwrap().unwrap();
         let built = plan.with_standalone_provider(|_, _| ());
         if operation.is_empty() {
@@ -840,7 +840,7 @@ alone(n, unit) : Int × Unit → Int ← open(file ↦ rest(n))
 #[test]
 fn native_effects_do_not_combine_with_snapshots_or_narrow_profiles() {
     let (_dir, linked) = source(
-        "use std.io (printOrFail)\nmain(n) : Int → Int ←\n  _ ← printOrFail(\"before\")\n  n\n",
+        "use std.io (printOrFail)\nmain(n: Int) → Int ←\n  _ ← printOrFail(\"before\")\n  n\n",
     );
     let refusal = linked
         .with_snapshot_launcher(|_, _| panic!("effectful snapshot reached emitter"))
@@ -853,7 +853,7 @@ fn native_effects_do_not_combine_with_snapshots_or_narrow_profiles() {
 
     for kind in ["Seq Int", "Map Int Int"] {
         let (_dir, linked) = source(&format!(
-            "use std.io (printOrFail)\nmain(items) : {kind} → Int ←\n  _ ← printOrFail(\"before\")\n  length(items)\n",
+            "use std.io (printOrFail)\nmain(items: {kind}) → Int ←\n  _ ← printOrFail(\"before\")\n  length(items)\n",
         ));
         let refusal = if kind == "Seq Int" {
             linked.with_native_sequence(|_, _| panic!("effectful sequence reached emitter"))
@@ -896,7 +896,7 @@ fn native_effects_keep_captured_lambda_steps_and_failure_provenance() {
         r#"
 use std.io (printOrFail)
 make(n) ← x ↦ quotient(x, n)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   _ ← printOrFail("before")
   divide ← make(n)
   result ← divide(12)
@@ -930,7 +930,7 @@ fn native_effects_capture_owned_text() {
     let (_dir, linked) = source(
         r#"
 use std.io (printOrFail)
-main(text, n) : String × Int → Unit ←
+main(text: String, n: Int) → Unit ←
   emit ← x ↦ printOrFail(text)
   emit(n)
 "#,
@@ -961,7 +961,7 @@ fn native_effects_consume_lazy_file_streams_once() {
     let (_dir, linked) = source(
         r#"
 use std.fs (streamFile)
-main(path, size, bound) : String × Int × Int → Result (Seq Bytes) IOError ←
+main(path: String, size: Int, bound: Int) → Result (Seq Bytes) IOError ←
   takeUpTo(bound, streamFile(size, path))
 "#,
     );
@@ -1019,7 +1019,7 @@ fn native_effects_cancel_without_opening_file() {
     let (_dir, linked) = source(
         r#"
 use std.fs (streamFile)
-main(path) : String → Unit ← cancelStream(streamFile(4, path))
+main(path: String) → Unit ← cancelStream(streamFile(4, path))
 "#,
     );
     compare(
@@ -1049,7 +1049,7 @@ fn native_effects_meter_executed_steps_and_pulls_before_dispatch() {
         r#"
 use std.fs (streamFile)
 use std.io (printOrFail)
-main(n) : Int → Result Int IOError ←
+main(n: Int) → Result Int IOError ←
   _ ← printOrFail("before")
   k ← if n = 0 then 2 + 3 else quotient(4,n)
   chunks ← takeUpTo(k, streamFile(4, "data"))?
@@ -1539,7 +1539,7 @@ fn a_ticket_or_channel_never_enters_a_shared_body() {
     let work = terms.join(" + ");
     let program = |body: &str| {
         format!(
-            "use std.task as task\n\nwork(ends, x) ←\n  n ← {work}\n  {body}\n\nrun(k, unit) ←\n  ends ← task.channel(2, 0)\n  a ← work(ends, k + 1)\n  b ← work(ends, k + 2)\n  _ ← task.send(ends.sender, k)\n  task.receive(ends.receiver)\n\nmain(k) : Int → Option Int ← task.scope(run(k))\n"
+            "use std.task\n\nwork(ends, x) ←\n  n ← {work}\n  {body}\n\nrun(k, unit) ←\n  ends ← task.channel(2, 0)\n  a ← work(ends, k + 1)\n  b ← work(ends, k + 2)\n  _ ← task.send(ends.sender, k)\n  task.receive(ends.receiver)\n\nmain(k: Int) → Option Int ← task.scope(run(k))\n"
         )
     };
     // Only numbers cross here.
@@ -1565,7 +1565,7 @@ fn a_ticket_or_channel_never_enters_a_shared_body() {
 fn a_sleep_keeps_two_loops_apart() {
     let loops = |[first, between, second]: [&str; 3]| {
         let text = format!(
-            "use std.time (nanoseconds, sleep)\n\nmain(xs, n) : Seq Int × Int → Int ←\n  d ← nanoseconds(n)\n  _ ← sleep(d)\n  ys ← map(x ↦ one(x, d), xs)\n  _ ← {between}\n  fold((t, y) ↦ two(t, y, d), 0, ys)\n\none(x, d) ←\n  _ ← {first}\n  x × 3\n\ntwo(t, y, d) ←\n  _ ← {second}\n  t + y\n"
+            "use std.time (nanoseconds, sleep)\n\nmain(xs: Seq Int, n: Int) → Int ←\n  d ← nanoseconds(n)\n  _ ← sleep(d)\n  ys ← map(x ↦ one(x, d), xs)\n  _ ← {between}\n  fold((t, y) ↦ two(t, y, d), 0, ys)\n\none(x, d) ←\n  _ ← {first}\n  x × 3\n\ntwo(t, y, d) ←\n  _ ← {second}\n  t + y\n"
         );
         let (_dir, linked) = source(&text);
         let ordered = linked.ordered_plan().unwrap().unwrap();
@@ -1602,7 +1602,7 @@ fn a_body_with_an_effect_or_a_turn_is_not_shared() {
     let work = terms.join(" + ");
     let shared = |extra: &str| {
         let text = format!(
-            "use std.fs as fs\nuse std.io as io\nuse std.path as path\nuse std.task as task\nuse std.time as time\n\nleaf(k, unit) ← k\n\nwork(x) ←\n  n ← {work}\n  {extra}\n  n + 1\n\nrun(k, unit) ←\n  first ← task.spawn(leaf(k), [])\n  second ← task.spawn(leaf(k), [])\n  a ← work(k + 1)\n  b ← work(k + 2)\n  _ ← task.join(first)\n  _ ← task.join(second)\n  a + b\n\nmain(k) : Int → Int ← task.scope(run(k))\n"
+            "use std.fs\nuse std.io\nuse std.path\nuse std.task\nuse std.time\n\nleaf(k, unit) ← k\n\nwork(x) ←\n  n ← {work}\n  {extra}\n  n + 1\n\nrun(k, unit) ←\n  first ← task.spawn(leaf(k), [])\n  second ← task.spawn(leaf(k), [])\n  a ← work(k + 1)\n  b ← work(k + 2)\n  _ ← task.join(first)\n  _ ← task.join(second)\n  a + b\n\nmain(k: Int) → Int ← task.scope(run(k))\n"
         );
         shared_bodies(&text).unwrap_or_else(|refusal| panic!("{extra}: {refusal}"))
     };

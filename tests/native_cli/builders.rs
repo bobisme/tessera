@@ -12,20 +12,20 @@ const BUILDERS: &[(&str, &str)] = &[
     (
         "snapshots",
         "type Seen ← ⟨first: bytes.Builder ∥ old: bytes.Builder ∥ new: bytes.Builder ∥ total: Int⟩
-main(cap, parts, b, n) : Int × Seq String × Bytes × Int → Result (Bytes, Bytes, Bytes, Int) bytes.Error ←
+main(cap: Int, parts: Seq String, b: Bytes, n: Int) → Result (Bytes, Bytes, Bytes, Int) bytes.Error ←
   start ← bytes.builder(cap)?
   base ← bytes.append(start, b)?
   end ← tryFold(turn, ⟨first: base ∥ old: start ∥ new: base ∥ total: n⟩, parts)?
   Ok((bytes.finish(end.first), bytes.finish(end.old), bytes.finish(end.new), end.total))
 
-turn(seen, part) : Seen × String → Result Seen bytes.Error ←
+turn(seen: Seen, part: String) → Result Seen bytes.Error ←
   next ← bytes.append(seen.new, encodeUtf8(part))?
   Ok(⟨seen ∥ old: seen.new ∥ new: next ∥ total: seen.total + length(bytes.finish(next))⟩)",
     ),
     // Two continuations of one builder, and one of each of those.
     (
         "branches",
-        "main(cap, parts, b, n) : Int × Seq String × Bytes × Int → Result (Bytes, Bytes, Bytes, Bytes) bytes.Error ←
+        "main(cap: Int, parts: Seq String, b: Bytes, n: Int) → Result (Bytes, Bytes, Bytes, Bytes) bytes.Error ←
   base ← tryFold((s, part) ↦ bytes.append(s, encodeUtf8(part)), bytes.builder(cap)?, parts)?
   left ← bytes.append(base, b)?
   right ← bytes.append(base, encodeUtf8(\"é\"))?
@@ -35,12 +35,12 @@ turn(seen, part) : Seen × String → Result Seen bytes.Error ←
     // A chunk that is a view of the builder it extends.
     (
         "itself",
-        "main(cap, parts, b, n) : Int × Seq String × Bytes × Int → Result Bytes bytes.Error ←
+        "main(cap: Int, parts: Seq String, b: Bytes, n: Int) → Result Bytes bytes.Error ←
   s ← bytes.append(bytes.builder(cap)?, b)?
   t ← tryFold(twice, s, parts)?
   Ok(bytes.finish(t))
 
-twice(s, part) : bytes.Builder × String → Result bytes.Builder bytes.Error ←
+twice(s: bytes.Builder, part: String) → Result bytes.Builder bytes.Error ←
   all ← bytes.finish(s)
   t ← bytes.append(s, slice(quotient(length(all), 2), length(all), all))?
   size ← length(all)
@@ -49,7 +49,7 @@ twice(s, part) : bytes.Builder × String → Result bytes.Builder bytes.Error �
     // The state survives a refused append, and a chunk ends with its turn.
     (
         "refused",
-        "main(cap, parts, b, n) : Int × Seq String × Bytes × Int → Result (Bytes, Int) bytes.Error ←
+        "main(cap: Int, parts: Seq String, b: Bytes, n: Int) → Result (Bytes, Int) bytes.Error ←
   s ← bytes.builder(cap)?
   t ← fold(attempt, ⟨held: s ∥ lost: 0⟩, parts)
   u ← attempt(t, utf8Or(\"?\", decodeUtf8(b)))
@@ -57,7 +57,7 @@ twice(s, part) : bytes.Builder × String → Result bytes.Builder bytes.Error �
 
 type Held ← ⟨held: bytes.Builder ∥ lost: Int⟩
 
-attempt(s, part) : Held × String → Held ←
+attempt(s: Held, part: String) → Held ←
   chunk ← f\"{part}{part}\"
   match bytes.append(s.held, encodeUtf8(chunk))
     Ok(next) → ⟨s ∥ held: next⟩
@@ -67,7 +67,7 @@ attempt(s, part) : Held × String → Held ←
     (
         "places",
         "type Place ← Empty | One(bytes.Builder) | Two(Int, bytes.Builder)
-main(cap, parts, b, n) : Int × Seq String × Bytes × Int → Result (Bytes, Bytes, Int) bytes.Error ←
+main(cap: Int, parts: Seq String, b: Bytes, n: Int) → Result (Bytes, Bytes, Int) bytes.Error ←
   spare ← bytes.builder(9)?
   end ← fold((place, part) ↦ move(spare, place, part), Empty(), parts)
   many ← iterate(more, n, One(held(spare, cap, b)))
@@ -77,25 +77,25 @@ main(cap, parts, b, n) : Int × Seq String × Bytes × Int → Result (Bytes, By
     None() → -1
   Ok((read(end), read(many), extra))
 
-held(spare, cap, b) : bytes.Builder × Int × Bytes → bytes.Builder ←
+held(spare: bytes.Builder, cap: Int, b: Bytes) → bytes.Builder ←
   match bytes.builder(cap)
     Ok(s) → added(s, b)
     Err(_) → added(spare, b)
 
-added(s, b) : bytes.Builder × Bytes → bytes.Builder ← match bytes.append(s, b)
+added(s: bytes.Builder, b: Bytes) → bytes.Builder ← match bytes.append(s, b)
   Ok(t) → t
   Err(_) → s
 
-move(spare, place, part) : bytes.Builder × Place × String → Place ← match place
+move(spare: bytes.Builder, place: Place, part: String) → Place ← match place
   Empty() → One(held(spare, 50, encodeUtf8(part)))
   One(s) → Two(length(part), added(s, encodeUtf8(part)))
   Two(size, s) → if size = 0 then One(s) else One(added(s, encodeUtf8(f\"{size}{part}\")))
 
-more(place) : Place → Place ← match place
+more(place: Place) → Place ← match place
   One(s) → One(added(s, bytes.finish(s)))
   other → other
 
-read(place) : Place → Bytes ← match place
+read(place: Place) → Bytes ← match place
   Empty() → encodeUtf8(\"empty\")
   One(s) → bytes.finish(s)
   Two(_, s) → bytes.finish(s)",
@@ -109,21 +109,21 @@ type B ← Second(Int, String)
 type C ← Third(Option Int)
 type E ← ErrorSet (A, B, C)
 
-low(n) : Int → Result Int B ← if n < 0 then Err(Second(n, \"low\")) else Ok(n)
-high(n) : Int → Result Int A ← if n > 9 then Err(First(n)) else Ok(n)
-odd(n) : Int → Result Int C ← if n = 7 then Err(Third(Some(n))) else Ok(n)
-one(n) : Int → Result Int E ← if n = 5 then Err(First(0)) else low(n)
-two(n) : Int → Result Int E ← if n = 5 then Err(First(0)) else high(n)
-three(n) : Int → Result Int E ← if n = 5 then Err(First(0)) else odd(n)
-wide(n) : Int → Option (Result Int E) ← if n = 4 then None() else Some(three(n))
+low(n: Int) → Result Int B ← if n < 0 then Err(Second(n, \"low\")) else Ok(n)
+high(n: Int) → Result Int A ← if n > 9 then Err(First(n)) else Ok(n)
+odd(n: Int) → Result Int C ← if n = 7 then Err(Third(Some(n))) else Ok(n)
+one(n: Int) → Result Int E ← if n = 5 then Err(First(0)) else low(n)
+two(n: Int) → Result Int E ← if n = 5 then Err(First(0)) else high(n)
+three(n: Int) → Result Int E ← if n = 5 then Err(First(0)) else odd(n)
+wide(n: Int) → Option (Result Int E) ← if n = 4 then None() else Some(three(n))
 
-main(n) : Int → Result (Int, Bool, Bool, Bool, Option (Result Int E)) E ←
+main(n: Int) → Result (Int, Bool, Bool, Bool, Option (Result Int E)) E ←
   value ← one(n)?
   Ok((value, one(n) = two(n), two(n) = three(n), wide(n) = Some(one(n)), wide(n)))
 ";
 
-const DISTINCT: &str = "use std.seq as seq
-main(xs, words, runes) : Seq Int × Seq String × String → (Seq Int, Seq String, Int, Seq String, Bool) ←
+const DISTINCT: &str = "use std.seq
+main(xs: Seq Int, words: Seq String, runes: String) → (Seq Int, Seq String, Int, Seq String, Bool) ←
   few ← distinct(words)
   size ← length(few)
   more ← seq.append(few, [\"é\", f\"{size}\"])
@@ -188,15 +188,15 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         .collect();
     flat::compare(root, backend, tools, build, &cases);
 
-    let appended = "use std.bytes as bytes
-main(s) : String → Result Bytes bytes.Error ←
+    let appended = "use std.bytes
+main(s: String) → Result Bytes bytes.Error ←
   start ← bytes.builder(9)?
   next ← bytes.append(start, encodeUtf8(s))?
   Ok(bytes.finish(next))
 ";
     // A builder that never grows needs no new helper.
-    let unused = "use std.bytes as bytes
-main(s) : String → Result Bytes bytes.Error ←
+    let unused = "use std.bytes
+main(s: String) → Result Bytes bytes.Error ←
   start ← bytes.builder(length(s))?
   Ok(bytes.finish(start))
 ";
@@ -207,10 +207,10 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "bytes-extend", &programs);
 
-    let appended = "main(s) : String → String ← f\"{s}!\"\n";
+    let appended = "main(s: String) → String ← f\"{s}!\"\n";
     // A text that starts with something else and has a number in it is formatted
     // into pieces first.
-    let unused = "main(s) : String → String ← f\"!{length(s)}\"\n";
+    let unused = "main(s: String) → String ← f\"!{length(s)}\"\n";
     let programs = [
         (
             "appended",
@@ -222,8 +222,8 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "text-extend", &programs);
 
-    let grown = "use std.seq as seq\nmain(s) : Seq String → Seq String ← seq.append(s, [\"!\"])\n";
-    let unused = "main(s) : Seq String → Int ← length(s)\n";
+    let grown = "use std.seq\nmain(s: Seq String) → Seq String ← seq.append(s, [\"!\"])\n";
+    let unused = "main(s: Seq String) → Int ← length(s)\n";
     let programs = [
         (
             "grown",
@@ -235,16 +235,16 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "rows-grow", &programs);
 
-    let made = "main(s) : Seq Rune → String ← fromRunes(s)\n";
-    let unused = "main(s) : Seq Rune → Int ← length(s)\n";
+    let made = "main(s: Seq Rune) → String ← fromRunes(s)\n";
+    let unused = "main(s: Seq Rune) → Int ← length(s)\n";
     let programs = [
         ("made", made, "", "does not advertise text made of runes"),
         ("counted", unused, "", ""),
     ];
     bytes::older_package(root, backend, tools, "from-runes", &programs);
 
-    let joined = "use std.seq as seq\nmain(s) : Seq Bytes → Bytes ← seq.concat(s)\n";
-    let unused = "main(s) : Seq Bytes → Int ← length(s)\n";
+    let joined = "use std.seq\nmain(s: Seq Bytes) → Bytes ← seq.concat(s)\n";
+    let unused = "main(s: Seq Bytes) → Int ← length(s)\n";
     let programs = [
         ("joined", joined, "", "does not advertise joined Bytes"),
         ("counted", unused, "", ""),
@@ -252,9 +252,9 @@ main(s) : String → Result Bytes bytes.Error ←
     bytes::older_package(root, backend, tools, "bytes-join", &programs);
 
     let missing = "does not advertise conversions between Bytes and a sequence";
-    let packed = "use std.bytes (fromSeq)\nmain(s) : Seq U8 → Bytes ← fromSeq(s)\n";
-    let unpacked = "use std.bytes (toSeq)\nmain(s) : Bytes → Seq U8 ← toSeq(s)\n";
-    let unused = "main(s) : Bytes → Int ← length(s)\n";
+    let packed = "use std.bytes (fromSeq)\nmain(s: Seq U8) → Bytes ← fromSeq(s)\n";
+    let unpacked = "use std.bytes (toSeq)\nmain(s: Bytes) → Seq U8 ← toSeq(s)\n";
+    let unused = "main(s: Bytes) → Int ← length(s)\n";
     let programs = [
         ("packed", packed, "", missing),
         ("unpacked", unpacked, "", missing),
@@ -262,8 +262,8 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "bytes-pack", &programs);
 
-    let shown = "main(n, s) : Int × String → String ← f\"{(n, s)}\"\n";
-    let unused = "main(n, s) : Int × String → String ← f\"{n}{s}\"\n";
+    let shown = "main(n: Int, s: String) → String ← f\"{(n, s)}\"\n";
+    let unused = "main(n: Int, s: String) → String ← f\"{n}{s}\"\n";
     let programs = [
         (
             "shown",
@@ -275,21 +275,21 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "value-text", &programs);
 
-    let sorted = "main(m) : Map Int (Seq Int) → String ← serializeSorted(m)\n";
-    let unused = "main(m) : Map Int Int → String ← serializeSorted(m)\n";
+    let sorted = "main(m: Map Int (Seq Int)) → String ← serializeSorted(m)\n";
+    let unused = "main(m: Map Int Int) → String ← serializeSorted(m)\n";
     let missing = "does not advertise serializeSorted of composite keys and nested values";
     let programs = [("sorted", sorted, "", missing), ("small", unused, "", "")];
     bytes::older_package(root, backend, tools, "sorted-values", &programs);
 
     // Boxes at the entry, and only inside the program.
     let list = "pub type L ← End | Cons(Int, L)\n";
-    let result = format!("{list}main(n) : Int → L ← Cons(n, End())\n");
+    let result = format!("{list}main(n: Int) → L ← Cons(n, End())\n");
     let inside = format!(
-        "{list}main(n) : Int → Int ←\n  match Cons(n, End())\n    Cons(v, _) → v\n    End() → 0\n"
+        "{list}main(n: Int) → Int ←\n  match Cons(n, End())\n    Cons(v, _) → v\n    End() → 0\n"
     );
-    let below = "pub type J ← Null | Arr(Seq J)\nmain(n) : Int → J ← Arr([Null()])\n";
+    let below = "pub type J ← Null | Arr(Seq J)\nmain(n: Int) → J ← Arr([Null()])\n";
     let unused =
-        "pub type J ← Null | Arr(Seq (Seq String))\nmain(n) : Int → J ← Arr([[], [f\"{n}\"]])\n";
+        "pub type J ← Null | Arr(Seq (Seq String))\nmain(n: Int) → J ← Arr([[], [f\"{n}\"]])\n";
     let refused = "does not advertise recursive types";
     let programs = [
         ("boxed", result.as_str(), "", refused),
@@ -300,9 +300,9 @@ main(s) : String → Result Bytes bytes.Error ←
     bytes::older_package(root, backend, tools, "rows-boxed", &programs);
 
     // A recursive error in an error set, and one on its own.
-    let errors = "pub type E ← Bad(Int) | In(E)\npub type F ← Other(Int)\nf(n) : Int → Result Int E ← Err(In(Bad(n)))\ng(n) : Int → Result Int F ← Ok(n)\n";
-    let set = format!("{errors}main(n) : Int → Result Int (ErrorSet (E, F)) ← Ok(g(n)? + f(n)?)\n");
-    let alone = format!("{errors}main(n) : Int → Result Int E ← f(n)\n");
+    let errors = "pub type E ← Bad(Int) | In(E)\npub type F ← Other(Int)\nf(n: Int) → Result Int E ← Err(In(Bad(n)))\ng(n: Int) → Result Int F ← Ok(n)\n";
+    let set = format!("{errors}main(n: Int) → Result Int (ErrorSet (E, F)) ← Ok(g(n)? + f(n)?)\n");
+    let alone = format!("{errors}main(n: Int) → Result Int E ← f(n)\n");
     let refused = "does not advertise recursive errors in error sets";
     let programs = [
         ("member", set.as_str(), "", refused),
@@ -331,8 +331,8 @@ main(s) : String → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "element-counts", &programs);
 
-    let floats = "f(a) : Vec F64 n → Vec F64 n ← a + 1\nmain(a, s) : Vec F64 _ × String → (Vec F64 _, String) ← (f(a), s)\n";
-    let product = "f(a) : Matrix Int n n → Matrix Int n n ← a @ a\nmain(a, s) : Matrix Int _ _ × String → (Matrix Int _ _, String) ← (f(a), s)\n";
+    let floats = "f(a: Vec F64 n) → Vec F64 n ← a + 1\nmain(a: Vec F64 _, s: String) → (Vec F64 _, String) ← (f(a), s)\n";
+    let product = "f(a: Matrix Int n n) → Matrix Int n n ← a @ a\nmain(a: Matrix Int _ _, s: String) → (Matrix Int _ _, String) ← (f(a), s)\n";
     let refused = "does not advertise floats and matrix products in array helpers";
     let programs = [
         ("floats", floats, "", refused),
@@ -358,30 +358,30 @@ main(s) : String → Result Bytes bytes.Error ←
     bytes::older_package(root, backend, tools, "schema-codecs", &programs);
 
     let missing = "does not advertise tables with other keys than Int, Rune or String";
-    let joined = "use std.table (innerJoin)\nmain(a) : Seq ((Bool, Int), Int) → Int ← length(innerJoin(a, a))\n";
+    let joined = "use std.table (innerJoin)\nmain(a: Seq ((Bool, Int), Int)) → Int ← length(innerJoin(a, a))\n";
     let programs = [
         (
             "found",
-            "main(a, b) : Int × Int → Bool ← containsKey((a, b), setFromItems([(b, a)]))\n",
+            "main(a: Int, b: Int) → Bool ← containsKey((a, b), setFromItems([(b, a)]))\n",
             "",
             missing,
         ),
         (
             "grouped",
-            "use std.collections (multimapFromEntries)\nmain(a) : Seq ((Int, Int), Int) → Int ← length(multimapFromEntries(a))\n",
+            "use std.collections (multimapFromEntries)\nmain(a: Seq ((Int, Int), Int)) → Int ← length(multimapFromEntries(a))\n",
             "",
             missing,
         ),
         ("joined", joined, "", missing),
         (
             "argument",
-            "main(a) : Map (Int, Int) Int → Int ← length(a)\n",
+            "main(a: Map (Int, Int) Int) → Int ← length(a)\n",
             "",
             missing,
         ),
         (
             "plain",
-            "use std.collections (multimapFromEntries)\nmain(a) : Seq (Int, Int) → Int ← length(mapFromEntries(a)) + length(multimapFromEntries(a))\n",
+            "use std.collections (multimapFromEntries)\nmain(a: Seq (Int, Int)) → Int ← length(mapFromEntries(a)) + length(multimapFromEntries(a))\n",
             "",
             "",
         ),
@@ -407,11 +407,11 @@ main(s) : String → Result Bytes bytes.Error ←
 pub fn verify_growth(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>) {
     let source = root.join("builder-growth.tes");
     let binary = root.join(format!("{backend}-builder-growth"));
-    let body = "main(n) : Int → Result Int bytes.Error ←
+    let body = "main(n: Int) → Result Int bytes.Error ←
   s ← iterate(push, n, bytes.builder(n × 64))?
   Ok(length(bytes.finish(s)))
 
-push(s) : Result bytes.Builder bytes.Error → Result bytes.Builder bytes.Error ←
+push(s: Result bytes.Builder bytes.Error) → Result bytes.Builder bytes.Error ←
   held ← s?
   bytes.append(held, encodeUtf8(\"0123456789012345678901234567890123456789012345678901234567890123\"))
 ";

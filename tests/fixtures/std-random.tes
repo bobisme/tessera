@@ -1,7 +1,7 @@
-use std.random as random
+use std.random
 
-main(seed)
-  : Int → ⟨same: Bool ∥ samples: Seq Int ∥ distinctText: Int ∥ unit: F64 ∥ split: Bool ∥ saved: String⟩
+main(seed: Int)
+  → ⟨same: Bool ∥ samples: Seq Int ∥ distinctText: Int ∥ unit: F64 ∥ split: Bool ∥ saved: String⟩
   effects
   ←
     batch ← random.derive(random.key(seed), "batch")

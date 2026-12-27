@@ -1,28 +1,28 @@
-use std.json as json
-use std.text as text
+use std.json
+use std.text
 
 # What each text is as a JSON number and as an F64 of its own.
-real(got) : Result F64 text.NumberError → String ←
+real(got: Result F64 text.NumberError) → String ←
   match got
     Ok(value) → f"{value}"
     Err(error) → if error.code = text.OutOfRange() then f"outOfRange {error.offset}" else f"error {error.offset}"
 
-written(value) : json.Json → String ←
+written(value: json.Json) → String ←
   match json.encode(value, json.defaults())
     Ok(out) → out
     Err(error) → error.code
 
-number(value) : json.Json → String ←
+number(value: json.Json) → String ←
   match value
     json.Number(token) → real(json.decimalF64(token))
     _ → "other"
 
-token(spelling) : String → String ←
+token(spelling: String) → String ←
   match json.decimal(spelling)
     Ok(made) → written(json.Number(made))
     Err(error) → error.code
 
-line(spelling) : String → String ←
+line(spelling: String) → String ←
   own ← real(text.parseF64(spelling))
   made ← token(spelling)
   match json.decodeText(spelling, json.defaults())
@@ -32,4 +32,4 @@ line(spelling) : String → String ←
       f"{out} {as} {made} {own}"
     Err(error) → f"{error.byteOffset} {error.code} {made} {own}"
 
-main(spellings) : Seq String → Seq String ← map(line, spellings)
+main(spellings: Seq String) → Seq String ← map(line, spellings)

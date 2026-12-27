@@ -1116,7 +1116,7 @@ said(result) ←
   match result
     Ok(_) → \"fine\"
     Err(error) → f\"{error}\"
-main(listens, connects, names, urls) : Seq String × Seq String × Seq String × Seq String → Seq String ←
+main(listens: Seq String, connects: Seq String, names: Seq String, urls: Seq String) → Seq String ←
   concat([map(at ↦ said(listen(at)), listens), map(at ↦ said(connect(at)), connects),
     map(name ↦ said(resolve(name, 7)), names), map(url ↦ said(get(url, 1)), urls)])
 use std.seq (concat)
@@ -1210,32 +1210,32 @@ fn names_and_constants(binary: &Path) -> (bool, u64) {
 #[test]
 fn only_programs_with_sockets_have_their_code() {
     let packaged = Packaged::new();
-    let print = "use std.io (print)\nmain() : () → Result Unit IOError ← print(\"hello\")\n";
-    let tasks = "use std.task as task
+    let print = "use std.io (print)\nmain() → Result Unit IOError ← print(\"hello\")\n";
+    let tasks = "use std.task
 use std.time as clock
-main(n) : Int → Int ← task.scope(run(n))
-run(n, unit) : Int × Unit → Int ←
+main(n: Int) → Int ← task.scope(run(n))
+run(n: Int, unit: Unit) → Int ←
   joined ← task.joinUntil(task.spawn(work(n), []), clock.after(clock.monotonicNow(), clock.seconds(1)))
   match joined.value
     Some(value) → value
     None → 0
-work(n, unit) : Int × Unit → Int ← n + 1
+work(n: Int, unit: Unit) → Int ← n + 1
 ";
     let tcp = "use std.net (connect, close)
-main(at) : String → Result Unit IOError ←
+main(at: String) → Result Unit IOError ←
   socket ← connect(at)?
   close(socket)
 ";
     let serve = "use std.net (listen, accept)
 use std.http (receive, respond)
-main(at) : String → Result Unit IOError ←
+main(at: String) → Result Unit IOError ←
   listener ← listen(at)?
   connection ← accept(listener)?
   request ← receive(connection, 9)?
   respond(request.reply, 200, request.body)
 ";
     let resolve = "use std.net (resolve)
-main(host) : String → Result (Seq String) IOError ← resolve(host, 80)
+main(host: String) → Result (Seq String) IOError ← resolve(host, 80)
 ";
     let get = include_str!("fixtures/network/get.tes");
     // The size of the constants, and whether those of Unicode are among them.

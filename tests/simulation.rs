@@ -190,7 +190,7 @@ fn unsupported_and_unimplemented_entries_stop_at_setup() {
     let app = dir.path().join("app.tes");
     std::fs::write(
         &app,
-        "foreignClock(x) ← ?\nmain(x) : Int → Int ← foreignClock(x)\n",
+        "foreignClock(x) ← ?\nmain(x: Int) → Int ← foreignClock(x)\n",
     )
     .unwrap();
     let project = Project::load(app.to_str().unwrap()).unwrap();

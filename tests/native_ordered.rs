@@ -131,9 +131,9 @@ fn rows_with_effects_use_ordered_grants_and_failure_order() {
         &source,
         r#"use std.io (printOrFail)
 
-main(rows) : Seq Int → Seq Int ← map(emit, rows)
+main(rows: Seq Int) → Seq Int ← map(emit, rows)
 
-emit(row) : Int → Int ←
+emit(row: Int) → Int ←
   _ ← printOrFail(f"{row}")
   quotient(4, row)
 "#,
@@ -643,7 +643,7 @@ fn package_ceiling_denial(isolated: bool) {
             &app,
             "[package]\nname = 'app'\nversion = '0.1.0'\n[dependencies]\nworker = { path = '../worker' }\n[grants]\nwrites = ['data']\n",
             "main.tes",
-            "use worker (store)\nmain(path) : String → Result Unit IOError ← store(path)\n",
+            "use worker (store)\nmain(path: String) → Result Unit IOError ← store(path)\n",
         ),
         (
             &worker,

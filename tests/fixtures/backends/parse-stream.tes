@@ -5,7 +5,7 @@ type Token ← ⟨value: Bytes ∥ span: Span⟩
 type Match ← ⟨value: (Bytes, Seq Token) ∥ span: Span⟩
 type Parsed ← Result Match parse.Error
 
-main(chunks) : Seq Bytes → ⟨result: Parsed⟩ ←
+main(chunks: Seq Bytes) → ⟨result: Parsed⟩ ←
   prefix ← parse.alternative(parse.literal(encodeUtf8("yes"), "yes"), parse.literal(encodeUtf8("no"), "no"))
   token ← parse.spanned(parse.literal(encodeUtf8("é"), "é"))
   message ← parse.sequence(prefix, parse.repeat(token, 1, 8))

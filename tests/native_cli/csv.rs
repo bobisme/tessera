@@ -150,13 +150,13 @@ pub fn verify_errors(
     tools: &Path,
     build: &dyn Fn(&Path, &Path) -> Command,
 ) {
-    let program = "use std.fs as fs
+    let program = "use std.fs
 type ReadError ← Read(Int, IOError)
 type BothErrors ← Both(IOError, IOError)
 type Other ← Named(String)
 type Error ← ErrorSet (BothErrors, Other, ReadError)
 
-main(n) : Int → Result Int Error ←
+main(n: Int) → Result Int Error ←
   _ ← if n = 0 then Err(Named(\"zero\")) else Ok(n)
   size ← mapErr(e ↦ Read(n, e), fs.withFile(\"rows\", ReadOnly, file ↦ body(file, n)))?
   if n = 3 then both(n) else Ok(size)
@@ -166,7 +166,7 @@ body(file, n) ←
   rest ← if n = 2 then fs.withFile(\"absent\", ReadOnly, other ↦ fs.readUpTo(1, other))? else first
   Ok(length(rest))
 
-both(n) : Int → Result Int Error ←
+both(n: Int) → Result Int Error ←
   match (fs.tryReadBytes(\"absent\", n), fs.tryReadBytes(\"rows\", 0))
     (Err(a), Err(b)) → Err(Both(a, b))
     _ → Ok(n)
@@ -174,7 +174,7 @@ both(n) : Int → Result Int Error ←
     .replace(
         "  _ ← if n = 0 then Err(Named(\"zero\")) else Ok(n)\n",
         "  _ ← checked(n)?\n",
-    ) + "\nchecked(n) : Int → Result Int Other ← if n = 0 then Err(Named(\"zero\")) else Ok(n)\n";
+    ) + "\nchecked(n: Int) → Result Int Other ← if n = 0 then Err(Named(\"zero\")) else Ok(n)\n";
     let source = root.join("error-set.tes");
     let binary = root.join(format!("{backend}-error-set"));
     fs::write(&source, &program).unwrap();
@@ -225,7 +225,7 @@ both(n) : Int → Result Int Error ←
     assert!(related > 2, "{related}");
     let missing = "does not advertise error sets that contain IOError";
     let bare =
-        "use std.fs as fs\nmain(n) : Int → Result Bytes IOError ← fs.tryReadBytes(\"a\", n)\n";
+        "use std.fs\nmain(n: Int) → Result Bytes IOError ← fs.tryReadBytes(\"a\", n)\n";
     let programs = [
         ("wrapped", program.as_str(), "native-effects", missing),
         ("bare", bare, "native-effects", ""),

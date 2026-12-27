@@ -185,10 +185,10 @@ pub fn verify_matrix(
 }
 
 const JSON: &str = "use std.collections as c
-use std.seq as seq
+use std.seq
 type J ← Null | Num(Int) | Str(String) | Arr(Seq J) | Obj(Map String J)
-one(x) : J → Seq J ← [x]
-nil() : () → Seq J ← []
+one(x: J) → Seq J ← [x]
+nil() → Seq J ← []
 ";
 
 /// A variant below its own collections, and arguments of every layout. The
@@ -196,29 +196,29 @@ nil() : () → Seq J ← []
 const PROGRAMS: &[(&str, &str, &[&str], bool)] = &[
     (
         "tree-wrap",
-        "main(n) : Int → J ← iterate(a ↦ Arr([a, Num(n), Str(f\"{n}\")]), n, Null())\n",
+        "main(n: Int) → J ← iterate(a ↦ Arr([a, Num(n), Str(f\"{n}\")]), n, Null())\n",
         &["0", "1", "5"],
         true,
     ),
     (
         "tree-map",
-        "main(ks) : Seq String → J ← fold((a, k) ↦ Obj(c.mapFromEntries([(k, a), (\"z\", Num(1))])), Null(), ks)\n",
+        "main(ks: Seq String) → J ← fold((a, k) ↦ Obj(c.mapFromEntries([(k, a), (\"z\", Num(1))])), Null(), ks)\n",
         &["[[]]", "[[\"a\",\"z\",\"é\"]]"],
         false,
     ),
     (
         // Keys compare without order at every level, and items with it.
         "tree-equal",
-        "make(n) : Int → J ← Arr([Num(n), Obj(c.mapFromEntries([(\"a\", Num(n)), (\"b\", Null())]))])
-turned(n) : Int → J ← Arr([Num(n), Obj(c.mapFromEntries([(\"b\", Null()), (\"a\", Num(n))]))])
-swapped(n) : Int → J ← Arr([Obj(c.mapFromEntries([(\"b\", Null()), (\"a\", Num(n))])), Num(n)])
-main(a, b) : Int × Int → (Bool, Bool, Bool) ← (make(a) = make(b), make(a) = turned(b), turned(a) = swapped(b))\n",
+        "make(n: Int) → J ← Arr([Num(n), Obj(c.mapFromEntries([(\"a\", Num(n)), (\"b\", Null())]))])
+turned(n: Int) → J ← Arr([Num(n), Obj(c.mapFromEntries([(\"b\", Null()), (\"a\", Num(n))]))])
+swapped(n: Int) → J ← Arr([Obj(c.mapFromEntries([(\"b\", Null()), (\"a\", Num(n))])), Num(n)])
+main(a: Int, b: Int) → (Bool, Bool, Bool) ← (make(a) = make(b), make(a) = turned(b), turned(a) = swapped(b))\n",
         &["1 1", "1 2"],
         true,
     ),
     (
         "tree-self",
-        "main(xs) : Seq Int → (J, Int) ←
+        "main(xs: Seq Int) → (J, Int) ←
   a ← fold((s, x) ↦ seq.append(s, one(Num(x))), nil(), xs)
   b ← seq.append(a, one(Arr(a)))
   (Arr(b), length(a))\n",
@@ -227,20 +227,20 @@ main(a, b) : Int × Int → (Bool, Bool, Bool) ← (make(a) = make(b), make(a) =
     ),
     (
         "tree-match",
-        "size(j) : J → Int ← match j
+        "size(j: J) → Int ← match j
   Null() → 0
   Num(n) → n
   Str(_) → 1
   Arr(xs) → length(xs)
   Obj(m) → length(c.mapEntries(m))
-main(n) : Int → Seq Int ← map(size, [Null(), Num(n), Str(\"q\"), Arr([Null(), Num(n)]), Obj(c.mapFromEntries([(\"k\", Null())]))])\n",
+main(n: Int) → Seq Int ← map(size, [Null(), Num(n), Str(\"q\"), Arr([Null(), Num(n)]), Obj(c.mapFromEntries([(\"k\", Null())]))])\n",
         &["4"],
         false,
     ),
     (
         "variant-items",
         "type V ← A | B(Seq Int) | C(String, Option (Seq String))
-main(n) : Int → (Seq V, V, Bool) ←
+main(n: Int) → (Seq V, V, Bool) ←
   xs ← [A(), B([n, 2]), C(\"x\", None()), C(\"y\", Some([\"p\", \"\"]))]
   (xs, xs[n], xs[n] = xs[1])\n",
         &["0", "1", "3", "4"],
@@ -249,13 +249,13 @@ main(n) : Int → (Seq V, V, Bool) ←
     (
         // A variant argument is refused when it is read, as the interpreter does.
         "tree-argument",
-        "main(j) : J → J ← j\n",
+        "main(j: J) → J ← j\n",
         &["[1]", "{}"],
         false,
     ),
     (
         "nested-argument",
-        "main(xs, m) : Seq (Seq (Int, Option String)) × Map Int (Map String F64) → (Seq (Seq (Int, Option String)), Map Int (Map String F64), Bool) ← (xs, m, m = c.mapFromEntries(c.mapEntries(m)))\n",
+        "main(xs: Seq (Seq (Int, Option String)), m: Map Int (Map String F64)) → (Seq (Seq (Int, Option String)), Map Int (Map String F64), Bool) ← (xs, m, m = c.mapFromEntries(c.mapEntries(m)))\n",
         &[
             "[[],[]]",
             "[[[[1,null],[2,{\"some\":\"é\"}]],[]],[[1,[[\"a\",1.5]]],[2,[]],[1,[]]]]",
@@ -273,7 +273,7 @@ main(n) : Int → (Seq V, V, Bool) ←
     ),
     (
         "no-parameters",
-        "main() : () → Seq (Seq String) ← seq.append(wrap(\"a\"), wrap(\"b\"))\nwrap(x) : String → Seq (Seq String) ← [[x], []]\n",
+        "main() → Seq (Seq String) ← seq.append(wrap(\"a\"), wrap(\"b\"))\nwrap(x: String) → Seq (Seq String) ← [[x], []]\n",
         &["", "1"],
         false,
     ),
@@ -291,7 +291,7 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         .collect();
     flat::compare(root, backend, tools, build, &cases);
 
-    let updated = "main(xs) : Seq Int → Seq Int ← fold((s, x) ↦ seq.append(s, map(y ↦ y + x, [0])), map(x ↦ x, xs), xs)\n";
+    let updated = "main(xs: Seq Int) → Seq Int ← fold((s, x) ↦ seq.append(s, map(y ↦ y + x, [0])), map(x ↦ x, xs), xs)\n";
     let source = format!(
         "use std.seq as seq\ntype V ← A(Seq Int) | B\nkind(v) : V → Int ← match v\n  A(xs) → length(xs)\n  B() → 0\n{updated}"
     );
@@ -303,7 +303,7 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("flat-nested", "nested collections and updates in place"),
         // A nested result, a nested argument and an update in place.
         &["tree-wrap", "nested-argument", "updated"],
-        "type V ← A(Seq Int) | B\nmain(xs, s) : Seq Int × String → (V, String) ← (A(xs), s)\n",
+        "type V ← A(Seq Int) | B\nmain(xs: Seq Int, s: String) → (V, String) ← (A(xs), s)\n",
         "⟨result: (A([7, -3]), \"é\")⟩\n",
     );
 }

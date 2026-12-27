@@ -907,14 +907,14 @@ mod tests {
         let file = dir.path().join("main.tes");
         std::fs::write(
             &file,
-            r#"use std.task as task
+            r#"use std.task
 double(x) ← x * 2
 run(xs, unit) ←
   child ← task.spawn(unit ↦ map(double, xs), [])
   match task.join(child)
     Some(values) → values
     None → xs
-main(spawn, xs) : Bool × Seq Int → Seq Int ←
+main(spawn: Bool, xs: Seq Int) → Seq Int ←
   if spawn then task.scope(run(xs)) else map(double, xs)
 "#,
         )

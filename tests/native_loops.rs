@@ -24,17 +24,17 @@ use std::{
     time::Duration,
 };
 
-const HEAD: &str = r#"use std.task as task
+const HEAD: &str = r#"use std.task
 use std.task (Failed, Cancelled)
 use std.time as clock
-use std.seq as seq
+use std.seq
 use std.collections as c
 use std.math (remainder)
 use std.io (printOrFail as print)
 
 pub type T ← Leaf | Node(T, Int, T)
 
-rest(n) : Int → Unit ← clock.sleep(clock.nanoseconds(n))
+rest(n: Int) → Unit ← clock.sleep(clock.nanoseconds(n))
 now(start) ← clock.asNanoseconds(clock.since(clock.monotonicNow(), start))
 undo(name, outcome) ← match outcome
   Ok(_) → print(f"{name} ok")
@@ -77,7 +77,7 @@ work(words, item) ←
   _ ← print(f"{item.0}, {item.1.a}, {item.1.b}, {c.mapEntries(item.2)}, {length(words)}")
   _ ← rest(2)
   print("done")
-main(k) : Int → Seq String ←
+main(k: Int) → Seq String ←
   words ← map(i ↦ f"word {i}", seq.range(0, k))
   _ ← task.serve(next(clock.monotonicNow(), words), work(words), reason ↦ print(f"{length(words)}"))
   words
@@ -86,17 +86,17 @@ main(k) : Int → Seq String ←
         (
             "recursive",
             r#"
-top(t) : T → Int ← match t
+top(t: T) → Int ← match t
   Leaf → 0
   Node(_, v, _) → v
-grow(t, n) : T × Int → T ← fold((t, i) ↦ if remainder(i, 2) = 0 then Node(t, i, Leaf()) else Node(Leaf(), i, t), t, seq.range(0, n))
+grow(t: T, n: Int) → T ← fold((t, i) ↦ if remainder(i, 2) = 0 then Node(t, i, Leaf()) else Node(Leaf(), i, t), t, seq.range(0, n))
 next(start, t, unit) ←
   _ ← rest(3)
   grow(t, now(start))
 work(t, item) ←
   _ ← rest(2)
   print(f"{top(item)} on {top(t)}")
-main(k) : Int → T ←
+main(k: Int) → T ←
   t ← grow(Leaf(), k)
   _ ← task.serve(next(clock.monotonicNow(), t), work(t), reason ↦ print(f"{top(t)}"))
   t
@@ -106,9 +106,9 @@ main(k) : Int → T ←
         (
             "nothing",
             r#"
-next(unit) : Unit → Unit ← rest(3)
-work(item) : Unit → Unit ← print(f"{item}")
-main(k) : Int → Unit ← task.serve(next, work, reason ↦ print("end"))
+next(unit: Unit) → Unit ← rest(3)
+work(item: Unit) → Unit ← print(f"{item}")
+main(k: Int) → Unit ← task.serve(next, work, reason ↦ print("end"))
 "#,
         ),
     ];
@@ -130,18 +130,18 @@ main(k) : Int → Unit ← task.serve(next, work, reason ↦ print("end"))
 fn a_stop_forgets_the_timers_of_the_tasks_that_it_cancels() {
     let packaged = Packaged::new();
     let body = r#"
-next(unit) : Unit → Int ←
+next(unit: Unit) → Int ←
   _ ← task.spawn(sleeps, RIGHTS)
   task.bracket("r", name ↦ 1, slowly)
-sleeps(unit) : Unit → Unit ← task.bracket("s", waits, releases)
-waits(name) : String → Unit ←
+sleeps(unit: Unit) → Unit ← task.bracket("s", waits, releases)
+waits(name: String) → Unit ←
   _ ← rest(20)
   print("slept")
 releases(name, outcome) ← rest(25)
 slowly(name, outcome) ← rest(50)
 work(item) ← print(f"item {item + 0}")
-loop(unit) : Unit → Unit ← task.serve(next, work, reason ↦ print("stops"))
-main(k) : Int → Unit ← task.scope(loop)
+loop(unit: Unit) → Unit ← task.serve(next, work, reason ↦ print("stops"))
+main(k: Int) → Unit ← task.scope(loop)
 "#;
     let program = Shipped::native(&packaged, "timers", &source(body));
     for (stop, slept) in [(5, false), (19, false), (30, true)] {
@@ -181,13 +181,13 @@ slowUndo(name, outcome) ←
   _ ← undo(name, outcome)
   _ ← rest(6)
   print(f"{name} released")
-held(unit) : Unit → Unit ← task.bracket("held", name ↦ loop(name, 4, 9), slowUndo)
-free(unit) : Unit → Unit ← loop("free", 3, 7)
-spawned(unit) : Unit → Unit ←
+held(unit: Unit) → Unit ← task.bracket("held", name ↦ loop(name, 4, 9), slowUndo)
+free(unit: Unit) → Unit ← loop("free", 3, 7)
+spawned(unit: Unit) → Unit ←
   _ ← task.spawn(held, RIGHTS)
   _ ← task.spawn(free, RIGHTS)
   print("both run")
-main(case) : Int → Unit ← if case = 0 then task.both(held, free, RIGHTS).0 else task.scope(spawned)
+main(case: Int) → Unit ← if case = 0 then task.both(held, free, RIGHTS).0 else task.scope(spawned)
 "#;
     let mut program = Shipped::native(&packaged, "two", &slowly(&source(body)));
     program.unit = SLOW;
@@ -245,12 +245,12 @@ many(n, unit) ←
   link ← task.channel(16, 0)
   _ ← task.spawn(feed(link.sender, n), RIGHTS)
   task.serve(count(xs), counted(link.receiver), reason ↦ print("counted"))
-main(n) : Int → Unit ← task.scope(many(n))
+main(n: Int) → Unit ← task.scope(many(n))
 "#;
     // The first two functions are used by the program with large items.
     let large = body.replace(
-        "main(n) : Int → Unit ← task.scope(many(n))",
-        "main(n) : Int → Unit ←
+        "main(n: Int) → Unit ← task.scope(many(n))",
+        "main(n: Int) → Unit ←
   xs ← seq.range(0, 10000)
   end ← clock.after(clock.monotonicNow(), clock.milliseconds(n))
   _ ← task.serve(next(xs), work(end, xs), reason ↦ print(\"large\"))
@@ -267,7 +267,7 @@ round(xs, unit) ←
   t ← task.spawn(u ↦ task.serve(next(xs), work(link.sender), reason ↦ print("never")), RIGHTS)
   _ ← task.receive(link.receiver)
   task.cancel(t)
-main(n) : Int → Unit ←
+main(n: Int) → Unit ←
   xs ← seq.range(0, 10000)
   _ ← fold((s, i) ↦ task.scope(round(xs)), (), seq.range(0, n))
   print("cut")
@@ -304,16 +304,16 @@ work(item) ←
   _ ← print("begun")
   _ ← rest(4)
   print("worked")
-loop(unit) : Unit → Unit ← task.serve(next, work, reason ↦ print("stops"))
-held(unit) : Unit → Unit ← task.bracket("held", name ↦ loop(()), undo)
-joined(n, unit) : Int × Unit → Unit ←
+loop(unit: Unit) → Unit ← task.serve(next, work, reason ↦ print("stops"))
+held(unit: Unit) → Unit ← task.bracket("held", name ↦ loop(()), undo)
+joined(n: Int, unit: Unit) → Unit ←
   child ← task.spawn(held, RIGHTS)
   r ← task.joinUntil(child, clock.after(clock.monotonicNow(), clock.nanoseconds(n)))
   print(f"timed out {r.timedOut}, tied {r.tied}")
 grouped(n) ←
   both ← task.bothUntil(held, loop, RIGHTS, clock.after(clock.monotonicNow(), clock.nanoseconds(n)))
   print(f"late {both = None()}")
-main(n) : Int → Unit ← if n < 100 then task.scope(joined(n)) else grouped(n - 100)
+main(n: Int) → Unit ← if n < 100 then task.scope(joined(n)) else grouped(n - 100)
 "#;
     let program = Shipped::native(&packaged, "limit", &source(body));
     let cases: Vec<_> = (0..24).chain(100..124).collect();
@@ -417,17 +417,17 @@ fn a_signal_while_a_loop_begins_is_not_lost() {
     let packaged = Packaged::new();
     let library = packaged.preload("step", STEP);
     let body = r#"
-next(unit) : Unit → Int ←
+next(unit: Unit) → Int ←
   _ ← clock.sleep(clock.seconds(3600))
   1
-loop(unit) : Unit → Unit ←
+loop(unit: Unit) → Unit ←
   _ ← print("armed")
   task.serve(next, item ↦ print("an item"), reason ↦ print("stops"))
-held(unit) : Unit → Unit ← task.bracket("held", name ↦ loop(()), undo)
-child(unit) : Unit → Unit ←
+held(unit: Unit) → Unit ← task.bracket("held", name ↦ loop(()), undo)
+child(unit: Unit) → Unit ←
   _ ← task.spawn(loop, RIGHTS)
   ()
-main(case) : Int → Unit ← if case = 0 then loop(()) else if case = 1 then held(()) else task.scope(child)
+main(case: Int) → Unit ← if case = 0 then loop(()) else if case = 1 then held(()) else task.scope(child)
 "#;
     for (backend, binary) in build(&packaged, "begins", body) {
         for input in ["0", "1", "2"] {
@@ -480,7 +480,7 @@ loop(k, unit) ←
   words ← map(i ↦ f"word {i}", seq.range(0, k))
   _ ← print("armed")
   task.serve(next(clock.monotonicNow(), words), work(words), reason ↦ print("stops"))
-main(k) : Int → Unit ← if k = 3 then loop(k, ()) else task.both(loop(k), unit ↦ (), RIGHTS).0
+main(k: Int) → Unit ← if k = 3 then loop(k, ()) else task.both(loop(k), unit ↦ (), RIGHTS).0
 "#;
     for (backend, binary) in build(&packaged, "refused", body) {
         for input in ["3", "4"] {
@@ -521,7 +521,7 @@ next(name, unit) ←
   1
 work(name, item) ← print(f"{name} worked")
 loop(name, unit) ← task.serve(next(name), work(name), reason ↦ print(f"{name} stops"))
-main(n) : Int → Unit ← if n = 0 then loop("a", ()) else task.both(loop("a"), loop("b"), RIGHTS).0
+main(n: Int) → Unit ← if n = 0 then loop("a", ()) else task.both(loop("a"), loop("b"), RIGHTS).0
 "#;
     for (backend, binary) in build(&packaged, "moments", body) {
         let runs: Vec<_> = (0..60).collect();

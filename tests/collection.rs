@@ -133,7 +133,7 @@ fn observations_do_not_share_loss_or_change_execution() {
 
 #[test]
 fn detail_keeps_only_selected_metadata_and_termination() {
-    let graph = tessera::parse("f(xs) ← sum xs").unwrap();
+    let graph = tessera::parse("f(xs) ← sum(xs)").unwrap();
     let mut collection = Collection::new(
         &graph,
         Mode::Reference,
@@ -166,7 +166,7 @@ fn detail_keeps_only_selected_metadata_and_termination() {
 
 #[test]
 fn default_sampling_keeps_whole_selected_invocations() {
-    let graph = tessera::parse("f(xs) ← sum xs").unwrap();
+    let graph = tessera::parse("f(xs) ← sum(xs)").unwrap();
     let mut collection = Collection::new(
         &graph,
         Mode::Optimized,
@@ -264,7 +264,7 @@ fn off_needs_no_grant_or_inventory_and_follows_the_ordinary_path() {
 
 #[test]
 fn invalid_selection_or_reservations_are_refused_before_execution() {
-    let graph = tessera::parse("f(xs) ← sum xs").unwrap();
+    let graph = tessera::parse("f(xs) ← sum(xs)").unwrap();
     let configure = |options| {
         Collection::new(
             &graph,

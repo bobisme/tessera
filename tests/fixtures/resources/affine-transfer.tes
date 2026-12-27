@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 
 pub opaque type Parcel[a] ← ParcelValue(Type a)
 
@@ -16,4 +16,4 @@ run(path, unit) ←
     Some(file) → task.readFile(file, 1)
     None → Ok(encodeUtf8(""))
 
-main(path) : String → Result Bytes IOError ← task.scope(run(path))
+main(path: String) → Result Bytes IOError ← task.scope(run(path))

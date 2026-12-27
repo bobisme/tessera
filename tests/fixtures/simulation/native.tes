@@ -1,8 +1,8 @@
 use std.fs (tryWriteText)
 use std.sim
 
-main(path, replacement)
-  : String × String → Result Unit IOError
+main(path: String, replacement: String)
+  → Result Unit IOError
   ← tryWriteText(path, replacement)
 
 sim "independent axes"

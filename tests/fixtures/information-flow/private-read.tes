@@ -1,6 +1,6 @@
 use std.fs (tryReadText)
 
-main() : () → Int ←
+main() → Int ←
   reads ← [tryReadText("fixture")]
   wrapped ← ⟨reads: reads⟩
   42

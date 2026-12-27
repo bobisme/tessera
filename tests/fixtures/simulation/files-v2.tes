@@ -1,6 +1,6 @@
 use std.fs (replaceFileAtomic)
 
-main(path, value) : String × Bytes → Result Unit IOError ←
+main(path: String, value: Bytes) → Result Unit IOError ←
   replaceFileAtomic(path, value)
 
 sim "power loss before directory sync recovers the old version"

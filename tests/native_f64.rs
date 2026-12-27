@@ -51,7 +51,7 @@ fn all(cases: &[Case]) -> (String, String) {
         .collect();
     let types = vec!["Seq F64"; lists.len()].join(", ");
     let source = format!(
-        "use std.math as math\n\nmain({}) → ({types}) ←\n  ({})\n",
+        "use std.math\n\nmain({}) → ({types}) ←\n  ({})\n",
         parameters.join(", "),
         results.join(", ")
     );
@@ -68,7 +68,7 @@ fn every_digit_is_that_of_run() {
 }
 
 /// Calls the function that the first argument names.
-const ANY: &str = r#"use std.math as math
+const ANY: &str = r#"use std.math
 
 main(name: String, a: F64, b: F64) → F64 ←
   if name = "exp" then math.exp(a)
@@ -148,7 +148,7 @@ fn they_work_wherever_a_call_can_be() {
         ),
         (
             "constant",
-            "use std.math as math\nmain() → (F64, F64) ← (math.exp(1.0), math.power(2.0, 0.5))\n",
+            "use std.math\nmain() → (F64, F64) ← (math.exp(1.0), math.power(2.0, 0.5))\n",
             &["[]"],
         ),
         (
@@ -237,11 +237,11 @@ main(xs: Seq F64) → (Map Int F64, Option F64) ←
 /// most, and the last input fails inside a task.
 #[test]
 fn a_task_can_call_them() {
-    const SOURCE: &str = r#"use std.math as math
-use std.task as task
+    const SOURCE: &str = r#"use std.math
+use std.task
 
-angle(y, x, unit) : F64 × F64 × Unit → F64 ← math.atan2(y, x)
-wave(x, unit) : F64 × Unit → F64 ← math.power(math.sin(x) + 2.0, math.ln(x))
+angle(y: F64, x: F64, unit: Unit) → F64 ← math.atan2(y, x)
+wave(x: F64, unit: Unit) → F64 ← math.power(math.sin(x) + 2.0, math.ln(x))
 
 add(s: F64, p: (F64, F64)) → F64 ←
   s + got(task.join(task.spawn(angle(p.0, p.1), []))) + got(task.join(task.spawn(wave(p.0), [])))
@@ -252,7 +252,7 @@ got(value) ← match value
 
 run(ps, unit) ← fold(add, 0.0, ps)
 
-main(ps) : Seq (F64, F64) → F64 ← task.scope(run(ps))
+main(ps: Seq (F64, F64)) → F64 ← task.scope(run(ps))
 "#;
     let packaged = Packaged::new();
     let mut program = program(&packaged, "tasks", SOURCE);
@@ -357,7 +357,7 @@ fn a_program_has_only_the_functions_that_it_calls() {
     let packaged = Packaged::new();
     let size = |name: &str, body: &str| {
         let source = format!(
-            "use std.math as math\nmain(x: F64, s: String) → (F64, String) ← ({body}, s)\n"
+            "use std.math\nmain(x: F64, s: String) → (F64, String) ← ({body}, s)\n"
         );
         let (built, binary) = packaged.build(&program(&packaged, name, &source), "cranelift");
         assert!(built.status.success(), "{built:?}");

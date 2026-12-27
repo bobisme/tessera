@@ -6,12 +6,12 @@ fn explanations_show_view_actions_and_fusion_barriers() {
     for (name, source, kind) in [
         (
             "flatten",
-            "main(x) : Matrix Int m n → Vec Int _ ← x → flatten\n",
+            "main(x: Matrix Int m n) → Vec Int _ ← x → flatten\n",
             "flatten-view",
         ),
         (
             "reshape",
-            "main(x) : Matrix Int m n → Matrix Int n m ← x → reshape [n,m]\n",
+            "main(x: Matrix Int m n) → Matrix Int n m ← x → reshape [n,m]\n",
             "reshape-view",
         ),
         (
@@ -175,25 +175,25 @@ fn emitted_reshape_and_slice_views_match_interpreter() {
     let launcher = distribution_launcher(dir.path());
     let cases: &[(&str, &str, &[i64], Option<usize>)] = &[
         (
-            "main(x) : Matrix Int m n → Matrix Int n m ← x → reshape [n,m]\n",
+            "main(x: Matrix Int m n) → Matrix Int n m ← x → reshape [n,m]\n",
             "m=2,n=3",
             &[1, 2, 3, 4, 5, 6],
             Some(0),
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int _ 1 ← x → reshape [m*n,1]\n",
+            "main(x: Matrix Int m n) → Matrix Int _ 1 ← x → reshape [m*n,1]\n",
             "m=2,n=3",
             &[1, 2, 3, 4, 5, 6],
             Some(0),
         ),
         (
-            "pack(x) : Vec Int local → Matrix Int local 1 ← x → reshape [local,1]\nmain(x) : Matrix Int m 2 → Matrix Int _ 1 ← pack(x → flatten)\n",
+            "pack(x: Vec Int local) → Matrix Int local 1 ← x → reshape [local,1]\nmain(x: Matrix Int m 2) → Matrix Int _ 1 ← pack(x → flatten)\n",
             "m=2",
             &[1, 2, 3, 4],
             Some(0),
         ),
         (
-            "main(x) : Vec Int n → Matrix Int 2 _ ← x → reshape [2,_]\n",
+            "main(x: Vec Int n) → Matrix Int 2 _ ← x → reshape [2,_]\n",
             "",
             &[1, 2, 3],
             None,
@@ -241,7 +241,7 @@ fn emitted_reshape_and_slice_views_match_interpreter() {
             None,
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int n _ ← x → reshape [n,_]\n",
+            "main(x: Matrix Int m n) → Matrix Int n _ ← x → reshape [n,_]\n",
             "m=2,n=0",
             &[],
             None,
@@ -374,7 +374,7 @@ fn executable_flatten_views_keep_shared_roots_and_staging() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let source = "main(x) : Matrix Int m n → Vec Int _ ← (x → flatten) + (x → flatten)\n";
+    let source = "main(x: Matrix Int m n) → Vec Int _ ← (x → flatten) + (x → flatten)\n";
     let entry = dir.path().join("main.tes");
     fs::write(&entry, source).unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -431,7 +431,7 @@ fn materialized_views_share_their_array() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Matrix Int m n → Vec Int _ ← ((x + x) → flatten) + (x → flatten)\n",
+        "main(x: Matrix Int m n) → Vec Int _ ← ((x + x) → flatten) + (x → flatten)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -458,7 +458,7 @@ fn fused_region_consumes_flattened_shape() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Matrix Int m n → Vec Int _ ←\n  y ← x → flatten\n  (y + y) * y\n",
+        "main(x: Matrix Int m n) → Vec Int _ ←\n  y ← x → flatten\n  (y + y) * y\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -497,7 +497,7 @@ fn an_unsupported_operation_is_refused_before_native_entry() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Matrix F32 v d → F32 ← (sum x) → compact\n",
+        "main(x: Matrix F32 v d) → F32 ← (sum(x)) → compact\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -516,7 +516,7 @@ fn decoder_rejects_a_kernel_that_reads_an_unretained_slot() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Matrix F64 m n → (Matrix F64 m n, F64) ←\n  y ← x + 1\n  s ← sum (y * y)\n  (y → softmax 1, s)\n",
+        "main(x: Matrix F64 m n) → (Matrix F64 m n, F64) ←\n  y ← x + 1\n  s ← sum(y * y)\n  (y → softmax 1, s)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -590,7 +590,7 @@ fn view_only_entry_returns_without_staging() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Matrix Int m n → Vec Int _ ← x → flatten\n",
+        "main(x: Matrix Int m n) → Vec Int _ ← x → flatten\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();

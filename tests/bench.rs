@@ -11,7 +11,7 @@ fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
     (output.status.success(), text)
 }
 
-const SOURCE: &str = r#"use std.seq as seq
+const SOURCE: &str = r#"use std.seq
 
 double(xs: Seq Int) → Seq Int ← seq.append(xs, xs)
 

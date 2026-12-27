@@ -197,12 +197,12 @@ fn stored_programs_run_as_their_own_plan() {
 #[test]
 fn every_kind_of_step_is_stored() {
     for source in [
-        "use std.table as table\nmain(xs: Seq (Int, String), ys: Seq (Int, Int)) → Seq (Int, String, Int) ← table.innerJoin(xs, ys)\n",
+        "use std.table\nmain(xs: Seq (Int, String), ys: Seq (Int, Int)) → Seq (Int, String, Int) ← table.innerJoin(xs, ys)\n",
         "use std.math (max)\ntype Tree ← Leaf | Node(Tree, Int, Tree)\ninsert(t: Tree, x: Int) → Tree ← match t\n    Leaf → Node(Leaf(), x, Leaf())\n    Node(l, y, r) → if x < y then Node(insert(l, x), y, r) else Node(l, y, insert(r, x))\ndepth(t: Tree) → Int ← match t\n    Leaf → 0\n    Node(l, x, r) → quotient(x, x) + max(depth(l), depth(r))\nmain(xs: Seq Int) → Int ← depth(fold((t, x) ↦ insert(t, x), Leaf(), xs))\n",
         "main(xs: Vec Int n, ys: Vec Int n, r: Rune) → (Int, Seq Int) ← (sum(xs × ys × ys), if r = 'a' then [1] else [])\n",
         "main(s: String, r: Rune, xs: Seq Int) → Int ← match (s, r)\n    (\"\", _) → 0\n    (\"a b a\" | \"b\", _) → 1\n    (_, 'a') → length(xs)\n    _ → sum(xs) + 9223372036854775807\n",
         "use std.math (sin, power)\nmain(x: F64, y: F32) → (F64, F32, String) ← (sin(x) + power(x, 2.0), y × 0.1, f\"{x} {y}\")\n",
-        "main(n) : Int → Int\n  spec\n    requires n < 8\n    ensures result ≥ 0\n  ← product(1..=n) - 1\n",
+        "main(n: Int) → Int\n  spec\n    requires n < 8\n    ensures result ≥ 0\n  ← product(1..=n) - 1\n",
         "main(xs: Seq U8, i: Int) → U8 ← xs[i] + 200\n",
     ] {
         let linked = linked(source);
@@ -320,7 +320,7 @@ fn a_plan_names_the_functions_of_the_runtime() {
         }
     }
     let linked = linked(
-        "use std.fs (streamFile)\nuse std.text (countUtf8Words, WordLimitError)\nmain(path) : String → Result (Result (Map String Int) WordLimitError) IOError ←\n  path → streamFile(1) → countUtf8Words((1, 64, 128))\n",
+        "use std.fs (streamFile)\nuse std.text (countUtf8Words, WordLimitError)\nmain(path: String) → Result (Result (Map String Int) WordLimitError) IOError ←\n  path → streamFile(1) → countUtf8Words((1, 64, 128))\n",
     );
     let symbols = linked.own_plan().library_symbols();
     assert!(symbols.contains("nc_unicode_lower_v1"), "{symbols:?}");

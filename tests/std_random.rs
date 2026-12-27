@@ -156,7 +156,7 @@ fn system_seed_errors_are_values_and_cli_requires_explicit_binding() {
     let dir = tempfile::tempdir().unwrap();
     let (source, input) = write_input(
         dir.path(),
-        "use std.random (Key, RandomError, systemSeed)\nmain() : () → Result Key RandomError ← systemSeed()\n",
+        "use std.random (Key, RandomError, systemSeed)\nmain() → Result Key RandomError ← systemSeed()\n",
         "",
     );
     let linked = Project::load(&source).unwrap().link().unwrap();
@@ -213,7 +213,7 @@ fn exhaustive_matches_bind_payloads_from_seed_and_fallible_file_providers() {
         "\
 use std.random (systemSeed, uniformIntAt)
 use std.fs (tryReadText, tryWriteText)
-main(path) : String → Int ←
+main(path: String) → Int ←
   match systemSeed()
     Ok(key) →
       match tryReadText(path)
@@ -292,7 +292,7 @@ fn effect_bound_and_non_numerical_arguments_are_rejected() {
     ] {
         fs::write(
             &source,
-            format!("use std.random as random\nmain(x) : Bool → {result} ← {expression}\n"),
+            format!("use std.random\nmain(x: Bool) → {result} ← {expression}\n"),
         )
         .unwrap();
         let output = cli(&["run", &source, &input, "--json"]);
@@ -310,7 +310,7 @@ fn effect_bound_and_non_numerical_arguments_are_rejected() {
 
     fs::write(
         &source,
-        "use std.random (key, systemSeed)\nmain(x) : Bool → Bool ← isOk(systemSeed(key(1)))\n",
+        "use std.random (key, systemSeed)\nmain(x: Bool) → Bool ← isOk(systemSeed(key(1)))\n",
     )
     .unwrap();
     assert!(

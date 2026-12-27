@@ -87,17 +87,17 @@ const PROGRAMS: &[(&str, &str, &[&str])] = &[
     // Only the declared result has room for bytes; no value holds any.
     (
         "absent",
-        "main(n) : Int → Option Bytes ← None",
+        "main(n: Int) → Option Bytes ← None",
         &["1"],
     ),
     (
         "absent-ok",
-        "main(s) : String → (Int, Result Bytes String) ← (1, Err(s))",
+        "main(s: String) → (Int, Result Bytes String) ← (1, Err(s))",
         &["[\"é\"]", "[\"\"]"],
     ),
     (
         "absent-nested",
-        "main(n) : Int → (Option (Bytes, Int), Result (Option Bytes) Int) ← (None, Err(quotient(6, n)))",
+        "main(n: Int) → (Option (Bytes, Int), Result (Option Bytes) Int) ← (None, Err(quotient(6, n)))",
         &["2", "0"],
     ),
     // Constants that are no text, are empty, leave a branch, are stored,
@@ -106,7 +106,7 @@ const PROGRAMS: &[(&str, &str, &[&str])] = &[
         "literals",
         "type Kept ← ⟨last: Bytes ∥ all: Seq Bytes⟩
 
-main(s, n) : String × Int → Result (Bytes, Bytes, Kept, Seq Int, Bool) String ←
+main(s: String, n: Int) → Result (Bytes, Bytes, Kept, Seq Int, Bool) String ←
   chosen ← picked(n, s)
   kept ← fold(keep, start(), [n, 1, 2, n])
   sizes ← map(b ↦ length(b), kept.all)
@@ -130,13 +130,13 @@ decoded(b: Bytes) → String ← utf8Or(\"not text\", decodeUtf8(b))
     // Equal contents and capacities, however they were appended.
     (
         "builder-equality",
-        "main(room, a, b) : (Int, Int) × Seq String × Seq String → Result (Bool, Bool, Bool, Bool) bytes.Error ←
+        "main(room: (Int, Int), a: Seq String, b: Seq String) → Result (Bool, Bool, Bool, Bool) bytes.Error ←
   left ← tryFold(add, bytes.builder(room.0)?, a)?
   right ← tryFold(add, bytes.builder(room.1)?, b)?
   next ← add(left, \"!\")?
   Ok((left = right, Some(left) = Some(right), left ≠ next, bytes.finish(left) = bytes.finish(right)))
 
-add(kept, part) : bytes.Builder × String → Result bytes.Builder bytes.Error ← bytes.append(kept, encodeUtf8(part))
+add(kept: bytes.Builder, part: String) → Result bytes.Builder bytes.Error ← bytes.append(kept, encodeUtf8(part))
 ",
         &[
             "[[9,9],[],[]]",
@@ -154,7 +154,7 @@ add(kept, part) : bytes.Builder × String → Result bytes.Builder bytes.Error �
         "builder",
         "type Kept ← ⟨last: bytes.Builder ∥ all: Seq Int⟩
 
-main(room, parts) : Int × Seq String → Result (Bytes, Bytes, Bytes, Seq Int) bytes.Error ←
+main(room: Int, parts: Seq String) → Result (Bytes, Bytes, Bytes, Seq Int) bytes.Error ←
   empty ← bytes.builder(room)?
   first ← bytes.append(empty, encodeUtf8(\"é\"))?
   left ← bytes.append(first, encodeUtf8(\"left\"))?
@@ -162,9 +162,9 @@ main(room, parts) : Int × Seq String → Result (Bytes, Bytes, Bytes, Seq Int) 
   done ← tryFold(add, start(right), parts)?
   Ok((bytes.finish(first), bytes.finish(left), bytes.finish(done.last), done.all))
 
-start(last) : bytes.Builder → Kept ← ⟨last: last ∥ all: []⟩
+start(last: bytes.Builder) → Kept ← ⟨last: last ∥ all: []⟩
 
-add(kept, part) : Kept × String → Result Kept bytes.Error ←
+add(kept: Kept, part: String) → Result Kept bytes.Error ←
   next ← bytes.append(kept.last, encodeUtf8(part))?
   Ok(⟨last: next ∥ all: seq.append(kept.all, [length(bytes.finish(next))])⟩)
 ",
@@ -180,7 +180,7 @@ add(kept, part) : Kept × String → Result Kept bytes.Error ←
     // The start is checked, then the end, then the range.
     (
         "text-bounds",
-        "main(s, i, j) : String × Int × Int → String ← slice(i, j, s)",
+        "main(s: String, i: Int, j: Int) → String ← slice(i, j, s)",
         &[
             "[\"héllo\",0,5]",
             "[\"héllo\",1,2]",
@@ -198,7 +198,7 @@ add(kept, part) : Kept × String → Result Kept bytes.Error ←
     ),
     (
         "byte-bounds",
-        "main(b, i, j) : Bytes × Int × Int → Bytes ← slice(i, j, b)",
+        "main(b: Bytes, i: Int, j: Int) → Bytes ← slice(i, j, b)",
         &[
             "[[195,169,0],0,3]",
             "[[195,169,0],1,2]",
@@ -215,7 +215,7 @@ add(kept, part) : Kept × String → Result Kept bytes.Error ←
     ),
     (
         "rune-bounds",
-        "main(s, i) : String × Int → Rune ← s[i]",
+        "main(s: String, i: Int) → Rune ← s[i]",
         &[
             "[\"a🙂é\",0]",
             "[\"a🙂é\",2]",
@@ -228,7 +228,7 @@ add(kept, part) : Kept × String → Result Kept bytes.Error ←
     ),
     (
         "arguments",
-        "main(b, o, r) : Bytes × Option Bytes × Result String Utf8Error → ⟨b: Bytes ∥ o: Option Bytes ∥ r: Result String Utf8Error ∥ same: Bool⟩ ←
+        "main(b: Bytes, o: Option Bytes, r: Result String Utf8Error) → ⟨b: Bytes ∥ o: Option Bytes ∥ r: Result String Utf8Error ∥ same: Bool⟩ ←
   ⟨b: b ∥ o: o ∥ r: r ∥ same: o = Some(b)⟩",
         &[
             "[[0,255],{\"some\":[0,255]},{\"ok\":\"é\"}]",
@@ -247,7 +247,7 @@ add(kept, part) : Kept × String → Result Kept bytes.Error ←
     // An Err of the entry is a failure of the run.
     (
         "returned",
-        "main(b) : Bytes → Result Int Utf8Error ←
+        "main(b: Bytes) → Result Int Utf8Error ←
   text ← decodeUtf8(b)?
   Ok(length(text))",
         &["[[195,169]]", "[[65,195]]", "[[255]]", "[[]]"],
@@ -255,7 +255,7 @@ add(kept, part) : Kept × String → Result Kept bytes.Error ←
     // Fixed-width reads index and slice a view of the argument.
     (
         "integers",
-        "main(b) : Bytes → Result (Int, Int, Bytes) bytes.Error ←
+        "main(b: Bytes) → Result (Int, Int, Bytes) bytes.Error ←
   start ← bytes.cursor(bytes.view(b))
   a ← bytes.readI16BE(start)?
   d ← bytes.readI64LE(a.next)?
@@ -334,7 +334,7 @@ pub fn verify_programs(root: &Path, backend: &str, tools: &Path, build: &flat::B
 
     // A chunk ends anywhere: every input in chunks of every size, with the
     // unfinished character and the text so far as loop state.
-    let chunks = "main(b, size, starts) : Bytes × Int × Seq Int → Result (String, Int) bytes.Error ←
+    let chunks = "main(b: Bytes, size: Int, starts: Seq Int) → Result (String, Int) bytes.Error ←
   first ← bytes.utf8Decoder(20)?
   done ← tryFold((state, at) ↦ step(b, size, state, at), ⟨text: \"\" ∥ next: first ∥ count: 0⟩, starts)?
   _ ← bytes.utf8Finish(done.next)?
@@ -356,7 +356,7 @@ step(b, size, state, at) ←
     }
     let source = format!("{HEADER}{chunks}");
     // Megabytes, sliced and decoded at a character boundary and beside one.
-    let huge = "main(s, i) : String × Int → Result (Int, Rune, Int, Bool) Utf8Error ←
+    let huge = "main(s: String, i: Int) → Result (Int, Rune, Int, Bool) Utf8Error ←
   raw ← encodeUtf8(s)
   text ← decodeUtf8(slice(0, i × 3, raw))?
   Ok((length(raw), text[i - 1], length(slice(1, i, text)), encodeUtf8(text) = raw))
@@ -392,9 +392,9 @@ step(b, size, state, at) ←
 
 /// Each round decodes a new text in two chunks, and fails to decode a part.
 const BOUNDED: &str =
-    "main(s, n) : String × Int → Int ← iterate(total ↦ total + round(s, total), n, 0)
+    "main(s: String, n: Int) → Int ← iterate(total ↦ total + round(s, total), n, 0)
 
-round(s, total) : String × Int → Int ←
+round(s: String, total: Int) → Int ←
   made ← if total < 0 then s else f\"{s}é\"
   raw ← encodeUtf8(made)
   bad ← match decodeUtf8(slice(1, length(raw), raw))
@@ -404,7 +404,7 @@ round(s, total) : String × Int → Int ←
     Ok(size) → size + bad - 1
     Err(_) → 0
 
-halves(raw) : Bytes → Result Int bytes.Error ←
+halves(raw: Bytes) → Result Int bytes.Error ←
   start ← bytes.utf8Decoder(100000)?
   one ← bytes.utf8Feed(start, slice(0, 1001, raw))?
   two ← bytes.utf8Feed(one.next, slice(1001, length(raw), raw))?
@@ -417,25 +417,25 @@ const EFFECTS: &str = "native-effects";
 const BEFORE: &[(&str, &str, &str, &str)] = &[
     (
         "inside",
-        "main(s) : String → Int ← length(encodeUtf8(s))\n",
+        "main(s: String) → Int ← length(encodeUtf8(s))\n",
         "",
         MISSING,
     ),
     (
         "argument",
-        "main(b) : Bytes → Int ← length(b)\n",
+        "main(b: Bytes) → Int ← length(b)\n",
         "",
         MISSING,
     ),
     (
         "error",
-        "main(r) : Result Int Utf8Error → Bool ← isOk(r)\n",
+        "main(r: Result Int Utf8Error) → Bool ← isOk(r)\n",
         "",
         MISSING,
     ),
     (
         "with-effects",
-        "use std.io (printOrFail)\nmain(s) : String → Rune ←\n  _ ← printOrFail(s)\n  s[0]\n",
+        "use std.io (printOrFail)\nmain(s: String) → Rune ←\n  _ ← printOrFail(s)\n  s[0]\n",
         EFFECTS,
         MISSING,
     ),
@@ -443,13 +443,13 @@ const BEFORE: &[(&str, &str, &str, &str)] = &[
     // before.
     (
         "plain",
-        "main(s, o) : String × Option Int → Result (String, Int) String ← match o\n  Some(n) → Ok((f\"{s}{n}\", length(s)))\n  None → Err(s)\n",
+        "main(s: String, o: Option Int) → Result (String, Int) String ← match o\n  Some(n) → Ok((f\"{s}{n}\", length(s)))\n  None → Err(s)\n",
         "",
         "",
     ),
     (
         "effect-bytes",
-        "use std.fs as fs\nmain(n) : Int → Result Bytes IOError ← fs.tryReadBytes(\"a\", n)\n",
+        "use std.fs\nmain(n: Int) → Result Bytes IOError ← fs.tryReadBytes(\"a\", n)\n",
         EFFECTS,
         "",
     ),

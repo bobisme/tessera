@@ -1,7 +1,7 @@
-use std.date as date
+use std.date
 use std.option (okOr)
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 ## Sort events of several time zones and show the gaps.
 type Event ← ⟨at: Int ∥ shown: String ∥ name: String⟩

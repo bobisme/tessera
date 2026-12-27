@@ -1,6 +1,6 @@
 use std.net (listen, accept)
 use std.http (receive, respond)
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
@@ -13,13 +13,13 @@ apologize(request, outcome) ←
   _ ← discard(respond(request.reply, 200, request.body))
   clock.sleep(clock.milliseconds(1))
 
-serve(endpoint, unit) : String × Unit → Result Int IOError ←
+serve(endpoint: String, unit: Unit) → Result Int IOError ←
   listener ← listen(endpoint)?
   connection ← accept(listener)?
   request ← receive(connection, 4)?
   Ok(task.bracket(request, wait, apologize))
 
-idle(unit) : Unit → Int ← 0
+idle(unit: Unit) → Int ← 0
 
 # Wait for a connection, and then for a request on it.
 await(listener) ←
@@ -31,7 +31,7 @@ await(listener) ←
 
 close(listener, outcome) ← print("released")
 
-main(endpoint) : String → Result Int IOError ←
+main(endpoint: String) → Result Int IOError ←
   deadline ← clock.after(clock.monotonicNow(), clock.milliseconds(500))
   both ← task.bothUntil(serve(endpoint), idle, ["net.listen", "net.stream", "time.timer"], deadline)
   _ ← print(f"timed out {both = None()}")

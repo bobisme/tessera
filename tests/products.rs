@@ -32,7 +32,7 @@ fn repeated_product_bindings_have_bounded_layout_expansion() {
 
 #[test]
 fn products_flow_through_helpers_patterns_and_projections() {
-    let body = "make(xs) ← ⟨items: (xs, (sum xs, length xs)) ∥ unit: ()⟩
+    let body = "make(xs) ← ⟨items: (xs, (sum(xs), length(xs))) ∥ unit: ()⟩
 select(p) ← p.items
 f(xs) ←
   pair ← make(xs) → select
@@ -175,7 +175,7 @@ f(xs) ←
         ("arrays", program.rust().unwrap(), expected),
         (
             "integer",
-            Program::parse("f(xs) ← (sum xs, ⟨items: xs⟩)")
+            Program::parse("f(xs) ← (sum(xs), ⟨items: xs⟩)")
                 .unwrap()
                 .rust()
                 .unwrap(),
@@ -228,8 +228,8 @@ fn module_aliases_are_transparent_through_namespaces_and_reexports() {
     fs::write(
         root.join("ops.tes"),
         "pub type Stats ← ⟨total: Int ∥ count: Int⟩
-pub summarize(xs) : Vec Int n → Stats ← ⟨total: sum xs ∥ count: length xs⟩
-pub ordered(r) : Stats → (Int, Int) ← (r.total, r.count)",
+pub summarize(xs: Vec Int n) → Stats ← ⟨total: sum(xs) ∥ count: length(xs)⟩
+pub ordered(r: Stats) → (Int, Int) ← (r.total, r.count)",
     )
     .unwrap();
     fs::write(
@@ -244,10 +244,10 @@ pub ordered(r) : Stats → (Int, Int) ← (r.total, r.count)",
         "use api as a
 use api (Summary as S)
 type Local ← S
-main(xs) : Vec Int n → ⟨s: a.Summary ∥ t: (Int, Int) ∥ copy: Local⟩ ←
+main(xs: Vec Int n) → ⟨s: a.Summary ∥ t: (Int, Int) ∥ copy: Local⟩ ←
   summary ← a.calculate(xs)
   ⟨total: total ∥ count: _⟩ ← summary
-  ⟨s: summary ∥ t: ⟨total: total ∥ count: length xs⟩ → a.ordered ∥ copy: summary⟩",
+  ⟨s: summary ∥ t: ⟨total: total ∥ count: length(xs)⟩ → a.ordered ∥ copy: summary⟩",
     )
     .unwrap();
     let result = cli(root, &["run", "main.tes", "input"]).unwrap();
@@ -271,7 +271,7 @@ main(xs) : Vec Int n → ⟨s: a.Summary ∥ t: (Int, Int) ∥ copy: Local⟩ �
     fs::write(
         &main,
         "use ops (ordered)
-main(xs) ← ⟨count: length xs ∥ total: sum xs⟩ → ordered",
+main(xs) ← ⟨count: length(xs) ∥ total: sum(xs)⟩ → ordered",
     )
     .unwrap();
     assert!(

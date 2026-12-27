@@ -32,9 +32,9 @@ test "total of a singleton"
 Properties check invariants over generated inputs—numbers, strings, bytes, sequences, records, maps, and variants. Tessera targets 100 inputs satisfying any `requires` clauses and shrinks a failing case to a minimal counterexample:
 
 ```tessera
-quoted(field) : String → String ← f"\"{field}\""
+quoted(field: String) → String ← f"\"{field}\""
 
-unquote(text) : String → String ←
+unquote(text: String) → String ←
   if length(text) > 2 then slice(1, length(text) - 1, text) else text
 
 property "quoting round-trips"

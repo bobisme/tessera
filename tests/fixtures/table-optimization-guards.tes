@@ -1,17 +1,17 @@
 use std.table (groupAggregate)
 
-main(items) : Seq Int → Seq Int ← filter(keep, items)
+main(items: Seq Int) → Seq Int ← filter(keep, items)
 
-keep(value) : Int → Bool ←
+keep(value: Int) → Bool ←
   if value = 0 then quotient(1, value) > 0 else toI64(value) + 1 > 0
 
-projected(items) : Seq Int → Seq Int ←
+projected(items: Seq Int) → Seq Int ←
   filter(value ↦ value > 0, map(value ↦ quotient(100, value), items))
 
-grouped(items) : Seq (Int, Int) → Seq (Int, I64) ←
+grouped(items: Seq (Int, Int)) → Seq (Int, I64) ←
   groupAggregate(bucket, totalReading, toI64(0), items)
 
-bucket(row) : (Int, Int) → Int ← quotient(1, row.0)
+bucket(row: (Int, Int)) → Int ← quotient(1, row.0)
 
-totalReading(total, row) : I64 × (Int, Int) → I64 ←
+totalReading(total: I64, row: (Int, Int)) → I64 ←
   if row.1 < 0 then quotient(total, 0) else total + toI64(row.1)

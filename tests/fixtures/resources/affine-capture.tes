@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 
 run(path, unit) ←
   file ← task.openFile(path)?
@@ -6,4 +6,4 @@ run(path, unit) ←
   _ ← map(_item ↦ Some(wrapped.file), [1,2])
   Ok(())
 
-main(path) : String → Result Unit IOError ← task.scope(run(path))
+main(path: String) → Result Unit IOError ← task.scope(run(path))

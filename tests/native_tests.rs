@@ -21,7 +21,7 @@ fn cli(root: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 const MANIFEST: &str = "[package]\nname = 'stats'\nversion = '1.0.0'\n";
-const LIB: &str = "secret(xs) ← sum xs\npub total(xs) ← secret xs\n";
+const LIB: &str = "secret(xs) ← sum(xs)\npub total(xs) ← secret(xs)\n";
 
 #[test]
 fn generates_spec_tests_from_linked_requirements_and_guarantees() {
@@ -33,11 +33,11 @@ fn generates_spec_tests_from_linked_requirements_and_guarantees() {
         "src/lib.tes",
         r#"use self.ops (total)
 
-measure(values) : Vec Int size → Int
+measure(values: Vec Int size) → Int
   spec
     requires size ≥ 1
     ensures result sum-of values
-  ← total values
+  ← total(values)
 
 untouched(values)
   spec
@@ -45,7 +45,7 @@ untouched(values)
   ← ?
 "#,
     );
-    put(root, "src/ops.tes", "pub total(xs) ← sum xs\n");
+    put(root, "src/ops.tes", "pub total(xs) ← sum(xs)\n");
     assert!(
         cli(root, &["test", "--spec"])
             .unwrap_err()
@@ -79,12 +79,12 @@ untouched(values)
     put(
         root,
         "src/blocked.tes",
-        "use super.ops (missing)\nblocked(values)\n  spec\n    ensures result nondecreasing\n  ← missing values\n",
+        "use super.ops (missing)\nblocked(values)\n  spec\n    ensures result nondecreasing\n  ← missing(values)\n",
     );
     put(
         root,
         "src/ops.tes",
-        "pub total(xs) ← sum xs\npub missing(xs) ← ?\n",
+        "pub total(xs) ← sum(xs)\npub missing(xs) ← ?\n",
     );
     for (path, name) in [("src/lib.tes", "untouched"), ("src/blocked.tes", "blocked")] {
         let error = cli(root, &["test", "--spec", path, "--only", name, "--json"]).unwrap_err();
@@ -120,7 +120,7 @@ miscounted(values)
   spec
     requires length values = 2
     ensures result sum-of values
-  ← length values
+  ← length(values)
 
 guard(values)
   spec
@@ -130,7 +130,7 @@ guard(values)
 callsGuard(values)
   spec
     ensures result permutation-of values
-  ← guard values
+  ← guard(values)
 "#,
     );
     let report = |name| {
@@ -208,7 +208,7 @@ fn lists_selected_package_and_resolves_private_colocated_helpers() {
     put(
         root,
         "vendor/src/lib.tes",
-        "pub fromDep(xs) ← sum xs\ntest \"broken dependency suite\"\n  [missing\n",
+        "pub fromDep(xs) ← sum(xs)\ntest \"broken dependency suite\"\n  [missing\n",
     );
     put(root, "tests/nested/tessera.toml", MANIFEST);
     put(
@@ -228,7 +228,7 @@ fn lists_selected_package_and_resolves_private_colocated_helpers() {
     put(
         root,
         "src/extra/mod.tes",
-        "helper(xs) ← sum xs\ntest helper\n  \"singleton\": [2] ⇒ 2\n  [1, 2] ⇒ 3\n",
+        "helper(xs) ← sum(xs)\ntest helper\n  \"singleton\": [2] ⇒ 2\n  [1, 2] ⇒ 3\n",
     );
     put(
         root,
@@ -304,7 +304,7 @@ fn external_tests_can_only_import_exported_apis() {
     let root = dir.path();
     put(root, "tessera.toml", MANIFEST);
     put(root, "src/lib.tes", LIB);
-    put(root, "src/internal.tes", "pub extra(xs) ← sum xs\n");
+    put(root, "src/internal.tes", "pub extra(xs) ← sum(xs)\n");
     for (source, message) in [
         (
             "use package (secret)\ntest secret\n  [1] ⇒ 1\n",
@@ -371,7 +371,7 @@ fn production_does_not_resolve_or_emit_test_code() {
             .contains("escapes package")
     );
 
-    let code = "sumValues(xs) ← sum xs\n\
+    let code = "sumValues(xs) ← sum(xs)\n\
                 test \"standalone case\"\n  assert missing([1]) = 1\n";
     assert_eq!(
         tessera::parse(code)
@@ -453,7 +453,7 @@ only(xs)
   spec
     requires length xs ≥ 1
   ← xs → take 1
-divide(xs) ← sum xs ÷ length xs
+divide(xs) ← sum(xs) ÷ length(xs)
 pub add(a, b) ← a + b
 id(x) ← x
 empty() ← []
@@ -593,7 +593,7 @@ fn native_tests_destructure_and_project_checked_products() {
     put(
         root,
         "products.tes",
-        "stats(xs) ← ⟨items: (length xs, sum xs)⟩
+        "stats(xs) ← ⟨items: (length(xs), sum(xs))⟩
 test \"products\"
   result ← stats([1, 2, 3])
   ⟨items: (count, _)⟩ ← result

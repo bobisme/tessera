@@ -1,7 +1,7 @@
-use std.collections as collections
+use std.collections
 use std.option (okOr)
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 ## The shortest way through a maze, by levels.
 type Place ← (Int, Int)

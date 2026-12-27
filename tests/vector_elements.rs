@@ -49,22 +49,22 @@ fn inspect_names_the_element() {
     for ty in ["Int", "I64"] {
         for length in ["n", "3"] {
             let source = format!(
-                "total(ys) ← sum ys\nmain(xs) : Vec {ty} {length} → ⟨t: {ty} ∥ n: Int ∥ m: F64 ∥ d: Vec {ty} _⟩ ←{body}"
+                "total(ys) ← sum(ys)\nmain(xs: Vec {ty} {length}) → ⟨t: {ty} ∥ n: Int ∥ m: F64 ∥ d: Vec {ty} _⟩ ←{body}"
             );
             let found = steps(&source, "3 1 2");
             assert_eq!(found, [ty, ty, "Int", ty, ty, ty, "F64"], "{source}");
         }
-        let source = format!("main(xs, ys) : Vec {ty} n × Vec {ty} n → Vec {ty} n ← xs + ys\n");
+        let source = format!("main(xs: Vec {ty} n, ys: Vec {ty} n) → Vec {ty} n ← xs + ys\n");
         assert_eq!(steps(&source, "1 2 3 4"), [ty; 3], "{source}");
     }
-    let source = "main(xs) : Vec Int[0..9] n → Int ← sum(xs)\n";
+    let source = "main(xs: Vec Int[0..9] n) → Int ← sum(xs)\n";
     assert_eq!(steps(source, "1 2"), ["Int"; 2]);
 }
 
 #[test]
 fn check_and_plan_name_the_element() {
     for ty in ["Int", "I64"] {
-        let source = format!("main(xs) : Vec {ty} 3 → {ty} ← xs → abs → sum\n");
+        let source = format!("main(xs: Vec {ty} 3) → {ty} ← xs → abs → sum\n");
         let (_, text) = on(&source, "", "type");
         assert!(text.contains(&format!("%0 excludes {ty}.min")), "{text}");
         let (_, text) = on(&source, "", "plan");
@@ -117,7 +117,7 @@ fn lengths_take_the_type_of_their_use() {
 fn one_number_is_not_both() {
     for element in ["I64", "Int"] {
         let source = format!(
-            "main(xs) : Vec {element} n → ⟨a: I64 ∥ b: Int⟩ ←\n  n ← length(xs) × length(xs)\n  ⟨ a: n\n    b: n ⟩\n"
+            "main(xs: Vec {element} n) → ⟨a: I64 ∥ b: Int⟩ ←\n  n ← length(xs) × length(xs)\n  ⟨ a: n\n    b: n ⟩\n"
         );
         let (ran, text) = on(&source, "1 2", "run");
         assert!(

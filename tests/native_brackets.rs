@@ -18,16 +18,16 @@ use same_clock::{
 };
 use std::process::Command;
 
-const HEAD: &str = r#"use std.task as task
+const HEAD: &str = r#"use std.task
 use std.task (Failed, Cancelled)
 use std.time as clock
-use std.seq as seq
+use std.seq
 use std.math (remainder)
 use std.io (printOrFail as print)
 
 pub type T ← Leaf | Node(T, Int, T)
 
-rest(n) : Int → Unit ← clock.sleep(clock.nanoseconds(n))
+rest(n: Int) → Unit ← clock.sleep(clock.nanoseconds(n))
 
 said(outcome) ← match outcome
   Ok(_) → "ok"
@@ -39,16 +39,16 @@ undo(name, outcome) ←
   _ ← rest(3)
   print(f"{name} released")
 
-got(value) : Option Int → Int ← match value
+got(value: Option Int) → Int ← match value
   Some(n) → n
   None → 1000
 
-nap(name, n, unit) : String × Int × Unit → Int ←
+nap(name: String, n: Int, unit: Unit) → Int ←
   _ ← rest(n)
   _ ← print(name)
   n
 
-top(t) : T → Int ← match t
+top(t: T) → Int ← match t
   Leaf → 0
   Node(_, v, _) → v
 "#;
@@ -83,7 +83,7 @@ made(scale, n, held) ← (seq.append(held.0, [scale.label]), ⟨a: held.1 * scal
 shown(scale, held, outcome) ← match outcome
   Ok(v) → print(f"{length(held.0)} of {length(v.0)}, {v.1.a}, {v.1.b}, {c.mapEntries(v.2)}, {scale.label}")
   Err(_) → print("no value")
-main(n) : Int → (Seq String, ⟨a: Int ∥ b: Option String⟩, Map String Int) ←
+main(n: Int) → (Seq String, ⟨a: Int ∥ b: Option String⟩, Map String Int) ←
   words ← map(i ↦ f"word {i}", seq.range(0, n))
   scale ← ⟨by: n + 1 ∥ label: "scaled"⟩
   task.bracket((words, n), made(scale, n), shown(scale))
@@ -93,11 +93,11 @@ main(n) : Int → (Seq String, ⟨a: Int ∥ b: Option String⟩, Map String Int
         (
             "recursive",
             r#"
-grow(n) : Int → T ← fold((t, i) ↦ if remainder(i, 2) = 0 then Node(t, i, Leaf()) else Node(Leaf(), i, t), Leaf(), seq.range(0, n))
+grow(n: Int) → T ← fold((t, i) ↦ if remainder(i, 2) = 0 then Node(t, i, Leaf()) else Node(Leaf(), i, t), Leaf(), seq.range(0, n))
 shown(t, held, outcome) ← match outcome
   Ok(v) → print(f"{top(held)} in {top(v)} beside {top(t)}")
   Err(_) → print("no value")
-main(n) : Int → (T, T) ←
+main(n: Int) → (T, T) ←
   t ← grow(n)
   made ← task.bracket(t, held ↦ Node(held, n, held), shown(t))
   (made, t)
@@ -109,7 +109,7 @@ main(n) : Int → (T, T) ←
             r#"
 step(total, i) ← total + task.bracket(i, k ↦ quotient(12, 4 - k), undo2(f"step {i}"))
 undo2(name, k, outcome) ← undo(f"{name} of {k}", outcome)
-main(n) : Int → Int ← fold(step, 0, seq.range(0, n))
+main(n: Int) → Int ← fold(step, 0, seq.range(0, n))
 "#,
             &["0", "3", "6"],
         ),
@@ -120,7 +120,7 @@ main(n) : Int → Int ← fold(step, 0, seq.range(0, n))
 longer(n, unit, outcome) ← match outcome
   Ok(v) → print(f"{seq.append(v, [n])}")
   Err(_) → print("no value")
-main(n) : Int → (Seq Int, Seq Int) ←
+main(n: Int) → (Seq Int, Seq Int) ←
   xs ← task.bracket((), u ↦ seq.range(0, n), longer(n))
   (seq.append(xs, [7]), xs)
 "#,
@@ -153,30 +153,30 @@ fn releases_compare_and_store_their_outcome() {
     let programs = types.map(|(name, kind, value, other)| {
         let body = r#"
 pub type J ← Null | Num(Int) | Arr(Seq J)
-value(n) : Int → KIND ← VALUE
-other(n) : Int → KIND ← OTHER
-used(name, n, outcome) : String × Int × Result (KIND) task.Stopped → Unit ←
+value(n: Int) → KIND ← VALUE
+other(n: Int) → KIND ← OTHER
+used(name: String, n: Int, outcome: Result (KIND) task.Stopped) → Unit ←
   same ← (outcome = Ok(value(n)), outcome = Ok(other(n)), outcome = Err(Failed()), outcome = Err(Cancelled()))
   all ← [outcome, Ok(value(n)), Err(Failed()), Err(Cancelled()), outcome]
   _ ← print(f"{name} {same} {map(x ↦ x = outcome, all)} {[all, all] = [all, [outcome]]}")
   print(f"{all[4]} {all = [outcome, Ok(value(n)), Err(Failed()), Err(Cancelled()), all[0]]} {seq.contains(outcome, all)}")
-work(n, held) : Int × String → KIND ←
+work(n: Int, held: String) → KIND ←
   _ ← rest(n)
   if quotient(6, 4 - n) = 0 then other(n) else value(n)
 # The body of the inner bracket is cancelled inside the release of the outer one,
 # with another type. The outer release uses its own outcome only after that.
-inner(n, held, outcome) : Int × String × Result (Int, Seq T) task.Stopped → Unit ← print(f"{held} {outcome = Err(Cancelled())} {map(x ↦ x = outcome, [outcome, Err(Failed()), Ok((n, [Leaf()]))])}")
+inner(n: Int, held: String, outcome: Result (Int, Seq T) task.Stopped) → Unit ← print(f"{held} {outcome = Err(Cancelled())} {map(x ↦ x = outcome, [outcome, Err(Failed()), Ok((n, [Leaf()]))])}")
 nested(name, n, held, outcome) ←
   child ← task.spawn(unit ↦ task.bracket("inner", late(n), inner(n)), RIGHTS)
   _ ← rest(2)
   _ ← task.cancel(child)
   _ ← print(f"{task.join(child)}")
   used(name, n, outcome)
-late(n, held) : Int × String → (Int, Seq T) ←
+late(n: Int, held: String) → (Int, Seq T) ←
   _ ← rest(50)
   (n, [Leaf()])
-inTask(n, unit) : Int × Unit → KIND ← task.bracket("held", work(n), (held, outcome) ↦ used("task", n, outcome))
-within(n, unit) : Int × Unit → KIND ← task.bracket("held", work(n), (held, outcome) ↦ task.scope(unit ↦ nested("nested", n, held, outcome)))
+inTask(n: Int, unit: Unit) → KIND ← task.bracket("held", work(n), (held, outcome) ↦ used("task", n, outcome))
+within(n: Int, unit: Unit) → KIND ← task.bracket("held", work(n), (held, outcome) ↦ task.scope(unit ↦ nested("nested", n, held, outcome)))
 stopped(n, unit) ←
   a ← task.spawn(inTask(n), RIGHTS)
   b ← task.spawn(within(n), RIGHTS)
@@ -184,7 +184,7 @@ stopped(n, unit) ←
   _ ← task.cancel(a)
   _ ← task.cancel(b)
   (task.join(a), task.join(b))
-main(n) : Int → (Option (KIND), Option (KIND)) ←
+main(n: Int) → (Option (KIND), Option (KIND)) ←
   if n = 0 then (Some(inTask(n, ())), Some(within(n, ())))
   else if n = 4 then (Some(within(n, ())), None())
   else task.scope(stopped(n))
@@ -205,17 +205,17 @@ fn a_body_that_returns_early_is_released() {
     compare(&[(
         "early",
         r#"
-even(n) : Int → Result Int String ← if remainder(n, 2) = 0 then Ok(n) else Err(f"{n} is odd")
-half(n) : Int → Result Int String ←
+even(n: Int) → Result Int String ← if remainder(n, 2) = 0 then Ok(n) else Err(f"{n} is odd")
+half(n: Int) → Result Int String ←
   m ← even(n)?
   _ ← print("even")
   Ok(quotient(m, 2))
-quarter(n) : Int → Result Int String ←
+quarter(n: Int) → Result Int String ←
   h ← task.bracket("first", name ↦ half(n), undo)?
   _ ← print(f"half {h}")
   q ← task.bracket("second", name ↦ half(h), undo)?
   Ok(q)
-main(n) : Int → Result Int String ← quarter(n)
+main(n: Int) → Result Int String ← quarter(n)
 "#,
         &["3", "6", "8"],
     )]);
@@ -228,12 +228,12 @@ fn failures_print_in_the_same_order() {
         (
             "alone",
             r#"
-bad(what, n) : String × Int → Int ← quotient(n, length(what) - 3)
+bad(what: String, n: Int) → Int ← quotient(n, length(what) - 3)
 fails(what, name, outcome) ←
   _ ← print(f"{name} {said(outcome)}")
   _ ← rest(bad(what, 1))
   print(f"{name} released")
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   if n = 0 then task.bracket("body fails", x ↦ bad("abc", n), undo)
   else if n = 1 then task.bracket("release fails", x ↦ n, fails("abc"))
   else if n = 2 then task.bracket("both fail", x ↦ [1, 2][n], fails("abc"))
@@ -246,13 +246,13 @@ main(n) : Int → Int ←
         (
             "in-tasks",
             r#"
-bad(what, n) : String × Int → Int ← quotient(n, length(what) - 3)
+bad(what: String, n: Int) → Int ← quotient(n, length(what) - 3)
 fails(what, name, outcome) ←
   _ ← print(f"{name} {said(outcome)}")
   _ ← rest(bad(what, 1))
   print(f"{name} released")
-held(name, delay, unit) : String × Int × Unit → Int ← task.bracket(name, x ↦ nap(name, delay, ()), fails("abc"))
-broken(delay, unit) : Int × Unit → Int ←
+held(name: String, delay: Int, unit: Unit) → Int ← task.bracket(name, x ↦ nap(name, delay, ()), fails("abc"))
+broken(delay: Int, unit: Unit) → Int ←
   _ ← rest(delay)
   bad("abc", delay)
 cancels(unit) ←
@@ -261,7 +261,7 @@ cancels(unit) ←
   _ ← rest(2)
   _ ← task.cancel(a)
   got(task.join(a)) + got(task.join(b))
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   if n = 0 then task.both(held("left", 90), broken(4), RIGHTS).0
   else if n = 1 then task.both(held("left", 1), held("right", 1), RIGHTS).0
   else if n = 2 then task.scope(cancels)
@@ -279,7 +279,7 @@ fn a_body_closes_only_its_own_scopes() {
     compare(&[(
         "scopes",
         r#"
-broken(n, unit) : Int × Unit → Int ←
+broken(n: Int, unit: Unit) → Int ←
   _ ← task.spawn(nap("inside", 2), RIGHTS)
   _ ← task.spawn(unit ↦ task.bracket("child", name ↦ nap("never", 90, ()), undo), RIGHTS)
   _ ← rest(4)
@@ -288,13 +288,13 @@ broken(n, unit) : Int × Unit → Int ←
 joins(older, name, outcome) ←
   _ ← print(f"{name} {said(outcome)}")
   print(f"joined {got(task.join(older))}")
-run(n, unit) : Int × Unit → Int ←
+run(n: Int, unit: Unit) → Int ←
   older ← task.spawn(nap("older", 9), RIGHTS)
   link ← task.channel(1, 0)
   _ ← discard(task.send(link.sender, 5))
   v ← task.bracket("body", name ↦ task.scope(broken(n)), joins(older))
   v + got(task.receive(link.receiver))
-main(n) : Int → Int ← task.scope(run(n))
+main(n: Int) → Int ← task.scope(run(n))
 "#,
         &["0", "1"],
     )]);
@@ -307,14 +307,14 @@ fn a_failed_release_protects_nothing_any_more() {
     compare(&[(
         "left-behind",
         r#"
-later(unit) : Unit → Int ←
+later(unit: Unit) → Int ←
   _ ← print("child begins")
   nap("child ends", 50, ())
 fails(name, outcome) ←
   _ ← task.spawn(later, RIGHTS)
   _ ← rest(2)
   print(f"{quotient(1, 0)}")
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   if n = 0 then task.scope(unit ↦ task.bracket("a", x ↦ 1, fails))
   else task.bracket("outer", y ↦ task.scope(unit ↦ task.bracket("a", x ↦ 1, fails)), undo)
 "#,
@@ -334,7 +334,7 @@ work(name) ←
   _ ← clock.wallNow()
   print(f"{name} goes on")
 close(name, outcome) ← print(f"{name} {said(outcome)}")
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   _ ← if n = 0 then work("before") else ()
   _ ← task.bracket("a", name ↦ print("body"), close)
   _ ← if n = 1 then work("after") else ()
@@ -354,8 +354,8 @@ slow(name, outcome) ←
   _ ← print(f"{name} {said(outcome)}")
   _ ← rest(20)
   print(f"{name} released")
-held(name, unit) : String × Unit → Int ← task.bracket(name, x ↦ nap(x, 50, ()), slow)
-main(n) : Int → Int ←
+held(name: String, unit: Unit) → Int ← task.bracket(name, x ↦ nap(x, 50, ()), slow)
+main(n: Int) → Int ←
   if n = 0 then held("a", ())
   else if n = 1 then task.bracket("outer", x ↦ held("inner", ()), slow)
   else task.both(held("left"), held("right"), RIGHTS).0
@@ -445,16 +445,16 @@ all(name, outcome) ←
   c ← task.bothUntil(nap("first", 1), nap("second", 60), RIGHTS, soon(5))
   d ← task.mapConcurrent(2, n ↦ nap(f"item {n}", n, ()), [3, 1, 2], RIGHTS)
   print(f"{name} released {a} {b} {c} {d}")
-work(n, unit) : Int × Unit → Int ← task.bracket("work", name ↦ nap("worked", n, ()), all)
-run(n, unit) : Int × Unit → Int ←
+work(n: Int, unit: Unit) → Int ← task.bracket("work", name ↦ nap("worked", n, ()), all)
+run(n: Int, unit: Unit) → Int ←
   child ← task.spawn(work(n), RIGHTS)
   late ← task.joinUntil(child, soon(6))
   _ ← print(f"goes on {late.value} {late.timedOut} {late.tied}")
   n
-group(n, unit) : Int × Unit → Int ← match task.bothUntil(work(n), nap("beside", 3), RIGHTS, soon(6))
+group(n: Int, unit: Unit) → Int ← match task.bothUntil(work(n), nap("beside", 3), RIGHTS, soon(6))
   Some(both) → both.0 + both.1
   None → 0
-main(n) : Int → (Int, Int) ← (task.scope(run(n)), group(n, ()))
+main(n: Int) → (Int, Int) ← (task.scope(run(n)), group(n, ()))
 "#,
         &["1", "6", "40"],
     )]);
@@ -465,12 +465,12 @@ main(n) : Int → (Int, Int) ← (task.scope(run(n)), group(n, ()))
 #[test]
 fn brackets_leave_nothing_behind() {
     let source = r#"
-size(outcome) : Result (Seq Int) task.Stopped → Int ← match outcome
+size(outcome: Result (Seq Int) task.Stopped) → Int ← match outcome
   Ok(v) → length(v)
   Err(_) → 0
 kept(i, held, outcome) ← if length(held) + size(outcome) + i < 0 then print("never") else ()
-forever(i, unit) : Int × Unit → Int ← length(task.bracket(seq.range(i, i + 2000), held ↦ later(held), kept(i)))
-later(held) : Seq Int → Seq Int ←
+forever(i: Int, unit: Unit) → Int ← length(task.bracket(seq.range(i, i + 2000), held ↦ later(held), kept(i)))
+later(held: Seq Int) → Seq Int ←
   _ ← rest(1000000000)
   held
 once(i, unit) ←
@@ -479,7 +479,7 @@ once(i, unit) ←
   _ ← task.yield()
   _ ← task.cancel(child)
   length(a) + got(task.join(child))
-main(n) : Int → Int ← fold((s, i) ↦ s + task.scope(once(i)), 0, seq.range(0, n))
+main(n: Int) → Int ← fold((s, i) ↦ s + task.scope(once(i)), 0, seq.range(0, n))
 "#;
     let packaged = Packaged::new();
     let body = format!("{HEAD}{source}").replace("RIGHTS", RIGHTS);
@@ -521,7 +521,7 @@ runs(unit) ←
   _ ← print(f"sent {task.send(link.sender, 2)}")
   STOP
   print(f"sent {task.send(link.sender, 3)}")
-main() : () → Unit ← task.scope(runs)
+main() → Unit ← task.scope(runs)
 "#;
     let cancel = receives.replace("STOP", "_ ← task.cancel(child)");
     let late = receives.replace(
@@ -553,7 +553,7 @@ runs(unit) ←
   _ ← task.spawn(sends(link.sender), RIGHTS)
   _ ← task.join(child)
   print(f"sent {task.send(link.sender, 4)}")
-main() : () → Unit ← task.scope(runs)
+main() → Unit ← task.scope(runs)
 "#,
             &[""],
         ),
@@ -572,7 +572,7 @@ runs(n, unit) ←
   _ ← task.spawn(waits(link.receiver), RIGHTS)
   _ ← rest(5)
   print(f"{quotient(1, n)}")
-main(n) : Int → Unit ← task.scope(runs(n))
+main(n: Int) → Unit ← task.scope(runs(n))
 "#,
             &["0"],
         ),
@@ -586,13 +586,13 @@ main(n) : Int → Unit ← task.scope(runs(n))
 fn releases_that_can_never_go_on_are_given_up() {
     let packaged = Packaged::new();
     let body = r#"
-kid(name, unit) : String × Unit → Int ← task.bracket(name, s ↦ nap(s, 90, ()), undo)
+kid(name: String, unit: Unit) → Int ← task.bracket(name, s ↦ nap(s, 90, ()), undo)
 runs(n, unit) ←
   _ ← task.spawn(kid("a"), RIGHTS)
   _ ← task.spawn(kid("b"), RIGHTS)
   _ ← rest(5)
   quotient(1, n)
-main(n) : Int → Int ← task.scope(runs(n))
+main(n: Int) → Int ← task.scope(runs(n))
 "#;
     let body = format!("{HEAD}{body}").replace("RIGHTS", RIGHTS);
     let program = Shipped::native(&packaged, "given-up", &body);
@@ -617,12 +617,12 @@ held(n, xs) ←
 done(ys, xs, outcome) ←
   _ ← print("releasing")
   print(f"released {said(outcome)} {length(xs) + length(ys)}")
-work(n, unit) : Int × Unit → Int ←
+work(n: Int, unit: Unit) → Int ←
   xs ← seq.range(0, n)
   ys ← seq.range(1, n)
   _ ← print("armed")
   length(task.bracket(xs, held(n), done(ys)))
-main(n) : Int → Int ← if n = 5 then work(n, ()) else task.both(work(n), unit ↦ 1, RIGHTS).0
+main(n: Int) → Int ← if n = 5 then work(n, ()) else task.both(work(n), unit ↦ 1, RIGHTS).0
 "#;
     let body = format!("{HEAD}{body}").replace("RIGHTS", RIGHTS);
     let mut program = packaged.program("refused", &body);
@@ -689,11 +689,11 @@ fn an_overflow_is_reported_on_top_of_a_signal_handler() {
     let packaged = Packaged::new();
     let library = packaged.preload("overflow", OVERFLOW);
     let body = r#"
-work(name) : String → Int ←
+work(name: String) → Int ←
   _ ← print("works")
   nap("on", 5, ())
-held(unit) : Unit → Int ← task.bracket("a", work, undo)
-main(n) : Int → Int ← task.both(held, unit ↦ n, RIGHTS).0
+held(unit: Unit) → Int ← task.bracket("a", work, undo)
+main(n: Int) → Int ← task.both(held, unit ↦ n, RIGHTS).0
 "#;
     let body = format!("{HEAD}{body}").replace("RIGHTS", RIGHTS);
     let mut program = packaged.program("overflow", &body);

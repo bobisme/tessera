@@ -172,10 +172,10 @@ fn drawn_layouts_and_documents_match() {
             "use std.schema
 pub type R ← {}
   codec {version}
-through(text) : String → Result String String ←
+through(text: String) → Result String String ←
   value ← schema.ingest(R(), text)?
   schema.print(R(), value)
-main(logical, wire) : String × String → (Result R String, Result R String, Result String String, Result Int String) ←
+main(logical: String, wire: String) → (Result R String, Result R String, Result String String, Result Int String) ←
   (schema.ingest(R(), logical), schema.parse(R(), wire), through(logical), schema.wireVersion(wire))
 ",
             layout.spelling()
@@ -238,7 +238,7 @@ fn revisions_layouts_and_empty_rows_match() {
         &[
             (
                 "revision",
-                "main(n, s) : Int × String → (Result Row String, Result Row String, Result String String) ←
+                "main(n: Int, s: String) → (Result Row String, Result Row String, Result String String) ←
   (schema.ingest((n, Row().1), s), schema.parse((n, Row().1), s), schema.print((n, Row().1), ⟨x: n ∥ y: (2.0, true) ∥ s: s⟩))
 ",
                 [0, 1, -1, 4294967295, 4294967296i64]
@@ -256,7 +256,7 @@ pub type Nested ← ⟨x: Int ∥ y: (F64, Int) ∥ s: String⟩
   codec 1
 pub type Shorter ← ⟨x: Int ∥ y: (F64, Bool)⟩
   codec 1
-main(n) : Int → Seq Bool ← [schema.compare(Row(), Sized()).sameLayout, schema.compare(Row(), Moved()).sameLayout, schema.compare(Row(), Nested()).sameLayout, schema.compare(Shorter(), Row()).sameLayout, schema.compare((n, Row().1), Row()).directlyReadable]
+main(n: Int) → Seq Bool ← [schema.compare(Row(), Sized()).sameLayout, schema.compare(Row(), Moved()).sameLayout, schema.compare(Row(), Nested()).sameLayout, schema.compare(Shorter(), Row()).sameLayout, schema.compare((n, Row().1), Row()).directlyReadable]
 ",
                 vec![json!([1]), json!([2])],
             ),
@@ -264,16 +264,16 @@ main(n) : Int → Seq Bool ← [schema.compare(Row(), Sized()).sameLayout, schem
                 "empty",
                 "pub type Units ← ⟨a: Unit ∥ b: (Unit, Unit)⟩
   codec 1
-main(s) : String → (Result ⟨⟩ String, Result String String, Result Units String, Result String String) ←
+main(s: String) → (Result ⟨⟩ String, Result String String, Result Units String, Result String String) ←
   (schema.ingest((1, ⟨⟩), s), schema.print((1, ⟨⟩), ⟨⟩), schema.ingest(Units(), s), schema.print(Units(), ⟨a: () ∥ b: ((), ())⟩))
 ",
                 vec![json!(["{}"]), json!(["[]"]), json!([r#"{"a":null,"b":[null,null]}"#])],
             ),
             (
                 "bounds",
-                "main(s, x) : String × F64 → (Result Int String, Result String String) ←
+                "main(s: String, x: F64) → (Result Int String, Result String String) ←
   (size(s), schema.print((1, ⟨a: 0.5⟩), ⟨a: x⟩))
-size(s) : String → Result Int String ←
+size(s: String) → Result Int String ←
   row ← schema.ingest((1, ⟨x: 0 ∥ y: \"\"⟩), s)?
   Ok(quotient(row.x, 2) + length(row.y))
 ",
@@ -298,13 +298,13 @@ fn rows_outlive_their_documents() {
         &[
             (
                 "loops",
-                "keep(state, text) : (Int, Seq Row) × String → Result (Int, Seq Row) String ←
+                "keep(state: (Int, Seq Row), text: String) → Result (Int, Seq Row) String ←
   row ← schema.ingest(Row(), f\"{text} \")?
   Ok((state.0 + row.x, append(state.1, [row])))
-nothing() : () → Seq Row ← []
-main(texts) : Seq String → (Result (Int, Seq Row) String, Seq (Result String String)) ←
+nothing() → Seq Row ← []
+main(texts: Seq String) → (Result (Int, Seq Row) String, Seq (Result String String)) ←
   (tryFold(keep, (0, nothing()), texts), map(t ↦ again(t), texts))
-again(text) : String → Result String String ←
+again(text: String) → Result String String ←
   row ← schema.ingest(Row(), text)?
   schema.print(Row(), ⟨row ∥ s: f\"{row.s}!\"⟩)
 ",
@@ -317,15 +317,15 @@ again(text) : String → Result String String ←
             ),
             (
                 "shared",
-                "twice(a, b) : String × String → (Result Row String, Result Row String, Result String String) ←
+                "twice(a: String, b: String) → (Result Row String, Result Row String, Result String String) ←
   (schema.ingest(Row(), a), schema.ingest(Row(), b), printed(schema.ingest(Row(), a)))
-printed(row) : Result Row String → Result String String ←
+printed(row: Result Row String) → Result String String ←
   match row
     Ok(row) → schema.print(Row(), row)
     Err(error) → Err(f\"no row: {error}\")
-main(a, b) : String × String → (Bool, (Result Row String, Result Row String, Result String String), Result Bool String) ←
+main(a: String, b: String) → (Bool, (Result Row String, Result Row String, Result String String), Result Bool String) ←
   (twice(a, b) = twice(b, a), twice(b, a), law(b))
-law(text) : String → Result Bool String ←
+law(text: String) → Result Bool String ←
   row ← schema.ingest(Row(), text)?
   schema.roundTrip(Row(), row)
 ",
@@ -403,11 +403,11 @@ fn limits_of_documents_match() {
     let source = "use std.schema
 pub type S ← ⟨s: String⟩
   codec 1
-main(s, t) : String × String → (Result Int String, Result Int String) ← (size(schema.ingest(S(), s)), wire(t))
-size(row) : Result S String → Result Int String ←
+main(s: String, t: String) → (Result Int String, Result Int String) ← (size(schema.ingest(S(), s)), wire(t))
+size(row: Result S String) → Result Int String ←
   found ← row?
   Ok(length(found.s))
-wire(s) : String → Result Int String ←
+wire(s: String) → Result Int String ←
   text ← schema.print(S(), ⟨s: s⟩)?
   Ok(length(text))
 ";
@@ -436,7 +436,7 @@ fn wide_rows_are_refused_by_name() {
             "use std.schema
 pub type Wide ← ⟨{}⟩
   codec 1
-main(s) : String → Result Int String ←
+main(s: String) → Result Int String ←
   row ← schema.ingest(Wide(), s)?
   Ok(row.f0 + row.f{})
 ",

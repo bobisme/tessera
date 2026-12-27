@@ -8,8 +8,8 @@ A pattern describes one line of text and names its typed fields:
 ```text
 pub type Line ← ⟨a: String ∥ x: Int ∥ y: F64⟩
 
-parseLine(s) : String → Result Line text.PatternError ←
-  text.parse(p"{a:String} = {x:Int} + {y:F64}", s)
+parseLine(s: String) → Result Line text.PatternError ←
+  text.parse(p("{a:String} = {x:Int} + {y:F64}"), s)
 ```
 
 `parseLine("total = 3 + 4.5")` returns `Ok(⟨a: "total" ∥ x: 3 ∥ y: 4.5⟩)`.

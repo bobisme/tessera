@@ -693,7 +693,7 @@ mod tests {
             // An I64 keeps its overflow when Int has none (bn-1rkna).
             let number = ["Int", "I64"][seed as usize % 2];
             let source = format!(
-                "main(xs, ys, k) : Seq {number} × Seq {number} × {number} → Seq {number} ←\n  \
+                "main(xs: Seq {number}, ys: Seq {number}, k: {number}) → Seq {number} ←\n  \
                  map(x ↦ fold((s, y) ↦ {}, {}, ys), xs)\n",
                 rng.step(),
                 ["0", "k", "x"][rng.below(3) as usize]

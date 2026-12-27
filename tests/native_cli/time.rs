@@ -14,7 +14,7 @@ const PROGRAMS: &[Program] = &[
     // The whole range, and what is no signed 64-bit integer.
     (
         "alone",
-        "main(t) : Timestamp → Timestamp ← t\n",
+        "main(t: Timestamp) → Timestamp ← t\n",
         &[
             "[0]",
             "[-1]",
@@ -40,11 +40,11 @@ const PROGRAMS: &[Program] = &[
         "shapes",
         "type Mark ← At(Timestamp) | Between(Timestamp, Timestamp) | Unset
 
-main(a, b, o, r) : Timestamp × Timestamp × Option Timestamp × Result Timestamp Timestamp → ⟨a: Timestamp ∥ pair: (Timestamp, Int) ∥ o: Option Timestamp ∥ r: Result Timestamp Timestamp ∥ marks: Seq Mark ∥ same: Bool ∥ differ: Bool ∥ text: String⟩ ←
+main(a: Timestamp, b: Timestamp, o: Option Timestamp, r: Result Timestamp Timestamp) → ⟨a: Timestamp ∥ pair: (Timestamp, Int) ∥ o: Option Timestamp ∥ r: Result Timestamp Timestamp ∥ marks: Seq Mark ∥ same: Bool ∥ differ: Bool ∥ text: String⟩ ←
   ⟨a: a ∥ pair: (b, 1) ∥ o: o ∥ r: r ∥ marks: marks(a, b, o) ∥
    same: a = b ∥ differ: o ≠ Some(a) ∥ text: f\"{a} to {b}\"⟩
 
-marks(a, b, o) : Timestamp × Timestamp × Option Timestamp → Seq Mark ←
+marks(a: Timestamp, b: Timestamp, o: Option Timestamp) → Seq Mark ←
   match o
     Some(t) → [At(t), Between(a, b), Unset]
     None → [Unset]
@@ -60,9 +60,9 @@ marks(a, b, o) : Timestamp × Timestamp × Option Timestamp → Seq Mark ←
     ),
     (
         "collections",
-        "use std.seq as seq
+        "use std.seq
 
-main(xs, names, pick) : Seq Timestamp × Seq String × Timestamp → ⟨xs: Seq Timestamp ∥ rows: Seq (String, Timestamp) ∥ more: Seq Timestamp ∥ kept: Seq Timestamp ∥ found: Int ∥ last: Option Timestamp ∥ equal: Bool ∥ text: Seq String⟩ ←
+main(xs: Seq Timestamp, names: Seq String, pick: Timestamp) → ⟨xs: Seq Timestamp ∥ rows: Seq (String, Timestamp) ∥ more: Seq Timestamp ∥ kept: Seq Timestamp ∥ found: Int ∥ last: Option Timestamp ∥ equal: Bool ∥ text: Seq String⟩ ←
   ⟨xs: xs ∥ rows: map(n ↦ (n, pick), names) ∥ more: seq.append(xs, [pick]) ∥
    kept: filter(x ↦ x ≠ pick, xs) ∥
    found: fold((n, x) ↦ if x = pick then n + 1 else n, 0, xs) ∥
@@ -93,9 +93,9 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     flat::compare(root, backend, tools, build, &cases);
 
     let missing = "does not advertise Timestamp arguments and results";
-    let taken = "main(t) : Timestamp → Bool ← t = t\n";
-    let given = "main(ts) : Seq Timestamp → Seq Timestamp ← ts\n";
-    let unused = "main(n) : Int → Int ← n\n";
+    let taken = "main(t: Timestamp) → Bool ← t = t\n";
+    let given = "main(ts: Seq Timestamp) → Seq Timestamp ← ts\n";
+    let unused = "main(n: Int) → Int ← n\n";
     let programs = [
         ("taken", taken, "", missing),
         ("given", given, "", missing),
@@ -114,14 +114,14 @@ use std.time (fromUnixNanoseconds, unixNanoseconds, wallNow)
 const READS: &[(&str, &str, &[&str], &str)] = &[
     (
         "once",
-        "main() : () → Timestamp ← wallNow()\n",
+        "main() → Timestamp ← wallNow()\n",
         &["[]"],
         "r",
     ),
     // Two readings are neither merged nor moved across the output.
     (
         "around-output",
-        "main() : () → Int ←
+        "main() → Int ←
   a ← wallNow()
   _ ← printOrFail(\"between\")
   b ← wallNow()
@@ -133,7 +133,7 @@ const READS: &[(&str, &str, &[&str], &str)] = &[
     // Nor is one whose value is unused, or used twice.
     (
         "in-order",
-        "main(n) : Int → ⟨first: Timestamp ∥ text: String ∥ gap: Int ∥ same: Bool⟩ ←
+        "main(n: Int) → ⟨first: Timestamp ∥ text: String ∥ gap: Int ∥ same: Bool⟩ ←
   _ ← printOrFail(\"start\")
   a ← wallNow()
   _ ← wallNow()
@@ -147,7 +147,7 @@ const READS: &[(&str, &str, &[&str], &str)] = &[
     ),
     (
         "branch",
-        "main(n) : Int → Int ←
+        "main(n: Int) → Int ←
   _ ← printOrFail(\"start\")
   if n > 5 then unixNanoseconds(wallNow()) else n
 ",
@@ -156,10 +156,10 @@ const READS: &[(&str, &str, &[&str], &str)] = &[
     ),
     (
         "loop",
-        "main(xs) : Seq Int → Seq Timestamp ←
+        "main(xs: Seq Int) → Seq Timestamp ←
   fold((seen, x) ↦ step(seen, x), [], xs)
 
-step(seen, x) : Seq Timestamp × Int → Seq Timestamp ←
+step(seen: Seq Timestamp, x: Int) → Seq Timestamp ←
   _ ← printOrFail(f\"item {x}\")
   if x = 0 then seen else append(seen, [wallNow()])
 ",
@@ -169,7 +169,7 @@ step(seen, x) : Seq Timestamp × Int → Seq Timestamp ←
     // A conversion and arithmetic can fail after the reading.
     (
         "converted",
-        "main(n) : I64 → Result Timestamp String ←
+        "main(n: I64) → Result Timestamp String ←
   now ← toI64(unixNanoseconds(wallNow()))
   _ ← printOrFail(\"read\")
   if n = 0 then Err(\"none\") else Ok(fromUnixNanoseconds(toInt(now + n)))
@@ -328,8 +328,8 @@ pub fn verify_clock(
     fs::create_dir(&files).unwrap();
     fs::write(files.join("data"), "abc").unwrap();
     let grant = format!("--fs-root={}", files.display());
-    let scoped = "use std.fs as fs
-main() : () → Result I64 IOError ←
+    let scoped = "use std.fs
+main() → Result I64 IOError ←
   fs.withFile(\"data\", ReadOnly, file ↦ body(file))
 
 body(file) ←
@@ -397,7 +397,7 @@ pub fn verify_clock_refusals(root: &Path, backend: &str, build: &dyn Fn(&Path, &
         assert!(!refused.exists());
     };
     refuse(
-        "use std.time (wallNow)\nmain() : () → Timestamp ← wallNow()\n",
+        "use std.time (wallNow)\nmain() → Timestamp ← wallNow()\n",
         &["--native-fusion"],
         "wallNow",
         "--native-fusion does not support effects or tasks ('wallNow')",
@@ -413,9 +413,9 @@ pub fn verify_tasks(
 ) {
     let source = root.join("clock-tasks.tes");
     let binary = root.join(format!("{backend}-clock-tasks"));
-    let body = "use std.task as task
+    let body = "use std.task
 use std.time (fromUnixNanoseconds, unixNanoseconds)
-main(n) : Int → (Option Timestamp, Option Timestamp) ← task.scope(unit ↦ run(unit, n))
+main(n: Int) → (Option Timestamp, Option Timestamp) ← task.scope(unit ↦ run(unit, n))
 
 run(unit, n) ←
   at ← fromUnixNanoseconds(n)

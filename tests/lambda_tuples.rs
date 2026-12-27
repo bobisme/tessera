@@ -11,7 +11,7 @@ fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
     (output.status.success(), text)
 }
 
-const PROGRAM: &str = r#"use std.seq as seq
+const PROGRAM: &str = r#"use std.seq
 
 apply(f: ((Int, Int) → Int), a: Int) → Int ← f((a, a + 1))
 
@@ -72,7 +72,7 @@ fn mistakes_are_explained() {
 #[test]
 fn effects_of_the_body_still_count() {
     let dir = tempfile::tempdir().unwrap();
-    let source = "use std.time as time
+    let source = "use std.time
 
 main(xs: Seq (Int, Int)) → Seq Int
   effects

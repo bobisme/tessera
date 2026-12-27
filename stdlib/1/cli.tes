@@ -1,5 +1,5 @@
 ## Read the application's native arguments, excluding the executable name.
-pub args() : () → Result (Seq NativeString) IOError ← ?
+pub args() → Result (Seq NativeString) IOError ← ?
 
 ## Decode a native value as Unicode text, rejecting invalid native text.
-pub decode(value) : NativeString → Result String IOError ← ?
+pub decode(value: NativeString) → Result String IOError ← ?

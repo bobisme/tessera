@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
@@ -10,5 +10,5 @@ work(delay) ←
 
 mapped(items) ← task.mapConcurrent(2, work, items, ["io.stdout","time.timer"])
 
-main(items) : Seq Int → (Seq Int, String) ←
+main(items: Seq Int) → (Seq Int, String) ←
   task.both(unit ↦ mapped(items), unit ↦ "right", ["io.stdout","time.timer"])

@@ -7,15 +7,15 @@ pub type Rejection ← UnexpectedEvent() | AlreadyTerminal()
 pub type Change ← ⟨state: State ∥ commands: Seq Command⟩
 pub type Snapshot ← ⟨state: State ∥ outcome: Result (Option (Seq Command)) Rejection⟩
 
-pub initial() : () → State ← Pending()
+pub initial() → State ← Pending()
 
-pub terminal(state) : State → Bool ←
+pub terminal(state: State) → Bool ←
   match state
     Shipped(_) → true
     Cancelled → true
     _ → false
 
-pub step(state, event) : State × Event → Result (Option Change) Rejection
+pub step(state: State, event: Event) → Result (Option Change) Rejection
   effects
   ←
     match (state, event)
@@ -28,20 +28,20 @@ pub step(state, event) : State × Event → Result (Option Change) Rejection
       (Cancelled, Cancel) → Ok(None())
       _ → if terminal(state) then Err(AlreadyTerminal()) else Err(UnexpectedEvent())
 
-accept(state, commands) : State × Seq Command → Result (Option Change) Rejection ←
+accept(state: State, commands: Seq Command) → Result (Option Change) Rejection ←
   Ok(Some(⟨state: state ∥ commands: commands⟩))
 
-pub finalState(events) : Seq Event → State ← foldMachine(step, initial(), events)
-pub history(events) : Seq Event → Seq Snapshot ← scanMachine(step, initial(), events)
+pub finalState(events: Seq Event) → State ← foldMachine(step, initial(), events)
+pub history(events: Seq Event) → Seq Snapshot ← scanMachine(step, initial(), events)
 
-shipment() : () → Seq Event ← [Authorize(7), RequestShip(), RequestShip(), Dispatched("track-7")]
+shipment() → Seq Event ← [Authorize(7), RequestShip(), RequestShip(), Dispatched("track-7")]
 
-pub main() : () → Seq Snapshot ← history(shipment())
+pub main() → Seq Snapshot ← history(shipment())
 
-pub cancelledHistory() : () → Seq Snapshot ←
+pub cancelledHistory() → Seq Snapshot ←
   history([RequestShip(), Cancel(), Authorize(7), Cancel()])
 
-pub replayCheck() : () → Bool ←
+pub replayCheck() → Bool ←
   shipping ← finalState([Authorize(7), RequestShip()])
   shipped ← main()[3].state
   empty ← finalState([]) = initial() ∧ length(history([])) = 0 ∧ not(terminal(initial()))

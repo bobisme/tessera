@@ -1,8 +1,8 @@
-use std.collections as collections
-use std.date as date
-use std.math as math
-use std.seq as seq
-use std.text as text
+use std.collections
+use std.date
+use std.math
+use std.seq
+use std.text
 use std.option (okOr)
 
 type Sale ← ⟨day: Date ∥ region: String ∥ cents: Int⟩

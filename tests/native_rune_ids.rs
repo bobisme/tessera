@@ -66,7 +66,7 @@ fn parse_int_matches() {
     }
     let printed = agree(
         "int",
-        "use std.text (parseInt, NumberError)\nmain(xs) : Seq String → Seq (Result Int NumberError) ← map(parseInt, xs)\n",
+        "use std.text (parseInt, NumberError)\nmain(xs: Seq String) → Seq (Result Int NumberError) ← map(parseInt, xs)\n",
         &json!([words]),
     );
     for expected in [
@@ -106,7 +106,7 @@ fn parse_int_base_matches() {
         .collect();
     let printed = agree(
         "base",
-        "use std.text (parseIntBase, NumberError)\nmain(xs) : Seq (String, Int) → Seq (Result Int NumberError) ← map(((x, base)) ↦ parseIntBase(x, base), xs)\n",
+        "use std.text (parseIntBase, NumberError)\nmain(xs: Seq (String, Int)) → Seq (Result Int NumberError) ← map(((x, base)) ↦ parseIntBase(x, base), xs)\n",
         &json!([cases]),
     );
     assert!(printed.contains("Ok(255)") && printed.contains("Ok(-9223372036854775808)"));
@@ -118,12 +118,12 @@ fn parse_int_base_matches() {
 fn a_helper_reads_hexadecimal_digits() {
     let source = "value(id: Int) → Int ← if id > 15 then id - 6 else id
 
-digits(text) : String → Option (Seq Int) ←
+digits(text: String) → Option (Seq Int) ←
   match runeIds(\"0123456789abcdefABCDEF\", text)
     Ok(ids) if length(ids) = quotient(length(ids), 2) × 2 → Some(map(value, ids))
     _ → None()
 
-main(xs) : Seq String → Seq (Option (Seq Int)) ← map(digits, xs)
+main(xs: Seq String) → Seq (Option (Seq Int)) ← map(digits, xs)
 ";
     let printed = agree(
         "hex",
@@ -135,14 +135,14 @@ main(xs) : Seq String → Seq (Option (Seq Int)) ← map(digits, xs)
 
 #[test]
 fn tasks_parse_numbers() {
-    let source = "use std.task as task
+    let source = "use std.task
 use std.text (parseInt)
 
-parsed(text) : String → Int ← match parseInt(text)
+parsed(text: String) → Int ← match parseInt(text)
   Ok(value) → value
   Err(error) → -1 - error.offset
 
-main(xs) : Seq String → (Seq Int, Int) ←
+main(xs: Seq String) → (Seq Int, Int) ←
   task.both(unit ↦ task.mapConcurrent(2, parsed, xs, []), unit ↦ parsed(\"4x\"), [])
 ";
     let packaged = Packaged::new();
@@ -226,7 +226,7 @@ fn generated_alphabets_match() {
     assert!((100..500).contains(&failed), "{failed} of 601 fail");
     let printed = agree(
         "generated",
-        "main(xs) : Seq (String, String) → Seq (Result (Seq Int) Int) ← map(((alphabet, x)) ↦ runeIds(alphabet, x), xs)\n",
+        "main(xs: Seq (String, String)) → Seq (Result (Seq Int) Int) ← map(((alphabet, x)) ↦ runeIds(alphabet, x), xs)\n",
         &json!([cases]),
     );
     assert_eq!(
@@ -238,12 +238,12 @@ fn generated_alphabets_match() {
 /// The result, or its ids alone, leaves the step that made it.
 #[test]
 fn ids_outlive_the_step() {
-    let source = "ids(alphabet, x) : String × String → Seq Int ←
+    let source = "ids(alphabet: String, x: String) → Seq Int ←
   match runeIds(alphabet, x)
     Ok(found) → found
     Err(at) → [at, -1]
 
-main(alphabet, xs) : String × Seq String → (Seq Int, Bool, Seq (Seq Int)) ←
+main(alphabet: String, xs: Seq String) → (Seq Int, Bool, Seq (Seq Int)) ←
   last ← fold((known, x) ↦ if length(x) > 2 then ids(alphabet, x) else known, [0], xs)
   same ← runeIds(alphabet, xs[0]) = runeIds(alphabet, xs[1])
   (last, same, map(x ↦ ids(alphabet, x), xs))

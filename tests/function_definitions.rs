@@ -83,7 +83,7 @@ fn they_can_be_called_and_passed_on() {
             "[[3, 1]]",
             "[1, 3]",
         ),
-        ("low ← take 2\nf(xs) ← low(xs)", "[[3, 1, 2]]", "[3, 1]"),
+        ("low ← take(2)\nf(xs) ← low(xs)", "[[3, 1, 2]]", "[3, 1]"),
         ("main ← xs ↦ sort(xs)", "[[3, 1]]", "[1, 3]"),
         ("main : Int → Int ← x ↦ x + 1", "[3]", "4"),
         (
@@ -213,7 +213,7 @@ fn errors_name_the_place() {
             "signature requires 1 arguments, declaration has 2",
         ),
         (
-            "use std.time as time\nclock ← x ↦ x + length([time.monotonicNow()])\nstart ← clock(1)\nmain(n: Int) → Int ← n",
+            "use std.time\nclock ← x ↦ x + length([time.monotonicNow()])\nstart ← clock(1)\nmain(n: Int) → Int ← n",
             "p.tes:3:1: 'start' is a value, so it cannot have the effect 'time.monotonic'",
         ),
     ] {

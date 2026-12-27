@@ -50,7 +50,7 @@ fn check(cases: &[Case], effects: bool, stock: bool) {
 const QUOTIENTS: &[Case] = &[
     (
         "entry",
-        "main(x, y) : Int × Int → Result Int String ← quotientResult(x, y)\n",
+        "main(x: Int, y: Int) → Result Int String ← quotientResult(x, y)\n",
         &[
             ("-7 2", None),
             ("0 5", None),
@@ -64,13 +64,13 @@ const QUOTIENTS: &[Case] = &[
     (
         // The result is matched, compared, stored, converted and returned early.
         "values",
-        r#"add(x, y) : Int × Int → Result Int String ←
+        r#"add(x: Int, y: Int) → Result Int String ←
   v ← quotientResult(x, y)?
   Ok(v + 1)
-say(x, y) : Int × Int → String ← match quotientResult(x, y)
+say(x: Int, y: Int) → String ← match quotientResult(x, y)
   Ok(v) → f"ok {v}"
   Err(why) → f"{why}, {length(why)}"
-main(x, y) : Int × Int → ⟨add: Result Int String ∥ say: String ∥ same: Bool ∥ zero: Bool ∥ stored: Option (Result Int String) ∥ size: Result Int Int ∥ or: Int⟩ ←
+main(x: Int, y: Int) → ⟨add: Result Int String ∥ say: String ∥ same: Bool ∥ zero: Bool ∥ stored: Option (Result Int String) ∥ size: Result Int Int ∥ or: Int⟩ ←
   ⟨add: add(x, y) ∥ say: say(x, y) ∥ same: quotientResult(x, y) = quotientResult(y, x) ∥ zero: quotientResult(x, y) = Err("DivisionByZero") ∥ stored: Some(quotientResult(y, x)) ∥ size: mapErr(why ↦ length(why), quotientResult(x, y)) ∥ or: getOr(quotientResult(x, y), 99)⟩
 "#,
         &[
@@ -84,14 +84,14 @@ main(x, y) : Int × Int → ⟨add: Result Int String ∥ say: String ∥ same: 
     (
         // Error texts join owned lists and table keys, and a clause divides.
         "collections",
-        r#"use std.seq as seq
-note(s, y, x) : Seq String × Int × Int → Seq String ← match quotientResult(y, x)
+        r#"use std.seq
+note(s: Seq String, y: Int, x: Int) → Seq String ← match quotientResult(y, x)
   Ok(v) → s
   Err(why) → seq.append(s, [why])
-count(m, y, x) : Map String Int × Int × Int → Map String Int ← match quotientResult(y, x)
+count(m: Map String Int, y: Int, x: Int) → Map String Int ← match quotientResult(y, x)
   Ok(v) → mapInsert(f"{v}", x, m)
   Err(why) → mapInsert(why, x, m)
-main(xs, y) : Seq Int × Int → (Seq (Result Int String), Seq String, Seq ((String, Int)))
+main(xs: Seq Int, y: Int) → (Seq (Result Int String), Seq String, Seq ((String, Int)))
   spec
     requires isOk(quotientResult(12, y))
   ← (map(x ↦ quotientResult(y, x), xs), fold((s, x) ↦ note(s, y, x), ["a text longer than any inline text"], xs), mapEntries(fold((m, x) ↦ count(m, y, x), mapFromEntries([("first", 1)]), xs)))
@@ -114,18 +114,18 @@ const CLAUSES: &[Case] = &[
     (
         // Clauses call contracted helpers. A failure inside lists each clause.
         "nested",
-        r#"pos(n) : Int → Bool
+        r#"pos(n: Int) → Bool
   spec
     requires n ≠ 3
     requires quotient(6, n - 30) ≠ 9
     ensures result ∨ n < 0
   ← quotient(8, n - 4) > 0 ∨ n > 4
-f(n) : Int → Int
+f(n: Int) → Int
   spec
     requires pos(n)
     ensures pos(result)
   ← n + 2
-main(n) : Int → Int ← f(n)
+main(n: Int) → Int ← f(n)
 "#,
         &[
             ("7", None),
@@ -139,14 +139,14 @@ main(n) : Int → Int ← f(n)
     (
         // Branches, a captured closure and an early return each reach a clause.
         "paths",
-        r#"f(n) : Int → Result Int String
+        r#"f(n: Int) → Result Int String
   spec
     requires n ≠ 1
     ensures isOk(result) ∨ n < 0
   ←
     v ← quotientResult(12, n - 2)?
     if n < 0 then Err("negative, and longer than an inline text") else Ok(v)
-main(n) : Int → Result Int String
+main(n: Int) → Result Int String
   spec
     ensures result ≠ Ok(15)
   ←
@@ -167,23 +167,23 @@ main(n) : Int → Result Int String
     (
         // Clauses run for each item, over values that the loop owns.
         "loops",
-        r#"use std.seq as seq
-push(xs, x) : Seq String × Int → Seq String
+        r#"use std.seq
+push(xs: Seq String, x: Int) → Seq String
   spec
     requires length(xs) < 5
     ensures length(result) = length(xs) + 1
     ensures x ≠ 8
   ← seq.append(xs, [f"item {x} is longer than an inline text"])
-put(m, x) : Map Int Int × Int → Map Int Int
+put(m: Map Int Int, x: Int) → Map Int Int
   spec
     requires x ≥ 0
     ensures length(mapEntries(result)) ≥ length(mapEntries(m))
   ← mapInsert(x, x * 2, m)
-half(x) : Int → Int
+half(x: Int) → Int
   spec
     ensures quotient(6, x - 7) ≠ 9
   ← quotient(x, 2)
-main(xs) : Seq Int → (Seq String, Seq ((Int, Int)), Seq Int) ←
+main(xs: Seq Int) → (Seq String, Seq ((Int, Int)), Seq Int) ←
   (fold((s, x) ↦ push(s, x), ["the first one, which is also long"], xs), mapEntries(fold((m, x) ↦ put(m, x), mapFromEntries([(1, 1)]), xs)), map(half, xs))
 "#,
         &[
@@ -198,15 +198,15 @@ main(xs) : Seq Int → (Seq String, Seq ((Int, Int)), Seq Int) ←
     (
         // A clause may build and drop lists of its own.
         "owned",
-        r#"use std.seq as seq
-total(xs) : Seq Int → Int ← fold((s, x) ↦ s + x, 0, xs)
-f(xs) : Seq Int → Seq Int
+        r#"use std.seq
+total(xs: Seq Int) → Int ← fold((s, x) ↦ s + x, 0, xs)
+f(xs: Seq Int) → Seq Int
   spec
     requires length(seq.append(xs, [1, 2])) < 6
     ensures seq.append(xs, [4]) ≠ result
     ensures total(result) = total(xs) + 5
   ← seq.append(xs, [if length(xs) = 2 then 4 else if length(xs) = 1 then 6 else 5])
-main(xs) : Seq Int → Seq Int ← f(xs)
+main(xs: Seq Int) → Seq Int ← f(xs)
 "#,
         &[
             ("[[1,2,3]]", None),
@@ -241,7 +241,7 @@ const EXTENTS: &[Case] = &[
         "parameter",
         extents!(
             "f(xs) : Vec Int 2 → Result (Vec Int 2) String",
-            "main(xs) : Vec Int _ → Result (Vec Int 2) String ← f(xs)\n"
+            "main(xs: Vec Int _) → Result (Vec Int 2) String ← f(xs)\n"
         ),
         &[
             ("[[1,2]]", None),
@@ -253,7 +253,7 @@ const EXTENTS: &[Case] = &[
         "helper",
         extents!(
             "f(xs) : Vec Int _ → Result (Vec Int 2) String",
-            "main(xs) : Vec Int _ → Result (Vec Int 2) String ← f(xs)\n"
+            "main(xs: Vec Int _) → Result (Vec Int 2) String ← f(xs)\n"
         ),
         &[
             ("[[1,2]]", None),
@@ -283,8 +283,8 @@ fn a_declared_length_is_compared_between_the_clauses() {
     check(EXTENTS, false, true);
 }
 
-const TASKS: &str = r#"use std.task as task
-g(n) : Int → Int
+const TASKS: &str = r#"use std.task
+g(n: Int) → Int
   spec
     requires n ≥ 0
     ensures quotient(6, result - 8) ≠ 9
@@ -298,16 +298,16 @@ run(a, b, unit) ←
   y ← task.spawn(unit ↦ quotientResult(b, a), [])
   _ ← task.yield()
   ⟨x: task.join(x) ∥ y: task.join(y)⟩
-main(a, b) : Int × Int → ⟨x: Option Int ∥ y: Option (Result Int String)⟩ ← task.scope(run(a, b))
+main(a: Int, b: Int) → ⟨x: Option Int ∥ y: Option (Result Int String)⟩ ← task.scope(run(a, b))
 "#;
 
-const GROUP: &str = r#"use std.task as task
-f(n) : Int → Int
+const GROUP: &str = r#"use std.task
+f(n: Int) → Int
   spec
     requires n > 0
     ensures result > 2
   ← n + 1
-main(xs) : Seq Int → Seq Int ← task.mapConcurrent(2, f, xs, [])
+main(xs: Seq Int) → Seq Int ← task.mapConcurrent(2, f, xs, [])
 "#;
 
 #[test]
@@ -327,7 +327,7 @@ fn clauses_and_quotients_run_inside_tasks() {
     check(&programs, true, false);
 }
 
-const PLAIN: &str = "f(n) : Int → Int\n  spec\n    requires n > 0\n    ensures result > 2\n  ← n + 1\nmain(n) : Int → Int ← f(n)\n";
+const PLAIN: &str = "f(n: Int) → Int\n  spec\n    requires n > 0\n    ensures result > 2\n  ← n + 1\nmain(n: Int) → Int ← f(n)\n";
 
 /// Profiles that hold no contract keep refusing one, and a limit that the
 /// launcher cannot meter stays refused.

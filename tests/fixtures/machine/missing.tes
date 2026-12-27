@@ -3,10 +3,10 @@ type Event ← Close() | Retry()
 type Error ← Refused()
 type Change ← ⟨state: State ∥ commands: Seq Int⟩
 
-initial() : () → State ← Open()
-terminal(state) : State → Bool ← state = Closed()
+initial() → State ← Open()
+terminal(state: State) → Bool ← state = Closed()
 
-step(state, event) : State × Event → Result (Option Change) Error
+step(state: State, event: Event) → Result (Option Change) Error
   effects
   ←
     match (state, event)

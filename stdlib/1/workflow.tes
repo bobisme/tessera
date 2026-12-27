@@ -8,17 +8,17 @@ pub type Failure ← ConfirmedAbsent() | Uncertain()
 pub type Decision ← RetryAt(Int) | StopRetrying() | NeedsResolution()
 
 ## Check the retry policy accepted by the SQLite activity host.
-pub validRetry(policy) : RetryPolicy → Bool ←
+pub validRetry(policy: RetryPolicy) → Bool ←
   policy.maxAttempts > 0 and policy.maxAttempts ≤ 4294967295 and policy.initialDelayMs > 0 and policy.maxDelayMs ≥ policy.initialDelayMs
 
 ## Delay after a one-based attempt, or None if no retry is permitted.
-pub retryDelay(policy, attempt) : RetryPolicy × Int → Option Int ←
+pub retryDelay(policy: RetryPolicy, attempt: Int) → Option Int ←
   if not validRetry(policy) or attempt < 1 or attempt ≥ policy.maxAttempts then None() else Some(cappedDelay(policy, attempt))
 
-cappedDelay(policy, attempt) : RetryPolicy × Int → Int ←
+cappedDelay(policy: RetryPolicy, attempt: Int) → Int ←
   if attempt > 63 then policy.maxDelayMs else doubleDelay(policy, attempt - 1)
 
-doubleDelay(policy, doublings) : RetryPolicy × Int → Int ←
+doubleDelay(policy: RetryPolicy, doublings: Int) → Int ←
   seed ← ⟨remaining: doublings ∥ delay: policy.initialDelayMs⟩
   match loopFuel(state ↦ doubleStep(policy.maxDelayMs, state), 63, seed)
     Ok(state) → state.delay
@@ -32,13 +32,13 @@ doubleStep(cap, state) ←
 ## outstanding delivery of this logical operation. SameKey requires durable
 ## provider deduplication using the original operation ID.
 ## An invalid clock or unrepresentable deadline cannot authorize dispatch.
-pub afterFailure(policy, recovery, attempt, nowMs, failure) : RetryPolicy × RecoveryPolicy × Int × Int × Failure → Decision ←
+pub afterFailure(policy: RetryPolicy, recovery: RecoveryPolicy, attempt: Int, nowMs: Int, failure: Failure) → Decision ←
   match (failure, recovery)
     (Uncertain(), ReconcileOnly()) → NeedsResolution()
     (Uncertain(), SameKey()) → deadline(policy, attempt, nowMs, NeedsResolution())
     (ConfirmedAbsent(), _) → deadline(policy, attempt, nowMs, StopRetrying())
 
-deadline(policy, attempt, nowMs, otherwise) : RetryPolicy × Int × Int × Decision → Decision ←
+deadline(policy: RetryPolicy, attempt: Int, nowMs: Int, otherwise: Decision) → Decision ←
   match retryDelay(policy, attempt)
     Some(delay) → if nowMs < 0 or nowMs > 9223372036854775807 - delay then otherwise else RetryAt(nowMs + delay)
     None → otherwise
@@ -46,16 +46,16 @@ deadline(policy, attempt, nowMs, otherwise) : RetryPolicy × Int × Int × Decis
 pub type WaitSpec ← ⟨signal: Option String ∥ deadlineUnixNs: Option Int⟩
 
 ## Describe a durable timer deadline in signed Unix nanoseconds.
-pub timer(deadline) : Int → WaitSpec ←
+pub timer(deadline: Int) → WaitSpec ←
   ⟨signal: None ∥ deadlineUnixNs: Some(deadline)⟩
 
 ## Describe a wait for a signal with no deadline.
-pub signal(name) : String → WaitSpec ←
+pub signal(name: String) → WaitSpec ←
   ⟨signal: Some(name) ∥ deadlineUnixNs: None⟩
 
 ## Describe a wait for a signal. The deadline wins if receipt is exactly at it.
-pub signalUntil(name, deadline) : String × Int → WaitSpec ←
+pub signalUntil(name: String, deadline: Int) → WaitSpec ←
   ⟨signal: Some(name) ∥ deadlineUnixNs: Some(deadline)⟩
 
 ## Test a deadline against an effective Unix time supplied by the host.
-pub deadlineReached(now, deadline) : Int × Int → Bool ← now ≥ deadline
+pub deadlineReached(now: Int, deadline: Int) → Bool ← now ≥ deadline

@@ -97,27 +97,27 @@ fn bad_type_applications_and_ambiguous_constructors_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     for (source, expected) in [
         (
-            "pub opaque type Box[a] ← Wrap(Type b)\nmain() : () → Int ← 1\n",
+            "pub opaque type Box[a] ← Wrap(Type b)\nmain() → Int ← 1\n",
             "invalid constructor payload type",
         ),
         (
-            "pub opaque type Box[a] ← Wrap(Type a)\nmain() : () → Box ← Wrap(1)\n",
+            "pub opaque type Box[a] ← Wrap(Type a)\nmain() → Box ← Wrap(1)\n",
             "expected scalar output type",
         ),
         (
-            "pub opaque type Box[a] ← Wrap(Type a)\nmain() : () → Box[Int, Bool] ← Wrap(1)\n",
+            "pub opaque type Box[a] ← Wrap(Type a)\nmain() → Box[Int, Bool] ← Wrap(1)\n",
             "expected scalar output type",
         ),
         (
-            "pub opaque type Coin[a] ← Mint(Int)\nmain() : () → Int ←\n  _ ← Mint(1)\n  1\n",
+            "pub opaque type Coin[a] ← Mint(Int)\nmain() → Int ←\n  _ ← Mint(1)\n  1\n",
             "cannot infer type parameter 'a'",
         ),
         (
-            "pub opaque type Box[a] ← Wrap(Type a)\nmain() : () → Box[Int] ← Wrap(true)\n",
+            "pub opaque type Box[a] ← Wrap(Type a)\nmain() → Box[Int] ← Wrap(true)\n",
             "expected Int, got Bool",
         ),
         (
-            "pub opaque type Box[a] ← Wrap(Type a)\nmake(x) : Int → Box[Int] ← Wrap(x)\nmain() : () → Box[Bool] ← make(1)\n",
+            "pub opaque type Box[a] ← Wrap(Type a)\nmake(x: Int) → Box[Int] ← Wrap(x)\nmain() → Box[Bool] ← make(1)\n",
             "inferred result: Box[Int]",
         ),
     ] {
@@ -133,7 +133,7 @@ fn native_build_preserves_the_opaque_display_of_a_phantom_variant() {
     std::fs::write(
         dir.path().join("main.tes"),
         "pub opaque type Coin[currency] ← Cents(Int)\n\
-         main(n) : Int → Coin[Bool] ← Cents(n)\n",
+         main(n: Int) → Coin[Bool] ← Cents(n)\n",
     )
     .unwrap();
     let output = cli(dir.path(), &["run", "main.tes"], "7").unwrap();

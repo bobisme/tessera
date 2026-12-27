@@ -23,7 +23,7 @@ fn cli(source: &str, input: &str, subcommand: &str) -> Result<String, String> {
 fn nominal_matches_bind_in_guards_and_select_lazy_product_results() {
     let source = "\
 type Choice ← Left(Int) | Right(Bool)
-pick(x) : Choice → (Int, Bool) ← match x
+pick(x: Choice) → (Int, Bool) ← match x
   Left(x) if x > 0 → (x, true)
   Left(x) →
     local ← 0 - x
@@ -33,7 +33,7 @@ pick(x) : Choice → (Int, Bool) ← match x
       true → 42
       false → quotient(1, 0)
     (local, x)
-main(x) : Int → (Int, Bool) ← pick(if x = 0 then Right(true) else Left(x))
+main(x: Int) → (Int, Bool) ← pick(if x = 0 then Right(true) else Left(x))
 ";
     for (input, result) in [
         ("9", "(9, true)"),
@@ -58,7 +58,7 @@ main(x) : Int → (Int, Bool) ← pick(if x = 0 then Right(true) else Left(x))
 #[test]
 fn nested_option_and_result_patterns_check_and_execute() {
     let source = "\
-main(value) : Result (Option Bool) Int → Int ← match value
+main(value: Result (Option Bool) Int) → Int ← match value
   Ok(Some(true)) → 1
   Ok(Some(false)) → 2
   Ok(None) → 3
@@ -94,7 +94,7 @@ fn a_closure_in_a_match_arm_captures_that_arms_binding() {
     let source = "\
 type Choice ← Left(Int) | Right
 step(x) ← x + 1
-main(x) : Int → Int ←
+main(x: Int) → Int ←
   match if x = 0 then Right else Left(x)
     Left(x) →
       add ← y ↦ step(x + y)
@@ -151,7 +151,7 @@ fn checks_guard_types_binding_scope_and_opaque_boundaries() {
         assert!(error.contains(expected), "{error}");
     }
     let repeated = "\
-main(x) : Bool → Bool ←
+main(x: Bool) → Bool ←
   match (x, x)
     (same, same) → same
 ";
@@ -162,7 +162,7 @@ main(x) : Bool → Bool ←
     );
     let opaque = "\
 pub opaque type Token ← Alpha | Beta
-main(x) : Bool → Int ←
+main(x: Bool) → Int ←
   match if x then Alpha else Beta
     Alpha → 1
     Beta → 2
@@ -173,7 +173,7 @@ main(x) : Bool → Int ←
 #[test]
 fn full_integer_ranges_do_not_enumerate_or_overflow() {
     let source = "\
-main(x) : I64 → Int ←
+main(x: I64) → Int ←
   match x
     -9223372036854775808..-1 → -1
     0..9223372036854775807 → 1
@@ -215,7 +215,7 @@ fn numbers_alone_do_not_cover_an_int() {
         cli(&fixed, "", "type").unwrap();
     }
     // A number that is missing is still named, and needs no advice.
-    let error = cli("main(x) : Int → Int ←\n  match x\n    0 → 1\n", "", "type").unwrap_err();
+    let error = cli("main(x: Int) → Int ←\n  match x\n    0 → 1\n", "", "type").unwrap_err();
     assert!(error.contains("missing -9223372036854775808"), "{error}");
     assert!(!error.contains(fix), "{error}");
     for ty in ["Int[-9223372036854775808..9223372036854775807]", "I64"] {

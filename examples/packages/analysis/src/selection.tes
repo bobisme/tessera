@@ -1,7 +1,7 @@
 use stats (ordered)
 
 ## Return the three smallest observations in ascending order.
-pub smallest(xs) : Vec Int n → Vec Int 3
+pub smallest(xs: Vec Int n) → Vec Int 3
   spec
     requires n ≥ 3
     ensures length result = 3

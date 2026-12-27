@@ -116,7 +116,7 @@ const COUNT_WORDS: (&str, &[(&str, &str)]) = (
 fn functions(module: &str) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("main.tes");
-    let source = format!("use std.{module} as {module}\nmain(x) : Int → Int ← x\n");
+    let source = format!("use std.{module} as {module}\nmain(x: Int) → Int ← x\n");
     fs::write(&main, source).unwrap();
     let project = Project::load(&main).unwrap();
     let entry = &project.files[&project.workspace.entry];
@@ -212,8 +212,8 @@ fn every_character_has_the_same_case_and_white_space() {
         // counts as a letter with case, is skipped, or ends the word.
         write!(near, "{rune}Σ aΣ{rune}a ").unwrap();
     }
-    let source = "use std.text as text
-main(alone, near) : String × String → (String, Seq String, Seq Rune) ←
+    let source = "use std.text
+main(alone: String, near: String) → (String, Seq String, Seq Rune) ←
   (text.lower(near), text.words(near), filter(r ↦ text.trim(text.fromRunes([r])) = \"\", text.toRunes(alone)))
 ";
     let packaged = Packaged::new();

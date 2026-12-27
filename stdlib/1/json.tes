@@ -1,8 +1,8 @@
 pub use super.text (NumberError)
 use super.text (parseInt, parseF64)
-use super.bytes as bytes
+use super.bytes
 use super.collections (distinct, mapEntries, multimapFromEntries)
-use super.seq as seq
+use super.seq
 
 ## JSON numbers retain their original spelling and have no implicit numeric conversion.
 pub opaque type DecimalToken ← RawDecimal(String)
@@ -17,48 +17,48 @@ pub type Limits ← ⟨bytes: Int ∥ depth: Int ∥ nodes: Int ∥ tokenBytes: 
 pub type Error ← ⟨byteOffset: Int ∥ path: Seq PathPart ∥ code: String⟩
 
 ## Bound a document to 1 MiB, depth 64, 100,000 values and 64 KiB per token.
-pub defaults() : () → Limits ← ⟨bytes: 1048576 ∥ depth: 64 ∥ nodes: 100000 ∥ tokenBytes: 65536⟩
+pub defaults() → Limits ← ⟨bytes: 1048576 ∥ depth: 64 ∥ nodes: 100000 ∥ tokenBytes: 65536⟩
 
 ## Decode one complete document from strict UTF-8.
-pub decode(input, limits) : Bytes × Limits → Result Json Error ←
+pub decode(input: Bytes, limits: Limits) → Result Json Error ←
   readDocument(input, limits)
 
 ## Decode already-valid Unicode text, counting UTF-8 bytes.
-pub decodeText(input, limits) : String × Limits → Result Json Error ←
+pub decodeText(input: String, limits: Limits) → Result Json Error ←
   readDocument(encodeUtf8(input), limits)
 
 ## Decode a document from successive byte chunks; end of the sequence is EOF.
-pub decodeChunks(chunks, limits) : Seq Bytes × Limits → Result Json Error ←
+pub decodeChunks(chunks: Seq Bytes, limits: Limits) → Result Json Error ←
   if validLimits(limits) then readChunks(chunks, limits) else Err(problem(0, [], "invalidLimits"))
 
 ## Write compact JSON, preserving object insertion order and number spelling.
-pub encode(value, limits) : Json × Limits → Result String Error ←
+pub encode(value: Json, limits: Limits) → Result String Error ←
   writeDocument(value, limits)
 
 ## Construct a token from an exact JSON number spelling, without whitespace.
-pub decimal(text) : String → Result DecimalToken Error ←
+pub decimal(text: String) → Result DecimalToken Error ←
   match decodeText(text, defaults())
     Ok(Number(token)) if decimalSpelling(token) = text → Ok(token)
     Err(error) → Err(error)
     _ → Err(⟨byteOffset: 0 ∥ path: [] ∥ code: "expectedNumber"⟩)
 
 ## Recover the exact spelling of a validated number.
-pub decimalSpelling(token) : DecimalToken → String ←
+pub decimalSpelling(token: DecimalToken) → String ←
   match token
     RawDecimal(text) → text
 
 ## Read a number written as an integer. `1.0` and `1e3` are not integers here.
-pub decimalInt(token) : DecimalToken → Result Int NumberError ← parseInt(decimalSpelling(token))
+pub decimalInt(token: DecimalToken) → Result Int NumberError ← parseInt(decimalSpelling(token))
 
 ## Read a number as the nearest F64, as std.text.parseF64 does.
-pub decimalF64(token) : DecimalToken → Result F64 NumberError ← parseF64(decimalSpelling(token))
+pub decimalF64(token: DecimalToken) → Result F64 NumberError ← parseF64(decimalSpelling(token))
 
 type ValuePath ← Seq PathPart
 
-validLimits(limits) : Limits → Bool ←
+validLimits(limits: Limits) → Bool ←
   limits.bytes ≥ 0 ∧ limits.depth ≥ 0 ∧ limits.depth ≤ 128 ∧ limits.nodes ≥ 0 ∧ limits.tokenBytes ≥ 0
 
-problem(at, path, code) : Int × ValuePath × String → Error ←
+problem(at: Int, path: ValuePath, code: String) → Error ←
   ⟨byteOffset: at ∥ path: path ∥ code: code⟩
 
 type Climb ← ⟨at: Int ∥ path: ValuePath⟩
@@ -67,7 +67,7 @@ type Climb ← ⟨at: Int ∥ path: ValuePath⟩
 # containers, and work out a path only for an error.
 
 # Why a loop stopped: 0 while it runs, 1 to 7 from the lexer, 12 when done.
-codeName(code) : Int → String ←
+codeName(code: Int) → String ←
   match code
     2 → "unexpectedEnd"
     3 → "syntax"
@@ -80,7 +80,7 @@ codeName(code) : Int → String ←
     10 → "trailingData"
     _ → "duplicateKey"
 
-pathPart(object, name, index) : Bool × String × Int → ValuePath ←
+pathPart(object: Bool, name: String, index: Int) → ValuePath ←
   if object then [Field(name)] else [Element(index)]
 
 # The key of a member and where it is, which is -1 in an array.
@@ -120,22 +120,22 @@ type Reading ← ⟨at: Int ∥ phase: ReadPhase ∥ count: Int ∥ open: Contai
 # bytes may follow.
 type Source ← ⟨bytes: Bytes ∥ base: Int ∥ depth: Int ∥ nodes: Int ∥ lexer: (Int, Int, Bool)⟩
 
-source(input, base, limits, open) : Bytes × Int × Limits × Bool → Source ←
+source(input: Bytes, base: Int, limits: Limits, open: Bool) → Source ←
   ⟨bytes: input ∥ base: base ∥ depth: limits.depth ∥ nodes: limits.nodes ∥ lexer: (limits.bytes - base, limits.tokenBytes, open)⟩
 
-startRead() : () → Reading ←
+startRead() → Reading ←
   document ← ⟨at: 0 ∥ up: 0 ∥ object: false ∥ depth: 0 ∥ values: 0 ∥ names: 0⟩
   ⟨at: 0 ∥ phase: ReadRoot ∥ count: 0 ∥ open: document ∥ own: [] ∥ values: [] ∥ names: [] ∥ containers: [document] ∥ gaps: (0, 0) ∥ dead: 0 ∥ fault: noFault()⟩
 
-noKey() : () → Key ← ⟨at: -1 ∥ name: ""⟩
+noKey() → Key ← ⟨at: -1 ∥ name: ""⟩
 
-noFault() : () → Fault ← ⟨code: 0 ∥ inner: false ∥ key: noKey()⟩
+noFault() → Fault ← ⟨code: 0 ∥ inner: false ∥ key: noKey()⟩
 
-readDocument(input, limits) : Bytes × Limits → Result Json Error ←
+readDocument(input: Bytes, limits: Limits) → Result Json Error ←
   if validLimits(limits) then readResult(read(source(input, 0, limits, false), startRead())) else Err(problem(0, [], "invalidLimits"))
 
 # Every step but the last moves past at least one byte.
-read(input, state) : Source × Reading → Reading ←
+read(input: Source, state: Reading) → Reading ←
   match loopFuel(current ↦ readTick(input, current), length(input.bytes) + 1, state)
     Ok(last) → last
     Err(last) → last
@@ -152,19 +152,19 @@ readTick(input, state) ←
     1 → Stop(⟨next ∥ at: before⟩)
     _ → Stop(next)
 
-failed(state, at, code, inner, key) : Reading × Int × Int × Bool × Key → Reading ←
+failed(state: Reading, at: Int, code: Int, inner: Bool, key: Key) → Reading ←
   ⟨state ∥ at: at ∥ fault: ⟨code: code ∥ inner: inner ∥ key: key⟩⟩
 
 # The next character after white space and where it is. The character is -1 at
 # the end of the input, and -1 less the code of an error.
 type Look ← (Int, Int)
 
-look(input, at) : Source × Int → Look ←
+look(input: Source, at: Int) → Look ←
   found ← jsonLook(at - input.base, input.lexer, input.bytes)
   (input.base + found.0, found.1)
 
 # Why a character that cannot come next, or an error of the lexer, stops.
-refusal(rune) : Int → Int ←
+refusal(rune: Int) → Int ←
   match rune
     -1 → 2
     _ if rune < 0 → -1 - rune
@@ -172,7 +172,7 @@ refusal(rune) : Int → Int ←
 
 # The generated program has a copy of a function for each place that calls it,
 # so the steps below lead to one call of each large one.
-readStep(input, state) : Source × Reading → Reading ←
+readStep(input: Source, state: Reading) → Reading ←
   next ← look(input, state.at)
   closing ← if state.open.object then 125 else 93
   match state.phase
@@ -181,7 +181,7 @@ readStep(input, state) : Source × Reading → Reading ←
     _ if next.1 = closing → readClose(joined(state), next.0 + 1)
     _ → readValue(input, state, readStart(input, state, next))
 
-endCode(rune) : Int → Int ←
+endCode(rune: Int) → Int ←
   match refusal(rune)
     2 → 12
     3 → 10
@@ -192,9 +192,9 @@ endCode(rune) : Int → Int ←
 # inside the member.
 type Start ← ⟨next: Look ∥ key: Key ∥ inner: Bool⟩
 
-refused(found) : Look → Look ← (found.0, -1 - refusal(found.1))
+refused(found: Look) → Look ← (found.0, -1 - refusal(found.1))
 
-readStart(input, state, next) : Source × Reading × Look → Start ←
+readStart(input: Source, state: Reading, next: Look) → Start ←
   match state.phase
     ReadRoot → ⟨next: next ∥ key: state.fault.key ∥ inner: true⟩
     _ →
@@ -204,12 +204,12 @@ readStart(input, state, next) : Source × Reading × Look → Start ←
         _ → next
       memberStart(input, state, after, separated(state.phase, next.1))
 
-separated(phase, rune) : ReadPhase × Int → Bool ←
+separated(phase: ReadPhase, rune: Int) → Bool ←
   match phase
     ReadNext → rune = 44
     _ → true
 
-memberStart(input, state, next, begun) : Source × Reading × Look × Bool → Start ←
+memberStart(input: Source, state: Reading, next: Look, begun: Bool) → Start ←
   match ()
     _ if not begun → ⟨next: next ∥ key: noKey() ∥ inner: false⟩
     # Only a character or the end starts another element.
@@ -217,18 +217,18 @@ memberStart(input, state, next, begun) : Source × Reading × Look × Bool → S
     _ if next.1 = 34 → fieldStart(input, next.0, jsonToken(next.0 - input.base, input.lexer, input.bytes))
     _ → ⟨next: refused(next) ∥ key: noKey() ∥ inner: false⟩
 
-fieldStart(input, at, name) : Source × Int × (Int, Int, String) → Start ←
+fieldStart(input: Source, at: Int, name: (Int, Int, String)) → Start ←
   match name.1
     0 → colonStart(input, look(input, input.base + name.0), ⟨at: at ∥ name: name.2⟩)
     code → ⟨next: (input.base + name.0, -1 - code) ∥ key: noKey() ∥ inner: false⟩
 
-colonStart(input, colon, key) : Source × Look × Key → Start ←
+colonStart(input: Source, colon: Look, key: Key) → Start ←
   next ← match colon.1
     58 → look(input, colon.0 + 1)
     _ → refused(colon)
   ⟨next: next ∥ key: key ∥ inner: true⟩
 
-readValue(input, state, start) : Source × Reading × Start → Reading ←
+readValue(input: Source, state: Reading, start: Start) → Reading ←
   next ← start.next
   rune ← next.1
   # ASCII [, {, ", n, f, t, -, and decimal digits can start a value.
@@ -244,11 +244,11 @@ readValue(input, state, start) : Source × Reading × Start → Reading ←
     _ if opens → readOpen(state, next.0, start.key, rune = 123)
     _ → readScalar(input, state, next, start.key)
 
-readScalar(input, state, next, key) : Source × Reading × Look × Key → Reading ←
+readScalar(input: Source, state: Reading, next: Look, key: Key) → Reading ←
   token ← jsonToken(next.0 - input.base, input.lexer, input.bytes)
   if token.1 ≠ 0 then failed(state, input.base + token.0, token.1, true, key) else ⟨state ∥ at: input.base + token.0 ∥ phase: after(state.open) ∥ count: state.count + 1 ∥ own: seq.append(state.own, [(state.open.depth,scalar(next.1,token.2))]) ∥ names: withName(state, key)⟩
 
-scalar(rune, text) : Int × String → Json ←
+scalar(rune: Int, text: String) → Json ←
   match rune
     34 → Text(text)
     102 → Boolean(false)
@@ -256,27 +256,27 @@ scalar(rune, text) : Int × String → Json ←
     116 → Boolean(true)
     _ → Number(RawDecimal(text))
 
-after(open) : Container → ReadPhase ← if open.depth = 0 then ReadEnd else ReadNext
+after(open: Container) → ReadPhase ← if open.depth = 0 then ReadEnd else ReadNext
 
-withName(state, key) : Reading × Key → Seq Name ←
+withName(state: Reading, key: Key) → Seq Name ←
   if key.at < 0 then state.names else seq.append(state.names, [(key.at,state.open.depth,key.name)])
 
-readOpen(state, at, key, object) : Reading × Int × Key × Bool → Reading ←
+readOpen(state: Reading, at: Int, key: Key, object: Bool) → Reading ←
   names ← withName(state, key)
   values ← seq.append(state.values, state.own)
   open ← ⟨at: length(state.containers) ∥ up: state.open.at ∥ object: object ∥ depth: state.open.depth + 1 ∥ values: length(values) ∥ names: length(names)⟩
   ⟨state ∥ at: at + 1 ∥ phase: ReadFirst ∥ count: state.count + 1 ∥ open: open ∥ own: [] ∥ values: values ∥ names: names ∥ containers: seq.append(state.containers, [open])⟩
 
 # An object that comes out short of members has a repeated key.
-readClose(state, at) : Reading × Int → Reading ←
+readClose(state: Reading, at: Int) → Reading ←
   own ← valuesOf(state)
   object ← state.open.object
   table ← mapFromEntries(if object then seq.mapIndexed((index, name) ↦ (name.2, own[index].1), namesOf(state)) else noEntries())
   if object ∧ length(table) < length(own) then failed(state, at, 11, false, noKey()) else closed(state, at, if object then Object(table) else List(map(value ↦ value.1, own)))
 
-noEntries() : () → Seq (String, Json) ← []
+noEntries() → Seq (String, Json) ← []
 
-closed(state, at, value) : Reading × Int × Json → Reading ←
+closed(state: Reading, at: Int, value: Json) → Reading ←
   open ← state.containers[state.open.up]
   next ← ⟨state ∥ at: at ∥ phase: after(open) ∥ open: open ∥ own: [(open.depth,value)]⟩
   match ()
@@ -285,7 +285,7 @@ closed(state, at, value) : Reading × Int × Json → Reading ←
     _ → next
 
 # Drop the part of a closed container, or count it if that would copy much.
-dropPart(state, part) : Reading × Container → Reading ←
+dropPart(state: Reading, part: Container) → Reading ←
   values ← length(state.values)
   names ← length(state.names)
   cutValues ← part.values ≤ 2 × (values - part.values) + 16
@@ -296,33 +296,33 @@ dropPart(state, part) : Reading × Container → Reading ←
   if 2 × dead > values + names + 32768 then dropDead(next) else next
 
 # The values of the innermost container are together, in either list.
-joined(state) : Reading → Reading ←
+joined(state: Reading) → Reading ←
   if length(state.values) = state.open.values then state else ⟨state ∥ values: seq.append(state.values, state.own) ∥ own: []⟩
 
-valuesOf(state) : Reading → Seq Value ←
+valuesOf(state: Reading) → Seq Value ←
   if length(state.values) = state.open.values then state.own else laterValues(state, state.open, state.gaps.0)
 
 # The values of an open container, if `gaps` covers all others after them.
-laterValues(state, open, gaps) : Reading × Container × Int → Seq Value ←
+laterValues(state: Reading, open: Container, gaps: Int) → Seq Value ←
   recent ← slice(open.values, length(state.values), state.values)
   if open.values ≥ gaps then recent else filter(map(value ↦ value.0 = open.depth, recent), recent)
 
-namesOf(state) : Reading → Seq Name ←
+namesOf(state: Reading) → Seq Name ←
   recent ← slice(state.open.names, length(state.names), state.names)
   if state.open.names ≥ state.gaps.1 then recent else filter(map(name ↦ name.1 = state.open.depth, recent), recent)
 
 # The open containers from the document on, each at the place of its depth.
-openChain(state) : Reading → Seq Container ←
+openChain(state: Reading) → Seq Container ←
   iterate(chain ↦ seq.append([state.containers[chain[0].up]], chain), state.open.depth, [state.open])
 
-dropClosed(state) : Reading → Reading ← withChain(state, openChain(state))
+dropClosed(state: Reading) → Reading ← withChain(state, openChain(state))
 
-withChain(state, chain) : Reading × Seq Container → Reading ←
+withChain(state: Reading, chain: Seq Container) → Reading ←
   placed ← map(open ↦ ⟨open ∥ at: open.depth ∥ up: (if open.depth = 0 then 0 else open.depth - 1)⟩, chain)
   ⟨state ∥ open: placed[state.open.depth] ∥ containers: placed⟩
 
 # Keep only what belongs to open containers.
-dropDead(state) : Reading → Reading ←
+dropDead(state: Reading) → Reading ←
   chain ← openChain(state)
   depth ← state.open.depth
   values ← seq.mapIndexed((index, value) ↦ value.0 ≤ depth ∧ index ≥ chain[value.0].values, state.values)
@@ -332,28 +332,28 @@ dropDead(state) : Reading → Reading ←
   moved ← map(open ↦ ⟨open ∥ values: before(valuesBefore, open.values) ∥ names: before(namesBefore, open.names)⟩, chain)
   withChain(⟨state ∥ values: filter(values, state.values) ∥ names: filter(names, state.names) ∥ gaps: (0, 0) ∥ dead: 0⟩, moved)
 
-before(counts, at) : Seq Int × Int → Int ← if at = 0 then 0 else counts[at-1]
+before(counts: Seq Int, at: Int) → Int ← if at = 0 then 0 else counts[at-1]
 
-readResult(state) : Reading → Result Json Error ←
+readResult(state: Reading) → Result Json Error ←
   if state.fault.code = 12 then Ok(state.own[0].1) else Err(firstProblem(dropDead(state)))
 
 # A repeated key comes before whatever stopped the reading, so it is the error
 # to report. Only open objects can have one, and only their names are left.
-firstProblem(state) : Reading → Error ←
+firstProblem(state: Reading) → Error ←
   pending ← (state.fault.key.at, state.open.depth, state.fault.key.name)
   names ← if pending.0 < 0 then state.names else seq.append(state.names, [pending])
   labels ← map(name ↦ labelText(name.1, name.2), names)
   if length(distinct(labels)) < length(labels) then repeatedKey(state, names, labels) else readProblem(state)
 
-labelText(object, name) : Int × String → String ← f"{object}:{name}"
+labelText(object: Int, name: String) → String ← f"{object}:{name}"
 
-readProblem(state) : Reading → Error ←
+readProblem(state: Reading) → Error ←
   inner ← match state.fault.inner
     true if state.open.depth > 0 → pathPart(state.open.object, state.fault.key.name, length(valuesOf(joined(state))))
     _ → []
   problem(state.at, pathTo(state, state.open, inner), codeName(state.fault.code))
 
-repeatedKey(state, names, labels) : Reading × Seq Name × Seq String → Error ←
+repeatedKey(state: Reading, names: Seq Name, labels: Seq String) → Error ←
   last ← length(labels) - 1
   # A later entry replaces an earlier one, so go through them backwards.
   first ← mapFromEntries(seq.mapIndexed((index, _) ↦ (labels[last-index], last - index), labels))
@@ -364,11 +364,11 @@ repeatedKey(state, names, labels) : Reading × Seq Name × Seq String → Error 
 type Rise ← ⟨open: Container ∥ path: ValuePath⟩
 
 # The path of an open container, followed by `rest`.
-pathTo(state, open, rest) : Reading × Container × ValuePath → ValuePath ←
+pathTo(state: Reading, open: Container, rest: ValuePath) → ValuePath ←
   iterate(inner ↦ rise(state, inner), open.depth, ⟨open: open ∥ path: rest⟩).path
 
 # The last name before those of a member of an object is its own.
-rise(state, inner) : Reading × Rise → Rise ←
+rise(state: Reading, inner: Rise) → Rise ←
   up ← state.containers[inner.open.up]
   name ← if up.object then state.names[inner.open.names-1].2 else ""
   # The values of an open container are those before its unfinished member.
@@ -378,29 +378,29 @@ rise(state, inner) : Reading × Rise → Rise ←
 # Only the bytes that the last chunk left unread are kept.
 type ChunkRead ← ⟨rest: Bytes ∥ state: Reading⟩
 
-readChunks(chunks, limits) : Seq Bytes × Limits → Result Json Error ←
+readChunks(chunks: Seq Bytes, limits: Limits) → Result Json Error ←
   read ← fold((state, chunk) ↦ readChunk(limits, state, chunk), ⟨rest: encodeUtf8("") ∥ state: startRead()⟩, chunks)
   readResult(if running(read.state) then readRest(read.rest, limits, false, read.state) else read.state)
 
-running(state) : Reading → Bool ← state.fault.code ≤ 1
+running(state: Reading) → Bool ← state.fault.code ≤ 1
 
-readRest(rest, limits, open, state) : Bytes × Limits × Bool × Reading → Reading ←
+readRest(rest: Bytes, limits: Limits, open: Bool, state: Reading) → Reading ←
   read(source(rest, state.at, limits, open), ⟨state ∥ fault: noFault()⟩)
 
-readChunk(limits, read, chunk) : Limits × ChunkRead × Bytes → ChunkRead ←
+readChunk(limits: Limits, read: ChunkRead, chunk: Bytes) → ChunkRead ←
   if length(chunk) = 0 ∨ not running(read.state) then read else extendRead(limits, read, chunk)
 
-extendRead(limits, before, chunk) : Limits × ChunkRead × Bytes → ChunkRead ←
+extendRead(limits: Limits, before: ChunkRead, chunk: Bytes) → ChunkRead ←
   input ← if length(before.rest) = 0 then chunk else joinBytes(before.rest, chunk)
   state ← readRest(input, limits, true, before.state)
   ⟨rest: (if running(state) then slice(state.at - before.state.at, length(input), input) else before.rest) ∥ state: state⟩
 
-joinBytes(left, right) : Bytes × Bytes → Bytes ←
+joinBytes(left: Bytes, right: Bytes) → Bytes ←
   match appendAll(length(left) + length(right), left, right)
     Ok(all) → bytes.finish(all)
     Err(_) → right  # Unreachable: the capacity is their size.
 
-appendAll(capacity, left, right) : Int × Bytes × Bytes → Result bytes.Builder bytes.Error ←
+appendAll(capacity: Int, left: Bytes, right: Bytes) → Result bytes.Builder bytes.Error ←
   empty ← bytes.builder(capacity)?
   first ← bytes.append(empty, left)?
   bytes.append(first, right)
@@ -408,14 +408,14 @@ appendAll(capacity, left, right) : Int × Bytes × Bytes → Result bytes.Builde
 # Write without looking at the limits on the whole, and only find the first
 # place that is over one if there is any. The text is empty if one is found on
 # the way.
-writeDocument(value, limits) : Json × Limits → Result String Error ←
+writeDocument(value: Json, limits: Limits) → Result String Error ←
   match ()
     _ if not validLimits(limits) → Err(problem(0, [], "invalidLimits"))
     _ →
       output ← documentText(value, limits)
       if output = "" ∨ size(output) > limits.bytes ∨ limits.nodes = 0 then Err(writeProblem(value, limits)) else Ok(output)
 
-documentText(value, limits) : Json × Limits → String ←
+documentText(value: Json, limits: Limits) → String ←
   members ← membersOf(value)
   match ()
     _ if isNested(value) → nestedText(value, limits)
@@ -423,14 +423,14 @@ documentText(value, limits) : Json × Limits → String ←
     _ if isContainer(value) → flatText(limits, value)
     _ → token(limits, value)
 
-isContainer(value) : Json → Bool ←
+isContainer(value: Json) → Bool ←
   match value
     List(_) → true
     Object(_) → true
     _ → false
 
 # A container that holds others.
-isNested(value) : Json → Bool ←
+isNested(value: Json) → Bool ←
   match value
     List(items) → fold((any, item) ↦ any ∨ isContainer(item), false, items)
     Object(items) → fold((any, entry) ↦ any ∨ isContainer(entry.1), false, mapEntries(items))
@@ -438,26 +438,26 @@ isNested(value) : Json → Bool ←
 
 # The text of a container that holds no others, which is empty if a token is
 # over the limit.
-flatText(limits, value) : Limits × Json → String ←
+flatText(limits: Limits, value: Json) → String ←
   match value
     List(items) → flatWhole(false, map(item ↦ token(limits, item), items))
     Object(items) → flatWhole(true, map(entry ↦ flatField(limits, entry.0, entry.1), mapEntries(items)))
     _ → ""
 
-flatField(limits, name, value) : Limits × String × Json → String ←
+flatField(limits: Limits, name: String, value: Json) → String ←
   key ← jsonQuote(limits.tokenBytes, name).0
   text ← token(limits, value)
   if key = "" ∨ text = "" then "" else f"{key}:{text}"
 
-flatWhole(object, texts) : Bool × Seq String → String ←
+flatWhole(object: Bool, texts: Seq String) → String ←
   over ← fold((any, text) ↦ any ∨ text = "", false, texts)
   if over then "" else enclosed(object, texts)
 
-enclosed(object, texts) : Bool × Seq String → String ←
+enclosed(object: Bool, texts: Seq String) → String ←
   members ← unicodeJoinLiteral(",", texts)
   if object then f"{{{members}}}" else f"[{members}]"
 
-membersOf(value) : Json → Int ←
+membersOf(value: Json) → Int ←
   match value
     List(items) → length(items)
     Object(items) → length(items)
@@ -467,19 +467,19 @@ membersOf(value) : Json → Int ←
 # is over the limit. A nested container only has its key yet, and -1 values.
 type Part ← (String, Int)
 
-memberPart(limits, name, value) : Limits × String × Json → Part ←
+memberPart(limits: Limits, name: String, value: Json) → Part ←
   key ← jsonQuote(limits.tokenBytes, name).0
   match key = ""
     true → ("", 1)
     false → part(limits, f"{key}:", value)
 
-part(limits, key, value) : Limits × String × Json → Part ←
+part(limits: Limits, key: String, value: Json) → Part ←
   match ()
     _ if not isContainer(value) → (keyed(key, token(limits, value)), 1)
     _ if isNested(value) → (key, -1)
     _ → (keyed(key, flatText(limits, value)), membersOf(value) + 1)
 
-keyed(key, text) : String × String → String ← if key = "" ∨ text = "" then text else f"{key}{text}"
+keyed(key: String, text: String) → String ← if key = "" ∨ text = "" then text else f"{key}{text}"
 
 # The nested containers of one depth, in order: 1 for each object and 0 for each
 # array, and where the members of each end in `texts`. The place of a member is
@@ -493,15 +493,15 @@ type Level ← ⟨objects: Seq Int ∥ ends: Seq Int ∥ texts: Seq String ∥ p
 # the last level has members of members.
 type Outline ← ⟨next: Seq Json ∥ levels: Seq Level ∥ count: Int ∥ fits: Bool ∥ more: Bool⟩
 
-startOutline(value) : Json → Outline ← ⟨next: [value] ∥ levels: [] ∥ count: 1 ∥ fits: true ∥ more: false⟩
+startOutline(value: Json) → Outline ← ⟨next: [value] ∥ levels: [] ∥ count: 1 ∥ fits: true ∥ more: false⟩
 
-partsOf(limits, value) : Limits × Json → Seq Part ←
+partsOf(limits: Limits, value: Json) → Seq Part ←
   match value
     List(items) → map(item ↦ part(limits, "", item), items)
     Object(items) → map(entry ↦ memberPart(limits, entry.0, entry.1), mapEntries(items))
     _ → []
 
-nestedIn(value) : Json → Seq Json ←
+nestedIn(value: Json) → Seq Json ←
   match value
     List(items) → filter(map(isNested, items), items)
     Object(items) →
@@ -509,7 +509,7 @@ nestedIn(value) : Json → Seq Json ←
       filter(map(isNested, values), values)
     _ → []
 
-objectFlag(value) : Json → Int ←
+objectFlag(value: Json) → Int ←
   match value
     Object(_) → 1
     _ → 0
@@ -517,7 +517,7 @@ objectFlag(value) : Json → Int ←
 addDepth(limits, outline) ←
   if length(outline.next) = 0 then Stop(outline) else Continue(withParts(outline, seq.concat(map(nestedIn, outline.next)), seq.concat(map(value ↦ partsOf(limits, value), outline.next))))
 
-withParts(outline, next, parts) : Outline × Seq Json × Seq Part → Outline ←
+withParts(outline: Outline, next: Seq Json, parts: Seq Part) → Outline ←
   count ← fold((count, item) ↦ count + (if item.1 < 0 then 1 else item.1), outline.count, parts)
   over ← fold((any, item) ↦ any ∨ item.1 > 0 ∧ item.0 = "", not outline.fits, parts)
   more ← fold((any, item) ↦ any ∨ item.1 > 1, false, parts)
@@ -525,16 +525,16 @@ withParts(outline, next, parts) : Outline × Seq Json × Seq Part → Outline �
   level ← ⟨objects: map(objectFlag, outline.next) ∥ ends: ends ∥ texts: map(item ↦ item.0, parts) ∥ places: places(length(next), parts)⟩
   ⟨next: next ∥ levels: seq.append(outline.levels, [level]) ∥ count: count ∥ fits: not over ∥ more: more⟩
 
-places(nested, parts) : Int × Seq Part → Seq Int ←
+places(nested: Int, parts: Seq Part) → Seq Int ←
   match nested
     0 → []
     _ → nestedPlaces(parts)
 
-nestedPlaces(parts) : Seq Part → Seq Int ←
+nestedPlaces(parts: Seq Part) → Seq Int ←
   before ← scan((count, item) ↦ if item.1 < 0 then count + 1 else count, 0, parts)
   seq.mapIndexed((index, item) ↦ if item.1 < 0 then before[index] - 1 else -1, parts)
 
-nestedText(value, limits) : Json × Limits → String ←
+nestedText(value: Json, limits: Limits) → String ←
   outline ← match loopFuel(before ↦ addDepth(limits, before), limits.depth + 1, startOutline(value))
     Ok(all) → all
     Err(all) → all
@@ -547,21 +547,21 @@ nestedText(value, limits) : Json × Limits → String ←
 type Finished ← ⟨left: Int ∥ texts: Seq String⟩
 
 # Finish the deepest containers first, each into the text of its container.
-writeLevels(levels) : Seq Level → String ←
+writeLevels(levels: Seq Level) → String ←
   start ← unfinished(length(levels))
   iterate(below ↦ ⟨left: below.left - 1 ∥ texts: writeLevel(levels[below.left-1], below.texts)⟩, length(levels), start).texts[0]
 
-unfinished(left) : Int → Finished ← ⟨left: left ∥ texts: []⟩
+unfinished(left: Int) → Finished ← ⟨left: left ∥ texts: []⟩
 
 # `inner` has the finished texts of the containers one deeper.
-writeLevel(level, inner) : Level × Seq String → Seq String ←
+writeLevel(level: Level, inner: Seq String) → Seq String ←
   members ← if length(inner) = 0 then level.texts else fillTexts(level, inner)
   seq.mapIndexed((index, end) ↦ enclosed(level.objects[index] = 1, slice((if index = 0 then 0 else level.ends[index-1]), end, members)), level.ends)
 
-fillTexts(level, inner) : Level × Seq String → Seq String ←
+fillTexts(level: Level, inner: Seq String) → Seq String ←
   seq.mapIndexed((index, text) ↦ if level.places[index] < 0 then text else keyed(text, inner[level.places[index]]), level.texts)
 
-token(limits, value) : Limits × Json → String ←
+token(limits: Limits, value: Json) → String ←
   match value
     Null → short(limits, "null")
     Boolean(flag) → short(limits, if flag then "true" else "false")
@@ -569,9 +569,9 @@ token(limits, value) : Limits × Json → String ←
     Text(text) → jsonQuote(limits.tokenBytes, text).0
     _ → ""
 
-short(limits, text) : Limits × String → String ← if size(text) ≤ limits.tokenBytes then text else ""
+short(limits: Limits, text: String) → String ← if size(text) ≤ limits.tokenBytes then text else ""
 
-size(text) : String → Int ← length(encodeUtf8(text))
+size(text: String) → Int ← length(encodeUtf8(text))
 
 # Finding the place of an error needs every value on its own, in one list.
 # `key` is its quoted name and a colon in an object, only the colon if the name
@@ -584,23 +584,23 @@ type Entry ← ⟨name: String ∥ key: String ∥ value: Json⟩
 type Piece ← ⟨name: String ∥ key: String ∥ text: String ∥ first: Int ∥ end: Int⟩
 type Layout ← ⟨entries: Seq Entry ∥ texts: Seq Piece ∥ next: Int⟩
 
-members(limits, value) : Limits × Json → Seq Entry ←
+members(limits: Limits, value: Json) → Seq Entry ←
   match value
     List(items) → map(item ↦ ⟨name: "" ∥ key: "" ∥ value: item⟩, items)
     Object(items) → map(entry ↦ member(limits, entry.0, entry.1), mapEntries(items))
     _ → []
 
-member(limits, name, value) : Limits × String × Json → Entry ←
+member(limits: Limits, name: String, value: Json) → Entry ←
   quoted ← jsonQuote(limits.tokenBytes, name).0
   ⟨name: name ∥ key: f"{quoted}:" ∥ value: value⟩
 
-pieceText(limits, value) : Limits × Json → String ←
+pieceText(limits: Limits, value: Json) → String ←
   match value
     List(_) → "["
     Object(_) → "{"
     _ → token(limits, value)
 
-layOut(limits, before) : Limits × Layout → Layout ←
+layOut(limits: Limits, before: Layout) → Layout ←
   inner ← map(entry ↦ members(limits, entry.value), before.entries)
   ends ← scan((end, items) ↦ end + length(items), before.next, inner)
   texts ← seq.mapIndexed((index, entry) ↦ ⟨name: entry.name ∥ key: entry.key ∥ text: pieceText(limits, entry.value) ∥ first: ends[index] - length(inner[index]) ∥ end: ends[index]⟩, before.entries)
@@ -611,7 +611,7 @@ layOut(limits, before) : Limits × Layout → Layout ←
 # is an error, `node` is where its path leads.
 type Walk ← ⟨at: Int ∥ node: Int ∥ depth: Int ∥ count: Int ∥ leaving: Bool ∥ code: Int⟩
 
-writeProblem(value, limits) : Json × Limits → Error ←
+writeProblem(value: Json, limits: Limits) → Error ←
   root ← ⟨name: "" ∥ key: "" ∥ value: value⟩
   # One depth past the limit is enough.
   texts ← iterate(before ↦ layOut(limits, before), limits.depth + 2, ⟨entries: [root] ∥ texts: [] ∥ next: 1⟩).texts
@@ -624,13 +624,13 @@ writeProblem(value, limits) : Json × Limits → Error ←
   problem(last.at, writePath(texts, ups, last), codeName(last.code))
 
 # The members of a container at the last depth are not in the list.
-membersIn(texts, item) : Seq Piece × Piece → Seq Piece ←
+membersIn(texts: Seq Piece, item: Piece) → Seq Piece ←
   if item.end > length(texts) then slice(0, 0, texts) else slice(item.first, item.end, texts)
 
-writePath(texts, ups, last) : Seq Piece × Seq Int × Walk → ValuePath ←
+writePath(texts: Seq Piece, ups: Seq Int, last: Walk) → ValuePath ←
   iterate(state ↦ climbTexts(texts, ups, state), last.depth, ⟨at: last.node ∥ path: []⟩).path
 
-climbTexts(texts, ups, state) : Seq Piece × Seq Int × Climb → Climb ←
+climbTexts(texts: Seq Piece, ups: Seq Int, state: Climb) → Climb ←
   up ← ups[state.at]
   ⟨at: up ∥ path: seq.append(pathPart(texts[up].text = "{", texts[state.at].name, state.at - texts[up].first), state.path)⟩
 
@@ -640,18 +640,18 @@ walkTick(texts, ups, limits, state) ←
   if moved.code = 0 then Continue(moved) else Stop(moved)
 
 # One byte of punctuation.
-walkByte(limits, state) : Limits × Walk → Walk ←
+walkByte(limits: Limits, state: Walk) → Walk ←
   if state.at ≥ limits.bytes then ⟨state ∥ code: 4⟩ else ⟨state ∥ at: state.at + 1⟩
 
 # A token of `count` bytes, or one over the token limit if that is zero.
-walkToken(limits, state, count) : Limits × Walk × Int → Walk ←
+walkToken(limits: Limits, state: Walk, count: Int) → Walk ←
   room ← limits.bytes - state.at
   match ()
     _ if count = 0 ∧ limits.tokenBytes < room → ⟨state ∥ at: state.at + limits.tokenBytes ∥ code: 5⟩
     _ if count = 0 ∨ count > room → ⟨state ∥ at: limits.bytes ∥ code: 4⟩
     _ → ⟨state ∥ at: state.at + count⟩
 
-walkValue(texts, ups, limits, state) : Seq Piece × Seq Int × Limits × Walk → Walk ←
+walkValue(texts: Seq Piece, ups: Seq Int, limits: Limits, state: Walk) → Walk ←
   item ← texts[state.node]
   begun ← walkComma(texts, ups, limits, state)
   named ← if begun.code ≠ 0 ∨ item.key = "" then begun else walkKey(limits, begun, item.key)
@@ -663,7 +663,7 @@ walkValue(texts, ups, limits, state) : Seq Piece × Seq Int × Limits × Walk �
     _ → walkToken(limits, ⟨named ∥ count: named.count + 1⟩, size(item.text))
 
 # A comma belongs to the container.
-walkComma(texts, ups, limits, state) : Seq Piece × Seq Int × Limits × Walk → Walk ←
+walkComma(texts: Seq Piece, ups: Seq Int, limits: Limits, state: Walk) → Walk ←
   up ← ups[state.node]
   match ()
     _ if up < 0 → state
@@ -672,12 +672,12 @@ walkComma(texts, ups, limits, state) : Seq Piece × Seq Int × Limits × Walk �
       next ← walkByte(limits, state)
       if next.code = 0 then next else ⟨next ∥ node: up ∥ depth: state.depth - 1⟩
 
-walkKey(limits, state, key) : Limits × Walk × String → Walk ←
+walkKey(limits: Limits, state: Walk, key: String) → Walk ←
   next ← walkToken(limits, state, size(key) - 1)
   if next.code = 0 then walkByte(limits, next) else next
 
 # Go to the first member, the next one, or back to the container.
-walkNext(texts, ups, before, state) : Seq Piece × Seq Int × Walk × Walk → Walk ←
+walkNext(texts: Seq Piece, ups: Seq Int, before: Walk, state: Walk) → Walk ←
   item ← texts[state.node]
   up ← ups[state.node]
   match ()

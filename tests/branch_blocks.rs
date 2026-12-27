@@ -14,117 +14,117 @@ type Case = (
 const CASES: &[Case] = &[
     (
         "lambda-below-if",
-        "g(n) ←\n  if n = 0 then [\"a\"]\n  else map(name ↦ name, [\"b\"])\nmain(k) : Int → Seq String ← g(k)\n",
+        "g(n) ←\n  if n = 0 then [\"a\"]\n  else map(name ↦ name, [\"b\"])\nmain(k: Int) → Seq String ← g(k)\n",
         &[("0", "[\"a\"]"), ("1", "[\"b\"]")],
     ),
     (
         "block-in-helper",
-        "g(k) ←\n  if k > 7 then \"x\"\n  else\n    a ← f\"{k}\"\n    f\"{a}!\"\nmain(k) : Int → String ← g(k)\n",
+        "g(k) ←\n  if k > 7 then \"x\"\n  else\n    a ← f\"{k}\"\n    f\"{a}!\"\nmain(k: Int) → String ← g(k)\n",
         &[("9", "\"x\""), ("3", "\"3!\"")],
     ),
     (
         "chain",
-        "main(k) : Int → Int ←\n  if k = 1 then\n    a ← 10\n    a + k\n  else if k = 2 then\n    a ← 20\n    a + k\n  else\n    a ← 30\n    a + k\n",
+        "main(k: Int) → Int ←\n  if k = 1 then\n    a ← 10\n    a + k\n  else if k = 2 then\n    a ← 20\n    a + k\n  else\n    a ← 30\n    a + k\n",
         &[("1", "11"), ("2", "22"), ("3", "33")],
     ),
     (
         "nested",
-        "main(k) : Int → Int ←\n  if k > 1 then\n    a ← k\n    if a > 2 then\n      b ← a * 10\n      b + a\n    else\n      b ← a * 100\n      b + a\n  else\n    b ← 1\n    b\n",
+        "main(k: Int) → Int ←\n  if k > 1 then\n    a ← k\n    if a > 2 then\n      b ← a * 10\n      b + a\n    else\n      b ← a * 100\n      b + a\n  else\n    b ← 1\n    b\n",
         &[("1", "1"), ("2", "202"), ("3", "33")],
     ),
     (
         // The name is free again after the `if`.
         "bound",
-        "main(k) : Int → Int ←\n  r ← if k = 1 then 0\n    else\n      a ← k\n      a * 2\n  a ← 100\n  a + r\n",
+        "main(k: Int) → Int ←\n  r ← if k = 1 then 0\n    else\n      a ← k\n      a * 2\n  a ← 100\n  a + r\n",
         &[("1", "100"), ("2", "104")],
     ),
     (
         "match-in-arm",
-        "main(k) : Int → Int ←\n  if k = 1 then match k\n    1 → 5\n    _ → 6\n  else\n    match k\n      2 →\n        b ← map(a ↦ a * k, [k])\n        b[0]\n      _ → if k > 5 then 7\n        else\n          c ← k\n          c * 100\n",
+        "main(k: Int) → Int ←\n  if k = 1 then match k\n    1 → 5\n    _ → 6\n  else\n    match k\n      2 →\n        b ← map(a ↦ a * k, [k])\n        b[0]\n      _ → if k > 5 then 7\n        else\n          c ← k\n          c * 100\n",
         &[("1", "5"), ("2", "4"), ("3", "300"), ("6", "7")],
     ),
     (
         "pipelines",
-        "main(k) : Int → Int ←\n  if k = 1 then [1]\n    → map(a ↦ a + 5)\n    → sum\n  else [k]\n    → map(a ↦ a + 7)\n    → sum\n",
+        "main(k: Int) → Int ←\n  if k = 1 then [1]\n    → map(a ↦ a + 5)\n    → sum\n  else [k]\n    → map(a ↦ a + 7)\n    → sum\n",
         &[("1", "6"), ("2", "9")],
     ),
     (
         "tuple-pattern",
-        "main(k) : Int → Int ←\n  if k = 1 then 0\n  else\n    (a, b) ← (k, 10)\n    a * b\n",
+        "main(k: Int) → Int ←\n  if k = 1 then 0\n  else\n    (a, b) ← (k, 10)\n    a * b\n",
         &[("1", "0"), ("2", "20")],
     ),
     (
         "partial-application",
-        "add(a, b) ← a + b\ntwice(f, x) ← f(f(x))\ng(k, f) ←\n  if k = 1 then f(0)\n  else\n    h ← add(k)\n    twice(h, f(0)) + map(a ↦ a, [k])[0]\nmain(k) : Int → Int ←\n  a ← 7\n  g(k, x ↦ x + a)\n",
+        "add(a, b) ← a + b\ntwice(f, x) ← f(f(x))\ng(k, f) ←\n  if k = 1 then f(0)\n  else\n    h ← add(k)\n    twice(h, f(0)) + map(a ↦ a, [k])[0]\nmain(k: Int) → Int ←\n  a ← 7\n  g(k, x ↦ x + a)\n",
         &[("1", "7"), ("2", "13")],
     ),
     (
         // `a` in the lambda is the caller's, although the block that calls it
         // binds another `a`.
         "same-name-in-caller",
-        "g(f) ←\n  if f(0) > 100 then 0\n  else\n    a ← 1\n    f(a)\nmain(k) : Int → Int ←\n  a ← k\n  g(x ↦ x * 10 + a)\n",
+        "g(f) ←\n  if f(0) > 100 then 0\n  else\n    a ← 1\n    f(a)\nmain(k: Int) → Int ←\n  a ← k\n  g(x ↦ x * 10 + a)\n",
         &[("7", "17"), ("101", "0")],
     ),
     (
         // The parameter hides each outer name.
         "hiding-lambdas",
-        "inc(x) ← x + 1\nmain(k) : Int → Seq Int ←\n  a ← 5\n  if k > 7 then [inc(a)]\n  else map(k ↦ k * 2, map(a ↦ a, map(inc ↦ inc + a, [k])))\n",
+        "inc(x) ← x + 1\nmain(k: Int) → Seq Int ←\n  a ← 5\n  if k > 7 then [inc(a)]\n  else map(k ↦ k * 2, map(a ↦ a, map(inc ↦ inc + a, [k])))\n",
         &[("9", "[6]"), ("3", "[16]")],
     ),
     (
         // Names end with the block that gives a value.
         "value-block",
-        "main(k) : Int → Int ←\n  n ←\n    b ←\n      c ← k + 1\n      c * 5\n    if b > 20 then\n      c ← b\n      c - 1\n    else b\n  b ← 1000\n  (p, q) ←\n    c ← n + b\n    (c, 2)\n  p * q\n",
+        "main(k: Int) → Int ←\n  n ←\n    b ←\n      c ← k + 1\n      c * 5\n    if b > 20 then\n      c ← b\n      c - 1\n    else b\n  b ← 1000\n  (p, q) ←\n    c ← n + b\n    (c, 2)\n  p * q\n",
         &[("1", "2020"), ("4", "2048")],
     ),
     (
         // After the block, `g` is the function again.
         "value-block-hides-function",
-        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  n ←\n    g ← k * 10\n    g + 1\n  n + g(k)\n",
+        "g(n) ← n + 1\nmain(k: Int) → Int ←\n  n ←\n    g ← k * 10\n    g + 1\n  n + g(k)\n",
         &[("1", "13"), ("4", "46")],
     ),
     (
         // And after a lambda whose body binds `g`.
         "lambda-block-hides-function",
-        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  h ← x ↦\n    g ← x * 10\n    i ← y ↦ y + g\n    i(1)\n  if k = 1 then h(k) + g(k)\n  else\n    j ← x ↦\n      g ← x\n      g * 2\n    j(k) + g(k)\n",
+        "g(n) ← n + 1\nmain(k: Int) → Int ←\n  h ← x ↦\n    g ← x * 10\n    i ← y ↦ y + g\n    i(1)\n  if k = 1 then h(k) + g(k)\n  else\n    j ← x ↦\n      g ← x\n      g * 2\n    j(k) + g(k)\n",
         &[("1", "13"), ("4", "13")],
     ),
     (
         // A name hides the function after its statement, not in its value.
         "value-calls-function-of-its-name",
-        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  g ← sum([k,\n      g(k)])\n  (h, i) ←\n    a ← g + 1\n    (a, g)\n  if k = 1 then g + h\n  else\n    j ← x ↦\n      g + x + i\n    j(1)\n",
+        "g(n) ← n + 1\nmain(k: Int) → Int ←\n  g ← sum([k,\n      g(k)])\n  (h, i) ←\n    a ← g + 1\n    (a, g)\n  if k = 1 then g + h\n  else\n    j ← x ↦\n      g + x + i\n    j(1)\n",
         &[("1", "7"), ("4", "19")],
     ),
     (
         "value-block-calls-function-of-its-name",
-        "g(n) ← n + 100\nmain(k) : Int → Int ←\n  g ←\n    b ← g(k)\n    b + 1\n  g\n",
+        "g(n) ← n + 100\nmain(k: Int) → Int ←\n  g ←\n    b ← g(k)\n    b + 1\n  g\n",
         &[("3", "104")],
     ),
     (
         "value-in-loop",
-        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  for x in [k]\n    g ← sum([x,\n        g(x)])\n    _ ← quotient(1, g - 5)\n    ()\n  g(k)\n",
+        "g(n) ← n + 1\nmain(k: Int) → Int ←\n  for x in [k]\n    g ← sum([x,\n        g(x)])\n    _ ← quotient(1, g - 5)\n    ()\n  g(k)\n",
         &[("1", "2"), ("4", "5")],
     ),
     (
         "lambda-calls-function-of-its-name",
-        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  g ← x ↦\n    a ← g(x)\n    a * 10\n  g(k)\n",
+        "g(n) ← n + 1\nmain(k: Int) → Int ←\n  g ← x ↦\n    a ← g(x)\n    a * 10\n  g(k)\n",
         &[("1", "20"), ("4", "50")],
     ),
     (
         // So it is after a loop that starts a block.
         "loop-in-value-block",
-        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  n ←\n    for x in [k]\n      g ← x\n      ()\n    g(k)\n  n\n",
+        "g(n) ← n + 1\nmain(k: Int) → Int ←\n  n ←\n    for x in [k]\n      g ← x\n      ()\n    g(k)\n  n\n",
         &[("1", "2"), ("4", "5")],
     ),
     (
         // The lambda keeps the `b` of its block.
         "value-block-lambda",
-        "main(k) : Int → Int ←\n  f ←\n    b ← k * 5\n    x ↦\n      c ← x\n      c + b\n  b ← 1000\n  f(b)\n",
+        "main(k: Int) → Int ←\n  f ←\n    b ← k * 5\n    x ↦\n      c ← x\n      c + b\n  b ← 1000\n  f(b)\n",
         &[("1", "1005"), ("4", "1020")],
     ),
     (
         "contract",
-        "g(k) : Int → Int\n  spec\n    requires k > 0\n    ensures result ≥ 0\n  ←\n    if k = 1 then 0\n    else\n      a ← k - 3\n      map(b ↦ b * a, [2])[0]\nmain(k) : Int → Int ← g(k)\n",
+        "g(k: Int) → Int\n  spec\n    requires k > 0\n    ensures result ≥ 0\n  ←\n    if k = 1 then 0\n    else\n      a ← k - 3\n      map(b ↦ b * a, [2])[0]\nmain(k: Int) → Int ← g(k)\n",
         &[("1", "0"), ("4", "2")],
     ),
 ];
@@ -202,8 +202,8 @@ const STATEMENTS: &[(&str, &str)] = &[
 ];
 
 const HELPER: &str = concat!(
-    "small(n) : Int → Result Int String ← if n < 12 then Ok(n + 1) else Err(f\"{n} is large\")\n",
-    "unit(n) : Int → Unit ← ()\n",
+    "small(n: Int) → Result Int String ← if n < 12 then Ok(n + 1) else Err(f\"{n} is large\")\n",
+    "unit(n: Int) → Unit ← ()\n",
 );
 
 fn indented(text: &str, columns: usize) -> String {
@@ -476,19 +476,19 @@ fn a_line_inside_brackets_can_start_left_of_its_body() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     for (source, expected) in [
-        ("main(k) : Int → Int ←\n  a ← sum([k,\n 1])\n  a\n", "3"),
+        ("main(k: Int) → Int ←\n  a ← sum([k,\n 1])\n  a\n", "3"),
         (
-            "main(k) : Int → Int ←\n   a ← sum([\n k,\n  1\n ])\n   a\n",
+            "main(k: Int) → Int ←\n   a ← sum([\n k,\n  1\n ])\n   a\n",
             "3",
         ),
-        ("main(k) : Int → Int ← sum([k,\n 1])\n", "3"),
-        ("main(k) : Int → Int ← sum([k,\n    1,\n  2])\n", "5"),
+        ("main(k: Int) → Int ← sum([k,\n 1])\n", "3"),
+        ("main(k: Int) → Int ← sum([k,\n    1,\n  2])\n", "5"),
         (
-            "main(k)\n  : Int → Int\n  ←\n    a ← sum([k,\n 1])\n    a\n",
+            "main(k: Int)\n  → Int\n  ←\n    a ← sum([k,\n 1])\n    a\n",
             "3",
         ),
         (
-            "main(k) : Int → Int ←\n  a ← length(\"([\") + sum([k, # (\n 1])\n  a\n",
+            "main(k: Int) → Int ←\n  a ← length(\"([\") + sum([k, # (\n 1])\n  a\n",
             "5",
         ),
     ] {
@@ -632,7 +632,7 @@ fn names_in_an_arm_are_bound_and_survive_formatting() {
 fn a_block_that_formatting_moves_keeps_its_meaning() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    let source = "main(k) : Int → Int ←\n   r ← if k = 1 then\n            a ← 10\n            a + k\n        else\n             a ← sum(\n    [k,\n   20])\n             a\n   r * 2\n";
+    let source = "main(k: Int) → Int ←\n   r ← if k = 1 then\n            a ← 10\n            a + k\n        else\n             a ← sum(\n    [k,\n   20])\n             a\n   r * 2\n";
     fs::write(dir.join("main.tes"), source).unwrap();
     let cases = [("1", "22"), ("2", "44")];
     check(dir, "before", &cases);
@@ -898,7 +898,7 @@ fn a_layout_means_the_same_in_every_place() {
 fn a_lambda_in_a_partial_application_keeps_its_parameter() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    let source = "use std.task as task\n\none(unit) : Unit → Int ← 1\n\nrun(body, unit) ← body(())\n\nmain(n) : Int → Int ←\n  if n = 0 then task.scope(run(other ↦ task.scope(one)))\n  else 2\n";
+    let source = "use std.task\n\none(unit: Unit) → Int ← 1\n\nrun(body, unit) ← body(())\n\nmain(n: Int) → Int ←\n  if n = 0 then task.scope(run(other ↦ task.scope(one)))\n  else 2\n";
     fs::write(dir.join("main.tes"), source).unwrap();
     check(dir, "tasks", &[("0", "1"), ("1", "2")]);
     let (built, text) = tessera(
@@ -984,7 +984,7 @@ fn every_statement_in_a_lambda_matches_in_every_build() {
 #[test]
 fn a_checked_effect_can_start_an_arm_in_every_build() {
     let packaged = packaged::Packaged::new();
-    let source = "use std.io (printOrFail, tryPrint)\nmain(k) : Int → Result Int IOError ←\n  if k = 0 then Ok(0)\n  else if k = 1 then\n    tryPrint(\"one\")?\n    if k = 2 then printOrFail(\"never\") else printOrFail(\"arm\")\n    Ok(k)\n  else\n    tryPrint(\"first\")?\n    n ← k + 1\n    tryPrint(f\"later {n}\")?\n    Ok(n)\n";
+    let source = "use std.io (printOrFail, tryPrint)\nmain(k: Int) → Result Int IOError ←\n  if k = 0 then Ok(0)\n  else if k = 1 then\n    tryPrint(\"one\")?\n    if k = 2 then printOrFail(\"never\") else printOrFail(\"arm\")\n    Ok(k)\n  else\n    tryPrint(\"first\")?\n    n ← k + 1\n    tryPrint(f\"later {n}\")?\n    Ok(n)\n";
     let mut program = packaged.program("effects", source);
     program.effects = true;
     let runs = packaged.compare(&program, &[("", "0"), ("", "1"), ("", "2")]);

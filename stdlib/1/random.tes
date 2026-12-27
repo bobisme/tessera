@@ -32,8 +32,7 @@ pub saveKey(root) ← randomSaveKey(root)
 pub restoreKey(json) ← randomRestoreKey(json)
 
 ## Request an ordinary numerical key. Requires random.system.
-pub systemSeed()
-  : () → Result Key RandomError
+pub systemSeed() → Result Key RandomError
   effects
     random.system
   ← ?

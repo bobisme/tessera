@@ -18,7 +18,7 @@ const SIMULATED_CLOCK: &str = include_str!("fixtures/time/simulated-clock.tes");
 const SCENARIO: &str = "use std.io (printOrFail)
 use std.time (milliseconds, sleep)
 
-main() : () → Unit ←
+main() → Unit ←
   _ ← sleep(milliseconds(1))
   printOrFail(\"woke\")
 
@@ -140,8 +140,8 @@ fn cargo_linked_simulation_replays_scoped_file_reads() {
     let source = dir.path().join("digest.tes");
     fs::write(
         &source,
-        r#"use std.fs as fs
-main() : () → Result String IOError ←
+        r#"use std.fs
+main() → Result String IOError ←
   bytes ← fs.withFile("state", ReadOnly, file ↦ fs.readUpTo(3, file))?
   Ok(sha256Hex(bytes))
 "#,

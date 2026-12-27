@@ -1,6 +1,6 @@
 use std.fs (readText)
 
-main(path) : String → String ← readText(path)
+main(path: String) → String ← readText(path)
 
 sim "F17 preservation violation"
   setup

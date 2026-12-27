@@ -1,17 +1,17 @@
 ## Write a line to standard output and return any modeled failure.
-pub print(text) : String → Result Unit IOError ← ?
+pub print(text: String) → Result Unit IOError ← ?
 
 ## Write a line to standard error and return any modeled failure.
-pub printError(text) : String → Result Unit IOError ← ?
+pub printError(text: String) → Result Unit IOError ← ?
 
 ## Compatibility spelling of print.
-pub tryPrint(text) : String → Result Unit IOError ← ?
+pub tryPrint(text: String) → Result Unit IOError ← ?
 
 ## Write to standard output, stopping execution on failure.
-pub printOrFail(text) : String → Unit ← ?
+pub printOrFail(text: String) → Unit ← ?
 
 ## Read standard input through EOF as strict UTF-8, subject to a byte limit.
-pub readText(limit) : Int → Result String IOError ← ?
+pub readText(limit: Int) → Result String IOError ← ?
 
 ## Read standard input through EOF as bytes, subject to a byte limit.
-pub readBytes(limit) : Int → Result Bytes IOError ← ?
+pub readBytes(limit: Int) → Result Bytes IOError ← ?

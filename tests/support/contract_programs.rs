@@ -91,11 +91,11 @@ pub fn programs() -> Vec<Program> {
                 (register_cases[2].as_str(), None),
                 (
                     register_cases[3].as_str(),
-                    Some(("returned_error", "result", 35)),
+                    Some(("returned_error", "result", 34)),
                 ),
                 (
                     register_cases[4].as_str(),
-                    Some(("returned_error", "result", 35)),
+                    Some(("returned_error", "result", 34)),
                 ),
             ][..],
         ),

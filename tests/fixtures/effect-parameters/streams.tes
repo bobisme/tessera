@@ -7,13 +7,13 @@ pub producer(paths)
 
 pub quotients(divisors) ← through(defer, n ↦ Ok(quotient(8, n)), divisors)
 
-pub abandon(paths)
-  : Seq String → Unit
+pub abandon(paths: Seq String)
+  → Unit
   effects
   ← producer(paths) → cancelStream
 
-pub main(paths)
-  : Seq String → Result (Seq String) IOError
+pub main(paths: Seq String)
+  → Result (Seq String) IOError
   effects
     fs.read
   ← drain(producer(paths))

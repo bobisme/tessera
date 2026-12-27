@@ -50,7 +50,7 @@ fn build(dir: &Path, source: &str) -> (std::path::PathBuf, std::path::PathBuf) {
 
 #[test]
 fn scalar_conversions_and_products_share_checked_execution() {
-    let source = "f(x) : Int → (U8, ⟨ok: Bool ∥ unit: Unit⟩) ←
+    let source = "f(x: Int) → (U8, ⟨ok: Bool ∥ unit: Unit⟩) ←
   p ← (toU8(x), ⟨ok: x = 7 ∥ unit: ()⟩)
   (value, rest) ← p
   (value, rest)";
@@ -71,7 +71,7 @@ fn scalar_conversions_and_products_share_checked_execution() {
 
 #[test]
 fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
-    let program = parse_typed("f(x) : Int → U8 ← toU8(quotient(x, 2))").unwrap();
+    let program = parse_typed("f(x: Int) → U8 ← toU8(quotient(x, 2))").unwrap();
     let plan = program.primitive_plan();
     let names = plan["slots"]
         .as_array()
@@ -90,7 +90,7 @@ fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
 #[test]
 fn scalar_boundaries_agree_in_interpreter_and_generated_cpu() {
     let source = "
-f(b, i, r, s, flag, u) : U8 × Int × F64 × F32 × Bool × Unit → ⟨wide: Int ∥ narrow: U8 ∥ quotient: Int ∥ real: F64 ∥ single: F32 ∥ flag: Bool ∥ nothing: Unit⟩ ←
+f(b: U8, i: Int, r: F64, s: F32, flag: Bool, u: Unit) → ⟨wide: Int ∥ narrow: U8 ∥ quotient: Int ∥ real: F64 ∥ single: F32 ∥ flag: Bool ∥ nothing: Unit⟩ ←
   ⟨wide: toInt(b) + 1 ∥ narrow: toU8(i) ∥ quotient: quotient(-7, i) ∥ real: toF64(i) / r ∥ single: s + 1.0 ∥ flag: not(flag) ∥ nothing: u⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
@@ -172,7 +172,7 @@ f(b, i, r, s, flag, u) : U8 × Int × F64 × F32 × Bool × Unit → ⟨wide: In
 #[test]
 fn signed_minimum_and_real_conversion_boundaries() {
     let source = "
-f(i, r) : Int × F64 → ⟨integral: Int ∥ mixed: F64 ∥ minimum: Int ∥ unsignedZero: Bool⟩ ← ⟨integral: toInt(r) ∥ mixed: toF64(i) + r ∥ minimum: -9223372036854775808 ∥ unsignedZero: 0.0 = -0.0⟩";
+f(i: Int, r: F64) → ⟨integral: Int ∥ mixed: F64 ∥ minimum: Int ∥ unsignedZero: Bool⟩ ← ⟨integral: toInt(r) ∥ mixed: toF64(i) + r ∥ minimum: -9223372036854775808 ∥ unsignedZero: 0.0 = -0.0⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
     let program = parse_typed(source).unwrap();
@@ -209,28 +209,28 @@ f(i, r) : Int × F64 → ⟨integral: Int ∥ mixed: F64 ∥ minimum: Int ∥ un
 #[test]
 fn typed_scalar_errors_and_explicit_conversions() {
     for (source, message) in [
-        ("f(x) : Int → Bool ← not(x)", "not needs Bool"),
-        ("f(x) : Bool → Int ← x + 1", "needs numbers"),
-        ("f(x) : Unit → Bool ← x = 0", "same kind"),
+        ("f(x: Int) → Bool ← not(x)", "not needs Bool"),
+        ("f(x: Bool) → Int ← x + 1", "needs numbers"),
+        ("f(x: Unit) → Bool ← x = 0", "same kind"),
         (
-            "f(x) : U8 → Int ← x + 1",
+            "f(x: U8) → Int ← x + 1",
             "inferred result: U8; write toInt(x) + 1",
         ),
         (
-            "f(x, y) : F32 × F64 → F32 ← x + y",
+            "f(x: F32, y: F64) → F32 ← x + y",
             "explicit numeric conversion",
         ),
         (
-            "f(x, y) : F32 × Int → F32 ← x + y",
+            "f(x: F32, y: Int) → F32 ← x + y",
             "explicit numeric conversion",
         ),
-        ("f(x) : F32 → F32 ← x + 1.0e40", "literal outside F32 range"),
+        ("f(x: F32) → F32 ← x + 1.0e40", "literal outside F32 range"),
         (
-            "f(x) : F32 → ⟨a: Int ∥ b: F32⟩ ←\n  p ← ⟨v: 1⟩\n  ⟨a: p.v + 2 ∥ b: x + p.v⟩",
+            "f(x: F32) → ⟨a: Int ∥ b: F32⟩ ←\n  p ← ⟨v: 1⟩\n  ⟨a: p.v + 2 ∥ b: x + p.v⟩",
             "explicit numeric conversion",
         ),
         (
-            "f() : () → Int ← 9223372036854775808",
+            "f() → Int ← 9223372036854775808",
             "integer literal out of range",
         ),
     ] {
@@ -239,7 +239,7 @@ fn typed_scalar_errors_and_explicit_conversions() {
             "{source}"
         );
     }
-    let source = "f(r,s) : F64 × F32 → F64 ← toF64(s + toF32(r))";
+    let source = "f(r: F64,s: F32) → F64 ← toF64(s + toF32(r))";
     let program = parse_typed(source).unwrap();
     assert_eq!(
         program.run_scalars("1.5 2.25", false).unwrap().0,
@@ -252,7 +252,7 @@ fn typed_scalar_errors_and_explicit_conversions() {
             .to_string()
             .contains("non-finite F32")
     );
-    let source = "f() : () → Unit ← ()";
+    let source = "f() → Unit ← ()";
     assert_eq!(
         parse_typed(source)
             .unwrap()
@@ -262,7 +262,7 @@ fn typed_scalar_errors_and_explicit_conversions() {
         "⟨result: ()⟩"
     );
     for number in ["Int", "I64"] {
-        let source = format!("f(x) : {number} → {number} ← quotient(x, -1)");
+        let source = format!("f(x: {number}) → {number} ← quotient(x, -1)");
         let dir = tempfile::tempdir().unwrap();
         let (_, executable) = build(dir.path(), &source);
         let input = "-9223372036854775808";
@@ -283,7 +283,7 @@ fn typed_scalar_errors_and_explicit_conversions() {
 #[test]
 fn generated_cpu_rejects_out_of_range_and_nonfinite_results() {
     let source = "
-main(x, r, s) : Int × F64 × F32 → ⟨bounded: Int[-8..8] ∥ real: F64 ∥ single: F32⟩
+main(x: Int, r: F64, s: F32) → ⟨bounded: Int[-8..8] ∥ real: F64 ∥ single: F32⟩
   ← ⟨bounded: x → toInt[-8..8] ∥ real: r × 10.0 ∥ single: s × 10.0⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
@@ -332,7 +332,7 @@ fn optimized_cpu_preserves_lazy_if_and_strict_where() {
 
     for (source, input, message) in [
         (
-            "f(x) : F64 → F64 ← if x > 0.0 then 0.0 else 1.0 ÷ x",
+            "f(x: F64) → F64 ← if x > 0.0 then 0.0 else 1.0 ÷ x",
             "0",
             "division by zero",
         ),
@@ -360,7 +360,7 @@ fn optimized_cpu_preserves_lazy_if_and_strict_where() {
 fn boolean_precedence_comparison_chains_and_branch_local_helper_calls() {
     let source = "
 inc(x) ← x + 1
-f(n, b) : Int × Bool → ⟨logic: Bool ∥ chain: Bool ∥ once: Bool ∥ shared: Int⟩ ←
+f(n: Int, b: Bool) → ⟨logic: Bool ∥ chain: Bool ∥ once: Bool ∥ shared: Int⟩ ←
   ⟨logic: b or false and quotient(n, 0) = 1
     ∥ chain: 1 < n <= 9007199254740993 != quotient(n, n)
     ∥ once: 0.0 < toF64(n) ≤ 1.0e17 ≠ 0.0
@@ -401,7 +401,7 @@ f(n, b) : Int × Bool → ⟨logic: Bool ∥ chain: Bool ∥ once: Bool ∥ shar
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(
         dir.path(),
-        "f(n) : Int → Bool ← (n < 0 && false) ∨ (0 < n < quotient(n, 0))",
+        "f(n: Int) → Bool ← (n < 0 && false) ∨ (0 < n < quotient(n, 0))",
     );
     for cmd in [
         tessera().arg("run").arg(&file),
@@ -538,7 +538,7 @@ fn optional_folding_and_budget_fallback_agree_with_reference_and_generated_cpu()
 fn folding_does_not_drop_checked_work_from_selected_arms() {
     for body in ["if true then bad(x) else 0", "if false then 0 else bad(x)"] {
         let source =
-            format!("bad(x) ←\n  _ ← toI64(9223372036854775807) + 1\n  7\nf(x) : Int → Int ← {body}");
+            format!("bad(x) ←\n  _ ← toI64(9223372036854775807) + 1\n  7\nf(x: Int) → Int ← {body}");
         let dir = tempfile::tempdir().unwrap();
         let (file, kernel) = build(dir.path(), &source);
         for out in [

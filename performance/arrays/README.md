@@ -4,7 +4,7 @@ The [driver](../../examples/array_bench.rs) compiles this program once per run
 for all seven shapes, with both optimized and direct schedules:
 
 ```tessera
-checksum(a,b) : Matrix Int m k × Matrix Int k n → Int ← sum (a @ b)
+checksum(a: Matrix Int m k,b: Matrix Int k n) → Int ← sum(a @ b)
 ```
 
 Both schedules form the entire product. A scalar checksum keeps the cost of

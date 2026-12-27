@@ -7,15 +7,15 @@ type Error ← Refused()
 type Change ← ⟨state: State ∥ commands: Seq Int⟩
 type Decision ← Result (Option Change) Error
 
-initial() : () → State ← Ready()
+initial() → State ← Ready()
 
-terminal(state) : State → Bool ←
+terminal(state: State) → Bool ←
   match state
     Done → true
     Payload(n) → n = 0
     _ → false
 
-step(state, event) : State × Event → Decision
+step(state: State, event: Event) → Decision
   effects
   ←
     match (state, event)
@@ -29,47 +29,47 @@ step(state, event) : State × Event → Decision
       (Payload(_), Finish) → change(Done())
       _ → Err(Refused())
 
-stepUnknown(state, event) : State × Event → Decision ←
+stepUnknown(state: State, event: Event) → Decision ←
   match (state, event)
     (Payload(n), Probe) → unknownTarget(n)
     _ → step(state, event)
 
-stepEffect(state, event) : State × Event → Decision ←
+stepEffect(state: State, event: Event) → Decision ←
   print("unexpected effect")
   step(state, event)
 
-stepPropagate(state, event) : State × Event → Decision ←
+stepPropagate(state: State, event: Event) → Decision ←
   _ ← permission(event)?
   step(state, event)
 
-permission(event) : Event → Result Int Error ←
+permission(event: Event) → Result Int Error ←
   match event
     Finish → Err(Refused())
     _ → Ok(0)
 
-change(state) : State → Decision ← Ok(Some(⟨state: state ∥ commands: []⟩))
+change(state: State) → Decision ← Ok(Some(⟨state: state ∥ commands: []⟩))
 
-unknownTarget(n) : Int → Decision ←
+unknownTarget(n: Int) → Decision ←
   choices ← [Payload(n),Done()]
   change(choices[0])
 
-main() : () → State ← foldMachine(stepUnknown, initial(), [Submit(-1),Probe(),Finish()])
+main() → State ← foldMachine(stepUnknown, initial(), [Submit(-1),Probe(),Finish()])
 
-sampleEvents() : () → Seq Event ← [Submit(1),Submit(-1),Finish()]
+sampleEvents() → Seq Event ← [Submit(1),Submit(-1),Finish()]
 
-stepOverflow(state, event) : State × Event → Decision ←
+stepOverflow(state: State, event: Event) → Decision ←
   match (state, event)
     (Ready, Submit(n)) → change(Payload(toInt(toI64(n) + 1)))
     _ → Err(Refused())
 
-overflowEvents() : () → Seq Event ← [Submit(9223372036854775807)]
+overflowEvents() → Seq Event ← [Submit(9223372036854775807)]
 
-notDone(state) : State → Bool ← state ≠ Done()
+notDone(state: State) → Bool ← state ≠ Done()
 
 type TimedEvent ← ⟨event: Event ∥ now: Int⟩
 
-timedStep(state, input) : State × TimedEvent → Decision ←
+timedStep(state: State, input: TimedEvent) → Decision ←
   if input.now ≥ 3 then step(state, input.event) else Ok(None())
 
-timedEvents() : () → Seq TimedEvent ←
+timedEvents() → Seq TimedEvent ←
   [⟨event:Submit(-1)∥now:2⟩,⟨event:Submit(-1)∥now:3⟩,⟨event:Finish()∥now:4⟩]

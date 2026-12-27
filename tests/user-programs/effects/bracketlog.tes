@@ -1,8 +1,8 @@
-use std.cli as cli
+use std.cli
 use std.io (printOrFail as print)
-use std.task as task
+use std.task
 use std.task (Failed, Cancelled)
-use std.seq as seq
+use std.seq
 
 ## Always give the lock back, whatever happens.
 type Trouble ← Refused(String)

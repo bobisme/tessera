@@ -1,9 +1,9 @@
-use std.task as task
+use std.task
 use std.io (printOrFail as print)
 
-failing(x) : Int → Int ← toInt(9223372036854775807 + toI64(x))
+failing(x: Int) → Int ← toInt(9223372036854775807 + toI64(x))
 
-waiting(unit) : Unit → Int ←
+waiting(unit: Unit) → Int ←
   _ ← task.yield()
   _ ← task.yield()
   7
@@ -12,7 +12,7 @@ group(x, unit) ←
   both ← task.both(unit ↦ failing(x), waiting, [])
   both.0 + both.1
 
-turns(steps) : Seq Int → Unit ← fold((_, _) ↦ task.yield(), (), steps)
+turns(steps: Seq Int) → Unit ← fold((_, _) ↦ task.yield(), (), steps)
 
 # Cancelling a child whose group has failed makes this scope fail. No operation
 # reports it, so the owner must stop before the first step after the cancel.
@@ -25,14 +25,14 @@ owner(steps, x, unit) ←
   _ ← print(text)
   failing(x)
 
-main(steps, x) : Seq Int × Int → Int ← task.scope(owner(steps, x))
+main(steps: Seq Int, x: Int) → Int ← task.scope(owner(steps, x))
 
 # The same owner in the body of a spawned task.
 spawning(steps, x, unit) ←
   child ← task.spawn(unit ↦ task.scope(owner(steps, x)), ["io.stdout"])
   task.join(child)
 
-pub spawned(steps, x) : Seq Int × Int → Option Int ← task.scope(spawning(steps, x))
+pub spawned(steps: Seq Int, x: Int) → Option Int ← task.scope(spawning(steps, x))
 
 # A task that is cancelled from outside before its next turn.
 stepping(r, x, unit) ←
@@ -54,4 +54,4 @@ stopping(steps, x, unit) ←
   _ ← task.cancel(child)
   task.join(child)
 
-pub stopped(steps, x) : Seq Int × Int → Option Int ← task.scope(stopping(steps, x))
+pub stopped(steps: Seq Int, x: Int) → Option Int ← task.scope(stopping(steps, x))

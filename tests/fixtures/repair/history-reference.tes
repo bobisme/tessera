@@ -1,6 +1,6 @@
 type State ← Pending() | Authorized() | Shipped()
 
-advance(state, event) : State × Int → State
+advance(state: State, event: Int) → State
   effects
   ←
     match (state, event)
@@ -8,4 +8,4 @@ advance(state, event) : State × Int → State
       (Authorized, 2) → Shipped()
       _ → state
 
-main(events) : Seq Int → State ← fold(advance, Pending(), events)
+main(events: Seq Int) → State ← fold(advance, Pending(), events)

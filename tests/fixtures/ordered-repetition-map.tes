@@ -8,8 +8,8 @@ batchTotal(total, paths) ←
   _ ← print("batch")
   mapped → fold(addLength, total)
 
-main(batches)
-  : Seq (Seq String) → Int
+main(batches: Seq (Seq String))
+  → Int
   effects
     fs.read
     io.stdout

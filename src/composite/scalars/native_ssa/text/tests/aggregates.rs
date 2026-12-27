@@ -119,7 +119,7 @@ fn main() {{
 fn aggregate_partial_move_reuses_the_owner_and_drops_the_rest() {
     replay(
         "\
-f(row, n) : (String, String) × Int → ⟨kept: String ∥ score: Int⟩ ←
+f(row: (String, String), n: Int) → ⟨kept: String ∥ score: Int⟩ ←
   ⟨kept: row.0 ∥ score: quotient(length(row.1), n)⟩
 ",
         Some(&[]),
@@ -154,7 +154,7 @@ assert_eq!(runtime::accounting::counts(),(4,4));
 #[test]
 fn aggregate_destroys_only_the_input_alternative_with_owners() {
     let source = "\
-f(value, n) : Option (String, String) × Int → Int ← match value
+f(value: Option (String, String), n: Int) → Int ← match value
   None → 7
   Some((a,b)) → length(a) + quotient(length(b), n)
 ";
@@ -205,7 +205,7 @@ assert_eq!(runtime::accounting::release_calls(),0);
 #[test]
 fn aggregate_publishes_active_text_and_cleans_a_failed_second_copy() {
     replay(
-        "f(a,b,enabled) : String × String × Bool → Option (String, String) ← \
+        "f(a: String,b: String,enabled: Bool) → Option (String, String) ← \
          if enabled then Some((a,b)) else None\n",
         None,
         &[
@@ -248,7 +248,7 @@ assert_eq!(runtime::accounting::counts(),(3,3));
 fn aggregate_moves_one_field_from_the_selected_owned_arm() {
     replay(
         "\
-f(value, fallback) : Option (String, String) × String → String ← match value
+f(value: Option (String, String), fallback: String) → String ← match value
   None → fallback
   Some((first,_)) → first
 ",
@@ -278,7 +278,7 @@ assert_eq!(runtime::accounting::counts(),(3,3));
 fn aggregate_propagated_error_destroys_owned_fields_without_publishing_text() {
     replay(
         "\
-f(row, gate) : (String, String) × Result Int Int → Result String Int ←
+f(row: (String, String), gate: Result Int Int) → Result String Int ←
   n ← gate?
   if n > 0 then Ok(row.0) else Err(n)
 ",

@@ -1,7 +1,7 @@
 scaleBy(k) ← x ↦ x × k
-matProduct(w, x) : Matrix I64 1 1 × Matrix I64 1 1 → Matrix I64 1 1 ← x @ w
+matProduct(w: Matrix I64 1 1, x: Matrix I64 1 1) → Matrix I64 1 1 ← x @ w
 
-main(a, b, x) : Matrix I64 1 1 × Matrix I64 1 1 × Matrix I64 1 1 → ⟨first: Matrix I64 1 1 ∥ second: Matrix I64 1 1 ∥ same: Matrix I64 1 1 ∥ different: Matrix I64 1 1 ∥ reused: Matrix I64 1 1⟩ ←
+main(a: Matrix I64 1 1, b: Matrix I64 1 1, x: Matrix I64 1 1) → ⟨first: Matrix I64 1 1 ∥ second: Matrix I64 1 1 ∥ same: Matrix I64 1 1 ∥ different: Matrix I64 1 1 ∥ reused: Matrix I64 1 1⟩ ←
   first ← scaleBy(a)
   second ← scaleBy(b)
   ⟨first: first(x) ∥ second: second(x) ∥ same: matProduct(a, a) ∥ different: matProduct(a, b) ∥ reused: matProduct(a, a)⟩

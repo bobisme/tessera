@@ -9,10 +9,10 @@ mean(xs) ← sum(xs) ÷ length(xs)
 distance(v) ← ∑i,j (v[i] - v[j])²
 analyze(xs) ←
   ys ← xs → positive
-  μ ← mean ys
-  ⟨ count: length ys
+  μ ← mean(ys)
+  ⟨ count: length(ys)
     mean: μ
-    variance: mean ((map(toF64, ys) - μ)²)
+    variance: mean((map(toF64, ys) - μ)²)
     distance: distance(ys)
     largest: ys → sort → reverse → take 3 ⟩
 ```

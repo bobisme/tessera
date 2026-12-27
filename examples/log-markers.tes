@@ -1,4 +1,4 @@
-use std.text as text
+use std.text
 
-main(lines) : Seq String → Seq Bool ←
+main(lines: Seq String) → Seq Bool ←
   map(line ↦ text.find(line, "ERROR") ≠ None() ∨ text.find(line, "WARN") ≠ None() ∨ text.find(line, "FATAL") ≠ None(), lines)

@@ -39,17 +39,17 @@ const HELPERS: &str = r#"
 use std.test (assertNear, expectFailure)
 type Shape ← Dot | Box(⟨w: Int ∥ h: Int⟩)
 
-area(shape) : Shape → Int ←
+area(shape: Shape) → Int ←
   match shape
     Dot → 0
     Box(size) → size.w × size.h
 
-first(words) : Seq String → Option String ← if length(words) = 0 then None() else Some(words[0])
-sizes(words) : Seq String → Seq Int ← map(length, words)
-kept(words) : Seq String → Result (Seq Int) String ← Ok(sizes(words))
-counted(words) : Seq String → Map String Int ← mapFromEntries(map(word ↦ (word, length(word)), words))
-checked(n) : Int → Result Int String ← if n < 0 then Err(f"{n} is negative") else Ok(n)
-grow(n) : Int → Int
+first(words: Seq String) → Option String ← if length(words) = 0 then None() else Some(words[0])
+sizes(words: Seq String) → Seq Int ← map(length, words)
+kept(words: Seq String) → Result (Seq Int) String ← Ok(sizes(words))
+counted(words: Seq String) → Map String Int ← mapFromEntries(map(word ↦ (word, length(word)), words))
+checked(n: Int) → Result Int String ← if n < 0 then Err(f"{n} is negative") else Ok(n)
+grow(n: Int) → Int
   spec
     requires n > 0
     ensures result > n
@@ -167,8 +167,8 @@ fn mistakes_name_the_problem() {
 fn near_and_expected_failures_work_with_typed_code() {
     let found = cases(
         r#"
-at(words, index) : Seq String × Int → String ← words[index]
-share(words) : Seq String → Seq F64 ← map(word ↦ length(word) ÷ 3, words)
+at(words: Seq String, index: Int) → String ← words[index]
+share(words: Seq String) → Seq F64 ← map(word ↦ length(word) ÷ 3, words)
 
 test "near"
   assertNear(share(["a", "bb"]), [0.333, 0.667], 0.001, 0)
@@ -227,7 +227,7 @@ fn unit_tests_cannot_reach_a_provider() {
     let file = dir.path().join("effects.tes");
     fs::write(
         &file,
-        "use std.io (print)\nshout(x) : String → Bool ← isOk(print(x))\n\ntest \"prints\"\n  assert shout(\"hush\")\n",
+        "use std.io (print)\nshout(x: String) → Bool ← isOk(print(x))\n\ntest \"prints\"\n  assert shout(\"hush\")\n",
     )
     .unwrap();
     let (passed, text) = run(&file, &[]);
@@ -279,9 +279,9 @@ fn missing_tests_are_written_once_and_catch_their_changes() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("write.tes");
     let source = r#"type Order ← Before | Same | After
-order(a, b) : String × String → Order ← if a < b then Before() else if a = b then Same() else After()
-crlf(line) : Bytes → Bool ← length(line) > 0 and line[0] = 13
-size(n) : Int → Int ← if n < 0 then 0 - n else n
+order(a: String, b: String) → Order ← if a < b then Before() else if a = b then Same() else After()
+crlf(line: Bytes) → Bool ← length(line) > 0 and line[0] = 13
+size(n: Int) → Int ← if n < 0 then 0 - n else n
 
 test "order case 1"
   assert order("a", "b") = Before()
@@ -328,13 +328,13 @@ fn a_surviving_change_comes_with_an_input_that_shows_it() {
     fs::write(
         &file,
         r#"
-long(word) : String → Bool ← length(word) > 3
-label(word) : String → String ← if long(word) then "long" else "short"
-size(n) : Int → Int ← if n < 0 then 0 - n else n
-trimmed(line) : Seq Int → Seq Int ←
+long(word: String) → Bool ← length(word) > 3
+label(word: String) → String ← if long(word) then "long" else "short"
+size(n: Int) → Int ← if n < 0 then 0 - n else n
+trimmed(line: Seq Int) → Seq Int ←
   last ← length(line) - 1
   if last ≥ 0 and line[last] = 13 then slice(0, last, line) else line
-clean(line) : Seq Int → Result (Seq Int) String ←
+clean(line: Seq Int) → Result (Seq Int) String ←
   if line[0] = 13 and length(line) > 1 then Err("starts with a return") else Ok(trimmed(line))
 
 test "typical"
@@ -391,11 +391,11 @@ fn mutation_changes_typed_code_and_runs_properties() {
         &file,
         r#"
 add(x, y) ← x + y
-long(word) : String → Bool ← length(word) > 3
-flag(word) : String → Bool ← word = "-a" or word = "-b"
-count(words) : Seq String → Int ← fold((n, word) ↦ n + length(word), 0, words)
-last(n) : Int → Result Int Int ← loopFuel(i ↦ if i < n then Continue(i + 1) else Stop(i), 100000000, 0)
-short(word) : String → Bool ← length(word) < 2
+long(word: String) → Bool ← length(word) > 3
+flag(word: String) → Bool ← word = "-a" or word = "-b"
+count(words: Seq String) → Int ← fold((n, word) ↦ n + length(word), 0, words)
+last(n: Int) → Result Int Int ← loopFuel(i ↦ if i < n then Continue(i + 1) else Stop(i), 100000000, 0)
+short(word: String) → Bool ← length(word) < 2
 
 test "numbers"
   assert add(1, 2) = 3

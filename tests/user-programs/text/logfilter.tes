@@ -1,8 +1,8 @@
-use std.collections as collections
-use std.option as option
-use std.regex as regex
-use std.seq as seq
-use std.text as text
+use std.collections
+use std.option
+use std.regex
+use std.seq
+use std.text
 
 type Level ← Error | Warn | Info | Other(String)
 type Entry ← ⟨hour: String ∥ level: Level ∥ part: String ∥ message: String⟩

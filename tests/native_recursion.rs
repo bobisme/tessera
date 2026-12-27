@@ -149,7 +149,7 @@ main(s: String, b: Bool) → (Py, Bool) ←
         ),
         (
             "greater-than",
-            "use std.seq as seq
+            "use std.seq
 type Value ← Number(F64) | Collection(Seq Value)
 greaterThan(left: Value, right: Value) → Bool ← match (left, right)
   (Collection(lefts), Collection(rights)) → seq.any(b ↦ seq.any(a ↦ greaterThan(a, b), lefts), rights)
@@ -164,7 +164,7 @@ main(x: F64, y: F64) → Seq Bool ←
         ),
         (
             "insert-by-path",
-            r#"use std.collections as collections
+            r#"use std.collections
 type Entry ← Leaf(Int) | Group(Map String Entry)
 childrenOf(entries: Map String Entry, name: String) → Result (Map String Entry) String ←
   match collections.mapLookup(name, entries)
@@ -276,7 +276,7 @@ main(ts: Seq String, k: Int) → ((String, Int), Int) ← (words(ts, k), count(k
         (
             // Port luigi-6, and its table inside the tree.
             "freeze",
-            "use std.collections as collections
+            "use std.collections
 type Value ← Scalar(String) | List(Seq Value) | Tuple(Seq Value) | Dict(Map String Value) | FrozenDict(Map String Value)
 freeze(value: Value) → Value ← match value
   Dict(entries) → FrozenDict(freezeEntries(entries))
@@ -321,20 +321,20 @@ fn declared_lengths() {
     matches(&[
         (
             "vector",
-            "last(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → last(rest)\n  [] → [0, 0]\nhelp(xs) : Seq (Vec Int _) → Int ← length(last(xs))\nmain(xs) : Seq (Vec Int _) → Int ← 1 + help(xs)\n",
+            "last(xs: Seq (Vec Int _)) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → last(rest)\n  [] → [0, 0]\nhelp(xs: Seq (Vec Int _)) → Int ← length(last(xs))\nmain(xs: Seq (Vec Int _)) → Int ← 1 + help(xs)\n",
             &["[[[1,2]]]", "[[[9],[1,2]]]", "[[[1]]]", "[[[9,9],[9,9],[1]]]", "[[]]"],
             3,
         ),
         (
             "nested",
-            "f(xs) : Seq (Vec Int _) → Option ⟨n: Int ∥ all: Seq (Vec Int 2)⟩ ← match xs\n  [] → None()\n  [x, ..rest] → if length(rest) = 1 then Some(⟨n: 1 ∥ all: map(k ↦ x, [1, 2])⟩) else f(rest)\nmain(xs) : Seq (Vec Int _) → Option ⟨n: Int ∥ all: Seq (Vec Int 2)⟩ ← f(xs)\n",
+            "f(xs: Seq (Vec Int _)) → Option ⟨n: Int ∥ all: Seq (Vec Int 2)⟩ ← match xs\n  [] → None()\n  [x, ..rest] → if length(rest) = 1 then Some(⟨n: 1 ∥ all: map(k ↦ x, [1, 2])⟩) else f(rest)\nmain(xs: Seq (Vec Int _)) → Option ⟨n: Int ∥ all: Seq (Vec Int 2)⟩ ← f(xs)\n",
             &["[[[1,2],[3]]]", "[[[1],[1,2],[3]]]", "[[[1],[2]]]", "[[[1,2],[1],[2]]]", "[[]]"],
             3,
         ),
         (
             // `?` returns the error early, and the length is in the other case.
             "early-error",
-            "g(x) : Vec Int _ → Result (Vec Int _) Int ← if length(x) = 9 then Err(1) else Ok(x)\nlast(xs) : Seq (Vec Int _) → Result (Vec Int 2) Int ← match xs\n  [x] → Ok(g(x)?)\n  [_, ..rest] → Ok(last(rest)? + [1, 1])\n  [] → Err(0)\nmain(xs) : Seq (Vec Int _) → Result (Vec Int 2) Int ← last(xs)\n",
+            "g(x: Vec Int _) → Result (Vec Int _) Int ← if length(x) = 9 then Err(1) else Ok(x)\nlast(xs: Seq (Vec Int _)) → Result (Vec Int 2) Int ← match xs\n  [x] → Ok(g(x)?)\n  [_, ..rest] → Ok(last(rest)? + [1, 1])\n  [] → Err(0)\nmain(xs: Seq (Vec Int _)) → Result (Vec Int 2) Int ← last(xs)\n",
             &["[[[1,2]]]", "[[[3],[1,2]]]", "[[[3],[1]]]", "[[[1,1,1,1,1,1,1,1,1]]]", "[[]]"],
             2,
         ),
@@ -356,7 +356,7 @@ main(xs: Seq (Vec Int _), v: Vec Int _) → Int ← sum(a(xs, v))\n",
         (
             // The entry reports its own result, and a call inside the ascription.
             "entry",
-            "main(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → main(rest)\n  [] → [0, 0]\n",
+            "main(xs: Seq (Vec Int _)) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → main(rest)\n  [] → [0, 0]\n",
             &["[[[1,2]]]", "[[[1]]]", "[[[9,9],[1]]]"],
             1,
         ),
@@ -406,9 +406,9 @@ main(ts: Seq Int) → Result Int All ← b(ts)\n",
         ),
         (
             "utf8-times-and-keys",
-            r#"use std.bytes as bytes
-use std.random as random
-use std.time as time
+            r#"use std.bytes
+use std.random
+use std.time
 join(ts: Seq (Seq Int)) → Result String Utf8Error ← match ts
   [] → Ok("")
   [x, ..rest] →
@@ -676,7 +676,7 @@ up(ts: Seq String) → Seq String ← match ts
 main(n: Int) → Int ← length(up(map(i ↦ f"{i}", range(0, n))))
 "#;
     let tasks = format!(
-        "use std.seq (range)\nuse std.task as task\n{TOTAL}work(n, unit) ←
+        "use std.seq (range)\nuse std.task\n{TOTAL}work(n, unit) ←
   a ← task.spawn(unit ↦ total(range(0, n)), [])
   _ ← task.yield()
   b ← task.spawn(unit ↦ total(range(0, 7)), [])
@@ -739,7 +739,7 @@ main(n: Int) → Int ← depth(fold((t, _) ↦ Node([t]), Leaf(1), range(0, n)))
 fn effects_around_recursion() {
     let packaged = Packaged::new();
     let source = format!(
-        "use std.io (printOrFail)\nuse std.task as task\n{TOTAL}part(ts, name, unit) ←
+        "use std.io (printOrFail)\nuse std.task\n{TOTAL}part(ts, name, unit) ←
   printOrFail(f\"{{name}} {{total(ts)}}\")
   _ ← task.yield()
   printOrFail(f\"{{name}} {{total([1, ..ts])}}\")
@@ -764,7 +764,7 @@ main(ts: Seq Int) → Int ← task.scope(work(ts))\n"
     assert!(!runs[1].status.success(), "{runs:?}");
 
     let source = "use std.io (printOrFail)
-use std.task as task
+use std.task
 paths(ts: Seq Int) → Int ← match ts
   [] → 1
   [_, ..rest] → paths(rest) + paths(rest)
@@ -818,7 +818,7 @@ fn the_rest_is_refused_by_name() {
         (
             // The callers compare the length, and `ensures` would come first.
             "ensures",
-            "last(xs: Seq (Vec Int _)) → Result (Vec Int 2) Int\n  spec\n    ensures isOk(result)\n  ← match xs\n    [x] → Ok(x)\n    [_, ..rest] → last(rest)\n    [] → Err(0)\nmain(xs) : Seq (Vec Int _) → Bool ← isOk(last(xs))\n",
+            "last(xs: Seq (Vec Int _)) → Result (Vec Int 2) Int\n  spec\n    ensures isOk(result)\n  ← match xs\n    [x] → Ok(x)\n    [_, ..rest] → last(rest)\n    [] → Err(0)\nmain(xs: Seq (Vec Int _)) → Bool ← isOk(last(xs))\n",
             "do not support 'ensures' in 'last' yet, which calls itself and declares a length in its result (bn-592ew)",
         ),
         (

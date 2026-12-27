@@ -4,13 +4,13 @@ use std.seq (concat)
 
 type Output ← (Seq Int, Seq Int, Seq Int)
 
-nested(parts) : Seq (Seq String) → Result Output Error ←
+nested(parts: Seq (Seq String)) → Result Output Error ←
   mapped ← map(part ↦ map(length, part), parts)
   Ok((concat(mapped), concat(map(part ↦ scan(add, 0, part), mapped)), map(part ↦ fold(add, 0, part), mapped)))
 
-packed(parts) : Seq (Seq String) → Result Output Error ← Ok(evaluate(ragged.fromNested(parts)))
+packed(parts: Seq (Seq String)) → Result Output Error ← Ok(evaluate(ragged.fromNested(parts)))
 
-flat(offsets, items) : Seq Int × Seq String → Result Output Error ←
+flat(offsets: Seq Int, items: Seq String) → Result Output Error ←
   segments ← ragged.fromFlat(offsets, items)?
   Ok(evaluate(segments))
 

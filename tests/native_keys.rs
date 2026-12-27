@@ -40,7 +40,7 @@ fn tables_with_tuple_keys_follow_run() {
     matches(&[
         (
             "changes",
-            "main(xs) : Seq (String, Int) → (Set (String, Int), Seq (String, Int), Seq (String, Int), Map (String, Int) Int, Bool, Map (Int, String) String, Map (Int, String) String, String, Set (String, Int), Set (String, Int), Bool, Map (Int, String) (Seq String)) ←
+            "main(xs: Seq (String, Int)) → (Set (String, Int), Seq (String, Int), Seq (String, Int), Map (String, Int) Int, Bool, Map (Int, String) String, Map (Int, String) String, String, Set (String, Int), Set (String, Int), Bool, Map (Int, String) (Seq String)) ←
   s ← c.setFromItems(xs)
   m ← c.mapFromEntries(map(x ↦ ((x.1, x.0), x.0), xs))
   m2 ← c.mapInsert((7, \"q\"), \"new\", m)
@@ -56,7 +56,7 @@ fn tables_with_tuple_keys_follow_run() {
         ),
         (
             "arguments",
-            "main(m, n) : Map (String, Int) (Seq Int) × Int → (Map (String, Int) (Seq Int), Seq ((String, Int), Seq Int), Map Int (Map (String, Int) (Seq Int)), Bool, Int) ←
+            "main(m: Map (String, Int) (Seq Int), n: Int) → (Map (String, Int) (Seq Int), Seq ((String, Int), Seq Int), Map Int (Map (String, Int) (Seq Int)), Bool, Int) ←
   k ← (\"k\", n)
   m1 ← c.mapInsert(k, [n], m)
   m2 ← fold((t, i) ↦ c.mapInsert(k, append(c.mapGet(k, t), [i]), t), m1, [1, 2, 3])
@@ -72,14 +72,14 @@ fn tables_with_tuple_keys_follow_run() {
         // first, the last and the other values of a key are different.
         (
             "ends",
-            "main(xs) : Seq (Int, Int, Int) → (Set (Int, Int, Int), Map Int (Int, Int), Map (Int, Int) Int, Seq (Int, Int, Int)) ←
+            "main(xs: Seq (Int, Int, Int)) → (Set (Int, Int, Int), Map Int (Int, Int), Map (Int, Int) Int, Seq (Int, Int, Int)) ←
   (c.setFromItems(xs), c.mapFromEntries(map(x ↦ (x.0, (x.1, x.2)), xs)), c.mapFromEntries(map(x ↦ ((x.0, x.1), x.2), xs)), c.setItems(c.setFromItems(xs)))
 ",
             &["[[[1,2,3],[1,2,4],[1,3,3],[1,2,3],[1,2,5],[2,2,3]]]", "[[]]"],
         ),
         (
             "joins",
-            "main(a, b) : Seq ((String, Bool), Int) × Seq ((String, Bool), String) → (Seq ((String, Bool), Int, String), Seq ((String, Bool), Int, Option String), Seq (Bool, Int, Int)) ←
+            "main(a: Seq ((String, Bool), Int), b: Seq ((String, Bool), String)) → (Seq ((String, Bool), Int, String), Seq ((String, Bool), Int, Option String), Seq (Bool, Int, Int)) ←
   flags ← map(p ↦ (p.0.1, p.1), a)
   (inner(a, b), outer(a, b), inner(flags, flags))
 ",
@@ -100,14 +100,14 @@ fn keys_of_every_type_follow_run() {
         (
             "types",
             "type Color ← Red | Green | Mix(Int, String)
-pick(n) : Int → Color ← if n = 0 then Red() else if n = 1 then Green() else Mix(n, f\"m{n}\")
-again(n) : Int → Color ← match pick(n + 1)
+pick(n: Int) → Color ← if n = 0 then Red() else if n = 1 then Green() else Mix(n, f\"m{n}\")
+again(n: Int) → Color ← match pick(n + 1)
   Mix(k, s) → if k = 2 then Green() else Mix(k - 1, f\"m{n}\")
   Green → Red()
   Red → Red()
-ints(x) : Int → Seq Int ← map(y ↦ x + y, range(0, remainder(x, 3) + 1))
-strs(x) : Int → Seq String ← map(y ↦ f\"{x}é\", range(0, remainder(x, 3)))
-main(xs) : Seq Int → (Map Bool Int, Seq Bool, Map Color Int, Seq Bool, Map (Seq Int) (Seq Int), Map Bytes Int, Map (Seq String) Int, Set Bool, Map ⟨a: Bytes ∥ b: Seq Int⟩ Int, Set (Int, Color)) ←
+ints(x: Int) → Seq Int ← map(y ↦ x + y, range(0, remainder(x, 3) + 1))
+strs(x: Int) → Seq String ← map(y ↦ f\"{x}é\", range(0, remainder(x, 3)))
+main(xs: Seq Int) → (Map Bool Int, Seq Bool, Map Color Int, Seq Bool, Map (Seq Int) (Seq Int), Map Bytes Int, Map (Seq String) Int, Set Bool, Map ⟨a: Bytes ∥ b: Seq Int⟩ Int, Set (Int, Color)) ←
   flags ← map(x ↦ x > 1, xs)
   colors ← fold((m, x) ↦ c.mapInsert(pick(x), x, m), c.mapFromEntries([(Red(), 9)]), xs)
   bytes ← fold((m, x) ↦ c.mapInsert(encodeUtf8(f\"b{x}\"), x, m), c.mapFromEntries([(encodeUtf8(\"\"), 9)]), xs)
@@ -125,7 +125,7 @@ main(xs) : Seq Int → (Map Bool Int, Seq Bool, Map Color Int, Seq Bool, Map (Se
 fn many_keys_and_split_texts_stay_apart() {
     matches(&[(
         "many",
-        "main(n) : Int → (Int, Int, Int, Bool, Seq Bool) ←
+        "main(n: Int) → (Int, Int, Int, Bool, Seq Bool) ←
   keys ← map(i ↦ (remainder(i, 97), f\"{remainder(i, 89)}\"), range(0, n))
   t ← fold((m, k) ↦ c.mapInsert(k, k.0, m), c.mapFromEntries([((0, \"x\"), 1)]), keys)
   u ← fold((m, k) ↦ c.mapRemove(k, m), t, keys)

@@ -8,7 +8,7 @@ mod closures;
 
 const EXPANDED_HELPERS: &str = "over(x) ← x + 1\nzero(x) ← quotient(1, x - x)\n\
      combine(a, b) ← a + b\n\
-     main(x) : I64 → I64 ← if x = 0 then 42 else combine(over(x), zero(x))\n";
+     main(x: I64) → I64 ← if x = 0 then 42 else combine(over(x), zero(x))\n";
 
 #[test]
 fn expanded_helpers_preserve_order_and_failure_origins() {
@@ -112,8 +112,8 @@ fn recursive_helpers_are_rejected_before_lowering() {
     let path = dir.path().join("entry.tes");
     fs::write(
         &path,
-        "looping(x) : Int → Int ← if x = 0 then 0 else looping(x - 1)\n\
-         main(x) : Int → Int ← looping(x)\n",
+        "looping(x: Int) → Int ← if x = 0 then 0 else looping(x - 1)\n\
+         main(x: Int) → Int ← looping(x)\n",
     )
     .unwrap();
     let error = match Project::load(&path) {
@@ -147,11 +147,11 @@ fn a_type_that_claims_a_length_is_refused() {
         ),
         (
             "literal",
-            "main(xs, p) : Seq (Vec Int _) × Option (Seq Int, Vec Int 2) → (Seq Int, Vec Int 2) ← getOr(p, ([1], xs[0]))\n".into(),
+            "main(xs: Seq (Vec Int _), p: Option (Seq Int, Vec Int 2)) → (Seq Int, Vec Int 2) ← getOr(p, ([1], xs[0]))\n".into(),
         ),
         (
             "getOr",
-            "main(xs, p) : Seq (Vec Int _) × Option (Seq Int, Vec Int 2) → (Seq Int, Vec Int 2) ← getOr(p, ([1], xs[0]))\n".into(),
+            "main(xs: Seq (Vec Int _), p: Option (Seq Int, Vec Int 2)) → (Seq Int, Vec Int 2) ← getOr(p, ([1], xs[0]))\n".into(),
         ),
     ] {
         fs::write(&path, source).unwrap();

@@ -1,7 +1,7 @@
-use std.json as json
+use std.json
 use std.json (Json, Null, Boolean, Number, Text, List, Object)
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 ## Print JSON with an indentation, and say how deep it is.
 pad(n: Int) → String ← text.repeat("  ", n)

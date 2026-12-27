@@ -224,7 +224,7 @@ fn tasks_and_recursion_compile_any_pattern() {
     let (pattern, matching) = deepest();
     let tasks = "use std.io (printOrFail)
 use std.regex (matches, replace)
-use std.task as task
+use std.task
 part(p, ts, name, unit) ←
   printOrFail(f\"{name} {map(t ↦ matches(t, p), ts)}\")
   _ ← task.yield()
@@ -247,7 +247,7 @@ main(p: String, ts: Seq String) → String ← task.scope(work(p, ts))\n";
     // little for so many calls. `p` is new at the last one.
     let deep = "use std.regex (matches)
 use std.seq (range)
-use std.task as task
+use std.task
 walk(ns: Seq Int, t: String, p: String) → Bool ← match ns
   [] → matches(t, p)
   [n, ..rest] → if matches(\"b\", \"^a\") then false else walk(rest, t, p)

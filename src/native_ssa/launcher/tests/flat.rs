@@ -3,7 +3,7 @@ use crate::native_ssa::launcher::flat::metadata::{
     Container, Kind, Metadata, Output, RowField, Value,
 };
 
-const SOURCE: &str = "use std.seq as seq\nmain(xs, k) : Seq Int × Int → ⟨a: Option (Seq Int) ∥ n: Int ∥ p: (Seq Int, Bool)⟩ ← ⟨a: seq.set(k, 9, xs) ∥ n: xs[k] ∥ p: (slice(0, k, xs), k > 1)⟩\n";
+const SOURCE: &str = "use std.seq\nmain(xs: Seq Int, k: Int) → ⟨a: Option (Seq Int) ∥ n: Int ∥ p: (Seq Int, Bool)⟩ ← ⟨a: seq.set(k, 9, xs) ∥ n: xs[k] ∥ p: (slice(0, k, xs), k > 1)⟩\n";
 
 fn metadata(root: &Path, source: &str) -> Vec<u8> {
     let entry = root.join("main.tes");
@@ -139,7 +139,7 @@ fn structured_layouts_are_strict_metadata() {
 fn array_arguments_are_strict_metadata() {
     let dir = tempfile::tempdir().unwrap();
     let source =
-        "main(b, f, t, s) : Vec Bool n × Vec F64 2 × Vec String _ × String → Int ← length(b)\n";
+        "main(b: Vec Bool n, f: Vec F64 2, t: Vec String _, s: String) → Int ← length(b)\n";
     let bytes = metadata(dir.path(), source);
     let decoded = Metadata::decode(&bytes).unwrap();
     assert!(decoded.needs_arrays() && decoded.needs_extents());
@@ -211,7 +211,7 @@ fn array_arguments_are_strict_metadata() {
 #[test]
 fn bounded_arrays_are_strict_metadata() {
     let dir = tempfile::tempdir().unwrap();
-    let source = "main(v, m, s) : Vec U8 n × Matrix Int[-3..9] _ 2 × String → (Matrix Int[-3..9] _ 2, String) ← (m, s)\n";
+    let source = "main(v: Vec U8 n, m: Matrix Int[-3..9] _ 2, s: String) → (Matrix Int[-3..9] _ 2, String) ← (m, s)\n";
     let bytes = metadata(dir.path(), source);
     let decoded = Metadata::decode(&bytes).unwrap();
     assert!(decoded.needs_bounds());
@@ -278,7 +278,7 @@ fn bounded_arrays_are_strict_metadata() {
 #[test]
 fn matrices_are_strict_metadata() {
     let dir = tempfile::tempdir().unwrap();
-    let source = "main(m, w, s) : Matrix Int n 2 × Matrix Bool _ _ × String → (Matrix Int _ 2, String) ← (m, s)\n";
+    let source = "main(m: Matrix Int n 2, w: Matrix Bool _ _, s: String) → (Matrix Int _ 2, String) ← (m, s)\n";
     let bytes = metadata(dir.path(), source);
     let decoded = Metadata::decode(&bytes).unwrap();
     assert!(decoded.needs_shapes() && decoded.needs_extents());
@@ -355,7 +355,7 @@ fn equal_sites_are_stored_once() {
         let calls: Vec<_> = (1..=calls).map(|k| format!("g(a, {k})")).collect();
         let calls = calls.join(" + ");
         format!(
-            "main(a) : Seq Int → Int ← {calls}\ng(a, k) ← f(a, k) + 1\nf(a, k) ← quotient(a[k], a[0]) × length([..a, k])\n"
+            "main(a: Seq Int) → Int ← {calls}\ng(a, k) ← f(a, k) + 1\nf(a, k) ← quotient(a[k], a[0]) × length([..a, k])\n"
         )
     };
     let entry = dir.path().join("main.tes");
@@ -422,7 +422,7 @@ fn metadata_repeated() -> u8 {
 #[test]
 fn holes_are_strict_metadata() {
     let dir = tempfile::tempdir().unwrap();
-    let ragged = "main(a, b, s) : Vec Bool _ × Vec Bool _ × String → Int ← length([a, b])\n";
+    let ragged = "main(a: Vec Bool _, b: Vec Bool _, s: String) → Int ← length([a, b])\n";
     let bytes = metadata(dir.path(), ragged);
     let decoded = Metadata::decode(&bytes).unwrap();
     let whole = "element \u{1} has shape [\u{1}]; expected [\u{1}]";
@@ -455,7 +455,7 @@ fn holes_are_strict_metadata() {
     assert_eq!(with(0, "no hole"), Some(false));
     assert_eq!(with(0, whole), None);
 
-    let plain = "main(a, b, s) : Vec Bool 2 × Vec Bool 2 × String → Int ← length([a, b])\n";
+    let plain = "main(a: Vec Bool 2, b: Vec Bool 2, s: String) → Int ← length([a, b])\n";
     let bytes = metadata(dir.path(), plain);
     assert!(!Metadata::decode(&bytes).unwrap().needs_shapes());
 }
@@ -466,7 +466,7 @@ fn holes_are_strict_metadata() {
 fn malformed_kernel_results_publish_nothing_and_release_once() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let source = "main(k) : Int → ⟨a: Option (Seq Int) ∥ m: Seq (Int, Int) ∥ b: Seq Int⟩ ←\n  xs ← [k, k + 1]\n  ⟨a: if k > 0 then Some(xs) else None() ∥ m: map(x ↦ (x, x + 1), [k]) ∥ b: xs⟩\n";
+    let source = "main(k: Int) → ⟨a: Option (Seq Int) ∥ m: Seq (Int, Int) ∥ b: Seq Int⟩ ←\n  xs ← [k, k + 1]\n  ⟨a: if k > 0 then Some(xs) else None() ∥ m: map(x ↦ (x, x + 1), [k]) ∥ b: xs⟩\n";
     let entry = root.join("main.tes");
     fs::write(&entry, source).unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
@@ -596,7 +596,7 @@ fn a_failure_can_bring_its_text() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let entry = root.join("main.tes");
-    fs::write(&entry, "main(xs, k) : Seq Int × Int → Int ← xs[k]\n").unwrap();
+    fs::write(&entry, "main(xs: Seq Int, k: Int) → Int ← xs[k]\n").unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
     let (object, id) = linked
         .with_native_ssa_launcher(|module, entry, mut launcher| {
@@ -669,7 +669,7 @@ fn malformed_matrices_and_records_publish_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let source =
-        "main(k, a, b) : Int × Seq Bool × Vec Int _ → Matrix Int _ _ ← [b, [k, length(a)]]\n";
+        "main(k: Int, a: Seq Bool, b: Vec Int _) → Matrix Int _ _ ← [b, [k, length(a)]]\n";
     let entry = root.join("main.tes");
     fs::write(&entry, source).unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
@@ -762,7 +762,7 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
 fn malformed_rows_publish_nothing_and_release_what_they_describe() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let source = "main(s) : String → ⟨a: Option (Seq String) ∥ m: Map String Int ∥ t: String⟩ ←\n  xs ← [s, \"é\"]\n  ⟨a: if s = \"\" then None() else Some(xs) ∥ m: frequencies(xs) ∥ t: s⟩\n";
+    let source = "main(s: String) → ⟨a: Option (Seq String) ∥ m: Map String Int ∥ t: String⟩ ←\n  xs ← [s, \"é\"]\n  ⟨a: if s = \"\" then None() else Some(xs) ∥ m: frequencies(xs) ∥ t: s⟩\n";
     let entry = root.join("main.tes");
     fs::write(&entry, source).unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
@@ -900,7 +900,7 @@ fn bytes_in_a_collection_argument_have_their_own_lane_kind() {
     use crate::native_ssa::launcher::flat::metadata::descriptor;
     let dir = tempfile::tempdir().unwrap();
     let source =
-        "main(xs) : Seq (Int, Bytes, Option (Seq (Map String Bytes))) → Int ← length(xs)\n";
+        "main(xs: Seq (Int, Bytes, Option (Seq (Map String Bytes)))) → Int ← length(xs)\n";
     let bytes = metadata(dir.path(), source);
     let params = Metadata::decode(&bytes).unwrap().params;
     let mut layout = &params[0];
@@ -1005,7 +1005,7 @@ fn boxes_are_strict_metadata() {
     let root = dir.path();
     let head = "pub type T ← Leaf | Node(T, Int)\npub type J ← Null | Arr(Seq J)\n";
     let source = |rest| format!("{head}{rest}\n");
-    let bytes = metadata(root, &source("main(n) : Int → Option T ← Some(Leaf())"));
+    let bytes = metadata(root, &source("main(n: Int) → Option T ← Some(Leaf())"));
     let decoded = Metadata::decode(&bytes).unwrap();
     assert!(decoded.needs_boxes());
     let mut lanes = 0;
@@ -1023,12 +1023,12 @@ fn boxes_are_strict_metadata() {
         assert!(Metadata::decode(&wrong).is_none(), "{replaced:?}");
     }
     // A collection already lies between these values.
-    let bytes = metadata(root, &source("main(n) : Int → J ← Arr([Null()])"));
+    let bytes = metadata(root, &source("main(n: Int) → J ← Arr([Null()])"));
     assert!(!Metadata::decode(&bytes).unwrap().needs_boxes());
 
     let bytes = metadata(
         root,
-        &source("main(xs) : Seq (Int, Seq T) → Int ← length(xs)"),
+        &source("main(xs: Seq (Int, Seq T)) → Int ← length(xs)"),
     );
     let params = Metadata::decode(&bytes).unwrap().params;
     let mut layout = &params[0];

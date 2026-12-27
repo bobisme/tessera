@@ -1,8 +1,8 @@
-block(x, wq, wk, wv, wo, gain, bias, target) : Array F64 [b,t,m] × Array F64 [m,h,d] × Array F64 [m,h,d] × Array F64 [m,h,d] × Array F64 [h,d,m] × Vec F64 m × Vec F64 m × Array F64 [b,t,m] → ⟨loss: F64 ∥ prediction: Array F64 [b,t,m]⟩ ←
+block(x: Array F64 [b,t,m], wq: Array F64 [m,h,d], wk: Array F64 [m,h,d], wv: Array F64 [m,h,d], wo: Array F64 [h,d,m], gain: Vec F64 m, bias: Vec F64 m, target: Array F64 [b,t,m]) → ⟨loss: F64 ∥ prediction: Array F64 [b,t,m]⟩ ←
   q ← einsum[btm,mhd→bhtd](x, wq)
   k ← einsum[btm,mhd→bhtd](x, wk)
   v ← einsum[btm,mhd→bhtd](x, wv)
   heads ← attention(q, k, v)
   projected ← einsum[bhtd,hdm→btm](heads, wo)
   prediction ← ((x + projected) → layerNorm 2) × gain + bias
-  ⟨loss: sum ((prediction - target)²) ∥ prediction: prediction⟩
+  ⟨loss: sum((prediction - target)²) ∥ prediction: prediction⟩

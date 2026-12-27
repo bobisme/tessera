@@ -87,7 +87,7 @@ fn fixed_decimals_round_the_exact_value() {
     ] {
         assert_result(
             &format!(
-                "use std.text as text\nmain(xs: Seq F64) → Seq String ← map(x ↦ text.formatFixed(x, {places}), xs)\n"
+                "use std.text\nmain(xs: Seq F64) → Seq String ← map(x ↦ text.formatFixed(x, {places}), xs)\n"
             ),
             "[[0.125, 1.5, 2.5, 2.675, 1.005, -0.001, 99.995]]",
             expected,
@@ -119,7 +119,7 @@ fn text_is_padded_by_scalars() {
 #[test]
 fn an_index_can_call_a_helper() {
     assert_result(
-        "low(a: Int) → Int ← a - 1\nat(s: Seq Int, a: Int) → Int ← s[low(a)] + s[low a]\nmain(u: Int) → Int ← at([5, 6, 7], u)\n",
+        "low(a: Int) → Int ← a - 1\nat(s: Seq Int, a: Int) → Int ← s[low(a)] + s[low(a)]\nmain(u: Int) → Int ← at([5, 6, 7], u)\n",
         "3",
         "14",
     );

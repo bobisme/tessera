@@ -1,6 +1,6 @@
 use std.fs (tryWriteText)
 
-main(path, text) : String × String → Result Unit IOError ← tryWriteText(path, text)
+main(path: String, text: String) → Result Unit IOError ← tryWriteText(path, text)
 
 sim "retry after restart"
   seed 17

@@ -1,8 +1,8 @@
-use std.task as task
+use std.task
 
 pub type Part ← Word(String) | Table(Seq (Seq String)) | Gap
 
-overflowAt(k, at) : Int × Int → Int ← if k = at then toInt(toI64(9223372036854775807) + 1) else 0
+overflowAt(k: Int, at: Int) → Int ← if k = at then toInt(toI64(9223372036854775807) + 1) else 0
 
 ## Two producers share a queue of one, and the owner relays to a consumer.
 produce(s, name, unit) ←
@@ -40,7 +40,7 @@ relay(k, unit) ←
   seen ← task.join(z)
   (sent, other, seen, [s, t, u])
 
-pub ordered(k) : Int → (Option (Seq (Result Unit String)), Option (Seq (Result Unit String)), Option (Seq (Option String)), Seq (Result Unit String)) ←
+pub ordered(k: Int) → (Option (Seq (Result Unit String)), Option (Seq (Result Unit String)), Option (Seq (Option String)), Seq (Result Unit String)) ←
   task.scope(relay(k))
 
 ## Owners stay live in three nested calls while a task waits, whether it then
@@ -80,7 +80,7 @@ hold(k, unit) ←
   last ← task.join(p)
   (first, next, done, last)
 
-pub nested(k) : Int → (Option Part, Option Part, Option (((Result Unit Part, Seq String), Seq String), String), Option Int) ←
+pub nested(k: Int) → (Option Part, Option Part, Option (((Result Unit Part, Seq String), Seq String), String), Option Int) ←
   task.scope(hold(k))
 
 ## Every child would fail; the order of turns decides which one is reported.
@@ -103,7 +103,7 @@ contest(k, unit) ←
   _ ← overflowAt(k, 6)
   e
 
-pub competing(k) : Int → Option (Option String, Seq String) ← task.scope(contest(k))
+pub competing(k: Int) → Option (Option String, Seq String) ← task.scope(contest(k))
 
 ## A child that owns a scope of waiting children finishes, fails or never runs.
 waits(r, tag, unit) ←
@@ -130,7 +130,7 @@ family(k, unit) ←
   _ ← task.yield()
   task.join(h)
 
-pub scopes(k) : Int → Option (Option (Option Int, Seq String), Option (Option Int, Seq String)) ←
+pub scopes(k: Int) → Option (Option (Option Int, Seq String), Option (Option Int, Seq String)) ←
   task.scope(family(k))
 
 ## The runtime's own checks, by number.
@@ -150,7 +150,7 @@ misuse(k, unit) ←
   b ← (if k = 4 then task.join(h) else None)
   (x, a, b)
 
-pub checks(k) : Int → (Option Int, Option (Option Int), Option (Option Int)) ← task.scope(misuse(k))
+pub checks(k: Int) → (Option Int, Option (Option Int), Option (Option Int)) ← task.scope(misuse(k))
 
 ## An inner scope uses a ticket and a channel of the outer one.
 borrow(k, h, s, r, unit) ←
@@ -168,7 +168,7 @@ lend(k, unit) ←
   h ← task.spawn(unit ↦ k, [])
   task.scope(borrow(k, h, c.sender, c.receiver))
 
-pub foreign(k) : Int → Int ← task.scope(lend(k))
+pub foreign(k: Int) → Int ← task.scope(lend(k))
 
 ## A thousand tasks wait at once, in nested scopes.
 blocked(s, i, unit) ←
@@ -208,4 +208,4 @@ level1(xs, unit) ←
   _ ← task.closeReceive(c.receiver)
   a + r
 
-pub many(xs) : Seq Int → Int ← task.scope(level1(xs))
+pub many(xs: Seq Int) → Int ← task.scope(level1(xs))

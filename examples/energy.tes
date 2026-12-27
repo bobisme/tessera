@@ -1,1 +1,1 @@
-energy(x) : Vec F32 n → F32 ← sum (x²)
+energy(x: Vec F32 n) → F32 ← sum(x²)

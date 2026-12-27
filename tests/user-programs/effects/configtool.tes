@@ -1,11 +1,11 @@
-use std.cli as cli
-use std.collections as collections
-use std.env as env
-use std.fs as fs
+use std.cli
+use std.collections
+use std.env
+use std.fs
 use std.option (okOr)
-use std.regex as regex
-use std.seq as seq
-use std.text as text
+use std.regex
+use std.seq
+use std.text
 
 ## Look up a setting in an INI file; the environment can override LEVEL.
 type State ← ⟨section: String ∥ values: Map String String⟩

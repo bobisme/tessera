@@ -156,7 +156,7 @@ fn forms_that_authors_write() {
             "⟨result: [3, 1]⟩",
         ),
         (
-            "use std.seq as seq\n\nmain(xs: Seq Int) → Seq Int ←\n  if length(xs) = 0 then\n    none : Seq Int ← []\n    none\n  else\n    keep(p: (Int, Int)) → Bool ← p.0 < 2\n    map(((_, x): (Int, Int)) ↦ x, filter(keep, seq.enumerate(xs)))\n",
+            "use std.seq\n\nmain(xs: Seq Int) → Seq Int ←\n  if length(xs) = 0 then\n    none : Seq Int ← []\n    none\n  else\n    keep(p: (Int, Int)) → Bool ← p.0 < 2\n    map(((_, x): (Int, Int)) ↦ x, filter(keep, seq.enumerate(xs)))\n",
             "⟨result: [3, 1]⟩",
         ),
         (

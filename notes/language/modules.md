@@ -28,23 +28,23 @@ stats = { path = "../stats" }
 
 ```tessera
 # stats/src/basic.tes
-pub mean(xs) : Vec F64 n → F64
+pub mean(xs: Vec F64 n) → F64
   spec
     requires n > 0
-  ← sum xs ÷ length xs
+  ← sum(xs) ÷ length(xs)
 ```
 
 ```tessera
 # stats/src/spread/mod.tes
 use super.basic (mean)
 
-pub variance(xs) : Vec F64 n → F64
+pub variance(xs: Vec F64 n) → F64
   spec
     requires n > 0
     ensures result ≥ 0
   ←
-    μ ← mean xs
-    mean ((xs - μ)²)
+    μ ← mean(xs)
+    mean((xs - μ)²)
 ```
 
 ```tessera
@@ -58,7 +58,7 @@ pub use self.spread (variance)
 use stats (mean, variance)
 use weighted (mean as weightedMean)
 
-main(xs) ← ⟨center: mean xs ∥ spread: variance xs⟩
+main(xs) ← ⟨center: mean(xs) ∥ spread: variance(xs)⟩
 ```
 
 `weighted.tes` could export `pub mean(xs, weights) ← sum (xs × weights) ÷ sum weights`.

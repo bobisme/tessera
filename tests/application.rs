@@ -201,8 +201,8 @@ fn pure_mixed_native_preserves_dynamic_shape_failure() {
     let root = dir.path();
     fs::write(
         root.join("main.tes"),
-        "pairSum(xs) : Vec Int 2 → Int ← sum(xs)\n\
-         main(text) : String → Int ←\n  \
+        "pairSum(xs: Vec Int 2) → Int ← sum(xs)\n\
+         main(text: String) → Int ←\n  \
            n ← length(text)\n  \
            values ← if n = 0 then [n] else [n, n]\n  \
            values → pairSum\n",
@@ -237,10 +237,10 @@ fn a_stock_build_calls_a_float_helper_beside_text() {
     for element in ["F64", "F32"] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let source = "scale(rows, by) : Matrix E n k × Vec E k → (Matrix E n k, Vec E n, E) ←
+        let source = "scale(rows: Matrix E n k, by: Vec E k) → (Matrix E n k, Vec E n, E) ←
   scaled ← rows * by
   (scaled, scaled → sumAxis 1, scaled → sum)
-main(rows, by, name) : Matrix E _ _ × Vec E _ × String → (Matrix E _ _, Vec E _, E, String) ←
+main(rows: Matrix E _ _, by: Vec E _, name: String) → (Matrix E _ _, Vec E _, E, String) ←
   (scaled, each, all) ← scale(rows, by)
   (scaled, each, all, name)
 ";
@@ -282,8 +282,8 @@ fn product_extents_are_rejected_before_host_effects_at_the_crossing() {
     fs::write(
         dir.path().join("main.tes"),
         "use std.io (printOrFail as print)\n\
-         compute(left,right) : Matrix Int b c × Vec Int b*c → Vec Int b*c ← right\n\
-         main() : () → Vec Int _ ←\n  \
+         compute(left: Matrix Int b c,right: Vec Int b*c) → Vec Int b*c ← right\n\
+         main() → Vec Int _ ←\n  \
            _ ← print(\"before\")\n  \
            compute([[1, 2], [3, 4]], [5, 6, 7])\n",
     )
@@ -305,9 +305,9 @@ fn dynamic_array_guard_stops_later_effects() {
     fs::write(
         &path,
         r#"use std.io (printOrFail as print)
-dot(a,b) : Vec Int n × Vec Int n → Int ← sum(a × b)
-main(a,b) : Seq Int × Seq Int → Int ←
-  ab ← stack(b) → dot(stack(a))
+dot(a: Vec Int n,b: Vec Int n) → Int ← sum(a × b)
+main(a: Seq Int,b: Seq Int) → Int ←
+  ab ← stack(b) → dot(stack(a), _)
   _ ← print("computed")
   ab
 "#,
@@ -339,9 +339,9 @@ fn parallel_ranked_calls_preserve_first_failure_and_committed_output() {
     fs::write(
         &path,
         r#"use std.io (printOrFail)
-dot(a,b) : Vec I64 n × Vec I64 n → I64 ← sum(a × b)
+dot(a: Vec I64 n,b: Vec I64 n) → I64 ← sum(a × b)
 score(row) ← dot(stack(row), [2, 3])
-main(rows) : Seq (Seq I64) → Seq I64 ←
+main(rows: Seq (Seq I64)) → Seq I64 ←
   _ ← printOrFail("start")
   scores ← rows → parMap(score)
   _ ← printOrFail("end")
@@ -384,8 +384,8 @@ fn fixed_dense_scalar_helpers_keep_their_existing_collection_operations() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("main.tes"),
-        "order(xs) : Vec Int 2 → Vec Int 2 ← sort(xs)\n\
-         main(xs) : Seq Int → Vec Int 2 ← stack(xs) → order\n",
+        "order(xs: Vec Int 2) → Vec Int 2 ← sort(xs)\n\
+         main(xs: Seq Int) → Vec Int 2 ← stack(xs) → order\n",
     )
     .unwrap();
     let output = cli(dir.path(), &["run", "main.tes"], "[[2, 1]]");
@@ -522,7 +522,7 @@ pub make(message, divisor) ←
     fs::write(
         &entry,
         "use capture (make)
-main(divisor) : Int → Int ←
+main(divisor: Int) → Int ←
   multiplier ← make(\"once\", divisor)
   multiplier(2) + multiplier(3)
 ",
@@ -561,7 +561,7 @@ fn scoped_borrow_cannot_be_used_to_return_a_closure() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(path) : String → Int ←
+        "main(path: String) → Int ←
   escaped ← withFile(path, file ↦ x ↦ readUpTo(x, file))
   escaped(80)
 ",
@@ -728,9 +728,9 @@ fn nominal_helpers_ascribe_partial_actuals_and_nullary_results() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tes");
     let source = "type Choice ← Empty | Both(Int, Int)
-make(a, b) : Int × Int → Choice ← b → Both(a)
-empty() : () → Choice ← Empty
-main(x) : Int → ⟨picked: Choice ∥ default: Choice⟩ ←
+make(a: Int, b: Int) → Choice ← b → Both(a)
+empty() → Choice ← Empty
+main(x: Int) → ⟨picked: Choice ∥ default: Choice⟩ ←
   withFirst ← make(7)
   ⟨picked: x → withFirst ∥ default: empty()⟩";
     fs::write(&path, source).unwrap();
@@ -816,7 +816,7 @@ fn rejects_extra_missing_and_ambiguous_actuals() {
 fn linked_extra_argument_points_to_the_original_byte() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
-    let body = "main(x) : Int → Int ← add(x, x, x)";
+    let body = "main(x: Int) → Int ← add(x, x, x)";
     fs::write(&entry, format!("add(a,b) ← a + b\n{body}\n")).unwrap();
     // The program fails before reading stdin; feeding a pipe races that failure.
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))

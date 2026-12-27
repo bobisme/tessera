@@ -288,8 +288,7 @@ fn pure_bound_rejects_invoking_a_partial_or_returned_callback() {
     for argument in ["loadIf(false)", "loader(false)", "partial(false)"] {
         let source = format!(
             "use callbacks (loadIf, loader, partial)
-main(paths)
-  : Seq String → Seq (Result String IOError)
+main(paths: Seq String)\n  → Seq (Result String IOError)
   effects
   ← paths → map({argument})\n"
         );
@@ -300,8 +299,8 @@ main(paths)
         }
     }
     let (_dir, entry) = fixture(
-        "main(paths)
-  : Seq String → Seq String
+        "main(paths: Seq String)
+  → Seq String
   effects
   ← map(path ↦ path, paths)
 ",
@@ -325,7 +324,7 @@ fn map_stops_before_later_effects_on_checked_failure() {
 step(n) ←
   _ ← print(\"step\")
   quotient(8, n)
-main(ns) : {input_type} → Seq Int ←
+main(ns: {input_type}) → Seq Int ←
   result ← ns → map(step)
   _ ← print(\"after\")
   result
@@ -353,7 +352,7 @@ fn rank_map_callbacks_participate_in_effect_bounds() {
 callback(row) ←
   _ ← print(\"step\")
   row
-pub main(xs) : {input} → {input}
+pub main(xs: {input}) → {input}
   effects
   ← xs → {map}(callback)
 ",
@@ -371,7 +370,7 @@ fn parallel_map_rejects_effectful_invocations_after_specialization() {
     for mapper in ["loadIf(false)", "loader(false)", "partial(false)"] {
         let (_dir, entry) = fixture(&format!(
             "use callbacks (loadIf, loader, partial)
-main(paths) : Seq String → Seq (Result String IOError) ←
+main(paths: Seq String) → Seq (Result String IOError) ←
   paths → parMap({mapper})"
         ));
         let linked = Project::load(entry).unwrap().link().unwrap();
@@ -392,7 +391,7 @@ capture(base) ←
   _ ← print("capture")
   base
 step(base, n) ← if n < 0 then quotient(base, 0) else toInt(toI64(n) + toI64(base))
-main(ns) : Seq Int → Seq Int ←
+main(ns: Seq Int) → Seq Int ←
   result ← parMap(step(capture(8)), ns)
   _ ← print("after")
   result
@@ -444,7 +443,7 @@ fn match_evaluates_subject_and_matching_guards_once_in_source_order() {
     let (_dir, entry) = fixture(
         r#"use worker (fetch)
 type Outcome ← Found(String) | Missing
-main(path) : String → String ←
+main(path: String) → String ←
   match Found(fetch(path))
     Missing if fetch("denied") = "" → "missing"
     Found(value) if fetch(path) = value → fetch("denied")
@@ -479,13 +478,13 @@ fn opaque_aliases_preserve_provider_order_and_scalar_coverage() {
     let (dir, entry) = fixture(
         r#"use bridge (Ticket, issue)
 use worker (fetch)
-main(enabled, path) : Bool × String → Ticket ←
+main(enabled: Bool, path: String) → Ticket ←
   if enabled then issue(fetch(path), fetch(path)) else issue("skip", "skip")"#,
     );
     fs::write(
         dir.path().join("issuer.tes"),
         "pub opaque type Receipt ← Receipt(String, String)\n\
-         pub make(a, b) : String × String → Receipt ← Receipt(a, b)",
+         pub make(a: String, b: String) → Receipt ← Receipt(a, b)",
     )
     .unwrap();
     fs::write(
@@ -557,7 +556,7 @@ main(enabled, path) : Bool × String → Ticket ←
     }
     fs::write(
         &entry,
-        "use bridge (Ticket as Renamed)\nmain(path) : String → Renamed ← Renamed(path, path)",
+        "use bridge (Ticket as Renamed)\nmain(path: String) → Renamed ← Renamed(path, path)",
     )
     .unwrap();
     assert!(
@@ -718,8 +717,8 @@ fn nested_control_and_strict_host_arguments_take_source_order() {
         r#"use worker (fetch)
 use std.fs (writeText)
 
-main(enabled, path)
-  : Bool × String → Unit
+main(enabled: Bool, path: String)
+  → Unit
   ←
     _ ← if enabled and (if enabled then fetch(path) = "version 1" else false) then () else ()
     writeText(fetch(path), fetch(path))
@@ -759,7 +758,7 @@ main(enabled, path)
 #[test]
 fn piped_text_is_evaluated_first_and_written_to_the_explicit_path() {
     let (_dir, entry) = fixture(
-        "use worker (fetch)\nuse std.fs (writeText)\nmain(path) : String → Unit ← fetch(path) → writeText(fetch(path))\n",
+        "use worker (fetch)\nuse std.fs (writeText)\nmain(path: String) → Unit ← fetch(path) → writeText(fetch(path))\n",
     );
     let project = Project::load(entry.to_str().unwrap()).unwrap();
     let linked = project.link().unwrap();
@@ -804,8 +803,8 @@ first(path) ←
   _ ← publish(path)
   1
 
-main(path)
-  : String → Unit
+main(path: String)
+  → Unit
   ←
     _ ← first(path) + quotient(1, 0)
     writeText(path, "later")
@@ -842,7 +841,7 @@ main(path)
 #[test]
 fn both_provider_coverage_modes_execute_the_original_folded_branch() {
     let (_dir, entry) = fixture(
-        "use std.io (printOrFail as print)\nmain(path) : String → Int ←\n  _ ← print(path)\n  if true then 6 × 7 else quotient(1, 0)\n",
+        "use std.io (printOrFail as print)\nmain(path: String) → Int ←\n  _ ← print(path)\n  if true then 6 × 7 else quotient(1, 0)\n",
     );
     let project = Project::load(entry.to_str().unwrap()).unwrap();
     let linked = project.link().unwrap();

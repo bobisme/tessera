@@ -51,21 +51,21 @@ fn selected(plan: &Plan, policy: &Policy) -> Selection {
 }
 
 const CALLS: &str = "
-add(x, y) : Int × Int → Int ← x + y * 2
-twice(x, y) : Int × Int → Int ← add(x, y) + add(y, x)
+add(x: Int, y: Int) → Int ← x + y * 2
+twice(x: Int, y: Int) → Int ← add(x, y) + add(y, x)
 ";
 
 #[test]
 fn equal_bodies_match_with_other_slots_and_places() {
-    let text = format!("{CALLS}main(a, b) : Int × Int → Int ← twice(a, b) + twice(b, 7)\n");
+    let text = format!("{CALLS}main(a: Int, b: Int) → Int ← twice(a, b) + twice(b, 7)\n");
     assert_eq!(difference(&text, "twice"), None);
     assert_eq!(difference(&text, "add"), None);
     // Steps without an input name the first argument.
-    let text = "f(x) : Int → Int ← x + 1\nmain(a) : Int → Int ← f(a) + f(a + 2)\n";
+    let text = "f(x: Int) → Int ← x + 1\nmain(a: Int) → Int ← f(a) + f(a + 2)\n";
     assert_eq!(difference(text, "f"), None);
     // A lambda around one of the bodies ends with it.
     let text = format!(
-        "{CALLS}main(a, b) : Int × Int → Int ← twice(a, b) + sum(map(x ↦ twice(x, b), [a]))\n"
+        "{CALLS}main(a: Int, b: Int) → Int ← twice(a, b) + sum(map(x ↦ twice(x, b), [a]))\n"
     );
     assert_eq!(difference(&text, "twice"), None);
 }
@@ -73,7 +73,7 @@ fn equal_bodies_match_with_other_slots_and_places() {
 #[test]
 fn argument_checks_stay_with_the_caller() {
     let (_dir, linked) = linked(&format!(
-        "{CALLS}main(a, b) : Int × Int → Int ← twice(a, b)\n"
+        "{CALLS}main(a: Int, b: Int) → Int ← twice(a, b)\n"
     ));
     let plan = linked.scalar_plan().unwrap();
     let regions = &plan.scalar_plan().regions;
@@ -95,10 +95,10 @@ fn argument_checks_stay_with_the_caller() {
 
 #[test]
 fn one_slot_for_two_is_a_difference() {
-    let text = "f(x, y) ← x + y\nmain(a, b) : Int × Int → Int ← f(a, b) + f(a, a)\n";
+    let text = "f(x, y) ← x + y\nmain(a: Int, b: Int) → Int ← f(a, b) + f(a, a)\n";
     assert_eq!(difference(text, "f"), Some("source slot"));
     // The same steps, at two types.
-    let text = "f(x) ← x = x\nmain(a, b) : Int × Bool → Bool ← f(a) and f(b)\n";
+    let text = "f(x) ← x = x\nmain(a: Int, b: Bool) → Bool ← f(a) and f(b)\n";
     assert_eq!(difference(text, "f"), Some("right slot"));
 }
 
@@ -115,7 +115,7 @@ fn between(one: &Plan, other: &Plan) -> Option<&'static str> {
 /// The two programs have the same positions, so one thing differs.
 #[test]
 fn a_difference_names_the_field() {
-    let body = |text: &str| format!("f(x) ←\n  {text}\nmain(a) : Int → Int ← f(a)\n");
+    let body = |text: &str| format!("f(x) ←\n  {text}\nmain(a: Int) → Int ← f(a)\n");
     for (one, other, field) in [
         ("x + 1", "x + 1", None),
         ("x + 1", "x - 1", Some("binary")),
@@ -145,7 +145,7 @@ fn tables_and_blocks_are_compared() {
     let text = "f(x) ←
   y ← if x > 0 then x + 1 else 1
   sum(map(v ↦ v + y, [x]))
-main(a) : Int → Int ← f(a)
+main(a: Int) → Int ← f(a)
 ";
     let (_dir, linked) = linked(text);
     let whole = linked.function_plan().unwrap();
@@ -188,7 +188,7 @@ main(a) : Int → Int ← f(a)
 #[test]
 fn only_the_copy_that_stays_counts() {
     let (_dir, linked) = linked(&format!(
-        "{CALLS}main(a, b) : Int × Int → Int ← twice(a, b) + twice(b, a) + add(a, a)\n"
+        "{CALLS}main(a: Int, b: Int) → Int ← twice(a, b) + twice(b, a) + add(a, a)\n"
     ));
     let plan = linked.scalar_plan().unwrap();
     let plan = plan.scalar_plan();
@@ -213,14 +213,14 @@ fn effects_and_values_read_from_inside_are_refused() {
         (result.groups.len(), reasons)
     };
     let text = "use std.io (printOrFail)
-f(x) : String → Unit ← printOrFail(x)
-main(a) : String → Unit ←
+f(x: String) → Unit ← printOrFail(x)
+main(a: String) → Unit ←
   _ ← f(a)
   f(a)
 ";
     assert_eq!(reasons(text), (0, vec![Reason::Effect("io.stdout"); 2]));
     let text = "f(x) ← (x + 1, x + 2)
-main(a) : Int → Int ←
+main(a: Int) → Int ←
   (b, c) ← f(a)
   (d, e) ← f(a + 1)
   b + c + d + e
@@ -257,7 +257,7 @@ fn kept(text: &str, keep: usize) -> Vec<(String, usize, usize)> {
     all.into_iter().map(|(name, (a, b))| (name, a, b)).collect()
 }
 
-const LEAF: &str = "leaf(x) : Int → Int ← x * 3 + x * 5 - x * 7";
+const LEAF: &str = "leaf(x: Int) → Int ← x * 3 + x * 5 - x * 7";
 
 /// Four levels: a loop calls `outer`, its loop calls `middle`, whose loop calls
 /// `inner`, whose loop calls `leaf`. `outer` nests three loops that call another
@@ -266,10 +266,10 @@ const LEAF: &str = "leaf(x) : Int → Int ← x * 3 + x * 5 - x * 7";
 fn a_body_that_nests_more_loops_is_shared() {
     let helpers = [
         LEAF,
-        "inner(x) : Int → Int ← sum(map(v ↦ leaf(v), [x, x + 1]))",
-        "middle(x) : Int → Int ← sum(map(v ↦ inner(v), [x, x + 2]))",
-        "outer(x) : Int → Int ← sum(map(v ↦ middle(v), [x, x + 3]))",
-        "main(a) : Int → Int ← sum(map(v ↦ outer(v), [a])) + sum(map(v ↦ outer(v), [a, 1])) + sum(map(v ↦ middle(v), [a]))",
+        "inner(x: Int) → Int ← sum(map(v ↦ leaf(v), [x, x + 1]))",
+        "middle(x: Int) → Int ← sum(map(v ↦ inner(v), [x, x + 2]))",
+        "outer(x: Int) → Int ← sum(map(v ↦ middle(v), [x, x + 3]))",
+        "main(a: Int) → Int ← sum(map(v ↦ outer(v), [a])) + sum(map(v ↦ outer(v), [a, 1])) + sum(map(v ↦ middle(v), [a]))",
     ];
     let outer = ("outer".to_owned(), 2, 0);
     let one = |name: &str| (name.to_owned(), 0, 2);
@@ -323,9 +323,9 @@ fn bodies_that_call_each_other_nest_one_way() {
     let lines = [
         "first(f, x) ← sum(map(v ↦ f(v), [x, 1])) + x * 2 + x * 3",
         "second(f, x) ← sum(map(v ↦ f(v), [x, 2])) + x * 5 + x * 7",
-        "one(x) : Int → Int ← first(v ↦ second(w ↦ w + 1, v), x)",
-        "two(x) : Int → Int ← second(v ↦ first(w ↦ w + 1, v), x)",
-        "main(a) : Int → Int ← sum(map(u ↦ one(u) + two(u), [a])) + sum(map(u ↦ one(u) + two(u), [a, 1]))",
+        "one(x: Int) → Int ← first(v ↦ second(w ↦ w + 1, v), x)",
+        "two(x: Int) → Int ← second(v ↦ first(w ↦ w + 1, v), x)",
+        "main(a: Int) → Int ← sum(map(u ↦ one(u) + two(u), [a])) + sum(map(u ↦ one(u) + two(u), [a, 1]))",
     ];
     let expected = vec![("one".to_owned(), 2, 0), ("two".to_owned(), 2, 0)];
     for order in [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0], [1, 3, 0, 4, 2]] {

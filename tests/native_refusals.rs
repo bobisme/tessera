@@ -36,7 +36,7 @@ fn refuse(packaged: &Packaged, backend: &str, source: &str, flags: &[&str]) -> S
 
 /// Programs that Rust builds too, each with its line and reason.
 const RUST: &[(&str, &[&str], &str, &str)] = &[(
-    "\nmain(t) : Transition Int Int → Int ← 1\n",
+    "\nmain(t: Transition Int Int) → Int ← 1\n",
     &[],
     "2",
     "the type Transition Int as input or result of main",
@@ -79,12 +79,12 @@ fn the_command_for_rust_builds_the_same_entry(packaged: &Packaged) {
     fs::create_dir_all(folder.join("it's")).unwrap();
     fs::write(
         folder.join("it's/shown.tes"),
-        "double(xs) : Vec Int n → Vec Int n ← map(x ↦ x + x, xs)\n\npub shown(xs) : Vec Int n → String ←\n  f\"{sum(double(xs))}\"\n",
+        "double(xs: Vec Int n) → Vec Int n ← map(x ↦ x + x, xs)\n\npub shown(xs: Vec Int n) → String ←\n  f\"{sum(double(xs))}\"\n",
     )
     .unwrap();
     fs::write(
         folder.join("it's/app.tes"),
-        "use shown (shown)\nother(n) : Int → Int ← n\nfirst(xs) : Vec Int n → String ← shown(xs)\n",
+        "use shown (shown)\nother(n: Int) → Int ← n\nfirst(xs: Vec Int n) → String ← shown(xs)\n",
     )
     .unwrap();
     let flags = ["--only", "first"];

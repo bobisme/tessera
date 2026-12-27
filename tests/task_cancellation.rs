@@ -37,11 +37,11 @@ enum Features {
     BracketsAndLoops,
 }
 
-const PRELUDE: &str = r#"use std.task as task
+const PRELUDE: &str = r#"use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
-boom(n) : Int → Int ← quotient(1, n)
+boom(n: Int) → Int ← quotient(1, n)
 
 rest(n) ← clock.sleep(clock.nanoseconds(n))
 
@@ -49,34 +49,34 @@ soon(n) ← clock.after(clock.monotonicNow(), clock.nanoseconds(n))
 
 maybe(n) ← if n > 3 then rest(n) else task.yield()
 
-step(n) : Int → Int ←
+step(n: Int) → Int ←
   _ ← rest(n)
   _ ← print("step")
   n
 
-got(value) : Option Int → Int ←
+got(value: Option Int) → Int ←
   match value
     Some(n) → n
     None → 1000
 
-added(value) : (Int, Int) → Int ← value.0 + value.1
+added(value: (Int, Int)) → Int ← value.0 + value.1
 
-pairOr(value) : Option (Int, Int) → Int ←
+pairOr(value: Option (Int, Int)) → Int ←
   match value
     Some(both) → both.0 + both.1
     None → 2000
 
-total(items) : Seq Int → Int ← fold((a, b) ↦ a + b, 0, items)
+total(items: Seq Int) → Int ← fold((a, b) ↦ a + b, 0, items)
 
-totalOr(value) : Option (Seq Int) → Int ←
+totalOr(value: Option (Seq Int)) → Int ←
   match value
     Some(items) → total(items)
     None → 3000
 
-timed(r) : ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ → Int ←
+timed(r: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩) → Int ←
   got(r.value) + (if r.timedOut then 10000 else 0) + (if r.tied then 20000 else 0)
 
-sent(value) : Result Unit Int → Int ←
+sent(value: Result Unit Int) → Int ←
   match value
     Ok(unit) → 0
     Err(n) → n
@@ -98,14 +98,14 @@ const SERVED: &str = r#"
 use std.task (Interrupted, Terminated, Disconnected, Requested)
 
 # A wait of a next function. It prints how late it ended.
-await(n) : Int → Unit ←
+await(n: Int) → Unit ←
   start ← clock.monotonicNow()
   _ ← rest(n)
   late ← clock.asNanoseconds(clock.since(clock.monotonicNow(), start)) - n
   print(f"awaited {late}")
 
 # A yield is a wait as well.
-awaitTurn(unit) : Unit → Unit ←
+awaitTurn(unit: Unit) → Unit ←
   _ ← task.yield()
   print("awaited 0")
 
@@ -118,21 +118,21 @@ served(label, reason) ←
   2
 
 # After this, a next function has its item. A stop never looks like one.
-taken(value) : Option Int → Int ←
+taken(value: Option Int) → Int ←
   _ ← match value
     Some(n) → print("taken")
     None → print("nothing")
   1
 
 # That the time is up is an item as well.
-takenBy(r) : ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ → Int ←
+takenBy(r: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩) → Int ←
   taken(if r.timedOut then Some(0) else r.value)
 
-took(delay, unit) : Int × Unit → Int ←
+took(delay: Int, unit: Unit) → Int ←
   _ ← await(delay)
   taken(Some(delay))
 
-worked(item) : Int → Unit ←
+worked(item: Int) → Unit ←
   _ ← print("worked")
   rest(2)
 
@@ -141,8 +141,8 @@ closing(producer, sender, unit) ← task.bracket((), u ↦ producer(sender, ()),
 closes(sender, unit, outcome) ← task.closeSend(sender)
 
 # A task outside the loop, which others can run on top of.
-turns(unit) : Unit → Int ← iterate(turn, 12, 0)
-turn(n) : Int → Int ←
+turns(unit: Unit) → Int ← iterate(turn, 12, 0)
+turn(n: Int) → Int ←
   _ ← clock.wallNow()
   _ ← task.yield()
   n + 1
@@ -584,7 +584,7 @@ fn program_of(seed: u64, features: Features, only: std::ops::Range<usize>) -> St
     let select = generator.select(&names[only.clone()], only.start);
     write!(
         generator.source,
-        "\nmain(case) : Int → (Int, Int) ←\n  start ← clock.monotonicNow()\n  value ← {select}\n  \
+        "\nmain(case: Int) → (Int, Int) ←\n  start ← clock.monotonicNow()\n  value ← {select}\n  \
          (value, clock.asNanoseconds(clock.since(clock.monotonicNow(), start)))\n"
     )
     .unwrap();
@@ -777,57 +777,57 @@ fn stop_random_program(engines: &Engines, plan: &OrderedPlan<'_>, seed: u64, sea
 }
 
 /// Each case has a child that prints around a wait, and a reason to stop it.
-const NAMED: &str = r#"use std.task as task
+const NAMED: &str = r#"use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
 after(n) ← clock.after(clock.monotonicNow(), clock.nanoseconds(n))
 
-got(value) : Option Int → Int ←
+got(value: Option Int) → Int ←
   match value
     Some(n) → n
     None → 0
 
-ship(unit) : Unit → Int ←
+ship(unit: Unit) → Int ←
   _ ← print("reserve")
   _ ← clock.sleep(clock.nanoseconds(30))
   _ ← print("confirm")
   1
 
-spawned(unit) : Unit → Int ←
+spawned(unit: Unit) → Int ←
   child ← task.spawn(ship, RIGHTS)
   got(task.join(child))
 
-nested(unit) : Unit → Int ← task.scope(spawned)
+nested(unit: Unit) → Int ← task.scope(spawned)
 
-deep(unit) : Unit → Int ←
+deep(unit: Unit) → Int ←
   value ← got(task.join(task.spawn(nested, RIGHTS)))
   _ ← print("joined")
   value
 
-deeper(unit) : Unit → Int ← task.scope(deep)
+deeper(unit: Unit) → Int ← task.scope(deep)
 
-group(unit) : Unit → Int ← task.both(ship, unit ↦ 7, RIGHTS).0
+group(unit: Unit) → Int ← task.both(ship, unit ↦ 7, RIGHTS).0
 
-queued(unit) : Unit → Int ←
+queued(unit: Unit) → Int ←
   _ ← print("next")
   1
 
-crowded(unit) : Unit → Int ←
+crowded(unit: Unit) → Int ←
   _ ← task.spawn(nested, RIGHTS)
   _ ← task.spawn(queued, RIGHTS)
   1
 
-busy(unit) : Unit → Int ← task.scope(crowded)
+busy(unit: Unit) → Int ← task.scope(crowded)
 
-failing(unit) : Unit → Int ← task.both(broken, unit ↦ 7, RIGHTS).0
+failing(unit: Unit) → Int ← task.both(broken, unit ↦ 7, RIGHTS).0
 
-doomed(unit) : Unit → Int ←
+doomed(unit: Unit) → Int ←
   _ ← task.spawn(failing, RIGHTS)
   _ ← task.spawn(nested, RIGHTS)
   1
 
-doomedScope(unit) : Unit → Int ← task.scope(doomed)
+doomedScope(unit: Unit) → Int ← task.scope(doomed)
 
 joined(body, limit, unit) ←
   child ← task.spawn(body, RIGHTS)
@@ -840,26 +840,26 @@ paired(body, limit) ←
     Some(pair) → pair.0
     None → 0
 
-later(unit) : Unit → Int ←
+later(unit: Unit) → Int ←
   _ ← clock.sleep(clock.nanoseconds(8))
   _ ← print("too late")
   1
 
-mixed(unit) : Unit → Int ← task.both(nested, later, RIGHTS).0
+mixed(unit: Unit) → Int ← task.both(nested, later, RIGHTS).0
 
 lingering(unit) ←
   value ← joined(mixed, 5, unit)
   _ ← clock.sleep(clock.nanoseconds(50))
   value
 
-steps(unit) : Unit → Int ←
+steps(unit: Unit) → Int ←
   _ ← print("reserve")
   _ ← print("confirm")
   1
 
-broken(unit) : Unit → Int ← quotient(1, length(""))
+broken(unit: Unit) → Int ← quotient(1, length(""))
 
-main(case) : Int → Int ←
+main(case: Int) → Int ←
   if case = 0 then task.scope(joined(ship, 5))
   else if case = 1 then task.scope(joined(nested, 5))
   else if case = 2 then task.scope(joined(deeper, 5))
@@ -875,7 +875,7 @@ main(case) : Int → Int ←
   else if case = 12 then paired(doomedScope, 5)
   else task.scope(lingering)
 
-pairSum(pair) : (Int, Int) → Int ← pair.0 + pair.1
+pairSum(pair: (Int, Int)) → Int ← pair.0 + pair.1
 "#;
 
 #[test]
@@ -962,23 +962,23 @@ fn a_cancelled_task_stops_at_its_wait_in_every_engine() {
 }
 
 /// Each case has a child that works past the end of another task's sleep.
-const WORKING: &str = r#"use std.task as task
+const WORKING: &str = r#"use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
-got(value) : Option Int → Int ←
+got(value: Option Int) → Int ←
   match value
     Some(n) → n
     None → 0
 
-work(unit) : Unit → Int ←
+work(unit: Unit) → Int ←
   _ ← clock.wallNow()
   _ ← clock.wallNow()
   _ ← clock.wallNow()
   _ ← print("worked")
   1
 
-napping(delay, unit) : Int × Unit → Int ←
+napping(delay: Int, unit: Unit) → Int ←
   _ ← clock.sleep(clock.nanoseconds(delay))
   _ ← print("awake")
   1
@@ -987,7 +987,7 @@ owner(delay, unit) ←
   _ ← task.spawn(work, RIGHTS)
   napping(delay, ())
 
-owning(delay, unit) : Int × Unit → Int ← task.scope(owner(delay))
+owning(delay: Int, unit: Unit) → Int ← task.scope(owner(delay))
 
 cancelling(unit) ←
   _ ← task.spawn(work, RIGHTS)
@@ -1003,7 +1003,7 @@ joined(body, unit) ←
   _ ← print(if result.timedOut then "late" else "on time")
   got(result.value)
 
-main(case) : Int → Int ←
+main(case: Int) → Int ←
   if case = 0 then task.scope(cancelling)
   else if case = 1 then task.scope(joined(owning(5)))
   else if case = 2 then task.scope(joined(owning(6)))
@@ -1047,9 +1047,9 @@ fn work_past_a_deadline_cancels_the_same_waits() {
 /// callbacks.
 #[test]
 fn a_deadline_leaves_a_sibling_on_top_of_its_target_alone() {
-    let source = r#"use std.task as task
+    let source = r#"use std.task
 use std.time as clock
-use std.fs as fs
+use std.fs
 use std.io (printOrFail as print)
 
 reading(file) ←
@@ -1057,21 +1057,21 @@ reading(file) ←
   bytes ← fs.readUpTo(1, file)?
   Ok(length(bytes))
 
-target(unit) : Unit → Int ←
+target(unit: Unit) → Int ←
   _ ← discard(fs.withFile("data.txt", ReadOnly, reading))
   1
 
-sleeper(unit) : Unit → Int ←
+sleeper(unit: Unit) → Int ←
   _ ← clock.sleep(clock.nanoseconds(40))
   _ ← print("slept")
   5
 
-inner(unit) : Unit → Int ←
+inner(unit: Unit) → Int ←
   match task.join(task.spawn(sleeper, ["io.stdout", "time.timer"]))
     Some(n) → n
     None → 0
 
-bystander(unit) : Unit → Int ← task.scope(inner)
+bystander(unit: Unit) → Int ← task.scope(inner)
 
 run(unit) ←
   start ← clock.monotonicNow()
@@ -1080,7 +1080,7 @@ run(unit) ←
   _ ← task.joinUntil(child, clock.after(start, clock.nanoseconds(10)))
   task.join(other)
 
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 "#;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tes");

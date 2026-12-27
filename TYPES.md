@@ -54,8 +54,8 @@ In a module signature, `extent(...)` computes a fixed integer dimension
 before lowering. For example:
 
 ```tessera
-twice(x) : Int → Int ← x × 2
-pub main(xs) : Vec Int extent(iterate(2, 64, twice)) → Int ← length xs
+twice(x: Int) → Int ← x × 2
+pub main(xs: Vec Int extent(iterate(2, 64, twice))) → Int ← length(xs)
 ```
 
 This requires 256 elements, as does `extent(4 × 64)`. Use `exactDiv(12, 3)`
@@ -101,9 +101,9 @@ Here is [examples/typed.tes](examples/typed.tes):
 ```tessera
 square(x) ← x²
 apply(g, x) ← g(x)
-report(x) : Vec Int[0..255] 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩ ←
-  stats ← ⟨rows: x → rowSum 4 ∥ squares: x → apply(square)⟩
-  ⟨rows: stats.rows ∥ power: sum stats.squares⟩
+report(x: Vec Int[0..255] 8) → ⟨rows: Vec Int 2 ∥ power: Int⟩ ←
+  stats ← ⟨rows: x → rowSum 4 ∥ squares: x → apply(square, _)⟩
+  ⟨rows: stats.rows ∥ power: sum(stats.squares)⟩
 ```
 
 ```sh
@@ -164,7 +164,7 @@ order. Supply `true` or `false` for `Bool` and `()` for a `Unit` argument.
 `not` requires `Bool`; `=` and `≠` compare values of the same kind.
 
 ```tessera
-inc(x) : Int[0..255] → Int ← x + 1
+inc(x: Int[0..255]) → Int ← x + 1
 ```
 
 Input `255` produces `256`: arithmetic on an `Int` with bounds gives an `Int`.
@@ -236,7 +236,7 @@ length and an `Int` with declared bounds take the type `I64` beside one, because
 their values always fit. Any other `Int` needs a conversion:
 
 ```tessera
-total(x, n, xs) : I64 × Int × Seq I64 → I64 ← x + 1 + length(xs) + toI64(n)
+total(x: I64, n: Int, xs: Seq I64) → I64 ← x + 1 + length(xs) + toI64(n)
 ```
 
 Without `toI64`, the check says `add cannot mix I64 and Int; write x + toI64(n)
@@ -261,7 +261,7 @@ result of both types; write `toInt(…)` around the `Int`.
 arithmetic stays in the type and stops outside that range:
 
 ```tessera
-digit(b) : U8 → Int ← toInt(b) - 48
+digit(b: U8) → Int ← toInt(b) - 48
 ```
 
 | Expression, with `b` a `U8` | Result |
@@ -343,7 +343,7 @@ counts rows.
 ```text
 use std.stats (mean)
 
-deviations(xs) : Seq F64 → Seq F64 ← xs - mean(xs)
+deviations(xs: Seq F64) → Seq F64 ← xs - mean(xs)
 ```
 
 `quantile(xs, p)` and `median(xs)` accept a `Seq` of `Int` or `F64` and return a
@@ -361,11 +361,11 @@ sequence of the same length. Different lengths fail when the program runs. To mi
 each complete row; `finish` reads the last row and returns the final value.
 
 ```text
-use std.csv as csv
+use std.csv
 
-count(rows, row) : Int × csv.Row → Result Int csv.Error ← Ok(rows + 1)
+count(rows: Int, row: csv.Row) → Result Int csv.Error ← Ok(rows + 1)
 
-rowsIn(input) : Bytes → Result Int csv.Error ←
+rowsIn(input: Bytes) → Result Int csv.Error ←
   csv.read(count, 0, csv.defaults(), ["name"], input)
 ```
 
@@ -414,7 +414,7 @@ of a list in it, the literal is a `Seq`; otherwise it is a `Vec` that keeps its
 length. `[]` and `None()` in a starting state take their type from the step:
 
 ```text
-use std.seq as seq
+use std.seq
 
 main(xs: Seq Int) → ⟨seen: Seq Int ∥ last: Option Int⟩ ←
   fold((s, x) ↦ ⟨seen: seq.append(s.seen, [x]) ∥ last: Some(x)⟩, ⟨seen: [] ∥ last: None()⟩, xs)
@@ -458,7 +458,7 @@ step returns `Ok(Some((item, nextState)))` to yield, `Ok(None)` to end, or
 `Result`-returning mapper only for a yielded item.
 
 ```tessera
-firstTwo(xs) : Seq Int → Result (Seq Int) Never ←
+firstTwo(xs: Seq Int) → Result (Seq Int) Never ←
   xs → streamFrom → mapStream(x ↦ Ok(x + 1)) → takeUpTo(2)
 ```
 
@@ -594,7 +594,7 @@ insertion order.
 ### Scalar control flow
 
 ```tessera
-reciprocalOrZero(x) : F64 → F64 ← if x = 0 then 0.0 else 1.0 ÷ x
+reciprocalOrZero(x: F64) → F64 ← if x = 0 then 0.0 else 1.0 ÷ x
 ```
 
 `if` requires a scalar `Bool`. Both arms must have a common scalar type,
@@ -604,7 +604,7 @@ An arm can be an indented block, whose bindings end with it. `else` aligns
 with its statement or is deeper:
 
 ```tessera
-main(k) : Int → String ←
+main(k: Int) → String ←
   if k > 7 then "large"
   else
     digits ← f"{k}"
@@ -617,7 +617,7 @@ or after an operator, bind the `if` to a name first.
 A block below the arrow of a binding gives its value in the same way:
 
 ```tessera
-main(k) : Int → Int ←
+main(k: Int) → Int ←
   area ←
     side ← k + 1
     side * side
@@ -662,7 +662,7 @@ signature with `requires` or `ensures` yet.
 twice(g, x) ← x → g → g
 square(x) ← x²
 report(x) ←
-  p ← pair(x → twice(square), (sum x ÷ length x) → square)
+  p ← pair(x → twice(square, _), (sum(x) ÷ length(x)) → square)
   o ← some(p.first)
   ⟨fourth: getOr(o, x) ∥ meanSquared: p.second⟩
 ```
@@ -733,9 +733,9 @@ In a module with a concrete scalar entry, a helper signature can name the
 types that its arguments must share:
 
 ```tessera
-keep(x) : Type a → Type a ← x
-choose(x, y) : Type a × Type a → Type a ← x
-first(x, y) : Vec (Type a) n × Vec (Type a) n → Vec (Type a) n ← x
+keep(x: Type a) → Type a ← x
+choose(x: Type a, y: Type a) → Type a ← x
+first(x: Vec (Type a) n, y: Vec (Type a) n) → Vec (Type a) n ← x
 ```
 
 `Type a` names an inferred value type. A type declared with `type` is another
@@ -792,8 +792,8 @@ the record `⟨first: a ∥ second: b⟩`.
 
 ```text
 type Stats ← ⟨total: Int ∥ count: Int⟩
-main(xs) : Vec Int n → (Stats, Int) ←
-  stats ← ⟨total: sum xs ∥ count: length xs⟩
+main(xs: Vec Int n) → (Stats, Int) ←
+  stats ← ⟨total: sum(xs) ∥ count: length(xs)⟩
   ⟨total: total ∥ count: _⟩ ← stats
   (_, count) ← (total, stats.count)
   (stats, count)
@@ -897,7 +897,7 @@ payload patterns. Results from UTF-8 decoding, fallible I/O and
 `std.random.systemSeed` use the same `Ok` and `Err` cases.
 
 ```tessera
-decode(bytes) : Bytes → Result Int Utf8Error ←
+decode(bytes: Bytes) → Result Int Utf8Error ←
   text ← decodeUtf8(bytes)?
   Ok(length(text))
 ```
@@ -984,7 +984,7 @@ constructor without its arguments is a function, as in `map(UserId, ids)`.
 type UserId ← UserId(Int)
 type Json ← Null | Number(Int) | ArrayNode(Seq Json)
 
-main() : () → ⟨id: UserId ∥ tree: Json⟩ ←
+main() → ⟨id: UserId ∥ tree: Json⟩ ←
   ⟨id: UserId(42) ∥ tree: ArrayNode([Null(), Number(7), ArrayNode([])])⟩
 ```
 
@@ -1033,7 +1033,7 @@ and keeps all its constructors private:
 
 ```tessera
 pub opaque type UserId ← UserId(Int)
-pub makeId(n) : Int → UserId ← UserId(n)
+pub makeId(n: Int) → UserId ← UserId(n)
 ```
 
 Consumers call `makeId` and can use `UserId` in signatures when the type is
@@ -1063,9 +1063,9 @@ pub opaque type Money[currency] ← Cents(Int)
 pub type USD ← USD()
 pub type EUR ← EUR()
 
-pub box(value) : Type item → Box[Type item] ← BoxValue(value)
-pub dollars(n) : Int → Money[USD] ← Cents(n)
-pub euros(n) : Int → Money[EUR] ← Cents(n)
+pub box(value: Type item) → Box[Type item] ← BoxValue(value)
+pub dollars(n: Int) → Money[USD] ← Cents(n)
+pub euros(n: Int) → Money[EUR] ← Cents(n)
 ```
 
 Applications supply every argument. Arguments are invariant: `Money[USD]`
@@ -1105,7 +1105,7 @@ tests and proofs for these types are unsupported.
 
 ```tessera
 type Outcome ← Found(Int) | Missing
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   match if n = 0 then Missing else Found(n)
     Found(value) if value > 0 → value
     Found(value) → 0 - value

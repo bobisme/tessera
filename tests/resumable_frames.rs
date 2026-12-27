@@ -109,7 +109,7 @@ fn cancelling_an_explicit_child_also_joins_its_nested_group() {
   child ← task.spawn(nested, ["fs.readFile", "io.stdout", "time.timer"])
   task.joinUntil(child, deadline).value
 
-main() : () → Option Unit ← task.scope(run)"#,
+main() → Option Unit ← task.scope(run)"#,
     );
     let plan = simulation::compile(&linked).unwrap();
     let mut config = config(4);
@@ -157,7 +157,7 @@ fn nested_map_sleeps_keep_iteration_state_without_replaying_callback_prefixes() 
     let linked = fixture("resumable-map.tes");
     let direct = sequential_fixture(
         "resumable-map.tes",
-        "main() : () → Option (Seq Int) ← Some(worker(()))",
+        "main() → Option (Seq Int) ← Some(worker(()))",
     );
     let plan = direct.ordered_plan().unwrap().unwrap();
     let grants = EffectGrants::default().timer().stdout();
@@ -237,7 +237,7 @@ fn segmented_callbacks_keep_loop_progress_after_sleep() {
     let linked = fixture("resumable-segments.tes");
     let sequential_linked = sequential_fixture(
         "resumable-segments.tes",
-        "main(histories) : Seq (Seq Int) → Option (Seq Int, Seq Int, Seq Int) ← Some(work(histories, ()))",
+        "main(histories: Seq (Seq Int)) → Option (Seq Int, Seq Int, Seq Int) ← Some(work(histories, ()))",
     );
     let direct = sequential_linked.ordered_plan().unwrap().unwrap();
     let simulated = simulation::compile(&linked).unwrap();

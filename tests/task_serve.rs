@@ -12,18 +12,18 @@ mod same_clock;
 use engines::{Engines, Outcome, STOPPED};
 use tessera::modules::{OrderedPlan, Project};
 
-const PRELUDE: &str = r#"use std.task as task
+const PRELUDE: &str = r#"use std.task
 use std.task (Failed, Cancelled, Interrupted, Terminated, Disconnected, Requested)
 use std.time as clock
 use std.io (printOrFail as print)
 
-rest(n) : Int → Unit ← clock.sleep(clock.nanoseconds(n))
+rest(n: Int) → Unit ← clock.sleep(clock.nanoseconds(n))
 
-busy(unit) : Unit → Unit ←
+busy(unit: Unit) → Unit ←
   _ ← clock.wallNow()
   ()
 
-wait(n, unit) : Int × Unit → Int ←
+wait(n: Int, unit: Unit) → Int ←
   _ ← rest(n)
   n
 
@@ -33,12 +33,12 @@ bye(name, reason) ← match reason
   Disconnected → print(f"{name} disconnected")
   Requested → print(f"{name} requested")
 
-work(name, n, item) : String × Int × Int → Unit ←
+work(name: String, n: Int, item: Int) → Unit ←
   _ ← print(f"{name} begins {item}")
   _ ← rest(n)
   print(f"{name} ends {item}")
 
-loop(name, idle, n, unit) : String × Int × Int × Unit → Unit ←
+loop(name: String, idle: Int, n: Int, unit: Unit) → Unit ←
   task.serve(wait(idle), work(name, n), bye(name))
 
 undo(name, outcome) ← match outcome
@@ -175,18 +175,18 @@ fn a_stop_ends_the_wait_and_not_the_work() {
     let cases = Cases::new(
         r#"
 # It never waits for an item.
-backlog(unit) : Unit → Int ← 1
-handle(item) : Int → Unit ←
+backlog(unit: Unit) → Int ← 1
+handle(item: Int) → Unit ←
   _ ← busy(())
   print("handled")
 
 # The wait is over, so the item must not be lost.
-slowly(unit) : Unit → Int ←
+slowly(unit: Unit) → Int ←
   _ ← rest(10)
   _ ← busy(())
   7
 
-twice(unit) : Unit → Unit ←
+twice(unit: Unit) → Unit ←
   _ ← loop("a", 10, 5, ())
   loop("b", 10, 5, ())
 "#,
@@ -227,17 +227,17 @@ slowUndo(name, outcome) ←
   _ ← rest(50)
   print(f"{name} released")
 
-held(name) : String → Unit ← loop(name, 10, 100, ())
+held(name: String) → Unit ← loop(name, 10, 100, ())
 
 # Nothing served before the signal, and the program asks as well.
-idle(name) : String → Unit ← rest(100)
+idle(name: String) → Unit ← rest(100)
 askAndServe(name, outcome) ←
   _ ← undo(name, outcome)
   _ ← task.requestStop()
   loop(name, 10, 5, ())
 
 # The first reason counts, although a signal follows.
-askAndWait(unit) : Unit → Unit ←
+askAndWait(unit: Unit) → Unit ←
   _ ← task.requestStop()
   _ ← rest(100)
   loop("a", 10, 5, ())
@@ -263,7 +263,7 @@ askAndWait(unit) : Unit → Unit ←
 fn every_loop_stops_and_the_other_tasks_finish() {
     let cases = Cases::new(
         r#"
-pair(unit) : Unit → Unit ←
+pair(unit: Unit) → Unit ←
   _ ← task.both(loop("a", 10, 5), loop("b", 7, 1), RIGHTS)
   ()
 
@@ -277,7 +277,7 @@ take(inbox, open) ← match open
     Some(item) → handled(item)
     None → false
 
-handled(item) : Int → Bool ←
+handled(item: Int) → Bool ←
   _ ← rest(20)
   _ ← print(f"stored {item}")
   true
@@ -294,7 +294,7 @@ closed(outbox, reason) ←
   _ ← bye("intake", reason)
   task.closeSend(outbox)
 
-pipeline(unit) : Unit → Unit ← task.scope(stages)
+pipeline(unit: Unit) → Unit ← task.scope(stages)
 stages(unit) ←
   orders ← task.channel(4, 0)
   store ← task.spawn(receiveAll(orders.receiver), RIGHTS)
@@ -303,13 +303,13 @@ stages(unit) ←
   print("joined")
 
 # The owner of a scope serves while its children run.
-mixed(unit) : Unit → Unit ← task.scope(owner)
+mixed(unit: Unit) → Unit ← task.scope(owner)
 owner(unit) ←
   _ ← task.spawn(loop("child", 9, 2), RIGHTS)
   _ ← task.spawn(plain, RIGHTS)
   loop("owner", 4, 1, ())
 
-plain(unit) : Unit → Unit ←
+plain(unit: Unit) → Unit ←
   _ ← rest(30)
   print("plain is done")
 "#,
@@ -343,26 +343,26 @@ plain(unit) : Unit → Unit ←
 fn a_stop_cancels_everything_that_next_started() {
     let cases = Cases::new(
         r#"
-child(name, unit) : String × Unit → Int ← hold(name, waiting)
-waiting(name) : String → Int ←
+child(name: String, unit: Unit) → Int ← hold(name, waiting)
+waiting(name: String) → Int ←
   _ ← print(f"{name} waits")
   _ ← rest(100)
   1
 
-inBracket(unit) : Unit → Int ← hold("b", waiting)
+inBracket(unit: Unit) → Int ← hold("b", waiting)
 
-inScope(unit) : Unit → Int ← task.scope(joined)
+inScope(unit: Unit) → Int ← task.scope(joined)
 joined(unit) ←
   t ← task.spawn(child("c"), RIGHTS)
   match task.join(t)
     Some(value) → value
     None → 99
 
-inGroup(unit) : Unit → Int ←
+inGroup(unit: Unit) → Int ←
   both ← task.both(child("left"), child("right"), RIGHTS)
   both.0
 
-untilLater(unit) : Unit → Int ← task.scope(joinedUntil)
+untilLater(unit: Unit) → Int ← task.scope(joinedUntil)
 joinedUntil(unit) ←
   t ← task.spawn(child("u"), RIGHTS)
   joined ← task.joinUntil(t, clock.after(clock.monotonicNow(), clock.nanoseconds(500)))
@@ -370,15 +370,15 @@ joinedUntil(unit) ←
     Some(value) → value
     None → 99
 
-groupUntil(unit) : Unit → Int ←
+groupUntil(unit: Unit) → Int ←
   limit ← clock.after(clock.monotonicNow(), clock.nanoseconds(500))
   both ← task.bothUntil(child("left"), child("right"), RIGHTS, limit)
   match both
     Some(values) → values.0
     None → 99
 
-yields(unit) : Unit → Int ← iterate(yielding, 1000000, 0)
-yielding(n) : Int → Int ←
+yields(unit: Unit) → Int ← iterate(yielding, 1000000, 0)
+yielding(n: Int) → Int ←
   _ ← busy(())
   _ ← task.yield()
   n + 1
@@ -387,7 +387,7 @@ serving(next, unit) ← task.serve(next, work("w", 5), bye("a"))
 beside(next) ←
   _ ← task.both(serving(next), plain, RIGHTS)
   ()
-plain(unit) : Unit → Unit ←
+plain(unit: Unit) → Unit ←
   _ ← rest(40)
   print("plain is done")
 "#,
@@ -434,12 +434,12 @@ fn a_completed_read_is_not_lost() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tes");
     let source = r#"
-use std.task as task
+use std.task
 use std.io (readText, printOrFail as print)
-next(unit) : Unit → String ← match readText(9)
+next(unit: Unit) → String ← match readText(9)
   Ok(text) → text
   Err(_) → "nothing"
-main(n) : Int → Unit ←
+main(n: Int) → Unit ←
   task.serve(next, item ↦ print(f"got {item}"), reason ↦ print("bye"))
 "#;
     std::fs::write(&path, source).unwrap();
@@ -460,8 +460,8 @@ main(n) : Int → Unit ←
 fn a_stop_finds_the_tasks_of_next_wherever_they_run() {
     let cases = Cases::new(
         r#"
-long(unit) : Unit → Int ← hold("long", waiting)
-waiting(name) : String → Int ←
+long(unit: Unit) → Int ← hold("long", waiting)
+waiting(name: String) → Int ←
   _ ← print(f"{name} waits")
   _ ← rest(100)
   _ ← print(f"{name} is done")
@@ -471,39 +471,39 @@ joins(body, unit) ←
   match task.join(t)
     Some(value) → value
     None → 99
-deep(unit) : Unit → Int ← task.scope(joins(long))
-deeper(unit) : Unit → Int ← task.scope(joins(deep))
-sides(unit) : Unit → Int ←
+deep(unit: Unit) → Int ← task.scope(joins(long))
+deeper(unit: Unit) → Int ← task.scope(joins(deep))
+sides(unit: Unit) → Int ←
   both ← task.both(long, deep, RIGHTS)
   both.0
-yielding(unit) : Unit → Int ← iterate(turn, 1000000, 0)
-turn(n) : Int → Int ←
+yielding(unit: Unit) → Int ← iterate(turn, 1000000, 0)
+turn(n: Int) → Int ←
   _ ← busy(())
   _ ← task.yield()
   n + 1
-yields(unit) : Unit → Int ← task.scope(joins(yielding))
+yields(unit: Unit) → Int ← task.scope(joins(yielding))
 
 lasting(next, name, outcome) ← task.serve(next, work("w", 5), bye("a"))
-nothing(name) : String → Unit ← ()
+nothing(name: String) → Unit ← ()
 releasing(next) ← task.bracket("r", nothing, lasting(next))
 
-around(unit) : Unit → Unit ← task.scope(looping)
+around(unit: Unit) → Unit ← task.scope(looping)
 looping(unit) ← task.serve(joins(long), work("w", 5), bye("a"))
 
 # What an earlier next started is not cancelled. It is not part of a wait.
-begin(unit) : Unit → Unit ← task.scope(beginning)
+begin(unit: Unit) → Unit ← task.scope(beginning)
 beginning(unit) ← task.serve(starts, work("w", 5), bye("a"))
 starts(unit) ←
   _ ← task.spawn(brief, RIGHTS)
   _ ← rest(10)
   1
-brief(unit) : Unit → Unit ←
+brief(unit: Unit) → Unit ←
   _ ← rest(18)
   print("brief is done")
 
 # A release in next waits for a task that next started before. The stop cancels
 # that task, but next has its item already.
-older(unit) : Unit → Unit ← task.scope(olders)
+older(unit: Unit) → Unit ← task.scope(olders)
 olders(unit) ←
   _ ← task.spawn(brief, RIGHTS)
   task.serve(held, work("w", 5), bye("a"))
@@ -517,26 +517,26 @@ joining(t, outcome) ← match task.join(t)
 
 # A loop in a release waits in the scope of a task that is older than the
 # release. A stop ends the loop, and not that task.
-elder(unit) : Unit → Unit ← task.scope(elders)
+elder(unit: Unit) → Unit ← task.scope(elders)
 elders(unit) ←
   _ ← task.spawn(brief, RIGHTS)
   task.bracket("r", nothing, waitsOn)
 waitsOn(name, outcome) ← task.serve(waits, work("w", 5), bye("a"))
-waits(unit) : Unit → Int ←
+waits(unit: Unit) → Int ←
   _ ← rest(12)
   1
 
 # A task waits for its group, which still has something to release.
-grouping(unit) : Unit → Unit ← task.scope(spawning)
+grouping(unit: Unit) → Unit ← task.scope(spawning)
 spawning(unit) ←
   _ ← task.spawn(serving, RIGHTS)
   ()
-serving(unit) : Unit → Unit ← task.serve(pairs, work("w", 5), bye("a"))
-pairs(unit) : Unit → Int ←
+serving(unit: Unit) → Unit ← task.serve(pairs, work("w", 5), bye("a"))
+pairs(unit: Unit) → Int ←
   limit ← clock.after(clock.monotonicNow(), clock.nanoseconds(50))
   both ← task.bothUntil(lingering, long, RIGHTS, limit)
   1
-lingering(unit) : Unit → Int ← task.bracket("slow", waiting, slowly)
+lingering(unit: Unit) → Int ← task.bracket("slow", waiting, slowly)
 slowly(name, outcome) ←
   _ ← rest(20)
   print("slow released")
@@ -544,12 +544,12 @@ slowly(name, outcome) ←
 # One of the group releases something, and has a task of its own meanwhile. The
 # stop cancels the group, so that one ends after its release, also if both
 # happen at the same moment.
-grouped(unit) : Unit → Unit ← task.scope(servesGroup)
+grouped(unit: Unit) → Unit ← task.scope(servesGroup)
 servesGroup(unit) ← task.serve(joins(both), work("w", 5), bye("a"))
-both(unit) : Unit → Int ←
+both(unit: Unit) → Int ←
   pair ← task.both(u ↦ task.scope(goesOn), long, RIGHTS)
   pair.0
-goesOn(unit) : Unit → Int ←
+goesOn(unit: Unit) → Int ←
   _ ← task.spawn(u ↦ rest(1), RIGHTS)
   one ← task.bracket("slow", name ↦ 1, slowly)
   _ ← print("it goes on")
@@ -660,10 +660,10 @@ fn check_items(around: fn(&str) -> String) {
     let cases = Cases::new(
         r#"
 soon(n) ← clock.after(clock.monotonicNow(), clock.nanoseconds(n))
-discarded(result) : Result Unit Int → Unit ← match result
+discarded(result: Result Unit Int) → Unit ← match result
   Ok(_) → ()
   Err(_) → ()
-nothing(name) : String → Unit ← ()
+nothing(name: String) → Unit ← ()
 looping(next, unit) ← task.serve(next, work("a", 5), bye("a"))
 childOwner(body, unit) ←
   _ ← task.spawn(body, RIGHTS)
@@ -673,8 +673,8 @@ besideOwner(body, unit) ←
   _ ← task.spawn(turns, RIGHTS)
   body(())
 beside(body) ← task.scope(besideOwner(body))
-turns(unit) : Unit → Int ← iterate(turn, 20, 0)
-turn(n) : Int → Int ←
+turns(unit: Unit) → Int ← iterate(turn, 20, 0)
+turn(n: Int) → Int ←
   _ ← busy(())
   _ ← task.yield()
   n + 1
@@ -683,7 +683,7 @@ settles(body, name, outcome) ← body(())
 released(body) ← task.bracket("r", nothing, releases(body))
 
 # From here on, next has an item.
-has(n) : Int → Int ←
+has(n: Int) → Int ←
   _ ← print("has it")
   n
 gets(value) ← match value
@@ -692,41 +692,41 @@ gets(value) ← match value
 missing(unit) ←
   _ ← print("got none")
   0
-make(unit) : Unit → Int ←
+make(unit: Unit) → Int ←
   _ ← rest(10)
   7
 slowly(name, outcome) ← rest(20)
-helper(unit) : Unit → Int ←
+helper(unit: Unit) → Int ←
   _ ← rest(1000)
   1
-holder(unit) : Unit → Int ← task.bracket("r", name ↦ helper(()), slowly)
+holder(unit: Unit) → Int ← task.bracket("r", name ↦ helper(()), slowly)
 
 # It is running when the stop comes after 11 to 18, and then begins to wait. So
 # it is the first to notice the stop, and next only sees that it has ended.
-busyHelper(unit) : Unit → Int ←
+busyHelper(unit: Unit) → Int ←
   _ ← rest(10)
   _ ← busy(())
   _ ← busy(())
   _ ← busy(())
   helper(())
 
-item(name) : String → Int ← has(make(()))
-bracketed(unit) : Unit → Int ← task.bracket("r", item, slowly)
+item(name: String) → Int ← has(make(()))
+bracketed(unit: Unit) → Int ← task.bracket("r", item, slowly)
 
-watched(unit) : Unit → Int ← task.scope(watchedIn)
+watched(unit: Unit) → Int ← task.scope(watchedIn)
 watchedIn(unit) ←
   t ← task.spawn(helper, RIGHTS)
   x ← task.bracket("r", item, slowly)
   _ ← task.cancel(t)
   x
 
-leaving(unit) : Unit → Int ← task.scope(leavingIn)
+leaving(unit: Unit) → Int ← task.scope(leavingIn)
 leavingIn(unit) ←
   _ ← task.spawn(holder, RIGHTS)
   has(make(()))
 
 # The release waits in a scope of its own, beside a helper that has one too.
-releasing(unit) : Unit → Int ← task.scope(releasingIn)
+releasing(unit: Unit) → Int ← task.scope(releasingIn)
 releasingIn(unit) ←
   _ ← task.spawn(u ↦ task.scope(ownerOf(holder)), RIGHTS)
   task.bracket("r", item, settles(u ↦ task.scope(ownerOf(shortly))))
@@ -735,11 +735,11 @@ ownerOf(body, unit) ←
   match task.join(t)
     Some(_) → ()
     None → ()
-shortly(unit) : Unit → Int ←
+shortly(unit: Unit) → Int ←
   _ ← rest(8)
   1
 
-received(unit) : Unit → Int ← task.scope(receivedIn)
+received(unit: Unit) → Int ← task.scope(receivedIn)
 receivedIn(unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(helper, RIGHTS)
@@ -751,13 +751,13 @@ sender(link, unit) ←
   _ ← task.yield()
   rest(1000)
 
-joined(unit) : Unit → Int ← task.scope(joinedIn)
+joined(unit: Unit) → Int ← task.scope(joinedIn)
 joinedIn(unit) ←
   _ ← task.spawn(holder, RIGHTS)
   t ← task.spawn(make, RIGHTS)
   gets(task.join(t))
 
-timed(unit) : Unit → Int ← task.scope(timedIn)
+timed(unit: Unit) → Int ← task.scope(timedIn)
 timedIn(unit) ←
   _ ← task.spawn(holder, RIGHTS)
   t ← task.spawn(make, RIGHTS)
@@ -765,30 +765,30 @@ timedIn(unit) ←
   gets(r.value)
 
 # The first result counts, and then the other task releases something.
-limited(unit) : Unit → Int ←
+limited(unit: Unit) → Int ←
   both ← task.bothUntil(holder, make, RIGHTS, soon(10))
   has(7)
 
-mapped(unit) : Unit → Int ← task.scope(mappedIn)
+mapped(unit: Unit) → Int ← task.scope(mappedIn)
 mappedIn(unit) ←
   _ ← task.spawn(helper, RIGHTS)
   all ← task.mapConcurrent(2, n ↦ n + make(()), [1, 2, 3], RIGHTS)
   has(all[0])
 
 # Only a stop ends the inner loop, and then the outer next as well.
-nested(unit) : Unit → Int ← task.scope(nestedIn)
+nested(unit: Unit) → Int ← task.scope(nestedIn)
 nestedIn(unit) ←
   _ ← task.spawn(helper, RIGHTS)
   _ ← task.serve(helper, work("inner", 5), bye("inner"))
   has(7)
 
-scoped(unit) : Unit → Int ← task.scope(scopedIn)
+scoped(unit: Unit) → Int ← task.scope(scopedIn)
 scopedIn(unit) ←
   _ ← task.spawn(u ↦ task.scope(ownerOf(helper)), RIGHTS)
   has(make(()))
 
 # A task that next started acknowledges the item, in the release of next.
-acknowledged(unit) : Unit → Int ← task.scope(acknowledgedIn)
+acknowledged(unit: Unit) → Int ← task.scope(acknowledgedIn)
 acknowledgedIn(unit) ←
   _ ← task.spawn(helper, RIGHTS)
   task.bracket("r", item, settles(acknowledge))
@@ -799,13 +799,13 @@ acknowledge(unit) ←
     None → print("not acknowledged")
 
 # What a stop cancels never looks like a result.
-waiting(unit) : Unit → Int ← task.scope(waitingIn(holder))
-waitingBusy(unit) : Unit → Int ← task.scope(waitingIn(busyHelper))
+waiting(unit: Unit) → Int ← task.scope(waitingIn(holder))
+waitingBusy(unit: Unit) → Int ← task.scope(waitingIn(busyHelper))
 waitingIn(body, unit) ←
   t ← task.spawn(body, RIGHTS)
   awaited(t)
 # The task is cancelled while next releases, before next waits for it.
-waitingLater(unit) : Unit → Int ← task.scope(waitingLaterIn)
+waitingLater(unit: Unit) → Int ← task.scope(waitingLaterIn)
 waitingLaterIn(unit) ←
   t ← task.spawn(helper, RIGHTS)
   _ ← task.bracket("r", n ↦ 1, slowly)
@@ -817,7 +817,7 @@ awaited(t) ←
     None → if r.timedOut then has(7) else missing(())
 
 # The release starts a task and leaves it behind.
-spawning(unit) : Unit → Int ← task.scope(spawningIn)
+spawning(unit: Unit) → Int ← task.scope(spawningIn)
 spawningIn(unit) ←
   _ ← task.bracket("r", nothing, leavesOne)
   has(make(()))
@@ -826,7 +826,7 @@ leavesOne(name, outcome) ←
   ()
 
 # It leaves a group behind, and there is a scope in that.
-left(unit) : Unit → Int ← task.scope(leftIn)
+left(unit: Unit) → Int ← task.scope(leftIn)
 leftIn(unit) ←
   _ ← task.bracket("r", nothing, leavesGroup)
   has(make(()))
@@ -835,14 +835,14 @@ leavesGroup(name, outcome) ←
   task.yield()
 
 # The channel ends when its producer has been cancelled.
-closed(unit) : Unit → Int ← task.scope(closedIn(helper))
-closedBusy(unit) : Unit → Int ← task.scope(closedIn(busyHelper))
+closed(unit: Unit) → Int ← task.scope(closedIn(helper))
+closedBusy(unit: Unit) → Int ← task.scope(closedIn(busyHelper))
 closedIn(body, unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(produces(body, link.sender), RIGHTS)
   gets(task.receive(link.receiver))
 # The channel has ended before next receives.
-closedLater(unit) : Unit → Int ← task.scope(closedLaterIn)
+closedLater(unit: Unit) → Int ← task.scope(closedLaterIn)
 closedLaterIn(unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(produces(helper, link.sender), RIGHTS)
@@ -853,7 +853,7 @@ closes(link, name, outcome) ← task.closeSend(link)
 
 # This channel ended before the stop. That a cancelled task closes it again
 # changes nothing, so next goes on with its item.
-finished(unit) : Unit → Int ← task.scope(finishedIn)
+finished(unit: Unit) → Int ← task.scope(finishedIn)
 finishedIn(unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(closesTwice(link.sender), RIGHTS)
@@ -867,7 +867,7 @@ closesOnce(link, name) ←
   helper(())
 
 # A task of next only waits for its own task to end.
-lastWait(unit) : Unit → Int ← task.scope(lastWaitIn)
+lastWait(unit: Unit) → Int ← task.scope(lastWaitIn)
 lastWaitIn(unit) ←
   _ ← task.spawn(u ↦ task.scope(startsHelper), RIGHTS)
   has(make(()))
@@ -876,29 +876,29 @@ startsHelper(unit) ←
   1
 
 # A task of next releases something, with a task that it starts for that.
-acknowledgedInside(unit) : Unit → Int ← task.scope(acknowledgedInsideIn)
+acknowledgedInside(unit: Unit) → Int ← task.scope(acknowledgedInsideIn)
 acknowledgedInsideIn(unit) ←
   _ ← task.spawn(u ↦ task.scope(acknowledges), RIGHTS)
   has(make(()))
 acknowledges(unit) ← task.bracket("r", n ↦ 1, settles(acknowledge))
 
 # A helper that waits for a group, which has nothing to release.
-grouped(unit) : Unit → Int ← task.scope(groupedIn)
+grouped(unit: Unit) → Int ← task.scope(groupedIn)
 groupedIn(unit) ←
   _ ← task.spawn(u ↦ task.both(helper, helper, RIGHTS), RIGHTS)
   has(make(()))
 
 # What the next of an inner loop starts is part of the outer one after that.
-starting(unit) : Unit → Int ← task.scope(startingIn)
+starting(unit: Unit) → Int ← task.scope(startingIn)
 startingIn(unit) ←
   _ ← task.serve(startsOne, work("inner", 5), bye("inner"))
   has(7)
-startsOne(unit) : Unit → Int ←
+startsOne(unit: Unit) → Int ←
   _ ← task.spawn(helper, RIGHTS)
   make(())
 
 # A producer that is a loop as well.
-looped(unit) : Unit → Int ← task.scope(loopedIn)
+looped(unit: Unit) → Int ← task.scope(loopedIn)
 loopedIn(unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(feeds(link.sender), RIGHTS)
@@ -909,7 +909,7 @@ ends(link, reason) ← task.closeSend(link)
 
 # The receiver is cancelled while next has its item. The message comes back at
 # once, so next goes on.
-logged(unit) : Unit → Int ← task.scope(loggedIn)
+logged(unit: Unit) → Int ← task.scope(loggedIn)
 loggedIn(unit) ←
   link ← task.channel(8, 0)
   _ ← task.spawn(takes(helper, link.receiver), RIGHTS)
@@ -918,8 +918,8 @@ loggedIn(unit) ←
   n
 
 # A message comes back when its receiver has been cancelled.
-refused(unit) : Unit → Int ← task.scope(refusedIn(helper))
-refusedBusy(unit) : Unit → Int ← task.scope(refusedIn(busyHelper))
+refused(unit: Unit) → Int ← task.scope(refusedIn(helper))
+refusedBusy(unit: Unit) → Int ← task.scope(refusedIn(busyHelper))
 refusedIn(body, unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(takes(body, link.receiver), RIGHTS)
@@ -930,7 +930,7 @@ refusedIn(body, unit) ←
 
 # next waits because the channel is full. The receiver takes a message, and is
 # cancelled before next goes on.
-refusedTaken(unit) : Unit → Int ← task.scope(refusedTakenIn)
+refusedTaken(unit: Unit) → Int ← task.scope(refusedTakenIn)
 refusedTakenIn(unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(takesFirst(link.receiver), RIGHTS)
@@ -949,7 +949,7 @@ takesFirst(link, unit) ←
   task.scope(ownerOf(helper))
 
 # The same for a task that next leaves behind. Only that task ends.
-refusedParked(unit) : Unit → Int ← task.scope(refusedParkedIn)
+refusedParked(unit: Unit) → Int ← task.scope(refusedParkedIn)
 refusedParkedIn(unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(takesFirst(link.receiver), RIGHTS)
@@ -960,7 +960,7 @@ sendsSecond(link, unit) ← match second(link)
   Err(_) → missing(())
 
 # The channel is full, and its receiver is cancelled while next releases.
-refusedLater(unit) : Unit → Int ← task.scope(refusedLaterIn)
+refusedLater(unit: Unit) → Int ← task.scope(refusedLaterIn)
 refusedLaterIn(unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(takes(helper, link.receiver), RIGHTS)
@@ -1039,28 +1039,28 @@ fn no_item_is_lost_beside_another_task() {
 fn a_loop_that_never_waits_leaves_time_for_others() {
     let cases = Cases::new(
         r#"
-ready(unit) : Unit → Int ← 1
-handle(item) : Int → Unit ← busy(())
-endless(name, unit) : String × Unit → Unit ← task.serve(ready, handle, bye(name))
+ready(unit: Unit) → Int ← 1
+handle(item: Int) → Unit ← busy(())
+endless(name: String, unit: Unit) → Unit ← task.serve(ready, handle, bye(name))
 
-limited(unit) : Unit → Unit ← task.scope(joining)
+limited(unit: Unit) → Unit ← task.scope(joining)
 joining(unit) ←
   t ← task.spawn(endless("a"), RIGHTS)
   r ← task.joinUntil(t, clock.after(clock.monotonicNow(), clock.nanoseconds(20)))
   print(f"timed out {r.timedOut}")
 
-grouped(unit) : Unit → Unit ←
+grouped(unit: Unit) → Unit ←
   limit ← clock.after(clock.monotonicNow(), clock.nanoseconds(20))
   both ← task.bothUntil(endless("a"), endless("b"), RIGHTS, limit)
   print(f"timed out {both = None()}")
 
-asker(unit) : Unit → Unit ←
+asker(unit: Unit) → Unit ←
   _ ← rest(20)
   _ ← print("asker")
   task.requestStop()
 
 # More loops than the 64 frames that may be active at once.
-crowd(unit) : Unit → Unit ← task.scope(crowded)
+crowd(unit: Unit) → Unit ← task.scope(crowded)
 crowded(unit) ←
   _ ← map(n ↦ start(endless("a")), 0..<70)
   _ ← task.spawn(asker, RIGHTS)
@@ -1070,7 +1070,7 @@ start(body) ←
   0
 
 # The loop runs in the owner of the scope.
-owner(unit) : Unit → Unit ← task.scope(owning)
+owner(unit: Unit) → Unit ← task.scope(owning)
 owning(unit) ←
   _ ← task.spawn(asker, RIGHTS)
   endless("a", ())
@@ -1095,17 +1095,17 @@ owning(unit) ←
 fn a_release_can_join_a_cancelled_task_and_start_another() {
     let cases = Cases::new(
         r#"
-quick(unit) : Unit → Unit ← ()
-fails(unit) : Unit → Int ←
+quick(unit: Unit) → Unit ← ()
+fails(unit: Unit) → Int ←
   _ ← task.requestStop()
   quotient(1, 0)
-pair(unit) : Unit → Unit ←
+pair(unit: Unit) → Unit ←
   _ ← task.both(fails, wait(20), RIGHTS)
   ()
-next(unit) : Unit → Unit ←
+next(unit: Unit) → Unit ←
   _ ← task.spawn(pair, RIGHTS)
   rest(5)
-ignore(unit) : Unit → Unit ← ()
+ignore(unit: Unit) → Unit ← ()
 
 release(ticket, outcome) ←
   _ ← task.serve(next, ignore, bye("a"))
@@ -1133,17 +1133,17 @@ owner(unit) ←
 fn a_loop_can_spawn_a_task_for_each_item() {
     let cases = Cases::new(
         r#"
-answer(item, unit) : Int × Unit → Int ←
+answer(item: Int, unit: Unit) → Int ←
   _ ← rest(3)
   item
-handle(item) : Int → Unit ←
+handle(item: Int) → Unit ←
   _ ← task.spawn(answer(item), RIGHTS)
   ()
-stuck(item) : Int → Unit ←
+stuck(item: Int) → Unit ←
   _ ← task.spawn(wait(5000), RIGHTS)
   ()
 
-asker(unit) : Unit → Unit ←
+asker(unit: Unit) → Unit ←
   _ ← rest(1000)
   _ ← print("asker")
   task.requestStop()
@@ -1169,7 +1169,7 @@ serving(work, unit) ←
 fn an_item_can_be_a_ticket() {
     let cases = Cases::new(
         r#"
-answer(item, unit) : Int × Unit → Int ←
+answer(item: Int, unit: Unit) → Int ←
   _ ← rest(3)
   item
 starts(unit) ← task.spawn(answer(7), RIGHTS)
@@ -1194,10 +1194,10 @@ serving(unit) ←
 fn a_ticket_outlives_the_tasks_that_a_scope_forgets() {
     let cases = Cases::new(
         r#"
-answer(unit) : Unit → Int ←
+answer(unit: Unit) → Int ←
   _ ← rest(1)
   7
-quick(unit) : Unit → Unit ← ()
+quick(unit: Unit) → Unit ← ()
 unread(unit) ←
   _ ← task.spawn(quick, [])
   ()
@@ -1216,7 +1216,7 @@ joins(ticket) ←
   value ← task.join(ticket)
   if value = Some(7) then () else print("lost")
 serving(unit) ← task.serve(starts, joins, bye("a"))
-held(name) : String → Unit ← task.scope(serving)
+held(name: String) → Unit ← task.scope(serving)
 "#,
         &[
             ("scope", "task.scope(serving)"),
@@ -1233,17 +1233,17 @@ held(name) : String → Unit ← task.scope(serving)
 fn other_ends_of_a_loop() {
     let cases = Cases::new(
         r#"
-asks(name, item) : String × Int → Unit ←
+asks(name: String, item: Int) → Unit ←
   _ ← work(name, 5, item)
   task.requestStop()
-asking(unit) : Unit → Unit ← task.serve(wait(10), asks("a"), bye("a"))
+asking(unit: Unit) → Unit ← task.serve(wait(10), asks("a"), bye("a"))
 
-besideAsking(unit) : Unit → Unit ←
+besideAsking(unit: Unit) → Unit ←
   _ ← task.both(loop("b", 100, 1), asking, RIGHTS)
   ()
 
 # Nobody asked the program to stop, so shutdown does not run.
-cancelled(unit) : Unit → Unit ← task.scope(cancels)
+cancelled(unit: Unit) → Unit ← task.scope(cancels)
 cancels(unit) ←
   t ← task.spawn(loop("t", 10, 5), RIGHTS)
   _ ← rest(12)
@@ -1251,18 +1251,18 @@ cancels(unit) ←
   print("cancelled")
 
 # The program goes on without the loop, so a signal ends it at once.
-outlived(unit) : Unit → Unit ← task.scope(outlives)
+outlived(unit: Unit) → Unit ← task.scope(outlives)
 outlives(unit) ←
   _ ← cancels(())
   rest(20)
 
 # A release is not cancelled, but its loop ends.
 endsWith(name, outcome) ← loop(name, 10, 5, ())
-inRelease(unit) : Unit → Int ← task.bracket("r", waits, endsWith)
-waits(name) : String → Int ←
+inRelease(unit: Unit) → Int ← task.bracket("r", waits, endsWith)
+waits(name: String) → Int ←
   _ ← rest(3)
   1
-released(unit) : Unit → Unit ←
+released(unit: Unit) → Unit ←
   _ ← inRelease(())
   print("released")
 "#,
@@ -1298,28 +1298,28 @@ fn a_stop_beside_other_events() {
     let cases = Cases::new(
         r#"
 # The task is cancelled before its loop can end.
-cancelled(unit) : Unit → Unit ← task.scope(cancels)
+cancelled(unit: Unit) → Unit ← task.scope(cancels)
 cancels(unit) ←
   t ← task.spawn(u ↦ hold("t", looping), RIGHTS)
   _ ← rest(5)
   _ ← task.requestStop()
   _ ← task.cancel(t)
   print("cancelled")
-looping(name) : String → Unit ← loop(name, 10, 5, ())
+looping(name: String) → Unit ← loop(name, 10, 5, ())
 
-failing(unit) : Unit → Unit ← task.serve(breaks, work("a", 5), bye("a"))
-breaks(unit) : Unit → Int ← task.bracket("r", waits, fails)
-waits(name) : String → Int ← wait(100, ())
+failing(unit: Unit) → Unit ← task.serve(breaks, work("a", 5), bye("a"))
+breaks(unit: Unit) → Int ← task.bracket("r", waits, fails)
+waits(name: String) → Int ← wait(100, ())
 fails(name, outcome) ←
   _ ← print("fails")
   _ ← quotient(1, 0)
   ()
 
 # The intake has ended, and then the task is cancelled before it goes on.
-together(unit) : Unit → Unit ←
+together(unit: Unit) → Unit ←
   _ ← task.both(u ↦ hold("t", looping), asksAndFails, RIGHTS)
   ()
-asksAndFails(unit) : Unit → Unit ←
+asksAndFails(unit: Unit) → Unit ←
   _ ← rest(5)
   _ ← task.requestStop()
   _ ← task.yield()
@@ -1328,7 +1328,7 @@ asksAndFails(unit) : Unit → Unit ←
 
 # The same with a deadline. So shutdown does not begin, and does not close the
 # channel.
-expiring(unit) : Unit → Unit ← task.scope(expires)
+expiring(unit: Unit) → Unit ← task.scope(expires)
 expires(unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(listens(link.receiver), RIGHTS)
@@ -1338,7 +1338,7 @@ expires(unit) ←
   _ ← rest(5)
   _ ← print("owner closes")
   task.closeSend(link.sender)
-asksAndWorks(unit) : Unit → Unit ←
+asksAndWorks(unit: Unit) → Unit ←
   _ ← rest(8)
   _ ← task.requestStop()
   _ ← task.yield()
@@ -1349,27 +1349,27 @@ listens(link, unit) ← match task.receive(link)
   None → print("closed")
 
 # The task has not begun when the intake ends.
-unborn(unit) : Unit → Unit ← task.scope(bears)
+unborn(unit: Unit) → Unit ← task.scope(bears)
 bears(unit) ← task.serve(asksAndStarts, work("a", 5), bye("a"))
-asksAndStarts(unit) : Unit → Int ←
+asksAndStarts(unit: Unit) → Int ←
   _ ← task.requestStop()
   _ ← task.spawn(speaks, RIGHTS)
   wait(100, ())
-speaks(unit) : Unit → Unit ←
+speaks(unit: Unit) → Unit ←
   _ ← rest(50)
   print("it lives")
 
 # The stop comes in a release, when next has its item. The task has not begun.
-late(unit) : Unit → Unit ← task.scope(startsLate)
+late(unit: Unit) → Unit ← task.scope(startsLate)
 startsLate(unit) ← task.serve(hasOne, work("a", 5), bye("a"))
-hasOne(unit) : Unit → Int ←
+hasOne(unit: Unit) → Int ←
   _ ← task.spawn(u ↦ task.bracket("late", one, undone), RIGHTS)
   task.bracket("r", one, asksAndRests)
-one(name) : String → Int ← 1
+one(name: String) → Int ← 1
 # The same if the first thing that the task would do is no wait.
-silent(unit) : Unit → Unit ← task.scope(startsSilent)
+silent(unit: Unit) → Unit ← task.scope(startsSilent)
 startsSilent(unit) ← task.serve(hasOneToo, work("a", 5), bye("a"))
-hasOneToo(unit) : Unit → Int ←
+hasOneToo(unit: Unit) → Int ←
   _ ← task.spawn(u ↦ print("it lives"), RIGHTS)
   task.bracket("r", one, asksAndRests)
 asksAndRests(name, outcome) ←
@@ -1378,7 +1378,7 @@ asksAndRests(name, outcome) ←
 
 # A yield that begins after the stop ends the loop at once, before the other
 # task has its turn, which is ready.
-unyielding(unit) : Unit → Unit ← task.scope(yieldsLate)
+unyielding(unit: Unit) → Unit ← task.scope(yieldsLate)
 yieldsLate(unit) ←
   link ← task.channel(1, 0)
   _ ← task.spawn(other(link.receiver), RIGHTS)
@@ -1393,13 +1393,13 @@ asksAndYields(link, unit) ←
   1
 
 # The yield before next is a wait as well.
-yielding(unit) : Unit → Unit ←
+yielding(unit: Unit) → Unit ←
   _ ← task.both(u ↦ task.serve(yields, work("a", 5), bye("a")), long, RIGHTS)
   ()
-yields(unit) : Unit → Int ←
+yields(unit: Unit) → Int ←
   _ ← print("goes on")
   wait(100, ())
-long(unit) : Unit → Unit ←
+long(unit: Unit) → Unit ←
   _ ← busy(())
   _ ← busy(())
   _ ← busy(())
@@ -1408,28 +1408,28 @@ long(unit) : Unit → Unit ←
 # next has its item. A task that it started releases something when the stop
 # comes. That takes its time, in a scope with other tasks too, and does not
 # cancel the task, so the bracket around it gets Ok.
-releasing(body, unit) : (Unit → Int) × Unit → Unit ← task.serve(held(body), work("a", 5), bye("a"))
+releasing(body: (Unit → Int), unit: Unit) → Unit ← task.serve(held(body), work("a", 5), bye("a"))
 held(body, unit) ← task.scope(heldIn(body))
 heldIn(body, unit) ←
   _ ← task.spawn(body, RIGHTS)
   1
-plain(unit) : Unit → Int ← task.bracket("outer", inside, undone)
+plain(unit: Unit) → Int ← task.bracket("outer", inside, undone)
 undone(name, outcome) ← match outcome
   Ok(_) → print(f"{name} ok")
   Err(_) → print(f"{name} did not return")
-inside(name) : String → Int ← task.bracket(clock.monotonicNow(), start ↦ 1, slowly)
+inside(name: String) → Int ← task.bracket(clock.monotonicNow(), start ↦ 1, slowly)
 slowly(start, outcome) ←
   _ ← rest(20)
   passed ← clock.asNanoseconds(clock.since(clock.monotonicNow(), start))
   print(f"released after {passed}")
-beside(unit) : Unit → Int ← task.scope(besideIn)
+beside(unit: Unit) → Int ← task.scope(besideIn)
 besideIn(unit) ←
   _ ← task.spawn(wait(100), RIGHTS)
   plain(())
 
 # What an inner next started belongs to the outer one when that goes on. The
 # stop comes in a later inner next.
-passedOn(unit) : Unit → Unit ← task.scope(passesOn)
+passedOn(unit: Unit) → Unit ← task.scope(passesOn)
 passesOn(unit) ← task.serve(innerStarts, work("a", 5), bye("a"))
 innerStarts(unit) ←
   _ ← task.serve(startsOne, work("inner", 5), bye("inner"))
@@ -1442,36 +1442,36 @@ startsOne(unit) ←
 # next and work get the same map each time, also if it is a field. So nothing
 # may update it in place.
 type Known ← ⟨names: Map Int Int⟩
-mapping(unit) : Unit → Unit ←
+mapping(unit: Unit) → Unit ←
   known ← ⟨names: mapInsert(1, 10, mapFromEntries([(0, 0)]))⟩
   loose ← mapInsert(3, 30, mapFromEntries([(2, 20)]))
   task.serve(growing(loose), grown(known), reason ↦ print(f"{length(known.names)} {length(loose)}"))
 growing(loose, unit) ←
   _ ← rest(10)
   length(mapInsert(length(loose) + 100, 1, loose))
-grown(known, item) : Known × Int → Unit ←
+grown(known: Known, item: Int) → Unit ←
   more ← ⟨known ∥ names: mapInsert(length(known.names) + 100, 1, known.names)⟩
   print(f"{item} {length(more.names)}")
 
 # The outer next waits only in the inner loop.
-nested(unit) : Unit → Unit ← task.serve(inner, work("a", 5), bye("a"))
-inner(unit) : Unit → Int ←
+nested(unit: Unit) → Unit ← task.serve(inner, work("a", 5), bye("a"))
+inner(unit: Unit) → Int ←
   _ ← task.serve(quick, spend, bye("inner"))
   1
-quick(unit) : Unit → Int ←
+quick(unit: Unit) → Int ←
   _ ← busy(())
   1
-spend(item) : Int → Unit ← busy(())
+spend(item: Int) → Unit ← busy(())
 
 # No loop is left when the signal comes, but the program is finishing.
-asks(item) : Int → Unit ← task.requestStop()
-after(unit) : Unit → Unit ←
+asks(item: Int) → Unit ← task.requestStop()
+after(unit: Unit) → Unit ←
   _ ← task.serve(wait(10), asks, bye("a"))
   _ ← rest(20)
   print("after")
 
 # The deadline of a join comes at the same moment.
-joining(unit) : Unit → Unit ← task.scope(joins)
+joining(unit: Unit) → Unit ← task.scope(joins)
 joins(unit) ←
   t ← task.spawn(loop("t", 10, 5), RIGHTS)
   r ← task.joinUntil(t, clock.after(clock.monotonicNow(), clock.nanoseconds(5)))
@@ -1611,7 +1611,7 @@ drop(item) ← ()
 body(unit) ←
   numbers ← task.channel(1, 0)
   task.serve(got(numbers.receiver), drop, bye("a"))
-main() : () → Unit ← task.scope(body)
+main() → Unit ← task.scope(body)
 "#,
         lost,
     );
@@ -1624,7 +1624,7 @@ drop(item) ← ()
 body(unit) ←
   numbers ← task.channel(1, 0)
   task.serve(got(numbers), drop, bye("a"))
-main() : () → Unit ← task.scope(body)
+main() → Unit ← task.scope(body)
 "#,
         lost,
     );
@@ -1641,7 +1641,7 @@ drop(item) ← ()
 body(unit) ←
   numbers ← task.channel(1, 0)
   task.serve(got(numbers), drop, bye("a"))
-main() : () → Unit ← task.scope(body)
+main() → Unit ← task.scope(body)
 "#
         );
         refused(&source, lost);
@@ -1650,8 +1650,8 @@ main() : () → Unit ← task.scope(body)
     }
     refused(
         r#"
-count(item) : Int → Int ← item + 1
-main() : () → Unit ← task.serve(wait(1), count, bye("a"))
+count(item: Int) → Int ← item + 1
+main() → Unit ← task.serve(wait(1), count, bye("a"))
 "#,
         "the work function of serve must return Unit, got Int",
     );

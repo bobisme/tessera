@@ -11,10 +11,10 @@ type Invariant ← ⟨kind: String ∥ event: Event⟩
 type Mismatch ← ⟨invariant: Invariant ∥ index: Int ∥ expected: Snapshot ∥ actual: Snapshot⟩
 type Reduction ← ⟨events: Seq Event ∥ mismatch: Option Mismatch⟩
 
-accept(state, commands) : State × Seq Command → Result (Option Change) Rejection ←
+accept(state: State, commands: Seq Command) → Result (Option Change) Rejection ←
   Ok(Some(⟨state: state ∥ commands: commands⟩))
 
-implementation(state, event) : State × Event → Result (Option Change) Rejection
+implementation(state: State, event: Event) → Result (Option Change) Rejection
   effects
   ←
     match (state, event)
@@ -32,7 +32,7 @@ implementation(state, event) : State × Event → Result (Option Change) Rejecti
       _ → Err(OutOfOrder())
 
 # Independent reference expressed as per-event rules.
-reference(state, event) : State × Event → Result (Option Change) Rejection
+reference(state: State, event: Event) → Result (Option Change) Rejection
   effects
   ←
     match event
@@ -47,10 +47,10 @@ reference(state, event) : State × Event → Result (Option Change) Rejection
           Cancelled → Ok(None())
           Delivered → Err(Closed())
 
-reject(state) : State → Result (Option Change) Rejection ←
+reject(state: State) → Result (Option Change) Rejection ←
   if state = Waiting() then Err(OutOfOrder()) else Err(Closed())
 
-draw(root) : Key → Event ←
+draw(root: Key) → Event ←
   match uniformInt(root, 0, 5)
     0 → Start()
     1 → Timeout()
@@ -58,9 +58,9 @@ draw(root) : Key → Event ←
     3 → Cancel()
     _ → Noise()
 
-check(events) : Seq Event → Option Mismatch ← replayHistory(reference, implementation, Waiting(), events)
+check(events: Seq Event) → Option Mismatch ← replayHistory(reference, implementation, Waiting(), events)
 
-pub main() : () → Bool
+pub main() → Bool
   effects
   ←
     campaign ← split(key(42), 16)
@@ -69,7 +69,7 @@ pub main() : () → Bool
     cancellation ← [Ack(),Start(),Cancel(),Ack(),Timeout(),Cancel()]
     sampled ∧ check(retryAndDuplicate) = None() ∧ check(cancellation) = None() ∧ check(emptyHistory()) = None()
 
-defective(state, event) : State × Event → Result (Option Change) Rejection
+defective(state: State, event: Event) → Result (Option Change) Rejection
   effects
   ←
     match (state, event)
@@ -77,13 +77,13 @@ defective(state, event) : State × Event → Result (Option Change) Rejection
       (Cancelled, Ack) → accept(Cancelled(), [])
       _ → implementation(state, event)
 
-checkDefect(events) : Seq Event → Option Mismatch ← replayHistory(reference, defective, Waiting(), events)
+checkDefect(events: Seq Event) → Option Mismatch ← replayHistory(reference, defective, Waiting(), events)
 
-counterexample() : () → Reduction ← shrinkHistory(checkDefect, generated())
+counterexample() → Reduction ← shrinkHistory(checkDefect, generated())
 
-replayCounterexample() : () → Option Mismatch ← checkDefect([Start(),Start()])
+replayCounterexample() → Option Mismatch ← checkDefect([Start(),Start()])
 
-reductionCheck() : () → Bool
+reductionCheck() → Bool
   effects
   ←
     withCompetingDefect ← [Noise(),Start(),Start(),Cancel(),Ack(),Noise()]
@@ -102,7 +102,7 @@ reductionCheck() : () → Bool
         indices ∧ sameFailure ∧ dispositions ∧ replayed ∧ minimal ∧ passing
       _ → false
 
-otherDefects(state, event) : State × Event → Result (Option Change) Rejection
+otherDefects(state: State, event: Event) → Result (Option Change) Rejection
   effects
   ←
     match (state, event)
@@ -111,7 +111,7 @@ otherDefects(state, event) : State × Event → Result (Option Change) Rejection
       (Waiting, Cancel) → accept(Delivered(), [])
       _ → implementation(state, event)
 
-differenceCheck() : () → Bool
+differenceCheck() → Bool
   effects
   ←
     commands ← replayHistory(reference, otherDefects, Waiting(), [Noise(),Start(),Cancel()])
@@ -126,5 +126,5 @@ differenceCheck() : () → Bool
         ordered ∧ commandsDiffer ∧ reasonsDiffer ∧ statesDiffer
       _ → false
 
-generated() : () → Seq Event ← generateHistory(draw, key(42), 12)
-emptyHistory() : () → Seq Event ← generateHistory(draw, key(42), 0)
+generated() → Seq Event ← generateHistory(draw, key(42), 12)
+emptyHistory() → Seq Event ← generateHistory(draw, key(42), 0)

@@ -395,7 +395,7 @@ fn every_prefix_of_a_program_run_continues_and_replays() {
 fn a_program_without_tasks_accepts_only_an_empty_prefix() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tes");
-    std::fs::write(&path, "main() : () → Int ← 1\n").unwrap();
+    std::fs::write(&path, "main() → Int ← 1\n").unwrap();
     let linked = Project::load(&path).unwrap().link().unwrap();
     let plan = simulation::compile(&linked).unwrap();
     let grant = EffectGrants::default();

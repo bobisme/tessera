@@ -1,5 +1,5 @@
 use std.net (listen, accept, read)
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
@@ -25,15 +25,15 @@ body(works, connection) ←
 
 after(connection, outcome) ← take("release", connection)
 
-serve(works, endpoint) : Bool × String → Result Unit IOError ←
+serve(works: Bool, endpoint: String) → Result Unit IOError ←
   listener ← listen(endpoint)?
   connection ← accept(listener)?
   Ok(task.bracket(connection, body(works), after))
 
-inTask(works, endpoint, unit) : Bool × String × Unit → Unit ← print(f"{serve(works, endpoint)}")
+inTask(works: Bool, endpoint: String, unit: Unit) → Unit ← print(f"{serve(works, endpoint)}")
 
-ignore(both) : (Unit, Int) → Unit ← ()
+ignore(both: (Unit, Int)) → Unit ← ()
 
-main(child, works, endpoint) : Bool × Bool × String → Unit ←
+main(child: Bool, works: Bool, endpoint: String) → Unit ←
   if child then ignore(task.both(inTask(works, endpoint), unit ↦ 1, ["net.listen","net.stream","io.stdout","time.monotonic"]))
   else inTask(works, endpoint, ())

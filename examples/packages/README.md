@@ -69,7 +69,7 @@ last definition. Reachable holes prevent execution.
 Save this as `selection.tes` in a scratch directory:
 
 ```tes
-pub smallest(items) : Vec Int n → Vec Int 3
+pub smallest(items: Vec Int n) → Vec Int 3
   spec
     requires n ≥ 3
     ensures length result = 3

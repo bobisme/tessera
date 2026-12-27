@@ -147,7 +147,7 @@ const USE: &str = "use std.random (Key, derive, uniformInt, uniformIntAt)\n";
 fn keys_enter_and_leave_as_json() {
     let packaged = Packaged::new();
     let source = format!(
-        "{USE}main(root, label) : Key × String → (Key, Int, String) ←
+        "{USE}main(root: Key, label: String) → (Key, Int, String) ←
   child ← derive(root, label)
   (child, uniformInt(child, 0, 100), label)
 "
@@ -183,7 +183,7 @@ fn keys_enter_and_leave_as_json() {
         );
     }
     // One result, without a name or a structure around it.
-    let source = format!("{USE}main(root, label) : Key × Int → Key ← derive(root, label)\n");
+    let source = format!("{USE}main(root: Key, label: Int) → Key ← derive(root, label)\n");
     let input = format!("[{},-9223372036854775808]", key("7", label));
     let runs = packaged.compare(&packaged.program("single", &source), &[("", &input)]);
     assert_eq!(succeeded(&runs), 1, "{runs:?}");
@@ -194,7 +194,7 @@ fn keys_enter_and_leave_as_json() {
 fn draws_and_their_failures_match() {
     let packaged = Packaged::new();
     let source = format!(
-        "{USE}main(root, lower, upper, index) : Key × Int × Int × Int → (Int, Int) ←
+        "{USE}main(root: Key, lower: Int, upper: Int, index: Int) → (Int, Int) ←
   drawn ← uniformIntAt(root, lower, upper, index)
   (drawn, uniformInt(root, lower, upper))
 "
@@ -238,7 +238,7 @@ fn draws_and_their_failures_match() {
 #[test]
 fn equality_follows_the_labels() {
     let packaged = Packaged::new();
-    let source = format!("{USE}main(a, b, text, n) : Key × Key × String × Int → (Bool, Bool, Bool, Bool, Bool) ←
+    let source = format!("{USE}main(a: Key, b: Key, text: String, n: Int) → (Bool, Bool, Bool, Bool, Bool) ←
   (a = b, derive(a, text) = b, derive(derive(a, text), n) = b, derive(derive(a, n), text) = b, derive(a, text) ≠ derive(b, text))
 ");
     let path = |labels: &str| key("7", &format!("[{labels}]"));
@@ -369,7 +369,7 @@ fn messages(runs: &[Output]) -> Vec<String> {
 fn programs_make_keys_and_draw_from_them() {
     let packaged = Packaged::new();
     let source = format!(
-        "{MAKE}main(seed, label, at) : Int × String × Int → (Key, F64, F64, Int, String, Bool, Seq Key) ←
+        "{MAKE}main(seed: Int, label: String, at: Int) → (Key, F64, F64, Int, String, Bool, Seq Key) ←
   root ← key(seed)
   child ← derive(derive(root, label), at)
   saved ← saveKey(child)
@@ -407,7 +407,7 @@ fn programs_make_keys_and_draw_from_them() {
 fn split_counts_and_their_limit_match() {
     let packaged = Packaged::new();
     let source = format!(
-        "{MAKE}main(root, count) : Key × Int → (Int, Int, Seq Key, Seq Bool) ←
+        "{MAKE}main(root: Key, count: Int) → (Int, Int, Seq Key, Seq Bool) ←
   children ← split(root, count)
   shown ← if count > 3 then [children[0], children[count - 1]] else children
   (length(children), sum(map(child ↦ uniformInt(child, 0, 1000), children)), shown, map(child ↦ child = derive(root, 2), shown))
@@ -439,7 +439,7 @@ fn split_counts_and_their_limit_match() {
 fn restored_texts_are_the_same_keys() {
     let packaged = Packaged::new();
     let source = format!(
-        "{MAKE}main(saved) : String → (Key, String, Int) ←
+        "{MAKE}main(saved: String) → (Key, String, Int) ←
   restored ← restoreKey(saved)
   (restored, saveKey(restored), uniformIntAt(restored, 0, 1000000, 3))
 "

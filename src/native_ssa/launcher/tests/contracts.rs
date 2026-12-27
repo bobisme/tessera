@@ -95,7 +95,7 @@ fn trailing_sections_are_ordered_and_promised_slots_stay_published() {
     let entry = dir.path().join("record.tes");
     fs::write(
         &entry,
-        "pub main(input)\n  spec\n    ensures result.s positive\n    ensures result.x distinct\n  ←\n    b ← (input + input) * input\n    ⟨x: b ∥ s: sum (b + input)⟩\n",
+        "pub main(input)\n  spec\n    ensures result.s positive\n    ensures result.x distinct\n  ←\n    b ← (input + input) * input\n    ⟨x: b ∥ s: sum(b + input)⟩\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();

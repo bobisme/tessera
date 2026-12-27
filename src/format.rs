@@ -617,8 +617,8 @@ mod tests {
                 "f(x) ← if x - 1 < 0 then -x else -1\n",
             ),
             (
-                "f(x) ← mean ((x-1)²) + abs(x)",
-                "f(x) ← mean ((x - 1)²) + abs(x)\n",
+                "f(x) ← mean((x-1)²) + abs(x)",
+                "f(x) ← mean((x - 1)²) + abs(x)\n",
             ),
             (
                 "f(m: Map (Type k)  (Type v))→Int←length(m)",
@@ -775,11 +775,11 @@ mod tests {
 
     #[test]
     fn native_test_rows_must_remain_discoverable() {
-        let src = "total(xs)←sum xs\ntest total\n    \"a#b\": [1, 2] ⇒ 3\n";
+        let src = "total(xs)←sum(xs)\ntest total\n    \"a#b\": [1, 2] ⇒ 3\n";
         let once = format(src).unwrap();
         assert_eq!(format(&once).unwrap(), once);
         assert!(once.contains("\"a#b\": [1,2] ⇒ 3"));
-        assert!(format("total(xs) ← sum xs\ntest total\n    [1,2] ⇒\n").is_err());
+        assert!(format("total(xs) ← sum(xs)\ntest total\n    [1,2] ⇒\n").is_err());
     }
 
     #[test]

@@ -51,21 +51,21 @@ fn emitted_vector_layouts_match_the_interpreter() {
         // Kernels must read a view of the input, not its whole root.
         (
             "views.tes",
-            "main(x) ←\n  y ← x → take 3\n  ⟨s: y → sort ∥ w: y → windowSum 2 ∥ c: y → frequencies ∥ q: y ÷ length y⟩\n",
+            "main(x) ←\n  y ← x → take 3\n  ⟨s: y → sort ∥ w: y → windowSum 2 ∥ c: y → frequencies ∥ q: y ÷ length(y)⟩\n",
         ),
         ("energy.tes", "main(x) ← ∑i x[i]²\n"),
         ("rows.tes", "main(x) ← x → rowSum 4\n"),
         ("scan.tes", "main(x) ← x → scanSum\n"),
         (
             "reals.tes",
-            "main(x) ←\n  m ← sum x ÷ length x\n  y ← map(toF64, x)\n  ⟨m: m ∥ d: y - m ∥ e: sum ((y - m)²) ∥ q: x ÷ (x → reverse) ∥ t: toF64(sum x) + m⟩\n",
+            "main(x) ←\n  m ← sum(x) ÷ length(x)\n  y ← map(toF64, x)\n  ⟨m: m ∥ d: y - m ∥ e: sum((y - m)²) ∥ q: x ÷ (x → reverse) ∥ t: toF64(sum(x)) + m⟩\n",
         ),
         ("pairs.tes", "main(x) ← ∑i,j (x[i] - x[j])² × x[i]\n"),
         ("distance.tes", "main(x) ← ∑i,j (x[i] - x[j])²\n"),
         ("size.tes", "main(x) ← (x → abs → product) + ∑i x[i]²\n"),
         (
             "byte.tes",
-            "main(x) : Vec Int[0..255] n → Vec Int n ← x → reverse\n",
+            "main(x: Vec Int[0..255] n) → Vec Int n ← x → reverse\n",
         ),
     ] {
         let linked = linked(dir.path(), name, source);
@@ -166,11 +166,11 @@ fn nested_pair_distances_match_the_interpreter() {
     for (name, source) in [
         (
             "one.tes",
-            "main(x) : Vec I64 n → ⟨a: ⟨d: I64⟩⟩ ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n",
+            "main(x: Vec I64 n) → ⟨a: ⟨d: I64⟩⟩ ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n",
         ),
         (
             "more.tes",
-            "main(x) : Vec I64 n → ⟨a: ⟨r: Vec I64 n ∥ d: I64⟩ ∥ n: Int⟩ ← ⟨a: ⟨r: x → reverse ∥ d: ∑i,j (x[i] - x[j])²⟩ ∥ n: length x⟩\n",
+            "main(x: Vec I64 n) → ⟨a: ⟨r: Vec I64 n ∥ d: I64⟩ ∥ n: Int⟩ ← ⟨a: ⟨r: x → reverse ∥ d: ∑i,j (x[i] - x[j])²⟩ ∥ n: length(x)⟩\n",
         ),
     ] {
         let linked = linked(dir.path(), name, source);

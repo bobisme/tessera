@@ -1,5 +1,5 @@
-use std.time as time
+use std.time
 
-pub main() : () → Unit ←
+pub main() → Unit ←
   _ ← time.sleep(time.seconds(1))
   ()

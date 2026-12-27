@@ -1,7 +1,7 @@
 use std.io (print, printError, readBytes)
 
-main(limit)
-  : Int → ⟨input: Result Bytes IOError ∥ output: Result Unit IOError ∥ error: Result Unit IOError⟩
+main(limit: Int)
+  → ⟨input: Result Bytes IOError ∥ output: Result Unit IOError ∥ error: Result Unit IOError⟩
   ←
     input ← readBytes(limit)
     output ← print("output")

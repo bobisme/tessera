@@ -1,8 +1,8 @@
-use std.collections as collections
+use std.collections
 
 type Changes ← ⟨hit: Option Int ∥ miss: Option Int ∥ before: Seq (String, Int) ∥ merged: Seq (String, Int) ∥ updated: Seq (String, Int) ∥ entries: Map String (Seq Int) ∥ grouped: Map String (Seq String) ∥ totals: Map String String⟩
 
-main(left, right, entries, items) : Map String Int × Map String Int × Seq (String, Int) × Seq String → Changes ←
+main(left: Map String Int, right: Map String Int, entries: Seq (String, Int), items: Seq String) → Changes ←
   merged ← collections.mapMerge(left, right)
   updated ← merged → collections.mapUpdate("b", bump) → collections.mapUpdate("x", bump) → collections.mapUpdate("a", previous ↦ None())
   ⟨ hit: collections.mapLookup("b", left)
@@ -14,10 +14,10 @@ main(left, right, entries, items) : Map String Int × Map String Int × Seq (Str
     ∥ grouped: collections.groupBy(first, items)
     ∥ totals: collections.aggregateBy(first, append, "", items) ⟩
 
-bump(previous) : Option Int → Option Int ←
+bump(previous: Option Int) → Option Int ←
   match previous
     Some(value) → Some(value + 1)
     None → Some(1)
 
-first(item) : String → String ← slice(0, 1, item)
-append(state, item) : String × String → String ← f"{state}/{item}"
+first(item: String) → String ← slice(0, 1, item)
+append(state: String, item: String) → String ← f"{state}/{item}"

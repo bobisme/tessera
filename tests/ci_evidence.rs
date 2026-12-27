@@ -100,7 +100,7 @@ fn unsupported_and_conditional_evidence_stay_separate() {
         root,
         "main.tes",
         r#"use pending (dependency)
-main(xs) ← dependency xs
+main(xs) ← dependency(xs)
 
 test "independent"
   assert 1 = 1
@@ -123,7 +123,7 @@ test "independent"
     put(
         root,
         "matrix.tes",
-        "main(a,b) : Matrix Int m k × Matrix Int k n → Matrix Int m n\n  ← a @ b\n\
+        "main(a: Matrix Int m k,b: Matrix Int k n) → Matrix Int m n\n  ← a @ b\n\
          test \"independent\"\n  assert 1 = 1\n",
     );
     let report = ci(root, &["matrix.tes", "--prove"], 1);
@@ -153,7 +153,7 @@ fn nominal_provider_entries_report_unsupported_proofs_without_claiming_missing_b
         root,
         "main.tes",
         "use std.fs (readText)\ntype Text ← Text(String)\n\
-         main(path) : String → Text ← Text(readText(path))\n\
+         main(path: String) → Text ← Text(readText(path))\n\
          test \"independent\"\n  assert 1 = 1\n",
     );
     let report = ci(root, &["main.tes", "--prove"], 1);
@@ -197,7 +197,7 @@ fn a_transitive_edit_invalidates_a_confirmed_proof_even_when_claims_stay_the_sam
     assert_eq!(ci(root, &args, 1)["proof"]["status"], "invalid");
     put(root, "proof.json", &confirmed.to_string());
 
-    put(root, "leaf.tes", "pub copy(xs) ← reverse xs\n");
+    put(root, "leaf.tes", "pub copy(xs) ← reverse(xs)\n");
     let stale = ci(root, &args, 1);
     assert_eq!(stale["test_status"], "passed");
     assert_eq!(stale["proof"]["status"], "stale");
@@ -231,7 +231,7 @@ fn independent_applications_reuse_the_same_theorem_selectively() {
     put(
         root,
         "leaf.tes",
-        "pub values(xs) ← reverse xs\nspare(xs) ← xs\n",
+        "pub values(xs) ← reverse(xs)\nspare(xs) ← xs\n",
     );
     let initial = ci(root, &["main.tes", "--prove"], 0);
     assert_eq!(initial["proof"]["obligations"].as_array().unwrap().len(), 1);
@@ -248,7 +248,7 @@ fn independent_applications_reuse_the_same_theorem_selectively() {
     put(
         root,
         "leaf.tes",
-        "spare(xs) ← sort xs\n\npub values(xs) ← reverse   xs\n",
+        "spare(xs) ← sort(xs)\n\npub values(xs) ← reverse(xs)\n",
     );
     put(
         root,

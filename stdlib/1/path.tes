@@ -1,17 +1,17 @@
-use super.seq as seq
-use super.text as text
+use super.seq
+use super.text
 
 ## Convert text to a path using the platform's native representation.
-pub fromText(text) : String → Path ← ?
+pub fromText(text: String) → Path ← ?
 
 ## Preserve a native argument or environment value as a path.
-pub fromNative(value) : NativeString → Path ← ?
+pub fromNative(value: NativeString) → Path ← ?
 
 ## Join a child path; a root or platform prefix is an error.
-pub join(base, child) : Path × Path → Result Path IOError ← ?
+pub join(base: Path, child: Path) → Result Path IOError ← ?
 
 ## Render a path for display, replacing invalid text.
-pub display(path) : Path → String ← ?
+pub display(path: Path) → String ← ?
 
 ## Join parts of a path that is text, with "/" between them, and resolve "."
 ## and "..": `joinText(["/a/b", "../c"])` is "/a/c". The same on every system.

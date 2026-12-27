@@ -11,8 +11,8 @@ fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
     (output.status.success(), text)
 }
 
-const PROGRAM: &str = r##"use std.text as text
-use std.seq as seq
+const PROGRAM: &str = r##"use std.text
+use std.seq
 
 type Item ← ⟨tags: Seq String ∥ pair: (Int, Int)⟩
 
@@ -82,7 +82,7 @@ fn errors_name_the_place_inside_the_braces() {
 #[test]
 fn effects_inside_the_braces_count() {
     let dir = tempfile::tempdir().unwrap();
-    let source = "use std.time as time
+    let source = "use std.time
 
 shown() → String
   effects

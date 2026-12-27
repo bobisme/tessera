@@ -1,6 +1,6 @@
-use std.collections as collections
-use std.seq as seq
-use std.text as text
+use std.collections
+use std.seq
+use std.text
 
 ## Names for files, made of titles: accents go, repeated names get a number.
 bare(title: String) → String ←

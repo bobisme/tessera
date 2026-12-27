@@ -12,8 +12,8 @@ const HEADER: &str = include_str!("fixtures/resources/header.tes");
 const NESTED: &str = include_str!("fixtures/resources/nested.tes");
 const STREAM: &str = include_str!("fixtures/resources/stream.tes");
 const SINGLE: &str = "\
-use std.fs as fs
-main(path) : String → Result Bytes IOError ←
+use std.fs
+main(path: String) → Result Bytes IOError ←
   fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(2, file))
 ";
 
@@ -66,8 +66,8 @@ fn file_loans_cannot_move_into_values_or_escape_as_data() {
         "cancelStream(fs.streamFile(1, file)) → Ok",
     ] {
         let source = format!(
-            "use std.fs as fs\nstep(file, i) ← Ok(Some((fs.readUpTo(1, file)?, i + 1)))\n\
-main(path) : String → Result Bytes IOError ←
+            "use std.fs\nstep(file, i) ← Ok(Some((fs.readUpTo(1, file)?, i + 1)))\n\
+main(path: String) → Result Bytes IOError ←
   fs.withFile(path, ReadOnly, file ↦ {body})"
         );
         let (_dir, entry) = fixture(&source);
@@ -81,8 +81,8 @@ main(path) : String → Result Bytes IOError ←
 fn repeated_callbacks_can_borrow_a_live_cursor_without_owning_it() {
     let (_dir, entry) = fixture(
         "\
-use std.fs as fs
-main(path) : String → Result (Seq (Result Bytes IOError)) IOError ←
+use std.fs
+main(path: String) → Result (Seq (Result Bytes IOError)) IOError ←
   fs.withFile(path, ReadOnly, file ↦ reads(file))
 
 reads(file) ← Ok(map(count ↦ fs.readUpTo(count, file), [1, 1, 1]))
@@ -101,8 +101,8 @@ reads(file) ← Ok(map(count ↦ fs.readUpTo(count, file), [1, 1, 1]))
 
 #[test]
 fn parallel_callbacks_reject_file_effects_and_even_unused_cursor_captures() {
-    let direct = r#"use std.fs as fs
-main(paths) : Seq String → Seq (Result Bytes IOError) ←
+    let direct = r#"use std.fs
+main(paths: Seq String) → Seq (Result Bytes IOError) ←
   parMap(path ↦ fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(1, file)), paths)
 "#;
     for (source, expected) in [
@@ -111,16 +111,16 @@ main(paths) : Seq String → Seq (Result Bytes IOError) ←
             "parMap callback must be pure; it can perform fs.read",
         ),
         (
-            r#"use std.fs as fs
-main(path) : String → Result (Seq Int) IOError ←
+            r#"use std.fs
+main(path: String) → Result (Seq Int) IOError ←
   fs.withFile(path, ReadOnly, file ↦ Ok(parMap(keep(file), [1, 2])))
 keep(ignored, item) ← item
 "#,
             "parMap callback cannot capture a scoped file borrow",
         ),
         (
-            r#"use std.fs as fs
-main(path) : String → Result (Seq (Result Bytes IOError)) IOError ←
+            r#"use std.fs
+main(path: String) → Result (Seq (Result Bytes IOError)) IOError ←
   fs.withFile(path, ReadOnly, file ↦ Ok(parMap(n ↦ fs.readUpTo(n, file), [1, 2])))
 "#,
             "parMap callback cannot capture a scoped file borrow",
@@ -143,8 +143,8 @@ fn scoped_file_loans_cannot_be_captured_by_spawn_or_become_channel_messages() {
         ("sendLoan", "scoped file borrow"),
     ] {
         let source = format!(
-            r#"use std.fs as fs
-use std.task as task
+            r#"use std.fs
+use std.task
 readLoan(file, unit) ← fs.readUpTo(1, file)
 spawnRead(file, unit) ←
   _ ← task.spawn(readLoan(file), ["fs.readFile"])
@@ -154,7 +154,7 @@ sendLoan(file, unit) ←
   _ ← task.send(fifo.sender, file)
   Ok([])
 borrow(file) ← task.scope({body}(file))
-main(path) : String → Result Bytes IOError ← fs.withFile(path, ReadOnly, borrow)
+main(path: String) → Result Bytes IOError ← fs.withFile(path, ReadOnly, borrow)
 "#
         );
         let (_dir, entry) = fixture(&source);
@@ -166,7 +166,7 @@ main(path) : String → Result Bytes IOError ← fs.withFile(path, ReadOnly, bor
 
 #[test]
 fn cancelling_receiver_releases_committed_file_once_and_returns_the_pending_file() {
-    let source = r#"use std.task as task
+    let source = r#"use std.task
 produce(sender, path, unit) ←
   a ← task.openFile(path)?
   _ ← discard(task.send(sender, a))
@@ -187,7 +187,7 @@ run(path, unit) ←
   _ ← task.yield()
   _ ← task.cancel(consumer)
   task.join(producer)
-main(path) : String → Option (Result Int IOError) ← task.scope(run(path))
+main(path: String) → Option (Result Int IOError) ← task.scope(run(path))
 "#;
     let (outcome, events, _) = run_script(source, Script::default());
     assert_eq!(outcome.unwrap(), "⟨result: Some(Ok(1))⟩");
@@ -208,14 +208,14 @@ main(path) : String → Option (Result Int IOError) ← task.scope(run(path))
 
 #[test]
 fn a_file_moved_through_the_queue_cannot_be_read_through_the_old_alias() {
-    let source = r#"use std.task as task
+    let source = r#"use std.task
 run(path, unit) ←
   fifo ← task.fileChannel(1)
   file ← task.openFile(path)?
   _ ← discard(task.send(fifo.sender, file))
   _ ← task.receive(fifo.receiver)
   task.readFile(file, 1)
-main(path) : String → Result Bytes IOError ← task.scope(run(path))
+main(path: String) → Result Bytes IOError ← task.scope(run(path))
 "#;
     let (_dir, entry) = fixture(source);
     let linked = Project::load(entry).unwrap().link().unwrap();
@@ -311,42 +311,42 @@ fn affine_moves_reject_duplicates_and_callback_escapes_at_check_time() {
     for (source, expected) in [
         (
             r#"use std.net (connect, close)
-main(endpoint) : String → Result Unit IOError ←
+main(endpoint: String) → Result Unit IOError ←
   socket ← connect(endpoint)?
   _ ← fold((state, row) ↦ close(socket), Ok(()), [1])?
   close(socket)"#,
             "cannot move an affine capture in a repeated callback",
         ),
         (
-            r#"use std.task as task
+            r#"use std.task
 type Parcel ← Parcel(OwnedFile)
 type Missing ← Absent | Gone
 type Errors ← ErrorSet (Parcel, Missing)
-wrap(file) : OwnedFile → Result Unit Errors ← Err(Parcel(file))
+wrap(file: OwnedFile) → Result Unit Errors ← Err(Parcel(file))
 run(path, unit) ← Ok(wrap(task.openFile(path)?))
-main(path) : String → Unit ← discard(task.scope(run(path)))"#,
+main(path: String) → Unit ← discard(task.scope(run(path)))"#,
             "cannot return an affine value outside its task scope",
         ),
         // `Tree` is reached through `Leaf` first, where the cycle hides its file.
         (
-            r#"use std.task as task
+            r#"use std.task
 type Leaf ← Branch(Seq Tree) | Held(OwnedFile)
 type Tree ← Wrap(Leaf) | Gone
 run(path, unit) ←
   tree ← Wrap(Held(task.openFile(path)?))
   Ok(length([tree, tree]))
-main(path) : String → Result Int IOError ← task.scope(run(path))"#,
+main(path: String) → Result Int IOError ← task.scope(run(path))"#,
             "already moved",
         ),
         // One type holds a file or not, depending on its argument.
         (
-            r#"use std.task as task
+            r#"use std.task
 pub opaque type Box[a] ← Box(Type a)
 run(path, unit) ←
   number ← Box(1)
   file ← Box(task.openFile(path)?)
   Ok(length([number, number]) + length([file, file]))
-main(path) : String → Result Int IOError ← task.scope(run(path))"#,
+main(path: String) → Result Int IOError ← task.scope(run(path))"#,
             "already moved",
         ),
         (
@@ -354,11 +354,11 @@ main(path) : String → Result Int IOError ← task.scope(run(path))"#,
             "already moved",
         ),
         (
-            "use std.task as task\n\
+            "use std.task\n\
              run(path, unit) ←\n  file ← task.openFile(path)?\n  \
              _ ← if path = \"outer\" then length([file]) else 0\n  \
              task.readFile(file, 1)\n\
-             main(path) : String → Result Bytes IOError ← task.scope(run(path))",
+             main(path: String) → Result Bytes IOError ← task.scope(run(path))",
             "already moved",
         ),
         (
@@ -370,30 +370,30 @@ main(path) : String → Result Int IOError ← task.scope(run(path))"#,
             "parMap cannot send or capture an affine value",
         ),
         (
-            "use std.task as task\n\
+            "use std.task\n\
              type Parcel ← Parcel(OwnedFile)\n\
              child(parcel, unit) ←\n  match parcel\n    Parcel(f) → discard(task.readFile(f, 1))\n\
              run(path, unit) ←\n  file ← task.openFile(path)?\n  \
              item ← Parcel(file)\n  \
              _ ← task.spawn(child(item), [])\n  \
              Ok(())\n\
-             main(path) : String → Result Unit IOError ← task.scope(run(path))",
+             main(path: String) → Result Unit IOError ← task.scope(run(path))",
             "spawn cannot capture an affine value",
         ),
         (
-            "use std.task as task\n\
+            "use std.task\n\
              type Parcel ← Parcel(OwnedFile)\n\
              run(path, unit) ← Ok(Parcel(task.openFile(path)?))\n\
-             main(path) : String → Unit ← discard(task.scope(run(path)))",
+             main(path: String) → Unit ← discard(task.scope(run(path)))",
             "cannot return an affine value outside its task scope",
         ),
         (
-            "use std.task as task\n\
+            "use std.task\n\
              run(path, unit) ←\n  file ← task.openFile(path)?\n  \
              items ← [file]\n  \
              _ ← task.readFile(items[0], 1)?\n  \
              task.readFile(items[0], 1)\n\
-             main(path) : String → Result Bytes IOError ← task.scope(run(path))",
+             main(path: String) → Result Bytes IOError ← task.scope(run(path))",
             "already moved",
         ),
     ] {
@@ -411,7 +411,7 @@ fn segmented_callbacks_cannot_copy_affine_seeds_even_under_zero_fuel() {
         ("scanAfter", "ragged.count(repeated)"),
     ] {
         let source = format!(
-            r#"use std.task as task
+            r#"use std.task
 use std.segmented as ragged
 run(path, histories, unit) ←
   file ← task.openFile(path)?
@@ -421,7 +421,7 @@ step(file, segments) ←
   repeated ← ragged.{transform}(keep, file, segments)
   Stop({consume})
 keep(file, item) ← file
-main(path, histories) : String × Seq (Seq Int) → Result (Result Int Int) IOError ←
+main(path: String, histories: Seq (Seq Int)) → Result (Result Int Int) IOError ←
   task.scope(run(path, histories))
 "#
         );
@@ -437,12 +437,12 @@ main(path, histories) : String × Seq (Seq Int) → Result (Result Int Int) IOEr
 
 #[test]
 fn task_cleanup_preserves_a_propagated_file_error_and_its_release_failure() {
-    let source = r#"use std.task as task
+    let source = r#"use std.task
 run(path, unit) ←
   file ← task.openFile(path)?
   bytes ← task.readFile(file, 1)?
   Ok(bytes)
-main(path) : String → Result Bytes IOError ← task.scope(run(path))
+main(path: String) → Result Bytes IOError ← task.scope(run(path))
 "#;
     let script = Script {
         fail_read: Some("outer"),
@@ -465,7 +465,7 @@ main(path) : String → Result Bytes IOError ← task.scope(run(path))
 
 #[test]
 fn deadline_cancellation_joins_outstanding_io_before_releasing_the_losers_file() {
-    let source = r#"use std.task as task
+    let source = r#"use std.task
 use std.time as clock
 worker(path, unit) ←
   file ← task.openFile(path)?
@@ -477,7 +477,7 @@ run(path, unit) ←
   start ← clock.monotonicNow()
   ticket ← task.spawn(worker(path), ["fs.readFile", "time.timer"])
   task.joinUntil(ticket, clock.after(start, clock.nanoseconds(5)))
-main(path) : String → ⟨value: Option (Result Bytes IOError) ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run(path))
+main(path: String) → ⟨value: Option (Result Bytes IOError) ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run(path))
 "#;
     let (outcome, events, _) = run_script(source, Script::default());
     assert_eq!(
@@ -528,9 +528,9 @@ fn scoped_files_preserve_native_paths_and_exact_grants() {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     let (_dir, entry) = fixture(
         r#"use std.cli (args)
-use std.fs as fs
+use std.fs
 use std.path (fromNative)
-main() : () → Result Bytes IOError ←
+main() → Result Bytes IOError ←
   argv ← args()?
   fs.withFile(fromNative(argv[0]), ReadOnly, file ↦ fs.readUpTo(2, file))
 "#,
@@ -743,8 +743,8 @@ fn run_plan(
 }
 
 /// Tasks that are inside one `withFile` expression at the same time.
-const SHARED: &str = r#"use std.task as task
-use std.fs as fs
+const SHARED: &str = r#"use std.task
+use std.fs
 use std.io (print)
 body(f) ←
   first ← fs.readUpTo(1, f)?
@@ -762,9 +762,9 @@ fn tasks_inside_the_same_with_file_read_their_own_file() {
         r#"run(names, unit) ←
   tickets ← map(name ↦ task.spawn(kid(name), ["fs.readFile"]), names)
   map(ticket ↦ f"{task.join(ticket)}", tickets)
-main(names) : Seq String → Seq String ← task.scope(run(names))
+main(names: Seq String) → Seq String ← task.scope(run(names))
 "#,
-        r#"main(names) : Seq String → Seq String ←
+        r#"main(names: Seq String) → Seq String ←
   task.mapConcurrent(2, name ↦ f"{Some(hold(name))}", names, ["fs.readFile"])
 "#,
     ] {
@@ -833,7 +833,7 @@ run(path, n, unit) ←
   other ← task.spawn(third(n), [])
   results ← map(ticket ↦ f"{{task.join(ticket)}}", tickets)
   (results, task.join(other))
-main(path) : String → (Seq String, Option Int) ← task.scope(run(path, length(path) - MINUS))
+main(path: String) → (Seq String, Option Int) ← task.scope(run(path, length(path) - MINUS))
 "#
         )
     };
@@ -1000,9 +1000,9 @@ fn owned_file_stream_cleanup_on_cancellation_and_mapper_failure_preserves_primar
         ("fail", false, "quotient"),
     ] {
         let source = format!(
-            "use std.fs as fs\nuse std.io (printOrFail)\n\
+            "use std.fs\nuse std.io (printOrFail)\n\
              fail(_bytes) ←\n  _ ← printOrFail(\"mapping\")\n  Ok(quotient(1, 0))\n\
-             main(path) : String → Result (Seq {}) IOError ←\n  \
+             main(path: String) → Result (Seq {}) IOError ←\n  \
              path → fs.streamFile(1) → mapStream({callback}) → takeUpTo(2)",
             if cancelled { "Bytes" } else { "Int" },
         );
@@ -1039,7 +1039,7 @@ fn streaming_word_count_stops_at_the_byte_quota_and_releases_once() {
     let source = "\
 use std.fs (streamFile)
 use std.text (countUtf8Words, WordLimitError)
-main(path) : String → Result (Result (Map String Int) WordLimitError) IOError ←
+main(path: String) → Result (Result (Map String Int) WordLimitError) IOError ←
   path → streamFile(1) → countUtf8Words((1, 64, 128))
 ";
     let (result, events, _) = run_script(source, Script::default());
@@ -1062,8 +1062,8 @@ main(path) : String → Result (Result (Map String Int) WordLimitError) IOError 
 #[test]
 fn owned_file_stream_preserves_the_modeled_read_failure_and_cleanup() {
     let source = "\
-use std.fs as fs
-main(path) : String → Result (Seq Bytes) IOError ←
+use std.fs
+main(path: String) → Result (Seq Bytes) IOError ←
   path → fs.streamFile(1) → takeUpTo(1)
 ";
     let (result, events, _) = run_script(
@@ -1118,10 +1118,10 @@ fn scope_joins_before_releasing_on_normal_return_and_reports_a_primary_release_e
 
 #[test]
 fn outer_ensures_checks_the_result_after_cleanup_and_print_failures_unwind() {
-    let source = r#"use std.fs as fs
+    let source = r#"use std.fs
 use std.io (printOrFail)
 
-main(path) : String → Result Bytes IOError
+main(path: String) → Result Bytes IOError
   spec
     ensures isOk(result)
   ←

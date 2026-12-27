@@ -40,8 +40,8 @@ compiler shares a pure computation across two call sites.
 ```tessera
 use stats as s
 report(xs) ←
-  μ ← s.mean xs
-  ⟨left: μ ∥ right: s.mean xs⟩
+  μ ← s.mean(xs)
+  ⟨left: μ ∥ right: s.mean(xs)⟩
 ```
 
 | Revision | Resolution and what a comparison may claim |

@@ -196,7 +196,7 @@ fn builds_can_share_a_package_and_paths_can_be_any_text() {
     fs::create_dir_all(&temporary).unwrap();
     fs::rename(packaged.root().join("runtime"), base.join("run time")).unwrap();
     let source = base.join("progr am ß.tes");
-    fs::write(&source, "main(x, y) : Int × Int → Int ← quotient(x, y)\n").unwrap();
+    fs::write(&source, "main(x: Int, y: Int) → Int ← quotient(x, y)\n").unwrap();
     let start = |name: &str| {
         let destination = base.join(name);
         let child = Command::new(super::TESSERA)

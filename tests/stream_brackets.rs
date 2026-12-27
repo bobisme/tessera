@@ -20,12 +20,12 @@ use std::fs;
 const HEAD: &str = r#"use std.fs (streamFile)
 use std.io (printOrFail as print)
 use std.seq (range)
-use std.task as task
+use std.task
 use std.task (Failed, Cancelled)
 use std.text (countUtf8Words)
 use std.time as clock
 
-rest(n) : Int → Unit ← clock.sleep(clock.nanoseconds(n))
+rest(n: Int) → Unit ← clock.sleep(clock.nanoseconds(n))
 
 how(outcome) ← match outcome
   Ok(_) → "ok"
@@ -35,16 +35,16 @@ how(outcome) ← match outcome
 undo(x, outcome) ← print(f"release {how(outcome)}")
 undoInt(n, outcome) ← print(f"release {n} {how(outcome)}")
 
-pulled(taken) : Result (Seq Bytes) IOError → String ← match taken
+pulled(taken: Result (Seq Bytes) IOError) → String ← match taken
   Ok(chunks) → f"{chunks}"
   Err(error) → f"{error}"
 
-words(path) : String → String ← match countUtf8Words((100, 100, 100), streamFile(2, path))
+words(path: String) → String ← match countUtf8Words((100, 100, 100), streamFile(2, path))
   Ok(Ok(counts)) → f"{length(counts)} words"
   Ok(Err(_)) → "limit"
   Err(error) → f"{error}"
 
-got(value) : Option String → String ← match value
+got(value: Option String) → String ← match value
   Some(text) → text
   None → "none"
 "#;
@@ -131,7 +131,7 @@ failsFirst(path) ←
 failsAfter(path) ← task.bracket(0, n ↦ f"{words(path)} {quotient(1, n)}", (n, o) ↦ print(f"{words(path)} {quotient(2, n)}"))
 badSize(path) ← task.bracket(0, n ↦ pulled(takeUpTo(1, streamFile(n, path))), undoInt)
 badSizeInRelease(path) ← task.bracket(0, n ↦ "body", (n, o) ↦ print(pulled(takeUpTo(n - 1, streamFile(1, path)))))
-first(path) : String → Result Int IOError ←
+first(path: String) → Result Int IOError ←
   chunks ← task.bracket(path, p ↦ takeUpTo(1, streamFile(1, p)), (p, o) ↦ print(how(o)))?
   _ ← print("after")
   Ok(length(chunks))
@@ -168,7 +168,7 @@ fn tasks_read_streams() {
             "bracketInChild",
         ],
         r#"
-two(each) : (String, String) → String ← f"{each.0} {each.1}"
+two(each: (String, String)) → String ← f"{each.0} {each.1}"
 paired(path) ← two(task.both(unit ↦ pulled(takeUpTo(2, streamFile(2, path))), unit ↦ words("a"), RIGHTS))
 mapped(path) ← f"{task.mapConcurrent(2, p ↦ pulled(takeUpTo(1, streamFile(3, p))), [path, "a", "none", path], RIGHTS)}"
 # A child without the right gets an error from the first pull, and only there.
@@ -228,18 +228,18 @@ fn serve_loops_read_streams() {
     let files = files.iter().map(String::as_str);
     let flags: Vec<_> = GRANTS.into_iter().chain(files).collect();
     let body = r#"
-next(path, unit) : String × Unit → String ←
+next(path: String, unit: Unit) → String ←
   s ← streamFile(4, f"{path}")
   _ ← rest(4)
   pulled(takeUpTo(2, s))
-work(path, once, item) : String × Int × String → Unit ←
+work(path: String, once: Int, item: String) → Unit ←
   s ← streamFile(1, f"{path}")
   _ ← print(f"{item} {words(path)}")
   _ ← rest(3)
   _ ← print(pulled(takeUpTo(1, s)))
   if once = 1 then task.requestStop() else ()
 ended(s, reason) ← print(f"shutdown {pulled(takeUpTo(1, s))}")
-main(path, once) : String × Int → Unit ←
+main(path: String, once: Int) → Unit ←
   last ← streamFile(3, f"{path}")
   task.serve(next(path), item ↦ work(path, once, item), ended(last))
 "#;
@@ -266,13 +266,13 @@ fn an_error_of_a_child_names_its_stream() {
     let mut program = packaged.program(
         "returned",
         r#"use std.fs (streamFile)
-use std.task as task
+use std.task
 rights(all) ← if all = 1 then ["fs.readFile"] else []
-child(path, unit) : String × Unit → Result Int IOError ←
+child(path: String, unit: Unit) → Result Int IOError ←
   s ← streamFile(2, path)
   chunks ← task.bracket(1, n ↦ takeUpTo(n, s), (n, o) ↦ ())?
   Ok(length(chunks))
-main(path, all) : String × Int → Result Int IOError ← task.both(child(path), unit ↦ 1, rights(all)).0
+main(path: String, all: Int) → Result Int IOError ← task.both(child(path), unit ↦ 1, rights(all)).0
 "#,
     );
     program.effects = true;
@@ -298,15 +298,15 @@ fn a_bracket_releases_the_paths_of_its_streams() {
     let mut program = packaged.program(
         "paths",
         r#"use std.fs (streamFile)
-use std.task as task
-size(taken) : Result (Seq Bytes) IOError → Int ← match taken
+use std.task
+size(taken: Result (Seq Bytes) IOError) → Int ← match taken
   Ok(chunks) → length(chunks)
   Err(_) → 100
 turn(path, read, total, n) ←
   s ← streamFile(1, f"{path}{n}")
   t ← streamFile(2, f"{path}{n}{n}")
   total + task.bracket(streamFile(3, f"{n}{path}"), r ↦ if read = 0 then 1 else size(takeUpTo(1, s)) + size(takeUpTo(1, r)), (r, o) ↦ if read < 2 then () else cancelStream(t))
-main(path, turns, read) : String × Int × Int → Int ←
+main(path: String, turns: Int, read: Int) → Int ←
   (total, n) ← iterate(state ↦ (turn(path, read, state.0, state.1), state.1 + 1), turns, (0, 0))
   total
 "#,

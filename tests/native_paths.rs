@@ -88,10 +88,10 @@ fn texts_with_a_nul_are_joined_as_in_run() {
     let packaged = Packaged::new();
     let source = "use std.path (fromText, join, display)
 use std.cli (args)
-shown(a, b) : String × String → String ← match join(fromText(a), fromText(b))
+shown(a: String, b: String) → String ← match join(fromText(a), fromText(b))
   Ok(p) → f\"{display(p)} {p = fromText(display(p))}\"
   Err(e) → f\"{e}\"
-main(all) : Seq String → Seq (Seq String) ← map(a ↦ map(b ↦ shown(a, b), all), all)
+main(all: Seq String) → Seq (Seq String) ← map(a ↦ map(b ↦ shown(a, b), all), all)
 ";
     let program = Engines::new(&packaged, "nul", source);
     let input = packaged.dir.path().join("texts");
@@ -114,9 +114,9 @@ main(all) : Seq String → Seq (Seq String) ← map(a ↦ map(b ↦ shown(a, b),
 fn joined_paths_name_files() {
     let packaged = Packaged::new();
     let source = "use std.cli (args)
-use std.fs as fs
+use std.fs
 use std.path (fromText, fromNative, join, display)
-main() : () → Result (Seq String) IOError ←
+main() → Result (Seq String) IOError ←
   w ← args()?
   path ← join(fromText(\"dir\"), fromNative(w[0]))?
   _ ← fs.tryWriteText(path, \"written\")?
@@ -167,23 +167,23 @@ fn paths_need_no_right() {
     let programs = [
         (
             "task",
-            "use std.task as task
+            "use std.task
 use std.path (fromText, join, display)
-kid(unit) : Unit → String ← match join(fromText(\"a\"), fromText(\"b\"))
+kid(unit: Unit) → String ← match join(fromText(\"a\"), fromText(\"b\"))
   Ok(p) → display(p)
   Err(_) → \"no\"
-main(n) : Int → (String, Int) ← task.both(kid, unit ↦ n, [])
+main(n: Int) → (String, Int) ← task.both(kid, unit ↦ n, [])
 ",
         ),
         (
             "contract",
             "use std.path (fromText, display)
-named(text)
-  : String → Int
+named(text: String)
+  → Int
   spec
     requires display(fromText(text)) = text
   ← length(text)
-main(n) : Int → Int ← named(\"é\")
+main(n: Int) → Int ← named(\"é\")
 ",
         ),
         (
@@ -191,7 +191,7 @@ main(n) : Int → Int ← named(\"é\")
             "use std.path (fromText, join, display)
 type Failed ← Failed(IOError)
 type Late ← Late(String)
-main(n) : Int → Result String (ErrorSet (Failed, Late)) ←
+main(n: Int) → Result String (ErrorSet (Failed, Late)) ←
   p ← join(fromText(\"a\"), fromText(\"/b\")) → mapErr(Failed)?
   if n > 5 then Err(Late(\"late\")) else Ok(display(p))
 ",
@@ -199,7 +199,7 @@ main(n) : Int → Result String (ErrorSet (Failed, Late)) ←
         (
             "returned",
             "use std.path (fromText, join, display)
-main(n) : Int → Result String IOError ←
+main(n: Int) → Result String IOError ←
   p ← join(fromText(\"a\"), fromText(\"/b\"))?
   Ok(display(p))
 ",
@@ -208,7 +208,7 @@ main(n) : Int → Result String IOError ←
             "search",
             "use std.path (fromText, join, display)
 use std.regex (matches)
-main(n) : Int → Bool ← match join(fromText(\"a\"), fromText(f\"{n}\"))
+main(n: Int) → Bool ← match join(fromText(\"a\"), fromText(f\"{n}\"))
   Ok(p) → matches(display(p), \"^a/[0-9]+$\")
   Err(_) → matches(\"\", \"x\")
 ",
@@ -234,11 +234,11 @@ fn a_text_as_a_result_is_that_of_run() {
     let input = packaged.dir.path().join("text");
     let file = input.to_str().unwrap();
     for (name, effects, source) in [
-        ("pure", false, "main(a) : String → (Result String IOError, Bool) ← (ioTextOk(a), ioTextOk(a) = Ok(a))\n"),
-        ("result", false, "main(a) : String → Result String IOError ← ioTextOk(f\"{a}!\")\n"),
+        ("pure", false, "main(a: String) → (Result String IOError, Bool) ← (ioTextOk(a), ioTextOk(a) = Ok(a))\n"),
+        ("result", false, "main(a: String) → Result String IOError ← ioTextOk(f\"{a}!\")\n"),
         ("branch", true, "use std.fs (tryReadText)
-got(path) : String → Result String IOError ← if path = \"none\" then ioTextOk(\"skipped\") else tryReadText(path)
-main(a) : String → Seq (Result String IOError) ← map(got, [\"none\", a, \"none\"])
+got(path: String) → Result String IOError ← if path = \"none\" then ioTextOk(\"skipped\") else tryReadText(path)
+main(a: String) → Seq (Result String IOError) ← map(got, [\"none\", a, \"none\"])
 "),
     ] {
         let mut program = packaged.program(name, source);
@@ -265,11 +265,11 @@ fn memory_is_released_and_refused() {
     let source = "use std.path (fromText, join, display)
 use std.io (printOrFail)
 use std.seq (range)
-one(name) : String → Int ← match join(fromText(name), fromText(name))
+one(name: String) → Int ← match join(fromText(name), fromText(name))
   Ok(p) → length(display(p))
   Err(_) → 1
 turn(total, i) ← total + one(\"abc\") + one(\"/a\")
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   _ ← printOrFail(\"armed\")
   fold(turn, 0, range(0, n))
 ";

@@ -95,7 +95,7 @@ fn it_runs_a_stored_plan_as_run_does() {
             &["[\"aB 1é\"]"],
         ),
         (
-            "use std.math as math\nuse std.math (sin, cos, tan, asin, acos, atan, atan2, tanh, ln, log2, log10, power)\nmain(x: F64) → Seq F64 ← [sin(x), cos(x), tan(x), asin(x), acos(x), atan(x), atan2(x, 2.0), tanh(x), math.exp(x), ln(x), log2(x), log10(x), power(x, 3.0)]\n",
+            "use std.math\nuse std.math (sin, cos, tan, asin, acos, atan, atan2, tanh, ln, log2, log10, power)\nmain(x: F64) → Seq F64 ← [sin(x), cos(x), tan(x), asin(x), acos(x), atan(x), atan2(x, 2.0), tanh(x), math.exp(x), ln(x), log2(x), log10(x), power(x, 3.0)]\n",
             &["[0.5]", "[-0.5]"],
         ),
     ] {

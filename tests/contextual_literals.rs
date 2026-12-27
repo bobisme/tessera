@@ -106,7 +106,7 @@ fn incomplete_states_still_report_real_mistakes() {
             "if needs a common arm type, got Seq Int and Seq String",
         ),
     ] {
-        let source = format!("main(xs) : Seq Int → Int ←\n  found ← {body}\n  1\n");
+        let source = format!("main(xs: Seq Int) → Int ←\n  found ← {body}\n  1\n");
         fs::write(&entry, source).unwrap();
         let (accepted, text) = cli("check", &entry, &["--no-lean"]);
         assert!(!accepted, "{body}");

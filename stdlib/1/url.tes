@@ -1,7 +1,7 @@
-use super.bytes as bytes
-use super.net as net
-use super.seq as seq
-use super.text as text
+use super.bytes
+use super.net
+use super.seq
+use super.text
 
 ## The parts of an address, as written: nothing is decoded. `port` is the text
 ## after the colon. A part that is not there is None; `path` can be empty.

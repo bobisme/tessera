@@ -1,18 +1,18 @@
 use std.io (printOrFail)
-use std.task as task
+use std.task
 use std.time (after, monotonicNow, seconds, sleep)
 
 # No deadline here is close: it is an hour ahead, or has passed already.
 soon() ← after(monotonicNow(), seconds(3600))
 
-name(late) : Bool → String ← if late then "late" else "on time"
+name(late: Bool) → String ← if late then "late" else "on time"
 
-got(value) : Option Int → Int ←
+got(value: Option Int) → Int ←
   match value
     Some(n) → n
     None → 0
 
-total(ns) : Seq Int → Int ← fold((a, b) ↦ a + b, 0, ns)
+total(ns: Seq Int) → Int ← fold((a, b) ↦ a + b, 0, ns)
 
 run(n, unit) ←
   child ← task.spawn(unit ↦ quotient(6, n), [])
@@ -35,4 +35,4 @@ run(n, unit) ←
   _ ← printOrFail(f"both {name(both = 0)}")
   got(joined.value) + got(received.value) + total(all.value) + mapped + both
 
-main(n) : Int → Int ← task.scope(run(n))
+main(n: Int) → Int ← task.scope(run(n))

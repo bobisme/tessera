@@ -1,4 +1,4 @@
-use std.csv as csv
+use std.csv
 pub use std.csv (Error as CsvError)
 
 ## Describe a problem in a table, starting with where it is.

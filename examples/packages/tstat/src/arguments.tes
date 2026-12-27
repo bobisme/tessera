@@ -1,4 +1,4 @@
-use std.seq as seq
+use std.seq
 
 pub type Table ← ⟨path: String ∥ by: String ∥ value: String⟩
 pub type Command ← Summary(Table) | Compare(Table, Table)

@@ -1,7 +1,7 @@
 use std.fs (streamFile)
 use std.io (printOrFail)
 
-main(path, size, bound) : String × Int × Int → Result (Seq Bytes) IOError ←
+main(path: String, size: Int, bound: Int) → Result (Seq Bytes) IOError ←
   chunks ← streamFile(size, path)
   _ ← printOrFail("before")
   taken ← takeUpTo(bound, chunks)?

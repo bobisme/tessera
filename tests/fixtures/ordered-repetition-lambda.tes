@@ -1,6 +1,6 @@
 use std.io (printOrFail as print)
 
-main(groups, limit) : Seq (Seq Int) × Int → Result Unit String ←
+main(groups: Seq (Seq Int), limit: Int) → Result Unit String ←
   for group in groups
     bump ← state ↦ state + length(group)
     count ← iterate(bump, 2, 0)

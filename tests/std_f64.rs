@@ -40,7 +40,7 @@ fn call(name: &str) -> &'static str {
 /// The bits of each result, from a program that maps the function over a list.
 fn results(name: &str, inputs: &[Vec<f64>]) -> Vec<u64> {
     let source = format!(
-        "use std.math as math\n\
+        "use std.math\n\
          main(ps: Seq (F64, F64)) → Seq F64 ← map(p ↦ math.{name}{}, ps)\n",
         call(name)
     );
@@ -99,7 +99,7 @@ fn a_result_that_is_not_finite_fails_with_its_operands() {
             .collect();
         let arguments = names[..case.inputs.len()].join(", ");
         let source = format!(
-            "use std.math as math\nmain({}) → F64 ← math.{}({arguments})\n",
+            "use std.math\nmain({}) → F64 ← math.{}({arguments})\n",
             parameters.join(", "),
             case.name
         );

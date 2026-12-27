@@ -87,10 +87,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 52,
+          "end": 51,
           "file": "<repo>/tests/fixtures/native-deployment/checked-payload.tes",
           "line": 3,
-          "start": 48
+          "start": 47
         },
         "message": "shape [1] does not match expected [2]",
         "operation": "constructor"
@@ -121,10 +121,10 @@
       "program": "tests/fixtures/error-sets/handled.tes",
       "report": {
         "call": {
-          "end": 44,
+          "end": 43,
           "file": "<repo>/tests/fixtures/error-sets/handled.tes",
           "line": 18,
-          "start": 40
+          "start": 39
         },
         "class": "arithmetic",
         "declaration": {
@@ -177,10 +177,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 25,
+          "end": 10,
           "file": "<repo>/examples/packages/http-service/src/workload.tes",
           "line": 87,
-          "start": 12
+          "start": 9
         },
         "message": "expected 0 scalar arguments, got 1",
         "operation": "input"
@@ -271,10 +271,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 43,
+          "end": 10,
           "file": "<repo>/examples/std-json.tes",
           "line": 4,
-          "start": 11
+          "start": 9
         },
         "message": "entry returned Err(⟨byteOffset: 7 ∥ path: [Field(\"x\")] ∥ code: \"duplicateKey\"⟩)",
         "operation": "result"
@@ -290,10 +290,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 43,
+          "end": 10,
           "file": "<repo>/examples/std-json.tes",
           "line": 4,
-          "start": 11
+          "start": 9
         },
         "message": "entry returned Err(⟨byteOffset: 9 ∥ path: [Element(1), Field(\"x\")] ∥ code: \"unexpectedEnd\"⟩)",
         "operation": "result"
@@ -403,10 +403,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 63,
+          "end": 10,
           "file": "<repo>/tests/fixtures/native-deployment/application.tes",
           "line": 9,
-          "start": 26
+          "start": 9
         },
         "message": "argument 2: element 1: expected Int",
         "operation": "input"
@@ -428,10 +428,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 68,
+          "end": 65,
           "file": "<repo>/tests/fixtures/native-deployment/arithmetic.tes",
           "line": 1,
-          "start": 67
+          "start": 64
         },
         "message": "integer overflow",
         "operation": "add"
@@ -648,10 +648,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 60,
+          "end": 59,
           "file": "<repo>/tests/fixtures/backends/axis-failure-index.tes",
           "line": 1,
-          "start": 44
+          "start": 43
         },
         "message": "<repo>/tests/fixtures/backends/axis-failure-index.tes:line 1: axis sum overflow at logical index 4",
         "operation": "sumAxis"
@@ -682,10 +682,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 36,
+          "end": 8,
           "file": "<repo>/examples/bytes.tes",
           "line": 1,
-          "start": 9
+          "start": 7
         },
         "message": "expected Int[0..255] elements in 0..255",
         "operation": "input"
@@ -734,10 +734,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 102,
+          "end": 15,
           "file": "<repo>/examples/channels.tes",
           "line": 1,
-          "start": 16
+          "start": 14
         },
         "message": "input outside [0, 255]",
         "operation": "input"
@@ -756,10 +756,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 102,
+          "end": 15,
           "file": "<repo>/examples/channels.tes",
           "line": 1,
-          "start": 16
+          "start": 14
         },
         "message": "input outside [0, 255]",
         "operation": "input"
@@ -783,10 +783,10 @@
           "unit": "elements"
         },
         "declaration": {
-          "end": 102,
+          "end": 15,
           "file": "<repo>/examples/channels.tes",
           "line": 1,
-          "start": 16
+          "start": 14
         },
         "message": "expected 6 elements, got 5",
         "operation": "input_shape"
@@ -1007,10 +1007,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 41,
+          "end": 13,
           "file": "<stage>/contract-entry-returned-error/contract-entry-returned-error.tes",
           "line": 8,
-          "start": 14
+          "start": 12
         },
         "message": "entry returned Err(\"DivisionByZero\")",
         "operation": "result"
@@ -1244,10 +1244,10 @@
         },
         "class": "predicate_evaluation",
         "declaration": {
-          "end": 39,
+          "end": 38,
           "file": "<stage>/contract-helper-evaluation/contractChecks.tes",
           "line": 2,
-          "start": 31
+          "start": 30
         },
         "message": "division by zero",
         "operation": "quotient",
@@ -1451,10 +1451,10 @@
         },
         "class": "predicate_evaluation",
         "declaration": {
-          "end": 39,
+          "end": 38,
           "file": "<stage>/contract-ordered-evaluation/contractChecks.tes",
           "line": 2,
-          "start": 31
+          "start": 30
         },
         "message": "division by zero",
         "operation": "quotient",
@@ -1601,10 +1601,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 85,
+          "end": 13,
           "file": "<stage>/contract-register-conflict/contract-register-conflict.tes",
-          "line": 35,
-          "start": 2
+          "line": 34,
+          "start": 12
         },
         "message": "entry returned Err(ConflictingVersion(1))",
         "operation": "result"
@@ -1636,10 +1636,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 85,
+          "end": 13,
           "file": "<stage>/contract-register-replica/contract-register-replica.tes",
-          "line": 35,
-          "start": 2
+          "line": 34,
+          "start": 12
         },
         "message": "entry returned Err(UnknownReplica(3))",
         "operation": "result"
@@ -2322,10 +2322,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 79,
+          "end": 11,
           "file": "<repo>/tests/fixtures/native-coverage/effect-values.tes",
           "line": 6,
-          "start": 12
+          "start": 10
         },
         "message": "entry returned Err(\"five after 12\")",
         "operation": "result"
@@ -2341,10 +2341,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 83,
+          "end": 80,
           "file": "<repo>/tests/fixtures/backends/binary-failure-index.tes",
           "line": 1,
-          "start": 82
+          "start": 79
         },
         "message": "<repo>/tests/fixtures/backends/binary-failure-index.tes:line 1: elementwise overflow or division by zero at logical index 2",
         "operation": "add"
@@ -2396,10 +2396,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 42,
+          "end": 40,
           "file": "<repo>/examples/energy.tes",
           "line": 1,
-          "start": 40
+          "start": 38
         },
         "message": "<repo>/examples/energy.tes:line 1: elementwise overflow or division by zero at logical index 0",
         "operation": "multiply"
@@ -2430,10 +2430,10 @@
       "report": {
         "class": "host_operation",
         "declaration": {
-          "end": 58,
+          "end": 10,
           "file": "<repo>/tests/fixtures/native-coverage/file-bytes.tes",
           "line": 4,
-          "start": 18
+          "start": 9
         },
         "message": "entry returned Err(Denied)",
         "operation": "result"
@@ -2687,10 +2687,10 @@
       "program": "tests/fixtures/native-deployment/file-pulls.tes",
       "report": {
         "call": {
-          "end": 64,
+          "end": 63,
           "file": "<repo>/tests/fixtures/native-deployment/file-pulls.tes",
           "line": 7,
-          "start": 60
+          "start": 59
         },
         "class": "host_operation",
         "declaration": {
@@ -2846,10 +2846,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 58,
+          "end": 55,
           "file": "<repo>/tests/fixtures/native-coverage/flat-seq-transforms.tes",
           "line": 47,
-          "start": 52
+          "start": 49
         },
         "message": "filter mask has length 1; expected 2",
         "operation": "filter"
@@ -2896,10 +2896,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 82,
+          "end": 81,
           "file": "<repo>/tests/fixtures/native-coverage/flat-seq-transforms.tes",
           "line": 52,
-          "start": 81
+          "start": 80
         },
         "message": "integer overflow",
         "operation": "add"
@@ -2968,10 +2968,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 81,
+          "end": 80,
           "file": "<repo>/tests/fixtures/native-coverage/flat-seq-transforms.tes",
           "line": 31,
-          "start": 73
+          "start": 72
         },
         "message": "division by zero",
         "operation": "quotient"
@@ -3061,17 +3061,17 @@
       "program": "tests/fixtures/native-coverage/flat-seq-transforms.tes",
       "report": {
         "call": {
-          "end": 55,
+          "end": 54,
           "file": "<repo>/tests/fixtures/native-coverage/flat-seq-transforms.tes",
           "line": 54,
-          "start": 54
+          "start": 53
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 76,
+          "end": 75,
           "file": "<repo>/tests/fixtures/native-coverage/flat-seq-transforms.tes",
           "line": 54,
-          "start": 75
+          "start": 74
         },
         "message": "integer overflow",
         "operation": "add"
@@ -3300,10 +3300,10 @@
       "report": {
         "class": "bounds",
         "declaration": {
-          "end": 57,
+          "end": 54,
           "file": "<repo>/tests/fixtures/native-coverage/flat-text.tes",
           "line": 9,
-          "start": 56
+          "start": 53
         },
         "message": "index 1 is out of bounds",
         "operation": "index"
@@ -3376,10 +3376,10 @@
       "program": "tests/fixtures/native-coverage/flat-text.tes",
       "report": {
         "call": {
-          "end": 75,
+          "end": 72,
           "file": "<repo>/tests/fixtures/native-coverage/flat-text.tes",
           "line": 24,
-          "start": 57
+          "start": 54
         },
         "class": "precondition",
         "declaration": {
@@ -3470,17 +3470,17 @@
       "program": "tests/fixtures/backends/repeated-helper.tes",
       "report": {
         "call": {
-          "end": 23,
+          "end": 24,
           "file": "<repo>/tests/fixtures/backends/repeated-helper.tes",
           "line": 4,
           "start": 16
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 43,
+          "end": 42,
           "file": "<repo>/tests/fixtures/backends/repeated-helper.tes",
           "line": 1,
-          "start": 41
+          "start": 40
         },
         "message": "<repo>/tests/fixtures/backends/repeated-helper.tes:line 1: elementwise overflow or division by zero at logical index 0",
         "operation": "multiply"
@@ -3498,17 +3498,17 @@
       "program": "tests/fixtures/backends/repeated-helper.tes",
       "report": {
         "call": {
-          "end": 43,
+          "end": 45,
           "file": "<repo>/tests/fixtures/backends/repeated-helper.tes",
           "line": 4,
-          "start": 36
+          "start": 37
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 43,
+          "end": 42,
           "file": "<repo>/tests/fixtures/backends/repeated-helper.tes",
           "line": 1,
-          "start": 41
+          "start": 40
         },
         "message": "<repo>/tests/fixtures/backends/repeated-helper.tes:line 1: elementwise overflow or division by zero at logical index 1",
         "operation": "multiply"
@@ -3562,10 +3562,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 35,
+          "end": 5,
           "file": "<repo>/examples/ingestion-report.tes",
           "line": 142,
-          "start": 7
+          "start": 4
         },
         "message": "entry returned Err(InvalidInput(\"event row 2: schema predicate failed\"))",
         "operation": "result"
@@ -3582,10 +3582,10 @@
       "builds": {
         "report": {
           "call": {
-            "end": 41,
+            "end": 40,
             "file": "<repo>/tests/fixtures/native-coverage/int-overflow.tes",
             "line": 30,
-            "start": 34
+            "start": 33
           },
           "class": "resource_limit",
           "declaration": {
@@ -3605,10 +3605,10 @@
       "program": "tests/fixtures/native-coverage/int-overflow.tes",
       "report": {
         "call": {
-          "end": 41,
+          "end": 40,
           "file": "<repo>/tests/fixtures/native-coverage/int-overflow.tes",
           "line": 30,
-          "start": 34
+          "start": 33
         },
         "class": "precondition",
         "declaration": {
@@ -3677,17 +3677,17 @@
       "builds": {
         "report": {
           "call": {
-            "end": 57,
+            "end": 56,
             "file": "<repo>/tests/fixtures/native-coverage/int-overflow.tes",
             "line": 12,
-            "start": 56
+            "start": 55
           },
           "class": "resource_limit",
           "declaration": {
-            "end": 78,
+            "end": 77,
             "file": "<repo>/tests/fixtures/native-coverage/int-overflow.tes",
             "line": 12,
-            "start": 77
+            "start": 76
           },
           "message": "this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit",
           "operation": "add"
@@ -3816,10 +3816,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 116,
+          "end": 113,
           "file": "<repo>/tests/fixtures/native-coverage/int-spread.tes",
           "line": 2,
-          "start": 114
+          "start": 111
         },
         "message": "division by zero at logical index 0",
         "operation": "divide"
@@ -3957,10 +3957,10 @@
           "unit": "elements"
         },
         "declaration": {
-          "end": 34,
+          "end": 9,
           "file": "<repo>/tests/fixtures/backends/sum-int.tes",
           "line": 1,
-          "start": 10
+          "start": 8
         },
         "message": "expected 3 elements, got 2",
         "operation": "input_shape"
@@ -4039,10 +4039,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 89,
+          "end": 86,
           "file": "<repo>/tests/fixtures/native-coverage/map-value-extent.tes",
           "line": 1,
-          "start": 80
+          "start": 77
         },
         "message": "shape [1] does not match expected [2]",
         "operation": "mapInsert"
@@ -4133,10 +4133,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 91,
+          "end": 90,
           "file": "<repo>/tests/fixtures/native-coverage/nested-collections.tes",
           "line": 45,
-          "start": 88
+          "start": 87
         },
         "message": "sum overflow at logical index 1",
         "operation": "sum"
@@ -4268,10 +4268,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 49,
+          "end": 48,
           "file": "<repo>/tests/fixtures/backends/exp-failure-index.tes",
           "line": 1,
-          "start": 39
+          "start": 38
         },
         "message": "<repo>/tests/fixtures/backends/exp-failure-index.tes:line 1: exp overflow or invalid argument at logical index 1",
         "operation": "exp"
@@ -4502,10 +4502,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 43,
+          "end": 8,
           "file": "<repo>/tests/fixtures/native-coverage/pure-io-error.tes",
           "line": 3,
-          "start": 9
+          "start": 7
         },
         "message": "entry returned Err(Negative(-2))",
         "operation": "result"
@@ -4596,10 +4596,10 @@
       "report": {
         "class": "host_operation",
         "declaration": {
-          "end": 62,
+          "end": 13,
           "file": "<repo>/tests/fixtures/tasks/native-replacements.tes",
           "line": 13,
-          "start": 20
+          "start": 12
         },
         "message": "entry returned Err(Denied)",
         "operation": "result"
@@ -4645,10 +4645,10 @@
       "report": {
         "class": "postcondition",
         "declaration": {
-          "end": 56,
+          "end": 7,
           "file": "<repo>/tests/fixtures/native-coverage/result-extent-named.tes",
           "line": 1,
-          "start": 12
+          "start": 6
         },
         "message": "result: shape [1] does not match expected [2]",
         "operation": "result"
@@ -4672,10 +4672,10 @@
       "report": {
         "class": "postcondition",
         "declaration": {
-          "end": 78,
+          "end": 8,
           "file": "<repo>/tests/fixtures/native-coverage/result-extents.tes",
           "line": 1,
-          "start": 9
+          "start": 7
         },
         "message": "first: shape [1] does not match expected [2]",
         "operation": "result"
@@ -4691,10 +4691,10 @@
       "report": {
         "class": "postcondition",
         "declaration": {
-          "end": 78,
+          "end": 8,
           "file": "<repo>/tests/fixtures/native-coverage/result-extents.tes",
           "line": 1,
-          "start": 9
+          "start": 7
         },
         "message": "all: shape [1] does not match expected [2]",
         "operation": "result"
@@ -4718,10 +4718,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 64,
+          "end": 61,
           "file": "<repo>/tests/fixtures/native-coverage/rounded-quotients.tes",
           "line": 2,
-          "start": 62
+          "start": 59
         },
         "message": "division by zero at logical index 1",
         "operation": "divide"
@@ -4745,10 +4745,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 60,
+          "end": 62,
           "file": "tests/fixtures/native-coverage/rounded-shares.tes",
           "line": 2,
-          "start": 58
+          "start": 60
         },
         "message": "tests/fixtures/native-coverage/rounded-shares.tes: line 2: Div %0 %4: division by zero at index 0 (from %0)",
         "operation": "divide"
@@ -4795,10 +4795,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 74,
+          "end": 71,
           "file": "<repo>/tests/fixtures/segmented-failures.tes",
           "line": 20,
-          "start": 66
+          "start": 63
         },
         "message": "division by zero",
         "operation": "quotient"
@@ -4878,10 +4878,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 63,
+          "end": 10,
           "file": "<repo>/tests/fixtures/native-coverage/sha256-file.tes",
           "line": 7,
-          "start": 19
+          "start": 9
         },
         "message": "entry returned Err(WrongDigest(\"9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab\"))",
         "operation": "result"
@@ -4913,10 +4913,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 72,
+          "end": 11,
           "file": "<repo>/tests/fixtures/native-coverage/shakespeare-batch.tes",
           "line": 36,
-          "start": 24
+          "start": 10
         },
         "message": "entry returned Err(ShortTraining())",
         "operation": "result"
@@ -4932,10 +4932,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 72,
+          "end": 11,
           "file": "<repo>/tests/fixtures/native-coverage/shakespeare-batch.tes",
           "line": 36,
-          "start": 24
+          "start": 10
         },
         "message": "entry returned Err(NegativeStep())",
         "operation": "result"
@@ -4955,10 +4955,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 164,
+          "end": 10,
           "file": "<repo>/examples/shakespeare.tes",
-          "line": 76,
-          "start": 2
+          "line": 75,
+          "start": 9
         },
         "message": "entry returned Err(Read(Denied))",
         "operation": "result"
@@ -4978,10 +4978,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 164,
+          "end": 10,
           "file": "<repo>/examples/shakespeare.tes",
-          "line": 76,
-          "start": 2
+          "line": 75,
+          "start": 9
         },
         "message": "entry returned Err(WrongEdition())",
         "operation": "result"
@@ -5001,10 +5001,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 164,
+          "end": 10,
           "file": "<repo>/examples/shakespeare.tes",
-          "line": 76,
-          "start": 2
+          "line": 75,
+          "start": 9
         },
         "message": "argument 3: expected RandomKey",
         "operation": "input"
@@ -5024,10 +5024,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 164,
+          "end": 10,
           "file": "<repo>/examples/shakespeare.tes",
-          "line": 76,
-          "start": 2
+          "line": 75,
+          "start": 9
         },
         "message": "entry returned Err(Read(NotFound))",
         "operation": "result"
@@ -5190,10 +5190,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 84,
+          "end": 83,
           "file": "<repo>/tests/fixtures/native-coverage/softmax-rows.tes",
           "line": 1,
-          "start": 45
+          "start": 44
         },
         "message": "<repo>/tests/fixtures/native-coverage/softmax-rows.tes:line 1: non-finite matrix product",
         "operation": "matmul"
@@ -5288,10 +5288,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 245,
+          "end": 11,
           "file": "<repo>/tests/fixtures/bytes-endian.tes",
           "line": 4,
-          "start": 12
+          "start": 10
         },
         "message": "entry returned Err(Truncated(4, 3))",
         "operation": "result"
@@ -5315,10 +5315,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 87,
+          "end": 14,
           "file": "<repo>/tests/fixtures/bytes-utf8.tes",
           "line": 4,
-          "start": 30
+          "start": 13
         },
         "message": "entry returned Err(InvalidUtf8(1))",
         "operation": "result"
@@ -5334,10 +5334,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 87,
+          "end": 14,
           "file": "<repo>/tests/fixtures/bytes-utf8.tes",
           "line": 4,
-          "start": 30
+          "start": 13
         },
         "message": "entry returned Err(TruncatedUtf8(1))",
         "operation": "result"
@@ -5361,10 +5361,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 137,
+          "end": 11,
           "file": "<repo>/tests/fixtures/bytes-view.tes",
           "line": 4,
-          "start": 31
+          "start": 10
         },
         "message": "entry returned Err(InvalidRange())",
         "operation": "result"
@@ -5421,10 +5421,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 98,
+          "end": 13,
           "file": "<repo>/examples/persistent-store.tes",
           "line": 42,
-          "start": 32
+          "start": 12
         },
         "message": "entry returned Err(Replace(Denied))",
         "operation": "result"
@@ -5449,10 +5449,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 98,
+          "end": 13,
           "file": "<repo>/examples/persistent-store.tes",
           "line": 42,
-          "start": 32
+          "start": 12
         },
         "message": "entry returned Err(InvalidJson(⟨byteOffset: 5 ∥ path: [Field(\"x\")] ∥ code: \"unexpectedEnd\"⟩))",
         "operation": "result"
@@ -5645,10 +5645,10 @@
       "program": "tests/fixtures/native-coverage/task-deadlines.tes",
       "report": {
         "call": {
-          "end": 36,
+          "end": 35,
           "file": "<repo>/tests/fixtures/native-coverage/task-deadlines.tes",
           "line": 38,
-          "start": 26
+          "start": 25
         },
         "class": "host_operation",
         "declaration": {
@@ -5755,10 +5755,10 @@
       "report": {
         "class": "host_operation",
         "declaration": {
-          "end": 40,
+          "end": 11,
           "file": "<repo>/tests/fixtures/tasks/native-errors.tes",
           "line": 170,
-          "start": 12
+          "start": 10
         },
         "message": "entry returned Err(Denied)",
         "operation": "result"
@@ -5828,10 +5828,10 @@
       "report": {
         "class": "host_operation",
         "declaration": {
-          "end": 40,
+          "end": 11,
           "file": "<repo>/tests/fixtures/tasks/native-errors.tes",
           "line": 170,
-          "start": 12
+          "start": 10
         },
         "message": "entry returned Err(NotFound)",
         "operation": "result"
@@ -5857,10 +5857,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 56,
+          "end": 55,
           "file": "<repo>/tests/fixtures/tasks/native-cancel-point.tes",
           "line": 4,
-          "start": 55
+          "start": 54
         },
         "message": "integer overflow [task root]",
         "operation": "add"
@@ -5886,10 +5886,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 56,
+          "end": 55,
           "file": "<repo>/tests/fixtures/tasks/native-cancel-point.tes",
           "line": 4,
-          "start": 55
+          "start": 54
         },
         "message": "integer overflow [task root/0/0] [task root]",
         "operation": "add"
@@ -6005,10 +6005,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 56,
+          "end": 55,
           "file": "<repo>/tests/fixtures/tasks/native-cancel-point.tes",
           "line": 4,
-          "start": 55
+          "start": 54
         },
         "message": "integer overflow [task root/0/0/0] [task root/0] [task root/0]",
         "operation": "add"
@@ -6037,10 +6037,10 @@
       "program": "tests/fixtures/tasks/native-invalid-capacity.tes",
       "report": {
         "call": {
-          "end": 35,
+          "end": 30,
           "file": "<repo>/tests/fixtures/tasks/native-invalid-capacity.tes",
           "line": 8,
-          "start": 25
+          "start": 20
         },
         "class": "precondition",
         "declaration": {
@@ -6094,10 +6094,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 44,
+          "end": 43,
           "file": "<repo>/tests/fixtures/tasks/concurrent-pair.tes",
           "line": 3,
-          "start": 43
+          "start": 42
         },
         "message": "integer overflow [task root/1/1] [task root/1]",
         "operation": "multiply"
@@ -6122,10 +6122,10 @@
         },
         "class": "arithmetic",
         "declaration": {
-          "end": 92,
+          "end": 89,
           "file": "<repo>/tests/fixtures/tasks/native-channels.tes",
           "line": 5,
-          "start": 91
+          "start": 88
         },
         "message": "integer overflow [task root/1]",
         "operation": "add"
@@ -6369,10 +6369,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 157,
+          "end": 14,
           "file": "<repo>/tests/fixtures/text-builder.tes",
           "line": 4,
-          "start": 44
+          "start": 13
         },
         "message": "entry returned Err(ByteError(CapacityExceeded()))",
         "operation": "result"
@@ -6396,10 +6396,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 157,
+          "end": 14,
           "file": "<repo>/tests/fixtures/text-builder.tes",
           "line": 4,
-          "start": 44
+          "start": 13
         },
         "message": "entry returned Err(ByteError(InvalidCapacity()))",
         "operation": "result"
@@ -6437,10 +6437,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 37,
+          "end": 5,
           "file": "<repo>/examples/std-file-to-text.tes",
           "line": 12,
-          "start": 7
+          "start": 4
         },
         "message": "entry returned Err(Read(Denied))",
         "operation": "result"
@@ -6463,10 +6463,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 37,
+          "end": 5,
           "file": "<repo>/examples/std-file-to-text.tes",
           "line": 12,
-          "start": 7
+          "start": 4
         },
         "message": "entry returned Err(Read(InvalidUtf8(byteOffset: 2)))",
         "operation": "result"
@@ -6503,10 +6503,10 @@
       "report": {
         "class": "returned_error",
         "declaration": {
-          "end": 38,
+          "end": 5,
           "file": "<repo>/examples/std-word-count-cli.tes",
           "line": 31,
-          "start": 7
+          "start": 4
         },
         "message": "entry returned Err(Usage())",
         "operation": "result"
@@ -6563,10 +6563,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 41,
+          "end": 40,
           "file": "<repo>/tests/fixtures/backends/failure-index.tes",
           "line": 1,
-          "start": 38
+          "start": 37
         },
         "message": "<repo>/tests/fixtures/backends/failure-index.tes:line 1: sum overflow at logical index 1",
         "operation": "sum"
@@ -6665,10 +6665,10 @@
       "report": {
         "class": "precondition",
         "declaration": {
-          "end": 70,
+          "end": 9,
           "file": "<repo>/examples/typed.tes",
           "line": 3,
-          "start": 10
+          "start": 8
         },
         "message": "expected Int[0..255] elements in 0..255",
         "operation": "input"
@@ -6697,10 +6697,10 @@
           "unit": "elements"
         },
         "declaration": {
-          "end": 70,
+          "end": 9,
           "file": "<repo>/examples/typed.tes",
           "line": 3,
-          "start": 10
+          "start": 8
         },
         "message": "expected length 8, got 3",
         "operation": "input"
@@ -6716,10 +6716,10 @@
       "report": {
         "class": "arithmetic",
         "declaration": {
-          "end": 73,
+          "end": 72,
           "file": "<repo>/tests/fixtures/backends/unary-failure-index.tes",
           "line": 1,
-          "start": 70
+          "start": 69
         },
         "message": "<repo>/tests/fixtures/backends/unary-failure-index.tes:line 1: abs overflow or invalid argument at logical index 2",
         "operation": "abs"

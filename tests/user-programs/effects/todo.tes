@@ -1,9 +1,9 @@
-use std.cli as cli
-use std.fs as fs
-use std.io as io
+use std.cli
+use std.fs
+use std.io
 use std.option (okOr)
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 type Item ← ⟨finished: Bool ∥ title: String⟩
 type Command ← List | Add(String) | Done(Int)
@@ -21,7 +21,7 @@ showItem(i: Item) → String ← f"[{if i.finished then "x" else " "}] {i.title}
 command(words: Seq String) → Result Command String ← match words
   ["list"] → Ok(List)
   ["add", title] if not(text.isBlank(title)) → Ok(Add(title))
-  ["done", n] → text.parseInt(n) → mapErr(_ ↦ f"{n} is not a number") → mapOk(Done)
+  ["done", n] → text.parseInt(n) → mapErr(_ ↦ f"{n} is not a number") → mapOk(Done, _)
   _ → Err("usage: todo list | add TITLE | done NUMBER")
 
 mapOk(f: (Int → Command), r: Result Int String) → Result Command String ← match r

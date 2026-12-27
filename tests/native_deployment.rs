@@ -349,7 +349,7 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
     let root = build.path();
     fs::write(
         root.join("effects.tes"),
-        "use std.io (printError)\nmain(text) : String → Result Unit IOError ← printError(text)\n",
+        "use std.io (printError)\nmain(text: String) → Result Unit IOError ← printError(text)\n",
     )
     .unwrap();
     for (target, operation) in [("cpu", "printError"), ("other", "build")] {
@@ -606,9 +606,9 @@ fn native_contracts_inside_a_scoped_file_keep_their_failure_location() {
     fs::write(root.path().join("data"), b"abc").unwrap();
     fs::write(
         root.path().join("scoped.tes"),
-        r#"use std.fs as fs
+        r#"use std.fs
 
-checked(count) : Int → Result Int IOError
+checked(count: Int) → Result Int IOError
   spec
     requires count ≥ 0
     ensures isOk(result)
@@ -618,7 +618,7 @@ read(file, count) ←
   size ← checked(count)?
   fs.readUpTo(size, file)
 
-main(count) : Int → Result Bytes IOError ←
+main(count: Int) → Result Bytes IOError ←
   fs.withFile("data", ReadOnly, file ↦ read(file, count))
 "#,
     )

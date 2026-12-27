@@ -39,7 +39,7 @@ fn deferred_stream_and_parked_child_keep_the_captured_values() {
     let source = dir.path().join("main.tes");
     std::fs::write(
         &source,
-        r#"use std.task as task
+        r#"use std.task
 make(xs) ← streamFrom([0, 1]) → mapStream(i ↦ Ok(xs[i]))
 child(xs, unit) ←
   _ ← task.yield()
@@ -48,7 +48,7 @@ run(xs, unit) ←
   ticket ← task.spawn(child(xs), [])
   _ ← task.yield()
   task.join(ticket)
-main(xs) : Seq Int → (Result (Seq Int) IOError, Option (Seq Int)) ←
+main(xs: Seq Int) → (Result (Seq Int) IOError, Option (Seq Int)) ←
   (takeUpTo(2, make(xs)), task.scope(run(xs)))
 "#,
     )

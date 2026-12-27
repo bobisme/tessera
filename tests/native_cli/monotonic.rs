@@ -26,7 +26,7 @@ const PROGRAMS: &[Program] = &[
     // that has passed is one reading.
     Program {
         name: "order",
-        body: "main(a, b) : Int × Int → (Int, Int) ←
+        body: "main(a: Int, b: Int) → (Int, Int) ←
   start ← monotonicNow()
   _ ← printOrFail(\"first\")
   _ ← sleep(nanoseconds(a))
@@ -55,12 +55,12 @@ const PROGRAMS: &[Program] = &[
     // Every conversion and checked operation at the ends of its range.
     Program {
         name: "arithmetic",
-        body: "main(op, a, b) : Int × Int × Int → (Int, Bool) ←
+        body: "main(op: Int, a: Int, b: Int) → (Int, Bool) ←
   _ ← printOrFail(\"start\")
   d ← compute(op, a, b)
   (asNanoseconds(d), d = nanoseconds(a))
 
-compute(op, a, b) : Int × Int × Int → Duration ← match op
+compute(op: Int, a: Int, b: Int) → Duration ← match op
   0 → milliseconds(a)
   1 → seconds(a)
   2 → addDuration(nanoseconds(a), nanoseconds(b))
@@ -90,7 +90,7 @@ compute(op, a, b) : Int × Int × Int → Duration ← match op
     },
     Program {
         name: "instants",
-        body: "main(a, b) : Int × Int → ⟨from: Instant ∥ all: Seq Instant ∥ gap: Duration ∥ some: Option Instant ∥ same: (Bool, Bool, Bool)⟩ ←
+        body: "main(a: Int, b: Int) → ⟨from: Instant ∥ all: Seq Instant ∥ gap: Duration ∥ some: Option Instant ∥ same: (Bool, Bool, Bool)⟩ ←
   start ← monotonicNow()
   x ← after(start, nanoseconds(a))
   y ← after(start, nanoseconds(b))
@@ -115,7 +115,7 @@ compute(op, a, b) : Int × Int × Int → Duration ← match op
     // twice with the same body.
     Program {
         name: "loops",
-        body: "main(xs) : Seq Int → (Int, Seq Int, Int) ←
+        body: "main(xs: Seq Int) → (Int, Seq Int, Int) ←
   start ← monotonicNow()
   slow ← map(x ↦ step(x), xs)
   total ← fold((t, x) ↦ t + step(x), 0, slow)
@@ -125,7 +125,7 @@ compute(op, a, b) : Int × Int × Int → Duration ← match op
   twice ← map(x ↦ x × 2, halves)
   (total, twice, asNanoseconds(since(monotonicNow(), start)))
 
-step(x) : Int → Int ←
+step(x: Int) → Int ←
   _ ← sleep(nanoseconds(x))
   _ ← printOrFail(f\"slept {x}\")
   x + 1
@@ -136,7 +136,7 @@ step(x) : Int → Int ←
     // Durations in a text, alone and inside other values.
     Program {
         name: "text",
-        body: "main(a, b) : Int × Int → String ←
+        body: "main(a: Int, b: Int) → String ←
   start ← monotonicNow()
   _ ← sleep(nanoseconds(a))
   d ← since(monotonicNow(), start)
@@ -151,14 +151,14 @@ step(x) : Int → Int ←
     // The clock leaves its range while the program runs, for every input.
     Program {
         name: "far",
-        body: "main(n, until) : Int × Bool → Int ←
+        body: "main(n: Int, until: Bool) → Int ←
   start ← monotonicNow()
   last ← fold((i, _) ↦ far(i), 0, [1, 2, 3])
   _ ← printOrFail(f\"slept {last}\")
   _ ← if until then sleepUntil(after(start, nanoseconds(n))) else ()
   asNanoseconds(since(monotonicNow(), start))
 
-far(i) : Int → Int ←
+far(i: Int) → Int ←
   _ ← sleep(nanoseconds(9223372036854775807))
   i + 1
 ",
@@ -168,7 +168,7 @@ far(i) : Int → Int ←
     // Each clock on its own, in an order that a grant can interrupt.
     Program {
         name: "clocks",
-        body: "main(n) : Int → (Int, Int) ←
+        body: "main(n: Int) → (Int, Int) ←
   _ ← printOrFail(\"start\")
   before ← if n > 0 then unixNanoseconds(wallNow()) else 0
   _ ← if n > 1 then sleep(nanoseconds(n)) else ()
@@ -428,10 +428,10 @@ pub fn verify_grants(root: &Path, backend: &str, tools: &Path, build: Build<'_>)
         command
     };
     let clocks = PROGRAMS.last().unwrap().body;
-    let sleeps = "main(n) : Int → Unit ← sleep(nanoseconds(n))\n";
-    let reads = "main(n) : Int → Bool ← reached(monotonicNow(), monotonicNow())\n";
-    let wall = "main(n) : Int → Int ← unixNanoseconds(wallNow())\n";
-    let prints = "main(n) : Int → Duration ←
+    let sleeps = "main(n: Int) → Unit ← sleep(nanoseconds(n))\n";
+    let reads = "main(n: Int) → Bool ← reached(monotonicNow(), monotonicNow())\n";
+    let wall = "main(n: Int) → Int ← unixNanoseconds(wallNow())\n";
+    let prints = "main(n: Int) → Duration ←
   _ ← printOrFail(\"line\")
   nanoseconds(n)
 ";
@@ -511,9 +511,9 @@ pub fn verify_grants(root: &Path, backend: &str, tools: &Path, build: Build<'_>)
 /// Stock builds take no Duration argument.
 pub fn verify_values(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>) {
     let arguments = "use std.time as t
-use std.seq as seq
+use std.seq
 
-main(d, o, xs) : Duration × Option Duration × Seq Duration → ⟨d: Duration ∥ pair: (Duration, Int) ∥ o: Option Duration ∥ twice: Seq Duration ∥ kept: Seq Duration ∥ total: Duration ∥ rows: Seq (String, Duration) ∥ same: Bool⟩ ←
+main(d: Duration, o: Option Duration, xs: Seq Duration) → ⟨d: Duration ∥ pair: (Duration, Int) ∥ o: Option Duration ∥ twice: Seq Duration ∥ kept: Seq Duration ∥ total: Duration ∥ rows: Seq (String, Duration) ∥ same: Bool⟩ ←
   ⟨d: d ∥ pair: (t.subtractDuration(d, t.nanoseconds(1)), t.asNanoseconds(d)) ∥ o: o ∥
    twice: map(x ↦ t.addDuration(x, x), xs) ∥ kept: filter(x ↦ x ≠ d, seq.append(xs, [d])) ∥
    total: fold((a, x) ↦ t.addDuration(a, x), t.nanoseconds(0), xs) ∥
@@ -532,7 +532,7 @@ main(d, o, xs) : Duration × Option Duration × Seq Duration → ⟨d: Duration 
         "[1,null,[null]]",
         "[1,null,[true]]",
     ][..];
-    let alone = "main(d) : Duration → Duration ← d\n";
+    let alone = "main(d: Duration) → Duration ← d\n";
     let inputs = &["[0]", "-5", "[\"1\"]", "[]"][..];
     flat::compare(
         root,
@@ -550,7 +550,7 @@ main(d, o, xs) : Duration × Option Duration × Seq Duration → ⟨d: Duration 
     flat::compare(root, backend, tools, &effects, &cases);
 
     // No text stands for an instant of another process.
-    let instant = "main(n, i) : Int × Instant → Int ← n\n";
+    let instant = "main(n: Int, i: Instant) → Int ← n\n";
     let build = |source: &Path, binary: &Path| build(backend, source, binary, tools);
     let built = Built::new(root, backend, "instant", instant, &build);
     for input in ["[1,0]", "[1,null]", "[1]"] {
@@ -560,18 +560,18 @@ main(d, o, xs) : Duration × Option Duration × Seq Duration → ⟨d: Duration 
     }
 
     let missing = "does not advertise Duration and Instant at the entry";
-    let items = "main(ds) : Seq Duration → Int ← length(ds)\n";
+    let items = "main(ds: Seq Duration) → Int ← length(ds)\n";
     // Each of these has the kind in its result only.
-    let given = "use std.time as t\nmain(n) : Int → Duration ← t.seconds(n)\n";
-    let read = "use std.time as t\nmain(n) : Int → Instant ← t.monotonicNow()\n";
-    let inside = "use std.time as t\nmain(n) : Int → Seq Duration ← [t.seconds(n)]\n";
+    let given = "use std.time as t\nmain(n: Int) → Duration ← t.seconds(n)\n";
+    let read = "use std.time as t\nmain(n: Int) → Instant ← t.monotonicNow()\n";
+    let inside = "use std.time as t\nmain(n: Int) → Seq Duration ← [t.seconds(n)]\n";
     let programs = [
         ("alone", alone, "", missing),
         ("items", items, "", missing),
         ("given", given, "native-effects", missing),
         ("read", read, "native-effects", missing),
         ("inside", inside, "native-effects", missing),
-        ("unused", "main(n) : Int → Int ← n\n", "", ""),
+        ("unused", "main(n: Int) → Int ← n\n", "", ""),
     ];
     bytes::older_package(root, backend, tools, "duration-values", &programs);
 }

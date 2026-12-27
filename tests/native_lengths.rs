@@ -58,17 +58,17 @@ fn a_named_length_is_kept() {
         ),
         (
             "real",
-            "main(a, b) : Vec F64 n × Vec F64 n → Bool ← sum(a × b ÷ (a + b)) > 3\n".into(),
+            "main(a: Vec F64 n, b: Vec F64 n) → Bool ← sum(a × b ÷ (a + b)) > 3\n".into(),
             &["[[1,2],[3,4]]", "[[],[]]", "[[0],[0]]"],
         ),
         (
             "tuple",
-            "main(p) : (Vec Int n, Vec Int n) → Bool ← sum(p.0 × p.1) > 3\n".into(),
+            "main(p: (Vec Int n, Vec Int n)) → Bool ← sum(p.0 × p.1) > 3\n".into(),
             &["[[[1,2],[3,4]]]", "[[[1],[1,2]]]"],
         ),
         (
             "record",
-            "main(p, c) : ⟨a: Vec Int n ∥ b: Vec Int m⟩ × Vec Int m → Bool ← sum(p.b × c) > 3\n"
+            "main(p: ⟨a: Vec Int n ∥ b: Vec Int m⟩, c: Vec Int m) → Bool ← sum(p.b × c) > 3\n"
                 .into(),
             &[
                 r#"[{"a":[1],"b":[2,3]},[4,5]]"#,
@@ -94,20 +94,20 @@ fn a_join_or_a_loop_keeps_what_every_path_keeps() {
         (
             // Also after no turn.
             "turns",
-            "main(a, b, k) : Vec Int n × Vec Int n × Seq Int → Bool ← sum(fold((s, x) ↦ s × x + b, a, k) × b) > 3\n".into(),
+            "main(a: Vec Int n, b: Vec Int n, k: Seq Int) → Bool ← sum(fold((s, x) ↦ s × x + b, a, k) × b) > 3\n".into(),
             &["[[1,2],[3,4],[]]", "[[1,2],[3,4],[2,3]]"],
         ),
         (
             // One turn has one item, whatever the others are.
             "item",
-            "main(m, k) : Seq (Vec Int _) × Int → Bool ← fold((s, v) ↦ s + sum(v × v), 0, m) > k\n"
+            "main(m: Seq (Vec Int _), k: Int) → Bool ← fold((s, v) ↦ s + sum(v × v), 0, m) > k\n"
                 .into(),
             &["[[[1,2],[3]],3]", "[[],3]"],
         ),
         (
             // Two states swap their lengths, and the third keeps its own.
             "third",
-            "main(a, b) : Vec Int n × Vec Int m → Bool ←\n  p ← fold((s, x) ↦ (s.1, s.0, s.2 + a), (a, b, a), [1, 2, 3])\n  sum(p.2 × a) > 3\n".into(),
+            "main(a: Vec Int n, b: Vec Int m) → Bool ←\n  p ← fold((s, x) ↦ (s.1, s.0, s.2 + a), (a, b, a), [1, 2, 3])\n  sum(p.2 × a) > 3\n".into(),
             &["[[1,2],[3]]", "[[],[1]]"],
         ),
     ]);
@@ -124,12 +124,12 @@ fn different_lengths_are_refused() {
         ("names", format!("{two} sum(a × b) > 3"), "'n' and 'm'"),
         (
             "fixed",
-            "main(a, b) : Vec Int n × Vec Int 3 → Bool ← sum(a × b) > 3".into(),
+            "main(a: Vec Int n, b: Vec Int 3) → Bool ← sum(a × b) > 3".into(),
             "'n' and 3",
         ),
         (
             "unnamed",
-            "main(a, b) : Vec Int _ × Vec Int _ → Bool ← sum(a × b) > 3".into(),
+            "main(a: Vec Int _, b: Vec Int _) → Bool ← sum(a × b) > 3".into(),
             "the length of argument 1 and the length of argument 2",
         ),
         (
@@ -196,11 +196,11 @@ fn different_lengths_are_refused() {
     });
 }
 
-const OVER: &str = "over(a, b) : Vec Int n × Vec Int n → Bool ← sum(a × b) > 3\n";
-const OVER_TEXT: &str = "over(a, b) : Vec Int n × Vec Int n → String ← f\"{sum(a × b)}\"\n";
+const OVER: &str = "over(a: Vec Int n, b: Vec Int n) → Bool ← sum(a × b) > 3\n";
+const OVER_TEXT: &str = "over(a: Vec Int n, b: Vec Int n) → String ← f\"{sum(a × b)}\"\n";
 const EACH: &str =
-    "each(f, xs) : (Int → Vec Int n) × Seq Int → Int ← sum(map(x ↦ sum(f(x)), xs))\n";
-const SQUARE: &str = "square(m) : Matrix Int n n → Bool ← length(m) > 1\n";
+    "each(f: (Int → Vec Int n), xs: Seq Int) → Int ← sum(map(x ↦ sum(f(x)), xs))\n";
+const SQUARE: &str = "square(m: Matrix Int n n) → Bool ← length(m) > 1\n";
 
 /// Each input, with its output.
 type Runs<'a> = &'a [(&'a str, &'a str)];
@@ -229,38 +229,38 @@ fn a_helper_can_name_lengths_that_no_type_knows() {
     give(&[
         (
             "entry-of-one-vector",
-            "label(a) : Vec Int n → String ← f\"{sum(a)}\"\nmain(a) : Vec Int n → String ← label(a)\n".into(),
+            "label(a: Vec Int n) → String ← f\"{sum(a)}\"\nmain(a: Vec Int n) → String ← label(a)\n".into(),
             &[("[[1,2]]", "\"3\""), ("[[]]", "\"0\"")],
         ),
         (
             "two-lengths-in-two-calls",
-            "label(a) : Vec Int n → String ← f\"{sum(a)}\"\nmain(a, b) : Vec Int n × Vec Int m → String ← f\"{label(a)} {label(b)}\"\n".into(),
+            "label(a: Vec Int n) → String ← f\"{sum(a)}\"\nmain(a: Vec Int n, b: Vec Int m) → String ← f\"{label(a)} {label(b)}\"\n".into(),
             &[("[[1,2],[3]]", "\"3 3\"")],
         ),
         (
             "derived",
-            format!("{OVER}main(a, s) : Vec Int n × String → (Bool, String) ←\n  kept ← filter(x ↦ x > 1, a)\n  (over(kept, kept + 1), s)\n"),
+            format!("{OVER}main(a: Vec Int n, s: String) → (Bool, String) ←\n  kept ← filter(x ↦ x > 1, a)\n  (over(kept, kept + 1), s)\n"),
             &[("[[1,2,3],\"x\"]", "(true, \"x\")")],
         ),
         (
             "result",
-            "h(a, t) : Vec Int n × String → Vec Int n ← a + length(t)\nmain(a, b, s) : Vec Int n × Vec Int n × String → (Int, String) ← (sum(h(a, s) × b), s)\n".into(),
+            "h(a: Vec Int n, t: String) → Vec Int n ← a + length(t)\nmain(a: Vec Int n, b: Vec Int n, s: String) → (Int, String) ← (sum(h(a, s) × b), s)\n".into(),
             &[("[[1,2],[3,4],\"x\"]", "(18, \"x\")")],
         ),
         (
             "square",
-            format!("{SQUARE}main(m, s) : Matrix Int n n × String → (Bool, String) ← (square(m), s)\n"),
+            format!("{SQUARE}main(m: Matrix Int n n, s: String) → (Bool, String) ← (square(m), s)\n"),
             &[("[[[1,2],[3,4]],\"x\"]", "(true, \"x\")")],
         ),
         (
             // The check of `p` becomes a conversion to Seq, without the names.
             "beside-a-seq",
-            "f(p) : (Vec Int n, Seq Int) → Int ← length(p.1) + sum(p.0)\nmain(a, s) : Vec Int n × String → (Int, String) ← (f((a, a)), s)\n".into(),
+            "f(p: (Vec Int n, Seq Int)) → Int ← length(p.1) + sum(p.0)\nmain(a: Vec Int n, s: String) → (Int, String) ← (f((a, a)), s)\n".into(),
             &[("[[1,2],\"x\"]", "(5, \"x\")")],
         ),
         (
             "bounded-integers",
-            "over(a, b) : Vec Int[0..255] n × Vec Int[0..255] n → Bool ← sum(a × b) > 3\nmain(a, b, s) : Vec Int[0..255] n × Vec Int[0..255] n × String → (Bool, String) ← (over(a, b), s)\n".into(),
+            "over(a: Vec Int[0..255] n, b: Vec Int[0..255] n) → Bool ← sum(a × b) > 3\nmain(a: Vec Int[0..255] n, b: Vec Int[0..255] n, s: String) → (Bool, String) ← (over(a, b), s)\n".into(),
             &[("[[1,2],[3,4],\"x\"]", "(true, \"x\")")],
         ),
     ]);
@@ -272,7 +272,7 @@ fn a_loop_can_give_a_helper_a_length_from_outside() {
         (
             "callback",
             format!(
-                "{EACH}main(a, xs, s) : Vec Int n × Seq Int × String → (Int, String) ← (each(x ↦ a + x, xs), s)\n"
+                "{EACH}main(a: Vec Int n, xs: Seq Int, s: String) → (Int, String) ← (each(x ↦ a + x, xs), s)\n"
             ),
             &[
                 ("[[1,2],[0,1],\"x\"]", "(8, \"x\")"),
@@ -282,7 +282,7 @@ fn a_loop_can_give_a_helper_a_length_from_outside() {
         (
             "callback-of-a-step",
             format!(
-                "{EACH}main(a, xs, s) : Vec Int n × Seq Int × String → (Int, String) ←\n  kept ← filter(x ↦ x > 1, a)\n  (each(x ↦ kept + x, xs), s)\n"
+                "{EACH}main(a: Vec Int n, xs: Seq Int, s: String) → (Int, String) ←\n  kept ← filter(x ↦ x > 1, a)\n  (each(x ↦ kept + x, xs), s)\n"
             ),
             &[("[[1,2],[0,1],\"x\"]", "(5, \"x\")")],
         ),
@@ -290,14 +290,14 @@ fn a_loop_can_give_a_helper_a_length_from_outside() {
             // Each turn is a call of its own.
             "call-in-a-loop",
             format!(
-                "{OVER}twice(v) ← over(v, v + 1)\nmain(a, xs, s) : Vec Int n × Seq Int × String → (Seq Bool, String) ←\n  (map(x ↦ twice(filter(y ↦ y > x, a)), xs), s)\n"
+                "{OVER}twice(v) ← over(v, v + 1)\nmain(a: Vec Int n, xs: Seq Int, s: String) → (Seq Bool, String) ←\n  (map(x ↦ twice(filter(y ↦ y > x, a)), xs), s)\n"
             ),
             &[("[[1,2],[0,1,2],\"x\"]", "([true, true, false], \"x\")")],
         ),
         (
             "state",
             format!(
-                "{OVER}step(a, state, x) ← if over(a, state) then state + x else state\nmain(a, xs, s) : Vec Int n × Seq Int × String → (Int, String) ← (sum(fold((state, x) ↦ step(a, state, x), a, xs)), s)\n"
+                "{OVER}step(a, state, x) ← if over(a, state) then state + x else state\nmain(a: Vec Int n, xs: Seq Int, s: String) → (Int, String) ← (sum(fold((state, x) ↦ step(a, state, x), a, xs)), s)\n"
             ),
             &[("[[1,2],[1,1],\"x\"]", "(7, \"x\")")],
         ),
@@ -310,7 +310,7 @@ fn shared(calls: &str) -> String {
         .map(|n| format!("quotient(k × {}, {n})", n + 1))
         .collect();
     format!(
-        "f(x, y, k) : Vec Int n × Vec Int n × Int → Int ← {} + sum(x × y)\nmain(a, b, c, d, s) : Vec Int n × Vec Int n × Vec Int m × Vec Int m × String → (Int, String) ←\n  ({calls}, s)\n",
+        "f(x: Vec Int n, y: Vec Int n, k: Int) → Int ← {} + sum(x × y)\nmain(a: Vec Int n, b: Vec Int n, c: Vec Int m, d: Vec Int m, s: String) → (Int, String) ←\n  ({calls}, s)\n",
         work.join(" + ")
     )
 }
@@ -356,37 +356,37 @@ fn a_name_for_two_lengths_is_refused() {
         ),
         (
             "fixed",
-            format!("{OVER}main(a, b, s) : Vec Int 2 × Vec Int n × String → (Bool, String) ← (over(a, b), s)"),
+            format!("{OVER}main(a: Vec Int 2, b: Vec Int n, s: String) → (Bool, String) ← (over(a, b), s)"),
             equal(second, "2 and the entry's 'n'"),
         ),
         (
             "unused",
-            format!("{OVER_TEXT}main(a, b) : Vec Int n × Vec Int m → String ←\n  t ← over(a, b)\n  \"done\""),
+            format!("{OVER_TEXT}main(a: Vec Int n, b: Vec Int m) → String ←\n  t ← over(a, b)\n  \"done\""),
             equal("3: FILE:1: helper 'over' (argument 2)", "the entry's 'n' and the entry's 'm'"),
         ),
         (
             "result",
-            "h(a, t) : Vec Int n × String → Vec Int n ← filter(x ↦ x > length(t), a)\nmain(a, s) : Vec Int n × String → (Int, String) ← (sum(h(a, s)), s)".into(),
+            "h(a: Vec Int n, t: String) → Vec Int n ← filter(x ↦ x > length(t), a)\nmain(a: Vec Int n, s: String) → (Int, String) ← (sum(h(a, s)), s)".into(),
             equal("2: FILE:1: helper 'h' (result)", &format!("{filtered} 1")),
         ),
         (
             "not-square",
-            format!("{SQUARE}main(m, s) : Matrix Int n k × String → (Bool, String) ← (square(m), s)"),
+            format!("{SQUARE}main(m: Matrix Int n k, s: String) → (Bool, String) ← (square(m), s)"),
             equal("helper 'square' (argument 1)", "the entry's 'n' and the entry's 'k'"),
         ),
         (
             "beside-a-seq",
-            "f(p, b) : (Vec Int n, Seq Int) × Vec Int n → Int ← length(p.1) + sum(p.0 × b)\nmain(a, b, s) : Vec Int n × Vec Int m × String → (Int, String) ← (f((a, a), b), s)".into(),
+            "f(p: (Vec Int n, Seq Int), b: Vec Int n) → Int ← length(p.1) + sum(p.0 × b)\nmain(a: Vec Int n, b: Vec Int m, s: String) → (Int, String) ← (f((a, a), b), s)".into(),
             equal("helper 'f' (argument 2)", "the entry's 'n' and the entry's 'm'"),
         ),
         (
             "state",
-            format!("{OVER}main(a, xs, s) : Vec Int n × Seq Int × String → (Int, String) ←\n  (sum(fold((state, x) ↦ if over(a, state) then filter(y ↦ y > x, state) else state, a, xs)), s)"),
+            format!("{OVER}main(a: Vec Int n, xs: Seq Int, s: String) → (Int, String) ←\n  (sum(fold((state, x) ↦ if over(a, state) then filter(y ↦ y > x, state) else state, a, xs)), s)"),
             equal("3: FILE:1: helper 'over' (argument 2)", "the entry's 'n' and the length of a loop state on line 3"),
         ),
         (
             "arms",
-            format!("{OVER}main(a, b, k) : Vec Int n × Vec Int m × Int → (Bool, Int) ← (over(a, if k > 0 then b else a), k)"),
+            format!("{OVER}main(a: Vec Int n, b: Vec Int m, k: Int) → (Bool, Int) ← (over(a, if k > 0 then b else a), k)"),
             equal(second, "the entry's 'n' and the length of the result of 'if' on line 2"),
         ),
         (
@@ -396,7 +396,7 @@ fn a_name_for_two_lengths_is_refused() {
         ),
         (
             "turns",
-            format!("{EACH}main(xs, s) : Seq Int × String → (Int, String) ← (each(x ↦ stack(slice(0, x, xs)), xs), s)"),
+            format!("{EACH}main(xs: Seq Int, s: String) → (Int, String) ← (each(x ↦ stack(slice(0, x, xs)), xs), s)"),
             "(result): 'n' needs one length for the whole call, but the length of the result of 'slice' on line 2 can change in each turn of a loop".into(),
         ),
         // The first evaluator refuses these two for want of `filter` or of text.
@@ -405,33 +405,33 @@ fn a_name_for_two_lengths_is_refused() {
         // One name is enough, because items can have different lengths.
         (
             "seq",
-            "f(xs) : Seq (Vec Int n) → Int ← length(xs)\nmain(a, s) : Seq (Vec Int _) × String → (Int, String) ← (f(a), s)".into(),
+            "f(xs: Seq (Vec Int n)) → Int ← length(xs)\nmain(a: Seq (Vec Int _), s: String) → (Int, String) ← (f(a), s)".into(),
             items("Seq"),
         ),
         (
             "option",
-            "f(x) : Option (Vec Int n) → Int ←\n  match x\n    Some(v) → sum(v)\n    None → 0\nmain(a, s) : Vec Int n × String → (Int, String) ← (f(Some(a)), s)".into(),
+            "f(x: Option (Vec Int n)) → Int ←\n  match x\n    Some(v) → sum(v)\n    None → 0\nmain(a: Vec Int n, s: String) → (Int, String) ← (f(Some(a)), s)".into(),
             items("Option"),
         ),
         (
             "map",
-            "f(x) : Map String (Vec Int n) → Int ← length(mapEntries(x))\nmain(a, s) : Vec Int n × String → (Int, String) ← (f(mapFromEntries([(s, a)])), s)".into(),
+            "f(x: Map String (Vec Int n)) → Int ← length(mapEntries(x))\nmain(a: Vec Int n, s: String) → (Int, String) ← (f(mapFromEntries([(s, a)])), s)".into(),
             items("Map"),
         ),
         (
             "result-type",
-            "f(x) : Result (Vec Int n) String → Int ←\n  match x\n    Ok(v) → sum(v)\n    Err(_) → 0\nmain(a, s) : Vec Int n × String → (Int, String) ← (f(if s = \"\" then Err(s) else Ok(a)), s)".into(),
+            "f(x: Result (Vec Int n) String) → Int ←\n  match x\n    Ok(v) → sum(v)\n    Err(_) → 0\nmain(a: Vec Int n, s: String) → (Int, String) ← (f(if s = \"\" then Err(s) else Ok(a)), s)".into(),
             items("Result"),
         ),
         // Only numeric types: arrays lack `filter`, scalars compare the lengths.
         (
             "numeric-result",
-            "h(a) : Vec Int n → Vec Int n ← filter(x ↦ x > 1, a)\nmain(a, s) : Vec Int n × String → (Int, String) ← (sum(h(a)), s)".into(),
+            "h(a: Vec Int n) → Vec Int n ← filter(x ↦ x > 1, a)\nmain(a: Vec Int n, s: String) → (Int, String) ← (sum(h(a)), s)".into(),
             FILTERED.into(),
         ),
         (
             "numeric-result-text",
-            "h(a) : Vec Int n → Vec Int n ← filter(x ↦ x > 1, a)\nmain(a) : Vec Int n → String ← f\"{sum(h(a))}\"".into(),
+            "h(a: Vec Int n) → Vec Int n ← filter(x ↦ x > 1, a)\nmain(a: Vec Int n) → String ← f\"{sum(h(a))}\"".into(),
             FILTERED.into(),
         ),
     ];
@@ -467,11 +467,11 @@ fn a_name_for_two_lengths_is_refused() {
 fn an_item_of_a_fixed_length_can_have_a_name() {
     give(&[(
         "fixed-items",
-        "f(xs) : Seq (Vec Int n) → Int ← length(xs)\nmain(a, s) : Seq (Vec Int 2) × String → (Int, String) ← (f(a), s)\n".into(),
+        "f(xs: Seq (Vec Int n)) → Int ← length(xs)\nmain(a: Seq (Vec Int 2), s: String) → (Int, String) ← (f(a), s)\n".into(),
         &[("[[[1,2],[3,4]],\"x\"]", "(2, \"x\")")],
     )]);
     let packaged = Packaged::new();
-    let body = "f(xs) : Seq (Vec Int n) → Int ← length(xs)\nmain(a, s) : Seq (Vec Int 2) × String → (Int, String) ← (f(a), s)\n";
+    let body = "f(xs: Seq (Vec Int n)) → Int ← length(xs)\nmain(a: Seq (Vec Int 2), s: String) → (Int, String) ← (f(a), s)\n";
     let program = packaged.program("checked", body);
     let mut check = Command::new(env!("CARGO_BIN_EXE_tessera"));
     let checked = call(check.arg("check").arg(&program.source), "");
@@ -481,11 +481,11 @@ fn an_item_of_a_fixed_length_can_have_a_name() {
 /// A helper over arrays returns the lengths that its signature names.
 #[test]
 fn a_numeric_helper_keeps_the_lengths_that_it_names() {
-    let pair = "h(a, b) : Matrix Int n k × Matrix Int m k → (Vec Int m, Vec Int n) ← (b → sumAxis 1, a → sumAxis 1)\nmain(a, b, v, w, s) : Matrix Int n k × Matrix Int m k × Vec Int m × Vec Int n × String → (Int, String) ←\n  (x, y) ← h(a, b)\n  (sum(x × v) + sum(y × w), s)\n";
+    let pair = "h(a: Matrix Int n k, b: Matrix Int m k) → (Vec Int m, Vec Int n) ← (b → sumAxis 1, a → sumAxis 1)\nmain(a: Matrix Int n k, b: Matrix Int m k, v: Vec Int m, w: Vec Int n, s: String) → (Int, String) ←\n  (x, y) ← h(a, b)\n  (sum(x × v) + sum(y × w), s)\n";
     agree(&[
         (
             "helper",
-            "h(a) : Vec Int n → Vec Int n ← a + 1\nmain(a, b) : Vec Int n × Vec Int n → Bool ← sum(h(a) × b) > 3\n".into(),
+            "h(a: Vec Int n) → Vec Int n ← a + 1\nmain(a: Vec Int n, b: Vec Int n) → Bool ← sum(h(a) × b) > 3\n".into(),
             PAIRS,
         ),
         (
@@ -503,12 +503,12 @@ fn a_numeric_helper_can_use_what_only_scalars_have() {
     let calls = |helper: &str, result: &str| {
         format!("{helper}\nmain(a, s) : Vec Int n × String → ({result}, String) ← (h(a), s)\n")
     };
-    let keeps = "h(a) : Vec Int n → Vec Int n ← stack(map(x ↦ if x > 1 then x else 0, a))\nmain(a, b, s) : Vec Int n × Vec Int n × String → (Int, String) ← (sum(h(a) × b), s)\n";
-    let filter = "h(a) : Vec Int n → Vec Int _ ← filter(x ↦ x > 1, a)";
-    let choice = "h(a) : Vec Int n → Vec Int n ← if sum(a) > 1 then a else a + a";
-    let item = calls("h(a) : Vec Int n → Int ← a[0]", "Int");
+    let keeps = "h(a: Vec Int n) → Vec Int n ← stack(map(x ↦ if x > 1 then x else 0, a))\nmain(a: Vec Int n, b: Vec Int n, s: String) → (Int, String) ← (sum(h(a) × b), s)\n";
+    let filter = "h(a: Vec Int n) → Vec Int _ ← filter(x ↦ x > 1, a)";
+    let choice = "h(a: Vec Int n) → Vec Int n ← if sum(a) > 1 then a else a + a";
+    let item = calls("h(a: Vec Int n) → Int ← a[0]", "Int");
     // Only the inner helper needs the scalar evaluator.
-    let nested = "g(a) : Vec Int n → Vec Int _ ← filter(x ↦ x > 1, a)\nh(a) : Vec Int n → Int ← sum(g(a)) + 1";
+    let nested = "g(a: Vec Int n) → Vec Int _ ← filter(x ↦ x > 1, a)\nh(a: Vec Int n) → Int ← sum(g(a)) + 1";
     give(&[
         (
             "keeps",
@@ -528,7 +528,7 @@ fn a_numeric_helper_can_use_what_only_scalars_have() {
         ),
         (
             "sort",
-            calls("h(a) : Vec Int n → Vec Int _ ← sort(a)", "Vec Int _"),
+            calls("h(a: Vec Int n) → Vec Int _ ← sort(a)", "Vec Int _"),
             &[("[[2,1],\"x\"]", "([1, 2], \"x\")")],
         ),
         (

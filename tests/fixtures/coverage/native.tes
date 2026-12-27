@@ -1,4 +1,4 @@
-keep(xs) : Vec Int n → Vec Int n
+keep(xs: Vec Int n) → Vec Int n
   spec
     requires n ≥ 1
     ensures result permutation-of xs
@@ -6,10 +6,10 @@ keep(xs) : Vec Int n → Vec Int n
 
 prefix(xs) ←
   first ← xs → take 2
-  sum first
+  sum(first)
 
 unimplemented(xs) ← ?
-scalar(x) : F64 → F64 ← x
+scalar(x: F64) → F64 ← x
 
 test keep
   [7] ⇒ [7]

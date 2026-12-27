@@ -33,7 +33,7 @@ fn empty_collections_without_a_decided_type() {
         (
             // Nothing says what the keys are, or the values.
             "undecided",
-            "main(n) : Int → (Int, Int, Int, Bool, String, Seq (String, Int)) ←
+            "main(n: Int) → (Int, Int, Int, Bool, String, Seq (String, Int)) ←
   absent ← length(getOr(None(), mapFromEntries([])))
   entries ← fold((s, e) ↦ s + 1, n, mapEntries(mapFromEntries([])))
   values ← length(mapFromEntries(map(x ↦ (\"a\", x), []))) + length(setItems(setFromItems([])))
@@ -46,7 +46,7 @@ fn empty_collections_without_a_decided_type() {
         (
             // The other side decides, so the empty one is widened.
             "widened",
-            "main(n) : Int → (Map String Int, Set String, Map String (Map Int F64), Seq (Map Rune Int)) ←
+            "main(n: Int) → (Map String Int, Set String, Map String (Map Int F64), Seq (Map Rune Int)) ←
   counts ← if n > 2 then Some(mapFromEntries([(\"a\", n)])) else None()
   names ← if n > 2 then Some(setFromItems([\"b\"])) else None()
   nested ← if n > 2 then Some(mapFromEntries([(\"c\", mapFromEntries([(n, 1.5)]))])) else None()
@@ -59,7 +59,7 @@ fn empty_collections_without_a_decided_type() {
         (
             // The items of these lists have no values either.
             "literals",
-            "main(n) : Int → (Seq Int, Seq String, Seq (Int, F64)) ←
+            "main(n: Int) → (Seq Int, Seq String, Seq (Int, F64)) ←
   ints ← match None()
     Some(y) → [y, y]
     None → [n]
@@ -79,30 +79,30 @@ fn empty_collections_without_a_decided_type() {
 #[test]
 fn an_io_error_in_a_program_without_effects() {
     let error = "type E ← Bad(Int) | Io(IOError) | Closed
-f(n) : Int → Result Int E ← if n > 1 then Ok(n) else Err(Bad(n))
+f(n: Int) → Result Int E ← if n > 1 then Ok(n) else Err(Bad(n))
 ";
-    let result = format!("{error}main(n) : Int → Result Int E ← Ok(f(n)? + f(n + 1)?)\n");
+    let result = format!("{error}main(n: Int) → Result Int E ← Ok(f(n)? + f(n + 1)?)\n");
     let inside = format!(
-        "{error}show(e) : E → String ← match e
+        "{error}show(e: E) → String ← match e
   Bad(n) → f\"bad {{n}}\"
   Io(e) → f\"io {{e}}\"
   Closed → \"closed\"
-main(n) : Int → (String, Bool, String, Seq (Result Int E), Map Int E) ←
+main(n: Int) → (String, Bool, String, Seq (Result Int E), Map Int E) ←
   shown ← match f(n)
     Ok(x) → f\"{{x}}\"
     Err(e) → show(e)
   (shown, f(n) = Err(Bad(n)), f\"{{f(n)}}\", map(f, [0, n]), mapFromEntries([(n, Closed()), (3, Bad(n))]))
 "
     );
-    let bare = "f(n) : Int → Result Int IOError ← Ok(n + 1)
-main(n) : Int → (Int, Option IOError, Seq IOError, Seq (Int, Option IOError), Map String IOError) ←
+    let bare = "f(n: Int) → Result Int IOError ← Ok(n + 1)
+main(n: Int) → (Int, Option IOError, Seq IOError, Seq (Int, Option IOError), Map String IOError) ←
   (getOr(f(n), 3), None(), [], [(n, None())], mapFromEntries([]))
 ";
     let set = "type E ← Io(IOError) | Bad
 type G ← Worse(Int)
-a(n) : Int → Result Int E ← if n > 1 then Ok(n) else Err(Bad())
-b(n) : Int → Result Int G ← if n < 9 then Ok(n) else Err(Worse(n))
-main(n) : Int → Result Int (ErrorSet (G, E)) ← Ok(a(n)? + b(n)?)
+a(n: Int) → Result Int E ← if n > 1 then Ok(n) else Err(Bad())
+b(n: Int) → Result Int G ← if n < 9 then Ok(n) else Err(Worse(n))
+main(n: Int) → Result Int (ErrorSet (G, E)) ← Ok(a(n)? + b(n)?)
 ";
     check(&[
         ("result", &result, &["[0]", "[1]", "[5]"]),

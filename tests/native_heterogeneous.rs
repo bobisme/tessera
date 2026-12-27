@@ -97,7 +97,7 @@ fn heterogeneous_native_matches_interpreter() {
 }
 
 const BATCH: &str = include_str!("fixtures/heterogeneous-products/tuple-batch.tes");
-const HIDDEN: &str = "main(data) : (Matrix F32 n d, Matrix F32 n e, Vec Int d, Vec Int e) → Matrix F32 n d ← data.1\n";
+const HIDDEN: &str = "main(data: (Matrix F32 n d, Matrix F32 n e, Vec Int d, Vec Int e)) → Matrix F32 n d ← data.1\n";
 
 fn heterogeneous_cases(isolated: bool) {
     let fixtures = [

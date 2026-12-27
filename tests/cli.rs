@@ -119,7 +119,7 @@ fn json_failure_is_one_document_even_when_a_name_shadows_the_prelude() {
     let input = dir.path().join("input");
     std::fs::write(
         &entry,
-        "sort(xs) : Vec I64 n → I64 ← sum xs\nmain(xs) : Vec I64 n → I64 ← sort xs",
+        "sort(xs: Vec I64 n) → I64 ← sum(xs)\nmain(xs: Vec I64 n) → I64 ← sort(xs)",
     )
     .unwrap();
     std::fs::write(&input, format!("{} 1", i64::MAX)).unwrap();
@@ -145,10 +145,10 @@ fn structured_run_failure_keeps_linked_origins_and_first_operation() {
     let dir = tempfile::tempdir().unwrap();
     let helper = dir.path().join("reducers.tes");
     let entry = dir.path().join("entry.tes");
-    std::fs::write(&helper, "# checked reducer\npub total(xs) ← sum xs\n").unwrap();
+    std::fs::write(&helper, "# checked reducer\npub total(xs) ← sum(xs)\n").unwrap();
     std::fs::write(
         &entry,
-        "use reducers (total)\nmain(xs) : Vec I64 n → ⟨total: I64 ∥ later: F64⟩ ←\n  a ← total(xs)\n  ⟨total: a ∥ later: a ÷ length(xs)⟩\n",
+        "use reducers (total)\nmain(xs: Vec I64 n) → ⟨total: I64 ∥ later: F64⟩ ←\n  a ← total(xs)\n  ⟨total: a ∥ later: a ÷ length(xs)⟩\n",
     )
     .unwrap();
     let input = dir.path().join("input.txt");
@@ -188,7 +188,7 @@ fn structured_planning_rejection_and_array_size_limit() {
     let source = dir.path().join("array.tes");
     let input = dir.path().join("empty.txt");
     let artifact = dir.path().join("native");
-    std::fs::write(&source, "f(xs) : Vec F32 n → F32 ← sum xs\n").unwrap();
+    std::fs::write(&source, "f(xs: Vec F32 n) → F32 ← sum(xs)\n").unwrap();
     std::fs::write(&input, "").unwrap();
 
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))

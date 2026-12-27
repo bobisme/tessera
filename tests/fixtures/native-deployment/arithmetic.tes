@@ -1,1 +1,1 @@
-pub add(state, amount) : Int × Int → Int ← toInt(toI64(state) + toI64(amount))
+pub add(state: Int, amount: Int) → Int ← toInt(toI64(state) + toI64(amount))

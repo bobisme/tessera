@@ -567,7 +567,7 @@ fn text_cases() -> Vec<Value> {
 fn sequences_copy_borrow_and_publish_independent_owners() {
     let run = |ty: &str, body: &str, layout: &[Leaf], end: &str| {
         let source =
-            format!("{HEAD}main(s, xs, k) : String × Seq String × Int → {ty} ←\n  {body}\n");
+            format!("{HEAD}main(s: String, xs: Seq String, k: Int) → {ty} ←\n  {body}\n");
         compare(
             &source,
             &["String", "Seq String", "Int"],
@@ -621,7 +621,7 @@ fn sequences_copy_borrow_and_publish_independent_owners() {
 fn tables_keep_first_positions_and_last_values() {
     let run = |ty: &str, body: &str, layout: &[Leaf], end: &str| {
         let source =
-            format!("{HEAD}main(s, m, k) : String × Map String Int × Int → {ty} ←\n  {body}\n");
+            format!("{HEAD}main(s: String, m: Map String Int, k: Int) → {ty} ←\n  {body}\n");
         let cases = [
             json!(["", [], 0]),
             json!(["a b", [["a b", 1]], 0]),
@@ -672,16 +672,16 @@ fn tables_keep_first_positions_and_last_values() {
 fn moved_values_are_released_once_after_every_refusal() {
     let program =
         "type G ← ⟨name: String ∥ items: Seq Int ∥ words: Seq String ∥ inner: Map Int (Seq Int)⟩
-none() : () → Seq Int ← []
-one(x) : Int → Seq Int ← [x]
-word(s) : String → Seq String ← [s]
-long(n) : Int → Seq Int ← iterate(s ↦ seq.append(s, one(n)), n, none())
-push(m, k, n) : Map String G × String × Int → Map String G ←
+none() → Seq Int ← []
+one(x: Int) → Seq Int ← [x]
+word(s: String) → Seq String ← [s]
+long(n: Int) → Seq Int ← iterate(s ↦ seq.append(s, one(n)), n, none())
+push(m: Map String G, k: String, n: Int) → Map String G ←
   g ← c.mapGet(k, m)
   items ← seq.append(g.items, long(3))
   inner ← c.mapUpdate(items[n], o ↦ Some(seq.append(getOr(o, none()), long(4))), g.inner)
   c.mapInsert(k, ⟨g ∥ items: items ∥ words: seq.append(g.words, word(g.name)) ∥ inner: inner⟩, m)
-main(k, n) : String × Int → ⟨a: Seq Int ∥ b: Seq String ∥ c: Seq Int ∥ d: Int⟩ ←
+main(k: String, n: Int) → ⟨a: Seq Int ∥ b: Seq String ∥ c: Seq Int ∥ d: Int⟩ ←
   g ← ⟨name: k ∥ items: long(n) ∥ words: word(k) ∥ inner: c.mapFromEntries([(n, long(n))])⟩
   m ← iterate(m ↦ push(m, k, n - 1), 3, c.mapFromEntries([(\"a\", g), (\"b\", g)]))
   end ← c.mapGet(\"a\", m)
@@ -715,9 +715,9 @@ main(k, n) : String × Int → ⟨a: Seq Int ∥ b: Seq String ∥ c: Seq Int �
 #[test]
 fn literals_written_in_place_are_released_after_every_refusal() {
     let program = "type Item ← ⟨name: String ∥ tags: Seq String⟩
-none() : () → Seq Item ← []
-one(name) : String → Seq Item ← [⟨name: name ∥ tags: [name, \"é\"]⟩, ⟨name: \"\" ∥ tags: [name]⟩]
-main(names, at) : Seq String × Int → ⟨a: Seq String ∥ b: Int⟩ ←
+none() → Seq Item ← []
+one(name: String) → Seq Item ← [⟨name: name ∥ tags: [name, \"é\"]⟩, ⟨name: \"\" ∥ tags: [name]⟩]
+main(names: Seq String, at: Int) → ⟨a: Seq String ∥ b: Int⟩ ←
   items ← fold((all, name) ↦ seq.append(all, one(name)), none(), names)
   ⟨a: items[at].tags ∥ b: length(items)⟩
 ";
@@ -742,20 +742,20 @@ main(names, at) : Seq String × Int → ⟨a: Seq String ∥ b: Int⟩ ←
 fn recursive_values_are_released_after_every_refusal() {
     let program =
         "pub type T ← Leaf | Node(T, String, T) | Many(Seq T, ⟨tags: Seq String ∥ next: Option T⟩)
-grow(t, s) : T × String → T ←
+grow(t: T, s: String) → T ←
   match t
     Leaf() → Node(t, s, t)
     Node(Node(_, \"b\", _), a, _) → Many([t, t], ⟨tags: [a, s] ∥ next: Some(t)⟩)
     Node(l, a, _) → Node(t, a, l)
     Many(ts, r) → Many([..ts, t], ⟨r ∥ tags: [..r.tags, s]⟩)
-tags(t) : T → Seq String ←
+tags(t: T) → Seq String ←
   match t
     Leaf() → []
     Node(Many(_, r), s, _) → [..r.tags, s]
     Node(_, s, _) → [s, s]
     Many(ts, ⟨tags: tags ∥ next: Some(Node(_, s, _))⟩) → [..tags, s]
     Many(ts, r) → r.tags
-main(words, at) : Seq String × Int → ⟨a: Seq String ∥ b: Int⟩ ←
+main(words: Seq String, at: Int) → ⟨a: Seq String ∥ b: Int⟩ ←
   all ← map(w ↦ grow(grow(Leaf(), w), w), words)
   t ← fold((t, w) ↦ grow(t, w), Leaf(), words)
   byWord ← c.mapInsert(\"b\", t, c.mapFromEntries([(\"a\", all[at])]))
@@ -782,7 +782,7 @@ main(words, at) : Seq String × Int → ⟨a: Seq String ∥ b: Int⟩ ←
 #[test]
 fn texts_replaced_in_place_are_released_after_every_refusal() {
     let program =
-        "main(xs, a, b) : Seq String × String × String → ⟨a: Seq String ∥ b: Seq String⟩ ←
+        "main(xs: Seq String, a: String, b: String) → ⟨a: Seq String ∥ b: Seq String⟩ ←
   kept ← map(x ↦ f\"{x}{a}\", xs)
   ⟨a: map(x ↦ text.replaceAll(x, a, b), kept) ∥ b: kept⟩
 ";
@@ -808,7 +808,7 @@ fn texts_replaced_in_place_are_released_after_every_refusal() {
 fn verifier_rejects_borrowed_leaked_and_doubly_released_rows() {
     let dir = tempfile::tempdir().unwrap();
     let source = format!(
-        "{HEAD}main(s, xs) : String × Seq String → ⟨a: Seq String ∥ b: String ∥ c: Seq String ∥ d: Map String Int⟩ ←\n  t ← words(s)\n  ⟨a: map(w ↦ lower(w), xs) ∥ b: fold((a, b) ↦ lower(b), \"\", t) ∥ c: xs ∥ d: c.mapInsert(s, 1, c.frequencies(t))⟩\n"
+        "{HEAD}main(s: String, xs: Seq String) → ⟨a: Seq String ∥ b: String ∥ c: Seq String ∥ d: Map String Int⟩ ←\n  t ← words(s)\n  ⟨a: map(w ↦ lower(w), xs) ∥ b: fold((a, b) ↦ lower(b), \"\", t) ∥ c: xs ∥ d: c.mapInsert(s, 1, c.frequencies(t))⟩\n"
     );
     let linked = link(dir.path(), &source);
     linked
@@ -1303,7 +1303,7 @@ fn sorted_rows_keep_what_they_hold() {
     };
     compare_in(
         true,
-        &[HEAD, "main(xs) : Seq String → ⟨g: Seq String ∥ r: Seq String ∥ t: Seq (String, String) ∥ m: Seq (String, Int)⟩ ←
+        &[HEAD, "main(xs: Seq String) → ⟨g: Seq String ∥ r: Seq String ∥ t: Seq (String, String) ∥ m: Seq (String, Int)⟩ ←
   numbered ← map(i ↦ (xs[i], i), seq.range(0, length(xs)))
   groups ← c.mapEntries(c.multimapFromEntries(numbered))
   sorted ← sortBy(map(entry ↦ entry.0, groups), groups)
@@ -1510,7 +1510,7 @@ fn patterned_keys_leave_short_probe_runs() {
 #[test]
 fn int_tables_share_the_structured_publication() {
     compare(
-        "main(xs, k) : Seq Int × Int → ⟨m: Map Int Int ∥ s: Set Int ∥ e: Seq (Int, Int) ∥ o: Option (Map Int Int) ∥ n: Int⟩ ←\n  m ← frequencies(xs)\n  more ← mapInsert(k, 7, m)\n  ⟨m: m ∥ s: setFromItems(xs) ∥ e: mapEntries(more) ∥ o: if k > 0 then Some(more) else None() ∥ n: mapGet(2, m)⟩\n",
+        "main(xs: Seq Int, k: Int) → ⟨m: Map Int Int ∥ s: Set Int ∥ e: Seq (Int, Int) ∥ o: Option (Map Int Int) ∥ n: Int⟩ ←\n  m ← frequencies(xs)\n  more ← mapInsert(k, 7, m)\n  ⟨m: m ∥ s: setFromItems(xs) ∥ e: mapEntries(more) ∥ o: if k > 0 then Some(more) else None() ∥ n: mapGet(2, m)⟩\n",
         &["Seq Int", "Int"],
         &[
             ("⟨m: ", "Map Int Int"),

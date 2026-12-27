@@ -72,7 +72,7 @@ fn exact_scalar_recording_refuses_task_scopes_without_provider_effects() {
     let directory = tempfile::tempdir().unwrap();
     let mut spec: serde_json::Value = serde_json::from_slice(&fs::read(FIXTURE).unwrap()).unwrap();
     spec["inputs"]["source"] = serde_json::json!(
-        "use std.task as task\nrun(unit) : Unit → Int ← 17\nmain() : () → Int ← task.scope(run)\n"
+        "use std.task\nrun(unit: Unit) → Int ← 17\nmain() → Int ← task.scope(run)\n"
     );
     spec["inputs"]["input"] = serde_json::json!("");
     fs::write(

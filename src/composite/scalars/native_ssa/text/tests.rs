@@ -200,12 +200,12 @@ pub(in crate::composite::scalars::native_ssa) fn run_fixture(
 fn source_length_and_split_count() {
     use serde_json::json;
     compare(
-        "main(text) : String → Int ← length(text)\n",
+        "main(text: String) → Int ← length(text)\n",
         &[json!([""]), json!(["a\u{301}\0😀"]), json!(["\0"])],
         false,
     );
     compare(
-        "use std.text (split)\nmain(text, sep) : String × String → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
+        "use std.text (split)\nmain(text: String, sep: String) → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
         &[
             json!(["", ""]),
             json!(["", ","]),
@@ -225,7 +225,7 @@ fn lower_intermediate_has_verified_cleanup() {
     let path = dir.path().join("entry.tes");
     fs::write(
         &path,
-        "use std.text (lower)\nmain(text) : String → Int ← length(lower(text))\n",
+        "use std.text (lower)\nmain(text: String) → Int ← length(lower(text))\n",
     )
     .unwrap();
     let linked = Project::load(&path).unwrap().link().unwrap();
@@ -250,7 +250,7 @@ fn collection_boundary_unicode_split_count_inventory() {
     // `compare` checks the production interpreter, storage verification and
     // both emitted object backends; it does not claim a general Seq adapter.
     compare_int_results(
-        "use std.text (split)\nmain(text, sep) : String × String → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
+        "use std.text (split)\nmain(text: String, sep: String) → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
         &[
             json!(["", ","]),
             json!(["a,,b,", ","]),
@@ -266,12 +266,12 @@ fn collection_boundary_unicode_split_count_inventory() {
 fn source_slices_match_options_and_copy_owned_results() {
     use serde_json::json;
     compare(
-        "main(text) : String → String ← slice(1, 3, text)\n",
+        "main(text: String) → String ← slice(1, 3, text)\n",
         &[json!(["a😀\0é"]), json!(["x"]), json!(["abc"])],
         true,
     );
     compare(
-        "use std.text (sliceBytes)\nmain(text, start, end) : String × Int × Int → Int ←\n  match sliceBytes(text, start, end)\n    Ok(part) → length(part)\n    Err(_) → -1\n",
+        "use std.text (sliceBytes)\nmain(text: String, start: Int, end: Int) → Int ←\n  match sliceBytes(text, start, end)\n    Ok(part) → length(part)\n    Err(_) → -1\n",
         &[
             json!(["a😀\0", 1, 6]),
             json!(["a😀\0", 2, 6]),

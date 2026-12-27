@@ -3,8 +3,8 @@ use std.fs (writeText)
 
 divide(x) ← quotient(1, x)
 
-main(enabled, divisor, path)
-  : Bool × Int × String → String
+main(enabled: Bool, divisor: Int, path: String)
+  → String
   effects
     fs.read
     fs.write

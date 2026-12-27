@@ -14,13 +14,13 @@ use packaged::{Packaged, Program, call, each, text};
 use std::{path::Path, process::Command};
 
 fn vector(ty: &str, body: &str) -> String {
-    format!("main(x) : Vec {ty} n → Vec {ty} n ← {body}\n")
+    format!("main(x: Vec {ty} n) → Vec {ty} n ← {body}\n")
 }
 
 #[test]
 fn constants_are_exact() {
     let ones = "x * (9007199254740993 - 9007199254740992)";
-    let helper = "h(y, k) : Vec F64 n × F64 → Vec F64 n ← y * k\n";
+    let helper = "h(y: Vec F64 n, k: F64) → Vec F64 n ← y * k\n";
     let cases = [
         ("difference", vector("F64", ones), "[1.5, 2]"),
         (
@@ -35,7 +35,7 @@ fn constants_are_exact() {
         ),
         (
             "named",
-            "main(x) : Vec F64 n → Vec F64 n ←\n  k ← 9007199254740993\n  x * (k - 9007199254740992)\n"
+            "main(x: Vec F64 n) → Vec F64 n ←\n  k ← 9007199254740993\n  x * (k - 9007199254740992)\n"
                 .into(),
             "[1.5, 2]",
         ),
@@ -148,7 +148,7 @@ fn a_helper_follows_the_same_rule() {
     let packaged = Packaged::new();
     let program = |name, ty: &str, body: &str| {
         let source = format!(
-            "h(x) : Vec {ty} n → Vec {ty} n ← {body}\nmain(x, s) : Vec {ty} n × String → ({ty}, String) ← (sum(h(x)), s)\n"
+            "h(x: Vec {ty} n) → Vec {ty} n ← {body}\nmain(x: Vec {ty} n, s: String) → ({ty}, String) ← (sum(h(x)), s)\n"
         );
         packaged.program(name, &source)
     };

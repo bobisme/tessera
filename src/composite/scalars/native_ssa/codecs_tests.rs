@@ -7,15 +7,15 @@ use std::{collections::BTreeSet, path::Path};
 const BODY: &str = r#"use std.schema
 pub type Row ← ⟨x: Int ∥ s: String ∥ y: (F64, Bool) ∥ t: String⟩
   codec 3
-main(n) : Int → Int ← total(trip(n)) + total(trip(-n)) + total(schema.parse(Row(), f"[2,[{n}]]"))
-trip(n) : Int → Result Row String ←
+main(n: Int) → Int ← total(trip(n)) + total(trip(-n)) + total(schema.parse(Row(), f"[2,[{n}]]"))
+trip(n: Int) → Result Row String ←
   sign ← if n < 0 then "z" else "y"
   row ← schema.ingest(Row(), f"{{\"{sign}\":[1.5,true],\"s\":\"a text {n}\",\"x\":{n},\"t\":\"a longer text on the heap\"}}")?
   wire ← schema.print(Row(), row)?
   version ← schema.wireVersion(wire)?
   again ← schema.parse(Row(), wire)?
   Ok(⟨x: again.x + version ∥ s: again.s ∥ y: again.y ∥ t: row.t⟩)
-total(r) : Result Row String → Int ←
+total(r: Result Row String) → Int ←
   match r
     Ok(row) → row.x + length(row.s) + length(row.t)
     Err(error) → 1000 × length(error)
@@ -174,9 +174,9 @@ fn refused_codecs_release_what_they_hold() {
 fn refused_sorted_json_releases_what_it_holds() {
     let (result, refused, _) = refusals(
         r#"use std.collections as c
-texts(i, n) : Int × Int → Seq String ← [f"{i}", f"{n}"]
+texts(i: Int, n: Int) → Seq String ← [f"{i}", f"{n}"]
 row(i, n) ← ((n - i, f"key {i}"), ⟨z: texts(i, n) ∥ a: Some(f"a longer text on the heap {i}") ∥ m: c.setFromItems([(i, true), (0, false)])⟩)
-main(n) : Int → Int ← length(c.serializeSorted(c.mapFromEntries([row(1, n), row(2, n), row(3, n)])))
+main(n: Int) → Int ← length(c.serializeSorted(c.mapFromEntries([row(1, n), row(2, n), row(3, n)])))
 "#,
     );
     let row = |i: i64| {
@@ -206,11 +206,11 @@ fn main() {
             r#"use std.schema
 pub type Row ← ⟨x: Int⟩
   codec 1
-size(r) : Result Row String → Int ←
+size(r: Result Row String) → Int ←
   match r
     Ok(row) → row.x
     Err(error) → length(error)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   all ← iterate(s ↦ f"{{s}}{{s}}", 12, f"{{n}} ")
   part ← if n > 2 then slice(0, 8000, all) else ""
   length(part) + {read}

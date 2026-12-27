@@ -1,7 +1,7 @@
-use std.collections as collections
+use std.collections
 use std.random (Key, derive, key, saveKey, split, uniformF64At, uniformInt)
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 ## Guess chances by simulation: two dice, and pi.
 type Trial ← ⟨key: Key ∥ total: Int ∥ inside: Bool⟩

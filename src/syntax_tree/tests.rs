@@ -190,9 +190,9 @@ fn deep_syntax_is_diagnosed_and_the_next_definition_survives() {
 #[test]
 fn axis_labels_and_dimension_products_parse() {
     for source in [
-        "trace(x) : Matrix F64 n n → F64 ← einsum[ii→](x)\n",
+        "trace(x: Matrix F64 n n) → F64 ← einsum[ii→](x)\n",
         "f(x, w) ← einsum[ij,j→i](x, w)\n",
-        "f(x) : Matrix Int batch*context 2 → Array Int [batch,context,2] ← x → reshape [batch,_,2]\n",
+        "f(x: Matrix Int batch*context 2) → Array Int [batch,context,2] ← x → reshape [batch,_,2]\n",
     ] {
         let tree = parse(source);
         assert!(tree.problems.is_empty(), "{source}: {:?}", tree.problems);

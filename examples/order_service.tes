@@ -1,6 +1,6 @@
-use std.task as task
+use std.task
 use std.time as clock
-use std.fs as fs
+use std.fs
 use std.io (printOrFail as print)
 
 pub type Delivery ← ⟨signal: String ∥ at: Int⟩
@@ -8,9 +8,9 @@ pub type Order ← ⟨id: Int ∥ deliveries: Seq Delivery⟩
 type Phase ← Waiting() | Paid() | Closed() | Refunded() | Shipped()
 type Progress ← ⟨phase: Phase ∥ left: Int⟩
 
-pub main(orders) : Seq Order → Seq String ← serve(orders, false)
+pub main(orders: Seq Order) → Seq String ← serve(orders, false)
 
-pub serve(orders, duplicate) : Seq Order × Bool → Seq String ←
+pub serve(orders: Seq Order, duplicate: Bool) → Seq String ←
   task.mapConcurrent(2, serveOrder(duplicate), orders, ["fs.readFile","fs.read","fs.write","io.stdout","time.monotonic","time.timer"])
 
 serveOrder(duplicate, order) ←
@@ -77,7 +77,7 @@ nextNotice(receiver, deadline, progress) ←
     _ →
       if progress.left = 0 then None() else wrap(task.receive(receiver))
 
-wrap(signal) : Option String → Option ⟨signal: String ∥ delivery: Bool⟩ ←
+wrap(signal: Option String) → Option ⟨signal: String ∥ delivery: Bool⟩ ←
   match signal
     Some(value) → Some(⟨signal: value ∥ delivery: true⟩)
     None → None()
@@ -110,7 +110,7 @@ refund(id) ←
   _ ← fs.writeText(f"refund/{id}", "refunded")
   Refunded()
 
-label(phase) : Phase → String ←
+label(phase: Phase) → String ←
   match phase
     Waiting → "waiting"
     Paid → "paid"

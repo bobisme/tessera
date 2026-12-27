@@ -30,12 +30,12 @@ fn opaque_factories_keep_declared_effects_and_package_restrictions_through_alias
         "[package]\nname='app'\nversion='1.0.0'\n[dependencies]\nissuer={path='../issuer'}",
         "main.tes",
         "use issuer (Ticket as Alias, issue as open)\n\
-         main(path) : String → ⟨ticket: Alias ∥ admitted: Bool⟩ ← open(path)",
+         main(path: String) → ⟨ticket: Alias ∥ admitted: Bool⟩ ← open(path)",
     );
     let manifest = "[package]\nname='issuer'\nversion='1.0.0'\n[grants]\nreads=['allowed']";
     let source = r#"use std.fs (tryReadText)
 pub opaque type Receipt ← Receipt(Result String IOError)
-pub issue(path) : String → ⟨ticket: Receipt ∥ admitted: Bool⟩
+pub issue(path: String) → ⟨ticket: Receipt ∥ admitted: Bool⟩
   effects
     fs.read
   ←
@@ -167,7 +167,7 @@ fn package_restriction_cannot_be_overridden_and_denied_operations_do_not_dispatc
         &root,
         "[package]\nname = 'app'\nversion = '0.1.0'\n[dependencies]\nworker = { path = '../worker' }\n[grants]\nwrites = ['data']\nstdout = true\n",
         "main.tes",
-        "use worker (store)\nuse std.io (tryPrint)\nmain(path) : String → ⟨write: Result Unit IOError ∥ print: Result Unit IOError⟩ ← ⟨write: store(path) ∥ print: tryPrint(path)⟩\n",
+        "use worker (store)\nuse std.io (tryPrint)\nmain(path: String) → ⟨write: Result Unit IOError ∥ print: Result Unit IOError⟩ ← ⟨write: store(path) ∥ print: tryPrint(path)⟩\n",
     );
     write_package(
         &dir.path().join("worker"),
@@ -265,8 +265,8 @@ fn covered_preflight_precedes_effects_and_bare_denial_stops_later_actions() {
         r#"use std.fs (readText)
 use std.io (printOrFail as print)
 
-main(path)
-  : String → Unit
+main(path: String)
+  → Unit
   ←
     _ ← print("before")
     _ ← readText(path)
@@ -325,7 +325,7 @@ fn cli_binds_stdout_explicitly_and_preflights_before_input_open() {
     let input = dir.path().join("input.json");
     fs::write(
         &entry,
-        "use std.io (tryPrint)\nmain(text) : String → Result Unit IOError ← tryPrint(text)\n",
+        "use std.io (tryPrint)\nmain(text: String) → Result Unit IOError ← tryPrint(text)\n",
     )
     .unwrap();
     let cli = |command: &str, extras: &[&str]| {
@@ -361,7 +361,7 @@ fn cli_exits_unsuccessfully_for_returned_io_error() {
         dir.path(),
         "[package]\nname = 'app'\nversion = '0.1.0'\n[grants]\nstdout = false\n",
         "main.tes",
-        "use std.io (tryPrint)\nmain(text) : String → Result Unit IOError ← tryPrint(text)\n",
+        "use std.io (tryPrint)\nmain(text: String) → Result Unit IOError ← tryPrint(text)\n",
     );
     let input = dir.path().join("input.json");
     fs::write(&input, r#"["do not print"]"#).unwrap();

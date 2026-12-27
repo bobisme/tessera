@@ -1,6 +1,6 @@
 use super.math (modulo, remainder)
-use super.seq as seq
-use super.text as text
+use super.seq
+use super.text
 
 ## A day in the Gregorian calendar, which is also used for the time before 1582.
 ## Year 0 is the year before year 1. `make` tests that the day exists.
