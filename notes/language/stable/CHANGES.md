@@ -174,6 +174,7 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Defaults for fields: `top: I64 ← 10`, and `⟨top: 2, ..⟩` to take the rest | `bn-1ldg4` |
 | `x ∈ xs`, `x ∉ xs`, also `x in xs`: the same as `contains(xs, x)` | `bn-2ne5m` |
 | `¬a` for `not a`; `fmt` writes `∧`, `∨` and `¬` for `and`, `or` and `not` | `bn-wxvb0` |
+| Comparing with a tolerance: `mean = 2.5 ± 0.01` | `bn-3daez` |
 | A pattern in a condition: `x is Some(n) and n > 3` | `bn-307gc` |
 | `a // b` and `floorDiv(a, b)`: division that rounds down | `bn-3pkg2` |
 | Old functions that say how to replace them, and `check --fix`: `pub replaced area(...)` | `bn-eafp9` |

@@ -168,6 +168,8 @@ not get in the way of the function `count(...)` or `lines(...)`.
 - Arguments are worked out from left to right, all of them: `getOr(found, fetch(url)?)` always fetches; use `match`. `∧` and `∨` stop early.
 - `if` always has an `else`: `if verbose then io.print("reading")? else ()`. A line whose value nobody uses is refused, such as
   `io.print("reading")` without the `?`.
+- An `F64` is seldom exact, `0.1 + 0.2` is not `0.3`. So compare it with a tolerance: `assert mean = 2.5 ± 0.01`, also item by item for
+  arrays. `±` stands only behind `=` and `≠`; `+-` is the plain spelling.
 - `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `7 // 2 ⇒ 3`; it rounds
   down, `-7 // 2 ⇒ -4`, and goes with `modulo`. `quotient` cuts toward zero and goes with `remainder`. An `F64` holds about 16 digits,
   so for exact results with larger numbers use `//`, not `÷`.
