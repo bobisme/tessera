@@ -112,6 +112,11 @@ fn abi(kernel: Kernel, element: Scalar, scalar_sum: bool) -> Abi {
             params.extend(std::iter::repeat_n(Type::I64, 2 * rank));
             (params, vec![], true, true, false)
         }
+        Kernel::Slice { rank, .. } => {
+            let mut params = vec![buffer, buffer, Type::I64];
+            params.extend(std::iter::repeat_n(Type::I64, 2 * rank + 1));
+            (params, vec![], true, true, false)
+        }
         Kernel::Binary {
             math: _,
             dense: _,
@@ -238,7 +243,13 @@ pub(super) fn compile(
                 vec![]
             }
             Kernel::SwapAxes { axes: _, rank: _ } => {
-                builder.permute(&args)?;
+                builder.exact_len(args[0], args[2])?;
+                builder.permute(&args, None)?;
+                vec![]
+            }
+            Kernel::Slice { .. } => {
+                let (&start, args) = args.split_last().expect("slice kernel signature");
+                builder.permute(args, Some(start))?;
                 vec![]
             }
             Kernel::Binary {
@@ -645,17 +656,19 @@ impl LoopBuilder<'_, '_> {
         Ok(coordinate)
     }
 
-    fn permute(&mut self, args: &[ValueId]) -> Result<(), Error> {
+    fn permute(&mut self, args: &[ValueId], start: Option<ValueId>) -> Result<(), Error> {
         let [source, dest, count, ref axes @ ..] = *args else {
             unreachable!("axis swap kernel signature");
         };
-        self.exact_len(source, count)?;
         self.exact_len(dest, count)?;
         let bounds = self.sites.bounds.unwrap();
-        let zero = self.int(0)?;
+        let start = match start {
+            Some(start) => start,
+            None => self.int(0)?,
+        };
         self.fold(count, None, |b, lane, _| {
             let mut rest = lane;
-            let mut source_index = zero;
+            let mut source_index = start;
             for &[extent, stride] in axes.as_chunks::<2>().0.iter().rev() {
                 let coordinate = b.coordinate(&mut rest, extent, lane)?;
                 let displacement = b.checked(Math::Mul, coordinate, stride, bounds, lane)?;

@@ -780,6 +780,8 @@ fn misplaced(line: usize) -> String {
     )
 }
 
+const AXIS: &str = "zero-based axis";
+
 impl<'a> Parser<'a> {
     fn intern_code(&mut self, code: StaticCode<'a>) -> usize {
         let next = self.static_codes.len();
@@ -2394,7 +2396,57 @@ impl<'a> Parser<'a> {
     }
 
     fn axis(&mut self) -> Result<usize, String> {
-        self.array_natural("zero-based axis")
+        self.array_natural(AXIS)
+    }
+
+    /// The numbers of a stage, as in `sliceAxis 0 1 3` or `sliceAxis(0, 1, 3)`.
+    fn stage_numbers<const N: usize>(&mut self, kinds: [&str; N]) -> Result<[usize; N], String> {
+        let brackets = self.eat("(");
+        let mut numbers = [0; N];
+        for (at, (number, kind)) in numbers.iter_mut().zip(kinds).enumerate() {
+            if brackets && at > 0 {
+                self.expect(",")?;
+            }
+            *number = self.array_natural(kind)?;
+        }
+        if brackets {
+            self.expect(")")?;
+        }
+        Ok(numbers)
+    }
+
+    /// The shape of `reshape [_, 3]` or `reshape([_, 3])`.
+    fn stage_shape(&mut self) -> Result<Vec<String>, String> {
+        let line = self.current().1;
+        let brackets = self.eat("(");
+        self.expect("[")?;
+        let mut dims = vec![];
+        loop {
+            let mut factors = vec![];
+            loop {
+                let dim = self.current().0;
+                if dim == "_" || identifier(dim) {
+                    factors.push(dim.to_string());
+                } else if let Ok(n) = source::natural(dim) {
+                    factors.push(n.to_string());
+                } else {
+                    return Err(format!("line {line}: expected dimension"));
+                }
+                self.pos += 1;
+                if !self.eat("*") {
+                    break;
+                }
+            }
+            dims.push(factors.join("*"));
+            if self.eat("]") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        if brackets {
+            self.expect(")")?;
+        }
+        Ok(dims)
     }
 
     fn array_natural(&mut self, kind: &str) -> Result<usize, String> {
@@ -3488,15 +3540,32 @@ impl<'a> Parser<'a> {
                     id = self.scalar(id, ScalarOp::Unary(op), self.token_span(start))?;
                     continue;
                 }
-                name @ ("softmax" | "layerNorm" | "transpose" | "swapAxes" | "sumAxis")
+                name @ ("softmax" | "layerNorm" | "transpose" | "swapAxes" | "sumAxis"
+                | "sliceAxis" | "compact" | "reshape" | "flatten")
                     if self.arrays.or(self.scalars).is_some() =>
                 {
                     let op = match name {
-                        "softmax" => ArrayOp::Normalize(self.axis()?, false),
-                        "layerNorm" => ArrayOp::Normalize(self.axis()?, true),
                         "transpose" => ArrayOp::Transpose,
-                        "swapAxes" => ArrayOp::Swap(self.axis()?, self.axis()?),
-                        _ => ArrayOp::Reduce(self.axis()?),
+                        "compact" => ArrayOp::Compact,
+                        "flatten" => ArrayOp::Flatten,
+                        "reshape" => ArrayOp::Reshape(self.stage_shape()?),
+                        "swapAxes" => {
+                            let [a, b] = self.stage_numbers([AXIS; 2])?;
+                            ArrayOp::Swap(a, b)
+                        }
+                        "sliceAxis" => {
+                            let kinds = [AXIS, "slice start", "slice end"];
+                            let [axis, start, end] = self.stage_numbers(kinds)?;
+                            ArrayOp::Slice(axis, start, end)
+                        }
+                        name => {
+                            let [axis] = self.stage_numbers([AXIS])?;
+                            match name {
+                                "softmax" => ArrayOp::Normalize(axis, false),
+                                "layerNorm" => ArrayOp::Normalize(axis, true),
+                                _ => ArrayOp::Reduce(axis),
+                            }
+                        }
                     };
                     id = self.array_step(id, op, self.token_span(start))?;
                     continue;
@@ -3509,48 +3578,6 @@ impl<'a> Parser<'a> {
                     id = self.array(id, op, line)?;
                     continue;
                 }
-                name @ ("sliceAxis" | "compact" | "reshape" | "flatten")
-                    if self.arrays.is_some() =>
-                {
-                    let op = match name {
-                        "sliceAxis" => ArrayOp::Slice(
-                            self.axis()?,
-                            self.array_natural("slice start")?,
-                            self.array_natural("slice end")?,
-                        ),
-                        "compact" => ArrayOp::Compact,
-                        "flatten" => ArrayOp::Flatten,
-                        _ => {
-                            self.expect("[")?;
-                            let mut dims = vec![];
-                            loop {
-                                let mut factors = vec![];
-                                loop {
-                                    let dim = self.current().0;
-                                    if dim == "_" || identifier(dim) {
-                                        factors.push(dim.to_string());
-                                    } else if let Ok(n) = source::natural(dim) {
-                                        factors.push(n.to_string());
-                                    } else {
-                                        return Err(format!("line {line}: expected dimension"));
-                                    }
-                                    self.pos += 1;
-                                    if !self.eat("*") {
-                                        break;
-                                    }
-                                }
-                                dims.push(factors.join("*"));
-                                if self.eat("]") {
-                                    break;
-                                }
-                                self.expect(",")?;
-                            }
-                            ArrayOp::Reshape(dims)
-                        }
-                    };
-                    id = self.array(id, op, line)?;
-                    continue;
-                }
                 "abs" if self.composite => Op::Abs,
                 "sign" if self.composite => Op::Sign,
                 name if self.composite
@@ -3558,6 +3585,7 @@ impl<'a> Parser<'a> {
                 {
                     let mut k = 1;
                     if name != "scanSum" {
+                        let brackets = self.eat("(");
                         k = source::natural(self.current().0)
                             .ok()
                             .filter(|&n| n > 0)
@@ -3565,6 +3593,9 @@ impl<'a> Parser<'a> {
                                 format!("line {line}: {name} expects a positive width")
                             })?;
                         self.pos += 1;
+                        if brackets {
+                            self.expect(")")?;
+                        }
                     }
                     Op::Stage(crate::composite::stages::Stage::parse(name, k).unwrap())
                 }

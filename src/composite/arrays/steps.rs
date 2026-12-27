@@ -77,6 +77,10 @@ impl ArrayOp {
             Normalize(_, true) => "layerNorm",
             Normalize(_, false) => "softmax",
             Unary(name) => name,
+            Flatten => "flatten",
+            Reshape(_) => "reshape",
+            Slice(..) => "sliceAxis",
+            Compact => "compact",
             _ => unreachable!("not a step of a scalar function"),
         }
     }
@@ -142,6 +146,15 @@ impl ArrayOp {
     /// The type of the result.
     pub(crate) fn step_kind(&self, args: &[&Kind]) -> Result<Kind, String> {
         let (label, cell, lengths) = self.step_arrays(args)?;
+        if let Reshape(axes) = self {
+            let mut names = axes.iter().flat_map(|axis| axis.split('*'));
+            // Types do not keep the names of lengths yet (bn-1xn3u, slice 3).
+            if let Some(name) = names.find(|name| *name != "_" && name.parse::<usize>().is_err()) {
+                return Err(format!(
+                    "reshape takes numbers and _ here, not the length '{name}'; a function of arrays only can use it: f(a: Matrix Int m n) → Matrix Int n m ← a → reshape [n, m]"
+                ));
+            }
+        }
         let ranks: Vec<_> = lengths.iter().map(|shape| shape.len()).collect();
         let axes = self.step_axes(&ranks);
         let named = || (axes.iter().flatten()).zip(lengths.iter().copied().flatten());
@@ -187,13 +200,24 @@ impl ArrayOp {
         let result = self.step_shape(label, &axes)?;
         let ty = |shape: &Shape| match shape.as_slice() {
             [] => label.to_owned(),
-            shape => format!("Array {label} [{}]", shape.join(", ")),
+            shape => {
+                // A product or a quotient of lengths is worked out by the step.
+                let plain = |axis: &String| match axis.contains(['*', '/', '(']) {
+                    true => "_".to_owned(),
+                    false => axis.clone(),
+                };
+                let shape: Vec<_> = shape.iter().map(plain).collect();
+                format!("Array {label} [{}]", shape.join(", "))
+            }
         };
         let body = match self {
             Matmul(_) => "left @ right".into(),
             Transpose => "left → transpose".into(),
             Swap(i, j) => format!("left → swapAxes {i} {j}"),
             Reduce(axis) => format!("left → sumAxis {axis}"),
+            Slice(axis, start, end) => format!("left → sliceAxis {axis} {start} {end}"),
+            Reshape(axes) => format!("left → reshape [{}]", axes.join(", ")),
+            Compact | Flatten => format!("left → {}", self.step_name()),
             Normalize(axis, _) => format!("left → {} {axis}", self.step_name()),
             Contract(labels, out, _) => {
                 let args = ["left", "right"][..labels.len()].join(", ");

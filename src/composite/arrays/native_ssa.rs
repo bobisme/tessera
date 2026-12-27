@@ -49,6 +49,13 @@ enum Kernel {
         axes: [usize; 2],
         rank: usize,
     },
+    /// A copy of a half-open range of one axis. Only helpers have it; the
+    /// launcher of array programs slices by itself.
+    Slice {
+        axis: usize,
+        range: [usize; 2],
+        rank: usize,
+    },
     Binary {
         math: ssa::Math,
         dense: [bool; 2],
@@ -1023,6 +1030,14 @@ fn ranked_kernel(
         Swap(a, b) => (
             Kernel::SwapAxes {
                 axes: [a, b],
+                rank: plan.slots[step.src].len(),
+            },
+            vec![step.src],
+        ),
+        Slice(axis, start, end) => (
+            Kernel::Slice {
+                axis,
+                range: [start, end],
                 rank: plan.slots[step.src].len(),
             },
             vec![step.src],

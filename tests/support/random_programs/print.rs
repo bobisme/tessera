@@ -255,6 +255,24 @@ pub fn expr(value: &Expr) -> String {
         Op::Einsum(from, to) => format!("einsum[{from}→{to}]({})", all()),
         Op::Softmax(axis) => format!("({} → softmax {axis})", part(0)),
         Op::LayerNorm(axis) => format!("({} → layerNorm {axis})", part(0)),
+        Op::Flatten => format!("({} → flatten)", part(0)),
+        Op::Compact => format!("({} → compact)", part(0)),
+        Op::Reshape(lengths, brackets) => {
+            let shown = |length: &Option<usize>| length.map_or("_".into(), |n| n.to_string());
+            let lengths = lengths.iter().map(shown).collect::<Vec<_>>().join(", ");
+            let shape = if *brackets {
+                format!("([{lengths}])")
+            } else {
+                format!(" [{lengths}]")
+            };
+            format!("({} → reshape{shape})", part(0))
+        }
+        Op::SliceAxis([axis, start, end], true) => {
+            format!("({} → sliceAxis({axis}, {start}, {end}))", part(0))
+        }
+        Op::SliceAxis([axis, start, end], false) => {
+            format!("({} → sliceAxis {axis} {start} {end})", part(0))
+        }
         Op::Exp => call("exp"),
         Op::Root => call("sqrt"),
         Op::SumAxis(axis) => format!("({} → sumAxis {axis})", part(0)),

@@ -369,8 +369,8 @@ fn a_refused_bench_stops_the_run_and_says_what_else_to_do() {
     let dir = dir.path();
     // No backend has `bitAnd` yet (bn-2xq48), so Rust is no way out there.
     let curve = "bench \"curve\"\n  bits ← 12\n  bitAnd(bits, 10)\n";
-    // Only Rust calls a helper that uses `reshape` (bn-1xv0o).
-    let matrix = "turned(a: Matrix Int m n) → Matrix Int n m ← a → reshape [n, m]\n\nbench \"matrix\"\n  m ← scaled([[1, 2], [3, 4]])\n  turned(m)\n";
+    // Only Rust calls a helper that uses `map` (bn-1xv0o).
+    let matrix = "twice(a: Vec Int n) → Vec Int n ← map(x ↦ x + x, a)\n\nbench \"matrix\"\n  m ← scaled([[1, 2], [3, 4]])\n  twice(m[0])\n";
     for (bench_source, refusal) in [
         (
             curve,
@@ -378,7 +378,7 @@ fn a_refused_bench_stops_the_run_and_says_what_else_to_do() {
         ),
         (
             matrix,
-            "bench \"matrix\": native builds cannot call a helper that uses 'reshape' yet (bn-1xv0o). To leave it out, choose others with --only TITLE. To time it with Rust, which needs rustc: tessera bench x.tes --backend rust\n",
+            "bench \"matrix\": native builds cannot call a helper that uses 'map' yet (bn-1xv0o). To leave it out, choose others with --only TITLE. To time it with Rust, which needs rustc: tessera bench x.tes --backend rust\n",
         ),
     ] {
         let source = format!(

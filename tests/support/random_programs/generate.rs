@@ -652,7 +652,11 @@ impl Maker {
         }
         let result = match self.random.below(10) {
             0..=2 => number,
-            3..=5 if params.last().is_some_and(|(_, ty)| matches!(ty, Ty::Grid(..))) => {
+            3..=5
+                if params
+                    .last()
+                    .is_some_and(|(_, ty)| matches!(ty, Ty::Grid(..))) =>
+            {
                 let axes = [N, R];
                 grid(number, *self.random.pick(&axes), *self.random.pick(&axes))
             }
@@ -965,6 +969,12 @@ impl Maker {
         };
         let way = self.random.below(9);
         let call = self.random.chance(50);
+        if self.random.chance(35)
+            && let Some((op, part)) = self.layout(ty, inner, call)
+        {
+            let part = self.expr(&part, less);
+            return Some(Expr::new(ty.clone(), op, vec![part]));
+        }
         let (op, parts) = match ty {
             Ty::Grid(item, m, n) if item.number() => {
                 let of = |m: Len, n: Len| grid((**item).clone(), m, n);
@@ -1007,6 +1017,71 @@ impl Maker {
         };
         let parts = parts.iter().map(|ty| self.expr(ty, less)).collect();
         Some(Expr::new(ty.clone(), op, parts))
+    }
+
+    /// An operation that only moves cells, and the type of what it is given.
+    fn layout(&mut self, ty: &Ty, inner: Len, brackets: bool) -> Option<(Op, Ty)> {
+        if self.dense {
+            return matches!(ty, Ty::Vec(..) | Ty::Grid(..)).then(|| (Op::Compact, ty.clone()));
+        }
+        let start = self.random.below(3);
+        // Now and then the range or the number of cells does not fit.
+        let from = if self.random.chance(50) {
+            inner
+        } else {
+            Len::Any
+        };
+        let slice = |axis, k| Op::SliceAxis([axis, start, start + k], brackets);
+        // Often an array that is long enough.
+        let fits = self.random.chance(60);
+        let around = |k| {
+            if fits {
+                Len::Fixed(start + k + usize::from(brackets))
+            } else {
+                from
+            }
+        };
+        Some(match ty {
+            Ty::Vec(item, len) if item.number() => {
+                let item = || (**item).clone();
+                match (len, self.random.below(3)) {
+                    (Len::Any, 0 | 1) => (Op::Flatten, grid(item(), inner, from)),
+                    (Len::Any, _) => (Op::Reshape(vec![None], brackets), grid(item(), from, inner)),
+                    (&Len::Fixed(k), 0) => (slice(0, k), vec_of(item(), around(k))),
+                    (&Len::Fixed(k), 1) => {
+                        let part = grid(item(), Len::Fixed(1), Len::Fixed(k));
+                        (Op::Flatten, part)
+                    }
+                    _ => (Op::Compact, ty.clone()),
+                }
+            }
+            Ty::Grid(item, m, n) if item.number() => {
+                let item = || (**item).clone();
+                match (m, n, self.random.below(4)) {
+                    (&Len::Fixed(k), _, 0) => (slice(0, k), grid(item(), around(k), *n)),
+                    (_, &Len::Fixed(k), 1) => (slice(1, k), grid(item(), *m, around(k))),
+                    (&Len::Fixed(m), &Len::Fixed(n), _) => {
+                        let part = match self.random.chance(70) {
+                            true => grid(item(), Len::Fixed(n), Len::Fixed(m)),
+                            false => vec_of(item(), Len::Any),
+                        };
+                        (Op::Reshape(vec![Some(m), Some(n)], brackets), part)
+                    }
+                    (Len::Any, &Len::Fixed(n), _) => {
+                        let n_or_any = if fits { Len::Fixed(n) } else { Len::Any };
+                        let part = grid(item(), from, n_or_any);
+                        (Op::Reshape(vec![None, Some(n)], brackets), part)
+                    }
+                    (&Len::Fixed(m), Len::Any, _) => {
+                        let m_or_any = if fits { Len::Fixed(m) } else { Len::Any };
+                        let part = grid(item(), m_or_any, from);
+                        (Op::Reshape(vec![Some(m), None], brackets), part)
+                    }
+                    _ => (Op::Compact, ty.clone()),
+                }
+            }
+            _ => return None,
+        })
     }
 
     /// A call of a helper with this result.

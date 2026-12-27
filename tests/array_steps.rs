@@ -38,6 +38,12 @@ const STEPS: &[(&str, &str, &str)] = &[
     ("a: Matrix # m n", "Matrix # m n", "a → layerNorm 1"),
     ("a: Matrix # m n", "Matrix # m n", "exp(a)"),
     ("a: Matrix # m n", "Matrix # m n", "a → sqrt"),
+    ("a: Matrix # m n", "Vec # _", "a → flatten"),
+    ("a: Matrix # m n", "Matrix # m n", "a → compact"),
+    ("a: Matrix # m n", "Matrix # _ 4", "a → reshape [_, 4]"),
+    ("a: Matrix # m n", "Matrix # 4 1", "a → reshape([4, 1])"),
+    ("a: Matrix # m n", "Matrix # _ n", "a → sliceAxis 0 1 2"),
+    ("a: Matrix # m n", "Matrix # m _", "a → sliceAxis(1, 0, 1)"),
 ];
 
 /// The last grid makes a sum too large and an `exp`, and has a negative number.
@@ -124,7 +130,7 @@ fn a_step_says_what_an_array_function_says() {
                     failures += 1;
                 }
                 // An array function prints every empty grid as `[]` (bn-1xn3u, slice 6).
-                step.1 = step.1.replace("[[], []]", "[]");
+                step.1 = step.1.replace("[[], []]", "[]").replace("[[]]", "[]");
                 assert_eq!(step, expected, "{shown}");
             }
         }
@@ -151,6 +157,10 @@ main(which: Int, a: Matrix Int _ _, b: Matrix Int _ _, f: Matrix F64 _ _, g: Mat
   6 → f"{map(x ↦ (a → sumAxis 1) × x, xs)} {map(x ↦ transpose(a), xs)}"
   7 → f"{powers(xs, a, b)}"
   8 → f"{hot(xs, f)}"
+  9 → f"{a → flatten} {transpose(b) → reshape [_, 2]} {g → sliceAxis 0 0 1} {(f → compact) → sliceAxis(1, 0, 1)}"
+  10 → f"{a → reshape [2, 2]} {b → reshape([_, 3])}"
+  11 → f"{b → sliceAxis 1 1 3}"
+  12 → f"{a → reshape([2, 2, _]) → swapAxes(0, 1) → flatten} {f → reshape([1, _])}"
   _ → ""
 "#;
 
@@ -175,7 +185,7 @@ fn native_builds_agree_with_run() {
     let flat = ["[[],[]]", "[[]]", "[[],[]]", "[[]]", "[]"];
     let one = ["[[3]]", "[[-3]]", "[[1.0]]", "[[2.0]]", "[0,0,0,0]"];
     let mut stopped = 0;
-    for which in 0..9 {
+    for which in 0..13 {
         for inputs in [square, uneven, flat, one] {
             let input = format!("[{which},{}]", inputs.join(","));
             for args in [&["-"][..], &["-", "--json"]] {
@@ -184,7 +194,7 @@ fn native_builds_agree_with_run() {
             }
         }
     }
-    assert!((12..48).contains(&stopped), "{stopped}");
+    assert!((24..72).contains(&stopped), "{stopped}");
 }
 
 #[test]
@@ -229,6 +239,76 @@ main(a: Matrix Int m n, b: Matrix Int n k, t: String) → (Matrix Int m k, Vec I
     let wrong = "main(a: Matrix Int 2 3, t: String) → Matrix Int 2 3 ← transpose(a)\n";
     let said = run(wrong, "[[[1,2,3],[1,2,3]],\"x\"]").2["message"].to_string();
     assert!(said.contains("Matrix Int 3 2"), "{said}");
+}
+
+/// Numbers and known lengths go through the operations that only move cells.
+#[test]
+fn moved_cells_keep_known_lengths() {
+    let source = "dot(p: Vec Int k, q: Vec Int k) → Int ← sum(p × q)
+main(a: Matrix Int 2 3, t: String) → (Int, Matrix Int 3 2, Vec Int 6, Matrix Int 2 2) ← (dot(a → flatten, a → transpose → flatten), a → reshape [3, _], a → flatten, (a → sliceAxis 1 0 2) @ (a → sliceAxis(1, 1, 3) → transpose))\n";
+    let packaged = Packaged::new();
+    let engines = engines(&packaged, "moved", source);
+    let output = engines.compare(&["-"], br#"[[[1,2,3],[4,5,6]],"x"]"#);
+    assert_eq!(
+        text(&output.stdout),
+        "⟨result: (86, [[1, 2], [3, 4], [5, 6]], [1, 2, 3, 4, 5, 6], [[8, 17], [23, 50]])⟩\n"
+    );
+}
+
+/// In a function of arrays too, `x → sumAxis(0)` is `x → sumAxis 0`.
+#[test]
+fn stages_take_brackets() {
+    let stages = [
+        ("sumAxis 0", "sumAxis(0)"),
+        ("softmax 1", "softmax(1)"),
+        ("layerNorm 1", "layerNorm(1)"),
+        ("swapAxes 0 1", "swapAxes(0, 1)"),
+        ("sliceAxis 0 1 2", "sliceAxis(0, 1, 2)"),
+        ("reshape [_, 1]", "reshape([_, 1])"),
+        ("windowSum 2", "windowSum(2)"),
+        ("lagDiff 1", "lagDiff(1)"),
+        ("rowSum 2", "rowSum(2)"),
+    ];
+    for (without, with) in stages {
+        // Only programs of one vector have these.
+        let vector = ["windowSum", "lagDiff", "rowSum"]
+            .iter()
+            .any(|name| without.starts_with(name));
+        let real = without.starts_with("softmax") || without.starts_with("layerNorm");
+        let ty = if real { "F64" } else { "Int" };
+        let shape = if vector || without.starts_with("sumAxis") {
+            format!("Vec {ty} _")
+        } else {
+            format!("Matrix {ty} _ _")
+        };
+        let forms = if vector {
+            vec![("Vec Int n", "[[1,2,5]]")]
+        } else {
+            vec![
+                ("Matrix # m n", "[[[1,2],[3,5]]]"),
+                ("Matrix # m n, t: String", "[[[1,2],[3,5]],\"\"]"),
+            ]
+        };
+        for (params, input) in forms {
+            let params = params.replace('#', ty);
+            let [old, new] = [without, with].map(|stage| {
+                run(
+                    &format!("main(a: {params}) → {shape} ← a → {stage}\n"),
+                    input,
+                )
+            });
+            assert_eq!(old.0, Some(0), "{without} {params}: {old:?}");
+            assert_eq!(old, new, "{with} {params}");
+        }
+    }
+    let (_, _, report) = run(
+        "main(a: Matrix Int m n) → Vec Int n ← a → sumAxis(0, 1)\n",
+        "[[[1]]]",
+    );
+    assert!(
+        report["message"].as_str().unwrap().contains("expected )"),
+        "{report}"
+    );
 }
 
 #[test]
@@ -276,6 +356,36 @@ fn a_refusal_names_the_operation() {
         ),
         ("a: Matrix F32 _ _", "exp(a)", "this operation requires F64"),
         ("a: F64", "exp(a)", "call `math.exp`"),
+        (
+            "a: Matrix Int m n",
+            "a → reshape [n, m]",
+            "reshape takes numbers and _ here, not the length 'n'",
+        ),
+        (
+            "a: Matrix Int 2 3",
+            "a → reshape [4, _]",
+            "reshape requires exact divisibility",
+        ),
+        (
+            "a: Matrix Int 2 3",
+            "a → reshape [5]",
+            "reshape changes element count 6 to 5",
+        ),
+        (
+            "a: Matrix Int 2 3",
+            "a → sliceAxis 0 1 3",
+            "slice range outside axis extent",
+        ),
+        (
+            "a: Matrix Int _ _",
+            "a → sliceAxis 0 2 1",
+            "slice range outside axis extent",
+        ),
+        (
+            "a: Seq (Seq Int)",
+            "a → flatten",
+            "flatten cannot take a Seq, got Seq (Seq Int); use stack",
+        ),
         (
             "a: Matrix Int _ _",
             "einsum[ijk→k](a)",

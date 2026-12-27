@@ -617,6 +617,47 @@ fn any_allocation_of_a_helper_can_be_refused() {
     }
 }
 
+/// Lengths by their names too, which only a helper can write.
+#[test]
+fn reshapes_and_slices_match_run() {
+    let main = "main(a, s) : Matrix Int _ _ × String → (Matrix Int _ _, String) ← (f(a), s)\n";
+    let bodies = [
+        ("turned", "Matrix Int n m ← a → reshape [n, m]"),
+        (
+            "inferred",
+            "Matrix Int _ m ← a + 1 → reshape [_, m] → compact",
+        ),
+        (
+            "products",
+            "Matrix Int _ 2 ← a → reshape [n*m] → reshape [_, 2]",
+        ),
+        ("fixed", "Matrix Int 3 2 ← a → reshape [3, 2]"),
+        (
+            "slices",
+            "Matrix Int _ _ ← (a → sliceAxis 0 1 2) @ (a → transpose → sliceAxis 1 0 2)",
+        ),
+        (
+            "twice",
+            "Matrix Int _ _ ← a → sliceAxis 1 1 3 → transpose → sliceAxis 0 1 2",
+        ),
+        (
+            "shared",
+            "Matrix Int m n ← (a → flatten → reshape [m, n]) + a",
+        ),
+    ];
+    let sources =
+        bodies.map(|(name, body)| (name, format!("f(a) : Matrix Int m n → {body}\n{main}")));
+    let inputs = [
+        "[[[1,2,3],[4,5,6]],\"s\"]",
+        "[[[1,2],[3,4]],\"s\"]",
+        "[[[1]],\"s\"]",
+        "[[[],[]],\"s\"]",
+        "[[[BIG,1],[1,1],[1,1]],\"s\"]",
+    ];
+    let cases = sources.each_ref();
+    agree(&cases.map(|(name, source)| (*name, source.as_str(), &inputs[..])));
+}
+
 /// What the array evaluator has and native helpers lack is refused by name.
 #[test]
 fn unsupported_helpers_are_refused_by_name() {
@@ -642,13 +683,6 @@ fn unsupported_helpers_are_refused_by_name() {
         let program = packaged.program(name, &format!("{helper}{main}"));
         packaged.refuses(&program, ("", "[[1,2],\"s\"]"), (operation, why));
     }
-    let matrix = "f(a) : Matrix Int 2 3 → Matrix Int 3 2 ← a → reshape [3, 2]\nmain(a, s) : Matrix Int 2 3 × String → (Matrix Int 3 2, String) ← (f(a), s)\n";
-    let program = packaged.program("reshaped", matrix);
-    packaged.refuses(
-        &program,
-        ("", "[[[1,2,3],[4,5,6]],\"s\"]"),
-        ("reshape", "cannot call a helper that uses 'reshape' yet"),
-    );
     // The language keeps contracts out of these helpers.
     let source = "f(a) : Vec Int n → Vec Int n\n  spec\n    requires sum(a) > 0\n  ←\n    a + 1\n";
     let program = packaged.program("contract", &format!("{source}{main}"));

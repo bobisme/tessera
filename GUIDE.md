@@ -1477,7 +1477,8 @@ printf '["one two"]\n' | target/text-array
 ```
 
 Native builds can call such a helper, which takes and returns only numeric
-arrays, with [two exceptions](#what-native-builds-refuse) (`bn-1xv0o`). Arithmetic, `sum` and `product` of a matrix need no
+arrays, unless it uses [`map`](#what-native-builds-refuse) or its signature bounds the items, as in
+`Vec Int[0..9] n` (`bn-1xv0o`). Arithmetic, `sum` and `product` of a matrix need no
 helper, also beside text or records:
 
 ```text
@@ -1571,7 +1572,7 @@ name in the last column, and leaves no file.
 | Waiting in a task inside its own `withFile`; outside of tasks it works | `use std.fs as fs; use std.task as task; read(f) ←; _ ← task.yield(); fs.readUpTo(1, f); work(unit) ← isOk(fs.withFile("a", ReadOnly, read)); run(unit) ← task.join(task.spawn(work, ["fs.readFile"])); main() → Option Bool ← task.scope(run)` | `yield` |
 | `std.crypto`; `sha256Hex` works | `use std.crypto (verify); main(k: Bytes, m: Bytes, s: Bytes) → Bool ← verify(k, m, s)` | `verify` |
 | Values that hold a `Secret` | `pub type Rows ← Seq (Secret String); empty() → Rows ← []; main(n: Int) → Int ←; p ← empty(); n` | `literal` |
-| A helper over a `Vec` or `Matrix` with `map` or `reshape`, called beside text or records; arithmetic and `sum` work | `double(xs: Vec Int n) → Vec Int n ← map(x ↦ x + x, xs); main(xs: Vec Int n) → String ← f"{sum(double(xs))}"` | `map` |
+| A helper over a `Vec` or `Matrix` with `map`, called beside text or records; arithmetic and `sum` work | `double(xs: Vec Int n) → Vec Int n ← map(x ↦ x + x, xs); main(xs: Vec Int n) → String ← f"{sum(double(xs))}"` | `map` |
 | `selectRank`; `std.stats.quantile` works | `main(x); spec;   requires length x ≥ 0; ← x → selectRank(1/2, lower)` | `select_rank` |
 
 Limits for recursive functions are [with their rules](TYPES.md#functions-that-call-themselves). A

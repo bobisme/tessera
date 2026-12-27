@@ -434,6 +434,7 @@ fn kernel(
         Kernel::SumAxis { .. } => Action::SumAxis,
         Kernel::Matmul => Action::Matmul,
         Kernel::SwapAxes { .. } => Action::SwapAxes,
+        Kernel::Slice { .. } => unreachable!("the launcher slices by itself"),
         Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
         // `Exp` names the shared elementwise unary layout.
         Kernel::Sign => Action::Exp,

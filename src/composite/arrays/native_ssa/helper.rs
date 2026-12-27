@@ -104,6 +104,8 @@ enum Form {
     SumAxis(usize),
     Matmul(SiteId),
     Swap([usize; 2]),
+    /// The axis, its half-open range, and the site of a range outside of it.
+    Slice(usize, [usize; 2], SiteId),
     /// One site for each trailing axis, from the last.
     Broadcast(Vec<SiteId>),
     Same,
@@ -112,6 +114,15 @@ enum Form {
 enum Next {
     Argument(usize),
     Flatten(usize),
+    /// The same cells with other extents.
+    Reshape {
+        source: usize,
+        axes: Vec<ViewAxis>,
+        limit: SiteId,
+        /// The axis to infer: another one is zero, or the rest does not divide.
+        infer: [SiteId; 2],
+        count: SiteId,
+    },
     Literal(Constant),
     Length(usize),
     Plain {
@@ -164,7 +175,7 @@ fn last_reads(steps: &[Step], results: &[usize]) -> BTreeMap<usize, Vec<Made>> {
             last.insert(slots[slot], index);
         }
         let made = match next {
-            Next::Flatten(slot) => slots[*slot],
+            Next::Flatten(slot) | Next::Reshape { source: slot, .. } => slots[*slot],
             // The number is read out of its buffer at once.
             Next::Layout { layout, .. } if layout.buffers[0].is_empty() => {
                 (Some(index), usize::MAX)
@@ -420,7 +431,36 @@ impl<'a> NativeArray<'a> {
         match step.op {
             Argument(argument) => return Ok(Next::Argument(argument)),
             Flatten => return Ok(Next::Flatten(step.src)),
-            Reshape(_) | Slice(..) | MapInput { .. } | Map { .. } => {
+            Reshape(ref axes) => {
+                let axes = axes
+                    .iter()
+                    .map(|axis| reshape::bind_axis(plan, step, index, axis))
+                    .map(|axis| axis.filter(known_here))
+                    .collect::<Option<Vec<_>>>()
+                    .filter(|_| !plan.slots[step.src].is_empty())
+                    .ok_or_else(|| {
+                        self.refuse(
+                            index,
+                            "reshape needs an array, and lengths that its arguments have",
+                        )
+                    })?;
+                let mut site = |error| self.site_for(known, failure(error));
+                return Ok(Next::Reshape {
+                    source: step.src,
+                    axes,
+                    limit: site(TensorFailure::Limit(0))?,
+                    infer: [
+                        site(TensorFailure::bounds(
+                            "ambiguous reshape with zero divisor: cannot infer reshape dimension",
+                        ))?,
+                        site(TensorFailure::bounds(
+                            "cannot infer reshape dimension: requires exact divisibility",
+                        ))?,
+                    ],
+                    count: site(array_view::ViewError::ReshapeLength.into())?,
+                });
+            }
+            MapInput { .. } | Map { .. } => {
                 let (name, declaration, call) = self.site(index);
                 let why =
                     format!("native builds cannot call a helper that uses '{name}' yet (bn-1xv0o)");
@@ -533,6 +573,10 @@ impl<'a> NativeArray<'a> {
             }
             Kernel::SumAxis { axis } => Form::SumAxis(axis),
             Kernel::SwapAxes { axes, .. } => Form::Swap(axes),
+            Kernel::Slice { axis, range, .. } => {
+                let outside = failure(array_view::ViewError::Slice.into());
+                Form::Slice(axis, range, self.site_for(known, outside)?)
+            }
             Kernel::Matmul => Form::Matmul(self.site_for(
                 known,
                 failure(TensorFailure::bounds("matmul dimension mismatch")),
@@ -723,6 +767,17 @@ impl<'a> NativeArray<'a> {
             returned,
             ends,
         })
+    }
+}
+
+/// Whether the arguments of a helper say how long this axis is.
+fn known_here(axis: &ViewAxis) -> bool {
+    match axis {
+        ViewAxis::Entry(_) => false,
+        ViewAxis::Product(factors) => {
+            !(factors.iter()).any(|factor| matches!(factor, ViewFactor::Entry(_)))
+        }
+        _ => true,
     }
 }
 
@@ -987,6 +1042,19 @@ impl Body<'_, '_> {
                         extents: vec![self.count(&from.extents)?],
                     }
                 }
+                Next::Reshape {
+                    source,
+                    axes,
+                    limit,
+                    infer,
+                    count,
+                } => {
+                    let extents = self.reshape(*source, axes, *limit, *infer, *count, &slots)?;
+                    Array {
+                        value: slots[*source].value,
+                        extents,
+                    }
+                }
                 &Next::Literal(value) => number(self.one(Code::Const(value))?),
                 &Next::Length(at) => {
                     let len = slots[at].extents[0];
@@ -1078,6 +1146,61 @@ impl Body<'_, '_> {
             }
         }
         self.publish(&args, &slots, results, &schema)
+    }
+
+    /// The extents that a reshape gives, checked in the order of the interpreter.
+    fn reshape(
+        &mut self,
+        source: usize,
+        axes: &[ViewAxis],
+        limit: SiteId,
+        [zero, inexact]: [SiteId; 2],
+        differs: SiteId,
+        slots: &[Array],
+    ) -> Built<Vec<ValueId>> {
+        let mut extents = Vec::new();
+        let mut inferred = None;
+        for (at, axis) in axes.iter().enumerate() {
+            extents.push(match axis {
+                ViewAxis::Infer => {
+                    inferred = Some(at);
+                    self.int(1)?
+                }
+                &ViewAxis::Fixed(value) => self.int(value)?,
+                &ViewAxis::Slot(slot, axis) => slots[slot].extents[axis],
+                ViewAxis::Product(factors) => {
+                    let mut known = Vec::new();
+                    for factor in factors {
+                        known.push(match *factor {
+                            ViewFactor::Fixed(value) => self.int(value)?,
+                            ViewFactor::Slot(slot, axis) => slots[slot].extents[axis],
+                            ViewFactor::Entry(_) => unreachable!("refused before"),
+                        });
+                    }
+                    self.limit(&known, limit)?;
+                    self.count(&known)?
+                }
+                ViewAxis::Entry(_) => unreachable!("refused before"),
+            });
+        }
+        self.limit(&extents, limit)?;
+        let cells = self.count(&slots[source].extents)?;
+        let rest = self.count(&extents)?;
+        let Some(at) = inferred else {
+            let differ = self.compare(Compare::Ne, rest, cells)?;
+            self.guard(differ, differs, vec![])?;
+            return Ok(extents);
+        };
+        let nothing = self.int(0)?;
+        let empty = self.compare(Compare::Eq, rest, nothing)?;
+        self.guard(empty, zero, vec![])?;
+        let divided = self.emit(Code::Checked(ssa::Math::Div, cells, rest))?;
+        self.guard(divided[1], inexact, vec![])?;
+        let whole = self.one(Code::WrapMul(divided[0], rest))?;
+        let left = self.compare(Compare::Ne, whole, cells)?;
+        self.guard(left, inexact, vec![])?;
+        extents[at] = divided[0];
+        Ok(extents)
     }
 
     /// Multiply fast. If that does not prove that nothing fails, the ordered
@@ -1189,6 +1312,22 @@ impl Body<'_, '_> {
                 for (&extent, stride) in extents.iter().zip(strides) {
                     scalars.extend([extent, stride]);
                 }
+                (extents, scalars)
+            }
+            &Form::Slice(axis, [start, end], outside) => {
+                // The compiler refuses a range that ends before it starts.
+                let last = self.int(end)?;
+                let beyond = self.compare(Compare::Gt, last, from[axis])?;
+                self.guard(beyond, outside, vec![])?;
+                let mut extents = from.clone();
+                extents[axis] = self.int(end - start)?;
+                let strides = self.strides(from)?;
+                let mut scalars = vec![self.count(&extents)?];
+                for (&extent, &stride) in extents.iter().zip(&strides) {
+                    scalars.extend([extent, stride]);
+                }
+                let start = self.int(start)?;
+                scalars.push(self.one(Code::WrapMul(start, strides[axis]))?);
                 (extents, scalars)
             }
             Form::Broadcast(mismatch) => self.broadcast(operands, mismatch, limit)?,

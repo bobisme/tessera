@@ -244,7 +244,7 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::Length => "length",
         Kernel::Positive => "filter",
         Kernel::Matmul => "matmul",
-        Kernel::SwapAxes { .. } => "layout-change",
+        Kernel::SwapAxes { .. } | Kernel::Slice { .. } => "layout-change",
         Kernel::Exp { .. } => "unary-exp",
         Kernel::Abs { .. } => "unary-abs",
         Kernel::Sign => "unary-sign",

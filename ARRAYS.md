@@ -155,16 +155,20 @@ Use `_` for any extent in an output annotation. All axes are zero-based.
 | `einsum[ij,jk→ik](x,y)` | Multiply and sum over `j`. Axis labels specify alignment and output order. |
 
 Every function can use `@`, `transpose`, `swapAxes`, `sumAxis`, `einsum`, `softmax`,
-`layerNorm`, `exp` and `sqrt`, also one with texts, records, effects or tasks, in `run` and
-in native builds:
+`layerNorm`, `exp`, `sqrt`, `reshape`, `flatten`, `sliceAxis` and `compact`, also one with texts,
+records, effects or tasks, in `run` and in native builds:
 
 ```tessera
 layer(x: Matrix F64 m n, w: Matrix F64 n k, name: String) → String ← f"{name}: {x @ w → softmax 1}"
 ```
 
 Their operands are arrays, not a `Seq (Seq F64)`; `stack` turns one into an array.
-`build --backend rust` refuses these operations beside text and records, by name. `reshape`,
-`flatten`, `sliceAxis` and `compact` still need a function of arrays and numbers only.
+`build --backend rust` refuses these operations beside text and records, by name. There,
+`reshape` takes numbers and `_`; for a length by its name, as in `reshape [n, m]`, give it a
+function of arrays only.
+
+The numbers of a stage can stand in brackets: `x → sumAxis(0)`, `x → swapAxes(0, 2)`,
+`x → sliceAxis(1, 2, 5)`, `x → reshape([_, 3])`, `xs → windowSum(3)`.
 
 `@` shares multiplication precedence. Use parentheses around pipeline
 operands. For elementwise arithmetic, aligned extents must be equal or

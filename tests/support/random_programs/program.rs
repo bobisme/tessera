@@ -224,6 +224,12 @@ pub enum Op {
     LayerNorm(usize),
     Exp,
     Root,
+    Flatten,
+    Compact,
+    /// The new lengths, `None` for the one to infer. With brackets or without.
+    Reshape(Vec<Option<usize>>, bool),
+    /// Axis, start and end. With brackets or without.
+    SliceAxis([usize; 3], bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
