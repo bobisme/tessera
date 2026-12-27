@@ -142,15 +142,12 @@ fn a_helper_that_is_killed_fails_the_build() {
         return;
     };
     let root = packaged.root();
-    for (signal, number) in [("SEGV", "signal 11"), ("KILL", "signal 9")] {
-        let destination = root.join(signal);
-        let build = packaged
-            .build(
-                "llvm",
-                &repository("examples/attention-block.tes"),
-                &destination,
-                tools,
-            )
+    let source = repository("examples/attention-block.tes");
+    // On a fast machine the helper can be done before the signal. Then the build
+    // succeeds, and says nothing about a helper that is killed.
+    let killed = |signal: &str, destination: &Path| {
+        let mut build = packaged
+            .build("llvm", &source, destination, tools)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -158,16 +155,28 @@ fn a_helper_that_is_killed_fails_the_build() {
         let start = Instant::now();
         let helper = loop {
             if let Some(helper) = helper_of(build.id()) {
-                break helper;
+                break Some(helper);
+            }
+            if build.try_wait().unwrap().is_some() {
+                break None;
             }
             assert!(start.elapsed() < Duration::from_secs(120));
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(1));
         };
-        let kill = Command::new("kill")
-            .args(["-s", signal, &helper.to_string()])
-            .status();
-        assert!(kill.unwrap().success());
-        let output = build.wait_with_output().unwrap();
+        if let Some(helper) = helper {
+            let mut kill = Command::new("kill");
+            let kill = kill.args(["-s", signal, &helper.to_string()]);
+            kill.stderr(std::process::Stdio::null()).status().unwrap();
+        }
+        build.wait_with_output().unwrap()
+    };
+    for (signal, number) in [("SEGV", "signal 11"), ("KILL", "signal 9")] {
+        let found = (0..100).find_map(|attempt| {
+            let destination = root.join(format!("{signal}-{attempt}"));
+            let output = killed(signal, &destination);
+            (!output.status.success()).then_some((output, destination))
+        });
+        let (output, destination) = found.expect("a signal reaches the helper in time");
         refused(
             &output,
             &destination,
