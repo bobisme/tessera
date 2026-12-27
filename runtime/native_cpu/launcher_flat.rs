@@ -9,7 +9,7 @@ use super::{
     },
     format_result, parse,
     random_v1::keys,
-    read_input,
+    entry_input,
     rows_v1::{self, Block, Cell, Rows},
     sequence_i64_v1, snapshot_unavailable, tessera_launcher_entry_v1, utf8_v1, wire,
 };
@@ -86,8 +86,8 @@ pub(super) fn run(
     let raw = match options.input.unwrap_or("-") {
         // As in the interpreter, an ordered entry that takes no arguments
         // does not wait for standard input.
-        "-" if host.is_some() && metadata.params.is_empty() => String::new(),
-        path => read_input(path)?,
+        "-" if host.is_some() && metadata.params.is_empty() => Default::default(),
+        path => entry_input(path)?,
     };
     let precondition = |message: String| Failure {
         declaration: metadata.declaration,
@@ -124,7 +124,7 @@ pub(super) fn run(
             }
             None => Default::default(),
         };
-        let raw = listed.unwrap_or(raw);
+        let raw = listed.map_or(raw, Into::into);
         values = serde_json::from_str::<Vec<Value>>(&raw)
             .map_err(|error| precondition(format!("expected a JSON argument array: {error}")))?;
         arity(values.len())?;

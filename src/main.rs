@@ -977,7 +977,7 @@ fn build_native(
     let only_rust = durable.is_some() || simulation.is_some() || train_input.is_some();
     if !only_rust {
         let source = std::path::Path::new(source);
-        native_options.prefer(tessera::modules::Workspace::build_backend(source));
+        native_options.prefer(tessera::modules::Workspace::build_settings(source));
     }
     native_options.check(only_rust)?;
     if let Some(backend) = native_options.backend {

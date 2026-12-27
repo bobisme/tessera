@@ -7,6 +7,8 @@ use super::{
 };
 use crate::composite::evaluator::{Evaluator, Refusal};
 use crate::composite::scalars::{self, TypeNames, recursion::Function};
+#[cfg(not(feature = "evaluator"))]
+use crate::native_ssa::launcher::object::SecondRun;
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -118,6 +120,11 @@ pub struct OrderedPlan<'a> {
 }
 
 impl OrderedPlan<'_> {
+    #[cfg(test)]
+    pub(crate) fn into_scalar(self) -> scalars::Plan {
+        self.scalar
+    }
+
     /// Require durable eligibility and derive the versioned continuation
     /// codecs from the already checked scalar plan. No providers are invoked.
     pub fn durable_plan(
@@ -648,6 +655,29 @@ impl Linked {
         Ok(graph)
     }
 
+    /// What a native program needs to run again with Ints of any size (bn-ox7c5), or
+    /// what it has that has no second run. It is the plan that `tessera run` uses.
+    #[cfg(not(feature = "evaluator"))]
+    pub(crate) fn second_run(&self) -> Result<SecondRun, String> {
+        let plan = if self.needs_provider() {
+            self.scalar_plan()?.scalar
+        } else {
+            let program = self.program_with_origins();
+            let program = program.map_err(|failure| self.execution_failure(failure).message)?;
+            (program.into_scalar_plan()).ok_or("arrays of numbers alone, or a pipeline of them")?
+        };
+        Ok(SecondRun {
+            plan: scalars::stored::write(&plan, self).map_err(|refused| refused.0)?,
+            symbols: plan.library_symbols().into_iter().collect(),
+        })
+    }
+
+    /// The bytes of that plan.
+    #[cfg(not(feature = "evaluator"))]
+    pub fn second_run_plan(&self) -> Result<Vec<u8>, String> {
+        Ok(self.second_run()?.plan)
+    }
+
     /// The program of an entry without host calls or with only row origins.
     pub(crate) fn program_with_origins(
         &self,
@@ -918,25 +948,26 @@ impl Linked {
         message
     }
 
+    /// Where the user wrote a part of the linked text.
+    pub(crate) fn original_span(&self, mut span: SourceSpan) -> Option<SourceSpan> {
+        if span.file.is_some() {
+            return Some(span);
+        }
+        if let Some(file) = &self.standalone {
+            span.file = Some(file.clone());
+            return Some(span);
+        }
+        let origin = self.origins.get(span.line.checked_sub(1)?)?;
+        Some(origin.original_span(span))
+    }
+
     pub(crate) fn remap_execution_failure(
         &self,
         mut failure: ExecutionFailure,
     ) -> ExecutionFailure {
         failure.map_cleanup(|cleanup| self.remap_execution_failure(cleanup));
         failure.message = self.diagnostic(failure.message);
-        let remap = |mut span: SourceSpan| {
-            if span.file.is_some() {
-                return Some(span);
-            }
-            if let Some(file) = &self.standalone {
-                span.file = Some(file.clone());
-                Some(span)
-            } else {
-                self.origins
-                    .get(span.line.checked_sub(1)?)
-                    .map(|origin| origin.original_span(span))
-            }
-        };
+        let remap = |span| self.original_span(span);
         failure.declaration = failure
             .declaration
             .and_then(|span| remap(*span).map(Box::new));

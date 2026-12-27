@@ -66,6 +66,14 @@ unicode-security = "=0.1.3"
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
+# The functions of the runtime, for the example.
+[dev-dependencies]
+pxfm = "=0.2.2"
+unicode-segmentation = "=1.14.0"
+
+[build-dependencies]
+blake3 = "1.8.9"
+
 [profile.release]
 panic = "abort"
 lto = "fat"

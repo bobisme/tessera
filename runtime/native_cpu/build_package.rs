@@ -7,7 +7,7 @@ pub(crate) mod backtraces;
 pub(crate) mod image_build;
 #[path = "build_launcher.rs"]
 pub(crate) mod launcher_build;
-use launcher_build::{LAUNCHERS, Launcher};
+use launcher_build::{LAUNCHERS, Launcher, launchers};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -81,7 +81,7 @@ pub(crate) fn compiler(name: &str) -> Result<(PathBuf, String), String> {
     Ok((cc, triple))
 }
 
-/// What only the package of a test has.
+/// What only debug builds and the package of a test have.
 #[derive(Default)]
 pub(crate) struct Tested<'a> {
     /// The component of the launcher in the place of the provider launcher.
@@ -90,6 +90,8 @@ pub(crate) struct Tested<'a> {
     pub(crate) filled: bool,
     /// More flags for the compiler of the launchers.
     pub(crate) flags: &'a [&'a str],
+    /// See [`launchers`].
+    pub(crate) quick: bool,
 }
 
 /// Write the core object, and an object and an image of each launcher, into
@@ -168,6 +170,7 @@ pub(crate) fn build(
             launcher: &linked,
             core: &object,
             openings: launcher.openings,
+            constants: launcher.constants,
             output: &output,
             filled: tested.filled,
         };
@@ -175,8 +178,7 @@ pub(crate) fn build(
     };
     // Each release build is mostly one thread that optimizes the whole launcher.
     std::thread::scope(|scope| {
-        let builds: Vec<_> = LAUNCHERS
-            .iter()
+        let builds: Vec<_> = launchers(tested.quick)
             .map(|launcher| scope.spawn(|| link(launcher)))
             .collect();
         builds

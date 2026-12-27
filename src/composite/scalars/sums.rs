@@ -359,3 +359,5 @@ impl Plan {
         Ok(Scalar::Result(Ok(state)))
     }
 }
+
+super::stored::stored! { enum Sum { None, Some, Ok, Err, GetOr(slot), Discard, Propagate } }

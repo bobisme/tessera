@@ -845,6 +845,7 @@ pub fn finish(image: &[u8], objects: &[&[u8]], symbols: bool) -> Result<Vec<u8>>
     let (math, used) = program.relocate(&image, &mut out)?;
     open(&image, &program, &mut out)?;
     let mut sections = image.sections.to_vec();
+    let math = math || calls_math(&image)?;
     drop_libraries(&image, &mut out, &mut sections, math)?;
     let room = image.spare().checked_sub(program.segments.len());
     let room = room.ok_or_else(|| bad_image("it has no room for the program's segments"))?;
@@ -1063,6 +1064,23 @@ fn fill(image: &Image<'_>, unused: &BTreeSet<usize>, out: &mut [u8]) -> Result<(
         }
     }
     Ok(())
+}
+
+/// Whether the launcher itself calls libm, as the one with the evaluator does. For a
+/// program, an image only has weak imports.
+fn calls_math(image: &Image<'_>) -> Result<bool> {
+    let needed = needed_versions(image)?;
+    let math = needed.iter().filter(|need| need.library == MATH);
+    let math: Vec<u16> = math.flat_map(|need| &need.versions).map(|v| v.0).collect();
+    let Some(of) = image.sections(elf::SHT_GNU_VERSYM).next() else {
+        return Ok(false);
+    };
+    let versions = table::<U16<LE>>(of, image.data);
+    let versions = versions.ok_or_else(|| bad_image("its version table is damaged"))?;
+    let mut imports = versions.iter().zip(image.imports);
+    Ok(imports.any(|(version, import)| {
+        math.contains(&version.get(LE)) && import.st_bind() != elf::STB_WEAK
+    }))
 }
 
 /// Forget the versions that the image needs from libm. A loader insists on
@@ -1493,7 +1511,7 @@ pub fn check_image(data: &[u8]) -> Result<()> {
 
 /// The objects of a program with one function that only returns.
 fn sample() -> Result<[Vec<u8>; 2]> {
-    use crate::native_ssa::launcher::object::{Shim, write};
+    use crate::native_ssa::launcher::object::{SecondRun, Shim, write};
     use object::{SymbolFlags, SymbolKind, SymbolScope, write};
     let mut kernel = write::Object::new(
         object::BinaryFormat::Elf,
@@ -1513,6 +1531,11 @@ fn sample() -> Result<[Vec<u8>; 2]> {
         flags: SymbolFlags::None,
     });
     let kernel = kernel.write().map_err(|e| e.to_string())?;
-    let metadata = write(Shim::Entry(0), Some(&[]), wire::MAGIC)?;
+    // Most launchers do not read this.
+    let second_run = SecondRun {
+        plan: vec![],
+        symbols: vec![],
+    };
+    let metadata = write(Shim::Entry(0), Some(&[]), wire::MAGIC, Some(&second_run))?;
     Ok([kernel, metadata])
 }

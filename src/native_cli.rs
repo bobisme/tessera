@@ -1,7 +1,7 @@
 use std::{path::Path, time::Duration};
 use tessera::{
     ExecutionFailure,
-    modules::{BuildBackend, Linked},
+    modules::{BuildBackend, BuildSettings, Linked},
     native_build::{self, Backend, Runtime, refusal},
     native_link::LinkerChoice,
 };
@@ -22,6 +22,9 @@ pub(super) struct Options {
     /// The default if it is not given.
     linker: Option<LinkerChoice>,
     symbols: bool,
+    no_large_int: bool,
+    /// What the package says.
+    large_int: bool,
 }
 
 /// What `--release` and `--backend` say.
@@ -126,6 +129,10 @@ impl Options {
         if symbols > 1 {
             return Err("duplicate --symbols".into());
         }
+        let no_large_int = args.extract_if(.., |arg| arg == "--no-large-int").count();
+        if no_large_int > 1 {
+            return Err("duplicate --no-large-int".into());
+        }
         if timings > 1 {
             return Err("duplicate --build-timings".into());
         }
@@ -137,6 +144,8 @@ impl Options {
             dump_ssa,
             linker,
             symbols: symbols == 1,
+            no_large_int: no_large_int == 1,
+            large_int: true,
             timings: timings == 1,
             fuse: fuse == 1,
             snapshots: snapshots == 1,
@@ -156,8 +165,9 @@ impl Options {
 
     /// Take the backend that the package asks for, or the default, unless an
     /// option names one.
-    pub(super) fn prefer(&mut self, setting: Option<BuildBackend>) {
-        self.backend = self.choice.or(setting);
+    pub(super) fn prefer(&mut self, settings: BuildSettings) {
+        self.backend = self.choice.or(settings.backend);
+        self.large_int = settings.large_int.unwrap_or(true);
     }
 
     /// Refuse options that the Rust backend does not have. Some builds are
@@ -170,6 +180,7 @@ impl Options {
             (self.tasks, "--native-tasks requires"),
             (self.linker.is_some(), "--linker requires"),
             (self.symbols, "--symbols requires"),
+            (self.no_large_int, "--no-large-int requires"),
             (self.effects, "--native-effects requires"),
             (self.snapshots, "--native-snapshots requires"),
             (self.fuse, "--native-fusion requires"),
@@ -254,6 +265,7 @@ impl Options {
                 source_root: root.as_deref(),
                 linker: self.linker.unwrap_or_default(),
                 symbols: self.symbols,
+                large_ints: self.large_int && !self.no_large_int,
             },
         )
         .map_err(|failure| {
@@ -291,10 +303,12 @@ impl Options {
             );
         }
         if !inventory {
-            return Ok(format!(
+            let built = format!(
                 "Built {destination} with the {} linker",
                 report.linker.name()
-            ));
+            );
+            let more = report.large_ints.line();
+            return Ok(more.map_or(built.clone(), |line| format!("{built}\n{line}")));
         }
         let uses = |names: &[&str]| report.host_effects.iter().any(|name| names.contains(name));
         let storage = crate::native_inventory::directory(&[
@@ -315,6 +329,7 @@ impl Options {
             "linker": report.linker.name(),
             "runtime_components": report.runtime_components,
             "launcher": report.launcher,
+            "large_ints": report.large_ints.json(),
             "elf_interpreter": report.elf_interpreter,
             "system_libraries": report.system_libraries,
             "external_services": [],

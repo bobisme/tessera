@@ -98,6 +98,8 @@ pub struct LinkReport {
     pub launcher: &'static str,
     /// Host capabilities selected by a verified launcher profile.
     pub host_effects: Vec<&'static str>,
+    /// Whether the program goes on beyond 64 bits, if the caller says so.
+    pub large_ints: crate::native_build::LargeInts,
     pub elf_interpreter: Option<String>,
     /// Direct DT_NEEDED entries; transitive dependencies are not inspected.
     pub system_libraries: BTreeSet<String>,
@@ -385,6 +387,7 @@ pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
         runtime_components: request.runtime_requirement.components.clone(),
         launcher: "",
         host_effects: Vec::new(),
+        large_ints: Default::default(),
         elf_interpreter: found.interpreter,
         system_libraries: found.libraries,
     })
@@ -569,6 +572,7 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         runtime_components: request.runtime_requirement.components.clone(),
         launcher: "",
         host_effects: Vec::new(),
+        large_ints: Default::default(),
         elf_interpreter: found.interpreter,
         system_libraries: found.libraries,
     })

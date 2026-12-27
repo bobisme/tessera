@@ -209,15 +209,15 @@ fn written_objects_equal_assembled_objects() {
             let all = [None, Some(&[][..]), Some(&[1007]), Some(&many)];
             let bodies = all[(at + size) % all.len()];
             let expected = describe(&assemble(dir.path(), shim, bodies, metadata));
-            let actual = describe(&write(shim, bodies, metadata).unwrap());
+            let actual = describe(&write(shim, bodies, metadata, None).unwrap());
             assert_eq!(actual, expected, "{shim:?} {bodies:?} {size}");
         }
     }
     let shim = Shim::Entry(3);
     let bytes = [wire::FLAT_MAGIC, &bytes[..]].concat();
-    assert!(write(shim, None, &bytes[1..]).is_err());
+    assert!(write(shim, None, &bytes[1..], None).is_err());
     let expected = describe(&assemble(dir.path(), shim, None, &bytes));
-    assert_eq!(describe(&write(shim, None, &bytes).unwrap()), expected);
+    assert_eq!(describe(&write(shim, None, &bytes, None).unwrap()), expected);
 }
 
 /// The remaining differences between the two objects do not reach a program:
@@ -278,7 +278,7 @@ int main(void) {
                 fs::read(root.join("app")).unwrap()
             };
             let expected = link(assemble(root, shim, bodies, &metadata));
-            let actual = link(write(shim, bodies, &metadata).unwrap());
+            let actual = link(write(shim, bodies, &metadata, None).unwrap());
             assert!(actual == expected, "{shim:?} {linker:?}");
         }
     }

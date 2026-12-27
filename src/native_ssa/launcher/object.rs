@@ -18,6 +18,14 @@ pub(crate) enum Shim {
     Pair([usize; 2]),
 }
 
+/// What a program contains to run again with Ints of any size (bn-ox7c5).
+pub(crate) struct SecondRun {
+    /// See `stored.rs`.
+    pub(crate) plan: Vec<u8>,
+    /// The functions of the runtime that it calls, in the order of `Plan::symbols`.
+    pub(crate) symbols: Vec<&'static str>,
+}
+
 /// `jmp rel32`, whose target the linker fills in.
 const JUMP: [u8; 5] = [0xe9, 0, 0, 0, 0];
 /// `mov $2,%eax; ret`: the status of an invalid function.
@@ -93,6 +101,7 @@ pub(crate) fn write(
     shim: Shim,
     bodies: Option<&[usize]>,
     metadata: &[u8],
+    second_run: Option<&SecondRun>,
 ) -> Result<Vec<u8>, String> {
     let form = Form::of(metadata).ok_or("the launcher metadata is of no known kind")?;
     let object = Object::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
@@ -168,6 +177,22 @@ pub(crate) fn write(
         at,
         size,
     );
+
+    // `Head` in `runtime/native_cpu/launcher_second_run.rs` reads this.
+    if let Some(SecondRun { plan, symbols }) = second_run {
+        let mut data = (plan.len() as u64).to_le_bytes().to_vec();
+        data.extend((symbols.len() as u64).to_le_bytes());
+        let first = data.len();
+        data.resize(first + symbols.len() * 4, 0);
+        data.extend(plan);
+        let at = out.0.append_section_data(rodata, &data, 8);
+        out.define("tessera_second_run_v1", SymbolKind::Data, rodata, at, data.len());
+        for (index, symbol) in symbols.iter().enumerate() {
+            let target = out.undefined(symbol);
+            let place = at as usize + first + index * 4;
+            out.distance(rodata, place, target, elf::R_X86_64_PC32, 0);
+        }
+    }
 
     // Without this empty section the linker could ask for an executable stack.
     let stack = section(&mut out, ".note.GNU-stack", SectionKind::Other);

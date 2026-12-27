@@ -30,11 +30,14 @@ corosensei = { version = "=0.3.4", default-features = false }
 ureq-proto = { version = "=0.7.2", optional = true }
 url = { version = "=2.5.9", optional = true }
 regex = { version = "=1.13.2", optional = true }
+# The evaluator of `tessera run`, for Ints beyond 64 bits (bn-ox7c5).
+tessera-evaluator = { path = "../evaluator", optional = true }
 
 [features]
 ordered-provider = ["dep:libc", "dep:getrandom"]
 ordered-network = ["ordered-provider", "dep:ureq-proto", "dep:url"]
 regex = ["ordered-network", "dep:regex"]
+second-run = ["dep:tessera-evaluator"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tessera_launcher_test_allocations)'] }
@@ -42,3 +45,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tessera_launcher_test_allo
 [profile.release]
 panic = "abort"
 lto = "fat"
+
+# It runs only after native code stopped, so it may be smaller and slower, and it is much
+# faster to compile this way.
+[profile.release.package.tessera-evaluator]
+codegen-units = 16
+opt-level = "s"

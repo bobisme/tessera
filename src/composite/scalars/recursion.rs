@@ -143,6 +143,35 @@ impl Function {
         }
     }
 
+    /// A function of a stored plan, whose body follows.
+    #[cfg_attr(not(any(test, feature = "evaluator")), allow(dead_code))]
+    pub(super) fn stored(name: String, result: String, recursive: bool, offsets: bool) -> Self {
+        Self {
+            name,
+            result,
+            recursive,
+            offsets,
+            body: OnceLock::new(),
+        }
+    }
+
+    /// Its places are resolved already.
+    #[cfg_attr(not(any(test, feature = "evaluator")), allow(dead_code))]
+    pub(super) fn restore(&self, plan: Plan, optimize: bool) {
+        let body = Body {
+            linked: None,
+            plan,
+            optimize,
+        };
+        if self.body.set(body).is_err() {
+            unreachable!("a function is read once");
+        }
+    }
+
+    pub(super) fn optimized(&self) -> bool {
+        self.body().optimize
+    }
+
     fn body(&self) -> &Body {
         self.body.get().expect("compiled before any call")
     }
