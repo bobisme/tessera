@@ -11,6 +11,29 @@ mod f64_math;
 mod library;
 #[path = "../src/composite/scalars/library_table.rs"]
 mod library_table;
+/// What `library_table` takes from its neighbour, which needs the plan.
+mod library_symbols {
+    pub fn number(name: &str) -> Option<&'static str> {
+        const SYMBOLS: [&str; 14] = [
+            "nc_f64_acos_v1",
+            "nc_f64_asin_v1",
+            "nc_f64_atan_v1",
+            "nc_f64_atan2_v1",
+            "nc_f64_cos_v1",
+            "nc_f64_exp_v1",
+            "nc_f64_ln_v1",
+            "nc_f64_log10_v1",
+            "nc_f64_log2_v1",
+            "nc_f64_power_v1",
+            "nc_f64_remainder_v1",
+            "nc_f64_sin_v1",
+            "nc_f64_tan_v1",
+            "nc_f64_tanh_v1",
+        ];
+        let symbol = format!("nc_f64_{name}_v1");
+        SYMBOLS.into_iter().find(|known| *known == symbol)
+    }
+}
 
 #[path = "../runtime/native_cpu"]
 mod runtime {
@@ -23,29 +46,30 @@ mod runtime {
     pub use utf8_v1 as utf8;
 }
 
-use library_table::{Function, SYMBOLS, Table};
+use library_table::Function;
 use runtime::{f64_math_v1::*, graphemes_v1::*, sequence_i64_v1::*, unicode_v1::*, utf8_v1::*};
 
-macro_rules! table {
-    ($($symbol:ident)*) => {{
-        let named: &[(&str, Function)] = &[$((stringify!($symbol), $symbol as Function)),*];
-        assert_eq!(named.len(), SYMBOLS.len());
-        let table: Table = SYMBOLS.map(|symbol| {
-            Some(named.iter().find(|(name, _)| *name == symbol).unwrap().1)
-        });
-        table
-    }};
+macro_rules! provider {
+    ($($symbol:ident)*) => {
+        fn provider(symbol: &str) -> Option<Function> {
+            match symbol {
+                $(stringify!($symbol) => Some($symbol),)*
+                _ => None,
+            }
+        }
+    };
+}
+provider! {
+    nc_f64_acos_v1 nc_f64_asin_v1 nc_f64_atan_v1 nc_f64_atan2_v1
+    nc_f64_cos_v1 nc_f64_exp_v1 nc_f64_ln_v1 nc_f64_log10_v1
+    nc_f64_log2_v1 nc_f64_power_v1 nc_f64_remainder_v1 nc_f64_sin_v1
+    nc_f64_tan_v1 nc_f64_tanh_v1 nc_unicode_lower_v1 nc_unicode_upper_v1
+    nc_unicode_is_letter_v1 nc_unicode_is_upper_v1 nc_unicode_is_lower_v1 nc_unicode_normalize_v1
+    nc_unicode_grapheme_offsets_v1 nc_utf8_release_v1 nc_seq_i64_release_v1
 }
 
 fn provide() {
-    library_table::provide(table! {
-        nc_f64_acos_v1 nc_f64_asin_v1 nc_f64_atan_v1 nc_f64_atan2_v1 nc_f64_cos_v1
-        nc_f64_exp_v1 nc_f64_ln_v1 nc_f64_log10_v1 nc_f64_log2_v1 nc_f64_power_v1
-        nc_f64_remainder_v1 nc_f64_sin_v1 nc_f64_tan_v1 nc_f64_tanh_v1
-        nc_unicode_lower_v1 nc_unicode_upper_v1 nc_unicode_is_letter_v1
-        nc_unicode_is_upper_v1 nc_unicode_is_lower_v1 nc_unicode_normalize_v1
-        nc_unicode_grapheme_offsets_v1 nc_utf8_release_v1 nc_seq_i64_release_v1
-    });
+    library_table::provide(provider, []).unwrap();
 }
 
 /// Short texts, whose characters affect each other, and one with every character.

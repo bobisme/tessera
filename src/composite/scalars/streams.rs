@@ -18,9 +18,14 @@ fn word_whitespace(ch: char) -> bool {
     CodePointSetData::new::<WhiteSpace>().contains(ch)
 }
 
-/// Whoever builds a program that counts the words of a stream provides the function.
+/// In a second run, the program has the function, which `library_symbols` asked for
+/// before the first step. It fails only without memory, and then this ends the process as
+/// every allocation of the evaluator does.
 fn lowercase_word(word: &str) -> std::borrow::Cow<'_, str> {
-    super::library::lower(word).expect("the program contains it")
+    super::library::lower(word).unwrap_or_else(|_| {
+        let size = std::alloc::Layout::for_value(word);
+        std::alloc::handle_alloc_error(size)
+    })
 }
 
 /// The continuation owns the producer state, including any resource guards.
@@ -737,6 +742,14 @@ impl Plan {
                 });
             }
         })
+    }
+}
+
+super::stored::stored! { struct Region { argument, body, captures } }
+super::stored::stored! {
+    enum StreamOp {
+        From, File { count }, Unfold(region), Map(region), Item, State, Take(count),
+        WordFrequencies(limits), Cancel,
     }
 }
 

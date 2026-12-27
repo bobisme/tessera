@@ -926,3 +926,15 @@ impl Space<'_> {
         }
     }
 }
+
+super::stored::stored! { enum Projection { Field(name), Payload(constructor, at), SumPayload(case) } }
+super::stored::stored! { enum SumCase { None, Some, Ok, Err } }
+super::stored::stored! { struct Match { arms, blocks, generated, owner } }
+super::stored::stored! { struct Arm { pattern, complete, site, guarded, given_guard, generated } }
+super::stored::stored! {
+    enum Pattern {
+        Any, Bool(value), Int(low, high), Unit, Tuple(items), Record(fields),
+        Case(constructor, items), Sum(case, items), Text(text), Rune(low, high),
+        List(items, more), Or(items),
+    }
+}

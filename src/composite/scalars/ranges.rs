@@ -303,7 +303,12 @@ fn lists(step: &Step, kinds: &[Kind]) -> Vec<(usize, bool)> {
 
 impl Plan {
     /// Empty if the program has no ranges.
-    pub(super) fn range_notes(&self, linked: &LinkedTypes) -> Vec<Note> {
+    /// Where the library makes a range: the first step, the slot of the count and
+    /// the step after the last. `None` if there is nothing to note anywhere.
+    pub(super) fn library_ranges(
+        &self,
+        linked: &LinkedTypes,
+    ) -> Option<Vec<(usize, (usize, usize))>> {
         let mut found: Vec<_> = self
             .regions
             .iter()
@@ -311,20 +316,36 @@ impl Plan {
                 (linked.helpers.get(&region.name)).is_some_and(|helper| helper.offsets())
             })
             // The check of the argument comes right before the body.
-            .map(|region| (region.body, region.body, region.end))
+            .map(|region| (region.body, (region.body, region.end)))
             .collect();
         let mut calls = linked.returns;
         for (i, step) in self.steps.iter().enumerate() {
             if let ScalarOp::Recurse(callee, args) = &step.op {
                 calls = true;
                 if let ([count], true) = (&args[..], callee.offsets()) {
-                    found.push((i, *count, i + 1));
+                    found.push((i, (*count, i + 1)));
                 }
             }
         }
-        if found.is_empty() && !calls {
+        (!found.is_empty() || calls).then_some(found)
+    }
+
+    /// The same as [`Self::library_ranges`] found, from the notes.
+    pub(super) fn made_ranges(&self) -> Option<Vec<(usize, (usize, usize))>> {
+        let found = self.ranges.iter().enumerate().filter_map(|(at, note)| {
+            let &Note::Range { count, low, end } = note else {
+                return None;
+            };
+            Some((at, (count, if low.is_some() { end - 3 } else { end })))
+        });
+        (!self.ranges.is_empty()).then(|| found.collect())
+    }
+
+    /// Notes for each step, or none at all.
+    pub(super) fn range_notes(&self, made: Option<Vec<(usize, (usize, usize))>>) -> Vec<Note> {
+        let Some(found) = made else {
             return vec![];
-        }
+        };
         let mut notes = vec![Note::Nothing; self.steps.len()];
         for (i, step) in self.steps.iter().enumerate() {
             let mut lists = lists(step, &self.slots);
@@ -335,7 +356,7 @@ impl Plan {
                 notes[i] = Note::Contains(value);
             }
         }
-        for (start, count, end) in found {
+        for (start, (count, end)) in found {
             let shifted = self.shifted(end);
             notes[start] = Note::Range {
                 count,

@@ -1,24 +1,6 @@
 use std::{env, fs, path::Path, process::Command};
 
-fn include(hash: &mut blake3::Hasher, path: &Path) {
-    let name = path.as_os_str().as_encoded_bytes();
-    hash.update(&(name.len() as u64).to_le_bytes());
-    hash.update(name);
-    if path.is_dir() {
-        let mut children: Vec<_> = fs::read_dir(path)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect();
-        children.sort();
-        for child in children {
-            include(hash, &child);
-        }
-    } else {
-        let bytes = fs::read(path).unwrap();
-        hash.update(&(bytes.len() as u64).to_le_bytes());
-        hash.update(&bytes);
-    }
-}
+include!("build_digest.rs");
 
 /// The launcher images share sources with this crate, such as the format of the
 /// metadata. Refuse to put images into a compiler that was made from others.
@@ -43,6 +25,7 @@ fn main() {
     let mut hash = blake3::Hasher::new();
     for path in [
         "build.rs",
+        "build_digest.rs",
         "Cargo.toml",
         "Cargo.lock",
         "src",
@@ -101,6 +84,7 @@ fn main() {
         "cargo:rustc-env=TESSERA_BUILD_ID={}",
         hash.finalize().to_hex()
     );
+    state_source();
     let mut dependencies = blake3::Hasher::new();
     for path in ["Cargo.lock", "stdlib"] {
         include(&mut dependencies, Path::new(path));

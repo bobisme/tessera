@@ -480,3 +480,10 @@ impl Plan {
         }
     }
 }
+
+super::stored::stored! { struct Repeat { kind, seed, offsets, state, item, body } }
+super::stored::stored! {
+    enum Repetition {
+        Fold, Scan, Iterate, FoldWhile, LoopFuel, LoopDecreasing, For, SegmentReduce, SegmentScan,
+    }
+}

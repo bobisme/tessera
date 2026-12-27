@@ -429,3 +429,5 @@ fn observe(
     }
     Ok(())
 }
+
+super::super::stored::stored! { struct Entry { arguments, result } }

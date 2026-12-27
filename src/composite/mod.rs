@@ -413,6 +413,10 @@ impl Program {
         self.scalars.as_ref()
     }
 
+    pub(crate) fn into_scalar_plan(self) -> Option<scalars::Plan> {
+        self.scalars
+    }
+
     /// Reject classified inputs and result/inspection sinks before opening input.
     pub fn check_scalar_disclosure(&self, inspect: bool) -> Result<(), ExecutionFailure> {
         self.scalars

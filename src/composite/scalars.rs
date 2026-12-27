@@ -58,6 +58,9 @@ mod known_lengths;
 mod lengths;
 #[cfg(not(feature = "evaluator"))]
 mod library;
+// Until a build provides them.
+#[cfg_attr(not(feature = "evaluator"), allow(dead_code))]
+mod library_symbols;
 #[cfg(feature = "evaluator")]
 #[path = "scalars/library_table.rs"]
 pub(crate) mod library;
@@ -137,6 +140,9 @@ pub(crate) mod sized;
 pub(crate) use schema::SchemaOp;
 mod sums;
 pub(crate) use sums::Sum;
+// Only the evaluator reads plans. The rest writes them.
+#[cfg_attr(not(any(test, feature = "evaluator")), allow(dead_code))]
+pub(crate) mod stored;
 mod streams;
 pub(crate) mod symbolic;
 pub(crate) use streams::{Region as StreamRegion, StreamOp};
@@ -3544,13 +3550,8 @@ impl Plan {
         }
         lints.reverse();
         let folds = folding::Folds::plan(&steps, &slots, budget);
-        let has_secret_data = inputs
-            .iter()
-            .chain(&slots)
-            .chain(&output_kinds)
-            .any(Kind::is_secret);
         let mut plan = Self {
-            continuations: tasks::Lowering::new(&steps),
+            continuations: Default::default(),
             inputs,
             extent_signature,
             slots,
@@ -3561,7 +3562,7 @@ impl Plan {
             output_kinds,
             result_layout: layout,
             structured: graph.output_layout.is_some(),
-            has_secret_data,
+            has_secret_data: false,
             signature: graph.span(line),
             durable_names,
             durable_output: source
@@ -3590,16 +3591,30 @@ impl Plan {
             call_lengths::check(&mut plan, &length_checks, &helper_starts, linked)?;
         }
         affine::check(&plan, linked)?;
-        if hosts.is_some() || plan.steps.iter().any(|step| step.op.repeats_region()) {
-            plan.ordering = Some(order::Ordering::new(&plan.steps));
-        }
-        let mut continuations = std::mem::take(&mut plan.continuations);
-        continuations.find_unread(&plan);
-        plan.continuations = continuations;
-        plan.data = data_plan::DataPlan::plan(&plan);
-        plan.ranges = plan.range_notes(linked);
+        let ordered = hosts.is_some() || plan.steps.iter().any(|step| step.op.repeats_region());
+        let made = plan.library_ranges(linked);
         plan.growing = plan.growing(linked);
+        plan.derive(ordered, made);
         Ok((Some((graph, plan, first_calls)), uncalled))
+    }
+
+    /// What follows from the steps and their types. A stored plan leaves it out.
+    /// `ordered` says whether the order of all steps matters, and `made` is what
+    /// [`Self::library_ranges`] found.
+    fn derive(&mut self, ordered: bool, made: Option<Vec<(usize, (usize, usize))>>) {
+        self.has_secret_data = (self.inputs.iter())
+            .chain(&self.slots)
+            .chain(&self.output_kinds)
+            .any(Kind::is_secret);
+        self.continuations = tasks::Lowering::new(&self.steps);
+        if ordered {
+            self.ordering = Some(order::Ordering::new(&self.steps));
+        }
+        let mut continuations = std::mem::take(&mut self.continuations);
+        continuations.find_unread(self);
+        self.continuations = continuations;
+        self.data = data_plan::DataPlan::plan(self);
+        self.ranges = self.range_notes(made);
     }
 
     pub(crate) fn match_impacts(
