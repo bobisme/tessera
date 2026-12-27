@@ -91,7 +91,11 @@ line 4: unknown place desert
 ```
 
 `tessera run p.tes --text < in.txt` gives the input text to `main` and prints exactly the text it returns; it adds no newline.
-`tessera build p.tes -o report` makes a command of it.
+`tessera build p.tes -o report` makes a command of it. Start it like any other, `./report a.csv`: all words behind its name belong to it.
+In `tessera run p.tes -- a.csv` those behind `--` do.
+
+**A program can do what the `uses` of its `main` says, and nothing else.** Nobody has to allow it at the start, and nobody can add to it. To hold
+it to certain files or servers, start it in a sandbox such as playpen.
 
 To check a program, run the examples you were given, add short cases with outputs worked out from the request, write three to
 six properties and run one large input. Read the request once more, sentence by sentence, against the program. Then you are done.
@@ -334,8 +338,7 @@ main() → Result Unit (cli.Exit | IOError)
   A function that takes a function has the effects of what it is given: `map(xs, f)` needs no word about it.
 - `cli.args()` is an `Array String` without the name of the program. If one is not valid text, this call stops
   the program with a message. `cli.rawArgs()` gives them as they are, for tools that take any file name.
-- `env.get("HOME")` is an `Option String`: `None` if the variable is not set. It stops if the value is not valid text, or if the
-  program was started without `--env=HOME`. `env.rawGet` gives a `Result` with the value as it is.
+- `env.get("HOME")` is an `Option String`: `None` if the variable is not set. It stops if the value is not valid text. `env.rawGet` gives a `Result` with the value as it is.
 - `env.secret("API_KEY")` is an `Option (Secret String)`. A `Secret` can not be printed, compared or turned into text; `check`
   refuses it. Only what needs one takes it, such as a header of a request. Text made with one is a `Secret` too: `f"Bearer {key}"`.
   `Secret.of(text)` makes one. Use it for every key and password.
@@ -441,7 +444,8 @@ uses = ["net"]
 - The names are those of `uses`, except that `process` names the programs: `process = ["git"]`. Such a program can do anything, so look
   twice; `sh` or `env` allow everything.
 - `check`, `run`, `test` and `build` refuse a package that needs more, so it never finds out while it runs and has
-  no error to handle. Which file it may read is still decided at the start: `fs.readText` gives `Err(Denied)`.
+  no error to handle. A file that the system does not let it read is an `Err(fs.Denied)`, as for every
+  program.
 - Only the functions that you reach count, and a function that you pass in counts as yours. A package can not allow its own
   packages more than it may do itself. The standard library needs no entry.
 - **The owner of the project decides about this file.** Do not add a permission to make `check` pass: look at what the package does
