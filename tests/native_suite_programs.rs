@@ -362,38 +362,19 @@ main(text) : String → Int ←
         assert!(built.status.success(), "{backend}: {built:?}");
         assert_eq!(full(&binary, &[]), unwritten, "{backend}");
 
-        for (source, only, class, operation, message) in [
-            (
-                "examples/loop-progress.tes",
-                Some("retries"),
-                "unsupported_target",
-                "entry",
-                "--native-effects requires an ordered host entry",
-            ),
-            (
-                "tests/fixtures/scoped_origins/aligned.tes",
-                None,
-                "unsupported_target",
-                "withParameters",
-                "native builds do not support the operation 'withParameters'",
-            ),
-            (
-                "tests/fixtures/scoped_origins/restore_id.tes",
-                None,
-                "missing_provider",
-                "tenant.restore",
-                "no provider bound for tenant.restore",
-            ),
-        ] {
-            let (built, binary) = packaged.build(&program(source, only), backend);
-            assert_eq!(built.status.code(), Some(1), "{backend} {source}");
-            assert!(built.stdout.is_empty() && !binary.exists());
-            let failure = diagnostic(&built);
-            assert_eq!(failure["class"], class, "{backend}: {failure}");
-            assert_eq!(failure["operation"], operation, "{backend}: {failure}");
-            let actual = failure["message"].as_str().unwrap();
-            assert!(actual.contains(message), "{backend}: {failure}");
-        }
+        let source = "examples/loop-progress.tes";
+        let (built, binary) = packaged.build(&program(source, Some("retries")), backend);
+        assert_eq!(built.status.code(), Some(1), "{backend} {source}");
+        assert!(built.stdout.is_empty() && !binary.exists());
+        let failure = diagnostic(&built);
+        assert_eq!(
+            failure["class"], "unsupported_target",
+            "{backend}: {failure}"
+        );
+        assert_eq!(failure["operation"], "entry", "{backend}: {failure}");
+        let actual = failure["message"].as_str().unwrap();
+        let message = "--native-effects requires an ordered host entry";
+        assert!(actual.contains(message), "{backend}: {failure}");
     }
 }
 

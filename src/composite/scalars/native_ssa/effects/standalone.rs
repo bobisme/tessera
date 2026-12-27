@@ -4,7 +4,7 @@ use super::super::flat_launcher::Provided;
 use super::*;
 use crate::FailureClass;
 use crate::composite::scalars::{
-    IoFailure, Scalar, host_value, native_effects, origins,
+    IoFailure, Scalar, host_value, native_effects,
     resources::{at, modeled},
     streams::WORD_LIMITS,
 };
@@ -175,13 +175,6 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
         ScalarOp::TaskPair(_) => wire::Op::Bracket,
         ScalarOp::PairInput(_) => wire::Op::Outcome,
         ScalarOp::WithFile { .. } | ScalarOp::Stream(_) => return Err(()),
-        // Origins of parameters. Those of tenants lack a provider, which the
-        // build reports by itself.
-        ScalarOp::Origin(origins::Op::Scope { intrinsic, .. })
-            if intrinsic.capability().is_none() =>
-        {
-            return Err(());
-        }
         _ => return Ok(None),
     }))
 }
@@ -195,7 +188,6 @@ impl OrderedPlan<'_> {
                 .steps
                 .iter()
                 .filter(|step| match &step.op {
-                    ScalarOp::Origin(op @ origins::Op::Scope { .. }) => !op.native_supported(),
                     op => matches!(
                         op,
                         ScalarOp::Host(..)

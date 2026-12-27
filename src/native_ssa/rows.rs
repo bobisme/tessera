@@ -89,11 +89,6 @@ pub(crate) enum Helper {
     FlattenSpan,
     Group,
     GroupInts,
-    /// The rows of a join. `Ints` says which sides are spans of Int pairs.
-    Match,
-    MatchLeftInts,
-    MatchRightInts,
-    MatchInts,
     Order,
     OrderSpan,
     Pick,
@@ -152,7 +147,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 96] = [
+    const ALL: [Self; 92] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -221,10 +216,6 @@ impl Helper {
         Self::FlattenSpan,
         Self::Group,
         Self::GroupInts,
-        Self::Match,
-        Self::MatchLeftInts,
-        Self::MatchRightInts,
-        Self::MatchInts,
         Self::Order,
         Self::OrderSpan,
         Self::Pick,
@@ -602,30 +593,6 @@ impl Helper {
             Self::GroupInts => (
                 "nc_rows_group_i64_v1",
                 &[SPAN, TEXT, INT],
-                &[OWNER, FLAG],
-                BUILD,
-            ),
-            Self::Match => (
-                "nc_rows_match_v1",
-                &[LOAN, LOAN, TEXT, INT, INT],
-                &[OWNER, FLAG],
-                BUILD,
-            ),
-            Self::MatchLeftInts => (
-                "nc_rows_match_left_i64_v1",
-                &[SPAN, LOAN, TEXT, INT, INT],
-                &[OWNER, FLAG],
-                BUILD,
-            ),
-            Self::MatchRightInts => (
-                "nc_rows_match_right_i64_v1",
-                &[LOAN, SPAN, TEXT, INT, INT],
-                &[OWNER, FLAG],
-                BUILD,
-            ),
-            Self::MatchInts => (
-                "nc_rows_match_i64_v1",
-                &[SPAN, SPAN, TEXT, INT, INT],
                 &[OWNER, FLAG],
                 BUILD,
             ),
@@ -1029,13 +996,6 @@ pub(crate) fn uses_composite_keys(module: Verified<'_>) -> bool {
     ]
     .map(|helper| helper.spec().0);
     let groups = [Helper::Group, Helper::GroupInts].map(|h| h.spec().0);
-    let joins = [
-        Helper::Match,
-        Helper::MatchLeftInts,
-        Helper::MatchRightInts,
-        Helper::MatchInts,
-    ]
-    .map(|helper| helper.spec().0);
     module
         .functions
         .iter()
@@ -1052,10 +1012,6 @@ pub(crate) fn uses_composite_keys(module: Verified<'_>) -> bool {
                 if groups.contains(&name) {
                     let key = layout_key(LAYOUT.map(argument));
                     return !matches!(key.as_deref(), Some("w" | "t"));
-                }
-                if joins.contains(&name) {
-                    let options = argument(args.len() - 1);
-                    return !matches!(options, Some(Op::Const(Constant::I64(0 | 1))));
                 }
                 Keyed::parse(name).is_some() || names.contains(&name)
             })
@@ -1110,17 +1066,6 @@ pub(crate) fn uses_pack(module: Verified<'_>) -> bool {
         module,
         &[Helper::ToBytes, Helper::FromBytes].map(|h| h.spec().0),
     )
-}
-
-/// Whether the program joins rows by key.
-pub(crate) fn uses_match(module: Verified<'_>) -> bool {
-    let all = [
-        Helper::Match,
-        Helper::MatchLeftInts,
-        Helper::MatchRightInts,
-        Helper::MatchInts,
-    ];
-    calls(module, &all.map(|helper| helper.spec().0))
 }
 
 /// Whether the program reads or prints with a codec of `std.schema`.

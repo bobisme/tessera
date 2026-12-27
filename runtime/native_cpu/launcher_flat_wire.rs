@@ -65,8 +65,6 @@ pub const PACK_FEATURE: &str = "bytes-pack";
 pub const SHOW_FEATURE: &str = "value-text";
 /// `serializeSorted` of tables with composite keys or nested values.
 pub const SORTED_FEATURE: &str = "sorted-values";
-/// The helpers that join rows by key.
-pub const MATCH_FEATURE: &str = "rows-match";
 /// Recursive values, each in a block of its own that may have several owners.
 pub const BOXED_FEATURE: &str = "rows-boxed";
 /// Error sets with a member that contains itself: a [`Case`] without a name.

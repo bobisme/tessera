@@ -1,6 +1,6 @@
 //! Interpreter-only choices over the checked graph. The source graph stays
 //! intact for native capability checks, reference execution and observation.
-use super::{Binary, Evaluation, Kind, Plan, ScalarOp, origins::Op, runtime::BrandRole};
+use super::{Binary, Evaluation, Kind, Plan, ScalarOp};
 use crate::{ExecutionLimits, modules::EffectBindings};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,10 +20,9 @@ pub(super) struct DataPlan {
     pub field_counts: BTreeMap<usize, (usize, usize)>, // length step -> text and separator slots
     pub joined: BTreeSet<usize>,         // map step whose result the next step joins
     pub deferred_splits: BTreeSet<usize>,
-    pub filters: BTreeMap<usize, usize>, // ordered map step -> select or filter step
+    pub filters: BTreeMap<usize, usize>, // ordered map step -> filter step
     pub marker_counts: BTreeSet<usize>,  // length step consuming a private marker filter
     pub borrowed_records: BTreeMap<usize, (usize, usize)>, // map step -> text and separator slots
-    pub elided_masks: BTreeSet<usize>,
     pub selected: BTreeSet<usize>,
     pub segments: BTreeMap<usize, (usize, Binary)>, // repeat step -> arithmetic site
     pub sorted_folds: BTreeMap<usize, sorted_folds::Kernel>, // fold step -> body
@@ -106,15 +105,7 @@ impl DataPlan {
             if matches!(step.op, ScalarOp::Text(super::TextOp::Length, _)) {
                 data.plan_fields(plan, i, &uses);
             }
-            if let ScalarOp::Origin(Op::Select(mask)) = step.op
-                && let Some((map, derive)) = plan.filter_steps(i, mask, &uses)
-            {
-                data.filters.insert(map, i);
-                data.elided_masks.insert(derive);
-                data.selected.insert(i);
-            }
-            // Ordinary filter has no origin wrapper. Identical input slots
-            // prove both row alignment and equal mask length. Forward only
+            // Identical input slots prove equal mask length. Forward only
             // across adjacent steps with a single consumer in this region.
             if let ScalarOp::Text(super::TextOp::Filter, [Some(mask), None]) = step.op
                 && mask == i
@@ -211,48 +202,6 @@ impl Plan {
     /// needs [`Evaluation::parallel`].
     pub(super) fn data_optimizations(&self, run: &Evaluation<'_, '_, '_>) -> bool {
         self.data.enabled && run.optimize
-    }
-
-    fn filter_steps(&self, select: usize, mask: usize, uses: &[usize]) -> Option<(usize, usize)> {
-        let rows = self.steps[select].src;
-        let derive = mask.checked_sub(1)?;
-        let mask_step = &self.steps[derive];
-        let ScalarOp::Origin(Op::Derive(BrandRole::Mask, parent)) = mask_step.op else {
-            return None;
-        };
-        let map = mask_step.src.checked_sub(1)?;
-        let map_step = &self.steps[map];
-        let ScalarOp::Map {
-            body,
-            parallel: false,
-            ..
-        } = &map_step.op
-        else {
-            return None;
-        };
-        let payload = self.steps.get(map_step.src.checked_sub(1)?)?;
-        // Only the same rows (not just the same static origin) can be
-        // emitted while running the predicate. No intervening source steps.
-        if rows != parent
-            || payload.src != rows
-            || !matches!(payload.op, ScalarOp::Origin(Op::Payload(BrandRole::Rows)))
-            || uses[mask] != 1
-            || uses[map + 1] != 1
-            || map + 1 != derive
-            || derive + 1 != select
-            || !matches!(self.ordering.as_ref()?.after(select), super::order::After::Success(slot) if slot == mask)
-            || !matches!(self.ordering.as_ref()?.after(derive), super::order::After::Success(slot) if slot == map + 1)
-            || self.steps[body.steps.clone()].iter().any(|step| {
-                step.op.effect().is_some()
-                    || matches!(
-                        step.op,
-                        ScalarOp::Stream(_) | ScalarOp::ArrayCall(..) | ScalarOp::Recurse(..)
-                    )
-            })
-        {
-            return None;
-        }
-        Some((map, derive))
     }
 
     fn segment_arithmetic(

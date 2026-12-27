@@ -349,7 +349,6 @@ impl Linked {
     }
 
     fn native_ssa_program(&self) -> Result<Program, ExecutionFailure> {
-        let row_only = self.only_row_origins();
         if self.needs_provider() {
             let message = "ordered host effects are not supported by native SSA";
             return Err(self
@@ -358,13 +357,8 @@ impl Linked {
                 .and_then(|plan| plan.effect_free_refusal(message))
                 .unwrap_or_else(|| unsupported("entry", message)));
         }
-        let mut program = self
-            .program_with_origins()
-            .map_err(|failure| self.execution_failure(failure))?;
-        if row_only && let Some(plan) = &mut program.scalars {
-            plan.erase_origins();
-        }
-        Ok(program)
+        self.program_with_hosts()
+            .map_err(|failure| self.execution_failure(failure))
     }
 }
 

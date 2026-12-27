@@ -25,7 +25,7 @@ impl Linked {
         if self.needs_provider() {
             return self.scalar_plan().unwrap().into_scalar();
         }
-        let program = self.program_with_origins();
+        let program = self.program_with_hosts();
         (program
             .ok()
             .and_then(crate::composite::Program::into_scalar_plan))
@@ -197,7 +197,7 @@ fn stored_programs_run_as_their_own_plan() {
 #[test]
 fn every_kind_of_step_is_stored() {
     for source in [
-        "use std.table as table\nmain(xs: Seq (Int, String), ys: Seq (Int, Int)) → Seq (Int, String, Int) ←\n  table.withRows(xs, a ↦ table.withRows(ys, b ↦ table.innerJoin(a, b, m ↦ map(r ↦ (r.0, r.1, r.2), table.values(m)))))\n",
+        "use std.table as table\nmain(xs: Seq (Int, String), ys: Seq (Int, Int)) → Seq (Int, String, Int) ← table.innerJoin(xs, ys)\n",
         "use std.math (max)\ntype Tree ← Leaf | Node(Tree, Int, Tree)\ninsert(t: Tree, x: Int) → Tree ← match t\n    Leaf → Node(Leaf(), x, Leaf())\n    Node(l, y, r) → if x < y then Node(insert(l, x), y, r) else Node(l, y, insert(r, x))\ndepth(t: Tree) → Int ← match t\n    Leaf → 0\n    Node(l, x, r) → quotient(x, x) + max(depth(l), depth(r))\nmain(xs: Seq Int) → Int ← depth(fold((t, x) ↦ insert(t, x), Leaf(), xs))\n",
         "main(xs: Vec Int n, ys: Vec Int n, r: Rune) → (Int, Seq Int) ← (sum(xs × ys × ys), if r = 'a' then [1] else [])\n",
         "main(s: String, r: Rune, xs: Seq Int) → Int ← match (s, r)\n    (\"\", _) → 0\n    (\"a b a\" | \"b\", _) → 1\n    (_, 'a') → length(xs)\n    _ → sum(xs) + 9223372036854775807\n",

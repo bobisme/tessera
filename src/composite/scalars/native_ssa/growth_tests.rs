@@ -289,11 +289,11 @@ fn values_recursive_below_a_collection_share_what_they_hold() {
     for key in ["i", "Arr([Num(i)])"] {
         linear(
             &format!(
-                "use std.table as table
+                "use std.table (leftJoin)
 pub type J ← Null | Num(Int) | Arr(Seq J)
 main(n) : Int → Int ←
   rows ← map(i ↦ ({key}, Arr([Num(i), Null()])), seq.range(0, n))
-  table.withRows(rows, l ↦ table.leftJoin(l, l, m ↦ length(table.values(m))))
+  length(leftJoin(rows, rows))
 "
             ),
             700,

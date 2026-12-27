@@ -121,7 +121,7 @@ fn matrix(chosen: impl Fn(&str) -> bool) {
             rows.push((number, cells[0].trim_matches('`'), cells[at]));
         }
     }
-    assert!(rows.len() > 80, "{rows:?}");
+    assert!(rows.len() > 70, "{rows:?}");
     rows.retain(|(_, name, _)| chosen(name));
     each(&rows, |&(number, name, cell), dir| {
         let place = format!("capability-matrix.md:{number}: {name}");

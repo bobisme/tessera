@@ -26,7 +26,6 @@ impl Kind {
                     | Self::OwnedFile
                     | Self::NetHandle
                     | Self::Stream(..)
-                    | Self::Branded(..)
             )
         })
     }
@@ -69,7 +68,6 @@ impl<'a, F: Fn(&Kind) -> bool> Resources<'a, F> {
             | Kind::Dense(item, _)
             | Kind::Set(item)
             | Kind::Secret(item)
-            | Kind::Branded(_, _, item)
             | Kind::Option(item) => self.visit(item, seen),
             Kind::Map(first, second)
             | Kind::Result(first, second)

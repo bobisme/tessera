@@ -1,33 +1,15 @@
-use std.table as table
+use std.table (groupAggregate)
 
-main(items) : Seq Int → Seq Int ←
-  table.withRows(items, rows ↦ filterChecked(rows))
-
-filterChecked(rows) ←
-  table.filterRows(keep, rows, selected ↦ table.values(selected))
+main(items) : Seq Int → Seq Int ← filter(keep, items)
 
 keep(value) : Int → Bool ←
   if value = 0 then quotient(1, value) > 0 else toI64(value) + 1 > 0
 
-shared(items) : Seq Int → (Seq Int, Seq Int) ←
-  table.withRows(items, rows ↦ selectTwice(rows))
-
-selectTwice(rows) ←
-  flags ← table.mask(value ↦ value > 0, rows)
-  first ← table.select(flags, rows, selected ↦ table.values(selected))
-  second ← table.select(flags, rows, selected ↦ table.values(selected))
-  (first, second)
-
 projected(items) : Seq Int → Seq Int ←
-  table.withRows(items, rows ↦ projectBeforeSelection(rows))
-
-projectBeforeSelection(rows) ←
-  projected ← table.project(value ↦ quotient(100, value), rows)
-  flags ← table.mask(value ↦ value > 0, rows)
-  table.select(flags, projected, selected ↦ table.values(selected))
+  filter(value ↦ value > 0, map(value ↦ quotient(100, value), items))
 
 grouped(items) : Seq (Int, Int) → Seq (Int, I64) ←
-  table.withRows(items, rows ↦ table.groupAggregate(bucket, totalReading, 0, rows, table.values))
+  groupAggregate(bucket, totalReading, toI64(0), items)
 
 bucket(row) : (Int, Int) → Int ← quotient(1, row.0)
 

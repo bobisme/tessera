@@ -44,7 +44,7 @@ impl Plan {
     }
 }
 
-/// The kind without what does not change its storage: ranges and brands.
+/// The kind without what does not change its storage: ranges.
 fn plain(kind: &Kind) -> Kind {
     let each = |kinds: &[Kind]| kinds.iter().map(plain).collect();
     match kind {
@@ -62,7 +62,6 @@ fn plain(kind: &Kind) -> Kind {
                 .collect(),
         ),
         Kind::Applied(id, args) => Kind::Applied(id.clone(), each(args)),
-        Kind::Branded(_, _, item) => plain(item),
         kind => kind.clone(),
     }
 }
@@ -91,8 +90,7 @@ fn holds_itself(item: &Kind, types: &LinkedTypes) -> bool {
             Kind::Dense(of, _)
             | Kind::Set(of)
             | Kind::Option(of)
-            | Kind::Secret(of)
-            | Kind::Branded(_, _, of) => inner.push(plain(of)),
+            | Kind::Secret(of) => inner.push(plain(of)),
             Kind::Map(a, b) | Kind::Result(a, b) | Kind::Transition(a, b) => inner.extend([plain(a), plain(b)]),
             Kind::Tuple(items) => inner.extend(items.iter().map(plain)),
             Kind::Record(fields) => inner.extend(fields.iter().map(|(_, kind)| plain(kind))),
@@ -162,8 +160,6 @@ fn fits(from: &Kind, to: &Kind) -> bool {
     };
     match (from, to) {
         (Kind::Bottom, _) => true,
-        (from, Kind::Branded(_, _, to)) => fits(from, to),
-        (Kind::Branded(_, _, from), to) => fits(from, to),
         (a, b) if a.whole() && b.whole() => true,
         (Kind::Seq(a) | Kind::Dense(a, _), Kind::Seq(b))
         | (Kind::Set(a), Kind::Set(b))

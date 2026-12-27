@@ -309,12 +309,6 @@ impl Checking<'_> {
             ));
             return Ok(());
         }
-        if !selected && !def.is_hole() && project.uses_contextual_origins(source, def) {
-            self.note(&format!(
-                "{label}: scoped origin helper checked at call sites"
-            ));
-            return Ok(());
-        }
         if !selected
             && project
                 .with_expanded_signature(source, def)?

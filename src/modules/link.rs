@@ -206,10 +206,9 @@ impl OrderedPlan<'_> {
         #[cfg(test)] task_kernels: Option<&scalars::TaskKernels>,
     ) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
         self.check_disclosure(false)?;
-        let row_only = self.linked.only_row_origins();
         self.scalar.linked_scalar_rust(
             self.linked,
-            (!row_only || replay_only.is_some()).then_some(self.linked.package_grants.as_slice()),
+            Some(self.linked.package_grants.as_slice()),
             replay_only,
             #[cfg(test)]
             task_kernels,
@@ -220,12 +219,6 @@ impl OrderedPlan<'_> {
     /// they preserve authority, flow, effects, resources, and failure order.
     pub fn require_verified_optimizations(&mut self) {
         self.scalar.require_verified_optimizations();
-    }
-
-    /// For a plan that is only lowered to native code and never run.
-    #[cfg(not(feature = "evaluator"))]
-    pub(crate) fn erase_origins(&mut self) {
-        self.scalar.erase_origins();
     }
 
     /// Explain why an invocation retains source execution, if it does.
@@ -621,17 +614,7 @@ impl Linked {
     /// Whether a native build needs the launcher that performs effects and runs
     /// tasks. The plain launcher runs every other program.
     pub(crate) fn needs_provider(&self) -> bool {
-        self.has_host_calls() && !self.only_row_origins()
-    }
-
-    /// Whether all its ordered operations are origins of rows, which reach no
-    /// host.
-    pub(crate) fn only_row_origins(&self) -> bool {
         self.has_host_calls()
-            && self
-                .hosts
-                .values()
-                .all(|op| matches!(op, HostOp::Origin(intrinsic) if intrinsic.native_supported()))
     }
 
     pub fn composite_program(&self) -> Result<crate::composite::Program, String> {
@@ -645,7 +628,7 @@ impl Linked {
         if self.has_host_calls() {
             return Err("ordered host effects require an explicit provider".into());
         }
-        self.program_with_origins()
+        self.program_with_hosts()
     }
 
     /// The graph of an entry on one integer vector.
@@ -669,17 +652,15 @@ impl Linked {
         let plan = if self.needs_provider() {
             self.scalar_plan()?.scalar
         } else {
-            let program = self.program_with_origins();
+            let program = self.program_with_hosts();
             let program = program.map_err(|failure| self.execution_failure(failure).message)?;
             (program.into_scalar_plan()).ok_or("arrays of numbers alone, or a pipeline of them")?
         };
         scalars::stored::write(&plan, self).map_err(|refused| refused.0)
     }
 
-    /// The program of an entry without host calls or with only row origins.
-    pub(crate) fn program_with_origins(
-        &self,
-    ) -> Result<crate::composite::Program, ExecutionFailure> {
+    /// The program of any entry, also of one with host calls.
+    pub(crate) fn program_with_hosts(&self) -> Result<crate::composite::Program, ExecutionFailure> {
         match self.evaluator {
             Evaluator::Scalar => crate::composite::Program::parse_with_hosts(
                 &self.source,
@@ -1202,23 +1183,6 @@ impl Project {
                 module: file.to_owned(),
                 definition: Some(def.name.text.clone()),
             }))
-    }
-
-    /// An unannotated origin helper gets its branded arguments from a
-    /// specialized call, since scoped origins cannot occur in a signature.
-    pub fn uses_contextual_origins(&self, file: &Path, def: &Definition) -> bool {
-        def.signature.is_empty()
-            && def
-                .parameters
-                .as_ref()
-                .is_some_and(|params| !params.is_empty())
-            && self
-                .reachable(&Target {
-                    module: file.to_owned(),
-                    definition: Some(def.name.text.clone()),
-                })
-                .iter()
-                .any(|target| matches!(host_op(target), Some(HostOp::Origin(_))))
     }
 
     pub fn link_entry(&self, only: Option<&str>, package_path: bool) -> Result<Linked, String> {
@@ -2145,16 +2109,6 @@ impl Project {
                     out.push_body(file, part, refs, |target| ids[target].as_str());
                 }
             }
-        }
-        if out.hosts.values().any(|op| matches!(op, HostOp::Origin(_)))
-            && let Some(types) = out.linked_types.as_mut()
-        {
-            types.origin_sites = out
-                .origins
-                .iter()
-                .enumerate()
-                .map(|(line, origin)| (line + 1, origin.fragment.clone()))
-                .collect();
         }
         for target in &order {
             let stated = &signatures[target].local_types;

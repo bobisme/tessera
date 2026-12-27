@@ -4,7 +4,7 @@ use std.fs as fs
 use std.schema
 use std.segmented as segmented
 use std.seq (append, mapIndexed)
-use std.table as table
+use std.table (innerJoin)
 use std.text (split)
 
 pub type Legacy ← ⟨device: String ∥ cents: Int⟩
@@ -65,17 +65,9 @@ invalidUtf8(error) : Result String Utf8Error → String ←
   f"invalid UTF-8 at byte {offset}"
 
 joinBatch(events, devices, summary) : Seq Event × Seq (String, String) × Summary → Summary ←
-  table.withRows(events, rows ↦ table.withRows(devices, lookup ↦ keepAccepted(rows, lookup, summary)))
-
-keepAccepted(events, devices, summary) ←
-  table.filterRows(event ↦ event.accepted, events, kept ↦ attachSites(kept, devices, summary))
-
-attachSites(events, devices, summary) ←
-  keyed ← table.project(row ↦ (row.device, row.amount), events)
-  table.innerJoin(keyed, devices, matched ↦ summarize(matched, summary))
-
-summarize(rows, summary) ←
-  readings ← table.values(table.project(row ↦ (row.2, row.1), rows))
+  accepted ← filter(event ↦ event.accepted, events)
+  keyed ← map(row ↦ (row.device, row.amount), accepted)
+  readings ← map(row ↦ (row.2, row.1), innerJoin(keyed, devices))
   groups ← collections.mapEntries(collections.multimapFromEntries(readings))
   amounts ← segmented.fromNested(map(group ↦ group.1, groups))
   totals ← segmented.reduce((total, amount) ↦ total + amount, 0, amounts)

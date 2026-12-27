@@ -349,9 +349,7 @@ fn resource(kind: &Kind) -> Option<Refusal> {
     match kind {
         NetHandle => Some(Refusal::LiveSocket),
         OwnedFile => Some(Refusal::LiveBorrow),
-        Instant | Branded(..) | Task(_) | Sender(_) | Receiver(_) | Stream(..) => {
-            Some(Refusal::VolatileIdentity)
-        }
+        Instant | Task(_) | Sender(_) | Receiver(_) | Stream(..) => Some(Refusal::VolatileIdentity),
         Seq(item) | Dense(item, _) | Set(item) | Option(item) => resource(item),
         Map(a, b) | Result(a, b) | Transition(a, b) => resource(a).or_else(|| resource(b)),
         Tuple(items) | Applied(_, items) => items.iter().find_map(resource),

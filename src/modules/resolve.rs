@@ -305,7 +305,8 @@ impl Resolved {
                 stdlib::known_as(&self.module.file, name)
                     .map(str::to_owned)
                     .or_else(|| {
-                        super::renames::hint(name).filter(|_| self.package_root == stdlib::root())
+                        super::renames::export_hint(name)
+                            .filter(|_| self.package_root == stdlib::root())
                     })
                     .unwrap_or_default()
             )),

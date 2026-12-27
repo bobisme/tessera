@@ -1,3 +1,0 @@
-use std.origin as origin
-
-main(stored) : String → Result String IOError ← origin.restoreTenant(stored, origin.tenantId)

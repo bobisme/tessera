@@ -48,7 +48,7 @@ pub(super) fn package() -> Package {
 
 /// Every module with its source and the number of variant types it declares,
 /// private ones included. `the_module_table_matches_the_sources` checks it.
-const SOURCES: [(&str, &str, usize); 47] = [
+const SOURCES: [(&str, &str, usize); 46] = [
     ("array.tes", include_str!("../../stdlib/1/array.tes"), 0),
     (
         "array/reductions.tes",
@@ -100,7 +100,6 @@ const SOURCES: [(&str, &str, usize); 47] = [
     ("net.tes", include_str!("../../stdlib/1/net.tes"), 0),
     ("nn.tes", include_str!("../../stdlib/1/nn.tes"), 0),
     ("observe.tes", include_str!("../../stdlib/1/observe.tes"), 0),
-    ("origin.tes", include_str!("../../stdlib/1/origin.tes"), 0),
     ("parse.tes", include_str!("../../stdlib/1/parse.tes"), 0),
     ("path.tes", include_str!("../../stdlib/1/path.tes"), 0),
     ("random.tes", include_str!("../../stdlib/1/random.tes"), 0),
@@ -294,9 +293,6 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         ("random.tes", "systemSeed") => Some(HostOp::SystemSeed),
         ("crypto.tes", name) => CryptoOp::named(name).map(HostOp::Crypto),
         ("time.tes", name) => TimeOp::named(name).map(HostOp::Time),
-        ("origin.tes", name) => {
-            crate::composite::scalars::origins::Intrinsic::named(name).map(HostOp::Origin)
-        }
         ("net.tes", "resolve" | "connect" | "listen" | "accept" | "read" | "write" | "close")
         | ("http.tes", "get" | "receive" | "respond") => {
             NetworkOp::named(name).map(HostOp::Network)

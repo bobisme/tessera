@@ -49,7 +49,6 @@ pub enum Capability {
     NetConnect,
     NetListen,
     NetStream,
-    TenantRestore,
 }
 
 impl Capability {
@@ -58,7 +57,7 @@ impl Capability {
         all.find(|capability| capability.name() == name)
     }
 
-    pub(crate) const ALL: [Self; 20] = [
+    pub(crate) const ALL: [Self; 19] = [
         Self::ReadText,
         Self::ReadFile,
         Self::WriteText,
@@ -78,7 +77,6 @@ impl Capability {
         Self::NetConnect,
         Self::NetListen,
         Self::NetStream,
-        Self::TenantRestore,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -102,7 +100,6 @@ impl Capability {
             Self::NetConnect => "net.connect",
             Self::NetListen => "net.listen",
             Self::NetStream => "net.stream",
-            Self::TenantRestore => "tenant.restore",
         }
     }
 }
@@ -152,13 +149,6 @@ pub trait EffectProvider {
                 signature,
                 ProviderRecovery::NonRecoverable,
             ))
-    }
-
-    /// Revalidate a stable, non-recycled tenant ID against the current
-    /// authoritative registry. Called only after all grant layers allow
-    /// this ID. Return a modeled error for an absent or inactive tenant.
-    fn validate_tenant(&mut self, _id: &str) -> Result<(), ProviderError> {
-        Err(missing(Capability::TenantRestore).into())
     }
 
     /// Secure dispatch accepts only the fixed OS provider, including from
@@ -560,7 +550,6 @@ pub struct EffectGrants {
     net_connect: BTreeSet<ConnectTarget>,
     net_listen: BTreeSet<SocketAddr>,
     releases: BTreeSet<String>,
-    tenant_restore: BTreeSet<String>,
 }
 
 fn native_keys<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeSet<OsString>, D::Error> {
@@ -622,11 +611,6 @@ impl EffectGrants {
 
     pub fn stderr(mut self) -> Self {
         self.stderr = true;
-        self
-    }
-
-    pub fn restore_tenant(mut self, id: impl Into<String>) -> Self {
-        self.tenant_restore.insert(id.into());
         self
     }
 
@@ -856,14 +840,6 @@ impl<'a> EffectBindings<'a> {
         self.task_ceiling
             .as_ref()
             .is_none_or(|ceiling| ceiling.contains(&capability))
-    }
-
-    pub(crate) fn validate_tenant(&mut self, id: &str) -> Result<(), ProviderError> {
-        self.dispatch_effect(
-            Capability::TenantRestore,
-            |grants| grants.tenant_restore.contains(id),
-            |provider, attempts| observe_read(attempts, || provider.validate_tenant(id)),
-        )
     }
 
     pub(crate) fn require_task_timer(&self) -> Result<(), ProviderError> {
@@ -1736,8 +1712,7 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             Capability::NetResolve
             | Capability::NetConnect
             | Capability::NetListen
-            | Capability::NetStream
-            | Capability::TenantRestore => false,
+            | Capability::NetStream => false,
         }
     }
 
@@ -2022,8 +1997,7 @@ impl EffectProvider for VirtualProvider {
             Capability::NetResolve
             | Capability::NetConnect
             | Capability::NetListen
-            | Capability::NetStream
-            | Capability::TenantRestore => false,
+            | Capability::NetStream => false,
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
                 self.clock.is_some()
             }
@@ -2183,7 +2157,6 @@ pub(crate) enum HostOp {
     Channel(ChannelOp),
     Process(ProcessOp),
     Network(NetworkOp),
-    Origin(crate::composite::scalars::origins::Intrinsic),
 }
 
 impl HostOp {
@@ -2200,7 +2173,6 @@ impl HostOp {
     pub(crate) fn catalogue_name(self) -> &'static str {
         match self {
             Self::Network(op) => op.catalogue_name(),
-            Self::Origin(op) => op.catalogue_name(),
             _ => self.name(),
         }
     }
@@ -2230,7 +2202,6 @@ impl HostOp {
             Self::Channel(op) => op.name(),
             Self::Process(op) => op.name(),
             Self::Network(op) => op.name(),
-            Self::Origin(op) => op.name(),
         }
     }
 
@@ -2254,7 +2225,6 @@ impl HostOp {
             Self::Channel(op) => return op.capability(),
             Self::Process(op) => return op.capability(),
             Self::Network(op) => return op.capability(),
-            Self::Origin(op) => return op.capability(),
         })
     }
 
@@ -2274,7 +2244,6 @@ impl HostOp {
                 | Self::SystemSeed
         ) || matches!(self, Self::Process(op) if op.returns_result())
             || matches!(self, Self::Network(_))
-            || matches!(self, Self::Origin(op) if op.capability().is_some())
     }
 
     pub(crate) fn capabilities(self) -> impl Iterator<Item = Capability> {
@@ -2332,7 +2301,6 @@ impl HostOp {
             Self::Channel(op) => op.arity(),
             Self::Process(op) => op.arity(),
             Self::Network(op) => op.arity(),
-            Self::Origin(op) => op.arity(),
         }
     }
 

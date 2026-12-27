@@ -207,9 +207,8 @@ impl Project {
         // A unit test cannot use a provider, and a helper that is not expanded
         // does not show that it does.
         if reachable.iter().any(|target| {
-            super::link::host_op(target).is_some_and(|op| {
-                op.capability().is_some() || matches!(op, super::HostOp::Origin(_))
-            }) || self.definition(target).is_some_and(Definition::is_hole)
+            super::link::host_op(target).is_some_and(|op| op.capability().is_some())
+                || self.definition(target).is_some_and(Definition::is_hole)
         }) {
             return false;
         }

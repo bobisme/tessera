@@ -160,31 +160,6 @@ impl fmt::Display for Nominal {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Brand {
-    pub scope: usize,
-    pub file: Option<std::path::PathBuf>,
-    pub line: usize,
-}
-
-impl fmt::Display for Brand {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(file) = &self.file {
-            write!(f, "{}:", file.display())?;
-        }
-        write!(f, "{} (scope {})", self.line, self.scope)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BrandRole {
-    Rows,
-    Mask,
-    Parameters,
-    State,
-    Tenant,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Int(Option<(i64, i64)>),
     /// Checked 64-bit numbers. Values are `Scalar::Int`, so only the type
@@ -214,7 +189,6 @@ pub(crate) enum Kind {
     ErrorSet(Arc<[Nominal]>),
     Nominal(Nominal),
     Applied(Nominal, Arc<[Kind]>),
-    Branded(BrandRole, Brand, Arc<Kind>),
     RandomKey,
     RandomSeedError,
     EntropyError,
@@ -312,7 +286,6 @@ impl Kind {
                 | Self::ErrorSet(_)
                 | Self::Nominal(_)
                 | Self::Applied(..)
-                | Self::Branded(..)
                 | Self::RandomKey
                 | Self::RandomSeedError
                 | Self::EntropyError
@@ -346,7 +319,6 @@ impl Kind {
                 ordered && matches!((&**item, &**error), (Self::Bytes, Self::IoError))
             }
             Self::Applied(_, args) => args.iter().all(supported),
-            Self::Branded(BrandRole::Rows | BrandRole::Mask, _, payload) => supported(payload),
             Self::Task(item) | Self::Sender(item) | Self::Receiver(item) => {
                 ordered && supported(item)
             }
@@ -394,7 +366,6 @@ impl Kind {
             Self::Tuple(items) | Self::Applied(_, items) => items.iter().all(Self::formats),
             Self::Record(fields) => fields.iter().all(|(_, kind)| kind.formats()),
             Self::Stream(..)
-            | Self::Branded(..)
             | Self::RandomKey
             | Self::SigningKey
             | Self::Secret(_)
@@ -415,7 +386,6 @@ impl Kind {
             Self::Secret(_) | Self::SigningKey => true,
             Self::Nominal(id) => id.secret,
             Self::Applied(id, args) => id.secret || args.iter().any(Self::is_secret),
-            Self::Branded(_, _, payload) => payload.is_secret(),
             Self::Seq(element)
             | Self::Set(element)
             | Self::Dense(element, _)
@@ -537,7 +507,6 @@ impl fmt::Display for Kind {
             Self::NativeString => f.write_str("NativeString"),
             Self::Path => f.write_str("Path"),
             Self::NetHandle => f.write_str("NetHandle"),
-            Self::Branded(role, brand, payload) => write!(f, "{role:?}[{brand}, {payload}]"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (&**k, v))),
         }
@@ -584,7 +553,6 @@ pub(crate) enum Scalar {
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(Arc<str>, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
-    Branded(Opaque<()>, Arc<Scalar>),
     Fragments(Chunks),
     Transition {
         stop: bool,
@@ -792,7 +760,6 @@ impl fmt::Display for Scalar {
             Self::NativeString(_) => f.write_str("<native string>"),
             Self::Path(_) => f.write_str("<path>"),
             Self::NetHandle(_) => f.write_str("<network handle>"),
-            Self::Branded(..) => f.write_str("<scoped origin value>"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (&**k, v))),
             Self::Transition { stop, state } => {

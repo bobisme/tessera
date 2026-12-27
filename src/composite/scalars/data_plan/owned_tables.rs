@@ -42,7 +42,6 @@ fn holds_table(kind: &Kind) -> bool {
     match kind {
         Kind::Map(..) | Kind::Set(_) | Kind::Nominal(_) | Kind::Applied(..) => true,
         Kind::Seq(kind) | Kind::Option(kind) => holds_table(kind),
-        Kind::Branded(_, _, kind) => holds_table(kind),
         Kind::Result(ok, error) | Kind::Transition(ok, error) => {
             holds_table(ok) || holds_table(error)
         }
@@ -56,7 +55,7 @@ fn holds_table(kind: &Kind) -> bool {
 fn holds_list(kind: &Kind) -> bool {
     match kind {
         Kind::Seq(_) | Kind::Nominal(_) | Kind::Applied(..) => true,
-        Kind::Map(_, kind) | Kind::Option(kind) | Kind::Branded(_, _, kind) => holds_list(kind),
+        Kind::Map(_, kind) | Kind::Option(kind) => holds_list(kind),
         Kind::Result(ok, error) | Kind::Transition(ok, error) => {
             holds_list(ok) || holds_list(error)
         }

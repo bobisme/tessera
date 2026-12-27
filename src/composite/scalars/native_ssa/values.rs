@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     FailureClass,
-    composite::scalars::{TextOp, origins, tables::TableOp},
+    composite::scalars::{TextOp, tables::TableOp},
     native_ssa::rows::Helper as RowsHelper,
     native_ssa::text::Helper as TextHelper,
 };
@@ -94,8 +94,6 @@ pub(super) enum Operation<'a> {
     Codec(codecs::Operation),
     Order(comparisons::Order),
     Cellwise(comparisons::Cellwise),
-    Zip(Zip),
-    Join(Join),
     RuneIds(rune_ids::RuneIds),
     BadOffset(BadOffset),
     Matrix(matrices::Operation<'a>),
@@ -180,30 +178,6 @@ pub(super) enum Advance {
     Transition,
     /// Ok holds the next state. Err leaves the loop.
     Try,
-}
-
-/// Pairs of the items of two sequences with one origin.
-#[derive(Clone, Copy)]
-pub(super) struct Zip {
-    pub(super) sides: [(usize, Cell); 2],
-    /// The cell of a pair, and what allocates them.
-    pub(super) output: (Cell, FunctionId, SiteId),
-    pub(super) unequal: SiteId,
-    pub(super) invalid: SiteId,
-}
-
-/// Each left row with every right row of its key.
-#[derive(Clone, Copy)]
-pub(super) struct Join {
-    pub(super) callee: FunctionId,
-    pub(super) right: usize,
-    /// The layout of the rows of the result.
-    pub(super) item: usize,
-    /// The lanes of a composite key, or zero.
-    pub(super) key: usize,
-    /// Whether a left row without a match stays.
-    pub(super) optional: bool,
-    pub(super) refused: SiteId,
 }
 
 #[derive(Clone, Copy)]
@@ -453,55 +427,6 @@ pub(super) fn operation<'a>(
             }
         }
         ScalarOp::Transition { stop } => Operation::Transition(*stop),
-        &ScalarOp::Origin(origins::Op::Join(kind, right)) => {
-            let side = |slot: usize| layouts.cell(&plan.slots[slot]).ok_or_else(|| refuse(PAIRS));
-            let key = |slot: usize| match &plan.slots[slot] {
-                Kind::Seq(row) if let Kind::Tuple(row) = &**row => {
-                    layouts.composite_key(&row[0]).map_err(refuse)
-                }
-                _ => Err(refuse(PAIRS)),
-            };
-            let (key, other) = (key(step.src)?, key(right)?);
-            if key != other {
-                return Err(refuse("native joins need keys of one layout"));
-            }
-            let callee = match (side(step.src)?.is_words(), side(right)?.is_words()) {
-                (false, false) => RowsHelper::Match,
-                (true, false) => RowsHelper::MatchLeftInts,
-                (false, true) => RowsHelper::MatchRightInts,
-                (true, true) => RowsHelper::MatchInts,
-            };
-            let Some(Cell::Row(item)) = layouts.cell(result) else {
-                return Err(refuse(PAIRS));
-            };
-            let message = Some("cannot allocate joined rows");
-            Operation::Join(Join {
-                callee: rows::declare(callee, module, contracts)?,
-                right,
-                item,
-                key: key.map_or(0, |key| key.len()),
-                optional: kind == origins::JoinKind::Left,
-                refused: site(module, FailureClass::ResourceLimit, message)?,
-            })
-        }
-        &ScalarOp::Origin(origins::Op::ZipAligned(right)) => {
-            let side = |slot: usize| {
-                let cell = layouts.cell(&plan.slots[slot]);
-                Ok::<_, ExecutionFailure>((slot, cell.ok_or_else(|| refuse(PAIRS))?))
-            };
-            let sides = [side(step.src)?, side(right)?];
-            let cell = layouts.cell(result).ok_or_else(|| refuse(PAIRS))?;
-            let (allocate, refused) =
-                sequence::storage(cell, step, origin, layouts, module, contracts)?;
-            // The types prove this too: both sides come from one set of rows.
-            let message = Some("aligned sequences disagree on length");
-            Operation::Zip(Zip {
-                sides,
-                output: (cell, allocate, refused),
-                unequal: site(module, FailureClass::Precondition, message)?,
-                invalid: invalid(module)?,
-            })
-        }
         &ScalarOp::Text(TextOp::BadSegmentOffset, [Some(offsets), _]) => {
             Operation::BadOffset(BadOffset {
                 offsets,
@@ -829,8 +754,6 @@ pub(super) fn operation<'a>(
 
 const ITEMS: &str =
     "loops traverse Seq values of Int, Bool, Rune, String or pairs of Int, Rune and String";
-
-const PAIRS: &str = "native builds cannot store the items of these rows";
 
 const STATES: &str = "native builds cannot store the states of this scan in a sequence";
 

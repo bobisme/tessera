@@ -1,4 +1,4 @@
-//! `join` and `leftJoin` in packaged native programs (bn-3arxo).
+//! `innerJoin` and `leftJoin` in packaged native programs (bn-3arxo).
 #![cfg(all(
     feature = "native-cranelift",
     target_os = "linux",
@@ -12,9 +12,7 @@ mod packaged;
 use packaged::{Packaged, Program, each};
 use std::process::Command;
 
-const USE: &str = "use std.table as table
-inner(a, b) ← table.withRows(a, l ↦ table.withRows(b, r ↦ table.innerJoin(l, r, m ↦ table.values(m))))
-outer(a, b) ← table.withRows(a, l ↦ table.withRows(b, r ↦ table.leftJoin(l, r, m ↦ table.values(m))))
+const USE: &str = "use std.table (innerJoin as inner, leftJoin as outer)
 ";
 
 /// `(name, source, inputs, runs that succeed)`
@@ -64,7 +62,8 @@ fn both_sides_have_every_storage() {
     ]);
 }
 
-/// I64 and U8 are keys and values wherever Int is, and a key with bounds joins an Int.
+/// I64 and U8 are keys and values wherever Int is, and a key with bounds joins an Int, and
+/// the result has an Int.
 #[test]
 fn sized_and_bounded_integers_join() {
     matches(&[
@@ -82,7 +81,7 @@ fn sized_and_bounded_integers_join() {
         ),
         (
             "bounded",
-            "main(a, b) : Seq (Int[0..255], String) × Seq (Int, Int) → (Seq (Int, String, Int), Seq (Int, Int, Option String), Seq (Int[0..255], String, String)) ←
+            "main(a, b) : Seq (Int[0..255], String) × Seq (Int, Int) → (Seq (Int, String, Int), Seq (Int, Int, Option String), Seq (Int, String, String)) ←
   (inner(a, b), outer(b, a), inner(a, a))
 ",
             &[
@@ -137,7 +136,7 @@ fn joins_in_shared_bodies_and_of_joined_rows() {
     matches(&[(
         "again",
         "main(a, b) : Seq (Int, String) × Seq (Int, String) → (Seq String, Seq String, Seq String, Int) ←
-  same ← table.withRows(a, l ↦ table.leftJoin(l, l, m ↦ table.innerJoin(table.project(p ↦ (p.0, getOr(p.2, \"\")), m), l, z ↦ length(table.values(z)))))
+  same ← length(inner(map(p ↦ (p.0, getOr(p.2, \"\")), outer(a, a)), a))
   (told(a, b), told(b, a), told(a, a), same)
 told(a, b) : Seq (Int, String) × Seq (Int, String) → Seq String ←
   kept ← outer(a, b)
@@ -154,7 +153,7 @@ told(a, b) : Seq (Int, String) × Seq (Int, String) → Seq String ←
     )]);
 }
 
-/// The result would not fit in the address space, so no machine can make it.
+/// The result would not fit in the address space that the program has.
 /// `run` would fill its memory first.
 #[test]
 fn too_many_rows_are_a_resource_limit() {
@@ -172,7 +171,10 @@ fn too_many_rows_are_a_resource_limit() {
         let refused = run("1000000");
         assert!(!refused.status.success());
         let message = String::from_utf8_lossy(&refused.stderr).into_owned();
-        assert!(message.contains("cannot allocate joined rows"), "{message}");
+        assert!(
+            message.contains("host allocator refused native collection storage"),
+            "{message}"
+        );
     }
 }
 
@@ -188,7 +190,8 @@ fn sized_and_other_integers_do_not_join() {
         let source = format!(
             "{USE}main(a, b) : Seq ({left}, Int) × Seq ({right}, Int) → Seq (I64, Int, Int) ← inner(a, b)\n"
         );
-        let expected = format!("join expects the same key type, got {left} and {right}");
+        let expected =
+            format!("Type 'key' from argument 1.0 is {left}, but argument 2.0 has {right}");
         let program = packaged.program(name, &source);
         let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
         let run = packaged::call(run.arg("run").arg(&program.source).arg("-"), "[[],[]]");

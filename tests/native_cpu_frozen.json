@@ -239,14 +239,14 @@
         "call": {
           "end": 58,
           "file": "<repo>/tests/fixtures/native-coverage/ingest-events-i64.tes",
-          "line": 30,
+          "line": 22,
           "start": 54
         },
         "class": "arithmetic",
         "declaration": {
           "end": 38,
           "file": "<repo>/tests/fixtures/native-coverage/ingest-events-i64.tes",
-          "line": 27,
+          "line": 19,
           "start": 37
         },
         "message": "integer overflow",
@@ -2745,6 +2745,34 @@
       "stderr": "no provider bound for fs.readFile\n",
       "stdout": ""
     },
+    "filtered-rows-first-failure": {
+      "arguments": [
+        "--only",
+        "projected"
+      ],
+      "input": "[[5,0,-4]]",
+      "program": "tests/fixtures/table-optimization-guards.tes",
+      "report": {
+        "call": {
+          "end": 39,
+          "file": "<repo>/tests/fixtures/table-optimization-guards.tes",
+          "line": 9,
+          "start": 34
+        },
+        "class": "arithmetic",
+        "declaration": {
+          "end": 52,
+          "file": "<repo>/tests/fixtures/table-optimization-guards.tes",
+          "line": 9,
+          "start": 44
+        },
+        "message": "division by zero",
+        "operation": "quotient"
+      },
+      "status": 1,
+      "stderr": "division by zero\n",
+      "stdout": ""
+    },
     "flat-fold-order": {
       "arguments": [],
       "input": "[[2,1,3],0]",
@@ -3536,7 +3564,7 @@
         "declaration": {
           "end": 35,
           "file": "<repo>/examples/ingestion-report.tes",
-          "line": 150,
+          "line": 142,
           "start": 7
         },
         "message": "entry returned Err(InvalidInput(\"event row 2: schema predicate failed\"))",
@@ -3850,14 +3878,6 @@
       "status": 0,
       "stderr": "",
       "stdout": "⟨result: 0⟩\n"
-    },
-    "joined-rows": {
-      "arguments": [],
-      "input": "[[[1,\"a\"],[2,\"b\"],[1,\"c\"]],[[1,true],[1,false],[3,true]]]",
-      "program": "tests/fixtures/scoped_origins/joined.tes",
-      "status": 0,
-      "stderr": "",
-      "stdout": "⟨result: [(\"a\", true), (\"a\", false), (\"c\", true), (\"c\", false)]⟩\n"
     },
     "loop-stops": {
       "arguments": [],
@@ -4735,45 +4755,6 @@
       },
       "status": 1,
       "stderr": "tests/fixtures/native-coverage/rounded-shares.tes: line 2: Div %0 %4: division by zero at index 0 (from %0)\n",
-      "stdout": ""
-    },
-    "row-origins": {
-      "arguments": [
-        "--only",
-        "scoped"
-      ],
-      "input": "[[\"ok\",\"an ERROR\",\"WARN\",\"xFATALx\",\"\"]]",
-      "program": "examples/log-filter.tes",
-      "status": 0,
-      "stderr": "",
-      "stdout": "⟨result: [\"an ERROR\", \"WARN\", \"xFATALx\"]⟩\n"
-    },
-    "row-origins-first-failure": {
-      "arguments": [
-        "--only",
-        "projected"
-      ],
-      "input": "[[5,0,-4]]",
-      "program": "tests/fixtures/table-optimization-guards.tes",
-      "report": {
-        "call": {
-          "end": 60,
-          "file": "<repo>/tests/fixtures/table-optimization-guards.tes",
-          "line": 25,
-          "start": 30
-        },
-        "class": "arithmetic",
-        "declaration": {
-          "end": 48,
-          "file": "<repo>/tests/fixtures/table-optimization-guards.tes",
-          "line": 25,
-          "start": 40
-        },
-        "message": "division by zero",
-        "operation": "quotient"
-      },
-      "status": 1,
-      "stderr": "division by zero\n",
       "stdout": ""
     },
     "scoped-file-absent": {

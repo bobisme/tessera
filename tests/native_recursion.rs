@@ -843,14 +843,6 @@ fn the_rest_is_refused_by_name() {
             ),
             "cannot call 'h' from a recursive function yet",
         ),
-        (
-            "origins",
-            &format!(
-                "use std.table as table\n{large}h(x: Int, xs: Seq Int) → Int ← table.withRows(xs, r ↦ sum(map(p ↦ p.0 × p.1, table.zipAligned(r, r)))) + p7(x)\nmain(x: Int, xs: Seq Int) → Int ← {}\n",
-                sum("h(x, xs)", 40)
-            ),
-            "do not support std.origin or table.withRows in 'h'",
-        ),
     ] {
         let program = recursive(&packaged, name, source);
         let (built, _) = packaged.build(&program, "cranelift");

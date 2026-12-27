@@ -3,8 +3,7 @@ use super::super::native::{CpuArtifact, Sites};
 #[cfg(test)]
 use super::TaskKernels;
 use super::{
-    ExecutionFailure, HostOp, Kind, Plan, ScalarOp, Step, StreamOp, TextOp, origins,
-    tables::TableOp,
+    ExecutionFailure, HostOp, Kind, Plan, ScalarOp, Step, StreamOp, TextOp, tables::TableOp,
 };
 use crate::modules::{Capability, EffectGrants, Linked, ProcessOp};
 use std::{collections::BTreeSet, fmt::Write};
@@ -80,10 +79,6 @@ impl Plan {
         }
         let structured = self.native_tasks();
         for step in &self.steps {
-            let unsupported_scope = matches!(
-                &step.op,
-                ScalarOp::Origin(op @ origins::Op::Scope { .. }) if !op.native_supported()
-            );
             let unsupported_host = matches!(
                 step.op,
                 ScalarOp::Host(..)
@@ -104,7 +99,7 @@ impl Plan {
                 && matches!(step.op, ScalarOp::Host(HostOp::Network(_), _))
             {
                 format!("{operation} is unavailable in {target} builds")
-            } else if unsupported_scope || unsupported_host {
+            } else if unsupported_host {
                 format!("{operation} is unavailable in ordered CPU builds")
             } else {
                 continue;

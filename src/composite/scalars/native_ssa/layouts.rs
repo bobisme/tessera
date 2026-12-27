@@ -43,7 +43,6 @@ fn small(kind: &Kind, left: &mut usize) -> bool {
         | Kind::Set(item)
         | Kind::Option(item)
         | Kind::Dense(item, _)
-        | Kind::Branded(_, _, item)
         | Kind::Secret(item)
         | Kind::Task(item)
         | Kind::Sender(item)
@@ -204,7 +203,6 @@ fn holds_transition(kind: &Kind) -> bool {
         | Kind::Set(item)
         | Kind::Option(item)
         | Kind::Dense(item, _)
-        | Kind::Branded(_, _, item)
         | Kind::Secret(item)
         | Kind::Task(item)
         | Kind::Sender(item)
@@ -328,18 +326,6 @@ impl<'a> Layouts<'a> {
             ..item
         };
         item.spelled().map(|_| item.key).ok_or(KEYS)
-    }
-
-    /// [`Self::composite`] for a key of this kind.
-    pub(super) fn composite_key(&self, kind: &Kind) -> Result<Option<String>, &'static str> {
-        let id = match kind {
-            // These have tables outside the general value profile too.
-            kind if matches!(kind, Kind::Rune | Kind::String) || kind.unbounded() => {
-                return Ok(None);
-            }
-            kind => self.rows(&Kind::Set(kind.clone().into()))?,
-        };
-        Ok(self.composite(id))
     }
 
     /// The lanes of a table's key as the names of helpers spell them, unless it

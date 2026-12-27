@@ -43,6 +43,23 @@ const REMOVED: [(&str, &str); 4] = [
     ),
 ];
 
+/// Modules and exports of the standard library that went (bn-33fgt).
+const GONE: [(&str, &str); 4] = [
+    (
+        "origin",
+        "this version has no std.origin; std.table, map and filter take ordinary rows, and the last version that had it has the tag archive/std-origin",
+    ),
+    (
+        "withRows",
+        "std.table takes ordinary rows now, so no scope is needed",
+    ),
+    ("filterRows", "write 'filter(predicate, rows)'"),
+    (
+        "zipAligned",
+        "write 'map(row ↦ (f(row), g(row)), rows)' or use std.seq.zip",
+    ),
+];
+
 fn successor(module: &str, name: &str) -> Option<&'static str> {
     RENAMED
         .iter()
@@ -62,6 +79,13 @@ pub(crate) fn hint(name: &str) -> Option<String> {
     } else {
         format!("; std.{module} now calls it '{new}'")
     })
+}
+
+/// What to add when a module of the standard library does not export a name.
+pub(super) fn export_hint(name: &str) -> Option<String> {
+    let gone = GONE.iter().find(|(old, _)| *old == name);
+    gone.map(|(_, why)| format!("; {why}"))
+        .or_else(|| hint(name))
 }
 
 /// Replace `Real`, `Byte`, `UInt8` and the old names in one source file. A name that the file

@@ -105,9 +105,6 @@ mod native_tasks;
 mod native_values;
 mod network;
 mod order;
-mod origin_runtime;
-pub(crate) mod origins;
-pub(crate) use runtime::{Brand, BrandRole};
 pub(crate) mod patterns;
 pub(crate) mod polymorphism;
 mod process;
@@ -298,18 +295,6 @@ impl Kind {
             Self::ErrorSet(ids) => {
                 let ids = ids.iter().map(Nominal::rust).collect::<Vec<_>>().join(", ");
                 format!("Kind::ErrorSet(vec![{ids}].into())")
-            }
-            Self::Branded(role, brand, payload) => {
-                let file = brand.file.as_deref().map_or_else(
-                    || "None".into(),
-                    |file| format!("Some({})", rust_path(file)),
-                );
-                format!(
-                    "Kind::Branded(BrandRole::{role:?}, Brand {{ scope: {}, file: {file}, line: {} }}, ({}).into())",
-                    brand.scope,
-                    brand.line,
-                    payload.rust(),
-                )
             }
             _ => format!("Kind::{self:?}"),
         }
@@ -1091,9 +1076,6 @@ impl Binary {
 
     fn kind(self, a: &Kind, b: &Kind) -> Result<Kind, String> {
         if matches!(self, Self::Equal | Self::Unequal) {
-            if a.contains_brand(None) || b.contains_brand(None) {
-                return Err("scoped origin values cannot be compared".into());
-            }
             let common = a.joined(b).ok_or_else(|| {
                 format!("equality (Eq) needs operands of the same kind, got {a} and {b}")
             })?;
@@ -1196,7 +1178,6 @@ pub(crate) enum ScalarOp {
     /// What the first block of a `TaskPair` hands to the second.
     PairInput(TaskOp),
     Channel(ChannelOp, Option<usize>),
-    Origin(origins::Op),
     WithFile {
         scope: usize,
         body: Block,
@@ -1320,7 +1301,6 @@ impl ScalarOp {
         }
         match self {
             Self::Host(host, _) => host.effects().next(),
-            Self::Origin(op) => op.capability().map(Capability::name),
             Self::WithFile { .. } | Self::ReadUpTo { .. } => Some(Capability::ReadText.name()),
             _ => None,
         }
@@ -1431,7 +1411,6 @@ impl ScalarOp {
             | Self::MapErr { mapper: block, .. }
             | Self::Map { body: block, .. }
             | Self::WithFile { body: block, .. }
-            | Self::Origin(origins::Op::Scope { body: block, .. })
             | Self::TryFold { body: block, .. } => std::slice::from_ref(block),
             Self::Stream(op) => op
                 .region()
@@ -1449,7 +1428,6 @@ impl ScalarOp {
             Self::Task(_, body) => extra[0] = body.as_ref().map(|body| body.result),
             Self::TaskGroup(group) => extra = [Some(group.rights), group.limit, group.deadline],
             Self::Channel(_, arg) => extra[0] = *arg,
-            Self::Origin(op) => extra[0] = op.operand(),
             Self::Select { arms, .. } => {
                 extra[..2].copy_from_slice(&arms.each_ref().map(|arm| Some(arm.result)));
             }
@@ -1539,7 +1517,6 @@ impl ScalarOp {
                 | Scalar::Receiver(_)
                 | Scalar::OwnedFile(..)
                 | Scalar::Variant(..)
-                | Scalar::Branded(..)
                 | Scalar::Fragments(_)
                 | Scalar::Transition { .. },
                 _,
@@ -1704,7 +1681,6 @@ impl ScalarOp {
             Self::PairInput(op) if op.serves() => slots[src].clone(),
             Self::PairInput(_) => Kind::result(slots[src].clone(), Kind::Bool),
             Self::Channel(op, arg) => op.kind(&slots[src], arg.map(|arg| &slots[arg]))?,
-            Self::Origin(ref op) => op.kind(&slots[src], slots)?,
             Self::WithFile { ref body, .. } => {
                 resources::with_file_kind(&slots[src], &slots[body.result])?
             }
@@ -1907,7 +1883,6 @@ impl ScalarOp {
             Self::TaskPair(TaskPair { op, .. }) | Self::PairInput(op) => op.pair_name(),
             Self::Channel(op, _) => op.name(),
             Self::WithFile { .. } => "withFile",
-            Self::Origin(op) => op.name(),
             Self::ReadUpTo { .. } => "readUpTo",
             Self::Elementwise(op, _) => op.name(),
             Self::ArrayCall(call, _) => call.operation().unwrap_or("array_call"),
@@ -2630,7 +2605,6 @@ impl Plan {
                 ScalarOp::TaskGroup(ref group) => Some(group.op.name()),
                 ScalarOp::TaskPair(_) => Some(step.op.name()),
                 ScalarOp::Channel(op, _) => Some(op.name()),
-                ScalarOp::Origin(origins::Op::Scope { intrinsic, .. }) => Some(intrinsic.name()),
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(step.op.name()),
                 ScalarOp::Stream(StreamOp::File { .. }) => Some(step.op.name()),
                 _ => None,
@@ -2648,7 +2622,6 @@ impl Plan {
             ScalarOp::Map { .. } => crate::catalogue::find("map")
                 .find(|primitive| primitive.targets.contains(&"interpreter")),
             ScalarOp::Host(op, _) => crate::catalogue::find(op.catalogue_name()).next(),
-            ScalarOp::Origin(op) => op.primitive(),
             _ => crate::catalogue::find(op.name()).next(),
         }
     }
@@ -3049,14 +3022,6 @@ impl Plan {
                         {
                             return Err(format!("line {line}: spawn cannot capture a NetHandle"));
                         }
-                        if streams::captures(body, callback)
-                            .any(|id| slots[id].contains_brand(None))
-                            || slots[src].contains_brand(None)
-                        {
-                            return Err(format!(
-                                "line {line}: spawn cannot receive a scoped origin"
-                            ));
-                        }
                     }
                     if slots[body.result].has_net_handle(linked) {
                         return Err(format!(
@@ -3079,25 +3044,6 @@ impl Plan {
                     && slots[*item].has_net_handle(linked)
                 {
                     return Err(format!("line {line}: a channel cannot carry a NetHandle"));
-                }
-                if let ScalarOp::Channel(ChannelOp::Channel | ChannelOp::Send, Some(item)) = op
-                    && slots[*item].contains_brand(None)
-                {
-                    return Err(format!(
-                        "line {line}: a channel cannot carry a scoped origin"
-                    ));
-                }
-                if let ScalarOp::Origin(origins::Op::Scope { body, .. }) = op
-                    && previous[body.steps.clone()].iter().any(|step| {
-                        matches!(
-                            step.op,
-                            ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
-                        )
-                    })
-                {
-                    return Err(format!(
-                        "line {line}: origin scope callbacks cannot schedule tasks"
-                    ));
                 }
                 // The body contains the specialized invocation and all its
                 // possible branches, but excludes already evaluated captures.
@@ -3887,43 +3833,6 @@ impl Plan {
                     ScalarOp::ReadUpTo { scope } => {
                         write!(text, " = readUpTo %{} (scope {scope}) [fs.read]", step.src).unwrap()
                     }
-                    ScalarOp::Origin(op) => {
-                        write!(text, " = {} %{}", op.name(), step.src).unwrap();
-                        if let Some(operand) = op.operand() {
-                            write!(text, ", %{operand}").unwrap();
-                        }
-                        if let Some(effect) = op.capability() {
-                            write!(text, " [{}]", effect.name()).unwrap();
-                        }
-                        if let origins::Op::Join(kind, right) = op {
-                            let cardinality = match kind {
-                                origins::JoinKind::Inner => "L × R",
-                                origins::JoinKind::Left => "L × max(1, R)",
-                            };
-                            write!(text, " [rows ≤ {cardinality}; materialized, no row budget]")
-                                .unwrap();
-                            if optimize
-                                && self.data.enabled
-                                && let Some((min, width)) =
-                                    origins::dense_domain(&self.slots[*right])
-                            {
-                                write!(text, " [prefer dense Int index: minimum {min}, width {width}; width ≤ max(64, 4 × R), {}-byte auxiliary budget, right hash fallback]", origins::DENSE_INDEX_BYTES).unwrap();
-                            } else {
-                                text.push_str(" [right hash index]");
-                            }
-                        }
-                        if matches!(op, origins::Op::Select(_)) {
-                            text.push_str(" [rows ≤ input]");
-                            if optimize
-                                && self.data.enabled
-                                && self.data.selected.contains(&(i - 1))
-                            {
-                                text.push_str(" [selection pushed into ordered predicate scan; no mask buffer]");
-                            } else {
-                                text.push_str(" [materialized mask]");
-                            }
-                        }
-                    }
                     ScalarOp::ArrayCall(call, args) => {
                         match call.operation() {
                             Some(operation) => write!(text, " = {operation}"),
@@ -4562,10 +4471,7 @@ impl Plan {
                             | HostOp::Network(_) => {
                                 unreachable!("specialized intrinsics dispatched above")
                             }
-                            HostOp::WithFile
-                            | HostOp::ReadUpTo
-                            | HostOp::StreamFile
-                            | HostOp::Origin(_) => {
+                            HostOp::WithFile | HostOp::ReadUpTo | HostOp::StreamFile => {
                                 unreachable!("lowered scoped operation")
                             }
                         }
@@ -4599,15 +4505,6 @@ impl Plan {
             }
             ScalarOp::Channel(op, arg) => {
                 return self.eval_channel::<RECORD>(i, *op, *arg, run, record);
-            }
-            ScalarOp::Origin(op) => {
-                if self.data.elided_masks.contains(&i) && self.data_optimizations(run) {
-                    return Ok(Scalar::Unit);
-                }
-                if self.data.selected.contains(&i) && self.data_optimizations(run) {
-                    return Ok(std::mem::replace(&mut run.values[i + 1], Scalar::Unit));
-                }
-                return self.eval_origin::<RECORD>(op, step, run, record);
             }
             ScalarOp::WithFile { scope, body } => {
                 return self.eval_file_scope::<RECORD>(step, *scope, body, run, record);
@@ -4949,7 +4846,6 @@ impl Plan {
             ScalarOp::Host(op, _) => (Some(op), None),
             ScalarOp::Channel(op, _) => (Some(HostOp::Channel(op)), None),
             ScalarOp::TaskGroup(ref group) => (Some(HostOp::Task(group.op)), None),
-            ScalarOp::Origin(ref op) => (None, op.capability()),
             ScalarOp::WithFile { .. }
             | ScalarOp::ReadUpTo { .. }
             | ScalarOp::Stream(StreamOp::File { .. }) => (None, Some(Capability::ReadFile)),
@@ -5050,7 +4946,6 @@ impl Plan {
                 _,
             )
             | ScalarOp::Channel(ChannelOp::OpenFile, _)
-            | ScalarOp::Origin(_)
             | ScalarOp::WithFile { .. }
             | ScalarOp::Stream(StreamOp::File { .. }) => [key(step.src), None],
             _ => [None, None],
@@ -6009,7 +5904,7 @@ impl Plan {
                 ScalarOp::Near { .. } | ScalarOp::ExpectFailure { .. } => unreachable!("tests are not compiled"),
                 ScalarOp::Sum(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. } | ScalarOp::MapErr { .. }
                 | ScalarOp::Map { .. } | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
-                | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_) | ScalarOp::Origin(_)
+                | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_)
                 | ScalarOp::WithFile { .. } =>
                     self.rust_control(i, code, functions, sites, boundary),
                 _ if native_tasks::supports(&step.op) => self.rust_task_step(i, code, functions, sites, &site),
@@ -6192,24 +6087,8 @@ Ok(started.elapsed().as_nanos() as u64)
                     .into(),
             );
         }
-        if let Some(step) = self
-            .steps
-            .iter()
-            .rev()
-            .find(|step| matches!(&step.op, ScalarOp::Origin(op) if !op.native_supported()))
-        {
-            return Err(format!(
-                "{} requires the CPU interpreter; native kernels are unavailable",
-                step.op.name()
-            ));
-        }
         let json_inputs = self.inputs.iter().any(Kind::needs_interpreter);
         if self.inputs.iter().any(|kind| !kind.native_value(false, true))
-            || self
-                .inputs
-                .iter()
-                .chain(&self.output_kinds)
-                .any(|kind| kind.contains_brand(None))
             || self
                 .slots
                 .iter()
@@ -6446,20 +6325,6 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         }
         if ordered {
             native_effects::include_scalars(&mut artifact, self);
-        }
-        if self
-            .steps
-            .iter()
-            .any(|step| matches!(step.op, ScalarOp::Origin(_)))
-        {
-            artifact.include(
-                "scalar_row_origins",
-                &[
-                    "\nmod origin_runtime {\n",
-                    include_str!("scalars/origin_runtime.rs"),
-                    "\n}\n",
-                ],
-            );
         }
         if structured {
             artifact.rust.push_str("\nmod native_tasks {\n");

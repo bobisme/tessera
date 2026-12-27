@@ -129,14 +129,14 @@ fn join_checks_projected_key_types_and_structural_labels() {
         "join-key-mismatch.tes",
         &[
             "join.tes:line 6:",
-            "join expects the same key type, got Int and String",
+            "Type 'key' from argument 1.0 is Int, but argument 2.0 has String",
         ],
     );
     rejects_statically(
         "join-structural-key-mismatch.tes",
         &[
             "join.tes:line 6:",
-            "join expects the same key type, got ⟨order: Int⟩ and ⟨receipt: Int⟩",
+            "Type 'key' from argument 1.0 is ⟨order: Int⟩, but argument 2.0 has ⟨receipt: Int⟩",
         ],
     );
 }

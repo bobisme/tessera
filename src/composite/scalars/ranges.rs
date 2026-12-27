@@ -71,7 +71,6 @@ pub(super) fn long_in(value: &Scalar) -> Option<Long> {
         Scalar::Record(fields) => fields.iter().find_map(|(_, value)| long_in(value)),
         Scalar::Option(Some(value))
         | Scalar::Result(Ok(value) | Err(value))
-        | Scalar::Branded(_, value)
         | Scalar::Transition { state: value, .. } => long_in(value),
         _ => None,
     }
@@ -190,7 +189,6 @@ fn check(step: &Step, found: Option<Long>) -> Result<(), ExecutionFailure> {
 pub(super) fn check_list(step: &Step, value: &Scalar) -> Result<(), ExecutionFailure> {
     match value {
         Scalar::Seq(items) => check(step, long(items)),
-        Scalar::Branded(_, value) => check_list(step, value),
         _ => Ok(()),
     }
 }
@@ -234,7 +232,7 @@ fn check_slots(
 fn holds(kind: &Kind) -> bool {
     match kind {
         Kind::Seq(item) => item.whole() || holds(item),
-        Kind::Map(_, item) | Kind::Option(item) | Kind::Branded(_, _, item) => holds(item),
+        Kind::Map(_, item) | Kind::Option(item) => holds(item),
         Kind::Result(a, b) | Kind::Transition(a, b) => holds(a) || holds(b),
         Kind::Tuple(items) => items.iter().any(holds),
         Kind::Record(fields) => fields.iter().any(|(_, kind)| holds(kind)),
@@ -259,8 +257,7 @@ fn lists(step: &Step, kinds: &[Kind]) -> Vec<(usize, bool)> {
         ) => vec![],
         ScalarOp::Text(TextOp::BadSegmentOffset, [Some(offsets), _]) => vec![(*offsets, false)],
         ScalarOp::Text(TextOp::Sort | TextOp::SortBy | TextOp::Reverse, _)
-        | ScalarOp::Elementwise(..)
-        | ScalarOp::Origin(_) => every(false),
+        | ScalarOp::Elementwise(..) => every(false),
         // Only the items of the parts are read. Looking into lists of lists
         // here would take longer with every append.
         ScalarOp::Text(TextOp::ConcatSeq, _) => match &kinds[step.src] {

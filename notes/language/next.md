@@ -16,7 +16,7 @@ be able to trace a decision back to source.
 | Goal | Acceptance workload |
 |---|---|
 | `bn-2sbf` [Agent interfaces](#agent-interfaces) | Repair an unfamiliar multi-package program within a context budget. |
-| `bn-3qud` [Symbolic foundations](#symbolic-foundations) | Reject cross-dataset masks, tenant mix-ups and invalid protocol states. |
+| `bn-3qud` [Symbolic foundations](#symbolic-foundations) | Reject invalid protocol states. |
 | `bn-r4b0` [Calls and effects](#calls-and-effects) | Run an ordinary higher-order helper with pure and suspending callbacks. |
 | `bn-1yed` [Native deployment](#native-deployment) | Ship and test application binaries on a clean CPU host. |
 | `bn-3v9q` [Data libraries](#data-libraries) | Ingest, validate, join and aggregate heterogeneous data. |
@@ -91,15 +91,6 @@ interpreter. The port fixture checks `1 ≤ port ≤ 65535` in the factory
 and keeps its constructor private across re-exports. Future work should
 track whether a proof or a runtime check discharged each obligation and
 prevent reuse of the original handle after consuming an open transaction.
-
-[`std.origin`](../../GUIDE.md#keep-rows-masks-and-optimizer-state-aligned)
-checks scoped origins for ordered CPU interpreter callbacks. Distinct loads
-cannot share masks or optimizer state, even at equal lengths. Projections
-retain the origin and selection and joins introduce fresh ones.
-[Tenant restore](../../GUIDE.md#restore-a-persisted-tenant-id) checks the
-persisted ID against the current grants and a trusted provider before opening
-a fresh scope. A brand alone grants no access. General identity-kind
-annotations, native lowering and deployment providers remain future work.
 
 Infer restricted record rows so updating `price` retains unknown fields
 and their types. [Preserving updates](../../TYPES.md#records-and-tuples)
@@ -187,12 +178,9 @@ cryptographic libraries. Specialize only against an executable reference.
 | `std.schema` | Derive codecs, validate predicates, compare wire revisions and migrate explicitly. Generate `parse(print(x)) = Ok(x)` obligations where representable. |
 | `std.table` | Typed projection, joins, grouping, aggregation and ordering. Specify uniqueness, multiplicity, nullability, ordering, row identity and cardinality bounds. |
 
-[`std.table`](../../GUIDE.md#project-filter-join-and-aggregate-tables) now
-supports scoped projections and filtering, inner and left joins, and stable
-grouped aggregation on the CPU interpreter. The typed interpreter pushes a
-single-use filter into its predicate scan and can use a bounded dense index
-for joins on refined integer keys. General ordering and pushdown across
-relational operators remain future work.
+[`std.table`](../../GUIDE.md#project-filter-join-and-aggregate-tables) now has
+inner and left joins and stable grouped aggregation on ordinary sequences of rows.
+General ordering and pushdown across relational operators remain future work.
 
 Represent ragged data with flat values and monotone offsets starting at
 zero and ending at the value count. `[0,3,3,5]` includes an empty middle

@@ -379,56 +379,34 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
     }
     let project = Path::new(env!("CARGO_MANIFEST_DIR"));
     let binary = root.join("unsupported-app");
-    for (source, selection, operation, message) in [
-        (
-            "examples/loop-progress.tes",
-            &["--only", "retries"][..],
+    let source = "examples/loop-progress.tes";
+    let output = cli(
+        project,
+        &[
             "build",
-            "require the CPU interpreter",
-        ),
-        (
-            "tests/fixtures/scoped_origins/aligned.tes",
-            &[],
-            "withParameters",
-            "unavailable in ordered CPU builds",
-        ),
-        (
-            "tests/fixtures/scoped_origins/restore_id.tes",
-            &[],
-            "restoreTenant",
-            "unavailable in ordered CPU builds",
-        ),
-    ] {
-        let output = cli(
-            project,
-            &[
-                "build",
-                "--backend",
-                "rust",
-                source,
-                "-o",
-                binary.to_str().unwrap(),
-                "--dependency-inventory",
-                "--json",
-            ],
-        )
-        .args(selection)
-        .output()
-        .unwrap();
-        assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
-        assert!(output.stdout.is_empty(), "{source}");
-        assert!(!binary.exists());
-        let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(
-            failure["class"], "unsupported_target",
-            "{source}: {failure}"
-        );
-        assert_eq!(failure["operation"], operation, "{source}: {failure}");
-        assert!(
-            failure["message"].as_str().unwrap().contains(message),
-            "{source}: {failure}"
-        );
-    }
+            "--backend",
+            "rust",
+            source,
+            "-o",
+            binary.to_str().unwrap(),
+            "--dependency-inventory",
+            "--json",
+        ],
+    )
+    .args(["--only", "retries"])
+    .output()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
+    assert!(output.stdout.is_empty(), "{source}");
+    assert!(!binary.exists());
+    let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(
+        failure["class"], "unsupported_target",
+        "{source}: {failure}"
+    );
+    assert_eq!(failure["operation"], "build", "{source}: {failure}");
+    let message = failure["message"].as_str().unwrap();
+    assert!(message.contains("require the CPU interpreter"), "{failure}");
 }
 
 #[test]
@@ -752,40 +730,6 @@ fn native_ingestion_matches_the_interpreter() {
 }
 
 #[test]
-fn strict_ingestion_retains_source_work_and_refuses_dense_join_selection() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let table = "tests/fixtures/relational-table.tes";
-    let linked = Project::load(root.join(table)).unwrap().link().unwrap();
-    let mut plan = linked.ordered_plan().unwrap().unwrap();
-    assert!(
-        plan.cpu_artifact()
-            .unwrap()
-            .rust
-            .contains(", true, Some((1, 7))")
-    );
-    plan.require_verified_optimizations();
-    assert!(plan.cpu_artifact().unwrap().rust.contains(", false, None)"));
-    let input = r#"[[{"key":2,"label":"first","active":true}],[{"key":2,"text":null}]]"#;
-    let ordinary = success(run(&mut cli(root, &["run", table]), input));
-    assert_eq!(
-        success(run(&mut cli(root, &["run", table, "--strict-opt"]), input)),
-        ordinary
-    );
-    // The interpreter's execution contract must still reject unmetered row
-    // operations even though their native lowering is available.
-    let metered = run(
-        &mut cli(root, &["run", table, "--max-work=10000", "--json"]),
-        input,
-    );
-    assert_eq!(metered.status.code(), Some(1), "{metered:?}");
-    assert!(metered.stdout.is_empty());
-    let failure: Value = serde_json::from_slice(&metered.stderr).unwrap();
-    assert_eq!(failure["class"], "unsupported_target");
-    assert_eq!(failure["target"], "scalar execution contracts");
-    assert_eq!(failure["operation"], "origin.mint");
-}
-
-#[test]
 #[ignore = "release gate: requires bubblewrap and unprivileged Linux namespaces"]
 fn native_ingestion_clean_cpu_namespace() {
     ingestion_cases(true);
@@ -795,7 +739,6 @@ fn ingestion_cases(isolated: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let deployment = tempfile::tempdir().unwrap();
     let code = generated_rust(&root.join("examples/ingest-events.tes"));
-    assert!(code.contains("origin_runtime::join"));
     assert!(code.contains("for item in &items[start..end]"));
     assert!(!code.contains("fn evaluate_steps"));
     for (index, (source, selection, cases)) in [
@@ -831,11 +774,6 @@ fn ingestion_cases(isolated: bool) {
                 ("[[1,0,9223372036854775807]]", Some("quotient")),
                 ("[[1,9223372036854775807,0]]", Some("add")),
             ],
-        ),
-        (
-            "tests/fixtures/table-optimization-guards.tes",
-            &["--only", "shared"],
-            &[("[[-1,2,4]]", None)],
         ),
         (
             "tests/fixtures/table-optimization-guards.tes",
@@ -982,7 +920,6 @@ fn heterogeneous_report(isolated: bool) {
     let code = generated_rust(&source);
     for operation in [
         "ordered::with_file(",
-        "origin_runtime::join(",
         "for item in &items[start..end]",
         "SchemaOp::Ingest",
         "SchemaOp::Parse",
@@ -1005,11 +942,7 @@ fn heterogeneous_report(isolated: bool) {
         ));
     }
     let components = inventory["runtime_components"].as_array().unwrap();
-    for name in [
-        "scalar_ordered_json_schema",
-        "scalar_row_origins",
-        "directory_file_stream",
-    ] {
+    for name in ["scalar_ordered_json_schema", "directory_file_stream"] {
         assert!(
             components.contains(&json!(name)),
             "missing runtime component: {name}"

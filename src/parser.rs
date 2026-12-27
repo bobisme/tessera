@@ -19,7 +19,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) mod called;
 mod matching;
-mod origins;
 mod partial;
 mod resources;
 mod stated;
@@ -3697,9 +3696,6 @@ impl<'a> Parser<'a> {
             }
         }
         if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
-            if let HostOp::Origin(op) = op {
-                return self.origin_call(op, args, site, start);
-            }
             if let HostOp::Task(op) = op {
                 return self.task_call(op, args, site, start);
             }

@@ -17,7 +17,7 @@ use super::{
     TextOp,
     folding::Folds,
     recursion::{Callee, Function},
-    runtime::{Binary, Brand, BrandRole, Nominal, NominalInfo, Unary},
+    runtime::{Binary, Nominal, NominalInfo, Unary},
     symbolic,
 };
 use crate::{
@@ -309,8 +309,6 @@ stored! {
         Channel(op), Process(op), Network(op),
     } refused {
         Crypto: "std.crypto",
-        // A step for these is a `ScalarOp::Origin`.
-        Origin: "a scope that is not lowered",
     }
 }
 stored! {
@@ -320,7 +318,7 @@ stored! {
         RecordUpdate(fields), MatchProject(projection), Match(branch), Unary(op),
         Binary(op, right), Elementwise(op, right), Text(op, args), Interpolate(parts),
         Host(op, args), Task(op, body), TaskGroup(group), TaskPair(pair), PairInput(op),
-        Channel(op, item), Origin(op), WithFile { scope, body }, ReadUpTo { scope }, Recurse(callee, args),
+        Channel(op, item), WithFile { scope, body }, ReadUpTo { scope }, Recurse(callee, args),
         Sum(op), Stream(op), Boundary(body), Contract { predicate, result }, MapErrInput,
         MapErr { input, mapper }, Map { item, body, parallel }, ParSum, MapItem, FoldItem,
         FoldState, TryFold { seed, arguments, body }, Select { arms }, Logical { rhs, and },
@@ -330,30 +328,6 @@ stored! {
         ArrayStep: "an ArrayCall after type inference",
         Near: "assertNear of a test",
         ExpectFailure: "expectFailure of a test",
-    }
-}
-stored! {
-    enum BrandRole { Rows, Mask, Tenant } refused {
-        Parameters: "parameters of std.origin",
-        State: "parameters of std.origin",
-    }
-}
-
-/// Its numbers tell scopes apart. They are places in the source, not in the plan.
-impl Stored for Brand {
-    fn write(&self, to: &mut Writer<'_>) {
-        let Self { scope, file, line } = self;
-        to.number(*scope);
-        file.write(to);
-        to.number(*line);
-    }
-
-    fn read(from: &mut Reader<'_>) -> Read<Self> {
-        Ok(Self {
-            scope: from.number()?,
-            file: Stored::read(from)?,
-            line: from.number()?,
-        })
     }
 }
 stored! { struct Block { steps, result } }
@@ -748,7 +722,7 @@ macro_rules! kinds {
     ) => {
         impl Stored for Kind {
             fn write(&self, to: &mut Writer<'_>) {
-                enum Tag { Int, Dense, Tuple, Record, ErrorSet, Nominal, Applied, Branded, $($plain,)+ $($of,)+ }
+                enum Tag { Int, Dense, Tuple, Record, ErrorSet, Nominal, Applied, $($plain,)+ $($of,)+ }
                 let entry = to.apart(|to| match self {
                     Self::Int(range) => {
                         to.tag(Tag::Int as u8);
@@ -784,12 +758,6 @@ macro_rules! kinds {
                         name.write(to);
                         to.all(items);
                     }
-                    Self::Branded(role, brand, item) => {
-                        to.tag(Tag::Branded as u8);
-                        role.write(to);
-                        brand.write(to);
-                        item.as_ref().write(to);
-                    }
                     $(Self::$plain => to.tag(Tag::$plain as u8),)+
                     $(Self::$of($($item),+) => {
                         to.tag(Tag::$of as u8);
@@ -807,7 +775,7 @@ macro_rules! kinds {
         }
 
         fn kind(from: &mut Reader<'_>) -> Read<Kind> {
-            enum Tag { Int, Dense, Tuple, Record, ErrorSet, Nominal, Applied, Branded, $($plain,)+ $($of,)+ }
+            enum Tag { Int, Dense, Tuple, Record, ErrorSet, Nominal, Applied, $($plain,)+ $($of,)+ }
             let tag = from.tag()?;
             Ok(match tag {
                 tag if tag == Tag::Int as u8 => Kind::Int(Stored::read(from)?),
@@ -822,10 +790,6 @@ macro_rules! kinds {
                 tag if tag == Tag::Nominal as u8 => Kind::Nominal(Stored::read(from)?),
                 tag if tag == Tag::Applied as u8 => {
                     Kind::Applied(Stored::read(from)?, from.all()?.into())
-                }
-                tag if tag == Tag::Branded as u8 => {
-                    let (role, brand) = Stored::read(from)?;
-                    Kind::Branded(role, brand, Kind::read(from)?.into())
                 }
                 $(tag if tag == Tag::$plain as u8 => Kind::$plain,)+
                 $(tag if tag == Tag::$of as u8 => {

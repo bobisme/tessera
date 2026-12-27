@@ -393,7 +393,7 @@ impl Check<'_> {
         let last = args.last().cloned().unwrap_or(V::Unknown);
         Ok(match (name.as_str(), args.as_slice()) {
             ("map" | "parMap", [f, xs]) => V::Seq(self.apply(f.clone(), vec![inside(xs)])?.into()),
-            ("filter", [f, xs]) => {
+            ("filter" | "sortBy", [f, xs]) => {
                 if !matches!(f, V::Unknown | V::Seq(_) | V::Part(_)) {
                     self.apply(f.clone(), vec![inside(xs)])?;
                 }
@@ -416,7 +416,7 @@ impl Check<'_> {
             // These keep or drop items, so the result is no larger.
             (
                 "reverse" | "sort" | "distinct" | "mapEntries" | "mapFromEntries" | "setItems"
-                | "setFromItems" | "slice" | "sortBy" | "mapRemove",
+                | "setFromItems" | "slice" | "mapRemove",
                 _,
             ) => last,
             // Joining the parts of a value drops only the inner boundaries.

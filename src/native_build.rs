@@ -77,7 +77,6 @@ pub const RANDOM_OPERATIONS_FEATURE: &str =
     crate::native_ssa::launcher::flat::RANDOM_OPERATIONS_FEATURE;
 pub const SHOW_FEATURE: &str = crate::native_ssa::launcher::flat::SHOW_FEATURE;
 pub const SORTED_FEATURE: &str = crate::native_ssa::launcher::flat::SORTED_FEATURE;
-pub const MATCH_FEATURE: &str = crate::native_ssa::launcher::flat::MATCH_FEATURE;
 pub const BOXED_FEATURE: &str = crate::native_ssa::launcher::flat::BOXED_FEATURE;
 pub const MEMBER_FEATURE: &str = crate::native_ssa::launcher::flat::MEMBER_FEATURE;
 pub const DEEP_FEATURE: &str = crate::native_ssa::launcher::flat::DEEP_FEATURE;
@@ -174,7 +173,6 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     RANDOM_OPERATIONS_FEATURE,
     SHOW_FEATURE,
     SORTED_FEATURE,
-    MATCH_FEATURE,
     SCHEMA_FEATURE,
     TEXT_EXTEND_FEATURE,
     ROWS_GROW_FEATURE,
@@ -554,11 +552,6 @@ fn build_entry(
                 "serializeSorted of composite keys and nested values",
             ),
             (
-                crate::native_ssa::rows::uses_match(module),
-                MATCH_FEATURE,
-                "joins of rows by key",
-            ),
-            (
                 launcher.uses_boxes() || module.shared_rows,
                 BOXED_FEATURE,
                 "recursive types",
@@ -881,14 +874,13 @@ fn build_entry(
             linked.with_snapshot_launcher(|module, launcher| emit(module, launcher, &[]))?
         }
         Mode::Provider => {
-            let mut ordered = linked.ordered_plan()?.ok_or_else(|| {
+            let ordered = linked.ordered_plan()?.ok_or_else(|| {
                 ExecutionFailure::unsupported_target(
                     "entry",
                     "native-ssa",
                     "--native-effects requires an ordered host entry",
                 )
             })?;
-            ordered.erase_origins();
             ordered.with_standalone_provider(|module, launcher| emit(module, launcher, &[]))?
         }
         Mode::Bench(bench) => {

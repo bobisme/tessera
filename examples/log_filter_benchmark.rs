@@ -11,7 +11,7 @@ fn main() {
     let grants = EffectGrants::default();
     let finders = ["ERROR", "WARN", "FATAL"].map(memchr::memmem::Finder::new);
     println!("entry\tcase\tpath\tcalls\tbytes\tmedian_ns");
-    for entry in ["main", "count", "scoped"] {
+    for entry in ["main", "count"] {
         let linked = project.link_entry(Some(entry), false).unwrap();
         let plan = linked.scalar_plan().unwrap();
         let mut plain = linked.scalar_plan().unwrap();

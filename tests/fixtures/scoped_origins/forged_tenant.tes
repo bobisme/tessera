@@ -1,4 +1,0 @@
-use std.origin as origin
-
-main(stored) : String → String ←
-  origin.tenantId(stored)

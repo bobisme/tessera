@@ -319,8 +319,7 @@ impl Server {
                             continue;
                         }
                         if !selected.is_some_and(|entry| entry.name == def.name)
-                            && (project.is_row_template(&entry, def)
-                                || project.uses_contextual_origins(&entry, def))
+                            && project.is_row_template(&entry, def)
                         {
                             continue;
                         }

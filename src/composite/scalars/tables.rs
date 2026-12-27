@@ -241,7 +241,6 @@ pub(super) fn sorted_json(value: &Scalar) -> Value {
         Variant(..) | Fragments(_) => {
             unreachable!("nominal values have no sorted JSON representation")
         }
-        Branded(..) => unreachable!("scoped origins have no JSON representation"),
         RandomKey(key) => json!(key.0.as_ref()),
         RandomSeedError(error) => json!(error),
         EntropyError(error) => json!(error),

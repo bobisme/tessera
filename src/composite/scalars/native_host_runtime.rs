@@ -69,7 +69,6 @@ impl Capability {
                 | "env.get"
                 | "random.system"
                 | "crypto.entropy"
-                | "tenant.restore"
         )
     }
 

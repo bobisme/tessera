@@ -1957,10 +1957,8 @@ fn recursive_values_below_others_are_keys() {
             "joined",
             "use std.seq as seq
 use std.math (remainder)
-use std.table as table
+use std.table (innerJoin as inner, leftJoin as outer)
 pub type J ← Null | Num(Int) | Arr(Seq J)
-inner(a, b) ← table.withRows(a, l ↦ table.withRows(b, r ↦ table.innerJoin(l, r, m ↦ table.values(m))))
-outer(a, b) ← table.withRows(a, l ↦ table.withRows(b, r ↦ table.leftJoin(l, r, m ↦ table.values(m))))
 j(i) : Int → J ← if remainder(i, 3) = 0 then Null() else Arr([Num(i), Arr([Num(i)])])
 main(n) : Int → (Seq (Int, J, J), Seq (Int, J, Option J), Seq (J, String, Seq J), Seq (J, String, Option (Seq J))) ←
   left ← map(i ↦ (remainder(i, 4), j(i)), seq.range(0, n))

@@ -28,9 +28,6 @@ pub(crate) fn lower(
     mut measured: Plan,
 ) -> Result<Lowered, ExecutionFailure> {
     let function = |plan: &mut Plan, part| {
-        if linked.only_row_origins() {
-            plan.erase_origins();
-        }
         plan.keep(part);
         plan.lower_native_values(linked)
     };
@@ -149,7 +146,7 @@ main(xs: Seq String, n: Int) → String ← f\"{name(xs, half(n))}{name(xs, n)}{
             let path = dir.path().join("x.tes");
             std::fs::write(&path, source).unwrap();
             let linked = Project::load(&path).unwrap().link().unwrap();
-            let program = linked.program_with_origins().unwrap();
+            let program = linked.program_with_hosts().unwrap();
             let plan = program.scalar_plan().unwrap();
             plan.lower_native_values(&linked).unwrap()
         });

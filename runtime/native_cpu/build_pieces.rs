@@ -158,15 +158,6 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "joins",
-        &[
-            "nc_rows_match_v1",
-            "nc_rows_match_left_i64_v1",
-            "nc_rows_match_right_i64_v1",
-            "nc_rows_match_i64_v1",
-        ],
-    ),
-    (
         "composite keys",
         &[
             "nc_rows_find_key_v1",

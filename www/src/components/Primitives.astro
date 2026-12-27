@@ -50,13 +50,13 @@ const SECTIONS = [
   { id: "concurrency", title: "Concurrency & time", collapsed: false },
   { id: "io", title: "I/O, files & networking", collapsed: false },
   { id: "text-intrinsics", title: "Stdlib intrinsics: text, bytes, JSON & crypto", collapsed: true },
-  { id: "origin-intrinsics", title: "Stdlib intrinsics: origin & randomness", collapsed: true },
+  { id: "random-intrinsics", title: "Stdlib intrinsics: randomness", collapsed: true },
   { id: "other", title: "Other intrinsics", collapsed: true },
 ] as const;
 
 const classify = (name: string) => {
   if (name.startsWith("std.net.") || name.startsWith("std.http.") || IO.has(name)) return "io";
-  if (name.startsWith("origin.") || name.startsWith("random")) return "origin-intrinsics";
+  if (name.startsWith("random")) return "random-intrinsics";
   if (name.startsWith("json") || name.startsWith("unicode") || name.startsWith("byte") || name.startsWith("utf8") || TEXT_INTRINSICS.has(name)) return "text-intrinsics";
   if (CORE.has(name)) return "core";
   if (MATH.has(name)) return "math";

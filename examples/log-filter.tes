@@ -1,4 +1,3 @@
-use std.table as table
 use std.text as text
 
 main(lines) : Seq String → Seq String ←
@@ -8,6 +7,3 @@ main(lines) : Seq String → Seq String ←
 count(lines) : Seq String → Int ←
   keep ← map(line ↦ text.find(line, "ERROR") ≠ None() ∨ text.find(line, "WARN") ≠ None() ∨ text.find(line, "FATAL") ≠ None(), lines)
   length(filter(keep, lines))
-
-scoped(lines) : Seq String → Seq String ←
-  table.withRows(lines, rows ↦ table.filterRows(line ↦ text.find(line, "ERROR") ≠ None() ∨ text.find(line, "WARN") ≠ None() ∨ text.find(line, "FATAL") ≠ None(), rows, table.values))

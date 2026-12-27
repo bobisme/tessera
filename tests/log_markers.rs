@@ -832,7 +832,6 @@ fn marker_selection_preserves_order_sharing_and_errors() {
     for (src, entry, filter, count, search) in [
         (example, "main", true, false, true),
         (example, "count", true, true, true),
-        (example, "scoped", true, false, true),
         (&shared_mask, "main", false, false, true),
         (&shared_rows, "main", true, false, true),
         (&foreign, "main", false, false, true),

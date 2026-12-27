@@ -276,8 +276,7 @@ folds. Rerun with:
 ```sh
 python3 tests/capability_matrix.py --fixture ingest_events --fixture relational_table \
   --fixture table_optimization_guards \
-  --fixture table_key_mismatch --fixture table_null_key \
-  --fixture table_stale_mask --fixture table_stale_join_mask
+  --fixture table_key_mismatch --fixture table_null_key
 ```
 
 | Fixture | Type | Run | Plan | Check | CPU build | Editor |
@@ -287,21 +286,12 @@ python3 tests/capability_matrix.py --fixture ingest_events --fixture relational_
 | `table_optimization_guards` | A | A | A | A | A | A |
 | `table_key_mismatch` | R | R | R | R | R | R |
 | `table_null_key` | R | R | R | R | R | R |
-| `table_stale_mask` | R | R | R | R | R | R |
-| `table_stale_join_mask` | R | R | R | R | R | R |
 
 `cargo test --test relational_tables`
-compares projection, filtering, both joins and aggregation against a nested-loop
-Rust reference, including empty inputs, duplicate matches, optional payloads and
-noncommutative folds. The negative probes reject incompatible or nullable keys and
-reject applying an input mask to regrouped or joined rows, even at equal lengths.
-Interpreter plans report single-use predicate pushdown, cardinality bounds and
-the bounded dense right index with hash fallback. The suite also compares
-against data rewrites disabled and checks that separate aligned projections
-and shared masks retain their original order. Native CPU builds share the
-stable join implementation and its index choices, and retain runtime
-witness and length checks for aligned rows. In native builds predicate
-masks are materialized. `cargo test --test native_deployment`
+compares both joins and aggregation against a nested-loop Rust reference,
+including empty inputs, duplicate matches, optional payloads and noncommutative
+folds. The negative probes reject incompatible or nullable keys. The suite also
+compares against data rewrites disabled. `cargo test --test native_deployment`
 compares the binaries with interpreted runs, including the combined
 [ingestion example](../../examples/ingest-events.tes), duplicate matches,
 missing rows, typed offset errors and the first checked failure with
@@ -780,37 +770,6 @@ python3 tests/capability_matrix.py \
   --fixture kind_protocol_value --fixture kind_protocol_typed \
   --fixture kind_protocol_state_mismatch --fixture kind_protocol_reuse
 ```
-
-## Scoped origins
-
-The [scoped origin fixtures](../../tests/fixtures/scoped_origins) exercise
-same-origin projection, selection, keyed joins, parameter/state pairing,
-nested escape rejection and grant-checked revalidation. Rerun the CLI and
-editor probes with:
-
-```sh
-python3 tests/capability_matrix.py --fixture scoped_origins --fixture scoped_tenant_restore \
-  --fixture scoped_foreign_mask --fixture scoped_foreign_state \
-  --fixture scoped_origin_escape --fixture scoped_forged_tenant
-cargo test --locked --offline --test scoped_origins
-```
-
-| Fixture | Type | Run | Plan | Check | CPU build | Editor |
-|---|---|---|---|---|---|---|
-| `scoped_origins` | A | A | A | A | U | A |
-| `scoped_tenant_restore` | A | R (no CLI provider) | A | A | U | A |
-| `scoped_foreign_mask` | R | R | R | R | R | R |
-| `scoped_foreign_state` | R | R | R | R | R | R |
-| `scoped_origin_escape` | R | R | R | R | R | R |
-| `scoped_forged_tenant` | R | R | R | R | R | R |
-
-The `scoped_origins` fixture includes parameter/state pairing, which
-remains interpreter-only; the native row-only case is covered under
-[typed tables](#typed-tables). `check` type-checks the reachable specialized callbacks. It does not generate
-a proof. The Rust test embeds a registry and checks successful rebind,
-revocation, unknown IDs and each denied grant layer. The default CLI,
-simulation and replay do not provide a tenant registry. Neither scoped
-values nor fresh runtime identity witnesses have a wire representation.
 
 ## Seeded execution comparisons
 

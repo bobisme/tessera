@@ -180,15 +180,11 @@ fn a_countdown_proof_requires_initial_nonnegativity() {
 }
 
 #[test]
-fn nested_fuel_keeps_segment_boundaries_and_scoped_origin_checks() {
+fn nested_fuel_keeps_segment_boundaries() {
     assert_eq!(
         success(cli(&["run", SEGMENTED], "[[[0,2],[],[1,20]]]")).trim(),
         "⟨result: ([0, 2, 2, 4], [10, 10, 11, -7], [10, 10])⟩"
     );
-    let rejected = cli(&["type", SEGMENTED, "--only", "foreignMask"], "");
-    assert!(!rejected.status.success());
-    let error = String::from_utf8(rejected.stderr).unwrap();
-    assert!(error.contains("origin mismatch"), "{error}");
 }
 
 #[test]

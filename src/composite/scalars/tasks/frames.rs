@@ -4,7 +4,7 @@
 use super::super::{
     Block, Evaluation, Exit, Plan, Scalar, ScalarOp, Step, check_from,
     native_ssa::readers::Readers,
-    origins, ranges,
+    ranges,
     repetition::{Advance, Cursor, seed},
     resources,
     value_ops::{linear_item, linear_len},
@@ -58,7 +58,6 @@ impl Lowering {
                     parallel: false, ..
                 }
                 | ScalarOp::TryFold { .. }
-                | ScalarOp::Origin(origins::Op::Scope { .. })
                 | ScalarOp::TaskPair(_)
                 | ScalarOp::Repeat(_) => step.op.nested().iter().any(|block| {
                     lowering
@@ -197,7 +196,6 @@ enum Phase {
     Value,
     Boundary,
     MapErr,
-    RestoredOrigin,
     Chain(usize),
     Guard(usize),
     Loop {
@@ -444,16 +442,6 @@ impl Plan {
         } else {
             let (body, phase) = match &step.op {
                 ScalarOp::Boundary(body) => (body, Phase::Boundary),
-                ScalarOp::Origin(op @ origins::Op::Scope { body, .. }) => {
-                    if op.capability().is_some() {
-                        if let Err(error) = Self::validate_origin(step, run) {
-                            return resources::provider_error(step, op.name(), error);
-                        }
-                        (body, Phase::RestoredOrigin)
-                    } else {
-                        (body, Phase::Value)
-                    }
-                }
                 ScalarOp::Select { arms, .. } => {
                     let selected = usize::from(!run.values[step.src].boolean());
                     branch::<RECORD>(record, i, 0, selected);
@@ -603,7 +591,6 @@ impl Plan {
                 }
                 Phase::Boundary => break abrupt_value(result),
                 Phase::MapErr => break Ok(Scalar::Result(Err(abrupt_value(result)?.into()))),
-                Phase::RestoredOrigin => break result.map(Scalar::ok),
                 Phase::Chain(index) => {
                     let value = result?.boolean();
                     let ScalarOp::Chain(links) = &step.op else {
@@ -865,8 +852,7 @@ pub(in crate::composite::scalars) fn step_reads(step: &Step) -> impl Iterator<It
             | ScalarOp::FoldState
             | ScalarOp::Stream(super::super::StreamOp::Item | super::super::StreamOp::State)
     ) && !matches!(&step.op, ScalarOp::Host(host, _) if host.arity() == 0)
-        && !matches!(&step.op, ScalarOp::TaskGroup(group) if !group.op.maps())
-        && !matches!(&step.op, ScalarOp::Origin(op @ origins::Op::Scope { .. }) if op.capability().is_none());
+        && !matches!(&step.op, ScalarOp::TaskGroup(group) if !group.op.maps());
     reads_source
         .then_some(step.src)
         .into_iter()

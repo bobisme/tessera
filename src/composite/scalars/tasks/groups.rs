@@ -58,9 +58,7 @@ impl TaskGroup {
     ) -> Result<(), String> {
         let restricted = |kind: &Kind| kind.owns_beyond_memory(linked);
         if self.op.maps() && restricted(&slots[input]) {
-            return Err(
-                "a task group cannot receive task resources, streams or scoped origins".into(),
-            );
+            return Err("a task group cannot receive task resources or streams".into());
         }
         for body in &self.bodies {
             if previous[body.steps.clone()]
@@ -70,15 +68,10 @@ impl TaskGroup {
                 .filter(|id| *id <= body.steps.start)
                 .any(|id| restricted(&slots[id]))
             {
-                return Err(
-                    "a task group cannot capture task resources, streams or scoped origins".into(),
-                );
+                return Err("a task group cannot capture task resources or streams".into());
             }
             if restricted(&slots[body.result]) {
-                return Err(
-                    "a task group result cannot contain task resources, streams or scoped origins"
-                        .into(),
-                );
+                return Err("a task group result cannot contain task resources or streams".into());
             }
         }
         Ok(())

@@ -256,14 +256,14 @@ fn each_segment_starts_from_the_seed_and_ends_with_its_owners() {
 /// every refused allocation.
 #[test]
 fn joined_rows_are_released_after_every_refusal() {
-    let program = "use std.table as table
+    let program = "use std.table (innerJoin, leftJoin)
 labels(n) : Int → Seq String ← [f\"label {n} on the heap\", \"\"]
 main(names, ids, n) : Seq (String, Int) × Seq (String, Int) × Int → ⟨a: Seq String ∥ b: Seq Int ∥ c: Seq Int ∥ d: Seq String ∥ e: Int⟩ ←
   tagged ← map(p ↦ (p.0, labels(p.1)), ids)
-  last ← table.withRows(names, l ↦ table.withRows(tagged, r ↦ table.innerJoin(l, r, m ↦ map(row ↦ row.2[0], table.values(m)))))
-  kept ← table.withRows(names, l ↦ table.withRows(ids, r ↦ table.leftJoin(l, r, m ↦ table.values(m))))
+  last ← map(row ↦ row.2[0], innerJoin(names, tagged))
+  kept ← leftJoin(names, ids)
   numbers ← map(p ↦ (p.1, length(p.0)), ids)
-  both ← table.withRows(numbers, l ↦ table.innerJoin(l, l, m ↦ map(row ↦ row.1 + row.2, table.values(m))))
+  both ← map(row ↦ row.1 + row.2, innerJoin(numbers, numbers))
   ⟨a: map(row ↦ row.0, kept) ∥ b: map(row ↦ getOr(row.2, -1), kept) ∥ c: both ∥ d: last ∥ e: quotient(6, n)⟩
 ";
     compare_in(
@@ -298,7 +298,7 @@ main(names, ids, n) : Seq (String, Int) × Seq (String, Int) × Int → ⟨a: Se
 fn recursive_keys_are_released_after_every_refusal() {
     let program = "use std.collections as c
 use std.seq as seq
-use std.table as table
+use std.table (innerJoin, leftJoin)
 type T ← Leaf(String) | Node(T, Seq T, Int)
 make(s, n) : String × Int → T ← fold((t, i) ↦ Node(t, [Leaf(s)], i), Leaf(s), seq.range(0, n))
 main(names, n) : Seq String × Int → ⟨a: Int ∥ b: Seq Int ∥ c: Seq Int ∥ d: Bool ∥ e: Int⟩ ←
@@ -309,7 +309,7 @@ main(names, n) : Seq String × Int → ⟨a: Int ∥ b: Seq Int ∥ c: Seq Int �
   s ← c.setInsert([make(\"\", 1)], c.setFromItems(map(k ↦ [k], keys)))
   g ← c.multimapFromEntries(map(k ↦ (k, n), keys))
   counts ← c.frequencies(keys)
-  joined ← table.withRows(entries, l ↦ table.innerJoin(l, l, m ↦ map(row ↦ row.2[0], table.values(m))))
+  joined ← map(row ↦ row.2[0], innerJoin(entries, entries))
   first ← distinct(keys)
   nested ← c.mapFromEntries([(1, t), (2, u)])
   ⟨a: length(c.mapGet(make(\"new\", n), t)) + length(s) ∥ b: map(e ↦ e.1 + length(c.mapGet(e.0, g)), c.mapEntries(counts)) ∥ c: joined ∥ d: map(s ↦ make(s, n), names) = keys and make(\"a\", n) ≠ make(\"b\", n) or nested = c.mapInsert(2, t, nested) ∥ e: length(u) + length(first)⟩
@@ -362,7 +362,7 @@ fn deeply_nested_types_report_a_refused_comparison() {
 #[test]
 fn composite_keys_are_released_after_every_refusal() {
     let program = "use std.collections as c
-use std.table as table
+use std.table (innerJoin, leftJoin)
 type Key ← ⟨name: String ∥ parts: Seq String ∥ id: Int⟩
 key(s, n) : String × Int → Key ← ⟨name: s ∥ parts: [s, \"on the heap\"] ∥ id: n⟩
 labels(s) : String → Seq String ← [s, \"\"]
@@ -374,7 +374,7 @@ main(names, n) : Seq String × Int → ⟨a: Seq String ∥ b: Seq Int ∥ c: Se
   s ← c.setInsert(key(\"\", 1), c.setFromItems(keys))
   g ← c.multimapFromEntries(map(k ↦ (k, k.id), keys))
   counts ← c.frequencies(keys)
-  joined ← table.withRows(entries, l ↦ table.innerJoin(l, l, m ↦ map(row ↦ row.2[0], table.values(m))))
+  joined ← map(row ↦ row.2[0], innerJoin(entries, entries))
   first ← distinct(keys)
   ⟨a: c.mapGet(key(\"new\", n), t) ∥ b: map(e ↦ e.1 + length(c.mapGet(e.0, g)), c.mapEntries(counts)) ∥ c: joined ∥ d: map(k ↦ k.parts[0], c.setItems(s)) ∥ e: quotient(100 × length(u) + length(first), n)⟩
 ";

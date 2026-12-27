@@ -1,8 +1,8 @@
 # Which groups of build_pieces.rs the programs of this repository use together, and
-# how many programs do. Made by typical.py, which counted 1013 programs.
+# how many programs do. Made by typical.py, which counted 996 programs.
 # For a new group, add a line `1 GROUP, GROUP, ...` with those of a program that
 # uses it, or count again. A line with 0 programs does not decide the order.
-135 array form
+120 array form
 103 flat form, sequences and tables, copies of rows, rows in rows, texts
 85 flat form, sequences and tables, rows in rows, texts
 34 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, texts
@@ -42,6 +42,7 @@
 4 flat form, sequences and tables, rows in rows, texts, regular expressions
 3 flat form, sequences and tables, copies of rows, rows in rows, changing entries, texts
 3 flat form, sequences and tables, copies of rows, rows in rows, finding entries, changing entries, texts
+3 flat form, sequences and tables, copies of rows, rows in rows, flattening, finding entries, grouping, texts
 3 flat form, sequences and tables, copies of rows, rows in rows, growing and slicing sequences, texts, lengths and slices of texts, regular expressions
 3 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, characters of texts, texts, bytes
 3 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, characters of texts, texts, lengths and slices of texts, comparing and extending texts, splitting texts, joining and trimming texts, bytes
@@ -58,18 +59,16 @@
 3 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, texts, lengths and slices of texts, comparing and extending texts, numbers and texts, bytes
 3 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, texts, lengths and slices of texts, comparing and extending texts, splitting texts, replacing in texts, bytes
 3 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, texts, numbers and texts, bytes, searching and joining bytes
-3 flat form, sequences and tables, copies of rows, rows in rows, joins, texts
 3 flat form, sequences and tables, copies of rows, rows in rows, texts, bytes, effects, plain file writes
 3 flat form, sequences and tables, copies of rows, rows in rows, texts, lengths and slices of texts, comparing and extending texts, bytes, regular expressions
 3 flat form, sequences and tables, finding entries, texts
 3 flat form, sequences and tables, rows in rows, texts, lengths and slices of texts, comparing and extending texts
 2 flat form, sequences and tables, copies of rows, rows in rows, changing entries, composite keys, texts
 2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, characters of texts, texts, lengths and slices of texts, comparing and extending texts, splitting texts, replacing in texts, numbers and texts, bytes
-2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, filtering, texts
 2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, filtering, texts, comparing and extending texts, splitting texts, joining and trimming texts
 2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, changing entries, texts, comparing and extending texts
 2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, texts, lengths and slices of texts, joining and trimming texts, bytes, regular expressions
-2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, flattening, filtering, grouping, joins, texts
+2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, flattening, finding entries, filtering, grouping, texts
 2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, flattening, texts, lengths and slices of texts
 2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, growing and slicing sequences, arrays of floats, matrix products, texts, lengths and slices of texts, comparing and extending texts, joining and trimming texts, numbers and texts, bytes, searching and joining bytes
 2 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, growing and slicing sequences, characters of texts, texts, numbers and texts, recursion
@@ -123,6 +122,7 @@
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, characters of texts, texts, upper case, letters, upper case letters, lower case letters, white space, normalization, graphemes
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, composite keys, texts, recursion
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, filtering, characters of texts, texts, lengths and slices of texts, comparing and extending texts, numbers and texts, bytes
+1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, filtering, texts
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, filtering, texts, bytes, effects
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, filtering, texts, bytes, searching and joining bytes
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, filtering, texts, comparing and extending texts, bytes, searching and joining bytes
@@ -136,7 +136,6 @@
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, characters of texts, texts, lengths and slices of texts, comparing and extending texts, splitting texts, numbers and texts, bytes
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, filtering, characters of texts, texts, lengths and slices of texts, bytes, regular expressions
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, filtering, composite keys, texts, comparing and extending texts, recursion
-1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, filtering, grouping, joins, texts, comparing and extending texts
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, sorting, characters of texts, texts, lengths and slices of texts, bytes
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, sorting, characters of texts, texts, lengths and slices of texts, comparing and extending texts, joining and trimming texts, bytes, sha256, random keys, random numbers, effects
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, texts, comparing and extending texts, bytes, searching and joining bytes
@@ -144,6 +143,7 @@
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, texts, lengths and slices of texts, comparing and extending texts, numbers and texts, values as text, bytes, effects, tasks, sockets, HTTP serving
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, finding entries, texts, numbers and texts, bytes, effects, tasks
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, flattening, characters of texts, texts, splitting texts, joining and trimming texts, bytes, bytes and sequences, searching and joining bytes
+1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, flattening, finding entries, filtering, grouping, texts, comparing and extending texts
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, flattening, finding entries, sorting, characters of texts, texts, lengths and slices of texts, comparing and extending texts, joining and trimming texts, bytes, bytes and sequences, searching and joining bytes
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, flattening, texts, comparing and extending texts, numbers and texts, bytes, searching and joining bytes
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, flattening, texts, recursion
@@ -211,7 +211,6 @@
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, growing and slicing sequences, texts, comparing and extending texts, splitting texts
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, growing and slicing sequences, texts, lengths and slices of texts, comparing and extending texts
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, growing and slicing sequences, texts, lengths and slices of texts, comparing and extending texts, bytes, regular expressions
-1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, joins, texts
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, sorting pairs of numbers, sorting, texts
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, texts, bytes
 1 flat form, sequences and tables, copies of rows, rows in rows, joining sequences, texts, bytes, random keys, random numbers, effects, tasks
@@ -269,7 +268,7 @@
 1 flat form, sequences and tables, rows in rows, texts, recursion
 1 scalar form, texts, lower case
 1 scalar form, texts, upper case
-1 schema codecs, flat form, sequences and tables, copies of rows, rows in rows, joining sequences, growing and slicing sequences, flattening, finding entries, changing entries, filtering, grouping, joins, texts, lengths and slices of texts, comparing and extending texts, splitting texts, numbers and texts, values as text, bytes, effects
+1 schema codecs, flat form, sequences and tables, copies of rows, rows in rows, joining sequences, growing and slicing sequences, flattening, finding entries, changing entries, filtering, grouping, texts, lengths and slices of texts, comparing and extending texts, splitting texts, numbers and texts, values as text, bytes, effects
 1 schema codecs, flat form, sequences and tables, copies of rows, rows in rows, texts, comparing and extending texts
 1 sequences and tables, copies of rows, rows in rows, joining sequences, texts, bytes, effects, tasks, signals, outcomes of tasks, serve loops
 1 sequences and tables, copies of rows, rows in rows, joining sequences, texts, comparing and extending texts, bytes, effects, tasks, HTTP requests, signals, outcomes of tasks

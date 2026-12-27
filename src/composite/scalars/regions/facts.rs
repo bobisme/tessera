@@ -2,7 +2,7 @@
 //! fields, so a new field or operation does not compile until it is listed.
 use super::super::{
     Block, Interpolation, Kind, Repeat, Scalar, ScalarOp, Step, StreamOp, StreamRegion, Sum,
-    TaskGroup, TaskPair, origins, patterns, runtime::Brand,
+    TaskGroup, TaskPair, patterns,
 };
 use crate::{SourceSpan, products::Layout};
 use std::{any::Any, ops::Range};
@@ -269,10 +269,6 @@ impl<'a> List<'a> {
                 self.fact("channel operation", op);
                 self.optional_slot("argument slot", *arg);
             }
-            ScalarOp::Origin(op) => {
-                self.name(operation, "Origin");
-                self.origin(op);
-            }
             ScalarOp::WithFile { scope, body } => {
                 self.name(operation, "WithFile");
                 self.push("file scope", Part::Number(Space::Scope, *scope));
@@ -445,60 +441,6 @@ impl<'a> List<'a> {
                 self.push("generated", Part::Steps(steps));
             }
         }
-    }
-
-    fn origin(&mut self, op: &'a origins::Op) {
-        let operation = "origin operation";
-        match op {
-            origins::Op::Scope {
-                intrinsic,
-                brand,
-                body,
-            } => {
-                self.name(operation, "Scope");
-                self.fact("intrinsic", intrinsic);
-                self.brand(brand);
-                self.block("body", body);
-            }
-            origins::Op::Mint(role, brand) => {
-                self.name(operation, "Mint");
-                self.fact("role", role);
-                self.brand(brand);
-            }
-            origins::Op::Payload(role) => {
-                self.name(operation, "Payload");
-                self.fact("role", role);
-            }
-            origins::Op::Derive(role, slot) => {
-                self.name(operation, "Derive");
-                self.fact("role", role);
-                self.slot("argument slot", *slot);
-            }
-            origins::Op::Select(slot) => {
-                self.name(operation, "Select");
-                self.slot("argument slot", *slot);
-            }
-            origins::Op::Join(kind, slot) => {
-                self.name(operation, "Join");
-                self.fact("join", kind);
-                self.slot("argument slot", *slot);
-            }
-            origins::Op::ZipAligned(slot) => {
-                self.name(operation, "ZipAligned");
-                self.slot("argument slot", *slot);
-            }
-            origins::Op::Pair(slot) => {
-                self.name(operation, "Pair");
-                self.slot("argument slot", *slot);
-            }
-        }
-    }
-
-    fn brand(&mut self, brand: &'a Brand) {
-        let Brand { scope, file, line } = brand;
-        self.push("brand scope", Part::Number(Space::Scope, *scope));
-        self.fact("brand", file);
-        self.fact("brand", line);
     }
 
     fn stream(&mut self, op: &'a StreamOp) {

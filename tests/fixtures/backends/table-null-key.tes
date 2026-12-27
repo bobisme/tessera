@@ -1,4 +1,4 @@
-use std.table as table
+use std.table (leftJoin)
 
 main(left, right) : Seq (Option Int, String) × Seq (Option Int, Bool) → Int ←
-  table.withRows(left, a ↦ table.withRows(right, b ↦ table.leftJoin(a, b, joined ↦ length(table.values(joined)))))
+  length(leftJoin(left, right))

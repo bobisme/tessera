@@ -281,22 +281,6 @@ main(s) : String → Result Bytes bytes.Error ←
     let programs = [("sorted", sorted, "", missing), ("small", unused, "", "")];
     bytes::older_package(root, backend, tools, "sorted-values", &programs);
 
-    let uses = "use std.table as table\nmain(a) : Seq (Int, Int) → ";
-    let joined = format!(
-        "{uses}Int ← table.withRows(a, l ↦ table.innerJoin(l, l, m ↦ length(table.values(m))))\n"
-    );
-    let unused = format!("{uses}Int ← table.withRows(a, l ↦ length(table.values(l)))\n");
-    let programs = [
-        (
-            "joined",
-            joined.as_str(),
-            "",
-            "does not advertise joins of rows by key",
-        ),
-        ("scoped", unused.as_str(), "", ""),
-    ];
-    bytes::older_package(root, backend, tools, "rows-match", &programs);
-
     // Boxes at the entry, and only inside the program.
     let list = "pub type L ← End | Cons(Int, L)\n";
     let result = format!("{list}main(n) : Int → L ← Cons(n, End())\n");
@@ -374,8 +358,7 @@ main(s) : String → Result Bytes bytes.Error ←
     bytes::older_package(root, backend, tools, "schema-codecs", &programs);
 
     let missing = "does not advertise tables with other keys than Int, Rune or String";
-    let joined = "use std.table as table\nmain(a) : Seq ((Bool, Int), Int) → Int ← \
-                  table.withRows(a, l ↦ table.innerJoin(l, l, m ↦ length(table.values(m))))\n";
+    let joined = "use std.table (innerJoin)\nmain(a) : Seq ((Bool, Int), Int) → Int ← length(innerJoin(a, a))\n";
     let programs = [
         (
             "found",

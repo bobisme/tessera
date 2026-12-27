@@ -1,7 +1,7 @@
 //! Emit lexical Rust blocks for ordered callbacks and Result propagation.
 use super::{
     Block, FailureClass, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, ScalarRust, Sum,
-    native_effects, origins, streams,
+    native_effects, streams,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -109,30 +109,6 @@ impl Plan {
                 }}").unwrap();
             }
             ScalarOp::Repeat(repeat) => self.rust_repeat(i, repeat, code, functions, sites, boundary),
-            ScalarOp::Origin(op) => match op {
-                origins::Op::Scope { body, .. } => {
-                    code.push_str("{\n");
-                    self.rust_steps(body.steps.clone(), code, functions, sites, boundary);
-                    write!(code, "{}\n}}", self.rust_result(body, structured)).unwrap();
-                }
-                origins::Op::Mint(..) => write!(code, "origin_runtime::mint(&v{src})").unwrap(),
-                origins::Op::Payload(_) => write!(code, "origin_runtime::payload(&v{src}).clone()").unwrap(),
-                origins::Op::Derive(_, parent) => write!(code, "origin_runtime::derive(&v{src}, &v{parent})").unwrap(),
-                origins::Op::Select(other) | origins::Op::ZipAligned(other) => {
-                    let helper = if matches!(op, origins::Op::Select(_)) { "select" } else { "zip" };
-                    let site = sites.site(op.name(), step.origin.clone(), step.call.clone());
-                    write!(code, "origin_runtime::{helper}(&v{src}, &v{other}).map_err(|e| {site}.fail(FailureClass::Precondition, e))?").unwrap();
-                }
-                origins::Op::Join(kind, right) => {
-                    let left_join = matches!(kind, origins::JoinKind::Left);
-                    let optimize = self.data.enabled
-                        && self.optimization_refusal(None, Default::default(), false).is_none();
-                    let domain = optimize.then(|| origins::dense_domain(&self.slots[*right])).flatten();
-                    let site = sites.site(op.name(), step.origin.clone(), step.call.clone());
-                    write!(code, "origin_runtime::join(&v{src}, &v{right}, {left_join}, {optimize}, {domain:?}).map_err(|e| {site}.fail(FailureClass::ResourceLimit, e))?").unwrap();
-                }
-                origins::Op::Pair(_) => unreachable!("interpreter-only origin operation"),
-            },
             ScalarOp::Transition { stop } => {
                 write!(code, "Scalar::Transition {{ stop: {stop}, state: v{src}.clone().into() }}").unwrap();
             }

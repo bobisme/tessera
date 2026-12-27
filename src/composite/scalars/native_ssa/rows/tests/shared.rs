@@ -17,15 +17,12 @@ const MIXED: usize = 3;
 const GROUPS: usize = 4;
 const VALUES: usize = 5;
 const PARTS: usize = 6;
-/// Two rows of MIXED with one key: from a join, and from a left join.
-const JOINED: usize = 7;
-const JOINED_LEFT: usize = 8;
 /// No entry: a word span, and a sequence of texts.
-const WORDS: usize = 9;
-const TEXTS: usize = 10;
+const WORDS: usize = 7;
+const TEXTS: usize = 8;
 
 /// The flags and lanes of each type, a lane with its kind and child.
-const TYPES: [(u64, &[(u64, usize)]); 9] = [
+const TYPES: [(u64, &[(u64, usize)]); 7] = [
     // Node(tag, text, next, kids, words)
     (
         COUNTED | BOXED,
@@ -64,39 +61,6 @@ const TYPES: [(u64, &[(u64, usize)]); 9] = [
         ],
     ),
     (COUNTED, &[(SHARED, NODES)]),
-    (
-        COUNTED,
-        &[
-            (INT, 0),
-            (STRING, 0),
-            (SHARED, NODES),
-            (BOX, NODE),
-            (SHARED_INDEXED, TABLE),
-            (SEQUENCE, TEXTS),
-            (STRING, 0),
-            (SHARED, NODES),
-            (BOX, NODE),
-            (SHARED_INDEXED, TABLE),
-            (SEQUENCE, TEXTS),
-        ],
-    ),
-    (
-        COUNTED,
-        &[
-            (INT, 0),
-            (STRING, 0),
-            (SHARED, NODES),
-            (BOX, NODE),
-            (SHARED_INDEXED, TABLE),
-            (SEQUENCE, TEXTS),
-            (INT, 0),
-            (STRING, 0),
-            (SHARED, NODES),
-            (BOX, NODE),
-            (SHARED_INDEXED, TABLE),
-            (SEQUENCE, TEXTS),
-        ],
-    ),
 ];
 
 /// The descriptor of all types and the place of each.
@@ -736,8 +700,6 @@ struct Pool {
     owners: Vec<Owner>,
     state: u64,
     refusals: usize,
-    /// Joins and left joins with rows in the result.
-    joined: [usize; 2],
 }
 
 impl Pool {
@@ -870,7 +832,7 @@ impl Pool {
 
     fn step(&mut self) {
         let sequence = [NODES, MIXED, PARTS, VALUES][self.draw(4)];
-        match self.draw(16) {
+        match self.draw(15) {
             0 | 1 => {
                 let Some(handle) = make(NODE, 1) else {
                     self.refusals += 1;
@@ -998,7 +960,6 @@ impl Pool {
             }
             11 | 12 => self.change_table(),
             13 => self.group_or_flatten(),
-            14 => self.join(),
             _ => {
                 if !self.owners.is_empty() {
                     let at = self.draw(self.owners.len());
@@ -1108,39 +1069,6 @@ impl Pool {
         }
     }
 
-    fn join(&mut self) {
-        let (Some(left), Some(right)) = (self.pick(MIXED), self.pick(MIXED)) else {
-            return;
-        };
-        let optional = self.draw(2) == 1;
-        let ty = if optional { JOINED_LEFT } else { JOINED };
-        let (left, right) = (&self.owners[left], &self.owners[right]);
-        let mut value = Vec::new();
-        for row in &left.value {
-            let found = right.value.iter().filter(|other| other[0] == row[0]);
-            let before = value.len();
-            for other in found {
-                let tag = optional.then_some(Value::Word(1));
-                let all = row.iter().cloned().chain(tag);
-                value.push(all.chain(other[1..].iter().cloned()).collect());
-            }
-            if optional && value.len() == before {
-                let mut all = [
-                    row.clone(),
-                    vec![Value::Word(0), Value::Text(String::new())],
-                ];
-                all[1].resize(6, Value::Rows(Vec::new()));
-                value.push(all.concat());
-            }
-        }
-        let ([a, n], [b, m]) = (left.handle, right.handle);
-        let [d, bytes, entry] = typed(ty);
-        let args = [a, n, b, m, d, bytes, entry, optional.into()];
-        let result = published(call(nc_rows_match_v1, &args));
-        self.joined[usize::from(optional)] += usize::from(result.is_some() && !value.is_empty());
-        self.add(ty, result, value);
-    }
-
     fn group_or_flatten(&mut self) {
         if let Some(at) = self.pick(PARTS) {
             let value = self.owners[at].value.iter().flatten();
@@ -1179,7 +1107,7 @@ impl Pool {
 /// are read after every step.
 #[test]
 fn shared_storage_is_never_visible() {
-    let (mut refusals, mut compared, mut joined) = (0, [0, 0], [0, 0]);
+    let (mut refusals, mut compared) = (0, [0, 0]);
     for seed in 0..60 {
         balanced(|| {
             let mut pool = Pool {
@@ -1229,15 +1157,14 @@ fn shared_storage_is_never_visible() {
                 }
             }
             refusals += pool.refusals;
-            joined = [0, 1].map(|at| joined[at] + pool.joined[at]);
             for owner in pool.owners {
                 release(owner.handle);
             }
         });
     }
     assert!(
-        refusals > 200 && compared.iter().all(|&n| n > 200) && joined.iter().all(|&n| n > 50),
-        "{refusals} {compared:?} {joined:?}"
+        refusals > 200 && compared.iter().all(|&n| n > 200),
+        "{refusals} {compared:?}"
     );
 }
 

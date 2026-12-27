@@ -1575,8 +1575,8 @@ name in the last column, and leaves no file.
 | `selectRank`; `std.stats.quantile` works | `main(x); spec;   requires length x ≥ 0; ← x → selectRank(1/2, lower)` | `select_rank` |
 
 Limits for recursive functions are [with their rules](TYPES.md#functions-that-call-themselves). A
-result can have at most 64 named fields, and a value at most 256 parts in all. Parameter
-scopes of `std.origin`, and some predicates in contracts, are refused by name too.
+result can have at most 64 named fields, and a value at most 256 parts in all. Some
+predicates in contracts are refused by name too.
 `cargo test --test native_claims` tries each example: `tessera check` has to accept it,
 and a native build still has to refuse it.
 
@@ -2696,103 +2696,45 @@ This syntax is available in the CPU scalar interpreter and in native CPU
 builds of supported scalar entries. See [record types](TYPES.md#records-and-tuples)
 for the row inference and visibility rules.
 
-### Keep rows, masks, and optimizer state aligned
-
-Import `std.origin`. `withRows(rows, callback)` binds a fresh origin for each
-load, even when two loads contain exactly the same values. Inside the callback,
-`project(f, rows)` and `mask(predicate, rows)` walk the same rows in order and
-keep their origin. `select(mask, rows, callback)` takes only a mask from those
-rows and gives the callback a new origin for the selected rows. Select whole
-rows before taking columns so one decision is applied to every column.
-`zipAligned(left, right)` pairs projections of the same origin; `values(rows)`
-returns an ordinary sequence. `join(left, right, callback)` inner-joins rows
-of `(key, value)` into `(key, leftValue, rightValue)` with a fresh origin.
-Duplicate keys produce all matches in left-row order, then right-row order.
-Keys must be hashable and have the same type.
-
-`withParameters(parameters, callback)` introduces a parameter origin.
-`state(init, parameters)` initializes one state value per parameter, and
-`pairState(state, parameters)` checks the origin before pairing. Scoped values
-may be passed to helper calls but cannot be returned from their owning
-callback, including inside a record, collection or variant. Origin callbacks
-cannot schedule tasks. Row scopes can also use standalone CPU lowering.
-
-```sh
-origins=tests/fixtures/scoped_origins
-printf '%s\n' '[[[2,"two"],[-1,"minus"],[4,"four"]],[5,3]]' | tessera run "$origins/aligned.tes"
-tessera type "$origins/foreign_mask.tes"    # rejected even at equal lengths
-tessera type "$origins/foreign_state.tes"   # rejected even at equal lengths
-tessera type "$origins/escape.tes"          # rejected inside a wrapped return
-```
-
 ### Project, filter, join, and aggregate tables
 
-`std.table` operates on typed rows in a `withRows(sequence, callback)` scope.
-Use `project(f, rows)` to select or compute fields. It keeps the row origin
-and emits one output per input in order. Use `zipAligned(left, right)` to
-pair projections from that origin, or `values(rows)` to leave the scope
-with an ordinary sequence.
+`std.table` works on ordinary sequences of rows. Use `filter` to select rows and
+`map` to select or compute fields.
 
 | Operation | Result rows and order |
 |---|---|
-| `filterRows(predicate, rows, callback)` | One decision per row, in input order. Keeps matching rows in that order. `mask` and `select` are available when a decision needs to be reused on aligned projections. |
-| `innerJoin(left, right, callback)` | `(key, leftValue, rightValue)` for every match, in left-row order and then right-row order. Rows with no match are dropped. |
-| `leftJoin(left, right, callback)` | `(key, leftValue, Some(rightValue))` for every match in the same order. Each unmatched left row yields `(key, leftValue, None)` in its place. |
-| `groupAggregate(keyOf, step, seed, rows, callback)` | One `(key, aggregate)` per distinct key, in order of first appearance. After extracting keys in input order, folds each group in row order with `step(accumulator, row)`, starting from `seed` for each group. |
+| `innerJoin(left, right)` | `(key, leftValue, rightValue)` for every match, in left-row order and then right-row order. Rows with no match are dropped. |
+| `leftJoin(left, right)` | `(key, leftValue, Some(rightValue))` for every match in the same order. Each unmatched left row yields `(key, leftValue, None)` in its place. |
+| `groupAggregate(keyOf, step, seed, rows)` | One `(key, aggregate)` per distinct key, in order of first appearance. After extracting keys in input order, folds each group in row order with `step(accumulator, row)`, starting from `seed` for each group. |
 
-Filter, join and aggregate result callbacks each receive a fresh origin. Input
-masks cannot be applied to those results, even at equal lengths. Joins
-take scoped `(key, value)` rows; use `project` to construct them from
-records. Key domains must agree (integer ranges may widen). Hashable keys
-are `Int`, `I64`, `U8`, `Bool`, `Rune`, `String`, `Bytes`, and tuples, records, sequences
-and variants of hashable parts. Floating-point and `Option` keys are rejected; decide
-explicitly how to handle absent keys before the join. Payloads may be
-optional: `Some(None)` from a left join means a matching right row whose
-payload was absent.
+Joins take `(key, value)` rows; use `map` to make them from records. Both sides
+need the same key type. A key with bounds, such as `Int[0..255]`, is an `Int` in
+the result. Hashable keys are `Int`, `I64`, `U8`, `Bool`, `Rune`, `String`,
+`Bytes`, and tuples, records, sequences and variants of hashable parts.
+Floating-point and `Option` keys are rejected; decide explicitly how to handle
+absent keys before the join. Payloads may be optional: `Some(None)` from a left
+join means a matching right row whose payload was absent.
 
 No uniqueness is assumed for join keys. A left row matching `k` right
 rows produces `k` inner-join rows and `max(1, k)` left-join rows.
 With `L` left and `R` right rows, the upper bounds are `L × R`
-and `L × max(1, R)`, respectively. Filter and grouped aggregate emit
-at most one row per input row, and both return empty rows on empty input.
-These are cardinality bounds; both joins materialize their outputs and
-have no caller-supplied row budget.
-
-`tessera plan --explain` shows where the interpreter pushes selection into the ordered
-predicate scan: when the mask is used once, immediately selects the same
-rows, and the predicate has no effects, Tessera emits the selected rows
-without allocating a Boolean mask. The predicate still runs once per
-row in source order, and the result callback still receives a fresh
-origin after all decisions succeed. Reused masks and masks applied to a
-separate aligned projection stay materialized. Tessera does not move a
-filter across a projection, join or group fold; doing so could drop
-failures or change left-join misses.
-
-Joins index the right side and retain its within-key order. For a small
-bounded `Int` key type, the planner can use a dense index with `width + 1`
-offsets and `R` row positions (machine words). At runtime it requires
-`width ≤ max(64, 4 × R)` and at most 1 MiB of index buffers; if the
-domain is unsuitable or the buffers cannot be reserved, it uses the hash
-index. The hash index uses memory proportional to the right input and
-has no separate fixed budget. The 1 MiB limit does not include inputs
-or output rows. Duplicate keys can still make the output much larger
-than either input.
+and `L × max(1, R)`, respectively. Grouped aggregation emits at most one row per
+input row. All of them return no rows on empty input, except that `leftJoin` keeps
+the left rows if there are no right ones. Joins first group the right side in a
+map by key, which takes memory proportional to it. The output is made as a whole
+and has no caller-supplied row budget.
 
 ```sh
 printf '%s\n' '[[{"key":2,"label":"sale","active":true}],[{"key":2,"text":null}]]' |
   tessera run tests/fixtures/relational-table.tes
-tessera plan tests/fixtures/relational-table.tes --explain
-tessera plan tests/fixtures/relational-table.tes --explain --no-data-opt
 tessera type tests/fixtures/backends/table-key-mismatch.tes
 tessera type tests/fixtures/backends/table-null-key.tes
-tessera type tests/fixtures/backends/table-stale-mask.tes
 ```
 
-Pure table pipelines with supported scalar callbacks can also be built as
-standalone CPU binaries. They keep runtime origin checks and materialize
-the predicate mask before selection. The [event ingestion example](examples/ingest-events.tes)
-filters rejected readings, joins readings to sites, groups them in first-seen
-order, and computes per-site running and final totals:
+Pure table pipelines can also be built as standalone CPU binaries. The [event
+ingestion example](examples/ingest-events.tes) filters rejected readings, joins
+readings to sites, groups them in first-seen order, and computes per-site running
+and final totals:
 
 ```sh
 tessera build examples/ingest-events.tes -o ingest-events --dependency-inventory
@@ -2802,29 +2744,8 @@ printf '%s\n' '[[{"device":"a","amount":2,"accepted":true},{"device":"a","amount
 ```
 
 The executable reads the JSON argument array on standard input. It needs
-no interpreter or external service. Applications that also use
-supported host operations use the ordered CPU launcher and its normal grant
-checks. Parameter/state scopes and provider-backed tenant restore remain
-interpreter-only. Native builds do not add execution-contract metering to
-table operations. See the
+no interpreter or external service. See the
 [target matrix](notes/language/capability-matrix.md#typed-tables).
-
-### Restore a persisted tenant ID
-
-Persist the ordinary `String` returned by `origin.tenantId(tenant)`.
-`origin.restoreTenant(storedId, callback)` checks the ID against all bound
-grant layers and asks a trusted Rust `EffectProvider::validate_tenant` to
-confirm it is still active. Only then does it pass a new scoped tenant value
-to the callback and wrap the callback's value in `Ok`. The host should use
-stable, non-recycled IDs. A stored string carries no authority; revalidation
-runs on every restore.
-A denied grant or a modeled registry error is returned as `Err(IOError)`;
-missing provider support is a preflight failure.
-
-For a complete provider-backed example, run
-`cargo test --locked --offline --test scoped_origins restore_revalidates`.
-The default CLI launcher does not supply a registry. Other protected
-operations still need their own grants.
 
 ### Derive a public record codec
 
@@ -5013,7 +4934,7 @@ while eligible sibling tasks continue.
 
 Rights are capability names shared by the group's callbacks. Each
 delegation intersects the caller's rights with operator, package and
-dependency grants. Task resources, streams and scoped origins cannot
+dependency grants. Task resources and streams cannot
 cross into group callbacks or escape in their results. Callbacks can
 acquire resources in their own scopes.
 

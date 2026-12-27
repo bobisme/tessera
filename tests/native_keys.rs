@@ -13,11 +13,9 @@ mod packaged;
 use packaged::{Packaged, each};
 
 const USE: &str = "use std.collections as c
-use std.table as table
+use std.table (innerJoin as inner, leftJoin as outer)
 use std.math (remainder)
 use std.seq (append, range)
-inner(a, b) ← table.withRows(a, l ↦ table.withRows(b, r ↦ table.innerJoin(l, r, m ↦ table.values(m))))
-outer(a, b) ← table.withRows(a, l ↦ table.withRows(b, r ↦ table.leftJoin(l, r, m ↦ table.values(m))))
 ";
 
 /// `(name, source, inputs)`. Every run succeeds.

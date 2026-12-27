@@ -44,8 +44,7 @@ impl Kind {
             return true;
         }
         match self {
-            Self::Branded(_, _, value)
-            | Self::Secret(value)
+            Self::Secret(value)
             | Self::Option(value)
             | Self::Seq(value)
             | Self::Set(value)

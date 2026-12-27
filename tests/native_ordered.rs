@@ -123,17 +123,15 @@ fn ssa_cli_refuses_file_streams_before_publishing_an_artifact() {
 }
 
 #[test]
-fn scoped_rows_with_effects_use_ordered_grants_and_failure_order() {
+fn rows_with_effects_use_ordered_grants_and_failure_order() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("report.tes");
     let binary = directory.path().join("report");
     fs::write(
         &source,
-        r#"use std.table as table
-use std.io (printOrFail)
+        r#"use std.io (printOrFail)
 
-main(rows) : Seq Int → Seq Int ←
-  table.withRows(rows, scoped ↦ table.values(table.project(emit, scoped)))
+main(rows) : Seq Int → Seq Int ← map(emit, rows)
 
 emit(row) : Int → Int ←
   _ ← printOrFail(f"{row}")
@@ -144,7 +142,7 @@ emit(row) : Int → Int ←
 
     let inventory = build(&source, &binary, None);
     let components = inventory["runtime_components"].as_array().unwrap();
-    for component in ["ordered_bindings", "process_stdout", "scalar_row_origins"] {
+    for component in ["ordered_bindings", "process_stdout"] {
         assert!(components.contains(&json!(component)), "{inventory}");
     }
     // Missing grants can terminate the process before it reads stdin.

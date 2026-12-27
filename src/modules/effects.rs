@@ -878,7 +878,7 @@ impl Analysis<'_> {
                 let callback_arity = match name.as_str() {
                     "map" | "mapRows" | "parMap" | "iterate" | "loopFuel" | "loopDecreasing"
                     | "mapErr" => 1,
-                    "filter" if !matches!(captured[0], Value::Data) => 1,
+                    "filter" | "sortBy" if !matches!(captured[0], Value::Data) => 1,
                     "fold" | "scan" | "foldWhile" | "tryFold" | "reduceSegments"
                     | "scanSegments" => 2,
                     _ => 0,
@@ -1356,7 +1356,6 @@ impl Project {
                     }
                     let callback = match op {
                         super::HostOp::WithFile => Some(2),
-                        super::HostOp::Origin(op) => op.callback(),
                         _ => None,
                     };
                     if let Some(callback) = callback {

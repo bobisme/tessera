@@ -310,13 +310,12 @@ fn early_exit_from_ordered_fold_releases_the_unvisited_affine_items() {
 fn affine_moves_reject_duplicates_and_callback_escapes_at_check_time() {
     for (source, expected) in [
         (
-            r#"use std.origin as origin
-use std.net (connect, close)
+            r#"use std.net (connect, close)
 main(endpoint) : String → Result Unit IOError ←
   socket ← connect(endpoint)?
-  _ ← origin.withRows([1], rows ↦ close(socket))?
+  _ ← fold((state, row) ↦ close(socket), Ok(()), [1])?
   close(socket)"#,
-            "already moved",
+            "cannot move an affine capture in a repeated callback",
         ),
         (
             r#"use std.task as task

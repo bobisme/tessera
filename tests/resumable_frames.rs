@@ -1,14 +1,8 @@
 use std::path::PathBuf;
 use tessera::{
-    ExecutionFailure, FailureClass,
-    modules::{
-        Capability, EffectBindings, EffectGrants, EffectProvider, Instant, Project, ProviderError,
-        Timestamp, VirtualClock, VirtualProvider,
-    },
-    simulation::{
-        self, Budgets, Config, Operation, ProviderVersion, SleepRequest, Stop, TaskId, Timer,
-        World, scheduler::SpawnPath,
-    },
+    FailureClass,
+    modules::{EffectBindings, EffectGrants, Project, Timestamp, VirtualClock, VirtualProvider},
+    simulation::{self, Budgets, Config, Operation, ProviderVersion, Stop, World},
 };
 
 fn fixture(name: &str) -> tessera::modules::Linked {
@@ -239,7 +233,7 @@ fn an_err_after_resuming_try_fold_stays_in_the_result_channel() {
 }
 
 #[test]
-fn segmented_callbacks_keep_loop_progress_and_origin_witnesses_after_sleep() {
+fn segmented_callbacks_keep_loop_progress_after_sleep() {
     let linked = fixture("resumable-segments.tes");
     let sequential_linked = sequential_fixture(
         "resumable-segments.tes",
@@ -333,74 +327,6 @@ fn resumed_non_decreasing_measure_fails_before_the_next_segment_item() {
     assert_eq!(world.stdout(), sequential.stdout());
     assert_eq!(world.stdout(), "measure 0\nmeasure 2\n");
     assert_eq!(world.now(), 2);
-}
-
-#[test]
-fn tenant_scope_validates_once_before_parking_and_keeps_its_witness() {
-    #[derive(Default)]
-    struct Registry {
-        calls: Vec<String>,
-        timer: Option<Timer>,
-    }
-
-    impl EffectProvider for Registry {
-        fn supports(&self, capability: Capability) -> bool {
-            matches!(capability, Capability::TenantRestore | Capability::Timer)
-        }
-
-        fn schedules_tasks(&self) -> bool {
-            true
-        }
-
-        fn choose_task(&mut self, runnable: Vec<SpawnPath>) -> Result<usize, ExecutionFailure> {
-            assert_eq!(runnable.len(), 1);
-            Ok(0)
-        }
-
-        fn validate_tenant(&mut self, id: &str) -> Result<(), ProviderError> {
-            assert!(self.timer.is_none());
-            self.calls.push(id.into());
-            Ok(())
-        }
-
-        fn schedule_task_timer(&mut self, _: SleepRequest) -> Result<Timer, ProviderError> {
-            let timer = Timer {
-                tick: 1,
-                source: 0,
-                ordinal: 0,
-                task: TaskId::ROOT,
-            };
-            assert!(self.timer.replace(timer).is_none());
-            Ok(timer)
-        }
-
-        fn admit_task_timers(
-            &mut self,
-            advance: bool,
-            _: Option<&Instant>,
-        ) -> Result<Vec<Timer>, ExecutionFailure> {
-            Ok(if advance {
-                self.timer.take().into_iter().collect()
-            } else {
-                Vec::new()
-            })
-        }
-    }
-
-    let linked = fixture("resumable-tenant.tes");
-    let plan = linked.ordered_plan().unwrap().unwrap();
-    let grants = EffectGrants::default().timer().restore_tenant("acme");
-    let mut provider = Registry::default();
-    let result = plan
-        .run_entry(
-            "",
-            false,
-            &mut EffectBindings::new(&mut provider, &grants, &grants, &grants),
-        )
-        .unwrap();
-    assert_eq!(result.0, r#"⟨result: Some(Ok("acme"))⟩"#);
-    assert_eq!(provider.calls, ["acme"]);
-    assert!(provider.timer.is_none());
 }
 
 #[test]

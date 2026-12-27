@@ -140,7 +140,6 @@ pub(crate) struct LinkedTypes {
     pub cases: BTreeMap<Nominal, Vec<Constructor>>,
     pub owners: BTreeMap<String, std::path::PathBuf>,
     pub scalar_contracts: std::collections::BTreeSet<String>,
-    pub origin_sites: BTreeMap<usize, crate::SourceSpan>,
     /// The line of the source for each line of the linked text.
     pub lines: Vec<usize>,
     /// The types stated in bodies, by line and column in the linked text.

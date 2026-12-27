@@ -35,9 +35,6 @@ impl PartialEq for Scalar {
                 (Self::Option(Some(a)), Self::Option(Some(b)))
                 | (Self::Result(Ok(a)), Self::Result(Ok(b)))
                 | (Self::Result(Err(a)), Self::Result(Err(b))) => (&**a, &**b),
-                (Self::Branded(brand, a), Self::Branded(other, b)) if brand == other => {
-                    (&**a, &**b)
-                }
                 (
                     Self::Transition { stop, state: a },
                     Self::Transition {
@@ -74,7 +71,7 @@ fn flat(left: &Scalar, right: &Scalar) -> bool {
                 }
                 Option(a) => a.is_none() && matches!(right, Option(None)),
                 // The loop compares two that agree so far.
-                Result(_) | Tuple(_) | Record(_) | Variant(..) | Branded(..) | Transition { .. } => {
+                Result(_) | Tuple(_) | Record(_) | Variant(..) | Transition { .. } => {
                     false
                 }
             }

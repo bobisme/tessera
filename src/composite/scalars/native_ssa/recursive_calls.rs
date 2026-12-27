@@ -256,7 +256,6 @@ impl Admitted<'_> {
             Kind::String | Kind::Rune | Kind::Bytes | Kind::Unit => true,
             Kind::Utf8Error | Kind::Duration | Kind::Instant | Kind::Timestamp => true,
             Kind::RandomKey => true,
-            Kind::Branded(_, _, item) => self.kind(item),
             Kind::ErrorSet(ids) => ids.iter().all(|id| self.kind(&Kind::Nominal(id.clone()))),
             Kind::Seq(item) | Kind::Option(item) | Kind::Set(item) | Kind::Dense(item, _) => {
                 self.kind(item)
@@ -918,16 +917,6 @@ fn interface(function: &Arc<Function>, linked: Option<&Linked>) -> Result<Other,
     if let Some(kind) = kinds.find(|kind| !admitted.kind(kind)) {
         return refuse(format!(
             "native builds do not support the type {kind} in the signature of '{name}', {which}, yet ({bone})"
-        ));
-    }
-    if plan
-        .steps
-        .iter()
-        .any(|step| matches!(step.op, ScalarOp::Origin(_)))
-    {
-        // Only the entry's own plan has them taken out (`erase.rs`).
-        return refuse(format!(
-            "native builds do not support std.origin or table.withRows in '{name}', {which}, yet (bn-3j4s7)"
         ));
     }
     let ensures = |op: &ScalarOp| {

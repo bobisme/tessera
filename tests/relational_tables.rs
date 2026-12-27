@@ -46,27 +46,21 @@ fn reference_report(sales: &[Sale], notes: &[Note]) -> String {
         }
     }
     format!(
-        "⟨result: ⟨selected: {selected:?} ∥ inner: [{}] ∥ outer: [{}] ∥ totals: {totals:?}⟩⟩",
+        "⟨selected: {selected:?}, inner: [{}], outer: [{}], totals: {totals:?}⟩",
         inner.join(", "),
         outer.join(", ")
     )
 }
 
 #[test]
-fn projection_selection_joins_and_group_folds_match_reference() {
+fn joins_and_group_folds_match_reference() {
     let linked = Project::load(Path::new(FIXTURES).join("relational-table.tes"))
         .unwrap()
         .link()
         .unwrap();
-    let plan = linked.ordered_plan().unwrap().unwrap();
-    let mut unfused = linked.ordered_plan().unwrap().unwrap();
+    let plan = linked.scalar_plan().unwrap();
+    let mut unfused = linked.scalar_plan().unwrap();
     unfused.disable_data_optimizations();
-    let explanation = plan.explain();
-    assert!(explanation.contains("selection pushed into ordered predicate scan"));
-    assert!(explanation.contains("prefer dense Int index: minimum 1, width 7"));
-    assert!(explanation.contains("rows ≤ L × R"));
-    assert!(explanation.contains("rows ≤ L × max(1, R)"));
-    assert!(!unfused.explain().contains("prefer dense"));
     let grants = EffectGrants::default();
     let mut provider = VirtualProvider::default();
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
@@ -117,72 +111,51 @@ fn projection_selection_joins_and_group_folds_match_reference() {
 }
 
 #[test]
-fn predicate_pushdown_preserves_first_failure_and_leaves_shared_or_aligned_masks() {
+fn filters_in_one_pass_preserve_the_first_failure() {
     let fixture = Path::new(FIXTURES).join("table-optimization-guards.tes");
-    let entry = |name: &str| {
-        Project::load(&fixture)
-            .unwrap()
-            .link_entry_with_failure(Some(name), false)
-            .unwrap()
-    };
     let grants = EffectGrants::default();
     let mut provider = VirtualProvider::default();
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
-    for (name, optimized) in [("main", true), ("shared", false), ("projected", false)] {
-        let linked = entry(name);
-        let plan = linked.ordered_plan().unwrap().unwrap();
-        let mut disabled = linked.ordered_plan().unwrap().unwrap();
-        disabled.disable_data_optimizations();
-        let mut strict = linked.ordered_plan().unwrap().unwrap();
+    for (name, last) in [("main", "add"), ("projected", "quotient")] {
+        let linked = Project::load(&fixture)
+            .and_then(|project| project.link_entry(Some(name), false))
+            .unwrap();
+        let plan = linked.scalar_plan().unwrap();
+        let mut plain = linked.scalar_plan().unwrap();
+        plain.disable_data_optimizations();
+        let mut strict = linked.scalar_plan().unwrap();
         strict.require_verified_optimizations();
-        assert!(!strict.explain().contains("selection pushed"));
-        assert_eq!(
-            plan.explain().contains("selection pushed"),
-            optimized,
-            "{name}"
-        );
-        let output = plan.run("[[-1,2,4]]", false, &mut bindings).unwrap();
-        assert_eq!(
-            disabled.run("[[-1,2,4]]", false, &mut bindings).unwrap(),
-            output
-        );
-        assert_eq!(
-            strict.run("[[-1,2,4]]", false, &mut bindings).unwrap(),
-            output
-        );
-        if name == "shared" {
-            continue;
-        }
         for (input, operation) in [
-            ("[[1,0,9223372036854775807]]", "quotient"),
-            (
-                "[[1,9223372036854775807,0]]",
-                if optimized { "add" } else { "quotient" },
-            ),
+            ("[[-1,2,4]]", None),
+            ("[[1,0,9223372036854775807]]", Some("quotient")),
+            ("[[1,9223372036854775807,0]]", Some(last)),
         ] {
-            let failure = plan.run(input, false, &mut bindings).unwrap_err();
-            assert_eq!(failure.operation.as_deref(), Some(operation));
-            assert_eq!(
-                failure,
-                disabled.run(input, false, &mut bindings).unwrap_err()
-            );
-            assert_eq!(
-                failure,
-                strict.run(input, false, &mut bindings).unwrap_err()
-            );
+            let result = plan.run(input, false, &mut bindings);
+            let failed = result.as_ref().err();
+            let failed = failed.and_then(|failure| failure.operation.as_deref());
+            assert_eq!(failed, operation, "{name} {input}: {result:?}");
+            for other in [&plain, &strict] {
+                let other = other.run(input, false, &mut bindings);
+                assert_eq!(
+                    format!("{other:?}"),
+                    format!("{result:?}"),
+                    "{name} {input}"
+                );
+            }
         }
     }
 }
 
 #[test]
-fn invalid_keys_and_stale_masks_are_rejected_even_without_rows() {
+fn invalid_keys_are_rejected_even_without_rows() {
     let directory = tempfile::tempdir().unwrap();
     let binary = directory.path().join("app");
     for (fixture, expected) in [
-        ("table-key-mismatch.tes", "join expects the same key type"),
+        (
+            "table-key-mismatch.tes",
+            "Type 'key' from argument 1.0 is Int, but argument 2.0 has String",
+        ),
         ("table-null-key.tes", "Option Int is not a hashable key"),
-        ("table-stale-mask.tes", "origin mismatch"),
-        ("table-stale-join-mask.tes", "origin mismatch"),
     ] {
         for (command, options) in [
             ("type", &[][..]),
@@ -253,5 +226,29 @@ main(sources, width) : Seq String × Int → Seq (Result (Int, String, Seq I64) 
         assert_eq!(fast.is_ok(), works, "{input}: {fast:?}");
         let slow = plain.run(input, false, &mut bindings);
         assert_eq!(format!("{fast:?}"), format!("{slow:?}"), "{input}");
+    }
+}
+
+#[test]
+fn names_of_scoped_rows_say_what_to_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("old.tes");
+    for (import, said) in [
+        ("std.origin as origin", "has the tag archive/std-origin"),
+        ("std.table (filterRows)", "write 'filter(predicate, rows)'"),
+        ("std.table (withRows)", "std.table takes ordinary rows now"),
+        ("std.table (zipAligned)", "or use std.seq.zip"),
+    ] {
+        let source = format!("use {import}\nmain(xs: Seq Int) → Seq Int ← xs\n");
+        std::fs::write(&file, source).unwrap();
+        let error = Project::load(&file)
+            .and_then(|project| project.link())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("no export") && error.contains(said),
+            "{error}"
+        );
     }
 }

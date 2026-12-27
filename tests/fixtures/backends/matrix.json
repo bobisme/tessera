@@ -112,28 +112,28 @@
   },
   "kind_join_records": {
     "source": "tests/fixtures/parameter_kinds/join-records.tes",
-    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[{\"id\":1,\"label\":\"one\"},{\"id\":2,\"label\":\"two\"}],[{\"orderId\":1,\"paid\":true,\"receiptId\":2}]]"
   },
   "kind_join_key_mismatch": {
     "source": "tests/fixtures/parameter_kinds/join-key-mismatch.tes",
-    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[],[]]",
     "reject": {"all": {"line": 6, "reason": "join expects the same key type, got Int and String"}}
   },
   "kind_join_wrong_field": {
     "source": "tests/fixtures/parameter_kinds/join-wrong-field.tes",
-    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[{\"id\":1,\"label\":\"one\"},{\"id\":2,\"label\":\"two\"}],[{\"orderId\":1,\"paid\":true,\"receiptId\":2}]]"
   },
   "kind_join_structural_key": {
     "source": "tests/fixtures/parameter_kinds/join-structural-key.tes",
-    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[{\"id\":{\"order\":1},\"label\":\"one\"}],[{\"orderId\":{\"order\":1},\"paid\":true,\"receiptId\":{\"receipt\":2}}]]"
   },
   "kind_join_structural_key_mismatch": {
     "source": "tests/fixtures/parameter_kinds/join-structural-key-mismatch.tes",
-    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[],[]]",
     "reject": {"all": {"line": 6, "reason": "join expects the same key type, got ⟨order: Int⟩ and ⟨receipt: Int⟩"}}
   },
@@ -322,42 +322,30 @@
   },
   "relational_table": {
     "source": "tests/fixtures/relational-table.tes",
-    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[{\"key\":2,\"label\":\"first\",\"active\":true},{\"key\":7,\"label\":\"other\",\"active\":true},{\"key\":2,\"label\":\"last\",\"active\":true}],[{\"key\":2,\"text\":null},{\"key\":2,\"text\":{\"some\":\"note\"}}]]"
   },
   "ingest_events": {
     "source": "examples/ingest-events.tes",
-    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/segmented.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/segmented.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[{\"device\":\"a\",\"amount\":2,\"accepted\":true},{\"device\":\"a\",\"amount\":4,\"accepted\":true}],[[\"a\",\"west\"]]]"
   },
   "table_optimization_guards": {
     "source": "tests/fixtures/table-optimization-guards.tes",
-    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[-1,2,4]]"
   },
   "table_key_mismatch": {
     "source": "tests/fixtures/backends/table-key-mismatch.tes",
-    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes"],
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[],[]]",
     "reject": {"all": {"line": 4, "reason": "join expects the same key type"}}
   },
   "table_null_key": {
     "source": "tests/fixtures/backends/table-null-key.tes",
-    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes"],
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[],[]]",
     "reject": {"all": {"line": 4, "reason": "Option Int is not a hashable key"}}
-  },
-  "table_stale_mask": {
-    "source": "tests/fixtures/backends/table-stale-mask.tes",
-    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
-    "input": "[[[1,\"row\"]]]",
-    "reject": {"all": {"line": 9, "reason": "origin mismatch"}}
-  },
-  "table_stale_join_mask": {
-    "source": "tests/fixtures/backends/table-stale-join-mask.tes",
-    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes"],
-    "input": "[[[1,\"row\"]],[[1,true]]]",
-    "reject": {"all": {"line": 8, "reason": "origin mismatch"}}
   },
   "billing_recovery": {
     "source": "examples/packages/billing-recovery/src/scenarios.tes",
@@ -449,40 +437,5 @@
     "source": "tests/fixtures/error-sets/narrow.tes",
     "dependencies": ["tests/fixtures/error-sets/reading.tes", "tests/fixtures/error-sets/writing.tes"],
     "reject": {"all": {"line": 6, "reason": "postfix \\? cannot propagate WriteError@"}}
-  },
-  "scoped_origins": {
-    "source": "tests/fixtures/scoped_origins/aligned.tes",
-    "dependencies": ["stdlib/1/origin.tes"],
-    "input": "[[[2,\"two\"],[-1,\"minus\"],[4,\"four\"]],[5,3]]"
-  },
-  "scoped_tenant_restore": {
-    "source": "tests/fixtures/scoped_origins/restore_id.tes",
-    "dependencies": ["stdlib/1/origin.tes"],
-    "input": "[\"acme\"]",
-    "reject": {"interpreter": {"line": 3, "reason": "no provider bound for tenant.restore"}}
-  },
-  "scoped_foreign_mask": {
-    "source": "tests/fixtures/scoped_origins/foreign_mask.tes",
-    "dependencies": ["stdlib/1/origin.tes"],
-    "input": "1",
-    "reject": {"all": {"line": 8, "reason": "origin mismatch: rows from"}}
-  },
-  "scoped_foreign_state": {
-    "source": "tests/fixtures/scoped_origins/foreign_state.tes",
-    "dependencies": ["stdlib/1/origin.tes"],
-    "input": "1",
-    "reject": {"all": {"line": 8, "reason": "origin mismatch: parameters from"}}
-  },
-  "scoped_origin_escape": {
-    "source": "tests/fixtures/scoped_origins/escape.tes",
-    "dependencies": ["stdlib/1/origin.tes"],
-    "input": "1",
-    "reject": {"all": {"line": 4, "reason": "cannot escape withRows"}}
-  },
-  "scoped_forged_tenant": {
-    "source": "tests/fixtures/scoped_origins/forged_tenant.tes",
-    "dependencies": ["stdlib/1/origin.tes"],
-    "input": "[\"acme\"]",
-    "reject": {"all": {"line": 4, "reason": "expected scoped Tenant, got String"}}
   }
 }
