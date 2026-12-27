@@ -391,3 +391,16 @@ impl Plan {
         })
     }
 }
+
+super::stored::stored! {
+    enum Op {
+        Scope { intrinsic, brand, body }, Mint(role, brand), Payload(role), Derive(role, slot),
+        Select(slot), Join(kind, slot), ZipAligned(slot),
+    } refused { Pair: "parameters of std.origin" }
+}
+super::stored::stored! { enum JoinKind { Inner, Left } }
+super::stored::stored! {
+    enum Intrinsic {
+        WithRows, Project, Mask, Select, Join(kind), ZipAligned, Values, RestoreTenant, TenantId,
+    } refused { WithParameters: "parameters of std.origin", State: "parameters of std.origin", Pair: "parameters of std.origin" }
+}

@@ -2348,7 +2348,7 @@ macro_rules! host_ops {
         pub(crate) enum $ops { $($variant),* }
 
         impl $ops {
-            pub(super) fn named(name: &str) -> Option<Self> {
+            pub(crate) fn named(name: &str) -> Option<Self> {
                 match name {
                     $($name => Some(Self::$variant),)*
                     _ => None,

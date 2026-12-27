@@ -1118,3 +1118,30 @@ impl Constructor {
         Ok(instance)
     }
 }
+
+super::stored::stored! {
+    enum Leaf {
+        Concrete(kind), Whole, Type(name), Nominal(name), Dense(item, axes),
+        Applied(name, items), Collection(name, items),
+    }
+}
+
+impl super::stored::Stored for Axis {
+    fn write(&self, to: &mut super::stored::Writer<'_>) {
+        let (fixed, name) = match self {
+            Self::Fixed(length) => (*length as i64, None),
+            Self::Wildcard => (-1, None),
+            Self::Symbol(name) => (-1, Some(name.clone())),
+        };
+        (fixed, name).write(to);
+    }
+
+    fn read(from: &mut super::stored::Reader<'_>) -> Result<Self, super::stored::Damaged> {
+        let (fixed, name): (i64, Option<String>) = super::stored::Stored::read(from)?;
+        Ok(match (usize::try_from(fixed), name) {
+            (_, Some(name)) => Self::Symbol(name),
+            (Ok(length), None) => Self::Fixed(length),
+            (Err(_), None) => Self::Wildcard,
+        })
+    }
+}
