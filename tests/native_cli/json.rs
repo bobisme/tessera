@@ -323,6 +323,11 @@ main(seed) : Int → String ← saveKey(key(seed))
         ("plain", plain, "", ""),
     ];
     bytes::older_package(root, backend, tools, "random-operations", &programs);
+    let equal = "main(a) : Seq Int → Int ← g(a, 1) + g(a, 2)\ng(a, k) ← f(a, k) + 1\nf(a, k) ← a[k] × a[0]\n";
+    let once = "main(a) : Seq Int → Int ← a[1] × a[2]\n";
+    let refused = "does not advertise failure sites that are stored once";
+    let programs = [("equal", equal, "", refused), ("different", once, "", "")];
+    bytes::older_package(root, backend, tools, "repeated-sites", &programs);
     let searched = "use std.text (contains)
 main(a, b) : String × String → Bool ← contains(a, b)
 ";

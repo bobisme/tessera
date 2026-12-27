@@ -3,6 +3,8 @@ use super::{
     Admission, Launcher, append_count, append_text, json, metadata_too_large, provider_wire,
     unsupported, wire,
 };
+use std::collections::{HashMap, hash_map::Entry};
+
 use crate::{
     ExecutionFailure,
     modules::Linked,
@@ -19,9 +21,9 @@ pub(crate) use metadata::{
     EXTENT_FEATURE, F64_MATH_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE, FIND_FEATURE,
     FROM_RUNES_FEATURE, HOLE, JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MATCH_FEATURE, MAX_FIELDS,
     MEMBER_FEATURE, MOVES_FEATURE, NESTED_FEATURE, Output, PACK_FEATURE, RANDOM_FEATURE,
-    RANDOM_OPERATIONS_FEATURE, RECURSION_FEATURE, REGEX_FEATURE, ROWS_GROW_FEATURE, RowField,
-    SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE, SORTED_FEATURE,
-    STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE,
+    RANDOM_OPERATIONS_FEATURE, RECURSION_FEATURE, REGEX_FEATURE, REPEATED_FEATURE,
+    ROWS_GROW_FEATURE, RowField, SCHEMA_FEATURE, SHA256_FEATURE, SHAPE_FEATURE, SHOW_FEATURE,
+    SORTED_FEATURE, STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE,
     TIMESTAMP_TEXT_FEATURE, TOKENS_FEATURE, UNICODE_FEATURE, VALUES_FEATURE, Value, descriptor,
     fill,
 };
@@ -117,6 +119,12 @@ impl Launcher {
 
     pub(crate) fn uses_shapes(&self) -> bool {
         self.flat_metadata().is_some_and(|flat| flat.needs_shapes())
+    }
+
+    /// Whether some failure sites are equal, and stored once.
+    pub(crate) fn uses_repeated_sites(&self) -> bool {
+        self.flat_metadata()
+            .is_some_and(|flat| flat.needs_repeated())
     }
 
     pub(crate) fn uses_flat_values(&self) -> bool {
@@ -230,6 +238,9 @@ impl Launcher {
             append_text(&mut bytes, "")?;
         }
         let mut details = Vec::with_capacity(module.failure_sites.len());
+        // Where each different site is.
+        let first = bytes.len();
+        let mut known: HashMap<Vec<u8>, usize> = HashMap::new();
         for index in 0..module.failure_sites.len() {
             let site = SiteId(index);
             let detail = match Dynamic::of(module, site) {
@@ -291,16 +302,30 @@ impl Launcher {
                 failure = failure.with_counts(groups::DEPTH_CHECK, last + 2, last + 1);
             }
             details.push(detail);
-            bytes.push(detail as u8);
-            append_text(&mut bytes, &failure.to_string())?;
+            let mut entry = vec![detail as u8];
+            append_text(&mut entry, &failure.to_string())?;
             if detail == Detail::Elements {
                 // The launcher writes the number of elements where the zero is.
                 let failure = failure.with_counts("elements", 0, crate::array_view::LIMIT);
                 let hole = format!("\"observed\":{HOLE}");
                 let json = json(failure)?.replace("\"observed\":0", &hole);
-                append_text(&mut bytes, &json)?;
+                append_text(&mut entry, &json)?;
             } else {
-                append_text(&mut bytes, &json(failure)?)?;
+                append_text(&mut entry, &json(failure)?)?;
+            }
+            let at = bytes.len() - first;
+            match known.entry(entry) {
+                Entry::Occupied(same) => {
+                    bytes.push(metadata::REPEATED);
+                    append_count(&mut bytes, *same.get())?;
+                }
+                Entry::Vacant(new) => {
+                    bytes.extend_from_slice(new.key());
+                    new.insert(at);
+                }
+            }
+            if bytes.len() > wire::MAX_METADATA_BYTES {
+                return Err(metadata_too_large());
             }
         }
         for body in module

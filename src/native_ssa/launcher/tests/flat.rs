@@ -345,6 +345,79 @@ fn matrices_are_strict_metadata() {
     }
 }
 
+/// Each expanded call has the sites of its function. The launcher finds what each
+/// of them says, although equal ones are stored once.
+#[test]
+fn equal_sites_are_stored_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = |calls: usize| {
+        // `f` is called from one place, in a helper that is expanded each time.
+        let calls: Vec<_> = (1..=calls).map(|k| format!("g(a, {k})")).collect();
+        let calls = calls.join(" + ");
+        format!(
+            "main(a) : Seq Int → Int ← {calls}\ng(a, k) ← f(a, k) + 1\nf(a, k) ← quotient(a[k], a[0]) × length([..a, k])\n"
+        )
+    };
+    let entry = dir.path().join("main.tes");
+    let mut sizes = Vec::new();
+    for calls in [1, 2, 9] {
+        fs::write(&entry, program(calls)).unwrap();
+        let linked = Project::load(&entry).unwrap().link().unwrap();
+        let checked = linked.with_native_ssa_launcher(|module, _, launcher| {
+            let decoded = Metadata::decode(&launcher.bytes).unwrap();
+            assert_eq!(decoded.site_count(), module.failure_sites.len());
+            for (index, site) in module.failure_sites.iter().enumerate() {
+                let found = decoded.site(index).unwrap();
+                let record: serde_json::Value = serde_json::from_str(found.json).unwrap();
+                assert_eq!(record["operation"], site.operation.as_str(), "{index}");
+            }
+            assert!(decoded.site(module.failure_sites.len()).is_none());
+            (
+                decoded.site_count(),
+                decoded.needs_repeated(),
+                launcher.bytes,
+            )
+        });
+        sizes.push(checked.unwrap());
+    }
+    let [(one, _, small), (_, repeated, _), (many, true, large)] = &sizes[..] else {
+        panic!("{:?}", sizes.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>())
+    };
+    assert!(*repeated && many > &(5 * one), "{one} {many}");
+    // Only the sites of `main` itself differ. A whole site has about 300 bytes.
+    let more = (large.len() - small.len()) / (many - one);
+    assert!(more < 100, "{more} bytes for each site");
+
+    // The place must be that of an earlier site that is whole. No text has this
+    // byte, so the last one is such a site.
+    let all = |bytes: &[u8]| {
+        let decoded = Metadata::decode(bytes)?;
+        let sites = (0..decoded.site_count()).map(|at| decoded.site(at).unwrap().json.to_owned());
+        Some(sites.collect::<Vec<_>>())
+    };
+    let right = all(large).unwrap();
+    let at = large.iter().rposition(|&byte| byte == metadata_repeated());
+    let at = at.unwrap() + 1;
+    let place = u32::from_le_bytes(large[at..at + 4].try_into().unwrap());
+    let with = |place: u32| all(&[&large[..at], &place.to_le_bytes(), &large[at + 4..]].concat());
+    assert_eq!(with(place).unwrap(), right);
+    let first = with(0).unwrap();
+    let changed = first.iter().zip(&right).filter(|(a, b)| a != b);
+    assert_eq!(changed.count(), 1);
+    // Not in the middle of one, not itself and nothing behind it.
+    let own = (at - 1) as u32;
+    for wrong in [1, place + 1, own, large.len() as u32, u32::MAX] {
+        assert_eq!(with(wrong), None, "{wrong}");
+    }
+    for end in large.len() - 200..large.len() {
+        assert!(Metadata::decode(&large[..end]).is_none(), "prefix {end}");
+    }
+}
+
+fn metadata_repeated() -> u8 {
+    crate::native_ssa::launcher::flat::metadata::REPEATED
+}
+
 /// A site with holes, whichever program has it, needs the longer record.
 #[test]
 fn holes_are_strict_metadata() {
@@ -398,7 +471,9 @@ fn malformed_kernel_results_publish_nothing_and_release_once() {
     fs::write(&entry, source).unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
     let (metadata, id) = linked
-        .with_native_ssa_launcher(|module, entry, launcher| (launcher.object(module).unwrap(), entry.0))
+        .with_native_ssa_launcher(|module, entry, launcher| {
+            (launcher.object(module).unwrap(), entry.0)
+        })
         .unwrap();
     fs::write(root.join("metadata.o"), metadata).unwrap();
     fs::write(
@@ -692,7 +767,9 @@ fn malformed_rows_publish_nothing_and_release_what_they_describe() {
     fs::write(&entry, source).unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
     let (metadata, id) = linked
-        .with_native_ssa_launcher(|module, entry, launcher| (launcher.object(module).unwrap(), entry.0))
+        .with_native_ssa_launcher(|module, entry, launcher| {
+            (launcher.object(module).unwrap(), entry.0)
+        })
         .unwrap();
     fs::write(root.join("metadata.o"), metadata).unwrap();
     fs::write(

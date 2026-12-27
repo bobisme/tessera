@@ -41,6 +41,8 @@ pub const REGEX_FEATURE: &str = "regular-expressions";
 pub const RECURSION_FEATURE: &str = "recursion";
 /// The helper that formats a timestamp.
 pub const TIMESTAMP_TEXT_FEATURE: &str = "timestamp-text";
+/// [`REPEATED`] sites.
+pub const REPEATED_FEATURE: &str = "repeated-sites";
 /// Random keys on either side of an entry, and the helpers that derive keys
 /// and draw from them.
 pub const RANDOM_FEATURE: &str = "random-keys";
@@ -1023,6 +1025,11 @@ fn text_at(address: u64, count: u64) -> Option<String> {
     std::str::from_utf8(bytes).ok().map(str::to_owned)
 }
 
+/// In the place of a [`Detail`]: the site is equal to an earlier one, whose place
+/// among the bytes of all sites follows. Every expanded call copies the sites of
+/// its function, so large programs have the same ones many times.
+pub const REPEATED: u8 = 255;
+
 pub struct Site<'a> {
     pub detail: Detail,
     pub message: &'a str,
@@ -1089,7 +1096,7 @@ impl<'a> Metadata<'a> {
         };
         let sites = cursor.0;
         for _ in 0..site_count {
-            read_site(&mut cursor)?;
+            next_site(&mut cursor, sites)?;
         }
         cursor.0.is_empty().then_some(Self {
             params,
@@ -1100,6 +1107,26 @@ impl<'a> Metadata<'a> {
             site_count,
             sites,
         })
+    }
+
+    /// All sites, each time that they occur.
+    fn sites(&self) -> impl Iterator<Item = Site<'a>> {
+        let (mut cursor, sites) = (Cursor(self.sites), self.sites);
+        std::iter::from_fn(move || next_site(&mut cursor, sites))
+    }
+
+    /// Whether a launcher without [`REPEATED_FEATURE`] would reject it.
+    pub fn needs_repeated(&self) -> bool {
+        let mut cursor = Cursor(self.sites);
+        while let Some(&tag) = cursor.0.first() {
+            if tag == REPEATED {
+                return true;
+            }
+            if read_site(&mut cursor).is_none() {
+                break;
+            }
+        }
+        false
     }
 
     /// Whether a launcher without [`TEXT_FEATURE`] would reject this metadata.
@@ -1221,26 +1248,22 @@ impl<'a> Metadata<'a> {
     /// reserve too few words for a failure. The second depends on every site of
     /// the module, also in a program without a matrix at its entry.
     pub fn needs_shapes(&self) -> bool {
-        let mut sites = Cursor(self.sites);
         (self.params.iter().chain(self.result.values())).any(|value| value.any(Value::is_matrix))
-            || std::iter::from_fn(|| read_site(&mut sites)).any(|site| site.detail == Detail::Holes)
+            || self.sites().any(|site| site.detail == Detail::Holes)
     }
 
     /// Whether a launcher without [`ELEMENTS_FEATURE`] would reject it.
     pub fn needs_elements(&self) -> bool {
-        let mut sites = Cursor(self.sites);
-        std::iter::from_fn(|| read_site(&mut sites)).any(|site| site.detail == Detail::Elements)
+        self.sites().any(|site| site.detail == Detail::Elements)
     }
 
     /// Whether a launcher without [`VALUES_FEATURE`] would reject it.
     pub fn needs_values(&self) -> bool {
-        let mut sites = Cursor(self.sites);
         self.params
             .iter()
             .any(|value| !matches!(value, Value::Leaf(_)))
             || self.result.values().any(Value::needs_values)
-            || std::iter::from_fn(|| read_site(&mut sites))
-                .any(|site| matches!(site.detail, Detail::Shape | Detail::Overflow))
+            || (self.sites()).any(|site| matches!(site.detail, Detail::Shape | Detail::Overflow))
     }
 
     /// Whether a launcher without [`BOXED_FEATURE`] would reject it.
@@ -1264,12 +1287,19 @@ impl<'a> Metadata<'a> {
         if index >= self.site_count {
             return None;
         }
-        let mut cursor = Cursor(self.sites);
-        for _ in 0..index {
-            read_site(&mut cursor)?;
-        }
-        read_site(&mut cursor)
+        self.sites().nth(index)
     }
+}
+
+/// Read a site, or the earlier one that it is equal to. That one is whole.
+fn next_site<'a>(cursor: &mut Cursor<'a>, sites: &'a [u8]) -> Option<Site<'a>> {
+    let here = sites.len() - cursor.0.len();
+    if cursor.0.first() != Some(&REPEATED) {
+        return read_site(cursor);
+    }
+    cursor.byte()?;
+    let earlier = cursor.number()?;
+    read_site(&mut Cursor(sites.get(earlier..here)?))
 }
 
 fn read_site<'a>(cursor: &mut Cursor<'a>) -> Option<Site<'a>> {

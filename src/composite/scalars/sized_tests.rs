@@ -305,6 +305,20 @@ fn refuses(source: &str, message: &str) {
     }
 }
 
+/// The error waits until the type of the state is known, and the `?` after it
+/// has no type until then.
+#[test]
+fn a_wrong_integer_before_a_question_mark_in_a_loop() {
+    refuses(
+        "use std.text as text
+number(word: String) → Result I64 String ← text.parseInt(word) → mapErr(_ ↦ word)
+open(line: String) → Result (String, I64) String ← Ok((line, number(line)?))
+main(lines: Seq String) → Result (Seq (String, I64)) String ←
+  tryFold((done, l) ↦ Ok([..done, open(l)?]), [], lines)",
+        "expected Result I64 String, got Result Int String",
+    );
+}
+
 #[test]
 fn an_int_with_known_bounds_takes_the_type_i64() {
     for source in [

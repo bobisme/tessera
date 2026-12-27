@@ -3232,6 +3232,11 @@ impl Plan {
                     ScalarOp::Boundary(block) => {
                         let start =
                             propagations.partition_point(|(step, _)| *step < block.steps.start);
+                        // In a loop, the error of a value can wait. Then its `?`
+                        // has no type yet, and the error is told at the end.
+                        if propagations.len() == start {
+                            return Err(format!("line {}: ? does not accept Never", steps[i].line));
+                        }
                         kind = sums::boundary_kind(
                             &kind,
                             &propagations[start..],
