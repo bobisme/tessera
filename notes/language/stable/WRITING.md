@@ -500,6 +500,8 @@ edition = "1"
 weather = { path = "../weather" }
 ```
 
+Programs of an edition work with every later compiler. A single file without a `tessera.toml` is edition 1; there is no other one yet.
+
 A package that you use may do nothing outside of your program, unless `tessera.permissions.toml` allows it. The file stands
 beside `tessera.toml`:
 

@@ -462,7 +462,7 @@ binding.
 
 Use package-local `edition` for source grammar and name resolution.
 For the first edition default an omitted field to `"1"`; standalone files
-use the documented toolchain default with an explicit override. Record
+use edition 1 too, forever, unless their first line names a newer one (`bn-3lbhj`). Record
 the effective edition in diagnostics and artifacts. A package selects its
 own edition; a consumer cannot reinterpret a dependency. Support mixed
 editions only when the compiler understands both and can represent the

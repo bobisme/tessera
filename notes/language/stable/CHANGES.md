@@ -5,6 +5,9 @@ change beside what it replaces. The bones hold the reasons, the evidence and the
 differ, `WRITING.md` counts. *(proposed)* marks what is not decided.
 
 **Stable** means that programs written today keep working. So what breaks programs comes before; what only adds can come later.
+It means forever: every later compiler reads every edition, and packages of different editions work together. An edition can only
+change notation, names and what is refused. A package names its edition in `tessera.toml`. A single file that names none is edition 1,
+also when there are newer ones; those stand on its first line, as in `edition 2` (`bn-3lbhj`).
 Not promised (`bn-3lbhj`): the wording of messages, speed, size, and what is marked experimental. `--json` may get more fields.
 
 Column **Tool**: `yes` if `tessera migrate` can rewrite it, `types` if it has to know types for that, `hand` if a person or an
