@@ -170,6 +170,7 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Names of fields in quotes: `⟨"content-type": String⟩` | `bn-31sy4` |
 | Defaults for fields: `top: Int ← 10`, and `⟨top: 2, ..⟩` to take the rest | `bn-1ldg4` |
 | A pattern in a condition: `x is Some(n) and n > 3` | `bn-307gc` |
+| `a // b` and `floorDiv(a, b)`: division that rounds down | `bn-3pkg2` |
 | Old functions that say how to replace them, and `check --fix`: `pub replaced area(...)` | `bn-eafp9` |
 | `Config.fromJsonStrict(text)` refuses unknown fields, for files that people write | `bn-b07mz` |
 | `pub deprecated heavy(...)`: a note at each call, and nothing is rewritten | `bn-eafp9` |

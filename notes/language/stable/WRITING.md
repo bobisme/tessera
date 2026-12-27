@@ -155,13 +155,15 @@ not get in the way of the function `count(...)` or `lines(...)`.
   For grids and arithmetic with arrays see [Arrays of numbers](#arrays-of-numbers).
 - `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`. Logic is `and`, `or`, `not x`. `-x` is a negative.
   `1 ≤ n ≤ 9` works. Texts are ordered by the code of their characters: digits, capitals, small letters.
-- What binds closest comes first: `x?`, `f(x)`, `xs[i]`; `-x`, `not`; `×` `÷` `@`; `+` `-`; `..<` `..=`; `=` `<` `is` and the like; `and`; `or`; `→`.
+- What binds closest comes first: `x?`, `f(x)`, `xs[i]`; `-x`, `not`; `×` `÷` `//` `@`; `+` `-`; `..<` `..=`; `=` `<` `is` and the like; `and`; `or`; `→`.
   So `wanted - got → abs` is `abs(wanted - got)`, and `not` needs brackets in front of a comparison: `not (a < b)`. `if`, `match` and a
   lambda reach as far as they can: in `if full then xs else ys → sort` only `ys` is sorted.
 - Arguments are worked out from left to right, all of them: `getOr(found, fetch(url)?)` always fetches; use `match`. `and` and `or` stop early.
 - `if` always has an `else`: `if verbose then io.print("reading")? else ()`. A line whose value nobody uses is refused, such as
   `io.print("reading")` without the `?`.
-- `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `quotient(7, 2) ⇒ 3`.
+- `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `7 // 2 ⇒ 3`; it rounds
+  down, `-7 // 2 ⇒ -4`, and goes with `modulo`. `quotient` cuts toward zero and goes with `remainder`. An `F64` holds about 16 digits,
+  so for exact results with larger numbers use `//`, not `÷`.
   An `Int` and an `F64` do not mix, except for a number written out and a `length`: write `toF64(n) × x`.
 - `[1, ..xs, ..(if long then [2] else [])]` puts the items of other arrays in.
 - Inside brackets of any kind a line may end anywhere, and a function, `match` or `if` may take several lines:
