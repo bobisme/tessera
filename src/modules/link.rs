@@ -1586,7 +1586,7 @@ impl Project {
         let main = &signatures[&start];
         if has_symbolic_signature(main) {
             return Err(format!(
-                "{}:{}: symbolic Type and Identity require a helper called from a concrete entry",
+                "{}:{}: a symbolic Type requires a helper called from a concrete entry",
                 entry.display(),
                 main.name.line + 1
             )
@@ -1751,7 +1751,7 @@ impl Project {
                 && !scalar_signature
             {
                 return Err(format!(
-                    "{}: an entry with no implicit input needs a result type, as in {}() → Int ← …",
+                    "{}: an entry without an input needs a result type, as in {}() → Int ← …",
                     loc(),
                     def.name.text
                 )

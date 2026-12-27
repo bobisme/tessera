@@ -117,10 +117,10 @@ def trial(tmp):
     lean = ["lean", "-DwarningAsError=true"]
     shutil.copy(ROOT / "verification/StableTop.lean", tmp)
     source = (ROOT / "examples/day1.tes").read_text()
-    glyphs = (ROOT / "examples/day1-glyph.tes").read_text()
+    other = (ROOT / "examples/day1-other.tes").read_text()
     edits = [
         ("original", source, 2),
-        ("glyphs", glyphs, 0),
+        ("other", other, 0),
         ("most five", source.replace("take 3", "take 5", 1), 1),
         ("both five", source.replace("take 3", "take 5"), 1),
         ("restore", source, 0),

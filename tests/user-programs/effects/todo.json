@@ -12,6 +12,17 @@
     "files": {
       "todo.txt": "[ ] bread\n"
     },
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/todo.tes",
+        "line": 50,
+        "start": 4
+      },
+      "message": "entry returned Err(\"usage: todo list | add TITLE | done NUMBER\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"usage: todo list | add TITLE | done NUMBER\")\n",
     "stdout": ""
@@ -72,6 +83,17 @@
     "files": {
       "todo.txt": "[ ] bread\n[ ] milk\n"
     },
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/todo.tes",
+        "line": 50,
+        "start": 4
+      },
+      "message": "entry returned Err(\"there is no item 7\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"there is no item 7\")\n",
     "stdout": ""
@@ -90,6 +112,17 @@
     "files": {
       "todo.txt": "[ ] bread\nbroken\n"
     },
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/todo.tes",
+        "line": 50,
+        "start": 4
+      },
+      "message": "entry returned Err(\"x is not a number\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"x is not a number\")\n",
     "stdout": ""
@@ -104,6 +137,17 @@
       "--",
       "list"
     ],
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/todo.tes",
+        "line": 50,
+        "start": 4
+      },
+      "message": "entry returned Err(\"reading: NotFound\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"reading: NotFound\")\n",
     "stdout": ""
@@ -134,6 +178,17 @@
       "--write=todo.txt",
       "--"
     ],
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/todo.tes",
+        "line": 50,
+        "start": 4
+      },
+      "message": "entry returned Err(\"usage: todo list | add TITLE | done NUMBER\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"usage: todo list | add TITLE | done NUMBER\")\n",
     "stdout": ""

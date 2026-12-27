@@ -50,7 +50,7 @@ fn independent_processes() {
     );
     let mut warm = vec![];
     for _ in 0..11 {
-        let (text, duration) = check("examples/day1-glyph.tes");
+        let (text, duration) = check("examples/day1-other.tes");
         assert!(
             text.contains("0 checked, 0 inactive, 2 from disk"),
             "{text}"

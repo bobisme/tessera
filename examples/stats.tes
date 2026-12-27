@@ -1,7 +1,7 @@
-mean ← sum ÷ length
+mean(xs) ← sum(xs) ÷ length(xs)
 
 variance(xs) ←
   μ ← mean xs
   mean ((map(toF64, xs) - μ)²)
 
-stats ← ⟨mean: mean ∥ variance: variance⟩
+stats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩

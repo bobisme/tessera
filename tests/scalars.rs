@@ -332,16 +332,6 @@ fn optimized_cpu_preserves_lazy_if_and_strict_where() {
 
     for (source, input, message) in [
         (
-            "f(x) : F64 → F64 ← where(x = 0.0, 0.0, 1.0 ÷ x)",
-            "0",
-            "division by zero",
-        ),
-        (
-            "f(flag) : Bool → Int ← where(flag, quotient(1, 0), toInt(1.5))",
-            "false",
-            "division by zero",
-        ),
-        (
             "f(x) : F64 → F64 ← if x > 0.0 then 0.0 else 1.0 ÷ x",
             "0",
             "division by zero",
@@ -432,7 +422,7 @@ fn control_flow_checks_unselected_operands_and_arms() {
         ("Int → Int", "if x then 1 else 2", "if needs scalar Bool"),
         ("Int → Bool", "true or x", "or needs scalar Bool"),
         ("Int → Bool", "false and x", "and needs scalar Bool"),
-        ("Int → Int", "where(x, 1, 2)", "where needs scalar Bool"),
+        ("Int → Int", "where(true, 1, 2)", "write 'if test then a else b'"),
         ("Int → Int", "if true then 1 else false", "common arm type"),
         (
             "Int → Int",
@@ -545,8 +535,8 @@ fn optional_folding_and_budget_fallback_agree_with_reference_and_generated_cpu()
 }
 
 #[test]
-fn folding_does_not_drop_checked_work_from_selected_or_strict_arms() {
-    for body in ["if true then bad(x) else 0", "where(false, bad(x), 0)"] {
+fn folding_does_not_drop_checked_work_from_selected_arms() {
+    for body in ["if true then bad(x) else 0", "if false then 0 else bad(x)"] {
         let source =
             format!("bad(x) ←\n  _ ← toI64(9223372036854775807) + 1\n  7\nf(x) : Int → Int ← {body}");
         let dir = tempfile::tempdir().unwrap();

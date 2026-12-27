@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[\"date,region,amount\\n2023-02-29,north,1.00\\n2024-01-03,,5\\n2024-01-03,west,1.234\\nbad\\n\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "text/csvreport.tes",
+        "line": 45,
+        "start": 10
+      },
+      "message": "entry returned Err(\"line 2: bad date \\\"2023-02-29\\\"\\nline 3: bad amount \\\"5\\\"\\nline 4: bad amount \\\"1.234\\\"\\nline 5: 1 cells instead of 3\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"line 2: bad date \\\"2023-02-29\\\"\\nline 3: bad amount \\\"5\\\"\\nline 4: bad amount \\\"1.234\\\"\\nline 5: 1 cells instead of 3\")\n",
     "stdout": ""
@@ -22,6 +33,17 @@
       "-"
     ],
     "input": "[\"wrong header\\n\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "text/csvreport.tes",
+        "line": 45,
+        "start": 10
+      },
+      "message": "entry returned Err(\"unexpected header: wrong header\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"unexpected header: wrong header\")\n",
     "stdout": ""
@@ -31,6 +53,17 @@
       "-"
     ],
     "input": "[\"\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "text/csvreport.tes",
+        "line": 45,
+        "start": 10
+      },
+      "message": "entry returned Err(\"empty file\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"empty file\")\n",
     "stdout": ""

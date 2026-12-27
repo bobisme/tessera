@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[[[0.9,0.2],[0.5,0.5]],[\"sun\",\"rain\"],3]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 7,
+        "file": "numbers/markov.tes",
+        "line": 22,
+        "start": 6
+      },
+      "message": "entry returned Err(\"row 1 adds up to 1.10\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"row 1 adds up to 1.10\")\n",
     "stdout": ""
@@ -31,6 +42,17 @@
       "-"
     ],
     "input": "[[[0.9,0.1]],[\"sun\",\"rain\"],3]",
+    "report": {
+      "class": "precondition",
+      "declaration": {
+        "end": 7,
+        "file": "numbers/markov.tes",
+        "line": 22,
+        "start": 6
+      },
+      "message": "Nat 'n' from argument 1 axis 0 is 1, but argument 1 axis 1 has 2",
+      "operation": "input"
+    },
     "status": 1,
     "stderr": "Nat 'n' from argument 1 axis 0 is 1, but argument 1 axis 1 has 2\n",
     "stdout": ""

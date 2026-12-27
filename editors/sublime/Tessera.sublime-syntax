@@ -218,8 +218,6 @@ contexts:
       scope: keyword.operator.arrow.tessera
     - match: '∑'
       scope: keyword.operator.reduction.tessera
-    - match: '[∏↑⍖⍏⊕⧻]'
-      scope: keyword.operator.glyph.tessera
     - match: '[⟨⟩∥]'
       scope: punctuation.section.record.tessera
     - match: '(?<=[\p{L}\p{N}_)\]])\?'

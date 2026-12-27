@@ -97,7 +97,7 @@ In a raw string, `r"…"`, a backslash is an ordinary character, which suits reg
 
 Access fields with dot notation, such as `report.most`.
 
-## Operators and glyphs
+## Operators
 
 | Symbol | Meaning |
 |---|---|
@@ -107,15 +107,13 @@ Access fields with dot notation, such as `report.most`.
 | `⇒` | expected output in a test table |
 | `×` `÷` `²` | multiply, divide, square (`*` and `/` also work) |
 | `≤` `≥` `≠` | comparisons (`<=`, `>=`, `!=` also work) |
-| `∑` `∏` | sum and product |
-| `⍖` `⍏` | rank keys by frequency, descending or ascending |
-| `↑3` | take first three elements |
+| `∑i,j` | sum over positions |
 | `..<` `..=` | half-open and inclusive integer ranges |
 | `..xs` | spread a sequence inside a list literal, or match remaining items |
 | `r"…"` `f"…"` | raw string and interpolated string |
 | `?` | typed synthesis hole, or `Result`/`Option` error propagation |
 
-See [Operations](/docs/primitives/) for every primitive's type, glyph, and failure conditions.
+See [Operations](/docs/primitives/) for every primitive's type, operator, and failure conditions.
 
 ## Variants and pattern matching
 

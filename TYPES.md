@@ -77,9 +77,7 @@ definitions. The CLI uses its native pointer width.
 `tessera plan FILE.tes --explain` reports precomputed scalar values and
 operations kept at runtime after a failed attempt or budget exhaustion.
 For example, `if true then 6 × 7 else quotient(1, 0)` folds to `42`: the
-unselected arm is type-checked but never executed. `where` evaluates both
-arms in source order, so `where(true, 42, quotient(1, 0))` still fails
-at runtime. When an attempted fold fails, the original step retains its
+unselected arm is type-checked but never executed. When an attempted fold fails, the original step retains its
 checked failure and source location.
 
 The interpreter and generated CPU kernels share the same decisions for
@@ -601,8 +599,6 @@ reciprocalOrZero(x) : F64 → F64 ← if x = 0 then 0.0 else 1.0 ÷ x
 
 `if` requires a scalar `Bool`. Both arms must have a common scalar type,
 and only the selected arm runs. On zero, the example returns zero.
-`where(x = 0, 0.0, 1.0 ÷ x)` instead fails on zero: it evaluates its mask
-and both values left to right before choosing a result.
 
 An arm can be an indented block, whose bindings end with it. `else` aligns
 with its statement or is deeper:
@@ -734,29 +730,27 @@ the interpreter goes on. Both say `needs too much stack`.
 ### Symbolic helper signatures
 
 In a module with a concrete scalar entry, a helper signature can name the
-types and identities its arguments must share:
+types that its arguments must share:
 
 ```tessera
 keep(x) : Type a → Type a ← x
-choose(x, y) : Nominal origin × Nominal origin → Nominal origin ← x
+choose(x, y) : Type a × Type a → Type a ← x
 first(x, y) : Vec (Type a) n × Vec (Type a) n → Vec (Type a) n ← x
 ```
 
-`Type a` names an inferred value type. `Nominal origin` names the `Identity`
-of an existing nominal variant declaration, including its defining module.
-Cases of the same variant share its identity. A symbolic extent such as `n`
+`Type a` names an inferred value type. A type declared with `type` is another
+one than every other, also if both have the same cases, so `choose` refuses two
+of them. A symbolic extent such as `n`
 has kind `Nat`. Every symbol is local to its helper signature and must have
 one kind there. Result symbols must be introduced by arguments. Each call
-gets its own substitution; a later call can use a different type, extent,
-or identity. See the [runnable module fixture](tests/fixtures/polymorphism/kinded.tes).
+gets its own substitution; a later call can use a different type or extent. See the [runnable module fixture](tests/fixtures/polymorphism/kinded.tes).
 
 Symbolic annotations can appear directly or in tuple and record signatures;
 a dense element can use `(Type a)`. Scalar helpers infer a named extent from
 a statically known dense axis. Use the ranked array path below for symbolic
 execution shapes and runtime extent checks. The scalar checker also needs a
 known type for `Type a`: a bare `None` cannot infer a payload type. Integer
-refinements at a `Type a` occurrence are treated as `Int`. `Nominal origin`
-preserves the actual variant type through specialization. Generic variant
+refinements at a `Type a` occurrence are treated as `Int`. Generic variant
 declarations, phantom parameters, and freshly minted dataset identities are
 separate features.
 

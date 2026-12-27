@@ -121,6 +121,21 @@ pub(crate) fn replaced(name: &str) -> Option<&'static str> {
     })
 }
 
+/// What to write for a symbol of the older right-to-left form (bn-ym6f9).
+fn named(symbol: char) -> Option<&'static str> {
+    Some(match symbol {
+        '⊕' | '⧻' => "frequencies",
+        '⍖' => "keysByCount(desc)",
+        '⍏' => "keysByCount(asc)",
+        '↑' => "take",
+        '∏' => "product",
+        _ => return None,
+    })
+}
+
+/// It meant any type with a name of its own.
+pub(crate) const NOMINAL: &str = "Nominal";
+
 /// Fixed-size integers that are planned but not built (bn-3jfeo).
 pub(crate) const PLANNED: [&str; 6] = ["I8", "I16", "I32", "U16", "U32", "U64"];
 
@@ -544,6 +559,17 @@ impl Scanner<'_> {
                         }
                         self.problem_with_replacement(start..self.at, message, Some(new.into()));
                     }
+                    // `Nominal x` stood in signatures (bn-ym6f9). A type of the
+                    // program can have that name.
+                    if name == NOMINAL
+                        && self.rest().trim_start_matches(' ').starts_with(name_start)
+                    {
+                        self.problem_with_replacement(
+                            start..self.at,
+                            "Nominal x is not part of Tessera any more; write a plain type parameter, as in Type x, or the name of the type".into(),
+                            Some("Type".into()),
+                        );
+                    }
                     if matches!(name, "I64" | "U8") && self.peek() == Some('[') && self.names_type()
                     {
                         self.problem_with_replacement(
@@ -563,7 +589,13 @@ impl Scanner<'_> {
                     self.bump();
                 }
                 _ => {
-                    if name_part(c) {
+                    if let Some(name) = named(c) {
+                        self.problem(
+                            start,
+                            format!("the symbol {c} is not part of Tessera any more; write a pipeline with {name}, as in f(xs) ← xs → {name}{}",
+                                if c == '↑' { "(3)" } else { "" }),
+                        );
+                    } else if name_part(c) {
                         self.problem(
                             start,
                             format!("U+{:04X} cannot start an identifier", c as u32),
@@ -1037,7 +1069,7 @@ mod tests {
 
     #[test]
     fn docs_attach_to_definitions() {
-        let src = "## Arithmetic mean.\nmean ← sum ÷ length\n\n## Three smallest.\n##\n## Sorted ascending.\nrequires input length ≥ 3\nsmallest : Vec Int n → Vec Int 3\nsmallest(xs) ← xs → sort → take 3 ## not a doc\n";
+        let src = "## Arithmetic mean.\nmean(xs) ← sum(xs) ÷ length(xs)\n\n## Three smallest.\n##\n## Sorted ascending.\nrequires input length ≥ 3\nsmallest : Vec Int n → Vec Int 3\nsmallest(xs) ← xs → sort → take 3 ## not a doc\n";
         let s = split(src).unwrap();
         assert_eq!(
             s.docs,

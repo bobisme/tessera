@@ -13,7 +13,7 @@ end), "Tessera LSP did not attach")
 local edited = lines[2]:gsub("take ", "take  ")
 vim.api.nvim_buf_set_lines(source, 1, 2, false, { edited })
 local tick = vim.api.nvim_buf_get_changedtick(source)
-for _, view in ipairs({ "graph", "pipeline", "glyph" }) do
+for _, view in ipairs({ "graph", "pipeline" }) do
   vim.cmd("TesseraView " .. view)
   assert(vim.wait(5000, function()
     return vim.api.nvim_get_current_buf() ~= source
@@ -73,9 +73,9 @@ vim.api.nvim_feedkeys("q", "mx", false)
 -- Evict the client's handle from another consumer of the same connection.
 local client = vim.lsp.get_clients({ name = "tessera", bufnr = source })[1]
 local other = client:request_sync("tessera/viewDelta", {
-  uri = vim.uri_from_bufnr(source), version = vim.lsp.util.buf_versions[source], view = "glyph",
+  uri = vim.uri_from_bufnr(source), version = vim.lsp.util.buf_versions[source], view = "pipeline",
 }, 2000, source)
-assert(other and other.result.full.view == "glyph")
+assert(other and other.result.full.view == "pipeline")
 vim.cmd("TesseraView pipeline")
 assert(vim.wait(5000, function() return vim.api.nvim_get_current_buf() ~= source end))
 assert(vim.fn.search("4 distinct input keys") > 0)

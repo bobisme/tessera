@@ -400,7 +400,7 @@ pub(super) fn check_operands(
             op.name()
         ));
     }
-    if !matches!(op, ScalarOp::Select { lazy: true, .. } | ScalarOp::Match(_))
+    if !matches!(op, ScalarOp::Select { .. } | ScalarOp::Match(_))
         && op.operands().any(|id| slots[id].has_stream())
     {
         return Err(format!(

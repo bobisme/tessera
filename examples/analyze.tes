@@ -1,4 +1,4 @@
-mean ← sum ÷ length
+mean(xs) ← sum(xs) ÷ length(xs)
 distance(v) ← ∑i,j (v[i] - v[j])²
 analyze(xs) ←
   ys ← xs → positive

@@ -192,7 +192,7 @@ fn batch_lean_and_recovery() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"examples/day1.tes\nexamples/day1.txt\nexamples/day1-glyph.tes\n")
+        .write_all(b"examples/day1.tes\nexamples/day1.txt\nexamples/day1-other.tes\n")
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(!result.status.success());

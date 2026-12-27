@@ -306,19 +306,18 @@ mod view_edits;
 fn authoring_views_share_slots_and_trace_take_to_distinct_input_keys() {
     let mut c = Client::start("serve", false);
     let named = include_str!("../examples/day1.tes");
-    let glyph = include_str!("../examples/day1-glyph.tes");
-    for (source, take_text, frequencies_text) in
-        [(named, "take 3", "frequencies xs"), (glyph, "↑3", "⊕⧻")]
-    {
+    let other = include_str!("../examples/day1-other.tes");
+    for (source, take_text, frequencies_text) in [
+        (named, "take 3", "frequencies xs"),
+        (other, "take(3)", "frequencies"),
+    ] {
         let opened = c.call("tessera/open", json!({"text":source}));
         let id = &opened["revision"];
         let view =
             |c: &mut Client, kind: &str| c.call("tessera/view", json!({"revision":id,"view":kind}));
         let graph = view(&mut c, "graph");
         let pipeline = view(&mut c, "pipeline");
-        let compact = view(&mut c, "glyph");
         assert_eq!(pipeline["dictionary"], graph["dictionary"]);
-        assert_eq!(compact["dictionary"], graph["dictionary"]);
         assert_eq!(graph["dictionary"]["slots"][1]["ty"], "ordered_counts");
         assert_eq!(graph["uses"][1], 2);
         if source == named {
@@ -336,18 +335,6 @@ fn authoring_views_share_slots_and_trace_take_to_distinct_input_keys() {
                 .as_str()
                 .unwrap()
                 .ends_with("%1 → keysByCount(desc)")
-        );
-        assert!(
-            compact["rows"][2]["text"]
-                .as_str()
-                .unwrap()
-                .ends_with("⍖ %1")
-        );
-        assert!(
-            compact["rows"][5]["text"]
-                .as_str()
-                .unwrap()
-                .ends_with("⍏ %1")
         );
         let operations = &graph["dictionary"]["operations"];
         assert_eq!(
@@ -419,7 +406,7 @@ fn editor_views_follow_unsaved_source_and_check_promises_statically() {
     c.read();
     let result = c.call(
         "tessera/view",
-        json!({"uri":uri,"version":2,"view":"glyph"}),
+        json!({"uri":uri,"version":2,"view":"pipeline"}),
     );
     assert_eq!(result["document"], json!({"uri":uri,"version":2}));
     let take = &result["dictionary"]["operations"][2];
@@ -843,7 +830,7 @@ fn rpc_recovery_and_forks() {
 #[test]
 fn primitive_catalogue_is_shared_by_agent_hover_and_plan() {
     let mut agent = Client::start("serve", false);
-    let info = agent.call("tessera/primitives", json!({"name":"↑"}));
+    let info = agent.call("tessera/primitives", json!({"name":"take"}));
     let text = "f(xs) ← xs → take 2";
     let opened = agent.call("tessera/open", json!({"text":text}));
     let plan = agent.call(
@@ -866,7 +853,6 @@ fn primitive_catalogue_is_shared_by_agent_hover_and_plan() {
     editor.notify("initialized", json!({}));
     for (uri, source, needle, builtin) in [
         ("untitled:primitive", text, "take", true),
-        ("untitled:glyph", "f ← ↑2", "↑", true),
         ("untitled:shadow", "f(take) ← take → sort", "take", false),
     ] {
         editor.notify(
@@ -1653,7 +1639,7 @@ fn editor_navigates_and_renames_names() {
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
     let uri = "file:///stats.tes";
-    let text = "mean ← sum ÷ length\nvariance(xs) ←\n  μ ← mean xs  # μ\n  mean ((xs - μ)²)\nstats ← ⟨mean: mean ∥ variance: variance⟩\n";
+    let text = "mean(xs) ← sum(xs) ÷ length(xs)\nvariance(xs) ←\n  μ ← mean xs  # μ\n  mean ((xs - μ)²)\nstats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩\n";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":7,"text":text}}),

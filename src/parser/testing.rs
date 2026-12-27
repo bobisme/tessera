@@ -294,7 +294,8 @@ impl<'a> Parser<'a> {
     ) -> Result<Operand, String> {
         let arguments = if self.eat("(") {
             self.test_list(")", Self::pipeline)?
-        } else if let Some(input) = self.implicit {
+        } else if let Some(input) = self.unnamed {
+            // The body of `total ← sum`, called with that input.
             vec![input]
         } else if self
             .test
@@ -380,14 +381,14 @@ impl<'a> Parser<'a> {
         {
             return Err(format!("line {line}: recursive call to {name}"));
         }
-        let saved = (self.pos, std::mem::take(&mut self.names), self.implicit);
+        let saved = (self.pos, std::mem::take(&mut self.names), self.unnamed);
         self.active.push(ExpansionFrame {
             code: Expansion::Named(name),
             specialization: None,
             site: site.clone(),
         });
         self.pos = body;
-        self.implicit = implicit.then_some(input);
+        self.unnamed = implicit.then_some(input);
         let mut tuples = vec![];
         for ((param, at), value) in params.into_iter().flatten().zip(arguments) {
             if param == "(" {
@@ -425,7 +426,7 @@ impl<'a> Parser<'a> {
         }
         self.graph.call_span = previous;
         self.active.pop();
-        (self.pos, self.names, self.implicit) = saved;
+        (self.pos, self.names, self.unnamed) = saved;
         Ok(output)
     }
 

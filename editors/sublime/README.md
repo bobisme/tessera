@@ -8,7 +8,7 @@
 - decimal, hexadecimal and underscored numbers;
 - `pub`, `use … as`, `type`, `spec`, `effects`, `test`, `property`, `bench`, `if`/`then`/`else`, `match`, `and`/`or`/`not`;
 - definition names, local bindings, record field keys, `requires`/`ensures` contracts and `← ?` holes;
-- builtin types, constructors, builtin functions and the operators `← → ↦ ⇒ ∑ ⟨ ∥ ⟩`, plus the glyphs.
+- builtin types, constructors, builtin functions and the operators `← → ↦ ⇒ ∑ ⟨ ∥ ⟩`.
 
 It is lexical only. For highlighting that resolves names, use the `tessera lsp` semantic tokens in an editor.
 

@@ -824,7 +824,7 @@ fn qualified_names_and_diamond_reexports_preserve_scope() {
     assert!(
         cli(root, &["run", "plain.tes", "input"])
             .unwrap_err()
-            .contains("no implicit input")
+            .contains("an entry without an input")
     );
     let app = package(root, "client", "dep={path='../libpkg'}");
     fs::write(

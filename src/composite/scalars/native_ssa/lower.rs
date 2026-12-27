@@ -363,10 +363,10 @@ impl<'a> Lowering<'a> {
                     )?;
                     return self.match_arms(builder, block, index, branch, publish);
                 }
-                super::ScalarOp::Select { arms, lazy: true } => {
+                super::ScalarOp::Select { arms } => {
                     let block =
                         self.region_steps(builder, start, range.start..arms[0].steps.start)?;
-                    return self.select_arms(builder, block, index, arms, true, publish);
+                    return self.select_arms(builder, block, index, arms, publish);
                 }
                 _ => (),
             }
@@ -491,9 +491,7 @@ impl<'a> Lowering<'a> {
             let values = match steps[index].op {
                 Operation::Value(ref op) => self.general(builder, &mut block, index, op)?,
                 Operation::Argument(argument) => self.params[argument].clone(),
-                Operation::Select { arms, lazy } => {
-                    self.select(builder, &mut block, index, arms, lazy)?
-                }
+                Operation::Select { arms } => self.select(builder, &mut block, index, arms)?,
                 Operation::Aggregate => self.aggregate(builder, &mut block, index)?,
                 Operation::Effect(op) => self.effect(builder, &mut block, index, op)?,
                 Operation::Task(ref op) => self.concurrency(builder, &mut block, index, op)?,
@@ -800,21 +798,9 @@ impl<'a> Lowering<'a> {
         block: &mut BlockId,
         index: usize,
         arms: &[Block; 2],
-        lazy: bool,
     ) -> Result<Vec<ValueId>, Error> {
         let metadata = &self.steps[index].metadata;
         let shape = &self.steps[index].shape;
-        let condition = self.value(self.plan.steps[index].src);
-        if !lazy && self.steps[index].join.is_none() {
-            let [yes, no] = arms;
-            let yes = self.widen(builder, *block, yes.result, shape, metadata)?;
-            let no = self.widen(builder, *block, no.result, shape, metadata)?;
-            return yes
-                .into_iter()
-                .zip(no)
-                .map(|(yes, no)| one(builder, *block, Op::Select(condition, yes, no), metadata))
-                .collect();
-        }
         let copy = self.steps[index].join;
         let join = self
             .begin_join(builder, shape.types(), copy, metadata)?
@@ -824,7 +810,6 @@ impl<'a> Lowering<'a> {
             *block,
             index,
             arms,
-            lazy,
             |lowering, builder, end, slot, at| {
                 let result = lowering.widen(builder, end, slot, shape, metadata)?;
                 lowering.enter_join(builder, end, &join, result, at, metadata)
@@ -834,15 +819,13 @@ impl<'a> Lowering<'a> {
         self.finish_join(builder, join)
     }
 
-    /// Run each selected arm and hand its result to `finish`. A strict
-    /// selection has already evaluated both arms.
+    /// Run each selected arm and hand its result to `finish`.
     fn select_arms(
         &mut self,
         builder: &mut Builder<'_>,
         block: BlockId,
         index: usize,
         arms: &[Block; 2],
-        lazy: bool,
         mut finish: impl FnMut(
             &mut Self,
             &mut Builder<'_>,
@@ -862,12 +845,8 @@ impl<'a> Lowering<'a> {
         )?;
         let owners = self.collection_owners.clone();
         for (which, (arm, entry)) in arms.iter().zip([yes, no]).enumerate() {
-            let (end, at) = if lazy {
-                let end = self.region_steps(builder, entry, arm.steps.clone())?;
-                (end, self.region_end(index, which))
-            } else {
-                (entry, self.after(index))
-            };
+            let end = self.region_steps(builder, entry, arm.steps.clone())?;
+            let at = self.region_end(index, which);
             finish(self, builder, end, arm.result, at)?;
             self.restore_collection_owners(&owners);
         }

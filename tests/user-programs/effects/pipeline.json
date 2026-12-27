@@ -31,6 +31,23 @@
       "-"
     ],
     "input": "[[1,2,3],0]",
+    "report": {
+      "call": {
+        "end": 95,
+        "file": "effects/pipeline.tes",
+        "line": 42,
+        "start": 85
+      },
+      "class": "precondition",
+      "declaration": {
+        "end": 24,
+        "file": "effects/pipeline.tes",
+        "line": 31,
+        "start": 12
+      },
+      "message": "channel capacity must be in 1..4096 [task root]",
+      "operation": "channel"
+    },
     "status": 1,
     "stderr": "channel capacity must be in 1..4096 [task root]\n",
     "stdout": ""

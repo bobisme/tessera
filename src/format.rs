@@ -501,7 +501,7 @@ fn space(
             loose.contains(&(line, k - 1))
         } else if matches!(t, "," | ")" | "]" | "²" | ".")
             || (t == "?" && a != "←")
-            || matches!(a, "(" | "." | "↑")
+            || matches!(a, "(" | ".")
         {
             false
         } else if unary_prev {
@@ -510,8 +510,6 @@ fn space(
             false
         } else if a == ".." && (k == 1 || matches!(tokens[k - 2].0, "[" | "," | "(")) {
             // `..xs` in a list. A rune range has an operand before its dots.
-            false
-        } else if a == "⊕" && t == "⧻" {
             false
         } else if import && t == "(" {
             true
@@ -604,10 +602,6 @@ mod tests {
             (
                 "d(v) ← ∑i , j (v[ i ]-v[j])²",
                 "d(v) ← ∑i,j (v[i] - v[j])²\n",
-            ),
-            (
-                "solve ← ⟨ most:∏↑3⍖∥least: ∏ ↑ 3 ⍏ ⟩ ⊕ ⧻",
-                "solve ← ⟨most: ∏ ↑3 ⍖ ∥ least: ∏ ↑3 ⍏⟩ ⊕⧻\n",
             ),
             (
                 "m : Matrix Int m k×Matrix Int k n→Matrix Int m n\nm(a,b) ← a@b",

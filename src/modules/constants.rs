@@ -27,8 +27,8 @@ struct Evaluator<'a> {
     hash: blake3::Hasher,
 }
 
-/// Whether a definition such as `limit ← 100` stands beside others, or is used
-/// in a way that needs a message. Only the linker knows these values.
+/// Whether a definition such as `limit ← 100` stands beside others, or one is
+/// written or used in a way that needs a message. Only the linker knows these values.
 pub(super) fn used(text: &str) -> bool {
     let mut bare = false;
     let mut typed = false;
@@ -53,18 +53,21 @@ pub(super) fn used(text: &str) -> bool {
                 .is_some_and(|(ty, _)| crate::products::arrow(ty).is_none());
     }
     typed
-        || (bare && count > 1 || lambda)
+        || (bare || lambda)
             && match Project::trial(text.into()) {
                 Ok(project) => project.files.values().any(|file| {
                     let module = &file.module;
                     !super::in_library(&module.file)
+                        && (count > 1 || lambda)
                         && module
                             .definitions
                             .iter()
                             .any(|def| def.constant || def.gives > 0)
                 }),
                 Err(message) => {
-                    message.contains(" is a value, ") || message.contains(" is a function; write ")
+                    message.contains(" is a value, ")
+                        || message.contains(" is a function; write ")
+                        || message.contains(" combines functions ")
                 }
             }
 }

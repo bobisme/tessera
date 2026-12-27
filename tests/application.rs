@@ -453,7 +453,7 @@ fn linked_applications_reach_the_interpreter_and_cpu_build() {
             "vectors",
             include_str!("fixtures/application/vectors.tes"),
             "9 2 8 1 4",
-            "⟨implicit: [1, 2, 4], direct: [1, 2, 4], partial: [1, 2, 4], total: 29⟩",
+            "⟨named: [1, 2, 4], direct: [1, 2, 4], partial: [1, 2, 4], total: 29⟩",
         ),
         (
             "arrays",
@@ -796,11 +796,7 @@ fn rejects_extra_missing_and_ambiguous_actuals() {
         ),
         (
             "f : Int → Int\nidentity(y) ← y\napply(g, x) ← g(x)\nf ← apply(identity, 1)",
-            "ambiguous implicit input to identity",
-        ),
-        (
-            "f : Int → Int\nidentity(y) ← y\nadd(a, b) ← a + b\nf ← add(1)",
-            "ambiguous implicit input to add",
+            "this definition names no parameter, so its body has to be a function",
         ),
         (
             "f : Int → Int\nzero() ← 0\nf ← zero",

@@ -317,7 +317,7 @@ mod tests {
         );
         assert_eq!(
             g.plan(true),
-            parse(include_str!("../examples/day1-glyph.tes"))
+            parse(include_str!("../examples/day1-other.tes"))
                 .unwrap()
                 .plan(true)
         );

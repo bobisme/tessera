@@ -1,0 +1,3 @@
+solve(numbers) ←
+  table ← numbers → frequencies
+  ⟨most: table → keysByCount(desc) → take(3) → product ∥ least: table → keysByCount(asc) → take(3) → product⟩

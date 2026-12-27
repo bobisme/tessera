@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[[3.0,3.0],4]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "numbers/histogram.tes",
+        "line": 9,
+        "start": 11
+      },
+      "message": "entry returned Err(\"nothing to divide\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"nothing to divide\")\n",
     "stdout": ""
@@ -22,6 +33,17 @@
       "-"
     ],
     "input": "[[],4]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "numbers/histogram.tes",
+        "line": 9,
+        "start": 11
+      },
+      "message": "entry returned Err(\"no values\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"no values\")\n",
     "stdout": ""
@@ -31,6 +53,17 @@
       "-"
     ],
     "input": "[[1.0,2.0],0]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "numbers/histogram.tes",
+        "line": 9,
+        "start": 11
+      },
+      "message": "entry returned Err(\"nothing to divide\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"nothing to divide\")\n",
     "stdout": ""

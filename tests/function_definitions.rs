@@ -130,7 +130,6 @@ fn built_in_functions_can_miss_arguments() {
         ("filter(x ↦ x > 1)", "Seq Int", "Seq Int", "[1, 2]", "[2]"),
         ("quotient(100)", "Int", "Int", "7", "14"),
         ("getOr(Some(3))", "Int", "Int", "4", "3"),
-        ("where(false, 3)", "Int", "Int", "5", "5"),
         (
             "tryFold((s, x) ↦ if x > 2 then Err(x) else Ok(s + x), 0)",
             "Seq Int",

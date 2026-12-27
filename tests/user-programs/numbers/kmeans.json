@@ -22,6 +22,17 @@
       "-"
     ],
     "input": "[[[1.0,1.0]],3,7]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 9,
+        "file": "numbers/kmeans.tes",
+        "line": 35,
+        "start": 8
+      },
+      "message": "entry returned Err(\"3 groups need as many points\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"3 groups need as many points\")\n",
     "stdout": ""
@@ -31,6 +42,17 @@
       "-"
     ],
     "input": "[[],1,7]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 9,
+        "file": "numbers/kmeans.tes",
+        "line": 35,
+        "start": 8
+      },
+      "message": "entry returned Err(\"1 groups need as many points\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"1 groups need as many points\")\n",
     "stdout": ""

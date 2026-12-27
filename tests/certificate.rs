@@ -129,8 +129,8 @@ fn certified_source_reparses() {
 #[test]
 fn export_is_independent_of_notation_and_lean_installation() {
     let named = parse(include_str!("../examples/day1.tes")).unwrap();
-    let glyph = parse(include_str!("../examples/day1-glyph.tes")).unwrap();
-    assert_eq!(named.certificate(), glyph.certificate());
+    let other = parse(include_str!("../examples/day1-other.tes")).unwrap();
+    assert_eq!(named.certificate(), other.certificate());
     let out = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .args(["plan", "examples/day1.tes", "--certificate"])
         .env("TESSERA_LEAN", "/missing")

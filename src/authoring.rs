@@ -106,7 +106,6 @@ impl RevisionView {
 pub enum View {
     Graph,
     Pipeline,
-    Glyph,
 }
 
 #[derive(Serialize)]
@@ -127,16 +126,6 @@ fn slot_list(slots: &[usize], separator: &str) -> String {
         .map(|slot| format!("%{slot}"))
         .collect::<Vec<_>>()
         .join(separator)
-}
-
-fn glyph(op: &Op) -> Option<String> {
-    let glyphs = op.primitive()?.glyphs;
-    Some(match op {
-        Op::Frequencies | Op::Product => glyphs.first()?.to_string(),
-        Op::KeysByCount { descending } => glyphs.get(usize::from(*descending))?.to_string(),
-        Op::Take(k) => format!("{}{k}", glyphs.first()?),
-        _ => return None,
-    })
 }
 
 fn graph_expression(node: &crate::Node, operation: &Operation) -> String {
@@ -238,10 +227,6 @@ pub fn render(source: &str, view: View) -> Result<Value, String> {
         } else {
             match view {
                 View::Graph => graph_expression(node, operation),
-                View::Glyph => glyph(&node.op).map_or_else(
-                    || node.pipeline(),
-                    |glyph| format!("{glyph} %{}", node.source),
-                ),
                 View::Pipeline => node.pipeline(),
             }
         };

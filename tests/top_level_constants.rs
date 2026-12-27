@@ -91,16 +91,10 @@ fn the_body_decides() {
     // The input is one vector, or an argument list with one.
     for (source, input, expected) in [
         ("total ← sum\nf(xs) ← total(xs)", "[[1, 2, 3]]", "6"),
-        ("mean ← sum ÷ length\nf(xs) ← mean(xs)", "[[1, 2, 3]]", "2"),
         (
-            "low ← sort → take 2\nf(xs) ← low(xs)",
+            "low ← take 2\nf(xs) ← low(sort(xs))",
             "[[3, 1, 2]]",
             "[1, 2]",
-        ),
-        (
-            "mean ←\n  s ← sum\n  s ÷ length\nf(xs) ← mean(xs)",
-            "[[1, 3]]",
-            "2",
         ),
         ("all ← sum\nsame ← all\nf(xs) ← same(xs)", "[[1, 3]]", "4"),
     ] {
@@ -110,6 +104,33 @@ fn the_body_decides() {
         let (ok, text) = tessera(dir.path(), &["run", "p.tes", "in"]);
         assert!(ok, "{source}\n{text}");
         assert_eq!(text.trim(), format!("⟨result: {expected}⟩"), "{source}");
+    }
+    // Functions are not combined without a name for their input (bn-ym6f9).
+    for (source, message) in [
+        (
+            "mean ← sum ÷ length",
+            "p.tes:1:1: 'mean' combines functions without a name for their input; write mean(xs) ← sum(xs) ÷ length(xs)",
+        ),
+        (
+            "f(xs) ← low(xs)\nlow ← sort → take 2",
+            "p.tes:2:1: 'low' combines functions without a name for their input; write low(xs) ← xs → sort → take 2",
+        ),
+        (
+            "f ← ⟨a: sum ∥ b: length⟩",
+            "write f(xs) ← ⟨a: sum(xs) ∥ b: length(xs)⟩",
+        ),
+        ("mean ←\n  s ← sum\n  s ÷ length", "write mean(xs) ← …"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("p.tes"), source).unwrap();
+        fs::write(dir.path().join("in"), "1 2 3").unwrap();
+        for command in [
+            &["run", "p.tes", "in"][..],
+            &["check", "p.tes", "--no-lean"],
+        ] {
+            let (ok, text) = tessera(dir.path(), command);
+            assert!(!ok && text.contains(message), "{source}\n{text}");
+        }
     }
     for (constant, expected) in [
         ("c ← [3, 1] → sort → sum", "4"),

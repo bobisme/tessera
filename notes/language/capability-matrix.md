@@ -614,12 +614,12 @@ exercised current CPU tooling against the same fixtures:
 | Feature | Scalar CPU interpreter | Native CPU |
 |---|---|---|
 | Ranked helper `Nat` extents | Supported, with runtime shape checks where needed | Supported |
-| Scalar module `Type`, `Identity` (`Nominal`) and known `Nat` extents | Supported at reached calls from a concrete entry | Specialized types on the existing native scalar subset |
+| Scalar module `Type` and known `Nat` extents | Supported at reached calls from a concrete entry | Specialized types on the existing native scalar subset |
 | Opaque variants with payload and phantom `Type` arguments, including checked factories across re-exports | Supported; type arguments are erased from runtime values | Parameterized variants are rejected |
 
 `tessera type` checks the same call substitutions as `run`. The
 [`polymorphism` tests](../../tests/polymorphism.rs) cover fresh mixed-kind
-instantiations and rejection of incompatible types, extents, and identities.
+instantiations and rejection of incompatible types and extents.
 `check` validates symbolic declaration signatures and checks their bodies at
 concrete call sites; this path does not generate proofs for scalar graphs.
 The table above describes feature scope; the measured baseline predates these

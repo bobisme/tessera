@@ -69,7 +69,7 @@ export function parseNotes(source, check, effects = "") {
   // The report names a rewrite by step, not by line. Each one ends in a take,
   // and steps are numbered in source order, so they pair up when the counts do.
   const rewrites = [...check.matchAll(/^%\d+ → %\d+: (.*)$/gm)].map((match) => match[1]);
-  const takes = lines.flatMap((text, i) => [...text.replace(/#.*/, "").matchAll(/\btake\b|↑\s*\d/g)].map(() => i + 1));
+  const takes = lines.flatMap((text, i) => [...text.replace(/#.*/, "").matchAll(/\btake\b/g)].map(() => i + 1));
   for (const [i, text] of rewrites.entries()) add(rewrites.length === takes.length ? takes[i] : 0, "sped", say(REWRITES, text));
 
   const [, input, where] = check.match(/^Failure witness: (.*)\n {2}(.*)$/m) ?? [];

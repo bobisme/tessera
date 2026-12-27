@@ -22,6 +22,17 @@
       "-"
     ],
     "input": "[[1.0],[2.0,3.0],\"short\"]",
+    "report": {
+      "class": "precondition",
+      "declaration": {
+        "end": 7,
+        "file": "numbers/vecmath.tes",
+        "line": 15,
+        "start": 6
+      },
+      "message": "Nat 'n' from argument 1 axis 0 is 1, but argument 2 axis 0 has 2",
+      "operation": "input"
+    },
     "status": 1,
     "stderr": "Nat 'n' from argument 1 axis 0 is 1, but argument 2 axis 0 has 2\n",
     "stdout": ""

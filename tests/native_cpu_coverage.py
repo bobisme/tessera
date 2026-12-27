@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Collect public CPU backend evidence without treating gaps as passing tests."""
+"""Collect public CPU backend evidence without treating gaps as passing tests.
+
+`tessera run` and both packaged backends run every row, and have to agree with
+each other and with the frozen result in native_cpu_frozen.json. If
+TESSERA_TEST_RUST is set, the Rust backend builds every row and has to agree too.
+"""
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -17,13 +23,80 @@ from native_first_failure_oracle import INDEX, ROOT
 
 BACKENDS = ("rust", "cranelift", "llvm")
 PACKAGED = BACKENDS[1:]
+FROZEN = ROOT / "tests/native_cpu_frozen.json"
 TEST_RESULT = re.compile(r"test result: ok\. 1 passed; 0 failed; 0 ignored")
 SUCCESS = ("success", "deployment-test")
+LIMITED = "resource_limit"
 INT_LIMIT = ("this Int needs more than 64 bits, the limit of native builds; "
              "tessera run has no such limit")
 # Effects of a row that may replace files. Each engine gets files of its own.
 WRITES = (["io.stdout", "fs.replace_atomic"], ["fs.read", "fs.replace_atomic"])
 STAGING = "native-array-staging allocations={} freed={} peak_bytes={} retained_bytes={}\n"
+
+
+def runs(row):
+    """Whether the engines run this row, and do not only refuse to build it."""
+    return "probe" not in row and "control" not in row and row.get("parity") != "excluded"
+
+
+def question(row):
+    """What a frozen result answers. If the row changes, the result is stale."""
+    return {"program": row["source"],
+            "arguments": [*(["--only", row["only"]] if "only" in row else []),
+                          *(["--dims", row["dims"]] if "dims" in row else []),
+                          *row.get("run_args", [])],
+            "input": row["input"]}
+
+
+def answer(result, stage, stop=None):
+    """A run in the form that tests/user_programs.rs has too: exit status, both
+    outputs without --json, the report with it if the run fails, and the files
+    that are left. `builds` is what native builds do instead, if they stop at 64
+    bits."""
+    builds = {"builds": answer(stop, stage)} if stop else {}
+    report = {"report": diagnostic(result)} if result["status"] != 0 else {}
+    after = {"after": result["after"]} if "after" in result else {}
+    return normalized({"status": result["status"], "stdout": result["stdout"],
+                       "stderr": result["text"], **report, **after, **builds}, stage)
+
+
+def check_frozen(frozen, cases):
+    """Every row that runs has a frozen result for its present input, and no other row."""
+    wanted = {name: question(row) for name, row in cases.items() if runs(row)}
+    stale = sorted(name for name in wanted.keys() | frozen.keys()
+                   if name not in wanted or name not in frozen
+                   or {key: frozen[name].get(key) for key in wanted[name]} != wanted[name]
+                   or ("builds" in frozen[name]) != ("beyond_64_bits" in cases[name]))
+    if stale:
+        raise ValueError(f"no frozen result, or one of another input, for {', '.join(stale)}; "
+                         "run tests/freeze.py")
+
+
+def freeze(observed, cases, stage, selected):
+    """Write the results of the selected rows on which all four engines agree."""
+    differ = {name: cell for name, cell in observed.items()
+              if runs(cases[name]) and cell["kind"] != "match"}
+    for name, cell in differ.items():
+        print(f"not frozen: {name}: " + "; ".join(
+            f"{engine} {part['kind']} {part.get('differences') or part.get('differences_from_expectation') or ''}".strip()
+            for engine, part in cell["cells"].items()), file=sys.stderr)
+    old = json.loads(FROZEN.read_text())["rows"] if FROZEN.exists() else {}
+    def outcome(name, cells):
+        stop = cells["cranelift"]["run"] if "beyond_64_bits" in cases[name] else None
+        return {**question(cases[name]), **answer(cells["interpreter"]["run"], stage, stop)}
+
+    new = {name: outcome(name, cell["cells"])
+           for name, cell in observed.items() if runs(cases[name]) and name not in differ}
+    kept = {name: row for name, row in old.items()
+            if name in differ or selected and name in cases and runs(cases[name])}
+    rows = dict(sorted({**kept, **new}.items()))
+    data = {"about": "Written by tests/freeze.py, never by hand. The commit that changes a "
+                     "result says why.", "version": 1, "rows": rows}
+    FROZEN.write_text(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    changed = [name for name in rows if name in old and rows[name] != old[name]]
+    print(f"{len(new)} rows frozen; {len(rows.keys() - old.keys())} new, "
+          f"{len(old.keys() - rows.keys())} gone, {len(changed)} changed: {', '.join(changed)}")
+    return bool(differ)
 
 
 def is_refusal(value):
@@ -106,20 +179,17 @@ def inventory():
             or any(type(n) is not int or n < 0 for n in row["native_staging"])
         ):
             raise ValueError(f"expected [allocations, freed, peak bytes, retained bytes] in {name}")
-        if "int_limit" in row and (
-            not isinstance(row["int_limit"], dict) or not row["int_limit"].get("operation")
-            or row["int_limit"].keys() - {"operation", "where", "stdout"}
-            or row["expected"] == "resource_limit" or "control" in row or "native_gap" in row
-        ):
-            raise ValueError(f"expected the operation that needs more than 64 bits in {name}")
+        # `tessera run` goes on with a larger Int, and a build stops (bn-1rkna).
+        if "beyond_64_bits" in row and (row["beyond_64_bits"] is not True or not runs(row)
+                                        or row["expected"] == LIMITED or "native_gap" in row):
+            raise ValueError(f"unexpected limit of an Int in {name}")
         if row.get("require_first_failure", True) is not True:
             raise ValueError(f"invalid first-failure requirement in {name}")
         if "native_effects" in row and (row["native_effects"] is not True
                                         or not provider_grants(row)):
             raise ValueError(f"expected explicit stdout, clock and file grants for provider row {name}")
-        if ("files" in row) != (row.get("host_effects") in WRITES
-                                and row["expected"] != "missing_provider"):
-            raise ValueError(f"expected the files that remain, exactly for a row that writes, in {name}")
+        if any(key in row for key in ("stdout", "operation", "message", "files")):
+            raise ValueError(f"the output of {name} belongs into {FROZEN.name}, see tests/freeze.py")
         if "host_effects" in row and "native_effects" not in row:
             raise ValueError(f"host effects without a provider in {name}")
         if "native_tasks" in row and (row["native_tasks"] is not True
@@ -131,13 +201,9 @@ def inventory():
                        for module in row["modules"])
         ):
             raise ValueError(f"expected module files that are removed with the source in {name}")
-        if "probe" not in row and "control" not in row and row.get("parity") != "excluded":
+        if runs(row):
             if "input" not in row or "expected" not in row:
                 raise ValueError(f"no executable expectation in {name}")
-            if row["expected"] in SUCCESS and not isinstance(row.get("stdout"), str):
-                raise ValueError(f"no expected stdout in {name}")
-            if row["expected"] not in SUCCESS and not row.get("operation"):
-                raise ValueError(f"no expected failure operation in {name}")
             if "logical_index" in row and (
                 type(row["logical_index"]) is not int or row["logical_index"] < 0
             ):
@@ -220,65 +286,73 @@ def differences(reference, actual, *, effects=False):
             kinds.append("diagnostic-metadata")
     elif reference["stderr"] != actual["stderr"]:
         kinds.append("stderr")
-    if reference.get("files") != actual.get("files"):
+    if reference.get("after") != actual.get("after"):
         kinds.append("files")
     return kinds
 
 
-def expectation_differences(row, result):
-    """Check fixture facts independently of agreement between implementations."""
+def expectation_differences(row, result, limited=False):
+    """What the author of a row states, beside its frozen result. A `limited` run
+    is a build that stops at 64 bits."""
     if "error" in result:
         return ["run-unavailable"]
     kinds = []
-    success = row["expected"] in SUCCESS
+    expected = LIMITED if limited else row["expected"]
+    success = expected in SUCCESS
     if result["status"] != (0 if success else 1):
         kinds.append("exit-status")
-    if result["stdout"] != row.get("stdout", ""):
-        kinds.append("effect-output" if "--stdout" in row.get("run_args", []) else "stdout")
-    if "files" in row and result["files"] != row["files"]:
-        kinds.append("files")
     if not success:
         failure = diagnostic(result)
-        if failure.get("class") != row["expected"]:
+        if failure.get("class") != expected:
             kinds.append("failure-class")
-        if failure.get("operation") != row["operation"]:
-            kinds.append("failure-operation")
-        if "message" in row and failure.get("message") != row["message"]:
+        if limited and INT_LIMIT not in failure.get("message", ""):
             kinds.append("diagnostic-message")
-        if not failure.get("message", "").endswith(row.get("message_end", "")):
-            kinds.append("diagnostic-message")
-        if "logical_index" in row:
+        if "logical_index" in row and not limited:
             indices = INDEX.findall(failure.get("message", ""))
             if indices != [str(row["logical_index"])]:
                 kinds.append("logical-index")
     return kinds
 
 
-def expected_of_builds(row):
-    """`tessera run` gives a row with `int_limit` its exact result. A build stops
-    with this error at the operation that needs more than 64 bits. Its message
-    ends with `where`, and `stdout` is what the row wrote before."""
-    if "int_limit" not in row:
-        return row
-    limit = row["int_limit"]
-    return {**{key: value for key, value in row.items() if key not in ("logical_index", "message")},
-            "expected": "resource_limit", "operation": limit["operation"],
-            "message_end": INT_LIMIT + limit.get("where", ""), "stdout": limit.get("stdout", "")}
-
-
 def run_row(row, stage, engine, command, options):
-    """Run one engine. If the row may write, give it a new copy of the files and
-    record what is left in it."""
-    if "files" not in row:
+    """Run one engine, and again without --json if it fails: `text` is what it
+    then says."""
+    result = run_once(row, stage, engine, command, options)
+    if result.get("status") == 0:
+        return {**result, "text": said(result)}
+    plain = run_once(row, stage, f"{engine}-text", command, [x for x in options if x != "--json"])
+    if any(result.get(key) != plain.get(key) for key in ("status", "stdout", "after")):
+        return {**result, "error": "another outcome without --json"}
+    return {**result, "text": said(plain)}
+
+
+def said(result):
+    """What is on stderr. `run` finds these warnings again each time, and a build
+    says them once."""
+    return "".join(line for line in result.get("stderr", "").splitlines(keepends=True)
+                   if " shadows an edition 1 prelude name" not in line)
+
+
+def run_once(row, stage, engine, command, options):
+    """If the row may write, give it a new copy of the files and record what is
+    left in it."""
+    if row.get("host_effects") not in WRITES or row["expected"] == "missing_provider":
         return run([*command, *options], row["input"])
     at = next(at for at, option in enumerate(options) if option.startswith("--fs-root="))
     root = stage / "files" / f"{row['id']}-{engine}"
     shutil.copytree(ROOT / options[at].removeprefix("--fs-root="), root)
     result = run([*command, *options[:at], f"--fs-root={root}", *options[at + 1:]], row["input"])
-    # Latin-1 shows every byte, also of a file that is not text.
-    left = {str(path.relative_to(root)): path.read_bytes().decode("latin-1")
+    left = {str(path.relative_to(root)): content(path.read_bytes())
             for path in sorted(root.rglob("*")) if path.is_file()}
-    return {**result, "files": left}
+    return {**result, "after": left}
+
+
+def content(data):
+    """A text, or a list of bytes that are not one."""
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        return list(data)
 
 
 def executable_identity(path):
@@ -393,6 +467,15 @@ def build_backend(tessera, row, source, backend, destination, package):
     return {"kind": "built", **cell}
 
 
+def unlike_frozen(result, frozen, stage):
+    """The parts of a run that differ from its frozen result, if there is one."""
+    if frozen is None or "error" in result:
+        return []
+    now = answer(result, stage)
+    parts = ("status", "stdout", "stderr", "report", "after")
+    return [f"frozen-{part}" for part in parts if now.get(part) != frozen.get(part)]
+
+
 def staging_evidence(row, command, reference):
     """Rerun with the launcher's own counters; views must not be copied."""
     result = run(command, row["input"], env={**os.environ, "TESSERA_NATIVE_ARRAY_STATS": "1"})
@@ -401,8 +484,9 @@ def staging_evidence(row, command, reference):
     return {"kind": "match" if matched else "staging-mismatch", "run": result}
 
 
-def case_evidence(row, tessera, stage, package, suite_env):
+def case_evidence(row, tessera, stage, package, suite_env, with_rust, frozen):
     name = row["id"]
+    backends = BACKENDS if with_rust else PACKAGED
     if row.get("parity") == "excluded":
         return {"kind": "excluded", "cells": {}}
     if "probe" in row:
@@ -416,10 +500,12 @@ def case_evidence(row, tessera, stage, package, suite_env):
     cells = {}
     source = row["source"]
     if row.get("after_source_removal"):
-        source = stage / f"{name}.tes"
+        folder = stage / name
+        folder.mkdir()
+        source = folder / f"{name}.tes"
         source.write_bytes((ROOT / row["source"]).read_bytes())
         # Modules keep their names, since the source imports them by name.
-        modules = [stage / Path(module).name for module in row.get("modules", [])]
+        modules = [folder / Path(module).name for module in row.get("modules", [])]
         for module, copy in zip(row.get("modules", []), modules):
             copy.write_bytes((ROOT / module).read_bytes())
     options = [*(["--dims", row["dims"]] if "dims" in row else []),
@@ -428,40 +514,51 @@ def case_evidence(row, tessera, stage, package, suite_env):
     if "control" not in row:
         entry = ["--only", row["only"]] if "only" in row else []
         oracle = run_row(row, stage, "run", [tessera, "run", source, "-", *entry], options)
-        expected_delta = expectation_differences(row, oracle)
+        expected_delta = expectation_differences(row, oracle) + unlike_frozen(oracle, frozen, stage)
         cells["interpreter"] = {
             "kind": "oracle-mismatch" if expected_delta else "oracle",
             "run": oracle,
             "differences_from_expectation": expected_delta,
         }
-    destinations = {backend: stage / f"{name}-{backend}" for backend in BACKENDS}
+    destinations = {backend: stage / f"{name}-{backend}" for backend in backends}
     for backend, destination in destinations.items():
         cells[backend] = build_backend(tessera, row, source, backend, destination, package)
     if row.get("after_source_removal"):
         source.unlink()
         for module in modules:
             module.unlink()
+    stop = None
     for backend, destination in destinations.items():
         cell = cells[backend]
         if cell["kind"] != "built":
             continue
         result = run_row(row, stage, backend, [destination], options)
         cell["run"] = result
-        expected_delta = expectation_differences(expected_of_builds(row), result)
+        # A build that stops at 64 bits has an outcome of its own, the same in each.
+        limited = "beyond_64_bits" in row
+        stop = stop or (result if limited and "error" not in result else None)
+        expected_delta = expectation_differences(row, result, limited)
+        if backend in PACKAGED:
+            told = frozen["builds"] if limited and frozen else frozen
+            expected_delta += unlike_frozen(result, told, stage)
         cell["differences_from_expectation"] = expected_delta
         if "error" in result:
             cell["kind"] = "run-unavailable"
         elif cells["interpreter"]["kind"] != "oracle":
             cell["kind"] = "oracle-mismatch"
         else:
-            delta = ([] if "int_limit" in row
-                     else differences(oracle, result, effects="--stdout" in options))
+            reference = stop if limited else oracle
+            delta = differences(reference, result, effects="--stdout" in options)
+            # Stock Rust omits the file there (bn-3fa3), and stops first if it is asked.
+            if (backend in PACKAGED and reference is not cells.get("rust", {}).get("run")
+                    and reference["text"] != result["text"]):
+                delta.append("stderr-text")
             cell.update(kind="mismatch" if delta or expected_delta else "match", differences=delta)
             if "native_staging" in row and backend in PACKAGED:
                 cell["staging"] = staging_evidence(row, [destination, *options], result)
                 if cell["staging"]["kind"] != "match":
                     cell["kind"] = "mismatch"
-    rust = cells["rust"]
+    rust = cells.get("rust", {})
     if "run" in rust and "status" in rust["run"]:
         for backend in PACKAGED:
             cell = cells[backend]
@@ -473,12 +570,12 @@ def case_evidence(row, tessera, stage, package, suite_env):
                     cell["comparison"] = "agrees-with-interpreter-not-rust"
 
     expected_kind = "refused-control" if "control" in row else "match"
-    kinds = {cells[backend]["kind"] for backend in BACKENDS}
+    kinds = {cells[backend]["kind"] for backend in backends}
     if kinds == {expected_kind}:
         kind = "refuse-control" if "control" in row else "match"
     elif "native_gap" in row:
         # Always a blocker: the reference paths work and native refuses.
-        pinned = (cells["interpreter"]["kind"] == "oracle" and rust["kind"] == "match"
+        pinned = (cells["interpreter"]["kind"] == "oracle" and rust.get("kind", "match") == "match"
                   and all(cells[backend]["kind"] == "refused-gap" for backend in PACKAGED))
         kind = "native-gap" if pinned else "blocked"
     elif cells.get("interpreter", {}).get("kind") == "oracle" and kinds <= {
@@ -583,11 +680,18 @@ def main():
                         help="switch: exit 0 if only gaps remain that were accepted for the switch "
                              "of the default backend; the report lists them")
     parser.add_argument("--validate", action="store_true", help="check mapping without compiling")
+    parser.add_argument("--freeze", action="store_true",
+                        help="write the results of the selected rows, or of all, on which every "
+                             "engine agrees, Rust too; tests/freeze.py calls this")
     args = parser.parse_args()
     cases, suites, mapping = inventory()
     inventoried = load("native_cpu_coverage")
     parts, accepted = inventoried["parts"], inventoried["accepted_for_switch"]
     check_accepted(accepted, mapping)
+    frozen = {} if args.freeze else json.loads(FROZEN.read_text())["rows"]
+    if not args.freeze:
+        check_frozen(frozen, cases)
+    with_rust = args.freeze or "TESSERA_TEST_RUST" in os.environ
     for name, rows in parts.items():
         if len(set(rows)) != len(rows) or set(rows) - cases.keys():
             raise ValueError(f"unknown or repeated rows in the part {name}: "
@@ -624,8 +728,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=target) as temp:
         stage = Path(temp)
         package, staged = stage_runtime(distribution, stage)
-        observed = {name: case_evidence(cases[name], tessera, stage, package, suite_env)
-                    for name in cases if not args.row or name in args.row}
+        names = [name for name in cases if not args.row or name in args.row]
+        with ThreadPoolExecutor(min(8, len(os.sched_getaffinity(0)))) as pool:
+            observed = dict(zip(names, pool.map(
+                lambda name: case_evidence(cases[name], tessera, stage, package, suite_env,
+                                           with_rust, frozen.get(name)), names)))
+        if args.freeze:
+            return freeze(observed, cases, stage, args.row)
         suite_rows = {}
         if not args.row:
             suite_rows = {row["id"]: {**row, **suite_evidence(

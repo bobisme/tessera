@@ -85,10 +85,7 @@ fn planned_type(text: &str, declared: impl Fn(&str) -> bool) -> Option<(usize, u
         let name = word(i).unwrap();
         tokens[i].kind == source::Kind::Name
             && source::PLANNED.contains(&name)
-            && !matches!(
-                i.checked_sub(1).and_then(word),
-                Some("." | "Type" | "Nominal")
-            )
+            && !matches!(i.checked_sub(1).and_then(word), Some("." | "Type"))
             && !matches!(word(i + 1), Some("(" | ":" | "."))
             && !declared(name)
     })?;

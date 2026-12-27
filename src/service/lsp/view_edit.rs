@@ -69,8 +69,7 @@ impl Server {
         let view = match p.get("view").map(|_| text(p, "view")).transpose()? {
             None | Some("graph") => View::Graph,
             Some("pipeline") => View::Pipeline,
-            Some("glyph") => View::Glyph,
-            _ => return Err(Error::params("expected graph, pipeline or glyph view")),
+            _ => return Err(Error::params("expected graph or pipeline view")),
         };
         let target = self.view_snapshot(p, false)?;
         let result = authoring::render(self.view_source(&target)?, view);

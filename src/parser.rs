@@ -242,7 +242,8 @@ struct Parser<'a> {
     scope: usize,
     scope_parents: Vec<usize>,
     sites: Vec<Call<'a>>,
-    implicit: Option<Operand>,
+    /// What the entry takes, if its definition names no parameter.
+    unnamed: Option<Operand>,
     composite: bool,
     products: Vec<Product<'a, Operand>>,
     layout_budget: usize,
@@ -702,7 +703,7 @@ fn tokens(
         scope: 0,
         scope_parents: vec![0],
         sites: vec![],
-        implicit: None,
+        unnamed: None,
         composite,
         products: vec![],
         layout_budget: 65_536,
@@ -1134,7 +1135,6 @@ impl<'a> Parser<'a> {
         }
         let saved = (
             self.pos,
-            self.implicit.take(),
             std::mem::take(&mut self.argument_depth),
             std::mem::replace(&mut self.limit, body.end),
         );
@@ -1219,7 +1219,7 @@ impl<'a> Parser<'a> {
             origins.parent = parent;
         }
         self.graph.call_span = previous_call;
-        (self.pos, self.implicit, self.argument_depth, self.limit) = saved;
+        (self.pos, self.argument_depth, self.limit) = saved;
         self.names = names;
         self.options = options;
         Ok(result)
@@ -1290,8 +1290,7 @@ impl<'a> Parser<'a> {
     fn starts_argument(&self) -> bool {
         let (word, line) = self.current();
         let next = self.tokens.get(self.pos + 1);
-        let signed_literal = self.implicit.is_none()
-            && (self.scalars.is_some() || self.arrays.is_some())
+        let signed_literal = (self.scalars.is_some() || self.arrays.is_some())
             && matches!(word, "-" | "−")
             && next.is_some_and(|&(word, next_line)| {
                 next_line == line
@@ -1384,17 +1383,6 @@ impl<'a> Parser<'a> {
             }
         } else if actuals.len() + usize::from(flowing.is_some()) < arity && self.starts_argument() {
             actuals.push(self.actual(name, actuals.len(), false)?);
-        } else if arity - actuals.len() == 1
-            && flowing.is_none()
-            && let Some(input) = self.implicit
-        {
-            if self.argument_depth > 0 {
-                return Err(format!(
-                    "line {}: ambiguous implicit input to {name}; write explicit parameters",
-                    self.token_span(start).line
-                ));
-            }
-            actuals.push((input, self.token_span(start)));
         }
 
         if let Some(input) = flowing {
@@ -2775,10 +2763,7 @@ impl<'a> Parser<'a> {
         let no = self.if_arm()?;
         parts.extend(self.dropped_parts(no.result, line));
         self.if_blocks = outer;
-        let select = ScalarOp::Select {
-            arms: [yes, no],
-            lazy: true,
-        };
+        let select = ScalarOp::Select { arms: [yes, no] };
         let value = self.scalar(condition, select, self.token_span(start))?;
         Ok(self.set_droppable(value, parts))
     }
@@ -3117,16 +3102,6 @@ impl<'a> Parser<'a> {
             } else {
                 id
             }
-        } else if name == "where" && !self.defs.contains_key(name) {
-            if self.scalars.is_none() {
-                return Err(self.missing(format!(
-                    "line {line}: where currently needs a scalar entry signature"
-                )));
-            }
-            match self.leading_arguments(name, start)? {
-                Leading::Partial(function) => function,
-                Leading::All(args) => self.where_call(args, self.token_span(start))?,
-            }
         } else if self.scalars.is_some() && name == "toInt" && self.eat("[") {
             let op = self.range_conversion()?;
             self.expect("(")?;
@@ -3138,8 +3113,7 @@ impl<'a> Parser<'a> {
                 Leading::Partial(function) => function,
                 Leading::All(args) => self.quotient_call(name, args, self.token_span(start))?,
             }
-        } else if self.arrays.is_some()
-            && !self.defs.contains_key(name)
+        } else if !self.defs.contains_key(name)
             && let Some(hint) = crate::modules::removed(name)
         {
             return Err(format!("line {line}: unknown name '{name}'{hint}"));
@@ -3592,91 +3566,6 @@ impl<'a> Parser<'a> {
         Ok(id)
     }
 
-    // Read glyphs in source order, then connect each chain right to left.
-    fn glyph_chain(&mut self) -> Result<Vec<(Op, SourceSpan)>, String> {
-        let mut chain = Vec::new();
-        loop {
-            let start = self.pos;
-            let (token, line) = self.current();
-            let op = match token {
-                "∏" => Op::Product,
-                "⍖" | "⍏" => Op::KeysByCount {
-                    descending: token == "⍖",
-                },
-                "↑" => {
-                    self.pos += 1;
-                    Op::Take(
-                        source::natural(self.current().0)
-                            .map_err(|_| format!("line {line}: ↑ expects a nonnegative integer"))?,
-                    )
-                }
-                "⊕" => {
-                    self.pos += 1;
-                    self.expect("⧻")?;
-                    let span = self.observed_span(start, self.token_span(start));
-                    chain.push((Op::Frequencies, span));
-                    continue;
-                }
-                _ => break,
-            };
-            self.pos += 1;
-            chain.push((op, self.observed_span(start, self.token_span(start))));
-        }
-        if chain.is_empty() {
-            return Err(format!(
-                "line {}: expected a glyph operation",
-                self.current().1
-            ));
-        }
-        Ok(chain)
-    }
-
-    fn lower_chain(&mut self, input: usize, chain: Vec<(Op, SourceSpan)>) -> Result<usize, String> {
-        let line = self.current().1;
-        chain
-            .into_iter()
-            .rev()
-            .try_fold(Operand::Slot(input), |id, (op, span)| {
-                self.push_at(id, op, span)
-            })?
-            .slot(line)
-    }
-
-    fn glyph_body(&mut self) -> Result<(), String> {
-        if !self.eat("⟨") {
-            let chain = self.glyph_chain()?;
-            let id = self.lower_chain(0, chain)?;
-            self.graph.outputs.push(("result".into(), id));
-            return Ok(());
-        }
-        let mut branches = Vec::new();
-        loop {
-            let line = self.current().1;
-            let field = self.name()?;
-            if branches.iter().any(|(name, _)| *name == field) {
-                return Err(format!("line {line}: duplicate field {field}"));
-            }
-            self.expect(":")?;
-            branches.push((field, self.glyph_chain()?));
-            if self.eat("⟩") {
-                break;
-            }
-            self.expect("∥")?;
-        }
-        let shared = if self.current().0.is_empty() {
-            0
-        } else {
-            let chain = self.glyph_chain()?;
-            self.lower_chain(0, chain)?
-        };
-        for (field, chain) in branches {
-            let id = self.lower_chain(shared, chain)?;
-            self.graph.outputs.push((field.into(), id));
-        }
-        self.graph.record_result = true;
-        Ok(())
-    }
-
     fn flowing_span(&self, input_start: usize, stage_start: usize) -> SourceSpan {
         let mut span = self.token_span(input_start);
         let end = self.token_span(stage_start - 2);
@@ -4106,7 +3995,6 @@ impl<'a> Parser<'a> {
         let def = &self.defs[name];
         let start = def.body;
         let params = def.parameters.clone().filter(|_| !def.gives);
-        let gives = def.gives;
         let contracts = def.contracts.clone();
         let specialization = self.specialization(Callee::Named(name), &args);
         let values: Vec<_> = args.iter().map(|(arg, _)| *arg).collect();
@@ -4186,7 +4074,6 @@ impl<'a> Parser<'a> {
         let saved = (
             self.pos,
             std::mem::take(&mut self.names),
-            self.implicit,
             self.limit,
         );
         let options = std::mem::take(&mut self.options);
@@ -4205,7 +4092,6 @@ impl<'a> Parser<'a> {
         }
         let previous_call = self.graph.call_span.replace(site.clone());
         let header = self.tokens[start - 1].1;
-        self.implicit = None;
         let mut given = vec![];
         if let Some(params) = params {
             let mut tuples = vec![];
@@ -4221,19 +4107,17 @@ impl<'a> Parser<'a> {
                 }
             }
             self.take_apart(tuples)?;
-        } else if gives {
+        } else {
             for arg in bound {
                 given.push(self.restrict_functions(arg, Restriction::Callback)?);
             }
-        } else {
-            self.implicit = Some(self.restrict_functions(bound[0], Restriction::Callback)?);
         }
         let body = self.graph.nodes.len();
         self.scalar_contracts(contracts.clone(), None)?;
         let body_start = self.graph.nodes.len();
         let arguments = (!contracts.is_empty()).then(|| self.names.clone());
         let mut result = self.body_expression(0)?;
-        if gives {
+        if !given.is_empty() {
             result = self.call_given(result, given, start, &site)?;
         }
         if let Some(helper) = &typed {
@@ -4266,7 +4150,7 @@ impl<'a> Parser<'a> {
         self.record_array_expansion(before, self.token_span(start - 1));
         self.count_copy(name, counted);
         self.active.pop();
-        (self.pos, self.names, self.implicit, self.limit) = saved;
+        (self.pos, self.names, self.limit) = saved;
         self.options = options;
         self.argument_depth = argument_depth;
         if cache {
@@ -4299,7 +4183,7 @@ impl<'a> Parser<'a> {
     ) -> Result<Operand, String> {
         let Operand::Function(index) = value else {
             return Err(format!(
-                "line {}: expected a function as the body of this definition",
+                "line {}: this definition names no parameter, so its body has to be a function; name the input, as in f(xs) ← sum(xs) ÷ length(xs)",
                 self.tokens[body].1
             ));
         };
@@ -4311,6 +4195,10 @@ impl<'a> Parser<'a> {
             ..
         } = self.functions[index].clone();
         let missing = self.callee_arity(callee) - actuals.len();
+        if missing == 0 {
+            let name = Self::callee_name(callee);
+            return Err(format!("line {}: {}", written.line, uncalled(name)));
+        }
         if missing != given.len() {
             return Err(format!(
                 "line {}: this function needs {missing} arguments here and {} elsewhere",
@@ -4514,19 +4402,10 @@ impl<'a> Parser<'a> {
             self.integration_body()?;
             return self.end();
         }
-        let first = if self.current().0 == "⟨" {
-            self.tokens.get(self.pos + 3).map_or("", |t| t.0)
-        } else {
-            self.current().0
-        };
-        if param.is_none() && matches!(first, "∏" | "↑" | "⍖" | "⍏" | "⊕") {
-            self.glyph_body()?;
-        } else {
-            let mut tuples = vec![];
-            self.bind_last(param, Operand::Slot(0), header, &mut tuples);
-            self.take_apart(tuples)?;
-            self.named_body(entry)?;
-        }
+        let mut tuples = vec![];
+        self.bind_last(param, Operand::Slot(0), header, &mut tuples);
+        self.take_apart(tuples)?;
+        self.named_body(entry)?;
         self.end()?;
         Ok(())
     }
@@ -4736,7 +4615,7 @@ impl<'a> Parser<'a> {
         header: usize,
         tuples: &mut Vec<(usize, Operand)>,
     ) {
-        self.implicit = if let Some((p, at)) = param {
+        self.unnamed = if let Some((p, at)) = param {
             if p == "(" {
                 tuples.push((at, arg));
             } else {
@@ -4897,8 +4776,11 @@ impl<'a> Parser<'a> {
         let body_start = self.graph.nodes.len();
         let body = self.pos;
         let body_site = self.token_span(body);
+        let unnamed = self.unnamed.take();
         let mut value = self.body_expression(0)?;
-        if self.defs[entry].gives {
+        if let Some(input) = unnamed {
+            value = self.call_given(value, vec![input], body, &body_site)?;
+        } else if self.defs[entry].gives {
             let parameters = self.defs[entry].parameters.iter().flatten();
             let given = parameters.map(|(name, _)| self.names[name]).collect();
             self.graph.names.retain(|(name, ..)| {
@@ -5161,12 +5043,6 @@ impl<'a> Parser<'a> {
         }
         let name = Self::callee_name(function.callee);
         let arity = self.callee_arity(function.callee);
-        if self.implicit.is_some() && arity == function.actuals.len() + 1 {
-            return format!(
-                "line {}: ambiguous implicit input to {}; write explicit parameters",
-                function.site.line, name
-            );
-        }
         let line = function.site.line;
         let mut message = Self::missing_arguments(name, arity, function.actuals.len(), line);
         message += &call_note(&function.calls, line);
@@ -5232,42 +5108,19 @@ pub(crate) fn helper_name(name: &str) -> bool {
 use crate::catalogue::unary as primitive;
 
 #[test]
-fn same_graph_across_views() {
-    let named = parse(include_str!("../examples/day1.tes")).unwrap();
-    let compact = parse(include_str!("../examples/day1-glyph.tes")).unwrap();
-    assert_eq!(named.outputs, compact.outputs);
-    assert_eq!(named.nodes.len(), compact.nodes.len());
-    for (a, b) in named.nodes.iter().zip(&compact.nodes) {
-        assert_eq!((&a.op, a.source), (&b.op, b.source));
+fn removed_symbols_say_what_to_write() {
+    for (body, name) in [
+        ("⊕⧻", "⊕ is not part of Tessera any more; write a pipeline with frequencies"),
+        ("⟨a: ↑2 ⍏ ∥ b: ↑1 ⍖⟩ ⊕⧻", "as in f(xs) ← xs → take(3)"),
+        ("∏ ↑2", "∏ is not part of Tessera any more; write a pipeline with product"),
+        ("⍖ ⊕⧻", "keysByCount(desc)"),
+        ("⍏ ⊕⧻", "keysByCount(asc)"),
+    ] {
+        let err = parse(&format!("f ←\n  {body}")).err().unwrap();
+        assert!(err.contains("line 2") && err.contains(name), "{err}");
     }
-    for xs in [vec![5, 5, 2, 3, 3, 3, 1, 7], vec![2, 3, 5, 7]] {
-        assert_eq!(
-            named.run(xs.clone(), true).unwrap(),
-            compact.run(xs, true).unwrap()
-        );
-    }
-    for (graph, line) in [(named, 3), (compact, 1)] {
-        let err = graph.run(vec![2, 2, 3], false).unwrap_err();
-        assert!(err.contains(&format!("line {line}: take 3 requires length ≥ 3, got 2")));
-    }
-}
-
-#[test]
-fn glyph_edits() {
-    let graph = parse("f ← ⟨a: ↑2 ⍏ ∥ b: ↑1 ⍖⟩ ⊕⧻").unwrap();
-    assert_eq!(
-        graph.run(vec![4, 2, 3, 4], false).unwrap(),
-        "⟨a: [2, 3], b: [4]⟩"
-    );
-    assert_eq!(
-        parse("f ← ∏↑2").unwrap().run(vec![2, 3, 5], false).unwrap(),
-        "⟨result: 6⟩"
-    );
-    for bad in ["↑", "⊕", "∏ ⊕⧻", "∏ junk", "⟨a:∏ ∥ a:∏⟩", "⟨a:∏ ∥⟩"]
-    {
-        let err = parse(&format!("f ←\n{bad}")).err().unwrap();
-        assert!(err.contains("line 2"), "{err}");
-    }
+    // In a text and in a comment they are characters like others.
+    parse("f(xs) ← sum xs # ⍖").unwrap();
 }
 
 #[test]

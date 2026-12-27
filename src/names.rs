@@ -1631,7 +1631,7 @@ mod tests {
         panic!("{needle} #{nth} not found")
     }
 
-    const STATS: &str = "## Mean.\nmean ← sum ÷ length\n\nvariance(xs) ←\n  μ ← mean xs  # mean here\n  mean ((xs - μ)²)\n\nstats ← ⟨mean: mean ∥ variance: variance⟩\n";
+    const STATS: &str = "## Mean.\nmean(xs) ← sum(xs) ÷ length(xs)\n\nvariance(xs) ←\n  μ ← mean xs  # mean here\n  mean ((xs - μ)²)\n\nstats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩\n";
 
     #[test]
     fn globals_skip_field_keys() {
@@ -1644,7 +1644,7 @@ mod tests {
         let (out_sym, out) = rename(STATS, l, c, "average").unwrap();
         assert_eq!(out_sym.name, "mean");
         assert!(
-            out.contains("stats ← ⟨mean: average ∥ variance: variance⟩"),
+            out.contains("stats(xs) ← ⟨mean: average(xs) ∥ variance: variance(xs)⟩"),
             "{out}"
         );
         assert!(out.contains("# mean here"));

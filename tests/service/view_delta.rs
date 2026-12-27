@@ -24,7 +24,7 @@ fn dictionary_reuse_and_replacements_match_cold_views() {
     let mut full = c.call("tessera/view", json!({"revision":id}));
     assert_eq!(cold["full"], full);
     let mut handle = cold["handle"].clone();
-    for kind in ["graph", "glyph", "pipeline"] {
+    for kind in ["graph", "pipeline"] {
         let warm = c.call(METHOD, json!({"revision":id,"view":kind,"base":handle}));
         assert_eq!(warm["base"], handle);
         assert!(warm.to_string().len() < cold.to_string().len());
@@ -74,14 +74,11 @@ fn invalid_requests_and_oversized_updates_leave_previous_base_usable() {
     for (params, reason) in [
         (json!({"revision":id,"budget":-1}), "budget"),
         (
-            json!({"revision":id,"base":base,"view":"glyph","budget":5}),
+            json!({"revision":id,"base":base,"view":"pipeline","budget":5}),
             "raise budget",
         ),
-        (json!({"revision":id,"kind":"glyph"}), "optional view"),
-        (
-            json!({"revision":id,"view":"plain"}),
-            "graph, pipeline or glyph",
-        ),
+        (json!({"revision":id,"kind":"pipeline"}), "optional view"),
+        (json!({"revision":id,"view":"plain"}), "graph or pipeline"),
         (json!({"revision":id,"base":9}), "string base"),
         (json!({"uri":"untitled:a"}), "uri with version"),
     ] {

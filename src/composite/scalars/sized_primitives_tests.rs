@@ -32,7 +32,6 @@ const TABLE: &[(&str, With)] = &[
     ("quotientResult", Takes("main(a: Int, b: Int) → Result Int String ← quotientResult(a, b)")),
     ("intAnd", Refuses("use std.bits (bitAnd)\nmain(a: Int, b: Int) → Int ← bitAnd(a, b)", WRITE_TO_INT)),
     ("if", Takes("main(a: Int, b: Int) → Int ← if a > 1 then b else 0")),
-    ("where", Takes("main(a: Int, b: Int) → Int ← where(a > 1, b, 0)")),
     ("abs", Takes("main(xs: Vec Int n) → Vec Int n ← xs → abs")),
     ("sign", Takes("main(xs: Vec Int n) → Vec Int n ← xs → sign")),
     // Conversions.

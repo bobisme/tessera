@@ -63,7 +63,7 @@ const PAIRS: &[Operation] = &[
         &["quotientResult"],
         "match quotientResult(a, b)\n      Ok(n) → n\n      Err(why) → length(why)",
     ),
-    Operation(&["if", "where"], "where(a > b, a - 1, b + 1)"),
+    Operation(&["if"], "if a > b then a - 1 else b + 1"),
     Operation(&["iterate"], "iterate(x ↦ x + b, 2, a)"),
     Operation(&["toInt", "toI64"], "toInt(toI64(a)) + b"),
     Operation(&["remainder"], "math.remainder(a, b)"),

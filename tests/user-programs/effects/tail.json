@@ -52,6 +52,17 @@
         10
       ]
     },
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/tail.tes",
+        "line": 28,
+        "start": 4
+      },
+      "message": "entry returned Err(\"big.log: Utf8Error(byteOffset: 3)\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"big.log: Utf8Error(byteOffset: 3)\")\n",
     "stdout": ""
@@ -67,6 +78,17 @@
     ],
     "files": {
       "big.log": ""
+    },
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/tail.tes",
+        "line": 28,
+        "start": 4
+      },
+      "message": "entry returned Err(\"usage: tail N\")",
+      "operation": "result"
     },
     "status": 1,
     "stderr": "entry returned Err(\"usage: tail N\")\n",

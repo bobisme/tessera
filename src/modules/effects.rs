@@ -54,9 +54,6 @@ pub struct EffectSummary {
     /// See [`Definition::gives`].
     #[serde(skip)]
     pub(super) gives: usize,
-    /// Whether it is a function without a parameter list, such as `mean`.
-    #[serde(skip)]
-    point_free: bool,
     #[serde(skip)]
     result: Value,
 }
@@ -564,7 +561,8 @@ struct Analysis<'a> {
     active_lambdas: BTreeSet<(PathBuf, NodeId)>,
     specialization_depth: usize,
     lambda_cause: Option<Arc<Cause>>,
-    /// Whether the body reads the implicit input, as `sum ÷ length` does.
+    /// Whether a function stands where the body needs a value, as in
+    /// `sum ÷ length`.
     needs_input: bool,
     /// The first use of a value as a function, or the reverse.
     problem: Option<String>,
@@ -577,7 +575,6 @@ impl Analysis<'_> {
             Value::Definition(target, given) => {
                 let summary = self.summary(target);
                 match summary.arity {
-                    _ if summary.point_free => Some(1),
                     Some(0) if self.project.constructor(self.file, target).is_some() => None,
                     arity => arity.map(|arity| arity.saturating_sub(given.len())),
                 }
@@ -604,8 +601,7 @@ impl Analysis<'_> {
         }
     }
 
-    /// A value where the source needs data. In a body without parameters, a
-    /// function that needs one more argument takes the implicit input there.
+    /// A value where the source needs data.
     fn data(&mut self, value: &Value, id: NodeId) {
         if matches!(value, Value::Lambda(..)) || !self.active_lambdas.is_empty() {
             return;
@@ -619,18 +615,6 @@ impl Analysis<'_> {
                 });
             }
             _ => {}
-        }
-    }
-
-    /// Whether a body that gives this function gets its input as `total ← sum`
-    /// does: each place that names the function passes the input on.
-    fn takes_input(&self, value: &Value) -> bool {
-        match value {
-            Value::Definition(_, given) | Value::Primitive(_, given) => {
-                given.is_empty() && self.awaits(value) == Some(1)
-            }
-            Value::Alternatives(values) => values.iter().all(|value| self.takes_input(value)),
-            _ => false,
         }
     }
 
@@ -1006,13 +990,7 @@ impl Analysis<'_> {
                 {
                     let summary = self.summary(target);
                     if summary.arity.is_none() {
-                        let point_free = summary.point_free;
-                        let result = self.include(target, &[], &at, None);
-                        if point_free && self.awaits(&result).is_none() {
-                            Value::Definition(target.clone(), vec![])
-                        } else {
-                            result
-                        }
+                        self.include(target, &[], &at, None)
                     } else {
                         Value::Definition(target.clone(), vec![])
                     }
@@ -1179,14 +1157,6 @@ impl Analysis<'_> {
             _ => {
                 if node.kind == Negate {
                     self.primitive("negate", &at, None);
-                }
-                // `∏ ↑3 ⍖` without a value before it takes the input.
-                if node.kind == GlyphPipeline
-                    && children
-                        .first()
-                        .is_some_and(|&c| syntax.nodes[c].kind == GlyphStage)
-                {
-                    self.needs_input = true;
                 }
                 let whole = matches!(node.kind, Tuple | List | Record | Field | RecordUpdate);
                 for (i, &child) in children.iter().enumerate() {
@@ -1443,7 +1413,7 @@ impl Project {
                     && definition.constructor_of.is_none()
                     && !definition.is_hole();
                 let gives = match awaits {
-                    Some(count) if bare && !needs_input && !analysis.takes_input(&result) => count,
+                    Some(count) if bare && !needs_input => count,
                     _ => 0,
                 };
                 if gives > 0 {
@@ -1491,8 +1461,16 @@ impl Project {
                 let effect_parameters =
                     effect_parameters(&behavior.deferred, behavior.unknown.is_some(), definition);
                 let typed = definition.value_type().is_some();
-                let function = needs_input
-                    || awaits.is_some_and(|count| count > 0)
+                if bare && needs_input {
+                    let at = location(&file.module.file, &definition.name);
+                    let text = &analysis.syntax.text;
+                    let now = super::renames::inputs::suggestion(text, name);
+                    let now = now.unwrap_or_else(|| format!("{name}(xs) ← …"));
+                    return Err(format!(
+                        "{at}: '{name}' combines functions without a name for their input; write {now}"
+                    ));
+                }
+                let function = awaits.is_some_and(|count| count > 0)
                     || !definition.signature.is_empty() && !typed;
                 let constant = bare && !function;
                 if bare {
@@ -1575,10 +1553,6 @@ impl Project {
                         result,
                         constant,
                         gives,
-                        point_free: bare
-                            && !constant
-                            && gives == 0
-                            && definition.signature.is_empty(),
                         arity: self
                             .constructor(
                                 file,

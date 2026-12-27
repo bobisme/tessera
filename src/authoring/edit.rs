@@ -100,7 +100,7 @@ pub fn prepare_edit(
     let token_text = |i: usize| &authored[tokens[i].span.clone()];
     let (parameter, replacement, expected) = match (&node.op, operand, tokens.len()) {
         (Op::Take(_), Operand::Take(n), 2)
-            if matches!(token_text(0), "take" | "↑") && tokens[1].kind == Kind::Number =>
+            if token_text(0) == "take" && tokens[1].kind == Kind::Number =>
         {
             (1, n.to_string(), Op::Take(n))
         }
@@ -111,16 +111,6 @@ pub fn prepare_edit(
             (
                 2,
                 if descending { "desc" } else { "asc" }.into(),
-                Op::KeysByCount { descending },
-            )
-        }
-        (Op::KeysByCount { .. }, Operand::Direction(direction), 1)
-            if matches!(authored, "⍏" | "⍖") =>
-        {
-            let descending = matches!(direction, Direction::Desc);
-            (
-                0,
-                if descending { "⍖" } else { "⍏" }.into(),
                 Op::KeysByCount { descending },
             )
         }

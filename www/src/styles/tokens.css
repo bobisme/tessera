@@ -16,7 +16,7 @@
 
   --serif: "Young Serif", Georgia, serif;
   --sans: "Schibsted Grotesk Variable", "Helvetica Neue", sans-serif;
-  --mono: "JetBrains Mono", "Tessera Glyphs", monospace;
+  --mono: "JetBrains Mono", monospace;
 
   color-scheme: light;
 }

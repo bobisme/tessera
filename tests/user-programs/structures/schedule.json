@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[[[\"a\",[\"b\"]],[\"b\",[\"a\"]]]]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 9,
+        "file": "structures/schedule.tes",
+        "line": 22,
+        "start": 8
+      },
+      "message": "entry returned Err(Circle([\"a\", \"b\"]))",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(Circle([\"a\", \"b\"]))\n",
     "stdout": ""
@@ -22,6 +33,17 @@
       "-"
     ],
     "input": "[[[\"a\",[\"zz\"]]]]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 9,
+        "file": "structures/schedule.tes",
+        "line": 22,
+        "start": 8
+      },
+      "message": "entry returned Err(Unknown(\"a\", \"zz\"))",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(Unknown(\"a\", \"zz\"))\n",
     "stdout": ""

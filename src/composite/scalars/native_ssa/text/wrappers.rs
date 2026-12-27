@@ -75,7 +75,7 @@ impl Wrappers {
                         state.slots[slots(&no)].fill(Slot::Elided);
                     }
                 }
-                ScalarOp::Select { arms, lazy: true } => {
+                ScalarOp::Select { arms } => {
                     if let Some((source, separator, literal)) =
                         split_result(plan, &state.uses, step.src, arms)
                     {

@@ -119,12 +119,12 @@ fn symbolic_signatures_report_kind_and_substitution_errors() {
             ["kind Type", "argument 2 requires Nat"],
         ),
         (
-            include_str!("fixtures/polymorphism/bad_identity.tes"),
-            ["Identity 'origin' from argument 1", "argument 2"],
+            include_str!("fixtures/polymorphism/other_type.tes"),
+            ["Type 'origin' from argument 1", "argument 2"],
         ),
         (
             "bad(x) : Type a → Nominal a ← x\nmain() : () → Int ← bad(7)",
-            ["kind Type in argument 1", "result requires Identity"],
+            ["Nominal x is not part of Tessera any more", "as in Type x"],
         ),
         (
             "same(a,b) : Type t × Type t → Type t ← a\nmain() : () → Int ← same(1, \"one\")",

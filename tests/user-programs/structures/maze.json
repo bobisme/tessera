@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[\"S#E\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "structures/maze.tes",
+        "line": 34,
+        "start": 10
+      },
+      "message": "entry returned Err(\"no way\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"no way\")\n",
     "stdout": ""
@@ -22,6 +33,17 @@
       "-"
     ],
     "input": "[\"...\\n....\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "structures/maze.tes",
+        "line": 34,
+        "start": 10
+      },
+      "message": "entry returned Err(\"no S\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"no S\")\n",
     "stdout": ""
@@ -31,6 +53,17 @@
       "-"
     ],
     "input": "[\"S..\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "structures/maze.tes",
+        "line": 34,
+        "start": 10
+      },
+      "message": "entry returned Err(\"no E\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"no E\")\n",
     "stdout": ""

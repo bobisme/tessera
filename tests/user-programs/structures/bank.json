@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[\"alice ten\",[]]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "structures/bank.tes",
+        "line": 47,
+        "start": 10
+      },
+      "message": "entry returned Err(\"cannot read \\\"alice ten\\\"\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"cannot read \\\"alice ten\\\"\")\n",
     "stdout": ""

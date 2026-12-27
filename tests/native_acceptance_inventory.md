@@ -37,14 +37,14 @@ gate. The runner does not check effect ordering.
 
 ## Per-row CPU backend gate
 
-A row with `int_limit` stops because an Int needs more than 64 bits. The bone it
-names will change the row: `run` then gives the exact value, and native builds
-stop with an error that names their limit. Rows that need only some step that
+In a row with `beyond_64_bits` an Int needs more than 64 bits. `run` gives the
+exact value, and native builds stop with an error that names their limit. Rows that need only some step that
 fails use I64, which keeps its failure.
 
 `native_cpu_coverage.py` executes the acceptance rows and the supplemental
-cases in `native_cpu_coverage.json` with the interpreter, production Rust,
-and the packaged Cranelift and LLVM emitters. Build the CLI and distribution
+cases in `native_cpu_coverage.json` with the interpreter and the packaged
+Cranelift and LLVM emitters. The three have to agree with each other and with
+the frozen result. Build the CLI and distribution
 stager from the same checkout on x86-64 GNU/Linux with the system C
 toolchain and the [LLVM helper](../notes/language/native-backend-guide.md#build-the-llvm-helper):
 
@@ -74,7 +74,34 @@ grant. `native_network.rs` covers the socket operations. Its test
 `the_http_service_answers` sends requests to `worker.tes` of the example package.
 `socket_waits.rs` covers what other tasks do while one waits for a socket.
 
-`--validate` checks the mapping without running it. Repeat `--row ID` for a
+### Frozen results
+
+`native_cpu_frozen.json` holds what each row gives: program, arguments and
+input, then exit status, stdout, stderr, the report with `--json` if the run
+fails, and the files that are left. The Rust backend agreed with all of it when
+it was written, on 2026-12-27. It stands in for the Rust column of the gate, so
+that `run` and native builds cannot change a result together without anybody
+noticing (bn-2xlfl). The outcomes in `user-programs` have the same form. Where a build stops because
+an Int needs more than 64 bits, `builds` holds what it does instead.
+
+```sh
+python3 tests/freeze.py
+```
+
+- Only this command writes them. It builds the rows of the gate with the Rust
+  backend too, and does not write a row on which an engine disagrees, but names
+  it. `native_cpu_coverage.py --freeze --row ID` writes one row.
+- A row in the mapping states the class of its failure in `expected`. It has no
+  outputs, since they would have to be changed by hand.
+- A new row, or a row whose program, arguments or input change, blocks the gate
+  until it is frozen again.
+- A changed result is a change of the language. The commit says why.
+- With `TESSERA_TEST_RUST=1` the gate builds every row with the Rust backend
+  again and compares it as well. The Rust tests of the suite-level manifest
+  always use that backend.
+
+`--validate` checks the mapping and the inputs of the frozen results without
+running anything. Repeat `--row ID` for a
 smaller replay, or give `--part ci` for the rows that CI replays, which are
 listed under `parts` in `native_cpu_coverage.json`. Exit 0 with `gate:
 "partial"` means only the selected cases had no blockers. A full parity pass requires `scope: "full-inventory"` and

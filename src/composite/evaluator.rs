@@ -214,7 +214,7 @@ mod tests {
             "main(a) : Vec Int n → Vec Int _ ← filter(x ↦ x > 1, a)",
             "main(a) : Vec Int 3 → Vec Int 2 ← a → filter([true, true, false])",
             "main(a) : Vec Int 3 → Matrix Int 1 3 ← [a] → stack",
-            "main(a) : Vec Int n → Vec Int n ←\n  where(sum(a) > 1, a, a)",
+            "main(a) : Vec Int n → Vec Int n ←\n  if sum(a) > 1 then a else a",
             "main(a) : Vec Int n → Int ←\n  for x in a\n    _ ← quotient(1, x)\n    ()\n  sum(a)",
             "main(a) : Vec Int _ → Bool ← sum(a) > 3",
             "main(a, b) : Vec Int _ × Vec Int _ → Vec Bool _ ← equalEach(a, b)",

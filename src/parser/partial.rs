@@ -3,12 +3,12 @@
 //! of its arguments (bn-sx1vw). Other built-in functions need nothing special.
 use super::{Actual, Callee, Operand, Parser};
 use crate::SourceSpan;
-use crate::composite::scalars::{Block, ScalarOp, Sum};
+use crate::composite::scalars::{ScalarOp, Sum};
 
 /// How many arguments one of these functions takes.
 pub(super) fn arity(name: &str) -> usize {
     match name {
-        "where" | "tryFold" => 3,
+        "tryFold" => 3,
         "streamFrom" | "cancelStream" => 1,
         _ => 2,
     }
@@ -32,7 +32,7 @@ impl<'a> Parser<'a> {
     pub(super) fn is_special(&self, name: &str) -> bool {
         self.scalars.is_some()
             && !self.defs.contains_key(name)
-            && (matches!(name, "where" | "quotient" | "quotientResult")
+            && (matches!(name, "quotient" | "quotientResult")
                 || !matches!(name, "None" | "none") && self.is_special_sum_call(name)
                 || self.is_stream_call(name))
     }
@@ -58,20 +58,6 @@ impl<'a> Parser<'a> {
             }
             self.expect(",")?;
         }
-    }
-
-    pub(super) fn where_call(
-        &mut self,
-        args: Vec<Actual>,
-        site: SourceSpan,
-    ) -> Result<Operand, String> {
-        let [(condition, _), (yes, _), (no, _)] = args.try_into().ok().expect("three arguments");
-        let end = self.graph.nodes.len();
-        let arms = [yes.slot(site.line)?, no.slot(site.line)?].map(|result| Block {
-            steps: end..end,
-            result,
-        });
-        self.scalar(condition, ScalarOp::Select { arms, lazy: false }, site)
     }
 
     pub(super) fn quotient_call(
@@ -104,7 +90,6 @@ impl<'a> Parser<'a> {
         start: usize,
     ) -> Result<Operand, String> {
         match name {
-            "where" => return self.where_call(args, site),
             "quotient" | "quotientResult" => return self.quotient_call(name, args, site),
             _ => {}
         }

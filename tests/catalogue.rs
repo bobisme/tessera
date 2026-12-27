@@ -19,7 +19,7 @@ fn cli(args: &[&str]) -> Value {
 fn catalogue_has_unique_overloads_and_matches_cli() {
     assert_eq!(cli(&["primitives", "--json"]), query(None).unwrap());
     assert_eq!(
-        cli(&["primitives", "∏", "--json"]),
+        cli(&["primitives", "product", "--json"]),
         query(Some("product")).unwrap()
     );
     let mut overloads = BTreeSet::new();
@@ -49,7 +49,7 @@ fn catalogue_has_unique_overloads_and_matches_cli() {
 #[test]
 fn lowered_plans_identify_primitive_semantics() {
     let day = cli(&["plan", "examples/day1.tes", "--primitives"]);
-    let glyph = cli(&["plan", "examples/day1-glyph.tes", "--primitives"]);
+    let other = cli(&["plan", "examples/day1-other.tes", "--primitives"]);
     let operations = |plan: &Value| {
         plan["slots"]
             .as_array()
@@ -58,7 +58,7 @@ fn lowered_plans_identify_primitive_semantics() {
             .map(|s| s["primitive"].clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(operations(&day), operations(&glyph));
+    assert_eq!(operations(&day), operations(&other));
     assert!(operations(&day).contains(&query(Some("keysByCount")).unwrap()["primitives"][0]));
     assert_eq!(day["slots"][0]["primitive"]["ties"], "first occurrence");
     let arrays = cli(&["plan", "examples/channels.tes", "--primitives"]);

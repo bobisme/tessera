@@ -72,9 +72,9 @@ Certification and plan comparison require a list-model graph.
 | `refine` | `spec`, optional `examples` | Read-only comparison of executable promise additions. See [the example loop](#spike-32-refine-a-specification-by-example). |
 | `program` | `spec` to start; `job`, `turn` and `action` to resume | [Resolve intent, certify and optimize](#spike-33-resumable-programming) in a new revision family. |
 | `synthesize` | `spec`, optional `revision`, `strategy` | Return a new root or child with generated `text` and candidate count. Strategies: `joint` (default), `local`, `enumerate`. |
-| `primitives` | optional `name` | Edition and schema version with the same `primitives` entries as `tessera primitives --json`. Accepts a name or glyph without opening a revision. |
+| `primitives` | optional `name` | Edition and schema version with the same `primitives` entries as `tessera primitives --json`. Accepts a name or an operator without opening a revision. |
 | `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan, `primitivePlan` (as in `plan --primitives`) and certification state. |
-| `view` | `revision`, optional `view` (`graph`, `pipeline`, `glyph`) | Read-only, source-linked view of the typed integer graph, with sharing and checked requirements. |
+| `view` | `revision`, optional `view` (`graph`, `pipeline`) | Read-only, source-linked view of the typed integer graph, with sharing and checked requirements. |
 | `viewDelta` | `revision` or `uri` with `version`; optional `view`, `base`, `budget` | Reuse the previous typed view and dictionary. See [incremental views](#incremental-views). |
 | `prepareViewEdit` | `revision`, `snapshot`, `operation`, `value`, optional `inputs`, `selection` | Review a single operation parameter edit against an exact snapshot. |
 | `applyViewEdit` | `revision`, `review` | Apply that review once to its original base, creating an unchecked child. |
@@ -139,15 +139,13 @@ comparison against full recomputation.
 ### Source-linked views
 
 ```json
-{"jsonrpc":"2.0","id":3,"method":"tessera/view","params":{"revision":1,"view":"glyph"}}
+{"jsonrpc":"2.0","id":3,"method":"tessera/view","params":{"revision":1,"view":"pipeline"}}
 ```
 
-Use `graph` (the default) for typed producer/consumer edges, `pipeline` for
-left-to-right stages or `glyph` for right-to-left operators where supported.
-All three show the same ordered slots and reuse the same slot IDs, including
+Use `graph` (the default) for typed producer/consumer edges or `pipeline` for
+left-to-right stages. Both show the same ordered slots and reuse the same slot IDs, including
 `%0` for the input. The rows are annotated displays; the authored source
-remains the program. The glyph view keeps a readable expression for operations
-without a supported compact form.
+remains the program.
 
 `version:1` identifies the view schema. `revision` identifies the source
 snapshot; requests using `uri` also return `document: {uri,version}`.
@@ -189,7 +187,7 @@ exactly the `view` result. Pass the handle back as `base` to switch
 notation or refresh after an edit:
 
 ```json
-{"jsonrpc":"2.0","id":5,"method":"tessera/viewDelta","params":{"revision":1,"view":"glyph","base":"<handle>","budget":4096}}
+{"jsonrpc":"2.0","id":5,"method":"tessera/viewDelta","params":{"revision":1,"view":"pipeline","base":"<handle>","budget":4096}}
 ```
 
 The server retains one successful result per connection. A response with
@@ -220,8 +218,8 @@ For example, to edit operation 3 in a revision:
 {"jsonrpc":"2.0","id":4,"method":"tessera/prepareViewEdit","params":{"revision":1,"snapshot":"<view snapshot>","operation":3,"value":4,"inputs":[[2,3,5,7]]}}
 ```
 
-Use an unsigned count for `take` / `↑`, or `"asc"` / `"desc"` for
-`keysByCount` / `⍏` / `⍖`. Tessera replaces just the authored parameter,
+Use an unsigned count for `take`, or `"asc"` / `"desc"` for
+`keysByCount`. Tessera replaces just the authored parameter,
 preserving the rest of the source byte for byte. It rejects stale snapshots
 (`-32003`), synthetic or imprecise origins, and locations with multiple graph
 expansions. A module edit must target its entry body without changing another

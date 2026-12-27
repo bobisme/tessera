@@ -25,12 +25,6 @@ const PRESETS = {
     note: "Everything the compiler knows, beside the line it's about. Change the program and the notes change with it.",
     source: TIMES,
   },
-  glyph: {
-    commands: [TRACE, RUN, PLAN],
-    input: examples.glyphs.stdin,
-    note: "A whole program in symbols. In the counts, ×2 means seen twice. Both rankings break ties by which number came first.",
-    source: examples.glyphs.files["day1.tes"],
-  },
   shortcut: {
     commands: [{ label: "Compare", args: ["check", "program.tes", "--against", "original.tes", "--no-lean"] }, TRACE, PLAN],
     input: "2 3 5 7",

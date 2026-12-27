@@ -1,7 +1,8 @@
 //! Ordinary programs, written from README.md, WRITING.md and GUIDE.md alone. Each
 //! mixes several parts of the language. `tessera run` and both native backends
 //! have to agree with each other and with the outcome in the file beside the
-//! program: status, output, report, and the files that it leaves.
+//! program: status, output, the report with `--json`, and the files that it
+//! leaves.
 //!
 //! To write the outcomes again, after a change that should change them:
 //!
@@ -9,7 +10,8 @@
 //! TESSERA_WRITE_USER_PROGRAMS=1 cargo nextest run --test user_programs
 //! ```
 //!
-//! That writes nothing for a program whose engines disagree. For a new program, add
+//! `python3 tests/freeze.py` does this, and the same for the backend gate. It
+//! writes nothing for a program whose engines disagree. For a new program, add
 //! `NAME.tes` and a `NAME.json` whose cases have only `arguments` and, if they need
 //! them, `input` and `files`.
 #![cfg(all(
@@ -99,6 +101,17 @@ fn outcome(command: &[&str], case: &Value, json: bool) -> Value {
     outcome
 }
 
+/// Put what a run says with `--json` into its outcome without: only the report
+/// of a failure.
+fn add(outcome: &mut Map<String, Value>, run: &Value, json: bool) {
+    if !json {
+        outcome.extend(run.as_object().unwrap().clone());
+    } else if run["status"] != 0 {
+        let report = serde_json::from_str(run["stderr"].as_str().unwrap());
+        outcome.insert("report".into(), report.unwrap());
+    }
+}
+
 /// What is wrong with a program, one line for each finding.
 fn wrong(source: &Path, write: bool) -> Vec<String> {
     let name = source.file_stem().unwrap().to_str().unwrap();
@@ -121,10 +134,12 @@ fn wrong(source: &Path, write: bool) -> Vec<String> {
     }
     let mut found = vec![];
     for (number, case) in (1..).zip(&mut cases) {
+        let (mut both, mut builds) = (Map::new(), Map::new());
         for json in [false, true] {
             let run = outcome(&[TESSERA, "run", program], case, json);
             // A case with `"beyond_64_bits": true` has an Int with which `run` goes
-            // on and a build stops, until builds have large Ints (bn-ox7c5).
+            // on and a build stops, until builds have large Ints (bn-ox7c5). What
+            // builds do then is in `builds`.
             let limited = case["beyond_64_bits"] == true;
             let mut stops = vec![];
             for (backend, binary) in &binaries {
@@ -148,22 +163,26 @@ fn wrong(source: &Path, write: bool) -> Vec<String> {
                     "{name}, case {number}: backends differ\n{stops:#?}"
                 ));
             }
-            if json {
-                continue;
+            add(&mut both, &run, json);
+            if let Some(stop) = stops.first() {
+                add(&mut builds, stop, json);
             }
-            let case = case.as_object_mut().unwrap();
-            let mut frozen = Map::new();
-            for key in ["status", "stdout", "stderr", "after"] {
-                frozen.extend(case.remove(key).map(|value| (key.to_owned(), value)));
-            }
-            if !write && Value::from(frozen.clone()) != run {
-                let frozen = Value::from(frozen);
-                found.push(format!(
-                    "{name}, case {number}: all give\n{run:#}\nbut {name}.json has\n{frozen:#}"
-                ));
-            }
-            case.extend(run.as_object().unwrap().clone());
         }
+        if !builds.is_empty() {
+            both.insert("builds".into(), builds.into());
+        }
+        let case = case.as_object_mut().unwrap();
+        let mut frozen = Map::new();
+        for key in ["status", "stdout", "stderr", "report", "after", "builds"] {
+            frozen.extend(case.remove(key).map(|value| (key.to_owned(), value)));
+        }
+        if !write && frozen != both {
+            let (frozen, both) = (Value::from(frozen), Value::from(both.clone()));
+            found.push(format!(
+                "{name}, case {number}: all give\n{both:#}\nbut {name}.json has\n{frozen:#}"
+            ));
+        }
+        case.extend(both);
     }
     if write && found.is_empty() {
         let text = serde_json::to_string_pretty(&cases).unwrap() + "\n";

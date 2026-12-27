@@ -374,10 +374,9 @@ impl<'a> List<'a> {
                 self.slots("argument slot", arguments);
                 self.block("body", body);
             }
-            ScalarOp::Select { arms, lazy } => {
+            ScalarOp::Select { arms } => {
                 self.name(operation, "Select");
                 self.blocks("arms", arms);
-                self.fact("lazy", lazy);
             }
             ScalarOp::Logical { rhs, and } => {
                 self.name(operation, "Logical");

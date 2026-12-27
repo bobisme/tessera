@@ -323,7 +323,7 @@ stored! {
         Channel(op, item), Origin(op), WithFile { scope, body }, ReadUpTo { scope }, Recurse(callee, args),
         Sum(op), Stream(op), Boundary(body), Contract { predicate, result }, MapErrInput,
         MapErr { input, mapper }, Map { item, body, parallel }, ParSum, MapItem, FoldItem,
-        FoldState, TryFold { seed, arguments, body }, Select { arms, lazy }, Logical { rhs, and },
+        FoldState, TryFold { seed, arguments, body }, Select { arms }, Logical { rhs, and },
         Chain(links), Repeat(repeat), LoopInput { item }, Transition { stop },
     } refused {
         ArrayCall: "a helper that the evaluator for arrays runs",

@@ -13,6 +13,36 @@
       "-"
     ],
     "beyond_64_bits": true,
+    "builds": {
+      "report": {
+        "call": {
+          "end": 55,
+          "file": "text/calc.tes",
+          "line": 80,
+          "start": 50
+        },
+        "class": "resource_limit",
+        "declaration": {
+          "end": 36,
+          "file": "text/calc.tes",
+          "line": 73,
+          "start": 35
+        },
+        "message": "this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit",
+        "operation": "add",
+        "related": [
+          {
+            "end": 51,
+            "file": "text/calc.tes",
+            "line": 83,
+            "start": 42
+          }
+        ]
+      },
+      "status": 1,
+      "stderr": "this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit\n",
+      "stdout": ""
+    },
     "input": "[\"9223372036854775807 + 1\"]",
     "status": 0,
     "stderr": "",

@@ -807,7 +807,7 @@ first(path) ←
 main(path)
   : String → Unit
   ←
-    _ ← where(true, first(path), quotient(1, 0))
+    _ ← first(path) + quotient(1, 0)
     writeText(path, "later")
 "#,
     );

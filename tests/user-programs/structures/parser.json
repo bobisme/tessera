@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[\"a = b;\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "structures/parser.tes",
+        "line": 50,
+        "start": 11
+      },
+      "message": "entry returned Err(\"unknown b\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"unknown b\")\n",
     "stdout": ""
@@ -22,6 +33,17 @@
       "-"
     ],
     "input": "[\"a = (1;\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "structures/parser.tes",
+        "line": 50,
+        "start": 11
+      },
+      "message": "entry returned Err(\"a ) is missing\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"a ) is missing\")\n",
     "stdout": ""

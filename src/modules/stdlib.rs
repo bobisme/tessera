@@ -482,6 +482,5 @@ pub const PRELUDE: &[&str] = &[
     "unfoldStream",
     "utf8ErrorOffset",
     "utf8Or",
-    "where",
     "windowSum",
 ];

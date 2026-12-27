@@ -57,8 +57,6 @@ pub enum NodeKind {
     For,
     Pipeline,
     Lambda,
-    GlyphPipeline,
-    GlyphStage,
     TypeApply,
     TypeProduct,
     TypeFunction,
@@ -281,15 +279,6 @@ pub(crate) fn compound_symbols(text: &str, tokens: Vec<Token>) -> Vec<Token> {
     let mut tokens = tokens.into_iter().peekable();
     let mut out = Vec::new();
     while let Some(mut token) = tokens.next() {
-        if &text[token.span.clone()] == "⊕⧻" {
-            // This glyph stage permits spaces between its parts.
-            let middle = token.span.start + '⊕'.len_utf8();
-            let mut first = token.clone();
-            first.span.end = middle;
-            token.column += middle - token.span.start;
-            token.span.start = middle;
-            out.push(first);
-        }
         if let Some(next) = tokens.peek()
             && token.kind == Kind::Symbol
             && next.kind == Kind::Symbol
@@ -1671,15 +1660,7 @@ impl Parser<'_> {
             "then" | "else" => return Err(self.error("expected an expression")),
             "(" => self.parenthesized(|p| p.expr(0, depth + 1))?,
             "[" => self.delimited(NodeKind::List, |p| p.list_item(depth + 1))?,
-            "⟨" => {
-                let record = self.record_expression(depth)?;
-                if glyph(self.peek()) {
-                    self.glyphs(vec![record])?
-                } else {
-                    record
-                }
-            }
-            word if glyph(word) => self.glyphs(vec![])?,
+            "⟨" => self.record_expression(depth)?,
             _ => self.atom_leaf()?,
         };
         loop {
@@ -1724,24 +1705,6 @@ impl Parser<'_> {
         }
         Ok(value)
     }
-
-    fn glyphs(&mut self, mut stages: Vec<NodeId>) -> Parsed {
-        while glyph(self.peek()) {
-            let operator = self.leaf();
-            let mut children = vec![operator];
-            match self.tree.text(operator) {
-                "↑" => children.push(self.number("expected a count after '↑'")?),
-                "⊕" => children.push(self.expect("⧻")?),
-                _ => {}
-            }
-            stages.push(self.branch(NodeKind::GlyphStage, children));
-        }
-        Ok(self.branch(NodeKind::GlyphPipeline, stages))
-    }
-}
-
-fn glyph(word: &str) -> bool {
-    matches!(word, "∏" | "↑" | "⍖" | "⍏" | "⊕")
 }
 
 /// Whether a line continues the expression that ends with the token `last`: it

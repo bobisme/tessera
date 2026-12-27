@@ -132,7 +132,7 @@ fn any_other_whole_number_needs_a_conversion() {
         ),
         // A program on one integer vector.
         (
-            "mean ← sum ÷ length\nvariance(xs) ←\n  μ ← mean xs\n  mean ((xs - μ)²)\n",
+            "mean(xs) ← sum(xs) ÷ length(xs)\nvariance(xs) ←\n  μ ← mean xs\n  mean ((xs - μ)²)\n",
             format!("line 4: subtract cannot mix Vec Int and F64, {why}; write map(toF64, xs)"),
         ),
         (

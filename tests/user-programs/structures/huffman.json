@@ -22,6 +22,17 @@
       "-"
     ],
     "input": "[\"\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "structures/huffman.tes",
+        "line": 32,
+        "start": 10
+      },
+      "message": "entry returned Err(\"nothing to encode\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"nothing to encode\")\n",
     "stdout": ""

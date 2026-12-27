@@ -101,7 +101,6 @@ enum Operation<'a> {
     Nanoseconds(Math, Nanoseconds),
     Select {
         arms: &'a [Block; 2],
-        lazy: bool,
     },
     ShortCircuit {
         parts: &'a [Block],
@@ -1746,11 +1745,11 @@ impl Plan {
                     Operation::Binary { rhs: *rhs, op }
                 }
             }
-            ScalarOp::Select { arms, lazy } => {
+            ScalarOp::Select { arms } => {
                 if !(aggregates || with_text && *kind == Kind::String) {
                     result()?;
                 }
-                Operation::Select { arms, lazy: *lazy }
+                Operation::Select { arms }
             }
             ScalarOp::Logical { rhs, and } => Operation::ShortCircuit {
                 parts: std::slice::from_ref(rhs),

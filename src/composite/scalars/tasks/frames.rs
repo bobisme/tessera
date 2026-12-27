@@ -49,7 +49,7 @@ impl Lowering {
         for step in steps {
             let control = match &step.op {
                 ScalarOp::Boundary(_)
-                | ScalarOp::Select { lazy: true, .. }
+                | ScalarOp::Select { .. }
                 | ScalarOp::Logical { .. }
                 | ScalarOp::Chain(_)
                 | ScalarOp::Match(_)

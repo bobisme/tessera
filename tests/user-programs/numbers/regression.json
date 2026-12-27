@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[[[1,2],[1,3]]]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "numbers/regression.tes",
+        "line": 23,
+        "start": 11
+      },
+      "message": "entry returned Err(\"all points have the same x\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"all points have the same x\")\n",
     "stdout": ""
@@ -22,6 +33,17 @@
       "-"
     ],
     "input": "[[]]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "numbers/regression.tes",
+        "line": 23,
+        "start": 11
+      },
+      "message": "entry returned Err(\"two points are needed\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"two points are needed\")\n",
     "stdout": ""

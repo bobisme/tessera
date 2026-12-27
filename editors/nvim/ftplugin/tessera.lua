@@ -42,7 +42,7 @@ if vim.fn.executable("tessera") == 1 then
   })
 end
 
-local views = { "graph", "pipeline", "glyph" }
+local views = { "graph", "pipeline" }
 -- Keep previous reports immutable: a still-open scratch window uses its
 -- original dictionary for navigation and reviewed edits.
 local cached_view
@@ -230,7 +230,7 @@ end, {
   complete = function(prefix)
     return vim.tbl_filter(function(view) return vim.startswith(view, prefix) end, views)
   end,
-  desc = "Open a read-only Tessera graph, pipeline or glyph view",
+  desc = "Open a read-only Tessera graph or pipeline view",
 })
 
 vim.api.nvim_buf_create_user_command(0, "TesseraDetermine", function(command)

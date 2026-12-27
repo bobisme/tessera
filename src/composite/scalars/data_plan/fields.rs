@@ -23,7 +23,6 @@ impl DataPlan {
         };
         let Select {
             arms: [err, success],
-            lazy: true,
         } = &select.op
         else {
             return None;

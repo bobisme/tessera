@@ -15,8 +15,8 @@ The plugin uses [incremental views](../../verification/session.md#incremental-vi
 when available. It requests a full refresh if another client request
 replaced its cached base.
 
-Open `examples/day1.tes` and run `:TesseraView graph`, `:TesseraView pipeline`
-or `:TesseraView glyph`. The read-only split shows the current unsaved
+Open `examples/day1.tes` and run `:TesseraView graph` or
+`:TesseraView pipeline`. The read-only split shows the current unsaved
 snapshot, with typed slots, common values and checked requirements. Press
 `<Enter>` on a `>` row to jump to its source, or `q` in the split to close it.
 Reopen the view after editing the source. The view never runs the program

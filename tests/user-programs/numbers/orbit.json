@@ -13,6 +13,23 @@
       "-"
     ],
     "input": "[0.0, 0.0, 0.0, 0.0, 10, 0.01]",
+    "report": {
+      "call": {
+        "end": 19,
+        "file": "numbers/orbit.tes",
+        "line": 15,
+        "start": 15
+      },
+      "class": "arithmetic",
+      "declaration": {
+        "end": 19,
+        "file": "numbers/orbit.tes",
+        "line": 11,
+        "start": 18
+      },
+      "message": "division by zero",
+      "operation": "divide"
+    },
     "status": 1,
     "stderr": "division by zero\n",
     "stdout": ""

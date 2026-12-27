@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[\"{\\\"items\\\":[{\\\"name\\\":1}]}\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "text/jsonstats.tes",
+        "line": 29,
+        "start": 11
+      },
+      "message": "entry returned Err(\"name is not a text\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"name is not a text\")\n",
     "stdout": ""
@@ -22,6 +33,17 @@
       "-"
     ],
     "input": "[\"{\\\"items\\\": [1,\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "text/jsonstats.tes",
+        "line": 29,
+        "start": 11
+      },
+      "message": "entry returned Err(\"byte 13: unexpectedEnd\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"byte 13: unexpectedEnd\")\n",
     "stdout": ""
@@ -31,6 +53,17 @@
       "-"
     ],
     "input": "[\"[]\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "text/jsonstats.tes",
+        "line": 29,
+        "start": 11
+      },
+      "message": "entry returned Err(\"no field items\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"no field items\")\n",
     "stdout": ""

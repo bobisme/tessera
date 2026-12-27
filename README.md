@@ -23,14 +23,6 @@ solve(xs) ←
 
 Read each pipeline from left to right. `←` binds a name, `→` passes a value to the next operation, and `⟨…⟩` returns named fields. Both branches share one frequency table.
 
-The [glyph version](examples/day1-glyph.tes) expresses the same graph in one line:
-
-```tessera
-solve ← ⟨most: ∏ ↑3 ⍖ ∥ least: ∏ ↑3 ⍏⟩ ⊕⧻
-```
-
-Read this one from right to left. `⊕⧻` counts, `⍖` and `⍏` rank the keys, `↑3` takes three, and `∏` multiplies them.
-
 ### Run it
 
 Run from the repository root with a current stable Rust toolchain. It does not need Lean.
@@ -44,7 +36,7 @@ Why `30`? The two most frequent numbers are `3` and `5`. Three numbers tie for t
 
 ## Design goals
 
-- **Keep programs short and readable.** Use names for shared work and glyphs where they make a pattern easier to see. Both examples above describe the same typed graph.
+- **Keep programs short and readable.** Use names for shared work, and symbols from mathematics where they make a pattern easier to see.
 - **Make clear programs fast by default.** Aim to match or beat hand-optimized Rust on the same hardware. Use inferred types and mathematical structure to reduce work and allocation while preserving checked failures.
 - **Measure performance reproducibly.** Compare against strong baselines on frozen and unseen inputs. Report losses alongside wins and separate single-core results from parallel speedups. In one [fresh trial](performance/discovery/README.md), specialized Rust won 38 of 48 cases.
 - **Make execution inspectable.** Follow a result back to its inputs, see where it can fail and ask why the compiler chose a plan. The goal is to make the same evidence available in the terminal, editor and agent API.
@@ -82,13 +74,11 @@ Support varies by program and target. See the [capability matrix](notes/language
 ### Functions and notation
 
 - Left-to-right pipelines: `xs → sort → take 3 → product`.
-- Right-to-left glyph notation for [compact frequency queries](examples/day1-glyph.tes).
 - Named functions and indented local bindings with `←`.
-- Implicit input for point-free definitions such as `mean ← sum ÷ length`.
 - Three ways to call a unary helper: `mean xs`, `mean(xs)` and `xs → mean`.
 - Shared results when the same helper receives the same graph input.
 - [Generic helpers](TYPES.md#generic-helpers-and-local-values) specialized at their call sites.
-- [Symbolic helper signatures](TYPES.md#symbolic-helper-signatures) bind shared value types, extents and nominal identities independently at each call.
+- [Symbolic helper signatures](TYPES.md#symbolic-helper-signatures) bind shared value types and extents independently at each call.
 - Named functions as arguments: `x → apply(square)` calls `apply(square, x)`.
 - Multiple array parameters in a typed entry function, as in [matrix multiplication](examples/matmul.tes).
 - Ordered, named results: `⟨mean: μ ∥ variance: v⟩`.
@@ -175,7 +165,7 @@ Support varies by program and target. See the [capability matrix](notes/language
 - `fmt` for source formatting and `rename` for scope-aware renaming.
 - `lsp` for editor diagnostics, hover, navigation and code actions.
 - [JSON-RPC sessions](verification/session.md) for speculative edits, graph inspection, plan comparisons and proof-gated promotion.
-- Source-linked pipeline, glyph and typed graph views with reviewed edits against exact source snapshots. See the [matched agent trials](performance/authoring/agent-trials/README.md).
+- Source-linked pipeline and typed graph views with reviewed edits against exact source snapshots. See the [matched agent trials](performance/authoring/agent-trials/README.md).
 - [`tessera context`](GUIDE.md#retrieve-source-linked-context) returns budgeted JSON pages for symbols, expression positions and static failures.
 
 ## What works today
@@ -191,7 +181,7 @@ For [multidimensional arrays](ARRAYS.md), try `cargo run -q -- plan examples/mat
 One compiled matrix product accepts different values of `m`, `k` and `n`.
 
 ```sh
-printf '5 5 2 3 3 3 1 7\n' | cargo run -q -- inspect examples/day1-glyph.tes
+printf '5 5 2 3 3 3 1 7\n' | cargo run -q -- inspect examples/day1.tes
 ```
 
 `inspect` shows the reference calculation, including the type, shape and value of each step. Here are the two rankings from the trace. Both read `%1`, the same table:
@@ -300,13 +290,13 @@ Agents can run the same [resumable workflow](verification/session.md#spike-33-re
 Functions can combine whole-array arithmetic with local bindings. This [population variance calculation](examples/stats.tes) subtracts the mean from every element, squares the differences and averages them:
 
 ```tessera
-mean ← sum ÷ length
+mean(xs) ← sum(xs) ÷ length(xs)
 
 variance(xs) ←
   μ ← mean xs
   mean ((map(toF64, xs) - μ)²)
 
-stats ← ⟨mean: mean ∥ variance: variance⟩
+stats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩
 ```
 
 ```sh

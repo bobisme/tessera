@@ -115,18 +115,7 @@ fn types_have_their_own_operator_nodes() {
 }
 
 #[test]
-fn glyphs_literals_and_equivalence() {
-    let compact = clean("solve ← ⟨most: ∏↑3⍖ ∥ least: ∏↑3⍏⟩⊕⧻");
-    let spaced = clean("solve ← ⟨ most: ∏ ↑ 3 ⍖ ∥ least: ∏ ↑ 3 ⍏ ⟩ ⊕ ⧻\n");
-    assert!(compact.equivalent(&spaced));
-    assert_eq!(
-        compact
-            .nodes
-            .iter()
-            .filter(|n| n.kind == NodeKind::GlyphStage)
-            .count(),
-        7
-    );
+fn literals_and_equivalence() {
     let tree = clean("μ ← \"a#b\" # comment\r\nr ← 'λ'\r\n");
     let literal = tree
         .nodes

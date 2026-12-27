@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[\"[1,]\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "text/jsonpretty.tes",
+        "line": 25,
+        "start": 11
+      },
+      "message": "entry returned Err(\"byte 3: syntax at [Element(1)]\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"byte 3: syntax at [Element(1)]\")\n",
     "stdout": ""
@@ -31,6 +42,17 @@
       "-"
     ],
     "input": "[\"{\\\"a\\\":1,\\\"a\\\":2}\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "text/jsonpretty.tes",
+        "line": 25,
+        "start": 11
+      },
+      "message": "entry returned Err(\"byte 7: duplicateKey at [Field(\\\"a\\\")]\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"byte 7: duplicateKey at [Field(\\\"a\\\")]\")\n",
     "stdout": ""
@@ -40,6 +62,17 @@
       "-"
     ],
     "input": "[\"\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "text/jsonpretty.tes",
+        "line": 25,
+        "start": 11
+      },
+      "message": "entry returned Err(\"byte 0: unexpectedEnd at []\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"byte 0: unexpectedEnd at []\")\n",
     "stdout": ""

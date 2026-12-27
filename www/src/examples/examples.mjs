@@ -186,11 +186,6 @@ export const examples = {
   "short-input": { files: { "podium.tes": PODIUM }, show: null, args: "run podium.tes -", stdin: "61 58", exit: 1 },
   report: { files: { "report.tes": REPORT }, args: "inspect report.tes -", stdin: "5 -2 9 1 7" },
   day1: { files: { "day1.tes": DAY1 }, args: "run day1.tes -", stdin: "5 5 2 3 3 3 1 7" },
-  glyphs: {
-    files: { "day1.tes": "solve ← ⟨most: ∏ ↑3 ⍖ ∥ least: ∏ ↑3 ⍏⟩ ⊕⧻\n" },
-    args: "inspect day1.tes -",
-    stdin: "5 5 2 3 3 3 1 7",
-  },
   "find-failure": {
     files: { "summary.tes": "summary(xs) ←\n  big ← positive xs\n  ⟨ count:   length big\n    average: sum big ÷ length big ⟩\n" },
     args: "check summary.tes --find-failure --no-lean",

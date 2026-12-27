@@ -3,7 +3,7 @@
 To write a program, start with [WRITING.md](WRITING.md): one short page with the
 syntax, the library by task and the common errors. This guide is the reference.
 
-[Language overview](README.md) · [Run and inspect](#run-and-inspect) · [Functions](#functions-and-shared-values) · [Glyphs](#two-ways-to-write-day-1) · [Synthesis](#generate-a-program-from-a-contract) · [Checking](#check-a-program) · [Optimization](#inspect-an-optimization) · [Session API](verification/session.md)
+[Language overview](README.md) · [Run and inspect](#run-and-inspect) · [Functions](#functions-and-shared-values) · [Synthesis](#generate-a-program-from-a-contract) · [Checking](#check-a-program) · [Optimization](#inspect-an-optimization) · [Session API](verification/session.md)
 
 Run these commands from the repository root with a current stable Rust toolchain. Ordinary execution needs only Rust and Cargo. For proof checks, install Lean 4.36.0 and make `lean` available on `PATH` or set `TESSERA_LEAN` to its executable.
 
@@ -71,15 +71,15 @@ termination. An invalid typed use still fails with the usual diagnostic.
 
 ```sh
 tessera primitives keysByCount
-tessera primitives '∏' --json
+tessera primitives product --json
 tessera plan examples/day1.tes --primitives
 ```
 
 `tessera primitives --json` lists the edition's implemented core operations.
-Each entry gives argument order, arity, glyphs, signature, result shape,
+Each entry gives argument order, arity, operators, signature, result shape,
 tie and empty-input rules, effects, checked failures, laws, target eligibility
 and simulation behavior. For example, `keysByCount` preserves first occurrence
-on ties. A glyph query returns its named operation. `einsum` has separate
+on ties. A query for an operator such as `×` returns its named operation. `einsum` has separate
 entries for one and two operands.
 
 `plan --primitives` returns JSON in graph slot order. It shows lowered
@@ -475,7 +475,7 @@ The [compositional proof generator](verification/README.md#spike-16-compositiona
 ```sh
 cargo run -- check examples/day1.tes --input examples/day1.txt
 cargo run -- check examples/stats.tes
-cargo run -- check examples/day1-glyph.tes --against examples/day1.tes
+cargo run -- check examples/day1-other.tes --against examples/day1.tes
 ```
 
 `check` infers output properties and lists conditions that remain for execution, such as having three distinct keys. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
@@ -975,7 +975,7 @@ files.
 
 ```sh
 cargo run -q -- check examples/day1.tes --fresh --explain-reuse
-cargo run -q -- check examples/day1-glyph.tes --explain-reuse
+cargo run -q -- check examples/day1-other.tes --explain-reuse
 ```
 
 The first command asks Lean to check both claims and refreshes their local receipts. The second rebuilds the graph, identifies Lean and authenticates the same two claims from disk. A full hit skips building the proof library and starting the worker. A partial hit sends only missing claims to Lean. Samples, input checks and `--against` comparisons still run when requested.
@@ -1002,7 +1002,7 @@ Pass several program paths to `check` or start `cargo run -- check --batch` and 
 ### See which proofs survive an edit
 
 ```sh
-cargo run -- check --fresh --explain-reuse examples/day1.tes examples/day1-glyph.tes
+cargo run -- check --fresh --explain-reuse examples/day1.tes examples/day1-other.tes
 cargo run -- check --fresh --batch --explain-reuse
 ```
 
@@ -1072,13 +1072,13 @@ Arithmetic supports `+`, `-`, `×` (`*`), `÷` (`/`) and postfix `²`. Multiplic
 ## Functions and shared values
 
 ```tessera
-mean ← sum ÷ length
+mean(xs) ← sum(xs) ÷ length(xs)
 
 variance(xs) ←
   μ ← mean xs
   mean ((map(toF64, xs) - μ)²)
 
-stats ← ⟨mean: mean ∥ variance: variance⟩
+stats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩
 ```
 
 ```sh
@@ -1086,7 +1086,7 @@ cargo run -- inspect examples/stats.tes examples/stats.txt
 # ... ⟨mean: 3, variance: 2⟩
 ```
 
-Start each definition in column one and indent local bindings. The last definition runs on the input. In a point-free body, bare unary stages receive that input: `mean` divides its sum by its length. With an explicit parameter, write `mean xs`, `mean(xs)` or `xs → mean`. If a name could mean either a function value or an implicit call, give the definition an explicit parameter.
+Start each definition in column one and indent local bindings. The last definition runs on the input. Call a function of one argument as `mean xs`, `mean(xs)` or `xs → mean`.
 
 Direct calls evaluate arguments left to right. Pipelines evaluate the flowing
 value first, then the arguments written at the stage, and pass the flowing value
@@ -1409,10 +1409,11 @@ total ← sum
 
 Use `limit` as `limit`: `limit()` and `limit(xs)` are errors. The type is
 optional. A `pub` constant that uses a type declared with `type` needs one, as a
-function does. `total` stays a function, because its body
-needs an input: call it as `total(xs)`. The body decides which it is, so
-`mean ← sum ÷ length` is a function too. So is a name for a lambda or for a call
-with too few arguments. It takes the arguments that are still missing, and can be
+function does. `total` is a function, because its body
+is one: call it as `total(xs)`. So is a name for a lambda or for a call
+with too few arguments. Functions are not combined without a name for their
+input: `sum ÷ length` is refused, and `mean(xs) ← sum(xs) ÷ length(xs)` says
+what it divides. A name for a function takes the arguments that are still missing, and can be
 called, passed on and exported like any other function:
 
 ```tessera
@@ -6475,7 +6476,7 @@ tessera fmt - < src.tes                      # stdin to stdout
 
 If a function or a test uses a name that it neither defines nor imports, and exactly one module of the standard library exports it, the formatter adds the name to a `use` line: to the line for that module if there is one, otherwise to a new line after the other imports. A name that several modules export, such as `append`, is left to you. `--check` lists such a file as different. `run`, `check` and `test` still refuse it.
 
-Otherwise the formatter changes whitespace only. It puts single spaces around `←`, `→` and binary operators and after commas. Ranges, brackets, indexing, `einsum` subscripts, `∑i,j` index lists, `↑3`, `⊕⧻`, `²` and field access stay tight. Local bindings get two spaces of indentation, plus two more for each bracket still open from an earlier line. A record that spans lines is written `⟨ a: …` through `… ⟩`; a one-line record stays tight. Whether a name and its opening parenthesis are separated (`sum (x²)` or `abs(x)`) is kept as written. Trailing comments on consecutive lines align, and runs of blank lines collapse to one.
+Otherwise the formatter changes whitespace only. It puts single spaces around `←`, `→` and binary operators and after commas. Ranges, brackets, indexing, `einsum` subscripts, `∑i,j` index lists, `²` and field access stay tight. Local bindings get two spaces of indentation, plus two more for each bracket still open from an earlier line. A record that spans lines is written `⟨ a: …` through `… ⟩`; a one-line record stays tight. Whether a name and its opening parenthesis are separated (`sum (x²)` or `abs(x)`) is kept as written. Trailing comments on consecutive lines align, and runs of blank lines collapse to one.
 
 Contract clauses are only trimmed, with runs of blanks collapsed, because several contract readers compare words. The formatter checks that tokens stay on their original code lines, the syntax tree and documentation attachments are equivalent, and a second pass produces identical bytes. For older executable forms outside the shared tree's grammar, it checks the result with the legacy readers as well. If it cannot verify a rewrite, `tessera fmt` reports an error and leaves that file unchanged; editor formatting returns no edits.
 
@@ -6520,16 +6521,10 @@ In an editor, `tessera lsp` also shows the inferred type of every parameter, loc
 
 ## Two ways to write Day 1
 
-```tessera
-solve ← ⟨most: ∏ ↑3 ⍖ ∥ least: ∏ ↑3 ⍏⟩ ⊕⧻
-```
-
-Read right to left. `⊕⧻` computes ordered frequencies once. Both branches of `⟨… ∥ …⟩` receive those counts. `⍖` ranks keys by descending count and `⍏` by ascending count. `↑3` takes three keys and `∏` multiplies them. Try `cargo run -- inspect examples/day1-glyph.tes examples/day1.txt` for the same trace as the named program.
-
-The compact form supports a chain or a single fork with an optional shared chain. `⊕⧻` is currently one operation.
+[day1-other.tes](examples/day1-other.tes) has other names than [day1.tes](examples/day1.tes) and writes the record on one line. Both have the same typed graph, so `cargo run -- check examples/day1-other.tes --against examples/day1.tes` proves that they agree, and a proof of one holds for the other.
 
 To compare the views of either file without running it, use
-`:TesseraView graph`, `:TesseraView pipeline` or `:TesseraView glyph` in
+`:TesseraView graph` or `:TesseraView pipeline` in
 [Neovim](editors/nvim/README.md), or call
 [`tessera/view`](verification/session.md#source-linked-views) in a session.
 The same count slot feeds both branches. Follow a `take 3` requirement

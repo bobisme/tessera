@@ -34,8 +34,7 @@ the work and `bn show ID` for prerequisites and acceptance cases.
 
 Defer authoritative graph storage, a separate semantic editing language,
 full dependent types, general metaprogramming, unrestricted higher-rank
-polymorphism and GPU builds. Revisit glyph compression only if
-total editing cost warrants it.
+polymorphism and GPU builds.
 
 ## Agent interfaces
 

@@ -22,6 +22,17 @@
       "-"
     ],
     "input": "[\"http://h/?a=%zz\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 13,
+        "file": "text/urls.tes",
+        "line": 9,
+        "start": 12
+      },
+      "message": "entry returned Err(\"not an address: http://h/?a=%zz\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"not an address: http://h/?a=%zz\")\n",
     "stdout": ""

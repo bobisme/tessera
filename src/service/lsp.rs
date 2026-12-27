@@ -153,19 +153,9 @@ fn word_at(source: &str, at: usize) -> Option<&str> {
     use tessera::source::Kind;
     let scan = tessera::source::scan(source);
     let tokens = &scan.tokens;
-    for (i, token) in tokens.iter().enumerate() {
+    for token in tokens {
         if token.span.contains(&at) && token.kind == Kind::Symbol {
             let symbol = &source[token.span.clone()];
-            let neighbor = |j| {
-                tokens
-                    .get(j)
-                    .map(|t: &tessera::source::Token| &source[t.span.clone()])
-            };
-            if (symbol == "⊕" && neighbor(i + 1) == Some("⧻"))
-                || (symbol == "⧻" && i > 0 && neighbor(i - 1) == Some("⊕"))
-            {
-                return Some("⊕⧻");
-            }
             if tessera::catalogue::find(symbol).next().is_some() {
                 return Some(symbol);
             }

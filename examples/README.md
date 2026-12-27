@@ -14,7 +14,7 @@ the [guide](../GUIDE.md).
 |---|---|---|
 | [stats.tes](stats.tes) | A shared helper (`mean`) and a local binding; the trace computes the mean once. | `tessera inspect examples/stats.tes examples/stats.txt` |
 | [day1.tes](day1.tes) | Count frequencies, rank keys and take three, written as named pipelines. | `tessera run examples/day1.tes examples/day1.txt` |
-| [day1-glyph.tes](day1-glyph.tes) | The same program in compact glyph notation; `check --against` proves the two agree. See [Two ways to write Day 1](../GUIDE.md#two-ways-to-write-day-1). | `tessera check examples/day1-glyph.tes --against examples/day1.tes` |
+| [day1-other.tes](day1-other.tes) | The same program with other names; `check --against` proves the two agree. See [Two ways to write Day 1](../GUIDE.md#two-ways-to-write-day-1). | `tessera check examples/day1-glyph.tes --against examples/day1.tes` |
 | [analyze.tes](analyze.tes) | Several outputs in one record sharing `positive`, `mean` and an indexed sum. | `tessera run examples/analyze.tes examples/stats.txt` |
 | [ingest-events.tes](ingest-events.tes) | Filter and join device readings, then group and compute per-site running totals in a standalone CPU binary. | [Build and run with sample input](../GUIDE.md#project-filter-join-and-aggregate-tables) |
 | [ingestion-report.tes](ingestion-report.tes) | Stream mixed revision events through validation, migration, join and reduction in one CPU binary. | [Run the fixtures](../GUIDE.md#deploy-a-streaming-ingestion-report) |

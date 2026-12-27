@@ -379,19 +379,6 @@
   ]
  },
  {
-  "name": "where",
-  "glyphs": [],
-  "signature": "(Bool, T, T) → T",
-  "laws": [
-   "Evaluate mask, yes and no in source order before selecting."
-  ],
-  "failures": [],
-  "effects": [],
-  "targets": [
-   "cpu"
-  ]
- },
- {
   "name": "quotient",
   "glyphs": [],
   "signature": "(Int, Int) → Int; (I64, I64) → I64",
@@ -494,12 +481,10 @@
  },
  {
   "name": "frequencies",
-  "glyphs": [
-   "⊕⧻"
-  ],
+  "glyphs": [],
   "signature": "Int[] → Counts; String → Map Rune Int; Seq K | Vec K _ → Map K Int",
   "laws": [
-   "Counts sum to the input length. The CPU scalar interpreter counts runes in text or hashable sequence elements; ⊕⧻ is the integer pipeline form."
+   "Counts sum to the input length. The CPU scalar interpreter counts runes in text or hashable sequence elements."
   ],
   "failures": [
    "arithmetic"
@@ -511,13 +496,10 @@
  },
  {
   "name": "keysByCount",
-  "glyphs": [
-   "⍏",
-   "⍖"
-  ],
+  "glyphs": [],
   "signature": "(asc | desc, Counts) → Int[]",
   "laws": [
-   "Stable by count; ⍏ asc, ⍖ desc."
+   "Stable by count."
   ],
   "failures": [],
   "effects": [],
@@ -527,9 +509,7 @@
  },
  {
   "name": "take",
-  "glyphs": [
-   "↑"
-  ],
+  "glyphs": [],
   "signature": "(Nat, Int[]) → Int[]",
   "laws": [
    "Requires k ≤ length(xs)."
@@ -559,9 +539,7 @@
  },
  {
   "name": "product",
-  "glyphs": [
-   "∏"
-  ],
+  "glyphs": [],
   "signature": "Int[] → Int",
   "laws": [
    "Checked left fold; no reassociation across overflow. Also accepts Seq Int and Seq F64 on CPU."

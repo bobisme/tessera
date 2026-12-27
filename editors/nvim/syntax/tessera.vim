@@ -7,7 +7,7 @@ if exists("b:current_syntax")
 endif
 
 syntax case match
-" Names may use any Unicode letter (μ, σ, …) but not ² or glyphs.
+" Names may use any Unicode letter (μ, σ, …) but not ².
 syntax iskeyword @,48-57,_,192-255
 
 " Declarations and modules.
@@ -81,9 +81,6 @@ syntax match tesReduce /∑/ nextgroup=tesIndexVars
 syntax match tesIndexVars /\k\+\%(,\k\+\)*/ contained
 syntax match tesIndex /\[\zs\k\+\ze\]/
 
-" Compact glyph view.
-syntax match tesGlyph /[∏↑⍖⍏⊕⧻]/
-
 " Operators. `?` after an expression propagates an Err.
 syntax match tesPipe /→/
 syntax match tesOperator /[×÷*\/@+=≠²≥≤∈<>|-]/
@@ -143,7 +140,6 @@ highlight default link tesSubscripts String
 highlight default link tesReduce Special
 highlight default link tesIndexVars Special
 highlight default link tesIndex Special
-highlight default link tesGlyph Special
 highlight default link tesPipe Operator
 highlight default link tesOperator Operator
 highlight default link tesPropagate Exception

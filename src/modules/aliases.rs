@@ -13,7 +13,7 @@ pub(crate) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
     let mut i = 0;
     while i < tokens.len() {
         // These binders are local to the signature, not module references.
-        if matches!(word(i), "Type" | "Nominal")
+        if word(i) == "Type"
             && tokens
                 .get(i + 1)
                 .is_some_and(|token| token.kind == Kind::Name)

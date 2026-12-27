@@ -259,8 +259,8 @@ fn receipts_survive_notation_renumbering_and_restoration() {
     let mut edit = |text: &str| session.check(&parse(text).unwrap()).unwrap();
     let first = edit(DAY);
     assert_eq!((first.checked, first.changed), (2, 7));
-    let glyph = edit(include_str!("../examples/day1-glyph.tes"));
-    assert_eq!((glyph.retained, glyph.changed), (2, 0));
+    let other = edit(include_str!("../examples/day1-other.tes"));
+    assert_eq!((other.retained, other.changed), (2, 0));
     let cutoff = edit(&DAY.replacen("take 3", "take 5", 1));
     assert_eq!(
         (

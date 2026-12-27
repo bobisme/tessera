@@ -31,6 +31,17 @@
       "-"
     ],
     "input": "[[[1,2],[3,4]],\"what\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "structures/imagefilter.tes",
+        "line": 28,
+        "start": 10
+      },
+      "message": "entry returned Err(\"unknown filter what\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"unknown filter what\")\n",
     "stdout": ""

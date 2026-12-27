@@ -79,8 +79,7 @@ with parentheses. Lambda bodies extend to the enclosing delimiter.
 Signatures have a distinct type grammar. `← ?` is a whole missing body;
 `readText(path)?` propagates a result. Neither is a wildcard.
 
-Retain compact glyph pipelines as a recognized expression form. Tokenize
-longest operators before single glyphs. Do not use whitespace alone to
+Tokenize longest operators first. Do not use whitespace alone to
 distinguish multiplication and a call. Acceptance: parse, format twice,
 compare syntax trees excluding trivia, verify identical second output,
 comment attachment and exact literal contents. Preserve malformed input
@@ -172,16 +171,15 @@ produce a function when one is expected, otherwise diagnose missing
 arguments; too many fail at the extra argument. `f()` invokes a nullary
 function. No implicit invocation of a nullary function. A top-level name
 without a parameter list is a value if its body is data (`limit ← 100`), and a
-function if its body needs an input (`total ← sum`) or gives a function
-(`double ← x ↦ x × 2`, `inc ← add(1)`).
+function if its body gives one (`total ← sum`, `double ← x ↦ x × 2`,
+`inc ← add(1)`).
 
 The [execution guide](../../GUIDE.md#functions-and-shared-values) describes the
 current lowering for these calls and its limits on function values.
 
 ### Existing helper paths
 
-Use the implicit unary `mean` in [stats](../../examples/stats.tes) as the
-baseline for input threading and sharing. Use the generic `square` and
+Use `mean` in [stats](../../examples/stats.tes) as the baseline for sharing. Use the generic `square` and
 higher-order `apply(g,x)` in [typed](../../examples/typed.tes) for passing
 a function into a pipeline. The [parser](../../src/parser.rs) currently
 checks helper arity and recursive expansion, and the specialized array
@@ -192,14 +190,12 @@ argument, capture and inline parent before specializing.
 
 ```tessera
 scaleBy(k) ← x ↦ x × k
-smallestThree ← sort → take 3
-mean ← sum ÷ length
+smallestThree(xs) ← xs → sort → take 3
+mean(xs) ← sum(xs) ÷ length(xs)
 ```
 
-Within a point-free definition, stages expecting the implicit input consume
-it; a pipeline threads each result onward. Resolve constants and captured
-values normally. If both a function value and implicit application fit,
-require explicit parameters. Capture immutable bindings at construction by
+A definition that combines functions names its input (`bn-ym6f9`). Resolve
+constants and captured values normally. Capture immutable bindings at construction by
 lexical identity. Capture does not rerun an initializer. Forbid escaping
 borrowed resources. Generalize pure function definitions at their declaration;
 effectful computed bindings remain monomorphic. Infer constraints such as

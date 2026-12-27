@@ -220,7 +220,7 @@ fn transition_parts(ty: &str) -> Option<(&str, &str)> {
 fn takes_argument(ty: &str) -> bool {
     matches!(
         ty,
-        "Seq" | "Set" | "Option" | "Secret" | "Type" | "Nominal" | "Task" | "Sender" | "Receiver"
+        "Seq" | "Set" | "Option" | "Secret" | "Type" | "Task" | "Sender" | "Receiver"
             | "Map" | "Result" | "Stream" | "Vec" | "Matrix" | "Array" | "Transition"
     )
 }
@@ -899,7 +899,7 @@ pub(crate) fn type_names(text: &str) -> impl Iterator<Item = &str> {
     let mut tokens = source::scan(text).tokens.into_iter().peekable();
     std::iter::from_fn(move || {
         while let Some(token) = tokens.next() {
-            if matches!(&text[token.span.clone()], "Type" | "Nominal")
+            if &text[token.span.clone()] == "Type"
                 && tokens
                     .peek()
                     .is_some_and(|next| next.kind == source::Kind::Name)
@@ -1246,7 +1246,6 @@ pub(crate) enum ScalarOp {
     },
     Select {
         arms: [Block; 2],
-        lazy: bool,
     },
     Logical {
         rhs: Block,
@@ -1414,7 +1413,7 @@ impl ScalarOp {
 
     fn nested(&self) -> &[Block] {
         match self {
-            Self::Select { arms, lazy: true } => arms,
+            Self::Select { arms } => arms,
             Self::Logical { rhs, .. } => std::slice::from_ref(rhs),
             Self::Chain(links) => links,
             Self::Match(branch) => &branch.blocks,
@@ -1925,8 +1924,7 @@ impl ScalarOp {
             } => "map",
             Self::ParSum => "parSum",
             Self::TryFold { .. } => "tryFold",
-            Self::Select { lazy: true, .. } => "if",
-            Self::Select { lazy: false, .. } => "where",
+            Self::Select { .. } => "if",
             Self::Logical { and: true, .. } => "and",
             Self::Logical { and: false, .. } => "or",
             Self::Chain(_) => "comparison chain",
@@ -3674,12 +3672,11 @@ impl Plan {
             write!(text, "\n  %{i} : {kind}").unwrap();
             if let Some(step) = i.checked_sub(1).and_then(|index| self.steps.get(index)) {
                 match &step.op {
-                    ScalarOp::Select { lazy, arms } => {
+                    ScalarOp::Select { arms } => {
                         let [yes, no] = arms.each_ref().map(|arm| arm.result);
-                        let mode = if *lazy { "lazy" } else { "strict" };
                         write!(
                             text,
-                            " = {} %{condition}, %{yes}, %{no} ({mode})",
+                            " = {} %{condition}, %{yes}, %{no} (lazy)",
                             step.op.name(),
                             condition = step.src
                         )
@@ -4046,7 +4043,7 @@ impl Plan {
                 (!matches!(step.op, ScalarOp::Argument(_) | ScalarOp::MatchProject(_)))
                     .then(|| (step.op.name(), self.slots[i + 1] == Kind::Bool));
             let branch = match &step.op {
-                ScalarOp::Select { lazy: true, .. } => Some((BranchKind::If, 1)),
+                ScalarOp::Select { .. } => Some((BranchKind::If, 1)),
                 ScalarOp::Logical { and, .. } => Some((
                     if *and {
                         BranchKind::And
@@ -4734,19 +4731,17 @@ impl Plan {
             ScalarOp::TryFold { .. } => {
                 return self.eval_try_fold::<RECORD>(i, run, record);
             }
-            ScalarOp::Select { arms, lazy } => {
+            ScalarOp::Select { arms } => {
                 let selected = usize::from(!values[step.src].boolean());
                 let arm = &arms[selected];
-                if *lazy {
-                    if RECORD {
-                        record(ScalarEvent::Arm {
-                            step: i,
-                            decision: 0,
-                            selected,
-                        });
-                    }
-                    self.evaluate_steps::<RECORD>(arm.steps.clone(), run, record)?;
+                if RECORD {
+                    record(ScalarEvent::Arm {
+                        step: i,
+                        decision: 0,
+                        selected,
+                    });
                 }
+                self.evaluate_steps::<RECORD>(arm.steps.clone(), run, record)?;
                 Ok(run.values[arm.result].clone())
             }
             ScalarOp::Logical { rhs, and } => {
@@ -6003,15 +5998,11 @@ impl Plan {
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::Recurse(..)
                 | ScalarOp::LoopInput { .. } => unreachable!("interpreter-only operation"),
-                ScalarOp::Select { arms: [yes, no], lazy } => {
+                ScalarOp::Select { arms: [yes, no] } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
-                    if *lazy {
-                        self.rust_steps(yes.steps.clone(), code, functions, sites, boundary);
-                    }
+                    self.rust_steps(yes.steps.clone(), code, functions, sites, boundary);
                     writeln!(code, "{}\n}} else {{", self.rust_result(yes, structured)).unwrap();
-                    if *lazy {
-                        self.rust_steps(no.steps.clone(), code, functions, sites, boundary);
-                    }
+                    self.rust_steps(no.steps.clone(), code, functions, sites, boundary);
                     write!(code, "{}\n}}", self.rust_result(no, structured)).unwrap();
                 }
                 ScalarOp::Logical { rhs, and } => {

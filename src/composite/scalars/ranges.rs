@@ -420,7 +420,7 @@ impl Plan {
         if repeat.kind != Repetition::FoldWhile || !element.unbounded() || bool_at(repeat.seed?)? {
             return None;
         }
-        let ScalarOp::Select { arms, lazy: true } = op(repeat.body.result)? else {
+        let ScalarOp::Select { arms } = op(repeat.body.result)? else {
             return None;
         };
         for (arm, stops) in arms.iter().zip([true, false]) {

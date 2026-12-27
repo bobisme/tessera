@@ -638,14 +638,6 @@ mod tests {
         for (arg, expected) in [(-1, true), (0, false), (1, false), (2, true), (3, false)] {
             assert_eq!(differential(&logic, None, &[I(arg)]), Ok(B(expected)));
         }
-        let strict =
-            Program::parse("f : Bool → Int\nf(flag) ← where(flag, quotient(1, 0), 1)").unwrap();
-        assert_eq!(
-            differential(&strict, None, &[B(false)])
-                .unwrap_err()
-                .message,
-            "division by zero"
-        );
     }
 
     #[test]

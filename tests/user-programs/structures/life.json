@@ -22,6 +22,17 @@
       "-"
     ],
     "input": "[\"#.\\n###\"]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 11,
+        "file": "structures/life.tes",
+        "line": 29,
+        "start": 10
+      },
+      "message": "entry returned Err(\"rows of different lengths\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"rows of different lengths\")\n",
     "stdout": ""

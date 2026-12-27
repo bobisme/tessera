@@ -531,7 +531,7 @@ impl Lowering<'_> {
         let select = (slot > range.start && slot == range.end)
             .then(|| &self.plan.steps[slot - 1])
             .and_then(|step| match &step.op {
-                ScalarOp::Select { arms, lazy: true } => Some((step.src, arms)),
+                ScalarOp::Select { arms } => Some((step.src, arms)),
                 _ => None,
             });
         let Some((condition, arms)) = select else {

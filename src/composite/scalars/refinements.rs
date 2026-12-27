@@ -50,7 +50,7 @@ impl Plan {
         let mut regions = Regions::new();
         for step in &self.steps {
             match &step.op {
-                ScalarOp::Select { arms, lazy: true } => {
+                ScalarOp::Select { arms } => {
                     self.guard_region(&mut regions, &arms[0], step.src, true);
                     self.guard_region(&mut regions, &arms[1], step.src, false);
                 }
@@ -223,7 +223,7 @@ impl Plan {
         let state = repeat.state?;
         let result_slot = self.countdown_value(repeat.body.result);
         let result = self.definition(result_slot)?;
-        let ScalarOp::Select { arms, lazy: true } = &result.op else {
+        let ScalarOp::Select { arms } = &result.op else {
             return None;
         };
         let guard_slot = self.countdown_value(result.src);

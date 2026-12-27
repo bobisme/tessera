@@ -13,7 +13,7 @@ use std::{
 mod entry;
 pub(super) use entry::{Entry, NamedExtent, heterogeneous_inputs, without_names};
 
-type Bindings = Substitution<Kind, usize, Kind, String>;
+type Bindings = Substitution<Kind, usize, String>;
 type Pattern = Layout<Leaf>;
 
 /// What a call binds for [`Leaf::Whole`]. No symbol can have this name.
@@ -25,7 +25,6 @@ enum Leaf {
     /// Int, or I64 if a call has one. All of them in a signature agree.
     Whole,
     Type(String),
-    Nominal(String),
     Dense(Box<Leaf>, Vec<Axis>),
     Applied(Nominal, Vec<Pattern>),
     Collection(String, Vec<Pattern>),
@@ -139,10 +138,10 @@ pub(super) fn application<'a>(
 /// Explicit symbolic type heads distinguish helper templates from the
 /// existing ranked signatures, which already have their own Nat inference.
 pub(crate) fn explicit(text: &str) -> bool {
-    source::scan(text).tokens.windows(2).any(|pair| {
-        matches!(&text[pair[0].span.clone()], "Type" | "Nominal")
-            && pair[1].kind == source::Kind::Name
-    })
+    source::scan(text)
+        .tokens
+        .windows(2)
+        .any(|pair| &text[pair[0].span.clone()] == "Type" && pair[1].kind == source::Kind::Name)
 }
 
 impl Helper {
@@ -461,21 +460,12 @@ impl Leaf {
                 args.into_iter().map(&mut parse).collect::<Result<_, _>>()?,
             ));
         }
-        if matches!(head, "Type" | "Nominal") {
+        if head == "Type" {
             if !source::identifier(rest) || rest == "_" {
-                return Err(format!("expected a symbol after {head}"));
+                return Err("expected a symbol after Type".into());
             }
-            let kind = if head == "Type" {
-                symbols::Kind::Type
-            } else {
-                symbols::Kind::Identity
-            };
-            scope.use_symbol(rest, kind, role.into(), input)?;
-            return Ok(if head == "Type" {
-                Self::Type(rest.into())
-            } else {
-                Self::Nominal(rest.into())
-            });
+            scope.use_symbol(rest, symbols::Kind::Type, role.into(), input)?;
+            return Ok(Self::Type(rest.into()));
         }
         if !matches!(head, "Vec" | "Matrix" | "Array") {
             return Err(unsupported());
@@ -604,17 +594,6 @@ impl Leaf {
                 };
                 Ok(expected)
             }
-            (Self::Nominal(name), actual) if actual.nominal().is_some() => {
-                let Term::Identity(_) =
-                    call.resolve(name, Term::Identity(actual.clone()), origin)?
-                else {
-                    unreachable!("kind checked in the signature")
-                };
-                Ok(actual.clone())
-            }
-            (Self::Nominal(name), actual) => Err(format!(
-                "Identity '{name}' requires a nominal variant, got {actual}"
-            )),
             (Self::Dense(element, axes), Kind::Dense(actual_element, actual_axes))
                 if axes.len() == actual_axes.len() =>
             {
@@ -744,7 +723,6 @@ impl Leaf {
                 Some((Term::Type(kind), _)) => kind.clone(),
                 _ => Kind::Bottom,
             },
-            Self::Nominal(_) => Kind::Bottom,
             Self::Dense(cell, axes) => {
                 Kind::Dense(cell.wanted(bindings).into(), vec![None; axes.len()].into())
             }
@@ -881,9 +859,9 @@ impl Invocation<'_> {
     fn resolve(
         &mut self,
         name: &str,
-        actual: Term<Kind, usize, Kind>,
+        actual: Term<Kind, usize>,
         origin: &str,
-    ) -> Result<Term<Kind, usize, Kind>, String> {
+    ) -> Result<Term<Kind, usize>, String> {
         if let Some((expected, first)) = self.bindings.get(name) {
             let conflict =
                 |kind, expected: &dyn std::fmt::Display, actual: &dyn std::fmt::Display| {
@@ -894,10 +872,8 @@ impl Invocation<'_> {
                     Ok(Term::Type(a.clone()))
                 }
                 (Term::Nat(a), Term::Nat(b)) if a == b => Ok(Term::Nat(*a)),
-                (Term::Identity(a), Term::Identity(b)) if a == b => Ok(Term::Identity(a.clone())),
                 (Term::Type(a), Term::Type(b)) => Err(conflict("Type", a, b)),
                 (Term::Nat(a), Term::Nat(b)) => Err(conflict("Nat", a, b)),
-                (Term::Identity(a), Term::Identity(b)) => Err(conflict("Identity", a, b)),
                 _ => unreachable!("kind checked in the signature"),
             };
         }
@@ -1121,7 +1097,7 @@ impl Constructor {
 
 super::stored::stored! {
     enum Leaf {
-        Concrete(kind), Whole, Type(name), Nominal(name), Dense(item, axes),
+        Concrete(kind), Whole, Type(name), Dense(item, axes),
         Applied(name, items), Collection(name, items),
     }
 }

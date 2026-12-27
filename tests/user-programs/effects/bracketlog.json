@@ -17,6 +17,17 @@
       "--",
       "fail"
     ],
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/bracketlog.tes",
+        "line": 25,
+        "start": 4
+      },
+      "message": "entry returned Err(Refused(\"not today\"))",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(Refused(\"not today\"))\n",
     "stdout": "working with 7\nlock 7 released: refused\n"
@@ -28,6 +39,23 @@
       "--",
       "crash"
     ],
+    "report": {
+      "call": {
+        "end": 31,
+        "file": "effects/bracketlog.tes",
+        "line": 29,
+        "start": 27
+      },
+      "class": "bounds",
+      "declaration": {
+        "end": 20,
+        "file": "effects/bracketlog.tes",
+        "line": 15,
+        "start": 19
+      },
+      "message": "index 7 is out of bounds",
+      "operation": "index"
+    },
     "status": 1,
     "stderr": "index 7 is out of bounds\n",
     "stdout": "working with 7\nlock 7 released: failed\n"

@@ -674,7 +674,7 @@ fn producer<'a>(plan: &'a Plan, step: &'a Step, layouts: &Layouts<'_>) -> Option
 fn selects_borrowed(plan: &Plan, steps: std::ops::Range<usize>, slot: usize) -> bool {
     if slot > steps.start
         && slot == steps.end
-        && let ScalarOp::Select { arms, lazy: true } = &plan.steps[slot - 1].op
+        && let ScalarOp::Select { arms } = &plan.steps[slot - 1].op
     {
         return !spans_inside(plan, steps.start..arms[0].steps.start)
             && arms

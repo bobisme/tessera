@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[1, 0]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 10,
+        "file": "numbers/poker.tes",
+        "line": 14,
+        "start": 9
+      },
+      "message": "entry returned Err(\"no trials\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"no trials\")\n",
     "stdout": ""

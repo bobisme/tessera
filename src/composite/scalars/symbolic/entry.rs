@@ -181,9 +181,7 @@ impl Entry {
             return Ok(None);
         }
         if super::explicit(args) || super::explicit(result) {
-            return Err(format!(
-                "line {line}: Type and Identity symbols require a helper"
-            ));
+            return Err(format!("line {line}: Type symbols require a helper"));
         }
         let annotations = Helper::parse(
             arguments.into_iter().map(str::to_owned).collect(),
@@ -371,7 +369,7 @@ fn resolve(pattern: &Pattern, dimensions: Option<&Dimensions>) -> Result<Layout<
                     .collect::<Result<_, _>>()?;
                 Ok(Kind::Dense(kind(element, dimensions)?.into(), shape))
             }
-            Leaf::Type(_) | Leaf::Nominal(_) | Leaf::Applied(..) | Leaf::Collection(..) => {
+            Leaf::Type(_) | Leaf::Applied(..) | Leaf::Collection(..) => {
                 Err("entry requires concrete element types".into())
             }
         }

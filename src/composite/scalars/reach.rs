@@ -28,7 +28,7 @@ impl Plan {
             first.push(total);
             total += match &step.op {
                 ScalarOp::Match(branch) => branch.arms.len(),
-                ScalarOp::Select { lazy: true, .. } => 2,
+                ScalarOp::Select { .. } => 2,
                 _ => 0,
             };
         }
@@ -96,7 +96,7 @@ impl Plan {
                         add(at, vec![arm.site.clone()], &body.steps);
                     }
                 }
-                ScalarOp::Select { arms, lazy: true } => {
+                ScalarOp::Select { arms } => {
                     for (at, arm) in arms.iter().enumerate() {
                         let first = self.steps[arm.steps.clone()].first();
                         let places = first.map(|step| [&step.origin, &step.call]);

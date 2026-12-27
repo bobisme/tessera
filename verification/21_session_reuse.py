@@ -33,7 +33,7 @@ def request(process, path, source):
 
 def replay(process, path):
     day = (ROOT / "examples/day1.tes").read_text()
-    glyph = (ROOT / "examples/day1-glyph.tes").read_text()
+    other = (ROOT / "examples/day1-other.tes").read_text()
     five = day.replace("take 3", "take 5", 1)
     visible = day.replace(
         "⟨ most:  counts → keysByCount(desc)",
@@ -41,7 +41,7 @@ def replay(process, path):
     )
     edits = [
         ("original", day, (0, 0, 2, 0)),
-        ("glyphs", glyph, (2, 0, 0, 0)),
+        ("other", other, (2, 0, 0, 0)),
         ("change one k", five, (1, 0, 1, 1)),
         ("change both", five.replace("take 3", "take 5"), (1, 0, 1, 1)),
         ("restore", day, (0, 2, 0, 2)),

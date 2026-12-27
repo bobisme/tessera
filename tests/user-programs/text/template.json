@@ -13,6 +13,17 @@
       "-"
     ],
     "input": "[\"{{missing}} {{a\", [[\"a\",\"1\"]]]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "text/template.tes",
+        "line": 39,
+        "start": 11
+      },
+      "message": "entry returned Err(\"no value for missing\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"no value for missing\")\n",
     "stdout": ""
@@ -22,6 +33,17 @@
       "-"
     ],
     "input": "[\"{{name | shout}} and {{ name|upper }}\", [[\"name\",\"ße\"]]]",
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 12,
+        "file": "text/template.tes",
+        "line": 39,
+        "start": 11
+      },
+      "message": "entry returned Err(\"unknown filter shout\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"unknown filter shout\")\n",
     "stdout": ""

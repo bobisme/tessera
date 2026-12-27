@@ -47,6 +47,17 @@
       "a.txt": "A",
       "list.txt": "a.txt\nmissing.txt\n"
     },
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/rename.tes",
+        "line": 33,
+        "start": 4
+      },
+      "message": "entry returned Err(\"1 of 2 failed\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"1 of 2 failed\")\n",
     "stdout": "a.txt -> 2024-a.txt\nmissing.txt: Denied\n"
@@ -61,6 +72,17 @@
       "nothing.txt",
       "2024"
     ],
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/rename.tes",
+        "line": 33,
+        "start": 4
+      },
+      "message": "entry returned Err(\"nothing.txt: Denied\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"nothing.txt: Denied\")\n",
     "stdout": ""
@@ -74,6 +96,17 @@
       "--",
       "list.txt"
     ],
+    "report": {
+      "class": "returned_error",
+      "declaration": {
+        "end": 5,
+        "file": "effects/rename.tes",
+        "line": 33,
+        "start": 4
+      },
+      "message": "entry returned Err(\"usage: rename LIST PREFIX\")",
+      "operation": "result"
+    },
     "status": 1,
     "stderr": "entry returned Err(\"usage: rename LIST PREFIX\")\n",
     "stdout": ""

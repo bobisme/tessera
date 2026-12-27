@@ -5,7 +5,7 @@ See [spikes 33–40](fusion.md) for the subsequent native optimization and updat
 [analyze.tes](../examples/analyze.tes) mixes a pipeline, two helpers, an indexed reduction, real arithmetic and a ranked prefix:
 
 ```tessera
-mean ← sum ÷ length
+mean(xs) ← sum(xs) ÷ length(xs)
 distance(v) ← ∑i,j (v[i] - v[j])²
 analyze(xs) ←
   ys ← xs → positive

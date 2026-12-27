@@ -82,15 +82,18 @@ fn reviewed_edit_preserves_alias_sharing_and_compares_distinct_first_failures() 
 }
 
 #[test]
-fn glyph_review_preserves_ordered_results_and_rejects_ambiguous_expansions() {
-    let source = "solve ← ⟨most: ∏ ↑3 ⍖ ∥ least: ∏ ↑3 ⍏⟩ ⊕⧻ # same table\n";
+fn review_preserves_ordered_results_and_rejects_ambiguous_expansions() {
+    let source = concat!(
+        "solve(xs) ←\n  counts ← frequencies(xs) # same table\n",
+        "  ⟨most: counts → keysByCount(desc) → take(3) → product ∥ least: counts → keysByCount(asc) → take(3) → product⟩\n"
+    );
     let mut c = Client::start("serve", false);
     c.call("tessera/open", json!({"text":source}));
-    let view = c.call("tessera/view", json!({"revision":1,"view":"glyph"}));
+    let view = c.call("tessera/view", json!({"revision":1,"view":"pipeline"}));
     let review = c.call(
         "tessera/prepareViewEdit",
         json!({"revision":1,"snapshot":view["snapshot"],
-        "operation":operation(source,&view,"⍖"),"value":"asc","inputs":[[5,5,2,3,3,3,1,7]]}),
+        "operation":operation(source,&view,"keysByCount(desc)"),"value":"asc","inputs":[[5,5,2,3,3,3,1,7]]}),
     );
     assert_eq!(review["sharing"]["uses"][1], 2);
     assert_eq!(
@@ -110,7 +113,7 @@ fn glyph_review_preserves_ordered_results_and_rejects_ambiguous_expansions() {
             "tessera/inspectGraph",
             json!({"revision":applied["revision"]})
         )["text"],
-        source.replace('⍖', "⍏")
+        source.replace("desc", "asc")
     );
 
     let source = "prefix(xs) ← xs → take 3\nmain(xs) ← ⟨a: prefix(xs) ∥ b: prefix(reverse(xs))⟩\n";

@@ -166,16 +166,11 @@ impl Compiler<'_> {
                 }
                 (Node::Binary(*op, a, b), degree)
             }
-            ScalarOp::Select { arms, lazy } => {
+            ScalarOp::Select { arms } => {
                 let condition = self.input(step.src)?.0;
                 let mut degree = 0;
                 let mut arm = |block: &Block| {
-                    let (nodes, result, d) = if *lazy {
-                        self.block(block)?
-                    } else {
-                        let (result, d) = self.input(block.result)?;
-                        (vec![], result, d)
-                    };
+                    let (nodes, result, d) = self.block(block)?;
                     degree = degree.max(d);
                     Some((nodes, result))
                 };

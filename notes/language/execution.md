@@ -17,10 +17,8 @@ main(n) : Int → Int ←
 ```
 
 `if` requires one Boolean. Check both branches against a common result
-type but evaluate exactly one. `where(mask,a,b)` is an ordinary strict
-array operation: both values are evaluated in source order. On input zero,
-`reciprocalOrZero` succeeds; `where(x = 0, 0.0, 1.0 ÷ x)` fails. Do not
-lower the former to the latter without proving speculation safe. `and`
+type but evaluate exactly one, so `reciprocalOrZero` succeeds on zero. Do not
+evaluate both without proving speculation safe. `and`
 and `or` short-circuit; mask operations are separate.
 
 Evaluate a match subject once. Try patterns in source order. Bindings live

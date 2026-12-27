@@ -3,7 +3,7 @@ use kinded_helpers (keep, first)
 type LeftType ← LeftTag(Int)
 type RightType ← RightTag(Int)
 
-choose(a, b) : Nominal origin × Nominal origin → Nominal origin ← a
+choose(a, b) : Type origin × Type origin → Type origin ← a
 
 main(i, s) : Int × String → (Int, String, Int, Int, Vec Int 2, Vec Int 3) ←
   left ← match choose(LeftTag(i), LeftTag(0))

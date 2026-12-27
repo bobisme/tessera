@@ -40,7 +40,7 @@ same definitions the editor displays.
 ## Design commitments
 
 1. **Keep the common case short.** A pure function can be one line.
-   Names, pipelines and mathematical glyphs should compose. A package,
+   Names, pipelines and mathematical symbols should compose. A package,
    explicit signature and proof are optional for a standalone calculation.
 2. **Make abstraction inspectable.** Preserve source locations, names,
    inferred types, shapes, effects and failure conditions through lowering.
@@ -74,14 +74,13 @@ It records proposed interfaces, execution guarantees and release gates.
 ## One program, several views
 
 The [original language sketch](notes/brainstorm.md#one-program-three-views)
-asks whether a person editing a pipeline, someone reading glyphs and an
-agent inspecting a graph can reason about the same program. The
-[frequency pipeline](examples/day1.tes), its [glyph form](examples/day1-glyph.tes) and
+asks whether a person editing a pipeline and an agent inspecting a graph can
+reason about the same program. The [frequency pipeline](examples/day1.tes) and
 the [session API](verification/session.md) give us a first test.
 
 **Proposal.** Keep the author's `.tes` file authoritative. Generate
 alternate views from the same resolved graph, with links back to source.
-Viewing a glyph expansion and dismissing it must leave every byte alone.
+Viewing an expansion and dismissing it must leave every byte alone.
 Applying an edit must preserve unaffected comments, bindings and contracts.
 Reparse the proposed diff and show any change to sharing, failure order or
 public results before acceptance. Refuse stale or ambiguous source edits.
@@ -89,12 +88,13 @@ Opening a file must never run application effects.
 
 Give each primitive one reference entry for its argument order, type,
 shape, tie and empty-input rules, checked failures and applicable laws.
-Use it for glyph hover, documentation and agent queries. For `take 3`,
+Use it for hover, documentation and agent queries. For `take 3`,
 show the required length and follow it back through ranking to **three
 distinct input keys**. Compare edits by first-pass correctness, repair
 steps and total tokens including context and tool replies. The
 [token experiment](notes/brainstorm.md#what-a-glyph-costs) gives us a
-reason to retain readable names even when a glyph is shorter on screen.
+reason to retain readable names even when a glyph is shorter on screen. An
+earlier form with APL symbols, read from right to left, was removed (`bn-ym6f9`).
 
 ## Definitions and specifications
 
@@ -106,7 +106,7 @@ decorative borders.
 ```tessera
 square(x) ← x²
 
-pub mean ← sum ÷ length
+pub mean(xs) ← sum(xs) ÷ length(xs)
 
 ## Population standard deviation.
 pub stddev(xs) : Vec F64 n → F64
@@ -327,7 +327,7 @@ over a matrix needs an unambiguous reduction domain.
 
 ```tessera
 square(x) ← x²
-smallestThree ← sort → take 3
+smallestThree(xs) ← xs → sort → take 3
 scaleBy(k) ← x ↦ x × k
 ```
 

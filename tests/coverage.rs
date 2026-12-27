@@ -113,19 +113,6 @@ fn logical_and_chain_gates_follow_short_circuiting() {
 }
 
 #[test]
-fn strict_where_is_not_a_lazy_branch() {
-    let program = parse_typed("f : Bool → Int\nf(flag) ← where(flag, quotient(1, 0), 1)").unwrap();
-    let mut coverage = ScalarCoverage::new(&program, grant(), Classification::Public).unwrap();
-    assert_eq!(
-        coverage.run("false").unwrap_err().class,
-        FailureClass::Arithmetic
-    );
-    let r = coverage.report();
-    assert_eq!(r.branch_arms.raw, 0);
-    assert_eq!(r.expression_sites.last().unwrap().counts.attempts.value, 0);
-}
-
-#[test]
 fn source_coverage_counts_a_folded_control_and_its_selected_steps() {
     let program = parse_typed(include_str!("fixtures/optional-folding.tes")).unwrap();
     assert!(program.explain().contains("folded if to 42"));

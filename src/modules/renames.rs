@@ -1,5 +1,7 @@
 //! Public names that were replaced (bn-3w3gm, bn-3jfeo). Nothing here is an alias: an old
 //! name is refused with its replacement, and `tessera migrate` rewrites it.
+pub(super) mod inputs;
+
 use super::{Fragment, Selection};
 use crate::source::{self, Kind};
 use std::{
@@ -21,8 +23,8 @@ const RENAMED: [(&str, &str, &str); 9] = [
     ("text", "parseReal", "parseF64"),
 ];
 
-/// Built-in names that went without another name in their place (bn-8kkh6).
-const REMOVED: [(&str, &str); 3] = [
+/// Built-in names that went without another name in their place (bn-8kkh6, bn-ym6f9).
+const REMOVED: [(&str, &str); 4] = [
     (
         "grad",
         "this version has no gradients; the last one that had them has the tag archive/training",
@@ -34,6 +36,10 @@ const REMOVED: [(&str, &str); 3] = [
     (
         "crossEntropy",
         "it is no longer built in; the last version that had it has the tag archive/training",
+    ),
+    (
+        "where",
+        "it is no longer built in; write 'if test then a else b', which evaluates only one of the two",
     ),
 ];
 
@@ -72,10 +78,13 @@ pub(super) fn rewrite(file: &Path, text: &str) -> String {
     let edits = source::scan(text)
         .problems
         .into_iter()
-        .filter(|problem| source::replaced(&text[problem.at..problem.end]).is_some())
+        .filter(|problem| {
+            let name = &text[problem.at..problem.end];
+            source::replaced(name).is_some() || name == source::NOMINAL
+        })
         .filter_map(|problem| Some((problem.at..problem.end, problem.replacement?)))
         .collect();
-    let text = apply(text, edits);
+    let text = inputs::rewrite(&apply(text, edits));
     if !RENAMED.iter().any(|(_, old, _)| text.contains(old)) {
         return text;
     }
@@ -239,6 +248,14 @@ mod tests {
             (
                 "use other as text\ntoReal(x) ← x\ntype N ← Real(Int) | B\nf(x) ← (toReal(x), text.parseReal(x), ⟨Real: 1⟩)\n",
                 "use other as text\ntoReal(x) ← x\ntype N ← Real(Int) | B\nf(x) ← (toReal(x), text.parseReal(x), ⟨Real: 1⟩)\n",
+            ),
+            (
+                "f(x, y) : Nominal o × Nominal o → Nominal o ← x\n",
+                "f(x, y) : Type o × Type o → Type o ← x\n",
+            ),
+            (
+                "type Nominal ← Nominal(Int)\nf(x) : Nominal → Nominal ← x\n",
+                "type Nominal ← Nominal(Int)\nf(x) : Nominal → Nominal ← x\n",
             ),
             // Types and constructors called Real are for their author to rename.
             (
