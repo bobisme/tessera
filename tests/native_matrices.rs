@@ -1362,37 +1362,246 @@ main(m, s) : Matrix Int _ _ × String → Int ←
     assert!(!runs[1].status.success());
 }
 
+/// Sources with their inputs, and how many of these fail.
+fn computes(cases: &[(&str, &str, &[&str], usize)]) {
+    let packaged = Packaged::new();
+    each(cases, |&(name, source, inputs, failures)| {
+        let program = packaged.program(name, source);
+        let inputs: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
+        let runs = packaged.compare(&program, &inputs);
+        let failed = runs.iter().filter(|run| !run.status.success()).count();
+        assert_eq!(failed, failures, "{name}: {runs:?}");
+    });
+}
+
+/// An axis of extent one is stretched, on either side. A failure names the cell
+/// of the result, and shapes that do not fit come before every cell.
+#[test]
+fn arithmetic_beside_text() {
+    computes(&[
+        (
+            "number",
+            "main(m, k, s) : Matrix F64 _ _ × F64 × String → (Matrix F64 _ _, Matrix F64 _ _, Matrix F64 _ _, Matrix F64 _ _, String) ← (m - k, k - m, m ÷ k, k ÷ m, s)\n",
+            &[
+                "[[[1,2],[3,4]],3,\"s\"]",
+                "[[[-0.0,2]],-0.0,\"s\"]",
+                "[[[1,2],[3,0]],3,\"s\"]",
+                "[[[1e308,2]],1e-10,\"s\"]",
+            ],
+            3,
+        ),
+        (
+            "row",
+            "main(m, r, s) : Matrix Int _ _ × Vec Int _ × String → (Matrix Int _ _, Matrix Int _ _, String) ← (m - r, r - m, s)\n",
+            &[
+                "[[[1,2],[3,4]],[5,6],\"s\"]",
+                "[[[1,2],[3,4]],[5],\"s\"]",
+                "[[[1],[3]],[5,6,7],\"s\"]",
+                "[[[1,2]],[1,2,3],\"s\"]",
+                "[[[1,2],[3,-5]],[1,9223372036854775807],\"s\"]",
+                "[[[],[]],[1],\"s\"]",
+                "[[[],[]],[1,2],\"s\"]",
+            ],
+            3,
+        ),
+        (
+            "column-and-planes",
+            "main(m, c, a, s) : Matrix Int _ _ × Matrix Int _ 1 × Array Int [_, _, _] × String → (Matrix Int _ _, Array Int [_, _, _], String) ← (m × c + c, a - m × c, s)\n",
+            &[
+                "[[[1,2],[3,4]],[[5],[6]],[[[1,2],[3,4]]],\"s\"]",
+                "[[[1,2]],[[5],[6],[7]],[[[1],[2],[3]],[[4],[5],[6]]],\"s\"]",
+                "[[[1,2]],[[5],[6]],[[[1],[2],[3]]],\"s\"]",
+                "[[[1,2],[3,4],[5,6]],[[5],[6]],[[[1]]],\"s\"]",
+            ],
+            2,
+        ),
+        (
+            // Whole numbers divide exactly, and only a length turns into an F32.
+            "quotients",
+            "main(m, k, f, s) : Matrix Int _ _ × Int × Matrix F32 _ _ × String → (Matrix F64 _ _, Matrix F64 _ _, Matrix F32 _ _, String) ← (m ÷ k, k ÷ m, f ÷ length(f), s)\n",
+            &[
+                "[[[1,2],[9223372036854775807,-9007199254740993]],3,[[1,2],[3,4],[5,6]],\"s\"]",
+                "[[[1,0]],3,[[1]],\"s\"]",
+                "[[[1,2]],0,[[1]],\"s\"]",
+            ],
+            2,
+        ),
+        (
+            "narrow",
+            "main(m, n, s) : Matrix U8 _ _ × Matrix I64 _ _ × String → (Matrix U8 _ _, U8, Matrix I64 _ _, I64, String) ← (m + m, sum(m), n × n, sum(n), s)\n",
+            &[
+                "[[[1,2]],[[3,4]],\"s\"]",
+                "[[[1,200]],[[3,4]],\"s\"]",
+                "[[[100,100,100]],[[3,4]],\"s\"]",
+                "[[[1]],[[3,9223372036854775807]],\"s\"]",
+            ],
+            3,
+        ),
+    ]);
+}
+
+/// Cells are added in their order, bit for bit, and a sum that leaves 64 bits
+/// fails there, even if later cells would bring it back.
+#[test]
+fn sums_and_products_beside_text() {
+    computes(&[
+        (
+            "int",
+            "main(m, s) : Matrix Int _ _ × String → (Int, Int, String) ← (sum(m), product(m), s)\n",
+            &[
+                "[[[1,2],[3,4]],\"s\"]",
+                "[[[],[]],\"s\"]",
+                "[[[9223372036854775807,-1],[1,0]],\"s\"]",
+                "[[[9223372036854775807,1],[-1,0]],\"s\"]",
+                "[[[0,9223372036854775807],[-5,2]],\"s\"]",
+                "[[[4611686018427387904,1],[2,0]],\"s\"]",
+            ],
+            2,
+        ),
+        (
+            "f64",
+            "main(m, s) : Matrix F64 _ _ × String → (F64, F64, String) ← (sum(m), product(m), s)\n",
+            &[
+                "[[[1e16,1.0],[-1e16,1.0]],\"s\"]",
+                "[[[1.0,1e16],[1.0,-1e16]],\"s\"]",
+                "[[[0.1,0.2],[0.3,0.4]],\"s\"]",
+                "[[[-0.0,-0.0]],\"s\"]",
+                "[[[1e308,1e308],[-1e308,0.0]],\"s\"]",
+                "[[[1e-200,1e-200],[1e200,1e200]],\"s\"]",
+            ],
+            1,
+        ),
+        (
+            "f32",
+            "main(a, s) : Array F32 [_, _, _] × String → (F32, F32, String) ← (sum(a), product(a), s)\n",
+            &[
+                "[[[[16777216,1],[1,-16777216]]],\"s\"]",
+                "[[[[0.1],[0.2]],[[0.3],[0.4]]],\"s\"]",
+                "[[[[3e38],[3e38]]],\"s\"]",
+            ],
+            1,
+        ),
+    ]);
+}
+
+/// The first failure in the order of `run`, whatever is around it.
+#[test]
+fn matrix_failures_keep_their_order() {
+    computes(&[
+        (
+            "steps",
+            "main(m, n, k, s) : Matrix Int _ _ × Matrix Int _ _ × Int × String → (Matrix Int _ _, Int, Int, String) ←\n  a ← quotient(6, k)\n  b ← m + n\n  c ← quotient(6, k - 1)\n  (b × m + n[0], sum(b) + a, c, s)\n",
+            &[
+                "[[[1,2]],[[3,4]],2,\"s\"]",
+                "[[[1,2]],[[3,4,5]],0,\"s\"]",
+                "[[[1,2]],[[3,4,5]],1,\"s\"]",
+                "[[[1,9223372036854775807]],[[3,4]],1,\"s\"]",
+                "[[[1,9223372036854775807]],[[3,0]],1,\"s\"]",
+                "[[[1,9223372036854775807]],[[3,0]],3,\"s\"]",
+            ],
+            5,
+        ),
+        (
+            "one-expression",
+            "main(m, n, s) : Matrix Int _ _ × Matrix Int _ _ × String → (Int, String) ← (sum(m × m) - sum(n + m[0]) × sum(m - n), s)\n",
+            &[
+                "[[[1,2]],[[3,4]],\"s\"]",
+                "[[[9223372036854775807,2]],[[3,4,5]],\"s\"]",
+                "[[[1,2]],[[3,4,5]],\"s\"]",
+            ],
+            2,
+        ),
+        (
+            "branch",
+            "main(m, n, k, s) : Matrix Int _ _ × Matrix Int _ _ × Int × String → (Int, String) ← (if k > 0 then sum(m + n) else sum(m), s)\n",
+            &["[[[1,2]],[[3,4,5]],0,\"s\"]", "[[[1,2]],[[3,4,5]],1,\"s\"]"],
+            1,
+        ),
+        (
+            "clause",
+            "f(m) : Matrix Int _ _ → Result Int String\n  spec\n    requires sum(m × m) > 4\n  ← Ok(length(m))\nmain(m, s) : Matrix Int _ _ × String → Result Int String ← f(m)\n",
+            &[
+                "[[[1,2]],\"s\"]",
+                "[[[1,1]],\"s\"]",
+                "[[[9223372036854775807,1]],\"s\"]",
+            ],
+            2,
+        ),
+    ]);
+}
+
+/// Matrices that loops, variants, tables and tasks hold.
+#[test]
+fn matrix_arithmetic_inside_other_values() {
+    computes(&[
+        (
+            "held",
+            "use std.collections as c\ntype T ← Leaf(Matrix F64 _ _) | Pair(Matrix F64 _ _, Matrix F64 _ _)\ntotal(t) : T → F64 ← match t\n  Leaf(m) → sum(m × 2.0)\n  Pair(a, b) → sum(a - b)\nmain(ms, s) : Seq (Matrix F64 _ _) × String → (Seq (Matrix F64 _ _), Map String (Matrix F64 _ _), F64, F64) ←\n  d ← map(m ↦ m + m[0], ms)\n  (d, c.mapFromEntries([(s, d[0] - 1.0)]), total(Leaf(ms[0])), total(Pair(ms[0], d[0])))\n",
+            &["[[[[1,2],[3,4]],[[0.5]]],\"s\"]", "[[],\"s\"]"],
+            1,
+        ),
+        (
+            "state",
+            "main(m, k, s) : Matrix Int _ _ × Int × String → (Matrix Int _ _, Matrix Int _ _, String) ← (fold((a, i) ↦ a × k + m, m, [1, 2, 3]), m, s)\n",
+            &[
+                "[[[1,2],[3,4]],2,\"s\"]",
+                "[[[1,2],[3,4000000000]],4000000,\"s\"]",
+            ],
+            1,
+        ),
+        (
+            "tasks",
+            "use std.task as task\nwork(m, unit) ←\n  a ← task.spawn(unit ↦ sum(m × 2), [])\n  b ← task.spawn(unit ↦ sum(m + m), [])\n  (task.join(a), task.join(b))\nmain(m, s) : Matrix Int _ _ × String → ((Option Int, Option Int), String) ← (task.scope(work(m)), s)\n",
+            &["[[[1,2]],\"s\"]", "[[[9223372036854775807,2]],\"s\"]"],
+            1,
+        ),
+    ]);
+    let packaged = Packaged::new();
+    let source = "use std.io (printOrFail)
+main(m, n, s) : Matrix Int _ _ × Matrix Int _ _ × String → Unit ←
+  printOrFail(s)
+  t ← m + n
+  printOrFail(f\"{t}\")
+  printOrFail(f\"{sum(t × t)}\")
+";
+    let mut program = packaged.program("prints", source);
+    program.effects = true;
+    let inputs = [
+        "[[[1,2]],[[3,4]],\"s\"]",
+        "[[[1,2]],[[3,4,5]],\"s\"]",
+        "[[[1,2]],[[3,9223372036854775000]],\"s\"]",
+    ];
+    let runs = packaged.compare(&program, &inputs.map(|input| ("", input)));
+    let printed = runs.iter().map(|run| text(&run.stdout).lines().count());
+    assert_eq!(printed.collect::<Vec<_>>()[1..], [1, 2]);
+}
+
+/// The size limit holds before anything is allocated.
+#[test]
+fn a_stretched_result_can_be_too_large() {
+    let packaged = Packaged::new();
+    let source = "main(c, r, s) : Matrix Int _ 1 × Matrix Int 1 _ × String → (Int, String) ← (length(c + r), s)\n";
+    let program = packaged.program("limit", source);
+    let input = |n: usize| {
+        let row = vec!["1"; n].join(",");
+        format!("[[{}],[[{row}]],\"s\"]", vec!["[1]"; n].join(","))
+    };
+    let (large, small) = (input(9000), input(30));
+    let runs = packaged.compare(&program, &[("", &large), ("", &small)]);
+    let message = &diagnostic(&runs[0])["message"];
+    assert!(
+        message.as_str().unwrap().contains("element limit"),
+        "{message}"
+    );
+    assert!(runs[1].status.success());
+}
+
 /// What later steps have to lower. The interpreter runs each program.
 #[test]
 fn the_rest_is_refused() {
     let packaged = Packaged::new();
     let input = "[[[1,2]],\"s\"]";
     let cases = [
-        (
-            "add",
-            "main(m, s) : Matrix Int 1 2 × String → (Matrix Int 1 2, String) ← (m + m, s)\n",
-            "add",
-            "cannot do arithmetic on a matrix here yet; a function that takes only arrays can, with a name for each length: f(m) : Matrix Int a b → Matrix Int a b ← m + m (bn-1xv0o)",
-        ),
-        (
-            "sum",
-            "main(m, s) : Matrix Int _ _ × String → (Int, String) ← (sum(m), s)\n",
-            "sum",
-            "cannot add up the items of a matrix here yet; a function that takes only arrays can, with a name for each length: f(m) : Matrix Int a b → Int ← sum(m) (bn-1xv0o)",
-        ),
-        (
-            // No function helps with these two.
-            "product",
-            "main(m, s) : Matrix Int _ _ × String → (Int, String) ← (product(m), s)\n",
-            "product",
-            "cannot multiply the items of a matrix yet (bn-1xv0o)",
-        ),
-        (
-            "halves",
-            "main(m, s) : Matrix Int _ _ × String → (Matrix F64 _ _, String) ← (m ÷ 2, s)\n",
-            "divide",
-            "cannot do arithmetic on a matrix here yet (bn-1xv0o)",
-        ),
         (
             "bytes",
             "count(x) : Seq (Seq U8) → Int ← length(x)\nmain(m, s) : Matrix U8 _ _ × String → Int ← count(m)\n",

@@ -4,10 +4,45 @@ use super::{
     sequences::{Extent, guard_pair},
 };
 use crate::composite::scalars::native_ssa::{
-    elementwise::{self, Elementwise, Operand},
+    elementwise::{self, Arithmetic, Elementwise, Operand},
     sequence::Cell,
 };
 use crate::native_ssa::{BlockId, Compare, Constant, Error, Metadata, Op, Type, ValueId, ratio};
+
+/// The result for one pair of items, which are number `lane` in the result.
+pub(super) fn arithmetic(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    each: &Arithmetic,
+    [left, right]: [ValueId; 2],
+    lane: ValueId,
+    metadata: &Metadata,
+) -> Result<ValueId, Error> {
+    if let Some(site) = each.divide_by_zero {
+        let zero = Op::Const(match each.ty {
+            _ if each.quotient.is_some() => Constant::I64(0),
+            Type::I64 => Constant::I64(0),
+            Type::F32 => Constant::F32(0),
+            _ => Constant::F64(0),
+        });
+        let zero = one(builder, *block, zero, metadata)?;
+        let bad = Op::Compare(Compare::Eq, right, zero);
+        let bad = one(builder, *block, bad, metadata)?;
+        guard_with_lane(builder, block, bad, site, Some(lane), metadata)?;
+    }
+    let next = if let Some(small) = each.quotient {
+        ratio::quotient(builder, block, [left, right], small, metadata)?
+    } else {
+        let next = Op::Checked(each.op, left, right);
+        let next = builder.emit(*block, next, metadata.clone())?;
+        guard_with_lane(builder, block, next[1], each.failure, Some(lane), metadata)?;
+        next[0]
+    };
+    if each.narrow {
+        guard_u8(builder, block, next, each.failure, Some(lane), metadata)?;
+    }
+    Ok(next)
+}
 
 impl Lowering<'_> {
     pub(super) fn elementwise(
@@ -44,7 +79,7 @@ impl Lowering<'_> {
             if let Operand::Scalar(slot, convert) = operand {
                 let value = self.value(slot);
                 *scalar = Some(if convert {
-                    one(builder, *block, from_int(spec.ty, value), metadata)?
+                    one(builder, *block, from_int(spec.each.ty, value), metadata)?
                 } else {
                     value
                 });
@@ -74,33 +109,20 @@ impl Lowering<'_> {
                     };
                     args.push(match scalar {
                         Some(converted) => converted,
-                        None if convert => one(builder, *work, from_int(spec.ty, value), metadata)?,
+                        None if convert => {
+                            one(builder, *work, from_int(spec.each.ty, value), metadata)?
+                        }
                         None => value,
                     });
                 }
-                if let Some(site) = spec.divide_by_zero {
-                    let zero = Op::Const(match spec.ty {
-                        _ if spec.quotient.is_some() => Constant::I64(0),
-                        Type::I64 => Constant::I64(0),
-                        Type::F32 => Constant::F32(0),
-                        _ => Constant::F64(0),
-                    });
-                    let zero = one(builder, *work, zero, metadata)?;
-                    let bad = Op::Compare(Compare::Eq, args[1], zero);
-                    let bad = one(builder, *work, bad, metadata)?;
-                    guard_with_lane(builder, work, bad, site, Some(lane), metadata)?;
-                }
-                let next = if let Some(small) = spec.quotient {
-                    ratio::quotient(builder, work, [args[0], args[1]], small, metadata)?
-                } else {
-                    let next = Op::Checked(spec.op, args[0], args[1]);
-                    let next = builder.emit(*work, next, metadata.clone())?;
-                    guard_with_lane(builder, work, next[1], spec.failure, Some(lane), metadata)?;
-                    next[0]
-                };
-                if spec.narrow {
-                    guard_u8(builder, work, next, spec.failure, Some(lane), metadata)?;
-                }
+                let next = arithmetic(
+                    builder,
+                    work,
+                    &spec.each,
+                    [args[0], args[1]],
+                    lane,
+                    metadata,
+                )?;
                 let output = this.collection_owners[owner].1;
                 if let Cell::Row(row) = spec.output {
                     let shape = this.layouts().shape(row);

@@ -2,7 +2,7 @@
 //! a group, the largest first. One of them becomes a function, and the others
 //! become calls of it.
 use super::{
-    super::Plan,
+    super::{Plan, ScalarOp, Step},
     Region,
     compare::{Body, compare},
     facts::{Part, Space, step},
@@ -50,7 +50,8 @@ impl Policy {
     /// What native builds use. A call costs up to about 80 instructions, which
     /// is too much for a helper that a loop calls for each item. A body that
     /// nests more loops runs long enough for its call not to matter, and most
-    /// of the repeated code is in such bodies.
+    /// of the repeated code is in such bodies. One that calls a function with a
+    /// plan of its own counts as such a body (bn-19tya).
     pub const NATIVE: Self = Self {
         least: 32,
         keep: Some(2),
@@ -183,7 +184,9 @@ pub(in super::super) fn select(
             {
                 let body = steps(group[0]);
                 let level = levels.get(&(body.start, body.end)).copied().unwrap_or(0);
-                let deep = level > keep;
+                // The loops of a function that it calls are not in the plan.
+                let calls = |step: &Step| matches!(step.op, ScalarOp::Recurse(..));
+                let deep = level > keep || plan.steps[body].iter().any(calls);
                 // The innermost loop around a call, inside the function that
                 // would hold the call.
                 let calling = |range: &Range<usize>| {

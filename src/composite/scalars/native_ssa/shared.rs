@@ -363,8 +363,6 @@ impl<'a> Context<'a> {
                 Operation::Effect(_)
                     | Operation::Task(_)
                     | Operation::Argument(_)
-                    // Not yet (bn-592ew). It has checks around the call.
-                    | Operation::Recurse(_)
             ) || prepared.meter.is_some()
             {
                 return Err(Reason::Step(step.op.name()));

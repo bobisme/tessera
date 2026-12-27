@@ -1,6 +1,9 @@
-//! Admit the order of tuples, and comparisons that give a mask of Bools.
+//! Admit the order of tuples, and operations on two arrays cell by cell:
+//! comparisons, which give a mask of Bools, and arithmetic on arrays of rank two
+//! or more. Arithmetic on vectors is in `elementwise.rs`.
 use super::{
     aggregate::{self, Lane},
+    elementwise::{self, Arithmetic},
     layouts::Layouts,
     matrices,
     sequence::{self, Cell, INVALID_CURSOR, REFUSED},
@@ -22,7 +25,7 @@ pub(super) struct Order {
     pub(super) text: Option<(FunctionId, SiteId)>,
 }
 
-/// One operand of a mask.
+/// One operand of a [`Cellwise`].
 #[derive(Clone)]
 pub(super) struct Side {
     pub(super) slot: usize,
@@ -32,10 +35,21 @@ pub(super) struct Side {
     pub(super) extents: Vec<Option<usize>>,
 }
 
-/// Compare two arrays cell by cell. An axis of extent one is stretched.
+/// What becomes of two cells.
 #[derive(Clone)]
-pub(super) struct Mask {
-    pub(super) op: Compare,
+pub(super) enum Work {
+    /// A Bool as a word.
+    Compare(Compare),
+    /// A number, and whether each operand is an Int to convert.
+    Arithmetic(Arithmetic, [bool; 2]),
+}
+
+/// Combine two arrays cell by cell. An axis of extent one is stretched.
+#[derive(Clone)]
+pub(super) struct Cellwise {
+    pub(super) work: Work,
+    /// How the result stores its cells.
+    pub(super) output: Cell,
     pub(super) sides: [Side; 2],
     /// Reports both shapes, if the types do not prove that they fit.
     pub(super) shapes: Option<SiteId>,
@@ -106,7 +120,7 @@ fn known(sides: &[Side; 2], axes: &[Axis]) -> Option<Vec<usize>> {
 
 pub(super) enum Operation {
     Order(Order),
-    Mask(Mask),
+    Cellwise(Cellwise),
 }
 
 pub(super) fn operation(
@@ -116,16 +130,21 @@ pub(super) fn operation(
     origin: &Origin,
     shape_of: &dyn Fn(&Kind) -> Result<aggregate::Shape, &'static str>,
     layouts: &Layouts<'_>,
+    refuse: &dyn Fn(&str) -> ExecutionFailure,
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation>, ExecutionFailure> {
+    let result = &plan.slots[index + 1];
     let (op, sides) = match step.op {
         ScalarOp::Binary(op, rhs) => match comparison(op) {
-            Some(op) if !matches!(op, Compare::Eq | Compare::Ne) => (op, [step.src, rhs]),
+            Some(op) if !matches!(op, Compare::Eq | Compare::Ne) => (Some(op), [step.src, rhs]),
             _ => return Ok(None),
         },
         // `run` compares, and names, the first argument first.
-        ScalarOp::Text(TextOp::EqualEach, [Some(other), _]) => (Compare::Eq, [other, step.src]),
+        ScalarOp::Text(TextOp::EqualEach, [Some(other), _]) => {
+            (Some(Compare::Eq), [other, step.src])
+        }
+        ScalarOp::Elementwise(_, rhs) if matrices::is_matrix(result) => (None, [step.src, rhs]),
         _ => return Ok(None),
     };
     let site = |module: &mut Module, class, message: &str| {
@@ -133,7 +152,7 @@ pub(super) fn operation(
     };
     let class = step.op.failure_class();
     let kinds = sides.map(|slot| &plan.slots[slot]);
-    if let [Kind::Tuple(_), Kind::Tuple(_)] = kinds {
+    if let ([Kind::Tuple(_), Kind::Tuple(_)], Some(op)) = (kinds, op) {
         let Some(Ok(shape)) = kinds[0].joined(kinds[1]).map(|kind| shape_of(&kind)) else {
             return Ok(None);
         };
@@ -158,7 +177,7 @@ pub(super) fn operation(
             text,
         })));
     }
-    let Kind::Dense(..) = plan.slots[index + 1] else {
+    let Kind::Dense(..) = result else {
         return Ok(None);
     };
     let side = |slot: usize| {
@@ -201,8 +220,26 @@ pub(super) fn operation(
             }
         }
     };
-    Ok(Some(Operation::Mask(Mask {
-        op,
+    let (work, output) = match (op, &step.op) {
+        (Some(op), _) => (Work::Compare(op), Cell::Int),
+        (None, &ScalarOp::Elementwise(op, rhs)) => {
+            let operands = [step.src, rhs];
+            let numbers = elementwise::numbers(plan, operands, result);
+            let output = layouts.cell(&matrices::cells(result.cell()));
+            let (Some(numbers), Some(output)) = (numbers, output) else {
+                return Ok(None);
+            };
+            let converts = |slot: usize| elementwise::converts(&plan.slots[slot], numbers);
+            let [left, right] = operands.map(converts);
+            let convert = [left.map_err(refuse)?, right.map_err(refuse)?];
+            let each = elementwise::arithmetic(step, op, result, numbers, origin, module);
+            (Work::Arithmetic(each.map_err(refuse)?, convert), output)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Operation::Cellwise(Cellwise {
+        work,
+        output,
         sides,
         shapes,
         limit,

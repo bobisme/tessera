@@ -91,7 +91,7 @@ pub(super) enum Operation<'a> {
     Elementwise(elementwise::Elementwise),
     Codec(codecs::Operation),
     Order(comparisons::Order),
-    Mask(comparisons::Mask),
+    Cellwise(comparisons::Cellwise),
     Zip(Zip),
     Join(Join),
     RuneIds(rune_ids::RuneIds),
@@ -267,9 +267,7 @@ pub(super) fn shares_cells(result: &Kind, source: &Kind) -> bool {
                 shape.len() == 1 && (item == cell || item.whole() && cell.whole())
             }
             // `canonical` gives the rows of both one layout.
-            (Kind::Seq(a), Kind::Seq(b)) | (Kind::Option(a), Kind::Option(b)) => {
-                shares_cells(a, b)
-            }
+            (Kind::Seq(a), Kind::Seq(b)) | (Kind::Option(a), Kind::Option(b)) => shares_cells(a, b),
             (Kind::Result(a, b), Kind::Result(c, d))
             | (Kind::Transition(a, b), Kind::Transition(c, d)) => {
                 shares_cells(a, c) && shares_cells(b, d)
@@ -581,7 +579,14 @@ pub(super) fn operation<'a>(
         }
         &ScalarOp::Binary(Binary::QuotientResult, rhs) => Operation::QuotientResult(rhs),
         ScalarOp::Text(TextOp::Reduce(op), _)
-            if let (Some(cell), Some(ty)) = (layouts.cell(input), scalar_type(input.cell()))
+            // The cells of a matrix are one sequence, in the order of `run`.
+            if let (Some(cell), Some(ty)) = (
+                match matrices::parts(input) {
+                    Some((cell, _)) => layouts.cell(&matrices::cells(cell)),
+                    None => layouts.cell(input),
+                },
+                scalar_type(input.cell()),
+            )
                 && ty != Type::BOOL =>
         {
             let narrow = *input.cell() == Kind::U8;
@@ -787,12 +792,12 @@ pub(super) fn operation<'a>(
                 return Ok(Some(Operation::Elementwise(each)));
             }
             let compared = comparisons::operation(
-                plan, step, index, origin, shape_of, layouts, module, contracts,
+                plan, step, index, origin, shape_of, layouts, &refuse, module, contracts,
             )?;
             if let Some(op) = compared {
                 return Ok(Some(match op {
                     comparisons::Operation::Order(order) => Operation::Order(order),
-                    comparisons::Operation::Mask(mask) => Operation::Mask(mask),
+                    comparisons::Operation::Cellwise(cells) => Operation::Cellwise(cells),
                 }));
             }
             if let Some(ids) = rune_ids::operation(plan, step, origin, module, contracts)? {

@@ -166,3 +166,51 @@ fn only_what_no_recursive_function_calls_has_named_sites() {
         "{names:?}"
     );
 }
+
+/// How many functions stand for equal expanded bodies.
+fn shared_bodies(source: &str) -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    std::fs::write(&path, source).unwrap();
+    let linked = Project::load(&path).unwrap().link().unwrap();
+    let count = linked.with_native_ssa_launcher(|module, _, _| {
+        let names = module.functions.iter().map(|f| f.name.as_str());
+        names.filter(|name| name.starts_with("shared body")).count()
+    });
+    count.unwrap()
+}
+
+/// LLVM needs twice the time for a program where such bodies stay expanded.
+#[test]
+fn equal_bodies_are_shared_around_a_call() {
+    let lines: String = (1..40)
+        .map(|i| format!("  w{i} ← quotient(w{} × 7, {i}) + k\n", i - 1))
+        .collect();
+    let body = format!("two(x, k) ←\n  w0 ← x\n{lines}  h(w39, k) + w39\n");
+    let once = format!("{LARGE}h(x: Int, k: Int) → Int ← quotient(12, x) + p7(k)\n");
+    let calls = many(|i| format!("h(x + {i}, 1)"));
+    let recursive = "f(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [y, ..rest] → y + f(rest)\nh(x, k) ← f([x, k])\n";
+    // A loop that calls it once in each turn has a body that runs long enough.
+    let looped = "sum(map(y ↦ two(y, 3), [x, 2]))";
+    for (name, source) in [
+        (
+            "once",
+            format!(
+                "{once}{body}main(x: Int) → Int ← two(x, 1) + two(x, 2) + {looped} + {calls}\n"
+            ),
+        ),
+        (
+            "recursive",
+            format!("{recursive}{body}main(x: Int) → Int ← two(x, 1) + two(x, 2) + {looped}\n"),
+        ),
+        (
+            "only in loops",
+            format!(
+                "{once}{body}main(x: Int) → Int ← {looped} + {} + {calls}\n",
+                looped.replace('3', "4")
+            ),
+        ),
+    ] {
+        assert_eq!(shared_bodies(&source), 1, "{name}");
+    }
+}

@@ -1,4 +1,5 @@
-//! Admit elementwise arithmetic on sequences and rank-one arrays.
+//! Admit elementwise arithmetic on sequences and rank-one arrays. Arrays of a
+//! higher rank have the same cells in another loop (`comparisons.rs`).
 use super::super::lengths::{Lengths, Witness};
 use super::{
     layouts::Layouts,
@@ -49,8 +50,9 @@ pub(super) enum Compare {
     Compiler(SiteId),
 }
 
+/// What becomes of one pair of items.
 #[derive(Clone, Copy)]
-pub(super) struct Elementwise {
+pub(super) struct Arithmetic {
     pub(super) op: Math,
     pub(super) ty: Type,
     /// Whether each result has to be a U8.
@@ -58,19 +60,93 @@ pub(super) struct Elementwise {
     /// For `÷` of whole numbers: whether each operand is at most 2^53 in size
     /// in every run.
     pub(super) quotient: Option<[bool; 2]>,
+    /// These name the item that failed.
+    pub(super) failure: SiteId,
+    pub(super) divide_by_zero: Option<SiteId>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Elementwise {
+    pub(super) each: Arithmetic,
     pub(super) operands: [Operand; 2],
     pub(super) output: Cell,
     /// Fails if two sequences differ in length. Arrays of a fixed length agree
     /// by type. Where only [`Lengths`] says that two arrays agree, a difference
     /// is a fault of the compiler, and without this a silent wrong result.
     pub(super) lengths: Option<Compare>,
-    /// These name the item that failed.
-    pub(super) failure: SiteId,
-    pub(super) divide_by_zero: Option<SiteId>,
     /// Allocates a result of words.
     pub(super) allocate: FunctionId,
     pub(super) refused: SiteId,
     pub(super) invalid: SiteId,
+}
+
+/// The type of the results, and for `÷` of whole numbers what
+/// [`Arithmetic::quotient`] says.
+pub(super) type Numbers = (Type, Option<[bool; 2]>);
+
+pub(super) fn numbers(plan: &Plan, operands: [usize; 2], result: &Kind) -> Option<Numbers> {
+    let ty = scalar_type(result.cell())?;
+    let whole = |slot: usize| scalar_type(plan.slots[slot].cell()) == Some(Type::I64);
+    let quotient = (ty == Type::F64 && operands.into_iter().all(whole))
+        .then(|| operands.map(|slot| plan.small(slot)));
+    Some((ty, quotient))
+}
+
+/// Whether the operation converts an Int, which is always exact.
+pub(super) fn converts(kind: &Kind, (ty, quotient): Numbers) -> Result<bool, &'static str> {
+    match scalar_type(kind.cell()) {
+        Some(cell) if cell == ty => Ok(false),
+        // The checker lets only a length stand for an F32.
+        Some(Type::I64) => Ok(quotient.is_none()),
+        _ => Err("elementwise arithmetic needs numbers"),
+    }
+}
+
+pub(super) fn arithmetic(
+    step: &Step,
+    op: Binary,
+    result: &Kind,
+    (ty, quotient): Numbers,
+    origin: &Origin,
+    module: &mut Module,
+) -> Result<Arithmetic, &'static str> {
+    let class = step.op.failure_class();
+    let mut site = |class, message: &str| {
+        sequence::site(module, origin, class, step.op.name(), Some(message))
+            .map_err(|_| "an elementwise failure site was refused")
+    };
+    let item = sequence::AT_INDEX;
+    let math = match op {
+        Binary::Add => Math::Add,
+        Binary::Sub => Math::Sub,
+        Binary::Mul => Math::Mul,
+        Binary::Div => Math::Div,
+        _ => return Err("operation is outside the native scalar subset"),
+    };
+    let narrow = *result.cell() == Kind::U8;
+    let failure = match ty {
+        _ if narrow => super::u8_overflow(math),
+        Type::I64 => result.beyond().says("integer overflow"),
+        Type::F32 => "non-finite F32 value",
+        _ => "non-finite F64 value",
+    };
+    Ok(Arithmetic {
+        op: math,
+        ty,
+        narrow,
+        quotient,
+        failure: site(
+            if ty == Type::I64 {
+                result.beyond().class(class)
+            } else {
+                class
+            },
+            &format!("{failure}{item}"),
+        )?,
+        divide_by_zero: (math == Math::Div)
+            .then(|| site(class, &format!("division by zero{item}")))
+            .transpose()?,
+    })
 }
 
 pub(super) fn operation(
@@ -87,22 +163,18 @@ pub(super) fn operation(
         return Ok(None);
     };
     let result = &plan.slots[index + 1];
-    let (Some(output), Some(ty)) = (layouts.cell(result), scalar_type(result.cell())) else {
+    if super::matrices::is_matrix(result) {
+        return Ok(None);
+    }
+    let numbers = numbers(plan, [step.src, rhs], result);
+    let (Some(output), Some(numbers)) = (layouts.cell(result), numbers) else {
         return Err("elementwise arithmetic needs sequences or rank-one arrays".into());
     };
-    let whole = |slot: usize| scalar_type(plan.slots[slot].cell()) == Some(Type::I64);
-    let quotient = (ty == Type::F64 && whole(step.src) && whole(rhs))
-        .then(|| [step.src, rhs].map(|slot| plan.small(slot)));
     let operand = |slot: usize| {
         let kind = &plan.slots[slot];
-        let convert = match scalar_type(kind.cell()) {
-            Some(cell) if cell == ty => false,
-            // The checker lets only a length stand for an F32.
-            Some(Type::I64) => quotient.is_none(),
-            _ => return Err("elementwise arithmetic needs numbers"),
-        };
+        let convert = converts(kind, numbers)?;
         if scalar_type(kind).is_some() {
-            return Ok(Operand::Scalar(slot, convert));
+            return Ok::<_, &str>(Operand::Scalar(slot, convert));
         }
         let cell = layouts
             .cell(kind)
@@ -140,45 +212,25 @@ pub(super) fn operation(
         sequence::site(module, origin, class, step.op.name(), Some(message))
             .map_err(|_| "an elementwise failure site was refused")
     };
-    let item = sequence::AT_INDEX;
-    let math = match op {
-        Binary::Add => Math::Add,
-        Binary::Sub => Math::Sub,
-        Binary::Mul => Math::Mul,
-        Binary::Div => Math::Div,
-        _ => return Err("operation is outside the native scalar subset".into()),
+    let lengths = match compare {
+        None => None,
+        Some(false) => Some(Compare::Program(site(class, sequence::LENGTHS)?)),
+        Some(true) => {
+            let site = site(FailureClass::Diagnostic, &unequal(origin))?;
+            Some(Compare::Compiler(site))
+        }
     };
-    let narrow = *result.cell() == Kind::U8;
-    let failure = match ty {
-        _ if narrow => super::u8_overflow(math),
-        Type::I64 => result.beyond().says("integer overflow"),
-        Type::F32 => "non-finite F32 value",
-        _ => "non-finite F64 value",
-    };
+    let [refused, invalid] = [
+        site(FailureClass::HostAbort, REFUSED)?,
+        site(FailureClass::Diagnostic, INVALID_CURSOR)?,
+    ];
     Ok(Some(Elementwise {
-        op: math,
-        ty,
-        narrow,
-        quotient,
+        each: arithmetic(step, op, result, numbers, origin, module)?,
         operands,
         output,
-        lengths: match compare {
-            None => None,
-            Some(false) => Some(Compare::Program(site(class, sequence::LENGTHS)?)),
-            Some(true) => {
-                let site = site(FailureClass::Diagnostic, &unequal(origin))?;
-                Some(Compare::Compiler(site))
-            }
-        },
-        failure: site(
-            if ty == Type::I64 { result.beyond().class(class) } else { class },
-            &format!("{failure}{item}"),
-        )?,
-        divide_by_zero: (math == Math::Div)
-            .then(|| site(class, &format!("division by zero{item}")))
-            .transpose()?,
-        refused: site(FailureClass::HostAbort, REFUSED)?,
-        invalid: site(FailureClass::Diagnostic, INVALID_CURSOR)?,
+        lengths,
+        refused,
+        invalid,
         allocate: sequence::declare(sequence::Helper::Allocate, module, contracts)
             .map_err(|_| "the span allocator was refused")?,
     }))

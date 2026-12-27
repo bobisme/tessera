@@ -623,9 +623,6 @@ impl Plan {
                         "only a one-dimensional array can be read as a Seq here; a function that takes a Seq can get the rows of a matrix (bn-3qtj5)",
                     ));
                 }
-                if with_values && let Some(why) = matrices::refusal(self, step) {
-                    return Err(refuse(&why));
-                }
                 // Outside the value profile, a nested value must be flattened.
                 let nested = with_sequence
                     && sequence::is_nested(&self.slots[index + 1])

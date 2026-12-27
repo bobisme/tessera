@@ -1,10 +1,10 @@
-//! Emit the order of tuples, and comparisons that give a mask.
+//! Emit the order of tuples, and operations on two arrays cell by cell.
 use super::{
-    Builder, Lowering, guard, one,
+    Builder, Lowering, elementwise, from_int, guard, one,
     sequences::{Extent, guard_lanes, in_bounds},
 };
 use crate::composite::scalars::native_ssa::{
-    comparisons::{self, Axis, Mask, Order, Side},
+    comparisons::{self, Axis, Cellwise, Order, Side, Work},
     sequence::Cell,
 };
 use crate::native_ssa::{
@@ -78,11 +78,11 @@ impl Lowering<'_> {
         Ok(vec![one(builder, *block, holds, metadata)?])
     }
 
-    pub(super) fn mask(
+    pub(super) fn cellwise(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
-        spec: &Mask,
+        spec: &Cellwise,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
         let axes = comparisons::axes(&spec.sides);
@@ -171,16 +171,20 @@ impl Lowering<'_> {
             }
         }
         let count = strides[2];
-        let owner = self.allocate(builder, block, spec.allocate, spec.refused, count, metadata)?;
+        let owner = if let Cell::Row(row) = spec.output {
+            self.allocate_rows(builder, block, row, count, spec.refused, metadata)?
+        } else {
+            self.allocate(builder, block, spec.allocate, spec.refused, count, metadata)?
+        };
         let mut single = [None; 2];
-        for (value, side) in single.iter_mut().zip(&spec.sides) {
+        for (at, side) in spec.sides.iter().enumerate() {
             if side.cell.is_none() {
                 let own = self.value(side.slot);
-                *value = Some(word(builder, *block, own, metadata)?);
+                single[at] = Some(operand(builder, *block, spec, at, own, metadata)?);
             }
         }
         let walks: Vec<_> = walks.into_iter().rev().map(|(_, walk)| walk).collect();
-        self.mask_cells(
+        self.cells(
             builder, block, spec, &walks, unit, single, owner, [zero; 3], metadata,
         )?;
         let mut values = vec![self.collection_owners[owner].1];
@@ -191,13 +195,13 @@ impl Lowering<'_> {
         Ok(values)
     }
 
-    /// Fill the part of the mask that starts at these offsets.
+    /// Fill the part of the result that starts at these offsets.
     #[allow(clippy::too_many_arguments)]
-    fn mask_cells(
+    fn cells(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
-        spec: &Mask,
+        spec: &Cellwise,
         walks: &[Walk],
         unit: ValueId,
         single: [Option<ValueId>; 2],
@@ -210,21 +214,42 @@ impl Lowering<'_> {
             for (at, side) in spec.sides.iter().enumerate() {
                 words[at] = match single[at] {
                     Some(value) => value,
-                    None => self.cell_word(builder, block, side, offsets[at], spec, metadata)?,
+                    None => {
+                        let own =
+                            self.cell_word(builder, block, side, offsets[at], spec, metadata)?;
+                        operand(builder, *block, spec, at, own, metadata)?
+                    }
                 };
             }
-            let holds = Op::Compare(spec.op, words[0], words[1]);
-            let holds = one(builder, *block, holds, metadata)?;
-            let holds = word(builder, *block, holds, metadata)?;
-            return self.store(
-                builder,
-                block,
-                owner,
-                offsets[2],
-                holds,
-                spec.invalid,
-                metadata,
-            );
+            let at = offsets[2];
+            let made = match &spec.work {
+                &Work::Compare(op) => {
+                    let holds = Op::Compare(op, words[0], words[1]);
+                    let holds = one(builder, *block, holds, metadata)?;
+                    word(builder, *block, holds, metadata)?
+                }
+                Work::Arithmetic(each, _) => {
+                    elementwise::arithmetic(builder, block, each, words, at, metadata)?
+                }
+            };
+            if let Cell::Row(row) = spec.output {
+                let output = self.collection_owners[owner].1;
+                let shape = self.layouts().shape(row);
+                let sites = [spec.refused, spec.invalid];
+                self.write_lanes(
+                    builder,
+                    block,
+                    output,
+                    shape,
+                    0,
+                    at,
+                    &[made],
+                    sites,
+                    metadata,
+                )?;
+                return Ok(());
+            }
+            return self.store(builder, block, owner, at, made, spec.invalid, metadata);
         };
         let outermost = offsets.map(|at| is_zero(builder, at));
         self.counted_loop(
@@ -245,7 +270,7 @@ impl Lowering<'_> {
                         one(builder, *work, Op::WrapAdd(*next, ahead), metadata)?
                     };
                 }
-                this.mask_cells(
+                this.cells(
                     builder, work, spec, inside, unit, single, owner, next, metadata,
                 )?;
                 Ok(vec![])
@@ -254,14 +279,14 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// One cell of an array, with a Bool as zero or one.
+    /// One cell of an array as it is stored, so a Bool is zero or one.
     fn cell_word(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         side: &Side,
         at: ValueId,
-        spec: &Mask,
+        spec: &Cellwise,
         metadata: &Metadata,
     ) -> Result<ValueId, Error> {
         let cells = self.value(side.slot);
@@ -271,6 +296,24 @@ impl Lowering<'_> {
         }
         in_bounds(builder, block, cells, at, spec.invalid, metadata)?;
         one(builder, *block, Op::Load(cells, at), metadata)
+    }
+}
+
+/// A value of one side as the work takes it.
+fn operand(
+    builder: &mut Builder<'_>,
+    block: BlockId,
+    spec: &Cellwise,
+    side: usize,
+    value: ValueId,
+    metadata: &Metadata,
+) -> Result<ValueId, Error> {
+    match &spec.work {
+        Work::Compare(_) => word(builder, block, value, metadata),
+        Work::Arithmetic(each, convert) if convert[side] => {
+            one(builder, block, from_int(each.ty, value), metadata)
+        }
+        Work::Arithmetic(..) => Ok(value),
     }
 }
 

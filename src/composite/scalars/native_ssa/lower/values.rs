@@ -312,7 +312,7 @@ impl<'a> Lowering<'a> {
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
             &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
             Operation::Order(spec) => self.order(builder, block, source, spec, metadata),
-            Operation::Mask(spec) => self.mask(builder, block, spec, metadata),
+            Operation::Cellwise(spec) => self.cellwise(builder, block, spec, metadata),
             Operation::Codec(op) => self.codec(builder, block, index, op, metadata),
             Operation::Zip(spec) => self.zip(builder, block, spec, metadata),
             &Operation::Join(spec) => {

@@ -467,6 +467,9 @@ fn functions_compiled_once_name_the_innermost_call() {
     let h =
         "q(x) ← quotient(12, x)\nh(x: Int, k: Int) → Int ← quotient(20, x + 1) + q(x) + p7(k)\n";
     let calls = sum("h(x, k)", 40);
+    // Smaller bodies are never shared.
+    let lines = (1..40).map(|i| format!("  w{i} ← quotient(w{} × 7, {i}) + k\n", i - 1));
+    let lines: String = lines.collect();
     matches_large(&[
         (
             // `two` is expanded twice, and calls `h` twice.
@@ -478,10 +481,10 @@ fn functions_compiled_once_name_the_innermost_call() {
             1,
         ),
         (
-            // Four equal bodies that would be shared if they did not call `h`.
+            // Four equal bodies that are one function, and each call names its own.
             "equal-bodies",
             format!(
-                "{h}two(xs, k) ←\n  a ← fold((t, y) ↦ t + quotient(100, y) × k, 0, xs)\n  b ← sum(map(y ↦ quotient(y × 3, k) + 1, filter(y ↦ y > 1, xs)))\n  c ← length(toRunes(f\"{{a}}-{{b}}-{{k}}\"))\n  d ← fold((t, y) ↦ t + h(y, k), c, xs)\n  a + b + c + d + h(xs[0] - 1, k)\nmain(a: Seq Int, b: Seq Int) → Int ←\n  x ← two(a, 1)\n  k ← two(b, 2)\n  r ← two(a, 3)\n  s ← two(b, 4)\n  x + k + r + s + (if x > 100000 then {calls} else 0)\n"
+                "{h}two(xs, k) ←\n  w0 ← k\n{lines}  a ← w39 - w39 + fold((t, y) ↦ t + quotient(100, y) × k, 0, xs)\n  b ← sum(map(y ↦ quotient(y × 3, k) + 1, filter(y ↦ y > 1, xs)))\n  c ← length(toRunes(f\"{{a}}-{{b}}-{{k}}\"))\n  d ← fold((t, y) ↦ t + h(y, k), c, xs)\n  a + b + c + d + h(xs[0] - 1, k)\nmain(a: Seq Int, b: Seq Int) → Int ←\n  x ← two(map(y ↦ y + 0, a), 1)\n  k ← two(map(y ↦ y + 0, b), 2)\n  r ← two(map(y ↦ y + 0, a), 3)\n  s ← two(map(y ↦ y + 0, b), 4)\n  x + k + r + s + (if x > 100000 then {calls} else 0)\n"
             ),
             &[
                 "[[2,3],[4,5]]",

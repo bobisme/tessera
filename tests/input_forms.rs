@@ -155,8 +155,7 @@ fn a_vector_and_a_number() {
 #[test]
 fn one_matrix() {
     let depth = "expected 1 scalar arguments, got 2; the list has one item for each argument, so write one matrix as [[[1,2],[3,4]]]";
-    // The second body needs the scalar evaluator, and no sum, which native
-    // builds cannot compute there yet (bn-1xv0o).
+    // The second body needs the scalar evaluator.
     verify(
         "(m) : Matrix Int a b → Matrix Int a b",
         &["m", "if length(m) > 9 then m else m"],
@@ -255,11 +254,7 @@ fn only_numbers() {
             ("", "1.5 false", Ok("⟨result: -1.5⟩")),
             ("", "[1.5, false]", Ok("⟨result: -1.5⟩")),
             ("", "[1.5]", Err("expected 2 scalar arguments, got 1")),
-            (
-                "",
-                "[true, 1]",
-                Err("argument 1: expected F64, got 'true'"),
-            ),
+            ("", "[true, 1]", Err("argument 1: expected F64, got 'true'")),
             ("", "[1.5, false", Err("expected a JSON argument array")),
             (
                 "",
