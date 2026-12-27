@@ -216,6 +216,17 @@ type Score ← ⟨points: Int, most: Int⟩
 - `match` must cover every case. Patterns: cases, literals, `1..=9` and `1..<9`, `0 | 2 | 4` (also inside another pattern),
   tuples, records, `[]`, `[a, b]`, `["max", a, ..rest]`, `[..before, last]`, a name or `_`. A guard is `if` before the arrow and
   covers all alternatives of its line.
+- `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `and` and `then`:
+
+```tessera
+if token is Name(text) and length(text) > 3 then text else "?"
+filter(shapes, s ↦ s is Circle(_))
+assert loaded is Err(NotFound)
+```
+
+  `is not` is the opposite and binds no names. To compare with a value, write `x = limit`: a lone name behind `is` is refused, and so
+  is one that already exists, as in `x is Some(limit)`; write `x is Some(n) and n = limit`. For a second question about the same value
+  use `match`, which tells you about a case that you forgot.
 - Tuples, records and the case of a type with only one can be taken apart in parameters too: `value(Metres(m): Metres) → F64 ← m`.
 
 ## Option and Result
