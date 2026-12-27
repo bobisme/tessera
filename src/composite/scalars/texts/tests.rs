@@ -164,8 +164,8 @@ fn concurrent_appends_to_one_version_stay_apart() {
 }
 
 const STATE: &str = r#"use std.collections as c
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 type S ← ⟨t: String ∥ b: Bytes ∥ n: Int⟩
 type T ← One(Int) | Many(Seq T)
 start : S ← ⟨t: "" ∥ b: encodeUtf8("") ∥ n: 0⟩

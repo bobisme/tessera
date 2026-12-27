@@ -24,22 +24,22 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
-const HEAD: &str = r#"use std.fs as fs
-use std.task as task
+const HEAD: &str = r#"use std.fs
+use std.task
 use std.task (Failed, Cancelled, Stopped)
 use std.time as clock
 use std.io (printOrFail as print)
-pause(n) : Int → Unit ← clock.sleep(clock.milliseconds(n))
+pause(n: Int) → Unit ← clock.sleep(clock.milliseconds(n))
 how(o) ←
   match o
     Ok(_) → "ok"
     Err(Failed) → "failed"
     Err(Cancelled) → "cancelled"
-got(r) : Result Bytes IOError → String ←
+got(r: Result Bytes IOError) → String ←
   match r
     Ok(b) → f"{length(b)}"
     Err(e) → f"{e}"
-pulled(r) : Result (Seq Bytes) IOError → String ←
+pulled(r: Result (Seq Bytes) IOError) → String ←
   match r
     Ok(b) → f"{length(b)} chunks"
     Err(e) → f"{e}"
@@ -52,7 +52,7 @@ const TASK: &str = r#"run(unit) ←
   r ← task.join(c)
   _ ← print("joined")
   r
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 "#;
 const RIGHTS: &str = r#"["io.stdout","time.timer","time.monotonic","fs.readFile","fs.read"]"#;
 
@@ -202,7 +202,7 @@ inner(name, f, unit) ←
   _ ← print(f"{name} rest {length(d)}")
   Ok(length(d) + n)
 one(name) ← getOr(fs.withFile(name, ReadOnly, f ↦ task.scope(inner(name, f))), 100)
-main() : () → Seq Int ← task.mapConcurrent(2, one, ["a", "b"], RI)
+main() → Seq Int ← task.mapConcurrent(2, one, ["a", "b"], RI)
 "#,
         ),
         (
@@ -211,7 +211,7 @@ main() : () → Seq Int ← task.mapConcurrent(2, one, ["a", "b"], RI)
 long(x) ←
   _ ← pause(20)
   x
-kid(unit) : Unit → Int ← task.bracket(1, long, (x, o) ↦ print(f"release {how(o)}"))
+kid(unit: Unit) → Int ← task.bracket(1, long, (x, o) ↦ print(f"release {how(o)}"))
 bad(f) ←
   b ← fs.readUpTo(2, f)?
   Ok(quotient(length(b), 0))
@@ -221,46 +221,46 @@ run(unit) ←
   _ ← print("opens")
   n ← getOr(fs.withFile("a", ReadOnly, bad), 1)
   n + getOr(task.join(c), 0)
-main() : () → Int ← task.scope(run)
+main() → Int ← task.scope(run)
 "#,
         ),
         (
             "error of a child in a file, returned by main",
             r#"
-kid(unit) : Unit → Result Int IOError ←
+kid(unit: Unit) → Result Int IOError ←
   b ← fs.tryReadBytes("none", 9)?
   Ok(length(b))
-main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.both(kid, unit ↦ 1, RI).0)
+main() → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.both(kid, unit ↦ 1, RI).0)
 "#,
         ),
         (
             "error of a grandchild in a file, returned by main",
             r#"
-deep(unit) : Unit → Result Int IOError ←
+deep(unit: Unit) → Result Int IOError ←
   b ← fs.tryReadBytes("none", 9)?
   Ok(length(b))
-kid(unit) : Unit → Result Int IOError ← task.both(deep, unit ↦ 1, RI).0
-main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.both(kid, unit ↦ 1, RI).0)
+kid(unit: Unit) → Result Int IOError ← task.both(deep, unit ↦ 1, RI).0
+main() → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.both(kid, unit ↦ 1, RI).0)
 "#,
         ),
         (
             "outer loan, body reads",
-            r#"main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.bracket(1, x ↦ length(got(fs.readUpTo(2, f))), (x, o) ↦ print(f"release {how(o)}"))))
+            r#"main() → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.bracket(1, x ↦ length(got(fs.readUpTo(2, f))), (x, o) ↦ print(f"release {how(o)}"))))
 "#,
         ),
         (
             "outer loan, release reads",
-            r#"main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.bracket(1, x ↦ length(got(fs.readUpTo(2, f))), (x, o) ↦ print(f"release {got(fs.readUpTo(9, f))}"))))
+            r#"main() → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.bracket(1, x ↦ length(got(fs.readUpTo(2, f))), (x, o) ↦ print(f"release {got(fs.readUpTo(9, f))}"))))
 "#,
         ),
         (
             "outer loan, body fails",
-            r#"main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.bracket(0, x ↦ quotient(length(got(fs.readUpTo(2, f))), x), (x, o) ↦ print(f"release {how(o)} {got(fs.readUpTo(9, f))}"))))
+            r#"main() → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.bracket(0, x ↦ quotient(length(got(fs.readUpTo(2, f))), x), (x, o) ↦ print(f"release {how(o)} {got(fs.readUpTo(9, f))}"))))
 "#,
         ),
         (
             "withFile in body",
-            r#"main() : () → Int ← task.bracket(1, x ↦ length(got(fs.withFile("a", ReadOnly, f ↦ fs.readUpTo(2, f)))), (x, o) ↦ print(f"release {how(o)}"))
+            r#"main() → Int ← task.bracket(1, x ↦ length(got(fs.withFile("a", ReadOnly, f ↦ fs.readUpTo(2, f)))), (x, o) ↦ print(f"release {how(o)}"))
 "#,
         ),
         (
@@ -268,7 +268,7 @@ main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.bot
             r#"bad(x, f) ←
   b ← fs.readUpTo(2, f)?
   Ok(quotient(length(b), x))
-main() : () → Int ← task.bracket(0, x ↦ getOr(fs.withFile("a", ReadOnly, f ↦ bad(x, f)), 7), (x, o) ↦ print(f"release {how(o)}"))
+main() → Int ← task.bracket(0, x ↦ getOr(fs.withFile("a", ReadOnly, f ↦ bad(x, f)), 7), (x, o) ↦ print(f"release {how(o)}"))
 "#,
         ),
         (
@@ -277,31 +277,31 @@ main() : () → Int ← task.bracket(0, x ↦ getOr(fs.withFile("a", ReadOnly, f
   b ← fs.readUpTo(2, f)?
   c ← fs.tryReadBytes("none", 9)?
   Ok(length(b) + length(c))
-body(x) : Int → Result Int IOError ←
+body(x: Int) → Result Int IOError ←
   n ← fs.withFile("a", ReadOnly, f ↦ bad(x, f))?
   Ok(n)
-main() : () → Result Int IOError ← task.bracket(0, body, (x, o) ↦ print(f"release {how(o)}"))
+main() → Result Int IOError ← task.bracket(0, body, (x, o) ↦ print(f"release {how(o)}"))
 "#,
         ),
         (
             "withFile in release",
-            r#"main() : () → Int ← task.bracket(1, x ↦ x, (x, o) ↦ print(got(fs.withFile("a", ReadOnly, f ↦ fs.readUpTo(2, f)))))
+            r#"main() → Int ← task.bracket(1, x ↦ x, (x, o) ↦ print(got(fs.withFile("a", ReadOnly, f ↦ fs.readUpTo(2, f)))))
 "#,
         ),
         (
             "withFile in both, same function",
             r#"rd(x) ← got(fs.withFile("a", ReadOnly, f ↦ fs.readUpTo(x, f)))
-main() : () → String ← task.bracket(1, x ↦ rd(x), (x, o) ↦ print(rd(x)))
+main() → String ← task.bracket(1, x ↦ rd(x), (x, o) ↦ print(rd(x)))
 "#,
         ),
         (
             "withFile around, body opens another",
-            r#"main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.bracket(1, x ↦ length(got(fs.withFile("b", ReadOnly, g ↦ fs.readUpTo(3, f)))), (x, o) ↦ print(f"release {got(fs.readUpTo(9, f))}"))))
+            r#"main() → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.bracket(1, x ↦ length(got(fs.withFile("b", ReadOnly, g ↦ fs.readUpTo(3, f)))), (x, o) ↦ print(f"release {got(fs.readUpTo(9, f))}"))))
 "#,
         ),
         (
             "nothing at the path in release",
-            r#"main() : () → Int ← task.bracket(1, x ↦ x, (x, o) ↦ print(got(fs.withFile("none", ReadOnly, f ↦ fs.readUpTo(2, f)))))
+            r#"main() → Int ← task.bracket(1, x ↦ x, (x, o) ↦ print(got(fs.withFile("none", ReadOnly, f ↦ fs.readUpTo(2, f)))))
 "#,
         ),
         (
@@ -309,7 +309,7 @@ main() : () → String ← task.bracket(1, x ↦ rd(x), (x, o) ↦ print(rd(x)))
             r#"bad(f) ←
   b ← fs.readUpTo(2, f)?
   Ok(quotient(length(b), 0))
-main() : () → Int ← task.bracket(1, x ↦ quotient(x, 0), (x, o) ↦ discard(fs.withFile("a", ReadOnly, bad)))
+main() → Int ← task.bracket(1, x ↦ quotient(x, 0), (x, o) ↦ discard(fs.withFile("a", ReadOnly, bad)))
 "#,
         ),
         (
@@ -342,7 +342,7 @@ TASK
         ),
         (
             "error of a sibling while a file is open, returned by main",
-            r#"kid(unit) : Unit → Result Int IOError ←
+            r#"kid(unit: Unit) → Result Int IOError ←
   b ← fs.tryReadBytes("none", 9)?
   Ok(length(b))
 rd(f) ←
@@ -353,13 +353,13 @@ run(unit) ←
   c ← task.spawn(kid, RI)
   _ ← discard(fs.withFile("a", ReadOnly, rd))
   getOr(task.join(c), Ok(1))
-main() : () → Result Int IOError ← task.scope(run)
+main() → Result Int IOError ← task.scope(run)
 "#,
         ),
         (
             "denied file in a child",
             r#"kid(unit) ← fs.withFile("a", ReadOnly, f ↦ fs.readUpTo(2, f))
-main() : () → Result Bytes IOError ← task.both(kid, unit ↦ 1, ["io.stdout"]).0
+main() → Result Bytes IOError ← task.both(kid, unit ↦ 1, ["io.stdout"]).0
 "#,
         ),
         (
@@ -373,7 +373,7 @@ inner(f, unit) ←
   r ← task.join(c)
   d ← fs.readUpTo(2, f)?
   Ok(length(b) + getOr(r, 0) + length(d))
-main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.scope(inner(f)))
+main() → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.scope(inner(f)))
 "#,
         ),
         (
@@ -386,7 +386,7 @@ inner(f, unit) ←
   b ← fs.readUpTo(2, f)?
   r ← task.join(c)
   Ok(length(b) + getOr(r, 0))
-main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.scope(inner(f)))
+main() → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.scope(inner(f)))
 "#,
         ),
         (
@@ -395,13 +395,13 @@ main() : () → Result Int IOError ← fs.withFile("a", ReadOnly, f ↦ task.sco
   b ← fs.readUpTo(2, f)?
   Ok(quotient(length(b), 0))
 kid(unit) ← getOr(fs.withFile("a", ReadOnly, bad), 1)
-main() : () → (Int, Int) ← task.both(kid, unit ↦ 1, RI)
+main() → (Int, Int) ← task.both(kid, unit ↦ 1, RI)
 "#,
         ),
         (
             "child without the right",
             r#"kid(unit) ← got(fs.withFile("a", ReadOnly, f ↦ fs.readUpTo(2, f)))
-main() : () → (String, Int) ← task.both(kid, unit ↦ 1, ["io.stdout"])
+main() → (String, Int) ← task.both(kid, unit ↦ 1, ["io.stdout"])
 "#,
         ),
         (
@@ -413,7 +413,7 @@ wk(i) ←
   _ ← print(f"work {i}")
   _ ← discard(fs.withFile("b", ReadOnly, f ↦ fs.readUpTo(2, f)))
   task.requestStop()
-main() : () → Unit ← task.serve(nx, wk, r ↦ print("shutdown"))
+main() → Unit ← task.serve(nx, wk, r ↦ print("shutdown"))
 "#,
         ),
         (
@@ -424,7 +424,7 @@ main() : () → Unit ← task.serve(nx, wk, r ↦ print("shutdown"))
 wk(f, i) ←
   _ ← print(f"work {i} {got(fs.readUpTo(1, f))}")
   task.requestStop()
-main() : () → Result Unit IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.serve(nx(f), wk(f), r ↦ print("shutdown"))))
+main() → Result Unit IOError ← fs.withFile("a", ReadOnly, f ↦ Ok(task.serve(nx(f), wk(f), r ↦ print("shutdown"))))
 "#,
         ),
     ];
@@ -525,7 +525,7 @@ run(unit) ←
   _ ← task.yield()
   _ ← discard(task.send(ch.sender, 5))
   task.join(c)
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)
 "#,
         ),
         (
@@ -538,7 +538,7 @@ main() : () → Option Int ← task.scope(run)
   _ ← print(f"{name} rest {length(c)}")
   Ok(length(b))
 one(name) ← getOr(fs.withFile(name, ReadOnly, f ↦ slow(name, f)), 9)
-main() : () → (Int, Int) ← task.both(unit ↦ one("a"), unit ↦ one("b"), RI)
+main() → (Int, Int) ← task.both(unit ↦ one("a"), unit ↦ one("b"), RI)
 "#,
         ),
     ];
@@ -573,19 +573,19 @@ taken(f) ←
   _ ← pause(4)
   _ ← print(f"next {length(b)}")
   Ok(length(b))
-next(unit) : Unit → Int ← getOr(fs.withFile("a", ReadOnly, taken), 0)
+next(unit: Unit) → Int ← getOr(fs.withFile("a", ReadOnly, taken), 0)
 kept(f) ←
   _ ← pause(3)
   b ← fs.readUpTo(9, f)?
   _ ← print(f"work {length(b)}")
   Ok(length(b))
 undone(o) ← print(f"release {how(o)} {got(fs.withFile("a", ReadOnly, f ↦ fs.readUpTo(3, f)))}")
-work(once, item) : Int × Int → Unit ←
+work(once: Int, item: Int) → Unit ←
   n ← task.bracket(item, i ↦ getOr(fs.withFile("b", ReadOnly, kept), 0), (i, o) ↦ undone(o))
   _ ← print(f"done {n}")
   if once = 1 then task.requestStop() else ()
 ended(f, reason) ← print(f"shutdown {got(fs.readUpTo(1, f))}")
-main(once) : Int → Result Unit IOError ← fs.withFile("b", ReadOnly, f ↦ Ok(task.serve(next, item ↦ work(once, item), ended(f))))
+main(once: Int) → Result Unit IOError ← fs.withFile("b", ReadOnly, f ↦ Ok(task.serve(next, item ↦ work(once, item), ended(f))))
 "#;
     let program = Shipped::native(&packaged, "serve", &source(body));
     program.compare(STILL, "[1]", &flags);
@@ -603,18 +603,18 @@ fn many_files_need_few_descriptors() {
     let packaged = Packaged::new();
     let files = Files::new(&packaged);
     let body = r#"
-size(name, i) : String × Int → Int ← getOr(fs.withFile(name, ReadOnly, f ↦ Ok(length(fs.readUpTo(i, f)?))), 1000)
-held(i) : Int → Int ← task.bracket(i, i ↦ size("a", 1), (i, o) ↦ discard(fs.withFile("b", ReadOnly, f ↦ fs.readUpTo(1, f))))
-pair(i) : Int → Int ←
+size(name: String, i: Int) → Int ← getOr(fs.withFile(name, ReadOnly, f ↦ Ok(length(fs.readUpTo(i, f)?))), 1000)
+held(i: Int) → Int ← task.bracket(i, i ↦ size("a", 1), (i, o) ↦ discard(fs.withFile("b", ReadOnly, f ↦ fs.readUpTo(1, f))))
+pair(i: Int) → Int ←
   p ← task.both(unit ↦ size("a", 1), unit ↦ held(i), RI)
   p.0 + p.1
 failed(i, f) ←
   _ ← fs.readUpTo(1, f)?
   _ ← fs.tryReadBytes("none", 1)?
   Ok(1)
-left(i) : Int → Int ← getOr(fs.withFile("a", ReadOnly, f ↦ failed(i, f)), 1)
-turn(i) : Int → Int ← held(i) + pair(i) + left(i)
-main(n) : Int → Int ← fold((s, i) ↦ s + turn(i), 0, seq.range(0, n))
+left(i: Int) → Int ← getOr(fs.withFile("a", ReadOnly, f ↦ failed(i, f)), 1)
+turn(i: Int) → Int ← held(i) + pair(i) + left(i)
+main(n: Int) → Int ← fold((s, i) ↦ s + turn(i), 0, seq.range(0, n))
 "#;
     let text = format!("use std.seq as seq\n{}", source(body));
     let program = Shipped::native(&packaged, "many", &text);
@@ -641,11 +641,11 @@ inner(f) ←
   _ ← print(f"in {length(b)}")
   c ← fs.withFile("b", ReadOnly, g ↦ fs.readUpTo(3, g))?
   Ok(length(b) + length(c))
-held(i) : Int → Int ← task.bracket(i, i ↦ getOr(fs.withFile("a", ReadOnly, inner), 7), (i, o) ↦ print(f"release {how(o)} {got(fs.withFile("b", ReadOnly, f ↦ fs.readUpTo(1, f)))}"))
-work(i, unit) : Int × Unit → Int ←
+held(i: Int) → Int ← task.bracket(i, i ↦ getOr(fs.withFile("a", ReadOnly, inner), 7), (i, o) ↦ print(f"release {how(o)} {got(fs.withFile("b", ReadOnly, f ↦ fs.readUpTo(1, f)))}"))
+work(i: Int, unit: Unit) → Int ←
   _ ← print("armed")
   held(i)
-main(n) : Int → Int ← if n = 1 then work(n, ()) else task.both(work(n), unit ↦ 1, RI).0
+main(n: Int) → Int ← if n = 1 then work(n, ()) else task.both(work(n), unit ↦ 1, RI).0
 "#;
     let program = Shipped::native(&packaged, "refused", &source(body));
     for (backend, binary) in &program.builds {
@@ -742,7 +742,7 @@ impl Random {
         let (name, point) = (self.name(), self.point());
         writeln!(
             self.text,
-            "f{name}(c, unit) : Int × Unit → Int ←\n  a ← {first}\n  b ← if c = {point} then quotient(a, 0) else {second}\n  a + b"
+            "f{name}(c: Int, unit: Unit) → Int ←\n  a ← {first}\n  b ← if c = {point} then quotient(a, 0) else {second}\n  a + b"
         )
         .unwrap();
         format!("f{name}")
@@ -769,7 +769,7 @@ impl Random {
         let (name, point) = (self.name(), self.point());
         writeln!(
             self.text,
-            "r{name}(c, o) : Int × String → Unit ←\n  _ ← print(f\"release {name} {{o}}\")\n  n ← {value}\n  print(f\"released {name} {{quotient(n, if c = {point} then 0 else 1)}}\")"
+            "r{name}(c: Int, o: String) → Unit ←\n  _ ← print(f\"release {name} {{o}}\")\n  n ← {value}\n  print(f\"released {name} {{quotient(n, if c = {point} then 0 else 1)}}\")"
         )
         .unwrap();
         format!("r{name}")
@@ -783,7 +783,7 @@ impl Random {
         let (name, point) = (self.name(), self.point());
         writeln!(
             self.text,
-            "s{name}(c, unit) : Int × Unit → Int ←
+            "s{name}(c: Int, unit: Unit) → Int ←
   t ← task.spawn({child}(c), RI)
   _ ← {before}
   x ← {own}
@@ -812,7 +812,7 @@ fn random_programs(seeds: std::ops::Range<u64>) {
         };
         let entry = random.function(4, false, false);
         let body = format!(
-            "told(n) : Int → Int ←\n  _ ← print(f\"at {{n}}\")\n  n\nwaited(n) : Int → Int ←\n  _ ← pause(n)\n  n\nadded(p) : (Int, Int) → Int ← p.0 + p.1\n{}main(c) : Int → Int ← {entry}(c, ())\n",
+            "told(n: Int) → Int ←\n  _ ← print(f\"at {{n}}\")\n  n\nwaited(n: Int) → Int ←\n  _ ← pause(n)\n  n\nadded(p: (Int, Int)) → Int ← p.0 + p.1\n{}main(c: Int) → Int ← {entry}(c, ())\n",
             random.text
         );
         let name = format!("random-{seed}");

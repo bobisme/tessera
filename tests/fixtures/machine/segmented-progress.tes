@@ -1,6 +1,6 @@
 use std.segmented as ragged
 
-pub main(histories) : Seq (Seq Int) → (Seq Int, Seq Int, Seq Int) ←
+pub main(histories: Seq (Seq Int)) → (Seq Int, Seq Int, Seq Int) ←
   events ← ragged.fromNested(histories)
   prefixes ← ragged.scanAfter(advance, 10, events)
   totals ← ragged.reduce(advance, 10, events)
@@ -12,7 +12,7 @@ advance(state, event) ←
     Ok(_) → state + event
     Err(left) → state - left
 
-pub stalled(histories) : Seq (Seq Int) → Seq Int ←
+pub stalled(histories: Seq (Seq Int)) → Seq Int ←
   ragged.reduce(checkProgress, 0, ragged.fromNested(histories))
 
 checkProgress(state, event) ←

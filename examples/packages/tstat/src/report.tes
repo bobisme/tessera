@@ -1,5 +1,5 @@
-use std.csv as csv
-use std.text as text
+use std.csv
+use std.text
 pub use super.summary (Change, Summary)
 
 ## A CSV table with one line per group.

@@ -8,21 +8,21 @@ type Change ← ⟨state: State ∥ commands: Seq Command⟩
 type Decision ← Result (Option Change) Rejection
 type Snapshot ← ⟨state: State ∥ outcome: Result (Option (Seq Command)) Rejection⟩
 
-initial() : () → State ← Pending()
+initial() → State ← Pending()
 
-terminal(state) : State → Bool ←
+terminal(state: State) → Bool ←
   match state
     Shipped → true
     DuplicateShipment → true
     Cancelled → true
     _ → false
 
-step(state, event) : State × Event → Decision ←
+step(state: State, event: Event) → Decision ←
   match (state, event)
     (Shipped, RequestShip) → accept(Shipping(true), [Dispatch()])
     _ → stepFixed(state, event)
 
-stepFixed(state, event) : State × Event → Decision ←
+stepFixed(state: State, event: Event) → Decision ←
   match (state, event)
     (Pending, Authorize) → accept(Authorized(false), [])
     (Pending, Cancel) → accept(Cancelled(), [])
@@ -33,49 +33,49 @@ stepFixed(state, event) : State × Event → Decision ←
     (Shipped, RequestShip) → Ok(None())
     _ → Err(UnexpectedEvent())
 
-accept(state, commands) : State × Seq Command → Decision ←
+accept(state: State, commands: Seq Command) → Decision ←
   Ok(Some(⟨state: state ∥ commands: commands⟩))
 
-duplicateEvents() : () → Seq Event ←
+duplicateEvents() → Seq Event ←
   [Authorize(),Confirm(),RequestShip(),Dispatched(),RequestShip(),Dispatched()]
 
-main() : () → Seq Snapshot ← scanMachine(step, initial(), duplicateEvents())
+main() → Seq Snapshot ← scanMachine(step, initial(), duplicateEvents())
 
-fixedReplay() : () → Seq Snapshot ← scanMachine(stepFixed, initial(), duplicateEvents())
+fixedReplay() → Seq Snapshot ← scanMachine(stepFixed, initial(), duplicateEvents())
 
 # Holds on every reachable state with stepFixed, but Shipping(true) refutes induction.
-noDuplicate(state) : State → Bool ← state ≠ DuplicateShipment()
+noDuplicate(state: State) → Bool ← state ≠ DuplicateShipment()
 
-safeState(state) : State → Bool ← noDuplicate(state) ∧ state ≠ Shipping(true)
+safeState(state: State) → Bool ← noDuplicate(state) ∧ state ≠ Shipping(true)
 
-badInitial() : () → State ← DuplicateShipment()
+badInitial() → State ← DuplicateShipment()
 
-atMostOneDispatch(start, events, decisions) : State × Seq Event × Seq Decision → Bool ←
+atMostOneDispatch(start: State, events: Seq Event, decisions: Seq Decision) → Bool ←
   fold((count, decision) ↦ count + dispatchCount(decision), 0, decisions) ≤ 1
 
-dispatchCount(decision) : Decision → Int ←
+dispatchCount(decision: Decision) → Int ←
   match decision
     Ok(Some(change)) → length(change.commands)
     _ → 0
 
-neverSafe(start, events, decisions) : State × Seq Event × Seq Decision → Bool ← false
+neverSafe(start: State, events: Seq Event, decisions: Seq Decision) → Bool ← false
 
-monitorEvents() : () → Seq Event ←
+monitorEvents() → Seq Event ←
   [Dispatched(),Authorize(),Confirm(),RequestShip(),Dispatched(),RequestShip(),Dispatched(),Cancel()]
 
-fewerThanSeven(start, events, decisions) : State × Seq Event × Seq Decision → Bool ← length(events) < 7
+fewerThanSeven(start: State, events: Seq Event, decisions: Seq Decision) → Bool ← length(events) < 7
 
-failedAlphabet() : () → Seq Event ←
+failedAlphabet() → Seq Event ←
   if toI64(length(duplicateEvents())) + 9223372036854775807 > 0 then duplicateEvents() else []
 
 type BitEvent ← SetDuplicate(Bool)
 
-stepBit(state, event) : State × BitEvent → Decision ←
+stepBit(state: State, event: BitEvent) → Decision ←
   match event
     SetDuplicate(false) → Ok(None())
     SetDuplicate(true) → accept(DuplicateShipment(), [])
 
-stepBitOverflow(state, event) : State × BitEvent → Decision ←
+stepBitOverflow(state: State, event: BitEvent) → Decision ←
   match event
     SetDuplicate(flag) →
       at ← if flag then 1 else 0

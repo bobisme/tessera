@@ -246,7 +246,7 @@ mod emitted {
         let source = root.join("main.tes");
         fs::write(
             &source,
-            "main(state, event) : Int × Int → Int ← state + event\n",
+            "main(state: Int, event: Int) → Int ← state + event\n",
         )
         .unwrap();
         let tools = root.join("tools");

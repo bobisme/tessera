@@ -3,7 +3,7 @@ use std.test (assertNear, expectFailure)
 average(xs)
   spec
     requires length xs ≥ 1
-  ← sum xs ÷ length xs
+  ← sum(xs) ÷ length(xs)
 
 test average
   "singleton": [4] ⇒ 4

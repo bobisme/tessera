@@ -1,5 +1,5 @@
-use std.fs as fs
-main(path) : String → Result (Bytes, Bytes) IOError ←
+use std.fs
+main(path: String) → Result (Bytes, Bytes) IOError ←
   fs.withFile(path, ReadOnly, file ↦ readHeader(file))
 
 readHeader(file) ←

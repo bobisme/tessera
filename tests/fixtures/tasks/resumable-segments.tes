@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 use std.segmented as ragged
@@ -36,4 +36,4 @@ run(histories, unit) ←
   child ← task.spawn(work(histories), ["io.stdout","time.timer"])
   task.join(child)
 
-main(histories) : Seq (Seq Int) → Option (Seq Int, Seq Int, Seq Int) ← task.scope(run(histories))
+main(histories: Seq (Seq Int)) → Option (Seq Int, Seq Int, Seq Int) ← task.scope(run(histories))

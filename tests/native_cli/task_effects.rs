@@ -179,9 +179,9 @@ pub(super) fn rights(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     fs::create_dir_all(package.join("src")).unwrap();
     fs::write(
         package.join("src/main.tes"),
-        r#"use std.task as task
+        r#"use std.task
 use std.io (tryPrint, printError)
-use std.fs as fs
+use std.fs
 
 told(r) ←
   match r
@@ -195,7 +195,7 @@ work(path, unit) ←
 
 run(path, unit) ← task.join(task.spawn(work(path), ["io.stdout", "io.stderr", "fs.read"]))
 
-main(path) : String → Option (String, String, String) ← task.scope(run(path))
+main(path: String) → Option (String, String, String) ← task.scope(run(path))
 "#,
     )
     .unwrap();
@@ -362,23 +362,23 @@ fn deepened(
 /// to work with, enough to call functions and to print. The task goes `DEEP`
 /// just before the call that runs the body and the release.
 pub(super) fn release_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    const SOURCE: &str = r#"use std.task as task
+    const SOURCE: &str = r#"use std.task
 use std.task (Failed, Cancelled)
 use std.io (printOrFail as print)
 said(outcome) ← match outcome
   Ok(_) → "ok"
   Err(Failed) → "failed"
   Err(Cancelled) → "cancelled"
-count(name, n) : String × Int → Int ← fold((s, i) ↦ s + i, n, [1, 2, length(name)])
-line(name, n) : String × Int → String ← f"{name} {count(name, n)}"
+count(name: String, n: Int) → Int ← fold((s, i) ↦ s + i, n, [1, 2, length(name)])
+line(name: String, n: Int) → String ← f"{name} {count(name, n)}"
 undo(name, outcome) ←
   _ ← print(f"{line(name, 7)} {said(outcome)}")
   print(line("released", 1))
-work(name) : String → Int ←
+work(name: String) → Int ←
   _ ← print(line("body", 2))
   3
-held(unit) : Unit → Int ← task.bracket("held", work, undo)
-main(n) : Int → Int ← task.both(held, unit ↦ n, ["io.stdout"]).0
+held(unit: Unit) → Int ← task.bracket("held", work, undo)
+main(n: Int) → Int ← task.both(held, unit ↦ n, ["io.stdout"]).0
 "#;
     let source = root.join("release-reserve.tes");
     fs::write(&source, SOURCE).unwrap();
@@ -517,15 +517,15 @@ pub(super) fn file_reserve(root: &Path, path: &Path, build: impl Fn(&Path, &Path
             "use std.fs (streamFile, withFile, readUpTo)
 use std.fs as files
 use std.io as input
-use std.task as task
+use std.task
 use std.random (systemSeed)
 one(result) ← match result
   Ok(_) → Ok([1])
   Err(e) → Err(e)
-child(unit) : Unit → Int ← match {read}
+child(unit: Unit) → Int ← match {read}
   Ok(all) → length(all)
   Err(_) → 100
-main(n) : Int → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.stdin\", \"fs.write\", \"fs.rename\", \"random.system\"]).0
+main(n: Int) → Int ← task.both(child, unit ↦ n, [\"fs.readFile\", \"io.stdin\", \"fs.write\", \"fs.rename\", \"random.system\"]).0
 "
         );
         fs::write(&source, program).unwrap();

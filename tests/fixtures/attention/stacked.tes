@@ -1,4 +1,4 @@
-model(x0, q11, k11, v11, o11, q12, k12, v12, o12, q13, k13, v13, o13, q14, k14, v14, o14, up1, down1, q21, k21, v21, o21, q22, k22, v22, o22, q23, k23, v23, o23, q24, k24, v24, o24, up2, down2, out) : Matrix F32 t d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d f × Matrix F32 f d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d f × Matrix F32 f d × Matrix F32 d v → ⟨loss: F32 ∥ logits: Matrix F32 t v⟩ ←
+model(x0: Matrix F32 t d, q11: Matrix F32 d 16, k11: Matrix F32 d 16, v11: Matrix F32 d 16, o11: Matrix F32 16 d, q12: Matrix F32 d 16, k12: Matrix F32 d 16, v12: Matrix F32 d 16, o12: Matrix F32 16 d, q13: Matrix F32 d 16, k13: Matrix F32 d 16, v13: Matrix F32 d 16, o13: Matrix F32 16 d, q14: Matrix F32 d 16, k14: Matrix F32 d 16, v14: Matrix F32 d 16, o14: Matrix F32 16 d, up1: Matrix F32 d f, down1: Matrix F32 f d, q21: Matrix F32 d 16, k21: Matrix F32 d 16, v21: Matrix F32 d 16, o21: Matrix F32 16 d, q22: Matrix F32 d 16, k22: Matrix F32 d 16, v22: Matrix F32 d 16, o22: Matrix F32 16 d, q23: Matrix F32 d 16, k23: Matrix F32 d 16, v23: Matrix F32 d 16, o23: Matrix F32 16 d, q24: Matrix F32 d 16, k24: Matrix F32 d 16, v24: Matrix F32 d 16, o24: Matrix F32 16 d, up2: Matrix F32 d f, down2: Matrix F32 f d, out: Matrix F32 d v) → ⟨loss: F32 ∥ logits: Matrix F32 t v⟩ ←
   a1 ← x0 → layerNorm 1
   p11 ← causalSoftmax(((a1 @ q11) @ ((a1 @ k11) → transpose)) × 0.25)
   h11 ← (p11 @ (a1 @ v11)) @ o11
@@ -26,4 +26,4 @@ model(x0, q11, k11, v11, o11, q12, k12, v12, o12, q13, k13, v13, o13, q14, k14, 
   activated2 ← (z2 × 0.5) × (1.0 + (z2 / ((1.0 + z2²) → sqrt)))
   x2 ← hidden2 + (activated2 @ down2)
   logits ← (x2 → layerNorm 1) @ out
-  ⟨loss: sum (logits²) ∥ logits: logits⟩
+  ⟨loss: sum(logits²) ∥ logits: logits⟩

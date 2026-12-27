@@ -11,7 +11,7 @@ pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, helper: O
     let stock = env::var_os("TESSERA_STOCK_EXE");
     let examples: &[(&str, usize, &[Row])] = &[
         (
-            "main(x,k) : Vec Int n × Int → Int ← sum ((x + k) * k)\n",
+            "main(x: Vec Int n,k: Int) → Int ← sum((x + k) * k)\n",
             1,
             &[
                 row("1 2 3 2", "", 2, 0),
@@ -25,7 +25,7 @@ pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, helper: O
             ],
         ),
         (
-            "main(x,k) : Vec Int n × Int → Vec Int n ← (x + k) * k\n",
+            "main(x: Vec Int n,k: Int) → Vec Int n ← (x + k) * k\n",
             1,
             &[
                 row("1 2 3 2", "", 2, 1),
@@ -33,7 +33,7 @@ pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, helper: O
             ],
         ),
         (
-            "main(x,y) : Vec F32 n × Vec F32 m → F32 ← sum ((x + y) * y)\n",
+            "main(x: Vec F32 n,y: Vec F32 m) → F32 ← sum((x + y) * y)\n",
             1,
             &[
                 row("1.25 3 2 4", "n=2,m=2", 2, 0),
@@ -44,7 +44,7 @@ pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, helper: O
             ],
         ),
         (
-            "main(x,y) : Vec Int n × Vec Int m → Int ← sum ((x * x) + y)\n",
+            "main(x: Vec Int n,y: Vec Int m) → Int ← sum((x * x) + y)\n",
             1,
             &[
                 // A later broadcast mismatch must not mask x*x overflow.
@@ -53,17 +53,17 @@ pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, helper: O
             ],
         ),
         (
-            "main(x,k) : Vec F64 n × F64 → F64 ← sum ((x * k) + k)\n",
+            "main(x: Vec F64 n,k: F64) → F64 ← sum((x * k) + k)\n",
             1,
             &[row("1e16 -1e16 1 1", "", 2, 0), row("-0 0", "", 2, 0)],
         ),
         (
-            "main(x,k) : Matrix Int m n × Int → Matrix Int m n ← (x + k) * k\n",
+            "main(x: Matrix Int m n,k: Int) → Matrix Int m n ← (x + k) * k\n",
             1,
             &[row("1 2 3 4 2", "m=2,n=2", 2, 1), row("2", "m=2,n=0", 0, 0)],
         ),
         (
-            "main(x,y,k) : Matrix Int m d × Matrix Int d n × Int → Int ← sum (((x @ y) + k) * k)\n",
+            "main(x: Matrix Int m d,y: Matrix Int d n,k: Int) → Int ← sum(((x @ y) + k) * k)\n",
             1,
             &[
                 row("1 2 3", "m=1,d=1,n=1", 3, 1),
@@ -72,7 +72,7 @@ pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, helper: O
             ],
         ),
         (
-            "main(x,k) : Vec Int n × Int → Int ←\n  a ← x + k\n  total ← sum (a * k)\n  total + sum a\n",
+            "main(x: Vec Int n,k: Int) → Int ←\n  a ← x + k\n  total ← sum(a * k)\n  total + sum(a)\n",
             1,
             &[row("1 2 3 2", "", 2, 1)],
         ),

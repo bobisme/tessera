@@ -35,13 +35,13 @@ Stock was reserved and the card charged, while the email—placed after the slee
 `task.bracket(resource, body, release)` runs `release` even when `body` is cancelled or receives `Ctrl-C`, `SIGTERM`, or `SIGHUP`. For long-running loops such as pollers and servers, `task.serve(next, work, shutdown)` and `clock.every(interval, work, shutdown)` end the wait in `next`, let in-flight `work` finish, and invoke `shutdown(reason)` on any stop signal or `task.requestStop()`:
 
 ```tessera
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
-poll(unit) : Unit → Unit ← print("poll")
+poll(unit: Unit) → Unit ← print("poll")
 
-main() : () → Unit ←
+main() → Unit ←
   clock.every(clock.milliseconds(10000), poll, reason ↦ print("stopped"))
 ```
 

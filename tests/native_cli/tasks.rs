@@ -140,7 +140,7 @@ pub(super) fn verify(
             "use std.task as task\n",
             "use std.time (monotonicNow)\n",
             "work(x) ←\n  _ ← monotonicNow()\n  x\n",
-            "main(xs) : Seq Int → Seq Int ← task.mapConcurrent(2, work, xs, [])\n",
+            "main(xs: Seq Int) → Seq Int ← task.mapConcurrent(2, work, xs, [])\n",
         ),
     )
     .unwrap();
@@ -158,14 +158,14 @@ pub(super) fn verify(
     let effect = "--native-tasks builds a program without effects; use --native-effects";
     let none = "--native-tasks requires an entry that opens a task scope or group";
     for (text, operation, message) in [
-        ("main(n) : Int → Int ← n + 1\n", "entry", none),
+        ("main(n: Int) → Int ← n + 1\n", "entry", none),
         (
-            "use std.task as task\nmain(n) : Int → Int ←\n  _ ← task.yield()\n  n\n",
+            "use std.task\nmain(n: Int) → Int ←\n  _ ← task.yield()\n  n\n",
             "entry",
             none,
         ),
         (
-            "use std.fs as fs\nmain(p) : String → Result Bytes IOError ←\n  fs.withFile(p, ReadOnly, file ↦ fs.readUpTo(1, file))\n",
+            "use std.fs\nmain(p: String) → Result Bytes IOError ←\n  fs.withFile(p, ReadOnly, file ↦ fs.readUpTo(1, file))\n",
             "withFile",
             effect,
         ),

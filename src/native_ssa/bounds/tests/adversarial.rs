@@ -285,10 +285,10 @@ fn overlapping_and_contradictory_guards_preserve_callee_failure_provenance() {
     let helper = dir.path().join("helper.tes");
     fs::write(
         &path,
-        "use helper (increment)\nmain(x) : Int → Int ← increment(x)\n",
+        "use helper (increment)\nmain(x: Int) → Int ← increment(x)\n",
     )
     .unwrap();
-    fs::write(&helper, "pub increment(x) : Int → Int ← x + 1\n").unwrap();
+    fs::write(&helper, "pub increment(x: Int) → Int ← x + 1\n").unwrap();
     let linked = Project::load(&path).unwrap().link().unwrap();
     linked
         .with_native_ssa(|module, id| {

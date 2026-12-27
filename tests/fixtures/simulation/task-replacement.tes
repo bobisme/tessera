@@ -1,6 +1,6 @@
 use std.fs (replaceFileAtomic)
 use std.io (printOrFail as print)
-use std.task as task
+use std.task
 use std.time as clock
 
 replace(bytes, unit) ←
@@ -14,4 +14,4 @@ run(bytes, unit) ←
   child ← task.spawn(replace(bytes), ["time.timer", "fs.readFile", "fs.replace_atomic"])
   task.join(child)
 
-main(bytes) : Bytes → Option (Result Unit IOError) ← task.scope(run(bytes))
+main(bytes: Bytes) → Option (Result Unit IOError) ← task.scope(run(bytes))

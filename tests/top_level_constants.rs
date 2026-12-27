@@ -92,7 +92,7 @@ fn the_body_decides() {
     for (source, input, expected) in [
         ("total ← sum\nf(xs) ← total(xs)", "[[1, 2, 3]]", "6"),
         (
-            "low ← take 2\nf(xs) ← low(sort(xs))",
+            "low ← take(2)\nf(xs) ← low(sort(xs))",
             "[[3, 1, 2]]",
             "[1, 2]",
         ),

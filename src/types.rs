@@ -988,7 +988,7 @@ pub(crate) fn interface_type(source: &str) -> Result<(String, BTreeSet<String>),
 mod failure_sites_tests {
     #[test]
     fn checks_land_on_the_lines_of_their_operations() {
-        let src = "mean(xs) ←\n  total ← sum xs\n  total ÷ length xs";
+        let src = "mean(xs) ←\n  total ← sum(xs)\n  total ÷ length(xs)";
         assert_eq!(
             super::failure_sites(src).unwrap(),
             vec![
@@ -1007,7 +1007,7 @@ mod failure_sites_tests {
 
     #[test]
     fn helper_checks_land_on_their_calls_under_the_callers_names() {
-        let src = "mean(xs) ← sum(xs) ÷ length(xs)\nanalyze(xs) ←\n  ys ← xs → positive\n  μ ← mean ys\n  ⟨ mean: μ\n    spread: mean ((map(toF64, ys) - μ)²) ⟩";
+        let src = "mean(xs) ← sum(xs) ÷ length(xs)\nanalyze(xs) ←\n  ys ← xs → positive\n  μ ← mean(ys)\n  ⟨ mean: μ\n    spread: mean((map(toF64, ys) - μ)²) ⟩";
         let sites = super::failure_sites_at_calls(src, &|name| name.to_owned()).unwrap();
         // Nothing on the helper's own line; each call reports its own checks.
         assert!(sites.iter().all(|(line, _)| *line == 4 || *line == 6), "{sites:?}");

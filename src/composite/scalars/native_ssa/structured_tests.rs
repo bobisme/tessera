@@ -262,14 +262,14 @@ fn option_sequences_publish_an_empty_owner_for_none() {
         json!([[1, 2, 3], 1]),
     ];
     compare(
-        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Option (Seq Int) ← seq.set(k, 9, xs)\n",
+        "use std.seq\nmain(xs: Seq Int, k: Int) → Option (Seq Int) ← seq.set(k, 9, xs)\n",
         false,
         &[OptionSpan],
         &cases,
     );
     // A borrowed payload is copied, and a shared one is copied once.
     compare(
-        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → ⟨a: Option (Seq Int) ∥ b: Option (Seq Int) ∥ c: Option (Seq Int)⟩ ←\n  a ← seq.set(k, 9, xs)\n  ⟨a: a ∥ b: if k > 0 then Some(xs) else None() ∥ c: a⟩\n",
+        "use std.seq\nmain(xs: Seq Int, k: Int) → ⟨a: Option (Seq Int) ∥ b: Option (Seq Int) ∥ c: Option (Seq Int)⟩ ←\n  a ← seq.set(k, 9, xs)\n  ⟨a: a ∥ b: if k > 0 then Some(xs) else None() ∥ c: a⟩\n",
         false,
         &[OptionSpan, OptionSpan, OptionSpan],
         &cases,
@@ -279,7 +279,7 @@ fn option_sequences_publish_an_empty_owner_for_none() {
 #[test]
 fn interleave_streams_pairs_through_one_flat_concatenation() {
     compare(
-        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.interleave(map(x ↦ quotient(6, x), xs), ys)\n",
+        "use std.seq\nmain(xs: Seq Int, ys: Seq Int) → Seq Int ← seq.interleave(map(x ↦ quotient(6, x), xs), ys)\n",
         true,
         &[Span],
         &[
@@ -303,13 +303,13 @@ fn products_transfer_each_owner_once_and_copy_loans() {
         json!([[4, -5, 6]]),
     ];
     compare(
-        "use std.seq as seq\nmain(xs) : Seq Int → (Seq Int, Seq Int) ← seq.partition(x ↦ x > 0, xs)\n",
+        "use std.seq\nmain(xs: Seq Int) → (Seq Int, Seq Int) ← seq.partition(x ↦ x > 0, xs)\n",
         false,
         &[Span, Span],
         &cases,
     );
     compare(
-        "use std.seq as seq\nmain(xs) : Seq Int → ⟨z: Seq Int ∥ n: Int ∥ y: Seq Int ∥ x: Seq Int ∥ p: (Seq Int, Seq Int)⟩ ←\n  z ← seq.append(xs, xs)\n  ⟨z: z ∥ n: length(z) ∥ y: z ∥ x: xs ∥ p: (xs, map(v ↦ v × 2, z))⟩\n",
+        "use std.seq\nmain(xs: Seq Int) → ⟨z: Seq Int ∥ n: Int ∥ y: Seq Int ∥ x: Seq Int ∥ p: (Seq Int, Seq Int)⟩ ←\n  z ← seq.append(xs, xs)\n  ⟨z: z ∥ n: length(z) ∥ y: z ∥ x: xs ∥ p: (xs, map(v ↦ v × 2, z))⟩\n",
         false,
         &[Span, Int, Span, Span, Span, Span],
         &cases,
@@ -329,14 +329,14 @@ fn fields_fail_in_evaluation_order_not_publication_order() {
     ];
     // Bindings evaluate the last field first.
     compare(
-        "main(xs, ys) : Seq I64 × Seq I64 → ⟨a: Seq I64 ∥ b: Seq I64 ∥ n: Int⟩ ←\n  b ← map(y ↦ y + 1, ys)\n  a ← map(x ↦ quotient(6, x), xs)\n  ⟨a: a ∥ b: b ∥ n: quotient(8, length(ys))⟩\n",
+        "main(xs: Seq I64, ys: Seq I64) → ⟨a: Seq I64 ∥ b: Seq I64 ∥ n: Int⟩ ←\n  b ← map(y ↦ y + 1, ys)\n  a ← map(x ↦ quotient(6, x), xs)\n  ⟨a: a ∥ b: b ∥ n: quotient(8, length(ys))⟩\n",
         false,
         &[Span, Span, Int],
         &cases,
     );
     // Inline fields evaluate in source order.
     compare(
-        "use std.seq as seq\nmain(xs, ys) : Seq I64 × Seq I64 → ⟨a: Seq I64 ∥ n: Int ∥ b: Seq I64 ∥ s: Option (Seq I64)⟩ ← ⟨a: map(x ↦ quotient(6, x), xs) ∥ n: quotient(8, length(ys)) ∥ b: slice(1, 2, map(y ↦ y + 1, ys)) ∥ s: seq.set(0, xs[1], ys)⟩\n",
+        "use std.seq\nmain(xs: Seq I64, ys: Seq I64) → ⟨a: Seq I64 ∥ n: Int ∥ b: Seq I64 ∥ s: Option (Seq I64)⟩ ← ⟨a: map(x ↦ quotient(6, x), xs) ∥ n: quotient(8, length(ys)) ∥ b: slice(1, 2, map(y ↦ y + 1, ys)) ∥ s: seq.set(0, xs[1], ys)⟩\n",
         false,
         &[Span, Int, Span, OptionSpan],
         &cases,

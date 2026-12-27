@@ -39,8 +39,8 @@ fn package_patch_is_reviewable_and_checks_docs_and_native_tests() {
     let root = dir.path();
     let manifest = "[package] # keep this\nname = 'app'\nversion = '1.0.0'\n\n[dependencies]\ndep = { path = '../dep' }\n";
     let library = "pub use dep (total)\n";
-    let dependency = "pub total(xs)←sum xs\n";
-    let main = "use dep (total)\r\nmain(xs)←total xs";
+    let dependency = "pub total(xs)←sum(xs)\n";
+    let main = "use dep (total)\r\nmain(xs)←total(xs)";
     let tests = "use package (total)\ntest total\n   [2, 3] ⇒ 5\n";
     put(root, "app/tessera.toml", manifest);
     put(root, "app/src/lib.tes", library);
@@ -120,7 +120,7 @@ fn package_patch_is_reviewable_and_checks_docs_and_native_tests() {
     success(git_apply());
     assert_eq!(
         fs::read_to_string(root.join("app/src/main.tes")).unwrap(),
-        "use dep (total)\nmain(xs) ← total xs\n"
+        "use dep (total)\nmain(xs) ← total(xs)\n"
     );
     assert!(
         fs::read_to_string(root.join("app/tessera.toml"))

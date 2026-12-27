@@ -430,7 +430,7 @@ fn json_rank_ambiguity_has_universal_existence_and_concrete_disagreement() {
 
 #[test]
 fn json_includes_result_length_from_a_supported_signature() {
-    let source = "f(xs) : Vec Int n → Vec Int 0\n  spec\n    ensures nondecreasing result\n  ← ?";
+    let source = "f(xs: Vec Int n) → Vec Int 0\n  spec\n    ensures nondecreasing result\n  ← ?";
     let (ok, report) = json_spec(source, &[]);
     assert!(ok);
     assert_eq!(report["existence"]["status"], "proved");
@@ -454,7 +454,7 @@ main(xs)
   spec
     requires length xs ≥ 1
     ensures length result = 1
-  ← short xs";
+  ← short(xs)";
     let run = |source: &str| {
         fs::write(&entry, source).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_tessera"))

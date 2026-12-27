@@ -91,7 +91,7 @@ fn states_of_every_kind_match() {
     let packaged = Packaged::new();
     each(STATES, |&(name, ty, seed, step)| {
         let source = format!(
-            "use std.seq (append)\nmain(xs) : Seq Int → Seq ({ty}) ← scan((s, x) ↦ {step}, {seed}, xs)\n"
+            "use std.seq (append)\nmain(xs: Seq Int) → Seq ({ty}) ← scan((s, x) ↦ {step}, {seed}, xs)\n"
         );
         let mut program = packaged.program(name, &source);
         // Stock Rust shares one loop for every state.
@@ -108,11 +108,11 @@ fn sums_as_states_match() {
     let programs = [
         (
             "result",
-            "f(s, x) : Result Int String × Int → Result Int String ←\n  v ← s?\n  if x = 4 then Err(f\"bad {v}\") else Ok(v + quotient(12, x))\nmain(xs) : Seq Int → Seq (Result Int String) ← scan(f, Ok(0), xs)\n",
+            "f(s: Result Int String, x: Int) → Result Int String ←\n  v ← s?\n  if x = 4 then Err(f\"bad {v}\") else Ok(v + quotient(12, x))\nmain(xs: Seq Int) → Seq (Result Int String) ← scan(f, Ok(0), xs)\n",
         ),
         (
             "variant",
-            "type V ← A() | B(Int, String) | C(Seq String)\nf(s, x) : V × Int → V ← match s\n  A → B(quotient(12, x), \"b\")\n  B(n, t) → C([t, f\"{n}\"])\n  C(ts) → if x = 1 then C(ts) else A()\nmain(xs) : Seq Int → Seq V ← scan(f, A(), xs)\n",
+            "type V ← A() | B(Int, String) | C(Seq String)\nf(s: V, x: Int) → V ← match s\n  A → B(quotient(12, x), \"b\")\n  B(n, t) → C([t, f\"{n}\"])\n  C(ts) → if x = 1 then C(ts) else A()\nmain(xs: Seq Int) → Seq V ← scan(f, A(), xs)\n",
         ),
     ];
     each(&programs, |&(name, source)| {
@@ -131,7 +131,7 @@ fn extents_of_a_state_are_compared_in_order() {
     let packaged = Packaged::new();
     let program = packaged.program(
         "extents",
-        "f(s, x) : (String, Vec Int 2) × Vec Int _ → (String, Vec Int _) ←\n  (f\"{s.0}{quotient(12, x[0])}\", x)\nmain(z, xs) : Vec Int 2 × Seq (Vec Int _) → Seq (String, Vec Int 2) ← scan(f, (\"\", z), xs)\n",
+        "f(s: (String, Vec Int 2), x: Vec Int _) → (String, Vec Int _) ←\n  (f\"{s.0}{quotient(12, x[0])}\", x)\nmain(z: Vec Int 2, xs: Seq (Vec Int _)) → Seq (String, Vec Int 2) ← scan(f, (\"\", z), xs)\n",
     );
     let cases = [
         ("", "[[1,2],[]]"),
@@ -155,7 +155,7 @@ fn scans_leave_other_values_in_place() {
     let packaged = Packaged::new();
     let program = packaged.program(
         "captures",
-        "main(xs, t, ys) : Seq Int × String × Seq String → (Seq (String, Seq String), Seq Int, String, Seq String) ←\n  all ← scan((s, x) ↦ (t, if quotient(12, x) = 12 then ys else s.1), (\"\", []), xs)\n  (all, map(p ↦ length(p.1), all), t, ys)\n",
+        "main(xs: Seq Int, t: String, ys: Seq String) → (Seq (String, Seq String), Seq Int, String, Seq String) ←\n  all ← scan((s, x) ↦ (t, if quotient(12, x) = 12 then ys else s.1), (\"\", []), xs)\n  (all, map(p ↦ length(p.1), all), t, ys)\n",
     );
     let cases = [
         ("", r#"[[3,1,2],"a captured text",["p","q"]]"#),
@@ -187,7 +187,7 @@ fn machine_examples_match() {
     // The step of examples/machine-batch.tes, which itself needs parMap.
     let source = std::fs::read_to_string(examples.join("machine-batch.tes")).unwrap();
     let (head, _) = source.split_once("batchAgrees()").unwrap();
-    let main = "main(start, by) : Int × Int → Seq ⟨state: Int ∥ outcome: Result (Option (Seq Int)) String⟩ ←\n  scanMachine(step, start, [Add(3), Ignore(), Reject(\"closed\"), Divide(by), Add(2)])\n";
+    let main = "main(start: Int, by: Int) → Seq ⟨state: Int ∥ outcome: Result (Option (Seq Int)) String⟩ ←\n  scanMachine(step, start, [Add(3), Ignore(), Reject(\"closed\"), Divide(by), Add(2)])\n";
     let program = packaged.program("batch-step", &format!("{head}{main}"));
     let results = packaged.compare(&program, &[("", "1 2"), ("", "1 0")]);
     assert!(results[0].status.success() && !results[1].status.success());

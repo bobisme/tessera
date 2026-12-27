@@ -1,7 +1,6 @@
 use std.random (Key, RandomError, systemSeed)
 
-main()
-  : () → Result Key RandomError
+main() → Result Key RandomError
   effects
     random.system
   ← systemSeed()

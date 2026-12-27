@@ -12,7 +12,7 @@ pub(super) fn verify(
         &source,
         r#"use std.io (printOrFail as print, printError)
 
-main(text, n) : String × Int → Int ←
+main(text: String, n: Int) → Int ←
   _ ← print(text)
   result ← match printError("diagnostic")
     Ok(_) → quotient(8, n)
@@ -77,7 +77,7 @@ main(text, n) : String × Int → Int ←
     let modeled = root.join("provider-modeled.tes");
     fs::write(
         &modeled,
-        "use std.io (tryPrint)\nmain() : () → Result Unit IOError ← tryPrint(\"payload\")\n",
+        "use std.io (tryPrint)\nmain() → Result Unit IOError ← tryPrint(\"payload\")\n",
     )
     .unwrap();
     let modeled_binary = root.join(format!("{backend}-provider-modeled"));
@@ -116,7 +116,7 @@ main(text, n) : String × Int → Int ←
     let unmodeled = root.join("provider-unmodeled.tes");
     fs::write(
         &unmodeled,
-        "use std.io (printOrFail)\nmain() : () → Unit ← printOrFail(\"payload\")\n",
+        "use std.io (printOrFail)\nmain() → Unit ← printOrFail(\"payload\")\n",
     )
     .unwrap();
     let unmodeled_binary = root.join(format!("{backend}-provider-unmodeled"));
@@ -277,7 +277,7 @@ fn first_failure_fixture(
 
     // An owned field crosses the same boundary, in source order.
     let source = root.join("effect-fields-owned.tes");
-    fs::write(&source, "use std.io (printOrFail as print)\nmain(s) : String → ⟨text: String ∥ effect: Unit⟩ ← ⟨text: s ∥ effect: print(s)⟩\n").unwrap();
+    fs::write(&source, "use std.io (printOrFail as print)\nmain(s: String) → ⟨text: String ∥ effect: Unit⟩ ← ⟨text: s ∥ effect: print(s)⟩\n").unwrap();
     let binary = root.join(format!("{backend}-fields-owned"));
     success(
         &build(&source, &binary)

@@ -1,10 +1,10 @@
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 # A list literal joins a Seq from either side.
-joined(xs) : Seq Int → Seq Int ← seq.append(seq.append([1, 2], xs), [9])
+joined(xs: Seq Int) → Seq Int ← seq.append(seq.append([1, 2], xs), [9])
 
-labelled(xs) : Seq Int → Seq Int ←
+labelled(xs: Seq Int) → Seq Int ←
   more ← [7, 8]
   match length(xs)
     0 → more
@@ -17,7 +17,7 @@ larger(best, x) ← match best
 
 largestOf(best, row) ← fold(larger, best, row)
 
-rows(xs) : Seq Int → Seq (Seq Int) ← [xs, map(x ↦ x × 2, xs)]
+rows(xs: Seq Int) → Seq (Seq Int) ← [xs, map(x ↦ x × 2, xs)]
 
 latest(state, x) ← (Some(x), state.1 + 1)
 
@@ -29,7 +29,7 @@ stopAtBig(best, x) ← match best
   None → Continue(Some(x))
   Some(b) → if x > 5 then Stop(Some(x)) else Continue(Some(b))
 
-skipped(xs) : Seq Int → (Int, Int, Int, Int, Int) ←
+skipped(xs: Seq Int) → (Int, Int, Int, Int, Int) ←
   places ← seq.mapIndexed((at, _) ↦ at, xs)
   items ← seq.mapIndexed((_, x) ↦ x, xs)
   ones ← map(_ ↦ 1, xs)
@@ -37,13 +37,13 @@ skipped(xs) : Seq Int → (Int, Int, Int, Int, Int) ←
   counted ← fold((n, _) ↦ n + fold((m, _) ↦ m + 1, 0, xs), 0, xs)
   (total(places), total(items), total(ones), total(sevens), counted)
 
-total(xs) : Seq Int → Int ← fold((n, x) ↦ n + x, 0, xs)
+total(xs: Seq Int) → Int ← fold((n, x) ↦ n + x, 0, xs)
 
 keep(best, x) ← if x > 100 then Err("huge") else Ok(Some(x))
 
-number(word) : String → Int ← getOr(text.parseInt(word), 0 - 1)
+number(word: String) → Int ← getOr(text.parseInt(word), 0 - 1)
 
-main(xs, words) : Seq Int × Seq String → (Seq Int, Seq Int, Int, Int, (Int, Int), Int, Int, Int, Seq Int, Seq Int, Seq String, (Int, Int, Int, Int, Int)) ←
+main(xs: Seq Int, words: Seq String) → (Seq Int, Seq Int, Int, Int, (Int, Int), Int, Int, Int, Seq Int, Seq Int, Seq String, (Int, Int, Int, Int, Int)) ←
   last ← fold(latest, (None(), 0), xs)
   (
     joined(xs),

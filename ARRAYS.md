@@ -4,7 +4,7 @@
 compatible triples of dimensions:
 
 ```tessera
-multiply(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b
+multiply(a: Matrix Int m k, b: Matrix Int k n) → Matrix Int m n ← a @ b
 ```
 
 `k` occurs in both operands, so it has the same value in both. The compiler
@@ -42,10 +42,10 @@ the count, input ranges and dimension names. For file input use
 ## Typed array helper calls
 
 ```tessera
-project(w, x) : Matrix F32 k n × Matrix F32 m k → Matrix F32 m n ← x @ w
+project(w: Matrix F32 k n, x: Matrix F32 m k) → Matrix F32 m n ← x @ w
 
-pub main(w, x) : Matrix F32 3 4 × Matrix F32 2 3 → Matrix F32 2 4
-  ← x → project(w)
+pub main(w: Matrix F32 3 4, x: Matrix F32 2 3) → Matrix F32 2 4
+  ← x → project(w, _)
 ```
 
 `project(w, x)` evaluates `w` then `x`. The pipeline spelling evaluates
@@ -92,7 +92,7 @@ In the same way, `std.stats.mean` takes a vector and refuses a matrix; use
 ```tessera
 use std.stats (mean)
 
-pub main(x) : Matrix F64 m n → Vec F64 m ← x → mapRows(mean)
+pub main(x: Matrix F64 m n) → Vec F64 m ← x → mapRows(mean)
 ```
 
 ```sh
@@ -193,7 +193,7 @@ or at its endpoint. An empty slice keeps its rank. Both `sliceAxis` and
 An entry signature or reshape can write a product of dimensions with `*`:
 
 ```tessera
-unpack(x) : Matrix Int batch*context 2 → Array Int [batch,context,2] ← x → reshape [batch,_,2]
+unpack(x: Matrix Int batch*context 2) → Array Int [batch,context,2] ← x → reshape [batch,_,2]
 ```
 
 `--dims batch=3` lets input length infer `context` if the count is exactly
@@ -233,7 +233,7 @@ Each query has `d` features. The result contains one dot product for each
 query–key pair in the same batch.
 
 ```tessera
-scores(query, key) : Array F64 [b,q,d] × Array F64 [b,k,d] → Array F64 [b,q,k] ← einsum[bqd,bkd→bqk](query, key)
+scores(query: Array F64 [b,q,d], key: Array F64 [b,k,d]) → Array F64 [b,q,k] ← einsum[bqd,bkd→bqk](query, key)
 ```
 
 ```sh

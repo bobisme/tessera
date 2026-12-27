@@ -746,7 +746,7 @@ mod tests {
         for body in [
             "x → take 2 → take 3",
             "(x → take 2) + (x → take 3)",
-            "n ← length(x) sum(x) / (n - n)",
+            "n ← length(x)(sum(x)) / (n - n)",
             "sum(x) / length(x → take 0)",
             "(x - x) → positive → take 1",
         ] {

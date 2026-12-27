@@ -1,4 +1,4 @@
 use api as wallet
 use domains as raw
 
-main() : () → wallet.Port[wallet.Ledger] ← raw.CheckedPort(toInt[1..65535](7))
+main() → wallet.Port[wallet.Ledger] ← raw.CheckedPort(toInt[1..65535](7))

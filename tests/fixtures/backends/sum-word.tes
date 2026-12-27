@@ -1,2 +1,2 @@
-total(xs) : Matrix I64 1 n → I64
-  ← sum xs
+total(xs: Matrix I64 1 n) → I64
+  ← sum(xs)

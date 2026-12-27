@@ -1,6 +1,6 @@
-use std.collections as collections
-use std.seq as seq
-use std.text as text
+use std.collections
+use std.seq
+use std.text
 
 ## Huffman codes: a tree, the codes, and the way back.
 type Tree ← Leaf(Rune, Int) | Fork(Tree, Tree, Int)

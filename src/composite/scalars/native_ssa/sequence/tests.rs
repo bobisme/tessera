@@ -158,12 +158,12 @@ fn production_get_and_checked_index() {
         json!([[7, -6], i64::MAX]),
     ];
     compare(
-        "use std.seq (get as lookup)\nmain(items, i) : Seq Int × Int → Int ←\n  match lookup(i, items)\n    Some(value) → value\n    None() → -99\n",
+        "use std.seq (get as lookup)\nmain(items: Seq Int, i: Int) → Int ←\n  match lookup(i, items)\n    Some(value) → value\n    None() → -99\n",
         &cases,
         false,
     );
     compare(
-        "main(items, i) : Seq Int × Int → Int ← items[i]\n",
+        "main(items: Seq Int, i: Int) → Int ← items[i]\n",
         &cases,
         false,
     );
@@ -172,7 +172,7 @@ fn production_get_and_checked_index() {
 #[test]
 fn map_and_fold_run_callbacks_in_source_order() {
     compare(
-        "bump(x) : I64 → I64 ← if x < 0 then quotient(1, x + 1) else x + 1\nmain(items) : Seq I64 → Seq I64 ← map(bump, items)\n",
+        "bump(x: I64) → I64 ← if x < 0 then quotient(1, x + 1) else x + 1\nmain(items: Seq I64) → Seq I64 ← map(bump, items)\n",
         &[
             json!([[]]),
             json!([[3, -2, 0, 9]]),
@@ -182,7 +182,7 @@ fn map_and_fold_run_callbacks_in_source_order() {
         true,
     );
     compare(
-        "main(items, seed) : Seq I64 × I64 → I64 ← fold((state, item) ↦ state × 10 + item, seed, items)\n",
+        "main(items: Seq I64, seed: I64) → I64 ← fold((state, item) ↦ state × 10 + item, seed, items)\n",
         &[
             json!([[], i64::MAX]),
             json!([[1, 2, 3], 0]),
@@ -196,22 +196,22 @@ fn map_and_fold_run_callbacks_in_source_order() {
 #[test]
 fn loans_publish_independent_sequences_and_map_feeds_fold() {
     compare(
-        "main(items) : Seq I64 → Seq I64 ← items\n",
+        "main(items: Seq I64) → Seq I64 ← items\n",
         &[json!([[]]), json!([[2, 3, 4]])],
         true,
     );
     compare(
-        "main(items) : Seq I64 → Seq I64 ←\n  if length(items) > 0 then map(x ↦ x × 2, items) else items\n",
+        "main(items: Seq I64) → Seq I64 ←\n  if length(items) > 0 then map(x ↦ x × 2, items) else items\n",
         &[json!([[]]), json!([[0, 1, 2]]), json!([[i64::MAX]])],
         true,
     );
     compare(
-        "main(items) : Seq I64 → I64 ←\n  mapped ← map(x ↦ x + 1, items)\n  fold((state, x) ↦ state + x, 0, mapped)\n",
+        "main(items: Seq I64) → I64 ←\n  mapped ← map(x ↦ x + 1, items)\n  fold((state, x) ↦ state + x, 0, mapped)\n",
         &[json!([[]]), json!([[1, 2, 3]]), json!([[i64::MAX - 1, 0]])],
         false,
     );
     compare(
-        "main(items) : Seq I64 → I64 ←\n  first ← map(x ↦ x + 1, items)\n  second ← map(x ↦ x × 2, first)\n  fold((state, x) ↦ state + x, 0, second) + toI64(length(first))\n",
+        "main(items: Seq I64) → I64 ←\n  first ← map(x ↦ x + 1, items)\n  second ← map(x ↦ x × 2, first)\n  fold((state, x) ↦ state + x, 0, second) + toI64(length(first))\n",
         &[json!([[]]), json!([[0, 1, 2]]), json!([[i64::MAX / 2]])],
         false,
     );
@@ -222,7 +222,7 @@ fn unadmitted_captures_and_non_int_admission_fail_at_the_source_boundary() {
     let dir = tempfile::tempdir().unwrap();
     let linked = link(
         dir.path(),
-        "use std.seq as seq\nbump(found, x) ←\n  match found\n    Some(v) → x + v\n    None() → x\nmain(items, k) : Seq Int × Int → Seq Int ←\n  found ← seq.get(k, items)\n  map(x ↦ bump(found, x), items)\n",
+        "use std.seq\nbump(found, x) ←\n  match found\n    Some(v) → x + v\n    None() → x\nmain(items: Seq Int, k: Int) → Seq Int ←\n  found ← seq.get(k, items)\n  map(x ↦ bump(found, x), items)\n",
     );
     let error = linked.with_native_sequence(|_, _| ()).unwrap_err();
     assert!(
@@ -233,7 +233,7 @@ fn unadmitted_captures_and_non_int_admission_fail_at_the_source_boundary() {
     );
     let linked = link(
         dir.path(),
-        "main(items) : Seq String → Int ← length(items)\n",
+        "main(items: Seq String) → Int ← length(items)\n",
     );
     let error = linked.with_native_sequence(|_, _| ()).unwrap_err();
     assert!(error.message.contains("Seq String"), "{error:?}");
@@ -242,16 +242,16 @@ fn unadmitted_captures_and_non_int_admission_fail_at_the_source_boundary() {
 #[test]
 fn typed_literals_publish_checked_owned_storage() {
     compare_with_denial(
-        "main(x) : I64 → Seq I64 ← [1, x, -3]\n",
+        "main(x: I64) → Seq I64 ← [1, x, -3]\n",
         &[json!([0]), json!([i64::MIN]), json!([i64::MAX])],
         true,
         Some(json!([5])),
     );
     // An empty literal owns no storage and allocates nothing to refuse.
-    compare_with_denial("main(x) : I64 → Seq I64 ← []\n", &[json!([0])], true, None);
+    compare_with_denial("main(x: I64) → Seq I64 ← []\n", &[json!([0])], true, None);
     // A literal feeds an ordered fold; it never reaches the boundary.
     compare(
-        "main(x) : I64 → I64 ← fold((state, item) ↦ state × 10 + item, 0, [x, 2, 3])\n",
+        "main(x: I64) → I64 ← fold((state, item) ↦ state × 10 + item, 0, [x, 2, 3])\n",
         &[json!([1]), json!([i64::MAX])],
         false,
     );
@@ -260,7 +260,7 @@ fn typed_literals_publish_checked_owned_storage() {
 #[test]
 fn captured_scalars_and_sequences_in_ordered_callbacks() {
     compare_with_denial(
-        "main(items, delta) : Seq I64 × I64 → Seq I64 ← map(x ↦ x + delta, items)\n",
+        "main(items: Seq I64, delta: I64) → Seq I64 ← map(x ↦ x + delta, items)\n",
         &[
             json!([[], 1]),
             json!([[1, 2, 3], -4]),
@@ -270,7 +270,7 @@ fn captured_scalars_and_sequences_in_ordered_callbacks() {
         Some(json!([[1, 2], 3])),
     );
     compare(
-        "main(items, k) : Seq I64 × I64 → I64 ← fold((total, x) ↦ total + x × k + toI64(length(items)), 0, items)\n",
+        "main(items: Seq I64, k: I64) → I64 ← fold((total, x) ↦ total + x × k + toI64(length(items)), 0, items)\n",
         &[
             json!([[], 2]),
             json!([[1, 2, 3], 2]),
@@ -289,14 +289,14 @@ fn nested_ordered_loops_keep_captured_owners_live() {
         json!([[7], [i64::MAX, 0]]),
     ];
     compare_with_denial(
-        "main(xs, ys) : Seq I64 × Seq I64 → Seq I64 ← map(x ↦ fold((s, y) ↦ s + x × y, 0, ys), xs)\n",
+        "main(xs: Seq I64, ys: Seq I64) → Seq I64 ← map(x ↦ fold((s, y) ↦ s + x × y, 0, ys), xs)\n",
         &cases,
         true,
         Some(json!([[1, 2], [3]])),
     );
     // The inner loop reads an owner allocated before the outer loop.
     compare_with_denial(
-        "use std.seq as seq\nmain(xs, ys) : Seq I64 × Seq I64 → Seq I64 ←\n  both ← seq.append(xs, ys)\n  scan((t, x) ↦ fold((s, y) ↦ s + x × y, t, both), toI64(length(both)), both)\n",
+        "use std.seq\nmain(xs: Seq I64, ys: Seq I64) → Seq I64 ←\n  both ← seq.append(xs, ys)\n  scan((t, x) ↦ fold((s, y) ↦ s + x × y, t, both), toI64(length(both)), both)\n",
         &cases,
         true,
         Some(json!([[1, 2], [3]])),
@@ -313,20 +313,20 @@ fn scans_emit_each_state_in_order_with_first_failure() {
         json!([[1, i64::MAX, -1]]),
     ];
     compare_with_denial(
-        "use std.seq as seq\nmain(xs) : Seq I64 → Seq I64 ← seq.scanAfter((total, x) ↦ total + x, 100, xs)\n",
+        "use std.seq\nmain(xs: Seq I64) → Seq I64 ← seq.scanAfter((total, x) ↦ total + x, 100, xs)\n",
         &cases,
         true,
         Some(json!([[1, 2]])),
     );
     compare_with_denial(
-        "use std.seq as seq\nmain(xs) : Seq I64 → Seq I64 ← seq.scanWithSeed((total, x) ↦ total + x, 100, xs)\n",
+        "use std.seq\nmain(xs: Seq I64) → Seq I64 ← seq.scanWithSeed((total, x) ↦ total + x, 100, xs)\n",
         &cases,
         true,
         Some(json!([[1, 2]])),
     );
     // A later checked division reports its own site after earlier states.
     compare(
-        "main(xs, seed) : Seq I64 × I64 → Seq I64 ← scan((total, x) ↦ quotient(total, x), seed, xs)\n",
+        "main(xs: Seq I64, seed: I64) → Seq I64 ← scan((total, x) ↦ quotient(total, x), seed, xs)\n",
         &[
             json!([[2, 5], 100]),
             json!([[2, 0, 5], 100]),
@@ -345,13 +345,13 @@ fn append_and_concat_copy_parts_in_order() {
         json!([[1, 2], [3, i64::MIN]]),
     ];
     compare_with_denial(
-        "use std.seq as seq\nmain(xs, ys) : Seq I64 × Seq I64 → Seq I64 ← seq.append(xs, ys)\n",
+        "use std.seq\nmain(xs: Seq I64, ys: Seq I64) → Seq I64 ← seq.append(xs, ys)\n",
         &pairs,
         true,
         Some(json!([[1], [2]])),
     );
     compare_with_denial(
-        "use std.seq as seq\nparts(a, b) : Seq I64 × Seq I64 → Seq (Seq I64) ← [a, b, a]\nmain(xs, ys) : Seq I64 × Seq I64 → Seq I64 ← seq.concat(parts(xs, ys))\n",
+        "use std.seq\nparts(a: Seq I64, b: Seq I64) → Seq (Seq I64) ← [a, b, a]\nmain(xs: Seq I64, ys: Seq I64) → Seq I64 ← seq.concat(parts(xs, ys))\n",
         &pairs,
         true,
         Some(json!([[1], [2]])),
@@ -359,7 +359,7 @@ fn append_and_concat_copy_parts_in_order() {
     // The selecting callback runs once per item in each pass; the first
     // division by zero is reported before any copy.
     compare(
-        "use std.seq as seq\nmain(xs, ys) : Seq I64 × Seq I64 → Seq I64 ← seq.concat(map(x ↦ if quotient(12, x) > 3 then xs else ys, xs))\n",
+        "use std.seq\nmain(xs: Seq I64, ys: Seq I64) → Seq I64 ← seq.concat(map(x ↦ if quotient(12, x) > 3 then xs else ys, xs))\n",
         &[
             json!([[], [9]]),
             json!([[1, 6], [9]]),
@@ -370,7 +370,7 @@ fn append_and_concat_copy_parts_in_order() {
     );
     // Concatenated owners feed an ordered fold without publication.
     compare(
-        "use std.seq as seq\nmain(xs, ys) : Seq I64 × Seq I64 → I64 ←\n  fold((total, x) ↦ total × 10 + x, 0, seq.append(seq.scanAfter((t, x) ↦ t + x, 0, xs), ys))\n",
+        "use std.seq\nmain(xs: Seq I64, ys: Seq I64) → I64 ←\n  fold((total, x) ↦ total × 10 + x, 0, seq.append(seq.scanAfter((t, x) ↦ t + x, 0, xs), ys))\n",
         &[
             json!([[], []]),
             json!([[1, 2], [3]]),
@@ -383,7 +383,7 @@ fn append_and_concat_copy_parts_in_order() {
 #[test]
 fn indexed_transforms_match_the_interpreter() {
     compare_with_denial(
-        "use std.seq as seq\nmain(xs) : Seq I64 → Seq I64 ← seq.mapIndexed((i, x) ↦ toI64(i) × 10 + x, xs)\n",
+        "use std.seq\nmain(xs: Seq I64) → Seq I64 ← seq.mapIndexed((i, x) ↦ toI64(i) × 10 + x, xs)\n",
         &[
             json!([[]]),
             json!([[5, 6, 7]]),
@@ -395,7 +395,7 @@ fn indexed_transforms_match_the_interpreter() {
     );
     // std.seq.set's replacement, without its Option publication.
     compare(
-        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Seq Int ← seq.mapIndexed((i, x) ↦ if i = k then 9 else x, xs)\n",
+        "use std.seq\nmain(xs: Seq Int, k: Int) → Seq Int ← seq.mapIndexed((i, x) ↦ if i = k then 9 else x, xs)\n",
         &[
             json!([[], 0]),
             json!([[1, 2, 3], 1]),
@@ -410,8 +410,8 @@ fn indexed_transforms_match_the_interpreter() {
 fn nested_values_refuse_outside_one_fused_concat() {
     let dir = tempfile::tempdir().unwrap();
     for source in [
-        "main(xs) : Seq Int → Int ← length(map(x ↦ xs, xs))\n",
-        "use std.seq as seq\nmain(xs) : Seq Int → Int ←\n  parts ← map(x ↦ xs, xs)\n  length(seq.concat(parts)) + length(parts)\n",
+        "main(xs: Seq Int) → Int ← length(map(x ↦ xs, xs))\n",
+        "use std.seq\nmain(xs: Seq Int) → Int ←\n  parts ← map(x ↦ xs, xs)\n  length(seq.concat(parts)) + length(parts)\n",
     ] {
         let linked = link(dir.path(), source);
         let error = linked.with_native_sequence(|_, _| ()).unwrap_err();
@@ -423,11 +423,11 @@ fn nested_values_refuse_outside_one_fused_concat() {
         );
     }
     for source in [
-        "main(xs) : Seq Int → Seq (Seq Int) ← map(x ↦ xs, xs)\n",
-        "use std.seq as seq\nmain(xs, w) : Seq Int × Int → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
-        "main(xs) : Seq Int → Seq Bool ← map(x ↦ x > 0, xs)\n",
-        "main(xs) : Seq Int → (Seq Bool, Int) ← (map(x ↦ x > 0, xs), length(xs))\n",
-        "main(xs) : Seq Bool → Int ← length(xs)\n",
+        "main(xs: Seq Int) → Seq (Seq Int) ← map(x ↦ xs, xs)\n",
+        "use std.seq\nmain(xs: Seq Int, w: Int) → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
+        "main(xs: Seq Int) → Seq Bool ← map(x ↦ x > 0, xs)\n",
+        "main(xs: Seq Int) → (Seq Bool, Int) ← (map(x ↦ x > 0, xs), length(xs))\n",
+        "main(xs: Seq Bool) → Int ← length(xs)\n",
     ] {
         let linked = link(dir.path(), source);
         assert!(linked.with_native_sequence(|_, _| ()).is_err(), "{source}");
@@ -438,7 +438,7 @@ fn nested_values_refuse_outside_one_fused_concat() {
 fn flattened_parts_keep_first_failure_order_before_later_steps() {
     // The parts fail before a later overflow, although concatSeq comes last.
     compare(
-        "use std.seq as seq\nmain(xs, d) : Seq I64 × I64 → I64 ←\n  parts ← map(x ↦ if quotient(12, x) > 3 then xs else xs, xs)\n  later ← 9223372036854775807 + d\n  toI64(length(seq.concat(parts))) + later\n",
+        "use std.seq\nmain(xs: Seq I64, d: I64) → I64 ←\n  parts ← map(x ↦ if quotient(12, x) > 3 then xs else xs, xs)\n  later ← 9223372036854775807 + d\n  toI64(length(seq.concat(parts))) + later\n",
         &[
             json!([[1, 2], -9]),
             json!([[1, 0], -9]),
@@ -449,7 +449,7 @@ fn flattened_parts_keep_first_failure_order_before_later_steps() {
     );
     // The parts fail even when the selected branch never reads them.
     compare_with_denial(
-        "use std.seq as seq\nmain(xs, c) : Seq I64 × I64 → Seq I64 ←\n  parts ← map(x ↦ if quotient(12, x) > 3 then xs else xs, xs)\n  if c > 0 then seq.concat(parts) else xs\n",
+        "use std.seq\nmain(xs: Seq I64, c: I64) → Seq I64 ←\n  parts ← map(x ↦ if quotient(12, x) > 3 then xs else xs, xs)\n  if c > 0 then seq.concat(parts) else xs\n",
         &[
             json!([[1, 2], 1]),
             json!([[1, 0], 0]),
@@ -461,7 +461,7 @@ fn flattened_parts_keep_first_failure_order_before_later_steps() {
     );
     // Parts of static extent run each callback once, in source order.
     compare_with_denial(
-        "use std.seq as seq\npart(x) : I64 → Seq I64 ← [x, quotient(6, x), x + 1]\nmain(xs) : Seq I64 → Seq I64 ← seq.concat(map(part, xs))\n",
+        "use std.seq\npart(x: I64) → Seq I64 ← [x, quotient(6, x), x + 1]\nmain(xs: Seq I64) → Seq I64 ← seq.concat(map(part, xs))\n",
         &[
             json!([[]]),
             json!([[1, 2]]),
@@ -476,7 +476,7 @@ fn flattened_parts_keep_first_failure_order_before_later_steps() {
 #[test]
 fn slices_and_filters_report_the_interpreters_operands() {
     let source =
-        "main(xs, a, b) : Seq I64 × Int × Int → Seq I64 ← slice(a, b, map(x ↦ x + 1, xs))\n";
+        "main(xs: Seq I64, a: Int, b: Int) → Seq I64 ← slice(a, b, map(x ↦ x + 1, xs))\n";
     compare_with_denial(
         source,
         &[
@@ -498,7 +498,7 @@ fn slices_and_filters_report_the_interpreters_operands() {
         Some(json!([[1, 2, 3], 0, 2])),
     );
     compare_with_denial(
-        "main(xs, ys) : Seq I64 × Seq I64 → Seq I64 ← filter(map(y ↦ quotient(4, y) > 0, ys), xs)\n",
+        "main(xs: Seq I64, ys: Seq I64) → Seq I64 ← filter(map(y ↦ quotient(4, y) > 0, ys), xs)\n",
         &[
             json!([[], []]),
             json!([[1, 2, 3], [1, -1, 2]]),
@@ -525,9 +525,9 @@ fn conditional_owners_join_and_release_their_temporaries() {
     ];
     for source in [
         // One arm allocates, the other borrows; both leave one owner.
-        "use std.seq as seq\nmain(xs, ys) : Seq I64 × Seq I64 → Seq I64 ←\n  a ← if length(xs) > 1 then map(x ↦ quotient(6, x), xs) else ys\n  b ← if length(ys) > 1 then seq.append(a, ys) else map(z ↦ z + 1, a)\n  seq.append(a, b)\n",
+        "use std.seq\nmain(xs: Seq I64, ys: Seq I64) → Seq I64 ←\n  a ← if length(xs) > 1 then map(x ↦ quotient(6, x), xs) else ys\n  b ← if length(ys) > 1 then seq.append(a, ys) else map(z ↦ z + 1, a)\n  seq.append(a, b)\n",
         // Two arms publish their owners in opposite acquisition order.
-        "use std.seq as seq\nmain(xs, ys) : Seq I64 × Seq I64 → Seq I64 ←\n  a ← map(x ↦ x + 1, xs)\n  p ← match length(ys)\n    0 → (map(x ↦ x - 1, xs), a)\n    1 → seq.partition(x ↦ quotient(6, x) > 1, xs)\n    _ → (a, ys)\n  match p\n    (u, v) → seq.append(v, u)\n",
+        "use std.seq\nmain(xs: Seq I64, ys: Seq I64) → Seq I64 ←\n  a ← map(x ↦ x + 1, xs)\n  p ← match length(ys)\n    0 → (map(x ↦ x - 1, xs), a)\n    1 → seq.partition(x ↦ quotient(6, x) > 1, xs)\n    _ → (a, ys)\n  match p\n    (u, v) → seq.append(v, u)\n",
     ] {
         compare_with_denial(source, &cases, true, Some(json!([[1, 2], [3]])));
         compare_with_denial(source, &cases[..1], true, Some(json!([[1, 2], []])));
@@ -536,9 +536,9 @@ fn conditional_owners_join_and_release_their_temporaries() {
     // Temporaries end with their arm, short-circuit part or match guard. The
     // slices keep each `map` from joining its `fold`, which would store nothing.
     for source in [
-        "main(xs, ys) : Seq I64 × Seq I64 → I64 ←\n  a ← if length(xs) > 1 then fold((t, x) ↦ t + x, 0, slice(0, length(xs), map(x ↦ quotient(6, x), xs))) else 3\n  a + fold((t, y) ↦ t + y, 0, map(y ↦ y + 1, ys))\n",
-        "main(xs, ys) : Seq I64 × Seq I64 → I64 ←\n  zs ← map(x ↦ x + 1, xs)\n  if length(ys) > 0 and fold((t, x) ↦ t + x, 0, slice(0, length(ys), map(y ↦ quotient(6, y), ys))) > fold((t, z) ↦ t + z, 0, zs) then toI64(length(zs)) else 0\n",
-        "main(xs, ys) : Seq I64 × Seq I64 → I64 ←\n  zs ← map(x ↦ x + 1, xs)\n  k ← match length(ys)\n    1 if fold((t, x) ↦ t + x, 0, slice(0, length(zs), map(z ↦ quotient(6, z), zs))) > 3 → 10\n    1 if fold((t, z) ↦ t + z, 0, zs) > 3 → 20\n    _ → 30\n  k + fold((t, z) ↦ t + z, 0, zs)\n",
+        "main(xs: Seq I64, ys: Seq I64) → I64 ←\n  a ← if length(xs) > 1 then fold((t, x) ↦ t + x, 0, slice(0, length(xs), map(x ↦ quotient(6, x), xs))) else 3\n  a + fold((t, y) ↦ t + y, 0, map(y ↦ y + 1, ys))\n",
+        "main(xs: Seq I64, ys: Seq I64) → I64 ←\n  zs ← map(x ↦ x + 1, xs)\n  if length(ys) > 0 and fold((t, x) ↦ t + x, 0, slice(0, length(ys), map(y ↦ quotient(6, y), ys))) > fold((t, z) ↦ t + z, 0, zs) then toI64(length(zs)) else 0\n",
+        "main(xs: Seq I64, ys: Seq I64) → I64 ←\n  zs ← map(x ↦ x + 1, xs)\n  k ← match length(ys)\n    1 if fold((t, x) ↦ t + x, 0, slice(0, length(zs), map(z ↦ quotient(6, z), zs))) > 3 → 10\n    1 if fold((t, z) ↦ t + z, 0, zs) > 3 → 20\n    _ → 30\n  k + fold((t, z) ↦ t + z, 0, zs)\n",
     ] {
         compare_with_denial(source, &cases, false, Some(json!([[1, 2], [3]])));
     }

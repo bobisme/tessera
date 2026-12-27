@@ -92,7 +92,7 @@ fn a_private_collection_can_be_carried_without_authorizing_disclosure() {
 #[test]
 fn discarding_a_protected_outcome_returns_public_unit() {
     let linked =
-        linked("use std.fs (tryReadText)\nmain() : () → Unit ← discard(tryReadText(\"fixture\"))");
+        linked("use std.fs (tryReadText)\nmain() → Unit ← discard(tryReadText(\"fixture\"))");
     let plan = linked.ordered_plan().unwrap().unwrap();
     let policy = FlowPolicy::default().protect(READ);
     let grants = grants();
@@ -114,20 +114,20 @@ fn protected_outcomes_cannot_reach_results_diagnostics_or_control() {
         (RELEASE.to_owned(), "result cannot disclose"),
         (
             "use std.fs (tryReadText)\n\
-             main() : () → Seq (Result String IOError) ← [tryReadText(\"fixture\")]"
+             main() → Seq (Result String IOError) ← [tryReadText(\"fixture\")]"
                 .into(),
             "result cannot disclose",
         ),
         (
             "use std.fs (tryReadText)\n\
-             main() : () → Int ← length([tryReadText(\"fixture\")])"
+             main() → Int ← length([tryReadText(\"fixture\")])"
                 .into(),
             "diagnostics or effects",
         ),
         (
             "use std.fs (tryReadText)\n\
              use std.io (tryPrint)\n\
-             main() : () → Unit ← match tryReadText(\"fixture\")\n  \
+             main() → Unit ← match tryReadText(\"fixture\")\n  \
                Ok(_) → discard(tryPrint(\"read\"))\n  \
                Err(_) → ()"
                 .into(),
@@ -135,7 +135,7 @@ fn protected_outcomes_cannot_reach_results_diagnostics_or_control() {
         ),
         (
             "use std.fs (tryReadText)\n\
-             main() : () → Result Int IOError ←\n  \
+             main() → Result Int IOError ←\n  \
                _ ← tryReadText(\"fixture\")?\n  \
                Ok(1)"
                 .into(),
@@ -248,14 +248,14 @@ fn untrusted_data_cannot_select_authority_even_with_exact_grants() {
         (CONTROL, "false"),
         (
             "use std.fs (tryWriteText)\n\
-             main(names) : Seq String → Result Unit IOError ←\n  \
+             main(names: Seq String) → Result Unit IOError ←\n  \
                paths ← map(x ↦ f\"{x}\", names)\n  \
                tryWriteText(paths[0], \"content\")",
             r#"[["output"]]"#,
         ),
         (
             "use std.fs (tryReadText, tryWriteText)\n\
-             main() : () → Result Unit IOError ←\n  \
+             main() → Result Unit IOError ←\n  \
                path ← tryReadText(\"fixture\")?\n  \
                tryWriteText(path, \"content\")",
             "",
@@ -275,7 +275,7 @@ fn untrusted_data_cannot_select_authority_even_with_exact_grants() {
     }
 
     let linked = linked(
-        "use std.fs (tryWriteText)\nmain(x) : String → Result Unit IOError ← tryWriteText(\"output\", x)",
+        "use std.fs (tryWriteText)\nmain(x: String) → Result Unit IOError ← tryWriteText(\"output\", x)",
     );
     let plan = linked.ordered_plan().unwrap().unwrap();
     let mut provider = VirtualProvider::default();

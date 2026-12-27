@@ -1,7 +1,7 @@
 smallestThree(xs) ← xs → sort → take 3
-addTotal(offset, xs) ← offset + sum xs
+addTotal(offset, xs) ← offset + sum(xs)
 
-main(xs) : Vec Int 5 → ⟨named: Vec Int 3 ∥ direct: Vec Int 3 ∥ partial: Vec Int 3 ∥ total: Int⟩ ←
-  firstThree ← take 3
-  addLength ← addTotal(length xs)
-  ⟨named: smallestThree(xs) ∥ direct: take(3, sort xs) ∥ partial: (sort(xs)) → firstThree ∥ total: xs → addLength⟩
+main(xs: Vec Int 5) → ⟨named: Vec Int 3 ∥ direct: Vec Int 3 ∥ partial: Vec Int 3 ∥ total: Int⟩ ←
+  firstThree ← take(3)
+  addLength ← addTotal(length(xs))
+  ⟨named: smallestThree(xs) ∥ direct: take(3, sort(xs)) ∥ partial: (sort(xs)) → firstThree ∥ total: xs → addLength⟩

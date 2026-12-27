@@ -26,7 +26,7 @@ const fn result(message: &'static str) -> Option<(&'static str, &'static str)> {
 const RESULTS: &[Case] = &[
     (
         "record",
-        "main(p) : ⟨a: Vec Int _⟩ → ⟨a: Vec Int 2⟩ ← p\n",
+        "main(p: ⟨a: Vec Int _⟩) → ⟨a: Vec Int 2⟩ ← p\n",
         &[
             (r#"[{"a":[1,2]}]"#, None),
             (
@@ -38,13 +38,13 @@ const RESULTS: &[Case] = &[
     ),
     (
         "vector",
-        "main(xs) : Seq (Vec Int _) → Vec Int 2 ← xs[0]\n",
+        "main(xs: Seq (Vec Int _)) → Vec Int 2 ← xs[0]\n",
         &[("[[[1,2]]]", None), ("[[[1,2,3]]]", result("shape [3]"))],
     ),
     (
         // Each output is named, and the first mismatch is reported.
         "several",
-        "main(xs) : Seq (Vec Int _) → ⟨a: Vec Int 1 ∥ b: (Vec Int 2, Option (Vec Int 3))⟩ ← ⟨a: xs[0] ∥ b: (xs[1], Some(xs[2]))⟩\n",
+        "main(xs: Seq (Vec Int _)) → ⟨a: Vec Int 1 ∥ b: (Vec Int 2, Option (Vec Int 3))⟩ ← ⟨a: xs[0] ∥ b: (xs[1], Some(xs[2]))⟩\n",
         &[
             ("[[[1],[1,2],[1,2,3]]]", None),
             ("[[[],[],[]]]", result("a: shape [0]")),
@@ -54,7 +54,7 @@ const RESULTS: &[Case] = &[
     ),
     (
         "option",
-        "main(p) : ⟨a: Option (Vec Int _)⟩ → ⟨a: Option (Vec Int 2)⟩ ← p\n",
+        "main(p: ⟨a: Option (Vec Int _)⟩) → ⟨a: Option (Vec Int 2)⟩ ← p\n",
         &[
             (r#"[{"a":null}]"#, None),
             (r#"[{"a":{"some":[1,2]}}]"#, None),
@@ -63,7 +63,7 @@ const RESULTS: &[Case] = &[
     ),
     (
         "both-cases",
-        "main(xs) : Seq (Vec Int _) → Result (Vec Int 2) (Vec Int 3) ← if length(xs) = 1 then Ok(xs[0]) else Err(xs[1])\n",
+        "main(xs: Seq (Vec Int _)) → Result (Vec Int 2) (Vec Int 3) ← if length(xs) = 1 then Ok(xs[0]) else Err(xs[1])\n",
         &[
             ("[[[1,2]]]", None),
             ("[[[1,2,3]]]", result("expected [2]")),
@@ -75,8 +75,8 @@ const RESULTS: &[Case] = &[
     (
         // The early return has no vector to compare.
         "early-return",
-        "g(a) : Seq (Vec Int _) → Result Int String ← if length(a) = 1 then Ok(3) else Err(\"longer than any inline text\")
-main(xs) : Seq (Vec Int _) → Result (Vec Int 2, Int) String ←
+        "g(a: Seq (Vec Int _)) → Result Int String ← if length(a) = 1 then Ok(3) else Err(\"longer than any inline text\")
+main(xs: Seq (Vec Int _)) → Result (Vec Int 2, Int) String ←
   n ← g(xs)?
   Ok((xs[0], n))\n",
         &[
@@ -87,7 +87,7 @@ main(xs) : Seq (Vec Int _) → Result (Vec Int 2, Int) String ←
     ),
     (
         "transition",
-        "step(xs) : Seq (Vec Int _) → Transition (Vec Int _) (Vec Int _) ← if length(xs) = 1 then Continue(xs[0]) else Stop(xs[1])\nmain(xs) : Seq (Vec Int _) → Transition (Vec Int 2) (Vec Int 3) ← step(xs)\n",
+        "step(xs: Seq (Vec Int _)) → Transition (Vec Int _) (Vec Int _) ← if length(xs) = 1 then Continue(xs[0]) else Stop(xs[1])\nmain(xs: Seq (Vec Int _)) → Transition (Vec Int 2) (Vec Int 3) ← step(xs)\n",
         &[
             ("[[[1,2]]]", None),
             ("[[[1],[1,2,3]]]", None),
@@ -97,7 +97,7 @@ main(xs) : Seq (Vec Int _) → Result (Vec Int 2, Int) String ←
     ),
     (
         "items",
-        "main(xs) : Seq (Vec Int _) → Seq (Vec Int 2) ← xs\n",
+        "main(xs: Seq (Vec Int _)) → Seq (Vec Int 2) ← xs\n",
         &[
             ("[[]]", None),
             ("[[[1,2],[3,4]]]", None),
@@ -108,7 +108,7 @@ main(xs) : Seq (Vec Int _) → Result (Vec Int 2, Int) String ←
     (
         // One row is compared completely before the next.
         "item-records",
-        "main(xs) : Seq ⟨a: Vec Int _ ∥ s: String ∥ b: Option (Vec Int _)⟩ → Seq ⟨a: Vec Int 1 ∥ s: String ∥ b: Option (Vec Int 2)⟩ ← xs\n",
+        "main(xs: Seq ⟨a: Vec Int _ ∥ s: String ∥ b: Option (Vec Int _)⟩) → Seq ⟨a: Vec Int 1 ∥ s: String ∥ b: Option (Vec Int 2)⟩ ← xs\n",
         &[
             (r#"[[{"a":[1],"s":"x","b":null}]]"#, None),
             (
@@ -123,7 +123,7 @@ main(xs) : Seq (Vec Int _) → Result (Vec Int 2, Int) String ←
     ),
     (
         "map-values",
-        "main(m) : Map String (Vec Int _) → Map String (Vec Int 2) ← m\n",
+        "main(m: Map String (Vec Int _)) → Map String (Vec Int 2) ← m\n",
         &[
             ("[[]]", None),
             (r#"[[["b",[1,2]],["a",[3,4]]]]"#, None),
@@ -136,7 +136,7 @@ main(xs) : Seq (Vec Int _) → Result (Vec Int 2, Int) String ←
     (
         // A name is the length that its input had.
         "named",
-        "main(a, xs) : Vec Int n × Seq (Vec Int _) → ⟨x: Vec Int n ∥ y: (Int, Vec Int n)⟩ ← ⟨x: xs[0] ∥ y: (1, xs[1])⟩\n",
+        "main(a: Vec Int n, xs: Seq (Vec Int _)) → ⟨x: Vec Int n ∥ y: (Int, Vec Int n)⟩ ← ⟨x: xs[0] ∥ y: (1, xs[1])⟩\n",
         &[
             ("[[1,2],[[1,2],[3,4]]]", None),
             ("[[],[[],[]]]", None),
@@ -146,7 +146,7 @@ main(xs) : Seq (Vec Int _) → Result (Vec Int 2, Int) String ←
     ),
     (
         "named-field",
-        "main(p, xs) : ⟨s: String ∥ v: Vec Int n⟩ × Seq (Vec Int _) → Vec Int n ← xs[0]\n",
+        "main(p: ⟨s: String ∥ v: Vec Int n⟩, xs: Seq (Vec Int _)) → Vec Int n ← xs[0]\n",
         &[
             (r#"[{"s":"x","v":[1]},[[5]]]"#, None),
             (r#"[{"s":"x","v":[1]},[[5,6]]]"#, result("expected [1]")),
@@ -164,7 +164,7 @@ const fn input(message: &'static str) -> Option<(&'static str, &'static str)> {
 const NAMES: &[Case] = &[
     (
         "shared",
-        "main(a, b, s) : Vec Int n × Vec Int n × String → Int ← sum(a) + sum(b) + length(s)\n",
+        "main(a: Vec Int n, b: Vec Int n, s: String) → Int ← sum(a) + sum(b) + length(s)\n",
         &[
             (r#"[[1,2],[3,4],"longer than any inline text"]"#, None),
             (r#"[[],[],"s"]"#, None),
@@ -211,7 +211,7 @@ const NAMES: &[Case] = &[
     (
         // The first of three gives the length.
         "three",
-        "main(a, m, b, s, c) : Vec Int n × Vec Int m × Vec Int n × String × Vec Int n → (Int, Int) ← (length(a) + length(b) + length(c), length(m))\n",
+        "main(a: Vec Int n, m: Vec Int m, b: Vec Int n, s: String, c: Vec Int n) → (Int, Int) ← (length(a) + length(b) + length(c), length(m))\n",
         &[
             (r#"[[1],[1,2,3],[2],"s",[3]]"#, None),
             (
@@ -232,7 +232,7 @@ const NAMES: &[Case] = &[
     (
         // Two names, both wrong: the one found first is reported.
         "two-names",
-        "main(a, b, c, d, s) : Vec Int n × Vec Int m × Vec Int m × Vec Int n × String → Int ← sum(a) + sum(b) + sum(c) + sum(d)\n",
+        "main(a: Vec Int n, b: Vec Int m, c: Vec Int m, d: Vec Int n, s: String) → Int ← sum(a) + sum(b) + sum(c) + sum(d)\n",
         &[
             (r#"[[1],[2,3],[4,5],[6],"s"]"#, None),
             (
@@ -247,7 +247,7 @@ const NAMES: &[Case] = &[
     ),
     (
         "fields",
-        "main(p) : ⟨a: Vec Int n ∥ s: String ∥ b: Vec Int n⟩ → String ← f\"{sum(p.a)} {sum(p.b)} {p.s}\"\n",
+        "main(p: ⟨a: Vec Int n ∥ s: String ∥ b: Vec Int n⟩) → String ← f\"{sum(p.a)} {sum(p.b)} {p.s}\"\n",
         &[
             (
                 r#"[{"a":[1],"s":"longer than any inline text","b":[2]}]"#,
@@ -275,7 +275,7 @@ const NAMES: &[Case] = &[
         // An array and a field share a name. The program takes the item at
         // the last argument, and would fail on 7.
         "array-and-field",
-        "main(a, r, k) : Vec Int n × ⟨t: String ∥ v: Vec Int n⟩ × Int → Int ← length(a) + r.v[k]\n",
+        "main(a: Vec Int n, r: ⟨t: String ∥ v: Vec Int n⟩, k: Int) → Int ← length(a) + r.v[k]\n",
         &[
             (r#"[[1],{"t":"x","v":[4]},0]"#, None),
             (r#"[[1],{"t":"x","v":[4]},7]"#, Some(("index", ""))),
@@ -303,7 +303,7 @@ const NAMES: &[Case] = &[
         // The type in a message has the lengths, at every level, and the text
         // of the other types.
         "types",
-        "main(a, p) : Vec Int n × (⟨x: Vec Int n ∥ i: Int[0..9]⟩, Vec Int 2, ⟨o: Option Int ∥ m: Map String Int ∥ q: Seq (Int, String) ∥ u: Unit ∥ y: (Vec Int n, Seq Bool)⟩) → Int ← length(a) + length(p.2.y.0)\n",
+        "main(a: Vec Int n, p: (⟨x: Vec Int n ∥ i: Int[0..9]⟩, Vec Int 2, ⟨o: Option Int ∥ m: Map String Int ∥ q: Seq (Int, String) ∥ u: Unit ∥ y: (Vec Int n, Seq Bool)⟩)) → Int ← length(a) + length(p.2.y.0)\n",
         &[
             (
                 r#"[[1],5]"#,
@@ -323,7 +323,7 @@ const NAMES: &[Case] = &[
     ),
     (
         "nested",
-        "main(p, q) : (String, ⟨x: (Vec Int n, Int) ∥ y: Vec Int m⟩) × (Vec Int m, Vec Int n) → (Int, Vec Int n, Vec Int m) ← (p.1.x.1, q.1, p.1.y)\n",
+        "main(p: (String, ⟨x: (Vec Int n, Int) ∥ y: Vec Int m⟩), q: (Vec Int m, Vec Int n)) → (Int, Vec Int n, Vec Int m) ← (p.1.x.1, q.1, p.1.y)\n",
         &[
             (r#"[["s",{"x":[[1],2],"y":[]}],[[],[3]]]"#, None),
             (
@@ -345,7 +345,7 @@ const NAMES: &[Case] = &[
     (
         // The result has the length that all of them have.
         "result",
-        "main(a, b, xs) : Vec Int n × Vec Int n × Seq (Vec Int _) → Vec Int n ← xs[length(b) - 1]\n",
+        "main(a: Vec Int n, b: Vec Int n, xs: Seq (Vec Int _)) → Vec Int n ← xs[length(b) - 1]\n",
         &[
             ("[[1],[2],[[3]]]", None),
             (
@@ -362,7 +362,7 @@ const NAMES: &[Case] = &[
 const NAMES_USED_ONCE: &[Case] = &[
     (
         "once-later",
-        "main(s, a) : String × Vec Int n → Int ← sum(a)\n",
+        "main(s: String, a: Vec Int n) → Int ← sum(a)\n",
         &[
             (r#"["s",[1,2]]"#, None),
             (r#"["s",[]]"#, None),
@@ -377,7 +377,7 @@ const NAMES_USED_ONCE: &[Case] = &[
     ),
     (
         "once-field",
-        "main(p, s) : ⟨v: Vec Int n ∥ s: String⟩ × String → Int ← sum(p.v)\n",
+        "main(p: ⟨v: Vec Int n ∥ s: String⟩, s: String) → Int ← sum(p.v)\n",
         &[
             (r#"[{"v":[1,2],"s":"a"},"x"]"#, None),
             (
@@ -397,7 +397,7 @@ const NAMES_USED_ONCE: &[Case] = &[
     ),
     (
         "once-result",
-        "main(a, xs) : Vec Int n × Seq (Vec Int _) → Vec Int n ← xs[0]\n",
+        "main(a: Vec Int n, xs: Seq (Vec Int _)) → Vec Int n ← xs[0]\n",
         &[
             ("[[1,2],[[3,4]]]", None),
             (
@@ -411,7 +411,7 @@ const NAMES_USED_ONCE: &[Case] = &[
     (
         // One name is shared, and one is used once.
         "once-and-shared",
-        "main(a, p, b) : Vec Int n × ⟨v: Vec Int m ∥ w: Vec Int n⟩ × Vec Int k → Int ← sum(a) + sum(p.v) + length(b)\n",
+        "main(a: Vec Int n, p: ⟨v: Vec Int m ∥ w: Vec Int n⟩, b: Vec Int k) → Int ← sum(a) + sum(p.v) + length(b)\n",
         &[
             (r#"[[1],{"v":[1,2],"w":[3]},[]]"#, None),
             (
@@ -435,7 +435,7 @@ const NAMES_USED_ONCE: &[Case] = &[
     (
         // A single vector also takes plain numbers.
         "once-alone",
-        "type Total ← Total(Int) | Empty\nmain(a) : Vec Int n → Total ← Total(sum(a))\n",
+        "type Total ← Total(Int) | Empty\nmain(a: Vec Int n) → Total ← Total(sum(a))\n",
         &[
             ("[[1,2]]", None),
             ("1 2", None),
@@ -460,7 +460,7 @@ const STEPS: &[Case] = &[
     (
         // A program can compare lengths itself, and then returns its own error.
         "own-names",
-        "main(a, b, s) : Vec Int n × Vec Int m × String → Result Int String ← if length(a) = length(b) then Ok(sum(a) + sum(b)) else Err(\"lengths differ\")\n",
+        "main(a: Vec Int n, b: Vec Int m, s: String) → Result Int String ← if length(a) = length(b) then Ok(sum(a) + sum(b)) else Err(\"lengths differ\")\n",
         &[
             (r#"[[1,2],[3,4],"s"]"#, None),
             (r#"[[1],[3,4],"s"]"#, result("lengths differ")),
@@ -468,7 +468,7 @@ const STEPS: &[Case] = &[
     ),
     (
         "map-insert",
-        "main(m, a) : Map String (Vec Int 2) × Vec Int _ → Map String (Vec Int 2) ← mapInsert(\"k\", a, m)\n",
+        "main(m: Map String (Vec Int 2), a: Vec Int _) → Map String (Vec Int 2) ← mapInsert(\"k\", a, m)\n",
         &[
             ("[[],[1,2]]", None),
             (r#"[[["j",[1,2]]],[1]]"#, Some(("mapInsert", "shape [1]"))),
@@ -476,7 +476,7 @@ const STEPS: &[Case] = &[
     ),
     (
         "map-insert-in-loop",
-        "main(xs, m) : Seq (Vec Int _) × Map Int (Vec Int 2) → Map Int (Vec Int 2) ← fold((t, x) ↦ mapInsert(length(t), x, t), m, xs)\n",
+        "main(xs: Seq (Vec Int _), m: Map Int (Vec Int 2)) → Map Int (Vec Int 2) ← fold((t, x) ↦ mapInsert(length(t), x, t), m, xs)\n",
         &[
             ("[[[1,2],[3,4]],[]]", None),
             ("[[[1,2],[3,4],[5]],[]]", Some(("mapInsert", "shape [1]"))),
@@ -484,8 +484,8 @@ const STEPS: &[Case] = &[
     ),
     (
         "ascription",
-        "two(a) : Vec Int _ → Vec Int 2 ← a
-main(xs) : Seq (Vec Int _) → Seq Int ← map(x ↦ sum(two(x)), xs)\n",
+        "two(a: Vec Int _) → Vec Int 2 ← a
+main(xs: Seq (Vec Int _)) → Seq Int ← map(x ↦ sum(two(x)), xs)\n",
         &[
             ("[[[1,2],[3,4]]]", None),
             ("[[[1,2],[3]]]", Some(("type ascription", "shape [1]"))),
@@ -498,8 +498,8 @@ main(xs) : Seq (Vec Int _) → Seq Int ← map(x ↦ sum(two(x)), xs)\n",
 const INSIDE: &[Case] = &[
     (
         "ascription-record",
-        "two(p) : ⟨a: Vec Int _ ∥ s: String ∥ b: Option (Vec Int _)⟩ → ⟨a: Vec Int 2 ∥ s: String ∥ b: Option (Vec Int 0)⟩ ← p
-main(p) : ⟨a: Vec Int _ ∥ s: String ∥ b: Option (Vec Int _)⟩ → String ← two(p).s\n",
+        "two(p: ⟨a: Vec Int _ ∥ s: String ∥ b: Option (Vec Int _)⟩) → ⟨a: Vec Int 2 ∥ s: String ∥ b: Option (Vec Int 0)⟩ ← p
+main(p: ⟨a: Vec Int _ ∥ s: String ∥ b: Option (Vec Int _)⟩) → String ← two(p).s\n",
         &[
             (r#"[{"a":[1,2],"s":"longer than any inline text","b":{"some":[]}}]"#, None),
             (r#"[{"a":[1,2],"s":"x","b":null}]"#, None),
@@ -515,8 +515,8 @@ main(p) : ⟨a: Vec Int _ ∥ s: String ∥ b: Option (Vec Int _)⟩ → String 
     ),
     (
         "ascription-items",
-        "two(p) : Seq (String, Vec Int _) → Seq (String, Vec Int 2) ← p
-main(p) : Seq (String, Vec Int _) → Int ← length(two(p))\n",
+        "two(p: Seq (String, Vec Int _)) → Seq (String, Vec Int 2) ← p
+main(p: Seq (String, Vec Int _)) → Int ← length(two(p))\n",
         &[
             ("[[]]", None),
             (r#"[[["longer than any inline text",[1,2]],["",[3,4]]]]"#, None),
@@ -529,8 +529,8 @@ main(p) : Seq (String, Vec Int _) → Int ← length(two(p))\n",
     (
         // The result does not need the lane that is compared.
         "array-to-seq",
-        "two(p, s) : (Vec Int 2, Vec Int _) × String → (Seq Int, Vec Int 3) ← p
-main(p) : (Vec Int 2, Vec Int _) → Seq Int ← two(p, \"\").0\n",
+        "two(p: (Vec Int 2, Vec Int _), s: String) → (Seq Int, Vec Int 3) ← p
+main(p: (Vec Int 2, Vec Int _)) → Seq Int ← two(p, \"\").0\n",
         &[
             ("[[[1,2],[1,2,3]]]", None),
             ("[[[1,2],[1]]]", Some(("array to Seq", "shape [1]"))),
@@ -540,7 +540,7 @@ main(p) : (Vec Int 2, Vec Int _) → Seq Int ← two(p, \"\").0\n",
         // A plain constructor gives its arguments their types first.
         "payload",
         "type Box ← Box(Option (Vec Int 2), String)
-main(xs, s) : Seq (Vec Int _) × String → String ←
+main(xs: Seq (Vec Int _), s: String) → String ←
   match Box(Some(xs[0]), s)
     Box(_, t) → t\n",
         &[
@@ -554,8 +554,8 @@ main(xs, s) : Seq (Vec Int _) × String → String ←
     (
         "constructor",
         "pub opaque type Box[a, b] ← BoxValue(Type a, String, Type b)
-put(xs, s) : Seq (Vec Int _) × String → Box[Option (Vec Int 2), Vec Int 1] ← BoxValue(Some(xs[0]), s, xs[1])
-main(xs, s) : Seq (Vec Int _) × String → String ←
+put(xs: Seq (Vec Int _), s: String) → Box[Option (Vec Int 2), Vec Int 1] ← BoxValue(Some(xs[0]), s, xs[1])
+main(xs: Seq (Vec Int _), s: String) → String ←
   match put(xs, s)
     BoxValue(_, t, _) → t\n",
         &[
@@ -574,8 +574,8 @@ main(xs, s) : Seq (Vec Int _) × String → String ←
         // The vector comes first, so its own comparison has to stay in order.
         "constructor-order",
         "pub opaque type Box[a, b] ← BoxValue(Type a, Type b)
-put(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Box[Vec Int 1, Seq (Vec Int 2)] ← BoxValue(xs[0], ys)
-main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
+put(xs: Seq (Vec Int _), ys: Seq (Vec Int _)) → Box[Vec Int 1, Seq (Vec Int 2)] ← BoxValue(xs[0], ys)
+main(xs: Seq (Vec Int _), ys: Seq (Vec Int _)) → Int ←
   match put(xs, ys)
     BoxValue(a, b) → length(a) + length(b)\n",
         &[
@@ -593,7 +593,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     (
         // The order of the updates, not of the fields. One field is not read.
         "update",
-        "main(r, xs) : ⟨a: Vec Int 2 ∥ b: Vec Int 1 ∥ s: String⟩ × Seq (Vec Int _) → String ← ⟨r ∥ b: xs[0] ∥ a: xs[1]⟩.s\n",
+        "main(r: ⟨a: Vec Int 2 ∥ b: Vec Int 1 ∥ s: String⟩, xs: Seq (Vec Int _)) → String ← ⟨r ∥ b: xs[0] ∥ a: xs[1]⟩.s\n",
         &[
             (r#"[{"a":[1,2],"b":[1],"s":"longer than any inline text"},[[1],[3,4]]]"#, None),
             (
@@ -608,7 +608,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     ),
     (
         "update-in-loop",
-        "main(r, xs) : ⟨a: Vec Int 2 ∥ s: String⟩ × Seq (Vec Int _) → ⟨a: Vec Int 2 ∥ s: String⟩ ← fold((r, x) ↦ ⟨r ∥ a: x ∥ s: f\"{r.s}, more text\"⟩, r, xs)\n",
+        "main(r: ⟨a: Vec Int 2 ∥ s: String⟩, xs: Seq (Vec Int _)) → ⟨a: Vec Int 2 ∥ s: String⟩ ← fold((r, x) ↦ ⟨r ∥ a: x ∥ s: f\"{r.s}, more text\"⟩, r, xs)\n",
         &[
             (r#"[{"a":[1,2],"s":"x"},[[3,4],[5,6]]]"#, None),
             (
@@ -620,7 +620,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     (
         // The last state has the right length, so only the loop can tell.
         "fold",
-        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← fold((s, x) ↦ x, z, xs)\n",
+        "main(xs: Seq (Vec Int _), z: Vec Int 2) → Vec Int 2 ← fold((s, x) ↦ x, z, xs)\n",
         &[
             ("[[],[0,0]]", None),
             ("[[[1,2],[3,4]],[0,0]]", None),
@@ -629,7 +629,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     ),
     (
         "fold-empty",
-        "main(xs, z) : Seq (Vec Int _) × Vec Int 0 → Int ← length(fold((s, x) ↦ (Some(x), f\"{s.1}, more text\"), (Some(z), \"\"), xs).1)\n",
+        "main(xs: Seq (Vec Int _), z: Vec Int 0) → Int ← length(fold((s, x) ↦ (Some(x), f\"{s.1}, more text\"), (Some(z), \"\"), xs).1)\n",
         &[
             ("[[[],[]],[]]", None),
             ("[[[],[1]],[]]", Some(("fold", "expected [0]"))),
@@ -637,7 +637,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     ),
     (
         "fold-items",
-        "main(xs, z) : Seq (Seq (Vec Int _)) × Seq (Vec Int 2) → Int ← length(fold((s, x) ↦ x, z, xs))\n",
+        "main(xs: Seq (Seq (Vec Int _)), z: Seq (Vec Int 2)) → Int ← length(fold((s, x) ↦ x, z, xs))\n",
         &[
             ("[[[[1,2]],[[1,2],[3,4]]],[]]", None),
             ("[[[[1,2],[3]],[]],[]]", Some(("fold", "shape [1]"))),
@@ -645,7 +645,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     ),
     (
         "iterate",
-        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← iterate(s ↦ xs[sum(s)], length(xs), z)\n",
+        "main(xs: Seq (Vec Int _), z: Vec Int 2) → Vec Int 2 ← iterate(s ↦ xs[sum(s)], length(xs), z)\n",
         &[
             ("[[[1,0],[1,0]],[0,0]]", None),
             ("[[[1,0],[0]],[0,0]]", Some(("iterate", "shape [1]"))),
@@ -653,7 +653,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     ),
     (
         "fold-while",
-        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← foldWhile((s, x) ↦ if sum(x) = 9 then Stop(x) else Continue(x), z, xs)\n",
+        "main(xs: Seq (Vec Int _), z: Vec Int 2) → Vec Int 2 ← foldWhile((s, x) ↦ if sum(x) = 9 then Stop(x) else Continue(x), z, xs)\n",
         &[
             ("[[[1,2],[9,0],[1]],[0,0]]", None),
             ("[[[1,2],[9],[1,2]],[0,0]]", Some(("foldWhile", "shape [1]"))),
@@ -662,7 +662,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     ),
     (
         "loop-fuel",
-        "main(xs, z) : Seq (Vec Int _) × (Int, Vec Int 2) → Result (Int, Vec Int 2) (Int, Vec Int 2) ← loopFuel(s ↦ if sum(xs[s.0]) = 9 then Stop((s.0, xs[s.0])) else Continue((s.0 + 1, xs[s.0])), 2, z)\n",
+        "main(xs: Seq (Vec Int _), z: (Int, Vec Int 2)) → Result (Int, Vec Int 2) (Int, Vec Int 2) ← loopFuel(s ↦ if sum(xs[s.0]) = 9 then Stop((s.0, xs[s.0])) else Continue((s.0 + 1, xs[s.0])), 2, z)\n",
         &[
             ("[[[1,2],[9,0]],[0,[0,0]]]", None),
             (
@@ -677,7 +677,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
         // Stop holds an array of another length, stored like the state. It has
         // nothing to compare with, but a Continue has.
         "stop-other-extent",
-        "step(xs, s) : Seq (Vec Int _) × (Int, Vec Int 2) → Transition (Int, Vec Int _) (Int, Vec Int 3) ← if s.0 = 2 then Stop((s.0, [1, 2, 3])) else Continue((s.0 + 1, xs[s.0]))\nmain(xs, z) : Seq (Vec Int _) × Vec Int 2 → Result (Int, Vec Int 3) (Int, Vec Int 2) ← loopFuel(s ↦ step(xs, s), 5, (0, z))\n",
+        "step(xs: Seq (Vec Int _), s: (Int, Vec Int 2)) → Transition (Int, Vec Int _) (Int, Vec Int 3) ← if s.0 = 2 then Stop((s.0, [1, 2, 3])) else Continue((s.0 + 1, xs[s.0]))\nmain(xs: Seq (Vec Int _), z: Vec Int 2) → Result (Int, Vec Int 3) (Int, Vec Int 2) ← loopFuel(s ↦ step(xs, s), 5, (0, z))\n",
         &[
             ("[[[1,2],[9,0]],[0,0]]", None),
             ("[[[1,2],[9]],[0,0]]", Some(("loopFuel", "shape [1]"))),
@@ -687,7 +687,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     (
         // Continue proves its length and Stop does not.
         "stop-loose",
-        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← foldWhile((s, x) ↦ if sum(x) = 9 then Stop(x) else Continue([s[1], sum(x)]), z, xs)\n",
+        "main(xs: Seq (Vec Int _), z: Vec Int 2) → Vec Int 2 ← foldWhile((s, x) ↦ if sum(x) = 9 then Stop(x) else Continue([s[1], sum(x)]), z, xs)\n",
         &[
             ("[[[1,2,3],[9,0],[1]],[0,0]]", None),
             ("[[[1,2,3],[9],[1,2]],[0,0]]", Some(("foldWhile", "shape [1]"))),
@@ -697,7 +697,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     (
         // The other way round.
         "continue-loose",
-        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← foldWhile((s, x) ↦ if sum(x) = 9 then Stop([s[1], 7]) else Continue(x), z, xs)\n",
+        "main(xs: Seq (Vec Int _), z: Vec Int 2) → Vec Int 2 ← foldWhile((s, x) ↦ if sum(x) = 9 then Stop([s[1], 7]) else Continue(x), z, xs)\n",
         &[
             ("[[[1,2],[9,0,0],[1]],[0,0]]", None),
             ("[[[1],[9]],[0,0]]", Some(("foldWhile", "shape [1]"))),
@@ -705,7 +705,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     ),
     (
         "try-fold",
-        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Result (Vec Int 2, String) String ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"longer than any inline text\") else Ok((x, f\"{s.1}, more text\")), (z, \"\"), xs)\n",
+        "main(xs: Seq (Vec Int _), z: Vec Int 2) → Result (Vec Int 2, String) String ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"longer than any inline text\") else Ok((x, f\"{s.1}, more text\")), (z, \"\"), xs)\n",
         &[
             ("[[],[0,0]]", None),
             ("[[[1,2],[3,4]],[0,0]]", None),
@@ -724,7 +724,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     (
         // The check comes after a failure of the body and before the next one.
         "try-fold-order",
-        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Result (Vec Int 2) String ← tryFold((s, x) ↦ if x[0] = 9 then Err(\"nine\") else Ok(x), z, xs)\n",
+        "main(xs: Seq (Vec Int _), z: Vec Int 2) → Result (Vec Int 2) String ← tryFold((s, x) ↦ if x[0] = 9 then Err(\"nine\") else Ok(x), z, xs)\n",
         &[
             ("[[[1,2]],[0,0]]", None),
             ("[[[1],[]],[0,0]]", Some(("tryFold", "shape [1]"))),
@@ -734,7 +734,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     (
         // The body returns a type without the text, so its lanes differ.
         "fold-narrow",
-        "main(xs, t, z) : Seq (Vec Int _) × Option String × Vec Int 2 → (Option String, Vec Int 2) ← fold((s, x) ↦ (None(), x), (t, z), xs)\n",
+        "main(xs: Seq (Vec Int _), t: Option String, z: Vec Int 2) → (Option String, Vec Int 2) ← fold((s, x) ↦ (None(), x), (t, z), xs)\n",
         &[
             (r#"[[],{"some":"longer than any inline text"},[0,0]]"#, None),
             (r#"[[[1,2]],{"some":"longer than any inline text"},[0,0]]"#, None),
@@ -748,7 +748,7 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
         // Nothing but the comparison reads the first map after the second
         // insertion, which must not take it over.
         "compared-later",
-        "main(xs, r) : Seq (Vec Int _) × ⟨m: Map String (Vec Int 2) ∥ s: String⟩ → (Int, String) ←
+        "main(xs: Seq (Vec Int _), r: ⟨m: Map String (Vec Int 2) ∥ s: String⟩) → (Int, String) ←
   a ← mapInsert(\"a\", xs[0], mapFromEntries([(\"longer than any inline key\", xs[1])]))
   b ← mapInsert(\"b\", xs[1], a)
   (length(b), ⟨r ∥ m: a⟩.s)\n",
@@ -762,8 +762,8 @@ main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
     ),
     (
         "compared-later-as-seq",
-        "keep(p, s) : (Map String (Vec Int 2), Seq Int) × String → String ← s
-main(xs, m, v) : Seq (Vec Int _) × Map String (Vec Int _) × Vec Int 2 → (Int, String) ←
+        "keep(p: (Map String (Vec Int 2), Seq Int), s: String) → String ← s
+main(xs: Seq (Vec Int _), m: Map String (Vec Int _), v: Vec Int 2) → (Int, String) ←
   a ← mapInsert(\"a\", xs[0], m)
   b ← mapInsert(\"b\", xs[1], a)
   (length(b), keep((a, v), \"longer than any inline text\"))\n",
@@ -774,7 +774,7 @@ main(xs, m, v) : Seq (Vec Int _) × Map String (Vec Int _) × Vec Int 2 → (Int
     ),
     (
         "loop-in-loop",
-        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Int ← fold((n, x) ↦ n + sum(fold((s, y) ↦ y, z, xs)), 0, xs)\n",
+        "main(xs: Seq (Vec Int _), z: Vec Int 2) → Int ← fold((n, x) ↦ n + sum(fold((s, y) ↦ y, z, xs)), 0, xs)\n",
         &[
             ("[[[1,2],[3,4]],[0,0]]", None),
             ("[[[1],[3,4]],[0,0]]", Some(("fold", "shape [1]"))),
@@ -786,12 +786,12 @@ main(xs, m, v) : Seq (Vec Int _) × Map String (Vec Int _) × Vec Int 2 → (Int
 const TASKS: &[Case] = &[
     (
         "task-try-fold",
-        "use std.task as task
+        "use std.task
 work(xs, z, unit) ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"nine\") else Ok(x), z, xs)
 run(xs, z, unit) ←
   h ← task.spawn(work(xs, z), [])
   task.join(h)
-main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Option (Result (Vec Int 2) String) ← task.scope(run(xs, z))\n",
+main(xs: Seq (Vec Int _), z: Vec Int 2) → Option (Result (Vec Int 2) String) ← task.scope(run(xs, z))\n",
         &[
             ("[[[1,2]],[0,0]]", None),
             (
@@ -806,8 +806,8 @@ main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Option (Result (Vec Int 2) String
     (
         // The body of the second task fails, on its own stack.
         "task-body",
-        "use std.task as task
-two(a) : Vec Int _ → Vec Int 2 ← a
+        "use std.task
+two(a: Vec Int _) → Vec Int 2 ← a
 work(xs, k, unit) ← (f\"task {k} holds a text\", sum(two(xs[k])))
 run(xs, unit) ←
   a ← task.spawn(work(xs, 0), [])
@@ -815,7 +815,7 @@ run(xs, unit) ←
   x ← task.join(a)
   y ← task.join(b)
   (x, y)
-main(xs) : Seq (Vec Int _) → (Option (String, Int), Option (String, Int)) ← task.scope(run(xs))\n",
+main(xs: Seq (Vec Int _)) → (Option (String, Int), Option (String, Int)) ← task.scope(run(xs))\n",
         &[
             ("[[[1,2],[3,4]]]", None),
             (
@@ -831,12 +831,12 @@ main(xs) : Seq (Vec Int _) → (Option (String, Int), Option (String, Int)) ← 
     (
         // Counted as a comparison of a step, which an ascription is not.
         "task-insert",
-        "use std.task as task
+        "use std.task
 work(m, xs, unit) ← mapInsert(\"k\", xs[0], m)
 run(m, xs, unit) ←
   h ← task.spawn(work(m, xs), [])
   task.join(h)
-main(m, xs) : Map String (Vec Int 2) × Seq (Vec Int _) → Option (Map String (Vec Int 2)) ← task.scope(run(m, xs))\n",
+main(m: Map String (Vec Int 2), xs: Seq (Vec Int _)) → Option (Map String (Vec Int 2)) ← task.scope(run(m, xs))\n",
         &[
             (r#"[[["j",[5,6]]],[[1,2]]]"#, None),
             (
@@ -850,12 +850,12 @@ main(m, xs) : Map String (Vec Int 2) × Seq (Vec Int _) → Option (Map String (
     ),
     (
         "task-join",
-        "use std.task as task
+        "use std.task
 work(xs, unit) ← xs[0]
 run(xs, unit) ←
   h ← task.spawn(work(xs), [])
   task.join(h)
-main(xs) : Seq (Vec Int _) → Option (Vec Int 2) ← task.scope(run(xs))\n",
+main(xs: Seq (Vec Int _)) → Option (Vec Int 2) ← task.scope(run(xs))\n",
         &[
             ("[[[1,2]]]", None),
             (
@@ -867,10 +867,10 @@ main(xs) : Seq (Vec Int _) → Option (Vec Int 2) ← task.scope(run(xs))\n",
     ),
     (
         "task-scope",
-        "use std.task as task
+        "use std.task
 inner(xs, unit) ← xs[0]
-two(xs) : Seq (Vec Int _) → Vec Int 2 ← task.scope(inner(xs))
-main(xs) : Seq (Vec Int _) → Int ← sum(two(xs))\n",
+two(xs: Seq (Vec Int _)) → Vec Int 2 ← task.scope(inner(xs))
+main(xs: Seq (Vec Int _)) → Int ← sum(two(xs))\n",
         &[
             ("[[[1,2]]]", None),
             ("[[[1]]]", Some(("type ascription", "shape [1]"))),
@@ -879,12 +879,12 @@ main(xs) : Seq (Vec Int _) → Int ← sum(two(xs))\n",
     (
         // The type of this channel fixes nothing, so only the result does.
         "task-channel",
-        "use std.task as task
+        "use std.task
 run(xs, unit) ←
   c ← task.channel(1, xs[0])
   _ ← discard(task.send(c.sender, xs[1]))
   task.receive(c.receiver)
-main(xs) : Seq (Vec Int _) → Option (Vec Int 2) ← task.scope(run(xs))\n",
+main(xs: Seq (Vec Int _)) → Option (Vec Int 2) ← task.scope(run(xs))\n",
         &[
             ("[[[1],[1,2]]]", None),
             ("[[[1,2],[1]]]", result("shape [1]")),
@@ -939,7 +939,7 @@ fn a_name_used_once_fails_like_the_interpreter() {
 fn a_shared_name_is_compared_before_effects() {
     let packaged = Packaged::new();
     let source = "use std.io (printOrFail)
-main(a, b, s) : Vec Int n × Vec Int n × String → Int ←
+main(a: Vec Int n, b: Vec Int n, s: String) → Int ←
   printOrFail(s)
   sum(a) + sum(b)\n";
     let good: &[Input] = &[(r#"[[1],[2],"one"]"#, None)];
@@ -976,7 +976,7 @@ fn steps_keep_the_extents_inside_their_values() {
 fn effects_come_before_the_result_is_checked() {
     let packaged = Packaged::new();
     let source = "use std.io (printOrFail as print)
-main(p) : ⟨a: Vec Int _ ∥ s: String⟩ → ⟨a: Vec Int 2 ∥ s: String⟩ ←
+main(p: ⟨a: Vec Int _ ∥ s: String⟩) → ⟨a: Vec Int 2 ∥ s: String⟩ ←
   _ ← print(\"one\")
   _ ← print(\"two\")
   p\n";
@@ -1006,13 +1006,13 @@ fn a_message_fits_the_type_of_its_channel() {
     let packaged = Packaged::new();
     let program = |ty: &str, sample: &str, message: &str, result: &str| {
         format!(
-            "use std.task as task
+            "use std.task
 put(s, xs, unit) ← discard(task.send(s, {message}))
 run(k, xs, unit) ←
   c ← task.channel(2, {sample})
   _ ← task.spawn(put(c.sender, xs), [])
   {result}
-main(k, xs) : Seq (Vec Int 2) × Seq (Vec Int _) → {ty} ← task.scope(run(k, xs))\n"
+main(k: Seq (Vec Int 2), xs: Seq (Vec Int _)) → {ty} ← task.scope(run(k, xs))\n"
         )
     };
     let receive = "task.receive(c.receiver)";
@@ -1100,7 +1100,7 @@ fn a_list_of_unlike_vectors_claims_no_length() {
     const CASES: &[Case] = &[
         (
             "literal-last",
-            "main(v, s) : Vec Int _ × String → Seq (Seq Int) ← fold((t, i) ↦ [..t, v, [i]], [], [7, 8])\n",
+            "main(v: Vec Int _, s: String) → Seq (Seq Int) ← fold((t, i) ↦ [..t, v, [i]], [], [7, 8])\n",
             &[
                 ("[[5,6],\"s\"]", None),
                 ("[[5],\"s\"]", None),
@@ -1109,24 +1109,24 @@ fn a_list_of_unlike_vectors_claims_no_length() {
         ),
         (
             "literal-first",
-            "main(v, s) : Vec Int _ × String → Seq (Seq Int) ← fold((t, i) ↦ [..t, [i], v], [], [7, 8])\n",
+            "main(v: Vec Int _, s: String) → Seq (Seq Int) ← fold((t, i) ↦ [..t, [i], v], [], [7, 8])\n",
             &[("[[5,6],\"s\"]", None)],
         ),
         (
             "matrices",
-            "main(m, s) : Matrix Int _ _ × String → Seq (Matrix Int _ _) ← fold((t, i) ↦ [..t, m, [[i]]], [], [7])\n",
+            "main(m: Matrix Int _ _, s: String) → Seq (Matrix Int _ _) ← fold((t, i) ↦ [..t, m, [[i]]], [], [7])\n",
             &[("[[[5,6]],\"s\"]", None), ("[[[5],[6]],\"s\"]", None)],
         ),
         (
             // All of them prove this one.
             "alike",
-            "main(v, s) : Vec Int 2 × String → Seq (Vec Int 2) ← fold((t, i) ↦ [..t, v, [i, i]], [], [7, 8])\n",
+            "main(v: Vec Int 2, s: String) → Seq (Vec Int 2) ← fold((t, i) ↦ [..t, v, [i, i]], [], [7, 8])\n",
             &[("[[5,6],\"s\"]", None)],
         ),
         (
             // The result says 2, so it is compared there.
             "declared",
-            "main(v, w, s) : Vec Int _ × Vec Int 2 × String → Seq (Vec Int 2) ← fold((t, i) ↦ [..t, v, w], [], [7, 8])\n",
+            "main(v: Vec Int _, w: Vec Int 2, s: String) → Seq (Vec Int 2) ← fold((t, i) ↦ [..t, v, w], [], [7, 8])\n",
             &[
                 ("[[5,6],[1,2],\"s\"]", None),
                 (
@@ -1137,7 +1137,7 @@ fn a_list_of_unlike_vectors_claims_no_length() {
         ),
         (
             "rows",
-            "main(v, s) : Vec Int _ × String → (Int, String) ← (length([v, [7]]), s)\n",
+            "main(v: Vec Int _, s: String) → (Int, String) ← (length([v, [7]]), s)\n",
             &[
                 ("[[5],\"s\"]", None),
                 (
@@ -1160,9 +1160,9 @@ fn joined_values_keep_only_lengths_that_all_prove() {
     const NONE: &str = "[[],[0,0],[7]]";
     const SHAPE: &str = "shape [1] does not match expected [2]";
     const IF: &str = "if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))";
-    const FIRST: &str = "two(p) : Option (Seq Int, Vec Int 2) → Int ← match p\n    Some(q) → length(q.1)\n    None → 0\n";
+    const FIRST: &str = "two(p: Option (Seq Int, Vec Int 2)) → Int ← match p\n    Some(q) → length(q.1)\n    None → 0\n";
     let main = |ty: &str, body: &str| {
-        format!("main(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → {ty} ← {body}\n")
+        format!("main(xs: Seq (Vec Int _), z: Vec Int 2, q: Seq Int) → {ty} ← {body}\n")
     };
     let pair = "Option (Seq Int, Vec Int 2)";
     let ascribed = Some(("type ascription", SHAPE));
@@ -1272,7 +1272,7 @@ fn a_fallback_proves_its_own_lengths() {
     let cases = [
         (
             "insert",
-            "main(xs, p) : Seq (Vec Int _) × Map Int (Seq Int, Vec Int 2) → Int ← length(mapInsert(1, ([1], xs[0]), p))\n".into(),
+            "main(xs: Seq (Vec Int _), p: Map Int (Seq Int, Vec Int 2)) → Int ← length(mapInsert(1, ([1], xs[0]), p))\n".into(),
             "[]",
             Some(("mapInsert", shape)),
         ),
@@ -1284,7 +1284,7 @@ fn a_fallback_proves_its_own_lengths() {
         ),
         (
             "fallback-argument",
-            format!("two(p) : (Seq Int, Vec Int 2) → Int ← length(p.1)\n{main}Int ← two({fallback})\n"),
+            format!("two(p: (Seq Int, Vec Int 2)) → Int ← length(p.1)\n{main}Int ← two({fallback})\n"),
             "null",
             Some(("type ascription", shape)),
         ),
@@ -1314,7 +1314,7 @@ fn a_joined_argument_fails_like_a_direct_one() {
     let run = |argument: &str| {
         let source = dir.path().join("main.tes");
         let text = format!(
-            "two(p) : Option (Seq Int, Vec Int 2) → Int ← match p\n    Some(q) → length(q.1)\n    None → 0\nmain(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → Int ← two({argument})\n"
+            "two(p: Option (Seq Int, Vec Int 2)) → Int ← match p\n    Some(q) → length(q.1)\n    None → 0\nmain(xs: Seq (Vec Int _), z: Vec Int 2, q: Seq Int) → Int ← two({argument})\n"
         );
         std::fs::write(&source, text).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
@@ -1421,19 +1421,19 @@ fn a_list_literal_compares_its_items() {
 
 #[test]
 fn a_loose_length_is_compared_later() {
-    const ANY: &str = "any(v) : Vec Int _ → Vec Int _ ← v\n";
+    const ANY: &str = "any(v: Vec Int _) → Vec Int _ ← v\n";
     let packaged = Packaged::new();
     let cases = [
         (
             "loose-state",
             format!(
-                "{ANY}main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Result (Vec Int 2) String ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"nine\") else Ok(x), any(z), xs)\n"
+                "{ANY}main(xs: Seq (Vec Int _), z: Vec Int 2) → Result (Vec Int 2) String ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"nine\") else Ok(x), any(z), xs)\n"
             ),
         ),
         (
             "loose-branch",
             format!(
-                "{ANY}main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Option (Seq Int, Vec Int 2) ← if length(xs) = 0 then Some(([1], any(z))) else Some((z, xs[length(xs) - 1]))\n"
+                "{ANY}main(xs: Seq (Vec Int _), z: Vec Int 2) → Option (Seq Int, Vec Int 2) ← if length(xs) = 0 then Some(([1], any(z))) else Some((z, xs[length(xs) - 1]))\n"
             ),
         ),
     ];
@@ -1452,7 +1452,7 @@ fn a_loose_length_is_compared_later() {
 #[test]
 fn names_elsewhere_are_refused() {
     let packaged = Packaged::new();
-    let main = |ty: &str| format!("main(a, b, s) : Vec Int n × {ty} × String → Int ← length(a)\n");
+    let main = |ty: &str| format!("main(a: Vec Int n, b: {ty}, s: String) → Int ← length(a)\n");
     let nested = [
         ("option", "Option (Vec Int n)", "null"),
         (
@@ -1678,10 +1678,10 @@ fn generated_results_keep_their_declared_extents() {
     generated(
         "result",
         |index, loose, fixed| match index % 3 {
-            0 => format!("main(p) : {loose} → {fixed} ← p\n"),
-            1 => format!("main(p) : {loose} → {fixed} ← ⟨a: p.a ∥ b: p.b⟩\n"),
+            0 => format!("main(p: {loose}) → {fixed} ← p\n"),
+            1 => format!("main(p: {loose}) → {fixed} ← ⟨a: p.a ∥ b: p.b⟩\n"),
             _ => {
-                format!("same(p) : {loose} → {loose} ← p\nmain(p) : {loose} → {fixed} ← same(p)\n")
+                format!("same(p: {loose}) → {loose} ← p\nmain(p: {loose}) → {fixed} ← same(p)\n")
             }
         },
         |value, wrong| format!("[{}]", value(wrong)),
@@ -1697,17 +1697,17 @@ fn generated_steps_keep_their_declared_extents() {
             let body = match index % 8 {
                 0 => {
                     return format!(
-                        "two(p, s) : {fixed} × String → String ← s\nmain(xs, z) : Seq ({loose}) × ({fixed}) → Seq String ← map(x ↦ two(x, \"done\"), xs)\n"
+                        "two(p: {fixed}, s: String) → String ← s\nmain(xs: Seq ({loose}), z: ({fixed})) → Seq String ← map(x ↦ two(x, \"done\"), xs)\n"
                     );
                 }
                 1 => {
                     return format!(
-                        "pub opaque type Box[a] ← BoxValue(Type a, Int)\nput(p) : {loose} → Box[{fixed}] ← BoxValue(p, 7)\nget(p) : {loose} → Int ←\n  match put(p)\n    BoxValue(_, n) → n\nmain(xs, z) : Seq ({loose}) × ({fixed}) → Seq Int ← map(x ↦ get(x), xs)\n"
+                        "pub opaque type Box[a] ← BoxValue(Type a, Int)\nput(p: {loose}) → Box[{fixed}] ← BoxValue(p, 7)\nget(p: {loose}) → Int ←\n  match put(p)\n    BoxValue(_, n) → n\nmain(xs: Seq ({loose}), z: ({fixed})) → Seq Int ← map(x ↦ get(x), xs)\n"
                     );
                 }
                 2 => {
                     return format!(
-                        "put(p, r) : ({loose}) × ⟨p: {fixed} ∥ n: Int⟩ → Int ← ⟨r ∥ n: 5 ∥ p: p⟩.n\nmain(xs, z) : Seq ({loose}) × ({fixed}) → Seq Int ← map(x ↦ put(x, ⟨p: z ∥ n: 1⟩), xs)\n"
+                        "put(p: ({loose}), r: ⟨p: {fixed} ∥ n: Int⟩) → Int ← ⟨r ∥ n: 5 ∥ p: p⟩.n\nmain(xs: Seq ({loose}), z: ({fixed})) → Seq Int ← map(x ↦ put(x, ⟨p: z ∥ n: 1⟩), xs)\n"
                     );
                 }
                 3 => "fold((s, x) ↦ (s.0 + 1, x), (0, z), xs).0",
@@ -1722,7 +1722,7 @@ fn generated_steps_keep_their_declared_extents() {
                     "\n  match tryFold((s, x) ↦ if s.0 = 3 then Err(\"longer than any inline text\") else Ok((s.0 + 1, x)), (0, z), xs)\n    Ok(s) → s.0\n    Err(e) → length(e)"
                 }
             };
-            format!("main(xs, z) : Seq ({loose}) × ({fixed}) → Int ← {body}\n")
+            format!("main(xs: Seq ({loose}), z: ({fixed})) → Int ← {body}\n")
         },
         |value, wrong| {
             let items: Vec<_> = (0..4).map(|_| value(wrong * 4)).collect();

@@ -200,7 +200,7 @@ fn native_builds_agree_with_run() {
 #[test]
 fn steps_run_in_tasks_and_below_contracts() {
     let source = r#"use std.io (printOrFail)
-use std.task as task
+use std.task
 work(m, unit) ←
   a ← task.spawn(unit ↦ m @ m, [])
   b ← task.spawn(unit ↦ exp(m), [])

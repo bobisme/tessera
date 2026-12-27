@@ -1,7 +1,7 @@
-use std.text as text
+use std.text
 
 type Numbers ← (Result Int text.NumberError, Result F64 text.NumberError)
 
-read(input) : String → Numbers ← (text.parseInt(input), text.parseF64(input))
+read(input: String) → Numbers ← (text.parseInt(input), text.parseF64(input))
 
-main(inputs) : Seq String → Seq Numbers ← map(read, inputs)
+main(inputs: Seq String) → Seq Numbers ← map(read, inputs)

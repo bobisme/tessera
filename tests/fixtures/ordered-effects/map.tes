@@ -5,8 +5,8 @@ inputs(paths) ←
   _ ← print("inputs")
   paths
 
-main(enabled, paths)
-  : Bool × Seq String → Seq (Result String IOError)
+main(enabled: Bool, paths: Seq String)
+  → Seq (Result String IOError)
   effects
     fs.read
     io.stdout

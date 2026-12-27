@@ -236,10 +236,10 @@ module exposes the same distributions in `tessera run` and in native builds:
 For example:
 
 ```tessera
-use std.random as random
+use std.random
 
-main(seed, row)
-  : Int × Int → Int
+main(seed: Int, row: Int)
+  → Int
   effects
   ←
     batch ← random.derive(random.key(seed), "batch")
@@ -333,9 +333,9 @@ ships `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`),
 
 ```tessera
 use std.array (sum as total)
-use std.array as array
+use std.array
 
-main(xs) ← ⟨total: total xs ∥ count: array.length xs⟩
+main(xs) ← ⟨total: total(xs) ∥ count: array.length(xs)⟩
 ```
 
 These imports do not require a manifest, a lockfile or a fetch. An
@@ -833,7 +833,7 @@ use std.test (expectFailure, assertNear)
 mean(xs)
   spec
     requires length xs ≥ 1
-  ← sum xs ÷ length xs
+  ← sum(xs) ÷ length(xs)
 
 test "empty average violates the contract"
   expectFailure(Precondition, mean, () ↦ mean([]))
@@ -847,8 +847,8 @@ test mean
 
 property "sorted prefix has the requested length"
   for xs : Vec Int n, k : Int
-    requires 0 ≤ k ≤ length xs
-    assert length (smallest(xs,k)) = k
+    requires 0 ≤ k ≤ length(xs)
+    assert length(smallest(xs,k)) = k
 ```
 
 Use explicit assertions in named suites and `⇒` for exact examples.

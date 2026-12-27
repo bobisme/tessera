@@ -1,17 +1,17 @@
-use std.task as task
+use std.task
 use std.io (printOrFail, tryPrint)
-use std.fs as fs
+use std.fs
 
 pub type ReadError ← Read(IOError) | At(String, IOError) | Both(IOError, IOError)
 pub type LimitError ← Limit(Int)
 pub type Problem ← ErrorSet (ReadError, LimitError)
 
-sized(key, limit) : String × Int → Result Int IOError ←
+sized(key: String, limit: Int) → Result Int IOError ←
   bytes ← fs.tryReadBytes(key, limit)?
   Ok(length(bytes))
 
 ## An I/O error as a value: no grant, a bad limit, or a file that is absent.
-problem(k) : Int → Result IOError Int ←
+problem(k: Int) → Result IOError Int ←
   match (if k = 0 then sized("other", 9) else if k = 1 then sized("data", -1) else sized((if k = 2 then "absent" else "data"), 9))
     Ok(n) → Err(n)
     Err(e) → Ok(e)
@@ -80,37 +80,37 @@ setsText(r) ←
     Some((a, b)) → f"{setText(a)}, {setText(b)}"
     None → "none"
 
-limited(k) : Int → Result Int LimitError ← if k = 3 then Err(Limit(k)) else Ok(k)
+limited(k: Int) → Result Int LimitError ← if k = 3 then Err(Limit(k)) else Ok(k)
 
-reading(k) : Int → Result Int ReadError ←
+reading(k: Int) → Result Int ReadError ←
   match (problem(k), problem(0))
     (Ok(a), Ok(b)) → Err(if k = 0 then Read(a) else if k = 1 then At("here", a) else Both(a, b))
     _ → Ok(k)
 
-chosen(k) : Int → Result Int Problem ←
+chosen(k: Int) → Result Int Problem ←
   n ← limited(k)?
   size ← reading(n)?
   Ok(size)
 
-pub plain(k) : Int → Result String Int ←
+pub plain(k: Int) → Result String Int ←
   e ← problem(k)?
   Ok(plainText(both(task.scope(through(e)))))
 
-pub results(k) : Int → String ← resultText(both(task.scope(through(sized("data", k)))))
+pub results(k: Int) → String ← resultText(both(task.scope(through(sized("data", k)))))
 
-pub options(k) : Int → Result String Int ←
+pub options(k: Int) → Result String Int ←
   e ← problem(k)?
   Ok(optionsText(both(task.scope(through(if k > 1 then None else Some(e))))))
 
-pub pairs(k) : Int → Result String Int ←
+pub pairs(k: Int) → Result String Int ←
   e ← problem(k)?
   Ok(pairText(both(task.scope(through((k, e))))))
 
-pub records(k) : Int → Result String Int ←
+pub records(k: Int) → Result String Int ←
   e ← problem(k)?
   Ok(recordText(both(task.scope(through(⟨name: f"n{k}" ∥ why: e⟩)))))
 
-pub sets(k) : Int → String ← setsText(both(task.scope(through(chosen(k)))))
+pub sets(k: Int) → String ← setsText(both(task.scope(through(chosen(k)))))
 
 ## The result of an effect is the result of its task.
 printing(k, unit) ←
@@ -120,10 +120,10 @@ printing(k, unit) ←
     Some(Err(e)) → f"{e}"
     None → "none"
 
-pub printed(k) : Int → String ← task.scope(printing(k))
+pub printed(k: Int) → String ← task.scope(printing(k))
 
 ## Two errors from different places are equal if they are the same error.
-first(unit) : Unit → Result Int IOError ← sized("other", 9)
+first(unit: Unit) → Result Int IOError ← sized("other", 9)
 
 second(k, unit) ← if k = 0 then sized("other", 1) else sized("data", -1)
 
@@ -135,7 +135,7 @@ comparing(k, unit) ←
   own ← sized("other", 5)
   (x = y, x = Some(own), y = Some(own))
 
-pub equal(k) : Int → (Bool, Bool, Bool) ← task.scope(comparing(k))
+pub equal(k: Int) → (Bool, Bool, Bool) ← task.scope(comparing(k))
 
 ## An error that a task made ends the entry, which names where it was made.
 flat(r) ←
@@ -153,7 +153,7 @@ sending(k, sender, unit) ←
   _ ← discard(task.send(sender, sized("absent", k)))
   1
 
-sample(k) : Int → Result Int IOError ← Ok(k)
+sample(k: Int) → Result Int IOError ← Ok(k)
 
 received(k, unit) ←
   c ← task.channel(1, sample(k))
@@ -167,7 +167,7 @@ returning(k, unit) ←
   else if k = 2 then received(k, ())
   else flat(task.join(task.spawn(leaf(k), [])))
 
-pub main(k) : Int → Result Int IOError ←
+pub main(k: Int) → Result Int IOError ←
   _ ← printOrFail("before")
   size ← task.scope(returning(k))?
   Ok(size + 1)
@@ -186,7 +186,7 @@ wrapping(k, unit) ←
   if k = 1 then unnested(task.join(task.spawn(nesting(k), ["fs.read"])))
   else choosing(k, ())
 
-pub wrapped(k) : Int → Result Int Problem ←
+pub wrapped(k: Int) → Result Int Problem ←
   match task.scope(wrapping(k))
     Some(r) → r
     None → Ok(0)
@@ -214,7 +214,7 @@ waiting(k, a, b, unit) ←
   z ← task.join(s)
   (optionText(x), optionText(y), optionText(z))
 
-pub waited(k) : Int → Result (String, String, String) Int ←
+pub waited(k: Int) → Result (String, String, String) Int ←
   a ← problem(0)?
   b ← problem(1)?
   Ok(task.scope(waiting(k, a, b)))
@@ -242,7 +242,7 @@ sharing(e, f, unit) ←
   z ← task.join(a)
   (plainText(both(z)), plainText(both(y)), optionText(x), f"{e}")
 
-pub shared(k) : Int → Result (String, String, String, String) Int ←
+pub shared(k: Int) → Result (String, String, String, String) Int ←
   e ← problem(k)?
   f ← problem(0)?
   Ok(task.scope(sharing(e, f)))

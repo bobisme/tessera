@@ -3,9 +3,9 @@ use std.parse
 type Item ← ⟨value: U8 ∥ span: parse.Span⟩
 type Parsed ← Result (⟨value: Seq Item ∥ span: parse.Span⟩) parse.Error
 
-digit(byte) : U8 → Bool ← toInt(byte) ≥ 48 ∧ toInt(byte) ≤ 57
+digit(byte: U8) → Bool ← toInt(byte) ≥ 48 ∧ toInt(byte) ≤ 57
 
-main(chunks) : Seq Bytes → ⟨result: Parsed⟩ ←
+main(chunks: Seq Bytes) → ⟨result: Parsed⟩ ←
   prefix ← parse.literal(encodeUtf8("a"), "a")
   looked ← parse.mapValue(parts ↦ parts.1, parse.sequence(prefix, parse.peek(digit, "digit")))
   item ← parse.spanned(parse.alternative(looked, parse.satisfy(digit, "digit")))

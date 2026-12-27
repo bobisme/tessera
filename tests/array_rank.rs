@@ -69,8 +69,8 @@ fn assert_failure_parity(a: &serde_json::Value, b: &serde_json::Value, detail: &
 fn annotated_scalar_calls_are_whole_value_and_explicit_map_runs() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scalar.tes");
-    let source = "inc(x) : I64 → I64 ← x + 1
-pub main(x) : Vec I64 n → Vec I64 n ← map(inc,x)";
+    let source = "inc(x: I64) → I64 ← x + 1
+pub main(x: Vec I64 n) → Vec I64 n ← map(inc,x)";
     std::fs::write(&path, source.replace("map(inc,x)", "inc(x)")).unwrap();
     let error = cli(&["type", path.to_str().unwrap()], "");
     assert!(!error.status.success());
@@ -181,8 +181,8 @@ fn partial_map_callbacks_keep_shape_checks_inside_the_loop() {
     let path = dir.path().join("partial.tes");
     std::fs::write(
         &path,
-        "row(c,x) : Vec F64 2 × Vec F64 n → Vec F64 n ← x
-pub main(x,y) : Matrix F64 m 3 × Vec F64 k → ⟨seen: Matrix F64 m 3 ∥ keep: Vec F64 k⟩ ←
+        "row(c: Vec F64 2,x: Vec F64 n) → Vec F64 n ← x
+pub main(x: Matrix F64 m 3,y: Vec F64 k) → ⟨seen: Matrix F64 m 3 ∥ keep: Vec F64 k⟩ ←
   seen ← x → mapRows(row(y))
   ⟨seen: seen ∥ keep: y⟩",
     )
@@ -293,8 +293,8 @@ fn lambda_maps_keep_symbolic_reshape_checks_and_empty_axes() {
     let path = dir.path().join("product.tes");
     std::fs::write(
         &path,
-        "guard(w,x) : Vec Int 2 × Vec Int n → Vec Int n ← x
-pub main(x,w) : Matrix Int m b*c × Vec Int k → Array Int [m,b,c] ←
+        "guard(w: Vec Int 2,x: Vec Int n) → Vec Int n ← x
+pub main(x: Matrix Int m b*c,w: Vec Int k) → Array Int [m,b,c] ←
   repack ← row ↦ guard(w,row) → reshape [b,_] → flatten
   split ← row ↦ row → reshape [b,_]
   x → mapRows(repack) → mapRows(split)",

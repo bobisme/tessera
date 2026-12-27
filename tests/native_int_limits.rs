@@ -236,17 +236,17 @@ const ARRAYS: &[(&str, &str, &str)] = &[
     ("indexed_sum", "main(xs) ← ∑i,j (xs[i] - xs[j])²", ""),
     (
         "sum of a matrix",
-        "main(a) : Matrix Int m n → Int ← sum(a)",
+        "main(a: Matrix Int m n) → Int ← sum(a)",
         "m=2,n=2",
     ),
     (
         "sumAxis",
-        "main(a) : Matrix Int m n → Vec Int n ← a → sumAxis 0",
+        "main(a: Matrix Int m n) → Vec Int n ← a → sumAxis 0",
         "m=2,n=2",
     ),
     (
         "matmul",
-        "main(a) : Matrix Int m m → Matrix Int m m ← a @ a",
+        "main(a: Matrix Int m m) → Matrix Int m m ← a @ a",
         "m=2",
     ),
 ];
@@ -399,7 +399,7 @@ fn numbers_from_floats() {
 #[test]
 fn numbers_in_json_and_records() {
     let source = "type Row ← ⟨n: Int ∥ more: Option Int⟩
-main(row, table) : Row × Map String Int → (Int, Option Int, Map String Int) ←
+main(row: Row, table: Map String Int) → (Int, Option Int, Map String Int) ←
   (row.n, row.more, table)
 ";
     let inputs: Vec<_> = NUMBERS

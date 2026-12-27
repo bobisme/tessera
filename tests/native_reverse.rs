@@ -15,7 +15,7 @@ use serde_json::json;
 
 #[test]
 fn every_kind_of_item_is_reversed() {
-    let seq = |item: &str| format!("main(xs) : Seq {item} → Seq {item} ← reverse(xs)\n");
+    let seq = |item: &str| format!("main(xs: Seq {item}) → Seq {item} ← reverse(xs)\n");
     let cases: &[(&str, String, &[&str])] = &[
         ("int", seq("Int"), &["[[1,2,3]]", "[[7]]", "[[]]"]),
         ("bool", seq("Bool"), &["[[true,true,false]]", "[[]]"]),
@@ -36,7 +36,7 @@ fn every_kind_of_item_is_reversed() {
         ),
         (
             "vector",
-            "main(a, s) : Vec Int n × String → (Seq Int, String) ← (map(x ↦ x, reverse(a)), s)\n"
+            "main(a: Vec Int n, s: String) → (Seq Int, String) ← (map(x ↦ x, reverse(a)), s)\n"
                 .into(),
             &[r#"[[1,2,3],"x"]"#, r#"[[],"x"]"#],
         ),
@@ -55,22 +55,22 @@ fn values_around_a_reversal_match() {
     let cases: &[(&str, &str, &[&str])] = &[
         (
             "again",
-            "main(xs) : Seq String → (Seq String, Seq String, Seq String) ← (reverse(xs), xs, reverse(reverse(xs)))\n",
+            "main(xs: Seq String) → (Seq String, Seq String, Seq String) ← (reverse(xs), xs, reverse(reverse(xs)))\n",
             &[r#"[["a","b","c"]]"#, "[[]]"],
         ),
         (
             "state",
-            "main(xs, k) : Seq Int × Int → Seq Int ← iterate(s ↦ map(x ↦ x × 2, reverse(s)), k, xs)\n",
+            "main(xs: Seq Int, k: Int) → Seq Int ← iterate(s ↦ map(x ↦ x × 2, reverse(s)), k, xs)\n",
             &["[[1,2,3],3]", "[[1,2],0]"],
         ),
         (
             "arm",
-            "main(xs, back) : Seq String × Bool → Seq String ← if back then reverse(xs) else xs\n",
+            "main(xs: Seq String, back: Bool) → Seq String ← if back then reverse(xs) else xs\n",
             &[r#"[["a","b"],true]"#, r#"[["a","b"],false]"#],
         ),
         (
             "length",
-            "main(a) : Vec Int n → Bool ← sum(reverse(a) × a) > 9\n",
+            "main(a: Vec Int n) → Bool ← sum(reverse(a) × a) > 9\n",
             &["[[1,2,3]]", "[[]]"],
         ),
     ];
@@ -91,7 +91,7 @@ fn numbers_are_written_in_a_base() {
     let packaged = Packaged::new();
     let program = packaged.program(
         "base",
-        "use std.text (formatIntBase)\nmain(xs) : Seq (Int, Int) → Seq String ← map(((x, base)) ↦ formatIntBase(x, base), xs)\n",
+        "use std.text (formatIntBase)\nmain(xs: Seq (Int, Int)) → Seq String ← map(((x, base)) ↦ formatIntBase(x, base), xs)\n",
     );
     let input = json!([cases]).to_string();
     // The last base is not allowed.

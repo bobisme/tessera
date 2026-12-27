@@ -31,12 +31,12 @@ fn native_builds_agree() {
     fs::write(
         dir.join("main.tes"),
         r#"use std.bits (shiftLeft)
-use std.bytes as bytes
+use std.bytes
 use std.math (gcd)
-use std.net as net
-use std.path as path
-use std.seq as seq
-use std.text as text
+use std.net
+use std.path
+use std.seq
+use std.text
 
 main(n: Int) → (String, Seq (Int, Int), String, Bool, Int, String, Bool, Int) ←
   read ← isOk(text.parseF64(".5")) and isOk(text.parseF64("5.e1")) and not(isOk(text.parseF64(".")))

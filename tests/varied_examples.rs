@@ -2,8 +2,8 @@
 use std::{fs, path::Path, process::Command, time::Instant};
 
 /// Stock keeping. `take` has a mistake: it lets the last one go below zero.
-const STOCK: &str = r#"use std.collections as collections
-use std.text as text
+const STOCK: &str = r#"use std.collections
+use std.text
 
 number(word: String) → Result Int String ← match text.parseInt(word)
   Ok(n) if n ≥ 0 → Ok(n)
@@ -196,7 +196,7 @@ property "at least the words"
 
 #[test]
 fn a_loop_as_long_as_a_number_in_the_input_ends() {
-    let program = r#"use std.text as text
+    let program = r#"use std.text
 
 main(input: String) → Int ← match text.parseInt(text.trim(input))
   Ok(n) if n ≤ 9000000000000000000 → sum(filter(i ↦ quotient(i, 2) × 2 = i, map(i ↦ i × 3, 0..<n)))
@@ -215,7 +215,7 @@ property "not negative"
 }
 
 /// Refuses a minute before the last one. A sixth visit is a mistake.
-const DOOR: &str = r#"use std.text as text
+const DOOR: &str = r#"use std.text
 
 step((last, inside, visits): (Int, Bool, Int), line: String) → Result (Int, Bool, Int) String ←
   match text.words(line)

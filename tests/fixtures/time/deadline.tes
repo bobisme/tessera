@@ -1,7 +1,7 @@
 use std as stdlib
 
-main(enabled)
-  : Bool → ⟨early: Bool ∥ due: Bool ∥ elapsed: Int ∥ wall: String⟩
+main(enabled: Bool)
+  → ⟨early: Bool ∥ due: Bool ∥ elapsed: Int ∥ wall: String⟩
   effects
     time.monotonic
     time.wall

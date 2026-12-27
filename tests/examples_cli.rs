@@ -6,8 +6,8 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-const ROOMS: &str = r#"use std.io as io
-use std.text as text
+const ROOMS: &str = r#"use std.io
+use std.text
 
 type Shape ← Dot | Line(Int)
 
@@ -30,7 +30,7 @@ turned(a: Vec Int n) → Vec Int n ← a → scanSum
 half(n: Int) → ⟨half: Int ∥ rest: (Int, Bool)⟩ ← ⟨half: quotient(n, 2) ∥ rest: (n, n > 2)⟩
 shape(n: Int) → Shape ← Line(n)
 three() → Int ← 3
-loose(a) ← sum a
+loose(a) ← sum(a)
 
 test echo
   "a" ⇒ "a"

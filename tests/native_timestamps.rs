@@ -18,7 +18,7 @@ const UTC: &str = "fixed-offset-v1";
 fn times_zones_and_refusals_match_the_interpreter() {
     let packaged = Packaged::new();
     let one = "use std.time (formatTimestamp, fromUnixNanoseconds)
-main(n, zone, rules) : Int × String × String → String ←
+main(n: Int, zone: String, rules: String) → String ←
   formatTimestamp(fromUnixNanoseconds(n), zone, rules)
 ";
     let mut inputs = Vec::new();
@@ -54,7 +54,7 @@ main(n, zone, rules) : Int × String × String → String ←
     // The texts are kept by collections, captured by a function and dropped.
     let many = "use std.time (formatTimestamp, fromUnixNanoseconds)
 show(zone, n) ← formatTimestamp(fromUnixNanoseconds(n), zone, \"fixed-offset-v1\")
-main(times, zone) : Seq Int × String → (Seq String, Map String Int, Int, String) ←
+main(times: Seq Int, zone: String) → (Seq String, Map String Int, Int, String) ←
   all ← map(show(zone), times)
   last ← fold((kept, n) ↦ if n > 0 then show(zone, n) else kept, zone, times)
   (all, mapFromEntries(map(n ↦ (show(\"UTC\", n), n), times)), sum(map(n ↦ length(show(zone, n)), times)), last)

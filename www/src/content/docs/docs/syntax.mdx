@@ -13,8 +13,8 @@ A definition binds a name and parameters with `←`. Multi-line bodies are inden
 double(x) ← x × 2
 
 variance(xs) ←
-  mean ← sum xs ÷ length xs   # local binding
-  sum ((map(toF64, xs) - mean)²) ÷ length xs
+  mean ← sum(xs) ÷ length(xs)   # local binding
+  sum((map(toF64, xs) - mean)²) ÷ length(xs)
 ```
 
 A name without parameters is a constant if its body is a value. `limit ← 100` or `limit : Int ← 100` is used as `limit`. With empty parentheses, `now() ← …` is a function, called as `now()`. `double ← x ↦ x × 2`, `inc ← add(1)`, and `doubleAll ← map(double)` are functions too, called as `double(3)`.

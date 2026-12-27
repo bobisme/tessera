@@ -149,7 +149,7 @@ mod linux {
         let linked = linked(
             fixture.path(),
             r#"use std.fs (readText, writeText)
-main(path) : String → String
+main(path: String) → String
   ←
     before ← readText(path)
     _ ← writeText(path, "new")
@@ -332,7 +332,7 @@ main(path) : String → String
         let source = fixture.path().join("write.tes");
         fs::write(
             &source,
-            "use std.fs (writeText)\nmain(name) : String → Unit ← writeText(name, \"new\")\n",
+            "use std.fs (writeText)\nmain(name: String) → Unit ← writeText(name, \"new\")\n",
         )
         .unwrap();
         // The calls of openat2 before the first lookup of the name are the
@@ -398,7 +398,7 @@ main(path) : String → String
         let source = fixture.path().join("write.tes");
         fs::write(
             &source,
-            "use std.fs (writeText)\nmain() : () → Unit ← writeText(\"file\", \"new\")\n",
+            "use std.fs (writeText)\nmain() → Unit ← writeText(\"file\", \"new\")\n",
         )
         .unwrap();
         let root = fixture.path().join("root");

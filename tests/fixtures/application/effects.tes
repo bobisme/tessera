@@ -5,7 +5,7 @@ capture(message, ignored) ← message
 discard(thunk) ← ()
 run(thunk) ← thunk()
 
-main() : () → Unit ←
+main() → Unit ←
   captured ← capture(print("captured"))
   _ ← discard(notice)
   _ ← captured(())

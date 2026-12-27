@@ -11,7 +11,7 @@ pub type Build<'a> = dyn Fn(&str, &Path, &Path, &Path) -> Command + Sync + 'a;
 const TABLE_OPERATIONS: &[Case] = &[
     (
         "integer-map-equal",
-        "main(left, right) : Map Int Int × Map Int Int → Bool ← left = right\n",
+        "main(left: Map Int Int, right: Map Int Int) → Bool ← left = right\n",
         &[
             "[[],[]]",
             "[[],[[1,0]]]",
@@ -23,7 +23,7 @@ const TABLE_OPERATIONS: &[Case] = &[
     ),
     (
         "integer-set-unequal",
-        "main(left, right) : Set Int × Set Int → Bool ← left ≠ right\n",
+        "main(left: Set Int, right: Set Int) → Bool ← left ≠ right\n",
         &[
             "[[],[]]",
             "[[7,-3,7],[-3,7]]",
@@ -33,7 +33,7 @@ const TABLE_OPERATIONS: &[Case] = &[
     ),
     (
         "integer-frequency-order",
-        "main(xs) : Seq Int → Map Int Int ← frequencies(xs)\n",
+        "main(xs: Seq Int) → Map Int Int ← frequencies(xs)\n",
         &[
             "[[]]",
             "[[7,2,7,-4,2,7]]",
@@ -42,33 +42,33 @@ const TABLE_OPERATIONS: &[Case] = &[
     ),
     (
         "integer-frequency-equality",
-        "main(left, right) : Seq Int × Seq Int → Bool ← frequencies(left) = frequencies(right)\n",
+        "main(left: Seq Int, right: Seq Int) → Bool ← frequencies(left) = frequencies(right)\n",
         &["[[],[]]", "[[7,2,7], [2,7,7]]", "[[7,2,7], [2,7,2]]"],
     ),
     (
         "integer-frequency-lookup",
-        "main(xs, key) : Seq Int × Int → Int ← mapGet(key, frequencies(xs))\n",
+        "main(xs: Seq Int, key: Int) → Int ← mapGet(key, frequencies(xs))\n",
         &["[[],0]", "[[7,-4,7],0]", "[[7,-4,7],7]"],
     ),
     // A list literal is an array with a fixed length (bn-26lx7).
     (
         "integer-literal-tables",
-        "main(n) : Int → (Bool, Set Int, Vec Int _, Map Int Int) ← (containsKey(n, setFromItems([1, 5])), setFromItems([5, n, 5]), distinct([5, n, 1, n]), frequencies([n, 5, n]))\n",
+        "main(n: Int) → (Bool, Set Int, Vec Int _, Map Int Int) ← (containsKey(n, setFromItems([1, 5])), setFromItems([5, n, 5]), distinct([5, n, 1, n]), frequencies([n, 5, n]))\n",
         &["1", "5", "-9223372036854775808"],
     ),
     (
         "integer-literal-filter",
-        "main(xs) : Seq Int → Seq Int ← filter(x ↦ containsKey(x, setFromItems([1, 5])), xs)\n",
+        "main(xs: Seq Int) → Seq Int ← filter(x ↦ containsKey(x, setFromItems([1, 5])), xs)\n",
         &["[[]]", "[[5,2,1,5,-1]]"],
     ),
     (
         "integer-literal-local",
-        "main(n) : Int → (Int, Bool) ←\n  known ← setFromItems([n, 1, n])\n  (length(known), containsKey(2, known))\n",
+        "main(n: Int) → (Int, Bool) ←\n  known ← setFromItems([n, 1, n])\n  (length(known), containsKey(2, known))\n",
         &["1", "2"],
     ),
     (
         "i64-literal-tables",
-        "main(n) : I64 → (Set I64, Vec I64 _, Map I64 Int) ← (setFromItems([n, n]), distinct([n, toI64(2), n]), frequencies([n, toI64(2), n]))\n",
+        "main(n: I64) → (Set I64, Vec I64 _, Map I64 Int) ← (setFromItems([n, n]), distinct([n, toI64(2), n]), frequencies([n, toI64(2), n]))\n",
         &["2", "-9223372036854775808"],
     ),
 ];
@@ -76,22 +76,22 @@ const TABLE_OPERATIONS: &[Case] = &[
 const SEQUENCE_OPERATIONS: &[Case] = &[
     (
         "integer-mapped-literal-tables",
-        "main(n) : Int → (Seq Int, Map Int Int) ←\n  parts ← map(k ↦ quotient(n, k), [1, 2, n])\n  (distinct(parts), frequencies(parts))\n",
+        "main(n: Int) → (Seq Int, Map Int Int) ←\n  parts ← map(k ↦ quotient(n, k), [1, 2, n])\n  (distinct(parts), frequencies(parts))\n",
         &["2", "7", "0"],
     ),
     (
         "flat-literal",
-        "main(x) : Int → Seq Int ← [1, x, -3]\n",
+        "main(x: Int) → Seq Int ← [1, x, -3]\n",
         &["0", "-9223372036854775808", "1 2", "x"],
     ),
     (
         "flat-captured-map",
-        "main(xs, delta) : Seq I64 × I64 → Seq I64 ← map(x ↦ x + delta, xs)\n",
+        "main(xs: Seq I64, delta: I64) → Seq I64 ← map(x ↦ x + delta, xs)\n",
         &["[[],1]", "[[1,2,3],-4]", "[[0,1],9223372036854775807]"],
     ),
     (
         "flat-scan",
-        "use std.seq as seq\nmain(xs) : Seq I64 → Seq I64 ← seq.scanAfter((total, x) ↦ total + x, 100, xs)\n",
+        "use std.seq\nmain(xs: Seq I64) → Seq I64 ← seq.scanAfter((total, x) ↦ total + x, 100, xs)\n",
         &[
             "[[]]",
             "[[1,2,3]]",
@@ -101,12 +101,12 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-scan-seed",
-        "use std.seq as seq\nmain(xs) : Seq I64 → Seq I64 ← seq.scanWithSeed((total, x) ↦ total + x, 100, xs)\n",
+        "use std.seq\nmain(xs: Seq I64) → Seq I64 ← seq.scanWithSeed((total, x) ↦ total + x, 100, xs)\n",
         &["[[]]", "[[1,2,3]]", "[[9223372036854775807]]"],
     ),
     (
         "flat-append",
-        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.append(xs, ys)\n",
+        "use std.seq\nmain(xs: Seq Int, ys: Seq Int) → Seq Int ← seq.append(xs, ys)\n",
         &[
             "[[],[]]",
             "[[1,2],[]]",
@@ -117,17 +117,17 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-concat",
-        "use std.seq as seq\nparts(a, b) : Seq Int × Seq Int → Seq (Seq Int) ← [a, b, a]\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.concat(parts(xs, ys))\n",
+        "use std.seq\nparts(a: Seq Int, b: Seq Int) → Seq (Seq Int) ← [a, b, a]\nmain(xs: Seq Int, ys: Seq Int) → Seq Int ← seq.concat(parts(xs, ys))\n",
         &["[[],[]]", "[[1,2],[3]]", "[[],[7]]"],
     ),
     (
         "flat-concat-callback",
-        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.concat(map(x ↦ if quotient(12, x) > 3 then xs else ys, xs))\n",
+        "use std.seq\nmain(xs: Seq Int, ys: Seq Int) → Seq Int ← seq.concat(map(x ↦ if quotient(12, x) > 3 then xs else ys, xs))\n",
         &["[[],[9]]", "[[1,6],[9]]", "[[1,0,6],[9]]"],
     ),
     (
         "flat-map-indexed",
-        "use std.seq as seq\nmain(xs, k) : Seq I64 × Int → Seq I64 ← seq.mapIndexed((i, x) ↦ if i = k then 9 else toI64(i) × 10 + x, xs)\n",
+        "use std.seq\nmain(xs: Seq I64, k: Int) → Seq I64 ← seq.mapIndexed((i, x) ↦ if i = k then 9 else toI64(i) × 10 + x, xs)\n",
         &[
             "[[],0]",
             "[[5,6,7],1]",
@@ -137,24 +137,24 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-partition",
-        "use std.seq as seq\nmain(xs) : Seq Int → (Seq Int, Seq Int) ← seq.partition(x ↦ quotient(6, x) > 0, xs)\n",
+        "use std.seq\nmain(xs: Seq Int) → (Seq Int, Seq Int) ← seq.partition(x ↦ quotient(6, x) > 0, xs)\n",
         &["[[]]", "[[1,-2,7,3]]", "[[1,0,3]]"],
     ),
     (
         "flat-interleave",
-        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.interleave(map(x ↦ quotient(6, x), xs), ys)\n",
+        "use std.seq\nmain(xs: Seq Int, ys: Seq Int) → Seq Int ← seq.interleave(map(x ↦ quotient(6, x), xs), ys)\n",
         &["[[],[]]", "[[1,2,3],[4]]", "[[1],[4,5]]", "[[0,1],[4]]"],
     ),
     (
         "flat-set-option",
-        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Option (Seq Int) ← seq.set(k, 9, xs)\n",
+        "use std.seq\nmain(xs: Seq Int, k: Int) → Option (Seq Int) ← seq.set(k, 9, xs)\n",
         &["[[],0]", "[[5,6,7],1]", "[[5,6,7],-1]", "[[5,6,7],3]"],
     ),
     // Bool and (Int, Int) items lie in a span of words, as Int items do
     // (bn-2ussc). A pair has two words, and the errors count items.
     (
         "pair-slice",
-        "main(xs, a, b) : Seq (Int, Int) × Int × Int → Seq (Int, Int) ← slice(a, b, xs)\n",
+        "main(xs: Seq (Int, Int), a: Int, b: Int) → Seq (Int, Int) ← slice(a, b, xs)\n",
         &[
             "[[],0,0]",
             "[[[1,2],[3,4],[5,6]],0,3]",
@@ -168,7 +168,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "bool-slice",
-        "main(xs, a, b) : Seq Bool × Int × Int → (Seq Bool, Int) ←\n  part ← slice(a, b, xs)\n  (part, length(filter(x ↦ x, part)))\n",
+        "main(xs: Seq Bool, a: Int, b: Int) → (Seq Bool, Int) ←\n  part ← slice(a, b, xs)\n  (part, length(filter(x ↦ x, part)))\n",
         &[
             "[[],0,0]",
             "[[true,false,true],1,3]",
@@ -178,7 +178,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "pair-filter",
-        "main(xs, ys, k) : Seq (Int, Int) × Seq Int × Int → (Seq (Int, Int), Seq (Int, Int)) ← (filter(((a, b)) ↦ quotient(b, a) > k, xs), filter(p ↦ containsKey(p.0, setFromItems(ys)), xs))\n",
+        "main(xs: Seq (Int, Int), ys: Seq Int, k: Int) → (Seq (Int, Int), Seq (Int, Int)) ← (filter(((a, b)) ↦ quotient(b, a) > k, xs), filter(p ↦ containsKey(p.0, setFromItems(ys)), xs))\n",
         &[
             "[[],[],0]",
             "[[[1,5],[2,-9],[1,7]],[2],0]",
@@ -189,22 +189,22 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "pair-windows",
-        "use std.seq as seq\nmain(xs, n) : Seq (Int, Int) × Int → (Result (Seq (Seq (Int, Int))) Int, Seq (Int, Seq (Int, Int)), Seq (Int, Int)) ← (seq.windows(n, xs), seq.chunkBy(p ↦ p.0, xs), seq.dropLast(1, xs))\n",
+        "use std.seq\nmain(xs: Seq (Int, Int), n: Int) → (Result (Seq (Seq (Int, Int))) Int, Seq (Int, Seq (Int, Int)), Seq (Int, Int)) ← (seq.windows(n, xs), seq.chunkBy(p ↦ p.0, xs), seq.dropLast(1, xs))\n",
         &["[[],1]", "[[[1,2],[1,4],[5,6]],2]", "[[[1,2],[1,4],[5,6]],4]"],
     ),
     (
         "bool-windows",
-        "use std.seq as seq\nmain(xs, n) : Seq Bool × Int → (Result (Seq (Seq Bool)) Int, Seq (Bool, Seq Bool), Option (Seq Bool)) ← (seq.windows(n, xs), seq.chunkBy(x ↦ x, xs), seq.removeAt(0, xs))\n",
+        "use std.seq\nmain(xs: Seq Bool, n: Int) → (Result (Seq (Seq Bool)) Int, Seq (Bool, Seq Bool), Option (Seq Bool)) ← (seq.windows(n, xs), seq.chunkBy(x ↦ x, xs), seq.removeAt(0, xs))\n",
         &["[[true],1]", "[[true,true,false],2]"],
     ),
     (
         "distinct-by",
-        "use std.seq as seq\nuse std.math (remainder)\nmain(xs, k) : Seq Int × Int → Seq Int ← seq.distinctBy(x ↦ remainder(x, k), xs)\n",
+        "use std.seq\nuse std.math (remainder)\nmain(xs: Seq Int, k: Int) → Seq Int ← seq.distinctBy(x ↦ remainder(x, k), xs)\n",
         &["[[],3]", "[[1,4,2,7,-1],3]", "[[1],0]"],
     ),
     (
         "flat-slice",
-        "main(xs, a, b) : Seq Int × Int × Int → Seq Int ← slice(a, b, map(x ↦ quotient(6, x), xs))\n",
+        "main(xs: Seq Int, a: Int, b: Int) → Seq Int ← slice(a, b, map(x ↦ quotient(6, x), xs))\n",
         &[
             "[[1,2,3],1,3]",
             "[[1,2,3],2,1]",
@@ -216,14 +216,14 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-filter-mismatch",
-        "main(xs, ys) : Seq Int × Seq Int → Seq Int ← filter(map(y ↦ quotient(6, y) > 1, ys), xs)\n",
+        "main(xs: Seq Int, ys: Seq Int) → Seq Int ← filter(map(y ↦ quotient(6, y) > 1, ys), xs)\n",
         &["[[7,8,9],[1,6,2]]", "[[7,8],[1]]", "[[7,8],[0]]"],
     ),
     // Loops that run as one. The first loop to fail is the one to report,
     // even if a later loop fails at an earlier item.
     (
         "flat-joined-positions",
-        "main(xs) : Seq I64 → Seq Int ←\n  sums ← scan((t, x) ↦ t + x, 0, xs)\n  places ← scan((at, _) ↦ at + 1, -1, xs)\n  filter(at ↦ quotient(12, xs[at]) > 2 and sums[at] ≥ 0, places)\n",
+        "main(xs: Seq I64) → Seq Int ←\n  sums ← scan((t, x) ↦ t + x, 0, xs)\n  places ← scan((at, _) ↦ at + 1, -1, xs)\n  filter(at ↦ quotient(12, xs[at]) > 2 and sums[at] ≥ 0, places)\n",
         &[
             "[[]]",
             "[[1,2,3]]",
@@ -235,7 +235,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-joined-order",
-        "main(xs, k) : Seq Int × Int → Seq Int ←\n  halves ← map(x ↦ quotient(6, x - k), xs)\n  more ← map(x ↦ quotient(6, x), halves)\n  scan((t, x) ↦ t + quotient(6, x), 0, more)\n",
+        "main(xs: Seq Int, k: Int) → Seq Int ←\n  halves ← map(x ↦ quotient(6, x - k), xs)\n  more ← map(x ↦ quotient(6, x), halves)\n  scan((t, x) ↦ t + quotient(6, x), 0, more)\n",
         &[
             "[[],0]",
             "[[1,2,3],0]",
@@ -246,19 +246,19 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     ),
     (
         "flat-joined-stored",
-        "use std.seq as seq\nmain(xs) : Seq I64 → Seq I64 ←\n  twice ← map(x ↦ x × 2, xs)\n  large ← filter(x ↦ x > 4, twice)\n  total ← fold((t, x) ↦ t + x, 0, twice)\n  seq.concat([twice, large, [total]])\n",
+        "use std.seq\nmain(xs: Seq I64) → Seq I64 ←\n  twice ← map(x ↦ x × 2, xs)\n  large ← filter(x ↦ x > 4, twice)\n  total ← fold((t, x) ↦ t + x, 0, twice)\n  seq.concat([twice, large, [total]])\n",
         &["[[]]", "[[1,2,3,4]]", "[[1,4611686018427387904]]"],
     ),
     (
         "flat-joined-bytes",
-        "use std.bytes as bytes\nmain(text) : String → Seq Int ←\n  data ← encodeUtf8(text)\n  codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))\n  inside ← scan((open, code) ↦ if code = 34 then 1 - open else open, 0, codes)\n  places ← scan((at, _) ↦ at + 1, -1, codes)\n  filter(at ↦ codes[at] = 44 and inside[at] = 0, places)\n",
+        "use std.bytes\nmain(text: String) → Seq Int ←\n  data ← encodeUtf8(text)\n  codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))\n  inside ← scan((open, code) ↦ if code = 34 then 1 - open else open, 0, codes)\n  places ← scan((at, _) ↦ at + 1, -1, codes)\n  filter(at ↦ codes[at] = 44 and inside[at] = 0, places)\n",
         &[r#"["" ]"#, r#"["a,\"b,c\",d"]"#, r#"[",,"]"#],
     ),
     // The first loop to fail reads past the end or divides by zero. A later
     // one divides by zero at an earlier item, after a tag of -2.
     (
         "flat-joined-match",
-        "use std.bytes as bytes\nnear(data: Bytes, at: Int) → Int ← toInt(data[at + 1])\ntag(data: Bytes, at: Int, code: Int, d: Int) → Int ←\n  match code\n    34 → near(data, at)\n    44 | 10 if at + 1 < length(data) → quotient(at, d)\n    _ →\n      match ()\n        _ if code > 100 → at\n        _ → -1\nmain(text, d) : String × Int → Seq Int ←\n  data ← encodeUtf8(text)\n  codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))\n  places ← scan((at, _) ↦ at + 1, -1, codes)\n  tags ← map(at ↦ tag(data, at, codes[at], d), places)\n  filter(x ↦ quotient(7, x + 2) ≥ 0, tags)\n",
+        "use std.bytes\nnear(data: Bytes, at: Int) → Int ← toInt(data[at + 1])\ntag(data: Bytes, at: Int, code: Int, d: Int) → Int ←\n  match code\n    34 → near(data, at)\n    44 | 10 if at + 1 < length(data) → quotient(at, d)\n    _ →\n      match ()\n        _ if code > 100 → at\n        _ → -1\nmain(text: String, d: Int) → Seq Int ←\n  data ← encodeUtf8(text)\n  codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))\n  places ← scan((at, _) ↦ at + 1, -1, codes)\n  tags ← map(at ↦ tag(data, at, codes[at], d), places)\n  filter(x ↦ quotient(7, x + 2) ≥ 0, tags)\n",
         &[
             r#"["",1]"#,
             r#"["a\"b,z\n",2]"#,
@@ -270,7 +270,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     // Bindings evaluate `b` first; the inline quotient fails last.
     (
         "flat-record-order",
-        "main(xs, ys) : Seq Int × Seq I64 → ⟨a: Seq Int ∥ p: (Seq I64, Bool) ∥ n: Int⟩ ←\n  b ← map(y ↦ y + 1, ys)\n  a ← map(x ↦ quotient(6, x), xs)\n  ⟨a: a ∥ p: (b, length(xs) > 1) ∥ n: quotient(8, length(ys))⟩\n",
+        "main(xs: Seq Int, ys: Seq I64) → ⟨a: Seq Int ∥ p: (Seq I64, Bool) ∥ n: Int⟩ ←\n  b ← map(y ↦ y + 1, ys)\n  a ← map(x ↦ quotient(6, x), xs)\n  ⟨a: a ∥ p: (b, length(xs) > 1) ∥ n: quotient(8, length(ys))⟩\n",
         &[
             "[[1,2],[3]]",
             "[[1,0],[9223372036854775807]]",
@@ -281,12 +281,12 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     // One owner, a loan and a repeated owner each publish independently.
     (
         "flat-record-shared",
-        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → ⟨a: Option (Seq Int) ∥ b: Seq Int ∥ c: Option (Seq Int) ∥ r: F64⟩ ←\n  a ← seq.set(k, 9, xs)\n  ⟨a: a ∥ b: xs ∥ c: a ∥ r: 0.5⟩\n",
+        "use std.seq\nmain(xs: Seq Int, k: Int) → ⟨a: Option (Seq Int) ∥ b: Seq Int ∥ c: Option (Seq Int) ∥ r: F64⟩ ←\n  a ← seq.set(k, 9, xs)\n  ⟨a: a ∥ b: xs ∥ c: a ∥ r: 0.5⟩\n",
         &["[[],0]", "[[1,2],1]"],
     ),
     (
         "flat-variant-sequence",
-        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Seq Int ←\n  match seq.set(k, 9, xs)\n    Some(items) → map(x ↦ quotient(9, x), items)\n    None() → []\n",
+        "use std.seq\nmain(xs: Seq Int, k: Int) → Seq Int ←\n  match seq.set(k, 9, xs)\n    Some(items) → map(x ↦ quotient(9, x), items)\n    None() → []\n",
         &["[[1,2],1]", "[[1,2],5]", "[[1,0],0]", "[[1,0],1]"],
     ),
 ];
@@ -296,7 +296,7 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
 const TEXT_OPERATIONS: &[Case] = &[
     (
         "text-word-count",
-        "use std.text (lower, words)\nmain(text) : String → Map String Int ← frequencies(words(lower(text)))\n",
+        "use std.text (lower, words)\nmain(text: String) → Map String Int ← frequencies(words(lower(text)))\n",
         &[
             r#"[""]"#,
             r#"["b! A b!"]"#,
@@ -307,12 +307,12 @@ const TEXT_OPERATIONS: &[Case] = &[
     // Neither parameter nor result is a table, but the program builds one.
     (
         "text-distinct",
-        "use std.collections as c\nmain(xs) : Seq Int → Int ← length(c.setFromItems(xs))\n",
+        "use std.collections as c\nmain(xs: Seq Int) → Int ← length(c.setFromItems(xs))\n",
         &["[[]]", "[[4,-1,4]]"],
     ),
     (
         "text-map",
-        "use std.text (lower)\nmain(xs, s) : Seq String × String → Seq (String, Int) ← map(w ↦ (if w = s then \"=\" else lower(w), quotient(6, length(w))), xs)\n",
+        "use std.text (lower)\nmain(xs: Seq String, s: String) → Seq (String, Int) ← map(w ↦ (if w = s then \"=\" else lower(w), quotient(6, length(w))), xs)\n",
         &[
             r#"[[],""]"#,
             r#"[["É","ab","😀 \"\\\n"],"ab"]"#,
@@ -323,12 +323,12 @@ const TEXT_OPERATIONS: &[Case] = &[
     ),
     (
         "text-fold",
-        "main(xs, s) : Seq String × String → String ← fold((a, b) ↦ if a < b then b else a, s, xs)\n",
+        "main(xs: Seq String, s: String) → String ← fold((a, b) ↦ if a < b then b else a, s, xs)\n",
         &[r#"[[],"q"]"#, r#"[["é","","e\u0301","z"],"a"]"#],
     ),
     (
         "text-index",
-        "main(xs, k) : Seq String × Int → String ← xs[k]\n",
+        "main(xs: Seq String, k: Int) → String ← xs[k]\n",
         &[
             r#"[["","é"],0]"#,
             r#"[["","é"],1]"#,
@@ -338,7 +338,7 @@ const TEXT_OPERATIONS: &[Case] = &[
     ),
     (
         "text-pairs",
-        "main(xs, r) : Seq (Rune, String) × Rune → Seq (Rune, String) ←\n  start ← if r = 'x' then 1 else 0\n  slice(start, length xs, xs)\n",
+        "main(xs: Seq (Rune, String), r: Rune) → Seq (Rune, String) ←\n  start ← if r = 'x' then 1 else 0\n  slice(start, length(xs), xs)\n",
         &[
             r#"[[["é","a"],["\"","\t"]],"x"]"#,
             r#"[[],"x"]"#,
@@ -350,7 +350,7 @@ const TEXT_OPERATIONS: &[Case] = &[
     ),
     (
         "text-table",
-        "main(m, s, n) : Map String Int × String × Int → ⟨get: Int ∥ grown: Map String Int ∥ shrunk: Map String Int ∥ same: Bool⟩ ←\n  grown ← mapInsert(s, n, m)\n  ⟨get: mapGet(s, m) ∥ grown: grown ∥ shrunk: mapRemove(s, grown) ∥ same: grown = m⟩\n",
+        "main(m: Map String Int, s: String, n: Int) → ⟨get: Int ∥ grown: Map String Int ∥ shrunk: Map String Int ∥ same: Bool⟩ ←\n  grown ← mapInsert(s, n, m)\n  ⟨get: mapGet(s, m) ∥ grown: grown ∥ shrunk: mapRemove(s, grown) ∥ same: grown = m⟩\n",
         &[
             r#"[[["é",1],["",2],["é",3]],"é",9]"#,
             r#"[[["é",1],["",2]],"",2]"#,
@@ -363,7 +363,7 @@ const TEXT_OPERATIONS: &[Case] = &[
     ),
     (
         "text-values",
-        "main(m, xs) : Map Int String × Set String → ⟨v: Map Int String ∥ s: Set String ∥ e: Seq (Int, String) ∥ n: Int⟩ ← ⟨v: m ∥ s: setInsert(\"\", xs) ∥ e: mapEntries(m) ∥ n: length(xs)⟩\n",
+        "main(m: Map Int String, xs: Set String) → ⟨v: Map Int String ∥ s: Set String ∥ e: Seq (Int, String) ∥ n: Int⟩ ← ⟨v: m ∥ s: setInsert(\"\", xs) ∥ e: mapEntries(m) ∥ n: length(xs)⟩\n",
         &[
             r#"[[],[]]"#,
             r#"[[[2,"b"],[1,""],[2,"é"]],["q","é","q"]]"#,
@@ -373,7 +373,7 @@ const TEXT_OPERATIONS: &[Case] = &[
     ),
     (
         "text-record",
-        "use std.seq as seq\nuse std.text (words)\nmain(s, xs, k) : String × Seq Int × Int → ⟨w: Seq String ∥ first: Option String ∥ p: (String, Seq Int) ∥ r: Seq Rune ∥ q: Int⟩ ←\n  w ← words(s)\n  ⟨w: w ∥ first: seq.get(k, w) ∥ p: (s, xs) ∥ r: toRunes(s) ∥ q: quotient(length w, xs[k])⟩\n",
+        "use std.seq\nuse std.text (words)\nmain(s: String, xs: Seq Int, k: Int) → ⟨w: Seq String ∥ first: Option String ∥ p: (String, Seq Int) ∥ r: Seq Rune ∥ q: Int⟩ ←\n  w ← words(s)\n  ⟨w: w ∥ first: seq.get(k, w) ∥ p: (s, xs) ∥ r: toRunes(s) ∥ q: quotient(length(w), xs[k])⟩\n",
         &[
             r#"["b \u3000é",[1,2],1]"#,
             r#"["b",[1,2],1]"#,
@@ -387,7 +387,7 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
     let cases: &[Case] = &[
         (
             "flat-get",
-            "use std.seq (get as lookup)\nmain(xs, i) : Seq Int × Int → Option Int ← lookup(i, xs)\n",
+            "use std.seq (get as lookup)\nmain(xs: Seq Int, i: Int) → Option Int ← lookup(i, xs)\n",
             &[
                 "[[],0]",
                 "[[7,-3],1]",
@@ -397,7 +397,7 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-index",
-            "main(xs, i) : Seq Int × Int → Int ← xs[i]\n",
+            "main(xs: Seq Int, i: Int) → Int ← xs[i]\n",
             &[
                 "[[],0]",
                 "[[7,-3],0]",
@@ -416,7 +416,7 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-map",
-            "step(x) : I64 → I64 ← if x < 0 then quotient(1, x + 1) else x + 1\nmain(xs) : Seq I64 → Seq I64 ← map(step, xs)\n",
+            "step(x: I64) → I64 ← if x < 0 then quotient(1, x + 1) else x + 1\nmain(xs: Seq I64) → Seq I64 ← map(step, xs)\n",
             &[
                 "[[]]",
                 "[[1,2,3]]",
@@ -426,7 +426,7 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-fold",
-            "main(xs, seed) : Seq I64 × I64 → I64 ← fold((state, item) ↦ state × 10 + item, seed, xs)\n",
+            "main(xs: Seq I64, seed: I64) → I64 ← fold((state, item) ↦ state × 10 + item, seed, xs)\n",
             &[
                 "[[],9]",
                 "[[1,2,3],0]",
@@ -436,7 +436,7 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-map-entries",
-            "main(rows) : Seq (Int, Int) → Seq (Int, Int) ← mapEntries(mapFromEntries(rows))\n",
+            "main(rows: Seq (Int, Int)) → Seq (Int, Int) ← mapEntries(mapFromEntries(rows))\n",
             &[
                 "[[]]",
                 "[[[7,23],[-3,4],[7,5]]]",
@@ -446,7 +446,7 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-map-reinsert",
-            "main(table, key) : Map Int Int × Int → Map Int Int ← mapInsert(key, 99, mapRemove(key, table))\n",
+            "main(table: Map Int Int, key: Int) → Map Int Int ← mapInsert(key, 99, mapRemove(key, table))\n",
             &[
                 "[[],7]",
                 "[[[7,23],[-3,4],[7,5]],7]",
@@ -456,12 +456,12 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-map-lookup",
-            "main(table, key) : Map Int Int × Int → Int ← mapGet(key, table)\n",
+            "main(table: Map Int Int, key: Int) → Int ← mapGet(key, table)\n",
             &["[[],7]", "[[[7,23],[-3,4],[7,5]],7]", "[[[7,23],[-3,4]],2]"],
         ),
         (
             "flat-set",
-            "main(items, key) : Set Int × Int → Set Int ← setInsert(key, setRemove(key, items))\n",
+            "main(items: Set Int, key: Int) → Set Int ← setInsert(key, setRemove(key, items))\n",
             &[
                 "[[],7]",
                 "[[7,-3,7,2],7]",
@@ -471,12 +471,12 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-sort",
-            "main(table) : Map Int Int → String ← serializeSorted(table)\n",
+            "main(table: Map Int Int) → String ← serializeSorted(table)\n",
             &["[[]]", "[[[7,23],[-3,4],[7,5]]]"],
         ),
         (
             "text-sort",
-            "main(m, xs) : Map String String × Set Rune → ⟨m: String ∥ xs: String⟩ ← ⟨m: serializeSorted(m) ∥ xs: serializeSorted(xs)⟩\n",
+            "main(m: Map String String, xs: Set Rune) → ⟨m: String ∥ xs: String⟩ ← ⟨m: serializeSorted(m) ∥ xs: serializeSorted(xs)⟩\n",
             &[
                 "[[],[]]",
                 r#"[[["é","\u0001\u007f"],["e\u0301","\"\\\n"],["","é"]],["b","é","\"","b"]]"#,
@@ -484,32 +484,32 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         ),
         (
             "flat-unicode",
-            "use std.text (lower)\nmain(table, text) : Map Int Int × String → Int ← length(lower(text)) + length(table)\n",
+            "use std.text (lower)\nmain(table: Map Int Int, text: String) → Int ← length(lower(text)) + length(table)\n",
             &[r#"[[],""]"#, r#"[[[7,23]],"AΣ İ AΣA"]"#],
         ),
         (
             "flat-nested-length",
-            "main(xs) : Seq Int → Int ← length(map(x ↦ xs, xs))\n",
+            "main(xs: Seq Int) → Int ← length(map(x ↦ xs, xs))\n",
             &["[[]]", "[[1,2]]"],
         ),
         (
             "flat-nested-result",
-            "use std.seq as seq\nmain(xs, w) : Seq Int × Int → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
+            "use std.seq\nmain(xs: Seq Int, w: Int) → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
             &["[[1,2,3],2]", "[[1,2,3],0]", "[[],1]"],
         ),
         (
             "text-nested",
-            "main(m) : Map String (Seq String) → Int ← length(m)\n",
+            "main(m: Map String (Seq String)) → Int ← length(m)\n",
             &["[[]]", r#"[[["a",["b"]],["a",[]]]]"#, r#"[[["a",[1]]]]"#],
         ),
         (
             "text-bool-field",
-            "main(xs) : Seq String → Seq (String, Bool) ← map(w ↦ (w, true), xs)\n",
+            "main(xs: Seq String) → Seq (String, Bool) ← map(w ↦ (w, true), xs)\n",
             &["[[]]", r#"[["é",""]]"#],
         ),
         (
             "flat-mask-result",
-            "main(xs) : Seq Int → Seq Bool ← map(x ↦ x > 0, xs)\n",
+            "main(xs: Seq Int) → Seq Bool ← map(x ↦ x > 0, xs)\n",
             &["[[]]", "[[1,-1]]"],
         ),
     ];
@@ -527,18 +527,18 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         // Only a program with effects can hold an I/O error.
         (
             "sorted-io-error",
-            "use std.io as io\nabsent(n) : Int → Option IOError ← None()\nmain(n) : Int → Result Unit IOError ← io.print(serializeSorted(mapFromEntries([(n, absent(n))])))\n",
+            "use std.io\nabsent(n: Int) → Option IOError ← None()\nmain(n: Int) → Result Unit IOError ← io.print(serializeSorted(mapFromEntries([(n, absent(n))])))\n",
             "native builds do not support the operation 'serializeSorted'",
         ),
         // Unlike `[]`, these arms hold an element, which has to change.
         (
             "nested-empty-arm",
-            "main(k, s) : Int × String → Int ← length(if k > 2 then [[]] else [[s]])\n",
+            "main(k: Int, s: String) → Int ← length(if k > 2 then [[]] else [[s]])\n",
             "every element converted to a wider element type",
         ),
         (
             "none-arm",
-            "main(k, s) : Int × String → Int ← length(if k > 2 then [None()] else [Some(s)])\n",
+            "main(k: Int, s: String) → Int ← length(if k > 2 then [None()] else [Some(s)])\n",
             "every element converted to a wider element type",
         ),
     ] {

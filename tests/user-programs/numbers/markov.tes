@@ -1,6 +1,6 @@
-use std.math as math
-use std.seq as seq
-use std.text as text
+use std.math
+use std.seq
+use std.text
 
 ## Weather as a Markov chain: the matrix after some days, and the long run.
 square(n: Int) → Bool ← n × n = n

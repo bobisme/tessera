@@ -1,1 +1,1 @@
-main(xs, seed) : Seq Int × Int → Int ← fold((state, item) ↦ state × 10 + item, seed, xs)
+main(xs: Seq Int, seed: Int) → Int ← fold((state, item) ↦ state × 10 + item, seed, xs)

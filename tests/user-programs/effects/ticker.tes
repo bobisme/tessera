@@ -1,9 +1,9 @@
 use std.io (printOrFail as print)
-use std.task as task
-use std.time as time
+use std.task
+use std.time
 
 ## Print three ticks, then ask the program to stop.
-beat(unit) : Unit → Int ←
+beat(unit: Unit) → Int ←
   _ ← time.sleep(time.milliseconds(5))
   1
 

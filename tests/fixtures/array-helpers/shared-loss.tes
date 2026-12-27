@@ -1,5 +1,5 @@
-mix(w,x) : Matrix F64 m n × Matrix F64 m n → Matrix F64 m n ← w × x + w
-relay(w,x) : Matrix F64 n n × Matrix F64 n n → Matrix F64 n n ← mix(w, x → transpose)
-score(x) : Matrix F64 2 2 → ⟨loss: F64 ∥ both: Matrix F64 2 2⟩ ←
+mix(w: Matrix F64 m n,x: Matrix F64 m n) → Matrix F64 m n ← w × x + w
+relay(w: Matrix F64 n n,x: Matrix F64 n n) → Matrix F64 n n ← mix(w, x → transpose)
+score(x: Matrix F64 2 2) → ⟨loss: F64 ∥ both: Matrix F64 2 2⟩ ←
   both ← relay(x,x) + relay(x,x)
-  ⟨loss: sum both ∥ both: both⟩
+  ⟨loss: sum(both) ∥ both: both⟩

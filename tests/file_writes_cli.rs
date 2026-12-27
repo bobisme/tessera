@@ -11,28 +11,28 @@ use std::{
 use tempfile::TempDir;
 use tessera::modules::DirectoryProvider;
 
-const REPLACE: &str = "use std.cli as cli
-use std.fs as fs
+const REPLACE: &str = "use std.cli
+use std.fs
 use std.io (printOrFail)
 use std.path (fromNative)
 
-main() : () → Result Unit IOError ←
+main() → Result Unit IOError ←
   words ← cli.args()?
   _ ← printOrFail(\"before\")
   fs.replaceFileAtomic(fromNative(words[0]), encodeUtf8(\"new\"))
 ";
-const WRITE: &str = "use std.fs as fs
+const WRITE: &str = "use std.fs
 
-main(name) : String → Result Unit IOError ← fs.tryWriteText(name, \"new\")
+main(name: String) → Result Unit IOError ← fs.tryWriteText(name, \"new\")
 ";
-const RENAME: &str = "use std.fs as fs
+const RENAME: &str = "use std.fs
 
-main(from, to) : String × String → Result Unit IOError ← fs.tryRename(from, to)
+main(from: String, to: String) → Result Unit IOError ← fs.tryRename(from, to)
 ";
 /// Reads first and replaces only if asked to.
-const READ: &str = "use std.fs as fs
+const READ: &str = "use std.fs
 
-main(name, write) : String × Bool → Result Bytes IOError ←
+main(name: String, write: Bool) → Result Bytes IOError ←
   bytes ← fs.tryReadBytes(name, 100)?
   _ ← if write then fs.replaceFileAtomic(name, bytes)? else ()
   Ok(bytes)
@@ -265,7 +265,7 @@ fn staging_names_are_reserved_before_the_first_replacement() {
     // The same read in a program that replaces nothing is an ordinary one.
     fs::write(
         fixture.directory.path().join("main.tes"),
-        "use std.fs as fs\n\nmain(name) : String → Result Bytes IOError ← fs.tryReadBytes(name, 100)\n",
+        "use std.fs\n\nmain(name: String) → Result Bytes IOError ← fs.tryReadBytes(name, 100)\n",
     )
     .unwrap();
     succeeds(

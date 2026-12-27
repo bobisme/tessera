@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.io (printOrFail as print)
 
 produce(sender, unit) ←
@@ -20,4 +20,4 @@ run(unit) ←
   done ← task.join(producer)
   ⟨first: first ∥ end: end ∥ done: done⟩
 
-main() : () → ⟨first: Option String ∥ end: Option String ∥ done: Option (Result Unit String)⟩ ← task.scope(run)
+main() → ⟨first: Option String ∥ end: Option String ∥ done: Option (Result Unit String)⟩ ← task.scope(run)

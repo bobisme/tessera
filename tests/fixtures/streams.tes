@@ -5,11 +5,10 @@ readNext(paths, i) ←
 
 producer(paths) ← unfoldStream(readNext(paths), 0)
 
-pub readFirst(n, paths) : Int × Seq String → Result (Seq String) IOError ←
+pub readFirst(n: Int, paths: Seq String) → Result (Seq String) IOError ←
   producer(paths) → takeUpTo(n)
 
-pub abandon(paths)
-  : Seq String
+pub abandon(paths: Seq String)
   → Unit
   effects
   ← producer(paths) → cancelStream
@@ -17,5 +16,5 @@ pub abandon(paths)
 mappedRead(prefix, path) ←
   Ok(length(prefix) + length(tryReadText(path)?))
 
-pub mapFirst(n, paths) : Int × Seq String → Result (Seq Int) IOError ←
+pub mapFirst(n: Int, paths: Seq String) → Result (Seq Int) IOError ←
   paths → streamFrom → mapStream(mappedRead(tryReadText("a")?)) → takeUpTo(n)

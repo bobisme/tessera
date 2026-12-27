@@ -1,9 +1,9 @@
-use std.bytes as bytes
-use std.cli as cli
-use std.fs as fs
+use std.bytes
+use std.cli
+use std.fs
 use std.io (printOrFail as print)
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 ## The last lines of a file, read in pieces of 4096 bytes.
 type Keep ← ⟨rest: Bytes ∥ lines: Seq String ∥ seen: Int⟩

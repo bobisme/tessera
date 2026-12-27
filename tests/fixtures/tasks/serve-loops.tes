@@ -1,6 +1,6 @@
 use std.io (printOrFail as print)
 use std.seq (range)
-use std.task as task
+use std.task
 
 # Each round takes a number from a channel. Once that is closed, the loop asks
 # the program to stop. Each number gets a task of its own in the scope around it.
@@ -23,4 +23,4 @@ serving(count, bad, unit) ←
   _ ← task.serve(unit ↦ task.yield(), handle(link.receiver, bad), reason ↦ print("stops"))
   print("ends")
 
-main(count, bad) : Int × Int → Unit ← task.scope(serving(count, bad))
+main(count: Int, bad: Int) → Unit ← task.scope(serving(count, bad))

@@ -26,7 +26,7 @@ fn cached_fallback_and_visible_producers() {
         d.ranges(&huge, &[0..5, 1..5, 0..4], 4096).unwrap(),
         vec!["⟨result: 0⟩"; 3]
     );
-    let overflow = Program::parse("f(x) ← ⟨total: sum x ∥ d: ∑i x[i] - x[i]⟩").unwrap();
+    let overflow = Program::parse("f(x) ← ⟨total: sum(x) ∥ d: ∑i x[i] - x[i]⟩").unwrap();
     let bad = [i64::MAX, 1, -1];
     let cached = overflow.live(
         bad.to_vec(),
@@ -79,10 +79,10 @@ fn native() {
         include_str!("../examples/separable.tes"),
         "f(x) ← ⟨v: x / x ∥ s: ∑i,j x[i]*x[j]⟩",
         "f(x) ← ⟨v: x → sort ∥ top: x → sort → take 17 ∥ d: ∑i,j (x[i]-x[j])²⟩",
-        "f(x) ← ⟨n: length (x/x) ∥ e: ∑i x[i]²⟩",
-        "f(x) ← ⟨a: ∑i,j (x[i]-x[j])² ∥ n: length x⟩",
+        "f(x) ← ⟨n: length(x/x) ∥ e: ∑i x[i]²⟩",
+        "f(x) ← ⟨a: ∑i,j (x[i]-x[j])² ∥ n: length(x)⟩",
         "f(x) ←\n  y ← x → positive\n  ⟨peak: y → sort → reverse → take 1 ∥ e: ∑i y[i]² ∥ pair: ∑i,j y[i]*y[j]⟩",
-        "f(x) ←\n  y ← x → positive\n  ⟨hi: y → sort → reverse → take 2 ∥ sum: sum y ∥ n: length y⟩",
+        "f(x) ←\n  y ← x → positive\n  ⟨hi: y → sort → reverse → take 2 ∥ sum: sum(y) ∥ n: length(y)⟩",
         "f(x) ←\n  y ← x → positive\n  ⟨hi: y → sort → reverse → take 3 ∥ values: y⟩",
         "f(x) ← x → windowSum 7 → lagDiff 1 → positive → length",
         "f(x) ← x → windowSum 3 → lagDiff 2 → abs → sum",
@@ -92,8 +92,8 @@ fn native() {
         "f(x) ← x → rowSum 4 → sort → reverse → take 2 → sum",
         "f(x) ← x → frequencies → keysByCount(desc) → length",
         "f(x) ← x → frequencies → keysByCount(asc) → take 3",
-        "f(x) ← ⟨a: sum (x × (x → reverse)) ∥ b: sum ((x - (x → reverse))²)⟩",
-        "f(x) ←\n  y ← x → lagDiff 2 → abs\n  ⟨n: length y ∥ s: sum y ∥ p: ∑i y[i]² ∥ q: ∑i,j y[i]*y[j]⟩",
+        "f(x) ← ⟨a: sum(x × (x → reverse)) ∥ b: sum((x - (x → reverse))²)⟩",
+        "f(x) ←\n  y ← x → lagDiff 2 → abs\n  ⟨n: length(y) ∥ s: sum(y) ∥ p: ∑i y[i]² ∥ q: ∑i,j y[i]*y[j]⟩",
         "f(x) ← x → windowSum 4 → lagDiff 1 → take 0",
         "f(x) ← x → sign → abs → sum",
         "f(x) ← x → lagDiff 3 → abs → windowSum 7 → sum",
@@ -109,7 +109,7 @@ fn native() {
         include_str!("../examples/trends.tes"),
         "f(x) ← x → sign → frequencies → keysByCount(desc) → length",
         "f(x) ← x → positive",
-        "f(x) ← sum ((x - (x → reverse))²)",
+        "f(x) ← sum((x - (x → reverse))²)",
     ]
     .iter()
     .enumerate()
@@ -202,7 +202,7 @@ fn native() {
 #[test]
 fn offline_training_checks_variants() {
     let rank = Program::parse("f(x) ← x → scanSum → sort → take 4").unwrap();
-    let paired = Program::parse("f(x) ← sum ((x - (x → reverse))²)").unwrap();
+    let paired = Program::parse("f(x) ← sum((x - (x → reverse))²)").unwrap();
     let keys =
         Program::parse("f(x) ← x → sign → frequencies → keysByCount(desc) → length").unwrap();
     assert!(keys.explain().contains("cardinality ≤ min(n,3)"));
@@ -223,7 +223,7 @@ fn offline_training_checks_variants() {
 
 #[test]
 fn feature_updates_and_windows() {
-    let p=Program::parse("f(x) ←\n  y ← x → abs → sign → positive\n  ⟨n: length y ∥ q: ∑i,j y[i]*y[j] ∥ r: y → sort → reverse → take 2⟩").unwrap();
+    let p=Program::parse("f(x) ←\n  y ← x → abs → sign → positive\n  ⟨n: length(y) ∥ q: ∑i,j y[i]*y[j] ∥ r: y → sort → reverse → take 2⟩").unwrap();
     let mut x = (0..64).map(|i| i % 9 - 5).collect::<Vec<_>>();
     let mut live = p.live(
         x.clone(),
@@ -360,9 +360,9 @@ fn edits_and_ranges_beyond_64_bits_match_the_reference() {
     };
     let mut large = 0;
     for source in [
-        "f(x) ←\n  y ← x → abs → sign → positive\n  ⟨n: length y ∥ q: ∑i,j y[i]*y[j] ∥ r: y → sort → reverse → take 2⟩",
-        "f(x) ← ⟨s: sum x ∥ e: ∑i x[i]² ∥ d: ∑i,j (x[i] - x[j])²⟩",
-        "f(x) ←\n  y ← x → abs\n  ⟨a: y → sort → take 3 ∥ b: y → sort → reverse → take 3 ∥ c: sum y⟩",
+        "f(x) ←\n  y ← x → abs → sign → positive\n  ⟨n: length(y) ∥ q: ∑i,j y[i]*y[j] ∥ r: y → sort → reverse → take 2⟩",
+        "f(x) ← ⟨s: sum(x) ∥ e: ∑i x[i]² ∥ d: ∑i,j (x[i] - x[j])²⟩",
+        "f(x) ←\n  y ← x → abs\n  ⟨a: y → sort → take 3 ∥ b: y → sort → reverse → take 3 ∥ c: sum(y)⟩",
         "f(x) ← x → positive → sort → reverse → take 2",
         "f(x) ← x → lagDiff 1 → windowSum 2 → sum",
         "f(x) ← x → scanSum → abs → sort → reverse → take 2",
@@ -479,7 +479,7 @@ fn mixed_reference() {
     for bad in [
         "f(x) ← ∑i y[i]",
         "f(x) ← ∑i x[j]",
-        "f(x) ←\n  a ← sum x\n  ∑i a[i]",
+        "f(x) ←\n  a ← sum(x)\n  ∑i a[i]",
         "requires input length ≥ 1\nf(x) ← ∑i x[i]",
     ] {
         assert!(Program::parse(bad).is_err(), "{bad}");
@@ -491,7 +491,7 @@ fn mixed_reference() {
 fn generated_mixed() {
     for k in [0, 1, 5, 17, 33, 128] {
         for order in ["", " → reverse"] {
-            let p=Program::parse(&format!("f(x) ← ⟨total: sum x ∥ a: ∑i,j x[i] * x[j] ∥ b: ∑i x[i]² ∥ ranked: x → sort{order} → take {k}⟩")).unwrap();
+            let p=Program::parse(&format!("f(x) ← ⟨total: sum(x) ∥ a: ∑i,j x[i] * x[j] ∥ b: ∑i x[i]² ∥ ranked: x → sort{order} → take {k}⟩")).unwrap();
             for n in [0, 1, 2, 5, 17, 33, 66, 128] {
                 let xs = (0..n).map(|i| i * 73 % 39 - 19).collect::<Vec<_>>();
                 assert_eq!(p.run(&xs), p.reference(&xs), "{n} {k} {order}");

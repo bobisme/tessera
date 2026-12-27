@@ -146,15 +146,15 @@ impl Files {
     }
 }
 
-const TRY: &str = "use std.fs as fs
-main(name, text) : String × String → Result Unit IOError ← fs.tryWriteText(name, text)
+const TRY: &str = "use std.fs
+main(name: String, text: String) → Result Unit IOError ← fs.tryWriteText(name, text)
 ";
-const STOP: &str = "use std.fs as fs
-main(name, text) : String × String → Unit ← fs.writeText(name, text)
+const STOP: &str = "use std.fs
+main(name: String, text: String) → Unit ← fs.writeText(name, text)
 ";
-const PATHS: &str = "use std.fs as fs
+const PATHS: &str = "use std.fs
 use std.path (fromText)
-main(name, text) : String × String → Result Unit IOError ← fs.tryWriteText(fromText(name), text)
+main(name: String, text: String) → Result Unit IOError ← fs.tryWriteText(fromText(name), text)
 ";
 
 /// Each kind of name and file, for both functions and for a `Path`.
@@ -279,10 +279,10 @@ fn grants_and_launches_are_those_of_run() {
 fn a_path_keeps_its_bytes() {
     let packaged = Packaged::new();
     let files = Files::new();
-    let source = "use std.fs as fs
+    let source = "use std.fs
 use std.cli (args)
 use std.path (fromNative)
-main(text) : String → Result Unit IOError ←
+main(text: String) → Result Unit IOError ←
   words ← args()?
   fs.tryWriteText(fromNative(words[0]), text)
 ";
@@ -309,8 +309,8 @@ main(text) : String → Result Unit IOError ←
 fn staging_names_are_reserved_only_beside_replacements() {
     let packaged = Packaged::new();
     let files = Files::new();
-    let source = "use std.fs as fs
-main(name, text) : String × String → Result Unit IOError ←
+    let source = "use std.fs
+main(name: String, text: String) → Result Unit IOError ←
   if text = \"never\" then fs.replaceFileAtomic(\"b\", encodeUtf8(text)) else fs.tryWriteText(name, text)
 ";
     let program = Engines::new(&packaged, "beside", source);
@@ -443,16 +443,16 @@ fn errors_of_the_system_are_those_of_run() {
 fn a_missing_right_is_that_of_run() {
     let packaged = Packaged::new();
     let files = Files::new();
-    let body = "use std.task as task
-use std.fs as fs
-tried(unit) : Unit → String ← match fs.tryWriteText(\"a\", \"x\")
+    let body = "use std.task
+use std.fs
+tried(unit: Unit) → String ← match fs.tryWriteText(\"a\", \"x\")
   Ok(_) → \"ok\"
   Err(e) → f\"{e}\"
-stops(unit) : Unit → String ←
+stops(unit: Unit) → String ←
   _ ← fs.writeText(\"a\", \"x\")
   \"ok\"
-below(unit) : Unit → String ← task.both(tried, unit ↦ 1, [\"fs.write\"]).0
-main(case, rest) : Int × Int → String ←
+below(unit: Unit) → String ← task.both(tried, unit ↦ 1, [\"fs.write\"]).0
+main(case: Int, rest: Int) → String ←
   if case = 0 then tried(())
   else if case = 1 then stops(())
   else if case = 2 then task.both(tried, unit ↦ 1, []).0
@@ -511,14 +511,14 @@ fn each_package_must_grant_the_file() {
         fs::write(package.join("src").join(file), source).unwrap();
         package.join("src").join(file)
     };
-    let store = "use std.fs as fs
-pub put(name) : String → Result Unit IOError ← fs.tryWriteText(name, \"by store\")
+    let store = "use std.fs
+pub put(name: String) → Result Unit IOError ← fs.tryWriteText(name, \"by store\")
 ";
     let grants = "\n[grants]\nwrites = [\"both\", \"store\"]\n";
     write("store", grants, "lib.tes", store);
     let body = "use store (put)
-use std.fs as fs
-main(name, own) : String × Bool → Result Unit IOError ←
+use std.fs
+main(name: String, own: Bool) → Result Unit IOError ←
   if own then fs.tryWriteText(name, \"by app\") else put(name)
 ";
     let depends = "\n[dependencies]\nstore = { path = \"../store\" }\n";
@@ -554,8 +554,8 @@ fn writes_come_in_the_order_of_run() {
     let packaged = Packaged::new();
     let files = Files::new();
     let programs = [
-        "use std.fs as fs
-main(n, m) : Int × Int → Result (Seq String) IOError ←
+        "use std.fs
+main(n: Int, m: Int) → Result (Seq String) IOError ←
   _ ← fs.tryWriteText(\"new\", \"one\")?
   a ← fs.tryReadText(\"new\")?
   _ ← fs.tryWriteText(\"new\", f\"{a} two\")?
@@ -565,27 +565,27 @@ main(n, m) : Int × Int → Result (Seq String) IOError ←
   _ ← fs.tryWriteText(\"a\", b)?
   Ok([a, b, c])
 ",
-        "use std.fs as fs
+        "use std.fs
 both(f) ←
   a ← fs.readUpTo(2, f)?
   _ ← fs.tryWriteText(\"a\", \"changed\")?
   b ← fs.readUpTo(9, f)?
   Ok(length(a) × 100 + length(b))
-main(n, m) : Int × Int → Result Int IOError ← fs.withFile(\"a\", ReadOnly, both)
+main(n: Int, m: Int) → Result Int IOError ← fs.withFile(\"a\", ReadOnly, both)
 ",
-        "use std.fs as fs
-use std.task as task
+        "use std.fs
+use std.task
 use std.seq (range)
 use std.math (remainder)
-one(i) : Int → Result Unit IOError ← fs.tryWriteText(if remainder(i, 2) = 0 then \"new\" else \"a\", f\"{i}\")
-main(n, m) : Int × Int → Seq Bool ← map(isOk, task.mapConcurrent(3, one, range(0, 20), [\"fs.write\"]))
+one(i: Int) → Result Unit IOError ← fs.tryWriteText(if remainder(i, 2) = 0 then \"new\" else \"a\", f\"{i}\")
+main(n: Int, m: Int) → Seq Bool ← map(isOk, task.mapConcurrent(3, one, range(0, 20), [\"fs.write\"]))
 ",
-        "use std.fs as fs
-use std.task as task
-work(n) : Int → Int ←
+        "use std.fs
+use std.task
+work(n: Int) → Int ←
   _ ← fs.writeText(\"no/new\", \"x\")
   n
-main(n, m) : Int × Int → Int ← task.bracket(n, work, (n, o) ↦ fs.writeText(\"new\", \"released\"))
+main(n: Int, m: Int) → Int ← task.bracket(n, work, (n, o) ↦ fs.writeText(\"new\", \"released\"))
 ",
     ];
     for (n, source) in programs.iter().enumerate() {
@@ -666,10 +666,10 @@ fn a_refused_allocation_is_reported() {
     let packaged = Packaged::new();
     let files = Files::new();
     let library = packaged.preload("refuse", include_str!("support/refuse.c"));
-    let source = "use std.fs as fs
+    let source = "use std.fs
 use std.io (printOrFail)
 use std.path (fromText)
-main() : () → String ←
+main() → String ←
   _ ← printOrFail(\"armed\")
   match fs.tryWriteText(fromText(\"a\"), \"new\")
     Ok(_) → \"written\"
@@ -704,14 +704,14 @@ main() : () → String ←
 fn what_is_written_is_released() {
     let packaged = Packaged::new();
     let files = Files::new();
-    let source = "use std.fs as fs
+    let source = "use std.fs
 use std.seq (range)
 use std.text (joinWith)
 one(name, text) ← if isOk(fs.tryWriteText(name, text)) then 1 else 10
 turn(total, i) ←
   text ← joinWith(\"\", map(k ↦ \"0123456789\", range(0, 5000)))
   total + one(\"a\", text) + one(\"hard\", text) + one(\"b/no\", text)
-main(n) : Int → Int ← fold(turn, 0, range(0, n))
+main(n: Int) → Int ← fold(turn, 0, range(0, n))
 ";
     let program = Engines::new(&packaged, "many", source);
     let input = packaged.dir.path().join("turns");
@@ -739,7 +739,7 @@ fn renames(packaged: &Packaged) -> Vec<Engines> {
             "Result Unit IOError"
         };
         let source = format!(
-            "use std.fs as fs\nuse std.path (fromText)\nmain(from, to) : String × String → {result} ← {call}\n"
+            "use std.fs\nuse std.path (fromText)\nmain(from: String, to: String) → {result} ← {call}\n"
         );
         Engines::new(packaged, name, &source)
     };
@@ -853,15 +853,15 @@ fn both_names_of_a_rename_need_each_right() {
     let output = programs[0].compare(&["/dev/null"], b"");
     assert!(text(&output.stderr).contains("no provider bound for fs.rename"));
 
-    let body = "use std.task as task
-use std.fs as fs
-tried(unit) : Unit → String ← match fs.tryRename(\"a\", \"new\")
+    let body = "use std.task
+use std.fs
+tried(unit: Unit) → String ← match fs.tryRename(\"a\", \"new\")
   Ok(_) → \"ok\"
   Err(e) → f\"{e}\"
-stops(unit) : Unit → String ←
+stops(unit: Unit) → String ←
   _ ← fs.rename(\"a\", \"new\")
   \"ok\"
-main(case, rest) : Int × Int → String ←
+main(case: Int, rest: Int) → String ←
   if case = 0 then tried(())
   else if case = 1 then stops(())
   else if case = 2 then task.both(tried, unit ↦ 1, [\"fs.rename\"]).0
@@ -908,10 +908,10 @@ main(case, rest) : Int × Int → String ←
 fn odd_names_are_renamed_as_in_run() {
     let packaged = Packaged::new();
     let files = Files::new();
-    let source = "use std.fs as fs
+    let source = "use std.fs
 use std.cli (args)
 use std.path (fromNative)
-main(kept) : String → Result Unit IOError ←
+main(kept: String) → Result Unit IOError ←
   words ← args()?
   if kept = \"never\" then REPLACE else fs.tryRename(fromNative(words[0]), fromNative(words[1]))
 ";
@@ -949,16 +949,16 @@ main(kept) : String → Result Unit IOError ←
 fn renames_and_writes_take_turns() {
     let packaged = Packaged::new();
     let files = Files::new();
-    let source = "use std.fs as fs
-use std.task as task
+    let source = "use std.fs
+use std.task
 use std.seq (range)
 turn(total, i) ←
   _ ← fs.writeText(\"new\", f\"{i}\")
   _ ← fs.rename(\"new\", \"a\")
   text ← fs.readText(\"a\", 9)
   total + length(text) + (if isOk(fs.tryRename(\"new\", \"a\")) then 1000000 else 0)
-work(n) : Int → Int ← fold(turn, 0, range(0, n))
-main(n, m) : Int × Int → Int ← task.both(unit ↦ work(n), unit ↦ m, [\"fs.write\", \"fs.rename\", \"fs.read\"]).0
+work(n: Int) → Int ← fold(turn, 0, range(0, n))
+main(n: Int, m: Int) → Int ← task.both(unit ↦ work(n), unit ↦ m, [\"fs.write\", \"fs.rename\", \"fs.read\"]).0
 ";
     let program = Engines::new(&packaged, "turns", source);
     let (output, changed) = files.compare(&program, "[2000, 1]", |command| {

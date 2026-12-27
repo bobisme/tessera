@@ -76,7 +76,7 @@ fn two_runtime_queries_follow_their_own_scope_and_order() {
     ] {
         let mut source =
             include_str!("../examples/log-queries.tes").replace(&format!("{a} ∧ {b}"), &expr);
-        source.push_str(&format!("\nflags(lines,queries,omissions) : Seq String × Seq String × Seq String → Seq (Seq (Seq Bool)) ← map(query ↦ map(omit ↦ map(line ↦ {expr}, lines), omissions), queries)\n"));
+        source.push_str(&format!("\nflags(lines: Seq String,queries: Seq String,omissions: Seq String) → Seq (Seq (Seq Bool)) ← map(query ↦ map(omit ↦ map(line ↦ {expr}, lines), omissions), queries)\n"));
         std::fs::write(&file, &source).unwrap();
         let project = Project::load(&file).unwrap();
         for entry in ["main", "count", "flags"] {
@@ -184,7 +184,7 @@ fn runtime_inclusion_with_fixed_exclusion() {
     ] {
         let mut source = include_str!("../examples/log-query-clean.tes")
             .replace(&format!("{required} ∧ {forbidden}"), &expr);
-        source.push_str(&format!("\nflags(lines,queries) : Seq String × Seq String → Seq (Seq Bool) ← map(query ↦ map(line ↦ {expr}, lines), queries)\n"));
+        source.push_str(&format!("\nflags(lines: Seq String,queries: Seq String) → Seq (Seq Bool) ← map(query ↦ map(line ↦ {expr}, lines), queries)\n"));
         std::fs::write(&file, &source).unwrap();
         let project = Project::load(&file).unwrap();
         let long = "x".repeat(8192);
@@ -289,7 +289,7 @@ fn ordered_literal_pair_preserves_both_orders_and_empty_needles() {
                 &expr,
             );
             source.push_str(&format!(
-                "\nflags(lines) : Seq String → Seq Bool ← map(line ↦ {expr}, lines)\n"
+                "\nflags(lines: Seq String) → Seq Bool ← map(line ↦ {expr}, lines)\n"
             ));
             std::fs::write(&file, source).unwrap();
             let project = Project::load(&file).unwrap();
@@ -544,7 +544,7 @@ fn captured_queries_follow_outer_rows_and_preserve_lazy_errors() {
         ("line", "", false),
         ("q", " ∨ line[100] = 'x'", false),
     ] {
-        std::fs::write(&file,format!("use std.text as text\nmain(lines, queries) : Seq String × Seq String → Seq (Seq Bool) ←\n  map(q ↦ map(line ↦ text.find(line, {query}) ≠ None(){tail}, lines), queries)\n")).unwrap();
+        std::fs::write(&file,format!("use std.text\nmain(lines: Seq String, queries: Seq String) → Seq (Seq Bool) ←\n  map(q ↦ map(line ↦ text.find(line, {query}) ≠ None(){tail}, lines), queries)\n")).unwrap();
         let linked = Project::load(&file).unwrap().link().unwrap();
         let plan = linked.scalar_plan().unwrap();
         assert_eq!(plan.explain().contains("prepared query per map"), eligible);
@@ -662,7 +662,7 @@ fn single_literal_leaves_spans_and_fallible_branches_alone() {
             r#"text.find(line, "ERROR") ≠ None() ∨ text.find(line, "X") = None()"#,
         ),
     ] {
-        std::fs::write(&file,format!("use std.text as text\nuse std.bytes (Span)\nmain(lines) : Seq String → {kind} ← map(line ↦ {expr}, lines)\n")).unwrap();
+        std::fs::write(&file,format!("use std.text\nuse std.bytes (Span)\nmain(lines: Seq String) → {kind} ← map(line ↦ {expr}, lines)\n")).unwrap();
         let linked = Project::load(&file).unwrap().link().unwrap();
         let plan = linked.scalar_plan().unwrap();
         assert!(!plan.explain().contains("prepared literal search"));

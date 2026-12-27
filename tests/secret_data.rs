@@ -248,11 +248,11 @@ fn linked_aliases_cannot_downgrade_a_secret_at_a_helper_boundary() {
     .unwrap();
     for (source, diagnostic) in [
         (
-            "use library (empty, count)\npub main() : () → Int ← count(empty())",
+            "use library (empty, count)\npub main() → Int ← count(empty())",
             "result cannot disclose Secret",
         ),
         (
-            "use library (empty, count)\npublicValue(x) : Int → Int ← x\nmain() : () → Int ← publicValue(count(empty()))",
+            "use library (empty, count)\npublicValue(x: Int) → Int ← x\nmain() → Int ← publicValue(count(empty()))",
             "type ascription cannot erase a Secret classification",
         ),
         (
@@ -260,7 +260,7 @@ fn linked_aliases_cannot_downgrade_a_secret_at_a_helper_boundary() {
             "requires an explicit signature",
         ),
         (
-            "use library (empty, count)\nuse std.io (tryPrint)\nmain() : () → Result Unit IOError ← tryPrint(count(empty()))",
+            "use library (empty, count)\nuse std.io (tryPrint)\nmain() → Result Unit IOError ← tryPrint(count(empty()))",
             "tryPrint cannot disclose Secret",
         ),
     ] {
@@ -286,7 +286,7 @@ fn opacity_and_recursive_nominal_payloads_do_not_hide_classification() {
         "type PrivateRows ← Seq (Secret String)\n\
          pub opaque type Parent ← Parent(Seq Child)\n\
          type Child ← Recur(Seq Parent) | Payload(PrivateRows)\n\
-         main() : () → Parent ← Parent([])",
+         main() → Parent ← Parent([])",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -307,7 +307,7 @@ fn classified_results_fail_before_provider_effects() {
     fs::write(
         &entry,
         r#"use std.io (tryPrint)
-main() : () → ⟨result: Seq (Secret String)⟩ ←
+main() → ⟨result: Seq (Secret String)⟩ ←
   _ ← tryPrint("synthetic-fixture-value")
   ⟨result: []⟩
 "#,
@@ -338,7 +338,7 @@ fn classified_result_in_an_error_arm_is_rejected_before_effects_or_error_formatt
         &entry,
         "use library (empty, count)\n\
          use std.io (tryPrint)\n\
-         main() : () → Result Unit (Option (Secret Int)) ←\n  \
+         main() → Result Unit (Option (Secret Int)) ←\n  \
            _ ← discard(tryPrint(\"must not dispatch\"))\n  \
            Err(Some(count(empty())))\n",
     )
@@ -364,7 +364,7 @@ fn cli_diagnostics_reject_classified_input_without_opening_it_or_exporting() {
     let entry = dir.path().join("entry.tes");
     let input = dir.path().join(SENTINEL);
     let executable = dir.path().join("native");
-    fs::write(&entry, "main(x) : Secret String → Int ← 1").unwrap();
+    fs::write(&entry, "main(x: Secret String) → Int ← 1").unwrap();
     let tessera = || Command::new(env!("CARGO_BIN_EXE_tessera"));
     for (command, operation, class) in [
         ("run", "input", "precondition"),

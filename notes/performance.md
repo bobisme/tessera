@@ -20,7 +20,7 @@ Rust can implement the same algorithm. Tessera's opportunity is to choose it aut
 
 ```tessera
 solve(xs) ←
-  counts ← frequencies xs
+  counts ← frequencies(xs)
   ⟨ most:  counts → keysByCount(desc) → take 3 → product
     least: counts → keysByCount(asc)  → take 3 → product ⟩
 ```

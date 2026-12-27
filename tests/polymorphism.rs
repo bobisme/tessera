@@ -127,20 +127,20 @@ fn symbolic_signatures_report_kind_and_substitution_errors() {
             ["Nominal x is not part of Tessera any more", "as in Type x"],
         ),
         (
-            "same(a,b) : Type t × Type t → Type t ← a\nmain() : () → Int ← same(1, \"one\")",
+            "same(a: Type t,b: Type t) → Type t ← a\nmain() → Int ← same(1, \"one\")",
             ["Type 't' from argument 1", "argument 2"],
         ),
         (
-            "first(a,b) : Vec (Type t) n × Vec (Type t) n → Vec (Type t) n ← a
-main() : () → Vec Int 2 ← first([1, 2], [1, 2, 3])",
+            "first(a: Vec (Type t) n,b: Vec (Type t) n) → Vec (Type t) n ← a
+main() → Vec Int 2 ← first([1, 2], [1, 2, 3])",
             ["Nat 'n' from argument 1", "argument 2"],
         ),
         (
-            "bad(x) : Type a → Type a ← \"not an Int\"\nmain() : () → Int ← bad(7)",
+            "bad(x: Type a) → Type a ← \"not an Int\"\nmain() → Int ← bad(7)",
             ["Type 'a' from argument 1", "result"],
         ),
         (
-            "bad(x) : Int → Type a ← x\nmain() : () → Int ← bad(7)",
+            "bad(x: Int) → Type a ← x\nmain() → Int ← bad(7)",
             ["unbound output symbol 'a'", "kind Type"],
         ),
     ] {
@@ -222,7 +222,7 @@ main(x) ← recur(x)";
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "recur(x) ← recur((x, x))\nmain(x) : Int → Int ← recur(x)\n",
+        "recur(x) ← recur((x, x))\nmain(x: Int) → Int ← recur(x)\n",
     )
     .unwrap();
     let (success, output) = cli("type", &entry, "");
@@ -272,11 +272,11 @@ fn effectful_definitions_and_computed_functions_stay_monomorphic() {
     let entry = dir.path().join("main.tes");
     for (source, expected) in [
         (
-            "use std.fs as fs
+            "use std.fs
 notice(x) ←
   _ ← discard(fs.withFile(\"header\", ReadOnly, file ↦ fs.readUpTo(1, file)))
   x
-main() : () → (Int, String) ← (notice(1), notice(\"two\"))",
+main() → (Int, String) ← (notice(1), notice(\"two\"))",
             "effectful definition is monomorphic",
         ),
         (
@@ -284,7 +284,7 @@ main() : () → (Int, String) ← (notice(1), notice(\"two\"))",
 notice(x) ←
   _ ← print(\"hello\")
   x
-main() : () → (Int, String) ← (notice(1), notice(\"two\"))",
+main() → (Int, String) ← (notice(1), notice(\"two\"))",
             "effectful definition is monomorphic",
         ),
         (
@@ -292,7 +292,7 @@ main() : () → (Int, String) ← (notice(1), notice(\"two\"))",
 maker() ←
   _ ← print(\"hello\")
   x ↦ x
-main() : () → (Int, String) ←
+main() → (Int, String) ←
   f ← maker()
   alias ← f
   (f(1), \"two\" → alias)",
@@ -301,7 +301,7 @@ main() : () → (Int, String) ←
         (
             "use std.io (printOrFail as print)
 choose(ignored, x) ← x
-main() : () → (Int, String) ←
+main() → (Int, String) ←
   f ← choose(print(\"hello\"))
   (f(1), f(\"two\"))",
             "effectful computed function is monomorphic",
@@ -309,7 +309,7 @@ main() : () → (Int, String) ←
         (
             "use std.io (printOrFail as print)
 keep(ignored,x) ← x
-main() : () → (Int, String) ←
+main() → (Int, String) ←
   f ← x ↦ keep(print(\"hello\"), x)
   (f(1), f(\"two\"))",
             "effectful definition is monomorphic",
@@ -326,7 +326,7 @@ main() : () → (Int, String) ←
 notice(x) ←
   _ ← print(\"hello\")
   x
-main() : () → (Int, Int) ← (notice(1), notice(2))",
+main() → (Int, Int) ← (notice(1), notice(2))",
     )
     .unwrap();
     let (success, output) = cli("type", &entry, "");

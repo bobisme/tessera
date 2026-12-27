@@ -1,7 +1,7 @@
 # Checked arithmetic supplies a distinct predicate-evaluation failure.
-positive(n) : Int → Bool ← quotient(12, n) > 0
+positive(n: Int) → Bool ← quotient(12, n) > 0
 
-pub checked(n) : Int → Result Int String
+pub checked(n: Int) → Result Int String
   spec
     requires n ≥ 0
     requires n ≠ 2

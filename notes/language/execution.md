@@ -10,7 +10,7 @@ Except where marked implemented, the examples describe future Tessera.
 reciprocalOrZero(x) ← if x = 0 then 0.0 else 1.0 ÷ x
 
 type Outcome ← Found(Int) | Missing
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   match if n = 0 then Missing else Found(n)
     Found(x) → x
     Missing → 0
@@ -340,8 +340,8 @@ copyHeader(path) ←
 In edition 1, import these operations from `std.fs`:
 
 ```tessera
-use std.fs as fs
-copyHeader(path) : String → Result Bytes IOError ←
+use std.fs
+copyHeader(path: String) → Result Bytes IOError ←
   fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(80, file))
 ```
 

@@ -176,7 +176,7 @@ fn what_recursion_does_not_support_is_refused() {
             "not functions",
         ),
         (
-            "use std.io as io\n\nshow(ts: Seq Int) → Unit ← match ts\n  [] → io.printOrFail(\"done\")\n  [_, ..rest] → show(rest)\n",
+            "use std.io\n\nshow(ts: Seq Int) → Unit ← match ts\n  [] → io.printOrFail(\"done\")\n  [_, ..rest] → show(rest)\n",
             "cannot have effects; it has 'io.stdout'",
         ),
     ] {
@@ -328,7 +328,7 @@ fn both(source: &str) -> [String; 2] {
 #[test]
 fn declared_lengths_are_compared_when_a_call_returns() {
     for (name, functions, result) in LENGTHS {
-        let main = format!("main(xs) : Seq (Vec Int _) → Int ←\n  {result}\n");
+        let main = format!("main(xs: Seq (Vec Int _)) → Int ←\n  {result}\n");
         let [recursive, ordinary] = both(&format!("{functions}{main}"));
         let failure = diagnostic(&recursive, "[[[1]]]").unwrap_err();
         let expected = "shape [1] does not match expected [2]";
@@ -392,14 +392,14 @@ fn declared_lengths_are_compared_in_callbacks_and_entries() {
 
     // A helper that calls the function is not named, as for an ordinary call.
     let (_, last, _) = LENGTHS[0];
-    let helper = "h(xs) : Seq (Vec Int _) → Int ← length(last(xs))\nmain(xs) : Seq (Vec Int _) → Int ← 1 + h(xs)\n";
+    let helper = "h(xs: Seq (Vec Int _)) → Int ← length(last(xs))\nmain(xs: Seq (Vec Int _)) → Int ← 1 + h(xs)\n";
     let [recursive, ordinary] = both(&format!("{last}{helper}"));
     let failure = diagnostic(&recursive, "[[[1]]]").unwrap_err();
     assert_eq!(failure["call"]["line"], 5, "{failure}");
     assert_eq!(Err(failure), diagnostic(&ordinary, "[[[1]]]"));
 
     // The entry itself reports its result, and a call to it the ascription.
-    let entry = "main(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → main(rest)\n  [] → [0, 0]\n";
+    let entry = "main(xs: Seq (Vec Int _)) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → main(rest)\n  [] → [0, 0]\n";
     for (input, class) in [
         ("[[[1]]]", "postcondition"),
         ("[[[9,9],[1]]]", "precondition"),
@@ -431,11 +431,11 @@ fn a_recursive_call_costs_two_steps_more() {
 /// The recursive call has the declared length, and a branch beside it does not.
 #[test]
 fn a_branch_does_not_lend_its_length_to_the_others() {
-    let source = "f(xs, z) : Seq (Vec Int _) × Vec Int 2 → Option (Seq Int, Vec Int 2) ← match xs
+    let source = "f(xs: Seq (Vec Int _), z: Vec Int 2) → Option (Seq Int, Vec Int 2) ← match xs
   [] → Some(([1], z))
   [x] → Some((z, x))
   [_, ..rest] → f(rest, z)
-main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Int ← match f(xs, z)
+main(xs: Seq (Vec Int _), z: Vec Int 2) → Int ← match f(xs, z)
   Some(p) → length(p.1)
   None → 0
 ";
@@ -451,11 +451,11 @@ main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Int ← match f(xs, z)
     // Branches that prove two lengths prove none.
     let branches = |declared: &str| {
         format!(
-            "f(xs, y, z) : Seq Int × Vec Int 2 × Vec Int 3 → Vec Int {declared} ← match xs
+            "f(xs: Seq Int, y: Vec Int 2, z: Vec Int 3) → Vec Int {declared} ← match xs
   [] → y
   [_] → z
   [_, ..rest] → f(rest, y, z)
-main(xs, y, z) : Seq Int × Vec Int 2 × Vec Int 3 → Int ← length(f(xs, y, z))
+main(xs: Seq Int, y: Vec Int 2, z: Vec Int 3) → Int ← length(f(xs, y, z))
 "
         )
     };

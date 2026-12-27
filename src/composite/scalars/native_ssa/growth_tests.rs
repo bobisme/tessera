@@ -7,7 +7,7 @@ use crate::{
 };
 use std::{fmt::Write, fs, path::Path, process::Command};
 
-const HEAD: &str = "use std.bytes as bytes\nuse std.csv as csv\nuse std.json as json\nuse std.text as text\nuse std.collections as c\nuse std.seq as seq\nnone() : () → Seq Int ← []\none(x) : Int → Seq Int ← [x]\n";
+const HEAD: &str = "use std.bytes\nuse std.csv\nuse std.json\nuse std.text\nuse std.collections as c\nuse std.seq\nnone() → Seq Int ← []\none(x: Int) → Seq Int ← [x]\n";
 
 #[derive(Debug)]
 struct Traffic {
@@ -179,13 +179,13 @@ fn copies(body: &str, bytes: usize, result: impl Fn(i64) -> i64) {
 #[test]
 fn appending_items_and_blocks_is_linear() {
     linear(
-        "main(n) : Int → Int ← length(iterate(s ↦ seq.append(s, one(length(s))), n, none()))\n",
+        "main(n: Int) → Int ← length(iterate(s ↦ seq.append(s, one(length(s))), n, none()))\n",
         40,
         |n| n,
     );
     linear(
-        "block(i) : Int → Seq Int ← [i, 1, 2, 3, 4, 5, 6, 7]
-main(n) : Int → Int ←
+        "block(i: Int) → Seq Int ← [i, 1, 2, 3, 4, 5, 6, 7]
+main(n: Int) → Int ←
   s ← iterate(s ↦ seq.append(s, block(length(s))), n, none())
   length(s) + s[length(s) - 8]
 ",
@@ -193,9 +193,9 @@ main(n) : Int → Int ←
         |n| 8 * n + 8 * (n - 1),
     );
     linear(
-        "empty() : () → Seq String ← []
-word(x) : Int → Seq String ← [f\"w{x}\"]
-main(n) : Int → Int ←
+        "empty() → Seq String ← []
+word(x: Int) → Seq String ← [f\"w{x}\"]
+main(n: Int) → Int ←
   s ← iterate(s ↦ seq.append(s, word(1)), n, empty())
   length(s) + length(s[length(s) - 1])
 ",
@@ -207,7 +207,7 @@ main(n) : Int → Int ←
 #[test]
 fn table_updates_are_linear() {
     linear(
-        "main(n) : Int → Int ←
+        "main(n: Int) → Int ←
   m ← iterate(m ↦ c.mapInsert(length(m), 1, m), n, c.mapFromEntries([(0, 0)]))
   length(m) + c.mapGet(n, m)
 ",
@@ -216,7 +216,7 @@ fn table_updates_are_linear() {
     );
     // Replaced text becomes waste, which compaction bounds.
     linear(
-        "main(n) : Int → Int ←
+        "main(n: Int) → Int ←
   m ← iterate(m ↦ c.mapInsert(0, \"abcdefgh\", m), n, c.mapFromEntries([(0, \"\")]))
   length(c.mapGet(0, m))
 ",
@@ -230,7 +230,7 @@ fn table_updates_are_linear() {
 #[test]
 fn recursive_values_share_what_they_hold() {
     let head = "pub type T ← Leaf | Node(T, Int, T)
-value(t) : T → Int ←
+value(t: T) → Int ←
   match t
     Leaf() → 0
     Node(_, v, _) → v
@@ -243,12 +243,12 @@ value(t) : T → Int ←
         "root(t, i)",
     ] {
         let body = format!(
-            "{head}root(t, i) : T × Int → T ←
+            "{head}root(t: T, i: Int) → T ←
   match t
     Leaf() → Node(Node(Leaf(), 7, Leaf()), i, Leaf())
     Node(l, _, r) if value(l) = 7 → Node(l, i, Node(r, i, l))
     Node(l, _, r) → Node(r, i, l)
-main(n) : Int → Int ← value(fold((t, i) ↦ {step}, Leaf(), seq.range(0, n)))
+main(n: Int) → Int ← value(fold((t, i) ↦ {step}, Leaf(), seq.range(0, n)))
 "
         );
         linear(&body, 200, |n| n - 1);
@@ -256,12 +256,12 @@ main(n) : Int → Int ← value(fold((t, i) ↦ {step}, Leaf(), seq.range(0, n))
 }
 
 const BELOW: &str = "pub type J ← Null | Num(Int) | Arr(Seq J) | Obj(Map Int J)
-size(v) : J → Int ←
+size(v: J) → Int ←
   match v
     Arr(xs) → length(xs)
     Obj(m) → length(m)
     _ → 0
-push(v, i) : J × Int → J ←
+push(v: J, i: Int) → J ←
   match v
     Arr(xs) → Arr(seq.append(xs, [Num(i)]))
     _ → Arr([v])
@@ -279,7 +279,7 @@ fn values_recursive_below_a_collection_share_what_they_hold() {
     ] {
         linear(
             &format!(
-                "{BELOW}main(n) : Int → Int ← size(fold((t, i) ↦ {step}, Null(), seq.range(0, n)))\n"
+                "{BELOW}main(n: Int) → Int ← size(fold((t, i) ↦ {step}, Null(), seq.range(0, n)))\n"
             ),
             700,
             |_| size,
@@ -291,7 +291,7 @@ fn values_recursive_below_a_collection_share_what_they_hold() {
             &format!(
                 "use std.table (leftJoin)
 pub type J ← Null | Num(Int) | Arr(Seq J)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   rows ← map(i ↦ ({key}, Arr([Num(i), Null()])), seq.range(0, n))
   length(leftJoin(rows, rows))
 "
@@ -308,14 +308,14 @@ main(n) : Int → Int ←
 fn lists_in_recursive_values_grow_in_place() {
     linear(
         &format!(
-            "{BELOW}main(n) : Int → Int ← size(fold((v, i) ↦ push(v, i), Arr([Null()]), seq.range(0, n)))\n"
+            "{BELOW}main(n: Int) → Int ← size(fold((v, i) ↦ push(v, i), Arr([Null()]), seq.range(0, n)))\n"
         ),
         300,
         |n| n + 1,
     );
     linear(
         &format!(
-            "{BELOW}main(n) : Int → Int ← size(c.mapGet(7, fold((m, i) ↦ c.mapInsert(7, push(c.mapGet(7, m), i), m), c.mapFromEntries([(7, Arr([Null()]))]), seq.range(0, n))))\n"
+            "{BELOW}main(n: Int) → Int ← size(c.mapGet(7, fold((m, i) ↦ c.mapInsert(7, push(c.mapGet(7, m), i), m), c.mapFromEntries([(7, Arr([Null()]))]), seq.range(0, n))))\n"
         ),
         300,
         |n| n + 1,
@@ -323,7 +323,7 @@ fn lists_in_recursive_values_grow_in_place() {
     // `old` holds the list too, and is read at the end.
     linear(
         &format!(
-            "{BELOW}main(n) : Int → Int ←
+            "{BELOW}main(n: Int) → Int ←
   old ← c.mapFromEntries([(7, Arr(map(i ↦ Num(i), seq.range(0, n))))])
   new ← fold((m, i) ↦ c.mapInsert(7, push(c.mapGet(7, m), i), m), old, seq.range(0, n))
   1000 × size(c.mapGet(7, new)) + size(c.mapGet(7, old))
@@ -339,9 +339,9 @@ fn unchanged_state_fields_are_not_copied() {
     // Fields `a`, `b` and `c` hold 1,000 items and never change.
     linear(
         "type State ← ⟨a: Seq Int ∥ b: Seq String ∥ c: String ∥ d: Seq Int ∥ n: Int⟩
-step(s, i) : State × Int → Result State String ←
+step(s: State, i: Int) → Result State String ←
   if s.n < 0 then Err(\"stop\") else Ok(⟨s ∥ d: seq.append(s.d, one(i)) ∥ n: s.n + 1⟩)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   xs ← iterate(s ↦ seq.append(s, one(1)), 1000, none())
   b ← map(x ↦ \"abc\", xs)
   items ← iterate(s ↦ seq.append(s, one(1)), n, none())
@@ -358,11 +358,11 @@ main(n) : Int → Int ←
 /// The sequence of one key in a map grows without copying what it holds.
 #[test]
 fn values_grow_inside_a_map() {
-    let start = "start() : () → Map Int (Seq Int) ← c.mapFromEntries([(0, one(1))])
+    let start = "start() → Map Int (Seq Int) ← c.mapFromEntries([(0, one(1))])
 ";
     linear(
         &format!(
-            "{start}main(n) : Int → Int ←
+            "{start}main(n: Int) → Int ←
   m ← iterate(m ↦ c.mapInsert(0, seq.append(c.mapGet(0, m), one(1)), m), n, start())
   length(c.mapGet(0, m))
 "
@@ -376,9 +376,9 @@ fn values_grow_inside_a_map() {
     for (keys, bytes) in [(1, 700), (1000, 2 * 2 * 512)] {
         linear(
             &format!(
-                "{start}push(m, i) : Map Int (Seq Int) × Int → Map Int (Seq Int) ←
+                "{start}push(m: Map Int (Seq Int), i: Int) → Map Int (Seq Int) ←
   c.mapUpdate(i - quotient(i, {keys}) × {keys}, o ↦ Some(seq.append(getOr(o, none()), one(i))), m)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   s ← iterate(s ↦ (push(s.0, s.1), s.1 + 1), n, (start(), 0))
   length(c.mapGet(0, s.0)) × 1000 + length(s.0)
 "
@@ -395,7 +395,7 @@ main(n) : Int → Int ←
 #[test]
 fn a_long_value_stays_in_a_map_that_gets_more_keys() {
     linear(
-        "main(n) : Int → Int ←
+        "main(n: Int) → Int ←
   long ← iterate(m ↦ c.mapInsert(0, seq.append(c.mapGet(0, m), one(1)), m), 1000, c.mapFromEntries([(0, none())]))
   m ← iterate(m ↦ c.mapInsert(length(m), none(), m), n, long)
   length(c.mapGet(0, m)) + length(m)
@@ -411,12 +411,12 @@ fn values_grow_in_records_in_a_map() {
     // except that a text is copied once out and once back.
     linear(
         "type Group ← ⟨name: String ∥ items: Seq String ∥ old: Seq Int ∥ n: Int⟩
-word() : () → Seq String ← [\"word\"]
-push(s, i) : ⟨m: Map String Group ∥ n: Int⟩ × Int → ⟨m: Map String Group ∥ n: Int⟩ ←
+word() → Seq String ← [\"word\"]
+push(s: ⟨m: Map String Group ∥ n: Int⟩, i: Int) → ⟨m: Map String Group ∥ n: Int⟩ ←
   g ← c.mapGet(\"key\", s.m)
   next ← ⟨g ∥ items: seq.append(g.items, word()) ∥ n: g.n + 1⟩
   ⟨s ∥ m: c.mapInsert(\"key\", next, s.m) ∥ n: s.n + i⟩
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   old ← iterate(s ↦ seq.append(s, one(1)), 1000, none())
   ones ← iterate(s ↦ seq.append(s, one(1)), n, none())
   start ← ⟨m: c.mapFromEntries([(\"key\", ⟨name: \"abc\" ∥ items: word() ∥ old: old ∥ n: 0⟩)]) ∥ n: 0⟩
@@ -432,14 +432,14 @@ main(n) : Int → Int ←
 #[test]
 fn values_grow_in_a_map_in_a_map() {
     let start = "type Inner ← Map Int (Seq Int)
-start() : () → Map Int Inner ← c.mapFromEntries([(1, c.mapFromEntries([(2, one(0))]))])
+start() → Map Int Inner ← c.mapFromEntries([(1, c.mapFromEntries([(2, one(0))]))])
 ";
     linear(
         &format!(
-            "{start}push(m) : Map Int Inner → Map Int Inner ←
+            "{start}push(m: Map Int Inner) → Map Int Inner ←
   inner ← c.mapGet(1, m)
   c.mapInsert(1, c.mapInsert(2, seq.append(c.mapGet(2, inner), one(1)), inner), m)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   m ← iterate(push, n, start())
   length(c.mapGet(2, c.mapGet(1, m)))
 "
@@ -449,10 +449,10 @@ main(n) : Int → Int ←
     );
     linear(
         &format!(
-            "{start}none2() : () → Inner ← c.mapFromEntries([(9, none())])
-inner(o) : Option Inner → Option Inner ←
+            "{start}none2() → Inner ← c.mapFromEntries([(9, none())])
+inner(o: Option Inner) → Option Inner ←
   Some(c.mapUpdate(2, p ↦ Some(seq.append(getOr(p, none()), one(1))), getOr(o, none2())))
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   m ← iterate(m ↦ c.mapUpdate(1, inner, m), n, start())
   length(c.mapGet(2, c.mapGet(1, m)))
 "
@@ -466,10 +466,10 @@ main(n) : Int → Int ←
 #[test]
 fn a_value_stays_in_a_map_that_is_read_again() {
     copies(
-        "next(m) : Map Int (Seq Int) → Map Int (Seq Int) ←
+        "next(m: Map Int (Seq Int)) → Map Int (Seq Int) ←
   t ← c.mapInsert(0, seq.append(c.mapGet(0, m), one(1)), m)
   if length(c.mapGet(0, m)) > 1000000 then m else t
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   length(c.mapGet(0, iterate(next, n, c.mapFromEntries([(0, one(1))]))))
 ",
         8,
@@ -481,18 +481,18 @@ main(n) : Int → Int ←
 fn an_old_value_read_after_its_update_is_copied() {
     // The next state is the longer of both, so the old one is still needed.
     copies(
-        "next(s) : Seq Int → Seq Int ←
+        "next(s: Seq Int) → Seq Int ←
   t ← seq.append(s, one(1))
   if length(s) > 1000000 then s else t
-main(n) : Int → Int ← length(iterate(next, n, none()))
+main(n: Int) → Int ← length(iterate(next, n, none()))
 ",
         8,
         |n| n,
     );
     copies(
         "type Pair ← ⟨old: Map Int Int ∥ new: Map Int Int⟩
-next(p) : Pair → Pair ← ⟨old: p.new ∥ new: c.mapInsert(length(p.new), 1, p.new)⟩
-main(n) : Int → Int ←
+next(p: Pair) → Pair ← ⟨old: p.new ∥ new: c.mapInsert(length(p.new), 1, p.new)⟩
+main(n: Int) → Int ←
   m ← c.mapFromEntries([(0, 0)])
   p ← iterate(next, n, ⟨old: m ∥ new: m⟩)
   1000 * length(p.new) + length(p.old)
@@ -528,29 +528,29 @@ fn a_missed_read_refuses_the_build() {
     let mut accepted = Vec::new();
     for body in [
         // Taken in one arm, read after the join.
-        "main(n) : Int → Int ←\n  a ← one(n)\n  b ← if n > 1 then seq.append(a, one(2)) else none()\n  length(b) + length(a)\n",
+        "main(n: Int) → Int ←\n  a ← one(n)\n  b ← if n > 1 then seq.append(a, one(2)) else none()\n  length(b) + length(a)\n",
         // Taken in the other arm, whose join is nested in another.
-        "main(n) : Int → Int ←\n  a ← one(n)\n  b ← if n > 1 then (if n > 2 then none() else seq.append(a, one(2))) else none()\n  length(b) + sum(a)\n",
+        "main(n: Int) → Int ←\n  a ← one(n)\n  b ← if n > 1 then (if n > 2 then none() else seq.append(a, one(2))) else none()\n  length(b) + sum(a)\n",
         // Taken in one arm of a match, read in a later step.
-        "pick(n) : Int → Option Int ← if n > 1 then Some(n) else None\nmain(n) : Int → Int ←\n  a ← one(n)\n  b ← match pick(n)\n    Some(x) → seq.append(a, one(x))\n    None → none()\n  length(b) + sum(a)\n",
+        "pick(n: Int) → Option Int ← if n > 1 then Some(n) else None\nmain(n: Int) → Int ←\n  a ← one(n)\n  b ← match pick(n)\n    Some(x) → seq.append(a, one(x))\n    None → none()\n  length(b) + sum(a)\n",
         // Moved out as the result of an arm.
-        "main(n) : Int → Int ←\n  a ← one(n)\n  b ← if n > 1 then a else none()\n  c ← seq.append(b, one(3))\n  length(c) + sum(a)\n",
+        "main(n: Int) → Int ←\n  a ← one(n)\n  b ← if n > 1 then a else none()\n  c ← seq.append(b, one(3))\n  length(c) + sum(a)\n",
         // Taken by a loop's seed, read after the loop.
-        "main(n) : Int → Int ←\n  a ← one(n)\n  b ← iterate(s ↦ seq.append(s, one(length(s))), n, a)\n  length(b) + sum(a)\n",
+        "main(n: Int) → Int ←\n  a ← one(n)\n  b ← iterate(s ↦ seq.append(s, one(length(s))), n, a)\n  length(b) + sum(a)\n",
         // Taken inside a loop, read by the same iteration.
-        "main(n) : Int → Int ←\n  iterate(s ↦ (seq.append(s.0, one(s.1)), s.1 + length(s.0)), n, (none(), 0)).1\n",
+        "main(n: Int) → Int ←\n  iterate(s ↦ (seq.append(s.0, one(s.1)), s.1 + length(s.0)), n, (none(), 0)).1\n",
         // A table, through an arm.
-        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, 1)])\n  t ← if n > 1 then c.mapInsert(2, 2, m) else m\n  length(c.mapEntries(t)) + length(c.mapEntries(m))\n",
+        "main(n: Int) → Int ←\n  m ← c.mapFromEntries([(n, 1)])\n  t ← if n > 1 then c.mapInsert(2, 2, m) else m\n  length(c.mapEntries(t)) + length(c.mapEntries(m))\n",
         // A value moved out of a map that is read after the update.
-        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  t ← c.mapInsert(n, seq.append(c.mapGet(n, m), one(2)), m)\n  length(c.mapGet(n, t)) + length(c.mapGet(n, m))\n",
+        "main(n: Int) → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  t ← c.mapInsert(n, seq.append(c.mapGet(n, m), one(2)), m)\n  length(c.mapGet(n, t)) + length(c.mapGet(n, m))\n",
         // The same key is read between the move and the update.
-        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  s ← seq.append(c.mapGet(n, m), one(2))\n  t ← c.mapInsert(n, seq.append(s, c.mapGet(n, m)), m)\n  length(c.mapGet(n, t))\n",
+        "main(n: Int) → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  s ← seq.append(c.mapGet(n, m), one(2))\n  t ← c.mapInsert(n, seq.append(s, c.mapGet(n, m)), m)\n  length(c.mapGet(n, t))\n",
         // The moved value itself is read again.
-        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  s ← c.mapGet(n, m)\n  t ← c.mapInsert(n, seq.append(s, one(2)), m)\n  length(c.mapGet(n, t)) + sum(s)\n",
+        "main(n: Int) → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  s ← c.mapGet(n, m)\n  t ← c.mapInsert(n, seq.append(s, one(2)), m)\n  length(c.mapGet(n, t)) + sum(s)\n",
         // Another lane of the row is read again.
-        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, (one(1), one(2)))])\n  p ← c.mapGet(n, m)\n  t ← c.mapInsert(n, (seq.append(p.0, one(2)), one(3)), m)\n  length(c.mapGet(n, t).0) + sum(p.1)\n",
+        "main(n: Int) → Int ←\n  m ← c.mapFromEntries([(n, (one(1), one(2)))])\n  p ← c.mapGet(n, m)\n  t ← c.mapInsert(n, (seq.append(p.0, one(2)), one(3)), m)\n  length(c.mapGet(n, t).0) + sum(p.1)\n",
         // Moved out in one arm, and the map is read after the join.
-        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  t ← c.mapUpdate(n, o ↦ Some(seq.append(getOr(o, none()), one(2))), m)\n  length(c.mapGet(n, t)) + length(m)\n",
+        "main(n: Int) → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  t ← c.mapUpdate(n, o ↦ Some(seq.append(getOr(o, none()), one(2))), m)\n  length(c.mapGet(n, t)) + length(m)\n",
     ] {
         if let Err(refusal) = lowered(body) {
             panic!("{body}\n{refusal}");
@@ -627,7 +627,7 @@ fn a_loop_step_that_takes_an_outer_owner_is_refused() {
 #[test]
 fn code_size_adds_owners_and_branches() {
     let size = |branches: usize, owners: usize| {
-        let mut body = String::from("main(n) : Int → Int ←\n  a0 ← n\n");
+        let mut body = String::from("main(n: Int) → Int ←\n  a0 ← n\n");
         for owner in 0..owners {
             writeln!(body, "  k{owner} ← one(n)").unwrap();
         }
@@ -660,10 +660,10 @@ fn code_size_adds_owners_and_branches() {
 #[test]
 fn byte_builders_grow_in_place() {
     linear(
-        "push(s) : Result bytes.Builder bytes.Error → Result bytes.Builder bytes.Error ←
+        "push(s: Result bytes.Builder bytes.Error) → Result bytes.Builder bytes.Error ←
   held ← s?
   bytes.append(held, encodeUtf8(\"x\"))
-main(n) : Int → Int ← match iterate(push, n, bytes.builder(n))
+main(n: Int) → Int ← match iterate(push, n, bytes.builder(n))
   Ok(s) → length(bytes.finish(s))
   Err(_) → -1
 ",
@@ -674,10 +674,10 @@ main(n) : Int → Int ← match iterate(push, n, bytes.builder(n))
     linear(
         "type State ← ⟨n: Int ∥ held: bytes.Builder⟩
 type Outer ← ⟨total: Int ∥ state: State⟩
-push(o, x) : Outer × Int → Result Outer bytes.Error ←
+push(o: Outer, x: Int) → Result Outer bytes.Error ←
   held ← bytes.append(o.state.held, encodeUtf8(\"12345678\"))?
   Ok(⟨total: o.total + x ∥ state: ⟨o.state ∥ held: held ∥ n: o.state.n + 1⟩⟩)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   items ← iterate(s ↦ seq.append(s, one(1)), n, none())
   match bytes.builder(8 × n)
     Err(_) → -1
@@ -689,11 +689,11 @@ main(n) : Int → Int ←
         |n| 10 * n,
     );
     // Large chunks, up to 256 MiB in all.
-    let body = "block() : () → String ← fold((s, i) ↦ f\"{s}{s}\", \"x\", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
-push(s, chunk) : Result bytes.Builder bytes.Error × Bytes → Result bytes.Builder bytes.Error ←
+    let body = "block() → String ← fold((s, i) ↦ f\"{s}{s}\", \"x\", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+push(s: Result bytes.Builder bytes.Error, chunk: Bytes) → Result bytes.Builder bytes.Error ←
   held ← s?
   bytes.append(held, chunk)
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   chunk ← block()
   match iterate(s ↦ push(s, encodeUtf8(chunk)), n, bytes.builder(65536 × n))
     Ok(s) → length(bytes.finish(s))
@@ -712,16 +712,16 @@ main(n) : Int → Int ←
 #[test]
 fn json_is_read_and_written_in_linear_time() {
     linear(
-        "limits() : () → json.Limits ← ⟨bytes: 1000000000 ∥ depth: 9 ∥ nodes: 1000000000 ∥ tokenBytes: 99⟩
-wrap(texts) : Seq String → Result String text.Error ← text.join(1000000000, \",\", texts)
-again(all) : String → Int ←
+        "limits() → json.Limits ← ⟨bytes: 1000000000 ∥ depth: 9 ∥ nodes: 1000000000 ∥ tokenBytes: 99⟩
+wrap(texts: Seq String) → Result String text.Error ← text.join(1000000000, \",\", texts)
+again(all: String) → Int ←
   match json.decodeText(f\"[{all}]\", limits())
     Err(e) → 0 - e.byteOffset
     Ok(value) →
       match json.encode(value, limits())
         Ok(out) → length(encodeUtf8(out)) - length(encodeUtf8(all))
         Err(e) → 0 - e.byteOffset
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   items ← iterate(s ↦ seq.append(s, one(1)), quotient(n, 10), none())
   match wrap(map(_ ↦ \"{\\\"a\\\":[1,true]}\", items))
     Ok(all) → again(all)
@@ -738,9 +738,9 @@ main(n) : Int → Int ←
 fn appended_literals_are_written_in_place() {
     linear(
         "type Item ← ⟨name: String ∥ size: Int⟩
-noItems() : () → Seq Item ← []
-single(item) : Item → Seq Item ← [item]
-main(n) : Int → Int ←
+noItems() → Seq Item ← []
+single(item: Item) → Seq Item ← [item]
+main(n: Int) → Int ←
   items ← iterate(s ↦ seq.append(s, single(⟨name: \"ab\" ∥ size: length(s)⟩)), n, noItems())
   length(items) + items[n - 1].size
 ",
@@ -753,9 +753,9 @@ main(n) : Int → Int ←
 /// from a sequence that a later step extends in place.
 #[test]
 fn conditionals_lend_views_unless_their_owner_grows() {
-    let names = "upTo(n) : Int → Seq Int ← iterate(s ↦ seq.append(s, one(length(s))), n, none())
-names() : () → Seq String ← map(n ↦ f\"0123456789{n}\", upTo(100))
-get(all, i) : Seq String × Int → Result String String ←
+    let names = "upTo(n: Int) → Seq Int ← iterate(s ↦ seq.append(s, one(length(s))), n, none())
+names() → Seq String ← map(n ↦ f\"0123456789{n}\", upTo(100))
+get(all: Seq String, i: Int) → Result String String ←
   match i - quotient(i, 200) × 200
     at if at < 100 → Ok(all[at])
     _ → Ok(\"01234567890\")
@@ -763,10 +763,10 @@ get(all, i) : Seq String × Int → Result String String ←
     // The numbers of the loop cost 40 bytes each, as above.
     linear(
         &format!(
-            "{names}main(n) : Int → Int ←
+            "{names}main(n: Int) → Int ←
   all ← names()
   fold((sum, i) ↦ count(all, sum, i), 0, upTo(n))
-count(all, sum, i) : Seq String × Int × Int → Int ←
+count(all: Seq String, sum: Int, i: Int) → Int ←
   match get(all, i)
     Ok(name) → if length(name) > 0 then sum + 1 else sum
     Err(_) → 0
@@ -777,10 +777,10 @@ count(all, sum, i) : Seq String × Int × Int → Int ←
     );
     linear(
         &format!(
-            "{names}main(n) : Int → Int ←
+            "{names}main(n: Int) → Int ←
   s ← iterate(s ↦ grow(s), n, names())
   length(s)
-grow(s) : Seq String → Seq String ←
+grow(s: Seq String) → Seq String ←
   last ← if length(s) > 5 then s[length(s) - 1] else \"\"
   seq.append(s, [last])
 "
@@ -796,13 +796,13 @@ grow(s) : Seq String → Seq String ←
 fn mapped_errors_lend_what_they_pass_on() {
     let program = |found: &str, map: &str| {
         format!(
-            "long(k) : Int → String ← iterate(s ↦ f\"{{s}}0123456789\", 100, f\"{{k}}\")
-pick(all, i) : Seq String × Int → Result String (Int, String) ← {found}
-count(all, sum, i) : Seq String × Int × Int → Int ←
+            "long(k: Int) → String ← iterate(s ↦ f\"{{s}}0123456789\", 100, f\"{{k}}\")
+pick(all: Seq String, i: Int) → Result String (Int, String) ← {found}
+count(all: Seq String, sum: Int, i: Int) → Int ←
   match pick(all, i){map}
     Ok(name) → sum + length(name)
     Err((n, name)) → sum + length(name) + n - n
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   all ← map(long, seq.range(0, 2))
   fold((sum, i) ↦ count(all, sum, i), 0, seq.range(0, n))
 "
@@ -837,14 +837,14 @@ main(n) : Int → Int ←
     }
     // The list grows later. Lending would make each step copy all of it.
     linear(
-        "tail(s) : Seq String → Result String Int ← Ok(s[length(s) - 1])
-grow(s) : Seq String → Seq String ←
+        "tail(s: Seq String) → Result String Int ← Ok(s[length(s) - 1])
+grow(s: Seq String) → Seq String ←
   last ← tail(s) → mapErr(n ↦ n + 1)
   next ← match last
     Ok(text) → text
     Err(_) → \"\"
   seq.append(s, [next])
-main(n) : Int → Int ← length(iterate(grow, n, [\"0123456789\"]))
+main(n: Int) → Int ← length(iterate(grow, n, [\"0123456789\"]))
 ",
         200,
         |n| n + 1,
@@ -876,14 +876,14 @@ fn shared_bodies_copy_no_more_than_their_callers() {
             _ => "one(1)",
         };
         format!(
-            "put(k, v) : Int × {ty} → Int ←
+            "put(k: Int, v: {ty}) → Int ←
   y ← {work}
   z ← if k > 9 then v else v
   length(c.mapInsert(k, v, c.mapFromEntries([(-1, {small})]))) + {used} + y - y
-turn(k) : Int → Int ←
+turn(k: Int) → Int ←
   v ← {value}
   put(k, v) + put(k + 1, v)
-main(n) : Int → Int ← fold((sum, k) ↦ sum + turn(k), 0, seq.range(0, n))
+main(n: Int) → Int ← fold((sum, k) ↦ sum + turn(k), 0, seq.range(0, n))
 "
         )
     };
@@ -910,12 +910,12 @@ fn shared_bodies_copy_the_owners_that_an_arm_returns() {
     let work = terms.join(" + ");
     let program = |value: &str| {
         format!(
-            "put(v, k) : String × Int → Int ←
+            "put(v: String, k: Int) → Int ←
   y ← {work}
   t ← f\"{{if k < 0 then \"t\" else v}}{{f\"{{k}}-{{k}}\"}}\"
   length(t) + length(v) + y - y
-turn(v, k) : String × Int → Int ← put({value}, k) + put({value}, k + 1)
-main(n) : Int → Int ← fold((sum, k) ↦ sum + turn(f\"ab{{k}}\", k), 0, seq.range(0, n))
+turn(v: String, k: Int) → Int ← put({value}, k) + put({value}, k + 1)
+main(n: Int) → Int ← fold((sum, k) ↦ sum + turn(f\"ab{{k}}\", k), 0, seq.range(0, n))
 "
         )
     };
@@ -931,20 +931,20 @@ fn shared_bodies_do_not_copy_nothing() {
     let work = terms.join(" + ");
     let nothing = |part: &str| {
         format!(
-            "put(k, v) : Int × String → Int ←
+            "put(k: Int, v: String) → Int ←
   y ← {work}
   length({part}) + y - y
-main(n) : Int → Int ← fold((sum, k) ↦ sum + put(k, \"\") + put(k + 1, \"\"), 0, seq.range(0, n))
+main(n: Int) → Int ← fold((sum, k) ↦ sum + put(k, \"\") + put(k + 1, \"\"), 0, seq.range(0, n))
 "
         )
     };
     // One body calls another one with what it got.
     let nested = format!(
-        "last(k, v) : Int × String → Int ←
+        "last(k: Int, v: String) → Int ←
   y ← {work}
   length(f\"{{v}}{{k}}\") + y - y
-put(k, v) : Int × String → Int ← last(k, v) + last(k + 1, v)
-main(n) : Int → Int ← fold((sum, k) ↦ sum + put(k, \"\") + put(k + 1, \"\"), 0, seq.range(0, n))
+put(k: Int, v: String) → Int ← last(k, v) + last(k + 1, v)
+main(n: Int) → Int ← fold((sum, k) ↦ sum + put(k, \"\") + put(k + 1, \"\"), 0, seq.range(0, n))
 "
     );
     copies_no_more(&nothing("f\"{v}{k}\""));
@@ -955,11 +955,11 @@ main(n) : Int → Int ← fold((sum, k) ↦ sum + put(k, \"\") + put(k + 1, \"\"
             "put(v, k) ←
   y ← {work}
   length({longer}) + y - y
-turn(e, k) : {ty} × Int → Int ←
+turn(e: {ty}, k: Int) → Int ←
   a ← put(e, k)
   b ← put(e, k + 1)
   a + b + length(e)
-main(n) : Int → Int ← fold((sum, k) ↦ sum + turn({empty}, k), 0, seq.range(0, n))
+main(n: Int) → Int ← fold((sum, k) ↦ sum + turn({empty}, k), 0, seq.range(0, n))
 "
         )
     };
@@ -985,12 +985,12 @@ fn shared_bodies_do_not_copy_two_views_of_one_text() {
     let work = terms.join(" + ");
     let program = |a: &str, b: &str| {
         format!(
-            "pick(a, b, k) : String × String × Int → Int ←
+            "pick(a: String, b: String, k: Int) → Int ←
   y ← {work}
   t ← if k > 3 then slice(0, 5, a) else slice(1, 7, b)
   length(t) + y - y
-turn(v, k) : Seq String × Int → Int ← pick({a}, {b}, k) + pick({a}, {b}, k + 1)
-main(n) : Int → Int ← fold((sum, k) ↦ sum + turn([\"0123456789\", f\"0123456789{{k}}\"], k), 0, seq.range(0, n))
+turn(v: Seq String, k: Int) → Int ← pick({a}, {b}, k) + pick({a}, {b}, k + 1)
+main(n: Int) → Int ← fold((sum, k) ↦ sum + turn([\"0123456789\", f\"0123456789{{k}}\"], k), 0, seq.range(0, n))
 "
         )
     };
@@ -1015,7 +1015,7 @@ turn(v, k) ←
   a ← pick(v, k + 1)
   b ← pick(v, k + 2)
   a + b + length(f\"{{v}}{{k}}\")
-main(n) : Int → Int ← fold((sum, k) ↦ sum + turn({value}, k), 0, seq.range(0, n))
+main(n: Int) → Int ← fold((sum, k) ↦ sum + turn({value}, k), 0, seq.range(0, n))
 "
         )
     };
@@ -1075,7 +1075,7 @@ fn shared_bodies_do_not_return_their_arguments_as_views() {
             "same(v, k) ←
   y ← {work}
   ⟨v: Some(v) ∥ n: y⟩
-both(v, w, k) : {ty} × {ty} × Int → Int ←
+both(v: {ty}, w: {ty}, k: Int) → Int ←
   r ← same(v, k)
   n ← length(v)
   s ← same(w, k + 1)
@@ -1087,7 +1087,7 @@ both(v, w, k) : {ty} × {ty} × Int → Int ←
     Some(x) → length({longer})
     None → 0
   a + b + n + m
-main(n) : Int → Int ← fold((sum, k) ↦ sum + both({value}, {value}, k), 0, seq.range(0, n))
+main(n: Int) → Int ← fold((sum, k) ↦ sum + both({value}, {value}, k), 0, seq.range(0, n))
 "
         )
     };
@@ -1111,22 +1111,22 @@ fn calls_inside_equal_bodies_can_differ() {
     let program = |first: &str, second: &str| {
         format!(
             "type T ← ⟨v: String ∥ n: Int⟩
-inner(v, k) : String × Int → T ←
+inner(v: String, k: Int) → T ←
   y ← {work}
   t ← f\"{{y}}{{v}}\"
   q ← if y > k then slice(0, 5, t) else \"x\"
   ⟨v: t ∥ n: length(q)⟩
-outer(v, k) : String × Int → T ←
+outer(v: String, k: Int) → T ←
   a ← inner(v, k)
   b ← inner(a.v, k + 1)
   ⟨v: b.v ∥ n: a.n + b.n⟩
-first(k) : Int → Int ←
+first(k: Int) → Int ←
   r ← outer(\"0123456789\", k)
   length({first}) + r.n
-second(k) : Int → Int ←
+second(k: Int) → Int ←
   r ← outer(\"0123456789\", k)
   length({second}) + r.n
-main(n) : Int → Int ← fold((sum, k) ↦ sum + first(k) + second(k), 0, seq.range(0, n))
+main(n: Int) → Int ← fold((sum, k) ↦ sum + first(k) + second(k), 0, seq.range(0, n))
 "
         )
     };
@@ -1145,8 +1145,8 @@ fn shared_bodies_update_what_their_callers_would() {
             "add(v, k) ←
   y ← {work}
   seq.append(v, one(y))
-turn(t, k) : Map String (Seq Int) × Int → Map String (Seq Int) ← {turn}
-main(n) : Int → Int ← length(c.mapGet(\"a\", fold((t, k) ↦ {table}, c.mapFromEntries([(\"a\", one(3))]), seq.range(0, quotient(n, 10)))))
+turn(t: Map String (Seq Int), k: Int) → Map String (Seq Int) ← {turn}
+main(n: Int) → Int ← length(c.mapGet(\"a\", fold((t, k) ↦ {table}, c.mapFromEntries([(\"a\", one(3))]), seq.range(0, quotient(n, 10)))))
 "
         )
     };
@@ -1191,16 +1191,16 @@ fn shared_bodies_return_views_that_cost_nothing() {
             "part(v, k) ←
   y ← {work}
   ⟨v: Some({part}) ∥ n: y⟩
-size(o) : Option String → Int ← match o
+size(o: Option String) → Int ← match o
   Some(t) → length(t)
   None → 0
-turn(v, k) : {ty} × Int → Int ←
+turn(v: {ty}, k: Int) → Int ←
   a ← part(v, k)
   b ← part(v, k + 1)
   m ← {first}
   n ← {last}
   m + n
-main(n) : Int → Int ← fold((sum, k) ↦ sum + turn({value}, k), 0, seq.range(0, n))
+main(n: Int) → Int ← fold((sum, k) ↦ sum + turn({value}, k), 0, seq.range(0, n))
 "
         )
     };
@@ -1229,8 +1229,8 @@ fn sorting_moves_rows_that_nothing_reads_again() {
     let program = |body: &str| {
         format!(
             "type Row ← ⟨name: String ∥ key: Int⟩
-rows(n, long) : Int × String → Seq Row ← map(i ↦ ⟨name: f\"{{long}}{{i}}\" ∥ key: 0 - i⟩, seq.range(0, n))
-main(n) : Int → Int ←
+rows(n: Int, long: String) → Seq Row ← map(i ↦ ⟨name: f\"{{long}}{{i}}\" ∥ key: 0 - i⟩, seq.range(0, n))
+main(n: Int) → Int ←
   all ← rows(n, iterate(s ↦ f\"{{s}}0123456789\", 100, \"\"))
   {body}
 "
@@ -1276,7 +1276,7 @@ beside(data: Bytes, at: Int) → Int ←
   match ()
     _ if at + 1 ≥ length(data) → 0
     _ → toInt(data[at + 1])
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   data ← bytes.fromSeq(map(i ↦ toU8(i - quotient(i, 50) * 50), seq.range(0, n)))
   {result}
 "
@@ -1298,14 +1298,14 @@ main(n) : Int → Int ←
 fn joining_texts_copies_each_once() {
     let program = |joined: &str| {
         format!(
-            "part(all, at) : String × Int → String ←
+            "part(all: String, at: Int) → String ←
   match text.sliceBytes(all, at, at + 100)
     Ok(found) → found
     Err(_) → \"\"
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   all ← iterate(s ↦ f\"{{s}}ab\", 100, \"\")
   iterate(sum ↦ turn(all, sum), n, 0)
-turn(all, sum) : String × Int → Int ←
+turn(all: String, sum: Int) → Int ←
   at ← quotient(sum, 1000000000000)
   sum + length({joined})
 "
@@ -1333,7 +1333,7 @@ turn(all, sum) : String × Int → Int ←
 /// pieces would allocate 16 bytes for each.
 #[test]
 fn replacing_text_does_not_build_the_pieces() {
-    let replace = "main(n) : Int → Int ←
+    let replace = "main(n: Int) → Int ←
   source ← iterate(s ↦ f\"{s}ab\", 1000, \"\")
   iterate(sum ↦ sum + length(text.replaceAll(source, if sum < 0 then \"b\" else \"a\", \"c\")), n, 0)
 ";
@@ -1353,7 +1353,7 @@ fn replaced_texts_are_written_into_their_rows() {
     let program = |size: usize, item: &str| {
         let part = "ab".repeat(size / 2);
         format!(
-            "main(n) : Int → Int ←
+            "main(n: Int) → Int ←
   made ← map(i ↦ {}, seq.range(0, n))
   fold((sum, x) ↦ sum + length(x), 0, made)
 ",
@@ -1375,14 +1375,14 @@ fn replaced_texts_are_written_into_their_rows() {
 fn conditionals_lend_parts_of_a_text() {
     linear(
         "type Held ← Whole(String) | Nothing
-part(held, at) : Held × Int → String ←
+part(held: Held, at: Int) → String ←
   match held
     Whole(all) →
       match text.sliceBytes(all, at, at + 100)
         Ok(found) → found
         Err(_) → \"\"
     Nothing → \"\"
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   held ← if n > 0 then Whole(iterate(s ↦ f\"{s}ab\", 100, \"\")) else Nothing()
   iterate(sum ↦ sum + length(part(held, quotient(sum, 200) - quotient(sum, 20000) × 100)) + length(part(held, 7)), n, 0)
 ",
@@ -1396,20 +1396,20 @@ main(n) : Int → Int ←
 #[test]
 fn texts_grow_in_place() {
     linear(
-        "main(n) : Int → Int ← length(iterate(s ↦ f\"{s}ab\", n, \"\"))\n",
+        "main(n: Int) → Int ← length(iterate(s ↦ f\"{s}ab\", n, \"\"))\n",
         2 * 8,
         |n| 2 * n,
     );
     // Every kind of part, and two texts that grow at the same time.
     linear(
         "type Both ← ⟨left: String ∥ right: String ∥ n: Int⟩
-grow(b, i) : Both × Int → Both ←
+grow(b: Both, i: Int) → Both ←
   digit ← i - quotient(i, 10) × 10
   three ← digit = 3
   mark ← 'é'
   first ← b.n = 0
   ⟨left: f\"{b.left}{digit}, {three}{mark}\" ∥ right: f\"{b.right}{first}\" ∥ n: b.n + 1⟩
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   both ← fold(grow, ⟨left: \"\" ∥ right: \"\" ∥ n: 0⟩, iterate(s ↦ seq.append(s, one(length(s))), n, none()))
   length(both.left) + length(both.right)
 ",
@@ -1427,10 +1427,10 @@ main(n) : Int → Int ←
 fn an_older_text_keeps_its_contents() {
     copies(
         "type Kept ← ⟨text: String ∥ sizes: Int⟩
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   kept ← iterate(k ↦ keep(k), n, ⟨text: \"\" ∥ sizes: 0⟩)
   kept.sizes
-keep(k) : Kept → Kept ←
+keep(k: Kept) → Kept ←
   next ← f\"{k.text}x\"
   ⟨text: next ∥ sizes: k.sizes + length(next) - length(k.text)⟩
 ",
@@ -1444,17 +1444,17 @@ keep(k) : Kept → Kept ←
 fn a_reader_keeps_its_unfinished_row_in_place() {
     linear(
         "type Progress ← ⟨rows: Int ∥ reader: csv.Reader⟩
-row(rows, r) : Int × csv.Row → Result Int csv.Error ← Ok(rows + length(r.fields))
-feed(p, x) : Progress × Int → Result Progress csv.Error ←
+row(rows: Int, r: csv.Row) → Result Int csv.Error ← Ok(rows + length(r.fields))
+feed(p: Progress, x: Int) → Result Progress csv.Error ←
   fed ← csv.feed(row, p.rows, p.reader, encodeUtf8(\"12345678\"))?
   Ok(⟨rows: fed.value ∥ reader: fed.reader⟩)
-read(n) : Int → Result Int csv.Error ←
+read(n: Int) → Result Int csv.Error ←
   items ← iterate(s ↦ seq.append(s, one(1)), n, none())
   start ← csv.start(⟨field: 8 × n ∥ row: 8 × n ∥ total: 9 × n⟩, slice(0, 0, [\"\"]))?
   begun ← csv.feed(row, 0, start, encodeUtf8(\"a\\n\"))?
   p ← tryFold(feed, ⟨rows: begun.value ∥ reader: begun.reader⟩, items)?
   csv.finish(row, p.rows, p.reader)
-main(n) : Int → Int ← match read(n)
+main(n: Int) → Int ← match read(n)
   Ok(rows) → rows
   Err(e) → 0 - e.byteOffset
 ",
@@ -1467,10 +1467,10 @@ main(n) : Int → Int ← match read(n)
 fn an_older_byte_builder_keeps_its_bytes() {
     // The compiler does not know that this push succeeds, so `s` may be read.
     copies(
-        "push(s) : bytes.Builder → bytes.Builder ← match bytes.append(s, encodeUtf8(\"x\"))
+        "push(s: bytes.Builder) → bytes.Builder ← match bytes.append(s, encodeUtf8(\"x\"))
   Ok(next) → next
   Err(_) → s
-main(n) : Int → Int ← match bytes.builder(n)
+main(n: Int) → Int ← match bytes.builder(n)
   Ok(s) → length(bytes.finish(iterate(push, n, s)))
   Err(_) → -1
 ",
@@ -1479,10 +1479,10 @@ main(n) : Int → Int ← match bytes.builder(n)
     );
     copies(
         "type Pair ← ⟨old: bytes.Builder ∥ new: bytes.Builder⟩
-next(p) : Pair → Pair ← match bytes.append(p.new, encodeUtf8(\"x\"))
+next(p: Pair) → Pair ← match bytes.append(p.new, encodeUtf8(\"x\"))
   Ok(new) → ⟨old: p.new ∥ new: new⟩
   Err(_) → p
-main(n) : Int → Int ← match bytes.builder(n)
+main(n: Int) → Int ← match bytes.builder(n)
   Err(_) → -1
   Ok(s) →
     p ← iterate(next, n, ⟨old: s ∥ new: s⟩)
@@ -1497,7 +1497,7 @@ main(n) : Int → Int ← match bytes.builder(n)
 /// that needed it, and everything allocated before is released.
 #[test]
 fn refused_conversions_of_bytes_release_what_they_hold() {
-    let body = "main(n) : Int → Int ←
+    let body = "main(n: Int) → Int ←
   parts ← map(i ↦ bytes.fromSeq(map(x ↦ toU8(x), [i, n, 7])), [1, 2, 3])
   length(bytes.toSeq(seq.concat(parts)))
 ";

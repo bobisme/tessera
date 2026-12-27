@@ -15,11 +15,11 @@ In a consumer:
 ```tessera
 use stats (mean as μ, variance)
 
-pub describe(xs) : Vec F64 n → ⟨center: F64 ∥ spread: F64⟩
+pub describe(xs: Vec F64 n) → ⟨center: F64 ∥ spread: F64⟩
   spec
     requires n > 0
     ensures result.spread ≥ 0
-  ← ⟨center: μ xs ∥ spread: variance xs⟩
+  ← ⟨center: μ(xs) ∥ spread: variance(xs)⟩
 ```
 
 For `[1,2,3,4,5]` expect `⟨center: 3 ∥ spread: 2⟩`. Resolve both uses
@@ -46,13 +46,13 @@ type CountError ← Usage | Args(IOError) | Read(IOError) | Write(IOError)
 
 counts(text) ← text → lower → words → frequencies
 
-report(path) : Path → Result Unit CountError ←
+report(path: Path) → Result Unit CountError ←
   text ← (tryReadText(path) → mapErr(Read))?
   counts(text) → serializeSorted → print → mapErr(Write)
 
-main() : () → Result Unit CountError ←
+main() → Result Unit CountError ←
   argv ← (args() → mapErr(Args))?
-  if length argv ≠ 1 then Err(Usage) else report(fromNative(argv[0]))
+  if length(argv) ≠ 1 then Err(Usage) else report(fromNative(argv[0]))
 ```
 
 `counts` is pure. `main` needs arguments, an exact file read grant and

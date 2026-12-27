@@ -482,7 +482,7 @@ fn json_numbers_convert_with_the_same_rules() {
 fn json_input_reads_reals_exactly() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");
-    std::fs::write(&file, "main(xs) : Seq F64 → Seq F64 ← xs\n").unwrap();
+    std::fs::write(&file, "main(xs: Seq F64) → Seq F64 ← xs\n").unwrap();
     let mut texts = vec![
         "6.55288592398131e-22".to_owned(),
         "4.4462105605076063e-13".into(),

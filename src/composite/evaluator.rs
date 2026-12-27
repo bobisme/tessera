@@ -180,16 +180,16 @@ mod tests {
     #[test]
     fn arrays_keep_what_they_accept() {
         evaluators(&[
-            ("main(a) : Vec Int n → Int ← sum(a)", Vector),
-            ("main(a) : Vec Int 3 → Int ← sum(a)", Vector),
-            ("main(a) : Vec Int n → Vec Int n ← a → sort", Vector),
-            ("main(a) : Vec F64 n → F64 ← sum(a)", Array),
-            ("main(a, k) : Vec Int n × Int → Int ← sum(a) + k", Array),
-            ("main(m) : Matrix Int 2 2 → Int ← sum(m)", Array),
-            ("main(a) : Vec Int n → Vec Int n ← map(x ↦ x + 1, a)", Array),
+            ("main(a: Vec Int n) → Int ← sum(a)", Vector),
+            ("main(a: Vec Int 3) → Int ← sum(a)", Vector),
+            ("main(a: Vec Int n) → Vec Int n ← a → sort", Vector),
+            ("main(a: Vec F64 n) → F64 ← sum(a)", Array),
+            ("main(a: Vec Int n, k: Int) → Int ← sum(a) + k", Array),
+            ("main(m: Matrix Int 2 2) → Int ← sum(m)", Array),
+            ("main(a: Vec Int n) → Vec Int n ← map(x ↦ x + 1, a)", Array),
             // A name in the body does not choose.
             (
-                "main(a, b) : Vec Int 2 × Vec Int 2 → Int ←\n  distinct ← sum(a)\n  distinct + sum(b)",
+                "main(a: Vec Int 2, b: Vec Int 2) → Int ←\n  distinct ← sum(a)\n  distinct + sum(b)",
                 Array,
             ),
         ]);
@@ -199,29 +199,29 @@ mod tests {
     #[test]
     fn a_missing_construct_selects_scalars() {
         for source in [
-            "main(a) : Vec Int n → String ← \"x\"",
-            "main(a) : Vec Int n → String ← f\"{sum(a)}\"",
-            "main(a, k) : Vec Int n × Int → Bool ← sum(a) = k",
-            "main(a) : Vec Int n → Seq Int ← map(x ↦ x + 1, a)",
-            "main(a) : Vec Int n → Bool ← sum(a) > 3",
-            "main(a) : Vec Int n → Bool ← not (sum(a) > 3)",
-            "main(a, b) : Vec Int n × Vec Int n → Vec Bool n ← (a) < b",
-            "main(a) : Vec Int n → Bool ← a → sum → (x ↦ x > 3)",
-            "main(a) : Vec Int n → Int ←\n  t ← sum(a)\n  t + 1",
-            "main(a) : Vec Int n → Int ← a[0]",
-            "main(m) : Matrix Int 2 2 → Vec Int 2 ← m[0]",
-            "main(a) : Vec Int n → Int ← if length(a) = 0 then 0 else a[0]",
-            "main(a) : Vec Int n → Vec Int _ ← filter(x ↦ x > 1, a)",
-            "main(a) : Vec Int 3 → Vec Int 2 ← a → filter([true, true, false])",
-            "main(a) : Vec Int 3 → Matrix Int 1 3 ← [a] → stack",
-            "main(a) : Vec Int n → Vec Int n ←\n  if sum(a) > 1 then a else a",
-            "main(a) : Vec Int n → Int ←\n  for x in a\n    _ ← quotient(1, x)\n    ()\n  sum(a)",
-            "main(a) : Vec Int _ → Bool ← sum(a) > 3",
-            "main(a, b) : Vec Int _ × Vec Int _ → Vec Bool _ ← equalEach(a, b)",
-            "main(m) : Matrix Int a b → Int ← length(m)",
-            "count(s) : String → Int ← length(s)\nmain(a) : Vec Int n → Int ← sum(a) + count(\"ab\")",
-            "add(a, k) ← a + k\nmain(a) : Vec Int n → Int ← add(sum(a), 1)",
-            "mul(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\nmain(a, b) : Matrix Int m k × Matrix Int k n → Bool ← sum(mul(a, b)) > 3",
+            "main(a: Vec Int n) → String ← \"x\"",
+            "main(a: Vec Int n) → String ← f\"{sum(a)}\"",
+            "main(a: Vec Int n, k: Int) → Bool ← sum(a) = k",
+            "main(a: Vec Int n) → Seq Int ← map(x ↦ x + 1, a)",
+            "main(a: Vec Int n) → Bool ← sum(a) > 3",
+            "main(a: Vec Int n) → Bool ← not (sum(a) > 3)",
+            "main(a: Vec Int n, b: Vec Int n) → Vec Bool n ← (a) < b",
+            "main(a: Vec Int n) → Bool ← a → sum → (x ↦ x > 3)",
+            "main(a: Vec Int n) → Int ←\n  t ← sum(a)\n  t + 1",
+            "main(a: Vec Int n) → Int ← a[0]",
+            "main(m: Matrix Int 2 2) → Vec Int 2 ← m[0]",
+            "main(a: Vec Int n) → Int ← if length(a) = 0 then 0 else a[0]",
+            "main(a: Vec Int n) → Vec Int _ ← filter(x ↦ x > 1, a)",
+            "main(a: Vec Int 3) → Vec Int 2 ← a → filter([true, true, false])",
+            "main(a: Vec Int 3) → Matrix Int 1 3 ← [a] → stack",
+            "main(a: Vec Int n) → Vec Int n ←\n  if sum(a) > 1 then a else a",
+            "main(a: Vec Int n) → Int ←\n  for x in a\n    _ ← quotient(1, x)\n    ()\n  sum(a)",
+            "main(a: Vec Int _) → Bool ← sum(a) > 3",
+            "main(a: Vec Int _, b: Vec Int _) → Vec Bool _ ← equalEach(a, b)",
+            "main(m: Matrix Int a b) → Int ← length(m)",
+            "count(s: String) → Int ← length(s)\nmain(a: Vec Int n) → Int ← sum(a) + count(\"ab\")",
+            "add(a, k) ← a + k\nmain(a: Vec Int n) → Int ← add(sum(a), 1)",
+            "mul(a: Matrix Int m k, b: Matrix Int k n) → Matrix Int m n ← a @ b\nmain(a: Matrix Int m k, b: Matrix Int k n) → Bool ← sum(mul(a, b)) > 3",
         ] {
             evaluators(&[(source, Scalar)]);
         }
@@ -231,7 +231,7 @@ mod tests {
     /// program where that is wrong for a short array, and lose no other.
     #[test]
     fn inexact_length_arithmetic_selects_scalars() {
-        let vector = |ty: &str, body: &str| format!("main(x) : Vec {ty} n → Vec {ty} n ← {body}");
+        let vector = |ty: &str, body: &str| format!("main(x: Vec {ty} n) → Vec {ty} n ← {body}");
         for (ty, body, expected) in [
             ("F64", "x * (9007199254740993 - 9007199254740992)", Array),
             ("F64", "x * (length(x) * 60 + 1)", Array),
@@ -266,19 +266,19 @@ mod tests {
     #[test]
     fn a_wrong_shape_or_type_stays_refused() {
         for (source, expected) in [
-            ("main(a) : Vec Int n → Vec Int 3 ← a", "Vec Int 3"),
+            ("main(a: Vec Int n) → Vec Int 3 ← a", "Vec Int 3"),
             (
-                "main(m) : Matrix Int a b → Matrix Int b a ← m",
+                "main(m: Matrix Int a b) → Matrix Int b a ← m",
                 "Matrix Int b a",
             ),
-            ("main(a) : Vec Int n → Vec F64 n ← a", "F64"),
+            ("main(a: Vec Int n) → Vec F64 n ← a", "F64"),
             (
-                "main(a, b) : Vec Int 2 × Vec Int 3 → Vec Int 2 ← a + b",
+                "main(a: Vec Int 2, b: Vec Int 3) → Vec Int 2 ← a + b",
                 "cannot broadcast",
             ),
-            ("main(a) : Vec Int n → Int ← total(a)", "total"),
+            ("main(a: Vec Int n) → Int ← total(a)", "total"),
             (
-                "main(a) : Vec Bool n → (Vec Bool n, Bool) ← (sqrt(a), true)",
+                "main(a: Vec Bool n) → (Vec Bool n, Bool) ← (sqrt(a), true)",
                 "sqrt needs an array of numbers, got Vec Bool _",
             ),
         ] {

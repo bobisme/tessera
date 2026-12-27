@@ -1,7 +1,7 @@
 //! `std.bytes.fromSeq` and `toSeq`, in the interpreter and a native build.
 use std::{fs, process::Command};
 
-const SOURCE: &str = r#"use std.bytes as bytes
+const SOURCE: &str = r#"use std.bytes
 use std.math (remainder)
 
 hexDigit(value: Int) → Int ← if value < 10 then 48 + value else 87 + value
@@ -67,7 +67,7 @@ fn values_that_may_not_fit_are_refused() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "use std.bytes as bytes\nmain(xs: Seq Int) → Bytes ← bytes.fromSeq(xs)\n",
+        "use std.bytes\nmain(xs: Seq Int) → Bytes ← bytes.fromSeq(xs)\n",
     )
     .unwrap();
     let (ok, text) = run(Command::new(env!("CARGO_BIN_EXE_tessera"))

@@ -6,26 +6,26 @@ type Measurement ← ⟨saturated: Load ∥ resumedAccepting: Bool ∥ queued21:
 
 ## Admit requests until the transport must stop accepting. The peer that
 ## presents request 21 keeps it, and no worker receives a body yet.
-fill() : () → Service ← foldMachine(step, open(), arrivals())
+fill() → Service ← foldMachine(step, open(), arrivals())
 
-arrivals() : () → Seq TimedEvent ←
+arrivals() → Seq TimedEvent ←
   map(id ↦ timed(0, Arrived(id)), [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20])
 
-timed(now, event) : Int × Event → TimedEvent ← ⟨now: now ∥ event: event⟩
+timed(now: Int, event: Event) → TimedEvent ← ⟨now: now ∥ event: event⟩
 
-runEvent(service, now, event) : Service × Int × Event → Snapshot ←
+runEvent(service: Service, now: Int, event: Event) → Snapshot ←
   applyEvent(step, service, timed(now, event))
 
-emitted(outcome) : Result (Option (Seq Command)) Rejection → Seq Command ←
+emitted(outcome: Result (Option (Seq Command)) Rejection) → Seq Command ←
   match outcome
     Ok(Some(commands)) → commands
     _ → []
 
-firstCommand(snapshot) : Snapshot → Option Command ←
+firstCommand(snapshot: Snapshot) → Option Command ←
   commands ← emitted(snapshot.outcome)
   if length(commands) = 0 then None() else Some(commands[0])
 
-readCommand(snapshot) : Snapshot → Option Read ←
+readCommand(snapshot: Snapshot) → Option Read ←
   commands ← emitted(snapshot.outcome)
   match length(commands) > 0
     true →
@@ -37,10 +37,10 @@ readCommand(snapshot) : Snapshot → Option Read ←
 ## Schedule request 1's body, allow two ticks for each handler, and
 ## deliver request 5's body as soon as its worker takes it off the queue.
 ## The fixture admits hold times from 0 through 90 ticks.
-main(hold) : Int → Option Measurement ←
+main(hold: Int) → Option Measurement ←
   if 0 ≤ hold ∧ hold ≤ 90 then Some(measure(hold)) else None()
 
-measure(hold) : Int → Measurement ←
+measure(hold: Int) → Measurement ←
   saturated ← fill()
   firstBody ← runEvent(saturated, hold, Received(1))
   firstReply ← finishHandling(firstBody, hold + 2, encodeUtf8("{}"), 0)
@@ -61,12 +61,12 @@ measure(hold) : Int → Measurement ←
    closed: closedCount(firstCommand(done))
    stopped: remaining.stopped⟩
 
-queueTime(read) : Option Read → Int ←
+queueTime(read: Option Read) → Int ←
   match read
     Some(start) if start.id = 5 → start.queueTime
     _ → -1
 
-finishHandling(received, now, bytes, queued) : Snapshot × Int × Bytes × Int → ⟨transition: Snapshot ∥ timing: Option Timing⟩ ←
+finishHandling(received: Snapshot, now: Int, bytes: Bytes, queued: Int) → ⟨transition: Snapshot ∥ timing: Option Timing⟩ ←
   match firstCommand(received)
     Some(Analyze(id, waited)) →
       response ← handle(bytes)
@@ -78,20 +78,20 @@ finishHandling(received, now, bytes, queued) : Snapshot × Int × Bytes × Int �
       ⟨transition: handled ∥ timing: timing⟩
     _ → ⟨transition: received ∥ timing: None()⟩
 
-closedCount(action) : Option Command → Int ←
+closedCount(action: Option Command) → Int ←
   match action
     Some(Close(active, waiting)) → length(active) + length(waiting)
     _ → 0
 
 # A declared oversize body is refused before simulated transport reads.
-oversized() : () → Bool ←
+oversized() → Bool ←
   admitted ← runEvent(open(), 0, Arrived(1))
   match readCommand(admitted)
     Some(read) → declareLength(admitted.state, read, 65)
     None → false
 
 # The fixture supplies only a framing length, so no body is buffered.
-declareLength(service, read, lengthOnWire) : Service × Read × Int → Bool ←
+declareLength(service: Service, read: Read, lengthOnWire: Int) → Bool ←
   match lengthOnWire > read.limit
     true →
       failed ← runEvent(service, 1, Failed(read.id))
@@ -99,7 +99,7 @@ declareLength(service, read, lengthOnWire) : Service × Read × Int → Bool ←
     false → false
 
 # A handler result and deadline arriving together close in either order.
-deadlineRace(timerFirst) : Bool → Bool ←
+deadlineRace(timerFirst: Bool) → Bool ←
   admitted ← runEvent(open(), 0, Arrived(1))
   body ← runEvent(admitted.state, 99, Received(1))
   first ← if timerFirst then Expired(1) else Handled(1)
@@ -109,7 +109,7 @@ deadlineRace(timerFirst) : Bool → Bool ←
   emitted(closed.outcome) = [Close([1], [])] ∧ late.outcome = Ok(None())
 
 # A partial write failure releases the slot and cannot start a second response.
-partialWrite() : () → Bool ←
+partialWrite() → Bool ←
   admitted ← runEvent(open(), 0, Arrived(1))
   body ← runEvent(admitted.state, 1, Received(1))
   response ← handle(encodeUtf8("{}"))
@@ -123,13 +123,13 @@ partialWrite() : () → Bool ←
   occupancy ← load(late.state)
   sent = encodeUtf8("obj") ∧ duplicate.outcome = Ok(None()) ∧ emitted(failed.outcome) = [Close([1], [])] ∧ retry.outcome = Ok(None()) ∧ late.outcome = Ok(None()) ∧ occupancy.working = 0
 
-writePrefix(action, bytes) : Option Command × Bytes → Bytes ←
+writePrefix(action: Option Command, bytes: Bytes) → Bytes ←
   match action
     Some(Reply(_, _)) → slice(0, 3, bytes)
     _ → encodeUtf8("")
 
 # Shutdown stops admission and releases all remaining connections when grace expires.
-shutdown() : () → Bool ←
+shutdown() → Bool ←
   stop ← runEvent(fill(), 0, Shutdown())
   rejected ← runEvent(stop.state, 1, Arrived(21))
   again ← runEvent(rejected.state, 4, Shutdown())
@@ -145,7 +145,7 @@ shutdown() : () → Bool ←
 
 ## Release at the request deadline, promote the FIFO head, then retry request
 ## 21. Rejected and ignored events still occupy their own history positions.
-machineHistory() : () → Bool ←
+machineHistory() → Bool ←
   seed ← fill()
   events ← [timed(0, Arrived(21)), timed(0, Arrived(20)), timed(100, Expired(1)), timed(100, Expired(1)), timed(100, Arrived(21))]
   history ← scanMachine(step, seed, events)

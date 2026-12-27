@@ -1,6 +1,6 @@
-use std.collections as collections
-use std.seq as seq
-use std.stats as stats
+use std.collections
+use std.seq
+use std.stats
 pub use super.measurements (Measurement)
 
 pub type Summary ← ⟨group: String ∥ count: Int ∥ mean: F64 ∥ median: F64 ∥ stddev: F64 ∥ min: F64 ∥ max: F64⟩

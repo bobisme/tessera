@@ -1,4 +1,4 @@
 use std.fs (tryReadText)
 
-main(enabled, path) : Bool × String → Bool ←
+main(enabled: Bool, path: String) → Bool ←
   if enabled then isOk(tryReadText(path)) else true

@@ -12,7 +12,7 @@ const PROCESS: &str = include_str!("fixtures/system-interfaces/process.tes");
 #[cfg(unix)]
 const PATH: &str = include_str!("fixtures/system-interfaces/path.tes");
 const STREAMS: &str = r#"use std.io (print, printError)
-main() : () → ⟨out: Result Unit IOError ∥ err: Result Unit IOError⟩ ←
+main() → ⟨out: Result Unit IOError ∥ err: Result Unit IOError⟩ ←
   ⟨out: print("out") ∥ err: printError("err")⟩
 "#;
 
@@ -33,7 +33,7 @@ fn linked(source: &str) -> (tempfile::TempDir, Linked) {
 fn rooted_children_fail_and_relative_paths_need_no_provider() {
     let (_dir, linked) = linked(
         r#"use std.path (fromText, join, display)
-main(child) : String → Result String IOError ←
+main(child: String) → Result String IOError ←
   value ← join(fromText("parent"), fromText(child))?
   Ok(display(value))
 "#,
@@ -241,7 +241,7 @@ fn write_and_flush_failures_return_broken_pipe() {
 #[test]
 fn closed_cli_stdout_reports_the_typed_pipe_error_without_panicking() {
     let (_dir, path) =
-        fixture("use std.io (print)\nmain() : () → Result Unit IOError ← print(\"line\")\n");
+        fixture("use std.io (print)\nmain() → Result Unit IOError ← print(\"line\")\n");
     let (reader, writer) = io::pipe().unwrap();
     drop(reader);
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))

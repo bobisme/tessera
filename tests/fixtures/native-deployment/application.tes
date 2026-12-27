@@ -3,10 +3,10 @@ use arithmetic (add)
 type Label ← Empty | Text(String)
 type Report ← ⟨label: Label ∥ prefixes: Seq Int ∥ last: Option Int ∥ stopped: Int ∥ validated: Result Int String⟩
 
-addSmall(total, value) : Int × Int → Result Int String ←
+addSmall(total: Int, value: Int) → Result Int String ←
   if value > 3 then Err("large") else Ok(total + value)
 
-main(text, values, count) : String × Seq Int × Int → Report ←
+main(text: String, values: Seq Int, count: Int) → Report ←
   suffix ← length(text)
   step ← state ↦ state + suffix
   seed ← iterate(step, count, 0)

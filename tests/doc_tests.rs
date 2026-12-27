@@ -45,7 +45,7 @@ fn docs_use_the_selected_public_interface_and_deduplicate_origins() {
         "src/lib.tes",
         "pub use self.ops as math\npub use self.ops as other\npub use self.ops (total as renamed)\n",
     );
-    let ops = r#"hidden(xs) ← sum xs
+    let ops = r#"hidden(xs) ← sum(xs)
 ## Total computed from an in-memory fixture.
 ## ```tes
 ## use package (renamed as total)
@@ -71,7 +71,7 @@ fn docs_use_the_selected_public_interface_and_deduplicate_origins() {
 ## test "fixtures do not leak between fences"
 ##   assert fixture = [2, 4]
 ## ```
-pub total(xs) ← hidden xs
+pub total(xs) ← hidden(xs)
 
 ## ```tes
 ## test "not part of the public interface"
@@ -97,7 +97,7 @@ unexported(xs) ← xs
     put(
         root,
         "src/ops.tes",
-        &ops.replace("hidden(xs) ← sum xs", "hidden(xs) ← sum xs + 1"),
+        &ops.replace("hidden(xs) ← sum(xs)", "hidden(xs) ← sum(xs) + 1"),
     );
     let after = report(&cli(root, &args), false);
     assert_ne!(before["snapshot"], after["snapshot"]);
@@ -253,8 +253,8 @@ fn reference_displays_public_usage_and_invalidates_reports() {
 ## test "host read"
 ##   assert ops.read("private.txt") = ""
 ## ```
-pub total(xs) ← hidden xs
-hidden(xs) ← sum xs
+pub total(xs) ← hidden(xs)
+hidden(xs) ← sum(xs)
 use std.fs (readText)
 pub read(path) ← readText(path)
 
@@ -343,7 +343,7 @@ test hidden
     put(
         root,
         "ops/src/lib.tes",
-        &ops.replace("sum xs", "sum xs + 1"),
+        &ops.replace("sum(xs)", "sum(xs) + 1"),
     );
     let page = preview(root, &with_evidence);
     assert!(page.contains("evidence: stale") && !page.contains("passed (reference CPU)"));

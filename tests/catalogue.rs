@@ -110,7 +110,7 @@ fn map_plan_catalogue_reports_the_overload_it_executes() {
             "cpu",
         ),
     ] {
-        std::fs::write(&path, format!("pub main(xs) : {input} → {output} ← {body}")).unwrap();
+        std::fs::write(&path, format!("pub main(xs: {input}) → {output} ← {body}")).unwrap();
         let plan = cli(&["plan", path.to_str().unwrap(), "--primitives"]);
         let selected = plan["slots"]
             .as_array()

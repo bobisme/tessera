@@ -1,7 +1,6 @@
 use std.time as clock
 
-main()
-  : () → ⟨first: Int ∥ second: Int⟩
+main() → ⟨first: Int ∥ second: Int⟩
   effects
     time.wall
   ←

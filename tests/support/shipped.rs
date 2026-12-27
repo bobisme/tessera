@@ -216,21 +216,21 @@ fn compare_random_programs(features: super::Features, cases: Range<usize>) {
     );
 }
 
-const HEAD: &str = r#"use std.task as task
+const HEAD: &str = r#"use std.task
 use std.io (printOrFail as print)
 use std.time (after, asNanoseconds, monotonicNow, nanoseconds, since, sleep, sleepUntil, unixNanoseconds, wallNow)
 
-got(value) : Option Int → Int ←
+got(value: Option Int) → Int ←
   match value
     Some(n) → n
     None → 1000
 
-nap(delay, name, unit) : Int × String × Unit → Int ←
+nap(delay: Int, name: String, unit: Unit) → Int ←
   _ ← sleep(nanoseconds(delay))
   _ ← print(name)
   delay
 
-work(times, name, unit) : Int × String × Unit → Int ←
+work(times: Int, name: String, unit: Unit) → Int ←
   _ ← fold((t, i) ↦ t + unixNanoseconds(wallNow()), 0, filter(i ↦ i ≤ times, [1, 2, 3, 4]))
   _ ← print(name)
   0
@@ -251,7 +251,7 @@ const CASES: &[Case] = &[
   c ← task.spawn(work(3, "worked"), ALL)
   d ← task.spawn(patient, ALL)
   got(task.join(a)) + got(task.join(b)) + got(task.join(c)) + got(task.join(d))
-patient(unit) : Unit → Int ←
+patient(unit: Unit) → Int ←
   _ ← task.yield()
   _ ← print("patient")
   0"#,
@@ -280,7 +280,7 @@ patient(unit) : Unit → Int ←
   _ ← sleep(nanoseconds(4))
   _ ← print("owner")
   got(task.join(a)) + got(task.join(b)) + got(task.join(c))
-say(name) : String → Int ←
+say(name: String) → Int ←
   _ ← print(name)
   0"#,
         "wwws5",
@@ -373,14 +373,14 @@ inner(unit) ←
   join ← task.joinUntil(child, after(monotonicNow(), nanoseconds(4)))
   _ ← print(f"{late = None()} {join.timedOut}")
   7
-owner(unit) : Unit → Int ←
+owner(unit: Unit) → Int ←
   n ← task.scope(works)
   _ ← print("owner goes on")
   quotient(n, n - 1)
-works(unit) : Unit → Int ←
+works(unit: Unit) → Int ←
   _ ← task.spawn(working, ALL)
   1
-working(unit) : Unit → Int ←
+working(unit: Unit) → Int ←
   _ ← fold((t, i) ↦ t + unixNanoseconds(wallNow()), 0, [1, 2])
   _ ← print("worked")
   _ ← task.yield()
@@ -433,8 +433,8 @@ give(to, unit) ←
   b ← task.spawn(nap(3, "beside"), ALL)
   got(task.join(a)) + got(task.join(b)) + added(task.both(nap(2, "left"), nap(1, "right"), ALL))
 item(n) ← nap(n, f"item {n}", ())
-summed(ns) : Seq Int → Int ← fold((t, n) ↦ t + n, 0, ns)
-added(both) : (Int, Int) → Int ← both.0 + both.1"#,
+summed(ns: Seq Int) → Int ← fold((t, n) ↦ t + n, 0, ns)
+added(both: (Int, Int)) → Int ← both.0 + both.1"#,
         "s2ws1wws2ws2ws1ws1",
         "item 2,beside,item 1,item 5,item 4,right,left,⟨result: 18⟩",
     ),
@@ -457,7 +457,7 @@ inner(unit) ←
   a ← task.spawn(nap(9, "never"), ALL)
   b ← task.spawn(fails, ALL)
   got(task.join(a))
-fails(unit) : Unit → Int ←
+fails(unit: Unit) → Int ←
   n ← nap(3, "failing", ())
   quotient(1, n - 3)"#,
         "s3",
@@ -476,7 +476,7 @@ fails(unit) : Unit → Int ←
     (
         "too long",
         r#"run(unit) ← got(task.join(task.spawn(long, ALL)))
-long(unit) : Unit → Int ←
+long(unit: Unit) → Int ←
   _ ← sleep(nanoseconds(5))
   nap(9223372036854775807, "never", ())"#,
         "s5",
@@ -564,7 +564,7 @@ item(n) ← nap(n, f"item {n}", ())"#,
   _ ← task.spawn(work(2, "worked"), ALL)
   b ← task.spawn(unit ↦ say("other"), ALL)
   show(task.joinUntil(a, soon(5))) + got(task.join(b))
-say(name) : String → Int ←
+say(name: String) → Int ←
   _ ← print(name)
   7"#,
         "",
@@ -662,7 +662,7 @@ inner(unit) ←
 inner(unit) ←
   _ ← task.spawn(work(2, "worked"), ALL)
   got(task.join(task.spawn(say, ALL)))
-say(unit) : Unit → Int ←
+say(unit: Unit) → Int ←
   _ ← print("never")
   1"#,
         "",
@@ -672,7 +672,7 @@ say(unit) : Unit → Int ←
     (
         "late while leaving",
         r#"run(unit) ← show(task.joinUntil(task.spawn(leaving, ALL), soon(5)))
-leaving(unit) : Unit → Int ←
+leaving(unit: Unit) → Int ←
   n ← task.scope(inner)
   _ ← print("never")
   n
@@ -726,7 +726,7 @@ grouping(inner) ← pairOr(task.bothUntil(nap(6, "six"), nap(2, "two"), ALL, soo
   a ← task.spawn(patient, ALL)
   _ ← task.spawn(work(2, "worked"), ALL)
   show(task.joinUntil(a, soon(5)))
-patient(unit) : Unit → Int ←
+patient(unit: Unit) → Int ←
   _ ← task.yield()
   _ ← task.yield()
   _ ← print("patient")
@@ -741,7 +741,7 @@ patient(unit) : Unit → Int ←
   a ← task.spawn(nap(9, "never"), ALL)
   b ← task.spawn(patient, ALL)
   show(task.joinUntil(a, soon(5))) + got(task.join(b))
-patient(unit) : Unit → Int ←
+patient(unit: Unit) → Int ←
   _ ← work(2, "worked", ())
   _ ← task.yield()
   _ ← print("patient")
@@ -757,7 +757,7 @@ patient(unit) : Unit → Int ←
   a ← task.spawn(unit ↦ pairOr(task.bothUntil(item, item, ALL, soon(5))), ALL)
   b ← task.spawn(work(2, "worked"), ALL)
   got(task.join(a)) + got(task.join(b))
-item(unit) : Unit → Int ←
+item(unit: Unit) → Int ←
   _ ← task.yield()
   _ ← task.yield()
   _ ← print("never")
@@ -824,14 +824,14 @@ run(unit) ←
   _ ← discard(task.send(ends.sender, []))
   all ← task.drainUntil(ends.receiver, soon(5))
   length(all.value) + length(concat(all.value))
-spelled(n) : Int → Seq String ←
+spelled(n: Int) → Seq String ←
   _ ← nap(n, "spelling", ())
   [f"n = {n}", "and a longer text that owns its storage"]
-flat(all) : Option (Seq (Seq String)) → String ←
+flat(all: Option (Seq (Seq String))) → String ←
   match all
     Some(all) → joined(Some(concat(all)))
     None → "none"
-joined(names) : Option (Seq String) → String ←
+joined(names: Option (Seq String)) → String ←
   match names
     Some(names) → fold((a, b) ↦ f"{a}{b};", "", names)
     None → "nothing""#,
@@ -842,7 +842,7 @@ joined(names) : Option (Seq String) → String ←
     (
         "failure in time",
         r#"run(unit) ← pairOr(task.bothUntil(fails, nap(9, "never"), ALL, soon(5)))
-fails(unit) : Unit → Int ←
+fails(unit: Unit) → Int ←
   _ ← work(2, "failing", ())
   quotient(1, length(""))"#,
         "",
@@ -902,30 +902,30 @@ taking(from, unit) ← got(task.receiveUntil(from, soon(5)).value)"#,
 const ENDINGS: &str = r#"
 soon(n) ← after(monotonicNow(), nanoseconds(n))
 
-show(r) : ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ → Int ←
+show(r: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩) → Int ←
   value ← match r.value
     Some(n) → f"value {n}"
     None → "no value"
   _ ← print(f"{value} {if r.timedOut then "late" else if r.tied then "tied" else "on time"}")
   got(r.value)
 
-drained(r) : ⟨value: Seq Int ∥ timedOut: Bool ∥ tied: Bool⟩ → Int ←
+drained(r: ⟨value: Seq Int ∥ timedOut: Bool ∥ tied: Bool⟩) → Int ←
   _ ← print(f"{r.value} {if r.timedOut then "late" else "in time"}{if r.tied then " tied" else ""}")
   total(r.value)
 
-total(items) : Seq Int → Int ← fold((a, b) ↦ a + b, 0, items)
+total(items: Seq Int) → Int ← fold((a, b) ↦ a + b, 0, items)
 
-totalOr(value) : Option (Seq Int) → Int ←
+totalOr(value: Option (Seq Int)) → Int ←
   match value
     Some(items) → total(items)
     None → 3000
 
-pairOr(value) : Option (Int, Int) → Int ←
+pairOr(value: Option (Int, Int)) → Int ←
   match value
     Some(both) → both.0 + both.1
     None → 2000
 
-sent(value) : Result Unit Int → Int ←
+sent(value: Result Unit Int) → Int ←
   match value
     Ok(unit) → 0
     Err(n) → n
@@ -939,11 +939,11 @@ fn deadlines_end_as_in_run() {
 /// Waits of every kind that end at the last instant. If the clock moves with
 /// each reading, it is past that instant by then, and the wait fails.
 const LAST: &str = r#"
-main(n) : Int → Int ← task.scope(run(n))
-long(unit) : Unit → Int ← nap(9223372036854775807, "slept", ())
+main(n: Int) → Int ← task.scope(run(n))
+long(unit: Unit) → Int ← nap(9223372036854775807, "slept", ())
 child(n, unit) ← if n = 3 then 1 else if n = 4 then 1 else if n > 6 then 1 else long(())
 last() ← after(monotonicNow(), nanoseconds(9223372036854775807))
-paired(pair) : Option (Int, Int) → Int ←
+paired(pair: Option (Int, Int)) → Int ←
   match pair
     Some(both) → both.0
     None → 0

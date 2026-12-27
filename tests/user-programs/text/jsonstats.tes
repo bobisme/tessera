@@ -1,8 +1,8 @@
-use std.json as json
+use std.json
 use std.option (okOr)
-use std.seq as seq
-use std.stats as stats
-use std.text as text
+use std.seq
+use std.stats
+use std.text
 
 type Item ← ⟨name: String ∥ price: F64 ∥ tags: Seq String⟩
 

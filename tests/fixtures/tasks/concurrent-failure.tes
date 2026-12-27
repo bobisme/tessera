@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
@@ -7,5 +7,5 @@ work(x) ←
   _ ← clock.sleep(clock.nanoseconds(x))
   toInt(9223372036854775807 + toI64(x))
 
-main(items) : Seq Int → Seq Int ←
+main(items: Seq Int) → Seq Int ←
   task.mapConcurrent(2, work, items, ["io.stdout","time.timer"])

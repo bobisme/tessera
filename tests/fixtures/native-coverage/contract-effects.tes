@@ -1,6 +1,6 @@
 use std.io (printOrFail as print)
 
-main(n) : Int → Result Int IOError
+main(n: Int) → Result Int IOError
   spec
     requires n ≥ 0
     requires quotient(12, n - 3) > -100

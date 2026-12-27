@@ -1,9 +1,9 @@
-use std.http as http
-use std.net as net
-use std.random as random
+use std.http
+use std.net
+use std.random
 use std.random (Key)
 
-main(endpoint, root) : String × Key → Result Int IOError ←
+main(endpoint: String, root: Key) → Result Int IOError ←
   listener ← net.listen(endpoint)?
   connection ← net.accept(listener)?
   closed ← net.close(listener)?

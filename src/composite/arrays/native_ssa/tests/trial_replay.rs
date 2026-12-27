@@ -4,7 +4,7 @@ use super::*;
 use crate::modules::Project;
 use serde_json::Value as Json;
 
-const NEW: &str = "calc(z) : Matrix Int 1 t → Int\n  ← sum ((z + 11) × (z - 7) + z²)\n";
+const NEW: &str = "calc(z: Matrix Int 1 t) → Int\n  ← sum((z + 11) × (z - 7) + z²)\n";
 
 fn source(name: &str) -> &'static str {
     match name {

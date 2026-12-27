@@ -1,5 +1,5 @@
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 ## Game of life: five generations of a small world.
 type World ← ⟨width: Int ∥ height: Int ∥ alive: Set (Int, Int)⟩

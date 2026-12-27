@@ -1,58 +1,58 @@
-use std.csv as csv
-use std.seq as seq
+use std.csv
+use std.seq
 
 type Case ← ⟨field: Int ∥ row: Int ∥ total: Int ∥ required: Seq String ∥ input: Bytes ∥ offsets: Seq Int⟩
 type Progress ← ⟨rows: Seq (Seq String) ∥ reader: csv.Reader⟩
 
-noRows() : () → Seq (Seq String) ← []
+noRows() → Seq (Seq String) ← []
 
-one(fields) : Seq String → Seq (Seq String) ← [fields]
+one(fields: Seq String) → Seq (Seq String) ← [fields]
 
-keep(rows, row) : Seq (Seq String) × csv.Row → Result (Seq (Seq String)) csv.Error ←
+keep(rows: Seq (Seq String), row: csv.Row) → Result (Seq (Seq String)) csv.Error ←
   if row.fields[0] = "reject" then Err(csv.reject(row, row.header[0], "rejected")) else Ok(seq.append(rows, one(row.fields)))
 
-advance(progress, chunk) : Progress × Bytes → Result Progress csv.Error ←
+advance(progress: Progress, chunk: Bytes) → Result Progress csv.Error ←
   fed ← csv.feed(keep, progress.rows, progress.reader, chunk)?
   Ok(⟨rows: fed.value ∥ reader: fed.reader⟩)
 
-readChunks(case, chunks) : Case × Seq Bytes → Result (Seq (Seq String)) csv.Error ←
+readChunks(case: Case, chunks: Seq Bytes) → Result (Seq (Seq String)) csv.Error ←
   reader ← csv.start(⟨field: case.field ∥ row: case.row ∥ total: case.total⟩, case.required)?
   done ← tryFold(advance, ⟨rows: noRows() ∥ reader: reader⟩, chunks)?
   csv.finish(keep, done.rows, done.reader)
 
 # The same rows, read as blocks. Each column must hold what the rows do.
-keepBlock(rows, block) : Seq (Seq String) × csv.Block → Result (Seq (Seq String)) csv.Error ←
+keepBlock(rows: Seq (Seq String), block: csv.Block) → Result (Seq (Seq String)) csv.Error ←
   header ← csv.rowAt(block, 0).header
   columns ← tryFold((columns, name) ↦ addColumn(columns, block, name), noRows(), header)?
   tryFold((rows, index) ↦ keepRow(rows, block, columns, index), rows, seq.range(0, length(columns[0])))
 
-addColumn(columns, block, name) : Seq (Seq String) × csv.Block × String → Result (Seq (Seq String)) csv.Error ←
+addColumn(columns: Seq (Seq String), block: csv.Block, name: String) → Result (Seq (Seq String)) csv.Error ←
   column ← csv.column(block, name)?
   Ok(seq.append(columns, one(column)))
 
-keepRow(rows, block, columns, index) : Seq (Seq String) × csv.Block × Seq (Seq String) × Int → Result (Seq (Seq String)) csv.Error ←
+keepRow(rows: Seq (Seq String), block: csv.Block, columns: Seq (Seq String), index: Int) → Result (Seq (Seq String)) csv.Error ←
   row ← csv.rowAt(block, index)
   if map(column ↦ column[index], columns) = row.fields then keep(rows, row) else Err(csv.reject(row, "", "the columns differ from the row"))
 
-advanceBlocks(progress, chunk) : Progress × Bytes → Result Progress csv.Error ←
+advanceBlocks(progress: Progress, chunk: Bytes) → Result Progress csv.Error ←
   fed ← csv.feedBlocks(keepBlock, progress.rows, progress.reader, chunk)?
   Ok(⟨rows: fed.value ∥ reader: fed.reader⟩)
 
-readBlocks(case, chunks) : Case × Seq Bytes → Result (Seq (Seq String)) csv.Error ←
+readBlocks(case: Case, chunks: Seq Bytes) → Result (Seq (Seq String)) csv.Error ←
   reader ← csv.start(⟨field: case.field ∥ row: case.row ∥ total: case.total⟩, case.required)?
   done ← tryFold(advanceBlocks, ⟨rows: noRows() ∥ reader: reader⟩, chunks)?
   csv.finishBlocks(keepBlock, done.rows, done.reader)
 
-halves(at, input) : Int × Bytes → Seq Bytes ←
+halves(at: Int, input: Bytes) → Seq Bytes ←
   [slice(0,at,input),slice(at,length(input),input)]
 
-whole(input, bytes) : Bytes × Seq Bytes → Seq (Seq Bytes) ← [[input],bytes]
+whole(input: Bytes, bytes: Seq Bytes) → Seq (Seq Bytes) ← [[input],bytes]
 
 # Read the input whole, then count the divisions that give another result: every
 # split into two chunks, and one byte at a time. Count twice, for rows and for
 # blocks. All go through one call each, because each call of std.csv adds seconds
 # to a native build (bn-1osx).
-readCase(case) : Case → (Result (Seq (Seq String)) csv.Error, Int) ←
+readCase(case: Case) → (Result (Seq (Seq String)) csv.Error, Int) ←
   input ← case.input
   bytes ← map(at ↦ slice(at, at + 1, input), case.offsets)
   splits ← map(at ↦ halves(at, input), case.offsets)
@@ -60,4 +60,4 @@ readCase(case) : Case → (Result (Seq (Seq String)) csv.Error, Int) ←
   results ← seq.append(map(chunks ↦ readChunks(case, chunks), divided), map(chunks ↦ readBlocks(case, chunks), divided))
   (results[0], sum(map(result ↦ if result = results[0] then 0 else 1, results)))
 
-main(cases) : Seq Case → Seq (Result (Seq (Seq String)) csv.Error, Int) ← map(readCase, cases)
+main(cases: Seq Case) → Seq (Result (Seq (Seq String)) csv.Error, Int) ← map(readCase, cases)

@@ -1,21 +1,21 @@
 use std.math (remainder)
 use std.seq (range)
-use std.task as task
+use std.task
 use std.task (Failed, Cancelled)
 use std.time as clock
 use std.io (printOrFail as print)
 
 # A scope forgets tasks that have ended while brackets around them, below them or
 # beside them are still open. Each loop starts more tasks than fit at a time.
-rest(n) : Int → Unit ← clock.sleep(clock.nanoseconds(n))
+rest(n: Int) → Unit ← clock.sleep(clock.nanoseconds(n))
 
-got(value) : Option Int → Int ← match value
+got(value: Option Int) → Int ← match value
   Some(n) → n
   None → 1000
 
-quick(n, unit) : Int × Unit → Int ← n
+quick(n: Int, unit: Unit) → Int ← n
 
-nap(n, unit) : Int × Unit → Int ←
+nap(n: Int, unit: Unit) → Int ←
   _ ← rest(n)
   n
 
@@ -26,7 +26,7 @@ turn(seen, n) ←
   _ ← task.spawn(quick(n), [])
   seen + got(task.join(started(1)))
 
-turns(count) : Int → Int ← fold(turn, 0, range(0, count))
+turns(count: Int) → Int ← fold(turn, 0, range(0, count))
 
 said(name, outcome) ← match outcome
   Ok(_) → print(f"{name} ok")
@@ -97,7 +97,7 @@ expired(count) ←
 
 # The body is cancelled by the failure of a sibling, and its release starts tasks
 # in the scope that has failed.
-fails(n, unit) : Int × Unit → Int ← quotient(1, nap(n, ()) - n)
+fails(n: Int, unit: Unit) → Int ← quotient(1, nap(n, ()) - n)
 
 failing(count) ←
   _ ← task.spawn(fails(3), ["time.timer"])
@@ -142,4 +142,4 @@ run(which, count, unit) ← match which
   "expired twice" → expiredTwice(count)
   other → 0 - 1
 
-main(which, count) : String × Int → Int ← task.scope(run(which, count))
+main(which: String, count: Int) → Int ← task.scope(run(which, count))

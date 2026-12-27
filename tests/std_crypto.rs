@@ -9,7 +9,7 @@ use tessera::{
 const CRYPTO: &str = include_str!("fixtures/std-crypto.tes");
 const STATUS: &str = "\
 use std.crypto (EntropyError, entropyStatus, secureBytes)
-main(n) : Int → Result Unit EntropyError ← entropyStatus(secureBytes(n))
+main(n: Int) → Result Unit EntropyError ← entropyStatus(secureBytes(n))
 ";
 
 #[test]
@@ -143,23 +143,23 @@ fn rejects_numerical_keys_and_generic_secret_disclosure() {
     let source = dir.path().join("main.tes");
     let errors = [
         (
-            "use std.random (key)\nuse std.crypto (secureBytes)\nmain() : () → Unit ← discard(secureBytes(key(1)))",
+            "use std.random (key)\nuse std.crypto (secureBytes)\nmain() → Unit ← discard(secureBytes(key(1)))",
             "secureBytes",
         ),
         (
-            "use std.random (key)\nuse std.crypto (signMessage)\nmain() : () → Unit ← discard(signMessage(key(1), encodeUtf8(\"m\")))",
+            "use std.random (key)\nuse std.crypto (signMessage)\nmain() → Unit ← discard(signMessage(key(1), encodeUtf8(\"m\")))",
             "signMessage",
         ),
         (
-            "use std.crypto (secureBytes)\nmain() : () → String ←\n  bytes ← secureBytes(32)\n  f\"{bytes}\"",
+            "use std.crypto (secureBytes)\nmain() → String ←\n  bytes ← secureBytes(32)\n  f\"{bytes}\"",
             "interpolation cannot disclose Secret",
         ),
         (
-            "use std.crypto (generateSigningKey)\nmain() : () → Bool ←\n  key ← generateSigningKey()\n  key = key",
+            "use std.crypto (generateSigningKey)\nmain() → Bool ←\n  key ← generateSigningKey()\n  key = key",
             "equality cannot disclose Secret",
         ),
         (
-            "use std.crypto (generateSigningKey)\nmain() : () → String ← serializeSorted(generateSigningKey())",
+            "use std.crypto (generateSigningKey)\nmain() → String ← serializeSorted(generateSigningKey())",
             "serializeSorted cannot disclose Secret",
         ),
     ];

@@ -511,7 +511,7 @@ main(n: Int) → Int ← map(adder(n), [1])[0]
             "main.tes:1:1: a function with a signature cannot return a function yet",
         ),
         (
-            r#"use std.text as text
+            r#"use std.text
 
 starts(x) ← text.startsWith(x, "__")
 
@@ -530,7 +530,7 @@ test "s"
 #[test]
 fn joined_bytes_can_be_bound_to_a_name() {
     let dir = tempfile::tempdir().unwrap();
-    let source = r#"use std.seq as seq
+    let source = r#"use std.seq
 
 main(x: Int) → Bytes ←
   chunk ← seq.concat([encodeUtf8("O"), encodeUtf8("b")])
@@ -629,8 +629,8 @@ main(n: Int) → Int ← f(1, Item(n))
 fn a_stage_can_say_where_its_value_goes() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    let source = r#"use std.text as text
-use std.regex as regex
+    let source = r#"use std.text
+use std.regex
 
 take2(n: Int, s: String) → String ← f"{n}{s}"
 
@@ -639,7 +639,7 @@ test "holes"
   assert not("ab" → text.startsWith("b", _))
   assert ("a1b22" → regex.replace(_, "[0-9]+", "") → text.upper) = "AB"
   assert (3 → take2(_, "x")) = "3x"
-  assert ("x" → take2(3)) = "3x"
+  assert ("x" → take2(3, _)) = "3x"
   assert ([1, 2] → fold((a, b) ↦ a + b, 0, _)) = 3
   assert ("a" → text.replaceAll("banana", _, "o")) = "bonono"
 "#;
@@ -661,7 +661,7 @@ test "holes"
         ),
         (r#""ab" → text.startsWith(_, _)"#, "once in a stage"),
     ] {
-        let source = format!("use std.text as text\n\nmain(n: Int) → Bool ← {body}\n");
+        let source = format!("use std.text\n\nmain(n: Int) → Bool ← {body}\n");
         let (ok, text) = run(dir, &source, "5");
         assert!(!ok && text.contains(why), "{text}");
     }
@@ -672,8 +672,8 @@ fn a_literal_takes_its_type_from_its_place() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     let source = r#"use std.collections as c
-use std.option as option
-use std.seq as seq
+use std.option
+use std.seq
 
 type S ← ⟨id: String ∥ style: Map String Int⟩
 type Part ← Raw(Bytes) | One(U8) | Table(Map String Int)
@@ -835,7 +835,7 @@ main(n: Int) → Result Outcome State ← search(n, 20)
     // The Rust backend agrees with the interpreter.
     fs::write(
         dir.join("built.tes"),
-        "main(n) : Int → Result String Int ← loopFuel(k ↦ if k > 5 then Stop(f\"at {k}\") else Continue(k + 1), n, 0)\n",
+        "main(n: Int) → Result String Int ← loopFuel(k ↦ if k > 5 then Stop(f\"at {k}\") else Continue(k + 1), n, 0)\n",
     )
     .unwrap();
     let (ok, text) = tessera(

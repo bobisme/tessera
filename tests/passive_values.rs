@@ -99,7 +99,7 @@ fn captures_authored_bindings_without_changing_dispatch() {
             }
         );
     }
-    let changed = TRAINING.replace("sum xs", "product xs");
+    let changed = TRAINING.replace("sum(xs)", "product(xs)");
     assert_ne!(
         optimized.build_id(),
         Capture::new(
@@ -142,8 +142,8 @@ fn leaves_existing_checked_failures_and_later_values_untouched() {
 
 #[test]
 fn missing_and_ambiguous_are_preflight_errors() {
-    let source = "helper(xs) ←\n  loss ← sum xs\n  loss\n\
-                  training(xs) ←\n  other ← reverse xs\n  \
+    let source = "helper(xs) ←\n  loss ← sum(xs)\n  loss\n\
+                  training(xs) ←\n  other ← reverse(xs)\n  \
                   ⟨a: helper(xs) ∥ b: helper(other)⟩\n";
     for (selector, error) in [
         ("helper.loss", SetupError::Ambiguous(0)),
@@ -261,7 +261,7 @@ fn checks_presence_before_resolution_and_value_grant_before_cost() {
 #[test]
 fn charges_whole_scans_and_copies_before_reading_payloads() {
     use Observation::*;
-    let source = "training(xs) ←\n  values ← reverse xs\n  loss ← sum values\n  loss\n";
+    let source = "training(xs) ←\n  values ← reverse(xs)\n  loss ← sum(values)\n  loss\n";
     let requests = [
         request("training.loss", Summary::Scalar),
         request("training.values", Summary::MinMax),

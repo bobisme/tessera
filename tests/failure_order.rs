@@ -72,7 +72,7 @@ fn optimized_and_reference_keep_contract_clause_order() {
         "requires input distinct\n",
         "ensures result nonnegative\n",
         "ensures result sum-of input\n",
-        "f(xs) ← product xs\n",
+        "f(xs) ← product(xs)\n",
     ))
     .unwrap();
     for (input, class, operation, line) in [
@@ -196,11 +196,11 @@ fn arrays_report_the_first_logical_index_in_each_cpu_execution_mode() {
 fn stock_array_failures_keep_source_lines_across_helper_instances() {
     let work = tempfile::tempdir().unwrap();
     let cli = env!("CARGO_BIN_EXE_tessera");
-    let twice = "twice(x) : Vec F32 n → Vec F32 n ← x × 2\n\n";
+    let twice = "twice(x: Vec F32 n) → Vec F32 n ← x × 2\n\n";
     let pair = "main(a,b) : Vec F32 n × Vec F32 n → Vec F32 n\n  ← ";
-    let thrice = "thrice(x) : Vec F32 n → Vec F32 n ← x × 3\n\n";
+    let thrice = "thrice(x: Vec F32 n) → Vec F32 n ← x × 3\n\n";
     let single = "main(b) : Vec F32 n → Vec F32 n\n  ← ";
-    let three = "three(x) : Vec F32 3 → Vec F32 3 ← x × 2\n\n";
+    let three = "three(x: Vec F32 3) → Vec F32 3 ← x × 2\n\n";
     let n1: &[&str] = &["--dims", "n=1"];
     let n2: &[&str] = &["--dims", "n=2"];
     // Each case lists the plain stderr, which numbers the linked graph line.
@@ -238,18 +238,18 @@ fn stock_array_failures_keep_source_lines_across_helper_instances() {
         ),
         // Runtime shape guards, with one and two calls.
         (
-            format!("{three}main(a) : Vec F32 n → Vec F32 3\n  ← three a\n"),
+            format!("{three}main(a: Vec F32 n) → Vec F32 3\n  ← three(a)\n"),
             n2,
             vec![("1 2", "line 6: x axis 0 expects 3: 3 conflicts with 2".into())],
         ),
         (
-            format!("{three}main(a,b) : Vec F32 3 × Vec F32 n → Vec F32 3\n  ← three a + three b\n"),
+            format!("{three}main(a: Vec F32 3,b: Vec F32 n) → Vec F32 3\n  ← three(a) + three(b)\n"),
             n2,
             vec![("1 2 3 1 2", "line 6: x axis 0 expects 3: 3 conflicts with 2".into())],
         ),
         // A specialized helper inside a row map, and a reverse-pass failure.
         (
-            "f(x) : Vec I64 n → Vec I64 n ← x × 2\ng(x) : Vec I64 n → Vec I64 n ← f(f(x))\n\nmain(x) : Matrix I64 m n → Matrix I64 m n\n  ← x → mapRows(g)\n".into(),
+            "f(x: Vec I64 n) → Vec I64 n ← x × 2\ng(x: Vec I64 n) → Vec I64 n ← f(f(x))\n\nmain(x: Matrix I64 m n) → Matrix I64 m n\n  ← x → mapRows(g)\n".into(),
             &["--dims", "m=1,n=2"],
             vec![(
                 "1 9223372036854775807",
@@ -257,7 +257,7 @@ fn stock_array_failures_keep_source_lines_across_helper_instances() {
             )],
         ),
         (
-            "main(x) : Vec F64 n → F64\n  ← sum (x × 1e308 + x × 1e308)\n".into(),
+            "main(x: Vec F64 n) → F64\n  ← sum(x × 1e308 + x × 1e308)\n".into(),
             n1,
             vec![("1", format!("line 3: {overflow}"))],
         ),
@@ -309,9 +309,9 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
     let huge = "2147483648 2147483648";
     let min = "0 -9223372036854775808";
     let max = "1 9223372036854775807";
-    let pairs = "spread(v) ← ∑i,j ((v[i] - v[j]) × v[i] + v[j])\nf(x) : Vec I64 n → ⟨a: I64 ∥ b: I64⟩ ← ⟨a: spread(x → abs) ∥ b: spread(x)⟩\n";
-    let reals = "f(x) ←\n  y ← map(toF64, x) ÷ (x ÷ x)\n  sum ((((((y²)²)²)²)²) × y)\n";
-    let nested = "f(x) : Vec I64 n → ⟨a: ⟨d: I64⟩⟩ ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n";
+    let pairs = "spread(v) ← ∑i,j ((v[i] - v[j]) × v[i] + v[j])\nf(x: Vec I64 n) → ⟨a: I64 ∥ b: I64⟩ ← ⟨a: spread(x → abs) ∥ b: spread(x)⟩\n";
+    let reals = "f(x) ←\n  y ← map(toF64, x) ÷ (x ÷ x)\n  sum((((((y²)²)²)²)²) × y)\n";
+    let nested = "f(x: Vec I64 n) → ⟨a: ⟨d: I64⟩⟩ ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n";
     let rank = "pub main(x)\n  spec\n    requires length x ≥ 0\n  ← x → selectRank(1/2, lower)\n";
     let cases: &[(&str, &[(&str, &str, &str)])] = &[
         (
@@ -330,7 +330,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             ],
         ),
         (
-            "f(x) : Vec I64 n → I64 ← ∑i x[i]\n",
+            "f(x: Vec I64 n) → I64 ← ∑i x[i]\n",
             &[(
                 max,
                 "indexed sum overflow (i64)",
@@ -338,7 +338,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             )],
         ),
         (
-            "f(x) : Vec I64 n → Vec I64 _ ← (x → lagDiff 1) + (x → reverse → windowSum 2)\n",
+            "f(x: Vec I64 n) → Vec I64 _ ← (x → lagDiff 1) + (x → reverse → windowSum 2)\n",
             &[
                 (
                     "-2 9223372036854775807",
@@ -353,7 +353,7 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
             ],
         ),
         (
-            "f(x) : Vec I64 n → I64 ← x → scanSum → rowSum 2 → product\n",
+            "f(x: Vec I64 n) → I64 ← x → scanSum → rowSum 2 → product\n",
             &[
                 (
                     max,

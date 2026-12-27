@@ -520,7 +520,7 @@ checked code makes, and report `twice: checked at call sites`:
 ```text
 twice(f, x) ← f(f(x))
 
-main(x) : Int → Int ← twice(n ↦ n + 1, x)
+main(x: Int) → Int ← twice(n ↦ n + 1, x)
 ```
 
 An error inside such a helper also names the call: `called from main.tes:line 3`.
@@ -1019,8 +1019,8 @@ Arithmetic supports `+`, `-`, `×` (`*`), `÷` (`/`) and postfix `²`. Multiplic
 mean(xs) ← sum(xs) ÷ length(xs)
 
 variance(xs) ←
-  μ ← mean xs
-  mean ((map(toF64, xs) - μ)²)
+  μ ← mean(xs)
+  mean((map(toF64, xs) - μ)²)
 
 stats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩
 ```
@@ -1055,7 +1055,7 @@ name can have a `match` or several indented lines as its body. For example:
 
 ```tessera
 scaleBy(k) ← x ↦ x × k
-main(x) : Int → Int ←
+main(x: Int) → Int ←
   twice ← scaleBy(2)
   x → twice → (n ↦ n + 1)
 ```
@@ -1147,14 +1147,14 @@ error types can share one function:
 
 ```tessera
 use std.error (context)
-use std.fs as fs
-use std.text as text
+use std.fs
+use std.text
 
-limit(path) : String → Result F64 String ←
+limit(path: String) → Result F64 String ←
   content ← context(f"reading {path}", fs.tryReadText(path, 100))?
   context(f"reading the limit in {path}", text.parseF64(content))
 
-main() : () → Result F64 String ← context("starting", limit("limit.txt"))
+main() → Result F64 String ← context("starting", limit("limit.txt"))
 ```
 
 If the file is missing, this fails with
@@ -1166,7 +1166,7 @@ modules stay distinct. This handler is exercised in
 [`handled.tes`](tests/fixtures/error-sets/handled.tes):
 
 ```tessera
-handle(result) : Result Int (ErrorSet (read.ReadError, write.WriteError)) → Int ←
+handle(result: Result Int (ErrorSet (read.ReadError, write.WriteError))) → Int ←
   match result
     Ok(value) → value
     Err(read.Failed(offset)) → offset
@@ -1205,7 +1205,7 @@ as a related span.
 example inputs and look for one that breaks an `ensures` clause:
 
 ```tessera
-pub same(n) : Int → Int
+pub same(n: Int) → Int
   spec
     ensures result = n
   ← n + 1
@@ -1286,7 +1286,7 @@ shapes before it runs. This program is refused, because nothing shows that
 `n` is 3:
 
 ```tessera
-main(xs) : Vec Int n → Vec Int 3 ← xs
+main(xs: Vec Int n) → Vec Int 3 ← xs
 ```
 
 An entry that also uses text, `if`, a comparison, an item such as `xs[0]`,
@@ -1295,7 +1295,7 @@ declared extents are compared when it runs. The inputs are compared before the
 body starts, and the result after it ends:
 
 ```tessera
-main(xs, ys) : Vec Int n × Vec Int n → String ← f"{sum(xs) + sum(ys)}"
+main(xs: Vec Int n, ys: Vec Int n) → String ← f"{sum(xs) + sum(ys)}"
 ```
 
 With `[[1,2],[3]]` this fails with `Nat 'n' from argument 1 axis 0 is 2, but
@@ -1482,7 +1482,7 @@ arrays, unless it uses [`map`](#what-native-builds-refuse) or its signature boun
 helper, also beside text or records:
 
 ```text
-main(m, means, name) : Matrix F64 _ _ × Vec F64 _ × String → String ←
+main(m: Matrix F64 _ _, means: Vec F64 _, name: String) → String ←
   apart ← m - means
   f"{name}: {sum(apart × apart)}"
 ```
@@ -1974,7 +1974,7 @@ does not import. `PATH` defaults to `.`. A standalone file selects its own
 suite. Dependency and nested package suites are excluded.
 
 ```tessera
-total(xs) ← sum xs
+total(xs) ← sum(xs)
 
 test "total of a singleton"
   assert total([2]) = 2
@@ -2020,7 +2020,7 @@ helpers with type signatures or contracts:
 ```tessera
 type Command ← Help | Open(String)
 
-parse(word) : String → Result Command String ←
+parse(word: String) → Result Command String ←
   if word = "" then Err("nothing to open") else Ok(Open(word))
 
 test parse
@@ -2049,9 +2049,9 @@ options, results, sequences, sets, maps and variants, in any number and by any
 type name:
 
 ```tessera
-quoted(field) : String → String ← f"\"{field}\""
+quoted(field: String) → String ← f"\"{field}\""
 
-unquote(text) : String → String ←
+unquote(text: String) → String ←
   if length(text) > 2 then slice(1, length(text) - 1, text) else text
 
 property "quoting can be undone"
@@ -2800,11 +2800,11 @@ pub type ReadingV1 ← ⟨id: Int ∥ active: Bool⟩
 pub type ReadingV2 ← ⟨id: Int ∥ active: Bool ∥ source: String⟩
   codec 2
 
-upgrade(old) : ReadingV1 → Result ReadingV2 String ←
+upgrade(old: ReadingV1) → Result ReadingV2 String ←
   valid ← schema.validate(row ↦ row.id > 0, old)?
   Ok(⟨id: valid.id ∥ active: valid.active ∥ source: "legacy"⟩)
 
-main(wire) : String → Result ReadingV2 String ←
+main(wire: String) → Result ReadingV2 String ←
   updated ← schema.migrate(ReadingV1(), ReadingV2(), upgrade, wire)?
   schema.parse(ReadingV2(), updated)
 ```
@@ -3084,7 +3084,7 @@ defining fence runs once, even when several aliases expose it.
 ##   fixture ← [2, 4]
 ##   assert addBatch(fixture) = 6
 ## ```
-pub total(xs) ← sum xs
+pub total(xs) ← sum(xs)
 ````
 
 Each fence runs as an isolated external consumer. Import `package` for the
@@ -3113,7 +3113,7 @@ arrays, each item is a cell along the leading axis.
 ```tessera
 add(total, item) ← total + item
 
-main(xs) : Seq Int → Seq Int ← xs → scan(add, 0)
+main(xs: Seq Int) → Seq Int ← xs → scan(add, 0)
 ```
 
 Run with `printf '[[2,3]]' | tessera run prefixes.tes` to get `[2, 5]`.
@@ -3127,7 +3127,7 @@ larger(best, x) ← match best
   None → Some(x)
   Some(b) → if x > b then Some(x) else Some(b)
 
-main(xs) : Seq Int → Int ← getOr(fold(larger, None(), xs), 0)
+main(xs: Seq Int) → Int ← getOr(fold(larger, None(), xs), 0)
 ```
 
 `getOr(value, fallback)` returns the value inside `Some` or `Ok`, and the
@@ -3838,7 +3838,7 @@ search. Fairness in deployment remains unverified.
 Use `parMap` for independent calls on the CPU interpreter:
 
 ```tessera
-f(xs) : Seq Int → Seq Int ← xs → parMap(x ↦ x × x)
+f(xs: Seq Int) → Seq Int ← xs → parMap(x ↦ x × x)
 ```
 
 `parMap(mapper, items)` returns a result for each item in input order.
@@ -3973,7 +3973,7 @@ non-suspending callbacks.
 ```tessera
 batch(f, items) ← map(f, items)
 
-pub main() : () → Seq Int
+pub main() → Seq Int
   noSuspend
   ← batch(n ↦ n + 1, [2,3])
 ```
@@ -4151,8 +4151,8 @@ should stop execution on failure.
 Use `fs.withFile` for a sequence of reads from one cursor:
 
 ```tessera
-use std.fs as fs
-main(path) : String → Result Bytes IOError ←
+use std.fs
+main(path: String) → Result Bytes IOError ←
   fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(80, file))
 ```
 
@@ -4332,7 +4332,7 @@ A `Match` has its `text`, its `start` and `end` in bytes, and its `groups` as
 `Seq (Option String)`.
 
 ```tessera
-use std.regex as regex
+use std.regex
 
 titled(line: String) → String ←
   regex.replaceWith(line, "^ *([^ (]+): (.*)", m ↦ f"- __{regex.group(m, 1)}__: {regex.group(m, 2)}")
@@ -4916,11 +4916,11 @@ these slot numbers and resume positions are not a checkpoint format.
 ### Run a task pair or bounded concurrent map
 
 ```tessera
-use std.task as task
+use std.task
 
-double(x) : Int → Int ← x * 2
+double(x: Int) → Int ← x * 2
 
-main(items) : Seq Int → (String, Seq Int) ←
+main(items: Seq Int) → (String, Seq Int) ←
   task.both(unit ↦ "doubled", unit ↦ task.mapConcurrent(2, double, items, []), [])
 ```
 
@@ -4989,13 +4989,13 @@ Write a program that runs until it is stopped, such as a poller, with
 `task.serve` or `clock.every`:
 
 ```tessera
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
-poll(unit) : Unit → Unit ← print("poll")
+poll(unit: Unit) → Unit ← print("poll")
 
-main() : () → Unit ←
+main() → Unit ←
   clock.every(clock.milliseconds(10000), poll, reason ↦ print("stopped"))
 ```
 
@@ -5187,7 +5187,7 @@ Add `--interrupt` to test what happens when a task is cancelled. Name a
 function that must hold for every outcome with a `check` line in `expect`:
 
 ```tessera
-wholeEffect(output) : String → Bool ←
+wholeEffect(output: String) → Bool ←
   (text.find(output, "reserve") ≠ None()) = (text.find(output, "confirm") ≠ None())
 
 sim "a reservation is confirmed"
@@ -5721,7 +5721,7 @@ cargo test --locked --offline --test postgres_replication --features durable-pos
 ```tessera
 use std.workflow (Decision, ReconcileOnly, ConfirmedAbsent, afterFailure)
 
-main() : () → Decision ←
+main() → Decision ←
   retry ← ⟨maxAttempts: 5 ∥ initialDelayMs: 10 ∥ maxDelayMs: 25⟩
   afterFailure(retry, ReconcileOnly(), 2, 100, ConfirmedAbsent())
 ```
@@ -6072,7 +6072,7 @@ nanoseconds; timestamps count from the Unix epoch without leap seconds.
 ```tessera
 use std.time as t
 
-main() : () → Bool ←
+main() → Bool ←
   start ← t.monotonicNow()
   deadline ← t.after(start, t.milliseconds(10))
   _ ← t.sleepUntil(deadline)

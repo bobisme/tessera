@@ -1,3 +1,3 @@
 use self.api (PortNumber)
 
-main(port) : PortNumber → PortNumber ← port + 1
+main(port: PortNumber) → PortNumber ← port + 1

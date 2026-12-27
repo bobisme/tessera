@@ -94,7 +94,7 @@ fn selects_scalar_lowering_for_a_dense_entry_calling_a_row_helper() {
         dir.path().join("main.tes"),
         "\
 use rows (bump)
-main(xs) : Vec Int 2 → Vec Int 2 ←
+main(xs: Vec Int 2) → Vec Int 2 ←
   row ← bump(⟨count: 0 ∥ items: xs⟩)
   row.items
 ",
@@ -155,8 +155,8 @@ fn imported_row_helpers_preserve_opaque_fields_and_private_boundaries() {
     let dir = tempfile::tempdir().unwrap();
     let library = "\
 pub opaque type Receipt ← HiddenReceipt(⟨price: Int⟩)
-pub make(x) : Int → Receipt ← HiddenReceipt(⟨price: x⟩)
-pub read(r) : Receipt → Int ← match r
+pub make(x: Int) → Receipt ← HiddenReceipt(⟨price: x⟩)
+pub read(r: Receipt) → Int ← match r
   HiddenReceipt(data) → data.price
 increment(x) ← x + 1
 pub bump(row) ← ⟨row ∥ price: increment(row.price)⟩
@@ -165,7 +165,7 @@ pub bump(row) ← ⟨row ∥ price: increment(row.price)⟩
     fs::write(dir.path().join("input"), "10\n").unwrap();
     let caller = "\
 use receipts (make, read, bump)
-main(x) : Int → (Int, Int) ←
+main(x: Int) → (Int, Int) ←
   after ← bump(⟨receipt: make(x) ∥ price: x⟩)
   (read(after.receipt), after.price)
 ";
@@ -183,7 +183,7 @@ main(x) : Int → (Int, Int) ←
 
     fs::write(
         &file,
-        "use receipts (make)\nmain(x) : Int → Int ← ⟨make(x) ∥ price: x⟩.price\n",
+        "use receipts (make)\nmain(x: Int) → Int ← ⟨make(x) ∥ price: x⟩.price\n",
     )
     .unwrap();
     let error = cli(dir.path(), &["type", "main.tes"]).unwrap_err();

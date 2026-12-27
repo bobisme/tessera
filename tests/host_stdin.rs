@@ -25,9 +25,9 @@ use std::{
 };
 
 const TEXT: &str =
-    "use std.io (readText)\nmain(limit) : Int → Result String IOError ← readText(limit)\n";
+    "use std.io (readText)\nmain(limit: Int) → Result String IOError ← readText(limit)\n";
 const BYTES: &str =
-    "use std.io (readBytes)\nmain(limit) : Int → Result Bytes IOError ← readBytes(limit)\n";
+    "use std.io (readBytes)\nmain(limit: Int) → Result Bytes IOError ← readBytes(limit)\n";
 
 #[test]
 fn limits_and_encoding_are_those_of_run() {
@@ -75,12 +75,12 @@ fn a_launch_is_refused_as_in_run() {
     let without = Engines::new(
         &packaged,
         "without",
-        "use std.io (readText)\nmain() : () → Result String IOError ← readText(9)\n",
+        "use std.io (readText)\nmain() → Result String IOError ← readText(9)\n",
     );
     let unused = Engines::new(
         &packaged,
         "unused",
-        "use std.io (print)\nmain(n) : Int → Result Unit IOError ← print(f\"{n}\")\n",
+        "use std.io (print)\nmain(n: Int) → Result Unit IOError ← print(f\"{n}\")\n",
     );
     let input = packaged.dir.path().join("nine");
     fs::write(&input, "9").unwrap();
@@ -128,12 +128,12 @@ fn a_launch_is_refused_as_in_run() {
 #[test]
 fn every_set_of_missing_providers_is_reported_as_in_run() {
     const HEAD: &str = "use std.io (readText, printOrFail, printError)
-use std.fs as fs
-use std.cli as cli
-use std.env as env
+use std.fs
+use std.cli
+use std.env
 use std.time as clock
 now(unit) ← clock.after(clock.monotonicNow(), clock.seconds(0))
-late(unit) : Unit → Unit ← clock.sleepUntil(now(()))
+late(unit: Unit) → Unit ← clock.sleepUntil(now(()))
 ";
     let packaged = Packaged::new();
     let input = packaged.dir.path().join("empty");
@@ -149,7 +149,7 @@ late(unit) : Unit → Unit ← clock.sleepUntil(now(()))
         &["--clock-monotonic", "--timer"],
     ];
     let programs = [
-        "main() : () → Unit ←
+        "main() → Unit ←
   a ← readText(9)
   _ ← printOrFail(\"b\")
   _ ← discard(printError(\"c\"))
@@ -158,7 +158,7 @@ late(unit) : Unit → Unit ← clock.sleepUntil(now(()))
   _ ← discard(fs.tryReadBytes(\"empty\", 1))
   late(())
 ",
-        "main() : () → Unit ←
+        "main() → Unit ←
   _ ← discard(env.get(\"TT\"))
   _ ← late(())
   _ ← discard(fs.tryReadBytes(\"empty\", 1))
@@ -168,7 +168,7 @@ late(unit) : Unit → Unit ← clock.sleepUntil(now(()))
   discard(readText(9))
 ",
         "odd(n) ← if n > 5 then readText(n) else Ok(\"few\")
-main() : () → Unit ←
+main() → Unit ←
   _ ← discard(cli.args())
   _ ← discard(odd(length(\"abc\")))
   _ ← if length(\"a\") > 3 then late(()) else ()
@@ -205,7 +205,7 @@ fn a_later_read_goes_on_where_the_last_one_ended() {
         &packaged,
         "twice",
         "use std.io (readText, readBytes)
-main(a, b) : Int × Int → (Result String IOError, Result Bytes IOError, Result String IOError) ←
+main(a: Int, b: Int) → (Result String IOError, Result Bytes IOError, Result String IOError) ←
   first ← readText(a)
   second ← readBytes(b)
   (first, second, readText(1))
@@ -236,7 +236,7 @@ fn input_can_come_in_pieces() {
     let program = Engines::new(
         &packaged,
         "pieces",
-        "use std.io (readText)\nmain() : () → Result String IOError ← readText(12)\n",
+        "use std.io (readText)\nmain() → Result String IOError ← readText(12)\n",
     );
     let bytes = "aé€😀".as_bytes();
     let cuts: Vec<_> = (1..bytes.len()).collect();
@@ -268,7 +268,7 @@ fn odd_descriptors_give_the_same_errors() {
     let program = Engines::new(
         &packaged,
         "odd",
-        "use std.io (readText)\nmain() : () → Result String IOError ← readText(12)\n",
+        "use std.io (readText)\nmain() → Result String IOError ← readText(12)\n",
     );
     let root = packaged.dir.path();
     let path = root.join("six");
@@ -330,14 +330,14 @@ fn odd_descriptors_give_the_same_errors() {
 #[test]
 fn a_missing_right_is_denied_as_in_run() {
     let packaged = Packaged::new();
-    let body = "use std.task as task
+    let body = "use std.task
 use std.io (readText)
 got(r) ← match r
   Ok(t) → t
   Err(e) → f\"{e}\"
-kid(limit, unit) : Int × Unit → String ← got(readText(limit))
-below(limit, unit) : Int × Unit → String ← task.both(kid(limit), unit ↦ 1, [\"io.stdin\"]).0
-main(case) : Int → String ←
+kid(limit: Int, unit: Unit) → String ← got(readText(limit))
+below(limit: Int, unit: Unit) → String ← task.both(kid(limit), unit ↦ 1, [\"io.stdin\"]).0
+main(case: Int) → String ←
   if case = 0 then got(readText(9))
   else if case = 1 then task.both(kid(9), unit ↦ 1, []).0
   else if case = 2 then task.both(kid(-1), unit ↦ 1, []).0
@@ -448,19 +448,19 @@ fn inner(outer: i32) -> i32 {
 
 #[test]
 fn a_blocked_read_holds_up_tasks_and_ends_with_the_signals_of_run() {
-    const HEAD: &str = r#"use std.task as task
+    const HEAD: &str = r#"use std.task
 use std.task (Failed, Cancelled)
 use std.io (readText, printOrFail as print)
 use std.time as clock
-rest(n) : Int → Unit ← clock.sleep(clock.milliseconds(n))
-got(r) : Result String IOError → String ← match r
+rest(n: Int) → Unit ← clock.sleep(clock.milliseconds(n))
+got(r: Result String IOError) → String ← match r
   Ok(t) → f"got {t}"
   Err(e) → f"{e}"
-reads(unit) : Unit → Int ←
+reads(unit: Unit) → Int ←
   _ ← print("reads")
   _ ← print(got(readText(99)))
   1
-ticks(unit) : Unit → Int ←
+ticks(unit: Unit) → Int ←
   _ ← rest(100)
   _ ← print("tick")
   2
@@ -469,10 +469,10 @@ how(o) ← match o
   Err(Failed) → "failed"
   Err(Cancelled) → "cancelled"
 undo(n, o) ← print(f"release {how(o)}")
-work(n) : Int → Unit ← print("work")
+work(n: Int) → Unit ← print("work")
 end(r) ← print("shutdown")
 soon(unit) ← clock.after(clock.monotonicNow(), clock.milliseconds(100))
-unit(n) : Int → Unit ← ()
+unit(n: Int) → Unit ← ()
 "#;
     const RIGHTS: &str = r#"["io.stdin", "io.stdout", "time.timer", "time.monotonic"]"#;
     use Event::{Close, Signal, Write};
@@ -488,67 +488,67 @@ unit(n) : Int → Unit ← ()
     let cases: Vec<Case> = vec![
         (
             "beside",
-            "main() : () → (Int, Int) ← task.both(ticks, reads, RI)",
+            "main() → (Int, Int) ← task.both(ticks, reads, RI)",
             vec![(200, Write(b"x")), (400, Close)],
             &["got x", "tick", "⟨result: (2, 1)⟩"],
         ),
         (
             "deadline",
-            "main() : () → String ← match task.bothUntil(reads, unit ↦ 1, RI, soon(()))\n  Some(_) → \"in time\"\n  None → \"late\"",
+            "main() → String ← match task.bothUntil(reads, unit ↦ 1, RI, soon(()))\n  Some(_) → \"in time\"\n  None → \"late\"",
             vec![(400, Close)],
             &["got ", "⟨result: \"late\"⟩"],
         ),
         (
             "plain",
-            "main() : () → Int ← reads(())",
+            "main() → Int ← reads(())",
             vec![(200, Signal(SIGTERM)), (600, Close)],
             &[],
         ),
         (
             "bracket",
-            "main() : () → Int ← task.bracket(1, n ↦ reads(()), undo)",
+            "main() → Int ← task.bracket(1, n ↦ reads(()), undo)",
             vec![(100, Write(b"part")), (200, Signal(SIGTERM)), (600, Close)],
             &["release cancelled"],
         ),
         (
             "interrupted",
-            "main() : () → Int ← task.bracket(1, n ↦ reads(()), undo)",
+            "main() → Int ← task.bracket(1, n ↦ reads(()), undo)",
             vec![(200, Signal(SIGINT)), (600, Close)],
             &["release cancelled"],
         ),
         (
             "finished",
-            "main() : () → Int ← task.bracket(1, n ↦ reads(()), undo)",
+            "main() → Int ← task.bracket(1, n ↦ reads(()), undo)",
             vec![(100, Write(b"all")), (200, Close)],
             &["got all", "release ok", "⟨result: 1⟩"],
         ),
         (
             "in-a-release",
-            "main() : () → Int ← task.bracket(1, n ↦ n, (n, o) ↦ unit(reads(())))",
+            "main() → Int ← task.bracket(1, n ↦ n, (n, o) ↦ unit(reads(())))",
             vec![(200, Signal(SIGTERM)), (500, Write(b"y")), (600, Close)],
             &["got y"],
         ),
         (
             "in-next",
-            "main() : () → Unit ← task.serve(reads, work, end)",
+            "main() → Unit ← task.serve(reads, work, end)",
             vec![(200, Signal(SIGTERM)), (600, Close)],
             &["shutdown", "⟨result: ()⟩"],
         ),
         (
             "task-in-next",
-            "main() : () → Unit ← task.serve(unit ↦ task.both(ticks, reads, RI).1, work, end)",
+            "main() → Unit ← task.serve(unit ↦ task.both(ticks, reads, RI).1, work, end)",
             vec![(300, Signal(SIGTERM)), (600, Close)],
             &["shutdown", "⟨result: ()⟩"],
         ),
         (
             "in-work",
-            "main() : () → Unit ← task.serve(unit ↦ 1, n ↦ unit(reads(())), end)",
+            "main() → Unit ← task.serve(unit ↦ 1, n ↦ unit(reads(())), end)",
             vec![(200, Signal(SIGTERM)), (500, Write(b"z")), (600, Close)],
             &["got z", "shutdown", "⟨result: ()⟩"],
         ),
         (
             "in-work-twice",
-            "main() : () → Unit ← task.serve(unit ↦ 1, n ↦ unit(reads(())), end)",
+            "main() → Unit ← task.serve(unit ↦ 1, n ↦ unit(reads(())), end)",
             vec![(200, Signal(SIGTERM)), (500, Signal(SIGTERM)), (900, Close)],
             &[],
         ),
@@ -600,19 +600,19 @@ ssize_t read(int file, void *bytes, size_t n) {
 /// the text and works on it. A bracket does not: its task is cancelled.
 #[test]
 fn a_signal_at_the_end_of_a_read_loses_no_result() {
-    const HEAD: &str = "use std.task as task
+    const HEAD: &str = "use std.task
 use std.io (readText, printOrFail as print)
-got(r) : Result String IOError → String ← match r
+got(r: Result String IOError) → String ← match r
   Ok(t) → f\"got {t}\"
   Err(e) → f\"{e}\"
-next(unit) : Unit → String ← got(readText(99))
+next(unit: Unit) → String ← got(readText(99))
 ";
     let packaged = Packaged::new();
     let library = packaged.preload("signal", SIGNAL);
     for (name, body, ends) in [
         (
             "loop",
-            "main() : () → Unit ← task.serve(next, t ↦ print(f\"work {t}\"), r ↦ print(\"shutdown\"))\n",
+            "main() → Unit ← task.serve(next, t ↦ print(f\"work {t}\"), r ↦ print(\"shutdown\"))\n",
             [
                 "shutdown\n⟨result: ()⟩\n",
                 "work got abc\nshutdown\n⟨result: ()⟩\n",
@@ -620,7 +620,7 @@ next(unit) : Unit → String ← got(readText(99))
         ),
         (
             "bracket",
-            "main() : () → String ← task.bracket(1, n ↦ next(()), (n, o) ↦ print(\"released\"))\n",
+            "main() → String ← task.bracket(1, n ↦ next(()), (n, o) ↦ print(\"released\"))\n",
             ["released\n", "released\n"],
         ),
     ] {
@@ -666,7 +666,7 @@ fn errors_of_the_system_are_those_of_run() {
     let program = Engines::new(
         &packaged,
         "failing",
-        "use std.io (readText)\nmain() : () → Result String IOError ← readText(9)\n",
+        "use std.io (readText)\nmain() → Result String IOError ← readText(9)\n",
     );
     for (error, expected) in [
         (libc::EACCES, "Denied"),
@@ -722,12 +722,12 @@ fn a_cancelled_read_keeps_nothing() {
     let program = Engines::new(
         &packaged,
         "kept",
-        "use std.task as task
+        "use std.task
 use std.io (readText, printOrFail as print)
-all(n) : Int → Int ← match readText(9999999)
+all(n: Int) → Int ← match readText(9999999)
   Ok(t) → length(t)
   Err(_) → 0
-main() : () → Int ← task.bracket(1, all, (n, o) ↦ print(\"released\"))
+main() → Int ← task.bracket(1, all, (n, o) ↦ print(\"released\"))
 ",
     );
     let input = "x".repeat(1 << 20);
@@ -754,10 +754,10 @@ fn a_program_with_sockets_reads_its_input() {
         "sockets",
         "use std.io (readText)
 use std.http (get)
-asks(url) : String → Result Int IOError ←
+asks(url: String) → Result Int IOError ←
   answer ← get(url, 9)?
   Ok(length(answer.body))
-main() : () → Result Int IOError ←
+main() → Result Int IOError ←
   url ← readText(20)?
   if url = \"\" then Ok(0) else asks(url)
 ",
@@ -794,16 +794,16 @@ fn a_task_reads_inside_its_own_file() {
     let program = Engines::new(
         &packaged,
         "inside",
-        "use std.task as task
-use std.fs as fs
+        "use std.task
+use std.fs
 use std.io (readText)
 both(f) ←
   a ← fs.readUpTo(2, f)?
   t ← readText(9)?
   b ← fs.readUpTo(9, f)?
   Ok(f\"{length(a)} {t} {length(b)}\")
-kid(unit) : Unit → Result String IOError ← fs.withFile(\"data\", ReadOnly, both)
-main() : () → Result String IOError ← task.both(kid, unit ↦ 1, [\"fs.readFile\", \"io.stdin\"]).0
+kid(unit: Unit) → Result String IOError ← fs.withFile(\"data\", ReadOnly, both)
+main() → Result String IOError ← task.both(kid, unit ↦ 1, [\"fs.readFile\", \"io.stdin\"]).0
 ",
     );
     fs::write(packaged.dir.path().join("data"), "hello").unwrap();
@@ -822,7 +822,7 @@ fn a_refused_allocation_is_reported() {
         &packaged,
         "refused",
         "use std.io (readText, printOrFail)
-main() : () → String ←
+main() → String ←
   _ ← printOrFail(\"armed\")
   match readText(99999)
     Ok(t) → f\"{length(t)}\"
@@ -867,7 +867,7 @@ use std.seq (range)
 turn(total, i) ← match readBytes(1000)
   Ok(b) → total + length(b)
   Err(_) → total + 1
-main(n) : Int → Int ← fold(turn, 0, range(0, n))
+main(n: Int) → Int ← fold(turn, 0, range(0, n))
 ",
     );
     let input = packaged.dir.path().join("turns");

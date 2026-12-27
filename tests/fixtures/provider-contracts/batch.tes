@@ -3,10 +3,10 @@ use std.io (printOrFail)
 
 batch(callback, paths) ← map(callback, paths)
 
-main(paths) : Seq String → Seq String ←
+main(paths: Seq String) → Seq String ←
   _ ← printOrFail("begin")
   batch(path ↦ readText(path, 64), paths)
 
-pub literal() : () → String ←
+pub literal() → String ←
   _ ← printOrFail("begin")
   readText("input", 64)

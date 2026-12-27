@@ -1,7 +1,7 @@
-use std.text as text
+use std.text
 use std.text (Error)
 
-main(capacity, prefix, left, right, number) : Int × String × String × String × Int → Result (String, String, String, String, Result String Error) Error ←
+main(capacity: Int, prefix: String, left: String, right: String, number: Int) → Result (String, String, String, String, Result String Error) Error ←
   empty ← text.builder(capacity)?
   shared ← text.append(empty, prefix)?
   leftBranch ← text.append(shared, left)?

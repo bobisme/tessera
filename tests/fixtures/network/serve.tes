@@ -1,7 +1,7 @@
 use std.net (listen, accept)
 use std.http (receive, respond)
 
-main(endpoint, maxBytes) : String × Int → Result (⟨method: String ∥ target: String ∥ first: Result Unit IOError⟩) IOError ←
+main(endpoint: String, maxBytes: Int) → Result (⟨method: String ∥ target: String ∥ first: Result Unit IOError⟩) IOError ←
   listener ← listen(endpoint)?
   connection ← accept(listener)?
   request ← receive(connection, maxBytes)?

@@ -27,7 +27,7 @@ fn edition_program_from_an_unrelated_directory() {
         "[package]\nname='sample'\nversion='1.0.0'\nedition='1'\n",
     )
     .unwrap();
-    let source = "use std.array (sum as totalÉ)\n\nmain(τιμές) ← totalÉ τιμές\n";
+    let source = "use std.array (sum as totalÉ)\n\nmain(τιμές) ← totalÉ(τιμές)\n";
     let main = package.join("src/main.tes");
     fs::write(&main, source).unwrap();
     fs::write(root.join("values"), "5 2 2").unwrap();
@@ -112,7 +112,7 @@ fn rejects(root: &Path, args: &[&str], expected: &str) {
 fn standalone_override_is_explicit_and_checked_before_lowering() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    fs::write(root.join("main.tes"), "main(xs) ← sum xs\n").unwrap();
+    fs::write(root.join("main.tes"), "main(xs) ← sum(xs)\n").unwrap();
     fs::write(root.join("values"), "2 3").unwrap();
     let default = cli(root, &["run", "main.tes", "values"]);
     assert_eq!(
@@ -159,10 +159,10 @@ fn dependencies_keep_their_own_editions() {
     fs::write(&manifest, dependency).unwrap();
     fs::write(
         root.join("app/src/main.tes"),
-        "pub use dep (reduce)\nmain(xs) ← reduce xs",
+        "pub use dep (reduce)\nmain(xs) ← reduce(xs)",
     )
     .unwrap();
-    fs::write(root.join("dep/src/lib.tes"), "pub reduce(xs) ← sum xs").unwrap();
+    fs::write(root.join("dep/src/lib.tes"), "pub reduce(xs) ← sum(xs)").unwrap();
     let exports = cli(root, &["exports", "app/src/main.tes", "--json"]);
     let json: serde_json::Value = serde_json::from_str(&exports).unwrap();
     assert_eq!(json[0]["edition"], "1");

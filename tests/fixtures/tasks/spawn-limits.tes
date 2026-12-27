@@ -1,5 +1,5 @@
 use std.seq (range)
-use std.task as task
+use std.task
 
 answer(item, unit) ← item
 started(item) ← task.spawn(answer(item), [])
@@ -59,4 +59,4 @@ run(which, count, unit) ← match which
   "beside" → beside(count)
   other → 0 - 1
 
-main(which, count) : String × Int → Int ← task.scope(run(which, count))
+main(which: String, count: Int) → Int ← task.scope(run(which, count))

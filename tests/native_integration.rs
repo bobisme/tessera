@@ -86,7 +86,7 @@ fn integration_keeps_a_classified_signature() {
     fs::write(
         root.join("tests/integration/classified.tes"),
         r#"use std.io (tryPrint)
-disclose(x) : Secret String → Result Unit IOError ← tryPrint(x)
+disclose(x: Secret String) → Result Unit IOError ← tryPrint(x)
 
 test "classified helper"
   assert isOk(disclose("synthetic-fixture-value"))

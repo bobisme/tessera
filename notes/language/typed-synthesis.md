@@ -45,7 +45,7 @@ There are two separate systems:
 This happened before stage 1:
 
 ```tessera
-pub wrong(n) : Int → Result Int String
+pub wrong(n: Int) → Result Int String
   spec
     ensures not isOk(result)
   ← Ok(n)

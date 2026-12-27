@@ -244,19 +244,19 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
 pub fn verify_packages(root: &Path, backend: &str, tools: &Path) {
     let missing = "does not advertise joined text and JSON tokens";
     let read = "use std.json (decodeText, defaults)
-main(text) : String → Bool ← isOk(decodeText(text, defaults()))
+main(text: String) → Bool ← isOk(decodeText(text, defaults()))
 ";
     let joined = "use std.text (Error, join)
-main(parts) : Seq String → Result String Error ← join(100, \", \", parts)
+main(parts: Seq String) → Result String Error ← join(100, \", \", parts)
 ";
-    let plain = "main(text) : String → String ← f\"{text}{text}\"\n";
+    let plain = "main(text: String) → String ← f\"{text}{text}\"\n";
     let programs = [
         ("read", read, "", missing),
         ("joined", joined, "", missing),
         ("plain", plain, "", ""),
     ];
     bytes::older_package(root, backend, tools, "text-tokens", &programs);
-    let replaced = "main(raw) : Bytes → String ← decodeUtf8Lossy(raw)
+    let replaced = "main(raw: Bytes) → String ← decodeUtf8Lossy(raw)
 ";
     let missing = "does not advertise replacement of malformed UTF-8";
     let programs = [
@@ -264,7 +264,7 @@ main(parts) : Seq String → Result String Error ← join(100, \", \", parts)
         ("plain", plain, "", ""),
     ];
     bytes::older_package(root, backend, tools, "utf8-lossy", &programs);
-    let digest = "main(raw) : Bytes → String ← sha256Hex(raw)
+    let digest = "main(raw: Bytes) → String ← sha256Hex(raw)
 ";
     let missing = "does not advertise SHA-256 digests";
     let programs = [
@@ -275,16 +275,16 @@ main(parts) : Seq String → Result String Error ← join(100, \", \", parts)
     bytes::older_package(root, backend, tools, "sha256", &programs);
     let missing = "does not advertise upper case, letters, normal forms or graphemes";
     let upper = "use std.text (upper)
-main(s) : String → String ← upper(s)
+main(s: String) → String ← upper(s)
 ";
     let letter = "use std.text (isLetter)
-main(r) : Rune → Bool ← isLetter(r)
+main(r: Rune) → Bool ← isLetter(r)
 ";
-    let graphemes = "main(s) : String → Int ← length(graphemes(s))
+    let graphemes = "main(s: String) → Int ← length(graphemes(s))
 ";
     // Older packages had this one.
     let lower = "use std.text (lower)
-main(s) : String → String ← lower(s)
+main(s: String) → String ← lower(s)
 ";
     let programs = [
         ("upper", upper, "", missing),
@@ -294,17 +294,17 @@ main(s) : String → String ← lower(s)
     ];
     bytes::older_package(root, backend, tools, "unicode-text", &programs);
     // The first only passes a key on, and the second calls a helper.
-    let passed = "main(root, s) : RandomKey × String → (RandomKey, String) ← (root, s)
+    let passed = "main(root: RandomKey, s: String) → (RandomKey, String) ← (root, s)
 ";
     let drawn = "use std.random (uniformIntAt)
-main(root, n) : RandomKey × Int → Int ← uniformIntAt(root, 0, 9, n)
+main(root: RandomKey, n: Int) → Int ← uniformIntAt(root, 0, 9, n)
 ";
     // Its entry has no key, so only the helpers that it calls need the feature.
     let own = "use std.random (key, uniformInt)
-main(seed) : Int → Int ← uniformInt(key(seed), 0, 9)
+main(seed: Int) → Int ← uniformInt(key(seed), 0, 9)
 ";
     let saved = "use std.random (key, saveKey)
-main(seed) : Int → String ← saveKey(key(seed))
+main(seed: Int) → String ← saveKey(key(seed))
 ";
     let missing = "does not advertise random keys";
     let programs = [
@@ -323,13 +323,13 @@ main(seed) : Int → String ← saveKey(key(seed))
         ("plain", plain, "", ""),
     ];
     bytes::older_package(root, backend, tools, "random-operations", &programs);
-    let equal = "main(a) : Seq Int → Int ← g(a, 1) + g(a, 2)\ng(a, k) ← f(a, k) + 1\nf(a, k) ← a[k] × a[0]\n";
-    let once = "main(a) : Seq Int → Int ← a[1] × a[2]\n";
+    let equal = "main(a: Seq Int) → Int ← g(a, 1) + g(a, 2)\ng(a, k) ← f(a, k) + 1\nf(a, k) ← a[k] × a[0]\n";
+    let once = "main(a: Seq Int) → Int ← a[1] × a[2]\n";
     let refused = "does not advertise failure sites that are stored once";
     let programs = [("equal", equal, "", refused), ("different", once, "", "")];
     bytes::older_package(root, backend, tools, "repeated-sites", &programs);
     let searched = "use std.text (contains)
-main(a, b) : String × String → Bool ← contains(a, b)
+main(a: String, b: String) → Bool ← contains(a, b)
 ";
     let missing = "does not advertise a search in Bytes or String";
     let programs = [
@@ -341,38 +341,38 @@ main(a, b) : String × String → Bool ← contains(a, b)
     let programs = [
         (
             "given",
-            "main(rows) : Seq Bytes → Int ← length(rows)\n",
+            "main(rows: Seq Bytes) → Int ← length(rows)\n",
             "",
             missing,
         ),
         (
             "made",
-            "main(raw) : Bytes → Option (Seq (Int, Bytes)) ← Some([(1, raw)])\n",
+            "main(raw: Bytes) → Option (Seq (Int, Bytes)) ← Some([(1, raw)])\n",
             "",
             missing,
         ),
         // No row of the entry holds Bytes.
         (
             "inside",
-            "main(raw) : Bytes → Int ← fold((n, b) ↦ n + length(b), 0, [raw, raw])\n",
+            "main(raw: Bytes) → Int ← fold((n, b) ↦ n + length(b), 0, [raw, raw])\n",
             "",
             missing,
         ),
         (
             "taken",
-            "use std.fs (streamFile)\nmain(n) : Int → Result Int IOError ←\n  chunks ← takeUpTo(n, streamFile(1, \"a\"))?\n  Ok(length(chunks))\n",
+            "use std.fs (streamFile)\nmain(n: Int) → Result Int IOError ←\n  chunks ← takeUpTo(n, streamFile(1, \"a\"))?\n  Ok(length(chunks))\n",
             "native-effects",
             missing,
         ),
         (
             "sent",
-            "use std.task as task\nmain(raw) : Bytes → Option Bytes ← task.scope(unit ↦ task.join(task.spawn(unit ↦ raw, [])))\n",
+            "use std.task\nmain(raw: Bytes) → Option Bytes ← task.scope(unit ↦ task.join(task.spawn(unit ↦ raw, [])))\n",
             "native-tasks",
             missing,
         ),
         (
             "alone",
-            "main(raw) : Bytes → (Int, Bytes) ← (length(raw), raw)\n",
+            "main(raw: Bytes) → (Int, Bytes) ← (length(raw), raw)\n",
             "",
             "",
         ),
@@ -383,7 +383,7 @@ main(a, b) : String × String → Bool ← contains(a, b)
 /// Joined text with every shape of input.
 pub fn verify_text(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>) {
     let joined = "use std.text (Error, join)
-main(limit, separator, parts, raw) : Int × String × Seq String × Bytes → (Result String Error, String, String) ←
+main(limit: Int, separator: String, parts: Seq String, raw: Bytes) → (Result String Error, String, String) ←
   replaced ← decodeUtf8Lossy(raw)
   (join(limit, separator, parts), replaced, f\"{replaced}{separator}\")
 ";

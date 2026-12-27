@@ -1,6 +1,6 @@
-use std.math as math
-use std.seq as seq
-use std.text as text
+use std.math
+use std.seq
+use std.text
 
 ## Filters on a small grey image.
 type Filter ← Box | Flip | Turn

@@ -268,7 +268,7 @@ fn sharing_uses_resolved_definitions_and_ordered_argument_slots() {
         "use left as l
 use left (mix as again)
 use right as r
-pub main(x,y) : Vec F64 1 × Vec F64 1 → ⟨a: Vec F64 1 ∥ b: Vec F64 1 ∥ c: Vec F64 1 ∥ d: Vec F64 1⟩ ←
+pub main(x: Vec F64 1,y: Vec F64 1) → ⟨a: Vec F64 1 ∥ b: Vec F64 1 ∥ c: Vec F64 1 ∥ d: Vec F64 1⟩ ←
   ⟨a: l.mix(x,y) ∥ b: again(x,y) ∥ c: r.mix(x,y) ∥ d: l.mix(y,x)⟩\n",
     ).unwrap();
     let output = cli(root, &["plan", "app.tes"], "");
@@ -355,8 +355,8 @@ fn imported_array_helpers_and_folded_nominal_entries_share_a_module() {
     std::fs::write(
         root.join("app.tes"),
         "use projection as p\n\
-         main(w,x) : Matrix F32 2 2 × Matrix F32 2 2 → Matrix F32 2 2 ← x → p.project(w)\n\
-         receipt() : () → p.Receipt ← p.issue(if true then 6 × 7 else quotient(1, 0))",
+         main(w: Matrix F32 2 2,x: Matrix F32 2 2) → Matrix F32 2 2 ← x → p.project(w, _)\n\
+         receipt() → p.Receipt ← p.issue(if true then 6 × 7 else quotient(1, 0))",
     )
     .unwrap();
     let command = |args: &[&str], input| {
@@ -387,8 +387,8 @@ fn imported_calls_report_original_argument_declaration_and_parent_ranges() {
     std::fs::write(
         root.join("app.tes"),
         "use projection as p
-relay(w,x) : Matrix F32 a 4 × Matrix F32 2 b → Matrix F32 _ _ ← p.project(w,x)
-main(w,x) : Matrix F32 3 4 × Matrix F32 2 5 → Matrix F32 _ _ ← relay(w,x)\n",
+relay(w: Matrix F32 a 4,x: Matrix F32 2 b) → Matrix F32 _ _ ← p.project(w,x)
+main(w: Matrix F32 3 4,x: Matrix F32 2 5) → Matrix F32 _ _ ← relay(w,x)\n",
     )
     .unwrap();
     let project = tessera::modules::Project::load(root.join("app.tes")).unwrap();
@@ -423,9 +423,9 @@ fn imported_flow_and_residual_guards_work_in_interpreter_and_native_cpu() {
     std::fs::write(root.join("projection.tes"), IMPORT).unwrap();
     std::fs::write(root.join("app.tes"),
         "use projection as p
-pub main(w,x,y) : Matrix F32 3 2 × Vec F32 q × Vec F32 2 → ⟨a: Matrix F32 2 2 ∥ b: Vec F32 _ ∥ c: Vec F32 _⟩ ←
+pub main(w: Matrix F32 3 2,x: Vec F32 q,y: Vec F32 2) → ⟨a: Matrix F32 2 2 ∥ b: Vec F32 _ ∥ c: Vec F32 _⟩ ←
   packed ← x → reshape [2,_]
-  ⟨a: packed → p.project(w) ∥ b: p.identity(x) ∥ c: p.identity(y)⟩\n",
+  ⟨a: packed → p.project(w, _) ∥ b: p.identity(x) ∥ c: p.identity(y)⟩\n",
     ).unwrap();
     let good = "1 0 0 1 2 3 1 2 3 4 5 6 8 9";
     let bad = "1 0 0 1 2 3 1 2 3 4 8 9";

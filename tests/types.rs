@@ -7,7 +7,7 @@ const HELPERS: &str = "identity(v) ← v
 square(v) ← v²
 apply(g, v) ← g(v)
 twice(g, v) ← v → g → g
-relay(h, v) ← v → apply(h)";
+relay(h, v) ← v → apply(h, _)";
 
 #[test]
 fn documented_examples() {
@@ -168,17 +168,17 @@ fn failures() {
             "division by zero",
         ),
         ("g : Vec Int n → Int\nf(x) ← sum x", "entry"),
-        ("f(x) ←\n  p ← pair(x,sum x)\n  p.third", "no field"),
+        ("f(x) ←\n  p ← pair(x,sum(x))\n  p.third", "no field"),
         (
-            "f(x) ←\n  v ← some(x)\n  getOr(v,length x)",
+            "f(x) ←\n  v ← some(x)\n  getOr(v,length(x))",
             "incompatible Option",
         ),
         (
-            "apply(g,x) ← g(x)\nf(x) ← x → apply(missing)",
+            "apply(g,x) ← g(x)\nf(x) ← x → apply(missing, _)",
             "unknown binding missing",
         ),
         (
-            "twice(g,x) ← x → g → g\nf(x) ← x → twice(sum)",
+            "twice(g,x) ← x → g → g\nf(x) ← x → twice(sum, _)",
             "expects Vector",
         ),
     ] {
@@ -243,13 +243,13 @@ fn lean() {
 fn the_bounds_of_64_bits_are_shown() {
     let all = "Int[-9223372036854775808..9223372036854775807]";
     for (source, shown) in [
-        (format!("f(x) : Vec {all} n → Int ← sum x"), Some(all)),
-        ("f(x) : Vec Int n → Int ← sum x".into(), None),
+        (format!("f(x: Vec {all} n) → Int ← sum(x)"), Some(all)),
+        ("f(x: Vec Int n) → Int ← sum(x)".into(), None),
         (
-            "f(x) : Vec Int n → Vec Int _ ← x → windowSum 1".into(),
+            "f(x: Vec Int n) → Vec Int _ ← x → windowSum 1".into(),
             None,
         ),
-        ("f(x) : Vec Int 1 → Vec Int 1 ← x → scanSum".into(), None),
+        ("f(x: Vec Int 1) → Vec Int 1 ← x → scanSum".into(), None),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.tes");

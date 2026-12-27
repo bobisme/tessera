@@ -1,14 +1,14 @@
-use std.bytes as bytes
+use std.bytes
 use std.bytes (Builder, Error, Utf8Decoder)
 
 type State ← ⟨decoder: Utf8Decoder ∥ output: Builder⟩
 
-feed(state, chunk) : State × Bytes → Result State Error ←
+feed(state: State, chunk: Bytes) → Result State Error ←
   fragment ← bytes.utf8Feed(state.decoder, chunk)?
   output ← bytes.append(state.output, bytes.encodeUtf8(fragment.text))?
   Ok(⟨decoder: fragment.next ∥ output: output⟩)
 
-main(capacity, chunks) : Int × Seq Bytes → Result Bytes Error ←
+main(capacity: Int, chunks: Seq Bytes) → Result Bytes Error ←
   decoder ← bytes.utf8Decoder(capacity)?
   output ← bytes.builder(capacity)?
   result ← tryFold(feed, ⟨decoder: decoder ∥ output: output⟩, chunks)?

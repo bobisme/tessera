@@ -1,6 +1,6 @@
-use std.math as math
-use std.seq as seq
-use std.text as text
+use std.math
+use std.seq
+use std.text
 
 ## The lines that two texts share, by dynamic programming.
 type Edit ← Keep(String) | Drop(String) | Add(String)

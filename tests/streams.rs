@@ -166,7 +166,7 @@ fn producer_effects_are_latent_until_a_consumer_pulls() {
         &file,
         "use std.fs (tryReadText)\n\
          pull(stream) ← takeUpTo(1, stream)\n\
-         main(path)\n  : String\n  → Result (Seq String) IOError\n  effects\n  \
+         main(path: String)\n  → Result (Seq String) IOError\n  effects\n  \
          ← pull(streamFrom([path]) → mapStream(tryReadText))\n",
     )
     .unwrap();

@@ -1,7 +1,7 @@
-use std.math as math
-use std.seq as seq
-use std.stats as stats
-use std.text as text
+use std.math
+use std.seq
+use std.stats
+use std.text
 
 ## A histogram with equal bins, median and quartiles.
 bin(low: F64, width: F64, bins: Int, x: F64) → Int ← math.min(bins - 1, math.floor((x - low) / width))

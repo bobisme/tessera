@@ -199,7 +199,7 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
     let transposed = root.join("axis-transposed.tes");
     fs::write(
         &transposed,
-        "main(x) : Matrix I64 2 2 → Vec I64 2 ← x → transpose → sumAxis 1\n",
+        "main(x: Matrix I64 2 2) → Vec I64 2 ← x → transpose → sumAxis 1\n",
     )
     .unwrap();
     let case = json!({"args": [], "input": "9223372036854775807 0 1 0"});
@@ -295,7 +295,7 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
 
     // Strict F64 precision: every packaged result must have the bits of the
     // reference `f64::exp`, including the overflow and subnormal edges.
-    let sweep = program("sweep", "main(xs) : Vec F64 n → Vec F64 n ← exp xs\n");
+    let sweep = program("sweep", "main(xs: Vec F64 n) → Vec F64 n ← exp(xs)\n");
     let sweep_exes = packaged(&sweep, "sweep");
     let mut state = SEED;
     let mut inputs = vec![
@@ -392,17 +392,17 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
     for (name, text, inputs) in [
         (
             "transposed",
-            "main(x) : Matrix F64 2 2 → Matrix F64 2 2 ← x → transpose → exp\n",
+            "main(x: Matrix F64 2 2) → Matrix F64 2 2 ← x → transpose → exp\n",
             &["0 1000 0 0", "1000 0 0 1000", "1 2 3 4"][..],
         ),
         (
             "reduced",
-            "main(xs) : Vec F64 3 → F64 ← xs → sum → exp\n",
+            "main(xs: Vec F64 3) → F64 ← xs → sum → exp\n",
             &["300 300 109.78", "300 300 300", "1 2 3"][..],
         ),
         (
             "then-sum",
-            "main(xs) : Vec F64 3 → F64 ← xs → exp → sum\n",
+            "main(xs: Vec F64 3) → F64 ← xs → exp → sum\n",
             &["1 1000 709.7", "709.7 709.7 1000", "0 1 2"][..],
         ),
     ] {
@@ -439,7 +439,7 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
     // Negative control: a unary operation outside the packaged subset is
     // refused before publishing an executable or dump.
     for op in ["compact"] {
-        let text = format!("main(xs) : Vec F64 3 → F64 ← (sum xs) → {op}\n");
+        let text = format!("main(xs: Vec F64 3) → F64 ← (sum(xs)) → {op}\n");
         let source = program(op, &text);
         for backend in distribution::llvm_helper::backends() {
             let exe = root.join(format!("{op}-{backend}"));
@@ -486,10 +486,10 @@ fn named_records_publish_exp_and_take_fields_only_after_success() {
     let programs: &[(&str, &str, &[(&str, Expected<'_>)])] = &[
         (
             "exp-fields",
-            "main(xs) : Vec F64 n → ⟨total: F64 ∥ grown: Vec F64 n ∥ peak: F64⟩ ←
-  total ← sum xs
-  grown ← exp xs
-  ⟨total: total ∥ grown: grown ∥ peak: exp total⟩
+            "main(xs: Vec F64 n) → ⟨total: F64 ∥ grown: Vec F64 n ∥ peak: F64⟩ ←
+  total ← sum(xs)
+  grown ← exp(xs)
+  ⟨total: total ∥ grown: grown ∥ peak: exp(total)⟩
 ",
             &[
                 (
@@ -518,7 +518,7 @@ fn named_records_publish_exp_and_take_fields_only_after_success() {
             "take-fields",
             "main(xs) ←
   head ← xs → take 2
-  ⟨size: length xs ∥ head: head ∥ total: sum xs⟩
+  ⟨size: length(xs) ∥ head: head ∥ total: sum(xs)⟩
 ",
             &[
                 ("1 2 3", Ok("⟨size: 3, head: [1, 2], total: 6⟩\n")),

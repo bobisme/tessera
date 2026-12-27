@@ -102,7 +102,7 @@ fn ordered_result_keeps_the_post_rename_uncertainty() {
     fs::write(
         &entry,
         r#"use std.fs (withFile, replaceFileAtomic)
-main(path, bytes) : String × Bytes → Result Unit IOError ←
+main(path: String, bytes: Bytes) → Result Unit IOError ←
   withFile(path, ReadOnly, file ↦ replaceFileAtomic(path, bytes))
 "#,
     )
@@ -251,7 +251,7 @@ fn atomic_replacement_uses_the_exact_native_key_while_a_reader_is_scoped() {
         r#"use std.cli (args)
 use std.fs (withFile, readUpTo, replaceFileAtomic)
 use std.path (fromNative)
-main(bytes) : Bytes → Result Bytes IOError ←
+main(bytes: Bytes) → Result Bytes IOError ←
   argv ← args()?
   path ← fromNative(argv[0])
   withFile(path, ReadOnly, file ↦ replaceThenRead(path, bytes, file))

@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
@@ -21,4 +21,4 @@ run(unit) ←
   child ← task.spawn(worker, ["io.stdout","time.timer"])
   task.join(child)
 
-main() : () → Option (Seq Int) ← task.scope(run)
+main() → Option (Seq Int) ← task.scope(run)

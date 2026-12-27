@@ -5,7 +5,7 @@ nest(k) ←
   fromOuter ← x ↦ x + k
   k ↦ fromOuter(k) + k
 
-main(k) : Int → Int ←
+main(k: Int) → Int ←
   scale ← scaleBy(k)
   offset ← nest(2)
   x ← 3

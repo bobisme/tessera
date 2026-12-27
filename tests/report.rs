@@ -213,7 +213,7 @@ fn typed_reports_return_the_declared_shape() {
         ),
     ] {
         let source = format!(
-            "pub report(xs) : Vec Int n → {result}\n  spec\n    requires n ≥ 1\n    ensures result {formula} xs\n  ← ?\n"
+            "pub report(xs: Vec Int n) → {result}\n  spec\n    requires n ≥ 1\n    ensures result {formula} xs\n  ← ?\n"
         );
         std::fs::write(&file, &source).unwrap();
         let emitted = run(&["synth", "--no-lean", "--source"]);

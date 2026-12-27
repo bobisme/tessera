@@ -1,6 +1,6 @@
-use std.csv as csv
-use std.io as io
-use std.text as text
+use std.csv
+use std.io
+use std.text
 
 ## Totals from a real CSV file with quotes.
 type Totals ← ⟨rows: Int ∥ sum: Int ∥ names: Seq String ∥ bad: Seq String⟩

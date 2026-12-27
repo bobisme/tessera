@@ -215,9 +215,9 @@ pub report(xs)
     requires xs length ≥ 3
     requires xs nonempty
   ←
-    total ← sum xs
+    total ← sum(xs)
     ⟨ total: total
-      counts: frequencies xs → keysByCount(desc) → take 3 ⟩
+      counts: frequencies(xs) → keysByCount(desc) → take 3 ⟩
 ";
     std::fs::write(&file, source).unwrap();
     let result = cli()
@@ -242,7 +242,7 @@ fn names_the_file_of_a_condition_in_an_imported_helper() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("totals.tes"),
-        "# Totals\n\npub total(xs) ← sum xs\n",
+        "# Totals\n\npub total(xs) ← sum(xs)\n",
     )
     .unwrap();
     let file = dir.path().join("report.tes");

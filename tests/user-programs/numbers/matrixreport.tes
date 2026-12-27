@@ -1,6 +1,6 @@
-use std.math as math
-use std.seq as seq
-use std.text as text
+use std.math
+use std.seq
+use std.text
 
 ## Solve a system of equations by elimination, and check the answer with a matrix product.
 type Row ← Seq F64

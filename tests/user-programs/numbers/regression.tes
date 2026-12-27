@@ -1,6 +1,6 @@
-use std.math as math
-use std.stats as stats
-use std.text as text
+use std.math
+use std.stats
+use std.text
 
 ## A straight line through points, by least squares.
 type Line ← ⟨slope: F64 ∥ offset: F64 ∥ error: F64⟩

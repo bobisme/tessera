@@ -2,5 +2,5 @@ use readings (crest)
 
 main(xs) ←
   low ← xs → sort → take 3
-  high ← crest xs
-  ⟨low: low ∥ high: high ∥ size: length xs⟩
+  high ← crest(xs)
+  ⟨low: low ∥ high: high ∥ size: length(xs)⟩

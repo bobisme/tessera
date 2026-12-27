@@ -1,8 +1,8 @@
-use std.collections as collections
+use std.collections
 use std.option (okOr)
-use std.regex as regex
-use std.seq as seq
-use std.text as text
+use std.regex
+use std.seq
+use std.text
 
 ## Assignments, parsed by functions that return what is left. The depth of brackets is a list, so recursion ends.
 type Expr ← Num(Int) | Var(String) | Op(String, Expr, Expr)

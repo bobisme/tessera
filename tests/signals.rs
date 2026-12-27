@@ -23,13 +23,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PROGRAM: &str = r#"use std.task as task
+const PROGRAM: &str = r#"use std.task
 use std.task (Failed, Cancelled, Interrupted, Terminated, Disconnected, Requested)
 use std.time as clock
 use std.io (printOrFail as print, readText)
 use std.math (remainder)
 
-rest(ms) : Int → Unit ← clock.sleep(clock.milliseconds(ms))
+rest(ms: Int) → Unit ← clock.sleep(clock.milliseconds(ms))
 
 undo(ms, name, outcome) ←
   _ ← match outcome
@@ -39,14 +39,14 @@ undo(ms, name, outcome) ←
   _ ← rest(ms)
   print(f"{name} released")
 
-work(ms, name) : Int × String → Int ←
+work(ms: Int, name: String) → Int ←
   _ ← print(f"{name} works")
   _ ← rest(ms)
   1
 
-hold(name, unit) : String × Unit → Int ← task.bracket(name, work(60000), undo(20))
+hold(name: String, unit: Unit) → Int ← task.bracket(name, work(60000), undo(20))
 
-sides(name) : String → Int ←
+sides(name: String) → Int ←
   both ← task.both(hold("left"), hold("right"), ["io.stdout", "time.timer"])
   both.0
 
@@ -54,11 +54,11 @@ sides(name) : String → Int ←
 
 /// `busy` holds nothing, and works for much longer than any test.
 const MAIN: &str = r#"
-busy(name) : String → Int ←
+busy(name: String) → Int ←
   _ ← print(f"{name} works")
   iterate(n ↦ remainder(n * n + 1, 1000003), 100000000000, 1)
 
-until(name) : String → Int ←
+until(name: String) → Int ←
   _ ← print(f"{name} works")
   _ ← clock.sleepUntil(clock.after(clock.monotonicNow(), clock.seconds(60)))
   1
@@ -78,11 +78,11 @@ leave(name, reason) ← match reason
   Disconnected → print(f"{name} disconnected")
   Requested → print(f"{name} requested")
 
-served(idle, ms, name) : Int × Int × String → Int ←
+served(idle: Int, ms: Int, name: String) → Int ←
   _ ← task.serve(next(idle, name), handle(ms, name), leave(name))
   1
 
-main(case) : Int → Int ←
+main(case: Int) → Int ←
   if case = 0 then busy("nothing")
   else if case = 1 then hold("a", ())
   else if case = 2 then task.bracket("outer", sides, undo(20))
@@ -341,8 +341,8 @@ fn signals_stop_packaged_builds() {
 #[test]
 fn a_signal_at_any_moment_releases_everything_once() {
     const SWITCHING: &str = r#"
-turns(n) : Int → Int ← iterate(turn, n, 0)
-turn(n) : Int → Int ←
+turns(n: Int) → Int ← iterate(turn, n, 0)
+turn(n: Int) → Int ←
   _ ← task.yield()
   n + 1
 use1(i, name) ←
@@ -355,11 +355,11 @@ free(name, outcome) ←
     Err(Cancelled) → print(f"!{name}")
     _ → ()
   print(f"-{name}")
-round(name, n, i) : String × Int × Int → Int ←
+round(name: String, n: Int, i: Int) → Int ←
   _ ← task.bracket(f"{name}{i}", use1(i), free)
   n + 1
-rounds(name) : String → Int ← fold(round(name), 0, range(0, 3000))
-main(n) : Int → Seq Int ← task.mapConcurrent(4, rounds, ["a", "b", "c", "d"], ["io.stdout", "time.timer"])
+rounds(name: String) → Int ← fold(round(name), 0, range(0, 3000))
+main(n: Int) → Seq Int ← task.mapConcurrent(4, rounds, ["a", "b", "c", "d"], ["io.stdout", "time.timer"])
 "#;
     use same_clock::packaged::{self, Packaged};
     let packaged = Packaged::new();
@@ -421,7 +421,7 @@ fn command_like(command: &Command) -> Command {
 fn a_program_with_warnings_handles_signals() {
     use same_clock::packaged::{self, Packaged, start};
     const WARNED: &str = r#"
-main(n) : Int → (F64, Int) ←
+main(n: Int) → (F64, Int) ←
   x ← Err("a")
   a ← toF64(n) + 0.5
   (a, hold("a", ()))
@@ -502,12 +502,12 @@ fn a_signal_ends_a_wait_for_standard_input() {
     let path = source(
         dir.path(),
         r#"
-ask(name) : String → Int ←
+ask(name: String) → Int ←
   _ ← print(f"{name} asks")
   answer ← readText(100)
   _ ← print(f"{name} read {isOk(answer)}")
   1
-main(case) : Int → Int ← task.bracket("a", ask, undo(20))
+main(case: Int) → Int ← task.bracket("a", ask, undo(20))
 "#,
     );
     let input = dir.path().join("input");
@@ -638,11 +638,11 @@ fn a_signal_cancels_at_a_wait_and_not_before() {
     check_stop(
         AT_WORK,
         r#"
-nested(name) : String → Int ←
+nested(name: String) → Int ←
   _ ← clock.wallNow()
   _ ← print("acquire b")
   hold("b", ())
-main() : () → Int ← task.bracket("a", nested, undo(20))
+main() → Int ← task.bracket("a", nested, undo(20))
 "#,
         "acquire b / b works / b cancelled / b released / a cancelled / a released",
         Err(STOPPED),
@@ -654,11 +654,11 @@ fn a_program_that_ends_without_another_wait_ends_normally() {
     check_stop(
         AT_WORK,
         r#"
-busy(name) : String → Int ←
+busy(name: String) → Int ←
   _ ← clock.wallNow()
   7
 close(name, outcome) ← print(f"{name} released {isOk(outcome)}")
-main() : () → Int ← task.bracket("a", busy, close)
+main() → Int ← task.bracket("a", busy, close)
 "#,
         "a released true",
         Ok("⟨result: 7⟩"),
@@ -671,8 +671,8 @@ fn a_task_whose_sleep_ends_with_the_signal_comes_first() {
     check_stop(
         5_000_000,
         r#"
-nap(name, ms, unit) : String × Int × Unit → Int ← task.bracket(name, work(ms), undo(1))
-main() : () → Int ←
+nap(name: String, ms: Int, unit: Unit) → Int ← task.bracket(name, work(ms), undo(1))
+main() → Int ←
   both ← task.both(nap("a", 9), nap("b", 5), ["io.stdout", "time.timer"])
   both.0
 "#,
@@ -695,7 +695,7 @@ slowly(name, outcome) ←
   _ ← task.scope(unit ↦ clock.sleep(clock.nanoseconds(70)))
   print("released")
 late(unit) ← task.bracket("a", name ↦ clock.sleep(clock.nanoseconds(90)), slowly)
-main() : () → Unit ←
+main() → Unit ←
   end ← clock.after(clock.monotonicNow(), clock.nanoseconds(10))
   _ ← task.bothUntil(late, unit ↦ (), ["io.stdout", "time.timer"], end)
   name ← ""
@@ -711,13 +711,13 @@ fn a_yield_outside_a_scope_is_a_wait() {
     check_stop(
         AT_WORK,
         r#"
-long(name) : String → Int ←
+long(name: String) → Int ←
   _ ← clock.wallNow()
   _ ← print("worked")
   _ ← task.yield()
   _ ← print("went on")
   7
-main() : () → Int ← task.bracket("a", long, undo(20))
+main() → Int ← task.bracket("a", long, undo(20))
 "#,
         "worked / a cancelled / a released",
         Err(STOPPED),
@@ -735,14 +735,14 @@ slow(unit) ←
   _ ← clock.wallNow()
   _ ← rest(5)
   1
-child(unit) : Unit → Int ← task.scope(slow)
+child(unit: Unit) → Int ← task.scope(slow)
 limited(unit) ←
   ticket ← task.spawn(child, ["time.timer", "time.wall"])
   got ← task.joinUntil(ticket, clock.after(clock.monotonicNow(), clock.nanoseconds(1)))
   _ ← print("went on")
   got
 body(name) ← task.scope(limited).timedOut
-main() : () → Bool ← task.bracket("a", body, undo(20))
+main() → Bool ← task.bracket("a", body, undo(20))
 "#,
         "a cancelled / a released",
         Err(STOPPED),
@@ -771,7 +771,7 @@ inner(unit) ←
   older ← task.spawn(nap, ["io.stdout", "time.timer"])
   other ← task.spawn(listen(link.receiver), [])
   task.bracket((older, other), empty, close)
-main() : () → Int ← task.scope(inner)
+main() → Int ← task.scope(inner)
 "#,
         "older works / released, none: true true",
         Err(STOPPED),
@@ -797,7 +797,7 @@ inner(unit) ←
   ticket ← task.spawn(hold("older"), ["io.stdout", "time.timer"])
   _ ← task.yield()
   task.bracket(ticket, slow, close)
-main() : () → Int ← task.scope(inner)
+main() → Int ← task.scope(inner)
 "#,
         "older works / release goes on / older cancelled / older released / released",
         Err(STOPPED),
@@ -838,7 +838,7 @@ inner(unit) ←
   writer ← task.spawn(write(link.receiver), ["io.stdout", "time.timer"])
   _ ← task.bracket(writer, serve(link.sender), finish(link.sender))
   1
-main() : () → Int ← task.scope(inner)
+main() → Int ← task.scope(inner)
 "#,
         "close the queue / wrote Some(1) / wrote Some(2) / queue ended: true / writer has ended",
         Err(STOPPED),
@@ -860,7 +860,7 @@ close(ticket, outcome) ←
 inner(unit) ←
   ticket ← task.spawn(hold("older"), ["io.stdout", "time.timer"])
   task.bracket(ticket, empty, close)
-main() : () → Int ← task.scope(inner)
+main() → Int ← task.scope(inner)
 "#,
         "older works / older cancelled / older released / timed out false after 25000000 ns",
         Err(STOPPED),
@@ -873,16 +873,16 @@ fn endless_workers_do_not_hold_up_a_release() {
     check_stop(
         25_000_000,
         r#"
-request(unit) : Unit → Int ←
+request(unit: Unit) → Int ←
   _ ← rest(10)
   1
-handle(n) : Int → Int ← n + task.scope(request)
-serve(unit) : Unit → Int ← iterate(handle, 1000000000, 0)
+handle(n: Int) → Int ← n + task.scope(request)
+serve(unit: Unit) → Int ← iterate(handle, 1000000000, 0)
 inner(unit) ←
   _ ← task.spawn(serve, ["time.timer"])
   _ ← task.spawn(serve, ["time.timer"])
   task.bracket("a", work(9000), undo(20))
-main() : () → Int ← task.scope(inner)
+main() → Int ← task.scope(inner)
 "#,
         "a works / a cancelled / a released",
         Err(STOPPED),
@@ -896,10 +896,10 @@ fn a_signal_comes_before_the_limit_of_a_join_at_the_same_moment() {
     check_stop(
         5_000_000,
         r#"
-asleep(unit) : Unit → Int ←
+asleep(unit: Unit) → Int ←
   _ ← rest(9000)
   1
-nested(unit) : Unit → Int ← task.scope(asleep)
+nested(unit: Unit) → Int ← task.scope(asleep)
 empty(ticket) ← 0
 close(ticket, outcome) ←
   limit ← clock.after(clock.monotonicNow(), clock.milliseconds(5))
@@ -908,7 +908,7 @@ close(ticket, outcome) ←
 inner(unit) ←
   ticket ← task.spawn(nested, ["time.timer"])
   task.bracket(ticket, empty, close)
-main() : () → Int ← task.scope(inner)
+main() → Int ← task.scope(inner)
 "#,
         "none true, timed out false, tied true",
         Err(STOPPED),
@@ -922,18 +922,18 @@ fn a_release_can_wait_for_a_task_that_it_starts_after_the_signal() {
     check_stop(
         5_000_000,
         r#"
-helper(unit) : Unit → Int ←
+helper(unit: Unit) → Int ←
   _ ← rest(20)
   _ ← print("helper done")
   1
-both(unit) : Unit → Int ←
+both(unit: Unit) → Int ←
   ticket ← task.spawn(helper, ["io.stdout", "time.timer"])
   _ ← task.join(ticket)
   1
 close(name, outcome) ←
   _ ← task.scope(both)
   print(f"{name} released")
-main() : () → Int ← task.bracket("a", work(9000), close)
+main() → Int ← task.bracket("a", work(9000), close)
 "#,
         "a works / helper done / a released",
         Err(STOPPED),

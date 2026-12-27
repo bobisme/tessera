@@ -310,7 +310,7 @@ fn refuses(source: &str, message: &str) {
 #[test]
 fn a_wrong_integer_before_a_question_mark_in_a_loop() {
     refuses(
-        "use std.text as text
+        "use std.text
 number(word: String) → Result I64 String ← text.parseInt(word) → mapErr(_ ↦ word)
 open(line: String) → Result (String, I64) String ← Ok((line, number(line)?))
 main(lines: Seq String) → Result (Seq (String, I64)) String ←
@@ -579,86 +579,86 @@ fn run(source: &str, input: &str) -> String {
 #[test]
 fn u8_arithmetic_stays_in_range_or_stops() {
     for (source, input, expected) in [
-        ("main(b) : U8 → U8 ← b + 1", "254", "255"),
+        ("main(b: U8) → U8 ← b + 1", "254", "255"),
         (
-            "main(b) : U8 → U8 ← b + 1",
+            "main(b: U8) → U8 ← b + 1",
             "255",
             "U8 overflow: the result is above 255",
         ),
-        ("main(b) : U8 → Int ← toInt(b) + 1", "255", "256"),
-        ("main(b) : U8 → U8 ← b - 48", "48", "0"),
+        ("main(b: U8) → Int ← toInt(b) + 1", "255", "256"),
+        ("main(b: U8) → U8 ← b - 48", "48", "0"),
         (
-            "main(b) : U8 → U8 ← b - 48",
+            "main(b: U8) → U8 ← b - 48",
             "47",
             "U8 overflow: the result is below 0",
         ),
-        ("main(b) : U8 → Int ← toInt(b) - 48", "47", "-1"),
-        ("main(b) : U8 → U8 ← b × 2", "127", "254"),
+        ("main(b: U8) → Int ← toInt(b) - 48", "47", "-1"),
+        ("main(b: U8) → U8 ← b × 2", "127", "254"),
         (
-            "main(b) : U8 → U8 ← b × 2",
+            "main(b: U8) → U8 ← b × 2",
             "128",
             "U8 overflow: the result is above 255",
         ),
-        ("main(b) : U8 → U8 ← quotient(b, 10)", "255", "25"),
-        ("main(b) : U8 → F64 ← b × 1.5", "255", "382.5"),
-        ("main(b) : U8 → F64 ← b ÷ 2", "255", "127.5"),
-        ("main(xs) : Seq U8 → U8 ← sum(xs)", "[[200, 55]]", "255"),
+        ("main(b: U8) → U8 ← quotient(b, 10)", "255", "25"),
+        ("main(b: U8) → F64 ← b × 1.5", "255", "382.5"),
+        ("main(b: U8) → F64 ← b ÷ 2", "255", "127.5"),
+        ("main(xs: Seq U8) → U8 ← sum(xs)", "[[200, 55]]", "255"),
         (
-            "main(xs) : Seq U8 → U8 ← sum(xs)",
+            "main(xs: Seq U8) → U8 ← sum(xs)",
             "[[200, 56]]",
             "sum(map(toInt, xs)) gives an Int",
         ),
         (
-            "main(xs) : Seq U8 → Int ← sum(map(toInt, xs))",
+            "main(xs: Seq U8) → Int ← sum(map(toInt, xs))",
             "[[200, 56]]",
             "256",
         ),
         (
-            "main(xs) : Seq U8 → U8 ← parSum(xs)",
+            "main(xs: Seq U8) → U8 ← parSum(xs)",
             "[[200, 56]]",
             "sum overflow: the result is above 255",
         ),
         (
-            "main(xs) : Seq U8 → U8 ← product(xs)",
+            "main(xs: Seq U8) → U8 ← product(xs)",
             "[[16, 16]]",
             "product(map(toInt, xs)) gives an Int",
         ),
         (
-            "main(xs) : Seq U8 → U8 ← fold((a, x) ↦ a + x, 0, xs)",
+            "main(xs: Seq U8) → U8 ← fold((a, x) ↦ a + x, 0, xs)",
             "[[200, 56]]",
             "U8 overflow",
         ),
         (
-            "main(xs) : Seq U8 → Seq U8 ← xs + xs",
+            "main(xs: Seq U8) → Seq U8 ← xs + xs",
             "[[1, 128]]",
             "U8 overflow: the result is above 255",
         ),
         (
-            "main(b) : Bytes → U8 ← b[0] + b[1]",
+            "main(b: Bytes) → U8 ← b[0] + b[1]",
             "[[200, 56]]",
             "U8 overflow",
         ),
         (
-            "main(n) : Int → U8 ← toU8(n)",
+            "main(n: Int) → U8 ← toU8(n)",
             "256",
             "value outside U8 range 0..255",
         ),
         (
-            "main(n) : Int → U8 ← toU8(n)",
+            "main(n: Int) → U8 ← toU8(n)",
             "-1",
             "value outside U8 range 0..255",
         ),
         (
-            "main(n) : I64 → U8 ← toU8(n)",
+            "main(n: I64) → U8 ← toU8(n)",
             "300",
             "value outside U8 range 0..255",
         ),
-        ("main(b) : U8 → I64 ← toI64(b) × 300", "255", "76500"),
-        ("main(b) : U8 → U8 ← b", "256", "expected U8"),
-        ("main(b) : U8 → U8 ← b", "-1", "expected U8"),
+        ("main(b: U8) → I64 ← toI64(b) × 300", "255", "76500"),
+        ("main(b: U8) → U8 ← b", "256", "expected U8"),
+        ("main(b: U8) → U8 ← b", "-1", "expected U8"),
         // An Int with these bounds is still an Int.
-        ("main(b) : Int[0..255] → Int ← b + 1", "255", "256"),
-        ("main(b) : Int[0..255] → U8 ← b", "255", "255"),
+        ("main(b: Int[0..255]) → Int ← b + 1", "255", "256"),
+        ("main(b: Int[0..255]) → U8 ← b", "255", "255"),
     ] {
         let found = run(source, input);
         assert!(found.contains(expected), "{source} on {input}: {found}");
@@ -758,7 +758,7 @@ fn u8_mixes_only_with_ints_that_fit() {
         ("main(xs: Seq UInt8) → Int ← 1", "use U8 instead of UInt8"),
         ("main(n: Int) → U8 ← toByte(n)", "it is now called 'toU8'"),
         (
-            "use std.bytes as bytes\nmain(n: Int) → U8 ← bytes.toByte(n)",
+            "use std.bytes\nmain(n: Int) → U8 ← bytes.toByte(n)",
             "it is now called 'toU8'",
         ),
     ] {
@@ -771,7 +771,7 @@ fn u8_mixes_only_with_ints_that_fit() {
 #[test]
 fn check_notes_a_subtraction_that_can_stop() {
     let notes = |source: &str| typed(source).scalar_notes();
-    let found = notes("main(b) : U8 → U8 ← b - 48");
+    let found = notes("main(b: U8) → U8 ← b - 48");
     let [note] = found.as_slice() else {
         panic!("{found:?}");
     };
@@ -780,10 +780,10 @@ fn check_notes_a_subtraction_that_can_stop() {
         "this stops the program if the U8 is below 48; write toInt(b) - 48 for an Int that can be negative"
     );
     for source in [
-        "main(b) : U8 → U8 ← if 48 ≤ b then b - 48 else 0",
-        "main(b) : U8 → U8 ← if toInt(b) > 47 then b - 48 else b",
-        "main(b) : U8 → Int ← toInt(b) - 48",
-        "main(b) : U8 → U8 ← b + 48",
+        "main(b: U8) → U8 ← if 48 ≤ b then b - 48 else 0",
+        "main(b: U8) → U8 ← if toInt(b) > 47 then b - 48 else b",
+        "main(b: U8) → Int ← toInt(b) - 48",
+        "main(b: U8) → U8 ← b + 48",
     ] {
         assert!(notes(source).is_empty(), "{source}");
     }

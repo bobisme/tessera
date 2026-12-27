@@ -10,7 +10,7 @@
 
 use std::{fs, path::Path, process::Command};
 
-const PROGRAM: &str = "main(n) : Int → Int ← n + 1\n";
+const PROGRAM: &str = "main(n: Int) → Int ← n + 1\n";
 
 fn package(root: &Path, name: &str, more: &str, main: &str) {
     fs::create_dir_all(root.join("src")).unwrap();
@@ -109,10 +109,10 @@ fn the_setting_of_a_dependency_is_ignored() {
     package(&root.join("util"), "util", rust, PROGRAM);
     fs::write(
         root.join("util/src/lib.tes"),
-        "pub next(n) : Int → Int ← n + 1\n",
+        "pub next(n: Int) → Int ← n + 1\n",
     )
     .unwrap();
-    let main = "use util (next)\nmain(n) : Int → Int ← next(n)\n";
+    let main = "use util (next)\nmain(n: Int) → Int ← next(n)\n";
     let depends = "[dependencies]\nutil = { path = \"../util\" }\n";
     package(&root.join("app"), "app", depends, main);
     assert_eq!(chosen(root, "app", &[]), "cranelift");
@@ -127,7 +127,7 @@ fn the_setting_of_a_dependency_is_ignored() {
 fn builds_that_need_rust_use_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let prints = "use std.io (print)\nmain(s) : String → Result Unit IOError ← print(s)\n";
+    let prints = "use std.io (print)\nmain(s: String) → Result Unit IOError ← print(s)\n";
     package(&root.join("plain"), "plain", "", prints);
     package(
         &root.join("p"),
@@ -315,9 +315,9 @@ fn a_gradient_names_the_tag_that_has_it() {
     let root = dir.path();
     let gone = "unknown name 'grad'; this version has no gradients; the last one that had them has the tag archive/training";
     for source in [
-        "main(x: Vec F64 n) → Vec F64 n ← grad(sum (x × x), x)\n",
-        "fit(x, w) : Vec F64 n × Vec F64 n → Vec F64 n ←\n  loss ← sum (x × w)\n  grad(loss, w)\n",
-        "slope(x: Vec F64 n) → Vec F64 n ← grad(sum x, x)\nmain(x: Vec F64 _, s: String) → Vec F64 _ ← slope(x)\n",
+        "main(x: Vec F64 n) → Vec F64 n ← grad(sum(x × x), x)\n",
+        "fit(x: Vec F64 n, w: Vec F64 n) → Vec F64 n ←\n  loss ← sum(x × w)\n  grad(loss, w)\n",
+        "slope(x: Vec F64 n) → Vec F64 n ← grad(sum(x), x)\nmain(x: Vec F64 _, s: String) → Vec F64 _ ← slope(x)\n",
     ] {
         fs::write(root.join("g.tes"), source).unwrap();
         for args in [
@@ -347,7 +347,7 @@ fn embeddings_and_cross_entropy_say_what_to_write() {
         ("crossEntropy", "Vec F32 v", tag),
     ] {
         let source =
-            format!("f(table, ids) : Matrix F32 v d × Vec F32 t → {result} ← {name}(table, ids)\n");
+            format!("f(table: Matrix F32 v d, ids: Vec F32 t) → {result} ← {name}(table, ids)\n");
         fs::write(root.join("f.tes"), source).unwrap();
         let (ok, text) = tessera(root, &["check", "f.tes", "--no-lean"]);
         let unknown = format!("unknown name '{name}'; it is no longer built in");

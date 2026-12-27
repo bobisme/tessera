@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
@@ -30,4 +30,4 @@ run(unit) ←
   group ← task.bothUntil(nested, unit ↦ (), ["io.stdout","time.timer"], clock.after(start, clock.nanoseconds(15)))
   ⟨hit: hit ∥ timedOut: missed.timedOut ∥ tied: missed.tied ∥ group: group⟩
 
-main() : () → ⟨hit: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ timedOut: Bool ∥ tied: Bool ∥ group: Option (Unit, Unit)⟩ ← task.scope(run)
+main() → ⟨hit: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ timedOut: Bool ∥ tied: Bool ∥ group: Option (Unit, Unit)⟩ ← task.scope(run)

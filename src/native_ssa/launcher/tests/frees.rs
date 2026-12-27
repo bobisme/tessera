@@ -14,7 +14,7 @@ struct Case {
 const CASES: &[Case] = &[
     Case {
         name: "chain",
-        source: "main(x) : Vec Int n → Vec Int n ← ((x + x) + x) + x\n",
+        source: "main(x: Vec Int n) → Vec Int n ← ((x + x) + x) + x\n",
         dims: "",
         inputs: &["1 2 3", "", "4611686018427387904", "0 2305843009213693952"],
         last: "2 1 2 E",
@@ -22,7 +22,7 @@ const CASES: &[Case] = &[
     // `y` is published, although a later stage is the last to read it.
     Case {
         name: "fields",
-        source: "main(x) : Vec Int n → ⟨y: Vec Int n ∥ s: Int⟩ ←\n  y ← x + x\n  ⟨y: y ∥ s: sum ((y * y) * y)⟩\n",
+        source: "main(x: Vec Int n) → ⟨y: Vec Int n ∥ s: Int⟩ ←\n  y ← x + x\n  ⟨y: y ∥ s: sum((y * y) * y)⟩\n",
         dims: "",
         inputs: &["1 2 3", "", "3037000500", "1 2097152"],
         last: "0 E 2 3 E",
@@ -30,14 +30,14 @@ const CASES: &[Case] = &[
     // A view keeps the array of `y` after its own last read.
     Case {
         name: "views",
-        source: "main(x) : Vec Int n → Int ←\n  y ← x + x\n  z ← y → take 2\n  w ← sum (y * y)\n  sum (z * z) + w\n",
+        source: "main(x: Vec Int n) → Int ←\n  y ← x + x\n  z ← y → take 2\n  w ← sum(y * y)\n  sum(z * z) + w\n",
         dims: "",
         inputs: &["1 2 3", "1", "3037000500 1"],
         last: "0 2 4 3 6 5 6 E",
     },
     Case {
         name: "flat views",
-        source: "main(x) : Matrix Int m n → Vec Int _ ←\n  y ← x + x\n  (y → flatten) + ((y * y) → flatten)\n",
+        source: "main(x: Matrix Int m n) → Vec Int _ ←\n  y ← x + x\n  (y → flatten) + ((y * y) → flatten)\n",
         dims: "m=2,n=2",
         inputs: &["1 2 3 4", "1 2 3 3037000500"],
         last: "0 2 4 3 4 E",
@@ -45,7 +45,7 @@ const CASES: &[Case] = &[
     // All inputs share an array, which lives until the last is read.
     Case {
         name: "inputs",
-        source: "main(a,b,c) : Vec Int n × Vec Int n × Vec Int m → Vec Int n ← ((a + a) + b) * sum(c)\n",
+        source: "main(a: Vec Int n,b: Vec Int n,c: Vec Int m) → Vec Int n ← ((a + a) + b) * sum(c)\n",
         dims: "n=2,m=3",
         inputs: &["1 2 3 4 5 6 7", "1 2 3 4 5 9223372036854775807 7"],
         last: "2 3 4 3 5 5 E",
@@ -53,7 +53,7 @@ const CASES: &[Case] = &[
     // Every item reads `k`, and so does a block that fails and runs again.
     Case {
         name: "map",
-        source: "main(x,y) : Matrix F64 m 2 × Vec F64 2 → Matrix F64 m 2 ←\n  k ← y + y\n  mapRows(r ↦ (r * k) * sum(k), x) * 2\n",
+        source: "main(x: Matrix F64 m 2,y: Vec F64 2) → Matrix F64 m 2 ←\n  k ← y + y\n  mapRows(r ↦ (r * k) * sum(k), x) * 2\n",
         dims: "m=6",
         inputs: &[
             "1 2 3 4 5 6 7 8 9 10 11 12 1 2",
@@ -64,7 +64,7 @@ const CASES: &[Case] = &[
     // With fusion, matrices of different shapes fall back to single stages.
     Case {
         name: "fallback",
-        source: "main(x,y) : Vec Int n × Matrix Int m n → Matrix Int m n ← ((x + x) * x) + y\n",
+        source: "main(x: Vec Int n,y: Matrix Int m n) → Matrix Int m n ← ((x + x) * x) + y\n",
         dims: "m=2,n=3",
         inputs: &[
             "1 2 3 10 20 30 40 50 60",

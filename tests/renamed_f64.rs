@@ -59,7 +59,7 @@ fn real_is_refused_as_a_type_everywhere() {
     // A label is not a type.
     fs::write(
         dir.join("main.tes"),
-        "main(x) : Int → ⟨Real: F64⟩ ← ⟨Real: toF64(x)⟩\n",
+        "main(x: Int) → ⟨Real: F64⟩ ← ⟨Real: toF64(x)⟩\n",
     )
     .unwrap();
     let (ok, out, error) = tessera(dir, &["run", "main.tes", "input"]);
@@ -72,33 +72,33 @@ fn old_function_names_are_refused_with_the_new_one() {
     let dir = dir.path();
     fs::write(dir.join("input"), "1").unwrap();
     for (source, new) in [
-        ("main(x) : Int → F64 ← toReal(x)\n", "'toF64'"),
+        ("main(x: Int) → F64 ← toReal(x)\n", "'toF64'"),
         (
-            "use std.text (parseReal)\nmain(x) : Int → Int ← x\n",
+            "use std.text (parseReal)\nmain(x: Int) → Int ← x\n",
             "'parseF64'",
         ),
         (
-            "use std.text as t\nmain(x) : Int → Bool ← t.parseReal(\"1\") = None\n",
+            "use std.text as t\nmain(x: Int) → Bool ← t.parseReal(\"1\") = None\n",
             "'parseF64'",
         ),
         (
-            "use std.random (uniformReal)\nmain(x) : Int → Int ← x\n",
+            "use std.random (uniformReal)\nmain(x: Int) → Int ← x\n",
             "'uniformF64'",
         ),
         (
-            "use std.random (uniformRealAt)\nmain(x) : Int → Int ← x\n",
+            "use std.random (uniformRealAt)\nmain(x: Int) → Int ← x\n",
             "'uniformF64At'",
         ),
         (
-            "use std.math (moduloReal)\nmain(x) : Int → Int ← x\n",
+            "use std.math (moduloReal)\nmain(x: Int) → Int ← x\n",
             "'moduloF64'",
         ),
         (
-            "use std.math (remainderReal)\nmain(x) : Int → Int ← x\n",
+            "use std.math (remainderReal)\nmain(x: Int) → Int ← x\n",
             "'remainderF64'",
         ),
         (
-            "use std.json (decimalReal)\nmain(x) : Int → Int ← x\n",
+            "use std.json (decimalReal)\nmain(x: Int) → Int ← x\n",
             "'decimalF64'",
         ),
     ] {
@@ -192,7 +192,7 @@ fn a_frame_schema_from_before_the_rename_reads_the_same_bits() {
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "use std.time (sleep, nanoseconds)\n\nmain(x) : F64 → F64 ←\n  kept ← x × 2.0\n  pause ← sleep(nanoseconds(5))\n  kept + 1.0\n",
+        "use std.time (sleep, nanoseconds)\n\nmain(x: F64) → F64 ←\n  kept ← x × 2.0\n  pause ← sleep(nanoseconds(5))\n  kept + 1.0\n",
     )
     .unwrap();
     let plan = Project::load(entry)

@@ -29,25 +29,25 @@ use std::{
 const HELPERS: [(&str, &str, &str); 5] = [
     (
         "straight",
-        "work(x, k) : Int × Int → Int ← WORK + k",
+        "work(x: Int, k: Int) → Int ← WORK + k",
         "work({}, 3)",
     ),
     (
         "loop",
-        "work(x, k) : Int × Int → Int ← fold((t, i) ↦ t + i * x, k, seq.range(0, 5)) + WORK",
+        "work(x: Int, k: Int) → Int ← fold((t, i) ↦ t + i * x, k, seq.range(0, 5)) + WORK",
         "work({}, 3)",
     ),
     (
         "list",
-        "work(x, k) : Int × Int → Seq Int ←
+        "work(x: Int, k: Int) → Seq Int ←
   y ← WORK
   map(i ↦ i + y, seq.append(seq.range(0, 3), [k, x]))
-total(v) : Seq Int → Int ← fold((t, i) ↦ t + i, 0, v)",
+total(v: Seq Int) → Int ← fold((t, i) ↦ t + i, 0, v)",
         "total(work({}, 3))",
     ),
     (
         "text",
-        r#"work(x, k) : Int × Int → String ←
+        r#"work(x: Int, k: Int) → String ←
   y ← WORK
   fold((t, i) ↦ f"{t}{i + y},", f"{k}", [x, 1])"#,
         "length(work({}, 3))",
@@ -57,7 +57,7 @@ total(v) : Seq Int → Int ← fold((t, i) ↦ t + i, 0, v)",
         "work(x, k) ←
   y ← WORK
   map(i ↦ i + y, map(i ↦ i * x, [k, 1, 2]))
-total(v) : Seq Int → Int ← fold((t, i) ↦ t + i, 0, v)",
+total(v: Seq Int) → Int ← fold((t, i) ↦ t + i, 0, v)",
         "total(work({}, 3))",
     ),
 ];
@@ -67,46 +67,46 @@ total(v) : Seq Int → Int ← fold((t, i) ↦ t + i, 0, v)",
 type Construct = (&'static str, &'static str, &'static str, bool);
 
 const CONSTRUCTS: &[Construct] = &[
-    ("plain", "go(n) : Int → Int ← C[n] + C[n + 1]", "Int", false),
+    ("plain", "go(n: Int) → Int ← C[n] + C[n + 1]", "Int", false),
     (
         "spawn",
-        "use std.task as task
+        "use std.task
 run(n, unit) ←
   a ← task.spawn(unit ↦ C[n], [])
   b ← task.spawn(unit ↦ C[n + 1], [])
   y ← task.join(b)
   x ← task.join(a)
   (x, y)
-go(n) : Int → (Option Int, Option Int) ← task.scope(run(n))",
+go(n: Int) → (Option Int, Option Int) ← task.scope(run(n))",
         "(Option Int, Option Int)",
         true,
     ),
     (
         "spawn and parent",
-        "use std.task as task
+        "use std.task
 run(n, unit) ←
   a ← task.spawn(unit ↦ C[n], [])
   p ← C[n + 2]
   x ← task.join(a)
   (x, p)
-go(n) : Int → (Option Int, Int) ← task.scope(run(n))",
+go(n: Int) → (Option Int, Int) ← task.scope(run(n))",
         "(Option Int, Int)",
         true,
     ),
     (
         "spawn twice inside",
-        "use std.task as task
+        "use std.task
 both(n, unit) ← C[n] + C[n + 1]
 run(n, unit) ←
   a ← task.spawn(both(n), [])
   task.join(a)
-go(n) : Int → Option Int ← task.scope(run(n))",
+go(n: Int) → Option Int ← task.scope(run(n))",
         "Option Int",
         true,
     ),
     (
         "nested scopes",
-        "use std.task as task
+        "use std.task
 inner(n, unit) ←
   a ← task.spawn(unit ↦ C[n], [])
   _ ← task.yield()
@@ -114,31 +114,31 @@ inner(n, unit) ←
 run(n, unit) ←
   a ← task.spawn(unit ↦ task.scope(inner(n)), [])
   task.join(a)
-go(n) : Int → Option (Option Int, Int) ← task.scope(run(n))",
+go(n: Int) → Option (Option Int, Int) ← task.scope(run(n))",
         "Option (Option Int, Int)",
         true,
     ),
     (
         "both",
-        "use std.task as task
-go(n) : Int → (Int, Int) ← task.both(unit ↦ C[n], unit ↦ C[n + 1], [])",
+        "use std.task
+go(n: Int) → (Int, Int) ← task.both(unit ↦ C[n], unit ↦ C[n + 1], [])",
         "(Int, Int)",
         true,
     ),
     (
         "mapConcurrent",
-        "use std.task as task
+        "use std.task
 one(n, x) ←
   a ← C[x]
   _ ← task.yield()
   a + C[x + n]
-go(n) : Int → Seq Int ← task.mapConcurrent(2, one(n), [n, n + 1, 4], [])",
+go(n: Int) → Seq Int ← task.mapConcurrent(2, one(n), [n, n + 1, 4], [])",
         "Seq Int",
         true,
     ),
     (
         "channel",
-        "use std.task as task
+        "use std.task
 give(to, n, unit) ←
   _ ← discard(task.send(to, C[n]))
   _ ← discard(task.send(to, C[n + 1]))
@@ -155,26 +155,26 @@ run(n, unit) ←
   _ ← task.spawn(give(c.sender, n), [])
   r ← task.spawn(pull(c.receiver), [])
   task.join(r)
-go(n) : Int → Option (Int, Option Int) ← task.scope(run(n))",
+go(n: Int) → Option (Int, Option Int) ← task.scope(run(n))",
         "Option (Int, Option Int)",
         true,
     ),
     (
         "loop of tasks",
-        "use std.task as task
+        "use std.task
 child(x, unit) ← C[x]
 run(x, unit) ←
   a ← task.spawn(child(x), [])
   b ← task.spawn(child(x + 1), [])
   (task.join(a), task.join(b))
-go(n) : Int → Seq (Option Int, Option Int) ← map(x ↦ task.scope(run(x)), [n, n + 1])",
+go(n: Int) → Seq (Option Int, Option Int) ← map(x ↦ task.scope(run(x)), [n, n + 1])",
         "Seq (Option Int, Option Int)",
         true,
     ),
     (
         "print",
         r#"use std.io (printOrFail as print)
-go(n) : Int → Int ←
+go(n: Int) → Int ←
   a ← C[n]
   _ ← print(f"a {a}")
   b ← C[n + 1]
@@ -185,7 +185,7 @@ go(n) : Int → Int ←
     ),
     (
         "print in tasks",
-        r#"use std.task as task
+        r#"use std.task
 use std.io (printOrFail as print)
 say(n, unit) ←
   _ ← print(f"at {n}")
@@ -196,13 +196,13 @@ run(n, unit) ←
   a ← task.spawn(say(n), ["io.stdout"])
   b ← task.spawn(say(n + 1), ["io.stdout"])
   (task.join(a), task.join(b))
-go(n) : Int → (Option Int, Option Int) ← task.scope(run(n))"#,
+go(n: Int) → (Option Int, Option Int) ← task.scope(run(n))"#,
         "(Option Int, Option Int)",
         true,
     ),
     (
         "timers",
-        "use std.task as task
+        "use std.task
 use std.time (asNanoseconds, monotonicNow, nanoseconds, since, sleep, sleepUntil, unixNanoseconds, wallNow)
 nap(n, unit) ←
   a ← C[n]
@@ -218,15 +218,15 @@ run(n, unit) ←
   _ ← sleep(nanoseconds(2))
   both ← task.both(nap(n + 1), unit ↦ C[n], rights)
   (task.join(a), both)
-go(n) : Int → (Option Int, (Int, Int)) ← task.scope(run(n))",
+go(n: Int) → (Option Int, (Int, Int)) ← task.scope(run(n))",
         "(Option Int, (Int, Int))",
         true,
     ),
     (
         "deadlines",
-        "use std.task as task
+        "use std.task
 use std.time (after, monotonicNow, seconds)
-got(value) : Option Int → Int ←
+got(value: Option Int) → Int ←
   match value
     Some(n) → n
     None → 0
@@ -242,34 +242,34 @@ run(n, unit) ←
   d ← task.mapConcurrentUntil(2, x ↦ C[x + n], [0, 1], rights, soon)
   late ← task.bothUntil(unit ↦ C[n], unit ↦ C[n + 1], rights, monotonicNow())
   (got(a.value) + got(b.value), c.value, d, late)
-go(n) : Int → (Int, Seq Int, Option (Seq Int), Option (Int, Int)) ← task.scope(run(n))",
+go(n: Int) → (Int, Seq Int, Option (Seq Int), Option (Int, Int)) ← task.scope(run(n))",
         "(Int, Seq Int, Option (Seq Int), Option (Int, Int))",
         true,
     ),
     (
         "callback",
-        "go(n) : Int → Seq Int ← map(x ↦ C[x] + C[x + n], [n, 1, 2])",
+        "go(n: Int) → Seq Int ← map(x ↦ C[x] + C[x + n], [n, 1, 2])",
         "Seq Int",
         false,
     ),
     (
         "callback of a helper",
         "apply(f, x) ← f(x) + f(x + 1)
-go(n) : Int → Int ← apply(x ↦ C[x + n], n)",
+go(n: Int) → Int ← apply(x ↦ C[x + n], n)",
         "Int",
         false,
     ),
     (
         "tryFold",
         r#"step(n, t, x) ← if x = 9 then Err("nine") else Ok(t + C[x + n] - C[x])
-go(n) : Int → Result Int String ← tryFold(step(n), 0, [n, 1, 2])"#,
+go(n: Int) → Result Int String ← tryFold(step(n), 0, [n, 1, 2])"#,
         "Result Int String",
         false,
     ),
     (
         "propagation",
-        r#"half(x) : Int → Result Int String ← if x > 100000000 then Err("big") else Ok(x)
-go(n) : Int → Result Int String ←
+        r#"half(x: Int) → Result Int String ← if x > 100000000 then Err("big") else Ok(x)
+go(n: Int) → Result Int String ←
   a ← half(C[n])?
   b ← half(C[n + a])?
   Ok(a + b)"#,
@@ -278,7 +278,7 @@ go(n) : Int → Result Int String ←
     ),
     (
         "match",
-        "go(n) : Int → (Int, Int) ←
+        "go(n: Int) → (Int, Int) ←
   o ← if n > 2 then Some(n) else None()
   a ← match o
     Some(x) → C[x]
@@ -289,7 +289,7 @@ go(n) : Int → Result Int String ←
     ),
     (
         "joined loops",
-        "go(n) : Int → (Int, Seq Int) ←
+        "go(n: Int) → (Int, Seq Int) ←
   xs ← seq.range(0, 6)
   a ← map(x ↦ C[x + n], xs)
   b ← map(x ↦ x + 1, a)
@@ -301,7 +301,7 @@ go(n) : Int → Result Int String ←
     ),
     (
         "joined loops in a task",
-        "use std.task as task
+        "use std.task
 inner(n, unit) ←
   xs ← seq.range(0, 6)
   a ← map(x ↦ C[x + n], xs)
@@ -311,25 +311,25 @@ run(n, unit) ←
   a ← task.spawn(inner(n), [])
   b ← task.spawn(inner(n + 1), [])
   (task.join(a), task.join(b))
-go(n) : Int → (Option Int, Option Int) ← task.scope(run(n))",
+go(n: Int) → (Option Int, Option Int) ← task.scope(run(n))",
         "(Option Int, Option Int)",
         true,
     ),
     (
         "contract",
-        "sure(n) : Int → Int
+        "sure(n: Int) → Int
   spec
     requires C[n] > 0
     ensures C[result] ≥ C[n]
   ← n + C[n]
-go(n) : Int → Int ← sure(n) + sure(n + 1)",
+go(n: Int) → Int ← sure(n) + sure(n + 1)",
         "Int",
         false,
     ),
     (
         "contract in a task",
-        "use std.task as task
-sure(n) : Int → Int
+        "use std.task
+sure(n: Int) → Int
   spec
     requires n > 0
     ensures result > 5
@@ -338,63 +338,63 @@ run(n, unit) ←
   a ← task.spawn(unit ↦ sure(n), [])
   b ← task.spawn(unit ↦ sure(n - 1), [])
   (task.join(a), task.join(b))
-go(n) : Int → (Option Int, Option Int) ← task.scope(run(n))",
+go(n: Int) → (Option Int, Option Int) ← task.scope(run(n))",
         "(Option Int, Option Int)",
         true,
     ),
     (
         "file",
-        r#"use std.fs as fs
+        r#"use std.fs
 inside(n, file) ←
   part ← fs.readUpTo(4, file)?
   a ← C[length(part) + n]
   rest ← fs.readUpTo(80, file)?
   Ok(a + C[length(rest)])
-go(n) : Int → Result Int IOError ← fs.withFile("data", ReadOnly, file ↦ inside(n, file))"#,
+go(n: Int) → Result Int IOError ← fs.withFile("data", ReadOnly, file ↦ inside(n, file))"#,
         "Result Int IOError",
         true,
     ),
     (
         "file in a task",
-        r#"use std.fs as fs
-use std.task as task
+        r#"use std.fs
+use std.task
 inside(n, file) ←
   part ← fs.readUpTo(4, file)?
   Ok(C[length(part) + n] + C[n])
 run(n, unit) ←
   a ← task.spawn(unit ↦ fs.withFile("data", ReadOnly, file ↦ inside(n, file)), ["fs.read"])
   (task.join(a), C[n + 1])
-go(n) : Int → (Option (Result Int IOError), Int) ← task.scope(run(n))"#,
+go(n: Int) → (Option (Result Int IOError), Int) ← task.scope(run(n))"#,
         "(Option (Result Int IOError), Int)",
         true,
     ),
     ("recursion", "type Tree ← Leaf(Int) | Node(Tree, Tree)
-treeSum(t) : Tree → Int ←
+treeSum(t: Tree) → Int ←
   match t
     Leaf(x) → C[x]
     Node(a, b) → treeSum(a) + quotient(treeSum(b), 7) + C[1]
-go(n) : Int → Int ← treeSum(Node(Leaf(n), Node(Leaf(2), Leaf(n))))", "Int", false),
+go(n: Int) → Int ← treeSum(Node(Leaf(n), Node(Leaf(2), Leaf(n))))", "Int", false),
 ];
 
 /// Native builds refuse these for reasons of their own. Move a row to the other
 /// table when they do not.
 const REFUSED: &[Construct] = &[
-    ("stream of a file", r#"use std.fs as fs
-go(n) : Int → Result (Seq Int) IOError ← fs.streamFile(3, "data") → mapStream(bytes ↦ Ok(C[length(bytes) + n] - C[n])) → takeUpTo(3)"#, "Result (Seq Int) IOError", true),
+    ("stream of a file", r#"use std.fs
+go(n: Int) → Result (Seq Int) IOError ← fs.streamFile(3, "data") → mapStream(bytes ↦ Ok(C[length(bytes) + n] - C[n])) → takeUpTo(3)"#, "Result (Seq Int) IOError", true),
     ("unfolded stream", "next(n, i) ← if i < 3 then Ok(Some((C[i + n], i + 1))) else Ok(None())
-go(n) : Int → Result (Seq Int) String ← unfoldStream(next(n), 0) → mapStream(x ↦ Ok(C[x])) → takeUpTo(2)", "Result (Seq Int) String", false),
+go(n: Int) → Result (Seq Int) String ← unfoldStream(next(n), 0) → mapStream(x ↦ Ok(C[x])) → takeUpTo(2)", "Result (Seq Int) String", false),
 ];
 
 /// How `main` passes the number on, so that slot 0 is a number, a sequence or a
 /// text: the text and the input. Tasks capture the parameter of `go`.
 const ENTRIES: [(&str, &str); 3] = [
-    ("main(n) : Int → RESULT ← go(n)", "[N]"),
+    ("main(n: Int) → RESULT ← go(n)", "[N]"),
     (
-        "main(xs, n) : Seq Int × Int → (RESULT, Seq Int) ← (go(n + length(xs)), xs)",
+        "main(xs: Seq Int, n: Int) → (RESULT, Seq Int) ← (go(n + length(xs)), xs)",
         "[[4,5],N]",
     ),
     (
-        "main(s, n) : String × Int → (RESULT, String) ← (go(n), s)",
+        "main(s: String, n: Int) → (RESULT, String) ← (go(n), s)",
         "[\"ab\",N]",
     ),
 ];
@@ -571,7 +571,7 @@ impl Random {
         let terms = self.pick(&[6, 8, 11]);
         let last = self.pick(&["quotient(y, x)", "x + y", "if x > y then y else x * y"]);
         let mut text = format!(
-            "part(x, d) : Int × Int → Int ←\n  y ← {}\n  {last}\n",
+            "part(x: Int, d: Int) → Int ←\n  y ← {}\n  {last}\n",
             work("d", terms)
         );
         let kind = self.below(4);
@@ -653,7 +653,7 @@ impl Random {
             let (least, call) = (self.pick(&[0, 0, 1]), self.call());
             write!(
                 text,
-                "sure(xs, k) : Seq Int × Int → Seq Int
+                "sure(xs: Seq Int, k: Int) → Seq Int
   spec
     requires length(inside(xs, k + 1)) ≥ 0
     ensures length(result) ≥ {least}
@@ -728,9 +728,9 @@ go(xs, k) : Seq Int × Int → {types} ← task.scope(run(xs, k))
         .unwrap();
         let number = self.chance(50);
         text += &if number {
-            format!("main(n) : Int → {types} ← go(seq.range(0, n), n)\n")
+            format!("main(n: Int) → {types} ← go(seq.range(0, n), n)\n")
         } else {
-            format!("main(xs, k) : Seq Int × Int → {types} ← go(xs, k)\n")
+            format!("main(xs: Seq Int, k: Int) → {types} ← go(xs, k)\n")
         };
         (text, number)
     }

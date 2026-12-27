@@ -19,7 +19,7 @@ use std::{
 
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
 #[cfg(feature = "native-images")]
-const SOCKETS: &str = "use std.net (listen)\nmain(at) : String → Bool ←\n  match listen(at)\n    Ok(_) → true\n    Err(_) → false\n";
+const SOCKETS: &str = "use std.net (listen)\nmain(at: String) → Bool ←\n  match listen(at)\n    Ok(_) → true\n    Err(_) → false\n";
 
 /// Build without any variable, so without tools on a path, a home or a cache.
 fn build(tessera: &Path, folder: &Path, source: &Path, flags: &[&str]) -> Output {
@@ -46,7 +46,7 @@ fn folder() -> tempfile::TempDir {
     let folder = tempfile::tempdir().unwrap();
     fs::write(
         folder.path().join("main.tes"),
-        "main(n) : Int → Int ← n + 1\n",
+        "main(n: Int) → Int ← n + 1\n",
     )
     .unwrap();
     folder
@@ -70,10 +70,10 @@ fn contained_launchers_build_what_a_package_builds() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
     fs::write(
         root.join("effects.tes"),
-        "use std.io (print)\nmain(n) : Int → Result Int IOError ←\n  _ ← print(f\"got {n}\\n\")?\n  Ok(n + 1)\n",
+        "use std.io (print)\nmain(n: Int) → Result Int IOError ←\n  _ ← print(f\"got {n}\\n\")?\n  Ok(n + 1)\n",
     )
     .unwrap();
-    fs::write(root.join("main.tes"), "main(n) : Int → Int ← n + 1\n").unwrap();
+    fs::write(root.join("main.tes"), "main(n: Int) → Int ← n + 1\n").unwrap();
     fs::write(root.join("sockets.tes"), SOCKETS).unwrap();
     for source in [
         root.join("main.tes"),
@@ -142,7 +142,7 @@ fn a_contained_runtime_refuses_what_it_does_not_have() {
 #[test]
 fn a_damaged_image_is_refused_and_the_others_work() {
     let folder = folder();
-    let effects = "use std.io (print)\nmain() : () → Result Unit IOError ← print(\"x\\n\")\n";
+    let effects = "use std.io (print)\nmain() → Result Unit IOError ← print(\"x\\n\")\n";
     fs::write(folder.path().join("effects.tes"), effects).unwrap();
     fs::write(folder.path().join("sockets.tes"), SOCKETS).unwrap();
     let whole = fs::read(TESSERA).unwrap();
@@ -220,7 +220,7 @@ fn a_release_build_finds_the_helper_that_belongs_to_tessera() {
     for path in [&bin, &folder, lib.parent().unwrap()] {
         fs::create_dir_all(path).unwrap();
     }
-    fs::write(folder.join("main.tes"), "main(n) : Int → Int ← n + 1\n").unwrap();
+    fs::write(folder.join("main.tes"), "main(n: Int) → Int ← n + 1\n").unwrap();
     let tessera = bin.join("tessera");
     fs::copy(TESSERA, &tessera).unwrap();
     // A name that another program could have on PATH or beside the source.
@@ -308,7 +308,7 @@ fn a_release_build_is_what_llvm_builds_from_a_package() {
     let root = packaged.dir.path();
     fs::write(
         root.join("main.tes"),
-        "use std.io (print)\nmain(n) : Int → Result Int IOError ←\n  _ ← print(f\"got {n}\\n\")?\n  Ok(quotient(12, n))\n",
+        "use std.io (print)\nmain(n: Int) → Result Int IOError ←\n  _ ← print(f\"got {n}\\n\")?\n  Ok(quotient(12, n))\n",
     )
     .unwrap();
     let build = |name: &str, flags: &[&str]| {

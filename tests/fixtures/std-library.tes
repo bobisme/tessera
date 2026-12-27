@@ -1,17 +1,17 @@
-use std.bits as bits
-use std.bytes as bytes
+use std.bits
+use std.bytes
 use std.collections as c
-use std.date as date
-use std.json as json
-use std.math as math
-use std.net as net
-use std.option as option
-use std.path as path
-use std.regex as regex
-use std.seq as seq
+use std.date
+use std.json
+use std.math
+use std.net
+use std.option
+use std.path
+use std.regex
+use std.seq
 use std.test (assertNear)
-use std.text as text
-use std.url as url
+use std.text
+use std.url
 
 test "option"
   assert option.keepIf(x ↦ x > 2, Some(3)) = Some(3)

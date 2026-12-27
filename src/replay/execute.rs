@@ -691,7 +691,7 @@ mod tests {
         assert_eq!(report.matched, 0);
         let source = concat!(
             "use std.crypto (EntropyError, entropyStatus, secureBytes)\n",
-            "main(n) : Int → Result Unit EntropyError ← entropyStatus(secureBytes(n))\n",
+            "main(n: Int) → Result Unit EntropyError ← entropyStatus(secureBytes(n))\n",
         );
         let report = reexecute(&recording, Some(source), Mode::Experiment);
         assert_eq!(report.eligibility, Eligibility::SecretDependent);
@@ -812,7 +812,7 @@ mod tests {
         let mut scenario = fixture();
         scenario.models.insert(PROCESS.into());
         scenario.inputs.source =
-            "use std.io as io\nmain(path) : String → Result Bytes IOError ← io.readBytes(4)\n"
+            "use std.io\nmain(path: String) → Result Bytes IOError ← io.readBytes(4)\n"
                 .into();
         for ceiling in ["operator", "package", "delegated"] {
             scenario.inputs.policy[ceiling]["stdin"] = json!(true);
@@ -849,7 +849,7 @@ mod tests {
         let mut scenario = fixture();
         scenario.inputs.source = concat!(
             "use std.fs as fs\n",
-            "main(path) : String → Result (Seq Bytes) IOError ← fs.streamFile(1, path) → takeUpTo(1)\n",
+            "main(path: String) → Result (Seq Bytes) IOError ← fs.streamFile(1, path) → takeUpTo(1)\n",
         )
         .into();
         let project = Project::from_restricted_source(scenario.inputs.source.clone()).unwrap();
@@ -864,7 +864,7 @@ mod tests {
         let mut scenario = fixture();
         scenario.inputs.source = concat!(
             "use std.http (get)\n",
-            "main(url) : String → Result (⟨status: Int ∥ body: Bytes⟩) IOError ← get(url, 1)\n",
+            "main(url: String) → Result (⟨status: Int ∥ body: Bytes⟩) IOError ← get(url, 1)\n",
         )
         .into();
         let project = Project::from_restricted_source(scenario.inputs.source.clone()).unwrap();
@@ -878,7 +878,7 @@ mod tests {
         let mut scenario = fixture();
         scenario.inputs.source = concat!(
             "use std.crypto (EntropyError, entropyStatus, secureBytes)\n",
-            "main(n) : Int → Result Unit EntropyError ← entropyStatus(secureBytes(n))\n",
+            "main(n: Int) → Result Unit EntropyError ← entropyStatus(secureBytes(n))\n",
         )
         .into();
         assert_eq!(record(scenario).err(), Some(Eligibility::SecretDependent));

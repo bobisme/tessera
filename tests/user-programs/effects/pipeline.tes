@@ -1,6 +1,6 @@
 use std.random (derive, key, uniformInt)
-use std.seq as seq
-use std.task as task
+use std.seq
+use std.task
 
 ## A producer sends numbers through a channel, two workers square them, the parent adds up.
 type Job ← ⟨id: Int ∥ value: Int⟩

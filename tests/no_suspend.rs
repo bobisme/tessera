@@ -99,7 +99,7 @@ fn no_suspend_rejects_unknown_callbacks_and_direct_scheduler_waits() {
             "possible suspension (task.schedule): yield at",
         ),
         (
-            "missing(x) : Int → Int ← ?\nmain()\n  noSuspend\n  ← missing(1)\n",
+            "missing(x: Int) → Int ← ?\nmain()\n  noSuspend\n  ← missing(1)\n",
             "unresolved suspension: missing at",
         ),
     ] {

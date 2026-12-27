@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.io (printOrFail as print, tryPrint)
 
 producer(sender, text, n, mode, unit) ←
@@ -44,5 +44,5 @@ run(text, n, mode, limit, unit) ←
   lengths ← task.mapConcurrent(limit, measure(text), [1, 2, 3], [])
   ⟨done: done ∥ allowed: allowed ∥ received: received ∥ lengths: lengths⟩
 
-main(text, n, mode, limit) : String × Int × Int × Int → ⟨done: Option (Result Unit String) ∥ allowed: Option (Result Unit IOError) ∥ received: Int ∥ lengths: Seq Int⟩ ←
+main(text: String, n: Int, mode: Int, limit: Int) → ⟨done: Option (Result Unit String) ∥ allowed: Option (Result Unit IOError) ∥ received: Int ∥ lengths: Seq Int⟩ ←
   task.scope(run(text, n, mode, limit))

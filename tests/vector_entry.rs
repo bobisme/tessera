@@ -115,7 +115,7 @@ fn a_program_that_changed_evaluators_reads_both_forms() {
     let entry = dir.path().join("main.tes");
     let file = dir.path().join("input");
     let source =
-        "main(a, b) : Vec Int n × Vec Int n → Int ←\n  distinct ← sum(a)\n  distinct + sum(b)\n";
+        "main(a: Vec Int n, b: Vec Int n) → Int ←\n  distinct ← sum(a)\n  distinct + sum(b)\n";
     fs::write(&entry, source).unwrap();
     for input in ["1 2 3 4", "[[1,2],[3,4]]"] {
         fs::write(&file, input).unwrap();

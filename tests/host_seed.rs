@@ -92,13 +92,13 @@ fn keys_are_those_of_run() {
     let whole = seeds.program(
         "whole",
         "use std.random (Key, RandomError, systemSeed)
-main() : () → Result Key RandomError ← systemSeed()
+main() → Result Key RandomError ← systemSeed()
 ",
     );
     let used = seeds.program(
         "used",
         "use std.random (Key, RandomError, systemSeed, seedKey, derive, uniformInt)
-main() : () → (Seq Key, Seq Bool, Seq Int, Result Key RandomError) ←
+main() → (Seq Key, Seq Bool, Seq Int, Result Key RandomError) ←
   a ← systemSeed()
   b ← systemSeed()
   k ← seedKey(a)
@@ -126,7 +126,7 @@ main() : () → (Seq Key, Seq Bool, Seq Int, Result Key RandomError) ←
 /// An error as a value: shown, compared, kept in lists, passed on and matched.
 const VALUES: &str = "use std.random (Key, RandomError, systemSeed, derive)
 type Kept ← Kept(RandomError, Int) | Other
-twice(unit) : Unit → Result Key RandomError ←
+twice(unit: Unit) → Result Key RandomError ←
   a ← systemSeed()?
   b ← systemSeed()?
   Ok(derive(b, 1))
@@ -136,7 +136,7 @@ kept(r) ← match r
 text(r) ← match r
   Ok(_) → \"key\"
   Err(e) → f\"error {e}\"
-main() : () → (Seq String, Seq (Result Key RandomError), Seq Bool, Seq Kept) ←
+main() → (Seq String, Seq (Result Key RandomError), Seq Bool, Seq Kept) ←
   a ← systemSeed()
   b ← systemSeed()
   c ← twice(())
@@ -176,7 +176,7 @@ fn returned_errors_are_reported_as_in_run() {
     let returned = seeds.program(
         "returned",
         "use std.random (Key, RandomError, systemSeed)
-main() : () → Result Key RandomError ←
+main() → Result Key RandomError ←
   k ← systemSeed()?
   Ok(k)
 ",
@@ -202,7 +202,7 @@ both(seed, out) ← match seed
   Err(e) → match out
     Ok(_) → Err(Seed(e))
     Err(o) → Err(Both(e, o))
-main() : () → Result Int (ErrorSet (Failed, Late)) ← BODY
+main() → Result Int (ErrorSet (Failed, Late)) ← BODY
 ";
     for (name, body) in [
         (
@@ -236,11 +236,11 @@ main() : () → Result Int (ErrorSet (Failed, Late)) ← BODY
     let inside = seeds.program(
         "inside",
         "use std.random (systemSeed)
-use std.fs as fs
+use std.fs
 both(f) ←
   a ← fs.readUpTo(1, f)?
   Ok(if isOk(systemSeed()) then length(a) else -1)
-main() : () → Result Int IOError ← fs.withFile(\"data\", ReadOnly, both)
+main() → Result Int IOError ← fs.withFile(\"data\", ReadOnly, both)
 ",
     );
     let root = seeds.packaged.dir.path().join("root");
@@ -260,9 +260,9 @@ main() : () → Result Int IOError ← fs.withFile(\"data\", ReadOnly, both)
     let out = seeds.program(
         "out",
         "use std.random (Key, RandomError, systemSeed)
-use std.fs as fs
+use std.fs
 both(f) ← Ok(systemSeed())
-main() : () → Result Key RandomError ← match fs.withFile(\"data\", ReadOnly, both)
+main() → Result Key RandomError ← match fs.withFile(\"data\", ReadOnly, both)
   Ok(made) → made
   Err(_) → systemSeed()
 ",
@@ -281,10 +281,10 @@ main() : () → Result Key RandomError ← match fs.withFile(\"data\", ReadOnly,
 fn a_seed_without_a_key_stops_as_in_run() {
     let seeds = Seeds::new();
     let source = "use std.random (systemSeed, seedKey, uniformInt, saveKey)
-use std.task as task
+use std.task
 drawn(r) ← uniformInt(seedKey(r), 0, 100)
-kid(unit) : Unit → Int ← drawn(systemSeed())
-main() : () → Int ← RIGHTS
+kid(unit: Unit) → Int ← drawn(systemSeed())
+main() → Int ← RIGHTS
 ";
     for (name, call, plan, expected) in [
         (
@@ -328,8 +328,8 @@ main() : () → Int ← RIGHTS
     )
     .unwrap();
     let pure = "use std.random (Key, RandomError, seedKey, uniformInt)
-made(k) : Key → Result Key RandomError ← Ok(k)
-main(k) : Key → Int ← uniformInt(seedKey(made(k)), 0, 1000)
+made(k: Key) → Result Key RandomError ← Ok(k)
+main(k: Key) → Int ← uniformInt(seedKey(made(k)), 0, 1000)
 ";
     let program = seeds.packaged.program("pure", pure);
     let program = Engines::build(&seeds.packaged, &program);
@@ -349,8 +349,8 @@ use std.regex (find, replace)
 use std.io (readText)
 use std.env (get)
 use std.cli (decode)
-use std.fs as fs
-main() : () → Result (Seq String, Result Key RandomError) IOError ←
+use std.fs
+main() → Result (Seq String, Result Key RandomError) IOError ←
   text ← readText(99)?
   value ← get(\"TT\")?
   pattern ← match value
@@ -408,12 +408,12 @@ fn rights_are_those_of_run() {
     let seeds = Seeds::new();
     let body = "use std.random (systemSeed)
 use std.io (print)
-use std.task as task
-one(unit) : Unit → String ← match systemSeed()
+use std.task
+one(unit: Unit) → String ← match systemSeed()
   Ok(_) → \"key\"
   Err(e) → f\"{e}\"
-below(unit) : Unit → String ← task.both(one, unit ↦ 1, [\"random.system\"]).0
-main() : () → Seq String ←
+below(unit: Unit) → String ← task.both(one, unit ↦ 1, [\"random.system\"]).0
+main() → Seq String ←
   _ ← print(\"first\")
   [one(()), task.both(one, unit ↦ 1, []).0, task.both(one, unit ↦ 1, [\"io.stdout\", \"random.system\"]).0,
     task.both(below, unit ↦ 1, [\"random.system\"]).0]
@@ -465,7 +465,7 @@ fn real_seeds_differ() {
     let program = seeds.program(
         "real",
         "use std.random (Key, RandomError, systemSeed)
-main() : () → Seq (Result Key RandomError) ← [systemSeed(), systemSeed()]
+main() → Seq (Result Key RandomError) ← [systemSeed(), systemSeed()]
 ",
     );
     let mut seen = BTreeSet::new();
@@ -503,7 +503,7 @@ fn memory_is_refused_and_released() {
         "refused",
         "use std.random (systemSeed)
 use std.io (printOrFail)
-main() : () → String ←
+main() → String ←
   _ ← printOrFail(\"armed\")
   f\"{isOk(systemSeed())}\"
 ",
@@ -513,7 +513,7 @@ main() : () → String ←
         "use std.random (systemSeed)
 use std.seq (range)
 turn(total, i) ← total + (if isOk(systemSeed()) then 1 else 2)
-main() : () → Int ← fold(turn, 0, range(0, 200000))
+main() → Int ← fold(turn, 0, range(0, 200000))
 ",
     );
     for (backend, binary) in &program.builds {

@@ -7,8 +7,8 @@ what is missing here. Outside a `test`, `expression ⇒ value` shows a result an
 
 ```tessera
 use std.collections (groupBy)
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 # One sighting per line: bird, place, count.
 type Sighting ← ⟨bird: String ∥ place: String ∥ count: Int⟩

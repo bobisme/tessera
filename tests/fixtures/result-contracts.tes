@@ -1,11 +1,11 @@
 use std.io (printOrFail as print)
 
-valid(value, divisor) : Result Int String × Int → Bool ←
+valid(value: Result Int String, divisor: Int) → Bool ←
   match value
     Ok(quotient) → quotient × divisor = 12
     Err(reason) → reason = "DivisionByZero"
 
-main(divisor) : Int → Result Int String
+main(divisor: Int) → Result Int String
   spec
     requires divisor ≥ 0
     ensures valid(result, divisor)

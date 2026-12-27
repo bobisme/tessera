@@ -990,7 +990,7 @@ mod tests {
     }
 
     const STATE: &str = "use std.collections as c
-use std.seq as seq
+use std.seq
 type R ← ⟨ids: Set Int ∥ line: Int⟩
 type S ← ⟨m: Map Int Int ∥ lists: Map Int (Seq Int) ∥ r: R ∥ xs: Seq Int ∥ k: Int⟩
 type T ← One(Int) | Many(Seq T)

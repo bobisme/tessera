@@ -122,7 +122,7 @@ fn failure_records_match_the_production_rust_oracle() {
         r#"use std.io (printOrFail)
 over(n) ← n + 1
 zero(n) ← quotient(1, n - n)
-main(n) : I64 → ⟨first: I64 ∥ second: I64 ∥ later: Unit⟩ ←
+main(n: I64) → ⟨first: I64 ∥ second: I64 ∥ later: Unit⟩ ←
   _ ← printOrFail("committed")
   ⟨first: over(n) ∥ second: zero(n) ∥ later: printOrFail("never")⟩
 "#,
@@ -130,7 +130,7 @@ main(n) : I64 → ⟨first: I64 ∥ second: I64 ∥ later: Unit⟩ ←
     );
     let partial_output = ordered(
         r#"use std.io (printOrFail)
-main() : () → Unit ←
+main() → Unit ←
   _ ← printOrFail("committed")
   _ ← printOrFail("partial")
   printOrFail("never")
@@ -138,18 +138,18 @@ main() : () → Unit ←
         "",
     );
     let cleanup_failure = ordered(
-        r#"use std.fs as fs
+        r#"use std.fs
 read(n, file) ←
   bytes ← fs.readUpTo(1, file)?
   _ ← quotient(n, n - n)
   Ok(bytes)
-main(n) : Int → Result Bytes IOError ←
+main(n: Int) → Result Bytes IOError ←
   fs.withFile("file", ReadOnly, read(n))
 "#,
         "7",
     );
     let task_failure = ordered(
-        r#"use std.task as task
+        r#"use std.task
 use std.io (printOrFail)
 running(unit) ←
   _ ← printOrFail("started")
@@ -161,7 +161,7 @@ run(n, unit) ←
   _ ← task.spawn(failing(n), [])
   _ ← task.spawn(unit ↦ quotient(1, n - n), [])
   task.yield()
-main(n) : I64 → Unit ← task.scope(run(n))
+main(n: I64) → Unit ← task.scope(run(n))
 "#,
         "9223372036854775807",
     );

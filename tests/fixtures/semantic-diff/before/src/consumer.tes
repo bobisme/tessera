@@ -1,4 +1,4 @@
 use package (summarize, itemCount)
 
-useSummary(xs) ← summarize xs
-useCount(xs) ← itemCount xs
+useSummary(xs) ← summarize(xs)
+useCount(xs) ← itemCount(xs)

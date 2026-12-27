@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.io (printOrFail as print)
 
 produce(sender, unit) ←
@@ -15,10 +15,10 @@ consume(receiver, unit) ←
   end ← task.receive(receiver)
   ⟨first: first ∥ second: second ∥ end: end⟩
 
-run(unit) : Unit → Option ⟨first: Option String ∥ second: Option String ∥ end: Option String⟩ ←
+run(unit: Unit) → Option ⟨first: Option String ∥ second: Option String ∥ end: Option String⟩ ←
   fifo ← task.channel(1, "")
   _ ← task.spawn(produce(fifo.sender), ["io.stdout"])
   reader ← task.spawn(consume(fifo.receiver), ["io.stdout"])
   task.join(reader)
 
-main() : () → Option ⟨first: Option String ∥ second: Option String ∥ end: Option String⟩ ← task.scope(run)
+main() → Option ⟨first: Option String ∥ second: Option String ∥ end: Option String⟩ ← task.scope(run)

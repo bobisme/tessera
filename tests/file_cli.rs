@@ -175,11 +175,11 @@ fn cli_can_bind_scoped_file_reads_and_stdin_together() {
     fs::write(
         &program,
         r#"use std.cli (args)
-use std.fs as fs
+use std.fs
 use std.io (readBytes)
 use std.path (fromNative)
 
-main() : () → Result ((Bytes, Bytes), Bytes) IOError ←
+main() → Result ((Bytes, Bytes), Bytes) IOError ←
   argv ← args()?
   file ← fs.withFile(fromNative(argv[0]), ReadOnly, cursor ↦ chunks(cursor))?
   input ← readBytes(8)?
@@ -237,7 +237,7 @@ fn file_stream_cli_preserves_native_paths_and_requires_exact_read_grants() {
 use std.fs (streamFile)
 use std.path (fromNative)
 
-main() : () → Result (Seq Bytes) IOError ←
+main() → Result (Seq Bytes) IOError ←
   argv ← args()?
   fromNative(argv[0]) → streamFile(2) → takeUpTo(2)
 "#,

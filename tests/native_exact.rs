@@ -24,10 +24,10 @@ fn build<'a>(packaged: &Packaged, name: &'a str, source: &str) -> Program<'a> {
 
 #[test]
 fn a_length_or_a_small_range_converts() {
-    let seq = |body: &str| format!("main(xs) : Seq F64 → Seq F64 ← {body}\n");
+    let seq = |body: &str| format!("main(xs: Seq F64) → Seq F64 ← {body}\n");
     let ranged = |body: &str| {
         format!(
-            "main(xs, k) : Seq F64 × Int[-9007199254740992..9007199254740992] → Seq F64 ← {body}\n"
+            "main(xs: Seq F64, k: Int[-9007199254740992..9007199254740992]) → Seq F64 ← {body}\n"
         )
     };
     let edges: &[&str] = &["[[0.5,3],9007199254740992]", "[[0.5,3],-9007199254740992]"];
@@ -40,20 +40,20 @@ fn a_length_or_a_small_range_converts() {
         ("range", ranged("xs × k"), edges),
         (
             "vector",
-            "main(a) : Vec F64 n → Bool ← sum(a ÷ length(a)) > 1\n".into(),
+            "main(a: Vec F64 n) → Bool ← sum(a ÷ length(a)) > 1\n".into(),
             &["[[1,2]]", "[[]]"],
         ),
         ("index", seq("map(i ↦ xs[i] × i, 0..<length(xs))"), ITEMS),
         (
             "numbered",
-            "use std.seq as seq\nmain(xs) : Seq F64 → Seq F64 ← map(((i, x)) ↦ x × i, seq.enumerate(xs))\n".into(),
+            "use std.seq\nmain(xs: Seq F64) → Seq F64 ← map(((i, x)) ↦ x × i, seq.enumerate(xs))\n".into(),
             ITEMS,
         ),
         ("counted", seq("xs × fold((n, x) ↦ n + 1, 0, xs)"), ITEMS),
         ("branch", seq("xs × (if length(xs) > 1 then 3 else -4)"), ITEMS),
         (
             "bytes",
-            "main(xs, b) : Seq F64 × Bytes → Seq F64 ← xs × b[0]\n".into(),
+            "main(xs: Seq F64, b: Bytes) → Seq F64 ← xs × b[0]\n".into(),
             &["[[0.5,3],[7]]", "[[0.5,3],[255]]"],
         ),
     ];
@@ -132,11 +132,11 @@ fn any_other_whole_number_needs_a_conversion() {
         ),
         // A program on one integer vector.
         (
-            "mean(xs) ← sum(xs) ÷ length(xs)\nvariance(xs) ←\n  μ ← mean xs\n  mean ((xs - μ)²)\n",
+            "mean(xs) ← sum(xs) ÷ length(xs)\nvariance(xs) ←\n  μ ← mean(xs)\n  mean((xs - μ)²)\n",
             format!("line 4: subtract cannot mix Vec Int and F64, {why}; write map(toF64, xs)"),
         ),
         (
-            "f(xs) ←\n  μ ← sum xs ÷ length xs\n  total ← sum xs\n  total - μ\n",
+            "f(xs) ←\n  μ ← sum(xs) ÷ length(xs)\n  total ← sum(xs)\n  total - μ\n",
             "write toF64(total)".into(),
         ),
         (
@@ -269,7 +269,7 @@ fn quotients_are_rounded_once() {
     // Every kernel of an integer vector: a sum by a length, and a vector by a
     // number and by a vector.
     let source =
-        "f(xs) ← ⟨mean: sum xs ÷ length xs ∥ share: xs ÷ sum xs ∥ turned: xs ÷ (xs → reverse)⟩\n";
+        "f(xs) ← ⟨mean: sum(xs) ÷ length(xs) ∥ share: xs ÷ sum(xs) ∥ turned: xs ÷ (xs → reverse)⟩\n";
     let program = Program {
         stock: true,
         ..build(&packaged, "vector", source)
@@ -292,17 +292,17 @@ fn written_conversions_build() {
     let cases: &[(&str, &str, &[&str])] = &[
         (
             "number",
-            "main(xs, k) : Seq F64 × Int → Seq F64 ← xs × toF64(k)\n",
+            "main(xs: Seq F64, k: Int) → Seq F64 ← xs × toF64(k)\n",
             &["[[0.5],9007199254740993]"],
         ),
         (
             "both",
-            "main(xs, ys) : Seq Int × Seq Int → Seq F64 ← map(toF64, xs) ÷ map(toF64, ys)\n",
+            "main(xs: Seq Int, ys: Seq Int) → Seq F64 ← map(toF64, xs) ÷ map(toF64, ys)\n",
             &["[[1,2],[2,3]]", "[[1,2],[2,0]]", "[[1],[2,3]]"],
         ),
         (
             "vector",
-            "main(a, b) : Vec F64 n × Vec Int n → Bool ← sum(a × stack(map(toF64, b))) > 3\n",
+            "main(a: Vec F64 n, b: Vec Int n) → Bool ← sum(a × stack(map(toF64, b))) > 3\n",
             &["[[1,2],[3,4]]", "[[],[]]"],
         ),
     ];

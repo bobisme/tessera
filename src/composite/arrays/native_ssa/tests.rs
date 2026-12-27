@@ -11,7 +11,7 @@ mod vector;
 fn array_launcher_rejects_utf8_storage() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("entry.tes");
-    std::fs::write(&file, "f(xs) : Matrix Int 1 n → Int ← sum(xs)\n").unwrap();
+    std::fs::write(&file, "f(xs: Matrix Int 1 n) → Int ← sum(xs)\n").unwrap();
     let linked = crate::modules::Project::load(&file)
         .unwrap()
         .link()
@@ -794,7 +794,7 @@ fn vector_take_is_a_checked_prefix_view_matching_the_interpreter() {
         }
     }
     // Statically impossible takes are refused before any native lowering.
-    assert!(Program::parse("f(xs) : Vec Int 1 → Int ← xs → take 2 → sum\n").is_err());
+    assert!(Program::parse("f(xs: Vec Int 1) → Int ← xs → take 2 → sum\n").is_err());
 }
 
 #[test]
@@ -890,12 +890,12 @@ fn linked_ranked_failure_keeps_both_authored_spans() {
     let helper = root.join("helper.tes");
     fs::write(
         &helper,
-        "pub square(x) : Matrix Int m n → Matrix Int m n ← x²\n",
+        "pub square(x: Matrix Int m n) → Matrix Int m n ← x²\n",
     )
     .unwrap();
     fs::write(
         &main,
-        "use helper (square)\nmain(x) : Matrix Int m n → Int ← sum(square(x))\n",
+        "use helper (square)\nmain(x: Matrix Int m n) → Int ← sum(square(x))\n",
     )
     .unwrap();
     let linked = Project::load(&main).unwrap().link().unwrap();

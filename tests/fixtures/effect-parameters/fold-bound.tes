@@ -3,7 +3,7 @@ use std.fs (tryReadText)
 
 step(state, path) ← if isOk(tryReadText(path)) then state + 1 else state
 
-pub main(paths)
-  : Seq String → Int
+pub main(paths: Seq String)
+  → Int
   effects
   ← withInput(reduce, step, paths)

@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.io (printOrFail as print)
 
 awaitValue(receiver) ←
@@ -23,4 +23,4 @@ run(unit) ←
   _ ← discard(task.send(fifo.sender, 7))
   task.join(child)
 
-main() : () → Option Int ← task.scope(run)
+main() → Option Int ← task.scope(run)

@@ -522,7 +522,7 @@ fn capture_intersects_grants_before_loading_or_fingerprinting_source() {
     );
 
     // Parser errors must not return an arbitrary fragment of source.
-    fs::write(&path, "f(xs) ← password_echo_sentinel xs\n").unwrap();
+    fs::write(&path, "f(xs) ← password_echo_sentinel(xs)\n").unwrap();
     for flag in ["--dictionary", "--dictionary-source"] {
         let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
             .args(["plan", path.to_str().unwrap(), flag])

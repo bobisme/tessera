@@ -1,6 +1,6 @@
 use std.net (listen, accept, connect, read, write)
 use std.http (get, receive, respond)
-use std.task as task
+use std.task
 use std.time as clock
 use std.seq (concat, range)
 use std.io (printOrFail as print)
@@ -9,7 +9,7 @@ use std.io (printOrFail as print)
 # second one only gets a turn while the first is parked. tests/socket_waits.rs
 # lets the other side of the connection act after that line.
 
-says(result) : Result Int IOError → Unit ← print(f"{result}")
+says(result: Result Int IOError) → Unit ← print(f"{result}")
 
 told(notes, act, unit) ← match task.receive(notes)
   Some(what) →
@@ -21,7 +21,7 @@ witness(notes, act, unit) ←
   _ ← discard(loopFuel(told(notes, act), 1000, ()))
   ()
 
-say(what) : String → Unit ← print(f"waiting for {what}")
+say(what: String) → Unit ← print(f"waiting for {what}")
 
 inChild(work) ←
   child ← task.spawn(work, ["net.listen","net.stream","io.stdout","time.timer"])
@@ -52,10 +52,10 @@ echo(notes, connection) ←
 
 echoOne(endpoint, notes, unit) ← says(serveOne(endpoint, notes, echo(notes)))
 
-twice(bytes, n) : Bytes × Int → Bytes ← concat([bytes,bytes])
+twice(bytes: Bytes, n: Int) → Bytes ← concat([bytes,bytes])
 
 # 1 MiB.
-bulk(unit) : Unit → Bytes ← fold(twice, encodeUtf8("0123456789abcdef"), range(0, 16))
+bulk(unit: Unit) → Bytes ← fold(twice, encodeUtf8("0123456789abcdef"), range(0, 16))
 
 send(connection, bytes, done, n) ← match done
   Ok(count) →
@@ -80,7 +80,7 @@ reply(notes, connection) ←
 
 replyOne(endpoint, notes, unit) ← says(serveOne(endpoint, notes, reply(notes)))
 
-fetch(endpoint, n) : String × Int → Int ← match get(f"http://{endpoint}/{n}", 100)
+fetch(endpoint: String, n: Int) → Int ← match get(f"http://{endpoint}/{n}", 100)
   Ok(response) → length(response.body)
   Err(error) → -1
 
@@ -196,11 +196,11 @@ releaseFetch(endpoint, unit) ←
   print(f"timed out {joined.timedOut}")
 
 # A request to stop comes while the task waits.
-stop(what) : String → Unit ←
+stop(what: String) → Unit ←
   _ ← print(f"stop during {what}")
   task.requestStop()
 
-stopAt(at, what) : String × String → Unit ← if what = at then stop(what) else say(what)
+stopAt(at: String, what: String) → Unit ← if what = at then stop(what) else say(what)
 
 serving(next, notes) ← task.serve(next(notes), says, reason ↦ print("stopped"))
 
@@ -230,7 +230,7 @@ spin(unit) ← discard(loopFuel(turn, 1000000000, ()))
 
 # If the stop did not end the wait of the other task, that would wait for its
 # socket until long after these turns.
-stopAndTurn(what) : String → Unit ←
+stopAndTurn(what: String) → Unit ←
   _ ← stopAt("a connection", what)
   _ ← discard(loopFuel(turn, 1000, ()))
   print("took 1000 turns")
@@ -241,7 +241,7 @@ spinning(endpoint, notes, unit) ←
   task.cancel(other)
 
 # Several sockets become ready while another task works.
-ask(endpoint, n) : String × Int → Result Int IOError ←
+ask(endpoint: String, n: Int) → Result Int IOError ←
   connection ← connect(endpoint)?
   _ ← write(connection, encodeUtf8(f"{n}"))?
   reply ← read(connection, 1)?
@@ -271,7 +271,7 @@ order(endpoint, unit) ←
 
 # The scope starts more tasks than fit at a time, and forgets them, while another
 # task waits for its socket or was cancelled there.
-number(n, unit) : Int × Unit → Int ← n
+number(n: Int, unit: Unit) → Int ← n
 
 oneTurn(seen, n) ←
   _ ← task.spawn(number(n), [])
@@ -279,7 +279,7 @@ oneTurn(seen, n) ←
     Some(one) → seen + one
     None → seen
 
-turns(count) : Int → Int ← fold(oneTurn, 0, range(0, count))
+turns(count: Int) → Int ← fold(oneTurn, 0, range(0, count))
 
 pauseAndTurn(seen, n) ←
   _ ← clock.sleep(clock.milliseconds(10))
@@ -312,7 +312,7 @@ readHeld(notes, connection) ←
   bytes ← task.bracket(connection, readPlain, muchLater)?
   Ok(length(bytes))
 
-main(scenario, owner, endpoint) : String × Bool × String → Unit ← match scenario
+main(scenario: String, owner: Bool, endpoint: String) → Unit ← match scenario
   "echo" → task.scope(beside(owner, say, echoOne(endpoint)))
   "send" → task.scope(beside(owner, say, sendOne(endpoint)))
   "reply" → task.scope(beside(owner, say, replyOne(endpoint)))

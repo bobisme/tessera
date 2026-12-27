@@ -14,7 +14,7 @@ fn frequency_owner_is_released_after_lookup_and_on_each_checked_exit() {
     let dir = tempfile::tempdir().unwrap();
     let linked = linked(
         dir.path(),
-        "main(xs, key) : Seq Int × Int → Int ← mapGet(key, frequencies(xs))\n",
+        "main(xs: Seq Int, key: Int) → Int ← mapGet(key, frequencies(xs))\n",
     );
     linked
         .with_native_tables(|checked, entry| {
@@ -78,31 +78,31 @@ fn nested_shared_elements_are_rejected_before_emission() {
     let dir = tempfile::tempdir().unwrap();
     let cases = [
         (
-            "main(items) : Seq (Seq Int) → Seq Int ← items[0]\n",
+            "main(items: Seq (Seq Int)) → Seq Int ← items[0]\n",
             "[[[1,2]]]",
         ),
         (
-            "main(items) : Seq (Map Int Int) → Map Int Int ← items[0]\n",
+            "main(items: Seq (Map Int Int)) → Map Int Int ← items[0]\n",
             "[[[[1,2]]]]",
         ),
         (
-            "main(items) : Map Int (Seq Int) → Seq Int ← mapGet(1, items)\n",
+            "main(items: Map Int (Seq Int)) → Seq Int ← mapGet(1, items)\n",
             "[[[1,[2,3]]]]",
         ),
         (
-            "main(items) : Map Int (Map Int Int) → Map Int Int ← mapGet(1, items)\n",
+            "main(items: Map Int (Map Int Int)) → Map Int Int ← mapGet(1, items)\n",
             "[[[1,[[2,3]]]]]",
         ),
         (
-            "main(items) : Seq (Seq String) → Seq String ← items[0]\n",
+            "main(items: Seq (Seq String)) → Seq String ← items[0]\n",
             r#"[[["nested"]]]"#,
         ),
         (
-            "main(items) : Map String (Seq String) → Seq String ← mapGet(\"a\", items)\n",
+            "main(items: Map String (Seq String)) → Seq String ← mapGet(\"a\", items)\n",
             r#"[[["a",["nested"]]]]"#,
         ),
         (
-            "main(items) : Seq Int → Seq Int ← map(ignored ↦ map(x ↦ x + 1, items), items)[0]\n",
+            "main(items: Seq Int) → Seq Int ← map(ignored ↦ map(x ↦ x + 1, items), items)[0]\n",
             "[[1,2]]",
         ),
     ];
@@ -181,18 +181,18 @@ fn reject_returned_loan(checked: StorageVerified<'_>, entry: FunctionId) {
 fn borrowed_ordered_tables_publish_independent_spans() {
     let dir = tempfile::tempdir().unwrap();
     for ty in ["Map Int Int", "Set Int", "Map String Int"] {
-        let linked = linked(dir.path(), &format!("main(items) : {ty} → {ty} ← items\n"));
+        let linked = linked(dir.path(), &format!("main(items: {ty}) → {ty} ← items\n"));
         linked.with_native_tables(reject_returned_loan).unwrap();
     }
     for (source, schema, rows, words) in [
         (
-            "main(items) : Map Int Int → Seq (Int, Int) ← mapEntries(items)\n",
+            "main(items: Map Int Int) → Seq (Int, Int) ← mapEntries(items)\n",
             5,
             "[[7, 23], [-3, 4]]",
             vec![7, 23, -3, 4],
         ),
         (
-            "main(items) : Set Int → Seq Int ← setItems(items)\n",
+            "main(items: Set Int) → Seq Int ← setItems(items)\n",
             1,
             "[[7, 0], [-3, 0], [4, 0]]",
             vec![7, -3, 4],
@@ -233,7 +233,7 @@ fn sequence_copy_and_checked_exits_have_bounded_owners() {
     let dir = tempfile::tempdir().unwrap();
     let linked = linked(
         dir.path(),
-        "main(items, i) : Seq Int × Int → Seq Int ←\n  staged ← map(x ↦ x + 1, items)\n  if staged[i] = 0 then staged else items\n",
+        "main(items: Seq Int, i: Int) → Seq Int ←\n  staged ← map(x ↦ x + 1, items)\n  if staged[i] = 0 then staged else items\n",
     );
     linked
         .with_native_sequence(|checked, entry| {
@@ -331,7 +331,7 @@ fn sorted_text_cleanup_releases_the_intermediate_table() {
     let dir = tempfile::tempdir().unwrap();
     let linked = linked(
         dir.path(),
-        "main(items) : Map Int Int → String ← serializeSorted(mapInsert(7, 99, items))\n",
+        "main(items: Map Int Int) → String ← serializeSorted(mapInsert(7, 99, items))\n",
     );
     linked.with_native_tables(|checked, entry| {
         let module = checked.ssa();

@@ -1,12 +1,12 @@
 use std.net (listen, accept)
 use std.http (receive)
 
-valid(outcome, value) : Result Int IOError × Int → Bool ←
+valid(outcome: Result Int IOError, value: Int) → Bool ←
   match outcome
     Ok(output) → output ≥ value
     Err(error) → true
 
-main(endpoint, maxBytes, value) : String × Int × Int → Result Int IOError
+main(endpoint: String, maxBytes: Int, value: Int) → Result Int IOError
   spec
     ensures valid(result, value)
   ←

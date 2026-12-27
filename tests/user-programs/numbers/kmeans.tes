@@ -1,7 +1,7 @@
 use std.random (Key, derive, key, uniformInt)
-use std.seq as seq
-use std.stats as stats
-use std.text as text
+use std.seq
+use std.stats
+use std.text
 
 type Point ← ⟨x: F64 ∥ y: F64⟩
 type State ← ⟨centres: Seq Point ∥ rounds: Int⟩

@@ -35,7 +35,7 @@ fn both_sides_have_every_storage() {
     matches(&[
         (
             "spans",
-            "main(a, b, c) : Seq (Int, Int) × Seq (Int, Int) × Seq (Int, String) → (Seq (Int, Int, Int), Seq (Int, Int, Option Int), Seq (Int, Int, String), Seq (Int, String, Option Int), Seq (Int, String, Option String)) ←
+            "main(a: Seq (Int, Int), b: Seq (Int, Int), c: Seq (Int, String)) → (Seq (Int, Int, Int), Seq (Int, Int, Option Int), Seq (Int, Int, String), Seq (Int, String, Option Int), Seq (Int, String, Option String)) ←
   (inner(a, b), outer(a, b), inner(a, c), outer(c, b), outer(c, c))
 ",
             &[
@@ -48,7 +48,7 @@ fn both_sides_have_every_storage() {
         ),
         (
             "keys",
-            "main(a, b) : Seq (String, Int) × Seq (String, F64) → (Seq (String, Int, F64), Seq (String, Int, Option F64), Seq (Rune, Int, Option Int)) ←
+            "main(a: Seq (String, Int), b: Seq (String, F64)) → (Seq (String, Int, F64), Seq (String, Int, Option F64), Seq (Rune, Int, Option Int)) ←
   start ← p ↦ if length(p.0) = 0 then '\u{1f980}' else toRunes(p.0)[0]
   runes ← map(p ↦ (start(p), p.1), a)
   (inner(a, b), outer(a, b), outer(runes, runes))
@@ -69,7 +69,7 @@ fn sized_and_bounded_integers_join() {
     matches(&[
         (
             "sized",
-            "main(a, b, n) : Seq (I64, I64) × Seq (I64, String) × I64 → (Seq (I64, I64, Option String), Seq (I64, String, I64), Seq (I64, I64, Option I64), I64) ←
+            "main(a: Seq (I64, I64), b: Seq (I64, String), n: I64) → (Seq (I64, I64, Option String), Seq (I64, String, I64), Seq (I64, I64, Option I64), I64) ←
   (outer(a, b), inner(b, a), outer(a, map(p ↦ (p.0 + n, p.1), a)), sum(map(p ↦ p.1 + p.2, inner(a, a))))
 ",
             &[
@@ -81,7 +81,7 @@ fn sized_and_bounded_integers_join() {
         ),
         (
             "bounded",
-            "main(a, b) : Seq (Int[0..255], String) × Seq (Int, Int) → (Seq (Int, String, Int), Seq (Int, Int, Option String), Seq (Int, String, String)) ←
+            "main(a: Seq (Int[0..255], String), b: Seq (Int, Int)) → (Seq (Int, String, Int), Seq (Int, Int, Option String), Seq (Int, String, String)) ←
   (inner(a, b), outer(b, a), inner(a, a))
 ",
             &[
@@ -92,7 +92,7 @@ fn sized_and_bounded_integers_join() {
         ),
         (
             "small",
-            "main(a, b) : Seq (U8, String) × Seq (U8, U8) → (Seq (U8, String, U8), Seq (U8, U8, Option String)) ←
+            "main(a: Seq (U8, String), b: Seq (U8, U8)) → (Seq (U8, String, U8), Seq (U8, U8, Option String)) ←
   (inner(a, b), outer(b, a))
 ",
             &[
@@ -110,15 +110,15 @@ fn values_of_every_kind_are_carried() {
     matches(&[(
         "values",
         "type Color ← Red | Tone(Int) | Named(String)
-main(a, n) : Seq (Int, String) × Int → (Seq (Int, Color, Option (Seq String)), Seq (Int, Seq (Seq String), Option (Option Color)), Seq (Int, String, Option (Map String Int)), Int) ←
+main(a: Seq (Int, String), n: Int) → (Seq (Int, Color, Option (Seq String)), Seq (Int, Seq (Seq String), Option (Option Color)), Seq (Int, String, Option (Map String Int)), Int) ←
   colors ← map(p ↦ (p.0, color(p)), a)
   lists ← map(p ↦ (p.0 - 1, list(p.1)), a)
   nested ← map(p ↦ (p.0, [list(p.1), list(\"\")]), a)
   chosen ← map(p ↦ (p.0 + 1, if p.0 > 1 then Some(color(p)) else None()), a)
   tables ← map(p ↦ (p.0 × 2, frequencies(list(p.1))), a)
   (outer(colors, lists), outer(nested, chosen), outer(a, tables), quotient(6, n))
-color(p) : (Int, String) → Color ← if p.0 = 1 then Red else if p.0 = 2 then Tone(length(p.1)) else Named(p.1)
-list(s) : String → Seq String ← if length(s) = 0 then [] else [s, f\"{s} is on the heap, since it is long\"]
+color(p: (Int, String)) → Color ← if p.0 = 1 then Red else if p.0 = 2 then Tone(length(p.1)) else Named(p.1)
+list(s: String) → Seq String ← if length(s) = 0 then [] else [s, f\"{s} is on the heap, since it is long\"]
 ",
         &[
             r#"[[[1,"a"],[2,"b"],[3,"c"],[2,""],[4,"dd"]],3]"#,
@@ -135,10 +135,10 @@ list(s) : String → Seq String ← if length(s) = 0 then [] else [s, f\"{s} is 
 fn joins_in_shared_bodies_and_of_joined_rows() {
     matches(&[(
         "again",
-        "main(a, b) : Seq (Int, String) × Seq (Int, String) → (Seq String, Seq String, Seq String, Int) ←
+        "main(a: Seq (Int, String), b: Seq (Int, String)) → (Seq String, Seq String, Seq String, Int) ←
   same ← length(inner(map(p ↦ (p.0, getOr(p.2, \"\")), outer(a, a)), a))
   (told(a, b), told(b, a), told(a, a), same)
-told(a, b) : Seq (Int, String) × Seq (Int, String) → Seq String ←
+told(a: Seq (Int, String), b: Seq (Int, String)) → Seq String ←
   kept ← outer(a, b)
   others ← filter(p ↦ p.0 ≠ 2, kept)
   texts ← map(p ↦ f\"{p.0}: {p.1} {getOr(p.2, \"none\")}\", others)
@@ -158,7 +158,7 @@ told(a, b) : Seq (Int, String) × Seq (Int, String) → Seq String ←
 #[test]
 fn too_many_rows_are_a_resource_limit() {
     let packaged = Packaged::new();
-    let source = "main(n) : Int → Int ←
+    let source = "main(n: Int) → Int ←
   wide ← map(i ↦ (0, (i, i, i, i, i, i, i, i, i)), seq.range(0, n))
   length(inner(wide, wide))
 ";
@@ -188,7 +188,7 @@ fn sized_and_other_integers_do_not_join() {
         ("whole", "U8", "Int"),
     ] {
         let source = format!(
-            "{USE}main(a, b) : Seq ({left}, Int) × Seq ({right}, Int) → Seq (I64, Int, Int) ← inner(a, b)\n"
+            "{USE}main(a: Seq ({left}, Int), b: Seq ({right}, Int)) → Seq (I64, Int, Int) ← inner(a, b)\n"
         );
         let expected =
             format!("Type 'key' from argument 1.0 is {left}, but argument 2.0 has {right}");
@@ -212,7 +212,7 @@ fn sized_and_other_integers_do_not_join() {
 #[test]
 fn float_keys_are_refused() {
     let packaged = Packaged::new();
-    let source = format!("{USE}main(a) : Seq (F64, Int) → Seq (F64, Int, Int) ← inner(a, a)\n");
+    let source = format!("{USE}main(a: Seq (F64, Int)) → Seq (F64, Int, Int) ← inner(a, a)\n");
     let program: Program = packaged.program("floats", &source);
     let (built, binary) = packaged.build(&program, "cranelift");
     assert!(!built.status.success() && !binary.exists());

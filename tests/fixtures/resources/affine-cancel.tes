@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.time as clock
 
 readOne(count, entry) ← task.readFile(entry.file, count)
@@ -17,4 +17,4 @@ run(path, unit) ←
   ticket ← task.spawn(worker(path), ["fs.readFile","time.timer"])
   task.joinUntil(ticket, clock.after(start, clock.nanoseconds(5)))
 
-main(path) : String → ⟨value: Option (Result Unit IOError) ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run(path))
+main(path: String) → ⟨value: Option (Result Unit IOError) ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run(path))

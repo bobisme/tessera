@@ -13,15 +13,15 @@ type InputError ← ErrorSet (ReadError, WordLimitError)
 type ReportError ← ErrorSet (InputError, WriteError)
 type CountError ← ErrorSet (UsageError, ArgumentsError, ReportError)
 
-count(path) : Path → Result (Map String Int) InputError ←
+count(path: Path) → Result (Map String Int) InputError ←
   chunks ← streamFile(1, path)
   result ← (countUtf8Words((8388608, 64, 128), chunks) → mapErr(Read))?
   Ok(result?)
 
-report(path) : Path → Result Unit ReportError ←
+report(path: Path) → Result Unit ReportError ←
   counts ← count(path)?
   Ok((counts → printReport → print → mapErr(Write))?)
 
-main() : () → Result Unit CountError ←
+main() → Result Unit CountError ←
   argv ← (args() → mapErr(Arguments))?
-  if length argv ≠ 1 then Err(Usage) else Ok(report(fromNative(argv[0]))?)
+  if length(argv) ≠ 1 then Err(Usage) else Ok(report(fromNative(argv[0]))?)

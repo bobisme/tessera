@@ -27,7 +27,7 @@ fn linked(source: &str) -> Linked {
     Project::load(&path).unwrap().link().unwrap()
 }
 
-const SCALAR: &str = "f(x, y) : I64 × I64 → I64 ← (x + 1) * (y - 1)\n";
+const SCALAR: &str = "f(x: I64, y: I64) → I64 ← (x + 1) * (y - 1)\n";
 const SCALAR_GUARDS: [Guard; 2] = [
     Guard::Integer {
         parameter: 0,
@@ -163,9 +163,9 @@ fn refuses_untrusted_refinements_and_leaves_float_division_and_budgeted_code_alo
         })
         .unwrap();
     for source in [
-        "f(x, y) : F64 × F64 → F64 ← x * y\n",
-        "f(x, y) : F32 × F32 → F32 ← x - y\n",
-        "f(x) : Int → Int ← quotient(x, 2)\n",
+        "f(x: F64, y: F64) → F64 ← x * y\n",
+        "f(x: F32, y: F32) → F32 ← x - y\n",
+        "f(x: Int) → Int ← quotient(x, 2)\n",
     ] {
         linked(source)
             .with_native_ssa(|module, _| {
@@ -175,7 +175,7 @@ fn refuses_untrusted_refinements_and_leaves_float_division_and_budgeted_code_alo
             })
             .unwrap();
     }
-    let refined = linked("f(x) : Int[0..5] → Int ← x + 1\n");
+    let refined = linked("f(x: Int[0..5]) → Int ← x + 1\n");
     let plan = refined.scalar_plan().unwrap();
     assert!(
         plan.scalar_plan()
@@ -431,7 +431,7 @@ fn malformed_induction_and_unsafe_seed_leave_the_prefix_check_in_place() {
 
 #[test]
 fn source_guards_do_not_leak_to_joins_or_the_untaken_arm() {
-    let source = "f(x) : Int → Int ←\n  y ← if x < 0 then x + 1 else x\n  y + 1\n";
+    let source = "f(x: Int) → Int ←\n  y ← if x < 0 then x + 1 else x\n  y + 1\n";
     linked(source)
         .with_native_ssa(|module, id| {
             let candidate = eliminate(module, Limits::default());
@@ -520,7 +520,7 @@ fn the_range_of_common_bits_holds_every_result() {
 fn arithmetic_on_masked_numbers_needs_no_check() {
     for (mask, retained) in [("255", 0), ("0 - 256", 1)] {
         let source = format!(
-            "use std.bits (bitAnd)\nf(x, y) : Int × Int → Int ← bitAnd(x, {mask}) + bitAnd(y, 4611686018427387904)\n"
+            "use std.bits (bitAnd)\nf(x: Int, y: Int) → Int ← bitAnd(x, {mask}) + bitAnd(y, 4611686018427387904)\n"
         );
         linked(&source)
             .with_native_ssa(|module, id| {

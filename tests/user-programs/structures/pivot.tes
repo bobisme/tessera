@@ -1,6 +1,6 @@
-use std.collections as collections
-use std.seq as seq
-use std.text as text
+use std.collections
+use std.seq
+use std.text
 
 ## A pivot table: maps inside maps, and a matrix for the totals.
 type Row ← (String, String, Int)

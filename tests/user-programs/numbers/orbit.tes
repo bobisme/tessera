@@ -1,7 +1,7 @@
 use std.math (atan2, cos, sin, ln, power)
-use std.math as math
-use std.seq as seq
-use std.text as text
+use std.math
+use std.seq
+use std.text
 
 ## A planet around a sun, leapfrog steps; energy should stay the same.
 type Body ← ⟨x: F64 ∥ y: F64 ∥ vx: F64 ∥ vy: F64⟩

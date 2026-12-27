@@ -92,12 +92,12 @@ fn parallel_map_isolates_json_buffers_and_preserves_input_order() {
         &source,
         r#"use std.json (Error, defaults, decodeText, encode)
 
-roundTrip(text) : String → Result String Error ←
+roundTrip(text: String) → Result String Error ←
   limits ← defaults()
   value ← decodeText(text, limits)?
   encode(value, limits)
 
-main(inputs) : Seq String → Seq (Result String Error) ←
+main(inputs: Seq String) → Seq (Result String Error) ←
   parMap(roundTrip, inputs)
 "#,
     )
@@ -241,14 +241,14 @@ fn public_constructors_and_encoder_bounds_work_without_decoding() {
     std::fs::write(
         &source,
         "
-use std.json as json
+use std.json
 
-encode(limits) : json.Limits → Result String json.Error ←
+encode(limits: json.Limits) → Result String json.Error ←
   token ← json.decimal(\"1e9999999999\")?
   object ← mapFromEntries([(\"z\", json.Text(\"\\u{1}\")), (\"a\", json.Number(token))])
   json.encode(json.Object(object), limits)
 
-main(limits) : json.Limits → ⟨result: Result String json.Error⟩ ←
+main(limits: json.Limits) → ⟨result: Result String json.Error⟩ ←
   ⟨result: encode(limits)⟩
 ",
     )
@@ -279,15 +279,15 @@ fn codec_rejects_classified_inputs_and_does_not_export_internal_constructors() {
     let source = dir.path().join("checked.tes");
     for (program, diagnostic) in [
         (
-            "use std.json as json\nmain(data) : Secret json.Json → Result String json.Error ← json.encode(data, json.defaults())",
+            "use std.json\nmain(data: Secret json.Json) → Result String json.Error ← json.encode(data, json.defaults())",
             "Secret",
         ),
         (
-            "use std.json as json\nmain() : () → json.DecimalToken ← json.RawDecimal(\"NaN\")",
+            "use std.json\nmain() → json.DecimalToken ← json.RawDecimal(\"NaN\")",
             "private",
         ),
         (
-            "main(data) : String → String ← jsonToken(data)",
+            "main(data: String) → String ← jsonToken(data)",
             "jsonToken",
         ),
     ] {
@@ -317,9 +317,9 @@ fn decimal_constructor_validates_without_implicit_conversion() {
     std::fs::write(
         &source,
         "
-use std.json as json
+use std.json
 
-main(text) : String → ⟨result: Result String json.Error⟩ ←
+main(text: String) → ⟨result: Result String json.Error⟩ ←
   value ← match json.decimal(text)
     Ok(token) → Ok(json.decimalSpelling(token))
     Err(error) → Err(error)

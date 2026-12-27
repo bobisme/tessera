@@ -168,8 +168,8 @@ mod tests {
     fn binary_right_operand_edit_invalidates_the_consumer() {
         let mut cache = Cache::default();
         let input = vec![3, 2, 1];
-        let first = crate::parse("f(x) ← sum x - length x").unwrap();
-        let second = crate::parse("f(x) ← sum x - product x").unwrap();
+        let first = crate::parse("f(x) ← sum(x) - length(x)").unwrap();
+        let second = crate::parse("f(x) ← sum(x) - product(x)").unwrap();
         let (result, _) = cache.run(&first, input.clone(), Clone::clone);
         assert_eq!(result.unwrap()[0].1, Value::Int(3));
         let (result, stats) = cache.run(&second, input, Clone::clone);

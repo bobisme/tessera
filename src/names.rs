@@ -1631,7 +1631,7 @@ mod tests {
         panic!("{needle} #{nth} not found")
     }
 
-    const STATS: &str = "## Mean.\nmean(xs) ← sum(xs) ÷ length(xs)\n\nvariance(xs) ←\n  μ ← mean xs  # mean here\n  mean ((xs - μ)²)\n\nstats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩\n";
+    const STATS: &str = "## Mean.\nmean(xs) ← sum(xs) ÷ length(xs)\n\nvariance(xs) ←\n  μ ← mean(xs)  # mean here\n  mean((xs - μ)²)\n\nstats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩\n";
 
     #[test]
     fn globals_skip_field_keys() {
@@ -1648,7 +1648,7 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("# mean here"));
-        assert!(out.contains("  μ ← average xs"));
+        assert!(out.contains("  μ ← average(xs)"));
     }
 
     #[test]
@@ -1661,7 +1661,7 @@ mod tests {
         assert_eq!((s.kind, s.declaration.line), (Kind::Binding, 4));
         let (_, out) = rename(STATS, l, c, "centre").unwrap();
         assert!(
-            out.contains("centre ← mean xs") && out.contains("(xs - centre)²"),
+            out.contains("centre ← mean(xs)") && out.contains("(xs - centre)²"),
             "{out}"
         );
     }
@@ -1821,7 +1821,7 @@ mod tests {
         at(src, l, c).unwrap_or_else(|| panic!("no symbol at {needle} #{nth}"))
     }
 
-    const SPREAD: &str = "use stats (mean as μ)\nuse stats as s\nuse super.basic (median)\n\n## Spread.\npub variance(xs)\n  : Vec F64 n\n  → F64\n  spec\n    requires n > 0\n  ←\n    m ← μ xs  # μ \"here\"\n    note ← f\"{m} of {n} #\" + \"m n\"\n    s.total ((xs - m)²) ÷ median xs + helper xs\n";
+    const SPREAD: &str = "use stats (mean as μ)\nuse stats as s\nuse super.basic (median)\n\n## Spread.\npub variance(xs: Vec F64 n)\n  → F64\n  spec\n    requires n > 0\n  ←\n    m ← μ(xs)  # μ \"here\"\n    note ← f\"{m} of {n} #\" + \"m n\"\n    s.total((xs - m)²) ÷ median(xs) + helper(xs)\n";
 
     #[test]
     fn module_definitions_and_imports() {
@@ -1830,11 +1830,11 @@ mod tests {
         let xs = symbol(SPREAD, "xs", 0);
         assert_eq!((xs.kind, xs.references.len()), (Kind::Parameter, 4));
         // The shape variable from the signature, in `spec` and interpolated.
-        let n = at(SPREAD, 6, "  : Vec F64 ".len()).unwrap();
+        let n = at(SPREAD, 5, "pub variance(xs: Vec F64 ".len()).unwrap();
         assert_eq!(n.kind, Kind::Shape);
         assert_eq!(
             n.references.iter().map(|r| r.line).collect::<Vec<_>>(),
-            vec![9, 12]
+            vec![8, 11]
         );
         let m = symbol(SPREAD, "m ←", 0);
         assert_eq!(m.references.len(), 2);
@@ -1853,11 +1853,11 @@ mod tests {
         let (l, c) = find(SPREAD, "μ", 0);
         let (_, out) = rename(SPREAD, l, c, "avg").unwrap();
         assert!(out.starts_with("use stats (mean as avg)\n"), "{out}");
-        assert!(out.contains("m ← avg xs  # μ \"here\""), "{out}");
+        assert!(out.contains("m ← avg(xs)  # μ \"here\""), "{out}");
         let (l, c) = find(SPREAD, "median", 0);
         let (sym, out) = rename(SPREAD, l, c, "mid").unwrap();
         assert!(out.contains("use super.basic (median as mid)\n"), "{out}");
-        assert!(out.contains("÷ mid xs"), "{out}");
+        assert!(out.contains("÷ mid(xs)"), "{out}");
         // The LSP applies the same edits.
         let e = edits(SPREAD, &sym, "mid");
         assert_eq!(e[0].1, "median as mid");
@@ -1899,7 +1899,7 @@ mod tests {
         }
     }
 
-    const SHAPES: &str = "type Lookup a ← Missing | Found(a)\n\nscaleBy(k) ← x ↦ x × k\n\npick(fallback, xs) ←\n  match find(xs)\n    Found(x) → x\n    Missing → fallback\n\ntest pick\n  (0, [1]) ⇒ 1\n\nproperty \"scaling keeps length\"\n  for xs : Vec Int n, k : Int\n    assert length (map(xs, (v) ↦ v × k)) = n\n";
+    const SHAPES: &str = "type Lookup a ← Missing | Found(a)\n\nscaleBy(k) ← x ↦ x × k\n\npick(fallback, xs) ←\n  match find(xs)\n    Found(x) → x\n    Missing → fallback\n\ntest pick\n  (0, [1]) ⇒ 1\n\nproperty \"scaling keeps length\"\n  for xs : Vec Int n, k : Int\n    assert length(map(xs, (v) ↦ v × k)) = n\n";
 
     #[test]
     fn types_lambdas_arms_and_tests() {
@@ -2026,8 +2026,8 @@ f(x) ←
     #[test]
     fn a_block_that_gives_a_value_has_its_own_names() {
         let source = "a(n) ← n
-f(x)
-  : Int → Int
+f(x: Int)
+  → Int
   ←
     r ←
       a ← x

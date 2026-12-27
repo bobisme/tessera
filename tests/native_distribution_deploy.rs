@@ -400,15 +400,15 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     }
     toolbin(root);
     fs::write(root.join("inputs/main.tes"),
-        "use helper (twice)\nmain(x, y) : Int × Int → Int ← if x < 0 then x else twice(quotient(x, y))\n").unwrap();
+        "use helper (twice)\nmain(x: Int, y: Int) → Int ← if x < 0 then x else twice(quotient(x, y))\n").unwrap();
     fs::write(
         root.join("inputs/helper.tes"),
-        "pub twice(x) : Int → Int ← x + x\n",
+        "pub twice(x: Int) → Int ← x + x\n",
     )
     .unwrap();
     fs::write(
         root.join("inputs/vector.tes"),
-        "f(xs) : Vec I64 n → I64 ← xs → positive → sum\n",
+        "f(xs: Vec I64 n) → I64 ← xs → positive → sum\n",
     )
     .unwrap();
     fs::write(
@@ -418,7 +418,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/matrix.tes"),
-        "main(x,y) : Matrix I64 k m × Matrix I64 k n → Matrix I64 m n ← (x → transpose) @ y\n",
+        "main(x: Matrix I64 k m,y: Matrix I64 k n) → Matrix I64 m n ← (x → transpose) @ y\n",
     )
     .unwrap();
     fs::write(
@@ -433,12 +433,12 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/unsupported.tes"),
-        "main(n) : Int → Int ← loopDecreasing(x ↦ if x < 1 then Stop(x) else Continue(x - 1), n)\n",
+        "main(n: Int) → Int ← loopDecreasing(x ↦ if x < 1 then Stop(x) else Continue(x - 1), n)\n",
     )
     .unwrap();
     fs::write(
         root.join("inputs/flat.tes"),
-        "main(xs, i) : Seq Int × Int → Seq Int ← if xs[i] > 0 then map(x ↦ x + 1, xs) else xs\n",
+        "main(xs: Seq Int, i: Int) → Seq Int ← if xs[i] > 0 then map(x ↦ x + 1, xs) else xs\n",
     )
     .unwrap();
     fs::write(
@@ -453,7 +453,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/provider.tes"),
-        "use std.io (printOrFail as print, printError)\nmain(n) : Int → Int ←\n  _ ← print(\"before\")\n  r ← match printError(\"diagnostic\")\n    Ok(_) → quotient(4, n)\n    Err(_) → -1\n  _ ← print(\"after\")\n  r\n",
+        "use std.io (printOrFail as print, printError)\nmain(n: Int) → Int ←\n  _ ← print(\"before\")\n  r ← match printError(\"diagnostic\")\n    Ok(_) → quotient(4, n)\n    Err(_) → -1\n  _ ← print(\"after\")\n  r\n",
     ).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
     let requirement = distribution::build(&root.join("runtime"), &source, "cc").unwrap();

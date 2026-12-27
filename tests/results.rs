@@ -89,7 +89,7 @@ fn error_sets_preserve_unknown_outcomes_without_catching_host_failures() {
         "use std.fs (replaceFileAtomic)\n\
          type ReplaceError ← Replace(IOError)\n\
          type InputError ← InvalidInput()\n\
-         main(valid) : Bool → Result Unit (ErrorSet (InputError, ReplaceError)) ←\n  \
+         main(valid: Bool) → Result Unit (ErrorSet (InputError, ReplaceError)) ←\n  \
            if valid then Ok((replaceFileAtomic(\"data\", encodeUtf8(\"text\")) → mapErr(Replace))?) else Err(InvalidInput)\n",
     )
     .unwrap();
@@ -528,7 +528,7 @@ fn cli_reports_returned_err_and_keeps_holes_distinct() {
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("hole.tes");
-    std::fs::write(&path, "main(x) : Int → Result Int String ← ?\n").unwrap();
+    std::fs::write(&path, "main(x: Int) → Result Int String ← ?\n").unwrap();
     let hole = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .arg("run")
         .arg(path)
@@ -641,10 +641,10 @@ fn a_helper_checks_its_propagated_err_before_returning_to_the_caller() {
     let path = dir.path().join("main.tes");
     std::fs::write(
         &path,
-        "checked(n) : Int → Result Int String\n  \
+        "checked(n: Int) → Result Int String\n  \
          spec\n    ensures isOk(result)\n  \
          ←\n    value ← quotientResult(12, n)?\n    Ok(value)\n\
-         main(n) : Int → Int ←\n  \
+         main(n: Int) → Int ←\n  \
            match checked(n)\n    Ok(value) → value\n    Err(_) → 99\n",
     )
     .unwrap();
@@ -669,8 +669,8 @@ fn result_contracts_check_ranked_helper_outputs_on_both_cpu_paths() {
     let path = dir.path().join("main.tes");
     std::fs::write(
         &path,
-        r#"dot(x,y) : Vec I64 n × Vec I64 n → I64 ← sum(x × y)
-main(x,y) : Seq I64 × Seq I64 → Result I64 String
+        r#"dot(x: Vec I64 n,y: Vec I64 n) → I64 ← sum(x × y)
+main(x: Seq I64,y: Seq I64) → Result I64 String
   spec
     ensures isOk(result) ∧ dot(stack(x), stack(x)) ≥ 0
   ← quotientResult(dot(stack(x), stack(y)), 1)
@@ -735,7 +735,7 @@ fn scalar_coverage_counts_the_variants_that_reach_each_ensures() {
     let path = dir.path().join("main.tes");
     std::fs::write(
         &path,
-        "main(n) : Int → Result Int String\n  \
+        "main(n: Int) → Result Int String\n  \
          spec\n    ensures if isOk(result) then n > 0 else true\n  \
          ←\n    _ ← quotient(10, n)\n    quotientResult(12, n - 1)",
     )
@@ -780,7 +780,7 @@ fn ordered_provider_path_preserves_effects_before_propagation() {
     std::fs::write(
         &path,
         "use std.io (printOrFail as print)\n\
-         main(bytes) : Bytes → Result String Utf8Error ←\n  \
+         main(bytes: Bytes) → Result String Utf8Error ←\n  \
            _ ← print(\"before\")\n  \
            text ← bytes → decodeUtf8?\n  \
            _ ← print(\"after\")\n  \
@@ -810,7 +810,7 @@ fn scalar_coverage_records_a_contract_on_a_plain_number() {
     let path = dir.path().join("main.tes");
     std::fs::write(
         &path,
-        "main(n) : Int → Int\n  spec\n    ensures result = n\n  ← n",
+        "main(n: Int) → Int\n  spec\n    ensures result = n\n  ← n",
     )
     .unwrap();
     let program = Project::load(path.to_str().unwrap())

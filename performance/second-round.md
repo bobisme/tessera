@@ -26,7 +26,7 @@ All tables report warm medians. The harness also prints p10 and p90. Each CPU sa
 
 ```tessera
 twice(a) ← a + a
-f(xs) ← ⟨total: sum (twice xs) ∥ energy: sum (twice(xs)²)⟩
+f(xs) ← ⟨total: sum(twice(xs)) ∥ energy: sum(twice(xs)²)⟩
 ```
 
 The [emitter](emit.rs) derives a magnitude bound of 65,536 after doubling a signed 16-bit value. It bounds the square by 2³² and each partial sum by length times the lane bound. A failed bound requests fallback. The `Widened` producer keeps its i64 storage private and supplies a known range by construction. Widening is performed before timing, so the comparison isolates what it costs to **forget** that range after widening.

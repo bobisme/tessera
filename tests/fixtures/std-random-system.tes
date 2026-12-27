@@ -1,7 +1,7 @@
 use std.random (seedKey, systemSeed, uniformIntAt)
 
-main(enabled)
-  : Bool → Int
+main(enabled: Bool)
+  → Int
   effects
     random.system
   ←

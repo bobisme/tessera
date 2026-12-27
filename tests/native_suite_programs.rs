@@ -19,11 +19,11 @@ mod packaged;
 use packaged::{Packaged, Program, call, diagnostic, each};
 use std::{fmt::Write, fs, path::Path, process::Command};
 
-const MLP: &str = "loss(x,w,v,target) : Matrix F64 n d × Matrix F64 d h × Matrix F64 h k × Matrix F64 n k → ⟨loss: F64 ∥ prediction: Matrix F64 n k⟩ ←
+const MLP: &str = "loss(x: Matrix F64 n d,w: Matrix F64 d h,v: Matrix F64 h k,target: Matrix F64 n k) → ⟨loss: F64 ∥ prediction: Matrix F64 n k⟩ ←
   z ← x @ w
   hidden ← z / ((1.0 + z²) → sqrt)
   prediction ← hidden @ v
-  ⟨loss: sum ((prediction - target)²) ∥ prediction: prediction⟩
+  ⟨loss: sum((prediction - target)²) ∥ prediction: prediction⟩
 ";
 
 /// Two programs whose arrays need `sqrt`.
@@ -65,11 +65,11 @@ fn examples_with_roots_match() {
 fn f32_layer_norm_matches_in_a_feed_forward_step() {
     let packaged = Packaged::new();
     let source = "use std.nn (layerNormRowsF32)
-step(x, up, down) : Matrix F32 t d × Matrix F32 d f × Matrix F32 f d → ⟨y: Matrix F32 t d ∥ loss: F32⟩ ←
+step(x: Matrix F32 t d, up: Matrix F32 d f, down: Matrix F32 f d) → ⟨y: Matrix F32 t d ∥ loss: F32⟩ ←
   z ← layerNormRowsF32(x) @ up
   activated ← (z × 0.5) × (1.0 + (z / ((1.0 + z²) → sqrt)))
   y ← (x + (activated @ down)) → layerNorm 1
-  ⟨y: y ∥ loss: sum ((y - x)²)⟩
+  ⟨y: y ∥ loss: sum((y - x)²)⟩
 ";
     let cells = |count: usize, scale: f32| {
         let cells = (0..count).map(|i| (((i * 7 % 23) as f32 / 9. - 1.2) * scale).to_string());
@@ -96,12 +96,12 @@ step(x, up, down) : Matrix F32 t d × Matrix F32 d f × Matrix F32 f d → ⟨y:
 #[test]
 fn a_causal_head_matches() {
     let packaged = Packaged::new();
-    let source = "step(x, q, k, v, o) : Matrix F32 t d × Matrix F32 d 2 × Matrix F32 d 2 × Matrix F32 d 2 × Matrix F32 2 c → ⟨scores: Matrix F32 t c ∥ weights: Matrix F32 t t⟩ ←
+    let source = "step(x: Matrix F32 t d, q: Matrix F32 d 2, k: Matrix F32 d 2, v: Matrix F32 d 2, o: Matrix F32 2 c) → ⟨scores: Matrix F32 t c ∥ weights: Matrix F32 t t⟩ ←
   a ← x → layerNorm 1
   p ← causalSoftmax(((a @ q) @ ((a @ k) → transpose)) × 0.7)
   ⟨scores: (p @ (a @ v)) @ o ∥ weights: p⟩
-rows(x) : Matrix F32 m n → Matrix F32 m n ← x → softmax 1
-batches(x) : Array F32 [b,n,n] → Array F32 [b,n,n] ← causalSoftmax(x)
+rows(x: Matrix F32 m n) → Matrix F32 m n ← x → softmax 1
+batches(x: Array F32 [b,n,n]) → Array F32 [b,n,n] ← causalSoftmax(x)
 ";
     let cells = |count: usize, scale: f32| {
         let cells = (0..count).map(|i| (((i * 7 % 23) as f32 / 9. - 1.2) * scale).to_string());
@@ -141,13 +141,13 @@ batches(x) : Array F32 [b,n,n] → Array F32 [b,n,n] ← causalSoftmax(x)
 #[test]
 fn a_symbolic_batch_matches() {
     let packaged = Packaged::new();
-    let source = "step(x, w) : Matrix F32 b*c d × Matrix F32 d v → ⟨total: F32 ∥ scores: Matrix F32 b*c v⟩ ←
+    let source = "step(x: Matrix F32 b*c d, w: Matrix F32 d v) → ⟨total: F32 ∥ scores: Matrix F32 b*c v⟩ ←
   q ← x → reshape [b,c,d]
   y ← (causalSoftmax(q @ (q → transpose)) @ q) → reshape [b*c,d]
   scores ← y @ w
-  ⟨total: sum scores ∥ scores: scores⟩
-sums(x) : Vec Int a*b → Vec Int a ← x → reshape [a,b] → sumAxis 1
-rows(x, y) : Matrix Int m n × Vec Int a*b → Vec Int m ← x → mapRows(r ↦ sum ((y → reshape [a,b] → sumAxis 0) × (y → reshape [a,b] → sumAxis 0)) + sum r)
+  ⟨total: sum(scores) ∥ scores: scores⟩
+sums(x: Vec Int a*b) → Vec Int a ← x → reshape [a,b] → sumAxis 1
+rows(x: Matrix Int m n, y: Vec Int a*b) → Vec Int m ← x → mapRows(r ↦ sum((y → reshape [a,b] → sumAxis 0) × (y → reshape [a,b] → sumAxis 0)) + sum(r))
 ";
     let weights = |count: usize| {
         let cells = (0..count).map(|i| ((i * 7 % 23) as f32 / 9. - 1.2).to_string());
@@ -329,7 +329,7 @@ fn native_builds_print_error_and_refuse_the_other_profiles() {
     fs::write(
         &handled.source,
         "use std.io (printError)
-main(text) : String → Int ←
+main(text: String) → Int ←
   match printError(text)
     Ok(_) → 1
     Err(_) → 2
@@ -393,27 +393,27 @@ type Refusal = (
 const ARRAYS: &[Case] = &[
     (
         "stack-inferred",
-        "f(xs) : Seq (Seq Int) → Matrix Int _ _ ← xs → stack\n",
+        "f(xs: Seq (Seq Int)) → Matrix Int _ _ ← xs → stack\n",
         &[("", "[[[1,2],[3,4]]]"), ("", "[[[1,2],[3]]]"), ("", "[[]]")],
     ),
     (
         "stack-declared",
-        "f(xs) : Seq (Seq Int) → Matrix Int _ 3 ← stack(xs)\n",
+        "f(xs: Seq (Seq Int)) → Matrix Int _ 3 ← stack(xs)\n",
         &[("", "[[]]"), ("", "[[[1,2,3]]]"), ("", "[[[1,2]]]")],
     ),
     (
         "stack-rows",
-        "f(xs) : Seq (Vec Int 3) → Matrix Int _ _ ← stack(xs)\n",
+        "f(xs: Seq (Vec Int 3)) → Matrix Int _ _ ← stack(xs)\n",
         &[("", "[[]]"), ("", "[[[1,2,3]]]")],
     ),
     (
         "stack-empty",
-        "f() : () → Matrix Int 0 3 ← stack([])\n",
+        "f() → Matrix Int 0 3 ← stack([])\n",
         &[("", "")],
     ),
     (
         "stack-equal",
-        "f(a, b) : Seq (Vec Int 3) × Seq (Vec Int 4) → Bool ← stack(a) = stack(b)\n",
+        "f(a: Seq (Vec Int 3), b: Seq (Vec Int 4)) → Bool ← stack(a) = stack(b)\n",
         &[("", "[[],[]]"), ("", "[[[1,2,3]],[[1,2,3,4]]]")],
     ),
     (
@@ -442,7 +442,7 @@ f(x) : Matrix Int 3 4 → ⟨strided: Vec Int 4 ∥ compacted: Vec Int 4 ∥ off
         "nested-row-map",
         "inc(x) ← x + 1
 row(x) ← map(inc,x)
-f(x) : Matrix Int m 2 → Matrix Int m 2 ← mapRows(row,x)
+f(x: Matrix Int m 2) → Matrix Int m 2 ← mapRows(row,x)
 ",
         &[("m=2", "1 2 3 4"), ("m=0", ""), ("", "1 2 3 9223372036854775807")],
     ),
@@ -474,8 +474,8 @@ f(x) : Matrix Int m 2 → Matrix Int m 2 ← mapRows(row,x)
     ),
     (
         "guard",
-        "f(x) : Matrix F32 m 2 → Matrix F32 m 2 ← fixed(x)
-fixed(x) : Matrix F32 3 2 → Matrix F32 3 2 ← x
+        "f(x: Matrix F32 m 2) → Matrix F32 m 2 ← fixed(x)
+fixed(x: Matrix F32 3 2) → Matrix F32 3 2 ← x
 ",
         &[("", "1 2"), ("", "1 2 3 4 5 6")],
     ),
@@ -497,9 +497,9 @@ fixed(x) : Matrix F32 3 2 → Matrix F32 3 2 ← x
     ),
     (
         "specialized-calls",
-        "main(a,b,x) : Matrix Int 1 1 × Matrix Int 1 1 × Matrix Int 1 1 → ⟨a: Matrix Int 1 1 ∥ b: Matrix Int 1 1 ∥ again: Matrix Int 1 1⟩ ←
+        "main(a: Matrix Int 1 1,b: Matrix Int 1 1,x: Matrix Int 1 1) → ⟨a: Matrix Int 1 1 ∥ b: Matrix Int 1 1 ∥ again: Matrix Int 1 1⟩ ←
   ⟨a: project(a,x) ∥ b: project(b,x) ∥ again: project(a,x)⟩
-project(w,x) : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1 ← x @ w
+project(w: Matrix Int 1 1,x: Matrix Int 1 1) → Matrix Int 1 1 ← x @ w
 ",
         &[("", "2 3 5"), ("", "2 9223372036854775807 5")],
     ),
@@ -518,7 +518,7 @@ project(w,x) : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1 ← x @ w
     ),
     (
         "empty-broadcast",
-        "f(x,y) : Matrix F64 a 3 × Matrix F64 b 3 → Matrix F64 _ 3 ← x+y\n",
+        "f(x: Matrix F64 a 3,y: Matrix F64 b 3) → Matrix F64 _ 3 ← x+y\n",
         &[("a=0,b=1", "1 2 3"), ("a=1,b=1", "1 2 3 4 5 6")],
     ),
 ];
@@ -528,7 +528,7 @@ const COLLECTIONS: &[Case] = &[
     // The mask counts pairs, not the words that hold them.
     (
         "pair-filter",
-        "f(xs) : Seq (Int, Int) → Seq (Int, Int) ← xs → filter([true, false])\n",
+        "f(xs: Seq (Int, Int)) → Seq (Int, Int) ← xs → filter([true, false])\n",
         &[
             ("", "[[[1,2],[3,4]]]"),
             ("", "[[[1,2]]]"),
@@ -546,7 +546,7 @@ const COLLECTIONS: &[Case] = &[
     ),
     (
         "record-extent",
-        "main(row, cells) : ⟨cells: Vec Int 2 ∥ label: String⟩ × Vec Int _ → ⟨cells: Vec Int 2 ∥ label: String⟩ ←
+        "main(row: ⟨cells: Vec Int 2 ∥ label: String⟩, cells: Vec Int _) → ⟨cells: Vec Int 2 ∥ label: String⟩ ←
   ⟨row ∥ cells: cells⟩
 ",
         &[
@@ -556,44 +556,44 @@ const COLLECTIONS: &[Case] = &[
     ),
     (
         "literal-length",
-        "f() : () → Int ← length([\"a\", \"long\"])\n",
+        "f() → Int ← length([\"a\", \"long\"])\n",
         &[("", "")],
     ),
     (
         "literal-f32",
-        "f() : () → Vec F32 2 ← [1, 2.5]\n",
+        "f() → Vec F32 2 ← [1, 2.5]\n",
         &[("", "")],
     ),
     (
         "literal-nested",
-        "f() : () → Seq (Seq Int) ← [[], [1]]\n",
+        "f() → Seq (Seq Int) ← [[], [1]]\n",
         &[("", "")],
     ),
     (
         "literal-empty-branch",
-        "f(b) : Bool → Seq Int ← if b then [] else [1]\n",
+        "f(b: Bool) → Seq Int ← if b then [] else [1]\n",
         &[("", "true"), ("", "false")],
     ),
     (
         "nested-slice",
-        "f(xs) : Seq (Seq Int) → Seq Int ← slice(0, 1, xs)[0]\n",
+        "f(xs: Seq (Seq Int)) → Seq Int ← slice(0, 1, xs)[0]\n",
         &[("", "[[[2],[]]]"), ("", "[[[\"private\"]]]"), ("", "[[]]")],
     ),
     (
         "vector-filters",
-        "f(xs, nums) : Seq String × Vec Int 3 → ⟨a: Seq String ∥ b: Vec Int _ ∥ c: Vec Int _⟩ ←
+        "f(xs: Seq String, nums: Vec Int 3) → ⟨a: Seq String ∥ b: Vec Int _ ∥ c: Vec Int _⟩ ←
   ⟨a: xs → filter([false, true]) ∥ b: filter([true, false, true], nums) ∥ c: filter([false, false, false], nums)⟩
 ",
         &[("", r#"[["a","b"], [1,2,3]]"#)],
     ),
     (
         "vector-filter-extent",
-        "f(xs) : Vec Int 3 → Vec Int 2 ← xs → filter([true, true, false])\n",
+        "f(xs: Vec Int 3) → Vec Int 2 ← xs → filter([true, true, false])\n",
         &[("", "[[1,2,3]]")],
     ),
     (
         "text-filter",
-        "f(xs) : Seq String → Seq String ← xs → filter([false, true])\n",
+        "f(xs: Seq String) → Seq String ← xs → filter([false, true])\n",
         &[("", "[[\"a\",\"b\"]]"), ("", "[[\"a\"]]")],
     ),
     (
@@ -604,7 +604,7 @@ const COLLECTIONS: &[Case] = &[
     (
         "record-row-helper",
         "bump(row) ← ⟨row ∥ count: row.count + 1⟩
-main(xs) : Vec Int 2 → Vec Int 2 ←
+main(xs: Vec Int 2) → Vec Int 2 ←
   row ← bump(⟨count: 0 ∥ items: xs⟩)
   row.items
 ",
@@ -612,7 +612,7 @@ main(xs) : Vec Int 2 → Vec Int 2 ←
     ),
     (
         "record-order",
-        "main(x) : Int → (Int, Int, Int) ←
+        "main(x: Int) → (Int, Int, Int) ←
   base ← ⟨price: x ∥ count: x + 1⟩
   updated ← ⟨base ∥ count: base.count + 1 ∥ price: base.price + 2⟩
   (base.price, updated.price, updated.count)
@@ -625,7 +625,7 @@ main(xs) : Vec Int 2 → Vec Int 2 ←
     ),
     (
         "record-strict",
-        "main(x) : Int → (Int, Int, Int) ←
+        "main(x: Int) → (Int, Int, Int) ←
   base ← ⟨price: x ∥ count: x + 1⟩
   updated ← ⟨base ∥ count: quotient(1, 0) ∥ price: base.price + 2⟩
   (base.price, updated.price, updated.count)
@@ -639,13 +639,13 @@ main(xs) : Vec Int 2 → Vec Int 2 ←
     ),
     (
         "matrix-index",
-        "main(s) : String → Int ← [[1, 2], [3, 4]][1][0]\n",
+        "main(s: String) → Int ← [[1, 2], [3, 4]][1][0]\n",
         &[("", "[\"s\"]")],
     ),
     (
         "dense-record",
         "type Row ← ⟨matrix: Matrix F32 _ _ ∥ price: Int ∥ mask: Vec Bool _ ∥ counts: Vec Int _ ∥ label: String⟩
-main(r) : Row → Row ← bump(r)
+main(r: Row) → Row ← bump(r)
 bump(r) ← ⟨r ∥ price: r.price + 1⟩
 ",
         &[(
@@ -787,13 +787,13 @@ fn nested_collections_and_row_pipelines_match_in_packaged_builds() {
 fn bools_of_unselected_cases_do_not_reach_rows() {
     let packaged = Packaged::new();
     let source = "\
-pick(k, v) : Int × Bool → Option Bool ← if k > 5 then Some(v) else None
+pick(k: Int, v: Bool) → Option Bool ← if k > 5 then Some(v) else None
 
-one(r) : Option Bool → Seq (Option Bool) ← [r]
+one(r: Option Bool) → Seq (Option Bool) ← [r]
 
-same(a, b) : Seq (Option Bool) × Seq (Option Bool) → Bool ← a = b
+same(a: Seq (Option Bool), b: Seq (Option Bool)) → Bool ← a = b
 
-main(k) : Int → (Bool, Seq (Option Bool)) ←
+main(k: Int) → (Bool, Seq (Option Bool)) ←
   picked ← one(pick(k, k > 1))
   (same(picked, one(None)), picked)
 ";
@@ -851,7 +851,7 @@ fn lanes_of_unselected_cases_do_not_reach_rows() {
         } else {
             payload.to_string()
         };
-        writeln!(helpers, "value{i}(k) : Int → {payload} ← {value}\n").unwrap();
+        writeln!(helpers, "value{i}(k: Int) → {payload} ← {value}\n").unwrap();
         for (j, (wrapper, picked, other)) in WRAPPERS.iter().enumerate() {
             let (id, ty) = (format!("{i}x{j}"), wrapper.replace('T', &inner));
             let item = if ty.starts_with('(') {
@@ -861,11 +861,11 @@ fn lanes_of_unselected_cases_do_not_reach_rows() {
             };
             writeln!(
                 helpers,
-                "pick{id}(k, v) : Int × {payload} → {ty} ← {picked}\n\n\
-                 one{id}(r) : {ty} → Seq {item} ← [r]\n\n\
-                 same{id}(a, b) : Seq {item} × Seq {item} → Bool ← a = b\n\n\
-                 equal{id}(k) : Int → Bool ← same{id}(one{id}(pick{id}(k, value{i}(k))), one{id}({other}))\n\n\
-                 kept{id}(k) : Int → Seq {item} ← map(i ↦ pick{id}(i, value{i}(i)), [k, k + 4, k + 5])\n"
+                "pick{id}(k: Int, v: {payload}) → {ty} ← {picked}\n\n\
+                 one{id}(r: {ty}) → Seq {item} ← [r]\n\n\
+                 same{id}(a: Seq {item}, b: Seq {item}) → Bool ← a = b\n\n\
+                 equal{id}(k: Int) → Bool ← same{id}(one{id}(pick{id}(k, value{i}(k))), one{id}({other}))\n\n\
+                 kept{id}(k: Int) → Seq {item} ← map(i ↦ pick{id}(i, value{i}(i)), [k, k + 4, k + 5])\n"
             )
             .unwrap();
             equal.push(id.clone());

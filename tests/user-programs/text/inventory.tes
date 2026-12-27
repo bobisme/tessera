@@ -1,8 +1,8 @@
-use std.collections as collections
-use std.json as json
-use std.schema as schema
-use std.seq as seq
-use std.text as text
+use std.collections
+use std.json
+use std.schema
+use std.seq
+use std.text
 
 ## Apply changes to a stock list in JSON, and write JSON again.
 type Item ← ⟨sku: String ∥ qty: Int⟩

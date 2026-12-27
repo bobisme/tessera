@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 
 produce(sender, ready, unit) ←
   a ← task.openFile("outer")?
@@ -29,4 +29,4 @@ run(unit) ←
   _ ← task.cancel(consumer)
   task.join(producer)
 
-main() : () → Option (Result Int IOError) ← task.scope(run)
+main() → Option (Result Int IOError) ← task.scope(run)

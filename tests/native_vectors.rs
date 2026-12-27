@@ -62,7 +62,7 @@ fn arguments(element: usize) {
             let second = if extent == "n" { "n" } else { "1" };
             let second = format!("Vec {other} {second}");
             let source = format!(
-                "main(p, q, k) : {ty} × {second} × Int → (Int, {ty}, {second}) ← (k + length(q), p, q)\n"
+                "main(p: {ty}, q: {second}, k: Int) → (Int, {ty}, {second}) ← (k + length(q), p, q)\n"
             );
             let [a, b] = good;
             let values = [
@@ -144,7 +144,7 @@ const PROGRAMS: &[Case] = &[
     (
         // Work on the elements, and results of other types from them.
         "work",
-        "main(b, r, f, t) : Vec Bool n × Vec F64 n × Vec F32 _ × Vec String 2 → ⟨on: Int ∥ sum: F64 ∥ all: String ∥ n: Int ∥ same: Bool⟩ ←
+        "main(b: Vec Bool n, r: Vec F64 n, f: Vec F32 _, t: Vec String 2) → ⟨on: Int ∥ sum: F64 ∥ all: String ∥ n: Int ∥ same: Bool⟩ ←
   ⟨on: fold((k, x) ↦ if x then k + 1 else k, 0, b) ∥ sum: fold((a, x) ↦ a + x, 0.0, r) ∥
    all: fold((a, x) ↦ f\"{a}{x}\", \"\", t) ∥ n: length(f) ∥ same: t = [\"a\", \"b\"]⟩\n",
         &[
@@ -157,7 +157,7 @@ const PROGRAMS: &[Case] = &[
     (
         // The compiled code compares the result with the length of an input.
         "result",
-        "main(a, xs) : Vec String n × Seq (Vec String _) → Vec String n ← xs[length(xs) - 1]\n",
+        "main(a: Vec String n, xs: Seq (Vec String _)) → Vec String n ← xs[length(xs) - 1]\n",
         &[
             (r#"[["a"],[["b","c"],["long enough to be stored apart"]]]"#, None),
             (r#"[["a"],[["b"],["b","c"]]]"#, Some("shape [2] does not match expected [1]")),
@@ -166,7 +166,7 @@ const PROGRAMS: &[Case] = &[
     ),
     (
         "result-bools",
-        "main(a, xs) : Vec Bool n × Seq (Vec Bool _) → (Vec Bool n, String) ← (xs[0], \"s\")\n",
+        "main(a: Vec Bool n, xs: Seq (Vec Bool _)) → (Vec Bool n, String) ← (xs[0], \"s\")\n",
         &[
             ("[[true],[[false]]]", None),
             ("[[true],[[false,true]]]", Some("shape [2] does not match expected [1]")),
@@ -175,7 +175,7 @@ const PROGRAMS: &[Case] = &[
     (
         // A single vector of numbers also takes plain ones, and no other does.
         "alone",
-        "type Count ← Count(Int)\nmain(a) : Vec F64 n → Count ← Count(length(a))\n",
+        "type Count ← Count(Int)\nmain(a: Vec F64 n) → Count ← Count(length(a))\n",
         &[
             ("[[1,2.5]]", None),
             ("1 2.5", None),
@@ -186,7 +186,7 @@ const PROGRAMS: &[Case] = &[
     ),
     (
         "alone-f32",
-        "type Count ← Count(Int)\nmain(a) : Vec F32 2 → Count ← Count(length(a))\n",
+        "type Count ← Count(Int)\nmain(a: Vec F32 2) → Count ← Count(length(a))\n",
         &[
             ("1 2.5", None),
             ("1", Some("argument 1: array extent 1 does not match expected 2")),
@@ -195,13 +195,13 @@ const PROGRAMS: &[Case] = &[
     ),
     (
         "alone-bool",
-        "type Count ← Count(Int)\nmain(a) : Vec Bool _ → Count ← Count(length(a))\n",
+        "type Count ← Count(Int)\nmain(a: Vec Bool _) → Count ← Count(length(a))\n",
         &[("[[true]]", None), ("1 0", Some("expected a JSON argument array: "))],
     ),
     (
         // The type in a message names the extents.
         "types",
-        "main(r) : ⟨b: Vec Bool n ∥ r: Vec F64 n ∥ f: Vec F32 m ∥ t: Vec String 1 ∥ c: Vec Rune _⟩ → Int ← length(r.b) + length(r.f)\n",
+        "main(r: ⟨b: Vec Bool n ∥ r: Vec F64 n ∥ f: Vec F32 m ∥ t: Vec String 1 ∥ c: Vec Rune _⟩) → Int ← length(r.b) + length(r.f)\n",
         &[
             (r#"[{"b":[true],"r":[1],"f":[1,2],"t":["a"],"c":["c"]}]"#, None),
             (
@@ -214,17 +214,17 @@ const PROGRAMS: &[Case] = &[
         // A `Vec` and a `Seq` of one element share a layout, whichever is
         // first. Before, the second result of each pair could not be printed.
         "vec-then-seq",
-        "main(k, s) : Int × String → (Vec String 2, Seq String, Vec Rune 1, Seq Rune) ← ([s, \"b\"], [s], ['a'], ['b', 'c'])\n",
+        "main(k: Int, s: String) → (Vec String 2, Seq String, Vec Rune 1, Seq Rune) ← ([s, \"b\"], [s], ['a'], ['b', 'c'])\n",
         &[(r#"[1,"longer than any inline text"]"#, None)],
     ),
     (
         "seq-then-vec",
-        "main(k, s) : Int × String → (Seq String, Vec String 2, Seq Rune, Vec Rune 1) ← ([s], [s, \"b\"], ['b', 'c'], ['a'])\n",
+        "main(k: Int, s: String) → (Seq String, Vec String 2, Seq Rune, Vec Rune 1) ← ([s], [s, \"b\"], ['b', 'c'], ['a'])\n",
         &[(r#"[1,"longer than any inline text"]"#, None)],
     ),
     (
         "nested-results",
-        "main(k, r) : Int × F64 → (Seq (Vec Bool 2), Option (Vec Bool 1), Seq (Vec F64 1), Seq (Vec String 1)) ← ([[k > 0, true], [k > 5, k > 1]], Some([k > 0]), [[r]], [[f\"{k}\"]])\n",
+        "main(k: Int, r: F64) → (Seq (Vec Bool 2), Option (Vec Bool 1), Seq (Vec F64 1), Seq (Vec String 1)) ← ([[k > 0, true], [k > 5, k > 1]], Some([k > 0]), [[r]], [[f\"{k}\"]])\n",
         &[("1 2.5", None)],
     ),
 ];
@@ -234,18 +234,18 @@ const PROGRAMS: &[Case] = &[
 const MIXED: &[Case] = &[
     (
         "vec-first",
-        "main(k, s) : Int × String → (Vec String 2, Seq String) ← ([s, \"b\"], [s])\n",
+        "main(k: Int, s: String) → (Vec String 2, Seq String) ← ([s, \"b\"], [s])\n",
         &[(r#"[1,"s"]"#, None)],
     ),
     (
         "nested-bools",
-        "main(k, s) : Int × String → Seq (Vec Bool 2) ← [[k > 0, true]]\n",
+        "main(k: Int, s: String) → Seq (Vec Bool 2) ← [[k > 0, true]]\n",
         &[(r#"[1,"s"]"#, None)],
     ),
     (
         "match-texts",
-        "two(s) : String → Vec String 2 ← [s, \"b\"]
-main(o, s, xs) : Option Int × String × Seq String → (Vec String 2, Seq String, Bool) ←
+        "two(s: String) → Vec String 2 ← [s, \"b\"]
+main(o: Option Int, s: String, xs: Seq String) → (Vec String 2, Seq String, Bool) ←
   r ← match o
     Some(k) → two(s)
     None → xs
@@ -258,8 +258,8 @@ main(o, s, xs) : Option Int × String × Seq String → (Vec String 2, Seq Strin
     ),
     (
         "match-bools",
-        "two(k) : Int → Vec Bool 2 ← [k > 0, true]
-main(o, xs) : Option Int × Seq Bool → (Seq Bool, Vec Bool 2) ←
+        "two(k: Int) → Vec Bool 2 ← [k > 0, true]
+main(o: Option Int, xs: Seq Bool) → (Seq Bool, Vec Bool 2) ←
   r ← match o
     Some(k) → two(k)
     None → xs
@@ -269,8 +269,8 @@ main(o, xs) : Option Int × Seq Bool → (Seq Bool, Vec Bool 2) ←
     (
         "loop-texts",
         "use std.seq (append)
-two(s) : String → Vec String 2 ← [s, \"b\"]
-main(s, xs) : String × Seq String → (Vec String 2, Seq String) ← fold((t, x) ↦ (two(x), append(t.1, t.0)), (two(s), xs), xs)\n",
+two(s: String) → Vec String 2 ← [s, \"b\"]
+main(s: String, xs: Seq String) → (Vec String 2, Seq String) ← fold((t, x) ↦ (two(x), append(t.1, t.0)), (two(s), xs), xs)\n",
         &[
             (r#"["s",["p","longer than any inline text"]]"#, None),
             (r#"["s",[]]"#, None),
@@ -279,14 +279,14 @@ main(s, xs) : String × Seq String → (Vec String 2, Seq String) ← fold((t, x
     (
         "loop-bools",
         "use std.seq (append)
-two(k) : Int → Vec Bool 2 ← [k > 2, true]
-main(k, xs) : Int × Seq Bool → (Vec Bool 2, Seq Bool) ← fold((t, x) ↦ (two(length(t.1)), append(t.1, t.0)), (two(k), xs), xs)\n",
+two(k: Int) → Vec Bool 2 ← [k > 2, true]
+main(k: Int, xs: Seq Bool) → (Vec Bool 2, Seq Bool) ← fold((t, x) ↦ (two(length(t.1)), append(t.1, t.0)), (two(k), xs), xs)\n",
         &[("[1,[true,false]]", None), ("[9,[]]", None)],
     ),
     (
         "map-values",
         "use std.collections as c
-main(k, s, xs, bs) : Int × String × Seq String × Seq Bool → (Map String (Vec String 2), Map String (Seq String), Map Int (Vec Bool 1), Map Int (Seq Bool)) ←
+main(k: Int, s: String, xs: Seq String, bs: Seq Bool) → (Map String (Vec String 2), Map String (Seq String), Map Int (Vec Bool 1), Map Int (Seq Bool)) ←
   (c.mapFromEntries([(s, [s, \"b\"])]), c.mapFromEntries([(\"b\", xs)]), c.mapInsert(k, [k > 0], c.mapFromEntries([(1, [false])])), c.mapFromEntries([(1, bs)]))\n",
         &[
             (r#"[1,"s",["p","q"],[true,false]]"#, None),
@@ -295,7 +295,7 @@ main(k, s, xs, bs) : Int × String × Seq String × Seq Bool → (Map String (Ve
     ),
     (
         "join-extents",
-        "main(a, b, c, d, k) : Seq (Vec Bool 1) × Seq (Vec Bool 2) × Seq (Vec String 1) × Seq (Vec String 2) × Int → (Seq (Vec Bool _), Seq (Vec String _)) ←
+        "main(a: Seq (Vec Bool 1), b: Seq (Vec Bool 2), c: Seq (Vec String 1), d: Seq (Vec String 2), k: Int) → (Seq (Vec Bool _), Seq (Vec String _)) ←
   x ← if k > 0 then a else b
   y ← if k > 0 then c else d
   (x, y)\n",
@@ -306,7 +306,7 @@ main(k, s, xs, bs) : Int × String × Seq String × Seq Bool → (Map String (Ve
     ),
     (
         "join-map-extents",
-        "main(a, b, k) : Map Int (Vec F64 1) × Map Int (Vec F64 2) × Int → (Map Int (Vec F64 _), Int) ←
+        "main(a: Map Int (Vec F64 1), b: Map Int (Vec F64 2), k: Int) → (Map Int (Vec F64 _), Int) ←
   x ← if k > 0 then a else b
   (x, k)\n",
         &[("[[[1,[1]]],[[2,[1,2.5]]],0]", None), ("[[[1,[1]]],[[2,[1,2.5]]],1]", None)],
@@ -349,7 +349,7 @@ fn effects_start_after_the_arrays_are_checked() {
     let mut program = packaged.program(
         "effects",
         "use std.io (printOrFail)
-main(b, t) : Vec Bool n × ⟨t: Vec String n⟩ → Int ←
+main(b: Vec Bool n, t: ⟨t: Vec String n⟩) → Int ←
   printOrFail(t.t[0])
   length(b)\n",
     );
@@ -390,7 +390,7 @@ fn bounded_elements_match() {
         };
         let runs = compare(
             "vector",
-            "main(a, b, s) : Vec ITEM n × Vec Int n × String → (Vec ITEM n, Vec ITEM _, Int, String) ← (a, a → sort, sum(b), s)\n",
+            "main(a: Vec ITEM n, b: Vec Int n, s: String) → (Vec ITEM n, Vec ITEM _, Int, String) ← (a, a → sort, sum(b), s)\n",
             &[
                 format!("[[{low},{high},0],[1,2,3],\"s\"]"),
                 "[[],[],\"s\"]".into(),
@@ -412,7 +412,7 @@ fn bounded_elements_match() {
         // The shape and the cells are read together, axis by axis.
         let runs = compare(
             "matrix",
-            "main(m, s) : Matrix ITEM r 2 × String → (Matrix ITEM r 2, Int, String) ← (m, length(m), s)\n",
+            "main(m: Matrix ITEM r 2, s: String) → (Matrix ITEM r 2, Int, String) ← (m, length(m), s)\n",
             &[
                 format!("[[[{low},{high}],[0,0]],\"s\"]"),
                 "[[],\"s\"]".into(),
@@ -428,7 +428,7 @@ fn bounded_elements_match() {
         // A field, an item of a sequence, and an option that may be absent.
         let runs = compare(
             "nested",
-            "main(r, q, o) : ⟨a: Vec ITEM _ ∥ s: String⟩ × Seq (Array ITEM [_,1,1]) × Option (Vec ITEM 1) → (Vec ITEM _, Seq (Array ITEM [_,1,1]), Option (Vec ITEM 1)) ← (r.a, q, o)\n",
+            "main(r: ⟨a: Vec ITEM _ ∥ s: String⟩, q: Seq (Array ITEM [_,1,1]), o: Option (Vec ITEM 1)) → (Vec ITEM _, Seq (Array ITEM [_,1,1]), Option (Vec ITEM 1)) ← (r.a, q, o)\n",
             &[
                 format!(r#"[{{"a":[{low}],"s":""}},[[[[{high}]]],[]],{{"some":[0]}}]"#),
                 r#"[{"a":[],"s":""},[],null]"#.into(),
@@ -441,7 +441,7 @@ fn bounded_elements_match() {
         assert!(runs[2..].iter().all(|run| !run.status.success()));
     });
     // Numbers without a list, and lengths from --dims.
-    let source = "main(a, k) : Vec U8 n × Int → (Vec U8 n, Int) ← (a, k)\n";
+    let source = "main(a: Vec U8 n, k: Int) → (Vec U8 n, Int) ← (a, k)\n";
     let program = packaged.program("plain", source);
     let cases = [
         ("n=2", "1 255 7"),
@@ -461,7 +461,7 @@ fn u8_arithmetic_matches() {
     let cases: &[(&str, &str, &[&str])] = &[
         (
             "scalars",
-            "main(a, b, s) : U8 × U8 × String → (U8, U8, U8, U8, String) ← (a + b, a - b, a × b, quotient(a, b), s)",
+            "main(a: U8, b: U8, s: String) → (U8, U8, U8, U8, String) ← (a + b, a - b, a × b, quotient(a, b), s)",
             &[
                 "[20,12,\"\"]",
                 "[200,56,\"\"]",
@@ -474,7 +474,7 @@ fn u8_arithmetic_matches() {
         ),
         (
             "totals",
-            "main(xs, s) : Seq U8 × String → (U8, U8, Int, String) ← (sum(xs), fold((a, x) ↦ a + x, 1, xs), sum(map(toInt, xs)), s)",
+            "main(xs: Seq U8, s: String) → (U8, U8, Int, String) ← (sum(xs), fold((a, x) ↦ a + x, 1, xs), sum(map(toInt, xs)), s)",
             &[
                 "[[],\"\"]",
                 "[[100,100,54],\"\"]",
@@ -485,12 +485,12 @@ fn u8_arithmetic_matches() {
         ),
         (
             "products",
-            "main(xs, s) : Seq U8 × String → (U8, String) ← (product(xs), s)",
+            "main(xs: Seq U8, s: String) → (U8, String) ← (product(xs), s)",
             &["[[15,17],\"\"]", "[[2,128],\"\"]", "[[2,128,0],\"\"]"],
         ),
         (
             "elements",
-            "main(xs, ys, s) : Vec U8 n × Vec U8 n × String → (Vec U8 n, Vec U8 n, String) ← (xs + ys, xs - 1, s)",
+            "main(xs: Vec U8 n, ys: Vec U8 n, s: String) → (Vec U8 n, Vec U8 n, String) ← (xs + ys, xs - 1, s)",
             &[
                 "[[1,2],[254,253],\"\"]",
                 "[[1,2],[254,254],\"\"]",
@@ -499,7 +499,7 @@ fn u8_arithmetic_matches() {
         ),
         (
             "bytes",
-            "use std.bytes as bytes\nmain(b, n, s) : Bytes × Int × String → (Seq U8, U8, String) ← (map(x ↦ x - 48, bytes.toSeq(b)), toU8(n) + b[0], s)",
+            "use std.bytes\nmain(b: Bytes, n: Int, s: String) → (Seq U8, U8, String) ← (map(x ↦ x - 48, bytes.toSeq(b)), toU8(n) + b[0], s)",
             &[
                 "[[48,57],1,\"\"]",
                 "[[48,47],1,\"\"]",
@@ -522,7 +522,7 @@ fn u8_arithmetic_matches() {
 fn bounded_elements_match_before_effects() {
     let packaged = Packaged::new();
     let source = "use std.io (printOrFail as print)
-main(a, m, s) : Vec U8 n × Matrix Int[-3..9] _ 2 × String → (Vec U8 n, Int, String) ←
+main(a: Vec U8 n, m: Matrix Int[-3..9] _ 2, s: String) → (Vec U8 n, Int, String) ←
   _ ← print(\"before\")
   (a, length(m), s)
 ";
@@ -549,10 +549,10 @@ main(a, m, s) : Vec U8 n × Matrix Int[-3..9] _ 2 × String → (Vec U8 n, Int, 
 fn ranked_inputs_with_bounds_match() {
     const WIDE: &str = "Int[-9223372036854775807..9223372036854775806]";
     let packaged = Packaged::new();
-    let sums = "main(a, b, c) : Matrix Int[0..255] m n × Matrix Int n n × Array Int[-3..9] [n,1] → ⟨rows: Vec Int m ∥ all: Int⟩ ←\n  ⟨rows: a → sumAxis 1 ∥ all: sum b + sum c⟩\n";
+    let sums = "main(a: Matrix Int[0..255] m n, b: Matrix Int n n, c: Array Int[-3..9] [n,1]) → ⟨rows: Vec Int m ∥ all: Int⟩ ←\n  ⟨rows: a → sumAxis 1 ∥ all: sum(b) + sum(c)⟩\n";
     let sums = sums.replace("Array Int[-3..9] [n,1]", "Matrix Int[-3..9] n 1");
-    let guard = "main(a, b) : Matrix Int[0..255] m n × Matrix Int[-1..1] p q → Matrix Int m q ← a @ (b → reshape [n,q])\n";
-    let wide = format!("main(a) : Matrix {WIDE} m n → Vec Int m ← a → sumAxis 1\n");
+    let guard = "main(a: Matrix Int[0..255] m n, b: Matrix Int[-1..1] p q) → Matrix Int m q ← a @ (b → reshape [n,q])\n";
+    let wide = format!("main(a: Matrix {WIDE} m n) → Vec Int m ← a → sumAxis 1\n");
     let programs: [(&str, &str, &[(&str, &str)]); 3] = [
         (
             "sums",
@@ -621,7 +621,7 @@ fn ranked_inputs_with_bounds_match() {
     ];
     packaged.compare(&program, &cases);
     // Fused steps start after the inputs too.
-    let source = "main(a, b) : Vec Int[0..255] n × Vec Int[0..255] n → Int ← sum ((a × b) + a)\n";
+    let source = "main(a: Vec Int[0..255] n, b: Vec Int[0..255] n) → Int ← sum((a × b) + a)\n";
     let mut program = packaged.program("fused", source);
     program.fusion = true;
     let cases = [
@@ -637,7 +637,7 @@ fn ranked_inputs_with_bounds_match() {
 fn bool_items_are_indexed() {
     let packaged = Packaged::new();
     let main =
-        |body: &str| format!("main(a, b, k) : Seq Bool × Vec Bool _ × Int → Bool ← {body}\n");
+        |body: &str| format!("main(a: Seq Bool, b: Vec Bool _, k: Int) → Bool ← {body}\n");
     let inputs = [
         "[[true,false],[false,true],0]",
         "[[true,false],[false,true],1]",
@@ -658,7 +658,7 @@ fn check_limit(element: &str, item: &str, interpreted: Option<usize>) {
     const LIMIT: usize = 16_777_216;
     let packaged = Packaged::new();
     let source =
-        format!("main(r, s) : (Int, Vec {element} _) × String → Int ← length(r.1) + length(s)\n");
+        format!("main(r: (Int, Vec {element} _), s: String) → Int ← length(r.1) + length(s)\n");
     let program = packaged.program(element, &source);
     let builds: Vec<_> = packaged::backends()
         .into_iter()
@@ -749,7 +749,7 @@ fn statistics_take_vectors_and_refuse_matrices_on_every_backend() {
         ("seq-int", "Seq Int", "F64", "⟨result: 2.5⟩"),
         ("seq-real", "Seq F64", "F64", "⟨result: 2.5⟩"),
     ] {
-        let source = format!("use std.stats (mean)\n\nmain(x) : {input} → {result} ← mean(x)\n");
+        let source = format!("use std.stats (mean)\n\nmain(x: {input}) → {result} ← mean(x)\n");
         let program = packaged.program(name, &source);
         let outcomes = packaged.compare(&program, &[("", "[[1, 2, 3, 4]]"), ("", "[[]]")]);
         assert_eq!(
@@ -768,17 +768,17 @@ fn f32_statistics_agree_on_every_backend() {
     for (name, entry, expected) in [
         (
             "mean",
-            "main(x, s) : Vec F32 n × String → F32 ← mean(x)",
+            "main(x: Vec F32 n, s: String) → F32 ← mean(x)",
             "2.3333333",
         ),
         (
             "variance",
-            "main(x, s) : Seq F32 × String → F32 ← variance(x)",
+            "main(x: Seq F32, s: String) → F32 ← variance(x)",
             "1.5555557",
         ),
         (
             "items",
-            "main(x, s) : Seq F32 × String → F32 ← sum(x ÷ length(x)) + toF32(length(s))",
+            "main(x: Seq F32, s: String) → F32 ← sum(x ÷ length(x)) + toF32(length(s))",
             "9.333334",
         ),
     ] {
@@ -832,39 +832,39 @@ fn filters_match() {
         "[[3,2,1],[7,8],[true]]",
     ];
     let cases = [
-        ("ints", "main(v, m, s) : Vec Int _ × Seq Bool × String → (Vec Int _, String) ← (filter(m, v), s)", &ITEMS[..]),
-        ("mask-array", "main(v, m, s) : Vec Int _ × Vec Bool _ × String → (Vec Int _, String) ← (filter(m, v), s)", &ITEMS),
-        ("ints-only", "main(v, m, s) : Vec Int _ × Seq Bool × String → Vec Int _ ← filter(m, v)", &ITEMS),
-        ("divided", "main(v, m, s) : Vec Int _ × Seq Bool × String → (Vec Int _, Vec Int _, String) ← (filter(map(x ↦ 6 / x > 2, v), v), filter(m, v), s)", &DIVIDED),
-        ("bools", "main(v, m, s) : Vec Bool _ × Seq Bool × String → (Vec Bool _, String) ← (filter(m, v), s)", &BOOLS),
-        ("bool-items", "main(v, m, s) : Seq Bool × Seq Bool × String → (Seq Bool, String) ← (filter(m, v), s)", &BOOLS),
-        ("number", "main(v, k, m) : Vec Int 3 × Seq Int × Seq Bool → (Vec Int 2, Seq Int) ← (filter(m, v), k)", &KEPT),
-        ("name", "main(v, k, m) : Vec Int n × Vec Int k × Seq Bool → (Vec Int k, String) ← (filter(m, v), \"\")", &KEPT),
+        ("ints", "main(v: Vec Int _, m: Seq Bool, s: String) → (Vec Int _, String) ← (filter(m, v), s)", &ITEMS[..]),
+        ("mask-array", "main(v: Vec Int _, m: Vec Bool _, s: String) → (Vec Int _, String) ← (filter(m, v), s)", &ITEMS),
+        ("ints-only", "main(v: Vec Int _, m: Seq Bool, s: String) → Vec Int _ ← filter(m, v)", &ITEMS),
+        ("divided", "main(v: Vec Int _, m: Seq Bool, s: String) → (Vec Int _, Vec Int _, String) ← (filter(map(x ↦ 6 / x > 2, v), v), filter(m, v), s)", &DIVIDED),
+        ("bools", "main(v: Vec Bool _, m: Seq Bool, s: String) → (Vec Bool _, String) ← (filter(m, v), s)", &BOOLS),
+        ("bool-items", "main(v: Seq Bool, m: Seq Bool, s: String) → (Seq Bool, String) ← (filter(m, v), s)", &BOOLS),
+        ("number", "main(v: Vec Int 3, k: Seq Int, m: Seq Bool) → (Vec Int 2, Seq Int) ← (filter(m, v), k)", &KEPT),
+        ("name", "main(v: Vec Int n, k: Vec Int k, m: Seq Bool) → (Vec Int k, String) ← (filter(m, v), \"\")", &KEPT),
         (
             "bytes",
-            "main(b, m, s) : Vec U8 _ × Seq Bool × String → (Vec U8 _, String) ← (filter(m, b), s)",
+            "main(b: Vec U8 _, m: Seq Bool, s: String) → (Vec U8 _, String) ← (filter(m, b), s)",
             &BYTES,
         ),
         (
             "stacked",
-            "main(b, m, s) : Seq U8 × Seq Bool × String → (Vec U8 _, String) ← (filter(m, stack(b)), s)",
+            "main(b: Seq U8, m: Seq Bool, s: String) → (Vec U8 _, String) ← (filter(m, stack(b)), s)",
             &BYTES,
         ),
         (
             "wider",
-            "keep(v, m) : Vec Int[0..255] _ × Seq Bool → Vec Int[0..999] _ ← filter(m, v)
-main(b, m, s) : Seq Int[0..255] × Seq Bool × String → (Vec Int[0..999] _, Vec Int _, String) ←
+            "keep(v: Vec Int[0..255] _, m: Seq Bool) → Vec Int[0..999] _ ← filter(m, v)
+main(b: Seq Int[0..255], m: Seq Bool, s: String) → (Vec Int[0..999] _, Vec Int _, String) ←
   (keep(stack(b), m), filter(m, stack(b)), s)",
             &BYTES,
         ),
         // The result is read, compared, shared and filtered again.
-        ("used", "main(v, k, m) : Vec Int _ × Seq Int × Seq Bool → (Vec Int _, Int, Bool, Vec Int _, String) ←
+        ("used", "main(v: Vec Int _, k: Seq Int, m: Seq Bool) → (Vec Int _, Int, Bool, Vec Int _, String) ←
   kept ← filter(m, v)
   again ← filter(map(x ↦ x > 1, kept), kept)
   (kept, sum(kept) + length(again), kept = again, again, \"\")", &KEPT),
         // One owner per turn, from an arm that borrows or an arm that owns.
-        ("loop", "pick(v, m, x) : Vec Int _ × Seq Bool × Int → Vec Int _ ← if x > 2 then v else filter(m, v)
-main(v, k, m) : Vec Int _ × Seq Int × Seq Bool → (Int, Seq (Vec Int _), String) ←
+        ("loop", "pick(v: Vec Int _, m: Seq Bool, x: Int) → Vec Int _ ← if x > 2 then v else filter(m, v)
+main(v: Vec Int _, k: Seq Int, m: Seq Bool) → (Int, Seq (Vec Int _), String) ←
   (fold((s, x) ↦ s + sum(pick(v, m, x)), 0, v), map(x ↦ pick(v, m, x), v), \"\")", &KEPT),
     ];
     let packaged = Packaged::new();

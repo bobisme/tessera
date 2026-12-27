@@ -1,6 +1,6 @@
 use std.random (Key, derive, key, split, uniformInt)
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 type Suit ← Clubs | Diamonds | Hearts | Spades
 type Card ← ⟨suit: Suit ∥ rank: Int⟩

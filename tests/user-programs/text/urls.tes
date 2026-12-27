@@ -1,7 +1,7 @@
-use std.collections as collections
-use std.seq as seq
-use std.text as text
-use std.url as url
+use std.collections
+use std.seq
+use std.text
+use std.url
 
 ## Take an address apart and put a cleaned one together.
 type Report ← ⟨host: String ∥ port: String ∥ path: String ∥ query: Map String (Seq String) ∥ clean: String⟩

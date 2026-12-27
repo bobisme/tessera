@@ -65,11 +65,11 @@ fn values_without_a_text_form_are_refused() {
     let file = dir.path().join("refused.tes");
     for (source, message) in [
         (
-            "use std.path as path\nmain(n) : Int → String ←\n  p ← (n, path.fromText(\"a\"))\n  f\"{p}\"\n",
+            "use std.path\nmain(n: Int) → String ←\n  p ← (n, path.fromText(\"a\"))\n  f\"{p}\"\n",
             "interpolation cannot format (Int, Path)",
         ),
         (
-            "use std.time as time\nmain(n) : Int → String ←\n  t ← Some(time.monotonicNow())\n  f\"{t}\"\n",
+            "use std.time\nmain(n: Int) → String ←\n  t ← Some(time.monotonicNow())\n  f\"{t}\"\n",
             "interpolation cannot format Option",
         ),
     ] {

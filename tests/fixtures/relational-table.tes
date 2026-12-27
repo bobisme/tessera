@@ -4,7 +4,7 @@ type Sale ← ⟨key: Int[-1..8] ∥ label: String ∥ active: Bool⟩
 type Note ← ⟨key: Int[1..7] ∥ text: Option String⟩
 type Report ← ⟨selected: Seq (Int, String) ∥ inner: Seq (Int, String, Option String) ∥ outer: Seq (Int, String, Option (Option String)) ∥ totals: Seq (Int, String)⟩
 
-main(sales, notes) : Seq Sale × Seq Note → Report
+main(sales: Seq Sale, notes: Seq Note) → Report
   effects
   ← report(filter(sale ↦ sale.active, sales), map(note ↦ (note.key, note.text), notes))
 
@@ -15,4 +15,4 @@ report(rows, notes) ←
     ∥ outer: leftJoin(keyed, notes)
     ∥ totals: groupAggregate(sale ↦ sale.key, appendLabel, "", rows) ⟩
 
-appendLabel(total, sale) : String × Sale → String ← f"{total}/{sale.label}"
+appendLabel(total: String, sale: Sale) → String ← f"{total}/{sale.label}"

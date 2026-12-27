@@ -1,5 +1,5 @@
 use std.io (printOrFail)
-use std.task as task
+use std.task
 use std.time (after, milliseconds, monotonicNow, reached, sleep)
 
 # The order does not depend on how late a sleep ends. The owner's ends first and
@@ -21,4 +21,4 @@ run(n, unit) ←
   slept ← task.join(child)
   (slept, task.join(never), reached(monotonicNow(), after(start, milliseconds(n + 1))))
 
-main(n) : Int → (Option Int, Option Int, Bool) ← task.scope(run(n))
+main(n: Int) → (Option Int, Option Int, Bool) ← task.scope(run(n))

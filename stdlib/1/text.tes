@@ -1,27 +1,27 @@
-use super.bytes as bytes
+use super.bytes
 use super.math (floor, remainder)
-use super.seq as seq
+use super.seq
 
 pub use super.bytes (Error as BytesError, Span as ByteSpan)
 pub use super.valueOps (splitGraphemes as graphemes, splitRunes as toRunes, joinRunes as fromRunes)
 
 ## Lowercase the whole string using Unicode 18.0.0 default casing.
 ## The mapping may depend on surrounding scalars and does not normalize.
-pub lower(text) ← unicodeLower text
+pub lower(text) ← unicodeLower(text)
 
 ## Uppercase the whole string using Unicode 18.0.0 default casing. The result
 ## can be longer: "ß" becomes "SS".
-pub upper(text) ← unicodeUpper text
+pub upper(text) ← unicodeUpper(text)
 
 ## Split on Unicode 18.0.0 White_Space, omitting empty tokens.
 ## Preserve punctuation, case and the exact spelling of each token.
-pub words(text) ← unicodeWords text
+pub words(text) ← unicodeWords(text)
 
 pub type Error ← InvalidRange | EmptyNeedle | ByteError(BytesError)
 pub type Normalization ← NFC | NFD | NFKC | NFKD
 
 ## Trim Unicode White_Space from both ends. Preserve the interior verbatim.
-pub trim(text) : String → String ← unicodeTrim(text)
+pub trim(text: String) → String ← unicodeTrim(text)
 
 ## Trim Unicode White_Space from the start only.
 pub trimStart(text: String) → String ←
@@ -38,7 +38,7 @@ pub trimEnd(text: String) → String ←
 pub isBlank(text: String) → Bool ← trim(text) = ""
 
 ## Normalization is explicit and processes the whole string.
-pub normalize(text, form) : String × Normalization → String ←
+pub normalize(text: String, form: Normalization) → String ←
   match form
     NFC → unicodeNormalize(0, text)
     NFD → unicodeNormalize(1, text)
@@ -46,19 +46,19 @@ pub normalize(text, form) : String × Normalization → String ←
     NFKD → unicodeNormalize(3, text)
 
 ## UTF-8 byte offsets of the scalar boundaries, including the terminal offset.
-pub scalarOffsets(text) : String → Seq Int ← unicodeScalarOffsets(text)
+pub scalarOffsets(text: String) → Seq Int ← unicodeScalarOffsets(text)
 
 ## UTF-8 byte offsets of the extended grapheme boundaries, including the terminal offset.
-pub graphemeOffsets(text) : String → Seq Int ← unicodeGraphemeOffsets(text)
+pub graphemeOffsets(text: String) → Seq Int ← unicodeGraphemeOffsets(text)
 
 ## Both zero-based, half-open byte endpoints must lie on scalar boundaries.
-pub sliceBytes(text, start, end) : String × Int × Int → Result String Error ←
+pub sliceBytes(text: String, start: Int, end: Int) → Result String Error ←
   match unicodeSliceBytes(start, end, text)
     None → Err(InvalidRange)
     Some(part) → Ok(part)
 
 ## First exact match as a half-open byte span. An empty needle matches at zero.
-pub find(text, needle) : String × String → Option ByteSpan ←
+pub find(text: String, needle: String) → Option ByteSpan ←
   encoded ← bytes.encodeUtf8(needle)
   match bytes.find(bytes.view(bytes.encodeUtf8(text)), encoded)
     None → None()
@@ -168,32 +168,32 @@ pub replaceFirst(text: String, needle: String, replacement: String) → String �
     None → text
 
 ## Split at exact, left-to-right nonoverlapping matches. Keep all empty pieces.
-pub split(text, separator) : String × String → Result (Seq String) Error ←
+pub split(text: String, separator: String) → Result (Seq String) Error ←
   if separator = "" then Err(EmptyNeedle) else Ok(unicodeSplitLiteral(separator, text))
 
 pub opaque type Builder ← TextBuilder(bytes.Builder)
 
 ## A snapshot builder with a nonnegative capacity in UTF-8 bytes.
-pub builder(capacity) : Int → Result Builder Error ←
+pub builder(capacity: Int) → Result Builder Error ←
   chunks ← mapErr(ByteError, bytes.builder(capacity))?
   Ok(TextBuilder(chunks))
 
 ## Append a string without normalization or mutation of the old snapshot.
-pub append(input, text) : Builder × String → Result Builder Error ←
+pub append(input: Builder, text: String) → Result Builder Error ←
   match input
     TextBuilder(chunks) → appendText(chunks, text)
 
-appendText(chunks, text) : bytes.Builder × String → Result Builder Error ←
+appendText(chunks: bytes.Builder, text: String) → Result Builder Error ←
   next ← mapErr(ByteError, bytes.append(chunks, bytes.encodeUtf8(text)))?
   Ok(TextBuilder(next))
 
 ## Concatenate the snapshot. Every chunk is an encoding of a valid string.
-pub finish(input) : Builder → String ←
+pub finish(input: Builder) → String ←
   match input
     TextBuilder(chunks) → bytes.decodeUtf8Lossy(bytes.finish(chunks))
 
 ## Join in order with separators between pieces, under a UTF-8 byte limit.
-pub join(capacity, separator, pieces) : Int × String × Seq String → Result String Error ←
+pub join(capacity: Int, separator: String, pieces: Seq String) → Result String Error ←
   total ← fold((used, piece) ↦ used + length(encodeUtf8(piece)), 0, pieces)
   gaps ← if length(pieces) = 0 then 0 else length(pieces) - 1
   match ()
@@ -203,22 +203,22 @@ pub join(capacity, separator, pieces) : Int × String × Seq String → Result S
 
 ## Replace all exact nonoverlapping matches, without searching replacement text.
 ## Limit the result in UTF-8 bytes.
-pub replace(capacity, text, needle, replacement) : Int × String × String × String → Result String Error ←
+pub replace(capacity: Int, text: String, needle: String, replacement: String) → Result String Error ←
   pieces ← split(text, needle)?
   join(capacity, replacement, pieces)
 
 ## Format signed Int in ASCII decimal, without grouping or locale.
-pub formatInt(value) : Int → String ← f"{value}"
+pub formatInt(value: Int) → String ← f"{value}"
 
 ## As formatInt, with an explicit plus on nonnegative values.
-pub formatSignedInt(value) : Int → String ←
+pub formatSignedInt(value: Int) → String ←
   if value < 0 then formatInt(value) else f"+{value}"
 
 ## Write an F64 with a fixed number of decimals, as `{:.2f}` does in Python:
 ## `formatFixed(2.5, 2)` is "2.50". The result is the nearest such decimal to
 ## the exact value, ties to even. Fails if `places` is outside 0..15 or
 ## `value` is 2^63 or more in either direction.
-pub formatFixed(value, places) : F64 × Int → String ←
+pub formatFixed(value: F64, places: Int) → String ←
   size ← if value < 0 then -value else value
   whole ← floor(size)
   scale ← powersOfTen()[places]
@@ -230,11 +230,11 @@ pub formatFixed(value, places) : F64 × Int → String ←
   minus ← if value < 0 then "-" else ""
   if places = 0 then f"{minus}{units}" else f"{minus}{units}.{decimals}"
 
-powersOfTen() : () → Seq Int ← [1,10,100,1000,10000,100000,1000000,10000000,100000000,1000000000,10000000000,100000000000,1000000000000,10000000000000,100000000000000,1000000000000000]
+powersOfTen() → Seq Int ← [1,10,100,1000,10000,100000,1000000,10000000,100000000,1000000000,10000000000,100000000000,1000000000000,10000000000000,100000000000000,1000000000000000]
 
 # Round `part × scale` to an Int, for 0 ≤ part < 1. The product is rounded
 # already, so compare its distance from the halfway point with what it lost.
-scaledPart(part, scale, whole) : F64 × Int × Int → Int ←
+scaledPart(part: F64, scale: Int, whole: Int) → Int ←
   scaled ← part × toF64(scale)
   below ← floor(scaled)
   past ← scaled - toF64(below) - 0.5
@@ -244,20 +244,20 @@ scaledPart(part, scale, whole) : F64 × Int × Int → Int ←
 
 # The exact value of `a × b - scaled`, found by splitting each factor into
 # halves whose products are exact (Dekker, 1971).
-lostBy(a, b, scaled) : F64 × F64 × F64 → F64 ←
+lostBy(a: F64, b: F64, scaled: F64) → F64 ←
   aHigh ← highHalf(a)
   bHigh ← highHalf(b)
   aLow ← a - aHigh
   bLow ← b - bHigh
   aHigh × bHigh - scaled + aHigh × bLow + aLow × bHigh + aLow × bLow
 
-highHalf(x) : F64 → F64 ←
+highHalf(x: F64) → F64 ←
   shifted ← x × 134217729.0
   shifted - (shifted - x)
 
 ## Repeat `fill` before the text until it has `width` Unicode scalars. Text
 ## that is already as long is unchanged.
-pub padStart(text, width, fill) : String × Int × Rune → String ←
+pub padStart(text: String, width: Int, fill: Rune) → String ←
   f"{repeat(f"{fill}", width - length(text))}{text}"
 
 ## Repeat `fill` after the text until it has `width` Unicode scalars.
@@ -288,7 +288,7 @@ utf16Units(code: Int) → Seq Int ←
   if above < 0 then [code] else [55296+quotient(above,1024),56320+remainder(above,1024)]
 
 ## The Unicode number of a scalar: `codePoint('a')` is 97.
-pub codePoint(rune) : Rune → Int ←
+pub codePoint(rune: Rune) → Int ←
   units ← encodeUtf8(fromRunes([rune]))
   first ← toInt(units[0])
   match length(units)
@@ -298,11 +298,11 @@ pub codePoint(rune) : Rune → Int ←
     _ → (((first - 240) × 64 + sixBits(units, 1)) × 64 + sixBits(units, 2)) × 64 + sixBits(units, 3)
 
 # Every UTF-8 byte after the first adds six bits to a marker, 128.
-sixBits(units, at) : Bytes × Int → Int ← toInt(units[at]) - 128
+sixBits(units: Bytes, at: Int) → Int ← toInt(units[at]) - 128
 
 ## The scalar with a Unicode number, or None if there is none: numbers outside
 ## 0..1114111 and the surrogates 55296..57343 in between.
-pub fromCodePoint(code) : Int → Option Rune ←
+pub fromCodePoint(code: Int) → Option Rune ←
   if 0 ≤ code ≤ 55295 or 57344 ≤ code ≤ 1114111 then Some(unicodeRune(code)) else None()
 
 ## Why text is not a number. `offset` counts UTF-8 bytes, as elsewhere here.
@@ -312,28 +312,28 @@ pub type NumberCode ← ExpectedDigit | ExpectedEnd | OutOfRange
 
 ## Read `[+-]?[0-9]+` as an Int. The whole text must match: no spaces,
 ## separators or non-ASCII digits. Values outside 64 bits return OutOfRange.
-pub parseInt(text) : String → Result Int NumberError ←
+pub parseInt(text: String) → Result Int NumberError ←
   start ← if length(text) > 0 and isSign(text[0]) then 1 else 0
   digits ← (runeIds("0123456789", slice(start, length(text), text)) → mapErr(at ↦ unexpected(start + at, at > 0)))?
   if length(digits) = 0 then Err(unexpected(start, false)) else readDigits(digits, start = 1 and text[0] = '-')
 
 # Everything before the first error is ASCII, so rune and byte offsets agree.
-unexpected(offset, complete) : Int × Bool → NumberError ←
+unexpected(offset: Int, complete: Bool) → NumberError ←
   ⟨offset: offset ∥ code: if complete then ExpectedEnd else ExpectedDigit⟩
 
-outOfRange() : () → NumberError ← ⟨offset: 0 ∥ code: OutOfRange⟩
+outOfRange() → NumberError ← ⟨offset: 0 ∥ code: OutOfRange⟩
 
-isSign(rune) : Rune → Bool ← rune = '-' or rune = '+'
+isSign(rune: Rune) → Bool ← rune = '-' or rune = '+'
 
 # Accumulate a negative value, whose range is one larger than the positive one.
-readDigits(digits, negative) : Seq Int × Bool → Result Int NumberError ←
+readDigits(digits: Seq Int, negative: Bool) → Result Int NumberError ←
   total ← tryFold(appendDigit, 0, digits)?
   match ()
     _ if negative → Ok(total)
     _ if total = -9223372036854775808 → Err(outOfRange())
     _ → Ok(0 - total)
 
-appendDigit(total, digit) : Int × Int → Result Int NumberError ←
+appendDigit(total: Int, digit: Int) → Result Int NumberError ←
   cutoff ← -922337203685477580
   if total < cutoff or (total = cutoff and digit > 8) then Err(outOfRange()) else Ok(total × 10 - digit)
 
@@ -382,14 +382,14 @@ nextDigit(rest: Int, runes: Seq Rune, base: Int, symbols: String) → (Int, Seq 
 ## Read `[+-]?([0-9]+(.[0-9]*)?|.[0-9]+)([eE][+-]?[0-9]+)?` as the nearest F64,
 ## ties to even. The whole text must match. A value that rounds past the largest F64
 ## returns OutOfRange; one too small rounds to zero and keeps its sign.
-pub parseF64(text) : String → Result F64 NumberError ←
+pub parseF64(text: String) → Result F64 NumberError ←
   match f64FromDecimal(text)
     Some(value) → Ok(value)
     None → Err(f64Problem(text))
 
 # Why a text is not an F64: the first rune that cannot continue a decimal, or
 # else its size.
-f64Problem(text) : String → NumberError ←
+f64Problem(text: String) → NumberError ←
   match tryFold(f64Rune, ⟨at: 0 ∥ part: Start⟩, toRunes(text))
     Err(problem) → problem
     Ok(last) → if complete(last.part) then outOfRange() else unexpected(last.at, false)
@@ -398,14 +398,14 @@ f64Problem(text) : String → NumberError ←
 type F64Part ← Start | Sign | Lead | Whole | Point | Fraction | Exponent | ExponentSign | ExponentDigits
 type F64State ← ⟨at: Int ∥ part: F64Part⟩
 
-complete(part) : F64Part → Bool ← part = Whole or part = Point or part = Fraction or part = ExponentDigits
+complete(part: F64Part) → Bool ← part = Whole or part = Point or part = Fraction or part = ExponentDigits
 
-f64Rune(state, rune) : F64State × Rune → Result F64State NumberError ←
+f64Rune(state: F64State, rune: Rune) → Result F64State NumberError ←
   match nextPart(state.part, rune)
     None → Err(unexpected(state.at, complete(state.part)))
     Some(part) → Ok(⟨at: state.at + 1 ∥ part: part⟩)
 
-nextPart(part, rune) : F64Part × Rune → Option F64Part ←
+nextPart(part: F64Part, rune: Rune) → Option F64Part ←
   match part
     _ if '0' ≤ rune ≤ '9' → Some(afterDigit(part))
     Start if isSign(rune) → Some(Sign)
@@ -415,7 +415,7 @@ nextPart(part, rune) : F64Part × Rune → Option F64Part ←
     _ if (rune = 'e' or rune = 'E') and (part = Whole or part = Point or part = Fraction) → Some(Exponent)
     _ → None
 
-afterDigit(part) : F64Part → F64Part ←
+afterDigit(part: F64Part) → F64Part ←
   match part
     Start → Whole
     Sign → Whole
@@ -427,13 +427,13 @@ afterDigit(part) : F64Part → F64Part ←
 
 pub type WordLimitError ← WordTooLong | TooManyKeys
 
-wordLimit(word) : Bool → WordLimitError ←
+wordLimit(word: Bool) → WordLimitError ←
   if word then WordTooLong else TooManyKeys
 
 ## Count lowercase whitespace-delimited words from owned UTF-8 chunks.
 ## Limits are (source bytes, scalars per lowercase word, distinct words).
 ## An empty chunk fails with NoProgress. End the stream to signal EOF.
 ## The outer Result reports read or UTF-8 errors. The inner Result reports word/key limits.
-pub countUtf8Words(limits, chunks) : (Int, Int, Int) × Stream Bytes IOError → Result (Result (Map String Int) WordLimitError) IOError ←
+pub countUtf8Words(limits: (Int, Int, Int), chunks: Stream Bytes IOError) → Result (Result (Map String Int) WordLimitError) IOError ←
   result ← unicodeWordFrequencies(limits, chunks)?
   Ok(result → mapErr(wordLimit))

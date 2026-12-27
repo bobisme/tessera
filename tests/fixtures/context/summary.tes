@@ -1,12 +1,12 @@
 length(xs) ← xs → sum
 
-pub summarize(xs) : Vec Int n → Int
+pub summarize(xs: Vec Int n) → Int
   spec
     requires n ≥ 1
     ensures result sum-of xs
-  ← length xs
+  ← length(xs)
 
-pub report(xs) : Vec Int n → Int ← summarize(xs)
+pub report(xs: Vec Int n) → Int ← summarize(xs)
 
 test summarize
   [2, 3] ⇒ 5

@@ -1187,12 +1187,12 @@ fn dump_traces_an_output_and_failed_guard_to_linked_source() {
     let root = directory.path().canonicalize().unwrap();
     fs::write(
         root.join("main.tes"),
-        "use arithmetic (twice)\nmain(x) : Int → Int ← twice(x)\n",
+        "use arithmetic (twice)\nmain(x: Int) → Int ← twice(x)\n",
     )
     .unwrap();
     fs::write(
         root.join("arithmetic.tes"),
-        "pub twice(x) : Int → Int ← x + x\n",
+        "pub twice(x: Int) → Int ← x + x\n",
     )
     .unwrap();
     let dump = build(&root);
@@ -1200,7 +1200,7 @@ fn dump_traces_an_output_and_failed_guard_to_linked_source() {
     assert_eq!(
         dump,
         concat!(
-            "origin0 graph=%9 operation=\"arithmetic.tes\":1:33..34 inlined-at=\"main.tes\":2:26..34\n",
+            "origin0 graph=%9 operation=\"arithmetic.tes\":1:32..33 inlined-at=\"main.tes\":2:25..33\n",
             "site0 arithmetic \"add\" @origin0\n",
             "fn0 \"main\"(i64) -> (i64) can-fail {\n",
             "bb0(%0: i64):\n",

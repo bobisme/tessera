@@ -1,16 +1,16 @@
 use std.fs (replaceFileAtomic, tryReadBytes)
-use std.json as json
+use std.json
 use std.json (Error as JsonError, Json)
 
 type StoreError ← Usage | Read(IOError) | InvalidJson(JsonError) | NotObject | NonTextValue(String) | Encode(JsonError) | Replace(IOError)
 type Reply ← Found(String) | Missing | Saved
 
-validateText(unit, entry) : Unit × (String, Json) → Result Unit StoreError ←
+validateText(unit: Unit, entry: (String, Json)) → Result Unit StoreError ←
   match entry.1
     json.Text(_) → Ok(())
     _ → Err(NonTextValue(entry.0))
 
-decodeStore(bytes) : Bytes → Result (Map String Json) StoreError ←
+decodeStore(bytes: Bytes) → Result (Map String Json) StoreError ←
   document ← (json.decode(bytes, json.defaults()) → mapErr(InvalidJson))?
   match document
     json.Object(entries) →
@@ -18,20 +18,20 @@ decodeStore(bytes) : Bytes → Result (Map String Json) StoreError ←
       Ok(entries)
     _ → Err(NotObject)
 
-readStore(path) : String → Result (Map String Json) StoreError ←
+readStore(path: String) → Result (Map String Json) StoreError ←
   bytes ← (tryReadBytes(path, json.defaults().bytes) → mapErr(Read))?
   decodeStore(bytes)
 
-get(path, key) : String × String → Result Reply StoreError ←
+get(path: String, key: String) → Result Reply StoreError ←
   entries ← readStore(path)?
   if containsKey(key, entries) then found(key, mapGet(key, entries)) else Ok(Missing)
 
-found(key, value) : String × Json → Result Reply StoreError ←
+found(key: String, value: Json) → Result Reply StoreError ←
   match value
     json.Text(text) → Ok(Found(text))
     _ → Err(NonTextValue(key))
 
-put(path, key, value) : String × String × String → Result Reply StoreError ←
+put(path: String, key: String, value: String) → Result Reply StoreError ←
   entries ← readStore(path)?
   next ← mapInsert(key, json.Text(value), entries)
   text ← (json.encode(json.Object(next), json.defaults()) → mapErr(Encode))?
@@ -39,7 +39,7 @@ put(path, key, value) : String × String × String → Result Reply StoreError �
     Ok(_) → Ok(Saved)
     Err(error) → Err(Replace(error))
 
-main(command, path, key, value) : String × String × String × String → Result Reply StoreError ←
+main(command: String, path: String, key: String, value: String) → Result Reply StoreError ←
   match command
     _ if command = "get" → get(path, key)
     _ if command = "put" → put(path, key, value)

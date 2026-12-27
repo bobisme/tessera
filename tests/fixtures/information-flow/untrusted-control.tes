@@ -1,5 +1,5 @@
 use std.fs (tryWriteText)
 
-main(flag) : Bool → Unit ←
+main(flag: Bool) → Unit ←
   _ ← if flag then discard(tryWriteText("output", "chosen")) else ()
   ()

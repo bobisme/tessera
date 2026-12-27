@@ -67,7 +67,7 @@ fn transitive_contract_edits_rebind_evidence_to_current_source() {
     fs::write(file("api.tes"), "pub use leaf (prefix)").unwrap();
     fs::write(
         file("app.tes"),
-        "use api (prefix)\nmain(x)\n  spec\n    requires length x ≥ 5\n  ← prefix x",
+        "use api (prefix)\nmain(x)\n  spec\n    requires length x ≥ 5\n  ← prefix(x)",
     )
     .unwrap();
     let recorder = Recorder::default();
@@ -271,7 +271,7 @@ fn receipts_survive_notation_renumbering_and_restoration() {
         ),
         (2, 1, 1, 1)
     );
-    let moved = edit(&DAY.replace("frequencies xs", "xs → reverse → frequencies"));
+    let moved = edit(&DAY.replace("frequencies(xs)", "xs → reverse → frequencies"));
     assert_eq!((moved.restored, moved.retained, moved.checked), (1, 1, 0));
     assert!(moved.receipts.iter().all(|r| r.issued_on == 1));
     let duplicate = edit(&DAY.replace("desc", "asc"));

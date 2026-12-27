@@ -98,7 +98,7 @@ type Program<'a> = (&'a str, &'a str, &'a [&'a str]);
 const VALUES: &[Program<'_>] = &[
     (
         "bytes",
-        "main(n) : Int → Result (Bytes, Option Bytes, Bool) IOError ←
+        "main(n: Int) → Result (Bytes, Option Bytes, Bool) IOError ←
   a ← fs.tryReadBytes(\"data\", 100)?
   b ← fs.tryReadBytes(if n = 1 then \"empty\" else \"sub/data\", 100)?
   c ← if n > 2 then a else b
@@ -109,7 +109,7 @@ const VALUES: &[Program<'_>] = &[
     // A quotient of large numbers, and a failure after an effect.
     (
         "quotients",
-        "main(n) : Int → Result F64 IOError ←
+        "main(n: Int) → Result F64 IOError ←
   half ← n ÷ 3
   _ ← print(f\"half {half}\\n\")?
   part ← quotient(12, n - 9007199254740995)
@@ -120,7 +120,7 @@ const VALUES: &[Program<'_>] = &[
     // Errors are equal whatever site returned them.
     (
         "errors",
-        "main(n) : Int → (Bool, Bool, Result Bytes IOError) ←
+        "main(n: Int) → (Bool, Bool, Result Bytes IOError) ←
   a ← fs.tryReadBytes(\"absent\", 9)
   b ← fs.tryReadBytes(if n = 1 then \"absent\" else \"escape\", 9)
   c ← fs.tryReadBytes(\"data\", n)
@@ -130,7 +130,7 @@ const VALUES: &[Program<'_>] = &[
     ),
     (
         "error-main",
-        "main(n) : Int → Result Unit IOError ←
+        "main(n: Int) → Result Unit IOError ←
   _ ← print(\"a\")?
   _ ← match n
     _ if n = 1 → fs.tryReadBytes(\"absent\", 5)?
@@ -142,9 +142,9 @@ const VALUES: &[Program<'_>] = &[
     ),
     (
         "loop-prints",
-        "main(n) : Int → Result Int String ← tryFold(step, 10, [1, 2, n, 5])
+        "main(n: Int) → Result Int String ← tryFold(step, 10, [1, 2, n, 5])
 
-step(total, x) : Int × Int → Result Int String ←
+step(total: Int, x: Int) → Result Int String ←
   part ← quotient(total, x)
   _ ← mapErr(ignored ↦ \"print\", print(f\"{x} {part}\\n\"))?
   if x = 7 then Err(f\"seven after {total}\") else Ok(total + x)
@@ -153,11 +153,11 @@ step(total, x) : Int × Int → Result Int String ←
     ),
     (
         "loop-reads",
-        "main(n) : Int → Result (Seq String) IOError ← tryFold(step, start(), [0, 3, n, 2])
+        "main(n: Int) → Result (Seq String) IOError ← tryFold(step, start(), [0, 3, n, 2])
 
-start() : () → Seq String ← [\"s\"]
+start() → Seq String ← [\"s\"]
 
-step(kept, k) : Seq String × Int → Result (Seq String) IOError ←
+step(kept: Seq String, k: Int) → Result (Seq String) IOError ←
   part ← fs.withFile(if k = 5 then \"absent\" else \"data\", ReadOnly, f ↦ fs.readUpTo(k, f))?
   whole ← fs.tryReadBytes(\"sub/data\", 9)?
   size ← length(part) + length(whole)
@@ -170,7 +170,7 @@ step(kept, k) : Seq String × Int → Result (Seq String) IOError ←
     ),
     (
         "loop-chunks",
-        "main(limit) : Int → Result (Result Int Int) IOError ←
+        "main(limit: Int) → Result (Result Int Int) IOError ←
   fs.withFile(\"data\", ReadOnly, file ↦ Ok(loopFuel(total ↦ advance(file, total), limit, 0)))
 
 advance(file, total) ←
@@ -183,7 +183,7 @@ advance(file, total) ←
     // Views of text made in this invocation cross printing and failures.
     (
         "text-bytes",
-        "main(n) : Int → Result (String, Bytes) String ←
+        "main(n: Int) → Result (String, Bytes) String ←
   made ← f\"é{n}日\"
   raw ← encodeUtf8(made)
   part ← slice(n, length(raw), raw)
@@ -193,7 +193,7 @@ advance(file, total) ←
   _ ← mapErr(ignored ↦ \"print\", print(text))?
   Ok((slice(0, 1, text), part))
 
-badAt(part) : Bytes → String ←
+badAt(part: Bytes) → String ←
   at ← utf8ErrorOffset(decodeUtf8(part))
   f\"bad at {at}\"
 ",
@@ -201,7 +201,7 @@ badAt(part) : Bytes → String ←
     ),
     (
         "inputs",
-        "main(s, xs, o) : String × Seq String × Option Int → Result ⟨s: String ∥ xs: Seq String⟩ String ←
+        "main(s: String, xs: Seq String, o: Option Int) → Result ⟨s: String ∥ xs: Seq String⟩ String ←
   _ ← printOrFail(s)
   k ← match o
     Some(v) → v
@@ -273,9 +273,9 @@ main(n: Int) → Result I64 IOError ←
 ];
 
 const DECODE: &str = "
-decodeAll(words) : Seq NativeString → Result String IOError ← tryFold(add, \"\", words)
+decodeAll(words: Seq NativeString) → Result String IOError ← tryFold(add, \"\", words)
 
-add(out, word) : String × NativeString → Result String IOError ←
+add(out: String, word: NativeString) → Result String IOError ←
   text ← cli.decode(word)?
   Ok(f\"{out}{text}|\")
 ";
@@ -283,7 +283,7 @@ add(out, word) : String × NativeString → Result String IOError ←
 const ARGUMENTS: &[Program<'_>] = &[
     (
         "count",
-        "main() : () → Result Int IOError ←
+        "main() → Result Int IOError ←
   words ← cli.args()?
   _ ← print(\"counted\\n\")?
   Ok(length(words))
@@ -292,7 +292,7 @@ const ARGUMENTS: &[Program<'_>] = &[
     ),
     (
         "decode",
-        "main() : () → Result (String, Bool) IOError ←
+        "main() → Result (String, Bool) IOError ←
   words ← cli.args()?
   again ← cli.args()?
   text ← decodeAll(again)?
@@ -302,7 +302,7 @@ const ARGUMENTS: &[Program<'_>] = &[
     ),
     (
         "tool",
-        "main() : () → Result Unit String ←
+        "main() → Result Unit String ←
   words ← mapErr(ignored ↦ \"no arguments\", cli.args())?
   texts ← mapErr(ignored ↦ \"not text\", decodeAll(words))?
   _ ← if length(words) = 0 then Err(\"usage\")? else ()
@@ -319,7 +319,7 @@ const ARGUMENTS: &[Program<'_>] = &[
         "values",
         "type Box ← Full(NativeString, Int) | Void
 
-main(n) : Int → Result (Bool, Bool, String) IOError ←
+main(n: Int) → Result (Bool, Bool, String) IOError ←
   words ← cli.args()?
   box ← if length(words) > 1 then Full(words[n], 2) else Void()
   text ← match box
@@ -562,7 +562,7 @@ pub(super) fn values(
     let compiled = grid.compile(
         &build,
         "bounded",
-        "main(n) : Int → Result Int IOError ←
+        "main(n: Int) → Result Int IOError ←
   match loopFuel(step, n, 0)
     Ok(total) → Ok(total)
     Err(total) → Ok(total)
@@ -572,7 +572,7 @@ step(total) ←
     Ok(size) → Continue(total + size)
     Err(_) → Stop(total)
 
-one() : () → Result Int IOError ←
+one() → Result Int IOError ←
   words ← cli.args()?
   path ← cli.decode(words[0])?
   scoped ← fs.withFile(path, ReadOnly, f ↦ fs.readUpTo(65536, f))?
@@ -705,7 +705,7 @@ pub(super) fn arguments(
         let binary = grid.root.join(format!("refused-{name}"));
         fs::write(
             &source,
-            format!("use std.cli as cli\nmain() : () → Result ({ty}) IOError ←\n  words ← cli.args()?\n  Ok({value})\n"),
+            format!("use std.cli\nmain() → Result ({ty}) IOError ←\n  words ← cli.args()?\n  Ok({value})\n"),
         )
         .unwrap();
         let output = build(&source, &binary)

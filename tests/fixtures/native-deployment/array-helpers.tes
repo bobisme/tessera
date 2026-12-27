@@ -1,9 +1,9 @@
 # A helper over arrays, called twice by a program with text and a record.
-scaled(rows, by) : Matrix Int n k × Vec Int k → (Matrix Int n k, Vec Int n) ←
+scaled(rows: Matrix Int n k, by: Vec Int k) → (Matrix Int n k, Vec Int n) ←
   all ← rows * by
   (all, all → sumAxis 1)
 
-main(table, by) : ⟨name: String ∥ rows: Matrix Int _ _⟩ × Vec Int _ → (String, Matrix Int _ _, Vec Int _) ←
+main(table: ⟨name: String ∥ rows: Matrix Int _ _⟩, by: Vec Int _) → (String, Matrix Int _ _, Vec Int _) ←
   (once, _) ← scaled(table.rows, by)
   (twice, totals) ← scaled(once, by)
   (table.name, twice, totals)

@@ -115,12 +115,12 @@ fn refuses_provider_and_secret_entries_before_reporting_inputs() {
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("secret.tes"),
-        "main(xs) : Seq (Secret String) → Int ← 1\n",
+        "main(xs: Seq (Secret String)) → Int ← 1\n",
     )
     .unwrap();
     fs::write(
         root.path().join("effect.tes"),
-        "use std.io (print)\nmain(xs) : Seq Int → Result Unit IOError ← print(\"effect\")\n",
+        "use std.io (print)\nmain(xs: Seq Int) → Result Unit IOError ← print(\"effect\")\n",
     )
     .unwrap();
     let reference = fixture_dir().join("history-reference.tes");
@@ -178,7 +178,7 @@ fn a_candidate_that_fixes_only_the_reduction_still_fails() {
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("partial.tes"),
-        "main(xs) : Vec I64 n → ⟨total: I64⟩ ← ⟨total: xs → take 3 → reverse → sum⟩\n",
+        "main(xs: Vec I64 n) → ⟨total: I64⟩ ← ⟨total: xs → take 3 → reverse → sum⟩\n",
     )
     .unwrap();
     let fixtures = fixture_dir();
@@ -208,13 +208,13 @@ fn reports_the_dependency_declaration_and_package_call() {
             "app",
             "[package]\nname='app'\nversion='0.1.0'\n[dependencies]\nreadings={path='../readings'}\n",
             "main.tes",
-            "use readings (total)\nmain(xs) : Vec I64 n → ⟨total: I64⟩ ← ⟨total: total xs⟩\n",
+            "use readings (total)\nmain(xs: Vec I64 n) → ⟨total: I64⟩ ← ⟨total: total(xs)⟩\n",
         ),
         (
             "readings",
             "[package]\nname='readings'\nversion='0.1.0'\n",
             "lib.tes",
-            "pub total(xs) : Vec I64 n → I64 ← sum xs\n",
+            "pub total(xs: Vec I64 n) → I64 ← sum(xs)\n",
         ),
     ] {
         let dir = root.path().join(package);
@@ -260,7 +260,7 @@ fn runs_real_vectors_with_the_declared_f32_arithmetic() {
     ] {
         fs::write(
             root.path().join(path),
-            format!("total(xs) : Vec F32 n → F32\n  ← {calculation}\n"),
+            format!("total(xs: Vec F32 n) → F32\n  ← {calculation}\n"),
         )
         .unwrap();
     }
@@ -337,14 +337,14 @@ fn generates_operator_repairs_in_package_overlays_and_rechecks_reduced_histories
         "[package]\nname='history'\nversion='0.1.0'\n",
     )
     .unwrap();
-    let source = "advance(state, event) ← state + event\nmain(events) : Seq I64 → I64 ← fold(advance, 1, events)\n";
+    let source = "advance(state, event) ← state + event\nmain(events: Seq I64) → I64 ← fold(advance, 1, events)\n";
     let entry = dir.join("src/main.tes");
     fs::write(&entry, source).unwrap();
     let reference = tempfile::tempdir().unwrap();
     let reference_entry = reference.path().join("reference.tes");
     fs::write(
         &reference_entry,
-        "main(events) : Seq I64 → I64 ← fold(update, 1, events)\nupdate(state, event) ← state - event\n",
+        "main(events: Seq I64) → I64 ← fold(update, 1, events)\nupdate(state, event) ← state - event\n",
     )
     .unwrap();
     fs::write(
@@ -402,7 +402,7 @@ fn an_error_returned_by_any_entry_is_a_failure() {
     for name in ["main", "size"] {
         let source = |long: &str| {
             format!(
-                "{name}(events) : Seq Int → Result Int String ← if length(events) > 1 then {long} else Ok(length(events))\n"
+                "{name}(events: Seq Int) → Result Int String ← if length(events) > 1 then {long} else Ok(length(events))\n"
             )
         };
         fs::write(dir.join("broken.tes"), source("Err(\"long\")")).unwrap();
@@ -434,12 +434,12 @@ fn generates_nearby_numeric_arguments_of_the_failing_operation() {
     let dir = root.path();
     fs::write(
         dir.join("broken.tes"),
-        "step(state, event) ← quotient(event, 0)\nmain(events) : Seq Int → Int ← fold(step, 0, events)\n",
+        "step(state, event) ← quotient(event, 0)\nmain(events: Seq Int) → Int ← fold(step, 0, events)\n",
     )
     .unwrap();
     fs::write(
         dir.join("reference.tes"),
-        "step(state, event) ← event\nmain(events) : Seq Int → Int ← fold(step, 0, events)\n",
+        "step(state, event) ← event\nmain(events: Seq Int) → Int ← fold(step, 0, events)\n",
     )
     .unwrap();
     fs::write(

@@ -1,8 +1,8 @@
-use std.task as task
+use std.task
 use std.io (printOrFail as print)
 
 run(unit) ←
   fifo ← task.channel(0, "")
   print("unreachable")
 
-main() : () → Unit ← task.scope(run)
+main() → Unit ← task.scope(run)

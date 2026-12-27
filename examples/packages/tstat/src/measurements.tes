@@ -1,7 +1,7 @@
-use std.csv as csv
+use std.csv
 pub use std.csv (Error as CsvError, Reader as CsvReader)
-use std.seq as seq
-use std.text as text
+use std.seq
+use std.text
 
 ## One row's group and value.
 pub type Measurement ← ⟨group: String ∥ value: F64⟩

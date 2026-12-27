@@ -13,10 +13,10 @@ const CONTRACT: &str = include_str!("../fixtures/native-coverage/contract-file.t
 
 /// Three nested scopes whose innermost callback fails by `mode`: a checked
 /// division, a returned error, or no failure before the closes.
-const NESTED: &str = "use std.fs as fs
+const NESTED: &str = "use std.fs
 use std.io (print, printOrFail)
 
-main(mode) : Int → Result Int IOError ←
+main(mode: Int) → Result Int IOError ←
   _ ← printOrFail(\"before\")
   size ← fs.withFile(\"data\", ReadOnly, first ↦ outer(first, mode))?
   _ ← printOrFail(\"after\")
@@ -42,7 +42,7 @@ body(third, mode) ←
 /// Byte values used across later reads, scopes, branches and the result.
 const LIFETIMES: &str = "use std.fs (streamFile, tryReadBytes, withFile, readUpTo)
 
-main(n) : Int → Result (Seq Bytes) IOError ←
+main(n: Int) → Result (Seq Bytes) IOError ←
   kept ← takeUpTo(2, streamFile(3, \"data\"))?
   early ← tryReadBytes(\"data\", 100)?
   pair ← (tryReadBytes(\"sub/data\", 100)?, n)
@@ -66,13 +66,13 @@ mixed(file, outer) ←
 /// Nested state that grows across reads, is kept from before the scope, and is
 /// owned when a read, an open or a later division fails.
 const COLLECTED: &str = "use std.collections as c
-use std.fs as fs
+use std.fs
 use std.io (printOrFail)
-use std.seq as seq
+use std.seq
 
 type Log ← ⟨sizes: Seq (Int, String) ∥ seen: Map Int (Seq Int) ∥ kept: Seq (Seq String)⟩
 
-main(path, n) : String × Int → Result (Log, Log, Int) IOError ←
+main(path: String, n: Int) → Result (Log, Log, Int) IOError ←
   begun ← note(start(n), 0)
   _ ← printOrFail(\"begun\")
   log ← fs.withFile(path, ReadOnly, file ↦ pump(file, n, begun))?
@@ -80,14 +80,14 @@ main(path, n) : String × Int → Result (Log, Log, Int) IOError ←
   total ← fold((all, entry) ↦ all + entry.0, 0, log.sizes)
   Ok((log, begun, quotient(100, total - 8)))
 
-nothing() : () → Seq (Int, String) ← []
-groups() : () → Seq (Int, Seq Int) ← []
-start(n) : Int → Log ← ⟨sizes: nothing() ∥ seen: c.mapFromEntries(groups()) ∥ kept: [[f\"{n}\"], []]⟩
+nothing() → Seq (Int, String) ← []
+groups() → Seq (Int, Seq Int) ← []
+start(n: Int) → Log ← ⟨sizes: nothing() ∥ seen: c.mapFromEntries(groups()) ∥ kept: [[f\"{n}\"], []]⟩
 
-alone(n) : Int → Seq Int ← [n]
-one(size) : Int → Seq (Int, String) ← [(size, f\"read {size}\")]
+alone(n: Int) → Seq Int ← [n]
+one(size: Int) → Seq (Int, String) ← [(size, f\"read {size}\")]
 
-note(log, size) : Log × Int → Log ←
+note(log: Log, size: Int) → Log ←
   old ← if c.containsKey(size, log.seen) then c.mapGet(size, log.seen) else alone(size)
   ⟨sizes: seq.append(log.sizes, one(size)) ∥ seen: c.mapInsert(size, seq.append(old, alone(length(log.sizes))), log.seen) ∥ kept: log.kept⟩
 
@@ -96,7 +96,7 @@ pump(file, n, begun) ←
     Ok(state) → state
     Err(state) → state
 
-first(log) : Log → Result Log IOError ← Ok(log)
+first(log: Log) → Result Log IOError ← Ok(log)
 
 advance(file, n, state) ←
   match state
@@ -346,12 +346,12 @@ pub(super) fn verify(
         (
             "channel",
             "openFile",
-            "use std.task as task\nmain(path) : String → Bool ← isOk(task.openFile(path))\n",
+            "use std.task\nmain(path: String) → Bool ← isOk(task.openFile(path))\n",
         ),
         (
             "map",
             "mapStream",
-            "use std.fs (streamFile)\nmain(path) : String → Result (Seq Int) IOError ←\n  takeUpTo(1, mapStream(chunk ↦ Ok(length(chunk)), streamFile(4, path)))\n",
+            "use std.fs (streamFile)\nmain(path: String) → Result (Seq Int) IOError ←\n  takeUpTo(1, mapStream(chunk ↦ Ok(length(chunk)), streamFile(4, path)))\n",
         ),
     ] {
         let source = root.join(format!("refused-{name}.tes"));
@@ -371,7 +371,7 @@ pub(super) fn verify(
 
     let (source, binary) = compiled(
         "repeat",
-        "use std.fs (readBytes, withFile, readUpTo)\nuse std.io (printOrFail)\nmain(path, n) : String × Int → Result Int IOError ←\n  size ← withFile(path, ReadOnly, file ↦ show(path, file))?\n  Ok(iterate(step, n, size))\nshow(path, file) ←\n  _ ← printOrFail(path)\n  part ← readUpTo(1, file)?\n  Ok(length(part))\nstep(total) ← total + length(readBytes(\"data\", 9))\n",
+        "use std.fs (readBytes, withFile, readUpTo)\nuse std.io (printOrFail)\nmain(path: String, n: Int) → Result Int IOError ←\n  size ← withFile(path, ReadOnly, file ↦ show(path, file))?\n  Ok(iterate(step, n, size))\nshow(path, file) ←\n  _ ← printOrFail(path)\n  part ← readUpTo(1, file)?\n  Ok(length(part))\nstep(total) ← total + length(readBytes(\"data\", 9))\n",
         &["io.stdout", "fs.read", "fs.readFile"],
     );
     for input in [r#"["data",3]"#, r#"["third",0]"#, r#"["absent",1]"#] {
@@ -442,7 +442,7 @@ pub(super) fn verify(
     // no later step can use it.
     fs::write(fixture.files.join("large"), vec![0; 2 << 20]).unwrap();
     let mut text = String::from(
-        "use std.fs (tryReadBytes)\nmain(n) : Int → Result Int IOError ← r6(n)\nr0(n) ←\n  bytes ← tryReadBytes(\"large\", 9000000)?\n  Ok(length(bytes) + n)\n",
+        "use std.fs (tryReadBytes)\nmain(n: Int) → Result Int IOError ← r6(n)\nr0(n) ←\n  bytes ← tryReadBytes(\"large\", 9000000)?\n  Ok(length(bytes) + n)\n",
     );
     for depth in 1..=6 {
         text += &format!(
@@ -560,7 +560,7 @@ pub(super) fn verify(
     }
     // The same package still serves entries without effects.
     let source = root.join("pure.tes");
-    fs::write(&source, "main(n) : Int → Int ← n + 1\n").unwrap();
+    fs::write(&source, "main(n: Int) → Int ← n + 1\n").unwrap();
     let binary = root.join("old-pure");
     success(&build_old(&source, &binary, &[]));
     success(&call(&mut Command::new(&binary), tools, "1"));

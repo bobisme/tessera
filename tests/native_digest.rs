@@ -15,7 +15,7 @@ use packaged::Packaged;
 /// A text repeated, and its digest.
 fn check(packaged: &Packaged, name: &str, vectors: &[(&str, usize, &str)]) {
     let source =
-        "main(xs, s) : Seq String × String → Seq String ← map(x ↦ sha256Hex(encodeUtf8(x)), xs)\n";
+        "main(xs: Seq String, s: String) → Seq String ← map(x ↦ sha256Hex(encodeUtf8(x)), xs)\n";
     let texts: Vec<_> = vectors.iter().map(|v| v.0.repeat(v.1)).collect();
     let input = serde_json::to_string(&(texts, "")).unwrap();
     let runs = packaged.compare(&packaged.program(name, source), &[("", &input)]);
@@ -89,7 +89,7 @@ fn lengths_around_a_block_match() {
     let vectors = digests.map(|(length, digest)| ("a", length, digest));
     check(&packaged, "lengths", &vectors);
     // Each length up to three blocks, and bytes that are not UTF-8.
-    let source = "main(raws, s) : Seq Bytes × String → (Seq String, String) ← (map(raw ↦ sha256Hex(raw), raws), s)\n";
+    let source = "main(raws: Seq Bytes, s: String) → (Seq String, String) ← (map(raw ↦ sha256Hex(raw), raws), s)\n";
     let raws: Vec<Vec<u8>> = (0..=192u8)
         .map(|length| {
             (0..length)
@@ -109,11 +109,11 @@ fn digests_outlive_their_input() {
     let packaged = Packaged::new();
     let source = "use std.seq (append)
 type Kept ← ⟨last: String ∥ all: Seq String⟩
-step(kept, text) : Kept × String → Kept ←
+step(kept: Kept, text: String) → Kept ←
   digest ← sha256Hex(encodeUtf8(f\"{kept.last}{text}\"))
   ⟨last: digest ∥ all: append(kept.all, [digest])⟩
-chain(n, text) : Int × String → String ← iterate(t ↦ sha256Hex(encodeUtf8(t)), n, text)
-main(texts, n, s) : Seq String × Int × String → (Kept, String, Bool) ←
+chain(n: Int, text: String) → String ← iterate(t ↦ sha256Hex(encodeUtf8(t)), n, text)
+main(texts: Seq String, n: Int, s: String) → (Kept, String, Bool) ←
   (fold(step, ⟨last: s ∥ all: []⟩, texts), chain(n, s), sha256Hex(encodeUtf8(s)) = chain(1, s))
 ";
     let program = packaged.program("outlive", source);
@@ -125,7 +125,7 @@ main(texts, n, s) : Seq String × Int × String → (Kept, String, Bool) ←
     let runs = packaged.compare(&program, &inputs.map(|input| ("", input)));
     assert!(runs.iter().all(|run| run.status.success()), "{runs:?}");
     // A digest fixes no extent, so it can stand between arrays that share one.
-    let source = "main(a, raw, b) : Vec Int n × Bytes × Vec Int n → (Vec Int n, String) ←
+    let source = "main(a: Vec Int n, raw: Bytes, b: Vec Int n) → (Vec Int n, String) ←
   digest ← sha256Hex(raw)
   (if digest < \"8\" then a else b, digest)
 ";

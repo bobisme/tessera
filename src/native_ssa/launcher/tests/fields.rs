@@ -116,7 +116,7 @@ fn nested_results_are_strict_metadata() {
             })
             .unwrap();
     };
-    let source = "main(a) : Vec Int n → (⟨s: Int ∥ x: Vec Int n⟩, Int) ←\n  s ← sum a\n  (⟨s: s ∥ x: a⟩, s)\n";
+    let source = "main(a: Vec Int n) → (⟨s: Int ∥ x: Vec Int n⟩, Int) ←\n  s ← sum(a)\n  (⟨s: s ∥ x: a⟩, s)\n";
     check(source, &|bytes| {
         let program = array_wire::Array::decode(bytes).unwrap();
         let names: Vec<_> = program.fields.iter().map(|(name, _)| *name).collect();
@@ -157,12 +157,12 @@ fn nested_results_are_strict_metadata() {
         assert!((at..bytes.len()).all(|end| end == at || refused(&bytes[..end])));
     });
     // One value has no list of fields.
-    check("main(a) : Vec Int n → (Int,) ← (sum a,)\n", &|bytes| {
+    check("main(a: Vec Int n) → (Int,) ← (sum(a),)\n", &|bytes| {
         let program = array_wire::Array::decode(bytes).unwrap();
         assert_eq!(program.fields, [("result.0", 1)]);
         assert_eq!(program.around, Some(vec!["⟨result: (", ",)⟩"]));
     });
-    check("main(a) : Vec Int n → Int ← sum a\n", &|bytes| {
+    check("main(a: Vec Int n) → Int ← sum(a)\n", &|bytes| {
         assert_eq!(array_wire::Array::decode(bytes).unwrap().around, None);
     });
 }
@@ -173,7 +173,7 @@ fn fused_regions_keep_published_fields_materialized() {
     let entry = dir.path().join("fields.tes");
     fs::write(
         &entry,
-        "main(a) : Vec Int n → ⟨x: Vec Int n ∥ s: Int⟩ ←\n  b ← (a + a) * a\n  ⟨x: b ∥ s: sum (b + a)⟩\n",
+        "main(a: Vec Int n) → ⟨x: Vec Int n ∥ s: Int⟩ ←\n  b ← (a + a) * a\n  ⟨x: b ∥ s: sum(b + a)⟩\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -235,7 +235,7 @@ fn bounds_of_ranked_inputs_are_strict_metadata() {
     };
     // The element is byte 8 and the kind of the inputs byte 9.
     let kind = array_wire::MAGIC.len() + 1;
-    let source = "f(x, y) : Matrix Int[0..255] m n × Matrix Int m n → Matrix Int m n ← x + y\n";
+    let source = "f(x: Matrix Int[0..255] m n, y: Matrix Int m n) → Matrix Int m n ← x + y\n";
     check(source, &|bytes, explanation| {
         let program = array_wire::Array::decode(bytes).unwrap();
         assert_eq!(program.bounds, [Some((0, 255)), None]);

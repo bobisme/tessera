@@ -122,8 +122,8 @@ fn manifests_name_only_live_slots_and_codecs_round_trip() {
 fn unrelated_edits_move_lowering_without_changing_manifest_or_wire() {
     let before = checked("timers.tes", 7).unwrap();
     let after = edited(&TIMERS.replace(
-        "main(request) : Int → Int ←\n",
-        "unused(x) ← x * 91\n\n# Shift the entry and its frame slots.\nmain(request) : Int → Int ←\n  unusedLocal ← request + 120\n",
+        "main(request: Int) → Int ←\n",
+        "unused(x) ← x * 91\n\n# Shift the entry and its frame slots.\nmain(request: Int) → Int ←\n  unusedLocal ← request + 120\n",
     )).unwrap();
     assert_eq!(
         serde_json::to_value(before.schema()).unwrap(),
@@ -182,7 +182,7 @@ fn codecs_reject_invalid_save_and_restore_values() {
 fn a_live_record_codec_checks_structure_bounds_and_exact_reals() {
     let plan = edited(
         "use std.time (sleep, nanoseconds)\n\
-         main(order) : ⟨count: Int[1..5] ∥ amounts: Seq F64⟩ → ⟨count: Int[1..5] ∥ amounts: Seq F64⟩ ←\n  \
+         main(order: ⟨count: Int[1..5] ∥ amounts: Seq F64⟩) → ⟨count: Int[1..5] ∥ amounts: Seq F64⟩ ←\n  \
          wait ← sleep(nanoseconds(5))\n  \
          order\n",
      ).unwrap();

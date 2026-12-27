@@ -219,7 +219,7 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
     let launcher = distribution_launcher(dir.path());
     for (index, (source, inputs)) in [
         (
-            "use helper (over)\nmain(x, y) : Int × Int → Int ← quotient(over(x), y)\n",
+            "use helper (over)\nmain(x: Int, y: Int) → Int ← quotient(over(x), y)\n",
             &[
                 b"4 2" as &[u8],
                 b"4 0",
@@ -237,11 +237,11 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
         ),
         // An error for bad text calls an I64 an Int here (bn-im9li).
         (
-            "use helper (over)\nmain(x, y) : I64 × I64 → I64 ← quotient(over(x), y)\n",
+            "use helper (over)\nmain(x: I64, y: I64) → I64 ← quotient(over(x), y)\n",
             &[b"4 2" as &[u8], b"4 0", b"9223372036854775807 0"][..],
         ),
         (
-            "main(x, y) : F32 × F32 → F32 ← -(x + y)\n",
+            "main(x: F32, y: F32) → F32 ← -(x + y)\n",
             &[
                 b"0 0" as &[u8],
                 b"16777216 1",
@@ -252,7 +252,7 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
             ],
         ),
         (
-            "main(x, y) : F64 × F64 → F64 ← x / y\n",
+            "main(x: F64, y: F64) → F64 ← x / y\n",
             &[
                 b"-0 2" as &[u8],
                 b"1 0",
@@ -263,11 +263,11 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
             ],
         ),
         (
-            "main(flag) : Bool → Int ← if flag then 8 else quotient(1, 0)\n",
+            "main(flag: Bool) → Int ← if flag then 8 else quotient(1, 0)\n",
             &[b"true" as &[u8], b"false", b"True", b"1", b"\0"],
         ),
         (
-            "main() : () → Int ← 42\n",
+            "main() → Int ← 42\n",
             &[b"" as &[u8], " \u{2003}\r\n".as_bytes(), b"[]"],
         ),
     ]
@@ -359,11 +359,11 @@ fn linked_scalar_launcher_rejects_vector_array_and_effectful_entries() {
     for (source, reason) in [
         ("main(xs) ← xs → sum\n", "vector plans"),
         (
-            "main(xs) : Matrix Int 2 0 → Matrix Int 2 0 ← xs\n",
+            "main(xs: Matrix Int 2 0) → Matrix Int 2 0 ← xs\n",
             "array plans",
         ),
         (
-            "use std.io (print)\nmain(text) : String → Result Unit IOError ← print(text)\n",
+            "use std.io (print)\nmain(text: String) → Result Unit IOError ← print(text)\n",
             "ordered host effects",
         ),
     ] {
@@ -394,7 +394,7 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&
     };
     let cases: &[(&str, &[(&[u8], &[&str])])] = &[
         (
-            "main(x,y,k) : Matrix Int m n × Vec Int n × Int → Matrix Int m n ← (x + y) * k\n",
+            "main(x: Matrix Int m n,y: Vec Int n,k: Int) → Matrix Int m n ← (x + y) * k\n",
             &[
                 (b"1 2 3 4 5 6 11 13 17 2", &["--dims", "m=2,n=3"]),
                 (b"11 13 17 9", &["--dims", "m=0,n=3"]),
@@ -409,7 +409,7 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&
             ],
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int m n ← x\n",
+            "main(x: Matrix Int m n) → Matrix Int m n ← x\n",
             &[
                 (b"", &["--dims", "m=2,n=0"]),
                 (b"", &["--dims", "m=0,n=3"]),
@@ -420,7 +420,7 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&
             ],
         ),
         (
-            "main(x,k) : Vec Int n × Int → Int ← sum (x + k)\n",
+            "main(x: Vec Int n,k: Int) → Int ← sum(x + k)\n",
             &[
                 (b"1 2 3 4", &[]),
                 (b"9223372036854775806 5 9223372036854775807 1", &[]),
@@ -428,14 +428,14 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&
             ],
         ),
         (
-            "main(x,y) : Vec Int n × Vec Int m → Int ←\n  squared ← x * x\n  sum (squared + y)\n",
+            "main(x: Vec Int n,y: Vec Int m) → Int ←\n  squared ← x * x\n  sum(squared + y)\n",
             &[
                 (b"1 9223372036854775807 2 3 4", &["--dims", "n=2,m=3"]),
                 (b"1 2 2 3 4", &["--dims", "n=2,m=3"]),
             ],
         ),
         (
-            "main(x,y) : Vec F32 n × Vec F32 n → F32 ← sum (x * y)\n",
+            "main(x: Vec F32 n,y: Vec F32 n) → F32 ← sum(x * y)\n",
             &[
                 (b"1.25 3 2 4", &[]),
                 (b"-0 1", &[]),
@@ -447,7 +447,7 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&
             ],
         ),
         (
-            "main(x) : Vec F64 n → F64 ← sum x\n",
+            "main(x: Vec F64 n) → F64 ← sum(x)\n",
             &[
                 (b"1e16 -1e16 1", &[]),
                 (b"1.79e308 1.79e308", &[]),
@@ -467,7 +467,7 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&
             ],
         ),
         (
-            "main(x,y) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← x @ y\n",
+            "main(x: Matrix Int m k,y: Matrix Int k n) → Matrix Int m n ← x @ y\n",
             &[
                 (b"1 2 3 4 5 6 7 8", &["--dims", "m=2,k=2,n=2"]),
                 (b"", &["--dims", "m=2,k=0,n=3"]),
@@ -477,14 +477,14 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&
             ],
         ),
         (
-            "main(x) : Matrix Int m n → Matrix Int n m ← x → transpose\n",
+            "main(x: Matrix Int m n) → Matrix Int n m ← x → transpose\n",
             &[
                 (b"1 2 3 4 5 6", &["--dims", "m=2,n=3"]),
                 (b"", &["--dims", "m=2,n=0"]),
             ],
         ),
         (
-            "main(x,y) : Array Int [b,m,k] × Array Int [b,k,n] → Array Int [b,m,n] ← x @ y\n",
+            "main(x: Array Int [b,m,k],y: Array Int [b,k,n]) → Array Int [b,m,n] ← x @ y\n",
             &[
                 (b"1 2 3 4 5 6 7 8", &["--dims", "b=2,m=1,k=2,n=1"]),
                 (b"", &["--dims", "b=0,m=1,k=2,n=1"]),
@@ -495,11 +495,11 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&
             ],
         ),
         (
-            "main(x,y) : Matrix F32 1 1 × Matrix F32 1 1 → Matrix F32 1 1 ← x @ y\n",
+            "main(x: Matrix F32 1 1,y: Matrix F32 1 1) → Matrix F32 1 1 ← x @ y\n",
             &[(b"2.5 0.5", &[]), (b"3.4e38 2", &[])],
         ),
         (
-            "pin(x) : Matrix Int 3 2 → Matrix Int 3 2 ← x\nmain(x) : Matrix Int m 2 → Matrix Int _ 2 ← pin(x)\n",
+            "pin(x: Matrix Int 3 2) → Matrix Int 3 2 ← x\nmain(x: Matrix Int m 2) → Matrix Int _ 2 ← pin(x)\n",
             &[(b"1 2", &[]), (b"1 2 3 4 5 6", &[])],
         ),
     ];
@@ -559,7 +559,7 @@ fn ranked_metadata_preserves_matrix_operands_swap_axes_and_distinct_failure_site
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x,y) : Matrix Int k m × Matrix Int k n → Matrix Int m n ← (x → transpose) @ y\n",
+        "main(x: Matrix Int k m,y: Matrix Int k n) → Matrix Int m n ← (x → transpose) @ y\n",
     )
     .unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
@@ -595,7 +595,7 @@ fn ranked_metadata_preserves_matrix_operands_swap_axes_and_distinct_failure_site
 fn metadata_reader_checks_version_tags_counts_and_complete_records() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
-    fs::write(&entry, "main(x) : Int → Int ← x + 1\n").unwrap();
+    fs::write(&entry, "main(x: Int) → Int ← x + 1\n").unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
     linked
         .with_native_ssa_launcher(|_, _, launcher| {

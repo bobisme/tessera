@@ -1,4 +1,4 @@
-use std.task as task
+use std.task
 use std.time as clock
 use std.io (printOrFail as print)
 
@@ -18,4 +18,4 @@ run(unit) ←
   child ← task.spawn(worker, ["fs.readFile","time.timer","io.stdout"])
   task.joinUntil(child, clock.after(start, clock.nanoseconds(5)))
 
-main() : () → ⟨value: Option (Result Bytes IOError) ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run)
+main() → ⟨value: Option (Result Bytes IOError) ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run)

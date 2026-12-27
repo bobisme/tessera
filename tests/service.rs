@@ -132,7 +132,7 @@ fn preview_rechecks_dependencies_and_rejects_stale_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app.tes");
     let helper = dir.path().join("helper.tes");
-    let source = "use api (rank)\nmain(x) ← ⟨picked: rank x → take 2 ∥ total: sum x⟩";
+    let source = "use api (rank)\nmain(x) ← ⟨picked: rank(x) → take 2 ∥ total: sum(x)⟩";
     std::fs::write(&app, source).unwrap();
     std::fs::write(dir.path().join("api.tes"), "pub use helper (rank)").unwrap();
     std::fs::write(&helper, "pub rank(x) ← x → sort").unwrap();
@@ -205,7 +205,7 @@ fn preview_uses_current_contracts_diagnostics_and_failure_order() {
     let mut c = Client::start("lsp", false);
     c.call("initialize", json!({"capabilities":{}}));
     let uri = "untitled:preview";
-    let source = "f(x) ← ⟨prefix: x → take 3 ∥ total: sum x⟩";
+    let source = "f(x) ← ⟨prefix: x → take 3 ∥ total: sum(x)⟩";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
@@ -308,7 +308,7 @@ fn authoring_views_share_slots_and_trace_take_to_distinct_input_keys() {
     let named = include_str!("../examples/day1.tes");
     let other = include_str!("../examples/day1-other.tes");
     for (source, take_text, frequencies_text) in [
-        (named, "take 3", "frequencies xs"),
+        (named, "take 3", "frequencies(xs)"),
         (other, "take(3)", "frequencies"),
     ] {
         let opened = c.call("tessera/open", json!({"text":source}));
@@ -506,7 +506,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             json!({"unit":"elements","observed":2,"permitted":3}),
         ),
         (
-            "checked(x) ← x → take 5\nf(xs) ← ⟨first: checked xs ∥ later: xs → take 9⟩\n",
+            "checked(x) ← x → take 5\nf(xs) ← ⟨first: checked(xs) ∥ later: xs → take 9⟩\n",
             json!([max, 1]),
             "",
             "bounds",
@@ -515,7 +515,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             json!({"unit":"elements","observed":2,"permitted":5}),
         ),
         (
-            "f(a,b) : Matrix I64 m k × Matrix I64 k n → Matrix I64 m n ← a @ b\n",
+            "f(a: Matrix I64 m k,b: Matrix I64 k n) → Matrix I64 m n ← a @ b\n",
             json!([max, 2]),
             "m=1,k=1,n=1",
             "arithmetic",
@@ -524,7 +524,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             Value::Null,
         ),
         (
-            "f(a,b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
+            "f(a: Matrix Int m k,b: Matrix Int k n) → Matrix Int m n ← a @ b\n",
             json!([1]),
             "m=1,k=1,n=1",
             "precondition",
@@ -533,7 +533,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             json!({"unit":"elements","observed":1,"permitted":2}),
         ),
         (
-            "f(a) : Matrix I64 n 2 → Vec I64 n ← a → sumAxis 1\n",
+            "f(a: Matrix I64 n 2) → Vec I64 n ← a → sumAxis 1\n",
             json!([max, 1]),
             "n=1",
             "arithmetic",
@@ -542,7 +542,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             Value::Null,
         ),
         (
-            "f(a) : Matrix F64 n 1 → F64 ← sum (a → softmax 0)\n",
+            "f(a: Matrix F64 n 1) → F64 ← sum(a → softmax 0)\n",
             json!([]),
             "n=0",
             "bounds",
@@ -551,7 +551,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             Value::Null,
         ),
         (
-            "f(a,b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
+            "f(a: Matrix Int m k,b: Matrix Int k n) → Matrix Int m n ← a @ b\n",
             json!([]),
             "m=5000,k=0,n=5000",
             "resource_limit",
@@ -1338,7 +1338,7 @@ fn editor_reads_typed_composite_and_specification_documents() {
     let (diag, hover) = open(
         &mut c,
         "file:///mm.tes",
-        "multiply(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
+        "multiply(a: Matrix Int m k, b: Matrix Int k n) → Matrix Int m n ← a @ b\n",
     );
     assert_eq!(diag, json!([]), "{diag}");
     assert!(
@@ -1357,7 +1357,7 @@ fn editor_reads_typed_composite_and_specification_documents() {
     let (diag, _) = open(
         &mut c,
         "file:///bad.tes",
-        "# typed\nf(x) : Matrix F64 n d → Matrix F64 n d ← x → sqrtt\n",
+        "# typed\nf(x: Matrix F64 n d) → Matrix F64 n d ← x → sqrtt\n",
     );
     assert_eq!(diag[0]["range"]["start"]["line"], 1, "{diag}");
     // Specifications: verdict in hover, ambiguity as a warning.
@@ -1460,7 +1460,7 @@ fn editor_warns_of_confusables_without_merging_bindings() {
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
     let uri = "untitled:lookalikes";
-    let src = "A(xs) ← sum xs\nΑ(xs) ← length xs\nf(xs) ← ⟨sum: A xs ∥ count: Α xs⟩";
+    let src = "A(xs) ← sum(xs)\nΑ(xs) ← length(xs)\nf(xs) ← ⟨sum: A(xs) ∥ count: Α(xs)⟩";
     let graph = tessera::parse(src).unwrap();
     assert_eq!(
         graph.run(vec![10, 20], false).unwrap(),
@@ -1483,7 +1483,7 @@ fn editor_warns_of_confusables_without_merging_bindings() {
             .contains("'Α' is visually confusable with 'A'")
     );
 
-    let separate = "a(p) ← sum p\nb(ρ) ← length ρ\nf(xs) ← a xs + b xs";
+    let separate = "a(p) ← sum(p)\nb(ρ) ← length(ρ)\nf(xs) ← a(xs) + b(xs)";
     assert!(tessera::names::confusables(separate).is_empty());
     assert_eq!(tessera::names::confusables("f(p, ρ) ← p + ρ").len(), 1);
     assert_eq!(
@@ -1500,13 +1500,13 @@ fn editor_resolves_unsaved_imports_and_clears_dependent_errors() {
     let root = dir.path().join("two roots");
     std::fs::create_dir(&root).unwrap();
     let uri = |name: &str| format!("file://{}", root.join(name).display()).replace(' ', "%20");
-    let app = "use api (μ as score)\nuse other (μ as alternate)\nmain(α) ← ⟨one: score α ∥ two: alternate α⟩";
-    let leaf = "## From disk\npub μ(x) : Vec Int n → Int ← sum x";
+    let app = "use api (μ as score)\nuse other (μ as alternate)\nmain(α) ← ⟨one: score(α) ∥ two: alternate(α)⟩";
+    let leaf = "## From disk\npub μ(x: Vec Int n) → Int ← sum(x)";
     for (name, source) in [
         ("app.tes", app),
         ("api.tes", "pub use leaf (μ)"),
         ("leaf.tes", leaf),
-        ("other.tes", "pub μ(x) ← length x"),
+        ("other.tes", "pub μ(x) ← length(x)"),
     ] {
         std::fs::write(root.join(name), source).unwrap();
     }
@@ -1526,10 +1526,10 @@ fn editor_resolves_unsaved_imports_and_clears_dependent_errors() {
     std::fs::write(root.join("unrelated/leaf.tes"), leaf).unwrap();
     std::fs::write(
         root.join("unrelated/app.tes"),
-        "use leaf (μ)\nmain(x) ← μ x",
+        "use leaf (μ)\nmain(x) ← μ(x)",
     )
     .unwrap();
-    open(&mut c, "unrelated/app.tes", "use leaf (μ)\nmain(x) ← μ x");
+    open(&mut c, "unrelated/app.tes", "use leaf (μ)\nmain(x) ← μ(x)");
     let cursor = |word: &str| {
         let text = app.lines().nth(2).unwrap();
         let col = text[..text.find(word).unwrap()].encode_utf16().count();
@@ -1555,7 +1555,7 @@ fn editor_resolves_unsaved_imports_and_clears_dependent_errors() {
         c.call("textDocument/definition", cursor("score"))["range"]["start"]["line"],
         2
     );
-    c.notify("textDocument/didChange",json!({"textDocument":{"uri":uri("leaf.tes"),"version":2},"contentChanges":[{"text":"pub renamed(x) ← sum x"}]}));
+    c.notify("textDocument/didChange",json!({"textDocument":{"uri":uri("leaf.tes"),"version":2},"contentChanges":[{"text":"pub renamed(x) ← sum(x)"}]}));
     assert_eq!(c.read()["params"]["uri"], uri("leaf.tes"));
     let error = c.read();
     assert_eq!(error["params"]["uri"], uri("app.tes"));
@@ -1597,7 +1597,7 @@ fn editor_reports_prelude_shadow_and_serves_std_source() {
     let mut c = Client::start("lsp", false);
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
-    let source = "use std.array (sum as total)\nlength(xs) ← total xs\nmain(xs) ← length xs";
+    let source = "use std.array (sum as total)\nlength(xs) ← total(xs)\nmain(xs) ← length(xs)";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
@@ -1639,7 +1639,7 @@ fn editor_navigates_and_renames_names() {
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
     let uri = "file:///stats.tes";
-    let text = "mean(xs) ← sum(xs) ÷ length(xs)\nvariance(xs) ←\n  μ ← mean xs  # μ\n  mean ((xs - μ)²)\nstats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩\n";
+    let text = "mean(xs) ← sum(xs) ÷ length(xs)\nvariance(xs) ←\n  μ ← mean(xs)  # μ\n  mean((xs - μ)²)\nstats(xs) ← ⟨mean: mean(xs) ∥ variance: variance(xs)⟩\n";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":7,"text":text}}),
@@ -1776,7 +1776,7 @@ fn editor_shows_inferred_types_of_names() {
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
     let uri = "file:///typed.tes";
-    let text = "f(x, w) : Matrix F64 n d × Matrix F64 d h → Matrix F64 n h ←\n  z ← x @ w\n  z / ((1.0 + z²) → sqrt)\n";
+    let text = "f(x: Matrix F64 n d, w: Matrix F64 d h) → Matrix F64 n h ←\n  z ← x @ w\n  z / ((1.0 + z²) → sqrt)\n";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
@@ -1814,7 +1814,7 @@ fn editor_shows_inferred_types_of_names() {
     let uri = "file:///ranges.tes";
     c.notify(
         "textDocument/didOpen",
-        json!({"textDocument":{"uri":uri,"version":1,"text":"f(xs) ←\n  ys ← xs → positive\n  sum ys\n"}}),
+        json!({"textDocument":{"uri":uri,"version":1,"text":"f(xs) ←\n  ys ← xs → positive\n  sum(ys)\n"}}),
     );
     c.read();
     let hover = c.call(
@@ -1857,7 +1857,7 @@ fn editor_reports_lexical_problems_and_accepts_module_syntax() {
     );
     // Module syntax: no false parser errors, documentation in hover.
     let uri = "file:///spread.tes";
-    let text = "use super.basic (mean)\n\n## Population variance.\npub variance(xs)\n  : Vec F64 n\n  → F64\n  spec\n    requires n > 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²)\n";
+    let text = "use super.basic (mean)\n\n## Population variance.\npub variance(xs: Vec F64 n)\n  → F64\n  spec\n    requires n > 0\n  ←\n    μ ← mean(xs)\n    mean((xs - μ)²)\n";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
@@ -1925,7 +1925,7 @@ fn provider_backed_helpers_are_checked_at_call_sites() {
     for (name, text) in [
         (
             "app.tes",
-            "use std.io (printOrFail as print)\n\nnotice() ← print(\"once\")\n\nmain(x) : Int → Int ← x + 1\n",
+            "use std.io (printOrFail as print)\n\nnotice() ← print(\"once\")\n\nmain(x: Int) → Int ← x + 1\n",
         ),
         (
             "lib.tes",
@@ -2062,7 +2062,7 @@ fn hover_explains_simulation_scenarios() {
 fn editor_warns_of_hidden_preconditions_and_declares_them() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.tes");
-    let text = "pub top(xs) ← xs → take 3\n\npub mean(xs) ← sum xs ÷ length xs\n\nhalf(xs) ← sum xs ÷ length xs\n";
+    let text = "pub top(xs) ← xs → take 3\n\npub mean(xs) ← sum(xs) ÷ length(xs)\n\nhalf(xs) ← sum(xs) ÷ length(xs)\n";
     std::fs::write(&file, text).unwrap();
     let uri = format!("file://{}", file.display());
     let mut client = Client::start("lsp", false);
@@ -2171,9 +2171,9 @@ fn no_suspend_lsp_rechecks_calls_when_a_provider_adapter_changes() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.tes");
     let adapter = dir.path().join("adapter.tes");
-    let app = "use adapter (fetch)\npub main() : () → Seq (Result String IOError)\n  noSuspend\n  ← map(fetch, [\"data\"])\n";
-    let pure = "pub fetch(path) : String → Result String IOError ← Ok(path)\n";
-    let provider = "use std.fs (tryReadText)\npub fetch(path) : String → Result String IOError ← tryReadText(path)\n";
+    let app = "use adapter (fetch)\npub main() → Seq (Result String IOError)\n  noSuspend\n  ← map(fetch, [\"data\"])\n";
+    let pure = "pub fetch(path: String) → Result String IOError ← Ok(path)\n";
+    let provider = "use std.fs (tryReadText)\npub fetch(path: String) → Result String IOError ← tryReadText(path)\n";
     std::fs::write(&entry, app).unwrap();
     std::fs::write(&adapter, pure).unwrap();
     let entry_uri = format!("file://{}", entry.display());
@@ -2228,9 +2228,9 @@ fn hover_follows_named_and_namespace_reexports_to_the_current_snapshot() {
     let origin = dir.path().join("origin.tes");
     let bridge = dir.path().join("bridge.tes");
     let api = dir.path().join("api.tes");
-    std::fs::write(&origin, "## Disk documentation.\npub stillMissing(xs) : Vec Int n → Int\n  spec\n    requires n > 0\n  ← ?\n").unwrap();
+    std::fs::write(&origin, "## Disk documentation.\npub stillMissing(xs: Vec Int n) → Int\n  spec\n    requires n > 0\n  ← ?\n").unwrap();
     std::fs::write(&bridge, "pub use origin (stillMissing as measure)").unwrap();
-    let text = "use bridge as stats\npub compute(xs) ← stats.measure xs\n";
+    let text = "use bridge as stats\npub compute(xs) ← stats.measure(xs)\n";
     std::fs::write(&api, text).unwrap();
     let uri = format!("file://{}", api.display());
     let origin_uri = format!("file://{}", origin.display());
@@ -2255,7 +2255,7 @@ fn hover_follows_named_and_namespace_reexports_to_the_current_snapshot() {
     ] {
         assert!(first.contains(expected), "{first}");
     }
-    client.notify("textDocument/didOpen", json!({"textDocument":{"uri":origin_uri,"version":1,"text":"\n## Buffer documentation.\npub stillMissing(xs) : Vec Int n → Int ← length xs\n"}}));
+    client.notify("textDocument/didOpen", json!({"textDocument":{"uri":origin_uri,"version":1,"text":"\n## Buffer documentation.\npub stillMissing(xs: Vec Int n) → Int ← length(xs)\n"}}));
     assert_eq!(client.read()["params"]["uri"], origin_uri);
     assert_eq!(client.read()["params"]["uri"], uri);
     let second = client.call("textDocument/hover", params.clone());
@@ -2279,7 +2279,7 @@ fn editor_completes_scope_imports_and_module_exports() {
     let uri = |name: &str| format!("file://{}", root.join(name).display());
     std::fs::write(
         root.join("stats.tes"),
-        "pub mean(xs) : Vec Int n → Int ← sum xs\npub total(xs) ← sum xs\nhelper(xs) ← xs",
+        "pub mean(xs: Vec Int n) → Int ← sum(xs)\npub total(xs) ← sum(xs)\nhelper(xs) ← xs",
     )
     .unwrap();
     // Still being typed: an open import list and a body ending in `s.`.
@@ -2340,15 +2340,15 @@ fn editor_renames_public_names_across_the_package() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let uri = |name: &str| format!("file://{}", root.join(name).display());
-    let basic = "pub mean(xs) ← sum xs ÷ length xs\nhelper(xs) ← mean xs\n";
-    let app = "use reexport (mean)\nuse basic (mean as μ)\nuse basic as b\nmain(xs) ← ⟨a: mean xs ∥ c: μ xs ∥ d: b.mean xs⟩\n";
+    let basic = "pub mean(xs) ← sum(xs) ÷ length(xs)\nhelper(xs) ← mean(xs)\n";
+    let app = "use reexport (mean)\nuse basic (mean as μ)\nuse basic as b\nmain(xs) ← ⟨a: mean(xs) ∥ c: μ(xs) ∥ d: b.mean(xs)⟩\n";
     for (name, source) in [
         ("basic.tes", basic),
         ("reexport.tes", "pub use basic (mean)\n"),
         ("app.tes", app),
         (
             "other.tes",
-            "use basic (mean)\naverage(xs) ← xs\nmain(xs) ← mean (average xs)\n",
+            "use basic (mean)\naverage(xs) ← xs\nmain(xs) ← mean(average(xs))\n",
         ),
     ] {
         std::fs::write(root.join(name), source).unwrap();
@@ -2455,7 +2455,7 @@ fn editor_renames_public_names_across_the_package() {
 fn editor_fills_a_specified_hole_with_a_checked_candidate() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("selection.tes");
-    let source = "## Three smallest.\npub smallest(items) : Vec Int n → Vec Int 3\n  spec\n    requires n ≥ 3\n    ensures length result = 3\n    ensures nondecreasing result\n    ensures smallestOf(result, items)\n  ← ?\n";
+    let source = "## Three smallest.\npub smallest(items: Vec Int n) → Vec Int 3\n  spec\n    requires n ≥ 3\n    ensures length result = 3\n    ensures nondecreasing result\n    ensures smallestOf(result, items)\n  ← ?\n";
     std::fs::write(&file, source).unwrap();
     let uri = format!("file://{}", file.display());
     for lazy in [true, false] {
@@ -2530,12 +2530,12 @@ fn editor_fills_a_specified_hole_with_a_checked_candidate() {
 fn editor_shows_where_calculations_can_fail() {
     let dir = tempfile::tempdir().unwrap();
     let module = dir.path().join("stats.tes");
-    let module_src = "use std.array (sum as total)\npub mean(xs) ← total xs ÷ length xs\npub ordered(xs) ← xs → sort\n";
+    let module_src = "use std.array (sum as total)\npub mean(xs) ← total(xs) ÷ length(xs)\npub ordered(xs) ← xs → sort\n";
     std::fs::write(&module, module_src).unwrap();
     let mut c = Client::start("lsp", false);
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
-    let program = "mean(xs) ←\n  total ← sum xs\n  total ÷ length xs\n";
+    let program = "mean(xs) ←\n  total ← sum(xs)\n  total ÷ length(xs)\n";
     for (uri, text) in [
         ("file:///fail.tes".to_owned(), program),
         (format!("file://{}", module.display()), module_src),
@@ -2605,7 +2605,7 @@ fn editor_shows_where_calculations_can_fail() {
 
 #[test]
 fn editor_shows_native_tests_as_code_lenses() {
-    let source = "pub mean(xs) ← sum xs ÷ length xs\n\ntest \"empty fails\"\n  expectFailure(Precondition, () ↦ mean([]))\n\ntest mean\n  [1]       ⇒ 1\n  [1,2,3]   ⇒ 2\n\nproperty \"prefix is bounded\"\n  for xs : Vec Int n, k : Int\n    requires 0 ≤ k ≤ length xs\n    assert k ≤ n\n";
+    let source = "pub mean(xs) ← sum(xs) ÷ length(xs)\n\ntest \"empty fails\"\n  expectFailure(Precondition, () ↦ mean([]))\n\ntest mean\n  [1]       ⇒ 1\n  [1,2,3]   ⇒ 2\n\nproperty \"prefix is bounded\"\n  for xs : Vec Int n, k : Int\n    requires 0 ≤ k ≤ length(xs)\n    assert k ≤ n\n";
     let mut c = Client::start("lsp", false);
     let init = c.call("initialize", json!({"capabilities":{}}));
     assert_eq!(
@@ -2692,13 +2692,13 @@ fn external_test_lens_runs_open_library_and_table_buffers() {
     fs::create_dir(root.join("tests")).unwrap();
     let lib = root.join("src/lib.tes");
     let table = root.join("tests/demo.tes");
-    fs::write(&lib, "pub total(xs) ← length xs\n").unwrap();
+    fs::write(&lib, "pub total(xs) ← length(xs)\n").unwrap();
     fs::write(&table, "").unwrap();
     let mut c = Client::start("lsp", false);
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
     for (file, source) in [
-        (&lib, "pub total(xs) ← sum xs\n"),
+        (&lib, "pub total(xs) ← sum(xs)\n"),
         (
             &table,
             "use package (total)\ntest total\n  [3] ⇒ 3\n  \"pair\": [3,4] ⇒ 2\n",
@@ -2731,7 +2731,7 @@ fn external_test_lens_runs_open_library_and_table_buffers() {
 
 #[test]
 fn editor_serves_semantic_tokens_from_the_scanner_and_resolver() {
-    let source = "## Spread.\nuse stats as s\npub spread(xs) : Vec Int n → Int ←\n  μ ← s.mean xs  # \"x\"\n  t ←\n    \"\"\"\n    a#b\n    \"\"\"\n  sum xs - μ + 0x2a\n";
+    let source = "## Spread.\nuse stats as s\npub spread(xs: Vec Int n) → Int ←\n  μ ← s.mean(xs)  # \"x\"\n  t ←\n    \"\"\"\n    a#b\n    \"\"\"\n  sum(xs) - μ + 0x2a\n";
     let mut c = Client::start("lsp", false);
     let init = c.call("initialize", json!({"capabilities":{}}));
     let legend = &init["capabilities"]["semanticTokensProvider"]["legend"];
@@ -2817,14 +2817,14 @@ fn editor_checks_untyped_helpers_at_their_calls() {
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
     let uri = format!("file://{}", file.display());
-    let used = "twice(f, x) ← f(f(x))\n\nmain(x) : Int → Int ← twice(n ↦ n + 1, x)\n";
+    let used = "twice(f, x) ← f(f(x))\n\nmain(x: Int) → Int ← twice(n ↦ n + 1, x)\n";
     std::fs::write(&file, used).unwrap();
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":used}}),
     );
     assert_eq!(c.read()["params"]["diagnostics"], json!([]));
-    let unused = "twice(f, x) ← f(f(x))\n\nmain(x) : Int → Int ← x + 1\n";
+    let unused = "twice(f, x) ← f(f(x))\n\nmain(x: Int) → Int ← x + 1\n";
     c.notify(
         "textDocument/didChange",
         json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":unused}]}),
@@ -2847,7 +2847,7 @@ fn editor_checks_untyped_helpers_at_their_calls() {
 fn editor_fills_a_hole_that_returns_a_bare_number() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("average.tes");
-    let source = "pub average(xs) : Vec Int n → F64\n  spec\n    requires n ≥ 1\n    ensures result mean-of xs\n  ← ?\n";
+    let source = "pub average(xs: Vec Int n) → F64\n  spec\n    requires n ≥ 1\n    ensures result mean-of xs\n  ← ?\n";
     std::fs::write(&file, source).unwrap();
     let uri = format!("file://{}", file.display());
     let mut c = Client::start("lsp", false);
@@ -2871,7 +2871,7 @@ fn editor_fills_a_hole_that_returns_a_bare_number() {
 fn editor_reports_the_same_contract_findings_as_check() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("contracts.tes");
-    let source = "pub good(n) : Int → Int\n  spec\n    ensures result = n\n  ← n\n\npub bad(n) : Int → Int\n  spec\n    ensures result = n\n  ← n + 1\n\npub worse(n) : Int → Result Int String\n  spec\n    ensures not isOk(result)\n  ← Ok(n)\n";
+    let source = "pub good(n: Int) → Int\n  spec\n    ensures result = n\n  ← n\n\npub bad(n: Int) → Int\n  spec\n    ensures result = n\n  ← n + 1\n\npub worse(n: Int) → Result Int String\n  spec\n    ensures not isOk(result)\n  ← Ok(n)\n";
     std::fs::write(&file, source).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .args(["check", "--no-lean"])

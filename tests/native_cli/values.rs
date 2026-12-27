@@ -204,16 +204,16 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("flat-values", "variants, Result and nested values"),
         // A variant result, a nested input, and an extent in a diagnostic.
         &["nested-variant", "deep-in", "vector-extents"],
-        "main(xs, s) : Seq Int × String → (Int, String) ← (length(xs), s)\n",
+        "main(xs: Seq Int, s: String) → (Int, String) ← (length(xs), s)\n",
         "⟨result: (2, \"é\")⟩\n",
     );
     // An older launcher would not compare the lengths that share a name.
     let missing = "does not advertise arguments with a named extent";
-    let shared = "main(a, b, s) : Vec Int n × Vec Int n × String → Int ← sum(a) + sum(b)\n";
-    let field = "main(a, r) : Vec Int n × ⟨v: Vec Int n ∥ s: String⟩ → Int ← sum(a)\n";
-    let effects = "use std.io (printOrFail)\nmain(a, b, s) : Vec Int n × Vec Int n × String → Int ←\n  printOrFail(s)\n  sum(a) + sum(b)\n";
-    let once = "main(a, s) : Vec Int n × String → Int ← sum(a)\n";
-    let unnamed = "main(a, b, s) : Vec Int _ × Vec Int 1 × String → Int ← sum(a) + sum(b)\n";
+    let shared = "main(a: Vec Int n, b: Vec Int n, s: String) → Int ← sum(a) + sum(b)\n";
+    let field = "main(a: Vec Int n, r: ⟨v: Vec Int n ∥ s: String⟩) → Int ← sum(a)\n";
+    let effects = "use std.io (printOrFail)\nmain(a: Vec Int n, b: Vec Int n, s: String) → Int ←\n  printOrFail(s)\n  sum(a) + sum(b)\n";
+    let once = "main(a: Vec Int n, s: String) → Int ← sum(a)\n";
+    let unnamed = "main(a: Vec Int _, b: Vec Int 1, s: String) → Int ← sum(a) + sum(b)\n";
     let programs = [
         ("shared", shared, "", missing),
         ("field", field, "", missing),
@@ -227,32 +227,32 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     let programs = [
         (
             "bools",
-            "main(a, s) : Vec Bool _ × String → Int ← length(a)\n",
+            "main(a: Vec Bool _, s: String) → Int ← length(a)\n",
             "",
             missing,
         ),
         (
             "texts",
-            "main(r) : ⟨t: Vec String 2 ∥ s: String⟩ → Int ← length(r.t)\n",
+            "main(r: ⟨t: Vec String 2 ∥ s: String⟩) → Int ← length(r.t)\n",
             "",
             missing,
         ),
         (
             "option",
-            "main(r, s) : Option (Vec F32 1) × String → String ← s\n",
+            "main(r: Option (Vec F32 1), s: String) → String ← s\n",
             "",
             missing,
         ),
         (
             "ints",
-            "main(a, xs, s) : Vec Int _ × Seq Bool × String → Int ← length(a)\n",
+            "main(a: Vec Int _, xs: Seq Bool, s: String) → Int ← length(a)\n",
             "",
             "",
         ),
         // A result has the layout of a Seq.
         (
             "results",
-            "main(k, s) : Int × String → (Vec Bool 1, Vec String 1) ← ([k > 0], [s])\n",
+            "main(k: Int, s: String) → (Vec Bool 1, Vec String 1) ← ([k > 0], [s])\n",
             "",
             "",
         ),
@@ -264,38 +264,38 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     let programs = [
         (
             "argument",
-            "main(m, s) : Matrix Int _ _ × String → Int ← length(m)\n",
+            "main(m: Matrix Int _ _, s: String) → Int ← length(m)\n",
             "",
             missing,
         ),
         (
             "result",
-            "main(k, s) : Int × String → (Matrix Int 1 1, String) ← ([[k]], s)\n",
+            "main(k: Int, s: String) → (Matrix Int 1 1, String) ← ([[k]], s)\n",
             "",
             missing,
         ),
         (
             "ragged",
-            "main(a, b, s) : Seq Int × Vec Int _ × String → Int ← length([b, [length(a)]])\n",
+            "main(a: Seq Int, b: Vec Int _, s: String) → Int ← length([b, [length(a)]])\n",
             "",
             missing,
         ),
         (
             "ragged-effects",
-            "use std.io (printOrFail)\nmain(b, s) : Vec Int _ × String → Int ←\n  printOrFail(s)\n  length([b, [1]])\n",
+            "use std.io (printOrFail)\nmain(b: Vec Int _, s: String) → Int ←\n  printOrFail(s)\n  length([b, [1]])\n",
             "native-effects",
             missing,
         ),
         // Neither the launcher nor a failure sees this matrix.
         (
             "inside",
-            "main(k, s) : Int × String → Int ← [[k, 1], [2, 3]][1][k]\n",
+            "main(k: Int, s: String) → Int ← [[k, 1], [2, 3]][1][k]\n",
             "",
             "",
         ),
         (
             "vector",
-            "main(a, s) : Vec Bool 2 × String → (Vec Bool 2, String) ← (a, s)\n",
+            "main(a: Vec Bool 2, s: String) → (Vec Bool 2, String) ← (a, s)\n",
             "",
             "",
         ),

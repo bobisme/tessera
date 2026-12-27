@@ -5,7 +5,7 @@ const SOURCE: &str = "\
 make(divisor) ←
   captured ← quotient(12, divisor)
   x ↦ x * captured
-main(first, second) : Int × Int → Int ←
+main(first: Int, second: Int) → Int ←
   a ← make(first)
   b ← make(second)
   a(2) + b(3)
@@ -100,7 +100,7 @@ fn lambda_failures_and_skipped_branches_keep_the_source_path() {
         &path,
         "\
 factory(n) ← x ↦ x + n
-main(n) : Int → Int ←
+main(n: Int) → Int ←
   plus ← factory(n)
   if n = 0 then 42 else plus(1)
 ",
@@ -159,7 +159,7 @@ fn rejects_buffer_capture_before_consuming_native_ssa() {
     let path = dir.path().join("entry.tes");
     fs::write(
         &path,
-        "main(s, n) : String × Int → Int ←\n  size ← x ↦ length(s) + x\n  size(n)\n",
+        "main(s: String, n: Int) → Int ←\n  size ← x ↦ length(s) + x\n  size(n)\n",
     )
     .unwrap();
     let linked = Project::load(&path).unwrap().link().unwrap();

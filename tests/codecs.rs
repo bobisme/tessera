@@ -46,8 +46,8 @@ fn executes_ordered_codecs_under_type_and_local_renaming() {
     fs::write(
         &renamed,
         SOURCE.replace("Details", "Information").replace(
-            "repeat(codec) : Entry → Entry ← codec",
-            "repeat(payload) : Entry → Entry ← payload",
+            "repeat(codec: Entry) → Entry ← codec",
+            "repeat(payload: Entry) → Entry ← payload",
         ),
     )
     .unwrap();

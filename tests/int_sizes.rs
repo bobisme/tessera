@@ -17,9 +17,9 @@ fn run(command: &str, size: &str, kind: &str, body: &str) -> (String, String) {
 
 fn run_in(space: &str, command: &str, size: &str, kind: &str, body: &str) -> (String, String) {
     let source = format!(
-        "use std.math (powerInt)\nuse std.seq as seq\nuse std.text as text\n\
-         use std.bits as bits\nuse std.random as random\nuse std.bytes as bytes\n\
-         use std.task as task\n\
+        "use std.math (powerInt)\nuse std.seq\nuse std.text\n\
+         use std.bits\nuse std.random\nuse std.bytes\n\
+         use std.task\n\
          main() → {kind} ←\n  n ← {size}\n  {body}\n"
     );
     let dir = tempfile::tempdir().unwrap();

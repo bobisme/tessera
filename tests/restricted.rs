@@ -33,7 +33,7 @@ fn runs_a_standalone_scalar_or_fails_closed_on_an_unsupported_platform() {
         assert_eq!(failure(&source, &input)["class"], "unsupported_target");
         return;
     }
-    fs::write(&source, "main(x) : Int → Int ← x + 1\n").unwrap();
+    fs::write(&source, "main(x: Int) → Int ← x + 1\n").unwrap();
     fs::write(&input, "41").unwrap();
     let out = launcher()
         .args([&source, &input])
@@ -78,7 +78,7 @@ fn denied_host_access_and_unapproved_imports_do_not_touch_local_files() {
     }
     fs::write(
         &source,
-        "use std.fs (writeText)\nmain(path) : String → Unit ← writeText(path, \"denied\")\n",
+        "use std.fs (writeText)\nmain(path: String) → Unit ← writeText(path, \"denied\")\n",
     )
     .unwrap();
     fs::write(&input, serde_json::json!([protected]).to_string()).unwrap();
@@ -87,7 +87,7 @@ fn denied_host_access_and_unapproved_imports_do_not_touch_local_files() {
 
     fs::write(
         &source,
-        "use std.fs (rename)\nmain(from, to) : String × String → Unit ← rename(from, to)\n",
+        "use std.fs (rename)\nmain(from: String, to: String) → Unit ← rename(from, to)\n",
     )
     .unwrap();
     fs::write(
@@ -107,7 +107,7 @@ fn denied_host_access_and_unapproved_imports_do_not_touch_local_files() {
 
     fs::write(
         &source,
-        "use std.io (printOrFail as print)\nmain(text) : String → Unit ← print(text)\n",
+        "use std.io (printOrFail as print)\nmain(text: String) → Unit ← print(text)\n",
     )
     .unwrap();
     fs::write(&input, r#"["not granted"]"#).unwrap();
@@ -116,7 +116,7 @@ fn denied_host_access_and_unapproved_imports_do_not_touch_local_files() {
     fs::write(dir.path().join("helper.tes"), "pub addOne(x) ← x + 1\n").unwrap();
     fs::write(
         &source,
-        "use helper (addOne)\nmain(x) : Int → Int ← addOne(x)\n",
+        "use helper (addOne)\nmain(x: Int) → Int ← addOne(x)\n",
     )
     .unwrap();
     let error = failure(&source, &dir.path().join("missing.json"));
@@ -162,13 +162,13 @@ fn byte_quotas_fail_without_partial_results() {
     fs::write(&source, " ".repeat(65_537)).unwrap();
     assert_eq!(failure(&source, &input)["class"], "resource_limit");
 
-    fs::write(&source, "main(x) : String → String ← x\n").unwrap();
+    fs::write(&source, "main(x: String) → String ← x\n").unwrap();
     fs::write(&input, " ".repeat(65_537)).unwrap();
     assert_eq!(failure(&source, &input)["class"], "resource_limit");
 
     fs::write(
         &source,
-        "main(x) : String → (String, String, String, String, String) ← (x, x, x, x, x)\n",
+        "main(x: String) → (String, String, String, String, String) ← (x, x, x, x, x)\n",
     )
     .unwrap();
     fs::write(&input, serde_json::json!(["a".repeat(60_000)]).to_string()).unwrap();
@@ -187,7 +187,7 @@ fn native_or_unimplemented_code_cannot_run() {
     let input = dir.path().join("input.json");
     fs::write(
         &source,
-        "declareNative(x) ← ?\nmain(x) : Int → Int ← declareNative(x)\n",
+        "declareNative(x) ← ?\nmain(x: Int) → Int ← declareNative(x)\n",
     )
     .unwrap();
     let error = failure(&source, &input);
@@ -199,6 +199,6 @@ fn native_or_unimplemented_code_cannot_run() {
         "{error}"
     );
 
-    fs::write(&source, "main(x) : Vec Int n → Vec Int n ← reverse(x)\n").unwrap();
+    fs::write(&source, "main(x: Vec Int n) → Vec Int n ← reverse(x)\n").unwrap();
     assert_eq!(failure(&source, &input)["class"], "diagnostic");
 }

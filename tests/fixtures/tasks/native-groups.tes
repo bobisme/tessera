@@ -1,6 +1,6 @@
 # Task groups in packaged programs, next to `tessera run`.
-use std.task as task
-use std.fs as fs
+use std.task
+use std.fs
 use std.io (printOrFail as print, tryPrint)
 
 # Items end in the order of their delays, so results are stored in that order.
@@ -15,7 +15,7 @@ late(text, item) ←
 lates(text, limit, items, unit) ← task.mapConcurrent(limit, late(text), items, ["io.stdout"])
 
 # Each case is a limit and the items with their delays.
-pub owned(text, cases) : String × Seq (Int, Seq (Int, Int, Int)) → Seq (Seq (String, Seq (Seq String))) ←
+pub owned(text: String, cases: Seq (Int, Seq (Int, Int, Int))) → Seq (Seq (String, Seq (Seq String))) ←
   map(case ↦ lates(text, case.0, case.1, ()), cases)
 
 # The same groups, each cancelled from outside after some turns.
@@ -26,7 +26,7 @@ stopping(text, case, unit) ←
   _ ← task.cancel(child)
   task.join(child)
 
-pub stopped(text, cases) : String × Seq (Int, Seq (Int, Int, Int), Seq Int) → Seq (Option (Seq (String, Seq (Seq String)))) ←
+pub stopped(text: String, cases: Seq (Int, Seq (Int, Int, Int), Seq Int)) → Seq (Option (Seq (String, Seq (Seq String)))) ←
   map(case ↦ task.scope(stopping(text, case)), cases)
 
 # An `Err` that a callback returns is a result. It cancels nothing.
@@ -36,13 +36,13 @@ checked(n) ←
   _ ← print(f"end {n}")
   if n = 1 then Err(f"bad {n}") else Ok(n)
 
-pub errs(limit) : Int → (Seq (Result Int String), (Result Int String, Result Int String)) ←
+pub errs(limit: Int) → (Seq (Result Int String), (Result Int String, Result Int String)) ←
   many ← task.mapConcurrent(limit, checked, [1, 2, 3], ["io.stdout"])
   two ← task.both(unit ↦ checked(1), unit ↦ checked(4), ["io.stdout"])
   (many, two)
 
 # Items and results of each representation, and an item that is not used.
-pub shapes(words, limit) : Seq String × Int → ((Seq Int, Seq Bool, Seq (Int, Int)), (Seq String, Seq (Option (Seq Int))), (Seq Unit, Int)) ←
+pub shapes(words: Seq String, limit: Int) → ((Seq Int, Seq Bool, Seq (Int, Int)), (Seq String, Seq (Option (Seq Int))), (Seq Unit, Int)) ←
   lengths ← task.mapConcurrent(limit, word ↦ length(word), words, [])
   long ← task.mapConcurrent(limit, n ↦ n > 1, lengths, [])
   pairs ← task.mapConcurrent(limit, b ↦ (if b then 1 else 0, length(words)), long, [])
@@ -67,13 +67,13 @@ outer(mode, unit) ←
   many ← task.mapConcurrent(2, inner(more), [2, 3], ["io.stdout"])
   (denied, many, shown("after", ()))
 
-pub rights(mode) : Int → ((Seq (String, String), Seq (String, String), String), Option (Seq (String, String), Seq (String, String), String)) ←
+pub rights(mode: Int) → ((Seq (String, String), Seq (String, String), String), Option (Seq (String, String), Seq (String, String), String)) ←
   whole ← outer(mode, ())
   part ← task.scope(unit ↦ task.join(task.spawn(outer(mode), if mode = 3 then [] else ["io.stdout"])))
   (whole, part)
 
 # The limit is checked first and then the names, even without items.
-pub checks(limit, right, items) : Int × String × Seq Int → Seq Int ←
+pub checks(limit: Int, right: String, items: Seq Int) → Seq Int ←
   task.mapConcurrent(limit, n ↦ n, items, [right])
 
 # A failure names a task for each level, and cancels the tasks beside it.
@@ -84,7 +84,7 @@ deep(bad, a, b) ←
 
 level(bad, a) ← task.mapConcurrent(2, deep(bad, a), [1, 2, 3], ["io.stdout"])
 
-pub paths(bad) : Int → (Seq (Seq Int), Seq Int) ←
+pub paths(bad: Int) → (Seq (Seq Int), Seq Int) ←
   task.both(unit ↦ task.mapConcurrent(2, level(bad), [1, 2], ["io.stdout"]), unit ↦ level(bad, 3), ["io.stdout"])
 
 # A scope in each item, whose tasks use a channel.
@@ -97,7 +97,7 @@ passing(n, unit) ←
   (a, if n = 3 then task.receive(c.receiver) else b)
 
 # Item 3 waits for a value that nobody sends.
-pub scopes(items) : Seq Int → Seq (Option Int, Option Int) ←
+pub scopes(items: Seq Int) → Seq (Option Int, Option Int) ←
   task.mapConcurrent(2, n ↦ task.scope(passing(n)), items, [])
 
 # More tasks at once than a small address space has stacks for.
@@ -105,7 +105,7 @@ waiting(text, n) ←
   _ ← task.yield()
   f"{text}{n}"
 
-pub crowded(text, limit, items) : String × Int × Seq Int → Int ←
+pub crowded(text: String, limit: Int, items: Seq Int) → Int ←
   length(task.mapConcurrent(limit, waiting(text), items, []))
 
 # `both` gives values that no collection can hold.
@@ -113,7 +113,7 @@ sized(name) ←
   bytes ← fs.tryReadBytes(name, 9)?
   Ok(length(bytes))
 
-pub files() : () → (Result Int IOError, Result Int IOError) ←
+pub files() → (Result Int IOError, Result Int IOError) ←
   task.both(unit ↦ sized("data"), unit ↦ sized("absent"), ["fs.read"])
 
 # The scope ends while a child waits for a group: the owner fails, a group of
@@ -131,7 +131,7 @@ leaving(mode, unit) ←
   _ ← task.mapConcurrent(1, n ↦ quotient(1, mode - n), [1], [])
   task.join(child)
 
-pub leaves(mode) : Int → Option (Seq Int) ← task.scope(leaving(mode))
+pub leaves(mode: Int) → Option (Seq Int) ← task.scope(leaving(mode))
 
 # Every group has failed before the outermost one stops them, so failures
 # arrive inside other failures.
@@ -141,7 +141,7 @@ second(bad, n) ← task.mapConcurrent(1, third(bad), [n], [])
 
 first(bad, n) ← task.mapConcurrent(2, second(bad), [n, n], [])
 
-pub failures(bad) : Int → Seq (Seq (Seq Int)) ← task.mapConcurrent(2, first(bad), [1, 1], [])
+pub failures(bad: Int) → Seq (Seq (Seq Int)) ← task.mapConcurrent(2, first(bad), [1, 1], [])
 
 # The owner fails after some turns. After four of them the groups of both
 # children have failed, and neither child has gone on.
@@ -151,4 +151,4 @@ halting(turns, unit) ←
   _ ← fold((_, _) ↦ task.yield(), (), turns)
   quotient(1, 0)
 
-pub halts(turns) : Seq Int → Int ← task.scope(halting(turns))
+pub halts(turns: Seq Int) → Int ← task.scope(halting(turns))

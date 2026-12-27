@@ -1868,7 +1868,7 @@ mod tests {
 
     #[test]
     fn the_module_table_matches_the_sources() {
-        let project = load("use std as s\nmain(x) : Int → Int ← x\n", true);
+        let project = load("use std as s\nmain(x: Int) → Int ← x\n", true);
         let mut on_disk = vec![];
         let mut folders = vec![PathBuf::from("stdlib/1")];
         while let Some(folder) = folders.pop() {
@@ -1906,7 +1906,7 @@ mod tests {
 
     #[test]
     fn a_program_loads_the_standard_modules_it_reaches() {
-        let main = "\nmain(x) : Int → Int ← x\n";
+        let main = "\nmain(x: Int) → Int ← x\n";
         for (imports, expected) in [
             ("", &[][..]),
             ("use std.env", &["env.tes", "lib.tes"]),
@@ -1962,12 +1962,12 @@ mod tests {
     #[test]
     fn a_report_can_load_the_rest_of_std() {
         let mut project = load(
-            "use std.math as m\nmain(x) : Int → Int ← m.max(x, 1)\n",
+            "use std.math as m\nmain(x: Int) → Int ← m.max(x, 1)\n",
             false,
         );
         project.load_whole_std().unwrap();
         assert_eq!(std_modules(&project).len(), stdlib::modules().count());
-        let mut project = load("main(x) : Int → Int ← x\n", false);
+        let mut project = load("main(x: Int) → Int ← x\n", false);
         project.load_whole_std().unwrap();
         assert!(std_modules(&project).is_empty());
     }

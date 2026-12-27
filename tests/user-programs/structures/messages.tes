@@ -1,7 +1,7 @@
 use std.random (derive, key, uniformInt)
-use std.seq as seq
-use std.task as task
-use std.text as text
+use std.seq
+use std.task
+use std.text
 
 ## A task owns the state; the others only send messages of different kinds.
 type Message ← Add(Int, Seq Int) | Undo | Bad(String) | Finish

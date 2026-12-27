@@ -109,13 +109,13 @@ square(x) ← x²
 pub mean(xs) ← sum(xs) ÷ length(xs)
 
 ## Population standard deviation.
-pub stddev(xs) : Vec F64 n → F64
+pub stddev(xs: Vec F64 n) → F64
   spec
     requires n > 0
     ensures result ≥ 0
   ←
-    μ ← mean xs
-    mean ((xs - μ)²) → sqrt
+    μ ← mean(xs)
+    mean((xs - μ)²) → sqrt
 ```
 
 `##` documents the following definition. `pub` makes it part of the
@@ -243,7 +243,7 @@ dimensions and contracts scoped to their original definitions.
 ```tessera
 use stats (mean as μ, stddev as σ)
 
-pub zscore(xs) ← (xs - μ xs) ÷ σ xs
+pub zscore(xs) ← (xs - μ(xs)) ÷ σ(xs)
 ```
 
 Moving `mean` across a file boundary should preserve its opportunities for
@@ -404,7 +404,7 @@ use std.text (words)
 
 type CountError ← Read(IOError) | Write(IOError)
 
-main() : () → Result Unit CountError ←
+main() → Result Unit CountError ←
   text ← (tryReadText("alice.txt") → mapErr(Read))?
   text → words → frequencies → serializeSorted → print → mapErr(Write)
 ```
@@ -466,8 +466,8 @@ Consider a library function called from two different modules:
 
 ```tessera
 pub variance(xs) ←
-  μ ← mean xs
-  mean ((xs - μ)²)
+  μ ← mean(xs)
+  mean((xs - μ)²)
 ```
 
 Suppose a particular build fuses subtraction, squaring and reduction.

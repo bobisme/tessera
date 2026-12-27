@@ -28,8 +28,8 @@ fn texts() -> Vec<String> {
 #[test]
 fn searches_in_text_match() {
     let packaged = Packaged::new();
-    let source = "use std.text as text
-main(xs, q) : Seq String × String → Seq (Option text.ByteSpan, Bool, Option (String, String)) ←
+    let source = "use std.text
+main(xs: Seq String, q: String) → Seq (Option text.ByteSpan, Bool, Option (String, String)) ←
   map(x ↦ (text.find(x, q), text.contains(x, q), text.cut(x, q)), xs)
 ";
     let program = packaged.program("text", source);
@@ -57,8 +57,8 @@ main(xs, q) : Seq String × String → Seq (Option text.ByteSpan, Bool, Option (
 #[test]
 fn searches_in_views_match() {
     let packaged = Packaged::new();
-    let source = "use std.bytes as bytes
-main(a, b, start, end) : Bytes × Bytes × Int × Int → Result (Option Int, Bytes) bytes.Error ←
+    let source = "use std.bytes
+main(a: Bytes, b: Bytes, start: Int, end: Int) → Result (Option Int, Bytes) bytes.Error ←
   part ← bytes.subview(bytes.view(a), start, end)?
   Ok((bytes.find(part, b), bytes.copy(part)))
 ";
@@ -87,12 +87,12 @@ main(a, b, start, end) : Bytes × Bytes × Int × Int → Result (Option Int, By
 #[test]
 fn searches_in_loops_match() {
     let packaged = Packaged::new();
-    let source = "use std.text as text
-step(state, x) : (String, Int) × String → (String, Int) ←
+    let source = "use std.text
+step(state: (String, Int), x: String) → (String, Int) ←
   match text.cut(state.0, x)
     None → (f\"{state.0}{x}\", state.1 - 1)
     Some((before, after)) → (f\"{after}{before}\", state.1 + (if text.contains(after, x) then 10 else 1))
-main(first, xs) : String × Seq String → (String, Int) ← fold(step, (first, 0), xs)
+main(first: String, xs: Seq String) → (String, Int) ← fold(step, (first, 0), xs)
 ";
     let program = packaged.program("loops", source);
     let inputs = [
@@ -108,9 +108,9 @@ main(first, xs) : String × Seq String → (String, Int) ← fold(step, (first, 
 #[test]
 fn repetitive_text_takes_linear_time() {
     let packaged = Packaged::new();
-    let source = "use std.text as text
+    let source = "use std.text
 doubled(part: String, times: Int) → String ← iterate(t ↦ f\"{t}{t}\", times, part)
-main(a, b, n, k) : String × String × Int × Int → (Option text.ByteSpan, Bool) ←
+main(a: String, b: String, n: Int, k: Int) → (Option text.ByteSpan, Bool) ←
   needle ← f\"{doubled(a, k)}{b}\"
   (text.find(f\"{doubled(a, n)}{b}\", needle), text.contains(doubled(a, n), needle))
 ";

@@ -42,10 +42,10 @@ fn work() -> String {
 fn a_value_that_is_passed_twice_is_not_used_up() {
     let program = |last: &str| {
         format!(
-            "f(a, b, k) : Seq Int × Seq Int × Int → Seq Int ←
+            "f(a: Seq Int, b: Seq Int, k: Int) → Seq Int ←
   w ← {}
   seq.append(seq.append(a, [w]), b)
-main(n) : Int → (Seq Int, Seq Int, Seq Int) ←
+main(n: Int) → (Seq Int, Seq Int, Seq Int) ←
   p ← [n, 1]
   q ← [n, 2]
   r ← [n, 3]
@@ -71,15 +71,15 @@ fn a_returned_view_needs_an_owner_that_stays() {
             "part(v, k) ←
   y ← {}
   ⟨v: Some(slice(1, 9, v)) ∥ n: y⟩
-size(o) : Option String → Int ← match o
+size(o: Option String) → Int ← match o
   Some(t) → length(t)
   None → 0
-turn(v, k) : String × Int → Int ←
+turn(v: String, k: Int) → Int ←
   a ← part(v, k)
   b ← part(v, k + 1)
   n ← {last}
   size(a.v) + size(b.v) + n
-main(n) : Int → Int ← fold((sum, k) ↦ sum + turn(f\"0123456789{{k}}\", k), 0, seq.range(0, n))
+main(n: Int) → Int ← fold((sum, k) ↦ sum + turn(f\"0123456789{{k}}\", k), 0, seq.range(0, n))
 ",
             work()
         )
@@ -98,7 +98,7 @@ fn bodies_for_different_joins_stay_apart() {
   w ← {}
   x ← if w > 700 then a else [w, 2]
   fold((t, y) ↦ t + y, w, x) + length(x)
-main(n) : Int → (Int, Int, Int, Int, Int, Seq Int, Seq Int) ←
+main(n: Int) → (Int, Int, Int, Int, Int, Seq Int, Seq Int) ←
   p : Seq Int ← [n, 1]
   q : Seq Int ← [n, 2]
   r : Seq Int ← [n, 3]
@@ -119,10 +119,10 @@ main(n) : Int → (Int, Int, Int, Int, Int, Seq Int, Seq Int) ←
 #[test]
 fn a_shared_body_compares_lengths_for_each_call() {
     let text = format!(
-        "f(m, a, k) : Map String (Vec Int 2) × Vec Int _ × Int → Int ←
+        "f(m: Map String (Vec Int 2), a: Vec Int _, k: Int) → Int ←
   w ← {}
   w + length(mapInsert(\"k\", a, m)) + length(m)
-main(m, o, a, b) : Map String (Vec Int 2) × Map String (Vec Int 2) × Vec Int _ × Vec Int _ → Int ← f(m, a, 1) + f(o, b, 2)
+main(m: Map String (Vec Int 2), o: Map String (Vec Int 2), a: Vec Int _, b: Vec Int _) → Int ← f(m, a, 1) + f(o, b, 2)
 ",
         work()
     );

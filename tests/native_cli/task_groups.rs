@@ -267,15 +267,15 @@ pub(super) fn crowded(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
 /// The bracket around a group whose tasks do not fit releases at every limit,
 /// also if the release needs more than the reserve: the stacks go back first.
 pub(super) fn crowded_releases(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    const PROGRAM: &str = r#"use std.task as task
+    const PROGRAM: &str = r#"use std.task
 use std.io (printOrFail as print)
-use std.seq as seq
-waiting(i) : Int → Int ←
+use std.seq
+waiting(i: Int) → Int ←
   _ ← task.yield()
   _ ← task.yield()
   i
-many(n) : Int → Int ← sum(task.mapConcurrent(256, waiting, seq.range(0, n), []))
-main(n) : Int → Int ←
+many(n: Int) → Int ← sum(task.mapConcurrent(256, waiting, seq.range(0, n), []))
+main(n: Int) → Int ←
   task.bracket(n, many, (n, o) ↦ print(f"released {length(map(x ↦ x * 2, seq.range(0, 200000)))}"))
 "#;
     let (source, app) = (root.join("releases.tes"), root.join("releases"));

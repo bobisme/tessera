@@ -227,7 +227,7 @@ fn a_function_that_calls_itself_through_an_argument_is_refused() {
 #[test]
 fn a_parallel_map_refuses_an_effect() {
     let dir = tempfile::tempdir().unwrap();
-    let source = "use std.io as io\nstep(x: Int) → Int ←\n  io.printOrFail(\"seen\")\n  x\n\
+    let source = "use std.io\nstep(x: Int) → Int ←\n  io.printOrFail(\"seen\")\n  x\n\
                   main() → Seq Int ← parMap(step, [1, 2])\n";
     std::fs::write(dir.path().join("p.tes"), source).unwrap();
     let (ok, _, err) = tessera(dir.path(), &["run", "p.tes", "--stdout"]);
