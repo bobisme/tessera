@@ -720,7 +720,8 @@ fn the_element_limit_of_bool() {
 #[test]
 fn statistics_take_vectors_and_refuse_matrices_on_every_backend() {
     let packaged = Packaged::new();
-    let backends = || ["rust"].into_iter().chain(packaged::backends());
+    let stock = packaged::rust_backend::asked();
+    let backends = || stock.into_iter().chain(packaged::backends());
     for (name, shape) in [
         ("alone", "x) : Matrix F64 m n"),
         ("fixed", "x) : Matrix Int 2 3"),

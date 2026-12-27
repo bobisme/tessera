@@ -1470,7 +1470,7 @@ fn names_elsewhere_are_refused() {
         let run = call(&mut run, &format!(r#"[[1],{value},"s"]"#));
         let why = "argument 2: entry requires concrete element types";
         assert_eq!(diagnostic(&run)["message"], why, "{name}");
-        for backend in ["rust"]
+        for backend in packaged::rust_backend::asked()
             .into_iter()
             .chain(packaged::distribution::llvm_helper::backends())
         {

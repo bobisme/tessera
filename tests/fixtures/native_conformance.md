@@ -2,10 +2,11 @@
 
 `native_conformance.json` contains authored sources, command-line shapes,
 frozen failure traces, and explicit build refusals. Each admitted case runs
-from identical source and input in the interpreter, production Rust, Cranelift
-and LLVM. The gate compares exit codes, exact stdout and full structured
-diagnostics (JSON object key order is immaterial). All three executables use
-the same comparison; there are no stock Rust diagnostic exceptions.
+from identical source and input in the interpreter, Cranelift and LLVM, and in
+production Rust if `TESSERA_TEST_RUST` is set. The gate compares exit codes,
+exact stdout and full structured diagnostics (JSON object key order is
+immaterial). All executables use the same comparison; there are no stock Rust
+diagnostic exceptions.
 
 ### Stock Rust compatibility (`bn-2sq4`)
 

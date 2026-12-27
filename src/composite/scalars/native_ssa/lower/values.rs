@@ -237,11 +237,10 @@ impl<'a> Lowering<'a> {
                 refused,
             } => {
                 if let (Some(extend), [Part::Text(first), rest @ ..]) = (*extend, &parts[..]) {
-                    let read = |part: &Part<'_>| match *part {
-                        Part::Text(slot) => Some(self.value(slot)),
-                        _ => None,
-                    };
-                    let others: Vec<_> = rest.iter().filter_map(read).collect();
+                    // A later part may hold the text too, as in `f"{t} {Some(t)}"`.
+                    let others: Vec<_> = (rest.iter().filter_map(Part::slot))
+                        .flat_map(|slot| self.values(slot).iter().copied())
+                        .collect();
                     let first = self.value(*first);
                     if let Some(owner) = self.takes(builder, first, &others, self.after(index)) {
                         let helpers = [extend, *concat];

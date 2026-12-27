@@ -10,6 +10,8 @@
 mod distribution;
 #[path = "support/limit.rs"]
 mod limit;
+#[path = "support/rust_backend.rs"]
+mod rust_backend;
 
 use limit::stopped_at_limit;
 use serde_json::{Value, json};
@@ -109,9 +111,9 @@ fn compare(reference: &Output, actual: &Output, label: &str) -> Option<String> {
     }
 }
 
-/// The stock backend and the packaged ones.
+/// The packaged backends, and stock Rust if `TESSERA_TEST_RUST` is set.
 fn backends() -> Vec<&'static str> {
-    ["rust"]
+    rust_backend::asked()
         .into_iter()
         .chain(distribution::llvm_helper::backends())
         .collect()
@@ -740,12 +742,14 @@ fn four_way_native_conformance() {
         let name = fixture["name"].as_str().unwrap();
         let source = root.join(format!("{name}.tes"));
         fs::write(&source, fixture["source"].as_str().unwrap()).unwrap();
-        let executables: Vec<PathBuf> = ["rust", "cranelift", "llvm"]
-            .iter()
+        let stock = rust_backend::asked();
+        let executables: Vec<(&str, PathBuf)> = stock
+            .into_iter()
+            .chain(["cranelift", "llvm"])
             .map(|backend| {
                 let exe = root.join(format!("{name}-{backend}"));
                 build(&source, &exe, backend, &runtime, &requirement);
-                exe
+                (backend, exe)
             })
             .collect();
         for (index, case) in fixture["cases"].as_array().unwrap().iter().enumerate() {
@@ -772,18 +776,15 @@ fn four_way_native_conformance() {
             } else if case["generated_seed"].is_null() {
                 success(&expected, &format!("{name} row {index}: interpreter"));
             }
-            for (backend, exe) in ["stock-rust", "cranelift", "llvm"]
-                .into_iter()
-                .zip(&executables)
-            {
+            for (backend, exe) in &executables {
                 let actual = invoke(exe, &[], case, true);
                 if let Some(mismatch) = compare(&expected, &actual, &format!("{backend}: {label}"))
                 {
                     discrepancies.push(mismatch);
                 }
             }
-            if let Some(stderr) = case["stock_plain_stderr"].as_str() {
-                let stock = invoke(&executables[0], &[], case, false);
+            if let (Some(_), Some(stderr)) = (stock, case["stock_plain_stderr"].as_str()) {
+                let stock = invoke(&executables[0].1, &[], case, false);
                 assert_eq!(stock.status.code(), Some(1), "{label}");
                 assert!(stock.stdout.is_empty(), "{label}");
                 assert_eq!(stock.stderr, stderr.as_bytes(), "{label}");

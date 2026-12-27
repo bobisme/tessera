@@ -64,6 +64,24 @@ jobs:
         run: |
           export TESSERA_LLVM_PARITY="$PWD/target/tessera-llvm/${{ needs.helper.outputs.key }}/llvm/bin/clang-23"
           cargo test --locked --lib native_ssa
+
+  # Beside `kernels` and not after it, since it needs nothing from there.
+  recompiled:
+    needs: helper
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust and build tools
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y build-essential binutils
+      - uses: actions/cache/restore@v6
+        with:
+          path: target/tessera-llvm/${{ needs.helper.outputs.key }}
+          key: tessera-llvm-clang-${{ needs.helper.outputs.key }}
+          fail-on-cache-miss: true
       - name: Run programs on a runtime that is compiled differently
         run: python3 -B tests/native_recompiled.py --locked
 
@@ -113,7 +131,8 @@ jobs:
             tee "$RUNNER_TEMP/native-conformance/test.log"
       - name: Compare suite programs as packaged executables
         run: cargo test --locked --test native_suite_programs --test native_maps
-      # The rows of the part `ci` in tests/native_cpu_coverage.json.
+      # The rows of the part `ci` in tests/native_cpu_coverage.json, compared with
+      # their frozen results.
       - name: Replay packaged CPU rows (partial inventory)
         run: |
           mkdir -p "$RUNNER_TEMP/native-conformance"

@@ -4,10 +4,15 @@
 //! flags. Every run gets free loopback ports of its own.
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
+#[path = "support/loopback.rs"]
+mod loopback;
 #[path = "support/packaged.rs"]
 mod packaged;
 
-use packaged::{Packaged, Program, distribution::llvm_helper, finish, limited, start, text};
+use loopback::address;
+use packaged::{
+    Packaged, Program, distribution::llvm_helper, finish, limited, rust_backend, start, text,
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -16,10 +21,7 @@ use std::{
     os::fd::AsRawFd,
     path::{Path, PathBuf},
     slice,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU16, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -75,17 +77,6 @@ struct Seen {
     stdout: String,
     failure: Value,
     peer: String,
-}
-
-/// An address for one run. The test holds a port of 127.0.0.1 to its end, so
-/// another test has another port, and each run has a loopback address of its own
-/// with this one.
-fn address() -> SocketAddr {
-    static PORT: OnceLock<TcpListener> = OnceLock::new();
-    static NEXT: AtomicU16 = AtomicU16::new(1);
-    let held = PORT.get_or_init(|| TcpListener::bind("127.0.0.1:0").unwrap());
-    let [high, low] = NEXT.fetch_add(1, Ordering::Relaxed).to_be_bytes();
-    SocketAddr::from(([127, 64, high, low], held.local_addr().unwrap().port()))
 }
 
 /// Held while a program starts. Until then, the new process has a copy of every
@@ -259,7 +250,9 @@ impl Built {
             at_limit: false,
         };
         let linked = Project::load(source).unwrap().link().unwrap();
-        let backends = ["rust"].into_iter().chain(llvm_helper::backends());
+        let backends = rust_backend::asked()
+            .into_iter()
+            .chain(llvm_helper::backends());
         let build = |backend| {
             let (built, binary) = packaged.build(&program, backend);
             assert!(built.status.success(), "{name} {backend}: {built:?}");

@@ -1,5 +1,6 @@
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
+use loopback::address;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -18,6 +19,8 @@ use tessera::random::{Distribution, Key, Label};
 
 #[path = "support/clean_cpu.rs"]
 mod clean_cpu;
+#[path = "support/loopback.rs"]
+mod loopback;
 #[cfg(feature = "native-cranelift")]
 #[path = "support/packaged.rs"]
 mod packaged;
@@ -407,13 +410,6 @@ impl ExactClock {
     );
 }
 
-fn endpoint() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-}
-
 fn request(endpoint: SocketAddr, data: &str) -> Vec<u8> {
     let stop = Instant::now() + Duration::from_secs(3);
     let mut stream = loop {
@@ -537,7 +533,7 @@ fn http_digest(isolated: bool) {
     assert_eq!(inventory["external_services"], json!([]));
     assert_eq!(fs::read_dir(deploy.path()).unwrap().count(), 1);
 
-    let listen = endpoint();
+    let listen = address();
     let key = Key::new(u64::MAX).derive(Label::Int(-7));
     let expected = 200
         + key
@@ -630,7 +626,7 @@ fn a_release_replies_after_the_deadline_of_its_group() {
         Path::new("tests/fixtures/network/task-bracket.tes"),
         &binary,
     );
-    let listen = endpoint();
+    let listen = address();
     let (child, mut stdout) = network_program(&binary, listen);
     let reply = request(
         listen,
@@ -643,7 +639,7 @@ fn a_release_replies_after_the_deadline_of_its_group() {
     wait_for(&mut stdout, "accept");
     end_wait((child, stdout));
 
-    let listen = endpoint();
+    let listen = address();
     let (child, mut stdout) = network_program(&binary, listen);
     wait_for(&mut stdout, "accept");
     let silent = TcpStream::connect(listen).unwrap();
@@ -690,7 +686,7 @@ fn replies_before_it_stops(binary: &Path) {
         assert!(child.0.as_mut().unwrap().wait().unwrap().success());
     };
 
-    let listen = endpoint();
+    let listen = address();
     let (child, mut stdout) = network_program(binary, listen);
     wait_for(&mut stdout, "accept");
     let post = "POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\nhi";
@@ -710,7 +706,7 @@ fn replies_before_it_stops(binary: &Path) {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let listen = endpoint();
+    let listen = address();
     let (child, stdout) =
         start_network_program(deployed(binary).env("LD_PRELOAD", &library), listen);
     let reply = String::from_utf8(request(listen, post)).unwrap();
@@ -721,7 +717,7 @@ fn replies_before_it_stops(binary: &Path) {
         "accept\nwork\nreplied true\nstopped\n⟨result: Ok(1)⟩\n",
     );
 
-    let (child, mut stdout) = network_program(binary, endpoint());
+    let (child, mut stdout) = network_program(binary, address());
     wait_for(&mut stdout, "accept");
     std::thread::sleep(Duration::from_millis(50)); // Now it waits.
     let start = Instant::now();
@@ -774,7 +770,7 @@ fn http_worker(isolated: bool) {
         serde_json::from_slice::<Value>(&missing.stderr).unwrap()["class"],
         "missing_provider"
     );
-    let listen = endpoint();
+    let listen = address();
     let wrong_grant = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut denied = command();
     let mut child = WorkerChild(Some(
@@ -829,7 +825,7 @@ fn http_worker(isolated: bool) {
             "Ok(None)",
         ),
     ] {
-        let listen = endpoint();
+        let listen = address();
         let raw = format!("[\"{listen}\",500000000,{delay}]");
         let mut command = command();
         command
@@ -873,7 +869,7 @@ fn http_worker(isolated: bool) {
         }
         drop(TcpListener::bind(listen).expect("native task releases listener before returning"));
 
-        let listen = endpoint();
+        let listen = address();
         let input = format!("[\"{listen}\",500000000,{delay}]");
         let expected_wire = std::thread::scope(|scope| {
             let peer = scope.spawn(|| request(listen, data));

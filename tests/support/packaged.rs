@@ -1,10 +1,12 @@
-//! Compare packaged Cranelift and LLVM executables, and stock Rust, with the
-//! interpreter.
+//! Compare packaged Cranelift and LLVM executables with the interpreter, and
+//! stock Rust too if `TESSERA_TEST_RUST` is set.
 #![allow(dead_code)] // Each suite uses part of this.
 
 #[path = "../../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 pub mod distribution;
+#[path = "rust_backend.rs"]
+pub mod rust_backend;
 
 use serde_json::Value;
 use std::{
@@ -72,7 +74,7 @@ pub struct Program<'a> {
     pub source: PathBuf,
     /// The entry to build when the source has no `main`.
     pub only: Option<&'a str>,
-    /// Compare stock Rust too. It takes most of the time.
+    /// Compare stock Rust too, if [`rust_backend::asked`] has it.
     pub stock: bool,
     /// Build the native executables with `--native-fusion`.
     pub fusion: bool,
@@ -149,7 +151,7 @@ impl Packaged {
         cases: &[(&str, &str)],
     ) -> (Vec<Output>, usize) {
         let name = program.name;
-        let stock = program.stock.then_some("rust");
+        let stock = program.stock.then(rust_backend::asked).flatten();
         let binaries: Vec<_> = stock
             .into_iter()
             .chain(distribution::llvm_helper::backends())
@@ -322,7 +324,7 @@ pub fn text(bytes: &[u8]) -> &str {
     std::str::from_utf8(bytes).unwrap()
 }
 
-/// Programs are independent, and most of their time is one stock build.
+/// Programs are independent, and most of their time is their builds.
 pub fn each<T: Sync>(items: &[T], check: impl Fn(&T) + Sync) {
     spread(items, 4, check);
 }

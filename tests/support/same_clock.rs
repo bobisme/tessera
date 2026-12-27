@@ -78,9 +78,10 @@ impl Seen {
 }
 
 impl Shipped {
-    /// A stock build and one of each native backend.
+    /// One of each native backend, and a stock build if `TESSERA_TEST_RUST` is set.
     pub fn new(packaged: &Packaged, name: &str, body: &str) -> Self {
-        let backends = ["rust"].into_iter().chain(llvm_helper::backends());
+        let stock = packaged::rust_backend::asked();
+        let backends = stock.into_iter().chain(llvm_helper::backends());
         Self::with(packaged, name, body, backends.collect())
     }
 

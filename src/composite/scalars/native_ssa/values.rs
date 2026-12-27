@@ -160,6 +160,15 @@ impl Part<'_> {
     pub(super) fn is_text(&self) -> bool {
         matches!(self, Self::Literal(_) | Self::Text(_))
     }
+
+    /// The value that it shows.
+    pub(super) fn slot(&self) -> Option<usize> {
+        match self {
+            Self::Literal(_) => None,
+            Self::Text(slot) | Self::Format(_, slot) | Self::Error(.., slot) => Some(*slot),
+            Self::Show(show) => Some(show.slot),
+        }
+    }
 }
 
 /// What an ordered loop does with the result of its body.
