@@ -1315,12 +1315,33 @@ fn renamed_sites_exist_and_say_the_same() {
     let empty = build(&keep, shift(0, 2, 0), true, 0);
     assert_eq!(empty, Err(Problem::MissingSite(SiteId(2))));
 
-    // Only the origin may differ.
+    // Only the origin may differ, and a place may stand before the words.
     let meaning = Err(Problem::ShiftMeaning(SiteId(1)));
-    let edits: [(&dyn Fn(&mut Module), _); 4] = [
+    let edits: [(&dyn Fn(&mut Module), _); 7] = [
         (&|m| m.failure_sites[3].class = Arithmetic, meaning),
         (&|m| m.failure_sites[3].operation = "sub".into(), meaning),
         (&|m| m.failure_sites[3].message = None, meaning),
+        (
+            &|m| {
+                let message = m.failure_sites[1].message.clone().unwrap();
+                m.failure_sites[3].message = Some(format!("a.tes:line 7: {message}"));
+            },
+            Ok(()),
+        ),
+        (
+            &|m| {
+                let message = m.failure_sites[1].message.clone().unwrap();
+                m.failure_sites[3].message = Some(format!("not {message}"));
+            },
+            meaning,
+        ),
+        (
+            &|m| {
+                let message = m.failure_sites[1].message.clone().unwrap();
+                m.failure_sites[3].message = Some(format!("line {HOLE}: {message}"));
+            },
+            Err(Problem::WideFailure(SiteId(3))),
+        ),
         (
             &|m| {
                 let origin = m.add_origin(Origin::default());

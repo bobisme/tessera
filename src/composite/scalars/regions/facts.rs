@@ -282,6 +282,7 @@ impl<'a> List<'a> {
                 self.name(operation, "ReadUpTo");
                 self.push("file scope", Part::Number(Space::Scope, *scope));
             }
+            ScalarOp::ArrayStep(..) => unreachable!("an ArrayCall after type inference"),
             ScalarOp::ArrayCall(call, slots) => {
                 self.name(operation, "ArrayCall");
                 let call = std::sync::Arc::as_ptr(call).cast();

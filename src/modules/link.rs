@@ -517,6 +517,15 @@ impl Linked {
         }
     }
 
+    /// A source that the compiler wrote. No place in it is one that a user knows.
+    pub(crate) fn generated(source: String) -> Self {
+        Self {
+            standalone: None,
+            evaluator: Evaluator::Array,
+            ..Self::standalone(std::path::Path::new(""), source)
+        }
+    }
+
     /// Compile an ordered interpreter entry. Other entries use their existing
     /// integer, array or scalar execution paths.
     pub fn ordered_plan(&self) -> Result<Option<OrderedPlan<'_>>, String> {
@@ -1430,6 +1439,18 @@ impl Project {
             return Ok(link(EntryAs::Scalar)?);
         }
         let linked = link(EntryAs::Declared);
+        // The scalar evaluator cannot read the signatures of helpers that a link
+        // for arrays leaves in the source (bn-or5ij).
+        if let Ok(declared) = &linked
+            && declared.evaluator == Evaluator::Scalar
+            && declared.linked_types.is_none()
+            && reachable.len() > 1
+            && !declared.compiles(true)
+            && let Ok(scalar) = link(EntryAs::Scalar)
+            && scalar.compiles(true)
+        {
+            return Ok(scalar);
+        }
         let refusal = match &linked {
             Ok(linked) if linked.evaluator != Evaluator::Scalar => {
                 crate::composite::Program::refusal(&linked.source, linked.evaluator)

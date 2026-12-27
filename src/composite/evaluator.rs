@@ -278,8 +278,8 @@ mod tests {
             ),
             ("main(a) : Vec Int n → Int ← total(a)", "total"),
             (
-                "main(a) : Vec F64 n → (Vec F64 n, Bool) ← (sqrt(a), true)",
-                "sqrt needs a number",
+                "main(a) : Vec Bool n → (Vec Bool n, Bool) ← (sqrt(a), true)",
+                "sqrt needs an array of numbers, got Vec Bool _",
             ),
         ] {
             let error = link(source).map(|_| ()).unwrap_err();

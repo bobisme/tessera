@@ -327,6 +327,7 @@ stored! {
         Chain(links), Repeat(repeat), LoopInput { item }, Transition { stop },
     } refused {
         ArrayCall: "a helper that the evaluator for arrays runs",
+        ArrayStep: "an ArrayCall after type inference",
         Near: "assertNear of a test",
         ExpectFailure: "expectFailure of a test",
     }

@@ -214,8 +214,16 @@ pub enum Op {
     TryFold,
     Call(String),
     MatrixProduct,
-    Transpose,
+    /// As a call, or as a stage.
+    Transpose(bool),
+    SwapAxes,
     SumAxis(usize),
+    /// The letters of the operands and of the result.
+    Einsum(&'static str, &'static str),
+    Softmax(usize),
+    LayerNorm(usize),
+    Exp,
+    Root,
 }
 
 #[derive(Clone, Debug, PartialEq)]

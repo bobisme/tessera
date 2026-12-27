@@ -1205,6 +1205,9 @@ pub(crate) enum ScalarOp {
         scope: usize,
     },
     ArrayCall(std::sync::Arc<super::arrays::ArrayCall>, Vec<usize>),
+    /// An operation on arrays, such as `x @ y`. It becomes an `ArrayCall` after
+    /// type inference, so no later pass sees it.
+    ArrayStep(super::arrays::ArrayOp, Vec<usize>),
     Recurse(recursion::Callee, Vec<usize>),
     Sum(Sum),
     Stream(StreamOp),
@@ -1466,6 +1469,7 @@ impl ScalarOp {
             Self::Collection(elements)
             | Self::Product(_, elements)
             | Self::ArrayCall(_, elements)
+            | Self::ArrayStep(_, elements)
             | Self::Recurse(_, elements)
             | Self::Construct(_, elements) => (elements.as_slice(), &[][..]),
             Self::Chain(links) => (&[][..], links.as_slice()),
@@ -1563,6 +1567,9 @@ impl ScalarOp {
                     .expect("collection operand")
             }
             Self::ArrayCall(ref call, ref args) => call.kind(args.iter().map(|&id| &slots[id]))?,
+            Self::ArrayStep(ref op, ref args) => {
+                op.step_kind(&args.iter().map(|&id| &slots[id]).collect::<Vec<_>>())?
+            }
             Self::Recurse(ref callee, ref args) => {
                 let sized = callee.either.is_some() && args.iter().any(|&id| slots[id] == Kind::I64);
                 let result = if sized {
@@ -1903,7 +1910,8 @@ impl ScalarOp {
             Self::Origin(op) => op.name(),
             Self::ReadUpTo { .. } => "readUpTo",
             Self::Elementwise(op, _) => op.name(),
-            Self::ArrayCall(..) => "array_call",
+            Self::ArrayCall(call, _) => call.operation().unwrap_or("array_call"),
+            Self::ArrayStep(op, _) => op.step_name(),
             Self::Recurse(..) => "recursive call",
             Self::Sum(op) => op.name(),
             Self::Stream(op) => op.name(),
@@ -2875,6 +2883,7 @@ impl Plan {
                     | ScalarOp::Product(..)
                     | ScalarOp::Construct(..)
                     | ScalarOp::ArrayCall(..)
+                    | ScalarOp::ArrayStep(..)
                     | ScalarOp::Recurse(..)
                     | ScalarOp::Sum(Sum::None)
             ) {
@@ -3240,6 +3249,11 @@ impl Plan {
                         counted = Some(items.map_or_else(|| arithmetic.kind(&a, &b), Ok));
                     }
                 }
+                // Beside a number, `sqrt` is an operation of scalars.
+                if matches!(op, ScalarOp::Unary(Unary::Sqrt)) && matches!(slots[src], Kind::Dense(..))
+                {
+                    *op = ScalarOp::ArrayStep(super::arrays::ArrayOp::Unary("sqrt"), vec![src]);
+                }
                 let mut kind = match op {
                     _ if counted.is_some() => counted.expect("checked above"),
                     ScalarOp::Ascribe(_, Some(boundary)) => {
@@ -3519,7 +3533,23 @@ impl Plan {
             .collect();
         let first_calls = called::choose(&mut steps, &slots, called, first_calls);
         let mut array_reads = BTreeSet::new();
+        let mut array_steps = BTreeMap::new();
         for (i, step) in steps.iter_mut().enumerate() {
+            if let ScalarOp::ArrayStep(op, args) = &mut step.op {
+                let kinds: Vec<_> = args.iter().map(|&id| &slots[id]).collect();
+                let at_line = |why| format!("line {}: {why}", step.line);
+                let source = op.step_source(&kinds).map_err(at_line)?;
+                let call = match array_steps.get(&source) {
+                    Some(call) => std::sync::Arc::clone(call),
+                    None => {
+                        let call = super::arrays::ArrayCall::step(op, source.clone());
+                        let call = std::sync::Arc::new(call.map_err(at_line)?);
+                        array_steps.insert(source, call.clone());
+                        call
+                    }
+                };
+                step.op = ScalarOp::ArrayCall(call, std::mem::take(args));
+            }
             if matches!(step.op, ScalarOp::Ascribe(..)) && !slots[i + 1].accepts(&slots[step.src]) {
                 let measured = slots[i + 1].needed_lengths(&slots[step.src]);
                 let whole = measured.first().is_some_and(Vec::is_empty);
@@ -3895,7 +3925,11 @@ impl Plan {
                         }
                     }
                     ScalarOp::ArrayCall(call, args) => {
-                        write!(text, " = array call {}", call.name()).unwrap();
+                        match call.operation() {
+                            Some(operation) => write!(text, " = {operation}"),
+                            None => write!(text, " = array call {}", call.name()),
+                        }
+                        .unwrap();
                         for arg in args {
                             write!(text, " %{arg}").unwrap();
                         }
@@ -4224,16 +4258,13 @@ impl Plan {
                         args.iter().map(|&id| values[id].clone()).collect(),
                     )
                 }),
+            ScalarOp::ArrayStep(..) => unreachable!("an ArrayCall after type inference"),
             ScalarOp::ArrayCall(call, args) => {
                 return call
                     .run(args.iter().map(|&id| &values[id]), run.optimize)
                     .map_err(|failure| {
-                        crate::composite::arrays::ArrayCall::at_scalar_call(
-                            failure,
-                            step.origin.clone(),
-                            step.call.clone(),
-                        )
-                        .into()
+                        call.at_call(failure, step.line, step.origin.clone(), step.call.clone())
+                            .into()
                     });
             }
             ScalarOp::Recurse(callee, args) => {
@@ -5935,6 +5966,7 @@ impl Plan {
                 ScalarOp::Text(op, args) => {
                     native_values::emit_text(code, *op, src, *args, kind, &site, class);
                 }
+                ScalarOp::ArrayStep(..) => unreachable!("an ArrayCall after type inference"),
                 ScalarOp::ArrayCall(_, args) => {
                     let args = args.iter().map(|id| format!("&v{id}")).collect::<Vec<_>>().join(", ");
                     write!(code, "super::array_call_{i}::run(&[{args}]).map_err(|e| e.at_array_call({site}))?").unwrap();
@@ -6220,6 +6252,14 @@ Ok(started.elapsed().as_nanos() as u64)
             return Err(format!(
                 "{} is not available in standalone scalar CPU builds",
                 op.name()
+            ));
+        }
+        if let Some(name) = self.steps.iter().find_map(|step| match &step.op {
+            ScalarOp::ArrayCall(call, _) => call.operation(),
+            _ => None,
+        }) {
+            return Err(format!(
+                "builds with Rust do not support the operation '{name}' in a function that has more than arrays; build with --backend cranelift, or give the operation a function of its own"
             ));
         }
         let mut artifact = super::native::CpuArtifact::default();

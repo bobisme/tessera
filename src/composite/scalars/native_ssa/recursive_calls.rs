@@ -611,7 +611,9 @@ impl Functions {
                         .iter()
                         .filter_map(|(_, known)| known.as_ref().ok());
                     let mut known = known.filter(|known| known.id == *callee);
-                    let returned = known.next().and_then(|known| known.returned.as_ref());
+                    // The sites of an array helper moved here with it.
+                    let Some(known) = known.next() else { continue };
+                    let returned = known.returned.as_ref();
                     shift.from = SiteId(returned.expect("a call that can fail").start);
                 }
             }

@@ -45,7 +45,7 @@ is Int`.
 - A type cannot use a length or a type parameter of the signature, such as `n` in
   `Vec Int n`. Write `Vec Int _`, or leave the type out. Programs that the
   array evaluator runs accept `n` for a value.
-- A program that only the array evaluator can run, such as one with `transpose`,
+- A program that only the array evaluator can run, such as one with `reshape`,
   cannot have a type on a tuple pattern or on the result of a local function.
 
 ## Required constant extents

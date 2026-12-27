@@ -686,6 +686,14 @@ impl Program<'_> {
                     .map(|&id| (id, beside(&slots[id], &Kind::I64)))
                     .collect()
             }
+            // A literal beside an array of I64.
+            ScalarOp::ArrayStep(_, args)
+                if args.iter().any(|&id| *slots[id].cell() == Kind::I64) =>
+            {
+                (args.iter())
+                    .map(|&id| (id, beside(&slots[id], &Kind::I64)))
+                    .collect()
+            }
             ScalarOp::ArrayCall(call, args) if call.sized() => args
                 .iter()
                 .map(|&id| (id, beside(&slots[id], &Kind::I64)))

@@ -249,7 +249,14 @@ pub fn expr(value: &Expr) -> String {
         Op::TryFold => step("tryFold"),
         Op::Call(name) => call(name),
         Op::MatrixProduct => infix("@"),
-        Op::Transpose => format!("({} → transpose)", part(0)),
+        Op::Transpose(true) => call("transpose"),
+        Op::Transpose(false) => format!("({} → transpose)", part(0)),
+        Op::SwapAxes => format!("({} → swapAxes 0 1)", part(0)),
+        Op::Einsum(from, to) => format!("einsum[{from}→{to}]({})", all()),
+        Op::Softmax(axis) => format!("({} → softmax {axis})", part(0)),
+        Op::LayerNorm(axis) => format!("({} → layerNorm {axis})", part(0)),
+        Op::Exp => call("exp"),
+        Op::Root => call("sqrt"),
         Op::SumAxis(axis) => format!("({} → sumAxis {axis})", part(0)),
     }
 }

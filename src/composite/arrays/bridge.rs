@@ -9,9 +9,11 @@ use crate::{ExecutionFailure, SourceSpan};
 include!("bridge_runtime.rs");
 
 pub(crate) struct ArrayCall {
-    name: String,
-    linked: Linked,
-    plan: Plan,
+    pub(super) name: String,
+    pub(super) linked: Linked,
+    pub(super) plan: Plan,
+    /// Set if the compiler wrote this helper for one operation.
+    pub(super) step: Option<super::steps::Origin>,
 }
 
 impl std::fmt::Debug for ArrayCall {
@@ -64,6 +66,7 @@ impl ArrayCall {
             name: name.into(),
             linked,
             plan,
+            step: None,
         })
     }
 

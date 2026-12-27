@@ -64,26 +64,30 @@ impl Helper {
     pub(in crate::composite) fn sites(
         &self,
         module: &mut Module,
+        callee: &super::super::ArrayCall,
         caller: Option<&Linked>,
+        line: usize,
         invocation: Option<&crate::SourceSpan>,
         outer: Option<&crate::SourceSpan>,
     ) -> Result<Option<SiteShift>, ExecutionFailure> {
         let to = SiteId(module.failure_sites.len());
         for (at, failure) in self.returned.clone().zip(&self.failures) {
-            let failure = super::super::ArrayCall::at_scalar_call(
-                failure.clone(),
-                invocation.cloned(),
-                outer.cloned(),
-            );
+            let failure =
+                callee.at_call(failure.clone(), line, invocation.cloned(), outer.cloned());
             let failure = match caller {
                 Some(linked) => linked.execution_failure(failure),
                 None => failure,
             };
             let origin = module.add_origin(failure_origin(&failure));
-            let site = FailureSite {
+            let mut site = FailureSite {
                 origin: Some(origin),
                 ..module.failure_sites[at].clone()
             };
+            // A step says its own line, and its operation if lengths differ.
+            if callee.operation().is_some() {
+                site.message = failure.message.lines().next().map(Into::into);
+                site.operation = failure.operation.unwrap_or_default();
+            }
             module.add_failure_site(site).map_err(invalid_ssa)?;
         }
         Ok((!self.returned.is_empty()).then(|| SiteShift {
@@ -161,6 +165,10 @@ fn last_reads(steps: &[Step], results: &[usize]) -> BTreeMap<usize, Vec<Made>> {
         }
         let made = match next {
             Next::Flatten(slot) => slots[*slot],
+            // The number is read out of its buffer at once.
+            Next::Layout { layout, .. } if layout.buffers[0].is_empty() => {
+                (Some(index), usize::MAX)
+            }
             _ => (Some(index), 0),
         };
         if let Next::Layout { layout, .. } = next {
@@ -240,7 +248,17 @@ pub(in crate::composite) fn compile(
     let helper = entry.helper(plan, linked, callee.name(), storage);
     std::mem::swap(&mut entry.module, module);
     std::mem::swap(&mut entry.storage, contracts);
-    helper
+    let mut helper = helper?;
+    // A step names its own operation, and each call adds its line.
+    if callee.operation().is_some() {
+        for (site, failure) in helper.returned.clone().zip(&mut helper.failures) {
+            callee.name_failure(failure);
+            let site = &mut module.failure_sites[site];
+            site.message = failure.message.lines().next().map(Into::into);
+            site.operation = failure.operation.clone().unwrap_or_default();
+        }
+    }
+    Ok(helper)
 }
 
 impl<'a> NativeArray<'a> {
@@ -1034,7 +1052,14 @@ impl Body<'_, '_> {
                     inputs.extend(made.iter().map(|array| array.value));
                     inputs.extend(resolve(&layout.extents, &slots));
                     self.call(*kernel, inputs, &[])?;
-                    let first = made[0].clone();
+                    let mut first = made[0].clone();
+                    if first.extents.is_empty() {
+                        let start = self.int(0)?;
+                        let length = self.one(Code::Len(first.value))?;
+                        let outside = self.compare(Compare::Ge, start, length)?;
+                        self.guard(outside, *refused, vec![])?;
+                        first = number(self.one(Code::Load(first.value, start))?);
+                    }
                     buffers.insert(index, made);
                     first
                 }

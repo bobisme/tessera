@@ -356,7 +356,7 @@ fn helpers() -> Vec<Function> {
             grid(Ty::Int, j, i),
             Expr::new(
                 grid(Ty::Int, j, i),
-                Op::Transpose,
+                Op::Transpose(false),
                 vec![name("a", grid(Ty::Int, i, j))],
             ),
         ),
@@ -644,10 +644,19 @@ impl Maker {
         }
         self.scope.clone_from(&params);
         self.dense = true;
-        let result = if self.random.chance(40) {
-            number
-        } else {
-            array
+        if self.random.chance(70) {
+            let axes = if whole { [R, N] } else { [N, R] };
+            let wide = grid(number.clone(), axes[0], axes[1]);
+            params.push((names[2].to_owned(), wide));
+            self.scope.clone_from(&params);
+        }
+        let result = match self.random.below(10) {
+            0..=2 => number,
+            3..=5 if params.last().is_some_and(|(_, ty)| matches!(ty, Ty::Grid(..))) => {
+                let axes = [N, R];
+                grid(number, *self.random.pick(&axes), *self.random.pick(&axes))
+            }
+            _ => array,
         };
         let value = self.expr(&result, 4);
         self.dense = false;
@@ -880,7 +889,17 @@ impl Maker {
             {
                 return part;
             }
+            if self.dense
+                && let Some(end) = self.shaped(ty)
+            {
+                return end;
+            }
             return self.literal(ty);
+        }
+        if self.random.chance(if self.dense { 40 } else { 14 })
+            && let Some(step) = self.array_step(ty, depth)
+        {
+            return step;
         }
         if !self.dense {
             if self.random.chance(12) {
@@ -903,6 +922,91 @@ impl Maker {
             }
         }
         self.made(ty, depth)
+    }
+
+    /// An array of this shape from the grid in scope, in a function of arrays.
+    fn shaped(&mut self, ty: &Ty) -> Option<Expr> {
+        let grids = self.scope.iter().filter_map(|(name, have)| match have {
+            Ty::Grid(item, m, n) => Some((name.clone(), item.clone(), *m, *n)),
+            _ => None,
+        });
+        let (name, item, m, n) = grids.last()?;
+        let whole = Expr::name(&name, grid((*item).clone(), m, n));
+        let turned = Expr::new(
+            grid((*item).clone(), n, m),
+            Op::Transpose(false),
+            vec![whole.clone()],
+        );
+        let new = |op, parts| Some(Expr::new(ty.clone(), op, parts));
+        match ty {
+            Ty::Grid(_, a, b) if (*a, *b) == (m, n) => Some(whole),
+            Ty::Grid(_, a, b) if (*a, *b) == (n, m) => Some(turned),
+            Ty::Grid(_, a, b) if a == b && *a == m => new(Op::MatrixProduct, vec![whole, turned]),
+            Ty::Grid(_, a, b) if a == b && *a == n => new(Op::MatrixProduct, vec![turned, whole]),
+            Ty::Vec(_, a) if *a == n => new(Op::SumAxis(0), vec![whole]),
+            Ty::Vec(_, a) if *a == m => new(Op::SumAxis(1), vec![whole]),
+            _ => None,
+        }
+    }
+
+    /// An operation on whole arrays, as a step of any function (bn-1xn3u).
+    fn array_step(&mut self, ty: &Ty, depth: usize) -> Option<Expr> {
+        let less = depth - 1;
+        let inner = if self.dense {
+            let grid = |(_, ty): &(String, Ty)| matches!(ty, Ty::Grid(..));
+            if !self.scope.iter().any(grid) {
+                return None;
+            }
+            *self.random.pick(&[N, R])
+        } else if self.random.chance(12) {
+            Len::Any
+        } else {
+            self.length()
+        };
+        let way = self.random.below(9);
+        let call = self.random.chance(50);
+        let (op, parts) = match ty {
+            Ty::Grid(item, m, n) if item.number() => {
+                let of = |m: Len, n: Len| grid((**item).clone(), m, n);
+                match way {
+                    5 | 6 if **item == Ty::F64 => (Op::Softmax(way - 5), vec![ty.clone()]),
+                    7 if **item == Ty::F64 && call => (Op::LayerNorm(1), vec![ty.clone()]),
+                    7 if **item == Ty::F64 => (Op::Exp, vec![ty.clone()]),
+                    8 if **item == Ty::F64 => (Op::Root, vec![ty.clone()]),
+                    3 | 5 => (Op::Transpose(call), vec![of(*n, *m)]),
+                    4 if call => (Op::SwapAxes, vec![of(*n, *m)]),
+                    4 | 6 => {
+                        let parts = vec![of(*m, inner), of(*n, inner)];
+                        (Op::Einsum("ij,kj", "ik"), parts)
+                    }
+                    _ => (Op::MatrixProduct, vec![of(*m, inner), of(inner, *n)]),
+                }
+            }
+            Ty::Vec(item, len) if item.number() => {
+                let of = |m: Len, n: Len| grid((**item).clone(), m, n);
+                match way {
+                    0..=2 => (Op::SumAxis(0), vec![of(inner, *len)]),
+                    3 | 4 => (Op::SumAxis(1), vec![of(*len, inner)]),
+                    5 if **item == Ty::F64 => (Op::Exp, vec![ty.clone()]),
+                    6 if **item == Ty::F64 => (Op::Root, vec![ty.clone()]),
+                    _ => {
+                        let parts = vec![of(*len, inner), vec_of((**item).clone(), inner)];
+                        (Op::Einsum("ij,j", "i"), parts)
+                    }
+                }
+            }
+            number if number.number() => match way {
+                0..=2 => (Op::SumAxis(0), vec![vec_of(ty.clone(), inner)]),
+                3 | 4 => (Op::Einsum("ii", ""), vec![grid(ty.clone(), inner, inner)]),
+                _ => {
+                    let part = vec_of(ty.clone(), inner);
+                    (Op::Einsum("i,i", ""), vec![part.clone(), part])
+                }
+            },
+            _ => return None,
+        };
+        let parts = parts.iter().map(|ty| self.expr(ty, less)).collect();
+        Some(Expr::new(ty.clone(), op, parts))
     }
 
     /// A call of a helper with this result.

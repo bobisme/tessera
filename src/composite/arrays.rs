@@ -38,6 +38,7 @@ pub(crate) mod native_ssa;
 mod products;
 mod shapes;
 mod specializations;
+mod steps;
 type Shape = Vec<String>;
 
 #[derive(Clone, Debug)]

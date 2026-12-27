@@ -271,6 +271,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
         | ScalarOp::WithFile { .. }
         | ScalarOp::ReadUpTo { .. }
         | ScalarOp::ArrayCall(..)
+        | ScalarOp::ArrayStep(..)
         | ScalarOp::Recurse(..)
         | ScalarOp::Sum(_)
         | ScalarOp::Stream(_)
@@ -395,6 +396,7 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
         | ScalarOp::WithFile { .. }
         | ScalarOp::ReadUpTo { .. }
         | ScalarOp::ArrayCall(..)
+        | ScalarOp::ArrayStep(..)
         | ScalarOp::Near { .. }
         | ScalarOp::ExpectFailure { .. }
         | ScalarOp::Contract { .. }

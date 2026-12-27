@@ -1281,7 +1281,9 @@ impl<'a> Parser<'a> {
         if self.arrays.is_some() && matches!(name, "map" | "mapRows") {
             return Some(2);
         }
-        if self.arrays.is_some() && matches!(name, "abs" | "sign" | "sqrt" | "exp") {
+        if self.arrays.is_some() && matches!(name, "abs" | "sign" | "sqrt")
+            || self.arrays.or(self.scalars).is_some() && matches!(name, "exp" | "transpose")
+        {
             return Some(1);
         }
         primitive(name).map(|_| 1)
@@ -2374,6 +2376,24 @@ impl<'a> Parser<'a> {
             .map(Operand::Slot)
     }
 
+    /// An operation on arrays in a function of arrays, or as a step of a scalar
+    /// one. An operand in `op` is a slot.
+    fn array_step(
+        &mut self,
+        a: Operand,
+        mut op: ArrayOp,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
+        if self.scalars.is_none() {
+            return self.array(a, op, span.line);
+        }
+        let mut args = vec![self.scalar_value(a, &span)?.slot(span.line)?];
+        if let ArrayOp::Matmul(b) | ArrayOp::Contract(_, _, Some(b)) = &mut op {
+            args.push(std::mem::replace(b, 1));
+        }
+        self.scalar(Operand::Slot(0), ScalarOp::ArrayStep(op, args), span)
+    }
+
     fn axis(&mut self) -> Result<usize, String> {
         self.array_natural("zero-based axis")
     }
@@ -3129,7 +3149,13 @@ impl<'a> Parser<'a> {
             let v = self.pipeline()?;
             self.expect(")")?;
             self.array(q, ArrayOp::Attention(k.slot(line)?, v.slot(line)?), line)?
-        } else if self.arrays.is_some() && name == "einsum" && self.eat("[") {
+        } else if (self.arrays.is_some()
+            || self.scalars.is_some()
+                && !self.names.contains_key(name)
+                && !self.defs.contains_key(name))
+            && name == "einsum"
+            && self.eat("[")
+        {
             let mut labels = vec![self.name()?.to_owned()];
             if self.eat(",") {
                 labels.push(self.name()?.to_owned());
@@ -3158,7 +3184,8 @@ impl<'a> Parser<'a> {
                 None
             };
             self.expect(")")?;
-            self.array(a, ArrayOp::Contract(labels, output, b), line)?
+            let span = self.token_span(start);
+            self.array_step(a, ArrayOp::Contract(labels, output, b), span)?
         } else if self.composite && name == "pair" && !self.defs.contains_key(name) {
             self.expect("(")?;
             let first = self.pipeline()?;
@@ -3280,10 +3307,11 @@ impl<'a> Parser<'a> {
         };
         loop {
             let (token, line) = self.current();
-            if self.arrays.is_some() && token == "@" && min <= 2 {
+            if self.arrays.or(self.scalars).is_some() && token == "@" && min <= 2 {
+                let span = self.token_span(self.pos);
                 self.pos += 1;
-                let b = self.arithmetic(3)?;
-                id = self.array(id, ArrayOp::Matmul(b.slot(line)?), line)?;
+                let b = self.arithmetic(3)?.slot(line)?;
+                id = self.array_step(id, ArrayOp::Matmul(b), span)?;
                 continue;
             }
             let (op, prec) = match token {
@@ -3461,30 +3489,37 @@ impl<'a> Parser<'a> {
                     id = self.scalar(id, ScalarOp::Unary(op), self.token_span(start))?;
                     continue;
                 }
-                name @ ("exp" | "sqrt" | "softmax" | "layerNorm") if self.arrays.is_some() => {
+                name @ ("softmax" | "layerNorm" | "transpose" | "swapAxes" | "sumAxis")
+                    if self.arrays.or(self.scalars).is_some() =>
+                {
+                    let op = match name {
+                        "softmax" => ArrayOp::Normalize(self.axis()?, false),
+                        "layerNorm" => ArrayOp::Normalize(self.axis()?, true),
+                        "transpose" => ArrayOp::Transpose,
+                        "swapAxes" => ArrayOp::Swap(self.axis()?, self.axis()?),
+                        _ => ArrayOp::Reduce(self.axis()?),
+                    };
+                    id = self.array_step(id, op, self.token_span(start))?;
+                    continue;
+                }
+                name @ ("exp" | "sqrt") if self.arrays.is_some() => {
                     let op = match name {
                         "exp" => ArrayOp::Unary("exp"),
-                        "sqrt" => ArrayOp::Unary("sqrt"),
-                        "softmax" => ArrayOp::Normalize(self.axis()?, false),
-                        _ => ArrayOp::Normalize(self.axis()?, true),
+                        _ => ArrayOp::Unary("sqrt"),
                     };
                     id = self.array(id, op, line)?;
                     continue;
                 }
-                name @ ("transpose" | "swapAxes" | "sliceAxis" | "compact" | "sumAxis"
-                | "reshape" | "flatten")
+                name @ ("sliceAxis" | "compact" | "reshape" | "flatten")
                     if self.arrays.is_some() =>
                 {
                     let op = match name {
-                        "transpose" => ArrayOp::Transpose,
-                        "swapAxes" => ArrayOp::Swap(self.axis()?, self.axis()?),
                         "sliceAxis" => ArrayOp::Slice(
                             self.axis()?,
                             self.array_natural("slice start")?,
                             self.array_natural("slice end")?,
                         ),
                         "compact" => ArrayOp::Compact,
-                        "sumAxis" => ArrayOp::Reduce(self.axis()?),
                         "flatten" => ArrayOp::Flatten,
                         _ => {
                             self.expect("[")?;
@@ -3643,12 +3678,21 @@ impl<'a> Parser<'a> {
         if self.arrays.is_some() && matches!(name, "map" | "mapRows") {
             return self.map_array(name, args, site, start);
         }
+        if self.arrays.or(self.scalars).is_some() {
+            let op = match name {
+                "exp" => Some(ArrayOp::Unary("exp")),
+                "transpose" => Some(ArrayOp::Transpose),
+                _ => None,
+            };
+            if let Some(op) = op {
+                return self.array_step(args[0].0, op, site);
+            }
+        }
         if self.arrays.is_some() {
             match name {
                 "abs" => return self.push_at(args[0].0, Op::Abs, site),
                 "sign" => return self.push_at(args[0].0, Op::Sign, site),
                 "sqrt" => return self.array(args[0].0, ArrayOp::Unary("sqrt"), site.line),
-                "exp" => return self.array(args[0].0, ArrayOp::Unary("exp"), site.line),
                 _ => {}
             }
         }

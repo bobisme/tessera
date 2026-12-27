@@ -121,7 +121,7 @@ impl Helpers {
 
     pub(super) fn get(&self, callee: &Arc<ArrayCall>) -> Option<Result<Helper, ExecutionFailure>> {
         let mut known = self.known.iter();
-        let (_, helper) = known.find(|(known, _)| Arc::ptr_eq(known, callee))?;
+        let (_, helper) = known.find(|(known, _)| known.same(callee))?;
         Some(helper.clone())
     }
 }
@@ -129,6 +129,7 @@ impl Helpers {
 impl<'a> Call<'a> {
     pub(super) fn new(
         helper: &Helper,
+        callee: &ArrayCall,
         argument: &Kind,
         layouts: &Layouts<'_>,
         linked: Option<&Linked>,
@@ -147,7 +148,14 @@ impl<'a> Call<'a> {
             callee: helper.function,
             args,
             results: helper.results.clone(),
-            sites: helper.sites(module, linked, step.origin.as_ref(), step.call.as_ref())?,
+            sites: helper.sites(
+                module,
+                callee,
+                linked,
+                step.line,
+                step.origin.as_ref(),
+                step.call.as_ref(),
+            )?,
         })
     }
 }

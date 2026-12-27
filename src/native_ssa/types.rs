@@ -217,6 +217,19 @@ impl FailureSite {
         (class, operation, message) == (&other.class, &other.operation, &other.message)
     }
 
+    /// Whether `other` reports this failure with the place of a call before its
+    /// words, as in `a.tes:line 3: matmul sum overflow`.
+    pub(crate) fn placed_in(&self, other: &Self) -> bool {
+        let place = |message: &String| {
+            let place = other.message.as_ref()?.strip_suffix(message)?;
+            let (file, line) = place.strip_suffix(": ")?.rsplit_once("line ")?;
+            let line = !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit());
+            Some(line && !file.contains(HOLE))
+        };
+        (&self.class, &self.operation) == (&other.class, &other.operation)
+            && self.message.as_ref().and_then(place) == Some(true)
+    }
+
     /// How many lanes complete the message.
     pub(crate) fn holes(&self) -> usize {
         let message = self.message.as_deref().unwrap_or_default();

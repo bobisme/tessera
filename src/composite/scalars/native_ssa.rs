@@ -826,6 +826,7 @@ impl Plan {
                     };
                     let call = array_calls::Call::new(
                         &helper,
+                        callee,
                         argument,
                         &layouts,
                         linked,
