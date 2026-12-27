@@ -176,6 +176,8 @@ export function runCommand(module, args, { files = {}, stdin = "" } = {}) {
   };
   for (const name of ["path_create_directory", "path_link", "path_remove_directory", "path_rename", "path_unlink_file"])
     wasi[name] = () => ROFS;
+  // The compiler imports every call that some part of it could make, such as sockets.
+  for (const { name } of WebAssembly.Module.imports(module)) wasi[name] ??= () => NOSYS;
 
   const started = performance.now();
   const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi });

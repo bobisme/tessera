@@ -10,6 +10,7 @@ import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { runCommand } from "../src/live/wasi.mjs";
 
 const www = resolve(import.meta.dir, "..");
 const repo = resolve(www, "..");
@@ -37,6 +38,10 @@ try {
 }
 
 const wasm = await Bun.file(join(target, "wasm32-wasip1/release/tessera.wasm")).bytes();
+// The page runs it with its own few system calls, so try that before saving it.
+const files = { "program.tes": "main(xs) ← xs → sort → sum\n" };
+const tried = runCommand(new WebAssembly.Module(wasm), ["run", "program.tes"], { files, stdin: "3 1 2" });
+if (tried.code !== 0 || !/\b6\b/.test(tried.stdout)) throw new Error(`the browser build does not run: ${tried.stdout}${tried.stderr}`);
 const packed = Bun.gzipSync(wasm, { level: 9 });
 const megabytes = (packed.length / 1e6).toFixed(1);
 await Bun.write(join(www, "public/wasm/tessera.wasm.gz"), packed);
