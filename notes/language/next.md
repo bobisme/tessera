@@ -57,15 +57,6 @@ provides a read-only comparison of resolved package snapshots. It compares
 available static facts, including suspension summaries, and flags evidence
 for rechecking. Full behavior equivalence remains unknown.
 
-[`tessera review`](../../GUIDE.md#review-and-publish-a-source-patch) stages an
-ordinary Git patch in isolation, includes the semantic diff, and checks
-the selected package's CPU tests, CI proofs and authorized virtual
-simulations. Approval rechecks the candidate and atomically updates a
-dedicated Git ref. The first implementation accepts same-tree local
-dependencies. Extend it to cover more proof subjects and dependency
-sources and to offer minimized counterexamples and rechecked repairs.
-Opening or inspecting code grants no application effects.
-
 The [held-out repair harness](../../performance/authoring/repairs/README.md)
 freezes five shape, contract, sharing, numerical and multi-edit tasks. In
 the [CLI and editor follow-up](../../performance/authoring/repairs/interface-trials/README.md),
@@ -272,9 +263,10 @@ Publish a machine-readable manifest and assumptions query linking each
 claim to its version, evidence, bounds, provenance, trusted providers and
 remaining obligations. Distinguish assumptions, observations, runtime
 checks, proofs, unknowns and counterexamples. Reuse evidence only when
-semantic dependencies, tools and assumptions remain compatible. Allow
-independent specification owners and approval policies to reject weakened
-guarantees even when tests pass.
+semantic dependencies, tools and assumptions remain compatible.
+[`tessera semantic-diff`](../../GUIDE.md#compare-package-behavior) names weakened
+guarantees even when tests pass; who may accept them is decided where the code
+is hosted.
 
 Track confidentiality and integrity through data and control dependencies.
 Require explicit authorized declassification and validation of untrusted

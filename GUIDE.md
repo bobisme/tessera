@@ -819,62 +819,6 @@ whether the report was produced; read `status` for `findings`,
 `inconclusive`, or `no_findings_in_bounds`. The last status is not a proof
 of adequacy.
 
-### Inspect assurance manifests and assumptions
-
-`assurance manifest PATH` emits a JSON inventory for one entry in a `.tes`
-file or package. `assurance assumptions PATH` reports the same subject,
-assumptions, evidence statuses and open obligations without the detailed proof
-receipts and runtime witnesses. Both accept `--only NAME` to select a local
-definition.
-
-```sh
-tessera assurance manifest examples/specs/adequacy.tes --only strong --account account:owner
-tessera assurance manifest examples/specs/adequacy.tes --only weak --account account:owner
-tessera assurance assumptions examples/specs/adequacy.tes --only beyondSamples
-tessera assurance assumptions examples/specs/adequacy.tes --only authority --allow io.stdout
-tessera assurance assumptions examples/contract.tes --only smallest
-mise x lean@4.36.0 -- tessera assurance manifest examples/contract.tes --only smallest --prove
-```
-
-The versioned reports identify the selected definition, edition, package
-version and resolved snapshot. Source clauses have module and one-based line
-locations. Possible effects and runtime conditions are static information;
-the manifest's adequacy counts and witnesses record what the bounded scalar
-probe actually observed. Both queries set `specification_authority` to
-`not_checked`; [source review](#review-and-publish-a-source-patch) verifies
-the policy and signers used for promotion.
-`weak` supplies counterexamples to candidate-uniqueness
-and account binding. `strong` reports `no_findings_in_bounds`, and
-`beyondSamples` reports bounded absence of an admitted input. Neither absence
-is a proof. Finite conflicts, concrete witnesses and static authority gaps
-have separate evidence labels. An adequacy finding's `index` points into
-`evidence.adequacy.findings` in the corresponding manifest.
-
-External providers are listed as unbound. `--allow` is the independent
-adequacy review allowlist; the `authority` example still reports an open
-deployment obligation even after acknowledging `io.stdout`. The query binds
-no providers, grants no authority, and runs no native test suite.
-
-By default the query lists eligible local Lean applications without
-requesting proofs. `--prove` uses Lean 4.36.0; `--require-proof CI.json` and
-`--reuse-proof CI.json` consume reports from
-[`test --ci`](#ci-evidence-and-proof-gates) and use its checker, admission
-policy, and dependency checks. For each application the query lists the
-statement, dependency key, entry assumptions, status, and any receipt's
-axioms and origin. When a CI report covers only part of the current entry,
-matching and uncovered applications are reported separately. A caller who
-supplies a CI report must trust its producer;
-the compatibility checks do not authenticate it. These proofs are about
-eligible local list-model claims; graph lowering and execution remain trusted.
-
-Use `unresolved_obligations` for missing bodies, uncovered proof applications,
-unconfirmed contracts, provider and callback gaps, and adequacy findings or
-limits. Exit status reports whether the subject could be resolved and the
-query produced a report. Findings, inconclusive searches, and missing, stale,
-or invalid evidence stay in JSON and do not fail the query. A missing source
-or definition emits a JSON setup error and exits nonzero. Use `test --ci`
-when you need a test or proof gate.
-
 ### Check contract and optimization proofs
 
 For eligible prefix optimizations, `check` verifies the generated ordered-prefix and short-input claims. The first claim needing a fresh proof triggers a build of the embedded proof library in a temporary directory. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible contract or prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
@@ -2599,139 +2543,6 @@ contracts stay visible even when a local claim is confirmed. Neither proof
 mode certifies the executable or other execution targets. CI mode does not
 collect coverage or run the separate spec or documentation suites.
 
-### Review and publish a source patch
-
-From a Git repository, create a dedicated publication ref from the commit
-you want to review. Use a unified diff with `a/` and `b/` paths relative to
-the repository root. Omit `--package` for a package at the repository root.
-Inspection works without an installed policy. Publication requires a
-policy and two detached Ed25519 signatures.
-
-```sh
-git update-ref refs/tessera/review/repair HEAD
-tessera review change.diff --ref refs/tessera/review/repair --package app --simulate > review.json
-```
-
-Review stages the entire patch in a temporary Git index and resolves the
-before and after trees separately. The `tessera.source-review` report includes
-the changed paths and candidate tree,
-the [semantic diff](#compare-package-behavior), CI evidence, and simulation
-results with exact trial coordinates. Native test failures include the test
-runner's counterexample when available; failed simulation trials include
-their execution evidence.
-
-#### Install the promotion policy
-
-Run the publishing command in an operator-controlled Git repository with
-trusted Tessera, Git, and Lean binaries and environment. Restrict direct
-writes to the Git directory (including refs, config and objects) to the
-operator or publishing service account. Authors submit the patch and
-signature files as data. Running against an author's writable clone does
-not enforce a publishing boundary.
-
-The operator pins a direct commit at `refs/tessera/policy/repair`, paired
-with `refs/tessera/review/repair`. The policy commit has two root blobs:
-`policy.json` and `policy.sig`. The JSON has these fields:
-
-```json
-{
-  "schema": "tessera.review-policy.v1",
-  "reference": "refs/tessera/review/repair",
-  "package": "app",
-  "specification": "FULL_COMMIT_OID",
-  "owner": "OWNER_RAW_PUBLIC_KEY_HEX",
-  "author": "AUTHOR_RAW_PUBLIC_KEY_HEX",
-  "approver": "APPROVER_RAW_PUBLIC_KEY_HEX"
-}
-```
-
-Use `"."` for the root package. `specification` refers to the owner's chosen
-baseline Git commit. Each key is 32 bytes written as 64 hex digits. The
-operator verifies enrollment and assigns the keys to separate custodians.
-The owner signs the exact JSON bytes; `policy.sig` is the raw 64-byte
-signature. For Ed25519 PEM keys, one way to sign and install the policy is:
-
-```sh
-# Specification owner, in their own signing environment
-openssl pkeyutl -sign -rawin -inkey owner.pem -in policy.json -out policy.sig
-
-# Repository operator, after verifying enrollment and policy
-baseline=$(jq -r '.specification' policy.json)
-policy_blob=$(git hash-object -w policy.json)
-signature_blob=$(git hash-object -w policy.sig)
-tree=$(printf '100644 blob %s\tpolicy.json\n100644 blob %s\tpolicy.sig\n' "$policy_blob" "$signature_blob" | git mktree)
-policy=$(git commit-tree "$tree" -p "$baseline" -m 'Install review policy')
-git update-ref refs/tessera/policy/repair "$policy"
-```
-
-#### Attest and publish
-
-After installing the policy, run the inspection again. A passing report
-with publishable evidence includes `assurance.signing.author` and
-`assurance.signing.approval`. Each signer signs the exact bytes of their
-own field without a trailing newline. For example, in each signer's own
-environment:
-
-```sh
-# Author
-jq -j '.assurance.signing.author' review.json > author.txt
-openssl pkeyutl -sign -rawin -inkey author.pem -in author.txt -out author.sig
-
-# Approver, after verifying the author attestation and reviewing the evidence
-jq -j '.assurance.signing.approval' review.json > approval.txt
-openssl pkeyutl -sign -rawin -inkey approver.pem -in approval.txt -out approval.sig
-```
-
-An operator can supply `--attest author.sig` alone to regenerate the report
-and verify authorship before sending it to the approver. To publish:
-
-```sh
-tessera review change.diff --ref refs/tessera/review/repair --package app --simulate \
-  --attest author.sig --approve approval.sig
-git show refs/tessera/review/repair
-```
-
-The gate runs the selected package's complete native unit, table and property
-suite, checks the eligible Lean 4.36.0 claims of its CI entry, and explores
-every simulation declared in that package's production sources, using the
-declaring module's typed scalar `main`. `--simulate` authorizes virtual
-providers only. Each scenario runs its first two seeds,
-up to two declared fault masks and up to two schedules. By default the proof
-policy checks proofs locally. For inspection, `--require-proof REPORT` requires
-all current receipts from a CI report and `--reuse-proof REPORT` reuses
-compatible receipts and checks remaining claims. These flags still run tests
-and simulation. Publication requires local checking because caller-supplied
-reports are outside the operator's trust boundary.
-
-Both signatures bind the repository, publication ref, base commit, patch,
-candidate tree, package snapshots, Tessera build, policy commit and proof
-checker identity. Publication restages and rechecks the candidate. Git locks
-and compares both refs in one transaction. Attestations are valid only for
-the exact reviewed inputs; restoring those inputs can make old signatures
-valid again. Use a new policy commit to revoke earlier attestations.
-The published commit records the review ID and policy commit in its message.
-Working tree files, the caller's index and checked-out branch are never used
-as evidence or modified. A late publication conflict may leave Git objects
-that no ref points to.
-
-The gate compares existing source specifications from both the policy
-baseline and current base against the candidate. It rejects changes to their
-clauses, declared signatures, protected exports, and resolved contract and
-type helpers (including transitive dependencies). This conservative
-comparison can reject equivalent rewrites. Specification changes require
-a separate operator-controlled transition. `assurance manifest` and
-`assurance assumptions` inventory declared clauses; the review report
-records the policy commit, baseline, keys and verification results.
-
-This command accepts regular `.tes` source edits in one selected package.
-Its local path dependencies must be committed in the same Git tree. Manifest,
-lockfile, inline test and simulation declaration edits are rejected, and
-external or Git dependencies are unsupported. Production helpers used by
-checks can still change and remain part of the review. The gate does not
-check reverse dependents outside the selected package, live integrations,
-other targets, full behavior equivalence, or all schedules. It reports
-failures without inventing a repair.
-
 ### Test coverage and changed sites
 
 ```sh
@@ -4001,7 +3812,7 @@ still admits unreachable `Shipping(true)` as a preservation counterexample.
 These checks concern the pure transition and supplied observations; command
 intents do not establish external outcomes or eventual delivery.
 
-#### Check a temporal trigger and publish history evidence
+#### Check a temporal trigger
 
 For a proposed “whenever `trigger` holds, eventually `goal` holds” claim,
 select two pure local `State → Bool` predicates:
@@ -4041,24 +3852,11 @@ missing fairness; it records availability and retry as unspecified when
 omitted. It neither verifies those declarations nor applies them to the event
 search. `eventuality` remains `unverified`.
 
-Use `assurance manifest PATH --machine check` with the same check options to
-publish the result, or use `--machine monitor` with the original monitor
-options for runtime history evidence:
-
-```sh
-tessera assurance manifest tests/fixtures/machine/duplicate-shipment.tes \
-  --machine monitor --monitor atMostOneDispatch --history monitorEvents --max-steps 8
-tessera assurance assumptions tests/fixtures/machine/temporal-adequacy.tes \
-  --machine check --trigger waitingAfterRetry --goal delivered --max-depth 2 --max-steps 30
-```
-
-The JSON binds evidence to the resolved source and package snapshot, selected
+The report binds evidence to the resolved source and package snapshot, selected
 machine definitions, query, declared assumptions, checked limits and Tessera
 version. `context_id` identifies those inputs; it is not a signed receipt.
-Manifest evidence includes the concrete witness and source sites.
-The assumptions view reports the same context and outstanding obligations
-without including the witness. Re-run the query after a source or query
-change. Neither command contacts an external provider.
+Re-run the query after a source or query change. The command contacts no
+external provider.
 
 #### Check liveness under fairness assumptions
 
@@ -4107,9 +3905,7 @@ structural equality. `--max-depth` (0–256) bounds discovery of new states from
 cycle can revisit states to meet multiple assumptions. Replay does not count
 against the search limits, and no external commands are executed.
 
-Use `tessera assurance manifest "$model" --machine liveness` with the same
-options to publish the witness, or `assurance assumptions` to see the context
-and conclusion without the witness. Both share the machine query's `context_id`,
+The report has a `context_id`,
 which includes the resolved machine snapshot, selected definitions, every
 fairness predicate name and both bounds. The `conclusion` distinguishes
 termination on all modeled executions, termination conditional on the named

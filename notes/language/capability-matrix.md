@@ -58,21 +58,6 @@ programs. Run the positive and negative import fixtures with
 See [CI evidence and proof gates](../../GUIDE.md#ci-evidence-and-proof-gates)
 for the report, dependency keys and trust boundary.
 
-## Assurance queries
-
-| Evidence | CPU |
-|---|---|
-| Resolved subject, source clauses, possible effects and host declarations | `assurance manifest` and `assurance assumptions`; no providers or Lean needed by default |
-| Local list-model proof applications and receipts | Same proof scope as `test --ci`; proof flags require Lean 4.36.0 for checker identification or elaboration |
-| Specification adequacy | Pure scalar `Result` probe with explicit finite bounds, observations and negative/inconclusive cases; static authority comparison |
-| Specification owner and promotion authority | Standalone queries report `specification_authority: not_checked`; [source review](#package-semantic-review) verifies the protected policy and separate attestations |
-| Deployment, native executable correctness and temporal guarantees | Unverified by these queries |
-
-Run `cargo test --locked --offline --test assurance` for the CPU-only
-fixtures. With Lean 4.36.0, add `-- --include-ignored` to exercise fresh
-proofs and compatible, stale and selectively reused CI receipts. See
-[assurance manifests and assumptions](../../GUIDE.md#inspect-assurance-manifests-and-assumptions).
-
 ## Optimization assurance
 
 | Transform | Default CPU scalar interpreter | Strict CPU scalar interpreter | Native CPU |
@@ -537,7 +522,6 @@ run in `cargo test --locked --test machine`.
 | Reachable state invariant | `machine check`; shortest failing prefix, exhaustive reachable closure with a complete alphabet, or bounded unknown | Not used |
 | Inductive state invariant | `machine check`; checks the initial value and all preserving pairs in supported finite domains | Not used |
 | Temporal specification adequacy | `machine check --trigger NAME --goal NAME`; checks for a reachable trigger and a possible response from one witnessed trigger, flags omitted fairness, preserves bounded unknowns | Not used |
-| History evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine check` or `--machine monitor`; resolved snapshot, query limits, declarations and source-linked evidence | Not used |
 | [Concurrent order service versus a pure machine](../../GUIDE.md#validate-an-order-service-against-a-machine) | Rust-hosted `World` runs the Tessera service over seeded schedules, checks modeled provider effects and cleanup, and replays a minimized duplicate-shipment failure (`cargo test --offline --locked --test order_service`) | Unsupported: a build has no virtual providers |
 
 [`duplicate-shipment.tes`](../../tests/fixtures/machine/duplicate-shipment.tes)
@@ -551,16 +535,14 @@ for the finite fragment and evidence scopes.
 [`temporal-adequacy.tes`](../../tests/fixtures/machine/temporal-adequacy.tes)
 exercises a witnessed trigger and response, an unreachable trigger, and an
 inconclusive sampled search. The checks do not establish liveness or provider
-behavior. Run `cargo test --offline --locked --test machine --test assurance`
-for both CPU report surfaces. See the
-[guide](../../GUIDE.md#check-a-temporal-trigger-and-publish-history-evidence).
+behavior. Run `cargo test --offline --locked --test machine`. See the
+[guide](../../GUIDE.md#check-a-temporal-trigger).
 
 ### Conditional liveness evidence
 
 | Probe | CPU interpreter CLI | Native CPU artifact |
 |---|---|---|
 | Eventual terminal state under declared fairness | [`machine liveness`](../../GUIDE.md#check-liveness-under-fairness-assumptions); exhausts the reachable finite graph, replays a fair non-progress cycle, reports an excluded cycle with unmet assumptions, or returns bounded unknown | Not used |
-| Conditional liveness evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine liveness`; binds the snapshot, checked bounds and all fairness predicates to the shared context ID | Not used |
 
 [`conditional-shipment.tes`](../../tests/fixtures/machine/conditional-shipment.tes)
 demonstrates completion, a fair cycle despite modeled provider replies and
@@ -884,22 +866,6 @@ Run `cargo test --locked --offline --test semantic_diff` for the
 [two-package comparison](../../tests/fixtures/semantic-diff), staged
 snapshots, ambiguous and changed renames, a missing implementation, and
 a rejected snapshot.
-
-[`review`](../../GUIDE.md#review-and-publish-a-source-patch) adds an
-approval gate for patches to committed package sources.
-
-| Review surface | CPU-hosted CLI | Native artifact |
-|---|---|---|
-| Stage and compare | Ordinary unified diff in a private Git index; reports the static semantic diff | Not required |
-| Check | Full package native unit/table/property suite, selected Lean 4.36.0 claims, bounded virtual simulations. Caller-supplied CI receipts are inspection-only. | No executable proof or live integration checks |
-| Specification authority | Owner-signed baseline pinned by an operator-protected Git ref; conservative guard against changes to existing clauses, exports and resolved specification dependencies | No logical implication check |
-| Publish | Distinct author and approver signatures, local proof recheck, and one Git transaction comparing both policy and publication refs; same-tree local dependencies only | Not required |
-
-Fixtures in [source-review](../../tests/fixtures/source-review) exercise
-signed publication, self-approval and forged policy rejection, weakened
-clauses and transitive predicates, stale dependency and policy attestations,
-failed checks, stale strict proof receipts, and blocked test edits. Run
-`mise x lean@4.36.0 -- cargo test --locked --offline --test source_review -- --include-ignored`.
 
 ## Billing recovery simulation
 

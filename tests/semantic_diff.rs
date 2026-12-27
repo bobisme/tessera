@@ -124,6 +124,42 @@ fn compares_renames_effects_schemas_plans_and_transitive_callers() {
 }
 
 #[test]
+fn names_a_weaker_specification_and_a_weaker_function_behind_it() {
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("old");
+    let new = root.path().join("new");
+    let source = "positive(value) : Int → Bool ← value ≥ 0\n\
+        valid(value) : Int → Bool ← positive(value)\n\
+        pub guarded(value) : Int → Int\n  spec\n    requires value ≥ 0\n    \
+        ensures valid(result)\n  ← value\n";
+    package(&old, source);
+    for (strong, weak, reason) in [
+        ("value\n", "value + 0\n", None),
+        (
+            "ensures valid(result)",
+            "ensures result = result",
+            Some("protected_specification_changed"),
+        ),
+        (
+            "Bool ← value ≥ 0",
+            "Bool ← value = value",
+            Some("protected_dependency_changed"),
+        ),
+    ] {
+        let edited = source.replace(strong, weak);
+        assert_ne!(edited, source);
+        package(&new, &edited);
+        let report = review(&old, &new);
+        let changes = rows(&report, "specification_changes");
+        assert_eq!(changes.is_empty(), reason.is_none(), "{report:#}");
+        if let Some(reason) = reason {
+            assert_eq!(changes[0]["definition"]["name"], "guarded");
+            assert_eq!(changes[0]["reason"], reason);
+        }
+    }
+}
+
+#[test]
 fn compares_inferred_requirements_and_graph_sharing() {
     let dir = tempfile::tempdir().unwrap();
     let old = dir.path().join("old");

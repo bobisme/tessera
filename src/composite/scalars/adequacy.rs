@@ -54,11 +54,6 @@ struct Finding {
 }
 
 impl AdequacyReport {
-    /// Finding indices match the serialized `findings` array.
-    pub fn finding_kinds(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
-        self.findings.iter().map(|f| (f.kind, f.evidence))
-    }
-
     fn add(
         &mut self,
         kind: &'static str,

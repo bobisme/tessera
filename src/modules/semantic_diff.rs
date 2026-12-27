@@ -128,21 +128,6 @@ pub struct SpecificationChange {
     pub export: Option<String>,
 }
 
-/// Check protected clauses and their resolved dependencies without running programs.
-pub fn specification_changes(
-    old: &Project,
-    new: &Project,
-) -> Result<Vec<SpecificationChange>, String> {
-    let before = Inventory::new(old)?;
-    let after = Inventory::new(new)?;
-    Ok(inventory::specification_changes(
-        &before,
-        &after,
-        &before.exports()?,
-        &after.exports()?,
-    ))
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Location {
     pub package: Vec<String>,

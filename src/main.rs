@@ -1,5 +1,4 @@
 use std::{env, fs, io, process::ExitCode};
-mod assurance_cli;
 mod bench_cli;
 mod bench_stats;
 mod case_cli;
@@ -21,7 +20,6 @@ mod plan_test_cli;
 mod random_cli;
 mod replay_cli;
 mod restricted;
-mod review_cli;
 mod roundtrip_cli;
 mod service;
 mod simulation_cli;
@@ -1666,13 +1664,12 @@ fn execute(
         context_cli::USAGE
     );
     let help = format!(
-        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       tessera obligations PATH [--only NAME]\n       {}\n       {}\n       {}\n       {}\n       {}\n       {}\n       tessera random --help",
+        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       tessera obligations PATH [--only NAME]\n       {}\n       {}\n       {}\n       {}\n       {}\n       tessera random --help",
         native_tests::USAGE,
         coverage_cli::USAGE,
         bench_cli::USAGE,
         simulation_cli::USAGE,
-        machine_cli::USAGE,
-        assurance_cli::USAGE
+        machine_cli::USAGE
     );
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
@@ -1684,8 +1681,7 @@ fn execute(
         "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n         --dictionary-source includes fingerprints; use only with public sources\n       tessera events check FILE"
     );
     let help = format!(
-        "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       tessera semantic-diff OLD NEW\n       {}\n       {CODEC_USAGE}\n       {}",
-        review_cli::USAGE,
+        "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       tessera semantic-diff OLD NEW\n       {CODEC_USAGE}\n       {}",
         migration_cli::USAGE
     );
     let help = format!(
@@ -2708,7 +2704,6 @@ fn command() -> ExitCode {
         Some("learn") => learn(&args[1..]),
         Some("synth") => synth(&args[1..]),
         Some("spec") => spec(&args[1..]),
-        Some("assurance") => assurance_cli::run(&args[1..]),
         Some("completions") => completions(&args[1..]),
         Some("fmt") => fmt(&args[1..]),
         Some("rename") => rename(&args[1..]),
@@ -2719,7 +2714,12 @@ fn command() -> ExitCode {
             case_cli::repair(&args[2..])
         }
         Some("sim") => simulation_cli::run(&args[1..]),
-        Some("review") => review_cli::run(&args[1..]),
+        Some("review") => Err(
+            "this version has no review; use the pull requests of your Git host, with tessera test and tessera semantic-diff as checks. The last version that had it has the tag archive/review".into(),
+        ),
+        Some("assurance") => Err(
+            "this version has no assurance; use tessera spec --adequacy, tessera obligations, tessera effects or tessera machine. The last version that had it has the tag archive/review".into(),
+        ),
         Some("coverage") => coverage_cli::run(&args[1..], true),
         Some("replay") => replay_cli::run(&args[1..]),
         Some("migrate") => migration_cli::run(&args[1..]).map(|()| ExitCode::SUCCESS),

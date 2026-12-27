@@ -23,7 +23,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
     serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
 }
 
-pub(crate) fn run_report(command: &str, path: &str, flags: &[String]) -> Result<Report, String> {
+fn run_report(command: &str, path: &str, flags: &[String]) -> Result<Report, String> {
     if !matches!(command, "inspect" | "check" | "liveness" | "monitor") || path.starts_with('-') {
         return Err(format!("usage: {USAGE}"));
     }

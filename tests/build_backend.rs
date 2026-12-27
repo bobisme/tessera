@@ -295,6 +295,19 @@ fn training_names_the_tag_that_has_it() {
     }
 }
 
+#[test]
+fn review_and_assurance_name_the_tag_that_has_them() {
+    let dir = tempfile::tempdir().unwrap();
+    for (command, instead) in [
+        ("review", "pull requests"),
+        ("assurance", "spec --adequacy"),
+    ] {
+        let (done, text) = tessera(dir.path(), &[command, "anything"]);
+        assert!(!done && text.contains(instead), "{text}");
+        assert!(text.contains("archive/review"), "{text}");
+    }
+}
+
 /// `grad` is an unknown name now, so a program can have a function of that name.
 #[test]
 fn a_gradient_names_the_tag_that_has_it() {

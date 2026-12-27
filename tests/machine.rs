@@ -287,6 +287,54 @@ fn fairness_text_and_fairness_predicates_stay_distinct() {
     }
 }
 
+/// A report names what it was made from: program, definitions, declarations and bounds.
+#[test]
+fn a_context_id_changes_with_each_part_of_the_query_and_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("machine.tes");
+    let source = include_str!("fixtures/machine/conditional-shipment.tes");
+    let report = |source: &str, step, depth, steps, fairness: &[&str]| {
+        std::fs::write(&path, source).unwrap();
+        let mut args = vec!["--step", step, "--max-depth", depth, "--max-steps", steps];
+        for name in fairness {
+            args.extend(["--fairness", name]);
+        }
+        machine("liveness", path.to_str().unwrap(), &args)
+    };
+    let both = ["providerAnswers", "retryScheduled"];
+    let first = report(source, "stepLoss", "3", "30", &both);
+    assert_eq!(first["query"]["fairness"], serde_json::json!(both));
+    assert_eq!(first["query"]["max_depth"], 3);
+    assert_eq!(first["query"]["max_steps"], 30);
+    let again = report(source, "stepLoss", "3", "30", &both);
+    assert_eq!(first["context_id"], again["context_id"]);
+    for (step, depth, steps, fairness) in [
+        ("step", "3", "30", &both[..]),
+        ("stepLoss", "2", "30", &both),
+        ("stepLoss", "3", "31", &both),
+        ("stepLoss", "3", "30", &both[..1]),
+        ("stepLoss", "3", "30", &both[1..]),
+    ] {
+        let other = report(source, step, depth, steps, fairness);
+        assert_eq!(first["subject"]["snapshot"], other["subject"]["snapshot"]);
+        assert_ne!(first["context_id"], other["context_id"]);
+    }
+    let edited = source.replace(
+        "(Waiting(true), Reply(true)) → true",
+        "(Waiting(true), Reply(false)) → true",
+    );
+    assert_ne!(edited, source);
+    let other = report(&edited, "stepLoss", "3", "30", &both);
+    assert_ne!(first["subject"]["snapshot"], other["subject"]["snapshot"]);
+    assert_ne!(first["context_id"], other["context_id"]);
+
+    let text = |fairness| temporal("waiting", "2", "30", &["--fairness", fairness]);
+    assert_ne!(
+        text("Reply is selected")["context_id"],
+        text("Retry is selected")["context_id"]
+    );
+}
+
 fn invariant(path: &str, predicate: &str, depth: &str, steps: &str, flags: &[&str]) -> Value {
     let mut args = vec![
         "--invariant",

@@ -15,13 +15,12 @@ use tessera::{
     verification::{Application, Backend, Claim, lean},
 };
 
-pub(crate) const SCHEMA: &str = "tessera.ci-evidence";
-pub(crate) const VERSION: u32 = 2;
-pub(crate) const TARGET: &str = "cpu_unoptimized_native_graph";
-pub(crate) const NUMERICS: &str =
-    "checked i64; finite f64; exact unless assertNear specifies tolerances";
+const SCHEMA: &str = "tessera.ci-evidence";
+const VERSION: u32 = 2;
+const TARGET: &str = "cpu_unoptimized_native_graph";
+const NUMERICS: &str = "checked i64; finite f64; exact unless assertNear specifies tolerances";
 const PROOF_BOUNDARY: &str = "selected local Lean list-model claims; trusts graph lowering and Rust execution; does not prove executable correctness";
-pub(crate) const RUNTIME_ASSUMPTIONS: [&str; 2] =
+const RUNTIME_ASSUMPTIONS: [&str; 2] =
     ["no host grants or providers", "fresh state per native case"];
 
 #[derive(Clone, Copy)]
@@ -33,7 +32,7 @@ pub enum Policy<'a> {
 }
 
 impl Policy<'_> {
-    pub(crate) fn label(&self) -> &'static str {
+    fn label(&self) -> &'static str {
         match self {
             Self::TestsOnly => "tests_only",
             Self::Prove => "require_fresh_proof",
@@ -44,7 +43,7 @@ impl Policy<'_> {
 }
 
 #[derive(Serialize)]
-pub(crate) struct EvidenceReport {
+struct EvidenceReport {
     schema: &'static str,
     version: u32,
     outcome: Status,
@@ -69,23 +68,23 @@ struct Snapshot {
 }
 
 #[derive(Serialize)]
-pub(crate) struct EntryAnalysis {
-    pub(crate) status: &'static str,
-    pub(crate) contracts: Vec<String>,
-    pub(crate) runtime_conditions: Vec<String>,
-    pub(crate) missing_implementations: Vec<String>,
+struct EntryAnalysis {
+    status: &'static str,
+    contracts: Vec<String>,
+    runtime_conditions: Vec<String>,
+    missing_implementations: Vec<String>,
 }
 
 #[derive(Serialize)]
-pub(crate) struct EntryEvidence {
-    pub(crate) entry_analysis: Option<EntryAnalysis>,
+struct EntryEvidence {
+    entry_analysis: Option<EntryAnalysis>,
     unresolved_obligations: Vec<String>,
-    pub(crate) proof: Proof,
+    proof: Proof,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ProofStatus {
+enum ProofStatus {
     NotEvaluated,
     NotRequested,
     Missing,
@@ -98,18 +97,16 @@ pub(crate) enum ProofStatus {
 }
 
 #[derive(Serialize)]
-pub(crate) struct Proof {
-    pub(crate) status: ProofStatus,
-    pub(crate) boundary: &'static str,
-    pub(crate) scope: Option<ProofScope>,
+struct Proof {
+    status: ProofStatus,
+    boundary: &'static str,
+    scope: Option<ProofScope>,
     obligations: Vec<String>,
-    pub(crate) applications: BTreeMap<String, Obligation>,
-    pub(crate) receipts: Vec<Receipt>,
+    applications: BTreeMap<String, Obligation>,
+    receipts: Vec<Receipt>,
     reused: usize,
     checked: usize,
-    pub(crate) reason: Option<String>,
-    #[serde(skip)]
-    pub(crate) reused_ids: BTreeSet<String>,
+    reason: Option<String>,
 }
 
 impl Proof {
@@ -124,7 +121,6 @@ impl Proof {
             reused: 0,
             checked: 0,
             reason: None,
-            reused_ids: BTreeSet::new(),
         }
     }
 
@@ -136,18 +132,18 @@ impl Proof {
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ProofScope {
+struct ProofScope {
     tool: String,
     policy: String,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Obligation {
-    pub(crate) dependencies: String,
-    pub(crate) entry_assumptions: Vec<String>,
-    pub(crate) statement: String,
-    pub(crate) rule: String,
+struct Obligation {
+    dependencies: String,
+    entry_assumptions: Vec<String>,
+    statement: String,
+    rule: String,
 }
 
 impl Obligation {
@@ -167,11 +163,11 @@ impl Obligation {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Receipt {
-    pub(crate) application: String,
+struct Receipt {
+    application: String,
     checker: String,
     rule: String,
-    pub(crate) axioms: Vec<String>,
+    axioms: Vec<String>,
 }
 
 // Read only the proof from a trusted CI report; its runtime results are never
@@ -210,20 +206,12 @@ pub fn run(path: &str, seed: u64, policy: Policy<'_>) -> Result<ExitCode, String
 }
 
 impl EvidenceReport {
-    pub(crate) fn passed(&self) -> bool {
+    fn passed(&self) -> bool {
         self.outcome == Status::Passed
-    }
-
-    pub(crate) fn proof_scope(&self) -> Option<(&str, &str)> {
-        self.entry
-            .proof
-            .scope
-            .as_ref()
-            .map(|scope| (scope.tool.as_str(), scope.policy.as_str()))
     }
 }
 
-pub(crate) fn evaluate(path: &Path, seed: u64, policy: Policy<'_>) -> EvidenceReport {
+fn evaluate(path: &Path, seed: u64, policy: Policy<'_>) -> EvidenceReport {
     let mut report = EvidenceReport {
         schema: SCHEMA,
         version: VERSION,
@@ -274,7 +262,7 @@ pub(crate) fn evaluate(path: &Path, seed: u64, policy: Policy<'_>) -> EvidenceRe
     report
 }
 
-pub(crate) fn relative_module(project: &Project, file: &Path) -> PathBuf {
+fn relative_module(project: &Project, file: &Path) -> PathBuf {
     file.strip_prefix(&project.workspace.root)
         .unwrap_or(file)
         .to_owned()
@@ -290,7 +278,7 @@ impl EntryEvidence {
     }
 }
 
-pub(crate) fn check_entry(
+fn check_entry(
     project: &Project,
     definition: Option<&tessera::modules::Definition>,
     policy: &Policy<'_>,
@@ -489,11 +477,6 @@ fn check_proofs(policy: &Policy<'_>, required: &BTreeMap<String, Claim>, proof: 
             .filter(|receipt| proof.applications.contains_key(&receipt.application))
             .collect();
         proof.reused = proof.receipts.len();
-        proof.reused_ids = proof
-            .receipts
-            .iter()
-            .map(|receipt| receipt.application.clone())
-            .collect();
     }
 
     let covered: BTreeSet<_> = proof
