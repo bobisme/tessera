@@ -138,7 +138,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
   `Array a`, `Dict k v`, `Set k`, `Option a`, `Result a e`, tuples `(Int, String)`, functions `(Int, Int) → Bool`.
   Put brackets around a compound argument: `Array (Array Int)`, `Result (Option Int) String`.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
-  match for in and or not true false assert`. `use pub opaque type test property group` are special only at the start of a
+  match for in and or not true false assert`. `use pub opaque replaced type test property group` are special only at the start of a
   definition, and `where uses shrinks requires ensures` only in signatures and below a type.
 - A binding may take its value from a `match` or an `if` that stands below it. Comments may stand between any two lines.
 - An array may state its length: `Array Int [3]`, or a name for it: `dot(a: Array Int [n], b: Array Int [n]) → Int` takes two
@@ -558,6 +558,15 @@ pub opaque type Money ← Cents(Int)
 - Amounts, units and identifiers that must not be mixed up deserve such a type.
 - `opaque` hides the inside from other files: the case `Cents` here, or the fields of `pub opaque type Token ← ⟨...⟩`. An opaque type says what its
   parameters need: `pub opaque type Index k ← Parts(Dict k Int)` with `where Key k` below it.
+- `replaced` keeps an old function working and says how to do without it. `check` gives a note at each call, and `check --fix` puts the
+  body in its place, here `size(⟨width: 3, height: 4⟩)` for `area(3, 4)`. The body may only use what is public:
+
+```tessera
+## Takes a record now, so nobody mixes up width and height.
+pub replaced area(width: Int, height: Int) → Int ← size(⟨width, height⟩)
+```
+
+  If the new function does something else, it needs a name of its own.
 - Rules come first below a type, then operators, then functions. `make` of a type with rules is as public as the type.
 
 ## What a function promises
