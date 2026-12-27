@@ -42,7 +42,10 @@ fn distance_matches_checked_pairs_at_the_limits() {
         graph.run(vec![i64::MAX - 2, i64::MAX], false).unwrap(),
         "⟨distance: 8⟩"
     );
-    assert!(graph.run(vec![0, 2_147_483_648], false).is_err());
+    assert_eq!(
+        graph.run(vec![0, 2_147_483_648], false).unwrap(),
+        "⟨distance: 9223372036854775808⟩"
+    );
     assert_eq!(
         graph.run(vec![i64::MIN; 100_000], false).unwrap(),
         "⟨distance: 0⟩"
@@ -132,12 +135,12 @@ fn scalar_declarations_and_formula_checks() {
 }
 
 #[test]
-fn ordered_integer_failures_and_identities() {
-    for (formula, identity, input) in [
-        ("sum", 0, vec![i64::MAX, 1, -1]),
-        ("product", 1, vec![i64::MIN, -1, 0]),
-        ("sum-of-squares", 0, vec![3_037_000_500]),
-        ("sum-of-squares", 0, vec![3_037_000_499, 3_037_000_499]),
+fn large_integer_results_and_identities() {
+    for (formula, identity, input, exact) in [
+        ("sum", 0, vec![i64::MAX, 1, -1], "9223372036854775807"),
+        ("product", 1, vec![i64::MIN, -1, 0], "0"),
+        ("sum-of-squares", 0, vec![3_037_000_500], "9223372037000250000"),
+        ("sum-of-squares", 0, vec![3_037_000_499, 3_037_000_499], "18446744061852498002"),
     ] {
         let g = synthesize(&format!("ensures result {formula}-of input"))
             .unwrap()
@@ -147,11 +150,8 @@ fn ordered_integer_failures_and_identities() {
             format!("⟨result: {identity}⟩")
         );
         for inspect in [false, true] {
-            assert!(
-                g.run(input.clone(), inspect)
-                    .unwrap_err()
-                    .contains("overflow")
-            );
+            let result = g.run(input.clone(), inspect).unwrap();
+            assert!(result.ends_with(&format!("⟨result: {exact}⟩")), "{result}");
         }
     }
 }
@@ -176,7 +176,9 @@ fn ordered_population_statistics() {
             / xs.len() as f64;
         assert_eq!(g.run(xs, false).unwrap(), format!("⟨μ: {m}, v: {v}⟩"));
     }
-    assert!(g.run(vec![i64::MAX, 1, -1], false).is_err());
+    // The sum on the way needs more than 64 bits.
+    let beyond = g.run(vec![i64::MAX, 1, -1], false).unwrap();
+    assert!(beyond.starts_with("⟨μ: 3074457345618258400, "), "{beyond}");
 }
 
 #[test]

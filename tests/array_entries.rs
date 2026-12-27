@@ -11,7 +11,7 @@
 #[path = "support/packaged.rs"]
 mod packaged;
 
-use packaged::{Packaged, Program, diagnostic, each, text};
+use packaged::{Packaged, diagnostic, each, text};
 
 /// A name, a program, and per input its printed result or part of its failure.
 type Case = (
@@ -45,7 +45,7 @@ fn text_results_match() {
     verify(&[
         (
             "interpolated",
-            "main(a) : Vec Int n → String ← f\"{sum(a)}\"\n",
+            "main(a) : Vec I64 n → String ← f\"{sum(a)}\"\n",
             &[
                 ("[[1,2,3]]", Ok("⟨result: \"6\"⟩")),
                 ("1 2 3", Ok("⟨result: \"6\"⟩")),
@@ -55,22 +55,22 @@ fn text_results_match() {
         ),
         (
             "tuple",
-            "main(a) : Vec Int n → (Int, String) ← (sum(a), \"x\")\n",
+            "main(a) : Vec I64 n → (I64, String) ← (sum(a), \"x\")\n",
             &[("[[1,2,3]]", Ok("⟨result: (6, \"x\")⟩"))],
         ),
         (
             "record",
-            "main(a) : Vec Int n → ⟨total: Int ∥ label: String⟩ ← ⟨total: sum(a) ∥ label: \"x\"⟩\n",
+            "main(a) : Vec I64 n → ⟨total: I64 ∥ label: String⟩ ← ⟨total: sum(a) ∥ label: \"x\"⟩\n",
             &[("[[1,2,3]]", Ok("⟨total: 6, label: \"x\"⟩"))],
         ),
         (
             "with-a-number",
-            "main(a, k) : Vec Int n × Int → String ← f\"{sum(a) + k}\"\n",
+            "main(a, k) : Vec I64 n × I64 → String ← f\"{sum(a) + k}\"\n",
             &[("[[1,2,3],4]", Ok("⟨result: \"10\"⟩"))],
         ),
         (
             "rows",
-            "use std.array as arr\nmain(m) : Matrix Int a b → String ← f\"{length(m)} {arr.length(m)}\"\n",
+            "use std.array as arr\nmain(m) : Matrix I64 a b → String ← f\"{length(m)} {arr.length(m)}\"\n",
             &[
                 ("[[[1,2],[3,4],[5,6]]]", Ok("⟨result: \"3 3\"⟩")),
                 ("[[]]", Err("cannot infer Nat 'b' from empty input axes")),
@@ -78,7 +78,7 @@ fn text_results_match() {
         ),
         (
             "printed",
-            "use std.io (printOrFail)\nmain(a) : Vec Int n → Int ←\n  printOrFail(\"x\")\n  sum(a)\n",
+            "use std.io (printOrFail)\nmain(a) : Vec I64 n → I64 ←\n  printOrFail(\"x\")\n  sum(a)\n",
             &[("[[1,2,3]]", Ok("x\n⟨result: 6⟩"))],
         ),
     ]);
@@ -145,7 +145,7 @@ fn sequences_and_shared_extents_match() {
     verify(&[
         (
             "sequence",
-            "main(a) : Vec Int n → Seq Int ← map(x ↦ x + 1, a)\n",
+            "main(a) : Vec I64 n → Seq I64 ← map(x ↦ x + 1, a)\n",
             &[
                 ("[[1,2]]", Ok("⟨result: [2, 3]⟩")),
                 ("[[]]", Ok("⟨result: []⟩")),
@@ -153,7 +153,7 @@ fn sequences_and_shared_extents_match() {
         ),
         (
             "scaled",
-            "main(a) : Vec Int n → Vec Int n ← a * 2\n",
+            "main(a) : Vec I64 n → Vec I64 n ← a * 2\n",
             &[
                 ("[[1,2]]", Ok("⟨result: [2, 4]⟩")),
                 (
@@ -165,7 +165,7 @@ fn sequences_and_shared_extents_match() {
         // The array evaluators check a shared name too.
         (
             "shared",
-            "main(a, b) : Vec Int n × Vec Int n → String ← f\"{sum(a) + sum(b)}\"\n",
+            "main(a, b) : Vec I64 n × Vec I64 n → String ← f\"{sum(a) + sum(b)}\"\n",
             &[
                 ("[[1,2],[3,4]]", Ok("⟨result: \"10\"⟩")),
                 (
@@ -176,7 +176,7 @@ fn sequences_and_shared_extents_match() {
         ),
         (
             "helper",
-            "count(s) : String → Int ← length(s)\nmain(a) : Vec Int n → Int ← sum(a) + count(\"ab\")\n",
+            "count(s) : String → I64 ← length(s)\nmain(a) : Vec I64 n → I64 ← sum(a) + count(\"ab\")\n",
             &[("[[1,2]]", Ok("⟨result: 5⟩"))],
         ),
     ]);
@@ -280,7 +280,7 @@ fn nested_results_match() {
     verify(&[
         (
             "pair",
-            "main(xs) : Vec Int n → (Int, Int) ← (sum xs, length xs)\n",
+            "main(xs) : Vec I64 n → (I64, I64) ← (sum xs, length xs)\n",
             &[
                 ("[[1,2,3]]", Ok("⟨result: (6, 3)⟩")),
                 ("[[]]", Ok("⟨result: (0, 0)⟩")),
@@ -311,7 +311,7 @@ main(xs) : Vec Int n → (Stats, Int) ←
         (
             // Fields of the record are separated by a comma, inner ones by a bar.
             "arrays",
-            "main(xs) : Vec Int n → ⟨a: (Vec Int n, (Int, Vec Int n)) ∥ b: Int ∥ c: ⟨d: Vec Int n⟩⟩ ←
+            "main(xs) : Vec I64 n → ⟨a: (Vec I64 n, (I64, Vec I64 n)) ∥ b: I64 ∥ c: ⟨d: Vec I64 n⟩⟩ ←
   ys ← xs * xs
   ⟨a: (ys, (sum ys, xs)) ∥ b: length xs ∥ c: ⟨d: ys⟩⟩\n",
             &[
@@ -380,7 +380,8 @@ fn nested_results_match_with_fusion() {
     ];
     let runs = packaged.compare(&program, &cases);
     let good: Vec<_> = runs.iter().map(|run| run.status.success()).collect();
-    assert_eq!(good, [true, true, false, false]);
+    // The last one stops the builds at 64 bits.
+    assert_eq!(good, [true, true, false, true]);
     assert_eq!(
         text(&runs[0].stdout),
         "⟨result: (([2, 8, 18], 34), [3, 10, 21])⟩\n"

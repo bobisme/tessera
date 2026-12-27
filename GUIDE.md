@@ -478,7 +478,7 @@ cargo run -- check examples/stats.tes
 cargo run -- check examples/day1-glyph.tes --against examples/day1.tes
 ```
 
-`check` infers output properties and lists conditions that remain for execution, such as having three distinct keys or avoiding integer overflow. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
+`check` infers output properties and lists conditions that remain for execution, such as having three distinct keys. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
 
 ### Several errors at once
 
@@ -1022,9 +1022,9 @@ printf '2000000000 -2000000000\n' | cargo run -q -- plan examples/interaction.te
 # result = 0 · i64 prefixes safe: ordered row bounds [-4000000000000000000, 4000000000000000000].
 ```
 
-Change the input to three copies of each number, positive first. The mathematical sum is still zero. `--safety` requests replay because it cannot establish that every running sum fits. `run` reports the actual error at `(i=0, j=2)`.
+Change the input to three copies of each number, positive first. The sum is still zero. `--safety` requests replay because it cannot establish that every running sum fits. `run` gives the exact result, and an executable stops at `(i=0, j=2)`, where its 64 bits end.
 
-In this diagnostic `Moments` describes the running power sums. `combine` describes the arithmetic that converts those sums to the answer. Both are internal choices; the source still uses checked `i64`. For a record, the diagnostic analyzes one shared indexed plan. The mixed interpreter can group fields differently. [Proofs, limits and timings](verification/README.md#spike-42-accumulator-selection)
+In this diagnostic `Moments` describes the running power sums. `combine` describes the arithmetic that converts those sums to the answer. Both are internal choices; they do not change the result. For a record, the diagnostic analyzes one shared indexed plan. The mixed interpreter can group fields differently. [Proofs, limits and timings](verification/README.md#spike-42-accumulator-selection)
 
 ## Derive a sliding calculation
 
@@ -1056,7 +1056,7 @@ println!("{}", live.values()?);
 
 ## Run and inspect
 
-For `run` and `inspect`, omit the input path to read whitespace-separated signed 64-bit integers from stdin. `inspect` shows each graph node, its source, shape and full value. Both Day 1 branches read the same ordered counts. Ties retain first appearance in either direction.
+For `run` and `inspect`, omit the input path to read whitespace-separated integers of at most 64 bits from stdin. `inspect` shows each graph node, its source, shape and full value. Both Day 1 branches read the same ordered counts. Ties retain first appearance in either direction.
 
 Try saving this as `pair.tes`:
 
@@ -1295,8 +1295,8 @@ A contract on a list of integers is checked by
 [inference and Lean](#generate-a-program-from-a-contract) instead.
 
 Use `quotientResult(n, d)` when integer division is a recoverable operation.
-It returns `Err("DivisionByZero")` for a zero divisor and `Err("Overflow")`
-for `-9223372036854775808` divided by `-1`. Plain `quotient` and checked failures
+It returns `Err("DivisionByZero")` for a zero divisor, and `Err("Overflow")` for the
+smallest `I64` divided by `-1`. Plain `quotient` and checked failures
 in either argument still stop execution. An `Err` that the entry returns exits with
 status 1; `run --json` reports the error, and effects already performed remain
 visible.
@@ -4566,8 +4566,7 @@ tessera run tests/fixtures/bytes-cursor.tes - <<<'[[0,3,65,66],[66]]'
 - `readU8` returns `U8`. `readI8` and the `LE` and `BE` readers for
   `U16`, `I16`, `U32`, `I32` and `I64` return `Int`. Each returns the value
   and next cursor in a record. Reads do not mutate the original cursor.
-  There is no unsigned 64-bit reader because `Int` cannot represent its
-  full range.
+  There is no unsigned 64-bit reader yet.
 - `builder(capacity)` takes a nonnegative byte limit and does not allocate
   the full limit. `append(builder, bytes)` returns a snapshot sharing the
   original chunks. Older snapshots remain usable and can branch; branching

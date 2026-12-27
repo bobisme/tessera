@@ -1,1 +1,1 @@
-main(xs) : Matrix Int 2 2 → Int ← sum(xs → transpose)
+main(xs) : Matrix I64 2 2 → I64 ← sum(xs → transpose)

@@ -8,7 +8,7 @@ pub struct AdamWOptions<T> {
     pub weight_decay: T,
 }
 
-pub(super) trait AdamFloat: Element + std::fmt::Debug {
+pub(super) trait AdamFloat: Element + Copy + std::fmt::Debug {
     fn valid_options(options: &AdamWOptions<Self>) -> bool;
     fn corrections(options: &AdamWOptions<Self>, step: i32) -> (Self, Self);
     fn update(

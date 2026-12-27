@@ -60,6 +60,39 @@ fn ssa(entry: &Path, root: &Path) -> Option<String> {
         .map(|dump| dump.replace("\"toI64\"", "\"toInt\""))
 }
 
+/// The origins of overflows inside a contract clause. Of an I64 they name the
+/// clause as well. The limit of an Int is an exhausted resource, and those do
+/// not, in `run` either.
+fn in_clauses(sized: &str) -> Vec<String> {
+    sized
+        .lines()
+        .filter(|line| line.starts_with("site") && line.contains(" predicate_evaluation "))
+        .filter(|line| line.contains("overflow"))
+        .filter_map(|line| line.split(" @").nth(1)?.split(' ').next())
+        .map(|origin| format!("{origin} "))
+        .collect()
+}
+
+/// An Int and an I64 differ in the class and words of an overflow.
+fn without_overflow(dump: &str, in_clauses: &[String]) -> String {
+    use crate::composite::beyond::INT_LIMIT;
+    let same = |line: &str| {
+        let (before, message) = line.split_once(" message=").unwrap_or((line, "overflow"));
+        let overflow = message.contains(INT_LIMIT) || message.contains("overflow");
+        match before.split_once(' ') {
+            Some((site, rest)) if overflow && line.starts_with("site") => {
+                let rest = rest.split_once(' ').unwrap().1;
+                format!("{site} overflow {rest}")
+            }
+            _ => line.to_owned(),
+        }
+    };
+    dump.lines()
+        .filter(|line| !in_clauses.iter().any(|origin| line.starts_with(origin)))
+        .map(|line| same(line) + "\n")
+        .collect()
+}
+
 /// Every string literal of a Rust test that may be a program.
 fn embedded(text: &str) -> Vec<String> {
     let mut found = vec![];
@@ -156,7 +189,9 @@ fn compare(name: &str, text: &str, count: &mut Count) {
         return;
     };
     let other = twin(text, "I64");
-    if other == text {
+    // Of an I64, `quotientResult` returns the overflow. An Int has none, so a
+    // build stops at its limit there.
+    if other == text || text.contains("quotientResult") {
         return;
     }
     count.native += 1;
@@ -165,7 +200,14 @@ fn compare(name: &str, text: &str, count: &mut Count) {
         count.refused += 1;
         return;
     };
-    assert_eq!(plain, sized, "{name} gives other code with I64:\n{other}");
+    let clauses = in_clauses(&sized);
+    let [plain, sized] = [plain, sized].map(|dump| without_overflow(&dump, &clauses));
+    let other_line = plain.lines().zip(sized.lines()).find(|(a, b)| a != b);
+    assert_eq!(
+        other_line, None,
+        "{name} gives other code with I64:\n{other}"
+    );
+    assert_eq!(plain.len(), sized.len(), "{name}:\n{other}");
     count.same += 1;
 }
 

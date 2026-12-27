@@ -43,7 +43,10 @@ fn replay(source: &str, cases: &[Vec<Constant>]) {
                 }
                 Err(eval::EvalError::Failed { site, lane: None }) => {
                     let diagnostic = module.static_failure(site).unwrap();
-                    assert_eq!(reference, Err(diagnostic), "{source} {input}");
+                    // Where the code stops at its limit, the reference goes on.
+                    if !crate::composite::beyond::testing::stopped(&diagnostic) {
+                        assert_eq!(reference, Err(diagnostic), "{source} {input}");
+                    }
                     (1, 80, [site.0 as u64, 0, 0])
                 }
                 other => panic!("{source} {input}: {other:?}"),

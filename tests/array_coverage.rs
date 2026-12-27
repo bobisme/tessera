@@ -93,7 +93,7 @@ f(x) ← fixed(x)",
     assert_eq!(guard.counts.as_ref().unwrap().attempts.value, 2);
 
     let program = parse_typed(
-        "f : Matrix Int m n → Vec Int n
+        "f : Matrix I64 m n → Vec I64 n
 f(x) ← x → sumAxis 0",
     )
     .unwrap();

@@ -78,7 +78,12 @@ fn explains_cutoff_sharing_and_checked_failure_without_changing_the_domain() {
             .contains("MAX+1")
     );
     for inspect in [false, true] {
-        assert!(g.run(vec![i64::MAX, 1, -1], inspect).is_err());
+        // Any order gives this sum, but native code would stop in this one.
+        let result = g.run(vec![i64::MAX, 1, -1], inspect).unwrap();
+        assert!(
+            result.ends_with("⟨result: 9223372036854775807⟩"),
+            "{result}"
+        );
         assert!(g.run(vec![1, -1, i64::MAX], inspect).is_ok());
     }
 }

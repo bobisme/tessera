@@ -514,8 +514,8 @@ f(x) ←
 
 #[test]
 fn observed_specializations_record_each_call_and_its_actual_path() {
-    let source = "main : Matrix Int 1 1 × Matrix Int 1 1 × Matrix Int 1 1 → ⟨a: Matrix Int 1 1 ∥ b: Matrix Int 1 1 ∥ again: Matrix Int 1 1⟩
-project : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1
+    let source = "main : Matrix I64 1 1 × Matrix I64 1 1 × Matrix I64 1 1 → ⟨a: Matrix I64 1 1 ∥ b: Matrix I64 1 1 ∥ again: Matrix I64 1 1⟩
+project : Matrix I64 1 1 × Matrix I64 1 1 → Matrix I64 1 1
 project(w,x) ← x @ w
 main(a,b,x) ← ⟨a: project(a,x) ∥ b: project(b,x) ∥ again: project(a,x)⟩";
     let plan = parse_typed(source).unwrap();
@@ -620,7 +620,7 @@ f(x,witness) ←
 #[test]
 fn observes_mapping_as_one_step_including_empty_and_failing_callbacks() {
     let plan = parse_typed(
-        "f : Matrix Int m 2 → Matrix Int m 2
+        "f : Matrix I64 m 2 → Matrix I64 m 2
 inc(x) ← x + 1
 row(x) ← map(inc,x)
 f(x) ← mapRows(row,x)",
@@ -687,7 +687,7 @@ f(x) ← mapRows(row,x)",
 #[test]
 fn native_maps_specialize_lambda_code_without_sharing_captures_or_rows() {
     let plan = parse_typed(
-        "f : Matrix Int m 2 × Vec Int 1 × Vec Int 1 → ⟨a: Matrix Int m 2 ∥ b: Matrix Int m 2⟩
+        "f : Matrix I64 m 2 × Vec I64 1 × Vec I64 1 → ⟨a: Matrix I64 m 2 ∥ b: Matrix I64 m 2⟩
 shift(k) ← row ↦ row + k + 1
 f(x,a,b) ← ⟨a: mapRows(shift(a),x) ∥ b: x → mapRows(shift(b))⟩",
     )

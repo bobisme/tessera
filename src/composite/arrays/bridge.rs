@@ -252,16 +252,28 @@ impl ArrayCall {
                 },
                 Scalar::Real,
             ),
-            _ => self.run_typed(
-                &args,
-                &dims,
-                fast,
-                |cell| match cell {
-                    Scalar::Int(value) => value.word_or_error(),
+            _ => {
+                let cell = |cell: &Scalar| match cell {
+                    Scalar::Int(value) => value.clone(),
                     _ => unreachable!("checked Int cell"),
-                },
-                Scalar::int,
-            ),
+                };
+                let words = args.iter().all(|(_, cells)| {
+                    cells
+                        .iter()
+                        .all(|value| cell(value).word_or_error().is_ok())
+                });
+                let exact = || {
+                    let read = |value: &Scalar| Ok(cell(value));
+                    self.run_typed(&args, &dims, false, read, Scalar::Int)
+                };
+                if words {
+                    let read = |value: &Scalar| cell(value).word_or_error();
+                    let found = self.run_typed(&args, &dims, fast, read, Scalar::int);
+                    self.plan.or_exact(found, exact)
+                } else {
+                    exact()
+                }
+            }
         }
         .map_err(|failure| self.linked.remap_execution_failure(failure))
     }
@@ -286,7 +298,7 @@ impl ArrayCall {
             &|&id| {
                 let tensor = &slots[id];
                 Some(if tensor.shape.is_empty() {
-                    write(*tensor.get(0).expect("rank-zero tensor"))
+                    write(tensor.get(0).expect("rank-zero tensor").clone())
                 } else {
                     Scalar::Dense {
                         shape: tensor.shape.clone().into(),

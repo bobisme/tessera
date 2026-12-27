@@ -479,9 +479,11 @@ fn extent_without_element_bounds_does_not_certify_real_array_sum() {
     assert!(candidate.report.removed.is_empty());
     assert_eq!(candidate.report.retained, 2);
     let input = [i64::MAX, 1, -1];
-    let failure = program.run_with_failure(&input, false).unwrap_err();
-    assert_eq!(failure.class, crate::FailureClass::Arithmetic);
-    assert_eq!(failure.operation.as_deref(), Some("sum"));
+    // Only the sum of the first two needs more than 64 bits.
+    assert_eq!(
+        program.run_with_failure(&input, false).unwrap(),
+        format!("⟨result: {}⟩", i64::MAX)
+    );
     let original = run_prefix(module, id, &input);
     assert!(matches!(
         original.outcome,

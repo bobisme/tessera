@@ -230,7 +230,7 @@ pub const PROGRAMS: [Program; 7] = [
         gpu: true,
     },
     Program {
-        source: "tests/fixtures/backends/sum-int.tes",
+        source: "tests/fixtures/backends/sum-word.tes",
         cases: int_sum,
         gpu: false,
     },

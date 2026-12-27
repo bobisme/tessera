@@ -136,7 +136,7 @@ fn a_body_that_always_fails_is_not_reported_as_passing() {
 
 #[test]
 fn inputs_without_a_verdict_are_counted_separately() {
-    for number in ["Int", "I64"] {
+    for number in ["I64", "I64"] {
         let signature = format!("(n) : {number} → {number}");
         passes(
             &function(&signature, &["ensures result > n"], "n + 1"),

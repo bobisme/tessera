@@ -106,11 +106,11 @@ fn sequences_match_vectors_and_native_code() {
 fn empty_and_failing_sequences_behave_like_vectors() {
     for (body, element, input, expected) in [
         ("sum(xs)", "F64", "[[]]", "⟨result: 0⟩"),
-        ("product(xs)", "Int", "[[]]", "⟨result: 1⟩"),
+        ("product(xs)", "I64", "[[]]", "⟨result: 1⟩"),
         ("sum(xs)", "F64", "[[-0.0]]", "⟨result: 0⟩"),
         (
             "sum(xs)",
-            "Int",
+            "I64",
             "[[9223372036854775807, 1, -1]]",
             "sum overflow at logical index 1",
         ),
@@ -132,7 +132,7 @@ fn empty_and_failing_sequences_behave_like_vectors() {
     }
     let mean = "use std.stats (mean)\n\nmain(xs) : Seq F64 → F64 ← mean(xs)\n";
     assert_eq!(run(mean, "[[]]"), "division by zero");
-    let add = "main(xs, ys) : Seq Int × Seq Int → Seq Int ← xs + ys\n";
+    let add = "main(xs, ys) : Seq I64 × Seq I64 → Seq I64 ← xs + ys\n";
     assert_eq!(run(add, "[[1, 2], [3, 4]]"), "⟨result: [4, 6]⟩");
     assert_eq!(
         run(add, "[[1, 2], [3]]"),

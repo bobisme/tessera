@@ -120,29 +120,36 @@ f(xs) ←
 
 #[test]
 fn projecting_never_skips_members_and_failures_are_left_to_right() {
-    for (product, operation) in [
+    for (product, wanted) in [
         (
-            "⟨first: sum xs ∥ second: xs → take 3 ∥ keep: length xs⟩.keep",
-            "sum",
+            "⟨first: xs → take 4 ∥ second: xs → take 3 ∥ keep: length xs⟩.keep",
+            4,
         ),
         (
-            "⟨first: xs → take 3 ∥ second: sum xs ∥ keep: length xs⟩.keep",
-            "take",
+            "⟨first: xs → take 3 ∥ second: xs → take 4 ∥ keep: length xs⟩.keep",
+            3,
         ),
-        ("(sum xs, xs → take 3, length xs).2", "sum"),
-        ("(xs → take 3, sum xs, length xs).2", "take"),
+        ("(xs → take 4, xs → take 3, length xs).2", 4),
+        ("(xs → take 3, xs → take 4, length xs).2", 3),
     ] {
         let source = format!("f(xs) ← {product}");
         let graph = parse(&source).unwrap();
         for inspect in [false, true] {
-            let Err(failure) = graph.run_with_failure(vec![i64::MAX, 1], inspect, Clone::clone)
-            else {
+            let Err(failure) = graph.run_with_failure(vec![], inspect, Clone::clone) else {
                 panic!("{source} succeeded");
             };
-            assert_eq!(failure.operation.as_deref(), Some(operation), "{source}");
+            assert_eq!(
+                failure.counts.as_ref().unwrap().permitted,
+                wanted,
+                "{source}"
+            );
             let mixed = Program::parse(&source).unwrap();
-            let failure = mixed.run_with_failure(&[i64::MAX, 1], inspect).unwrap_err();
-            assert_eq!(failure.operation.as_deref(), Some(operation), "{source}");
+            let failure = mixed.run_with_failure(&[], inspect).unwrap_err();
+            assert_eq!(
+                failure.counts.as_ref().unwrap().permitted,
+                wanted,
+                "{source}"
+            );
         }
     }
 }

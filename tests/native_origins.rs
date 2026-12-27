@@ -39,7 +39,7 @@ fn pairs_of_every_storage() {
         &[
             (
                 "mixed",
-                "main(a) : Seq (String, Int, Bool, F64) → (Seq ((String, Int, Bool, F64), Bool), Seq (Bool, Bool), Seq (Int, String), Seq (F64, Int)) ← origin.withRows(a, columns)
+                "main(a) : Seq (String, I64, Bool, F64) → (Seq ((String, I64, Bool, F64), Bool), Seq (Bool, Bool), Seq (I64, String), Seq (F64, I64)) ← origin.withRows(a, columns)
 columns(x) ←
   b ← origin.project(r ↦ r.2, x)
   n ← origin.project(r ↦ r.1, x)
@@ -50,7 +50,7 @@ columns(x) ←
             ),
             (
                 "nested",
-                "main(a, p) : Seq (Seq Int) × Seq (Int, Int) → (Seq (Seq Int, Int), Seq ((Int, Int), Int), Seq ((Int, Int), (Int, Int))) ←
+                "main(a, p) : Seq (Seq I64) × Seq (I64, I64) → (Seq (Seq I64, Int), Seq ((I64, I64), I64), Seq ((I64, I64), (I64, I64))) ←
   lengths ← origin.withRows(a, x ↦ origin.zipAligned(x, origin.project(v ↦ length(v), x)))
   sums ← origin.withRows(p, x ↦ origin.zipAligned(x, origin.project(q ↦ q.0 + q.1, x)))
   (lengths, sums, origin.withRows(p, x ↦ origin.zipAligned(x, x)))
@@ -64,7 +64,7 @@ columns(x) ←
             ),
             (
                 "arrays",
-                "main(a, b) : Vec Int 3 × Vec F64 n → (Seq (Int, Int), Seq F64) ←
+                "main(a, b) : Vec I64 3 × Vec F64 n → (Seq (I64, I64), Seq F64) ←
   (origin.withRows(a, x ↦ origin.zipAligned(x, origin.project(v ↦ v × v, x))), origin.withRows(b, x ↦ origin.values(origin.project(v ↦ v × 2, x))))
 ",
                 &["[[1,2,3],[1,2.5]]", "[[1,2,3],[]]"],
@@ -100,7 +100,7 @@ open(c, x) ←
             ),
             (
                 "loops",
-                "main(xs, ys, n) : Seq String × Seq Int × Int → (Seq String, Seq Int, Seq Int) ←
+                "main(xs, ys, n) : Seq String × Seq I64 × I64 → (Seq String, Seq I64, Seq I64) ←
   text ← table.withRows(xs, rows ↦ table.values(fold((state, x) ↦ table.project(y ↦ f\"{y}{x}\", state), rows, ys)))
   grown ← iterate(zs ↦ table.withRows(zs, r ↦ map(p ↦ p.0 + p.1, table.zipAligned(r, table.project(x ↦ x × 2, r)))), n, ys)
   (text, grown, map(y ↦ table.withRows([y, 2], r ↦ sum(map(p ↦ p.0 × p.1, table.zipAligned(r, r)))), ys))
@@ -125,7 +125,7 @@ fn scopes_inside_scopes() {
         &[
             (
                 "helper",
-                "main(a, b) : Seq Int × Seq Int → (Seq (Int, Int), Seq (Int, Int)) ←
+                "main(a, b) : Seq I64 × Seq I64 → (Seq (I64, I64), Seq (I64, I64)) ←
   scoped(a, x ↦ scoped(b, y ↦ (origin.zipAligned(x, origin.project(v ↦ v + 1, x)), origin.zipAligned(y, y))))
 ",
                 &["[[1,2],[3]]", "[[],[3,4]]", "[[9223372036854775807],[1]]"],
@@ -133,7 +133,7 @@ fn scopes_inside_scopes() {
             ),
             (
                 "captured",
-                "main(a, b) : Seq Int × Seq Int → Seq (Int, Int) ← origin.withRows(a, x ↦ late(b, k ↦ origin.zipAligned(x, origin.project(v ↦ v + k, x))))
+                "main(a, b) : Seq I64 × Seq I64 → Seq (I64, I64) ← origin.withRows(a, x ↦ late(b, k ↦ origin.zipAligned(x, origin.project(v ↦ v + k, x))))
 late(b, f) ← concat(map(k ↦ f(k), b))
 ",
                 &["[[1,2],[3,4]]", "[[],[3]]", "[[1],[]]"],
@@ -141,7 +141,7 @@ late(b, f) ← concat(map(k ↦ f(k), b))
             ),
             (
                 "selected",
-                "main(a) : Seq Int → (Seq (Int, Int), Seq (Int, Int), Seq Int) ←
+                "main(a) : Seq I64 → (Seq (I64, I64), Seq (I64, I64), Seq I64) ←
   origin.withRows(a, x ↦ origin.select(origin.mask(v ↦ v > 1, x), x, y ↦ (origin.zipAligned(x, x), origin.zipAligned(y, origin.project(v ↦ v × 2, y)), origin.values(y))))
 ",
                 &["[[1,2,3]]", "[[2,3]]", "[[]]"],
@@ -203,10 +203,10 @@ go(r, o) ←
 fn scopes_in_a_shared_body() {
     matches(
         false,
-        &[("shared", "part(xs, k) : Seq Int × Int → Seq Int ←
+        &[("shared", "part(xs, k) : Seq I64 × I64 → Seq I64 ←
   y ← 1 × (k + 1) + 2 × (k + 2) + 3 × (k + 3) + 4 × (k + 4) + 5 × (k + 5) + 6 × (k + 6) + 7 × (k + 7) + 8 × (k + 8) + 9 × (k + 9) + 10 × (k + 10) + 11 × (k + 11) + 12 × (k + 12)
   origin.withRows(xs, r ↦ origin.select(origin.mask(v ↦ quotient(6, v) < k, r), r, z ↦ map(p ↦ p.0 + p.1, origin.zipAligned(z, origin.project(v ↦ v × y, z)))))
-main(a, b, k) : Seq Int × Seq Int × Int → (Seq Int, Seq Int, Seq (Seq Int)) ← (part(a, k), part(b, k + 1), map(i ↦ part(a, i), [1, 2]))
+main(a, b, k) : Seq I64 × Seq I64 × I64 → (Seq I64, Seq I64, Seq (Seq I64)) ← (part(a, k), part(b, k + 1), map(i ↦ part(a, i), [1, 2]))
 ", &["[[1,2,3],[6,-1],4]", "[[],[2],1]", "[[1],[2,0],1]", "[[5,9223372036854775807],[],1]"], 2)],
     );
 }
@@ -218,7 +218,7 @@ fn failures_keep_their_order() {
         &[
             (
                 "order",
-                "main(xs) : Seq Int → (Seq Int, Seq Int) ← table.withRows(xs, rows ↦ both(rows))
+                "main(xs) : Seq I64 → (Seq I64, Seq I64) ← table.withRows(xs, rows ↦ both(rows))
 both(rows) ←
   a ← table.project(x ↦ quotient(10, x), rows)
   m ← table.mask(x ↦ quotient(20, x - 1) > 0, rows)
@@ -230,11 +230,11 @@ both(rows) ←
             ),
             (
                 "early",
-                "check(x) : Int → Result Int String ← if x > 0 then Ok(x) else Err(\"bad\")
+                "check(x) : I64 → Result I64 String ← if x > 0 then Ok(x) else Err(\"bad\")
 inner(rows, n) ←
   k ← check(n)?
   Ok(map(x ↦ x + k, table.values(rows)))
-main(xs, n) : Seq Int × Int → Result (Seq Int) String ← table.withRows(xs, rows ↦ inner(rows, n))
+main(xs, n) : Seq I64 × I64 → Result (Seq I64) String ← table.withRows(xs, rows ↦ inner(rows, n))
 ",
                 &["[[1,2],1]", "[[1,2],0]", "[[],5]"],
                 2,

@@ -1,0 +1,4 @@
+score(x) : Matrix I64 1 n → I64
+  ←
+    shifted ← x + 3
+    sum (shifted × (x - 2))

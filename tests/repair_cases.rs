@@ -178,7 +178,7 @@ fn a_candidate_that_fixes_only_the_reduction_still_fails() {
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("partial.tes"),
-        "main(xs) ← ⟨total: xs → take 3 → reverse → sum⟩\n",
+        "main(xs) : Vec I64 n → ⟨total: I64⟩ ← ⟨total: xs → take 3 → reverse → sum⟩\n",
     )
     .unwrap();
     let fixtures = fixture_dir();
@@ -208,13 +208,13 @@ fn reports_the_dependency_declaration_and_package_call() {
             "app",
             "[package]\nname='app'\nversion='0.1.0'\n[dependencies]\nreadings={path='../readings'}\n",
             "main.tes",
-            "use readings (total)\nmain(xs) ← ⟨total: total xs⟩\n",
+            "use readings (total)\nmain(xs) : Vec I64 n → ⟨total: I64⟩ ← ⟨total: total xs⟩\n",
         ),
         (
             "readings",
             "[package]\nname='readings'\nversion='0.1.0'\n",
             "lib.tes",
-            "pub total(xs) ← sum xs\n",
+            "pub total(xs) : Vec I64 n → I64 ← sum xs\n",
         ),
     ] {
         let dir = root.path().join(package);
@@ -337,14 +337,14 @@ fn generates_operator_repairs_in_package_overlays_and_rechecks_reduced_histories
         "[package]\nname='history'\nversion='0.1.0'\n",
     )
     .unwrap();
-    let source = "advance(state, event) ← state + event\nmain(events) : Seq Int → Int ← fold(advance, 1, events)\n";
+    let source = "advance(state, event) ← state + event\nmain(events) : Seq I64 → I64 ← fold(advance, 1, events)\n";
     let entry = dir.join("src/main.tes");
     fs::write(&entry, source).unwrap();
     let reference = tempfile::tempdir().unwrap();
     let reference_entry = reference.path().join("reference.tes");
     fs::write(
         &reference_entry,
-        "main(events) : Seq Int → Int ← fold(update, 1, events)\nupdate(state, event) ← state - event\n",
+        "main(events) : Seq I64 → I64 ← fold(update, 1, events)\nupdate(state, event) ← state - event\n",
     )
     .unwrap();
     fs::write(

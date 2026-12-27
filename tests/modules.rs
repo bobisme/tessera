@@ -568,8 +568,11 @@ fn standard_statistics_check_empty_and_integer_inputs() {
         "⟨mean: 1.5, variance: 0.25⟩"
     );
     fs::write(root.join("overflow"), "9223372036854775807 1").unwrap();
-    let err = cli(root, &["run", "int.tes", "overflow"]).unwrap_err();
-    assert!(err.contains("sum overflow"), "{err}");
+    let value = cli(root, &["run", "int.tes", "overflow"]).unwrap();
+    assert!(
+        value.starts_with("⟨mean: 4611686018427388000, variance: 2126764793255865"),
+        "{value}"
+    );
     let err = cli(root, &["run", "int.tes", "empty"]).unwrap_err();
     assert!(err.contains("division by zero"), "{err}");
 
@@ -1340,7 +1343,7 @@ fn native_import_keeps_checked_failure_and_sharing() {
     let root = dir.path();
     fs::write(
         root.join("ops.tes"),
-        "pub total(x) : Vec Int width → Int ← sum x",
+        "pub total(x) : Vec Int width → F64 ← sum x ÷ length x",
     )
     .unwrap();
     fs::write(
@@ -1350,7 +1353,7 @@ fn native_import_keeps_checked_failure_and_sharing() {
     .unwrap();
     fs::write(
         root.join("inline.tes"),
-        "report(xs) ←\n  t ← sum xs\n  ⟨a: t ∥ b: t⟩",
+        "report(xs) ←\n  t ← sum xs ÷ length xs\n  ⟨a: t ∥ b: t⟩",
     )
     .unwrap();
     assert_eq!(
@@ -1387,7 +1390,7 @@ fn native_import_keeps_checked_failure_and_sharing() {
         ],
     )
     .unwrap();
-    for (values, ok) in [("4 2", true), ("9223372036854775807 1", false)] {
+    for (values, ok) in [("4 2", true), ("", false)] {
         let path = root.join("input");
         fs::write(&path, values).unwrap();
         let output = std::process::Command::new(root.join("report"))

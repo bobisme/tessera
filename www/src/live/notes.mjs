@@ -5,7 +5,7 @@
 import { escape, highlight } from "./highlight.mjs";
 
 const CONDITIONS = [
-  [/^Sum of .* must stay within i64$/, () => "a total too big for 64 bits"],
+  [/^Sum of .* must stay within 64 bits in an executable$/, () => "a total too big for 64 bits, in an executable"],
   [/^length\(%\d+\) > 0 \(division by length\)$/, () => "an empty list, which would divide by zero"],
   [/^length\(%\d+\) ≥ (\d+) \(elements\)$/, (n) => `fewer than ${n} values`],
   [/^length\(%\d+\) ≥ (\d+) \(distinct keys\)$/, (n) => `fewer than ${n} different values`],

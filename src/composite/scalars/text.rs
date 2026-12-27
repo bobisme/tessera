@@ -410,7 +410,7 @@ impl TextOp {
                 let Some(Int(a)) = extra.next() else {
                     unreachable!("checked whole numbers");
                 };
-                Scalar::int(a.word_or_error()? & b.word_or_error()?)
+                Int(a.and(&b))
             }
             (Self::Words, String(_)) => {
                 let whitespace = CodePointSetData::new::<WhiteSpace>();
@@ -516,7 +516,18 @@ impl TextOp {
     }
 }
 
+/// Whether a JSON number is whole and needs more than 64 bits. The reader keeps
+/// only the nearest F64 of most of them, so they must not become an Int.
+fn beyond_word(value: &serde_json::Value) -> bool {
+    value.as_i64().is_none()
+        && (value.as_f64())
+            .is_some_and(|x| x.fract() == 0.0 && x.abs() >= 9_223_372_036_854_775_808.0)
+}
+
 pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, String> {
+    if matches!(kind, Kind::Int(None) | Kind::I64) && beyond_word(value) {
+        return Err("expected a whole number of at most 64 bits".into());
+    }
     // A type error may involve arbitrary user text or an entire byte buffer.
     // The caller supplies the argument position; keep the payload out of errors.
     let expected = || format!("expected {kind}");

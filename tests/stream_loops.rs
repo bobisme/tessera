@@ -41,6 +41,7 @@ fn program<'a>(name: &'a str, source: &str, grants: &'a [String]) -> Program<'a>
         effects: true,
         flags: &[],
         grants,
+        at_limit: false,
     }
 }
 

@@ -52,7 +52,7 @@ fn examples() {
         "",
         "[1.5, 3, 2, 4]",
     );
-    let p = parse_typed("f : Matrix Int n n → Int\nf(x) ← einsum[ii→](x)").unwrap();
+    let p = parse_typed("f : Matrix I64 n n → I64\nf(x) ← einsum[ii→](x)").unwrap();
     assert_eq!(p.run_dims(&[2, 1, 0, 5], "n=2").unwrap(), "⟨result: 7⟩");
     assert!(p.run_dims(&[i64::MAX, 1, 0, 1], "n=2").is_err());
 }

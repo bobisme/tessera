@@ -5,7 +5,7 @@ impl TensorFailure {
             Self::Overflow | Self::Arithmetic(_) | Self::ArithmeticAt { .. } => {
                 FailureClass::Arithmetic
             }
-            Self::Limit(_) => FailureClass::ResourceLimit,
+            Self::Limit(_) | Self::Large(_) | Self::LargeAt { .. } => FailureClass::ResourceLimit,
             Self::Bounds(_) => FailureClass::Bounds,
             Self::Precondition(_) | Self::InputCount { .. } => FailureClass::Precondition,
             Self::UnsupportedDerivative => FailureClass::Diagnostic,

@@ -110,7 +110,7 @@ Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 | `loopDecreasing(step, n)` carries one number | `loopDecreasing(start, size, step)` | `bn-3d9rp` | yes |
 | `check` passes a loop that never shrinks | refused | `bn-3d9rp` | hand |
 | `check` passes a call that is certain to break a `requires` | refused | `bn-39wcx` | hand |
-| An `Int` past 64 bits stops the program | any size; native builds follow, and stop with a clear error until then | `bn-23hbc`, `bn-1rkna` | - |
+| An `Int` past 64 bits stops an executable with a clear error; `run`, `inspect` and `test` take any size already | any size in executables too, and in numbers in the program, input, `parseInt` and JSON | `bn-23hbc`, `bn-1rkna` | - |
 | `run --json` prints the result in Tessera notation; arguments: `{"some": 5}`, `{"ok": 5}`, no cases of one's own | one JSON form for each type, in and out: `5`, `{"Ok": 5}`; extra fields are ignored | `bn-12vip` | hand |
 | About 44 commands, none marked | `run`, `build`, `check`, `test`, `fmt` and `migrate` are promised, with exit codes and `--json`; the others are experimental | `bn-3lbhj` | - |
 | `./tool --args --stdout --fs-root=. --read=a.csv -- a.csv`; `tessera run` with the same flags | `./tool a.csv`, `tessera run tool.tes -- a.csv`: what `main` uses is what it may do; no flags for it | `bn-2lr1w` | hand |

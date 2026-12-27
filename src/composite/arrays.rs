@@ -33,6 +33,7 @@ include!("arrays/reverse.rs");
 mod budget;
 mod calls;
 mod gpu;
+mod exact;
 mod groups;
 mod integers;
 pub(crate) mod native_ssa;
@@ -1354,8 +1355,23 @@ impl Plan {
         })
     }
     pub(super) fn eval(&self, xs: &[i64], dims: &str, fast: bool, trace: bool) -> ResultOf<String> {
-        self.evaluate(xs, dims, fast, trace)
+        self.eval_checked(xs, dims, fast, trace)
+            .map_err(|e| e.to_string())
     }
+
+    /// A program on Ints, exactly if a step needs more than 64 bits.
+    pub(super) fn eval_checked(
+        &self,
+        xs: &[i64],
+        dims: &str,
+        fast: bool,
+        trace: bool,
+    ) -> Result<String, ExecutionFailure> {
+        self.or_exact(self.evaluate_checked(xs, dims, fast, trace), || {
+            self.evaluate_checked(&exact::whole(xs), dims, false, trace)
+        })
+    }
+
     fn evaluate<T: Element>(
         &self,
         xs: &[T],
@@ -1407,49 +1423,56 @@ impl Plan {
             value: &Tensor<T>,
             axis: usize,
             offset: usize,
-        ) -> Value {
+        ) -> Result<Value, String> {
             if value.is_empty() {
-                return Value::Array(vec![]);
+                return Ok(Value::Array(vec![]));
             }
-            match value.shape.get(axis) {
-                None => json!(value.data[offset]),
+            Ok(match value.shape.get(axis) {
+                None => return serde_json::to_value(&value.data[offset]).map_err(|e| e.to_string()),
                 Some(n) => Value::Array(
                     (0..*n)
                         .map(|i| tensor(value, axis + 1, offset + i * value.strides[axis]))
-                        .collect(),
+                        .collect::<Result<_, _>>()?,
                 ),
-            }
+            })
         }
 
-        fn product(layout: &Layout<usize>, leaf: &impl Fn(usize) -> Value) -> Value {
-            match layout {
-                Layout::Leaf(i) => leaf(*i),
+        type Leaf<'a> = dyn Fn(usize) -> Result<Value, String> + 'a;
+        fn product(layout: &Layout<usize>, leaf: &Leaf<'_>) -> Result<Value, String> {
+            Ok(match layout {
+                Layout::Leaf(i) => leaf(*i)?,
                 Layout::Record(fields) => Value::Object(
                     fields
                         .iter()
-                        .map(|(key, child)| (key.clone(), product(child, leaf)))
-                        .collect(),
+                        .map(|(key, child)| Ok((key.clone(), product(child, leaf)?)))
+                        .collect::<Result<_, String>>()?,
                 ),
                 Layout::Tuple(items) => {
-                    Value::Array(items.iter().map(|child| product(child, leaf)).collect())
+                    let items = items.iter().map(|child| product(child, leaf));
+                    Value::Array(items.collect::<Result<_, _>>()?)
                 }
-            }
+            })
         }
 
         let (slots, _) = self.execute_slots(xs, dims, !inspect, false, &mut ())?;
         let leaf = |i: usize| tensor(&slots[i], 0, slots[i].base_offset());
-        let fields: Vec<_> = match &self.result_layout {
+        let fields: Result<Vec<_>, String> = match &self.result_layout {
             Layout::Record(fields) if self.structured => fields
                 .iter()
-                .map(|(key, field)| (key.clone(), product(field, &leaf)))
+                .map(|(key, field)| Ok((key.clone(), product(field, &leaf)?)))
                 .collect(),
-            layout if self.structured => vec![("result".into(), product(layout, &leaf))],
+            layout if self.structured => {
+                product(layout, &leaf).map(|value| vec![("result".into(), value)])
+            }
             _ => self
                 .outputs
                 .iter()
-                .map(|(key, i)| (key.clone(), leaf(*i)))
+                .map(|(key, i)| Ok((key.clone(), leaf(*i)?)))
                 .collect(),
         };
+        let fields = fields.map_err(|error| {
+            ExecutionFailure::new(crate::FailureClass::ResourceLimit, "output", error)
+        })?;
         let trace: Vec<_> = if inspect {
             self.visible_slots()
                 .map(|i| {
@@ -1696,7 +1719,7 @@ impl Plan {
                         .and_then(|shape| x.reshape(shape)),
                     Transpose | MapInput { .. } | Map { .. } => unreachable!(),
                 };
-                result.map_err(|e| step.failure(e))
+                result.map_err(|e| step.failure(e.limited(T::TOO_LARGE)))
             })?;
             if let Some(out) = trace.as_deref_mut() {
                 let element = self.inputs[0].element();
@@ -1916,9 +1939,13 @@ fn main()->std::process::ExitCode{
                 include_str!("arrays/failure.rs"),
             ],
         );
+        let ints = !self.inputs[0].real && !self.inputs[0].sized;
+        let limit = ints.then_some(crate::composite::beyond::INT_LIMIT);
+        writeln!(artifact.rust, "const LARGEST: Option<&str> = {limit:?};").unwrap();
         artifact.rust.push_str(
             r#"
 fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> NativeFailure {
+    let error = error.limited(LARGEST);
     let message = match line {
         Some(line) => format!("line {line}: {error}"),
         None => error.to_string(),
@@ -2305,7 +2332,9 @@ impl Program {
             plan.run_json(&xs, dims, inspect)
         } else {
             let xs: Vec<i64> = serde_json::from_value(input.clone()).map_err(invalid)?;
-            plan.run_json(&xs, dims, inspect)
+            plan.or_exact(plan.run_json(&xs, dims, inspect), || {
+                plan.run_json(&exact::whole(&xs), dims, inspect)
+            })
         }
     }
 
@@ -2440,7 +2469,7 @@ impl Program {
         self.arrays
             .as_ref()
             .ok_or("--dims requires an array signature")?
-            .evaluate_checked(xs, dims, !inspect, inspect)
+            .eval_checked(xs, dims, !inspect, inspect)
     }
     fn real_plan(&self) -> Result<&Plan, String> {
         self.arrays
@@ -2491,7 +2520,12 @@ impl Program {
         let plan = self.arrays.as_ref().ok_or("expected CPU array plan")?;
         let fast = mode == crate::observe::Mode::Optimized;
         match input {
-            ArrayInput::Int(xs) => plan.evaluate_recorded(xs, dims, fast, false, recorder),
+            ArrayInput::Int(xs) => {
+                let words = plan.evaluate_recorded(xs, dims, fast, false, recorder);
+                plan.or_exact(words, || {
+                    plan.evaluate_checked(&exact::whole(xs), dims, false, false)
+                })
+            }
             ArrayInput::F32(xs) => plan.evaluate_recorded(xs, dims, fast, false, recorder),
             ArrayInput::F64(xs) => plan.evaluate_recorded(xs, dims, fast, false, recorder),
         }

@@ -2,6 +2,11 @@
 // at build time; only runtime messages and counts need encoding.
 define_failure_class!();
 
+/// Why a build stops where `tessera run` goes on. `beyond.rs` has the same text
+/// for native builds.
+pub(crate) const INT_LIMIT: &str =
+    "this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit";
+
 #[derive(Clone, Copy, Debug)]
 pub struct Site {
     pub operation: &'static str,
@@ -23,10 +28,13 @@ impl Site {
     #[cold]
     #[inline(never)]
     pub fn fail(self, class: FailureClass, message: impl Into<String>) -> NativeFailure {
+        let message = message.into();
+        // An Int can reach the limit of a build in any operation.
+        let class = if message.starts_with(INT_LIMIT) { FailureClass::ResourceLimit } else { class };
         NativeFailure {
             site: self,
             class,
-            message: message.into(),
+            message,
             json_message: None,
             display_line: None,
             counts: None,

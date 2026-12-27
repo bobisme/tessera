@@ -57,7 +57,8 @@ const QUOTIENTS: &[Case] = &[
             ("-9223372036854775808 1", None),
             ("7 0", Some(("returned_error", "result", 1))),
             ("0 0", Some(("returned_error", "result", 1))),
-            (MIN_BY_MINUS_ONE, Some(("returned_error", "result", 1))),
+            // Its value needs more than 64 bits, which only `run` has.
+            (MIN_BY_MINUS_ONE, None),
         ],
     ),
     (

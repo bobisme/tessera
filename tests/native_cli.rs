@@ -23,6 +23,8 @@ mod files;
 mod flat;
 #[path = "native_cli/json.rs"]
 mod json;
+#[path = "support/limit.rs"]
+mod limit;
 #[path = "native_cli/llvm_helper.rs"]
 mod llvm_helper;
 #[path = "native_cli/monotonic.rs"]
@@ -1690,6 +1692,9 @@ fn array_programs() {
                     path,
                     input,
                 );
+                if limit::stopped_at_limit(&actual, &expected, true) {
+                    continue;
+                }
                 assert_eq!(actual.status, expected.status, "{name}: {input:?} {args:?}");
                 assert_eq!(actual.stdout, expected.stdout, "{name}: {input:?} {args:?}");
                 assert_eq!(actual.stderr, expected.stderr, "{name}: {input:?} {args:?}");

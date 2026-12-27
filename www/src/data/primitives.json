@@ -282,10 +282,11 @@
   ],
   "signature": "numeric → numeric",
   "laws": [
-   "Signed minimum overflows."
+   "The smallest I64 overflows."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -395,7 +396,7 @@
   "glyphs": [],
   "signature": "(Int, Int) → Int; (I64, I64) → I64",
   "laws": [
-   "Truncate toward zero. Zero divisor and signed minimum divided by -1 fail."
+   "Truncate toward zero. A zero divisor and the smallest I64 divided by -1 fail."
   ],
   "failures": [
    "arithmetic"
@@ -566,7 +567,8 @@
    "Checked left fold; no reassociation across overflow. Also accepts Seq Int and Seq F64 on CPU."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -578,10 +580,11 @@
   "glyphs": [],
   "signature": "Array T → T",
   "laws": [
-   "Logical-order fold on CPU; integer prefixes must fit. Also accepts Seq on CPU."
+   "Logical-order fold on CPU; an I64 prefix must fit. Also accepts Seq on CPU."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -1730,10 +1733,11 @@
   "glyphs": [],
   "signature": "Array T → Array T",
   "laws": [
-   "Signed minimum overflows."
+   "The smallest I64 overflows."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -1763,7 +1767,8 @@
    "x[i+k] minus x[i]; k positive."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -1778,7 +1783,8 @@
    "Ordered sum of each full window; k positive."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -1793,7 +1799,8 @@
    "Sum disjoint complete rows; k positive."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -1808,7 +1815,8 @@
    "Inclusive checked prefix sums."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -1826,7 +1834,8 @@
   ],
   "failures": [
    "arithmetic",
-   "bounds"
+   "bounds",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -1847,7 +1856,8 @@
   ],
   "failures": [
    "arithmetic",
-   "bounds"
+   "bounds",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -1869,7 +1879,8 @@
   ],
   "failures": [
    "arithmetic",
-   "bounds"
+   "bounds",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -1909,7 +1920,8 @@
    "Sum over the index domain."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -2050,7 +2062,8 @@
   ],
   "failures": [
    "bounds",
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -2088,7 +2101,8 @@
   ],
   "failures": [
    "bounds",
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -2104,7 +2118,8 @@
   ],
   "failures": [
    "bounds",
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [
@@ -2376,7 +2391,8 @@
    "Sum integers on CPU workers with validation of every original checked prefix."
   ],
   "failures": [
-   "arithmetic"
+   "arithmetic",
+   "resource_limit"
   ],
   "effects": [],
   "targets": [

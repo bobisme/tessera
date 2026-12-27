@@ -63,7 +63,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn apply(&self, values: &[Value]) -> Result<Value, ExecutionFailure> {
+    pub(crate) fn apply(&self, values: &[Value], sized: bool) -> Result<Value, ExecutionFailure> {
         match self {
             Self::Literal(value) => Ok(value.clone()),
             Self::PropertyInt => unreachable!("property inputs are supplied before execution"),
@@ -73,12 +73,13 @@ impl Node {
             Self::Contract { input, clause } => {
                 let input = &values[*input];
                 let failure = if clause.output.is_some() {
-                    clause.postcondition_failure(input, &values[clause.slot])
+                    clause.postcondition_failure(input, &values[clause.slot], sized)
                 } else {
-                    let Value::Vector(xs) = input else {
-                        unreachable!("checked vector contract")
-                    };
-                    clause.precondition_failure(xs)
+                    match input {
+                        Value::Vector(xs) => clause.precondition_failure(xs),
+                        Value::Large(xs) => clause.exact_precondition(xs),
+                        _ => unreachable!("checked vector contract"),
+                    }
                 };
                 failure.map_or(Ok(Value::Bool(true)), Err)
             }
@@ -817,6 +818,7 @@ fn value_cost(value: &Value) -> usize {
             .iter()
             .fold(1usize, |cost, value| cost.saturating_add(value_cost(value))),
         Value::Counts(values) => values.len().max(1),
+        Value::Large(values) => values.entries().max(1),
         _ => value.len().unwrap_or(1).max(1),
     }
 }
@@ -825,6 +827,7 @@ fn number(value: &Value) -> f64 {
     match value {
         Value::Real(n) => *n,
         Value::Int(n) => *n as f64,
+        Value::Large(n) => n.real().expect("checked scalar"),
         _ => unreachable!("checked scalar"),
     }
 }
@@ -836,6 +839,9 @@ pub(crate) fn near(a: &Value, b: &Value, absolute: f64, relative: f64) -> Result
 
 fn numeric_order(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
+        (Value::Large(_), _) | (_, Value::Large(_)) => {
+            crate::large::order(a, b).expect("checked numbers")
+        }
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
         (Value::Int(x), Value::Real(y)) => {
             // Compare the integral part before considering a fractional tail.
@@ -895,6 +901,24 @@ fn equal(a: &Value, b: &Value, tolerance: Option<(f64, f64)>) -> Result<(), Stri
     }
 }
 
+fn is_number(value: &Value) -> bool {
+    match value {
+        Value::Int(_) | Value::Real(_) => true,
+        Value::Large(value) => value.is_int(),
+        _ => false,
+    }
+}
+
+/// The items of a list of numbers.
+fn items(value: &Value) -> Vec<Value> {
+    match value {
+        Value::Vector(xs) => xs.iter().copied().map(Value::Int).collect(),
+        Value::Reals(xs) => xs.iter().copied().map(Value::Real).collect(),
+        Value::Large(xs) => xs.items(),
+        _ => vec![],
+    }
+}
+
 type Difference = (f64, Vec<usize>, String, String);
 
 fn differences(
@@ -934,6 +958,14 @@ fn differences(
             }
             return;
         }
+        (Value::Large(x), _) | (_, Value::Large(x))
+            if !x.is_int() && a.len().is_some() && a.len() == b.len() =>
+        {
+            for (i, (a, b)) in items(a).iter().zip(&items(b)).enumerate() {
+                item(i, a, b);
+            }
+            return;
+        }
         (Value::Reals(a), Value::Reals(b)) if a.len() == b.len() => {
             for (i, (&a, &b)) in a.iter().zip(b).enumerate() {
                 item(i, &Value::Real(a), &Value::Real(b));
@@ -943,7 +975,7 @@ fn differences(
         _ => {}
     }
     let error = match (a, b) {
-        (Value::Int(_) | Value::Real(_), Value::Int(_) | Value::Real(_)) => {
+        _ if is_number(a) && is_number(b) => {
             if numeric_order(a, b) == Ordering::Equal {
                 return;
             }

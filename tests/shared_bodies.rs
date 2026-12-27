@@ -86,15 +86,15 @@ fn compare(name: &str, text: &str, effects: bool, count: usize, cases: &[(&str, 
 fn contracts_of_a_shared_body_name_their_caller() {
     let work = work("x");
     let text = format!(
-        "bounded(x) : Int → Int
+        "bounded(x) : I64 → I64
   spec
     ensures result ≤ 9000
   ← {work}
-work(x, s) : Int × Map String (Option Int) → Int
+work(x, s) : I64 × Map String (Option I64) → I64
   spec
     requires x ≥ 0
   ← bounded(x) + length(s)
-main(a, b, s) : Int × Int × Map String (Option Int) → Int ←
+main(a, b, s) : I64 × I64 × Map String (Option I64) → I64 ←
   first ← work(a, s)
   second ← work(b, s)
   first + second
@@ -118,9 +118,9 @@ main(a, b, s) : Int × Int × Map String (Option Int) → Int ←
 fn a_shared_lambda_can_end_with_a_shared_body() {
     let [inner, outer] = ["x", "y"].map(work);
     let text = format!(
-        "inner(x) : Int → Int ← {inner}
+        "inner(x) : I64 → I64 ← {inner}
 both(f, a, b) ← f(a) + 3 * f(b)
-main(a, b, s) : Int × Int × String → (Int, String) ←
+main(a, b, s) : I64 × I64 × String → (I64, String) ←
   p ← both(y ↦ inner({outer}), a, b)
   (p + inner(a) + inner(b), s)
 "
@@ -140,9 +140,9 @@ main(a, b, s) : Int × Int × String → (Int, String) ←
 fn a_shared_body_does_not_answer_for_the_lengths_of_another_call() {
     let work = work("k");
     let program = |calls: &str| {
-        let vectors = "Vec Int n × Vec Int n × Vec Int m × Vec Int m";
+        let vectors = "Vec I64 n × Vec I64 n × Vec I64 m × Vec I64 m";
         format!(
-            "f(x, y, k) ← {work} + sum(x × y)\nmain(a, b, c, d, s) : {vectors} × String → (Int, String) ←\n  ({calls}, s)\n"
+            "f(x, y, k) ← {work} + sum(x × y)\nmain(a, b, c, d, s) : {vectors} × String → (I64, String) ←\n  ({calls}, s)\n"
         )
     };
     let [once, turns] = [
@@ -177,11 +177,11 @@ fn a_shared_body_does_not_answer_for_the_lengths_of_another_call() {
 fn an_early_return_ends_only_the_shared_body() {
     let work = work("n");
     let text = format!(
-        "half(x) : Int → Result Int String ← if x > 3 then Ok(x - 3) else Err(f\"{{x}} is small\")
-work(x, log) : Int × Seq String → Result (Int, Seq String) String ←
+        "half(x) : I64 → Result I64 String ← if x > 3 then Ok(x - 3) else Err(f\"{{x}} is small\")
+work(x, log) : I64 × Seq String → Result (I64, Seq String) String ←
   n ← half(x)?
   Ok(({work}, [f\"{{n}}\", log[0]]))
-main(a, b, s) : Int × Int × String → (Result (Int, Seq String) String, Result (Int, Seq String) String, String) ←
+main(a, b, s) : I64 × I64 × String → (Result (I64, Seq String) String, Result (I64, Seq String) String, String) ←
   first ← work(a, [\"start\"])
   second ← work(b, [\"again\"])
   (first, second, s)
@@ -205,10 +205,10 @@ fn effects_stay_around_shared_bodies() {
     let text = format!(
         "use std.io (printOrFail, tryPrint)
 use std.seq as seq
-work(x, log) : Int × Seq String → (Int, Seq String) ←
+work(x, log) : I64 × Seq String → (I64, Seq String) ←
   n ← {work}
   (n, seq.append(log, [f\"{{n}}\"]))
-main(a, b) : Int × Int → Result Int IOError ←
+main(a, b) : I64 × I64 → Result I64 IOError ←
   (n, first) ← work(a, [\"start\"])
   _ ← printOrFail(f\"{{n}} {{length(first)}};\")
   (m, second) ← work(b, first)
@@ -389,10 +389,10 @@ impl Random {
 #[test]
 fn joined_loops_around_shared_bodies_keep_the_first_failure() {
     let inside = format!(
-        "part(x, d) : Int × Int → Int ←
+        "part(x, d) : I64 × I64 → I64 ←
   y ← {}
   quotient(y, x)
-main(xs, s) : Seq Int × String → (Int, String) ←
+main(xs, s) : Seq I64 × String → (I64, String) ←
   a ← map(x ↦ x + 1, xs)
   b ← map(x ↦ part(x - 1, 1) + part(x - 1, 2), a)
   (fold((t, x) ↦ t + x, 0, b), s)
@@ -411,10 +411,10 @@ main(xs, s) : Seq Int × String → (Int, String) ←
     ];
     compare("inside", &inside, false, 2, &cases);
     let last = format!(
-        "total(xs, d) : Seq Int × Int → Int ←
+        "total(xs, d) : Seq I64 × I64 → I64 ←
   y ← {}
   fold((t, x) ↦ t + x * y, 0, xs)
-main(xs, s) : Seq Int × String → (Int, Int, Int, String) ←
+main(xs, s) : Seq I64 × String → (I64, I64, I64, String) ←
   n ← length(s)
   m ← n + 1
   c ← fold((t, x) ↦ t + x, 0, xs)
@@ -433,7 +433,7 @@ main(xs, s) : Seq Int × String → (Int, Int, Int, String) ←
         "total(xs, d) ←
   y ← {}
   fold((t, x) ↦ t + x * y, 0, xs)
-main(xs, n, m, s) : Seq Int × Int × Int × String → (Int, Int, Int, Int, String) ←
+main(xs, n, m, s) : Seq I64 × I64 × I64 × String → (I64, I64, I64, I64, String) ←
   c ← fold((t, x) ↦ t + x, 0, xs)
   a ← total(xs, n)
   b ← total(xs, m)
@@ -449,7 +449,7 @@ main(xs, n, m, s) : Seq Int × Int × Int × String → (Int, Int, Int, Int, Str
         "part(xs, d) ←
   y ← {}
   map(x ↦ x + y, map(x ↦ x * y, xs))
-main(xs, n, m, s) : Seq Int × Int × Int × String → (Int, Int, String) ←
+main(xs, n, m, s) : Seq I64 × I64 × I64 × String → (I64, I64, String) ←
   a ← part(xs, n)
   b ← part(xs, m)
   (fold((t, x) ↦ t + x, 0, b), length(xs), s)
@@ -464,7 +464,7 @@ main(xs, n, m, s) : Seq Int × Int × Int × String → (Int, Int, String) ←
 #[test]
 fn tasks_and_contracts_use_shared_bodies() {
     let part = format!(
-        "part(x, k) : Int × Int → Int ←
+        "part(x, k) : I64 × I64 → I64 ←
   fold((t, i) ↦ t + i * x, k, seq.range(0, 5)) + {}
 ",
         work("x")
@@ -481,8 +481,8 @@ inner(n, unit) ←
 run(n, unit) ←
   a ← task.spawn(unit ↦ task.scope(inner(n)), [])
   (task.join(a), task.mapConcurrent(2, each(n), [n, 1, 2], []))
-go(n) : Int → (Option (Option Int, Option Int, Int), Seq Int) ← task.scope(run(n))
-main(n) : Int → (Option (Option Int, Option Int, Int), Seq Int) ← go(n)
+go(n) : I64 → (Option (Option I64, Option I64, I64), Seq I64) ← task.scope(run(n))
+main(n) : I64 → (Option (Option I64, Option I64, I64), Seq I64) ← go(n)
 "
     );
     // What the tasks capture is the value in `go`, not slot 0. The empty list
@@ -492,12 +492,12 @@ main(n) : Int → (Option (Option Int, Option Int, Int), Seq Int) ← go(n)
     compare("tasks", &tasks, true, 6, &cases);
     let contracts = format!(
         "use std.seq as seq
-{part}sure(n) : Int → Int
+{part}sure(n) : I64 → I64
   spec
     requires part(n, 3) > 0
     ensures part(result, 3) ≥ part(n, 3)
   ← n + part(n, 3)
-main(n) : Int → Int ← sure(n) + sure(n + 1)
+main(n) : I64 → I64 ← sure(n) + sure(n + 1)
 "
     );
     let cases = [("3", &[][..]), ("-9", &[6]), (large.as_str(), &[3, 6])];
@@ -511,9 +511,9 @@ fn codecs_in_shared_bodies_match() {
     let trip = format!(
         "use std.schema
 use std.task as task
-pub type Row ← ⟨x: Int ∥ s: String⟩
+pub type Row ← ⟨x: I64 ∥ s: String⟩
   codec 1
-trip(text, k) : String × Int → Result (Int, Row, String) String ←
+trip(text, k) : String × I64 → Result (I64, Row, String) String ←
   row ← schema.ingest(Row(), text)?
   wire ← schema.print(Row(), ⟨row ∥ s: f\"{{row.s}}, copy {{k}}\"⟩)?
   again ← schema.parse(Row(), wire)?
@@ -521,7 +521,7 @@ trip(text, k) : String × Int → Result (Int, Row, String) String ←
 ",
         work("again.x")
     );
-    let main = "main(a, b) : String × String → (Result (Int, Row, String) String, Result (Int, Row, String) String, Result (Int, Row, String) String) ←";
+    let main = "main(a, b) : String × String → (Result (I64, Row, String) String, Result (I64, Row, String) String, Result (I64, Row, String) String) ←";
     let row = |x: i64| format!("{{\"x\":{x},\"s\":\"a text on the heap\"}}");
     let input = |a: &str, b: &str| serde_json::json!([a, b]).to_string();
     let (small, large) = (row(3), row(9000000000000000000));
@@ -572,8 +572,9 @@ fn generated_programs_match() {
         let text = Random(seed).program();
         let mut program = packaged.program(&name, &text);
         program.stock = false;
-        let runs = packaged.compare(&program, &INPUTS.map(|input| ("", input)));
-        let failed = runs.iter().filter(|run| !run.status.success()).count();
+        let inputs = INPUTS.map(|input| ("", input));
+        let (runs, limited) = packaged.compare_counted(&program, &inputs);
+        let failed = limited + runs.iter().filter(|run| !run.status.success()).count();
         assert!(failed > 0 && failed < runs.len(), "{text}\n{failed}");
         let (_, binary) = packaged.build(&program, "cranelift");
         shared.fetch_add(functions(&binary) - 1, Ordering::Relaxed);

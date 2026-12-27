@@ -76,6 +76,23 @@ fn emitted_vector_layouts_match_the_interpreter() {
                 let mut command = Command::new(&executable);
                 command.arg("--json");
                 let output = invoke(&mut command, text.join(" ").as_bytes());
+                let limited = String::from_utf8_lossy(&output.stderr)
+                    .contains(crate::composite::beyond::INT_LIMIT);
+                // The reference goes on where the build stops at its limit, and
+                // can fail at a later step.
+                if limited {
+                    assert!(
+                        xs.iter().any(|x| x.unsigned_abs() > 1 << 20),
+                        "{name} {xs:?}"
+                    );
+                    assert_eq!(output.status.code(), Some(1), "{name} {xs:?}: {output:?}");
+                    assert!(output.stdout.is_empty());
+                    let failure: serde_json::Value =
+                        serde_json::from_slice(&output.stderr).unwrap();
+                    assert_eq!(failure["class"], "resource_limit");
+                    failures.insert((name, failure["operation"].as_str().unwrap().into()));
+                    continue;
+                }
                 match reference.run_with_failure(xs, false) {
                     Ok(expected) => {
                         assert!(output.status.success(), "{name} {xs:?}: {output:?}");
@@ -147,10 +164,13 @@ fn nested_pair_distances_match_the_interpreter() {
     ];
     let mut messages = std::collections::BTreeMap::<_, usize>::new();
     for (name, source) in [
-        ("one.tes", "main(x) ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n"),
+        (
+            "one.tes",
+            "main(x) : Vec I64 n → ⟨a: ⟨d: I64⟩⟩ ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n",
+        ),
         (
             "more.tes",
-            "main(x) ← ⟨a: ⟨r: x → reverse ∥ d: ∑i,j (x[i] - x[j])²⟩ ∥ n: length x⟩\n",
+            "main(x) : Vec I64 n → ⟨a: ⟨r: Vec I64 n ∥ d: I64⟩ ∥ n: Int⟩ ← ⟨a: ⟨r: x → reverse ∥ d: ∑i,j (x[i] - x[j])²⟩ ∥ n: length x⟩\n",
         ),
     ] {
         let linked = linked(dir.path(), name, source);

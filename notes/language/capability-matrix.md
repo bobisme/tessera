@@ -219,6 +219,19 @@ evidence from the original epoch (`1a6b8a0`) and the paired signature
 controls. An unsupported `check` fragment
 does not report a failed runtime test or disprove a contract.
 
+## Size of an Int
+
+An `Int` has any size in `run`, `inspect` and `test`, up to 16777216 bits. An
+executable, and so `bench`, holds 64 bits. It gives the same result, or it
+stops at the step whose number does not fit, with class `resource_limit`:
+
+> this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit
+
+This holds for Cranelift, LLVM and generated Rust. The release gate accepts it
+only in rows with `int_limit`, which name the exact result of `run` and the step
+where a build stops (`tests/native_cpu_coverage.json`). A test that passes can still stop as an executable. `check` lists the sums and
+products that must stay within 64 bits in one. An `I64` has 64 bits everywhere.
+
 ## Sequence and collection transforms
 
 These fixtures use [`std.seq` and `std.collections`](../../GUIDE.md#transform-sequences-and-ordered-collections).

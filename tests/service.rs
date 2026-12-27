@@ -240,15 +240,19 @@ fn preview_uses_current_contracts_diagnostics_and_failure_order() {
     assert_eq!(failed["reuse"]["reusedNodes"], 2);
     assert_eq!(failed["reuse"]["retainedBytes"], 0);
     assert_eq!(failed["outcome"]["failure"]["class"], "postcondition");
-    let competing = json!([i64::MAX, 1]);
+    let competing = json!([]);
     assert_eq!(
         compare(&mut c, 2, competing.clone())["outcome"]["failure"]["operation"],
         "take"
     );
-    change(&mut c, 3, "f(x) ← ⟨total: sum x ∥ prefix: x → take 3⟩");
+    change(
+        &mut c,
+        3,
+        "f(x) ← ⟨middle: x → selectRank(1/2, lower) ∥ prefix: x → take 3⟩",
+    );
     assert_eq!(
         compare(&mut c, 3, competing)["outcome"]["failure"]["operation"],
-        "sum"
+        "select_rank"
     );
     change(&mut c, 4, "f(x) ←");
     assert_eq!(
@@ -462,7 +466,7 @@ fn execution_failures_expose_class_counts_and_span_without_parsing_messages() {
     for (input, class, operation, line) in [
         (json!([]), "precondition", "requires", 1),
         (json!([2]), "postcondition", "ensures", 2),
-        (json!([i64::MAX, 1]), "predicate_evaluation", "sum", 2),
+        (json!([i64::MAX, 1]), "postcondition", "ensures", 2),
     ] {
         let reply = client.rpc("tessera/run", json!({"revision":id,"input":input}));
         let failure = &reply["error"]["data"];
@@ -515,16 +519,16 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             json!({"unit":"elements","observed":2,"permitted":3}),
         ),
         (
-            "checked(x) ← sum x\nf(xs) ← ⟨first: checked xs ∥ later: xs → take 9⟩\n",
+            "checked(x) ← x → take 5\nf(xs) ← ⟨first: checked xs ∥ later: xs → take 9⟩\n",
             json!([max, 1]),
             "",
-            "arithmetic",
-            "sum",
+            "bounds",
+            "take",
             1,
-            Value::Null,
+            json!({"unit":"elements","observed":2,"permitted":5}),
         ),
         (
-            "f(a,b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
+            "f(a,b) : Matrix I64 m k × Matrix I64 k n → Matrix I64 m n ← a @ b\n",
             json!([max, 2]),
             "m=1,k=1,n=1",
             "arithmetic",
@@ -542,7 +546,7 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             json!({"unit":"elements","observed":1,"permitted":2}),
         ),
         (
-            "f(a) : Matrix Int n 2 → Vec Int n ← a → sumAxis 1\n",
+            "f(a) : Matrix I64 n 2 → Vec I64 n ← a → sumAxis 1\n",
             json!([max, 1]),
             "n=1",
             "arithmetic",

@@ -4,7 +4,7 @@
 //! admission and before the body, body failures, then promises in
 //! declaration order, each with the interpreter's class, operation,
 //! message, counts and source span.
-use super::{TESSERA, call, fs, success};
+use super::{TESSERA, call, fs, limit::stopped_at_limit, success};
 use std::{path::Path, process::Command};
 
 const PROMISES: &str = "pub main(input)\n  spec\n    ensures result nondecreasing\n    ensures length result = 2\n  ← input → take 3\n";
@@ -205,6 +205,9 @@ pub(super) fn verify(
                         packaged.arg("--json");
                     }
                     let actual = call(&mut packaged, tools, input);
+                    if stopped_at_limit(&actual, &expected, json) {
+                        continue;
+                    }
                     assert_eq!(
                         (actual.status.code(), &actual.stdout, &actual.stderr),
                         (expected.status.code(), &expected.stdout, &expected.stderr),
@@ -212,6 +215,9 @@ pub(super) fn verify(
                     );
                 }
                 let stock = call(&mut rust, tools, input);
+                if stopped_at_limit(&stock, &expected, json) {
+                    continue;
+                }
                 assert_eq!(
                     (stock.status.code(), &stock.stdout),
                     (expected.status.code(), &expected.stdout),

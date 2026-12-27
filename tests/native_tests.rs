@@ -64,10 +64,10 @@ untouched(values)
     assert_eq!(report["draws"], 1_555);
     assert_eq!(report["invalid_inputs"], 1);
     let returned = report["successful_returns"].as_u64().unwrap();
-    let overflow = report["checked_failures"]["arithmetic"].as_u64().unwrap();
-    assert!(returned > 0 && overflow > 0);
-    assert_eq!(returned + overflow + 1, 1_555);
-    assert_eq!(report["vacuous_inputs"], overflow);
+    // No sum is too large, also of draws at the ends of 64 bits.
+    assert_eq!(report["checked_failures"]["arithmetic"], 0);
+    assert_eq!(returned, 1_554);
+    assert_eq!(report["vacuous_inputs"], 0);
     assert_eq!(report["guarantees"][0]["passed"], returned);
     assert_eq!(report["guarantees"][0]["line"], 6);
     assert!(!first.contains(root.to_str().unwrap()));
@@ -116,7 +116,7 @@ alwaysFails(values)
     ensures result nondecreasing
   ← values → take 5
 
-undefined(values)
+miscounted(values)
   spec
     requires length values = 2
     ensures result sum-of values
@@ -167,18 +167,16 @@ callsGuard(values)
     assert_eq!(always_fails["checked_failures"]["bounds"], 1_555);
     assert_eq!(always_fails["vacuous_inputs"], 1_555);
 
-    let undefined = report("undefined");
-    assert!(
-        undefined["checked_failures"]["predicate_evaluation"]
-            .as_u64()
-            .unwrap()
-            > 0
-    );
-    assert_eq!(undefined["vacuous_inputs"], 0);
-    assert_eq!(undefined["checked_failures"]["arithmetic"], 0);
+    // The sum in the clause is defined for every draw.
+    let miscounted = report("miscounted");
+    let failures = &miscounted["checked_failures"];
+    assert_eq!(failures["predicate_evaluation"], 0);
+    assert_eq!(failures["arithmetic"], 0);
+    assert!(failures["postcondition"].as_u64().unwrap() > 0);
+    assert_eq!(miscounted["vacuous_inputs"], 0);
     assert_eq!(
-        undefined["guarantees"][0]["predicate_failures"],
-        undefined["checked_failures"]["predicate_evaluation"]
+        miscounted["guarantees"][0]["violated"],
+        failures["postcondition"]
     );
 
     let guard = report("guard");
@@ -767,7 +765,7 @@ fn distinguishes_typed_rejection_equivalence_and_runtime_budget() {
 identity(x) ← x + 0
 ratio(x) ← x ÷ 2
 expensive(x) ←
-  start ← x × x
+  start ← x ÷ (x - x)
   branch0 ← (start,)
 ",
     );
@@ -783,8 +781,8 @@ test identity
   7 ⇒ 7
 test ratio
   3 ⇒ 1.5
-test \"overflow skips work\"
-  expectFailure(Arithmetic, expensive, () ↦ expensive(3037000500))
+test \"a failure skips work\"
+  expectFailure(Arithmetic, expensive, () ↦ expensive(7))
 property \"excluded\"
   for xs : Vec Int n, k : Int
     assert length(xs) = n
@@ -795,7 +793,7 @@ property \"excluded\"
     assert_eq!(
         report["counts"],
         serde_json::json!({
-            "killed": 0, "surviving": 0, "proved_equivalent": 1, "invalid": 1, "timed_out": 1
+            "killed": 0, "surviving": 0, "proved_equivalent": 1, "invalid": 2, "timed_out": 1
         }),
         "{report}"
     );
@@ -808,7 +806,7 @@ property \"excluded\"
         "{report}"
     );
     assert!(
-        report["mutants"][2]["detail"]
+        report["mutants"][3]["detail"]
             .as_str()
             .unwrap()
             .contains("work budget"),

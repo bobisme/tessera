@@ -127,8 +127,10 @@ fn branching_circuits_preserve_shapes_and_source_errors() {
     let mut xs = [0; 16];
     xs[0] = i64::MAX;
     xs[1] = 1;
-    assert!(p.reference(&xs).is_err());
-    assert_eq!(p.run(&xs), p.reference(&xs));
+    // The shared windows run on words, and the exact result comes after them.
+    let exact = p.reference(&xs).unwrap();
+    assert_eq!(exact, "⟨result: [0]⟩");
+    assert_eq!(p.run(&xs).unwrap(), exact);
     let bad = Program::parse(&OVERLAP.replace("windowSum 16", "windowSum 15")).unwrap();
     assert!(!bad.explain().contains("Shift circuit"));
     assert_eq!(bad.run(&xs), bad.reference(&xs));

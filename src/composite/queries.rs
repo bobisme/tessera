@@ -19,6 +19,11 @@ pub(super) struct Cache {
 }
 
 impl Cache {
+    /// The projections of `update` drop an item whose absolute value needs more
+    /// than 64 bits, as `positive` drops one, so their totals lack it.
+    pub fn complete(&self, p: &Program) -> bool {
+        self.minima == 0 || p.graph.nodes.iter().all(|n| n.op != Op::Abs)
+    }
     pub fn top(&self, src: usize, k: usize, desc: bool) -> Option<Vec<i64>> {
         let map = self.ranks.get(&src)?;
         let mut out = Vec::new();
@@ -32,9 +37,6 @@ impl Cache {
     // Avoid even copying the input if every observable operation is covered.
     // On a missing index, failed guard or short take, replay the normal graph.
     pub fn only(&self, p: &Program) -> Option<String> {
-        if self.minima != 0 && p.graph.nodes.iter().any(|n| n.op == Op::Abs) {
-            return None;
-        }
         let mut slots = vec![Value::Vector(vec![])];
         for (node, route) in p.graph.nodes.iter().zip(&p.schedule.routes) {
             slots.push(match route {

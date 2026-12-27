@@ -234,7 +234,11 @@ fn standalone_processes_continue_from_checked_frames_without_replaying_the_prefi
         )),
         "park waitOne 5"
     );
-    failed(run(&binary, &["resume"]), "arithmetic", "integer overflow");
+    failed(
+        run(&binary, &["resume"]),
+        "resource_limit",
+        "this Int needs more than 64 bits",
+    );
 }
 
 #[test]

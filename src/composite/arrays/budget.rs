@@ -22,7 +22,7 @@ impl<T: Element> Slot<T> {
             // Only the private input copy or a fresh intermediate can reach
             // here. An error drops the entire unobservable partial result.
             for (index, item) in data.iter_mut().enumerate() {
-                *item = Tensor::unary_element(*item, op, index)?;
+                *item = Tensor::unary_element(item.clone(), op, index)?;
             }
             budget.decision(|r| r.reused += 1);
             return Ok(true);

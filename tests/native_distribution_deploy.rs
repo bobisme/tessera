@@ -408,7 +408,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/vector.tes"),
-        "f(xs) ← xs → positive → sum\n",
+        "f(xs) : Vec I64 n → I64 ← xs → positive → sum\n",
     )
     .unwrap();
     fs::write(
@@ -418,7 +418,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/matrix.tes"),
-        "main(x,y) : Matrix Int k m × Matrix Int k n → Matrix Int m n ← (x → transpose) @ y\n",
+        "main(x,y) : Matrix I64 k m × Matrix I64 k n → Matrix I64 m n ← (x → transpose) @ y\n",
     )
     .unwrap();
     fs::write(
@@ -565,7 +565,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
         for (input, class) in [
             ("1 2 3 400", None),
             ("1 2", Some("bounds")),
-            ("9223372036854775807 1 1", Some("arithmetic")),
+            ("9223372036854775807 1 1", Some("resource_limit")),
         ] {
             let reference = run(
                 build_sandbox(root).args([
@@ -584,6 +584,16 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
             if let Some(class) = class {
                 let failure: Value = serde_json::from_slice(&actual.stderr).unwrap();
                 assert_eq!(failure["class"], class, "{backend}/numerical: {input}");
+                if class == "resource_limit" {
+                    // An Int has any size in `run` (bn-1rkna).
+                    ok(&reference);
+                    assert!(actual.stdout.is_empty(), "{actual:?}");
+                    assert_eq!(
+                        reference.stdout,
+                        "⟨result: 9223372036854775809⟩\n".as_bytes()
+                    );
+                    continue;
+                }
             }
             assert_eq!(
                 (actual.status.code(), actual.stdout, actual.stderr),
@@ -664,6 +674,20 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                 execution_sandbox(&executable, &elf).arg("--json"),
                 input.as_bytes(),
             );
+            if input == "9223372036854775807 1" {
+                // An Int has any size in `run` (bn-1rkna).
+                ok(&reference);
+                assert_eq!(
+                    reference.stdout,
+                    "⟨result: 18446744073709551614⟩\n".as_bytes()
+                );
+                assert_eq!(actual.status.code(), Some(1), "{actual:?}");
+                assert!(actual.stdout.is_empty(), "{actual:?}");
+                let failure: Value = serde_json::from_slice(&actual.stderr).unwrap();
+                assert_eq!(failure["class"], "resource_limit", "{failure}");
+                assert_eq!(failure["operation"], "add", "{failure}");
+                continue;
+            }
             assert_eq!(
                 actual.status.code(),
                 reference.status.code(),

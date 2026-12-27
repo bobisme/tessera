@@ -132,7 +132,7 @@ Other failure classes: `Arithmetic`, `Precondition`. To compare with an older `o
   Bodies are indented: bindings `name ← value`, then the result. A name is bound once per function.
 - A binding can state its type, which also gives an empty value one: `seen : Set Int ← setFromItems([])`.
   Local functions: `double ← x ↦ x × 2`, `free(j: Int) → Bool ← j > n`. A constant is a top-level `limit ← 100`.
-- Types: `Int` (64 bits), `F64`, `Bool`, `String`, `Rune` (one character, `'a'`), `Unit`, `Seq T`,
+- Types: `Int` (any size in `run`), `F64`, `Bool`, `String`, `Rune` (one character, `'a'`), `Unit`, `Seq T`,
   `Map K V`, `Set K`, `Option T`, `Result T E`, tuples `(Int, String)`, functions `(Int × Int → Bool)`.
   Parenthesize a compound argument: `Seq (Seq Int)`, `Result (Option Int) String`.
 - The arrows `←` `→` `↦` have no ASCII form. `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`.
@@ -200,8 +200,8 @@ third(["1"]) ⇒ Err("too short")
 getOr(seq.get(9, [1, 2]), 0) ⇒ 0
 ```
 
-Overflow, division by zero, `xs[i]` or `slice` out of range and a missing key in `mapGet` stop
-the program without an `Err`. Test first, or use `seq.get` and `mapLookup`.
+An `I64` or a build's `Int` over 64 bits, division by zero, `xs[i]` or `slice` out of range
+and a missing `mapGet` key stop the program without an `Err`. Test first or use `seq.get`, `mapLookup`.
 
 ## Loops
 
@@ -373,10 +373,9 @@ Here `;` stands for a new line.
 | `f(s: String) → String ← s[0]` | `inferred result: Rune` | `f(s: String) → String ← slice(0, 1, s)` |
 
 A lambda inside brackets must fit on one line; bind a longer one to a name. A parameter called `text`
-hides a module `text`: `unexpected '('`. A `##` line documents the definition below it; use `#` for
-other comments.
+hides a module `text`: `unexpected '('`. `##` documents the definition below, `#` a comment.
 
 ## What does not exist
 
 Mutation, `while`, `return`, `null`, exceptions, classes, default or named arguments, list comprehensions,
-`%`, `!`, `+` on text, fractions, integers beyond 64 bits. Write record fields in declared order.
+`%`, `!`, `+` on text, fractions, 65-bit literals. Write record fields in declared order.

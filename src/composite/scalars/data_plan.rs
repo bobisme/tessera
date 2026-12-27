@@ -18,6 +18,7 @@ pub(super) struct DataPlan {
     pub direct_strings: BTreeSet<usize>, // fromRunes steps fed by a private gather
     pub gathers: BTreeMap<usize, usize>, // ordered map step -> captured string slot
     pub field_counts: BTreeMap<usize, (usize, usize)>, // length step -> text and separator slots
+    pub joined: BTreeSet<usize>,         // map step whose result the next step joins
     pub deferred_splits: BTreeSet<usize>,
     pub filters: BTreeMap<usize, usize>, // ordered map step -> select or filter step
     pub marker_counts: BTreeSet<usize>,  // length step consuming a private marker filter
@@ -92,6 +93,15 @@ impl DataPlan {
                 {
                     data.direct_strings.insert(i + 1);
                 }
+            }
+            if let ScalarOp::Map { .. } = step.op
+                && !boundary[i + 1]
+                && let Some(next) = plan.steps.get(i + 1)
+                && next.src == i + 1
+                && matches!(next.op, ScalarOp::Text(super::TextOp::ConcatSeq, _))
+                && plan.slots[i + 2] != Kind::Bytes
+            {
+                data.joined.insert(i);
             }
             if matches!(step.op, ScalarOp::Text(super::TextOp::Length, _)) {
                 data.plan_fields(plan, i, &uses);

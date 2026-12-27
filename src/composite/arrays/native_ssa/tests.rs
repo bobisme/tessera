@@ -1,4 +1,5 @@
 use super::*;
+use crate::composite::beyond::testing::{limited, stopped};
 use crate::native_ssa::{Constant, Verified, eval};
 
 mod reverse;
@@ -165,7 +166,16 @@ fn run(
     )
 }
 
-fn ranked<T: Element>(
+/// What a build reports for a result of the evaluator on words.
+fn on_words<T>(plan: &Plan, words: Result<T, ExecutionFailure>) -> Result<T, ExecutionFailure> {
+    let input = &plan.inputs[0];
+    if input.real || input.sized {
+        return words;
+    }
+    words.map_err(limited)
+}
+
+fn ranked<T: Element + Copy>(
     source: &str,
     xs: &[T],
     dims: &str,
@@ -199,6 +209,7 @@ fn ranked<T: Element>(
             };
             (values, shape)
         });
+    let expected = on_words(plan, expected);
     assert_eq!(got, expected, "{source}\nargs: {dims}");
     (got, sites.into_iter().map(|(_, lane)| lane).collect())
 }
@@ -895,9 +906,10 @@ fn vector_filter_compacts_and_reduces_in_filtered_logical_order() {
     let expected = filtered
         .graph
         .run_with_failure(ints.into(), false, ToString::to_string)
-        .err()
         .unwrap();
-    assert_eq!(actual, expected);
+    assert_eq!(expected.fields[0].1, "9223372036854775808");
+    assert!(stopped(&actual));
+    assert_eq!(actual.operation.as_deref(), Some("sum"));
     assert_eq!(
         failures.iter().map(|(_, lane)| *lane).collect::<Vec<_>>(),
         [Some(1)]
@@ -968,6 +980,7 @@ fn vector_take_is_a_checked_prefix_view_matching_the_interpreter() {
                     assert_eq!(got, want.iter().copied().map(I).collect::<Vec<_>>());
                 }
                 (Err(got), Err(want)) => assert_eq!(got, want, "{source} {xs:?}"),
+                (Err(got), Ok(crate::Value::Large(_))) if stopped(&got) => {}
                 (got, want) => panic!("{source} {xs:?}: {got:?} vs {want:?}"),
             }
         }
@@ -1088,14 +1101,14 @@ fn linked_ranked_failure_keeps_both_authored_spans() {
         &mut sites,
     )
     .unwrap_err();
-    let expected = linked.execution_failure(
+    let expected = linked.execution_failure(limited(
         program
             .arrays
             .as_ref()
             .unwrap()
             .evaluate_checked(&xs, "m=1,n=2", false, false)
             .unwrap_err(),
-    );
+    ));
     assert_eq!(got, expected);
     assert_eq!(got.declaration.unwrap().file, Some(helper));
     assert_eq!(got.call.unwrap().file, Some(main));
@@ -1129,12 +1142,7 @@ fn matrix_products_return_rectangular_and_batched_row_major_results() {
         "b=2,m=1,k=2,n=1",
         I,
     );
-    assert!(
-        outcome
-            .unwrap_err()
-            .message
-            .contains("matmul product overflow")
-    );
+    assert!(stopped(&outcome.unwrap_err()));
     assert_eq!(lanes, [Some(1)]);
 }
 
@@ -1242,13 +1250,11 @@ fn adverse_matrix_cases_keep_cell_and_depth_priority_and_distinct_sites() {
             &mut failures,
         )
         .unwrap_err();
-        assert_eq!(
-            got,
-            reference
-                .evaluate_checked(&input, dims, false, false)
-                .unwrap_err()
-        );
-        assert!(got.message.contains(message));
+        let expected = reference
+            .evaluate_checked(&input, dims, false, false)
+            .unwrap_err();
+        assert!(expected.message.contains(message));
+        assert_eq!(got, limited(expected));
         assert_eq!(failures, [(site, Some(lane))]);
     };
 
@@ -1288,7 +1294,7 @@ fn matrix_failure_wins_over_a_following_sum_failure() {
     let (got, lanes) = ranked(source, &input, "m=1,k=2,n=3", I);
     let failure = got.unwrap_err();
     assert_eq!(failure.operation.as_deref(), Some("matmul"));
-    assert!(failure.message.contains("matmul product overflow"));
+    assert!(stopped(&failure));
     assert_eq!(lanes, [Some(2)]);
     input[4] = 0;
     let (got, lanes) = ranked(source, &input, "m=1,k=2,n=3", I);

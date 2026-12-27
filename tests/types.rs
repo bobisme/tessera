@@ -111,11 +111,14 @@ fn typed_programs() {
             vec![i64::MAX; 8],
             vec![i64::MIN; 8],
         ] {
-            let expected = p.reference(&xs).ok();
+            let exact = p.reference(&xs).ok();
             if xs.first() == Some(&3) {
-                assert!(expected.is_some(), "{src}")
+                assert!(exact.is_some(), "{src}")
             }
-            assert_eq!(p.run(&xs).ok(), expected, "{src}");
+            assert_eq!(p.run(&xs).ok(), exact, "{src}");
+            // Generated Rust stops where an I64 does.
+            let words = parse_typed(&src.replace("Int", "I64"));
+            let expected = words.map_or(exact, |words| words.reference(&xs).ok());
             writeln!(code, "assert_eq!(kernel(&{xs:?}).as_deref(),{expected:?});").unwrap();
         }
         code.push('}');

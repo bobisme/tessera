@@ -30,8 +30,13 @@ fn integer_json_matches_text_conversion() {
             "\"1\"",
         ] {
             let value: serde_json::Value = serde_json::from_str(raw).unwrap();
-            let original = runtime::input(kind.clone(), &value.to_string())
-                .map_err(|_| format!("expected {kind}"));
+            let original = runtime::input(kind.clone(), &value.to_string()).map_err(|error| {
+                match error.contains("at most 64 bits") {
+                    // The value follows the reason in a message about text.
+                    true => error.split(", got").next().unwrap().to_owned(),
+                    false => format!("expected {kind}"),
+                }
+            });
             let integer = |v: Scalar| match v {
                 Scalar::Int(n) => n,
                 _ => panic!("expected integer"),

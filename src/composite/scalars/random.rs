@@ -135,8 +135,9 @@ impl RandomOp {
                 RandomKey(key.0.derive(label).into())
             }
             (Self::Split, RandomKey(key), Some(Int(count)), None) => {
-                let count = u64::try_from(count.word_or_error()?)
-                    .ok()
+                let word = count.word_or_error().ok();
+                let count = word
+                    .and_then(|n| u64::try_from(n).ok())
                     .filter(|&n| n <= 1_000_000)
                     .ok_or("split count must be in 0..=1000000")?;
                 Seq(key

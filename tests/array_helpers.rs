@@ -311,8 +311,8 @@ pub main(x,y) : Vec F64 1 × Vec F64 1 → ⟨a: Vec F64 1 ∥ b: Vec F64 1 ∥ 
 
 #[test]
 fn sharing_keeps_strict_unused_failures_and_reverse_failure_order() {
-    let source = "f : Vec Int 2 → Vec Int 2
-check : Vec Int n → Vec Int n
+    let source = "f : Vec I64 2 → Vec I64 2
+check : Vec I64 n → Vec I64 n
 check(x) ←
   unused ← sum x
   x
