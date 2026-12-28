@@ -93,6 +93,9 @@ pub(super) enum Operation<'a> {
         cell: Cell,
         ty: Type,
         op: Math,
+        /// Adds up or multiplies whole numbers again if a step does not fit.
+        exact: Option<FunctionId>,
+        range: Option<crate::composite::scalars::ranges::Made>,
         overflow: SiteId,
         invalid: SiteId,
     },
@@ -613,8 +616,18 @@ pub(super) fn operation<'a>(
             let narrow = *input.cell() == Kind::U8;
             let beyond = (ty == Type::I64 && !narrow).then(|| input.beyond().instead()).flatten();
             let message = match beyond {
-                Some((_, words)) => Some(format!("{words}{}", sequence::AT_INDEX)),
-                None => narrow.then(|| super::super::value_ops::u8_total(*op, sequence::AT_INDEX)),
+                Some((_, words)) => Some(words.to_owned()),
+                None if narrow => Some(super::super::value_ops::u8_total(*op)),
+                None => (ty == Type::I64).then(|| super::super::value_ops::total_overflow(*op)),
+            };
+            let exact = match (ty, cell) {
+                (Type::I64, Cell::Row(_)) => {
+                    Some(rows::declare(RowsHelper::Total, module, contracts)?)
+                }
+                (Type::I64, _) => {
+                    Some(sequence::declare(sequence::Helper::Total, module, contracts)?)
+                }
+                _ => None,
             };
             let class = beyond.map_or(step.op.failure_class(), |(class, _)| class);
             Operation::Reduce {
@@ -625,6 +638,8 @@ pub(super) fn operation<'a>(
                     Binary::Mul => Math::Mul,
                     _ => Math::Add,
                 },
+                exact,
+                range: exact.and_then(|_| plan.made_for(index)),
                 overflow: site(module, class, message.as_deref())?,
                 invalid: invalid(module)?,
             }

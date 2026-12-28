@@ -226,6 +226,12 @@ trait Element: Clone + Default + fmt::Display {
         xs: impl Iterator<Item = Self>,
         range: Option<(i64, i64)>,
     ) -> TensorResult<()>;
+    /// The sum where a step does not fit, if the result can fit all the same.
+    fn exact_sum(_: impl Iterator<Item = Self>) -> Option<Self> {
+        None
+    }
+    /// Whether a failed sum names no item.
+    const WHOLE: bool = false;
     fn checked_add(self, b: Self) -> Option<Self>;
     fn checked_sub(self, b: Self) -> Option<Self>;
     fn checked_mul(self, b: Self) -> Option<Self>;
@@ -246,6 +252,10 @@ trait Element: Clone + Default + fmt::Display {
 }
 impl Element for i64 {
     const NAME: &'static str = "Int";
+    const WHOLE: bool = true;
+    fn exact_sum(items: impl Iterator<Item = Self>) -> Option<Self> {
+        totals::sum(items)
+    }
     fn from_int(n: i64) -> Self {
         n
     }
@@ -821,10 +831,15 @@ impl<T: Element> Tensor<T> {
             .values()
             .enumerate()
             .try_fold(T::default(), |accumulator, (index, value)| {
-                accumulator.checked_add(value).ok_or(TensorFailure::ArithmeticAt {
+                accumulator.checked_add(value).ok_or(index)
+            })
+            .or_else(|index| T::exact_sum(self.values()).ok_or(index))
+            .map_err(|index| match T::WHOLE {
+                true => TensorFailure::arithmetic("sum overflow"),
+                false => TensorFailure::ArithmeticAt {
                     reason: "sum overflow",
                     index,
-                })
+                },
             })?;
         Self::new(vec![], vec![s])
     }
@@ -893,6 +908,11 @@ impl<T: Element> Tensor<T> {
                     ArrayFallback::Reference
                 }),
             );
+        }
+        if T::WHOLE && d.is_empty() {
+            let total = T::exact_sum(self.values());
+            let total = total.ok_or_else(|| TensorFailure::arithmetic("axis sum overflow"))?;
+            return Self::new(d, vec![total]);
         }
         let view = ArrayView::from_owner(self.data.clone(), self.base_offset(), steps, d.clone())?;
         for (i, v) in out.iter_mut().enumerate() {

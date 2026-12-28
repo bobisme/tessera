@@ -196,7 +196,8 @@ fn stock_text_build_uses_rustc_without_cargo() {
             "ratio",
             "scalar_driver",
             "scalar_text_input",
-            "scalar_values"
+            "scalar_values",
+            "totals"
         ])
     );
 

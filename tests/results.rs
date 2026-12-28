@@ -123,7 +123,7 @@ fn error_sets_preserve_unknown_outcomes_without_catching_host_failures() {
 }
 
 #[test]
-fn parallel_sum_keeps_original_checked_integer_prefixes() {
+fn parallel_sum_fails_only_if_the_result_does_not_fit() {
     for (argument, expression, number) in [
         ("Seq I64", "parSum(xs)", "I64"),
         ("Vec I64 _", "xs → parSum", "I64"),
@@ -133,12 +133,16 @@ fn parallel_sum_keeps_original_checked_integer_prefixes() {
         let source = format!("f : {argument} → {number}\nf(xs) ← {expression}");
         let plan = Program::parse(&source).unwrap();
         for inspect in [false, true] {
-            let failure = plan
+            let (total, _) = plan
                 .run_scalars("[[9223372036854775807,1,-1]]", inspect)
+                .unwrap();
+            assert!(total.ends_with("⟨result: 9223372036854775807⟩"), "{total}");
+            let failure = plan
+                .run_scalars("[[9223372036854775807,1]]", inspect)
                 .unwrap_err();
             assert_eq!(failure.class, FailureClass::Arithmetic);
             assert_eq!(failure.operation.as_deref(), Some("parSum"));
-            assert!(failure.to_string().contains("index 1"), "{failure}");
+            assert!(failure.to_string().contains("sum overflow"), "{failure}");
         }
         assert_eq!(
             plan.run_scalars("[[2,-7,14,-2]]", false).unwrap().0,

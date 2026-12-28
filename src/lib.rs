@@ -70,6 +70,8 @@ mod products;
 mod quantile;
 pub mod random;
 mod ratio;
+#[path = "../runtime/native_cpu/totals.rs"]
+mod totals;
 /// The reference count for language values. Native builds without tasks define
 /// it as `Rc`: their values never leave one thread, and atomic counts were a
 /// third of the run time of a real program (bn-2yuy).
@@ -381,17 +383,13 @@ impl Op {
             }
             (Self::SelectRank(rank), Value::Vector(xs)) => Self::select_rank(*rank, xs, false)?,
             (Self::Product, Value::Vector(xs)) => Value::Int(
-                xs.iter()
-                    .copied()
-                    .try_fold(1i64, i64::checked_mul)
+                totals::product_of(xs)
                     .ok_or_else(|| self.arithmetic_failure("product overflow (i64)"))?,
             ),
             (Self::Length, Value::Vector(xs)) => Value::Int(xs.len() as i64),
             (Self::Length, Value::Reals(xs)) => Value::Int(xs.len() as i64),
             (Self::Sum, Value::Vector(xs)) => Value::Int(
-                xs.iter()
-                    .copied()
-                    .try_fold(0i64, i64::checked_add)
+                totals::sum_of(xs)
                     .ok_or_else(|| self.arithmetic_failure("sum overflow (i64)"))?,
             ),
             (Self::Sum, Value::Reals(xs)) => Value::Real(

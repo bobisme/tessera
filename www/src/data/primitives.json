@@ -353,7 +353,7 @@
   "glyphs": [],
   "signature": "Int[] → Int",
   "laws": [
-   "Checked left fold; no reassociation across overflow. Also accepts Seq Int and Seq F64 on CPU."
+   "Whole numbers stop only if the result does not fit in 64 bits; the order does not matter. F64 is a checked left fold. Also accepts Seq Int and Seq F64 on CPU."
   ],
   "failures": [
    "arithmetic",
@@ -369,7 +369,7 @@
   "glyphs": [],
   "signature": "Array T → T",
   "laws": [
-   "Logical-order fold on CPU; an I64 prefix must fit. Also accepts Seq on CPU."
+   "Whole numbers stop only if the result does not fit in 64 bits; the order does not matter. Floats are added in logical order. Also accepts Seq on CPU."
   ],
   "failures": [
    "arithmetic",
@@ -2111,7 +2111,7 @@
   "glyphs": [],
   "signature": "Seq Int | Vec Int _ → Int",
   "laws": [
-   "Sum integers on CPU workers with validation of every original checked prefix."
+   "Sum integers on CPU workers. It stops only if the result does not fit in 64 bits."
   ],
   "failures": [
    "arithmetic",

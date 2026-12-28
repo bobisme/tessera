@@ -477,7 +477,8 @@ fn extent_without_element_bounds_does_not_certify_real_array_sum() {
     .unwrap();
     let candidate = eliminate_entry(guarded.verify().unwrap(), entry, Limits::default());
     assert!(candidate.report.removed.is_empty());
-    assert_eq!(candidate.report.retained, 2);
+    // The usual loop and the loop for a step that does not fit.
+    assert_eq!(candidate.report.retained, 4);
     let input = [i64::MAX, 1, -1];
     // Only the sum of the first two needs more than 64 bits.
     assert_eq!(
@@ -485,10 +486,7 @@ fn extent_without_element_bounds_does_not_certify_real_array_sum() {
         format!("⟨result: {}⟩", i64::MAX)
     );
     let original = run_prefix(module, id, &input);
-    assert!(matches!(
-        original.outcome,
-        Err(EvalError::Failed { lane: Some(1), .. })
-    ));
+    assert!(original.outcome.is_ok());
     assert_eq!(
         run_prefix(candidate.verified().unwrap(), entry, &input).outcome,
         original.outcome

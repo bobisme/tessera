@@ -137,6 +137,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("filtering", &["nc_rows_filter_v1"]),
+    ("exact totals", &["nc_seq_i64_total_v1", "nc_rows_total_v1"]),
     (
         "grouping",
         &[

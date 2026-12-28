@@ -49,7 +49,27 @@ fn each_cell(
     })
 }
 
+/// A failure is the index of the item for floats, and "whole" for whole numbers,
+/// whose total only has to fit at the end.
 fn total(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, String> {
+    if !matches!(cell, Kind::Real | Kind::F32) {
+        let start = Scalar::int(i64::from(op == Binary::Mul));
+        // Ints have no limit here.
+        let all = linear_items(value)
+            .iter()
+            .try_fold(start, |all, item| op.apply(all, item.clone(), Kind::INT));
+        let all = all.unwrap();
+        let Scalar::Int(number) = &all else {
+            unreachable!("whole numbers");
+        };
+        let word = number.word_or_error().ok();
+        let fits = match cell {
+            Kind::U8 => word.is_some_and(|word| (0..=255).contains(&word)),
+            Kind::Int(_) => true,
+            _ => word.is_some(),
+        };
+        return if fits { Ok(all) } else { Err("whole".into()) };
+    }
     let start = i8::from(op == Binary::Mul);
     let start = match cell {
         Kind::Real => Scalar::Real(start.into()),
@@ -217,6 +237,11 @@ fn rows_of_cells_follow_the_rules() {
             let op = random.pick(&[Binary::Add, Binary::Mul]);
             let (found, expected) = (reduce(op, &a, &cell), total(op, &a, &cell));
             match (&found, &expected) {
+                (Err(found), Err(at)) if at == "whole" => {
+                    assert!(found.contains(" overflow"), "{found}");
+                    assert!(!found.contains("index"), "{found}");
+                    seen[2] += 1;
+                }
                 (Err(found), Err(at)) => {
                     assert!(
                         found.ends_with(&format!(" at logical index {at}")),

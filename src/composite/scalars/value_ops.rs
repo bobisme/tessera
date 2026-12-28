@@ -596,74 +596,47 @@ pub(super) fn overflow_message(name: &str, index: usize) -> String {
     format!("{name} overflow at logical index {index}")
 }
 
-/// The same for items that are U8, with `place` at the end.
-pub(super) fn u8_total(op: Binary, place: &str) -> String {
+/// A total of whole numbers has no item that is at fault.
+pub(super) fn total_overflow(op: Binary) -> String {
     let name = if op == Binary::Mul { "product" } else { "sum" };
-    format!("{name} overflow: the result is above 255 ({name}(map(toInt, xs)) gives an Int){place}")
+    format!("{name} overflow")
+}
+
+/// The same for items that are U8.
+pub(super) fn u8_total(op: Binary) -> String {
+    let name = if op == Binary::Mul { "product" } else { "sum" };
+    format!("{name} overflow: the result is above 255 ({name}(map(toInt, xs)) gives an Int)")
 }
 
 pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, String> {
-    let (name, start) = match op {
-        Binary::Mul => ("product", 1),
-        _ => ("sum", 0),
+    let name = if op == Binary::Mul { "product" } else { "sum" };
+    let start = i32::from(op == Binary::Mul);
+    let items = match cell {
+        Kind::Real | Kind::F32 => linear_items(value),
+        _ => return whole_total(op, value, cell),
     };
-    let start = match cell {
-        Kind::Real => Scalar::Real(f64::from(start)),
-        Kind::F32 => Scalar::F32(start as f32),
-        _ => Scalar::int(i64::from(start)),
-    };
-    if matches!(cell, Kind::Int(_)) {
-        return whole_total(op, value);
-    }
-    if let Some(numbers) = range_numbers(value) {
-        let mut total = i64::from(op == Binary::Mul);
-        for (index, number) in numbers.enumerate() {
-            if op == Binary::Mul && total == 0 {
-                break;
-            }
-            let next = op.checked_int(total, number);
-            total = next.map_err(|_| overflow_message(name, index))?;
-        }
-        return Ok(Scalar::int(total));
-    }
-    let items = linear_items(value);
     // Bare numbers up to the first item that is not that simple.
     let mut done = 0;
-    let start = match start {
-        Scalar::Real(mut total) => {
-            for item in items {
-                let &Scalar::Real(x) = item else { break };
-                let Some(next) = real(op, total, x) else {
-                    break;
-                };
-                (total, done) = (next, done + 1);
-            }
-            Scalar::Real(total)
+    let start = if *cell == Kind::F32 {
+        let mut total = start as f32;
+        for item in items {
+            let &Scalar::F32(x) = item else { break };
+            let Some(next) = single(op, total, x) else {
+                break;
+            };
+            (total, done) = (next, done + 1);
         }
-        Scalar::F32(mut total) => {
-            for item in items {
-                let &Scalar::F32(x) = item else { break };
-                let Some(next) = single(op, total, x) else {
-                    break;
-                };
-                (total, done) = (next, done + 1);
-            }
-            Scalar::F32(total)
+        Scalar::F32(total)
+    } else {
+        let mut total = f64::from(start);
+        for item in items {
+            let &Scalar::Real(x) = item else { break };
+            let Some(next) = real(op, total, x) else {
+                break;
+            };
+            (total, done) = (next, done + 1);
         }
-        Scalar::Int(start) => {
-            let mut total = start.word_or_error().expect("zero or one");
-            let narrow = *cell == Kind::U8;
-            for item in items {
-                let Scalar::Int(x) = item else { break };
-                let Ok(x) = x.word_or_error() else { break };
-                let Some(next) = whole(op, total, x, narrow) else {
-                    break;
-                };
-                (total, done) = (next, done + 1);
-            }
-            Scalar::int(total)
-        }
-        _ => unreachable!("a number"),
+        Scalar::Real(total)
     };
     items
         .iter()
@@ -671,39 +644,94 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
         .skip(done)
         .try_fold(start, |total, (index, item)| {
             op.apply(total, item.clone(), cell.clone())
-                .map_err(|_| match cell {
-                    Kind::U8 => u8_total(op, &format!(" at logical index {index}")),
-                    _ => overflow_message(name, index),
-                })
+                .map_err(|_| overflow_message(name, index))
         })
 }
 
-/// The same for Ints, which only stop at the largest size of one.
-fn whole_total(op: Binary, value: &Scalar) -> Result<Scalar, String> {
-    let start = integer::Integer::from(i64::from(op == Binary::Mul));
-    let next = |total: &integer::Integer, item: &integer::Integer, index: usize| {
-        integer::arithmetic(op, total, item).map_err(|e| format!("{e} at logical index {index}"))
+/// The total of whole numbers stops only if the result itself does not fit.
+fn whole_total(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, String> {
+    let total = word_total(op, value);
+    match cell {
+        Kind::U8 => total
+            .filter(|total| (0..=255).contains(total))
+            .ok_or_else(|| u8_total(op)),
+        Kind::Int(_) if total.is_none() => return large_total(op, value),
+        _ => total.ok_or_else(|| total_overflow(op)),
+    }
+    .map(Scalar::int)
+}
+
+/// None if it, or an item, needs more than 64 bits.
+fn word_total(op: Binary, value: &Scalar) -> Option<i64> {
+    let multiply = op == Binary::Mul;
+    if let Scalar::Seq(items) = value
+        && let Some((start, count)) = items.as_range()
+    {
+        return if multiply {
+            crate::totals::range_product(start, count as u64)
+        } else {
+            crate::totals::range_sum(start, count as u64)
+        };
+    }
+    let word = |item: &Scalar| match item {
+        Scalar::Int(item) => item.word_or_error().ok(),
+        _ => unreachable!("checked whole items"),
     };
-    let total = match range_numbers(value) {
-        Some(numbers) => {
-            let mut total = start;
-            for (index, number) in numbers.enumerate() {
-                // Zero stays zero, however long the range is.
-                if op == Binary::Mul && total.word_or_error().is_ok_and(|total| total == 0) {
-                    break;
-                }
-                total = next(&total, &number.into(), index)?;
-            }
-            Ok(total)
+    let items = linear_items(value);
+    let quick = items.iter().try_fold(i64::from(multiply), |total, item| {
+        if multiply {
+            total.checked_mul(word(item)?)
+        } else {
+            total.checked_add(word(item)?)
         }
-        None => linear_items(value).iter().enumerate().try_fold(start, |total, (index, item)| {
-            let Scalar::Int(item) = item else {
-                unreachable!("checked Int items");
-            };
-            next(&total, item, index)
-        }),
-    };
-    total.map(Scalar::Int)
+    });
+    quick.or_else(|| {
+        let words = items.iter().map(word).collect::<Option<Vec<_>>>()?;
+        if multiply {
+            crate::totals::product(words.into_iter())
+        } else {
+            crate::totals::sum(words.into_iter())
+        }
+    })
+}
+
+/// The total of Ints that needs more than 64 bits. In a stock build this only
+/// finds the words for it.
+#[cold]
+fn large_total(op: Binary, value: &Scalar) -> Result<Scalar, String> {
+    use integer::{Integer, arithmetic};
+    let multiply = op == Binary::Mul;
+    let mut total = Integer::from(i64::from(multiply));
+    if let Scalar::Seq(items) = value
+        && let Some((start, count)) = items.as_range()
+    {
+        if multiply {
+            for number in (0..count).map(|at| start + at as i64) {
+                total = arithmetic(op, &total, &number.into())?;
+            }
+            return Ok(Scalar::Int(total));
+        }
+        // count × (first + last) ÷ 2
+        let (start, count) = (Integer::from(start), Integer::from(count as i64));
+        let mut twice = start.clone();
+        for (op, with) in [
+            (Binary::Add, start),
+            (Binary::Add, count.clone()),
+            (Binary::Sub, 1.into()),
+            (Binary::Mul, count),
+            (Binary::Quotient, 2.into()),
+        ] {
+            twice = arithmetic(op, &twice, &with)?;
+        }
+        return Ok(Scalar::Int(twice));
+    }
+    for item in linear_items(value) {
+        let Scalar::Int(item) = item else {
+            unreachable!("checked Int items");
+        };
+        total = arithmetic(op, &total, item)?;
+    }
+    Ok(Scalar::Int(total))
 }
 
 pub(super) fn offset(value: &Scalar) -> Result<usize, String> {

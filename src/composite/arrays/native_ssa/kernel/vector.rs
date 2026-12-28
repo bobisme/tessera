@@ -166,12 +166,7 @@ impl LoopBuilder<'_, '_> {
                 b.real(frame, Math::Div, operands, Some(small), output)?;
             }
             Vector::Product => {
-                let one = b.int(1)?;
-                let n = b.one(Op::Len(x))?;
-                let result = b.total(n, Type::I64, one, |b, i, product| {
-                    let value = b.get(x, i)?;
-                    b.calc(Math::Mul, product, value, site)
-                })?;
+                let result = b.whole_total(x, Math::Mul, (site, None))?;
                 b.scalar(output, result)?;
             }
             Vector::RealSum => {

@@ -94,8 +94,8 @@ impl Program {
             for (i, n) in nodes.iter().enumerate().skip(keys) {
                 let rhs = match n.op {
                     Op::Take(k) => format!("v{i}.get(..{k})?"),
-                    Op::Product => format!("v{i}.iter().copied().try_fold(1i64,i64::checked_mul)?"),
-                    Op::Sum => format!("v{i}.iter().copied().try_fold(0i64,i64::checked_add)?"),
+                    Op::Product => format!("totals::product_of(&v{i}[..])?"),
+                    Op::Sum => format!("totals::sum_of(&v{i}[..])?"),
                     Op::Length => format!("v{i}.len() as i64"),
                     _ => return None,
                 };

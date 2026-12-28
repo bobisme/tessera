@@ -131,8 +131,9 @@ pub(in crate::composite::arrays::native_ssa) fn compile(
         // lane. Replay one prefix at a time over all lanes. Each completed
         // prefix proves its stages succeeded everywhere, so the next prefix
         // can only fail at its final stage, with the original site and lane.
-        // If all pointwise prefixes succeed, the saved lane is the first
-        // reduction overflow: before it the accumulator followed stock order.
+        // If all pointwise prefixes succeed, only a step of the sum did not
+        // fit. A sum of whole numbers then stops only if its result does not
+        // fit. For F32 the saved lane is the first overflow.
         b.current = replay;
         let failed_lane = b.b.params(replay)?[0];
         for end in 1..=expressions.len() {
@@ -140,6 +141,14 @@ pub(in crate::composite::arrays::native_ssa) fn compile(
                 evaluate_lane(b, lane, &args, dense, &expressions[..end], None)?;
                 Ok(None)
             })?;
+        }
+        if let Some(site) = sum
+            && element == Scalar::I64
+        {
+            let total = b.exact_total(len, Math::Add, (site, Some(failed_lane)), |b, lane| {
+                evaluate_lane(b, lane, &args, dense, &expressions, None)
+            })?;
+            return b.end(Terminator::Return(vec![total]));
         }
         b.end(Terminator::Fail {
             site: sum.unwrap_or(bounds),

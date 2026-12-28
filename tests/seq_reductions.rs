@@ -112,13 +112,13 @@ fn empty_and_failing_sequences_behave_like_vectors() {
             "sum(xs)",
             "I64",
             "[[9223372036854775807, 1, -1]]",
-            "sum overflow at logical index 1",
+            "⟨result: 9223372036854775807⟩",
         ),
         (
             "sum(xs)",
             "I64",
-            "[[9223372036854775807, 1, -1]]",
-            "sum overflow at logical index 1",
+            "[[9223372036854775807, 1]]",
+            "sum overflow",
         ),
         (
             "product(xs)",

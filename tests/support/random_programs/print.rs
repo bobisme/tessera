@@ -215,6 +215,7 @@ pub fn expr(value: &Expr) -> String {
         Op::Not => call("not"),
         Op::Length => call("length"),
         Op::Sum => call("sum"),
+        Op::Product => call("product"),
         Op::Index => format!("{}[{}]", part(0), part(1)),
         Op::Slice => format!("slice({}, {}, {})", part(1), part(2), part(0)),
         Op::EachEqual => call("equalEach"),

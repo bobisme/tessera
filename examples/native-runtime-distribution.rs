@@ -146,6 +146,7 @@ fn build_in(
         source.with_file_name("provider_wire.rs"),
         source.with_file_name("bytes_layout.rs"),
         source.with_file_name("byte_search.rs"),
+        source.with_file_name("totals.rs"),
         source.with_file_name("bytes_v1.rs"),
         source.with_file_name("tokens_v1.rs"),
         source.with_file_name("digest_v1.rs"),

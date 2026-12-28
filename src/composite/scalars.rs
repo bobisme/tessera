@@ -4713,15 +4713,11 @@ impl Plan {
                 }
                 return self.eval_map::<RECORD>(i, *item, body, run, record);
             }
-            ScalarOp::ParSum if self.slots[i + 1] == Kind::U8 => {
-                value_ops::reduce(Binary::Add, &values[step.src], &Kind::U8)
-            }
-            ScalarOp::ParSum if let Some(mut numbers) = value_ops::range_numbers(&values[step.src]) => {
-                let add = |(at, sum): (usize, i64), n| sum.checked_add(n).map(|sum| (at + 1, sum)).ok_or(at);
-                numbers
-                    .try_fold((0, 0), add)
-                    .map(|(_, sum)| Scalar::int(sum))
-                    .or_else(|index| self.beyond_words(i, &values[step.src], index))
+            ScalarOp::ParSum
+                if self.slots[i + 1] == Kind::U8
+                    || value_ops::range_numbers(&values[step.src]).is_some() =>
+            {
+                value_ops::reduce(Binary::Add, &values[step.src], &self.slots[i + 1])
             }
             ScalarOp::ParSum => {
                 let workers = if run.parallel() {
@@ -4730,14 +4726,17 @@ impl Plan {
                     crate::parallel::Workers::serial()
                 };
                 workers
-                    .checked_sum(sums::linear_items(&values[step.src]), |value| {
+                    .sum(sums::linear_items(&values[step.src]), |value| {
                         let Scalar::Int(integer) = value else {
                             unreachable!("checked parSum element");
                         };
                         integer.word_or_error().ok()
                     })
                     .map(Scalar::int)
-                    .or_else(|index| self.beyond_words(i, &values[step.src], index))
+                    .map_or_else(
+                        || value_ops::reduce(Binary::Add, &values[step.src], &self.slots[i + 1]),
+                        Ok,
+                    )
             }
             ScalarOp::TryFold { .. } => {
                 return self.eval_try_fold::<RECORD>(i, run, record);
@@ -4879,16 +4878,6 @@ impl ScalarOp {
 }
 
 impl Plan {
-    /// `parSum` where the words of a worker do not fit: an Int is added up
-    /// again exactly, and an I64 stops at the item.
-    #[cold]
-    fn beyond_words(&self, i: usize, items: &Scalar, index: usize) -> Result<Scalar, String> {
-        match &self.slots[i + 1] {
-            Kind::Int(_) => value_ops::reduce(Binary::Add, items, &Kind::INT),
-            _ => Err(format!("integer overflow at index {index}")),
-        }
-    }
-
     /// Show both sides when the condition compares two values.
     fn false_assertion(&self, condition: &Step, values: &[Scalar]) -> String {
         let ScalarOp::Binary(op, rhs) = condition.op else {
@@ -6338,6 +6327,7 @@ Ok(started.elapsed().as_nanos() as u64)
         )
         .unwrap();
         artifact.ratio();
+        artifact.totals();
         artifact.include(
             "scalar_values",
             &[

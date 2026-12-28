@@ -96,6 +96,7 @@
 2 flat form, sequences and tables, rows in rows, texts, bytes, random numbers, effects, system seeds
 2 scalar form, lengths and slices of texts
 2 sequences and tables, copies of rows, rows in rows, texts, bytes, effects, tasks, HTTP serving, signals, outcomes of tasks
+1 flat form, sequences and tables, rows in rows, exact totals, texts
 1 flat form, sequences and tables, copies of rows, finding entries, changing entries, comparing sequences, sorting, words and frequencies, texts
 1 flat form, sequences and tables, copies of rows, finding entries, changing entries, sorting, texts
 1 flat form, sequences and tables, copies of rows, finding entries, changing entries, texts

@@ -260,7 +260,7 @@ fn selected_frequency_products_have_concrete_scope_and_full_witnesses() {
 fn selected_products_handle_missing_results_limits_and_overflow() {
     use std::io::Write;
     let mut input = tempfile::NamedTempFile::new().unwrap();
-    writeln!(input, "{} 2 0", i64::MAX).unwrap();
+    writeln!(input, "{} 2 1", i64::MAX).unwrap();
     let args = &[
         "--select",
         "product result",

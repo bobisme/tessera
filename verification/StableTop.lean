@@ -1140,8 +1140,8 @@ end Distance
 
 def opsWith (distance : List Int → Option Int) : Ops
   | 8, .vec xs, _ => (distance xs).map Value.integer
-  | 1, .vec xs, _ => (xs.foldlM (fun p x => checkedInt (p * x)) 1).map Value.integer
-  | 2, .vec xs, _ => (xs.foldlM (fun s x => checkedInt (s + x)) 0).map Value.integer
+  | 1, .vec xs, _ => (checkedInt (xs.foldl (· * ·) 1)).map Value.integer
+  | 2, .vec xs, _ => (checkedInt xs.sum).map Value.integer
   | 3, .vec xs, _ => (checkedInt xs.length).map Value.integer
   | 6, .vec xs, .vec ys =>
     if xs.length = ys.length then

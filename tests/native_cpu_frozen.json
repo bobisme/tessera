@@ -3805,11 +3805,11 @@
             "line": 15,
             "start": 41
           },
-          "message": "this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit at logical index 1",
+          "message": "this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit",
           "operation": "sum"
         },
         "status": 1,
-        "stderr": "this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit at logical index 1\n",
+        "stderr": "this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit\n",
         "stdout": ""
       },
       "input": "[[{\"name\":\"a\",\"cells\":[]},{\"name\":\"é\",\"cells\":[9223372036854775807,1]}]]",
@@ -4221,11 +4221,11 @@
           "line": 45,
           "start": 87
         },
-        "message": "sum overflow at logical index 1",
+        "message": "sum overflow",
         "operation": "sum"
       },
       "status": 1,
-      "stderr": "sum overflow at logical index 1\n",
+      "stderr": "sum overflow\n",
       "stdout": ""
     },
     "nested-row-scaled": {
@@ -4621,6 +4621,17 @@
         "--dims",
         "n=3"
       ],
+      "input": "9223372036854775807 1 -1",
+      "program": "tests/fixtures/backends/sum-int.tes",
+      "status": 0,
+      "stderr": "",
+      "stdout": "⟨result: 9223372036854775807⟩\n"
+    },
+    "reduction-result-overflow": {
+      "arguments": [
+        "--dims",
+        "n=3"
+      ],
       "builds": {
         "report": {
           "class": "resource_limit",
@@ -4630,18 +4641,18 @@
             "line": 2,
             "start": 6
           },
-          "message": "<repo>/tests/fixtures/backends/sum-int.tes:line 2: this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit at logical index 1",
+          "message": "<repo>/tests/fixtures/backends/sum-int.tes:line 2: this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit",
           "operation": "sum"
         },
         "status": 1,
-        "stderr": "<repo>/tests/fixtures/backends/sum-int.tes:line 2: this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit at logical index 1\n",
+        "stderr": "<repo>/tests/fixtures/backends/sum-int.tes:line 2: this Int needs more than 64 bits, the limit of native builds; tessera run has no such limit\n",
         "stdout": ""
       },
-      "input": "9223372036854775807 1 -1",
+      "input": "9223372036854775807 1 0",
       "program": "tests/fixtures/backends/sum-int.tes",
       "status": 0,
       "stderr": "",
-      "stdout": "⟨result: 9223372036854775807⟩\n"
+      "stdout": "⟨result: 9223372036854775808⟩\n"
     },
     "replace-new": {
       "after": {
@@ -6639,6 +6650,25 @@
       "stderr": "readText: InvalidUtf8(byteOffset: 2)\n",
       "stdout": "before\n"
     },
+    "transposed-sum-f64-overflow": {
+      "arguments": [],
+      "input": "1.7e308 -1.7e308 1.7e308 1",
+      "program": "tests/fixtures/backends/real-failure-index.tes",
+      "report": {
+        "class": "arithmetic",
+        "declaration": {
+          "end": 40,
+          "file": "<repo>/tests/fixtures/backends/real-failure-index.tes",
+          "line": 1,
+          "start": 37
+        },
+        "message": "<repo>/tests/fixtures/backends/real-failure-index.tes:line 1: sum overflow at logical index 1",
+        "operation": "sum"
+      },
+      "status": 1,
+      "stderr": "<repo>/tests/fixtures/backends/real-failure-index.tes:line 1: sum overflow at logical index 1\n",
+      "stdout": ""
+    },
     "transposed-sum-overflow": {
       "arguments": [],
       "input": "9223372036854775807 -1 1 2",
@@ -6651,11 +6681,11 @@
           "line": 1,
           "start": 37
         },
-        "message": "<repo>/tests/fixtures/backends/failure-index.tes:line 1: sum overflow at logical index 1",
+        "message": "<repo>/tests/fixtures/backends/failure-index.tes:line 1: sum overflow",
         "operation": "sum"
       },
       "status": 1,
-      "stderr": "<repo>/tests/fixtures/backends/failure-index.tes:line 1: sum overflow at logical index 1\n",
+      "stderr": "<repo>/tests/fixtures/backends/failure-index.tes:line 1: sum overflow\n",
       "stdout": ""
     },
     "trends-lag-overflow": {

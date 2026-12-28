@@ -1,1 +1,1 @@
-main(xs: Vec I64 n) → ⟨total: I64⟩ ← ⟨total: sum(xs)⟩
+main(xs: Vec I64 n) → ⟨total: I64⟩ ← ⟨total: xs → scanSum → reverse → take(1) → sum⟩

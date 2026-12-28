@@ -1,0 +1,1 @@
+main(xs: Matrix F64 2 2) → F64 ← sum(xs → transpose)

@@ -642,6 +642,11 @@ impl<'a> NativeArray<'a> {
                     _ => kernel,
                 }
                 .indexed_failure_reason();
+                if matches!(kernel, Kernel::Sum) && self.element == ssa::Scalar::I64 {
+                    let reason = self.beyond_says(index, reason);
+                    let failure = self.array_failure(index, TensorFailure::arithmetic(reason));
+                    return self.beyond_class(index, failure);
+                }
                 self.array_failure(
                     index,
                     TensorFailure::ArithmeticAt {

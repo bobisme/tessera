@@ -12,6 +12,7 @@ stderr, the report of a failure with --json, and the files after the run if they
 changed. An outcome on which the engines disagree is not written but named, and
 the exit status is then 1.
 """
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -22,6 +23,9 @@ FEATURES = ["--locked", "--no-default-features", "--features", "native-cranelift
 
 
 def main():
+    # No options. An unknown one, or --help, must not start to freeze.
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     build = ["cargo", "build", *FEATURES, "--bin", "tessera", "--example", "native-runtime-distribution"]
     if subprocess.run(build, cwd=ROOT).returncode:
         return 1

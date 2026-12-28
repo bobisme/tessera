@@ -13,6 +13,8 @@ use crate::observe::coverage::{ArrayInventory, BoundaryCase};
 use crate::type_syntax::{self, Length, Shape as Form, Type};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, parser::ArrayCallEvent, vector_input};
 use stages::Stage;
+use crate::totals;
+
 include!("arrays/runtime.rs");
 include!("arrays/failure.rs");
 const PATH_RUNTIME: &str = include_str!("../observe/array_paths.rs");
@@ -1718,9 +1720,10 @@ fn main()->std::process::ExitCode{
         embedded: Option<(usize, &str)>,
     ) {
         let module = embedded.map_or("array_runtime".into(), |(id, _)| format!("array_call_{id}"));
+        artifact.totals();
         writeln!(artifact.rust, "mod {module} {{").unwrap();
         artifact.rust.push_str(
-            "use super::{FailureClass, NativeFailure, Site, array_view, vector_input};\nuse array_view::LIMIT;\n",
+            "use super::{FailureClass, NativeFailure, Site, array_view, totals, vector_input};\nuse array_view::LIMIT;\n",
         );
         if embedded.is_some() {
             artifact.include(

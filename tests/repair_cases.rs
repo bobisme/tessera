@@ -214,7 +214,7 @@ fn reports_the_dependency_declaration_and_package_call() {
             "readings",
             "[package]\nname='readings'\nversion='0.1.0'\n",
             "lib.tes",
-            "pub total(xs: Vec I64 n) → I64 ← sum(xs)\n",
+            "pub total(xs: Vec I64 n) → I64 ← xs → scanSum → reverse → take(1) → sum\n",
         ),
     ] {
         let dir = root.path().join(package);
@@ -391,7 +391,7 @@ fn reports_an_unrepairable_failure_without_presenting_a_passing_candidate() {
     assert_eq!(generated["verdict"], "inconclusive");
     assert_eq!(generated["candidates"], json!([]));
     let minimized = &generated["evidence"][0]["minimized"];
-    assert_eq!(minimized["baseline"]["failure"]["operation"], "sum");
+    assert_eq!(minimized["baseline"]["failure"]["operation"], "scanSum");
     assert_eq!(minimized["input"]["values"], json!([i64::MAX, 1, -1]));
 }
 

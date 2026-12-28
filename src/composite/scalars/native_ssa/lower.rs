@@ -450,7 +450,37 @@ impl<'a> Lowering<'a> {
             );
         }
         statements.reverse();
+        self.leave_out_ranges(&mut statements, range);
         statements
+    }
+
+    /// Leave out the steps that make the list of a range if a sum or product in
+    /// the same region is all that reads it.
+    fn leave_out_ranges(&self, statements: &mut Vec<usize>, range: &Range<usize>) {
+        let found: Vec<_> = statements
+            .iter()
+            .filter_map(|&index| match &self.steps[index].op {
+                Operation::Value(super::values::Operation::Reduce { range, .. }) => range.as_ref(),
+                _ => None,
+            })
+            .map(|made| made.start..made.end)
+            // Not if they are part of a call that computes the count too.
+            .filter(|steps| {
+                let whole = |&index: &usize| {
+                    let call = self.shared_at(index, range).map(|call| call.steps.start);
+                    let call = call.or_else(|| {
+                        let call = self.closure_at(index, range)?;
+                        Some(call.body.steps.start)
+                    });
+                    call.is_none_or(|start| start >= steps.start)
+                };
+                let mut inside = statements.iter().filter(|index| steps.contains(index));
+                range.start <= steps.start && inside.clone().next().is_some() && inside.all(whole)
+            })
+            .collect();
+        if !found.is_empty() {
+            statements.retain(|index| !found.iter().any(|steps| steps.contains(index)));
+        }
     }
 
     /// Lower statements of a region, in order.

@@ -298,7 +298,61 @@ fn lists(step: &Step, kinds: &[Kind]) -> Vec<(usize, bool)> {
     }
 }
 
+/// A range whose list only one sum or product reads.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Made {
+    /// The first step that makes the list, its slot, and the last copy of it.
+    pub(super) start: usize,
+    pub(super) list: usize,
+    pub(super) end: usize,
+    pub(super) count: usize,
+    pub(super) low: Option<usize>,
+}
+
 impl Plan {
+    /// The range that step `index` reads, if nothing else does.
+    pub(super) fn made_for(&self, index: usize) -> Option<Made> {
+        // The result of a library function has a slot of its own.
+        let end = self.steps[index].src;
+        let mut list = end;
+        let copied = |slot: usize| {
+            let step = &self.steps[slot.checked_sub(1)?];
+            let same = self.slots[step.src] == self.slots[slot];
+            (matches!(step.op, ScalarOp::Ascribe(_, None)) && same).then_some(step.src)
+        };
+        while let Some(source) = copied(list) {
+            list = source;
+        }
+        let made = self.ranges.iter().enumerate().find_map(|(start, note)| match *note {
+            Note::Range {
+                count,
+                low,
+                end: slot,
+            } if slot == list => Some(Made {
+                start,
+                list,
+                end,
+                count,
+                low,
+            }),
+            _ => None,
+        })?;
+        // Only copies may follow the list.
+        let copies = list..end;
+        if !copies.clone().all(|at| copied(at + 1).is_some()) {
+            return None;
+        }
+        let found = |slot: usize| (list..=end).contains(&slot);
+        let reads = |(at, step): (usize, &Step)| {
+            let results = step.op.nested().into_iter().map(|block| block.result);
+            let read = super::flow::operands(step).chain(results).any(found);
+            read && at != index && !copies.contains(&at)
+        };
+        let read = self.steps.iter().enumerate().any(reads);
+        let published = self.outputs.iter().any(|&(_, slot)| found(slot));
+        (!read && !published).then_some(made)
+    }
+
     /// Empty if the program has no ranges.
     /// Where the library makes a range: the first step, the slot of the count and
     /// the step after the last. `None` if there is nothing to note anywhere.

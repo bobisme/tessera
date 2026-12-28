@@ -164,6 +164,7 @@ pub enum Op {
     Not,
     Length,
     Sum,
+    Product,
     /// Array, index.
     Index,
     /// Array, start, end.

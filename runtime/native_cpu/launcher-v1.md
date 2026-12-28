@@ -447,6 +447,11 @@ The `bytes-find` feature adds `nc_bytes_find_v1`, which searches a range of
 bytes in linear time. Programs that are built with Rust compile the same
 `byte_search.rs`.
 
+`nc_seq_i64_total_v1` and `nc_rows_total_v1` return the exact sum or product of
+whole numbers and whether it fits in 64 bits. A program calls them only after a
+step of its own loop did not fit. The compiler and programs that are built with
+Rust use the same `totals.rs`.
+
 The `sha256` feature adds `nc_bytes_sha256_v1`, which returns an independent
 owner of the digest as 64 lowercase hexadecimal digits. It compiles the source
 of the interpreter's `sha256Hex` and the same version of the `sha2` crate, which

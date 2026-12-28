@@ -111,7 +111,7 @@ fn numerical_cases(isolated: bool) {
     assert_eq!(report["storage"], json!([]));
     assert_eq!(
         report["runtime_components"],
-        json!(["checked_stdio", "vector_driver"])
+        json!(["checked_stdio", "totals", "vector_driver"])
     );
     let code = generated_rust(&root.join("main.tes"));
     assert!(!code.contains("fn histogram("));
@@ -328,7 +328,8 @@ fn reachability_changes_the_selected_runtime_components() {
             "ratio",
             "scalar_driver",
             "scalar_text_input",
-            "scalar_values"
+            "scalar_values",
+            "totals"
         ])
     );
     let report = inventory(root, "matrix.tes", "matrix");
@@ -338,7 +339,8 @@ fn reachability_changes_the_selected_runtime_components() {
             "array_driver",
             "array_kernels",
             "array_view",
-            "checked_stdio"
+            "checked_stdio",
+            "totals"
         ])
     );
 }

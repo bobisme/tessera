@@ -1,9 +1,9 @@
 //! Ordered Seq Int loops with static callback bodies and explicit owner moves.
-use super::{Builder, Lowering, guard, guard_u8, guard_with_lane, leave, one};
+use super::{Builder, Lowering, checked_op, guard, guard_u8, guard_with_lane, leave, one};
 use crate::composite::scalars::native_ssa::sequence::{
     BUFFER, Cell, Flatten, Loop, Map, Operation, Producer, part_literal,
 };
-use crate::composite::scalars::{Kind, ScalarOp};
+use crate::composite::scalars::{Kind, ScalarOp, ranges::Made};
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, FunctionId, Math, Metadata, Op, SiteId, Terminator,
     Type, ValueId,
@@ -344,13 +344,140 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Fold Int items with checked arithmetic, naming the item that overflows.
+    /// The sum or product of whole numbers, which stops only if the result does
+    /// not fit. The loop checks each step, and the runtime takes over with all
+    /// items if one does not fit.
+    pub(super) fn whole_total(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        (source, cell, exact): (usize, Cell, FunctionId),
+        (op, narrow): (Math, bool),
+        [overflow, invalid]: [SiteId; 2],
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
+        let items = (source, cell, Type::I64);
+        let sites = [overflow, invalid];
+        if builder.redirected().is_some() {
+            // A failed check in fused loops leads to the separate loops.
+            let total = self.reduce(builder, block, items, op, sites, metadata)?[0];
+            if narrow {
+                guard_u8(builder, block, total, overflow, None, metadata)?;
+            }
+            return Ok(total);
+        }
+        let again = builder.block(&[], metadata.clone())?;
+        let done = builder.block(&[Type::I64], metadata.clone())?;
+        builder.redirect(Some(again));
+        let quick = self.reduce(builder, block, items, op, sites, metadata);
+        builder.redirect(None);
+        let quick = Terminator::Jump(Edge::new(done, quick?));
+        builder.terminate(*block, quick, metadata.clone())?;
+        *block = again;
+        let multiply = constant(builder, *block, i64::from(op == Math::Mul), metadata)?;
+        let call = Op::Call(exact, vec![self.value(source), multiply]);
+        let found = builder.emit(*block, call, metadata.clone())?;
+        let no = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
+        let bad = one(builder, *block, Op::Compare(Compare::Eq, found[1], no), metadata)?;
+        guard(builder, block, bad, overflow, metadata)?;
+        let exact = Terminator::Jump(Edge::new(done, vec![found[0]]));
+        builder.terminate(*block, exact, metadata.clone())?;
+        *block = done;
+        let total = builder.params(done)?[0];
+        if narrow {
+            guard_u8(builder, block, total, overflow, None, metadata)?;
+        }
+        Ok(total)
+    }
+
+    /// Whether the list of a range exists. `statements_of` leaves out its steps
+    /// if only this sum or product reads it.
+    pub(super) fn made(&self, range: &Made) -> bool {
+        self.slots[range.end].is_some()
+    }
+
+    /// The same for the numbers of a range, without a list: `totals::range_sum`
+    /// and `totals::range_product`.
+    pub(super) fn range_total(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        op: Math,
+        range: &Made,
+        overflow: SiteId,
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
+        let [zero, unit, two] = [0, 1, 2].map(|n| constant(builder, *block, n, metadata));
+        let [zero, unit, two] = [zero?, unit?, two?];
+        let count = self.value(range.count);
+        let start = range.low.map_or(zero, |low| self.value(low));
+        let compare = |builder: &mut Builder<'_>, block, compare, a, b| {
+            one(builder, block, Op::Compare(compare, a, b), metadata)
+        };
+        let empty = compare(builder, *block, Compare::Le, count, zero)?;
+        let start = one(builder, *block, Op::Select(empty, zero, start), metadata)?;
+        let count = one(builder, *block, Op::Select(empty, zero, count), metadata)?;
+        let rest = one(builder, *block, Op::WrapSub(count, unit), metadata)?;
+        let rest = one(builder, *block, Op::Select(empty, zero, rest), metadata)?;
+        // The items of `map(offset ↦ low + offset, …)` in a program can be too
+        // large, and then the step of the item fails.
+        let last = match range.low {
+            Some(_) => {
+                let add = Op::Checked(Math::Add, start, rest);
+                checked_op(builder, block, add, &self.steps[range.list - 2])?
+            }
+            None => rest,
+        };
+        if op == Math::Mul {
+            // Without 0 the size only grows, and passes 64 bits at the latest
+            // with the 21st number. With 0 there is nothing to multiply.
+            let none = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
+            let below = compare(builder, *block, Compare::Le, start, zero)?;
+            let above = compare(builder, *block, Compare::Ge, last, zero)?;
+            let has = one(builder, *block, Op::Select(below, above, none), metadata)?;
+            let has = one(builder, *block, Op::Select(empty, none, has), metadata)?;
+            let count = one(builder, *block, Op::Select(has, zero, count), metadata)?;
+            let first = one(builder, *block, Op::Select(has, zero, unit), metadata)?;
+            let extent = Extent::Count(count);
+            let state = vec![first];
+            let total = self.counted_loop(builder, block, extent, state, overflow, metadata, {
+                |_, builder, work, lane, state| {
+                    let item = one(builder, *work, Op::WrapAdd(start, lane), metadata)?;
+                    let next = Op::Checked(Math::Mul, state[0], item);
+                    let next = builder.emit(*work, next, metadata.clone())?;
+                    guard(builder, work, next[1], overflow, metadata)?;
+                    Ok(vec![next[0]])
+                }
+            })?;
+            return Ok(total[0]);
+        }
+        // An odd count: count × middle. An even one: half × (first + last). Each
+        // step fits if the result does.
+        let half = Op::Checked(Math::Div, count, two);
+        let half = builder.emit(*block, half, metadata.clone())?[0];
+        let twice = one(builder, *block, Op::WrapAdd(half, half), metadata)?;
+        let odd = compare(builder, *block, Compare::Ne, twice, count)?;
+        let to = one(builder, *block, Op::Select(odd, half, rest), metadata)?;
+        // At most the last number.
+        let to = one(builder, *block, Op::WrapAdd(start, to), metadata)?;
+        let from = one(builder, *block, Op::Select(odd, zero, start), metadata)?;
+        let factor = one(builder, *block, Op::Select(odd, count, half), metadata)?;
+        let mut total = to;
+        for (op, with) in [(Math::Add, from), (Math::Mul, factor)] {
+            let next = builder.emit(*block, Op::Checked(op, total, with), metadata.clone())?;
+            guard(builder, block, next[1], overflow, metadata)?;
+            total = next[0];
+        }
+        Ok(total)
+    }
+
+    /// Fold numbers with checked arithmetic, naming the item that overflows.
     pub(super) fn reduce(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         (source, cell, ty): (usize, Cell, Type),
-        (op, narrow): (Math, bool),
+        op: Math,
         [overflow, invalid]: [SiteId; 2],
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
@@ -373,9 +500,6 @@ impl Lowering<'_> {
                 let next = Op::Checked(op, state[0], item);
                 let next = builder.emit(*work, next, metadata.clone())?;
                 guard_with_lane(builder, work, next[1], overflow, Some(lane), metadata)?;
-                if narrow {
-                    guard_u8(builder, work, next[0], overflow, Some(lane), metadata)?;
-                }
                 Ok(vec![next[0]])
             },
         )

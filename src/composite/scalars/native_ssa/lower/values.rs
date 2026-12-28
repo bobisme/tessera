@@ -216,16 +216,26 @@ impl<'a> Lowering<'a> {
                 cell,
                 ty,
                 op,
+                exact,
+                range,
                 overflow,
                 invalid,
-            } => self.reduce(
-                builder,
-                block,
-                (source, cell, ty),
-                (op, narrow),
-                [overflow, invalid],
-                metadata,
-            ),
+            } => {
+                if let Some(range) = range
+                    && !self.made(&range)
+                {
+                    let total = self.range_total(builder, block, op, &range, overflow, metadata)?;
+                    return Ok(vec![total]);
+                }
+                let sites = [overflow, invalid];
+                let Some(exact) = exact else {
+                    return self.reduce(builder, block, (source, cell, ty), op, sites, metadata);
+                };
+                let items = (source, cell, exact);
+                let total =
+                    self.whole_total(builder, block, items, (op, narrow), sites, metadata)?;
+                Ok(vec![total])
+            }
             &Operation::RealFromDecimal { callee, invalid } => {
                 let call = Op::Call(callee, vec![self.value(source)]);
                 optional(builder, block, call, invalid, metadata)

@@ -182,6 +182,20 @@ impl CpuArtifact {
         }
     }
 
+    /// `sum` and `product` of whole numbers.
+    pub(super) fn totals(&mut self) {
+        if !self.runtime_components.contains("totals") {
+            self.include(
+                "totals",
+                &[
+                    "\n#[allow(dead_code)]\nmod totals {\n",
+                    include_str!("../../runtime/native_cpu/totals.rs"),
+                    "}\n",
+                ],
+            );
+        }
+    }
+
     pub(super) fn array_view(&mut self) {
         self.include(
             "array_view",
@@ -420,6 +434,10 @@ if use{src} {{for &x in v{src}.iter() {{
         artifact.checked_stdio();
         let input = sites.site("input", self.graph.span(1), None);
         writeln!(artifact.rust, "const INPUT_SITE: Site = {input};").unwrap();
+        let whole = |op: &Op| matches!(op, Op::Sum | Op::Product);
+        if self.has_contracts() || self.graph.nodes.iter().any(|node| whole(&node.op)) {
+            artifact.totals();
+        }
         if self.has_contracts() {
             // Every run admits the input, evaluates the ordered body and
             // checks each promise with its interpreter diagnostic. There is
@@ -603,7 +621,7 @@ if use{src} {{for &x in v{src}.iter() {{
                     )
                 }
                 (Op::Sum, route) => {
-                    let checked = format!("v{a}.iter().copied().try_fold(0i64,i64::checked_add)?");
+                    let checked = format!("totals::sum_of(&v{a})?");
                     if matches!(route, Route::Summary) {
                         format!(
                             "if use{a} && n{a}*m{a}<=i64::MAX as u128 {{s{a}[1]}} else {{{checked}}}"
@@ -613,7 +631,7 @@ if use{src} {{for &x in v{src}.iter() {{
                     }
                 }
                 (Op::Product, _) => {
-                    format!("v{a}.iter().copied().try_fold(1i64,i64::checked_mul)?")
+                    format!("totals::product_of(&v{a})?")
                 }
                 (Op::ToF64, _) if node.ty == Ty::Real => format!("v{a} as f64"),
                 (Op::ToF64, _) if lazy => format!("|i:usize| Some(v{a}[i] as f64)"),

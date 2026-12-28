@@ -3540,6 +3540,17 @@ pub unsafe extern "C" fn nc_rows_word_v1(args: *const u64, out: *mut u64, _: *mu
     0
 }
 
+/// `nc_seq_i64_total_v1` for rows of one word, such as U8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_total_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, multiply] = unsafe { args.cast::<[u64; 3]>().read() };
+    let rows = unsafe { Rows::read(address, count) };
+    let items = (0..rows.len).map(|row| rows.word(row, 0) as i64);
+    let found = sequence_i64_v1::total(items, multiply);
+    unsafe { out.cast::<[u64; 2]>().write(found) };
+    0
+}
+
 /// Returns whether the bytes were copied in. A refusal leaves the block valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_set_text_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {

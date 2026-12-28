@@ -18,16 +18,19 @@ pub(crate) enum Helper {
     Pair,
     Same,
     Extend,
+    /// The exact sum or product, and whether it fits.
+    Total,
 }
 
 impl Helper {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
         Self::Pair,
         Self::Same,
         Self::Extend,
+        Self::Total,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -66,6 +69,12 @@ impl Helper {
                 &[(BUFFER, Param::Take(Owner::Unique)), LOAN],
                 &[OWNER, FLAG],
                 &[Effect::ReadMemory, Effect::WriteMemory, Effect::Host],
+            ),
+            Self::Total => (
+                "nc_seq_i64_total_v1",
+                &[LOAN, INT],
+                &[NUMBER, FLAG],
+                &[Effect::ReadMemory],
             ),
             Self::Pair => (
                 "nc_table_i64_pair_v1",

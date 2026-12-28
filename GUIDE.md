@@ -250,7 +250,7 @@ cargo run -q -- synth examples/specs/report.tes --certify --input examples/stats
 # Sample passed: ⟨count: 5, total: 15, product: 120, energy: 55, mean: 3, variance: 2⟩
 ```
 
-`spec` reports a deterministic formula with possible arithmetic failure. Integer folds check every intermediate value in input order. Mean divides the checked sum by the count after conversion to binary64. Population variance averages the squared deviations from that rounded mean, dividing by `n`. Arithmetic failure in any field fails the whole report.
+`spec` reports a deterministic formula with possible arithmetic failure. A sum or product of integers fails only if its result does not fit in 64 bits, whatever the running totals are. Mean divides the checked sum by the count after conversion to binary64. Population variance averages the squared deviations from that rounded mean, dividing by `n`. Arithmetic failure in any field fails the whole report.
 
 Use `--no-lean --source` for executable source alone or `--certificate` for a Lean module. The [resumable workflow](verification/session.md#scalar-reports) can also prove that sharing arithmetic preserves behavior. Reports support up to 16 scalar fields and 32 operations, with input length lower bounds. Vector fields, custom formulas, learned helpers and branch proofs are outside this mode.
 
@@ -266,7 +266,7 @@ Use one declaration per field, with spaces around operators as in [the example](
 | Equation form | Meaning |
 | --- | --- |
 | `ensures n = length input` | Input count |
-| `ensures s = sum input` or `ensures p = product input` | Ordered checked fold |
+| `ensures s = sum input` or `ensures p = product input` | Exact total, which has to fit in 64 bits |
 | `ensures e = ∑i input[i]²` | Checked sum of squares |
 | `ensures m = s ÷ n` | Rounded mean; `s` must resolve to the sum and `n` to the count |
 | `ensures v = mean ((input - m)²)` | Population variance centered on the declared mean |
@@ -857,9 +857,9 @@ tessera case repair "$fixtures/history-broken.tes" "$fixtures/history-candidate.
   "$fixtures/history-reference.tes" "$fixtures/history.json" --public
 ```
 
-The first example reduces a checked integer overflow to
-`[9223372036854775807, 1, -1]`. Removing `-1` would also make the reference
-overflow, so it keeps that element. The second reduces the failing order
+The first example takes the last of all running totals, and each of these has to
+fit in 64 bits. It is reduced to `[9223372036854775807, 1, -1]`. Without `-1` the total itself
+does not fit, so the reference stops too, and that element stays. The second reduces the failing order
 history to `[1, 2]` (authorize, then ship). `[2]` fails at a different
 source location and is retained as a separate fixture. Use the broken entry
 in place of either candidate to get a failing report.

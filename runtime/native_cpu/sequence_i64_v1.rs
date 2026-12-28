@@ -9,6 +9,10 @@
 //! `extend` can append in place. A loan may have no such word.
 use std::{alloc, ptr, slice};
 
+#[allow(dead_code)]
+#[path = "totals.rs"]
+pub(crate) mod totals;
+
 /// `(first, second, present)` of pair `index` in a span of interleaved pairs.
 /// It keeps its first name, so packages without `flat-text` still serve it.
 #[unsafe(no_mangle)]
@@ -25,6 +29,30 @@ pub unsafe extern "C" fn nc_table_i64_pair_v1(args: *const u64, out: *mut u64, _
     let result = pair.map_or([0, 0, 0], |pair| [pair[0] as u64, pair[1] as u64, 1]);
     unsafe { ptr::copy_nonoverlapping(result.as_ptr(), out, 3) };
     0
+}
+
+/// `(total, fits)` of the items: their product if the last word is 1, else their
+/// sum. Generated loops come here if a step does not fit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_seq_i64_total_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, len, multiply] = unsafe { args.cast::<[u64; 3]>().read() };
+    let items: &[i64] = if len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(address as *const i64, len as usize) }
+    };
+    let found = total(items.iter().copied(), multiply);
+    unsafe { out.cast::<[u64; 2]>().write(found) };
+    0
+}
+
+pub(super) fn total(items: impl Iterator<Item = i64>, multiply: u64) -> [u64; 2] {
+    let found = if multiply == 1 {
+        totals::product(items)
+    } else {
+        totals::sum(items)
+    };
+    found.map_or([0, 0], |total| [total as u64, 1])
 }
 
 // An empty handle is a no-op owner, including on allocation refusal.

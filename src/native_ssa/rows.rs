@@ -52,6 +52,8 @@ pub(crate) enum Helper {
     Sorted,
     FromInts,
     ToInts,
+    /// The exact sum or product of rows of one word, and whether it fits.
+    Total,
     IntFrequencies,
     Split,
     Offsets,
@@ -147,7 +149,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 92] = [
+    const ALL: [Self; 93] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -181,6 +183,7 @@ impl Helper {
         Self::ProductI64,
         Self::ProductF64,
         Self::ProductF32,
+        Self::Total,
         Self::IntFrequencies,
         Self::Split,
         Self::Offsets,
@@ -418,6 +421,7 @@ impl Helper {
                 &[FLAG],
                 PRODUCT,
             ),
+            Self::Total => ("nc_rows_total_v1", &[LOAN, INT], &[NUMBER, FLAG], READ),
             Self::IntFrequencies => ("nc_rows_frequencies_i64_v1", &[SPAN], &[OWNER, FLAG], BUILD),
             Self::Split => ("nc_rows_split_v1", &[TEXT, TEXT], &[OWNER, FLAG], BUILD),
             Self::Graphemes => ("nc_unicode_graphemes_v1", &[TEXT], &[OWNER, FLAG], BUILD),

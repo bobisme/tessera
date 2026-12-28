@@ -71,62 +71,19 @@ impl Workers {
         result.unwrap_or_else(|_| vec![work(0, input)])
     }
 
-    /// A checked left sum with parallel prefix validation. An error carries the
-    /// index at which the original left-to-right sum would first overflow, or
-    /// meet an item that is no 64-bit integer.
-    pub(crate) fn checked_sum<T: Sync>(
+    /// The exact sum. None if it, or an item, is no 64-bit integer.
+    pub(crate) fn sum<T: Sync>(
         &self,
         input: &[T],
         integer: impl Fn(&T) -> Option<i64> + Sync,
-    ) -> Result<i64, usize> {
-        if self.0.get() == 1 || input.len() <= 1 {
-            return ordered_sum(0, 0, input, &integer);
-        }
-        let prefixes = self.map_chunks(input, |start, chunk| {
-            let mut total = 0_i128;
-            let mut min = 0;
-            let mut max = 0;
-            for value in chunk.iter().map(&integer) {
-                let Some(value) = value else {
-                    // Below every offset, so the partition is replayed.
-                    min = i128::MIN / 2;
-                    break;
-                };
-                // Every prefix of a slice of i64s fits i128 on supported
-                // targets: it has at most usize::MAX terms of magnitude 2^63.
-                total += i128::from(value);
-                min = min.min(total);
-                max = max.max(total);
-            }
-            (start, total, min, max)
+    ) -> Option<i64> {
+        // A sum of fewer than 2^64 words fits in 128 bits.
+        let sums = self.map_chunks(input, |_, chunk| {
+            let mut words = chunk.iter().map(&integer);
+            words.try_fold(0, |sum, word| Some(sum + i128::from(word?)))
         });
-        let mut sum = 0;
-        for (partition, &(start, total, min, max)) in prefixes.iter().enumerate() {
-            let offset = i128::from(sum);
-            if offset + min < i128::from(i64::MIN) || offset + max > i128::from(i64::MAX) {
-                // Previous partitions already validated. Replay only the
-                // failing partition to recover the first checked index.
-                let end = prefixes.get(partition + 1).map_or(input.len(), |p| p.0);
-                return ordered_sum(sum, start, &input[start..end], &integer);
-            }
-            sum = (offset + total) as i64;
-        }
-        Ok(sum)
+        i64::try_from(sums.into_iter().sum::<Option<i128>>()?).ok()
     }
-}
-
-fn ordered_sum<T>(
-    mut sum: i64,
-    start: usize,
-    input: &[T],
-    integer: impl Fn(&T) -> Option<i64>,
-) -> Result<i64, usize> {
-    for (offset, value) in input.iter().map(integer).enumerate() {
-        sum = value
-            .and_then(|value| sum.checked_add(value))
-            .ok_or(start + offset)?;
-    }
-    Ok(sum)
 }
 
 #[cfg(test)]
@@ -200,29 +157,26 @@ mod tests {
     }
 
     #[test]
-    fn parallel_sum_validates_original_prefixes() {
+    fn parallel_sum_fails_only_if_the_result_does_not_fit() {
         const MAX: i64 = i64::MAX;
         const MIN: i64 = i64::MIN;
         for (input, expected) in [
-            (&[][..], Ok(0)),
-            (&[MAX][..], Ok(MAX)),
-            (&[1, 2, 3, 4, 5][..], Ok(15)),
-            (&[MAX, 1, -1][..], Err(1)),
-            (&[MIN, -1, 1][..], Err(1)),
-            (&[MAX, 0, 0, 1, -1, 0][..], Err(3)),
-            (&[MIN, 0, 0, -1, 1, 0][..], Err(3)),
-            // A chunk may overflow by itself even when every original prefix fits.
-            (&[MIN, 0, MAX, 1][..], Ok(0)),
-            (&[MAX, 0, MIN, -1][..], Ok(-2)),
+            (&[][..], Some(0)),
+            (&[MAX][..], Some(MAX)),
+            (&[1, 2, 3, 4, 5][..], Some(15)),
+            (&[MAX, 1, -1][..], Some(MAX)),
+            (&[MIN, -1, 1][..], Some(MIN)),
+            (&[MAX, 0, 0, 1][..], None),
+            (&[MIN, 0, 0, -1, 0][..], None),
+            (&[MIN, 0, MAX, 1][..], Some(0)),
+            (&[MAX, MAX, MAX, MIN, MIN, MIN][..], Some(-3)),
         ] {
             for count in [1, 2, 3, 8] {
-                assert_eq!(
-                    workers(count).checked_sum(input, |value| Some(*value)),
-                    expected,
-                    "{input:?}"
-                );
+                let sum = workers(count).sum(input, |value| Some(*value));
+                assert_eq!(sum, expected, "{input:?}");
             }
         }
+        assert_eq!(workers(2).sum(&[1, 2], |_| None), None);
     }
 
     #[test]

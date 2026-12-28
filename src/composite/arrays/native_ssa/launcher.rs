@@ -256,14 +256,13 @@ impl NativeArray<'_> {
                 .filter_map(|(i, site)| site.map(|site| (i, site)))
             {
                 // The ranked oracle and vector binary oracle have the lane
-                // at the end of their message; vector sum has no lane text.
+                // at the end of their message; a whole sum has no lane text.
                 let sample = usize::MAX;
                 append_count(&mut bytes, site.0)?;
                 let failure = self.arithmetic_failure(index, stage.kernel, sample, i == 1);
                 let lane = sample.to_string();
                 let marker = if matches!(stage.kernel, Kernel::Matmul)
-                    || matches!(self.source, Source::Vector(..))
-                        && matches!(stage.kernel, Kernel::Sum)
+                    || matches!(stage.kernel, Kernel::Sum) && self.element == ssa::Scalar::I64
                 {
                     ""
                 } else {

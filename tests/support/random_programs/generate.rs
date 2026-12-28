@@ -1794,7 +1794,12 @@ impl Maker {
                     } else {
                         seq(Ty::Int)
                     };
-                    new(Op::Sum, vec![self.expr(&of, less)])
+                    let op = if self.random.chance(30) {
+                        Op::Product
+                    } else {
+                        Op::Sum
+                    };
+                    new(op, vec![self.expr(&of, less)])
                 }
                 11 | 12 => {
                     let of = self.items();

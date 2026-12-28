@@ -63,9 +63,9 @@ impl Metric {
     }
 
     // Execute the declared formula independently of the program's slots.
-    // Checked integer folds are ordered, including overflow before cancellation.
+    // A sum or product fails only if the result does not fit.
     pub(crate) fn result(self, xs: &[i64]) -> Option<Value> {
-        let sum = || xs.iter().copied().try_fold(0i64, i64::checked_add);
+        let sum = || crate::totals::sum_of(xs);
         let integer = match self {
             Self::Count | Self::Sum | Self::Product | Self::Energy => {
                 self.rule().expect("shared integer formula").formula(xs)?

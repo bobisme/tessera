@@ -125,12 +125,18 @@ fn arrays_report_the_first_logical_index_in_each_cpu_execution_mode() {
     let output_dir = tempfile::tempdir().unwrap();
     let cli = env!("CARGO_BIN_EXE_tessera");
     for (name, operation, input, reason) in [
-        // Stored order overflows at index 3; transposed logical order
-        // overflows at index 1 before the -1 can cancel.
+        // A sum of integers has no item that is at fault.
         (
             "failure-index",
             "sum",
             format!("{} -1 1 2", i64::MAX),
+            "sum overflow",
+        ),
+        // In the order of storage, 1.7e308 and -1.7e308 would cancel first.
+        (
+            "real-failure-index",
+            "sum",
+            "1.7e308 -1.7e308 1.7e308 1".into(),
             "sum overflow at logical index 1",
         ),
         // The fast loop encounters index 3 (column 1) before index 4

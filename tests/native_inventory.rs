@@ -25,6 +25,7 @@ const INTERNAL: &[&str] = &[
     "scalar_text_input",
     "scalar_values",
     "structured_tasks",
+    "totals",
     "unicode_lowercase",
     "utf8_word_stream",
     "word_count_report",

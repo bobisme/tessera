@@ -6,6 +6,7 @@ use super::array_wire::{
     Action, Array, Boundary, Cells, Check, Contract, Diagnostic, Each, EmptyAxis, Extent, Fusion,
     Layout, Stage, ViewAxis, ViewFactor, buffer_count,
 };
+use super::sequence_i64_v1::totals;
 use super::wire::{INT_LIMIT, Kind};
 use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
 use std::{borrow::Cow, fmt::Write as _, str::FromStr};
@@ -712,7 +713,6 @@ impl<'r, T: Cell> Run<'r, T> {
                 let views = views(roots, slots, shapes, ranges, &region.operands)?;
                 let operands = views.iter().collect::<Vec<_>>();
                 if let Some(value) = fuse(
-                    program.vector,
                     region,
                     schedule.boundaries,
                     &operands,
@@ -1236,7 +1236,6 @@ fn staging<T: Cell>(len: usize) -> Result<Vec<T>, Failure<'static>> {
 }
 
 fn fuse<T: Cell>(
-    vector: bool,
     region: &Fusion,
     boundaries: &[Boundary<'static>],
     operands: &[&Value<'_, T>],
@@ -1296,14 +1295,13 @@ fn fuse<T: Cell>(
                         .any(|(site, _)| *site as u64 == failure[0])
                 })
                 .ok_or_else(protocol)?;
-            Err(arithmetic_failure(vector, stage, failure, count)?)
+            Err(arithmetic_failure(stage, failure, count)?)
         }
         _ => Err(protocol()),
     }
 }
 
 fn arithmetic_failure(
-    vector: bool,
     stage: &Stage<'static>,
     failure: [u64; 3],
     logical_limit: usize,
@@ -1316,10 +1314,8 @@ fn arithmetic_failure(
     if failure[1] != 1 || failure[2] >= logical_limit as u64 {
         return Err(protocol());
     }
-    // These reference diagnostics do not name a lane.
-    let lane = if matches!(stage.action, Action::Matmul)
-        || vector && matches!(stage.action, Action::Sum)
-    {
+    // A diagnostic that does not name a lane has nothing before it.
+    let lane = if diagnostic.before.is_empty() {
         String::new()
     } else {
         failure[2].to_string()
@@ -1598,7 +1594,6 @@ fn invoke<T: Cell>(
         },
         1 => {
             return Err(arithmetic_failure(
-                vector,
                 stage,
                 failure,
                 failure_limit.unwrap_or(logical_limit),

@@ -534,6 +534,10 @@ impl LoopBuilder<'_, '_> {
             return self.checked(Math::Add, zero, source, site, lane);
         }
         let n = self.one(Op::Len(source))?;
+        if element == Scalar::I64 {
+            let lane = self.int(0)?;
+            return self.whole_total(source, Math::Add, (site, Some(lane)));
+        }
         let result = self.fold(n, Some((Type::Scalar(element), zero)), |b, i, acc| {
             // The loop head proves i < len. Record the lower bound on the
             // success edge as well for the storage verifier.
@@ -544,6 +548,114 @@ impl LoopBuilder<'_, '_> {
             b.checked(Math::Add, acc.unwrap(), x, site, i).map(Some)
         })?;
         Ok(result.unwrap())
+    }
+
+    /// The sum or product of whole numbers, which stops only if the result does
+    /// not fit.
+    fn whole_total(
+        &mut self,
+        source: ValueId,
+        op: Math,
+        failure: (SiteId, Option<ValueId>),
+    ) -> Result<ValueId, Error> {
+        let again = self.block(&[])?;
+        let done = self.block(&[Type::I64])?;
+        let start = self.int(i64::from(op == Math::Mul))?;
+        let n = self.one(Op::Len(source))?;
+        let quick = self.fold(n, Some((Type::I64, start)), |b, i, total| {
+            let x = b.item(source, i)?;
+            let next = Op::Checked(op, total.unwrap(), x);
+            let next = b.b.emit(b.current, next, b.metadata.clone())?;
+            let fits = b.block(&[])?;
+            b.end(Terminator::Branch(
+                next[1],
+                Edge::new(again, []),
+                Edge::new(fits, []),
+            ))?;
+            b.current = fits;
+            Ok(Some(next[0]))
+        })?;
+        self.end(Terminator::Jump(Edge::new(done, [quick.unwrap()])))?;
+        self.current = again;
+        let exact = self.exact_total(n, op, failure, |b, i| b.item(source, i))?;
+        self.end(Terminator::Jump(Edge::new(done, [exact])))?;
+        self.current = done;
+        Ok(self.b.params(done)?[0])
+    }
+
+    /// The item at a loop index, which the loop head proves is below the length.
+    fn item(&mut self, source: ValueId, index: ValueId) -> Result<ValueId, Error> {
+        let zero = self.int(0)?;
+        let negative = self.one(Op::Compare(Compare::Lt, index, zero))?;
+        self.guard(negative, self.sites.bounds.unwrap(), Some(index))?;
+        self.load(source, index, index)
+    }
+
+    /// The total of `count` items for inputs where a step does not fit. The
+    /// launcher expects a lane from some kernels, though no message names it.
+    fn exact_total(
+        &mut self,
+        count: ValueId,
+        op: Math,
+        (site, lane): (SiteId, Option<ValueId>),
+        mut item: impl FnMut(&mut Self, ValueId) -> Result<ValueId, Error>,
+    ) -> Result<ValueId, Error> {
+        let [zero, one, minus] = [self.int(0)?, self.int(1)?, self.int(-1)?];
+        let number = |value| (Type::I64, value);
+        if op == Math::Add {
+            // The sum wraps around, and `wraps` counts how often: up less down.
+            let state = [number(zero), number(zero)];
+            let state = self.folds(count, &state, |b, i, state| {
+                let x = item(b, i)?;
+                let checked = Op::Checked(Math::Add, state[0], x);
+                let wrapped = b.b.emit(b.current, checked, b.metadata.clone())?[1];
+                let sum = b.one(Op::WrapAdd(state[0], x))?;
+                let down = b.one(Op::Compare(Compare::Lt, x, zero))?;
+                let way = b.one(Op::Select(down, minus, one))?;
+                let way = b.one(Op::Select(wrapped, way, zero))?;
+                Ok(vec![sum, b.one(Op::WrapAdd(state[1], way))?])
+            })?;
+            let bad = self.one(Op::Compare(Compare::Ne, state[1], zero))?;
+            self.guard(bad, site, lane)?;
+            return Ok(state[0]);
+        }
+        // Without a 0 the size never shrinks. So the product of the sizes, kept
+        // below zero to have room for -2^63, has to fit at each step.
+        let zeros = self.fold(count, Some(number(zero)), |b, i, zeros| {
+            let x = item(b, i)?;
+            let is = b.one(Op::Compare(Compare::Eq, x, zero))?;
+            b.one(Op::Select(is, one, zeros.unwrap())).map(Some)
+        })?;
+        let any = self.one(Op::Compare(Compare::Ne, zeros.unwrap(), zero))?;
+        let count = self.one(Op::Select(any, zero, count))?;
+        let state = [number(minus), number(minus)];
+        let state = self.folds(count, &state, |b, i, state| {
+            let x = item(b, i)?;
+            let negative = b.one(Op::Compare(Compare::Lt, x, zero))?;
+            let opposite = b.one(Op::WrapSub(zero, x))?;
+            let below = b.one(Op::Select(negative, x, opposite))?;
+            let size = b.one(Op::WrapSub(zero, below))?;
+            let next = Op::Checked(Math::Mul, state[0], size);
+            let next = b.b.emit(b.current, next, b.metadata.clone())?;
+            // -2^63 has no opposite, and fits only as the first size above 1.
+            let first = b.one(Op::Compare(Compare::Eq, state[0], minus))?;
+            let no = b.one(Op::Const(Constant::Bool(false)))?;
+            let bad = b.one(Op::Select(first, no, next[1]))?;
+            b.guard(bad, site, lane)?;
+            let total = b.one(Op::Select(first, below, next[0]))?;
+            let other = b.one(Op::WrapSub(zero, state[1]))?;
+            Ok(vec![total, b.one(Op::Select(negative, other, state[1]))?])
+        })?;
+        // The sign starts at -1, as the size does.
+        let positive = self.one(Op::Compare(Compare::Lt, state[1], zero))?;
+        let opposite = Op::Checked(Math::Sub, zero, state[0]);
+        let opposite = self.b.emit(self.current, opposite, self.metadata.clone())?;
+        let no = self.one(Op::Const(Constant::Bool(false)))?;
+        let bad = self.one(Op::Select(positive, opposite[1], no))?;
+        let bad = self.one(Op::Select(any, no, bad))?;
+        self.guard(bad, site, lane)?;
+        let total = self.one(Op::Select(positive, opposite[0], state[0]))?;
+        self.one(Op::Select(any, zero, total))
     }
 
     fn sum_axis(&mut self, args: &[ValueId], element: Scalar) -> Result<(), Error> {

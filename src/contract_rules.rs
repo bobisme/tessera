@@ -52,6 +52,12 @@ pub enum Verdict {
 pub trait Whole: Clone + Ord + std::hash::Hash + std::fmt::Debug + From<i64> {
     fn plus(&self, other: &Self) -> Option<Self>;
     fn times(&self, other: &Self) -> Option<Self>;
+    fn sum(xs: &[Self]) -> Option<Self> {
+        xs.iter().try_fold(Self::from(0), |s, x| s.plus(x))
+    }
+    fn product(xs: &[Self]) -> Option<Self> {
+        xs.iter().try_fold(Self::from(1), |s, x| s.times(x))
+    }
 }
 
 impl Whole for i64 {
@@ -60,6 +66,12 @@ impl Whole for i64 {
     }
     fn times(&self, other: &Self) -> Option<Self> {
         self.checked_mul(*other)
+    }
+    fn sum(xs: &[Self]) -> Option<Self> {
+        super::totals::sum_of(xs)
+    }
+    fn product(xs: &[Self]) -> Option<Self> {
+        super::totals::product_of(xs)
     }
 }
 
@@ -224,12 +236,12 @@ impl Rule {
     }
 
     // Execute the declared formula independently of the program's slots.
-    // Checked integer folds are ordered, including overflow before cancellation.
+    // A sum or product of 64-bit numbers fails only if the result does not fit.
     pub fn formula<N: Whole>(self, xs: &[N]) -> Option<N> {
         match self {
             Rule::Count => Some(N::from(xs.len() as i64)),
-            Rule::Sum => xs.iter().try_fold(N::from(0), |s, x| s.plus(x)),
-            Rule::Product => xs.iter().try_fold(N::from(1), |s, x| s.times(x)),
+            Rule::Sum => N::sum(xs),
+            Rule::Product => N::product(xs),
             Rule::Energy => xs.iter().try_fold(N::from(0), |s, x| s.plus(&x.times(x)?)),
             _ => unreachable!("not a reduction"),
         }
