@@ -1,6 +1,7 @@
 //! Repeated updates copy a bounded number of bytes for each item, and a value
 //! that is read again after its update is copied. The runtime helpers count
 //! copied bytes; allocated bytes also show a copy made by generated code.
+use super::compiled_fixture::{self, ENTRY};
 use crate::{
     modules::Project,
     native_ssa::{self, FAILURE_WORDS, FunctionId, clif, storage::StorageVerified},
@@ -20,14 +21,17 @@ struct Traffic {
 /// Run an `Int → Int` entry on the Cranelift object for each size.
 fn traffic(body: &str, sizes: &[i64]) -> Vec<Traffic> {
     let main = r#"
+// The processor time of the program in microseconds. A clock would also count
+// what else the machine does.
+unsafe extern "C" { fn clock() -> i64; }
 fn main() {
     for n in std::env::args().skip(1) {
         let n: i64 = n.parse().unwrap();
         let before = (blocks::traffic(), texts::copied() + bytes::traffic());
         let (mut out, mut failure) = ([0u64; 1], [0u64; 18]);
-        let start = std::time::Instant::now();
+        let start = unsafe { clock() };
         let status = invoke(n, &mut out, &mut failure);
-        let nanos = start.elapsed().as_nanos();
+        let nanos = 1000 * (unsafe { clock() } - start);
         assert_eq!(status, 0, "{failure:?}");
         let (after, text) = (blocks::traffic(), texts::copied() + bytes::traffic() - before.1);
         println!("{} {} {} {nanos}", out[0] as i64, after.0 - before.0.0 + text, after.1 - before.0.1 + text);
@@ -110,34 +114,21 @@ pub(super) fn fixture_with<T>(
     fixture.push_str(modules);
     writeln!(
         fixture,
-        r#"unsafe extern "C" {{ fn tessera_fn_{0}(a: *const u64, r: *mut u64, f: *mut u64) -> u32; }}
+        r#"unsafe extern "C" {{ fn {ENTRY}(a: *const u64, r: *mut u64, f: *mut u64) -> u32; }}
 use sequence_i64_v1::accounting as blocks;
 use utf8_v1::accounting as texts;
 use bytes_v1::accounting as bytes;
 fn invoke(n: i64, out: &mut [u64; 1], failure: &mut [u64; {FAILURE_WORDS}]) -> u32 {{
-    unsafe {{ tessera_fn_{0}([n as u64].as_ptr(), out.as_mut_ptr(), failure.as_mut_ptr()) }}
+    unsafe {{ {ENTRY}([n as u64].as_ptr(), out.as_mut_ptr(), failure.as_mut_ptr()) }}
 }}
-{main}"#,
-        entry.0
+{main}"#
     )
     .unwrap();
-    fs::write(root.join("fixture.rs"), fixture).unwrap();
-    let run = |command: &mut Command| {
-        let output = command.output().unwrap();
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{body}\n{error}");
-        String::from_utf8(output.stdout).unwrap()
-    };
-    run(Command::new("rustc").current_dir(root).args([
-        "--edition=2024",
-        "-Copt-level=2",
-        "--cfg",
-        "test",
-        "-Cpanic=abort",
-        "-Clink-arg=kernel.o",
-        "fixture.rs",
-    ]));
-    let printed = run(Command::new(root.join("fixture")).args(sizes.iter().map(i64::to_string)));
+    let program = root.join("fixture");
+    let name = format!("tessera_fn_{}", entry.0);
+    compiled_fixture::link(&fixture, &root.join("kernel.o"), &name, &program);
+    let printed =
+        compiled_fixture::run(Command::new(program).args(sizes.iter().map(i64::to_string)));
     (printed, found)
 }
 
