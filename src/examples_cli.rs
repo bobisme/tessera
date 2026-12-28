@@ -60,7 +60,6 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let text = crate::read_raw_input(file).map_err(|e| e.to_string())?;
     let examples = examples::read(&text).map_err(|e| format!("{file}: {e}"))?;
     let project = Project::load_edition(path, None)?;
-    crate::report_warnings(&project);
     let refused = |failure| crate::with_others(&project, only, failure).to_string();
     let linked = project.link_called_entry(only, package).map_err(refused)?;
     let mut report = examples::run(&linked, &examples).map_err(refused)?;

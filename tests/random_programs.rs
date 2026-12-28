@@ -21,19 +21,27 @@ use std::{fs, path::Path, process::Command};
 
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
 
-/// Small files, because each `run` of this unoptimized compiler reads all of one.
+/// Small files, because each `run` of this unoptimized compiler reads all of one. The
+/// seeds run at once, because a single one often waits for one build.
 fn trials(backend: &'static str, seeds: std::ops::Range<u64>) -> Report {
     let dir = tempfile::tempdir().unwrap();
     let tools = Tools {
         tessera: TESSERA.into(),
         other: Other::Backend(backend),
         dir: dir.path().into(),
-        threads: 8,
+        threads: 2,
     };
     let mut total = Report::default();
-    for seed in seeds {
-        total.add(trial(&tools, seed, 8, 4));
-    }
+    std::thread::scope(|scope| {
+        let start = |seed| {
+            let tools = &tools;
+            scope.spawn(move || trial(tools, seed, 8, 4))
+        };
+        let running: Vec<_> = seeds.map(start).collect();
+        for report in running {
+            total.add(report.join().unwrap());
+        }
+    });
     let found: Vec<_> = total.differences.iter().chain(&total.twins).collect();
     if let Some(first) = found.first() {
         let small = tools.smaller((*first).clone(), 300);
@@ -48,25 +56,26 @@ fn trials(backend: &'static str, seeds: std::ops::Range<u64>) -> Report {
     total
 }
 
-/// Enough programs have to run, or the comparison says nothing. Over 180 seeds
-/// `check` accepts 87 in 100 functions, but three seeds have only 30 of them, and one
-/// in five such samples has 80 or less. So the first mark is well below that. Of those
-/// 97 in 100 build, and the lowest of 60 such samples was 87.5, so the second is 80.
+/// Enough programs have to run, or the comparison says nothing. Over 240 seeds
+/// `check` accepts 86 in 100 functions, 97 in 100 of those build, and 69 in 100 runs
+/// give a value. Any change of the generator gives other programs, so a sample must be
+/// large enough to meet the marks by itself: about 1 in 100 samples of eight seeds
+/// misses one, and 12 in 100 of three seeds.
 fn meets_the_marks(total: &Report) {
     let [accepted, built, values] = total.shares();
-    let good = accepted > 70.0 && built > 80.0 && (55.0..90.0).contains(&values);
+    let good = accepted > 70.0 && built > 90.0 && (55.0..90.0).contains(&values);
     assert!(good, "{}", total.show());
 }
 
 #[test]
 fn cranelift_agrees_with_run() {
-    meets_the_marks(&trials("cranelift", 100..103));
+    meets_the_marks(&trials("cranelift", 100..108));
 }
 
 #[test]
 fn llvm_agrees_with_run() {
     if packaged::backends().contains(&"llvm") {
-        meets_the_marks(&trials("llvm", 200..202));
+        meets_the_marks(&trials("llvm", 200..208));
     }
 }
 

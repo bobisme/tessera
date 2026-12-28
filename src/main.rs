@@ -41,7 +41,7 @@ fn read_source(path: &str) -> Result<String, String> {
 }
 
 fn load(path: &str) -> Result<tessera::Graph, String> {
-    let linked = program_source(path, None, None, false).map_err(|e| e.to_string())?;
+    let linked = program_source(path, None, None).map_err(|e| e.to_string())?;
     linked.graph().map_err(|e| linked.diagnostic(e))
 }
 
@@ -991,7 +991,7 @@ fn build_native(
         }
     }
     let start = std::time::Instant::now();
-    let linked = program_source(source, only, requested, json_failure)?;
+    let linked = program_source(source, only, requested)?;
     let source_time = start.elapsed();
     if native_options.backend.is_some() {
         let mut flags = vec![];
@@ -1608,7 +1608,7 @@ fn execute(
             ));
         }
         grants.require_ordered_entry()?;
-        let linked = program_source(path, only.as_deref(), requested, json_failure)?;
+        let linked = program_source(path, only.as_deref(), requested)?;
         if linked.ordered_plan()?.is_some() {
             return Err("--dims requires an array signature".into());
         }
@@ -1641,7 +1641,7 @@ fn execute(
     if let [cmd, path] = args.as_slice()
         && cmd == "type"
     {
-        let linked = program_source(path, only.as_deref(), requested, json_failure)?;
+        let linked = program_source(path, only.as_deref(), requested)?;
         if let Some(plan) = linked.ordered_plan()? {
             return Ok(plan.explain());
         }
@@ -1759,7 +1759,7 @@ fn execute(
         return serde_json::to_string_pretty(&dictionary)
             .map_err(|_| "could not format dictionary".into());
     }
-    let linked = program_source(path, only.as_deref(), requested, json_failure)?;
+    let linked = program_source(path, only.as_deref(), requested)?;
     execute_source(
         &args,
         usage,
@@ -1788,7 +1788,6 @@ fn program_source(
     path: &str,
     only: Option<&str>,
     requested: Option<&str>,
-    json_failure: bool,
 ) -> Result<tessera::modules::Linked, tessera::ExecutionFailure> {
     let file = std::path::Path::new(path);
     if !file.is_dir() && !file.ends_with("tessera.toml") {
@@ -1799,18 +1798,12 @@ fn program_source(
             && !tessera::modules::has_interface(&text)
             && !tessera::modules::Workspace::owns_file(file)?
         {
-            if !json_failure {
-                standalone_warnings(file, &text);
-            }
             let source = tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))?;
             return Ok(tessera::modules::Linked::standalone(file, source));
         }
     }
     let project = tessera::modules::Project::load_edition(path, requested)
         .map_err(|report| tessera::ExecutionFailure::from_report(&report))?;
-    if !json_failure {
-        report_warnings(&project);
-    }
     project
         .link_entry_with_failure(only, file.is_dir() || file.ends_with("tessera.toml"))
         .map_err(|failure| with_others(&project, only, failure))

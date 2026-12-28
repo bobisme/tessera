@@ -98,10 +98,15 @@ fn planned_type(text: &str, declared: impl Fn(&str) -> bool) -> Option<(usize, u
 fn shadowing(symbols: &[crate::names::Symbol]) -> Vec<Warning> {
     symbols
         .iter()
-        .filter(|s| s.kind != crate::names::Kind::Import && PRELUDE.contains(&s.name.as_str()))
+        .filter(|s| PRELUDE.contains(&s.name.as_str()))
         .map(|s| Warning {
             message: format!(
-                "declaration '{}' shadows an edition {} prelude name",
+                "{} '{}' shadows an edition {} prelude name",
+                if s.kind == crate::names::Kind::Import {
+                    "import"
+                } else {
+                    "declaration"
+                },
                 s.name,
                 super::EDITION
             ),
@@ -1125,6 +1130,7 @@ impl Project {
         for index in 0..consumer.module.imports.len() {
             let import = &consumer.module.imports[index];
             let line = import.path[0].line + 1;
+            let all = matches!(import.selection, Selection::All);
             let entries = match import.path[0].text.as_str() {
                 "package" => self.select_from(&self.workspace.entry, import),
                 "std" => {
@@ -1139,7 +1145,7 @@ impl Project {
             }
             .map_err(|_| line)?;
             for (site, binding) in entries.entries {
-                if PRELUDE.contains(&site.text.as_str()) {
+                if all && PRELUDE.contains(&site.text.as_str()) {
                     return Err(line);
                 }
                 consumer.bind(&site, false, binding).map_err(|_| line)?;
@@ -1205,7 +1211,12 @@ impl Project {
             effects: BTreeMap::new(),
             recursive: vec![],
             codecs: BTreeMap::new(),
-            warnings: shadowing(&names.symbols),
+            // Nobody who reads a warning can change the library.
+            warnings: if root == stdlib::root() {
+                vec![]
+            } else {
+                shadowing(&names.symbols)
+            },
         };
         for index in 0..resolved.module.definitions.len() {
             let def = &resolved.module.definitions[index];
@@ -1242,21 +1253,23 @@ impl Project {
                 }
             };
             let public = import.public;
-            if matches!(import.selection, Selection::All)
-                && let Some(module) = entries.module.take()
-            {
+            let all = matches!(import.selection, Selection::All);
+            if all && let Some(module) = entries.module.take() {
                 resolved
                     .wildcards
                     .push((module, import.path.last().unwrap().clone()));
             }
             for (site, binding) in entries.entries {
-                if root != stdlib::root() && PRELUDE.contains(&site.text.as_str()) {
+                // A package may add a function at any time, so what comes in
+                // with `(*)` never takes the place of a built-in name.
+                if root != stdlib::root() && all && PRELUDE.contains(&site.text.as_str()) {
                     errors.push(format!(
-                        "{}: import '{}' from {} conflicts with an edition {} prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+                        "{}: import '{}' from {} conflicts with an edition {} prelude name; import the names that you use, as in '({})', and this one comes before the built-in one",
                         location(file, &site),
                         site.text,
                         binding.target.module.display(),
                         super::EDITION,
+                        site.text,
                     ));
                     // The built-in one stays.
                     continue;

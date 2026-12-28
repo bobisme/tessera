@@ -393,10 +393,8 @@ fn edition_prelude_and_embedded_std_resolve_offline() {
         .unwrap();
     let stderr = String::from_utf8(run.stderr).unwrap();
     assert!(run.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("main.tes:3:1: warning: declaration 'sum'"),
-        "{stderr}"
-    );
+    // Only a command that looks at names warns, as `check` does.
+    assert!(!stderr.contains("warning"), "{stderr}");
     assert_eq!(
         String::from_utf8(run.stdout).unwrap().trim(),
         "⟨local: 3, qualified: 6, reexport: 6⟩"
@@ -775,12 +773,10 @@ fn std_roots_and_conflicting_import_bindings_are_rejected() {
     let pkg = package(dir.path(), "app", "");
     let file = pkg.join("src/main.tes");
     for (import, expected) in [
-        ("use std.array (sum)", "prelude name; remove the import"),
         (
-            "use std.array (length as sum)",
-            "prelude name; remove the import",
+            "use std.array (*)",
+            "prelude name; import the names that you use, as in '(",
         ),
-        ("use std.array (*)", "prelude name; remove the import"),
         (
             "use std.array (sum as measure, length as measure)",
             "duplicate binding 'measure'",
@@ -2206,8 +2202,7 @@ fn errors_inside_a_helper_name_the_call() {
         ("n ↦ \"a\"", "line 1: add needs numbers, got String and Int"),
         ("(a, b) ↦ a + b", "line 1: expected data, got a function"),
     ] {
-        let source =
-            format!("next(f, x) ← f(x) + 1\n\nmain(x: Int) → Int ← next({argument}, x)\n");
+        let source = format!("next(f, x) ← f(x) + 1\n\nmain(x: Int) → Int ← next({argument}, x)\n");
         std::fs::write(&file, &source).unwrap();
         let (ok, text) = check_file(&file);
         assert!(!ok, "{text}");

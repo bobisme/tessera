@@ -123,6 +123,14 @@ fn a_function_of_ones_own_keeps_its_argument_in_a_pipeline() {
         let text = |stage| text(stage).replace(" as seq", "");
         assert_eq!(new(&text(stage)), text(expected));
     }
+    // A function of the library keeps its order, also with the name of another.
+    for (import, expected) in [
+        ("std.array (length as sum)", "sum(1)"),
+        ("self.other (sum)", "sum(1, _)"),
+    ] {
+        let text = |stage| format!("use {import}\nf(x) ← x → {stage}\n");
+        assert_eq!(new(&text("sum(1)")), text(expected));
+    }
     let all = "use self.other (*)\nf(x) ← x → far(1) → map(far)\n";
     let left = rewrite(all).unwrap();
     assert!(left.text == all && left.left.len() == 1, "{left:?}");

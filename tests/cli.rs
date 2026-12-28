@@ -113,7 +113,7 @@ fn diagnostics() {
 }
 
 #[test]
-fn json_failure_is_one_document_even_when_a_name_shadows_the_prelude() {
+fn failures_are_one_document_even_when_a_name_shadows_the_prelude() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     let input = dir.path().join("input");
@@ -132,7 +132,7 @@ fn json_failure_is_one_document_even_when_a_name_shadows_the_prelude() {
             .output()
             .unwrap()
     };
-    assert!(String::from_utf8_lossy(&run(&[]).stderr).contains("shadows"));
+    assert!(!String::from_utf8_lossy(&run(&[]).stderr).contains("shadows"));
     let result = run(&["--json"]);
     assert!(!result.status.success());
     let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();

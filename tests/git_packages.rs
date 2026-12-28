@@ -408,6 +408,87 @@ fn nominal_types_stay_distinct_across_locked_revisions_of_one_repository() {
     );
 }
 
+/// (bn-3ny1d)
+#[test]
+fn a_git_package_can_allow_its_own_packages_something() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, mid) = (tmp.path().join("app"), tmp.path().join("mid"));
+    let low = "use std.io as io\npub loud(n: Int) → Int ←\n  io.printOrFail(\"low\")\n  n\n";
+    package(&mid.join("low"), "low", "", low);
+    let twice = "use low as low\npub twice(n: Int) → Int ← low.loud(n) + n\n";
+    package(&mid, "mid", "low={path='low'}", twice);
+    git(&mid, &["init", "-b", "main"]);
+    commit(&mid);
+    let deps = format!("mid={{git='file://{}'}}", mid.display());
+    let main = "use mid as mid\nmain(n: Int) → Int ← mid.twice(n)\n";
+    package(&app, "app", &deps, main);
+    fs::write(app.join("in"), "[2]").unwrap();
+    let allow = |package: &Path, alias: &str| {
+        let text = format!("[{alias}]\nuses = [\"stdout\"]\n");
+        fs::write(package.join("tessera.permissions.toml"), text).unwrap();
+    };
+    allow(&app, "mid");
+    cli(&app, &["fetch"]).unwrap();
+    // The app allows its package, and only that one can allow the next.
+    let refused = cli(&app, &["run", ".", "in", "--stdout"]).unwrap_err();
+    assert!(refused.contains("low 1.0.0 wants to print"), "{refused}");
+    allow(&mid, "low");
+    commit(&mid);
+    cli(&app, &["update", "mid"]).unwrap();
+    let out = cli(&app, &["run", ".", "in", "--stdout"]).unwrap();
+    assert!(out.starts_with("low"), "{out}");
+    cli(&app, &["fetch", "--locked", "--offline"]).unwrap();
+    // The file counts for the pinned content, so nobody can add a permission to it.
+    let mut kept = snapshot(&app.join("cache")).into_keys();
+    let file = kept
+        .find(|file| file.ends_with("tessera.permissions.toml"))
+        .unwrap();
+    fs::write(file, "[low]\nuses = [\"stdout\", \"net\"]\n").unwrap();
+    let changed = cli(&app, &["run", ".", "in", "--stdout"]).unwrap_err();
+    assert!(changed.contains("modified Git cache"), "{changed}");
+}
+
+/// What it keeps counts for the packages that it uses, never for itself.
+#[test]
+fn a_git_package_cannot_allow_itself_anything() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, mid) = (tmp.path().join("app"), tmp.path().join("mid"));
+    package(&mid.join("low"), "low", "", "pub same(n: Int) → Int ← n\n");
+    let loud = "use std.io as io\nuse low as low\npub loud(n: Int) → Int ←\n  io.printOrFail(\"mid\")\n  low.same(n)\n";
+    package(&mid, "mid", "low={path='low'}", loud);
+    let all = "\"args\", \"env\", \"stdin\", \"stdout\", \"stderr\", \"fs\", \"net\", \"time\", \"random\"";
+    let allow = |package: &Path, alias: &str, uses: &str| {
+        let text = format!("[{alias}]\nuses = [{uses}]\n");
+        fs::write(package.join("tessera.permissions.toml"), text).unwrap();
+    };
+    allow(&mid, "low", all);
+    git(&mid, &["init", "-b", "main"]);
+    commit(&mid);
+    let deps = format!("mid={{git='file://{}'}}", mid.display());
+    let main = "use mid as mid\nmain(n: Int) → Int ← mid.loud(n)\n";
+    package(&app, "app", &deps, main);
+    fs::write(app.join("in"), "[2]").unwrap();
+    cli(&app, &["fetch"]).unwrap();
+    let kept = snapshot(&app.join("cache")).into_keys();
+    let kept = kept.filter(|file| file.ends_with("tessera.permissions.toml"));
+    assert_eq!(kept.count(), 1);
+    let run = || cli(&app, &["run", ".", "in", "--stdout"]);
+    let refused = run().unwrap_err();
+    assert!(refused.contains("mid 1.0.0 wants to print"), "{refused}");
+    // Only the project can allow it.
+    allow(&app, "mid", "\"stdout\"");
+    assert!(run().unwrap().starts_with("mid"));
+    fs::remove_file(app.join("tessera.permissions.toml")).unwrap();
+    // A file that names the package itself is refused as a whole.
+    allow(&mid, "mid", all);
+    commit(&mid);
+    let own = cli(&app, &["update", "mid"]).unwrap_err();
+    assert!(
+        own.contains("'mid' is not one of the [dependencies]"),
+        "{own}"
+    );
+}
+
 #[test]
 fn update_reports_added_and_removed_edges_without_advancing_a_shared_leaf() {
     let dir = tempfile::tempdir().unwrap();

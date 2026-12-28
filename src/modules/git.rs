@@ -400,7 +400,11 @@ fn extract(repo: &Path, commit: &str, tree: &Path) -> Result<(), String> {
             .split_once('\t')
             .ok_or("invalid Git tree")?;
         let path = Path::new(name);
-        if path.file_name().is_none_or(|f| f != "tessera.toml")
+        // A package without its permissions could allow its own packages nothing.
+        let kept = [super::package::MANIFEST, super::permissions::FILE];
+        if path
+            .file_name()
+            .is_none_or(|name| kept.iter().all(|kept| name != *kept))
             && path.extension().is_none_or(|e| e != "tes")
         {
             continue;

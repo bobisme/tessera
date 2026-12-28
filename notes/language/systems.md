@@ -314,8 +314,9 @@ Keep the implicit prelude small: fundamental types, `Some`, `None`, `Ok`,
 `Err`, arithmetic, comparisons and established pure array primitives
 including `sum`, `length`, `sort`, `take` and `map`. Publish the exact list
 per edition. Keep host access, random seeds, statistics, codecs and domain
-libraries explicit. A local declaration can shadow a prelude name with a
-warning; explicit conflicting imports require aliases. `std` is reserved,
+libraries explicit. A local declaration can shadow a prelude name, and so
+can a name that an import writes out; `tessera check` warns. A name that comes in
+through `(*)` cannot, so a package may add functions. `std` is reserved,
 versioned with the toolchain and visible in the build dictionary.
 
 Edition `1` publishes its exact named prelude through `tessera prelude`
