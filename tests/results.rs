@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{
     io::Write,
     process::{Command, Output, Stdio},
@@ -694,43 +697,45 @@ main(x: Seq I64,y: Seq I64) → Result I64 String
     assert_eq!(failure.class, FailureClass::Precondition);
     assert_eq!(failure.operation.as_deref(), Some("array_call_shape"));
 
-    let binary = dir.path().join("native");
-    let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["build", "--backend", "rust", "--json"])
-        .arg(path)
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(build.status.success(), "{build:?}");
-    let native = |input: &[u8]| {
-        let mut child = Command::new(&binary)
-            .arg("--json")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+    for backend in builds::backends() {
+        let binary = dir.path().join(backend);
+        let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["build", "--backend", backend, "--json"])
+            .arg(&path)
+            .arg("-o")
+            .arg(&binary)
+            .output()
             .unwrap();
-        child.stdin.take().unwrap().write_all(input).unwrap();
-        child.wait_with_output().unwrap()
-    };
-    let success = native(b"[[1,2],[3,4]]");
-    assert!(success.status.success(), "{success:?}");
-    assert_eq!(success.stdout, "⟨result: Ok(11)⟩\n".as_bytes());
-    let rejected = native(b"[[1,2],[3]]");
-    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
-    assert!(rejected.stdout.is_empty());
-    let failure: serde_json::Value = serde_json::from_slice(&rejected.stderr).unwrap();
-    assert_eq!(failure["class"], "precondition");
-    assert_eq!(failure["operation"], "array_call_shape");
+        assert!(build.status.success(), "{build:?}");
+        let native = |input: &[u8]| {
+            let mut child = Command::new(&binary)
+                .arg("--json")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(input).unwrap();
+            child.wait_with_output().unwrap()
+        };
+        let success = native(b"[[1,2],[3,4]]");
+        assert!(success.status.success(), "{success:?}");
+        assert_eq!(success.stdout, "⟨result: Ok(11)⟩\n".as_bytes());
+        let rejected = native(b"[[1,2],[3]]");
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        assert!(rejected.stdout.is_empty());
+        let failure: serde_json::Value = serde_json::from_slice(&rejected.stderr).unwrap();
+        assert_eq!(failure["class"], "precondition");
+        assert_eq!(failure["operation"], "array_call_shape");
 
-    let input = "[[9223372036854775807],[0]]";
-    let reference = linked.execution_failure(program.run_scalar_entry(input).unwrap_err());
-    assert_eq!(reference.class, FailureClass::PredicateEvaluation);
-    let rejected = native(input.as_bytes());
-    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
-    let failure: serde_json::Value = serde_json::from_slice(&rejected.stderr).unwrap();
-    assert_eq!(failure, serde_json::to_value(reference).unwrap());
+        let input = "[[9223372036854775807],[0]]";
+        let reference = linked.execution_failure(program.run_scalar_entry(input).unwrap_err());
+        assert_eq!(reference.class, FailureClass::PredicateEvaluation);
+        let rejected = native(input.as_bytes());
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        let failure: serde_json::Value = serde_json::from_slice(&rejected.stderr).unwrap();
+        assert_eq!(failure, serde_json::to_value(reference).unwrap());
+    }
 }
 
 #[test]

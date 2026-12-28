@@ -1,4 +1,7 @@
 //! Types over several lines, and checked calls on lines of their own.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
@@ -60,11 +63,13 @@ fn types_continue_on_indented_lines() {
     fs::write(dir.join("input"), "5").unwrap();
     let found = tessera(dir, &["run", "main.tes", "input"]);
     assert_eq!(found, (true, "⟨result: 6⟩".into()));
-    let (built, text) = tessera(
-        dir,
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-    );
-    assert!(built, "{text}");
+    for backend in builds::backends() {
+        let (built, text) = tessera(
+            dir,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        );
+        assert!(built, "{text}");
+    }
 
     // Formatting keeps the lines and is stable.
     let (ok, text) = tessera(dir, &["fmt", "main.tes"]);
@@ -148,11 +153,13 @@ main(n: Int) → Result Int String ←
         let (_, text) = tessera(dir, &["run", "main.tes", "input"]);
         assert!(text.contains(expected), "{input}: {text}");
     }
-    let (built, text) = tessera(
-        dir,
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-    );
-    assert!(built, "{text}");
+    for backend in builds::backends() {
+        let (built, text) = tessera(
+            dir,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        );
+        assert!(built, "{text}");
+    }
 
     fs::write(
         dir.join("main.tes"),
@@ -188,11 +195,13 @@ main(n: Int) → Seq Item ← [days('M', Moment), apply(Moment, n), n → Moment
     let found = run(dir.path(), source, "5");
     let expected = "⟨result: [Moment(30), Moment(5), Moment(5)]⟩";
     assert_eq!(found, (true, expected.into()));
-    let (built, text) = tessera(
-        dir.path(),
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-    );
-    assert!(built, "{text}");
+    for backend in builds::backends() {
+        let (built, text) = tessera(
+            dir.path(),
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        );
+        assert!(built, "{text}");
+    }
 
     let source = source.replace("days('M', Moment)", "days('M', Pair)");
     let (ok, text) = run(dir.path(), &source, "5");
@@ -243,11 +252,13 @@ main(n: Int) → Int ←
   better(total, Some(2)) + fold(better, 0, [Some(1), None])
 "#;
     assert_eq!(run(dir, several, "5"), (true, "⟨result: 11⟩".into()));
-    let (built, text) = tessera(
-        dir,
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-    );
-    assert!(built, "{text}");
+    for backend in builds::backends() {
+        let (built, text) = tessera(
+            dir,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        );
+        assert!(built, "{text}");
+    }
     assert!(tessera(dir, &["fmt", "main.tes"]).0);
     let (ok, text) = tessera(dir, &["rename", "main.tes", "wins", "score"]);
     assert!(ok && text.contains("in 2 places"), "{text}");
@@ -405,15 +416,17 @@ main(n: Int) → Int ←
     Add(_, _) → 7
 "#;
     assert_eq!(run(dir, matched, "5"), (true, "⟨result: 5⟩".into()));
-    let (ok, text) = tessera(
-        dir,
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-    );
-    assert!(ok, "{text}");
-    let input = fs::File::open(dir.join("input")).unwrap();
-    let native = Command::new(dir.join("program")).stdin(input).output();
-    let native = String::from_utf8(native.unwrap().stdout).unwrap();
-    assert_eq!(native.trim(), "⟨result: 5⟩");
+    for backend in builds::backends() {
+        let (ok, text) = tessera(
+            dir,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        );
+        assert!(ok, "{text}");
+        let input = fs::File::open(dir.join("input")).unwrap();
+        let native = Command::new(dir.join(backend)).stdin(input).output();
+        let native = String::from_utf8(native.unwrap().stdout).unwrap();
+        assert_eq!(native.trim(), "⟨result: 5⟩");
+    }
     let (ok, text) = run(dir, &matched.replace("    Neg(_) → 1\n", ""), "5");
     assert!(!ok && text.contains("missing Neg(Add(_, _))"), "{text}");
 
@@ -456,16 +469,18 @@ main(n: Int) → Int ← pick(n).a
         assert_eq!(run(dir, source, "1"), (true, format!("⟨result: {one}⟩")));
         let expected = format!("⟨result: {five}⟩");
         assert_eq!(run(dir, source, "5"), (true, expected.clone()));
-        let (ok, text) = tessera(
-            dir,
-            &["build", "--backend", "rust", "main.tes", "-o", "program"],
-        );
-        assert!(ok, "{text}");
-        let input = fs::File::open(dir.join("input")).unwrap();
-        let native = Command::new(dir.join("program")).stdin(input).output();
-        let native = String::from_utf8(native.unwrap().stdout).unwrap();
-        assert_eq!(native.trim(), expected);
-        fs::remove_file(dir.join("program")).unwrap();
+        for backend in builds::backends() {
+            let (ok, text) = tessera(
+                dir,
+                &["build", "--backend", backend, "main.tes", "-o", backend],
+            );
+            assert!(ok, "{text}");
+            let input = fs::File::open(dir.join("input")).unwrap();
+            let native = Command::new(dir.join(backend)).stdin(input).output();
+            let native = String::from_utf8(native.unwrap().stdout).unwrap();
+            assert_eq!(native.trim(), expected);
+            fs::remove_file(dir.join(backend)).unwrap();
+        }
     }
     let mixed = "main(n: Int) → Int ←\n  p ← if n > 3 then (n, 1) else n\n  p.0\n";
     assert!(!run(dir, mixed, "5").0);
@@ -722,15 +737,17 @@ main(n: Int) → (Int, Int) ← (tagged(0x49, [1, 2]) + tagged(0, []), length(ma
 "#;
     let expected = (true, "⟨result: (75, 0)⟩".to_string());
     assert_eq!(run(dir, source, "5"), expected);
-    let (ok, text) = tessera(
-        dir,
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-    );
-    assert!(ok, "{text}");
-    let input = fs::File::open(dir.join("input")).unwrap();
-    let native = Command::new(dir.join("program")).stdin(input).output();
-    let native = String::from_utf8(native.unwrap().stdout).unwrap();
-    assert_eq!(native.trim(), expected.1);
+    for backend in builds::backends() {
+        let (ok, text) = tessera(
+            dir,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        );
+        assert!(ok, "{text}");
+        let input = fs::File::open(dir.join("input")).unwrap();
+        let native = Command::new(dir.join(backend)).stdin(input).output();
+        let native = String::from_utf8(native.unwrap().stdout).unwrap();
+        assert_eq!(native.trim(), expected.1);
+    }
     for (body, why) in [
         ("f(256)", "expected U8, got Int"),
         ("f(n)", "expected U8, got Int"),
@@ -838,18 +855,20 @@ main(n: Int) → Result Outcome State ← search(n, 20)
         "main(n: Int) → Result String Int ← loopFuel(k ↦ if k > 5 then Stop(f\"at {k}\") else Continue(k + 1), n, 0)\n",
     )
     .unwrap();
-    let (ok, text) = tessera(
-        dir,
-        &["build", "built.tes", "-o", "built", "--backend", "rust"],
-    );
-    assert!(ok, "{text}");
-    fs::write(dir.join("n"), "9").unwrap();
-    let output = Command::new(dir.join("built"))
-        .stdin(fs::File::open(dir.join("n")).unwrap())
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout).trim(),
-        "⟨result: Ok(\"at 6\")⟩"
-    );
+    for backend in builds::backends() {
+        let (ok, text) = tessera(
+            dir,
+            &["build", "built.tes", "-o", backend, "--backend", backend],
+        );
+        assert!(ok, "{text}");
+        fs::write(dir.join("n"), "9").unwrap();
+        let output = Command::new(dir.join(backend))
+            .stdin(fs::File::open(dir.join("n")).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "⟨result: Ok(\"at 6\")⟩"
+        );
+    }
 }

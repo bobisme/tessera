@@ -1,5 +1,8 @@
 //! Parameters that declare a function type, such as `f: (Int → Bool)`.
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 fn tessera(args: &[&str], dir: &Path) -> (bool, String) {
@@ -195,16 +198,18 @@ fn native_builds_agree_with_run() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("p.tes"), source).unwrap();
     fs::write(dir.path().join("in"), "3").unwrap();
-    let (ok, text) = tessera(
-        &["build", "--backend", "rust", "p.tes", "-o", "p"],
-        dir.path(),
-    );
-    assert!(ok, "{text}");
-    let output = Command::new(dir.path().join("p"))
-        .stdin(fs::File::open(dir.path().join("in")).unwrap())
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "⟨result: 19⟩\n");
+    for backend in builds::backends() {
+        let (ok, text) = tessera(
+            &["build", "--backend", backend, "p.tes", "-o", backend],
+            dir.path(),
+        );
+        assert!(ok, "{text}");
+        let output = Command::new(dir.path().join(backend))
+            .stdin(fs::File::open(dir.path().join("in")).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "⟨result: 19⟩\n");
+    }
 }
 
 const EACH: &str = "each(f: (Type a → Type b), xs: Seq (Type a)) → Seq (Type b) ← ";
@@ -282,17 +287,19 @@ fn a_native_build_expands_generic_helpers() {
         format!("{EACH}map(f, xs)\nmain(x: Int) → Seq Bool ← each(n ↦ n > 1, [x, 1])\n"),
     )
     .unwrap();
-    let (ok, text) = tessera(
-        &["build", "--backend", "rust", "p.tes", "-o", "program"],
-        dir.path(),
-    );
-    assert!(ok, "{text}");
-    fs::write(dir.path().join("in"), "3").unwrap();
-    let output = Command::new(dir.path().join("program"))
-        .stdin(fs::File::open(dir.path().join("in")).unwrap())
-        .output()
-        .unwrap();
-    assert_eq!(output.stdout, "⟨result: [true, false]⟩\n".as_bytes());
+    for backend in builds::backends() {
+        let (ok, text) = tessera(
+            &["build", "--backend", backend, "p.tes", "-o", backend],
+            dir.path(),
+        );
+        assert!(ok, "{text}");
+        fs::write(dir.path().join("in"), "3").unwrap();
+        let output = Command::new(dir.path().join(backend))
+            .stdin(fs::File::open(dir.path().join("in")).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.stdout, "⟨result: [true, false]⟩\n".as_bytes());
+    }
 }
 
 /// A package can export a generic function that takes a function.
@@ -338,26 +345,29 @@ fn a_declared_step_does_not_visit_the_whole_state() {
         ),
     ] {
         fs::write(dir.path().join("p.tes"), &source).unwrap();
-        let (ok, text) = tessera(
-            &["build", "--backend", "rust", "p.tes", "-o", name],
-            dir.path(),
-        );
-        assert!(ok, "{text}");
-        let expected = format!("⟨result: {}⟩\n", count * (count - 1) / 2);
-        for program in [env!("CARGO_BIN_EXE_tessera").into(), dir.path().join(name)] {
-            let started = std::time::Instant::now();
-            let mut command = Command::new(&program);
-            command.current_dir(dir.path());
-            if program.ends_with(name) {
-                command.stdin(fs::File::open(dir.path().join("in")).unwrap());
-            } else {
-                command.args(["run", "p.tes", "in"]);
+        for backend in builds::backends() {
+            let name = &format!("{backend}-{name}");
+            let (ok, text) = tessera(
+                &["build", "--backend", backend, "p.tes", "-o", name],
+                dir.path(),
+            );
+            assert!(ok, "{text}");
+            let expected = format!("⟨result: {}⟩\n", count * (count - 1) / 2);
+            for program in [env!("CARGO_BIN_EXE_tessera").into(), dir.path().join(name)] {
+                let started = std::time::Instant::now();
+                let mut command = Command::new(&program);
+                command.current_dir(dir.path());
+                if program.ends_with(name) {
+                    command.stdin(fs::File::open(dir.path().join("in")).unwrap());
+                } else {
+                    command.args(["run", "p.tes", "in"]);
+                }
+                let output = command.output().unwrap();
+                assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{name}");
+                // Linear work takes well under 0.5 s; quadratic work takes over 7 s.
+                let elapsed = started.elapsed();
+                assert!(elapsed.as_secs() < 5, "{name} {program:?} took {elapsed:?}");
             }
-            let output = command.output().unwrap();
-            assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{name}");
-            // Linear work takes well under 0.5 s; quadratic work takes over 7 s.
-            let elapsed = started.elapsed();
-            assert!(elapsed.as_secs() < 5, "{name} {program:?} took {elapsed:?}");
         }
     }
 }

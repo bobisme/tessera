@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 use tessera::composite::Program;
 
@@ -26,17 +29,19 @@ fn specializes_rows_at_each_call_and_builds_the_same_cpu_result() {
         interpreted.trim(),
         "⟨sale: ⟨price: 11 ∥ label: \"sale\"⟩, quote: ⟨active: true ∥ price: 13⟩⟩"
     );
-    cli(
-        dir.path(),
-        &["build", "--backend", "rust", "main.tes", "-o", "main"],
-    )
-    .unwrap();
-    let output = Command::new(dir.path().join("main"))
-        .stdin(fs::File::open(dir.path().join("input")).unwrap())
-        .output()
+    for backend in builds::backends() {
+        cli(
+            dir.path(),
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        )
         .unwrap();
-    assert!(output.status.success(), "{:?}", output.stderr);
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), interpreted);
+        let output = Command::new(dir.path().join(backend))
+            .stdin(fs::File::open(dir.path().join("input")).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), interpreted);
+    }
 }
 
 #[test]

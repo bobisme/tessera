@@ -237,38 +237,6 @@ late((a, b): (Int, Int)) → Int
     assert!(!ok && text.contains("time.monotonic"), "{text}");
 }
 
-#[test]
-fn stock_builds_agree() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("p.tes"), PROGRAM).unwrap();
-    let (ok, text) = tessera(
-        dir.path(),
-        &["build", "--backend", "rust", "p.tes", "-o", "p"],
-    );
-    assert!(ok, "{text}");
-    for input in INPUTS {
-        fs::write(dir.path().join("in"), input).unwrap();
-        let output = Command::new(dir.path().join("p"))
-            .stdin(fs::File::open(dir.path().join("in")).unwrap())
-            .output()
-            .unwrap();
-        let (ok, expected) = tessera(dir.path(), &["run", "p.tes", "in"]);
-        assert!(ok, "{input}: {expected}");
-        // The square of the largest I64 needs more than 64 bits.
-        let limited = input == INPUTS[1];
-        assert_eq!(output.status.success(), !limited, "{input}: {output:?}");
-        if limited {
-            let error = String::from_utf8(output.stderr).unwrap();
-            assert!(
-                error.contains("this Int needs more than 64 bits"),
-                "{error}"
-            );
-        } else {
-            assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
-        }
-    }
-}
-
 #[cfg(all(
     feature = "native-cranelift",
     target_os = "linux",
@@ -278,8 +246,7 @@ fn stock_builds_agree() {
 #[test]
 fn native_builds_agree() {
     let packaged = packaged::Packaged::new();
-    let mut program = packaged.program("tuples", PROGRAM);
-    program.stock = false;
+    let program = packaged.program("tuples", PROGRAM);
     let inputs = INPUTS.map(|input| ("", input));
     let (runs, limited) = packaged.compare_counted(&program, &inputs);
     assert!(runs.iter().all(|run| run.status.success()));

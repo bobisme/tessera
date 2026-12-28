@@ -17,17 +17,16 @@ use tessera::modules::{
 };
 use tessera::random::{Distribution, Key, Label};
 
+#[path = "support/builds.rs"]
+mod builds;
 #[path = "support/clean_cpu.rs"]
 mod clean_cpu;
 #[path = "support/loopback.rs"]
 mod loopback;
-#[cfg(feature = "native-cranelift")]
-#[path = "support/packaged.rs"]
-mod packaged;
 
-fn build(source: &Path, binary: &Path) -> Value {
+fn build(backend: &str, source: &Path, binary: &Path) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["build", "--backend", "rust"])
+        .args(["build", "--backend", backend])
         .arg(source)
         .arg("-o")
         .arg(binary)
@@ -130,9 +129,13 @@ fn scoped_file_and_structured_tasks_fail_before_codegen() {
 #[test]
 fn native_nested_groups_reuse_slots_and_preserve_input_order() {
     let deploy = tempfile::tempdir().unwrap();
-    let binary = deploy.path().join("groups");
     let source = Path::new("tests/fixtures/tasks/concurrent-pair.tes");
-    build(source, &binary);
+    let binaries = builds::backends().into_iter().map(|backend| {
+        let binary = deploy.path().join(backend);
+        build(backend, source, &binary);
+        binary
+    });
+    let binaries: Vec<_> = binaries.collect();
     let linked = Project::load(source).unwrap().link().unwrap();
     let plan = linked.scalar_plan().unwrap();
     let grants = EffectGrants::default();
@@ -141,19 +144,21 @@ fn native_nested_groups_reuse_slots_and_preserve_input_order() {
     for count in [0, 3, 300] {
         let input = json!([(0..count).collect::<Vec<_>>()]).to_string();
         let expected = plan.reference(&input, false, &mut bindings).unwrap().0;
-        let mut child = deployed(&binary)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
-        assert_native_eq(child.wait_with_output().unwrap(), format!("{expected}\n"));
+        for binary in &binaries {
+            let mut child = deployed(binary)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+            assert_native_eq(child.wait_with_output().unwrap(), format!("{expected}\n"));
+        }
     }
 }
 
@@ -175,32 +180,37 @@ fn isolated_tasks_preserve_backpressure_effect_order_and_checked_failure() {
         let path = source.path().join("main.tes");
         fs::copy(format!("tests/fixtures/tasks/{fixture}.tes"), &path).unwrap();
         let linked = Project::load(&path).unwrap().link().unwrap();
-        let binary = deploy.path().join(fixture);
-        let inventory = build(&path, &binary);
-        assert!(
-            inventory["runtime_components"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("structured_tasks"))
-        );
+        let binaries = builds::backends().into_iter().map(|backend| {
+            let binary = deploy.path().join(format!("{backend}-{fixture}"));
+            let inventory = build(backend, &path, &binary);
+            if backend == "rust" {
+                let components = inventory["runtime_components"].as_array().unwrap();
+                assert!(components.contains(&json!("structured_tasks")));
+            }
+            binary
+        });
+        let binaries: Vec<_> = binaries.collect();
         drop(source);
         let (result, effects) = reference(&linked);
-        let output = deployed(&binary)
-            .args(["--stdout", "--json"])
-            .output()
-            .unwrap();
-        if let Some(expected) = expected {
-            assert_eq!(format!("{effects}{}\n", result.unwrap()), expected);
-            assert_native_eq(output, expected.into());
-        } else {
-            let failure = result.unwrap_err();
-            assert!(effects.is_empty());
-            assert!(!output.status.success());
-            assert!(output.stdout.is_empty());
-            let actual: Value = serde_json::from_slice(&output.stderr).unwrap();
-            let expected = serde_json::to_value(failure).unwrap();
-            for key in ["class", "operation", "message", "declaration", "call"] {
-                assert_eq!(actual[key], expected[key], "{key}");
+        for binary in &binaries {
+            let output = deployed(binary)
+                .args(["--stdout", "--json"])
+                .output()
+                .unwrap();
+            if let Some(expected) = expected {
+                let result = result.as_ref().unwrap();
+                assert_eq!(format!("{effects}{result}\n"), expected);
+                assert_native_eq(output, expected.into());
+            } else {
+                let failure = result.as_ref().unwrap_err();
+                assert!(effects.is_empty());
+                assert!(!output.status.success());
+                assert!(output.stdout.is_empty());
+                let actual: Value = serde_json::from_slice(&output.stderr).unwrap();
+                let expected = serde_json::to_value(failure).unwrap();
+                for key in ["class", "operation", "message", "declaration", "call"] {
+                    assert_eq!(actual[key], expected[key], "{key}");
+                }
             }
         }
     }
@@ -210,15 +220,20 @@ fn isolated_tasks_preserve_backpressure_effect_order_and_checked_failure() {
 fn against_reference(source: &str, entry: &str, inputs: &[Value]) -> Vec<(bool, String)> {
     let dir = tempfile::tempdir().unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(source);
-    let (binary, file) = (dir.path().join("app"), dir.path().join("input"));
+    let file = dir.path().join("input");
     let tessera = || Command::new(env!("CARGO_BIN_EXE_tessera"));
-    let mut command = tessera();
-    command
-        .args(["build", "--backend", "rust"])
-        .arg(&source)
-        .args(["--only", entry]);
-    let built = command.arg("-o").arg(&binary).output().unwrap();
-    assert!(built.status.success(), "{built:?}");
+    let binaries = builds::backends().into_iter().map(|backend| {
+        let binary = dir.path().join(backend);
+        let mut command = tessera();
+        command
+            .args(["build", "--backend", backend])
+            .arg(&source)
+            .args(["--only", entry]);
+        let built = command.arg("-o").arg(&binary).output().unwrap();
+        assert!(built.status.success(), "{built:?}");
+        (backend, binary)
+    });
+    let binaries: Vec<_> = binaries.collect();
     let observe = |command: &mut Command| {
         let output = command.args(["--stdout", "--json"]).output().unwrap();
         let stdout = String::from_utf8(output.stdout).unwrap();
@@ -241,8 +256,10 @@ fn against_reference(source: &str, entry: &str, inputs: &[Value]) -> Vec<(bool, 
         let mut reference = tessera();
         reference.arg("run").arg(&source).arg(&file);
         let expected = observe(reference.args(["--only", entry]));
-        let actual = observe(deployed(&binary).stdin(fs::File::open(&file).unwrap()));
-        assert_eq!(actual, expected, "{entry} {input}");
+        for (backend, binary) in &binaries {
+            let actual = observe(deployed(binary).stdin(fs::File::open(&file).unwrap()));
+            assert_eq!(actual, expected, "{backend} {entry} {input}");
+        }
         (expected.1.is_none(), expected.0)
     };
     inputs.iter().map(run).collect()
@@ -455,7 +472,9 @@ impl Drop for WorkerChild {
 
 #[test]
 fn deployed_http_worker_matches_reference() {
-    http_worker(false);
+    for backend in builds::backends() {
+        http_worker(backend, false);
+    }
 }
 
 #[test]
@@ -502,31 +521,30 @@ fn deployed_http_worker_in_clean_cpu_namespace() {
         );
         return;
     }
-    http_worker(true);
-    http_digest(true);
+    http_worker("rust", true);
+    http_digest("rust", true);
 }
 
 #[test]
 fn deployed_http_digest_links_network_hash_and_seeded_random() {
-    http_digest(false);
+    for backend in builds::backends() {
+        http_digest(backend, false);
+    }
 }
 
-fn http_digest(isolated: bool) {
+fn http_digest(backend: &str, isolated: bool) {
     let source = tempfile::tempdir().unwrap();
     let path = source.path().join("main.tes");
     fs::write(&path, include_str!("fixtures/tasks/native-http-digest.tes")).unwrap();
     let deploy = tempfile::tempdir().unwrap();
     let binary = deploy.path().join("digest");
-    let inventory = build(&path, &binary);
+    let inventory = build(backend, &path, &binary);
     source.close().unwrap();
-    for component in ["loopback_network", "sha256", "seeded_random"] {
-        assert!(
-            inventory["runtime_components"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(component)),
-            "{inventory}"
-        );
+    if backend == "rust" {
+        let components = inventory["runtime_components"].as_array().unwrap();
+        for component in ["loopback_network", "sha256", "seeded_random"] {
+            assert!(components.contains(&json!(component)), "{inventory}");
+        }
     }
     assert_eq!(inventory["network"]["binding"], "--network");
     assert_eq!(inventory["storage"], json!([]));
@@ -620,12 +638,16 @@ fn end_wait((mut child, mut stdout): (WorkerChild, BufReader<ChildStdout>)) {
 /// then ends a wait for a connection, or for a request.
 #[test]
 fn a_release_replies_after_the_deadline_of_its_group() {
+    for backend in builds::backends() {
+        replies_after_a_deadline(backend);
+    }
+}
+
+fn replies_after_a_deadline(backend: &str) {
     let deploy = tempfile::tempdir().unwrap();
     let binary = deploy.path().join("bracket");
-    build(
-        Path::new("tests/fixtures/network/task-bracket.tes"),
-        &binary,
-    );
+    let source = Path::new("tests/fixtures/network/task-bracket.tes");
+    build(backend, source, &binary);
     let listen = address();
     let (child, mut stdout) = network_program(&binary, listen);
     let reply = request(
@@ -653,20 +675,9 @@ fn a_release_replies_after_the_deadline_of_its_group() {
 #[test]
 fn a_server_replies_before_it_stops() {
     let deploy = tempfile::tempdir().unwrap();
-    let binary = deploy.path().join("serve");
-    build(Path::new(SERVER), &binary);
-    replies_before_it_stops(&binary);
-}
-
-#[cfg(feature = "native-cranelift")]
-#[test]
-fn a_packaged_server_replies_before_it_stops() {
-    let packaged = packaged::Packaged::new();
-    let mut program = packaged.program("serve", &fs::read_to_string(SERVER).unwrap());
-    program.effects = true;
-    for backend in packaged::backends() {
-        let (built, binary) = packaged.build(&program, backend);
-        assert!(built.status.success(), "{backend}: {built:?}");
+    for backend in builds::backends() {
+        let binary = deploy.path().join(backend);
+        build(backend, Path::new(SERVER), &binary);
         replies_before_it_stops(&binary);
     }
 }
@@ -726,7 +737,7 @@ fn replies_before_it_stops(binary: &Path) {
     assert!(start.elapsed() < Duration::from_secs(1));
 }
 
-fn http_worker(isolated: bool) {
+fn http_worker(backend: &str, isolated: bool) {
     let sources = tempfile::tempdir().unwrap();
     let src = sources.path().join("worker.tes");
     for file in ["worker.tes", "service.tes"] {
@@ -739,20 +750,13 @@ fn http_worker(isolated: bool) {
     let linked = Project::load(&src).unwrap().link().unwrap();
     let deploy = tempfile::tempdir().unwrap();
     let binary = deploy.path().join("worker");
-    let inventory = build(&src, &binary);
-    assert!(
-        inventory["runtime_components"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("loopback_network"))
-    );
-    for component in ["sha256", "seeded_random"] {
-        assert!(
-            !inventory["runtime_components"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(component))
-        );
+    let inventory = build(backend, &src, &binary);
+    if backend == "rust" {
+        let components = inventory["runtime_components"].as_array().unwrap();
+        assert!(components.contains(&json!("loopback_network")));
+        for component in ["sha256", "seeded_random"] {
+            assert!(!components.contains(&json!(component)));
+        }
     }
     sources.close().unwrap();
     let command = || {

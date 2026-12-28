@@ -59,11 +59,11 @@ impl Counts {
             reference.into_iter().chain(only).collect(),
             vec![self.root.join(entry).into()],
         ];
-        if stock {
+        if let Some(rust) = rust_backend::asked().filter(|_| stock) {
             let app = self.root.join(format!("{entry}-stock"));
             let mut command = Command::new(TESSERA);
             command
-                .args(["build", "--backend", "rust"])
+                .args(["build", "--backend", rust])
                 .arg(&path)
                 .args(["--only", entry]);
             success(&command.arg("-o").arg(&app).output().unwrap());

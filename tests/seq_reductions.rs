@@ -1,6 +1,9 @@
 //! Reductions, elementwise arithmetic and `std.stats` on `Seq`, which text and
 //! collection functions produce, agree with the same operations on `Vec`.
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{
     io::Write,
     path::Path,
@@ -51,54 +54,56 @@ fn sequences_match_vectors_and_native_code() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seq-reductions.tes");
     ok(tessera(&["check", "--no-lean"], &file).output().unwrap());
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("reductions");
-    ok(tessera(&["build", "--backend", "rust"], &file)
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap());
-    for reals in [
-        "0.1, 0.2, 0.3, 1e10, 7",
-        "2.5",
-        "-1e-300, 3e200, -7.25, 1e16, 1, -1e16",
-    ] {
-        let input = format!("[[{reals}], [{reals}], [3, 1, 4, 1, 5]]");
-        let mut command = tessera(&["run"], &file);
-        command.arg("-");
-        let output = pipe(command, &input);
-        if !output.status.success() {
-            // Squaring 3e200 overflows, in native code too.
-            let native = pipe(Command::new(&binary), &input);
-            assert!(!native.status.success());
-            let error = String::from_utf8(output.stderr).unwrap();
-            let native = String::from_utf8(native.stderr).unwrap();
-            assert!(native.contains(error.trim()), "{error}{native}");
-            continue;
-        }
-        let output = ok(output);
-        let native = ok(pipe(Command::new(&binary), &input));
-        assert_eq!(output, native);
-        // The same helper on a Seq and on a Vec prints the same record.
-        let records: Vec<&str> = output
-            .split('⟨')
-            .filter(|part| part.starts_with("sum:"))
-            .map(|part| part.split('⟩').next().unwrap())
-            .collect();
-        assert_eq!(records.len(), 2, "{output}");
-        assert_eq!(records[0], records[1], "{reals}");
-        assert!(output.contains("(14, 60, 2.8, 1.6)"), "{output}");
-        assert!(output.contains("[12, 2, 20, 2, 30]"), "{output}");
+    for backend in builds::backends() {
+        let binary = dir.path().join(backend);
+        ok(tessera(&["build", "--backend", backend], &file)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap());
+        for reals in [
+            "0.1, 0.2, 0.3, 1e10, 7",
+            "2.5",
+            "-1e-300, 3e200, -7.25, 1e16, 1, -1e16",
+        ] {
+            let input = format!("[[{reals}], [{reals}], [3, 1, 4, 1, 5]]");
+            let mut command = tessera(&["run"], &file);
+            command.arg("-");
+            let output = pipe(command, &input);
+            if !output.status.success() {
+                // Squaring 3e200 overflows, in native code too.
+                let native = pipe(Command::new(&binary), &input);
+                assert!(!native.status.success());
+                let error = String::from_utf8(output.stderr).unwrap();
+                let native = String::from_utf8(native.stderr).unwrap();
+                assert!(native.contains(error.trim()), "{error}{native}");
+                continue;
+            }
+            let output = ok(output);
+            let native = ok(pipe(Command::new(&binary), &input));
+            assert_eq!(output, native);
+            // The same helper on a Seq and on a Vec prints the same record.
+            let records: Vec<&str> = output
+                .split('⟨')
+                .filter(|part| part.starts_with("sum:"))
+                .map(|part| part.split('⟩').next().unwrap())
+                .collect();
+            assert_eq!(records.len(), 2, "{output}");
+            assert_eq!(records[0], records[1], "{reals}");
+            assert!(output.contains("(14, 60, 2.8, 1.6)"), "{output}");
+            assert!(output.contains("[12, 2, 20, 2, 30]"), "{output}");
 
-        // And matches the array frontend, which runs different code.
-        let mean = run(
-            "use std.stats (stddev)\n\nmain(xs: Vec F64 n) → F64 ← stddev(xs)\n",
-            &reals.replace(',', ""),
-        );
-        let stddev = mean
-            .strip_prefix("⟨result: ")
-            .and_then(|rest| rest.strip_suffix('⟩'))
-            .unwrap();
-        assert!(records[0].ends_with(&format!("stddev: {stddev}")), "{mean}");
+            // And matches the array frontend, which runs different code.
+            let mean = run(
+                "use std.stats (stddev)\n\nmain(xs: Vec F64 n) → F64 ← stddev(xs)\n",
+                &reals.replace(',', ""),
+            );
+            let stddev = mean
+                .strip_prefix("⟨result: ")
+                .and_then(|rest| rest.strip_suffix('⟩'))
+                .unwrap();
+            assert!(records[0].ends_with(&format!("stddev: {stddev}")), "{mean}");
+        }
     }
 }
 
@@ -290,6 +295,9 @@ fn arrays_of_int_and_real_combine() {
         assert_eq!(run(&source, input), expected, "{types}");
         // The message names this conversion.
         let mixed = run(&source.replace(&format!("stack({items})"), "x"), input);
-        assert!(mixed.contains("cannot") && !mixed.contains("result"), "{mixed}");
+        assert!(
+            mixed.contains("cannot") && !mixed.contains("result"),
+            "{mixed}"
+        );
     }
 }

@@ -431,11 +431,11 @@ pub(super) fn devices(stock: bool, build: impl Fn(&Path, &Path) -> Command) {
     let Some(files) = Files::new() else { return };
     let one = files.built(SOURCE, "one", &build);
     let mut programs = vec![one.reference(), vec![one.packaged.clone().into()]];
-    if stock {
+    if let Some(rust) = rust_backend::asked().filter(|_| stock) {
         let app = files.directory.path().join("stock");
         let mut command = Command::new(TESSERA);
         command
-            .args(["build", "--backend", "rust"])
+            .args(["build", "--backend", rust])
             .arg(&one.source)
             .args(["--only", "one"]);
         success(&command.arg("-o").arg(&app).output().unwrap());

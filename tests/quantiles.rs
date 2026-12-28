@@ -1,6 +1,9 @@
 //! `std.stats.quantile` and `median` against NumPy's default quantiles.
 //! `tests/fixtures/quantiles.py` regenerates the expected values.
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -74,16 +77,17 @@ fn quantiles_match_numpy_exactly() {
 
     let file = fixture("quantiles.tes");
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("quantiles");
-    let built = tessera("build", &file)
-        .args(["--backend", "rust", "-o"])
-        .arg(&binary)
-        .output();
-    assert!(built.unwrap().status.success());
-    for (backend, output) in [
-        ("interpreter", pipe(tessera("run", &file).arg("-"), &input)),
-        ("native", pipe(&mut Command::new(&binary), &input)),
-    ] {
+    let mut outputs = vec![("interpreter", pipe(tessera("run", &file).arg("-"), &input))];
+    for backend in builds::backends() {
+        let binary = dir.path().join(backend);
+        let built = tessera("build", &file)
+            .args(["--backend", backend, "-o"])
+            .arg(&binary)
+            .output();
+        assert!(built.unwrap().status.success());
+        outputs.push((backend, pipe(&mut Command::new(&binary), &input)));
+    }
+    for (backend, output) in outputs {
         assert!(
             output.status.success(),
             "{backend}: {}",

@@ -1,5 +1,8 @@
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -50,16 +53,22 @@ fn success(output: Output) -> String {
 }
 
 fn inventory(root: &Path, source: &str, name: &str) -> Value {
-    inventory_for(root, source, name, &[])
+    inventory_for("rust", root, source, name, &[])
 }
 
-fn inventory_for(root: &Path, source: &str, name: &str, selection: &[&str]) -> Value {
+fn inventory_for(
+    backend: &str,
+    root: &Path,
+    source: &str,
+    name: &str,
+    selection: &[&str],
+) -> Value {
     let output = cli(
         root,
         &[
             "build",
             "--backend",
-            "rust",
+            backend,
             source,
             "-o",
             name,
@@ -418,30 +427,32 @@ fn native_byte_builders_keep_earlier_snapshots() {
     let project = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = "tests/fixtures/text-builder.tes";
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("builder");
-    let built = cli(
-        project,
-        &[
-            "build",
-            "--backend",
-            "rust",
-            source,
-            "-o",
-            binary.to_str().unwrap(),
-        ],
-    )
-    .output()
-    .unwrap();
-    assert!(built.status.success(), "{built:?}");
-    for input in [
-        r#"[50, "é", "left", "right", -3]"#,
-        r#"[50, "", "", "", 9223372036854775807]"#,
-        r#"[3, "a", "bcd", "e", 1]"#,
-        r#"[-1, "a", "b", "c", 1]"#,
-    ] {
-        let reference = run(&mut cli(project, &["run", source]), input);
-        let native = run(&mut Command::new(&binary), input);
-        assert_eq!(native, reference, "{input}");
+    for backend in builds::backends() {
+        let binary = dir.path().join(backend);
+        let built = cli(
+            project,
+            &[
+                "build",
+                "--backend",
+                backend,
+                source,
+                "-o",
+                binary.to_str().unwrap(),
+            ],
+        )
+        .output()
+        .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        for input in [
+            r#"[50, "é", "left", "right", -3]"#,
+            r#"[50, "", "", "", 9223372036854775807]"#,
+            r#"[3, "a", "bcd", "e", 1]"#,
+            r#"[-1, "a", "b", "c", 1]"#,
+        ] {
+            let reference = run(&mut cli(project, &["run", source]), input);
+            let native = run(&mut Command::new(&binary), input);
+            assert_eq!(native, reference, "{input}");
+        }
     }
 }
 
@@ -538,54 +549,56 @@ fn application_cpu_matches_interpreted_results_and_first_failures() {
     .into_iter()
     .enumerate()
     {
-        let binary = deployment.path().join(format!("app-{index}"));
-        let report = inventory_for(root, source, binary.to_str().unwrap(), selection);
-        if source == "examples/std-json.tes" {
-            assert!(
-                report["runtime_components"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!("scalar_json_primitives"))
-            );
-        }
-        for (input, expected) in inputs {
-            let reference = run(cli(root, &["run", source, "--json"]).args(selection), input);
-            let native = run(
-                Command::new(&binary)
-                    .current_dir(deployment.path())
-                    .env_clear()
-                    .env("PATH", "")
-                    .arg("--json"),
-                input,
-            );
-            assert_eq!(
-                native.status.code(),
-                reference.status.code(),
-                "{source}: {input}\n{native:?}\n{reference:?}"
-            );
-            assert_eq!(native.stdout, reference.stdout, "{source}: {input}");
-            match expected {
-                None => assert!(native.status.success(), "{source}: {input}\n{native:?}"),
-                Some((class, operation)) => {
-                    assert!(!native.status.success(), "{source}: {input}");
-                    let native: Value = serde_json::from_slice(&native.stderr).unwrap();
-                    let reference: Value = serde_json::from_slice(&reference.stderr).unwrap();
-                    assert_eq!(native["class"], *class, "{input}: {native:#}");
-                    assert_eq!(native["operation"], *operation, "{input}: {native:#}");
-                    assert_eq!(native, reference, "{source}: {input}");
-                    if *operation == "add" {
-                        assert!(
-                            native["declaration"]["file"]
-                                .as_str()
-                                .unwrap()
-                                .ends_with("/arithmetic.tes")
-                        );
-                        assert!(
-                            native["call"]["file"]
-                                .as_str()
-                                .unwrap()
-                                .ends_with("/application.tes")
-                        );
+        for backend in builds::backends() {
+            let binary = deployment.path().join(format!("{backend}-{index}"));
+            let report = inventory_for(backend, root, source, binary.to_str().unwrap(), selection);
+            if backend == "rust" && source == "examples/std-json.tes" {
+                assert!(
+                    report["runtime_components"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("scalar_json_primitives"))
+                );
+            }
+            for (input, expected) in inputs {
+                let reference = run(cli(root, &["run", source, "--json"]).args(selection), input);
+                let native = run(
+                    Command::new(&binary)
+                        .current_dir(deployment.path())
+                        .env_clear()
+                        .env("PATH", "")
+                        .arg("--json"),
+                    input,
+                );
+                assert_eq!(
+                    native.status.code(),
+                    reference.status.code(),
+                    "{source}: {input}\n{native:?}\n{reference:?}"
+                );
+                assert_eq!(native.stdout, reference.stdout, "{source}: {input}");
+                match expected {
+                    None => assert!(native.status.success(), "{source}: {input}\n{native:?}"),
+                    Some((class, operation)) => {
+                        assert!(!native.status.success(), "{source}: {input}");
+                        let native: Value = serde_json::from_slice(&native.stderr).unwrap();
+                        let reference: Value = serde_json::from_slice(&reference.stderr).unwrap();
+                        assert_eq!(native["class"], *class, "{input}: {native:#}");
+                        assert_eq!(native["operation"], *operation, "{input}: {native:#}");
+                        assert_eq!(native, reference, "{source}: {input}");
+                        if *operation == "add" {
+                            assert!(
+                                native["declaration"]["file"]
+                                    .as_str()
+                                    .unwrap()
+                                    .ends_with("/arithmetic.tes")
+                            );
+                            assert!(
+                                native["call"]["file"]
+                                    .as_str()
+                                    .unwrap()
+                                    .ends_with("/application.tes")
+                            );
+                        }
                     }
                 }
             }
@@ -627,28 +640,30 @@ main(count: Int) → Result Bytes IOError ←
 "#,
     )
     .unwrap();
-    inventory(root.path(), "scoped.tes", "scoped");
-    let args = ["--json", "--fs-root=.", "--read=data"];
-    for count in ["2", "-1"] {
-        let reference = run(cli(root.path(), &["run", "scoped.tes"]).args(args), count);
-        let native = run(
-            Command::new(root.path().join("scoped"))
-                .current_dir(root.path())
-                .args(args),
-            count,
-        );
-        assert_eq!(native.status.code(), reference.status.code());
-        assert_eq!(native.stdout, reference.stdout);
-        if count == "-1" {
-            assert_eq!(native.status.code(), Some(1));
-            let actual: Value = serde_json::from_slice(&native.stderr).unwrap();
-            let expected: Value = serde_json::from_slice(&reference.stderr).unwrap();
-            assert_eq!(actual, expected);
-            assert_eq!(actual["class"], "precondition");
-            assert_eq!(actual["operation"], "requires");
-            assert_eq!(actual["declaration"]["line"], 5);
-        } else {
-            assert!(native.status.success(), "{native:?}");
+    for backend in builds::backends() {
+        inventory_for(backend, root.path(), "scoped.tes", backend, &[]);
+        let args = ["--json", "--fs-root=.", "--read=data"];
+        for count in ["2", "-1"] {
+            let reference = run(cli(root.path(), &["run", "scoped.tes"]).args(args), count);
+            let native = run(
+                Command::new(root.path().join(backend))
+                    .current_dir(root.path())
+                    .args(args),
+                count,
+            );
+            assert_eq!(native.status.code(), reference.status.code());
+            assert_eq!(native.stdout, reference.stdout);
+            if count == "-1" {
+                assert_eq!(native.status.code(), Some(1));
+                let actual: Value = serde_json::from_slice(&native.stderr).unwrap();
+                let expected: Value = serde_json::from_slice(&reference.stderr).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(actual["class"], "precondition");
+                assert_eq!(actual["operation"], "requires");
+                assert_eq!(actual["declaration"]["line"], 5);
+            } else {
+                assert!(native.status.success(), "{native:?}");
+            }
         }
     }
 }
@@ -665,10 +680,21 @@ fn contract_cases(isolated: bool) {
         cases,
     } in contract_programs::programs()
     {
-        let binary = deployment.path().join(name.trim_end_matches(".tes"));
-        let report = inventory(root, name, binary.to_str().unwrap());
-        assert_eq!(report["external_services"], json!([]));
-        assert_eq!(report["storage"], json!([]));
+        // The release gate runs the Rust build, whose report names its libraries.
+        let backends = if isolated {
+            vec!["rust"]
+        } else {
+            builds::backends()
+        };
+        let apps = backends.into_iter().map(|backend| {
+            let name_of = format!("{backend}-{}", name.trim_end_matches(".tes"));
+            let binary = deployment.path().join(name_of);
+            let report = inventory_for(backend, root, name, binary.to_str().unwrap(), &[]);
+            assert_eq!(report["external_services"], json!([]));
+            assert_eq!(report["storage"], json!([]));
+            (binary, report)
+        });
+        let apps: Vec<_> = apps.collect();
         let cases = cases
             .into_iter()
             .map(|(input, expected)| {
@@ -679,15 +705,18 @@ fn contract_cases(isolated: bool) {
                 (input, expected, reference)
             })
             .collect::<Vec<_>>();
-        groups.push((name, binary, report, ordered, cases));
+        groups.push((name, apps, ordered, cases));
     }
     build.close().unwrap();
-    for (name, binary, report, ordered, cases) in groups {
-        for (input, expected, reference) in cases {
+    for (name, apps, ordered, cases) in groups {
+        for ((binary, report), &(ref input, expected, ref reference)) in apps
+            .iter()
+            .flat_map(|app| cases.iter().map(move |case| (app, case)))
+        {
             let mut command = if isolated {
-                clean_cpu::command(&binary, &report)
+                clean_cpu::command(binary, report)
             } else {
-                let mut command = Command::new(&binary);
+                let mut command = Command::new(binary);
                 command
                     .current_dir(deployment.path())
                     .env_clear()
@@ -833,13 +862,22 @@ fn ingestion_cases(isolated: bool) {
         let build = tempfile::tempdir().unwrap();
         let name = Path::new(source).file_name().unwrap().to_str().unwrap();
         fs::copy(root.join(source), build.path().join(name)).unwrap();
-        let binary = deployment.path().join(format!("ingest-{index}"));
-        let report = inventory_for(build.path(), name, binary.to_str().unwrap(), selection);
-        assert_eq!(report["external_services"], json!([]));
-        assert_eq!(report["storage"], json!([]));
-        let components = report["runtime_components"].as_array().unwrap();
-        assert!(components.contains(&json!("scalar_driver")), "{report}");
-        assert!(!components.contains(&json!("ordered_bindings")), "{report}");
+        // The release gate runs the Rust build, whose report names its libraries.
+        let backends = if isolated { vec!["rust"] } else { builds::backends() };
+        let apps = backends.into_iter().map(|backend| {
+            let binary = deployment.path().join(format!("{backend}-{index}"));
+            let path = binary.to_str().unwrap();
+            let report = inventory_for(backend, build.path(), name, path, selection);
+            assert_eq!(report["external_services"], json!([]));
+            assert_eq!(report["storage"], json!([]));
+            if backend == "rust" {
+                let components = report["runtime_components"].as_array().unwrap();
+                assert!(components.contains(&json!("scalar_driver")), "{report}");
+                assert!(!components.contains(&json!("ordered_bindings")), "{report}");
+            }
+            (binary, report)
+        });
+        let apps: Vec<_> = apps.collect();
         let references = cases
             .iter()
             .map(|&(input, failure)| {
@@ -851,11 +889,14 @@ fn ingestion_cases(isolated: bool) {
             })
             .collect::<Vec<_>>();
         build.close().unwrap();
-        for (input, failure, reference) in references {
+        for ((binary, report), &(input, failure, ref reference)) in apps
+            .iter()
+            .flat_map(|app| references.iter().map(move |case| (app, case)))
+        {
             let mut command = if isolated {
-                clean_cpu::command(&binary, &report)
+                clean_cpu::command(binary, report)
             } else {
-                let mut cmd = Command::new(&binary);
+                let mut cmd = Command::new(binary);
                 cmd.current_dir(deployment.path()).env_clear().env("PATH", "");
                 cmd
             };
@@ -887,19 +928,21 @@ fn native_fuel_loop_matches_reference_at_its_boundaries() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = "examples/loop-progress.tes";
     let build = tempfile::tempdir().unwrap();
-    let binary = build.path().join("fuel");
-    inventory(root, source, binary.to_str().unwrap());
-    for input in ["2 -1 0", "2 0 0", "2 2 0", "2 3 0", "3 2 2"] {
-        let reference = run(&mut cli(root, &["run", source, "--json"]), input);
-        let native = run(Command::new(&binary).arg("--json"), input);
-        assert_eq!(native.status.code(), reference.status.code(), "{input}");
-        assert_eq!(native.stdout, reference.stdout, "{input}");
-        if !reference.status.success() {
-            let native: Value = serde_json::from_slice(&native.stderr).unwrap();
-            let reference: Value = serde_json::from_slice(&reference.stderr).unwrap();
-            assert_eq!(native, reference, "{input}");
-            assert_eq!(native["operation"], "loopFuel");
-            assert_eq!(native["class"], "precondition");
+    for backend in builds::backends() {
+        let binary = build.path().join(backend);
+        inventory_for(backend, root, source, binary.to_str().unwrap(), &[]);
+        for input in ["2 -1 0", "2 0 0", "2 2 0", "2 3 0", "3 2 2"] {
+            let reference = run(&mut cli(root, &["run", source, "--json"]), input);
+            let native = run(Command::new(&binary).arg("--json"), input);
+            assert_eq!(native.status.code(), reference.status.code(), "{input}");
+            assert_eq!(native.stdout, reference.stdout, "{input}");
+            if !reference.status.success() {
+                let native: Value = serde_json::from_slice(&native.stderr).unwrap();
+                let reference: Value = serde_json::from_slice(&reference.stderr).unwrap();
+                assert_eq!(native, reference, "{input}");
+                assert_eq!(native["operation"], "loopFuel");
+                assert_eq!(native["class"], "precondition");
+            }
         }
     }
 }

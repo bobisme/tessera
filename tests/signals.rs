@@ -7,6 +7,8 @@
 
 #[path = "support/engines.rs"]
 mod engines;
+#[path = "support/rust_backend.rs"]
+mod rust_backend;
 #[cfg(feature = "native-cranelift")]
 #[path = "support/same_clock.rs"]
 mod same_clock;
@@ -306,10 +308,13 @@ fn signals_stop_tessera_run() {
 
 #[test]
 fn signals_stop_a_stock_build() {
+    let Some(rust) = rust_backend::asked() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("main");
     let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["build", "--backend", "rust"])
+        .args(["build", "--backend", rust])
         .arg(source(dir.path(), MAIN))
         .arg("-o")
         .arg(&binary)

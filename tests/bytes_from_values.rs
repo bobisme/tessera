@@ -1,4 +1,7 @@
 //! `std.bytes.fromSeq` and `toSeq`, in the interpreter and a native build.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, process::Command};
 
 const SOURCE: &str = r#"use std.bytes
@@ -33,30 +36,32 @@ fn values_become_bytes() {
         command.current_dir(dir.path());
         command
     };
-    let (built, message) =
-        run(tessera().args(["build", "--backend", "rust", "main.tes", "-o", "program"]));
-    assert!(built, "{message}");
-    for (input, succeeds, expected) in [
-        (
-            "[[0, 255, 16]]",
-            true,
-            "⟨hex: \"00ff10\", same: true, empty: 0, literal: \"Hi\"⟩",
-        ),
-        (
-            "[[]]",
-            true,
-            "⟨hex: \"\", same: true, empty: 0, literal: \"Hi\"⟩",
-        ),
-        ("[[1, 256]]", false, "outside U8 range"),
-        ("[[-1]]", false, "outside U8 range"),
-    ] {
-        fs::write(path("input"), input).unwrap();
-        let interpreted = run(tessera().args(["run", "main.tes", "input"]));
-        let native =
-            run(Command::new(path("program")).stdin(fs::File::open(path("input")).unwrap()));
-        for (ok, text) in [interpreted, native] {
-            assert_eq!(ok, succeeds, "{input}: {text}");
-            assert!(text.contains(expected), "{input}: {text}");
+    for backend in builds::backends() {
+        let (built, message) =
+            run(tessera().args(["build", "--backend", backend, "main.tes", "-o", backend]));
+        assert!(built, "{message}");
+        for (input, succeeds, expected) in [
+            (
+                "[[0, 255, 16]]",
+                true,
+                "⟨hex: \"00ff10\", same: true, empty: 0, literal: \"Hi\"⟩",
+            ),
+            (
+                "[[]]",
+                true,
+                "⟨hex: \"\", same: true, empty: 0, literal: \"Hi\"⟩",
+            ),
+            ("[[1, 256]]", false, "outside U8 range"),
+            ("[[-1]]", false, "outside U8 range"),
+        ] {
+            fs::write(path("input"), input).unwrap();
+            let interpreted = run(tessera().args(["run", "main.tes", "input"]));
+            let native =
+                run(Command::new(path(backend)).stdin(fs::File::open(path("input")).unwrap()));
+            for (ok, text) in [interpreted, native] {
+                assert_eq!(ok, succeeds, "{input}: {text}");
+                assert!(text.contains(expected), "{input}: {text}");
+            }
         }
     }
 }

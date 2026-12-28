@@ -2,6 +2,9 @@
 //! interpreter, stock Rust and packaged Cranelift and LLVM builds (bn-1qn6e,
 //! bn-385mh).
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 /// A name, a program from Int to a result, and the output for some inputs.
@@ -901,18 +904,20 @@ fn a_lambda_in_a_partial_application_keeps_its_parameter() {
     let source = "use std.task\n\none(unit: Unit) → Int ← 1\n\nrun(body, unit) ← body(())\n\nmain(n: Int) → Int ←\n  if n = 0 then task.scope(run(other ↦ task.scope(one)))\n  else 2\n";
     fs::write(dir.join("main.tes"), source).unwrap();
     check(dir, "tasks", &[("0", "1"), ("1", "2")]);
-    let (built, text) = tessera(
-        dir,
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-    );
-    assert!(built, "{text}");
-    for (input, expected) in [("0", "⟨result: 1⟩"), ("1", "⟨result: 2⟩")] {
-        fs::write(dir.join("input"), input).unwrap();
-        let output = Command::new(dir.join("program"))
-            .stdin(fs::File::open(dir.join("input")).unwrap())
-            .output()
-            .unwrap();
-        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), expected);
+    for backend in builds::backends() {
+        let (built, text) = tessera(
+            dir,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        );
+        assert!(built, "{text}");
+        for (input, expected) in [("0", "⟨result: 1⟩"), ("1", "⟨result: 2⟩")] {
+            fs::write(dir.join("input"), input).unwrap();
+            let output = Command::new(dir.join(backend))
+                .stdin(fs::File::open(dir.join("input")).unwrap())
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), expected);
+        }
     }
 }
 

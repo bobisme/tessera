@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{
     io::Write,
     path::Path,
@@ -211,7 +214,7 @@ fn arrays_report_the_first_logical_index_in_each_cpu_execution_mode() {
 }
 
 #[test]
-fn stock_array_failures_keep_source_lines_across_helper_instances() {
+fn array_failures_keep_source_lines_across_helper_instances() {
     let work = tempfile::tempdir().unwrap();
     let cli = env!("CARGO_BIN_EXE_tessera");
     let twice = "twice(x: Vec F32 n) → Vec F32 n ← x × 2\n\n";
@@ -284,44 +287,50 @@ fn stock_array_failures_keep_source_lines_across_helper_instances() {
     .enumerate()
     {
         let path = work.path().join(format!("{index}.tes"));
-        let kernel = work.path().join(format!("{index}"));
-        std::fs::write(&path, &source).unwrap();
-        let built = Command::new(cli)
-            .args(["build", "--backend", "rust"])
-            .arg(&path)
-            .arg("-o")
-            .arg(&kernel)
-            .output()
-            .unwrap();
-        assert!(built.status.success(), "{source}{built:?}");
-        for (input, plain) in inputs {
-            let reference = failure_json(with_input(
-                Command::new(cli)
-                    .arg("run")
-                    .arg(&path)
-                    .args(["-", "--json"])
-                    .args(dims),
-                input,
-            ));
-            let native = failure_json(with_input(
-                Command::new(&kernel).args(dims).arg("--json"),
-                input,
-            ));
-            assert_eq!(native, reference, "{source}{input}");
-            let text = with_input(Command::new(&kernel).args(dims), input);
-            assert_eq!(
-                String::from_utf8_lossy(&text.stderr),
-                format!("{plain}\n"),
-                "{source}{input}"
-            );
+        for backend in builds::backends() {
+            let kernel = work.path().join(format!("{backend}-{index}"));
+            std::fs::write(&path, &source).unwrap();
+            let built = Command::new(cli)
+                .args(["build", "--backend", backend])
+                .arg(&path)
+                .arg("-o")
+                .arg(&kernel)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{source}{built:?}");
+            for (input, plain) in &inputs {
+                let reference = failure_json(with_input(
+                    Command::new(cli)
+                        .arg("run")
+                        .arg(&path)
+                        .args(["-", "--json"])
+                        .args(dims),
+                    input,
+                ));
+                let native = failure_json(with_input(
+                    Command::new(&kernel).args(dims).arg("--json"),
+                    input,
+                ));
+                assert_eq!(native, reference, "{source}{input}");
+                // Only Rust builds number the lines of the linked graph.
+                if backend != "rust" {
+                    continue;
+                }
+                let text = with_input(Command::new(&kernel).args(dims), input);
+                assert_eq!(
+                    String::from_utf8_lossy(&text.stderr),
+                    format!("{plain}\n"),
+                    "{source}{input}"
+                );
+            }
         }
     }
 }
 
-/// Stock builds print the interpreter's JSON diagnostic for vector stages,
-/// and keep their shorter plain text.
+/// Builds print the interpreter's JSON diagnostic for vector stages. Those with
+/// Rust keep their shorter plain text.
 #[test]
-fn stock_vector_failures_match_the_interpreter_exactly() {
+fn vector_failures_match_the_interpreter_exactly() {
     let cli = env!("CARGO_BIN_EXE_tessera");
     let dir = tempfile::tempdir().unwrap();
     let huge = "2147483648 2147483648";
@@ -424,30 +433,42 @@ fn stock_vector_failures_match_the_interpreter_exactly() {
     ];
     for (index, (source, inputs)) in cases.iter().enumerate() {
         let path = dir.path().join(format!("case{index}.tes"));
-        let binary = dir.path().join(format!("case{index}"));
         std::fs::write(&path, source).unwrap();
-        let built = Command::new(cli)
-            .args(["build", "--backend", "rust"])
-            .arg(&path)
-            .arg("-o")
-            .arg(&binary)
-            .output()
-            .unwrap();
-        assert!(built.status.success(), "{built:?}");
-        for (input, plain, located) in *inputs {
-            let reference = failure_json(with_input(
-                Command::new(cli)
-                    .arg("run")
-                    .arg(&path)
-                    .args(["-", "--json"]),
-                input,
-            ));
-            let message = reference["message"].as_str().unwrap();
-            assert!(message.ends_with(located), "{source}: {message}");
-            let stock = failure_json(with_input(Command::new(&binary).arg("--json"), input));
-            assert_eq!(stock, reference, "{source}");
-            let stderr = with_input(&mut Command::new(&binary), input).stderr;
-            assert_eq!(String::from_utf8(stderr).unwrap(), format!("{plain}\n"));
+        // No other backend builds selectRank.
+        let backends = if *source == rank {
+            vec!["rust"]
+        } else {
+            builds::backends()
+        };
+        for backend in backends {
+            let binary = dir.path().join(format!("{backend}-{index}"));
+            let built = Command::new(cli)
+                .args(["build", "--backend", backend])
+                .arg(&path)
+                .arg("-o")
+                .arg(&binary)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+            for (input, plain, located) in *inputs {
+                let reference = failure_json(with_input(
+                    Command::new(cli)
+                        .arg("run")
+                        .arg(&path)
+                        .args(["-", "--json"]),
+                    input,
+                ));
+                let message = reference["message"].as_str().unwrap();
+                assert!(message.ends_with(located), "{source}: {message}");
+                let native = failure_json(with_input(Command::new(&binary).arg("--json"), input));
+                assert_eq!(native, reference, "{source}");
+                // Only Rust builds shorten the text.
+                if backend != "rust" {
+                    continue;
+                }
+                let stderr = with_input(&mut Command::new(&binary), input).stderr;
+                assert_eq!(String::from_utf8(stderr).unwrap(), format!("{plain}\n"));
+            }
         }
     }
 }

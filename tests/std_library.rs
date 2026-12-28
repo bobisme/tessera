@@ -1,4 +1,7 @@
 //! Library functions that need no effects, tested in Tessera itself.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
@@ -47,15 +50,17 @@ main(n: Int) → (String, Seq (Int, Int), String, Bool, Int, String, Bool, Int) 
     let expected = r#"⟨result: ("05000000", [(1, 5), (3, 1)], "/a/c", true, 80, "101", true, 5)⟩"#;
     let run = tessera(dir, &["run", "main.tes", "input"]);
     assert_eq!(run, (true, expected.into()));
-    let (ok, text) = tessera(
-        dir,
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-    );
-    assert!(ok, "{text}");
-    let input = fs::File::open(dir.join("input")).unwrap();
-    let native = Command::new(dir.join("program")).stdin(input).output();
-    let native = String::from_utf8(native.unwrap().stdout).unwrap();
-    assert_eq!(native.trim(), expected);
+    for backend in builds::backends() {
+        let (ok, text) = tessera(
+            dir,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        );
+        assert!(ok, "{text}");
+        let input = fs::File::open(dir.join("input")).unwrap();
+        let native = Command::new(dir.join(backend)).stdin(input).output();
+        let native = String::from_utf8(native.unwrap().stdout).unwrap();
+        assert_eq!(native.trim(), expected);
+    }
 }
 
 #[test]

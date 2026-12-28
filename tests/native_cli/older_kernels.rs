@@ -67,24 +67,24 @@ fn populate(root: &Path) {
     UnixListener::bind(root.join("socket")).unwrap();
 }
 
-/// `run`, a stock build and a packaged one, each named and as a command line.
+/// `run`, a packaged build and a stock one if [`rust_backend::asked`] has it, each
+/// named and as a command line.
 fn ways(root: &Path, source: &Path, packaged: Command) -> Vec<(&'static str, Vec<PathBuf>)> {
     let name = source.file_stem().unwrap().to_str().unwrap();
-    let stock = root.join(format!("{name}-stock"));
-    let mut build = Command::new(TESSERA);
-    build
-        .args(["build", "--backend", "rust"])
-        .arg(source)
-        .arg("-o")
-        .arg(&stock);
-    success(&build.output().unwrap());
     let mut packaged = packaged;
     success(&packaged.arg("--native-effects").output().unwrap());
-    vec![
+    let mut ways = vec![
         ("run", vec![TESSERA.into(), "run".into(), source.into()]),
-        ("stock", vec![stock]),
         ("packaged", vec![root.join(name)]),
-    ]
+    ];
+    if let Some(rust) = rust_backend::asked() {
+        let stock = root.join(format!("{name}-stock"));
+        let mut build = Command::new(TESSERA);
+        build.args(["build", "--backend", rust]).arg(source);
+        success(&build.arg("-o").arg(&stock).output().unwrap());
+        ways.push(("stock", vec![stock]));
+    }
+    ways
 }
 
 fn finish(mut command: Command, line: &[PathBuf], root: &Path, name: &str) -> Output {

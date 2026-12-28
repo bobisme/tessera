@@ -1,5 +1,8 @@
 #![cfg(feature = "durable-sqlite")]
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{path::Path, process::Command};
 use tessera::{
     journal::{self, Commit, Identity},
@@ -475,25 +478,27 @@ fn tessera_wait_descriptors_and_invalid_argument() {
     assert!(stdout.contains("tied: true"), "{stdout}");
     assert!(stdout.contains("early: false"), "{stdout}");
 
-    let binary = directory.path().join("waits");
-    let built = Command::new(cli)
-        .args(["build", "--backend", "rust", "--target", "cpu"])
-        .arg(&fixture)
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let native = Command::new(binary)
-        .stdin(std::fs::File::open(&input).unwrap())
-        .output()
-        .unwrap();
-    assert!(native.status.success());
-    assert_eq!(native.stdout, stdout.as_bytes());
+    for backend in builds::backends() {
+        let binary = directory.path().join(backend);
+        let built = Command::new(cli)
+            .args(["build", "--backend", backend, "--target", "cpu"])
+            .arg(&fixture)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let native = Command::new(binary)
+            .stdin(std::fs::File::open(&input).unwrap())
+            .output()
+            .unwrap();
+        assert!(native.status.success());
+        assert_eq!(native.stdout, stdout.as_bytes());
+    }
 
     let output = Command::new(cli)
         .arg("run")

@@ -214,26 +214,6 @@ fn fmt_keeps_them_byte_for_byte() {
     );
 }
 
-#[test]
-fn stock_builds_agree() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("p.tes"), PROGRAM).unwrap();
-    let (ok, text) = tessera(
-        dir.path(),
-        &["build", "--backend", "rust", "p.tes", "-o", "p"],
-    );
-    assert!(ok, "{text}");
-    for input in INPUTS {
-        fs::write(dir.path().join("in"), input).unwrap();
-        let output = Command::new(dir.path().join("p"))
-            .stdin(fs::File::open(dir.path().join("in")).unwrap())
-            .output()
-            .unwrap();
-        let (_, expected) = tessera(dir.path(), &["run", "p.tes", "in"]);
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
-    }
-}
-
 #[cfg(all(
     feature = "native-cranelift",
     target_os = "linux",
@@ -243,8 +223,7 @@ fn stock_builds_agree() {
 #[test]
 fn native_builds_agree() {
     let packaged = packaged::Packaged::new();
-    let mut program = packaged.program("raw", PROGRAM);
-    program.stock = false;
+    let program = packaged.program("raw", PROGRAM);
     let inputs = INPUTS.map(|input| ("", input));
     for output in packaged.compare(&program, &inputs) {
         assert!(output.status.success());

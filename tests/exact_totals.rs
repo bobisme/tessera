@@ -1,6 +1,9 @@
 //! `sum` and `product` of whole numbers stop only if the result does not fit in
 //! 64 bits, the same in `run`, in native code and in code made with Rust.
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{
     fmt::Write as _,
     io::Write as _,
@@ -225,7 +228,7 @@ fn check_sequences(body: &str, name: &str, total: impl Fn(&[i64]) -> Option<i64>
 
 fn check_vectors(body: &str, name: &str, total: impl Fn(&[i64]) -> Option<i64>) {
     let source = format!("main(xs) : Vec I64 n → I64 ← {body}\n");
-    let program = Program::new(&source, &["cranelift", "llvm", "rust"]);
+    let program = Program::new(&source, &builds::backends());
     for list in lists() {
         program.check(&words(&list, " "), total(&list), name);
     }
@@ -270,7 +273,7 @@ fn products_of_vectors() {
 #[test]
 fn sums_of_calculated_vectors() {
     let source = "main(xs) : Vec I64 n → I64 ← sum(xs - 1)\n";
-    let program = Program::new(source, &["cranelift", "llvm", "rust"]);
+    let program = Program::new(source, &builds::backends());
     for list in lists() {
         let less = list.iter().map(|x| x.checked_sub(1)).collect();
         let (expected, name) = match less {

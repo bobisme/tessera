@@ -1,5 +1,8 @@
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -48,17 +51,17 @@ fn failure(output: Output) -> Value {
     serde_json::from_slice(&output.stderr).unwrap_or_else(|_| panic!("{output:?}"))
 }
 
-fn inventory(root: &Path) -> Value {
+fn inventory(root: &Path, backend: &str) -> Value {
     let report: Value = serde_json::from_str(&success(
         cli(
             root,
             &[
                 "build",
                 "--backend",
-                "rust",
+                backend,
                 "main.tes",
                 "-o",
-                "app",
+                backend,
                 "--dependency-inventory",
             ],
         )
@@ -80,8 +83,8 @@ fn inventory(root: &Path) -> Value {
     report
 }
 
-fn deployed(root: &Path, report: &Value, isolated: bool) -> Command {
-    let app = root.join("app");
+fn deployed(root: &Path, backend: &str, report: &Value, isolated: bool) -> Command {
+    let app = root.join(backend);
     if isolated {
         clean_cpu::command(&app, report)
     } else {
@@ -93,13 +96,15 @@ fn deployed(root: &Path, report: &Value, isolated: bool) -> Command {
 
 #[test]
 fn heterogeneous_native_matches_interpreter() {
-    heterogeneous_cases(false);
+    for backend in builds::backends() {
+        heterogeneous_cases(backend, false);
+    }
 }
 
 const BATCH: &str = include_str!("fixtures/heterogeneous-products/tuple-batch.tes");
 const HIDDEN: &str = "main(data: (Matrix F32 n d, Matrix F32 n e, Vec Int d, Vec Int e)) → Matrix F32 n d ← data.1\n";
 
-fn heterogeneous_cases(isolated: bool) {
+fn heterogeneous_cases(backend: &str, isolated: bool) {
     let fixtures = [
         (
             BATCH,
@@ -149,16 +154,17 @@ fn heterogeneous_cases(isolated: bool) {
                 )
             })
             .collect::<Vec<_>>();
-        let report = inventory(root);
-        assert!(
-            report["runtime_components"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("scalar_symbolic_extents"))
-        );
+        let report = inventory(root, backend);
+        if backend == "rust" {
+            let components = report["runtime_components"].as_array().unwrap();
+            assert!(components.contains(&json!("scalar_symbolic_extents")));
+        }
         fs::remove_file(root.join("main.tes")).unwrap();
         for (input, class, reference) in references {
-            let native = run(deployed(root, &report, isolated).arg("--json"), input);
+            let native = run(
+                deployed(root, backend, &report, isolated).arg("--json"),
+                input,
+            );
             if let Some(class) = class {
                 let native = failure(native);
                 let reference = failure(reference);
@@ -179,16 +185,18 @@ fn heterogeneous_cases(isolated: bool) {
 #[test]
 #[ignore = "release gate: requires bubblewrap and unprivileged Linux namespaces"]
 fn heterogeneous_apps_in_clean_cpu_namespace() {
-    heterogeneous_cases(true);
-    ordered_batch(true);
+    heterogeneous_cases("rust", true);
+    ordered_batch("rust", true);
 }
 
 #[test]
 fn ordered_batch_checks_extents_before_publishing_stdout() {
-    ordered_batch(false);
+    for backend in builds::backends() {
+        ordered_batch(backend, false);
+    }
 }
 
-fn ordered_batch(isolated: bool) {
+fn ordered_batch(backend: &str, isolated: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(
@@ -196,14 +204,12 @@ fn ordered_batch(isolated: bool) {
         include_str!("fixtures/heterogeneous-products/batch.tes"),
     )
     .unwrap();
-    let report = inventory(root);
-    for component in ["scalar_symbolic_extents", "process_stdout"] {
-        assert!(
-            report["runtime_components"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(component))
-        );
+    let report = inventory(root, backend);
+    if backend == "rust" {
+        let components = report["runtime_components"].as_array().unwrap();
+        for component in ["scalar_symbolic_extents", "process_stdout"] {
+            assert!(components.contains(&json!(component)));
+        }
     }
     let cases = [
         (
@@ -225,7 +231,7 @@ fn ordered_batch(isolated: bool) {
     fs::remove_file(root.join("main.tes")).unwrap();
     for (input, valid, reference) in cases {
         let native = run(
-            deployed(root, &report, isolated).args(["--stdout", "--json"]),
+            deployed(root, backend, &report, isolated).args(["--stdout", "--json"]),
             input,
         );
         if valid {

@@ -1,4 +1,7 @@
 //! A Vec is a list whose length is known, so it works wherever a Seq does.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 fn cli(command: &str, entry: &Path, args: &[&str]) -> (bool, String) {
@@ -115,19 +118,21 @@ fn an_array_is_read_as_a_sequence() {
         let expected = format!("⟨result: {expected}⟩");
         let found = cli("run", &entry, &[input.to_str().unwrap()]);
         assert_eq!(found, (true, expected.clone()), "{source}");
-        let program = dir.path().join(format!("program-{index}"));
-        let (built, message) = cli(
-            "build",
-            &entry,
-            &["--backend", "rust", "-o", program.to_str().unwrap()],
-        );
-        assert!(built, "{source}: {message}");
-        let output = Command::new(&program)
-            .stdin(fs::File::open(&input).unwrap())
-            .output()
-            .unwrap();
-        let text = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(text.trim(), expected, "{source}");
+        for backend in builds::backends() {
+            let program = dir.path().join(format!("{backend}-{index}"));
+            let (built, message) = cli(
+                "build",
+                &entry,
+                &["--backend", backend, "-o", program.to_str().unwrap()],
+            );
+            assert!(built, "{source}: {message}");
+            let output = Command::new(&program)
+                .stdin(fs::File::open(&input).unwrap())
+                .output()
+                .unwrap();
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(text.trim(), expected, "{source}");
+        }
     }
 }
 

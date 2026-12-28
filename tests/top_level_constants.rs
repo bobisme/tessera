@@ -258,29 +258,6 @@ property \"add\"
     }
 }
 
-#[test]
-fn stock_builds_agree() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("p.tes"), PROGRAM).unwrap();
-    let (ok, text) = tessera(
-        dir.path(),
-        &["build", "--backend", "rust", "p.tes", "-o", "p"],
-    );
-    assert!(ok, "{text}");
-    for input in INPUTS {
-        fs::write(dir.path().join("in"), input).unwrap();
-        let output = Command::new(dir.path().join("p"))
-            .stdin(fs::File::open(dir.path().join("in")).unwrap())
-            .output()
-            .unwrap();
-        let (ok, expected) = tessera(dir.path(), &["run", "p.tes", "in"]);
-        assert_eq!(output.status.success(), ok, "{input}: {output:?}");
-        if ok {
-            assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
-        }
-    }
-}
-
 #[cfg(all(
     feature = "native-cranelift",
     target_os = "linux",
@@ -290,8 +267,7 @@ fn stock_builds_agree() {
 #[test]
 fn native_builds_agree() {
     let packaged = packaged::Packaged::new();
-    let mut program = packaged.program("constants", PROGRAM);
-    program.stock = false;
+    let program = packaged.program("constants", PROGRAM);
     let inputs = INPUTS.map(|input| ("", input));
     let runs = packaged.compare(&program, &inputs);
     let passed: Vec<_> = runs.iter().map(|run| run.status.success()).collect();

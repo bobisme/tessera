@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -15,27 +18,15 @@ include!("support/typed.rs");
 
 const CLI: &str = env!("CARGO_BIN_EXE_tessera");
 
-fn build(source: &str, target: &str, work: &Path) -> Result<PathBuf, Output> {
-    let path = work.join(target);
+fn build(source: &str, backend: &str, work: &Path) -> PathBuf {
+    let path = work.join(backend);
     let output = Command::new(CLI)
-        .args([
-            "build",
-            "--backend",
-            "rust",
-            source,
-            "--json",
-            "--target",
-            target,
-            "-o",
-        ])
+        .args(["build", "--backend", backend, source, "--json", "-o"])
         .arg(&path)
         .output()
         .unwrap();
-    if output.status.success() {
-        Ok(path)
-    } else {
-        Err(output)
-    }
+    assert!(output.status.success(), "{source} {backend}: {output:?}");
+    path
 }
 
 fn run(exe: &Path, command: &[&str], case: &Case) -> Output {
@@ -102,20 +93,24 @@ fn result<'a>(
 fn cpu_agrees_with_interpreter() {
     for program in &PROGRAMS {
         let work = tempfile::tempdir().unwrap();
-        let cpu = build(program.source, "cpu", work.path()).unwrap();
+        let builds = builds::backends().into_iter();
+        let builds = builds.map(|backend| (backend, build(program.source, backend, work.path())));
+        let builds: Vec<_> = builds.collect();
         for case in cases(program) {
-            let context = case.context(program.source, "cpu");
             let reference = run(
                 Path::new(CLI),
                 &["run", program.source, "-", "--json"],
                 &case,
             );
-            let native = run(&cpu, &["--json"], &case);
-            assert_eq!(
-                result(&native, case.failure, &context, true),
-                result(&reference, case.failure, &context, true),
-                "{context}",
-            );
+            for (backend, program_file) in &builds {
+                let context = case.context(program.source, backend);
+                let native = run(program_file, &["--json"], &case);
+                assert_eq!(
+                    result(&native, case.failure, &context, true),
+                    result(&reference, case.failure, &context, true),
+                    "{context}",
+                );
+            }
         }
     }
 }
@@ -145,44 +140,46 @@ f(x: Vec Int n,y: Vec Int m) → ⟨a: Vec Int 2 ∥ b: Vec Int 2 ∥ checked: V
     let entry = work.path().join("views.tes");
     std::fs::write(&entry, source).unwrap();
     let entry = entry.to_str().unwrap();
-    let cpu = build(entry, "cpu", work.path()).unwrap();
-    for (dims, input, expected_error) in [
-        ("n=3,m=2", "1 2 3 4 5", None),
-        ("n=2,m=1", "1 2 3", Some("sliceAxis")),
-        ("n=3,m=1", "1 2 3 4", Some("array_call_shape")),
-    ] {
-        let case = case(0, "strided result", dims, input);
-        let reference = run(Path::new(CLI), &["run", entry, "-", "--json"], &case);
-        let native = run(&cpu, &["--json"], &case);
-        if let Some(operation) = expected_error {
-            let expected = Failure {
-                class: FailureClass::Bounds,
-                operation,
-            };
-            assert!(result(&reference, Some(expected), dims, true).is_none());
-            assert!(result(&native, Some(expected), dims, true).is_none());
-            let mut native = failure_document(&native);
-            let mut reference = failure_document(&reference);
-            let native_message = native.as_object_mut().unwrap().remove("message").unwrap();
-            let cli_message = reference
-                .as_object_mut()
-                .unwrap()
-                .remove("message")
-                .unwrap();
-            // Linked CLI diagnostics add human-readable paths and notes.
-            assert!(
-                cli_message
-                    .as_str()
+    for backend in builds::backends() {
+        let cpu = build(entry, backend, work.path());
+        for (dims, input, expected_error) in [
+            ("n=3,m=2", "1 2 3 4 5", None),
+            ("n=2,m=1", "1 2 3", Some("sliceAxis")),
+            ("n=3,m=1", "1 2 3 4", Some("array_call_shape")),
+        ] {
+            let case = case(0, "strided result", dims, input);
+            let reference = run(Path::new(CLI), &["run", entry, "-", "--json"], &case);
+            let native = run(&cpu, &["--json"], &case);
+            if let Some(operation) = expected_error {
+                let expected = Failure {
+                    class: FailureClass::Bounds,
+                    operation,
+                };
+                assert!(result(&reference, Some(expected), dims, true).is_none());
+                assert!(result(&native, Some(expected), dims, true).is_none());
+                let mut native = failure_document(&native);
+                let mut reference = failure_document(&reference);
+                let native_message = native.as_object_mut().unwrap().remove("message").unwrap();
+                let cli_message = reference
+                    .as_object_mut()
                     .unwrap()
-                    .contains(native_message.as_str().unwrap()),
-                "{dims}: {cli_message} vs {native_message}"
-            );
-            assert_eq!(native, reference, "{dims}");
-        } else {
-            assert_eq!(
-                result(&native, None, dims, true),
-                result(&reference, None, dims, true)
-            );
+                    .remove("message")
+                    .unwrap();
+                // Linked CLI diagnostics add human-readable paths and notes.
+                assert!(
+                    cli_message
+                        .as_str()
+                        .unwrap()
+                        .contains(native_message.as_str().unwrap()),
+                    "{dims}: {cli_message} vs {native_message}"
+                );
+                assert_eq!(native, reference, "{dims}");
+            } else {
+                assert_eq!(
+                    result(&native, None, dims, true),
+                    result(&reference, None, dims, true)
+                );
+            }
         }
     }
 }

@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{
     io::Write,
     path::Path,
@@ -138,19 +141,21 @@ fn native_build_preserves_the_opaque_display_of_a_phantom_variant() {
     .unwrap();
     let output = cli(dir.path(), &["run", "main.tes"], "7").unwrap();
     assert_eq!(output.trim(), "⟨result: <opaque Coin>⟩");
-    cli(
-        dir.path(),
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-        "",
-    )
-    .unwrap();
-    let mut child = Command::new(dir.path().join("program"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
+    for backend in builds::backends() {
+        cli(
+            dir.path(),
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+            "",
+        )
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"7").unwrap();
-    let native = child.wait_with_output().unwrap();
-    assert!(native.status.success());
-    assert_eq!(native.stdout, output.as_bytes());
+        let mut child = Command::new(dir.path().join(backend))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"7").unwrap();
+        let native = child.wait_with_output().unwrap();
+        assert!(native.status.success());
+        assert_eq!(native.stdout, output.as_bytes());
+    }
 }

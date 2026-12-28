@@ -1,4 +1,7 @@
 //! Test one program across the edition frontend, resolver and CPU backend.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 fn cli(dir: &Path, args: &[&str]) -> String {
@@ -34,26 +37,19 @@ fn edition_program_from_an_unrelated_directory() {
     cli(root, &["fmt", "--check", "sample/src/main.tes"]);
     let interpreted = cli(root, &["run", "sample", "values", "--offline", "--locked"]);
     assert_eq!(interpreted.trim(), "⟨result: 9⟩");
-    cli(
-        root,
-        &[
-            "build",
-            "--backend",
-            "rust",
-            "sample",
-            "--target",
-            "cpu",
-            "-o",
-            "sample-cpu",
-        ],
-    );
-    let compiled = Command::new(root.join("sample-cpu"))
-        .current_dir(root)
-        .stdin(fs::File::open(root.join("values")).unwrap())
-        .output()
-        .unwrap();
-    assert!(compiled.status.success());
-    assert_eq!(compiled.stdout, interpreted.as_bytes());
+    for backend in builds::backends() {
+        cli(
+            root,
+            &["build", "--backend", backend, "sample", "-o", backend],
+        );
+        let compiled = Command::new(root.join(backend))
+            .current_dir(root)
+            .stdin(fs::File::open(root.join("values")).unwrap())
+            .output()
+            .unwrap();
+        assert!(compiled.status.success());
+        assert_eq!(compiled.stdout, interpreted.as_bytes());
+    }
     assert!(!root.join("unused-cache").exists());
     assert!(!package.join("tessera.lock").exists());
 

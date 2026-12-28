@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -572,70 +575,72 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             .collect::<Vec<_>>()
             .join(" ");
         std::fs::write(&input_file, &data).unwrap();
-        let exe = dir.path().join(format!("native-{i}"));
-        let mut cli = Command::new(env!("CARGO_BIN_EXE_tessera"));
-        let build = cli
-            .args(["build", "--backend", "rust"])
-            .arg(&entry)
-            .arg("-o")
-            .arg(&exe)
-            .output()
-            .unwrap();
-        assert!(
-            build.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&build.stderr)
-        );
+        for backend in builds::backends() {
+            let exe = dir.path().join(format!("{backend}-{i}"));
+            let mut cli = Command::new(env!("CARGO_BIN_EXE_tessera"));
+            let build = cli
+                .args(["build", "--backend", backend])
+                .arg(&entry)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap();
+            assert!(
+                build.status.success(),
+                "{source}: {}",
+                String::from_utf8_lossy(&build.stderr)
+            );
 
-        let dims_arg = if dims.is_empty() {
-            &[][..]
-        } else {
-            &["--dims", dims][..]
-        };
-        let cli = Command::new(env!("CARGO_BIN_EXE_tessera"))
-            .args(["run", "--json"])
-            .arg(&entry)
-            .arg(&input_file)
-            .args(dims_arg)
-            .output()
-            .unwrap();
-        let native = Command::new(&exe)
-            .arg("--json")
-            .args(dims_arg)
-            .stdin(std::fs::File::open(&input_file).unwrap())
-            .output()
-            .unwrap();
-        let decode = |out: std::process::Output| {
-            assert!(!out.status.success(), "{source}: {:?}", out);
-            assert!(out.stdout.is_empty(), "{source}: {:?}", out);
-            serde_json::from_slice::<Value>(&out.stderr).unwrap_or_else(|e| {
-                panic!("{source}: {e}: {}", String::from_utf8_lossy(&out.stderr))
-            })
-        };
-        let cli = decode(cli);
-        let native = decode(native);
-        let revision = client.call("tessera/open", json!({"text":source}))["revision"].clone();
-        let reply = client.rpc(
-            "tessera/run",
-            json!({"revision":revision,"input":input,"dims":dims}),
-        );
-        assert_eq!(reply["error"]["code"], -32000, "{reply}");
-        let rpc = &reply["error"]["data"];
-        for failure in [&cli, &native, rpc] {
-            assert_eq!(failure["class"], class, "{source}: {failure}");
-            assert_eq!(failure["operation"], operation, "{source}: {failure}");
-            assert_eq!(failure["counts"], counts, "{source}: {failure}");
-            assert_eq!(failure["declaration"]["line"], line, "{source}: {failure}");
-        }
-        for key in ["declaration", "call"] {
-            assert_eq!(cli[key], native[key], "{source}");
-            let mut span = native[key].clone();
-            if let Some(fields) = span.as_object_mut() {
-                fields.remove("file");
+            let dims_arg = if dims.is_empty() {
+                &[][..]
+            } else {
+                &["--dims", dims][..]
+            };
+            let cli = Command::new(env!("CARGO_BIN_EXE_tessera"))
+                .args(["run", "--json"])
+                .arg(&entry)
+                .arg(&input_file)
+                .args(dims_arg)
+                .output()
+                .unwrap();
+            let native = Command::new(&exe)
+                .arg("--json")
+                .args(dims_arg)
+                .stdin(std::fs::File::open(&input_file).unwrap())
+                .output()
+                .unwrap();
+            let decode = |out: std::process::Output| {
+                assert!(!out.status.success(), "{source}: {:?}", out);
+                assert!(out.stdout.is_empty(), "{source}: {:?}", out);
+                serde_json::from_slice::<Value>(&out.stderr).unwrap_or_else(|e| {
+                    panic!("{source}: {e}: {}", String::from_utf8_lossy(&out.stderr))
+                })
+            };
+            let cli = decode(cli);
+            let native = decode(native);
+            let revision = client.call("tessera/open", json!({"text":source}))["revision"].clone();
+            let reply = client.rpc(
+                "tessera/run",
+                json!({"revision":revision,"input":input,"dims":dims}),
+            );
+            assert_eq!(reply["error"]["code"], -32000, "{reply}");
+            let rpc = &reply["error"]["data"];
+            for failure in [&cli, &native, rpc] {
+                assert_eq!(failure["class"], class, "{source}: {failure}");
+                assert_eq!(failure["operation"], operation, "{source}: {failure}");
+                assert_eq!(failure["counts"], counts, "{source}: {failure}");
+                assert_eq!(failure["declaration"]["line"], line, "{source}: {failure}");
             }
-            assert_eq!(span, rpc[key], "{source}");
+            for key in ["declaration", "call"] {
+                assert_eq!(cli[key], native[key], "{source}");
+                let mut span = native[key].clone();
+                if let Some(fields) = span.as_object_mut() {
+                    fields.remove("file");
+                }
+                assert_eq!(span, rpc[key], "{source}");
+            }
+            client.call("tessera/close", json!({"revision":revision}));
         }
-        client.call("tessera/close", json!({"revision":revision}));
     }
     client.finish();
 }

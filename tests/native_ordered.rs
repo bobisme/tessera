@@ -1,5 +1,8 @@
 #![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use serde_json::{Value, json};
 use std::{
     ffi::OsStr,
@@ -124,6 +127,10 @@ fn ssa_cli_refuses_file_streams_before_publishing_an_artifact() {
 
 #[test]
 fn rows_with_effects_use_ordered_grants_and_failure_order() {
+    builds::backends().into_iter().for_each(rows_with_effects);
+}
+
+fn rows_with_effects(backend: &str) {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("report.tes");
     let binary = directory.path().join("report");
@@ -140,10 +147,9 @@ emit(row: Int) → Int ←
     )
     .unwrap();
 
-    let inventory = build(&source, &binary, None);
-    let components = inventory["runtime_components"].as_array().unwrap();
+    let inventory = build(backend, &source, &binary, None);
     for component in ["ordered_bindings", "process_stdout"] {
-        assert!(components.contains(&json!(component)), "{inventory}");
+        assert_ne!(has(&inventory, component), Some(false), "{inventory}");
     }
     // Missing grants can terminate the process before it reads stdin.
     // Stage malformed input before spawning so denial cannot race a pipe write.
@@ -174,10 +180,10 @@ emit(row: Int) → Int ←
     );
 }
 
-fn build(source: &Path, binary: &Path, entry: Option<&str>) -> Value {
+fn build(backend: &str, source: &Path, binary: &Path, entry: Option<&str>) -> Value {
     let mut command = cli();
     command
-        .args(["build", "--backend", "rust"])
+        .args(["build", "--backend", backend])
         .arg(source)
         .arg("-o")
         .arg(binary)
@@ -188,6 +194,14 @@ fn build(source: &Path, binary: &Path, entry: Option<&str>) -> Value {
     let report: Value = serde_json::from_str(&success(command.output().unwrap())).unwrap();
     clean_cpu::verify(binary, &report).unwrap();
     report
+}
+
+/// Whether a Rust build has this part of the runtime. Other builds do not list
+/// their parts.
+fn has(report: &Value, component: &str) -> Option<bool> {
+    let components = report["runtime_components"].as_array().unwrap();
+    let rust = *components != [json!("cpu-core-v1")];
+    rust.then(|| components.contains(&json!(component)))
 }
 
 fn root_flag(path: &Path) -> std::ffi::OsString {
@@ -234,23 +248,27 @@ fn require_directory(path: &Path, atomic: bool) -> bool {
 
 #[test]
 fn deployed_counter_and_store_match_reference_without_build_tree() {
-    ordered_apps(false);
+    for backend in builds::backends() {
+        ordered_apps(backend, false);
+    }
 }
 
 #[test]
 #[ignore = "release gate: requires bubblewrap, unprivileged namespaces and a supported local filesystem"]
 fn ordered_apps_in_clean_cpu_namespace() {
-    whole_file_word_count(true);
-    ordered_apps(true);
-    package_ceiling_denial(true);
+    whole_file_word_count("rust", true);
+    ordered_apps("rust", true);
+    package_ceiling_denial("rust", true);
 }
 
 #[test]
 fn deployed_whole_file_word_count_matches_interpreter_without_build_tree() {
-    whole_file_word_count(false);
+    for backend in builds::backends() {
+        whole_file_word_count(backend, false);
+    }
 }
 
-fn whole_file_word_count(isolated: bool) {
+fn whole_file_word_count(backend: &str, isolated: bool) {
     let source = tempfile::tempdir().unwrap();
     let deploy = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
@@ -266,17 +284,16 @@ fn whole_file_word_count(isolated: bool) {
     )
     .unwrap();
     let binary = deploy.path().join("word");
-    let inventory = build(&app, &binary, None);
+    let inventory = build(backend, &app, &binary, None);
     assert_eq!(inventory["storage"][0]["access"], json!(["read"]));
-    let components = inventory["runtime_components"].as_array().unwrap();
     for component in [
         "unicode_lowercase",
         "word_count_report",
         "directory_bounded_read",
     ] {
-        assert!(components.contains(&json!(component)));
+        assert_ne!(has(&inventory, component), Some(false));
     }
-    assert!(!components.contains(&json!("utf8_word_stream")));
+    assert_ne!(has(&inventory, "utf8_word_stream"), Some(true));
 
     let key = OsStr::from_bytes(b"text-\xff");
     let grant = OsStr::from_bytes(b"--read=text-\xff");
@@ -387,7 +404,7 @@ fn whole_file_word_count(isolated: bool) {
     }
 }
 
-fn ordered_apps(isolated: bool) {
+fn ordered_apps(backend: &str, isolated: bool) {
     let source = tempfile::tempdir().unwrap();
     let deploy = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
@@ -406,24 +423,17 @@ fn ordered_apps(isolated: bool) {
     fs::write(&store_source, STORE).unwrap();
     let word = deploy.path().join("word");
     let store = deploy.path().join("store");
-    let word_report = build(&word_source, &word, None);
-    let store_report = build(&store_source, &store, None);
+    let word_report = build(backend, &word_source, &word, None);
+    let store_report = build(backend, &store_source, &store, None);
     assert_eq!(word_report["storage"][0]["access"], json!(["read"]));
     assert_eq!(
         store_report["storage"][0]["access"],
         json!(["read", "atomic_replace"])
     );
-    assert!(
-        word_report["runtime_components"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("utf8_word_stream"))
-    );
-    assert!(
-        !word_report["runtime_components"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("directory_atomic_replacement"))
+    assert_ne!(has(&word_report, "utf8_word_stream"), Some(false));
+    assert_ne!(
+        has(&word_report, "directory_atomic_replacement"),
+        Some(true)
     );
 
     let native_key = OsStr::from_bytes(b"text-\xff");
@@ -623,10 +633,12 @@ fn ordered_apps(isolated: bool) {
 
 #[test]
 fn package_ceiling_denies_native_replacement_even_with_operator_grant() {
-    package_ceiling_denial(false);
+    for backend in builds::backends() {
+        package_ceiling_denial(backend, false);
+    }
 }
 
-fn package_ceiling_denial(isolated: bool) {
+fn package_ceiling_denial(backend: &str, isolated: bool) {
     use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
     use std::mem::MaybeUninit;
 
@@ -660,7 +672,7 @@ fn package_ceiling_denial(isolated: bool) {
     fs::write(app.join("tessera.permissions.toml"), allowed).unwrap();
     let deployment = tempfile::tempdir().unwrap();
     let binary = deployment.path().join("app");
-    let report = build(&app, &binary, None);
+    let report = build(backend, &app, &binary, None);
     root.close().unwrap();
     let file = data.path().join("data");
     fs::write(&file, b"original").unwrap();
@@ -696,6 +708,12 @@ fn package_ceiling_denial(isolated: bool) {
 
 #[test]
 fn deployed_streams_open_on_pull_and_close_after_short_prefix() {
+    builds::backends()
+        .into_iter()
+        .for_each(streams_open_on_pull);
+}
+
+fn streams_open_on_pull(backend: &str) {
     let dir = tempfile::tempdir().unwrap();
     if !require_directory(dir.path(), false) {
         return;
@@ -709,12 +727,12 @@ fn deployed_streams_open_on_pull_and_close_after_short_prefix() {
     for (entry, expected) in [("zero", "⟨result: Ok([])⟩\n"), ("cancel", "⟨result: ()⟩\n")]
     {
         let bin = dir.path().join(entry);
-        let report = build(&source, &bin, Some(entry));
+        let report = build(backend, &source, &bin, Some(entry));
         let mut command = deployed(&bin, &report, dir.path(), false);
         assert_eq!(success(run(&mut command, r#"["missing"]"#)), expected);
     }
     let bin = dir.path().join("pull");
-    let report = build(&source, &bin, Some("main"));
+    let report = build(backend, &source, &bin, Some("main"));
     fs::write(dir.path().join("data"), b"A").unwrap();
     let mut command = deployed(&bin, &report, dir.path(), false);
     command.arg("--read=data");

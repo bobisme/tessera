@@ -1,5 +1,8 @@
 //! Literals and loop states that take their type from the code around them,
 //! and `getOr` and `reverse` on every value they accept.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 const CASES: [(&str, &str); 3] = [
@@ -52,27 +55,29 @@ fn literals_and_loop_states_take_their_type_from_context() {
 fn native_programs_agree_on_contextual_types() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
-    let program = dir.path().join("program");
     fs::write(&entry, include_str!("fixtures/contextual.tes")).unwrap();
-    let (built, message) = cli(
-        "build",
-        &entry,
-        &["--backend", "rust", "-o", program.to_str().unwrap()],
-    );
-    assert!(built, "{message}");
-    for (input, expected) in CASES {
-        let file = dir.path().join("input");
-        fs::write(&file, input).unwrap();
-        let output = Command::new(&program)
-            .stdin(fs::File::open(&file).unwrap())
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap().trim(),
-            expected,
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+    for backend in builds::backends() {
+        let program = dir.path().join(backend);
+        let (built, message) = cli(
+            "build",
+            &entry,
+            &["--backend", backend, "-o", program.to_str().unwrap()],
         );
+        assert!(built, "{message}");
+        for (input, expected) in CASES {
+            let file = dir.path().join("input");
+            fs::write(&file, input).unwrap();
+            let output = Command::new(&program)
+                .stdin(fs::File::open(&file).unwrap())
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                expected,
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 }
 
@@ -162,7 +167,6 @@ fn list_literals_need_no_helper_to_state_their_type() {
     let input = dir.path().join("input");
     fs::write(&input, "3").unwrap();
     for (index, (source, expected)) in LISTS.into_iter().enumerate() {
-        let program = dir.path().join(format!("program-{index}"));
         fs::write(&entry, format!("use std.seq as seq\n{source}")).unwrap();
         let expected = format!("⟨result: {expected}⟩");
         assert_eq!(
@@ -170,21 +174,24 @@ fn list_literals_need_no_helper_to_state_their_type() {
             (true, expected.clone()),
             "{source}"
         );
-        let (built, message) = cli(
-            "build",
-            &entry,
-            &["--backend", "rust", "-o", program.to_str().unwrap()],
-        );
-        assert!(built, "{source}: {message}");
-        let output = Command::new(&program)
-            .stdin(fs::File::open(&input).unwrap())
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap().trim(),
-            expected,
-            "{source}"
-        );
+        for backend in builds::backends() {
+            let program = dir.path().join(format!("{backend}-{index}"));
+            let (built, message) = cli(
+                "build",
+                &entry,
+                &["--backend", backend, "-o", program.to_str().unwrap()],
+            );
+            assert!(built, "{source}: {message}");
+            let output = Command::new(&program)
+                .stdin(fs::File::open(&input).unwrap())
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                expected,
+                "{source}"
+            );
+        }
     }
 }
 
@@ -307,21 +314,23 @@ fn same_result(source: &str, input: &str, expected: &str) {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     let file = dir.path().join("input");
-    let program = dir.path().join("program");
     fs::write(&entry, source).unwrap();
     fs::write(&file, input).unwrap();
     let ran = cli("run", &entry, &[file.to_str().unwrap()]);
     assert_eq!(ran, (true, expected.to_owned()), "{source}");
-    let (built, message) = cli(
-        "build",
-        &entry,
-        &["--backend", "rust", "-o", program.to_str().unwrap()],
-    );
-    assert!(built, "{source}: {message}");
-    let output = Command::new(&program)
-        .stdin(fs::File::open(&file).unwrap())
-        .output()
-        .unwrap();
-    let found = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
-    assert_eq!(found.trim(), expected, "{source}");
+    for backend in builds::backends() {
+        let program = dir.path().join(backend);
+        let (built, message) = cli(
+            "build",
+            &entry,
+            &["--backend", backend, "-o", program.to_str().unwrap()],
+        );
+        assert!(built, "{source}: {message}");
+        let output = Command::new(&program)
+            .stdin(fs::File::open(&file).unwrap())
+            .output()
+            .unwrap();
+        let found = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert_eq!(found.trim(), expected, "{source}");
+    }
 }

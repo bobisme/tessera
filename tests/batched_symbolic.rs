@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -113,15 +116,13 @@ fn match_independent_rows(batch: usize, context: usize, vocabulary: usize, data:
     assert!(together.iter().any(|x| x.abs() > 1e-3));
 }
 
-fn build(target: &str, executable: &Path) {
+fn build(backend: &str, executable: &Path) {
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .args([
             "build",
             "--backend",
-            "rust",
+            backend,
             "tests/fixtures/attention/batched-symbolic.tes",
-            "--target",
-            target,
             "-o",
         ])
         .arg(executable)
@@ -158,59 +159,61 @@ fn execute(executable: &Path, data: &[f32], dims: &str) -> Output {
 
 #[test]
 fn standalone_cpu_matches_reference_and_rejects_invalid_shapes_and_allocations() {
-    let dir = tempfile::tempdir().unwrap();
-    let executable = dir.path().join("batched");
-    build("cpu", &executable);
-    let source = parse_typed(BATCHED).unwrap();
-    for (batch, context) in CASES {
-        let data = inputs(batch, context);
-        // The executable infers batch from the count of cells.
-        let dims = format!("context={context},{MODEL}");
-        let expected = source.inspect_f32(&data, &dims).unwrap();
-        let result = execute(&executable, &data, &dims);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert_eq!(
-            String::from_utf8(result.stdout).unwrap().trim(),
-            expected.lines().last().unwrap()
-        );
-    }
-    for (data, dims, class, message) in [
-        (
-            inputs(2, 3),
-            format!("batch=3,context=3,{MODEL}"),
-            FailureClass::Precondition,
-            "elements, got",
-        ),
-        (
-            vec![],
-            format!("batch=16777216,context=2,{MODEL}"),
-            FailureClass::ResourceLimit,
-            "element limit",
-        ),
-        (
-            inputs(1, 4097),
-            format!("batch=1,context=4097,{MODEL}"),
-            FailureClass::ResourceLimit,
-            "element limit",
-        ),
-    ] {
-        for reference in [false, true] {
-            let failure = source
-                .run_array_json(&json!(data), &dims, reference)
-                .unwrap_err();
-            assert_eq!(failure.class, class);
-            assert!(failure.to_string().contains(message), "{failure}");
-            if dims.contains("4097") {
-                assert_eq!(failure.operation.as_deref(), Some("matmul"));
-            }
+    for backend in builds::backends() {
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("batched");
+        build(backend, &executable);
+        let source = parse_typed(BATCHED).unwrap();
+        for (batch, context) in CASES {
+            let data = inputs(batch, context);
+            // The executable infers batch from the count of cells.
+            let dims = format!("context={context},{MODEL}");
+            let expected = source.inspect_f32(&data, &dims).unwrap();
+            let result = execute(&executable, &data, &dims);
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert_eq!(
+                String::from_utf8(result.stdout).unwrap().trim(),
+                expected.lines().last().unwrap()
+            );
         }
-        let result = execute(&executable, &data, &dims);
-        assert!(!result.status.success());
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(stderr.contains(message), "{stderr}");
+        for (data, dims, class, message) in [
+            (
+                inputs(2, 3),
+                format!("batch=3,context=3,{MODEL}"),
+                FailureClass::Precondition,
+                "elements, got",
+            ),
+            (
+                vec![],
+                format!("batch=16777216,context=2,{MODEL}"),
+                FailureClass::ResourceLimit,
+                "element limit",
+            ),
+            (
+                inputs(1, 4097),
+                format!("batch=1,context=4097,{MODEL}"),
+                FailureClass::ResourceLimit,
+                "element limit",
+            ),
+        ] {
+            for reference in [false, true] {
+                let failure = source
+                    .run_array_json(&json!(data), &dims, reference)
+                    .unwrap_err();
+                assert_eq!(failure.class, class);
+                assert!(failure.to_string().contains(message), "{failure}");
+                if dims.contains("4097") {
+                    assert_eq!(failure.operation.as_deref(), Some("matmul"));
+                }
+            }
+            let result = execute(&executable, &data, &dims);
+            assert!(!result.status.success());
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(stderr.contains(message), "{stderr}");
+        }
     }
 }

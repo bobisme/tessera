@@ -2,7 +2,7 @@
 //! with or without effects: in `tessera run`, stock Rust, and both packaged
 //! backends with the builtin and the default linker. An `Err` inside another
 //! value is data.
-use super::{Packaged, TESSERA, call, fs, success};
+use super::{Packaged, TESSERA, call, fs, rust_backend, success};
 use std::{
     path::Path,
     process::{Command, Output},
@@ -135,7 +135,10 @@ fn check(
     grants.extend(prelude.contains("std.fs").then_some("--fs-root=."));
     for entry in ["main", "other"] {
         let mut ways = Vec::new();
-        for backend in ["rust", "cranelift", "llvm"] {
+        for backend in rust_backend::asked()
+            .into_iter()
+            .chain(["cranelift", "llvm"])
+        {
             let linkers: &[&str] = match backend {
                 "rust" => &[""],
                 _ if packaged.tools(backend).is_none() => continue,

@@ -1,4 +1,7 @@
 //! How an entry with one vector reads its input.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 fn cli(command: &str, entry: &Path, args: &[&str]) -> (bool, String) {
@@ -20,23 +23,38 @@ fn results(source: &str, inputs: &[&str]) -> Vec<[String; 2]> {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     let file = dir.path().join("input");
-    let program = dir.path().join("program");
     fs::write(&entry, source).unwrap();
-    let (built, message) = cli(
-        "build",
-        &entry,
-        &["--backend", "rust", "-o", program.to_str().unwrap()],
-    );
-    assert!(built, "{source}: {message}");
+    let programs: Vec<_> = builds::backends()
+        .into_iter()
+        .map(|backend| {
+            let program = dir.path().join(backend);
+            let (built, message) = cli(
+                "build",
+                &entry,
+                &["--backend", backend, "-o", program.to_str().unwrap()],
+            );
+            assert!(built, "{source}: {message}");
+            program
+        })
+        .collect();
     let run = |input: &&str| {
         fs::write(&file, input).unwrap();
         let (_, found) = cli("run", &entry, &[file.to_str().unwrap()]);
-        let output = Command::new(&program)
-            .stdin(fs::File::open(&file).unwrap())
-            .output()
-            .unwrap();
-        let text = [output.stdout, output.stderr].concat();
-        [found, String::from_utf8(text).unwrap().trim().into()]
+        let mut printed: Vec<String> = (programs.iter())
+            .map(|program| {
+                let output = Command::new(program)
+                    .stdin(fs::File::open(&file).unwrap())
+                    .output()
+                    .unwrap();
+                let text = [output.stdout, output.stderr].concat();
+                String::from_utf8(text).unwrap().trim().into()
+            })
+            .collect();
+        assert!(
+            printed.iter().all(|text| *text == printed[0]),
+            "{printed:?}"
+        );
+        [found, printed.remove(0)]
     };
     inputs.iter().map(run).collect()
 }

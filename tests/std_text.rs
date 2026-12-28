@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -435,28 +438,30 @@ fn numbers_match_rust_in_the_interpreter_and_native_code() {
     check(&output, "interpreter");
 
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("numbers");
-    let built = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["build", "--backend", "rust"])
-        .arg(fixture("numbers"))
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let mut child = Command::new(&binary)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    write!(child.stdin.take().unwrap(), "{input}").unwrap();
-    let native = child.wait_with_output().unwrap();
-    assert!(native.status.success());
-    check(String::from_utf8(native.stdout).unwrap().trim(), "native");
+    for backend in builds::backends() {
+        let binary = dir.path().join(backend);
+        let built = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["build", "--backend", backend])
+            .arg(fixture("numbers"))
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let mut child = Command::new(&binary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write!(child.stdin.take().unwrap(), "{input}").unwrap();
+        let native = child.wait_with_output().unwrap();
+        assert!(native.status.success());
+        check(String::from_utf8(native.stdout).unwrap().trim(), backend);
+    }
 }
 
 #[test]

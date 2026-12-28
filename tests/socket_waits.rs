@@ -657,10 +657,16 @@ fn others_run_without_a_clock() {
         plan.run_entry(input, false, &mut bindings).unwrap();
     });
     let packaged = Packaged::new();
-    for backend in ["rust"].into_iter().chain(llvm_helper::backends()) {
+    for backend in engines() {
         let binary = build(&packaged, "without-clock", source, "main", backend);
         without_clock(&|input, address, printed| launch(&binary, input, address, &[], printed));
     }
+}
+
+/// The native backends, and stock Rust if `TESSERA_TEST_RUST` is set.
+fn engines() -> impl Iterator<Item = &'static str> {
+    let stock = packaged::rust_backend::asked();
+    stock.into_iter().chain(llvm_helper::backends())
 }
 
 fn build(
@@ -695,7 +701,7 @@ fn a_signal_that_comes_with_data_loses_nothing() {
     let source = Path::new("tests/fixtures/network/signal-with-data.tes");
     let packaged = Packaged::new();
     let mut programs = Vec::new();
-    for backend in ["rust"].into_iter().chain(llvm_helper::backends()) {
+    for backend in engines() {
         let binary = build(&packaged, "with-data", source, "main", backend);
         programs.push(binary);
     }
@@ -758,7 +764,7 @@ fn a_signal_that_comes_with_data_loses_nothing() {
 fn a_signal_ends_a_request() {
     let source = Path::new("tests/fixtures/network/signal-in-request.tes");
     let packaged = Packaged::new();
-    for backend in ["rust"].into_iter().chain(llvm_helper::backends()) {
+    for backend in engines() {
         let binary = build(&packaged, "in-request", source, "main", backend);
         let listener = listener();
         let address = listener.local_addr().unwrap();
@@ -818,8 +824,11 @@ macro_rules! scenarios {
 
         #[test]
         fn a_stock_build_does_the_same() {
+            let Some(rust) = packaged::rust_backend::asked() else {
+                return;
+            };
             let packaged = Packaged::new();
-            let binary = &build(&packaged, "waits", Path::new(PROGRAM), "main", "rust");
+            let binary = &build(&packaged, "waits", Path::new(PROGRAM), "main", rust);
             thread::scope(|scope| {
                 $(scope.spawn(move || $name(Engine::Built(binary)));)*
             });

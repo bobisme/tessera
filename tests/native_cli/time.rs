@@ -112,12 +112,7 @@ use std.time (fromUnixNanoseconds, unixNanoseconds, wallNow)
 /// Programs that read the clock, with the letters that `FAKE_LOG` receives for
 /// the first input at an ordinary time, before the result is written.
 const READS: &[(&str, &str, &[&str], &str)] = &[
-    (
-        "once",
-        "main() → Timestamp ← wallNow()\n",
-        &["[]"],
-        "r",
-    ),
+    ("once", "main() → Timestamp ← wallNow()\n", &["[]"], "r"),
     // Two readings are neither merged nor moved across the output.
     (
         "around-output",

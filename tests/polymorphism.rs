@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 use tessera::{FailureClass, composite::Program, types::describe};
@@ -75,7 +78,6 @@ fn symbolic_signatures_instantiate_each_call_including_imports() {
 fn nested_symbolic_calls_compile_to_native_scalar_code() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
-    let executable = dir.path().join("program");
     fs::write(
         &entry,
         include_str!("fixtures/polymorphism/kinded_native.tes"),
@@ -85,28 +87,31 @@ fn nested_symbolic_calls_compile_to_native_scalar_code() {
     let (success, interpreted) = cli("run", &entry, input);
     assert!(success, "{interpreted}");
     assert_eq!(interpreted.trim(), "⟨result: (7, 2.5)⟩");
-    let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["build", "--backend", "rust"])
-        .arg(&entry)
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .unwrap();
-    assert!(
-        build.status.success(),
-        "{}",
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = Command::new(executable)
-        .stdin(fs::File::open(entry.with_extension("txt")).unwrap())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.stdout, interpreted.as_bytes());
+    for backend in builds::backends() {
+        let executable = dir.path().join(backend);
+        let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["build", "--backend", backend])
+            .arg(&entry)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let output = Command::new(executable)
+            .stdin(fs::File::open(entry.with_extension("txt")).unwrap())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, interpreted.as_bytes());
+    }
 }
 
 #[test]

@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 use tessera::{
     FailureClass,
@@ -594,38 +597,40 @@ fn cli_reports_time_signatures_effects_and_native_target() {
             .iter()
             .any(|failure| failure == "precondition")
     );
-    let build = cli(
-        &entry,
-        "build",
-        &[
-            "--backend",
-            "rust",
-            "-o",
-            entry.with_extension("bin").to_str().unwrap(),
-            "--json",
-        ],
-    );
-    if cfg!(all(
-        target_os = "linux",
-        target_arch = "x86_64",
-        target_env = "gnu"
-    )) {
-        successful(build);
-        let app = entry.with_extension("bin");
-        let denial = failed(Command::new(&app).arg("--json").output().unwrap());
-        assert_eq!(denial["class"], "missing_provider");
-        let mut child = Command::new(app)
-            .args(["--clock-monotonic", "--clock-wall", "--timer"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"false").unwrap();
-        let output = successful(child.wait_with_output().unwrap());
-        assert!(output.contains("due: true"), "{output}");
-        assert!(output.contains("1970-01-01"), "{output}");
-    } else {
-        assert_eq!(failed(build)["class"], "unsupported_target");
+    for backend in builds::backends() {
+        let build = cli(
+            &entry,
+            "build",
+            &[
+                "--backend",
+                backend,
+                "-o",
+                entry.with_extension(backend).to_str().unwrap(),
+                "--json",
+            ],
+        );
+        if cfg!(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )) {
+            successful(build);
+            let app = entry.with_extension(backend);
+            let denial = failed(Command::new(&app).arg("--json").output().unwrap());
+            assert_eq!(denial["class"], "missing_provider");
+            let mut child = Command::new(app)
+                .args(["--clock-monotonic", "--clock-wall", "--timer"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"false").unwrap();
+            let output = successful(child.wait_with_output().unwrap());
+            assert!(output.contains("due: true"), "{output}");
+            assert!(output.contains("1970-01-01"), "{output}");
+        } else {
+            assert_eq!(failed(build)["class"], "unsupported_target");
+        }
     }
 }

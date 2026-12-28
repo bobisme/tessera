@@ -8,11 +8,23 @@ fn same(actual: &Output, expected: &Output) {
     assert_eq!(actual.stderr, expected.stderr, "{actual:?} / {expected:?}");
 }
 
+/// Int has any size in `tessera run`, and 64 bits in a build, which says so.
+pub(super) fn too_large(input: &str, built: &Output) -> bool {
+    let large = input == "9223372036854775807 1";
+    if large {
+        let failure: Value = serde_json::from_slice(&built.stderr).unwrap();
+        assert_eq!(built.status.code(), Some(1), "{failure}");
+        assert_eq!(failure["class"], "resource_limit", "{failure}");
+        assert_eq!(failure["operation"], "add", "{failure}");
+    }
+    large
+}
+
 pub(super) fn verify(
     root: &Path,
     stock_source: &Path,
     baseline: &Path,
-    stock: &Path,
+    stock: Option<&Path>,
     backend: &str,
     path: &Path,
     build: impl Fn(&Path, &Path) -> Command,
@@ -52,18 +64,23 @@ pub(super) fn verify(
     {
         let output_file = root.join(format!("{backend}-snapshot-{i}.json"));
         let expected = call(Command::new(baseline).arg("--json"), path, input);
-        let reference = call(Command::new(stock).arg("--json"), path, input);
-        assert_eq!(expected.status, reference.status);
-        assert_eq!(expected.stdout, reference.stdout);
-        if expected.status.success() {
-            assert_eq!(expected.stderr, reference.stderr);
-        } else {
-            // The Rust-generated launcher serializes diagnostic keys in a
-            // different order. The diagnostic data must still match.
-            assert_eq!(
-                serde_json::from_slice::<Value>(&expected.stderr).unwrap(),
-                serde_json::from_slice::<Value>(&reference.stderr).unwrap(),
-            );
+        let mut run = Command::new(TESSERA);
+        run.arg("run").arg(stock_source);
+        let run = (!too_large(input, &expected)).then_some(run);
+        for mut reference in run.into_iter().chain(stock.map(Command::new)) {
+            let reference = call(reference.arg("--json"), path, input);
+            assert_eq!(expected.status, reference.status);
+            assert_eq!(expected.stdout, reference.stdout);
+            if expected.status.success() {
+                assert_eq!(expected.stderr, reference.stderr);
+            } else {
+                // The Rust-generated launcher serializes diagnostic keys in a
+                // different order. The diagnostic data must still match.
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&expected.stderr).unwrap(),
+                    serde_json::from_slice::<Value>(&reference.stderr).unwrap(),
+                );
+            }
         }
         let disabled = call(Command::new(&binary).arg("--json"), path, input);
         same(&disabled, &expected);

@@ -1,4 +1,7 @@
 //! Any one-line expression can stand inside the braces of an f-string.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
@@ -45,16 +48,18 @@ fn expressions_run_the_same_in_a_native_build() {
     );
     let (_, found) = tessera(dir, &["run", "main.tes", "input"]);
     assert_eq!(found.trim(), expected);
-    let (built, text) = tessera(
-        dir,
-        &["build", "--backend", "rust", "main.tes", "-o", "program"],
-    );
-    assert!(built, "{text}");
-    let native = Command::new(dir.join("program"))
-        .stdin(fs::File::open(dir.join("input")).unwrap())
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8(native.stdout).unwrap().trim(), expected);
+    for backend in builds::backends() {
+        let (built, text) = tessera(
+            dir,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+        );
+        assert!(built, "{text}");
+        let native = Command::new(dir.join(backend))
+            .stdin(fs::File::open(dir.join("input")).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(native.stdout).unwrap().trim(), expected);
+    }
     // Formatting leaves the text of an f-string alone.
     tessera(dir, &["fmt", "main.tes"]);
     let formatted = fs::read_to_string(dir.join("main.tes")).unwrap();

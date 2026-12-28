@@ -82,11 +82,17 @@ pub fn verify(binary: &Path, inventory: &Value) -> Result<Elf, String> {
     if inventory["external_services"] != json!([]) {
         return Err("expected no external services".into());
     }
+    // Rust builds are made for this processor, the others for all.
+    let target_cpu = if inventory["runtime_components"] == json!(["cpu-core-v1"]) {
+        "x86-64-baseline"
+    } else {
+        "native"
+    };
     if inventory["version"] != 1
         || inventory["target"] != "cpu"
         || inventory["os"] != "linux"
         || inventory["arch"] != "x86_64"
-        || inventory["target_cpu"] != "native"
+        || inventory["target_cpu"] != target_cpu
     {
         return Err("expected the version 1 Linux x86-64 CPU inventory".into());
     }

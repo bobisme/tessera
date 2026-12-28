@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -271,28 +274,30 @@ fn packages_share_the_same_computation_as_one_file() {
         "⟨result: [1, 2, 3]⟩"
     );
     let tmp = tempfile::tempdir().unwrap();
-    let bin = tmp.path().join("analysis");
-    cli(
-        tmp.path(),
-        &[
-            "build",
-            "--backend",
-            "rust",
-            examples.join("packages/analysis").to_str().unwrap(),
-            "-o",
-            "analysis",
-        ],
-    )
-    .unwrap();
-    let output = std::process::Command::new(bin)
-        .stdin(fs::File::open(examples.join("stats.txt")).unwrap())
-        .output()
+    for backend in builds::backends() {
+        let bin = tmp.path().join(backend);
+        cli(
+            tmp.path(),
+            &[
+                "build",
+                "--backend",
+                backend,
+                examples.join("packages/analysis").to_str().unwrap(),
+                "-o",
+                backend,
+            ],
+        )
         .unwrap();
-    assert!(output.status.success());
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap().trim(),
-        "⟨mean: 3, variance: 2⟩"
-    );
+        let output = std::process::Command::new(bin)
+            .stdin(fs::File::open(examples.join("stats.txt")).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            "⟨mean: 3, variance: 2⟩"
+        );
+    }
     assert_eq!(
         cli(&stats, &["modules", "../analysis"])
             .unwrap()
@@ -487,38 +492,40 @@ fn standard_statistics_share_reductions_and_keep_cpu_precision() {
                 .unwrap()
                 .contains("type checked")
         );
-        let binary = format!("native-{file}");
-        cli(
-            root,
-            &[
-                "build",
-                "--backend",
-                "rust",
-                file,
-                "--target",
-                "cpu",
-                "-o",
-                &binary,
-            ],
-        )
-        .unwrap();
-        let native = |input: &str| {
-            std::process::Command::new(root.join(&binary))
-                .stdin(fs::File::open(root.join(input)).unwrap())
-                .output()
-                .unwrap()
-        };
-        let out = native("input");
-        assert!(out.status.success(), "{:?}", out.stderr);
-        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), report);
-        fs::write(root.join("empty"), "").unwrap();
-        let out = native("empty");
-        assert!(!out.status.success());
-        assert!(
-            String::from_utf8(out.stderr)
-                .unwrap()
-                .contains("division by zero")
-        );
+        for backend in builds::backends() {
+            let binary = format!("{backend}-{file}");
+            cli(
+                root,
+                &[
+                    "build",
+                    "--backend",
+                    backend,
+                    file,
+                    "--target",
+                    "cpu",
+                    "-o",
+                    &binary,
+                ],
+            )
+            .unwrap();
+            let native = |input: &str| {
+                std::process::Command::new(root.join(&binary))
+                    .stdin(fs::File::open(root.join(input)).unwrap())
+                    .output()
+                    .unwrap()
+            };
+            let out = native("input");
+            assert!(out.status.success(), "{:?}", out.stderr);
+            assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), report);
+            fs::write(root.join("empty"), "").unwrap();
+            let out = native("empty");
+            assert!(!out.status.success());
+            assert!(
+                String::from_utf8(out.stderr)
+                    .unwrap()
+                    .contains("division by zero")
+            );
+        }
     }
 
     fs::write(root.join("rounding"), "16777216 1 -16777216").unwrap();
@@ -1371,33 +1378,35 @@ fn native_import_keeps_checked_failure_and_sharing() {
             .to_owned()
     };
     assert_eq!(witness(&split), witness(&inline));
-    cli(
-        root,
-        &[
-            "build",
-            "--backend",
-            "rust",
-            "split.tes",
-            "--target",
-            "cpu",
-            "-o",
-            "report",
-        ],
-    )
-    .unwrap();
-    for (values, ok) in [("4 2", true), ("", false)] {
-        let path = root.join("input");
-        fs::write(&path, values).unwrap();
-        let output = std::process::Command::new(root.join("report"))
-            .stdin(fs::File::open(&path).unwrap())
-            .output()
-            .unwrap();
-        assert_eq!(output.status.success(), ok);
-        for file in ["split.tes", "inline.tes"] {
-            let run = cli(root, &["run", file, "input"]);
-            assert_eq!(run.is_ok(), ok);
-            if ok {
-                assert_eq!(run.unwrap().as_bytes(), output.stdout);
+    for backend in builds::backends() {
+        cli(
+            root,
+            &[
+                "build",
+                "--backend",
+                backend,
+                "split.tes",
+                "--target",
+                "cpu",
+                "-o",
+                backend,
+            ],
+        )
+        .unwrap();
+        for (values, ok) in [("4 2", true), ("", false)] {
+            let path = root.join("input");
+            fs::write(&path, values).unwrap();
+            let output = std::process::Command::new(root.join(backend))
+                .stdin(fs::File::open(&path).unwrap())
+                .output()
+                .unwrap();
+            assert_eq!(output.status.success(), ok);
+            for file in ["split.tes", "inline.tes"] {
+                let run = cli(root, &["run", file, "input"]);
+                assert_eq!(run.is_ok(), ok);
+                if ok {
+                    assert_eq!(run.unwrap().as_bytes(), output.stdout);
+                }
             }
         }
     }

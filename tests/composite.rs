@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use tessera::composite::Program;
 use tessera::composite::Workload;
 const ANALYZE: &str = include_str!("../examples/analyze.tes");
@@ -47,26 +50,28 @@ fn cached_fallback_and_visible_producers() {
 fn build_and_run() {
     use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("report");
-    let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["build", "--backend", "rust", "examples/analyze.tes", "-o"])
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "{:?}", result.stderr);
-    let out = Command::new(&binary)
-        .stdin(std::fs::File::open("examples/stats.txt").unwrap())
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap().trim(),
-        Program::parse(ANALYZE)
-            .unwrap()
-            .reference(&[1, 2, 3, 4, 5])
-            .unwrap()
-    );
-    assert!(!Command::new(binary).output().unwrap().status.success());
+    for backend in builds::backends() {
+        let binary = dir.path().join(backend);
+        let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["build", "--backend", backend, "examples/analyze.tes", "-o"])
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        let out = Command::new(&binary)
+            .stdin(std::fs::File::open("examples/stats.txt").unwrap())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            Program::parse(ANALYZE)
+                .unwrap()
+                .reference(&[1, 2, 3, 4, 5])
+                .unwrap()
+        );
+        assert!(!Command::new(&binary).output().unwrap().status.success());
+    }
 }
 
 #[test]

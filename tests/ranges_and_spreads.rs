@@ -148,44 +148,6 @@ fn expressions_continue_over_lines() {
 }
 
 #[test]
-fn stock_builds_agree() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("p.tes"), PROGRAM).unwrap();
-    let (ok, text) = tessera(
-        dir.path(),
-        &["build", "--backend", "rust", "p.tes", "-o", "p"],
-    );
-    assert!(ok, "{text}");
-    for input in INPUTS {
-        let mut built = Command::new(dir.path().join("p"));
-        let file = dir.path().join("in");
-        fs::write(&file, input).unwrap();
-        let output = built
-            .stdin(fs::File::open(&file).unwrap())
-            .output()
-            .unwrap();
-        let (ok, expected) = tessera(dir.path(), &["run", "p.tes", "in"]);
-        // Twice the largest I64 needs more than 64 bits, which only `run` has.
-        if input.contains("9223372036854775807") {
-            assert!(
-                ok && expected.contains("18446744073709551614"),
-                "{expected}"
-            );
-            let error = String::from_utf8(output.stderr).unwrap();
-            assert!(
-                error.contains("this Int needs more than 64 bits"),
-                "{error}"
-            );
-            continue;
-        }
-        assert_eq!(output.status.success(), ok, "{input}: {output:?}");
-        if ok {
-            assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
-        }
-    }
-}
-
-#[test]
 fn the_functions_of_a_file_do_not_take_their_place() {
     let source = "range(a, b) ← 0
 append(a, b) ← 0
@@ -352,8 +314,7 @@ property \"twice\"
 #[test]
 fn native_builds_agree() {
     let packaged = packaged::Packaged::new();
-    let mut program = packaged.program("forms", PROGRAM);
-    program.stock = false;
+    let program = packaged.program("forms", PROGRAM);
     let inputs = INPUTS.map(|input| ("", input));
     let (runs, limited) = packaged.compare_counted(&program, &inputs);
     assert!(runs.iter().all(|run| run.status.success()));

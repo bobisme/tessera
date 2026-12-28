@@ -47,6 +47,8 @@ mod provider;
 mod replacements;
 #[path = "native_cli/returned_errors.rs"]
 mod returned_errors;
+#[path = "support/rust_backend.rs"]
+mod rust_backend;
 #[path = "native_cli/snapshots.rs"]
 mod snapshots;
 #[path = "native_cli/task_effects.rs"]
@@ -303,11 +305,7 @@ impl Packaged {
         &source,
         "use helper (twice)\nmain(x: Int, y: Int) → Int ← if x < 0 then x else twice(quotient(x, y))\n",
     ).unwrap();
-        fs::write(
-            root.join("helper.tes"),
-            "pub twice(x: Int) → Int ← x + x\n",
-        )
-        .unwrap();
+        fs::write(root.join("helper.tes"), "pub twice(x: Int) → Int ← x + x\n").unwrap();
         fs::write(root.join("vector.tes"), "f(xs) ← xs → positive → sum\n").unwrap();
         // The deployment fixture: `frequencies` is unreachable from `main`.
         fs::write(
@@ -1237,9 +1235,13 @@ fn durations(packaged: &Packaged, backend: &str, path: &Path) {
     monotonic::verify_values(packaged.root(), backend, path, &build);
 }
 
-/// Stock builds against the same expectations as the packaged ones.
+/// Stock builds against the same expectations as the packaged ones, which
+/// `monotonic_clock` tests.
 #[test]
 fn stock_clocks() {
+    if rust_backend::asked().is_none() {
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
     let path = std::env::var_os("PATH").unwrap();
     monotonic::verify_stock(root.path(), Path::new(&path));
@@ -1368,16 +1370,17 @@ fn scalar_programs_and_snapshots() {
     let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
         packaged.build(backend, input, destination, path)
     };
-    let stock = root.join("stock");
-    success(
-        &Command::new(TESSERA)
-            .args(["build", "--backend", "rust"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&stock)
-            .output()
-            .unwrap(),
-    );
+    let stock = rust_backend::asked().map(|rust| {
+        let stock = root.join("stock");
+        let mut command = Command::new(TESSERA);
+        command.args(["build", "--backend", rust]).arg(&source);
+        success(&command.arg("-o").arg(&stock).output().unwrap());
+        stock
+    });
+    let reference = |input: &str, path: &Path| {
+        let mut run = Command::new(TESSERA);
+        call(run.arg("run").arg(&source).arg("--json"), path, input)
+    };
     let mut dumps = Dumps::default();
     for backend in ["cranelift", "llvm"] {
         let Some(path) = packaged.tools(backend) else {
@@ -1444,7 +1447,7 @@ fn scalar_programs_and_snapshots() {
             root,
             &source,
             &destination,
-            &stock,
+            stock.as_deref(),
             backend,
             path,
             |input, output| build(backend, input, output, path),
@@ -1452,14 +1455,19 @@ fn scalar_programs_and_snapshots() {
         dumps.compare("snapshots", &snapshot_dump);
 
         for input in ["6 3", "-7 0", "1 0", "9223372036854775807 1", "one two"] {
-            let expected = call(Command::new(&stock).arg("--json"), path, input);
-            let actual = call(Command::new(&destination).arg("--json"), path, input);
-            assert_eq!(actual.status, expected.status, "{input}");
-            assert_eq!(actual.stdout, expected.stdout, "{input}");
-            if !actual.status.success() {
-                let parse =
-                    |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
-                assert_eq!(parse(&actual.stderr), parse(&expected.stderr), "{input}");
+            let expected = reference(input, path);
+            for program in std::iter::once(&destination).chain(&stock) {
+                let actual = call(Command::new(program).arg("--json"), path, input);
+                if snapshots::too_large(input, &actual) {
+                    continue;
+                }
+                assert_eq!(actual.status, expected.status, "{input}");
+                assert_eq!(actual.stdout, expected.stdout, "{input}");
+                if !actual.status.success() {
+                    let parse =
+                        |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
+                    assert_eq!(parse(&actual.stderr), parse(&expected.stderr), "{input}");
+                }
             }
         }
         let original = fs::read(&destination).unwrap();

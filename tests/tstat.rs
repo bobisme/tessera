@@ -1,5 +1,8 @@
 //! examples/packages/tstat: benchmark summaries and comparisons.
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -237,48 +240,50 @@ fn native_build_prints_the_same_reports_and_errors() {
     let (_, after) = convert("pipeline-repeat.jsonl");
     let tables = Tables::new(&before, &after);
     std::fs::write(tables.0.path().join("bad.csv"), "bench,ms\nsort,fast\n").unwrap();
-    let binary = tables.0.path().join("tstat");
     let package = Path::new(ROOT).join("examples/packages/tstat");
     let tessera = env!("CARGO_BIN_EXE_tessera");
-    let built = Command::new(tessera)
-        .args(["build", "--backend", "rust"])
-        .arg(&package)
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let columns = COLUMNS.map(OsStr::new);
-    for args in [
-        [&words(&["summary", "before.csv"]), &columns[..]].concat(),
-        [
-            &words(&["compare", "before.csv", "after.csv"]),
-            &columns[..],
-        ]
-        .concat(),
-        [&words(&["summary", "bad.csv"]), &columns[..]].concat(),
-        [&words(&["summary", "missing.csv"]), &columns[..]].concat(),
-        words(&["summary", "before.csv", "--by"]),
-        words(&[]),
-        vec![OsStr::from_bytes(b"\xff")],
-    ] {
-        let mut run = Command::new(tessera);
-        run.arg("run").arg(&package);
-        let [native, interpreted] = [Command::new(&binary), run].map(|mut command| {
-            command
-                .args(["--args", "--stdout"])
-                .arg(format!("--fs-root={}", tables.0.path().display()))
-                .args(["--read=before.csv", "--read=after.csv", "--read=bad.csv"])
-                .args(["--read=missing.csv", "--"])
-                .args(&args)
-                .output()
-                .unwrap()
-        });
-        assert_eq!(native, interpreted, "{args:?}");
+    for backend in builds::backends() {
+        let binary = tables.0.path().join(backend);
+        let columns = COLUMNS.map(OsStr::new);
+        let built = Command::new(tessera)
+            .args(["build", "--backend", backend])
+            .arg(&package)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        for args in [
+            [&words(&["summary", "before.csv"]), &columns[..]].concat(),
+            [
+                &words(&["compare", "before.csv", "after.csv"]),
+                &columns[..],
+            ]
+            .concat(),
+            [&words(&["summary", "bad.csv"]), &columns[..]].concat(),
+            [&words(&["summary", "missing.csv"]), &columns[..]].concat(),
+            words(&["summary", "before.csv", "--by"]),
+            words(&[]),
+            vec![OsStr::from_bytes(b"\xff")],
+        ] {
+            let mut run = Command::new(tessera);
+            run.arg("run").arg(&package);
+            let [native, interpreted] = [Command::new(&binary), run].map(|mut command| {
+                command
+                    .args(["--args", "--stdout"])
+                    .arg(format!("--fs-root={}", tables.0.path().display()))
+                    .args(["--read=before.csv", "--read=after.csv", "--read=bad.csv"])
+                    .args(["--read=missing.csv", "--"])
+                    .args(&args)
+                    .output()
+                    .unwrap()
+            });
+            assert_eq!(native, interpreted, "{args:?}");
+        }
     }
 }
 

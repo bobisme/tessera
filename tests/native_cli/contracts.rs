@@ -4,7 +4,7 @@
 //! admission and before the body, body failures, then promises in
 //! declaration order, each with the interpreter's class, operation,
 //! message, counts and source span.
-use super::{TESSERA, call, fs, limit::stopped_at_limit, success};
+use super::{TESSERA, call, fs, limit::stopped_at_limit, rust_backend, success};
 use std::{path::Path, process::Command};
 
 const PROMISES: &str = "pub main(input)\n  spec\n    ensures result nondecreasing\n    ensures length result = 2\n  ← input → take(3)\n";
@@ -175,24 +175,20 @@ pub(super) fn verify(
             }
             binaries.push((fused, binary));
         }
-        let stock = root.join(format!("{backend}-{name}-stock"));
-        success(
-            &Command::new(TESSERA)
-                .arg("build")
-                .arg(&source_path)
-                .args(["--backend", "rust", "-o"])
-                .arg(&stock)
-                .output()
-                .unwrap(),
-        );
+        let stock = rust_backend::asked().map(|rust| {
+            let stock = root.join(format!("{backend}-{name}-stock"));
+            let mut command = Command::new(TESSERA);
+            command.arg("build").arg(&source_path);
+            command.args(["--backend", rust, "-o"]).arg(&stock);
+            success(&command.output().unwrap());
+            stock
+        });
         for input in inputs {
             for json in [false, true] {
                 let mut reference = Command::new(TESSERA);
                 reference.arg("run").arg(&source_path);
-                let mut rust = Command::new(&stock);
                 if json {
                     reference.arg("--json");
-                    rust.arg("--json");
                 }
                 let expected = call(&mut reference, tools, input);
                 let label = format!(
@@ -213,6 +209,11 @@ pub(super) fn verify(
                         (expected.status.code(), &expected.stdout, &expected.stderr),
                         "{label} fused={fused}",
                     );
+                }
+                let Some(stock) = &stock else { continue };
+                let mut rust = Command::new(stock);
+                if json {
+                    rust.arg("--json");
                 }
                 let stock = call(&mut rust, tools, input);
                 if stopped_at_limit(&stock, &expected, json) {

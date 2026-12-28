@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{
     io::Write,
     path::Path,
@@ -216,26 +219,28 @@ fn nested_sharing_matches_inline_calculations() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("score.tes"), source).unwrap();
-    let build = cli(
-        root,
-        &["build", "--backend", "rust", "score.tes", "-o", "kernel"],
-        "",
-    );
-    assert!(
-        build.status.success(),
-        "{}",
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = command(&mut Command::new(root.join("kernel")), "1 2 3 4");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        str::from_utf8(&output.stdout).unwrap().trim(),
-        inline.run_real(&input, "").unwrap()
-    );
+    for backend in builds::backends() {
+        let build = cli(
+            root,
+            &["build", "--backend", backend, "score.tes", "-o", backend],
+            "",
+        );
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let output = command(&mut Command::new(root.join(backend)), "1 2 3 4");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            str::from_utf8(&output.stdout).unwrap().trim(),
+            inline.run_real(&input, "").unwrap()
+        );
+    }
 }
 
 #[test]
@@ -270,7 +275,8 @@ use left (mix as again)
 use right as r
 pub main(x: Vec F64 1,y: Vec F64 1) → ⟨a: Vec F64 1 ∥ b: Vec F64 1 ∥ c: Vec F64 1 ∥ d: Vec F64 1⟩ ←
   ⟨a: l.mix(x,y) ∥ b: again(x,y) ∥ c: r.mix(x,y) ∥ d: l.mix(y,x)⟩\n",
-    ).unwrap();
+    )
+    .unwrap();
     let output = cli(root, &["plan", "app.tes"], "");
     assert!(
         output.status.success(),
@@ -478,54 +484,56 @@ pub main(w: Matrix F32 3 2,x: Vec F32 q,y: Vec F32 2) → ⟨a: Matrix F32 2 2 �
     assert_eq!(failure["call"]["line"], 4);
     assert_eq!(failure["related"].as_array().unwrap().len(), 2);
 
-    let output = cli(
-        root,
-        &["build", "--backend", "rust", "app.tes", "-o", "kernel"],
-        "",
-    );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let run_kernel = |args: &[&str]| {
-        let mut kernel = Command::new(root.join("kernel"))
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        kernel
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(bad.as_bytes())
-            .unwrap();
-        kernel.wait_with_output().unwrap()
-    };
-    let output = run_kernel(&[]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("3 conflicts with 2"));
+    for backend in builds::backends() {
+        let output = cli(
+            root,
+            &["build", "--backend", backend, "app.tes", "-o", backend],
+            "",
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let run_kernel = |args: &[&str]| {
+            let mut kernel = Command::new(root.join(backend))
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            kernel
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(bad.as_bytes())
+                .unwrap();
+            kernel.wait_with_output().unwrap()
+        };
+        let output = run_kernel(&[]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("3 conflicts with 2"));
 
-    let output = run_kernel(&["--json"]);
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    let generated: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
-    for key in [
-        "class",
-        "operation",
-        "counts",
-        "declaration",
-        "call",
-        "related",
-    ] {
-        assert_eq!(generated[key], failure[key], "{key}");
+        let output = run_kernel(&["--json"]);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let generated: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        for key in [
+            "class",
+            "operation",
+            "counts",
+            "declaration",
+            "call",
+            "related",
+        ] {
+            assert_eq!(generated[key], failure[key], "{key}");
+        }
+        assert!(
+            generated["message"]
+                .as_str()
+                .unwrap()
+                .contains("3 conflicts with 2")
+        );
     }
-    assert!(
-        generated["message"]
-            .as_str()
-            .unwrap()
-            .contains("3 conflicts with 2")
-    );
 }

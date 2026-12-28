@@ -8,6 +8,8 @@
 #[path = "../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 mod distribution;
+#[path = "support/rust_backend.rs"]
+mod rust_backend;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -168,16 +170,14 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
             format!("use std.text (lower)\nmain(text: String) → {result_type} ← {body}\n"),
         )
         .unwrap();
-        let stock = root.join(format!("{name}-stock"));
         let tessera = env!("CARGO_BIN_EXE_tessera");
-        ok(&run(
-            Command::new(tessera)
-                .args(["build", "--backend", "rust"])
-                .arg(&source)
-                .arg("-o")
-                .arg(&stock),
-            "",
-        ));
+        let stock = rust_backend::asked().map(|rust| {
+            let stock = root.join(format!("{name}-stock"));
+            let mut command = Command::new(tessera);
+            command.args(["build", "--backend", rust]).arg(&source);
+            ok(&run(command.arg("-o").arg(&stock), ""));
+            ("stock", stock)
+        });
         let mut executables = Vec::new();
         for backend in distribution::llvm_helper::backends() {
             let exe = root.join(format!("{name}-{backend}"));
@@ -223,9 +223,7 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
             } else {
                 ok(&reference);
             }
-            for (backend, exe) in
-                std::iter::once(("stock", &stock)).chain(executables.iter().map(|(n, p)| (*n, p)))
-            {
+            for (backend, exe) in stock.iter().chain(&executables) {
                 let actual = run(Command::new(exe).arg("--json"), &input);
                 assert_eq!(
                     actual.status.code(),

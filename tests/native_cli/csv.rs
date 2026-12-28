@@ -224,8 +224,7 @@ both(n: Int) → Result Int Error ←
     }
     assert!(related > 2, "{related}");
     let missing = "does not advertise error sets that contain IOError";
-    let bare =
-        "use std.fs\nmain(n: Int) → Result Bytes IOError ← fs.tryReadBytes(\"a\", n)\n";
+    let bare = "use std.fs\nmain(n: Int) → Result Bytes IOError ← fs.tryReadBytes(\"a\", n)\n";
     let programs = [
         ("wrapped", program.as_str(), "native-effects", missing),
         ("bare", bare, "native-effects", ""),

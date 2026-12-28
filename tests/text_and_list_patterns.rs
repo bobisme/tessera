@@ -1,4 +1,7 @@
 //! Match arms that name text, runes and lists, at any depth of a pattern.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, path::Path, process::Command};
 
 fn cli(command: &str, entry: &Path, args: &[&str]) -> (bool, String) {
@@ -15,28 +18,35 @@ fn cli(command: &str, entry: &Path, args: &[&str]) -> (bool, String) {
     )
 }
 
-/// Run a program in the interpreter and as a native build.
+/// What a program prints in the interpreter, and in every build.
 fn results(source: &str, input: &str) -> [String; 2] {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     let file = dir.path().join("input");
-    let program = dir.path().join("program");
     fs::write(&entry, source).unwrap();
     fs::write(&file, input).unwrap();
     let (ran, found) = cli("run", &entry, &[file.to_str().unwrap()]);
     assert!(ran, "{source}: {found}");
-    let (built, message) = cli(
-        "build",
-        &entry,
-        &["--backend", "rust", "-o", program.to_str().unwrap()],
-    );
-    assert!(built, "{source}: {message}");
-    let output = Command::new(&program)
-        .stdin(fs::File::open(&file).unwrap())
-        .output()
-        .unwrap();
-    let text = [output.stdout, output.stderr].concat();
-    [found, String::from_utf8(text).unwrap().trim().into()]
+    let mut printed = String::new();
+    for backend in builds::backends() {
+        let program = dir.path().join(backend);
+        let (built, message) = cli(
+            "build",
+            &entry,
+            &["--backend", backend, "-o", program.to_str().unwrap()],
+        );
+        assert!(built, "{source}: {message}");
+        let output = Command::new(&program)
+            .stdin(fs::File::open(&file).unwrap())
+            .output()
+            .unwrap();
+        let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        if printed.is_empty() {
+            printed = text.trim().into();
+        }
+        assert_eq!(text.trim(), printed, "{backend}: {source}");
+    }
+    [found, printed]
 }
 
 fn assert_result(source: &str, input: &str, expected: &str) {

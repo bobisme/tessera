@@ -1,6 +1,9 @@
 //! `std.csv` against Python's csv module, for every way of dividing the input.
 //! `tests/fixtures/csv.py` regenerates the expected rows.
 
+#[path = "support/builds.rs"]
+mod builds;
+
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -259,19 +262,23 @@ fn example_totals_a_column_and_reports_bad_values() {
 #[test]
 fn native_builds_read_the_same_rows_and_errors() {
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("cases");
-    let built = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["build", "--backend", "rust"])
-        .arg(Path::new(ROOT).join("tests/fixtures/csv-cases.tes"))
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let binaries = builds::backends().into_iter().map(|backend| {
+        let binary = dir.path().join(backend);
+        let built = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["build", "--backend", backend])
+            .arg(Path::new(ROOT).join("tests/fixtures/csv-cases.tes"))
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        binary
+    });
+    let binaries: Vec<_> = binaries.collect();
     let reference = reference();
     let accepted = reference["accepted"].as_array().unwrap().iter();
     let rejected = reference["rejected"].as_array().unwrap().iter();
@@ -294,5 +301,8 @@ fn native_builds_read_the_same_rows_and_errors() {
             cases.push(case(&input, &ROOMY, &[]));
         }
     }
-    assert_eq!(read_with(Command::new(&binary), &cases), read(&cases));
+    let expected = read(&cases);
+    for binary in &binaries {
+        assert_eq!(read_with(Command::new(binary), &cases), expected);
+    }
 }

@@ -1,4 +1,4 @@
-use super::{HEAP_CHECK, TESSERA, call, fs, success};
+use super::{HEAP_CHECK, TESSERA, call, fs, rust_backend, success};
 use std::{
     path::Path,
     process::Command,
@@ -190,7 +190,11 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
     (
         "pair-windows",
         "use std.seq\nmain(xs: Seq (Int, Int), n: Int) → (Result (Seq (Seq (Int, Int))) Int, Seq (Int, Seq (Int, Int)), Seq (Int, Int)) ← (seq.windows(n, xs), seq.chunkBy(p ↦ p.0, xs), seq.dropLast(1, xs))\n",
-        &["[[],1]", "[[[1,2],[1,4],[5,6]],2]", "[[[1,2],[1,4],[5,6]],4]"],
+        &[
+            "[[],1]",
+            "[[[1,2],[1,4],[5,6]],2]",
+            "[[[1,2],[1,4],[5,6]],4]",
+        ],
     ),
     (
         "bool-windows",
@@ -702,13 +706,14 @@ pub fn compare<S: AsRef<str> + Sync>(
                 .output()
                 .unwrap(),
         );
-        let stock = compare_stock.then(|| {
+        let rust = rust_backend::asked().filter(|_| compare_stock);
+        let stock = rust.map(|rust| {
             let stock = root.join(format!("{backend}-{name}-stock"));
             success(
                 &Command::new(TESSERA)
                     .arg("build")
                     .arg(&source_path)
-                    .args(["--backend", "rust", "-o"])
+                    .args(["--backend", rust, "-o"])
                     .arg(&stock)
                     .output()
                     .unwrap(),
@@ -795,7 +800,7 @@ pub fn compare<S: AsRef<str> + Sync>(
         let refused = matches!(name, "variant-in" | "tree-argument");
         assert_eq!(passed, !refused, "{name}: successful inputs");
     };
-    // Each case has its own files, and most of its time is a stock build.
+    // Each case has its own files.
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..4 {

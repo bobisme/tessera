@@ -1,3 +1,6 @@
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{
     fs,
     io::Write,
@@ -26,23 +29,25 @@ fn nullary_cpu_entry_matches_interpreter_for_products_and_variants() {
         String::from_utf8_lossy(&plain.stdout).trim(),
         "⟨result: (49, Both(7, 42))⟩"
     );
-    let build = cli(
-        root,
-        &["build", "--backend", "rust", "main.tes", "-o", "native"],
-        "",
-    );
-    assert!(build.status.success(), "{build:?}");
-    let native = run(&mut Command::new(root.join("native")), "");
-    assert!(native.status.success(), "{native:?}");
-    assert_eq!(native.stdout, plain.stdout);
-    for failure in [
-        cli(root, &["run", "main.tes", "--json"], "1"),
-        run(Command::new(root.join("native")).arg("--json"), "1"),
-    ] {
-        assert!(!failure.status.success(), "{failure:?}");
-        let detail: serde_json::Value = serde_json::from_slice(&failure.stderr).unwrap();
-        assert_eq!(detail["class"], "precondition");
-        assert_eq!(detail["operation"], "input");
+    for backend in builds::backends() {
+        let build = cli(
+            root,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+            "",
+        );
+        assert!(build.status.success(), "{build:?}");
+        let native = run(&mut Command::new(root.join(backend)), "");
+        assert!(native.status.success(), "{native:?}");
+        assert_eq!(native.stdout, plain.stdout);
+        for failure in [
+            cli(root, &["run", "main.tes", "--json"], "1"),
+            run(Command::new(root.join(backend)).arg("--json"), "1"),
+        ] {
+            assert!(!failure.status.success(), "{failure:?}");
+            let detail: serde_json::Value = serde_json::from_slice(&failure.stderr).unwrap();
+            assert_eq!(detail["class"], "precondition");
+            assert_eq!(detail["operation"], "input");
+        }
     }
 }
 
@@ -164,34 +169,36 @@ fn pure_text_to_array_pipeline_matches_native_cpu() {
         include_str!("fixtures/application/text-array.tes"),
     )
     .unwrap();
-    let build = cli(
-        root,
-        &["build", "--backend", "rust", "main.tes", "-o", "native"],
-        "",
-    );
-    assert!(build.status.success(), "{build:?}");
-    for (input, expected) in [
-        (r#"["one two"]"#, "⟨result: ([9, 1], 10)⟩"),
-        (r#"["é\u202f\uD83D\uDE00"]"#, "⟨result: ([5, 1], 6)⟩"),
-        (r#"[""]"#, "⟨result: ([0, 1], 1)⟩"),
-    ] {
-        let interpreter = cli(root, &["run", "main.tes"], input);
-        let native = run(&mut Command::new(root.join("native")), input);
-        assert!(interpreter.status.success(), "{interpreter:?}");
-        assert!(native.status.success(), "{native:?}");
-        assert_eq!(native.stdout, interpreter.stdout);
-        assert_eq!(String::from_utf8_lossy(&native.stdout).trim(), expected);
-    }
-    let input = r#"["unpaired \uD800"]"#;
-    for output in [
-        cli(root, &["run", "main.tes", "--json"], input),
-        run(Command::new(root.join("native")).arg("--json"), input),
-    ] {
-        assert!(!output.status.success(), "{output:?}");
-        let detail: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(detail["class"], "precondition");
-        assert_eq!(detail["operation"], "input");
-        assert!(output.stdout.is_empty());
+    for backend in builds::backends() {
+        let build = cli(
+            root,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+            "",
+        );
+        assert!(build.status.success(), "{build:?}");
+        for (input, expected) in [
+            (r#"["one two"]"#, "⟨result: ([9, 1], 10)⟩"),
+            (r#"["é\u202f\uD83D\uDE00"]"#, "⟨result: ([5, 1], 6)⟩"),
+            (r#"[""]"#, "⟨result: ([0, 1], 1)⟩"),
+        ] {
+            let interpreter = cli(root, &["run", "main.tes"], input);
+            let native = run(&mut Command::new(root.join(backend)), input);
+            assert!(interpreter.status.success(), "{interpreter:?}");
+            assert!(native.status.success(), "{native:?}");
+            assert_eq!(native.stdout, interpreter.stdout);
+            assert_eq!(String::from_utf8_lossy(&native.stdout).trim(), expected);
+        }
+        let input = r#"["unpaired \uD800"]"#;
+        for output in [
+            cli(root, &["run", "main.tes", "--json"], input),
+            run(Command::new(root.join(backend)).arg("--json"), input),
+        ] {
+            assert!(!output.status.success(), "{output:?}");
+            let detail: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(detail["class"], "precondition");
+            assert_eq!(detail["operation"], "input");
+            assert!(output.stdout.is_empty());
+        }
     }
 }
 
@@ -208,27 +215,29 @@ fn pure_mixed_native_preserves_dynamic_shape_failure() {
            values → pairSum\n",
     )
     .unwrap();
-    let build = cli(
-        root,
-        &["build", "--backend", "rust", "main.tes", "-o", "native"],
-        "",
-    );
-    assert!(build.status.success(), "{build:?}");
-    let input = r#"[""]"#;
-    let outputs = [
-        cli(root, &["run", "main.tes", "--json"], input),
-        run(Command::new(root.join("native")).arg("--json"), input),
-    ];
-    let details = outputs.map(|output| {
-        assert!(!output.status.success(), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        serde_json::from_slice::<serde_json::Value>(&output.stderr).unwrap()
-    });
-    for key in ["class", "operation", "declaration", "call"] {
-        assert_eq!(details[0][key], details[1][key], "{details:?}");
+    for backend in builds::backends() {
+        let build = cli(
+            root,
+            &["build", "--backend", backend, "main.tes", "-o", backend],
+            "",
+        );
+        assert!(build.status.success(), "{build:?}");
+        let input = r#"[""]"#;
+        let outputs = [
+            cli(root, &["run", "main.tes", "--json"], input),
+            run(Command::new(root.join(backend)).arg("--json"), input),
+        ];
+        let details = outputs.map(|output| {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            serde_json::from_slice::<serde_json::Value>(&output.stderr).unwrap()
+        });
+        for key in ["class", "operation", "declaration", "call"] {
+            assert_eq!(details[0][key], details[1][key], "{details:?}");
+        }
+        assert_eq!(details[0]["class"], "precondition");
+        assert_eq!(details[0]["operation"], "array_call_shape");
     }
-    assert_eq!(details[0]["class"], "precondition");
-    assert_eq!(details[0]["operation"], "array_call_shape");
 }
 
 /// Its cells cross as `Real` values, however the type is called (bn-3vmks).
@@ -249,29 +258,31 @@ main(rows: Matrix E _ _, by: Vec E _, name: String) → (Matrix E _ _, Vec E _, 
             source.replace(" E", &format!(" {element}")),
         )
         .unwrap();
-        let build = ["build", "--backend", "rust", "main.tes", "-o", "native"];
-        let build = cli(root, &build, "");
-        assert!(build.status.success(), "{element}: {build:?}");
-        for input in [
-            r#"[[[1, 2.5], [-0.0, 4]], [2, 0.1], "a"]"#,
-            r#"[[[1, 2]], [1, 2, 3], "a"]"#,
-            r#"[[[1, 2], [3, 3e38]], [1, 1e300], "a"]"#,
-            r#"[[[1, 2], [3, 3e38]], [1, 3e38], "a"]"#,
-        ] {
-            let interpreter = cli(root, &["run", "main.tes", "--json"], input);
-            let native = run(Command::new(root.join("native")).arg("--json"), input);
-            assert_eq!(native.status.code(), interpreter.status.code(), "{input}");
-            assert_eq!(native.stdout, interpreter.stdout, "{input}");
-            let [expected, failure] = [interpreter, native].map(|output| {
-                let mut failure: serde_json::Value =
-                    serde_json::from_slice(&output.stderr).unwrap_or_default();
-                // `run` repeats the declaration and the call below the message.
-                if let Some(message) = failure["message"].as_str() {
-                    failure["message"] = message.lines().next().into();
-                }
-                failure
-            });
-            assert_eq!(failure, expected, "{element} {input}");
+        for backend in builds::backends() {
+            let build = ["build", "--backend", backend, "main.tes", "-o", backend];
+            let build = cli(root, &build, "");
+            assert!(build.status.success(), "{element}: {build:?}");
+            for input in [
+                r#"[[[1, 2.5], [-0.0, 4]], [2, 0.1], "a"]"#,
+                r#"[[[1, 2]], [1, 2, 3], "a"]"#,
+                r#"[[[1, 2], [3, 3e38]], [1, 1e300], "a"]"#,
+                r#"[[[1, 2], [3, 3e38]], [1, 3e38], "a"]"#,
+            ] {
+                let interpreter = cli(root, &["run", "main.tes", "--json"], input);
+                let native = run(Command::new(root.join(backend)).arg("--json"), input);
+                assert_eq!(native.status.code(), interpreter.status.code(), "{input}");
+                assert_eq!(native.stdout, interpreter.stdout, "{input}");
+                let [expected, failure] = [interpreter, native].map(|output| {
+                    let mut failure: serde_json::Value =
+                        serde_json::from_slice(&output.stderr).unwrap_or_default();
+                    // `run` repeats the declaration and the call below the message.
+                    if let Some(message) = failure["message"].as_str() {
+                        failure["message"] = message.lines().next().into();
+                    }
+                    failure
+                });
+                assert_eq!(failure, expected, "{element} {input}");
+            }
         }
     }
 }

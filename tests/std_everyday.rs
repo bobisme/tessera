@@ -1,5 +1,8 @@
 //! The small text, sequence and number functions that ports of real code had
 //! to write themselves (bn-vzas6), in the interpreter and a native build.
+#[path = "support/builds.rs"]
+mod builds;
+
 use std::{fs, process::Command};
 
 fn run(command: &mut Command) -> String {
@@ -33,10 +36,12 @@ fn assert_all(imports: &str, cases: &[(&str, &str)]) {
         .collect();
     let expected = format!("⟨result: [{}]⟩", expected.join(", "));
     assert_eq!(tessera(&["run", "main.tes", "input"]), expected);
-    tessera(&["build", "--backend", "rust", "main.tes", "-o", "program"]);
-    let input = fs::File::open(dir.path().join("input")).unwrap();
-    let native = run(Command::new(dir.path().join("program")).stdin(input));
-    assert_eq!(native, expected);
+    for backend in builds::backends() {
+        tessera(&["build", "--backend", backend, "main.tes", "-o", backend]);
+        let input = fs::File::open(dir.path().join("input")).unwrap();
+        let native = run(Command::new(dir.path().join(backend)).stdin(input));
+        assert_eq!(native, expected);
+    }
 }
 
 #[test]
@@ -258,10 +263,12 @@ main(n: Int) → Seq String ←
         found.contains("true") && !found.contains("false"),
         "{found}"
     );
-    tessera(&["build", "--backend", "rust", "main.tes", "-o", "program"]);
-    let input = fs::File::open(dir.join("input")).unwrap();
-    let native = run(Command::new(dir.join("program")).stdin(input));
-    assert_eq!(native, found);
+    for backend in builds::backends() {
+        tessera(&["build", "--backend", backend, "main.tes", "-o", backend]);
+        let input = fs::File::open(dir.join("input")).unwrap();
+        let native = run(Command::new(dir.join(backend)).stdin(input));
+        assert_eq!(native, found);
+    }
 
     // An unknown name says which module has it.
     fs::write(
