@@ -16,8 +16,7 @@ pub(super) enum Cells {
     Buffer(ValueId),
 }
 
-type State = Option<ValueId>;
-type Body<'a, B> = dyn FnMut(&mut B, &[ValueId], State) -> Result<State, Error> + 'a;
+type Body<'a, B> = dyn FnMut(&mut B, &[ValueId], &[ValueId]) -> Result<Vec<ValueId>, Error> + 'a;
 
 impl LoopBuilder<'_, '_> {
     pub(super) fn number(&mut self, element: Scalar, value: f64) -> Result<ValueId, Error> {
@@ -137,26 +136,39 @@ impl LoopBuilder<'_, '_> {
         self.one(Op::WrapAdd(base, distance))
     }
 
-    /// Visit `axes` in row-major order, threading an optional state.
+    /// Visit `axes` in row-major order, threading any number of states.
     pub(super) fn nest(
         &mut self,
         axes: &[Axis],
         offsets: &[ValueId],
-        state: Option<(Type, ValueId)>,
+        state: &[(Type, ValueId)],
         body: &mut Body<'_, Self>,
-    ) -> Result<State, Error> {
+    ) -> Result<Vec<ValueId>, Error> {
         let Some((axis, rest)) = axes.split_first() else {
-            return body(self, offsets, state.map(|(_, value)| value));
+            let state: Vec<_> = state.iter().map(|&(_, value)| value).collect();
+            return body(self, offsets, &state);
         };
-        self.fold(axis.extent, state, |b, index, carry| {
+        if rest.is_empty() && !state.is_empty() {
+            // Never negative. Known before the innermost loop, it saves a test
+            // of each cell there.
+            let zero = self.int(0)?;
+            for (&offset, step) in offsets.iter().zip(&axis.steps) {
+                if step.is_some() {
+                    let negative = self.one(Op::Compare(Compare::Lt, offset, zero))?;
+                    self.guard(negative, self.sites.bounds.unwrap(), None)?;
+                }
+            }
+        }
+        self.folds(axis.extent, state, |b, index, carry| {
             let mut next = offsets.to_vec();
             for (offset, step) in next.iter_mut().zip(&axis.steps) {
                 if let Some(step) = *step {
                     *offset = b.offset(*offset, index, step)?;
                 }
             }
-            let state = state.map(|(ty, _)| (ty, carry.unwrap()));
-            b.nest(rest, &next, state, body)
+            let types = state.iter().map(|&(ty, _)| ty);
+            let state: Vec<_> = types.zip(carry.iter().copied()).collect();
+            b.nest(rest, &next, &state, body)
         })
     }
 
@@ -167,8 +179,8 @@ impl LoopBuilder<'_, '_> {
         offsets: &[ValueId],
         mut body: impl FnMut(&mut Self, &[ValueId]) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.nest(axes, offsets, None, &mut |b, at, _| {
-            body(b, at).map(|()| None)
+        self.nest(axes, offsets, &[], &mut |b, at, _| {
+            body(b, at).map(|()| vec![])
         })
         .map(drop)
     }

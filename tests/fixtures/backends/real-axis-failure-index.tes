@@ -1,0 +1,1 @@
+main(xs: Matrix F64 3 2) → Vec F64 2 ← xs → sumAxis(0)

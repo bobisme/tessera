@@ -84,13 +84,11 @@ fn abi(kernel: Kernel, element: Scalar, scalar_sum: bool) -> Abi {
         Kernel::Length => (vec![buffer], vec![ty], false, false, false),
         Kernel::Sum if scalar_sum => (vec![ty], vec![ty], false, false, true),
         Kernel::Sum => (vec![buffer], vec![ty], true, false, true),
-        Kernel::SumAxis { axis: _ } => (
-            vec![buffer, buffer, Type::I64, Type::I64, Type::I64],
-            vec![],
-            true,
-            true,
-            true,
-        ),
+        Kernel::SumAxis { axis: _, places } => {
+            let mut params = vec![buffer, buffer];
+            params.extend(std::iter::repeat_n(Type::I64, 3 + places));
+            (params, vec![], true, true, true)
+        }
         Kernel::Positive => (vec![buffer, buffer], vec![Type::I64], true, true, false),
         Kernel::Matmul => (
             vec![
@@ -233,7 +231,7 @@ pub(super) fn compile(
                 }]
             }
             Kernel::Sum => vec![builder.sum(args[0], element, scalar_sum)?],
-            Kernel::SumAxis { axis: _ } => {
+            Kernel::SumAxis { axis: _, places: _ } => {
                 builder.sum_axis(&args, element)?;
                 vec![]
             }
@@ -350,6 +348,29 @@ impl LoopBuilder<'_, '_> {
         ))?;
         self.current = bad;
         self.end(Terminator::Fail { site, lane })?;
+        self.current = next;
+        Ok(())
+    }
+
+    /// `guard` for a failure with any number of lanes.
+    fn guard_lanes(
+        &mut self,
+        failed: ValueId,
+        site: SiteId,
+        lanes: &[ValueId],
+    ) -> Result<(), Error> {
+        if let [] | [_] = lanes {
+            return self.guard(failed, site, lanes.first().copied());
+        }
+        let [bad, next] = [self.block(&[])?, self.block(&[])?];
+        self.end(Terminator::Branch(
+            failed,
+            Edge::new(bad, []),
+            Edge::new(next, []),
+        ))?;
+        self.current = bad;
+        let lanes = lanes.into();
+        self.end(Terminator::FailLanes { site, lanes })?;
         self.current = next;
         Ok(())
     }
@@ -536,7 +557,13 @@ impl LoopBuilder<'_, '_> {
         let n = self.one(Op::Len(source))?;
         if element == Scalar::I64 {
             let lane = self.int(0)?;
-            return self.whole_total(source, Math::Add, (site, Some(lane)));
+            return self.whole_total(
+                n,
+                Math::Add,
+                site,
+                |_| Ok(vec![lane]),
+                |b, i| b.item(source, i),
+            );
         }
         let result = self.fold(n, Some((Type::Scalar(element), zero)), |b, i, acc| {
             // The loop head proves i < len. Record the lower bound on the
@@ -550,37 +577,76 @@ impl LoopBuilder<'_, '_> {
         Ok(result.unwrap())
     }
 
-    /// The sum or product of whole numbers, which stops only if the result does
-    /// not fit.
+    /// The sum or product of `n` whole numbers, which stops only if the result
+    /// does not fit. Only then are the lanes of the failure needed.
     fn whole_total(
         &mut self,
-        source: ValueId,
+        n: ValueId,
         op: Math,
-        failure: (SiteId, Option<ValueId>),
+        site: SiteId,
+        lanes: impl FnOnce(&mut Self) -> Result<Vec<ValueId>, Error>,
+        mut item: impl FnMut(&mut Self, ValueId) -> Result<ValueId, Error>,
     ) -> Result<ValueId, Error> {
         let again = self.block(&[])?;
         let done = self.block(&[Type::I64])?;
         let start = self.int(i64::from(op == Math::Mul))?;
-        let n = self.one(Op::Len(source))?;
         let quick = self.fold(n, Some((Type::I64, start)), |b, i, total| {
-            let x = b.item(source, i)?;
-            let next = Op::Checked(op, total.unwrap(), x);
-            let next = b.b.emit(b.current, next, b.metadata.clone())?;
-            let fits = b.block(&[])?;
-            b.end(Terminator::Branch(
-                next[1],
-                Edge::new(again, []),
-                Edge::new(fits, []),
-            ))?;
-            b.current = fits;
-            Ok(Some(next[0]))
+            let x = item(b, i)?;
+            b.step(op, total.unwrap(), x, again).map(Some)
         })?;
         self.end(Terminator::Jump(Edge::new(done, [quick.unwrap()])))?;
         self.current = again;
-        let exact = self.exact_total(n, op, failure, |b, i| b.item(source, i))?;
+        let lanes = lanes(self)?;
+        let exact = self.exact_total(n, op, (site, &lanes), item)?;
         self.end(Terminator::Jump(Edge::new(done, [exact])))?;
         self.current = done;
         Ok(self.b.params(done)?[0])
+    }
+
+    /// A step of a total. If it does not fit, `again` starts anew.
+    fn step(
+        &mut self,
+        op: Math,
+        total: ValueId,
+        x: ValueId,
+        again: BlockId,
+    ) -> Result<ValueId, Error> {
+        let next = Op::Checked(op, total, x);
+        let next = self.b.emit(self.current, next, self.metadata.clone())?;
+        let fits = self.block(&[])?;
+        self.end(Terminator::Branch(
+            next[1],
+            Edge::new(again, []),
+            Edge::new(fits, []),
+        ))?;
+        self.current = fits;
+        Ok(next[0])
+    }
+
+    /// Add to a sum that wraps around. The second state counts how often: up
+    /// less down. The sum fits if that ends at 0.
+    fn wrapping_step(&mut self, state: &[ValueId], x: ValueId) -> Result<Vec<ValueId>, Error> {
+        let [zero, one, minus] = [self.int(0)?, self.int(1)?, self.int(-1)?];
+        let checked = Op::Checked(Math::Add, state[0], x);
+        let wrapped = self.b.emit(self.current, checked, self.metadata.clone())?[1];
+        let sum = self.one(Op::WrapAdd(state[0], x))?;
+        let down = self.one(Op::Compare(Compare::Lt, x, zero))?;
+        let way = self.one(Op::Select(down, minus, one))?;
+        let way = self.one(Op::Select(wrapped, way, zero))?;
+        Ok(vec![sum, self.one(Op::WrapAdd(state[1], way))?])
+    }
+
+    /// The sum that `wrapping_step` made.
+    fn fitting(
+        &mut self,
+        state: &[ValueId],
+        site: SiteId,
+        lanes: &[ValueId],
+    ) -> Result<ValueId, Error> {
+        let zero = self.int(0)?;
+        let bad = self.one(Op::Compare(Compare::Ne, state[1], zero))?;
+        self.guard_lanes(bad, site, lanes)?;
+        Ok(state[0])
     }
 
     /// The item at a loop index, which the loop head proves is below the length.
@@ -597,27 +663,18 @@ impl LoopBuilder<'_, '_> {
         &mut self,
         count: ValueId,
         op: Math,
-        (site, lane): (SiteId, Option<ValueId>),
+        (site, lanes): (SiteId, &[ValueId]),
         mut item: impl FnMut(&mut Self, ValueId) -> Result<ValueId, Error>,
     ) -> Result<ValueId, Error> {
         let [zero, one, minus] = [self.int(0)?, self.int(1)?, self.int(-1)?];
         let number = |value| (Type::I64, value);
         if op == Math::Add {
-            // The sum wraps around, and `wraps` counts how often: up less down.
             let state = [number(zero), number(zero)];
             let state = self.folds(count, &state, |b, i, state| {
                 let x = item(b, i)?;
-                let checked = Op::Checked(Math::Add, state[0], x);
-                let wrapped = b.b.emit(b.current, checked, b.metadata.clone())?[1];
-                let sum = b.one(Op::WrapAdd(state[0], x))?;
-                let down = b.one(Op::Compare(Compare::Lt, x, zero))?;
-                let way = b.one(Op::Select(down, minus, one))?;
-                let way = b.one(Op::Select(wrapped, way, zero))?;
-                Ok(vec![sum, b.one(Op::WrapAdd(state[1], way))?])
+                b.wrapping_step(state, x)
             })?;
-            let bad = self.one(Op::Compare(Compare::Ne, state[1], zero))?;
-            self.guard(bad, site, lane)?;
-            return Ok(state[0]);
+            return self.fitting(&state, site, lanes);
         }
         // Without a 0 the size never shrinks. So the product of the sizes, kept
         // below zero to have room for -2^63, has to fit at each step.
@@ -641,7 +698,7 @@ impl LoopBuilder<'_, '_> {
             let first = b.one(Op::Compare(Compare::Eq, state[0], minus))?;
             let no = b.one(Op::Const(Constant::Bool(false)))?;
             let bad = b.one(Op::Select(first, no, next[1]))?;
-            b.guard(bad, site, lane)?;
+            b.guard_lanes(bad, site, lanes)?;
             let total = b.one(Op::Select(first, below, next[0]))?;
             let other = b.one(Op::WrapSub(zero, state[1]))?;
             Ok(vec![total, b.one(Op::Select(negative, other, state[1]))?])
@@ -653,13 +710,14 @@ impl LoopBuilder<'_, '_> {
         let no = self.one(Op::Const(Constant::Bool(false)))?;
         let bad = self.one(Op::Select(positive, opposite[1], no))?;
         let bad = self.one(Op::Select(any, no, bad))?;
-        self.guard(bad, site, lane)?;
+        self.guard_lanes(bad, site, lanes)?;
         let total = self.one(Op::Select(positive, opposite[0], state[0]))?;
         self.one(Op::Select(any, zero, total))
     }
 
     fn sum_axis(&mut self, args: &[ValueId], element: Scalar) -> Result<(), Error> {
-        let [source, dest, count, depth, inner] = *args else {
+        // The extents of the result, if a failure names an index for each axis.
+        let [source, dest, count, depth, inner, ref places @ ..] = *args else {
             unreachable!("axis reduction signature")
         };
         let bounds = self.sites.bounds.unwrap();
@@ -678,19 +736,38 @@ impl LoopBuilder<'_, '_> {
             let consumed = b.checked(Math::Mul, group, inner, bounds, output)?;
             let column = b.checked(Math::Sub, output, consumed, bounds, output)?;
             let block = b.checked(Math::Mul, group, depth, bounds, output)?;
-            let total = b.fold(
-                depth,
-                Some((Type::Scalar(element), identity)),
-                |b, j, acc| {
-                    let row = b.checked(Math::Add, block, j, bounds, output)?;
-                    let offset = b.checked(Math::Mul, row, inner, bounds, output)?;
-                    let lane = b.checked(Math::Add, offset, column, bounds, output)?;
-                    let value = b.load(source, lane, lane)?;
+            let item = |b: &mut Self, j| {
+                let row = b.checked(Math::Add, block, j, bounds, output)?;
+                let offset = b.checked(Math::Mul, row, inner, bounds, output)?;
+                let lane = b.checked(Math::Add, offset, column, bounds, output)?;
+                Ok::<_, Error>((b.load(source, lane, lane)?, lane))
+            };
+            let total = if element == Scalar::I64 {
+                let lanes = |b: &mut Self| {
+                    if places.is_empty() {
+                        return Ok(vec![output]);
+                    }
+                    let mut rest = output;
+                    let indices = places.iter().rev();
+                    let mut lanes = indices
+                        .map(|&extent| b.coordinate(&mut rest, extent, output))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    lanes.reverse();
+                    Ok(lanes)
+                };
+                b.whole_total(depth, Math::Add, arithmetic, lanes, |b, j| {
+                    item(b, j).map(|(value, _)| value)
+                })?
+            } else {
+                let ty = Type::Scalar(element);
+                let total = b.fold(depth, Some((ty, identity)), |b, j, acc| {
+                    let (value, lane) = item(b, j)?;
                     b.checked(Math::Add, acc.unwrap(), value, arithmetic, lane)
                         .map(Some)
-                },
-            )?;
-            b.store(dest, output, total.unwrap(), output)?;
+                })?;
+                total.unwrap()
+            };
+            b.store(dest, output, total, output)?;
             Ok(None)
         })?;
         Ok(())

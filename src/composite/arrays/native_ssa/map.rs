@@ -203,7 +203,10 @@ impl Lift<'_> {
                             Reduce(axis) => axis,
                             _ => 0,
                         };
-                        let kernel = Kernel::SumAxis { axis: depth + axis };
+                        let kernel = Kernel::SumAxis {
+                            axis: depth + axis,
+                            places: 0,
+                        };
                         if matches!(op, Sum) && rank > 1 {
                             let mut axes = self.prefix(&levels);
                             let factors = (0..rank).map(|axis| ViewFactor::Slot(cell, axis));

@@ -41,6 +41,10 @@ enum Kernel {
     Sum,
     SumAxis {
         axis: usize,
+        /// How many extents of the result follow the arguments, to name the
+        /// first result that does not fit by an index for each. Without them
+        /// the lane is the number of the result, or of the item for floats.
+        places: usize,
     },
     Positive,
     Matmul,
@@ -616,12 +620,19 @@ impl<'a> NativeArray<'a> {
         self.vector_failure(index, Op::take_failure(count, len))
     }
 
+    /// Whether the lane of a failure is the number of a result.
+    fn names_results(&self, kernel: Kernel) -> bool {
+        matches!(kernel, Kernel::SumAxis { .. }) && self.element == ssa::Scalar::I64
+    }
+
+    /// `shape` is that of the result, in which `lane` may be a number.
     fn arithmetic_failure(
         &self,
         index: usize,
         kernel: Kernel,
         lane: usize,
         accumulation: bool,
+        shape: &[usize],
     ) -> ExecutionFailure {
         let failure = match self.source {
             Source::Ranked(plan) => {
@@ -638,7 +649,10 @@ impl<'a> NativeArray<'a> {
                     return self.beyond_class(index, failure);
                 }
                 let reason = match (kernel, &plan.steps[index].op) {
-                    (Kernel::Sum, Reduce(axis)) => Kernel::SumAxis { axis: *axis },
+                    (Kernel::Sum, Reduce(axis)) => Kernel::SumAxis {
+                        axis: *axis,
+                        places: 0,
+                    },
                     _ => kernel,
                 }
                 .indexed_failure_reason();
@@ -647,13 +661,17 @@ impl<'a> NativeArray<'a> {
                     let failure = self.array_failure(index, TensorFailure::arithmetic(reason));
                     return self.beyond_class(index, failure);
                 }
-                self.array_failure(
-                    index,
+                let reason = self.beyond_says(index, reason);
+                let failure = if self.names_results(kernel) {
+                    let place = place(lane, shape);
+                    TensorFailure::ArithmeticIn { reason, place }
+                } else {
                     TensorFailure::ArithmeticAt {
-                        reason: self.beyond_says(index, reason),
+                        reason,
                         index: lane,
-                    },
-                )
+                    }
+                };
+                self.array_failure(index, failure)
             }
             Source::Vector(graph, _) => {
                 let message = match kernel {
@@ -679,7 +697,7 @@ impl<'a> NativeArray<'a> {
         let mut scalars = vec![];
         let (shape, capacity) = match stage.kernel {
             Kernel::Positive => (vec![], Some(shapes[stage.operands[0]][0])),
-            Kernel::SumAxis { axis } => {
+            Kernel::SumAxis { axis, places: _ } => {
                 let input = &shapes[stage.operands[0]];
                 let mut shape = input.clone();
                 let depth = shape.remove(axis);
@@ -947,7 +965,9 @@ impl BoundArray<'_, '_> {
                                 || Some(site) == stage.sites.accumulation =>
                         {
                             let logical_len = match stage.kernel {
-                                Kernel::Sum | Kernel::SumAxis { .. } => {
+                                Kernel::Sum | Kernel::SumAxis { .. }
+                                    if !entry.names_results(stage.kernel) =>
+                                {
                                     volume_checked(&shapes[stage.operands[0]])
                                         .expect("bound sum shape")
                                 }
@@ -962,6 +982,7 @@ impl BoundArray<'_, '_> {
                                 stage.kernel,
                                 lane,
                                 Some(site) == stage.sites.accumulation,
+                                &call.shape,
                             ));
                         }
                         KernelReply::Failed { site, .. } if Some(site) == stage.sites.bounds => {
@@ -1025,7 +1046,7 @@ fn ranked_kernel(
         }
         Sum => (Kernel::Sum, vec![step.src]),
         Reduce(axis) if plan.slots[step.src].len() >= 2 && axis < plan.slots[step.src].len() => {
-            (Kernel::SumAxis { axis }, vec![step.src])
+            (Kernel::SumAxis { axis, places: 0 }, vec![step.src])
         }
         // Nothing is left beside the axis, so this is the sum in order.
         Reduce(0) if plan.slots[step.src].len() == 1 => (Kernel::Sum, vec![step.src]),

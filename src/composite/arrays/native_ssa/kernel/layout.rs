@@ -509,17 +509,35 @@ impl LoopBuilder<'_, '_> {
         let origin = self.int(0)?;
         let identity = self.zero(frame.element)?;
         let ty = Type::Scalar(frame.element);
+        // The terms of two operands are products, which still have to fit
+        // themselves (bn-3tx31).
+        let whole = frame.element == Scalar::I64 && slots.len() == 1;
         self.each(&kept, &vec![origin; slots.len() + 1], |b, at| {
             // Without reduced axes the reference stores the term itself, so
             // a negative zero survives.
             let value = if reduced.is_empty() {
                 term(b, at)?
-            } else {
-                b.nest(&reduced, at, Some((ty, identity)), &mut |b, at, state| {
+            } else if whole {
+                let [again, done] = [b.block(&[])?, b.block(&[ty])?];
+                let quick = b.nest(&reduced, at, &[(ty, identity)], &mut |b, at, state| {
                     let value = term(b, at)?;
-                    b.calc(Math::Add, state.unwrap(), value, sum).map(Some)
-                })?
-                .unwrap()
+                    Ok(vec![b.step(Math::Add, state[0], value, again)?])
+                })?;
+                b.end(Terminator::Jump(Edge::new(done, quick)))?;
+                b.current = again;
+                let state = b.nest(&reduced, at, &[(ty, identity); 2], &mut |b, at, state| {
+                    let value = term(b, at)?;
+                    b.wrapping_step(state, value)
+                })?;
+                let exact = b.fitting(&state, sum, &[])?;
+                b.end(Terminator::Jump(Edge::new(done, [exact])))?;
+                b.current = done;
+                b.b.params(done)?[0]
+            } else {
+                b.nest(&reduced, at, &[(ty, identity)], &mut |b, at, state| {
+                    let value = term(b, at)?;
+                    Ok(vec![b.calc(Math::Add, state[0], value, sum)?])
+                })?[0]
             };
             b.put(output, at[0], value)
         })

@@ -145,7 +145,9 @@ The CPU interpreter and emitted CPU kernels report the zero-based logical
 index for dense elementwise arithmetic (in the result shape) and sums
 (in the input). `sumAxis`
 prioritizes the first failing output cell and then its first failing add;
-the optimized dense reduction recovers that order on failure.
+the optimized dense reduction recovers that order on failure. Sums of whole
+numbers fail only if the result does not fit, so they name no item; `sumAxis`
+names the first such result.
 Every CPU build reports that first operation and index, so
 `tessera build --require-first-failure` accepts them all.
 

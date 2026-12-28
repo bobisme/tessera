@@ -145,6 +145,18 @@ fn arrays_report_the_first_logical_index_in_each_cpu_execution_mode() {
             "axis-failure-index",
             "sumAxis",
             format!("{0} {0} 0 1 1 0", i64::MAX),
+            "axis sum overflow in result 0",
+        ),
+        (
+            "axis-place-failure",
+            "sumAxis",
+            format!("1 2 {0} {0} 3 4 0 1", i64::MAX),
+            "axis sum overflow in result [1, 1]",
+        ),
+        (
+            "real-axis-failure-index",
+            "sumAxis",
+            "1.7e308 1.7e308 0 1.7e308 1.7e308 0".into(),
             "axis sum overflow at logical index 4",
         ),
         (

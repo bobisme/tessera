@@ -371,12 +371,10 @@ fn reject() {
         "m=1,n=1",
         "[[9223372036854775806]]",
     );
-    assert!(
-        parse_typed(&SUM.replace("Int", "I64"))
-            .unwrap()
-            .run_dims(&[i64::MAX, 1, -1], "m=1")
-            .is_err()
-    );
+    let sized = SUM.replace("Int", "I64");
+    check(&sized, &[i64::MAX, 1, -1], "m=1", "[9223372036854775807]");
+    let sized = parse_typed(&sized).unwrap();
+    assert!(sized.run_dims(&[i64::MAX, 1, 0], "m=1").is_err());
 }
 
 #[test]

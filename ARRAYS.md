@@ -145,7 +145,7 @@ Use `_` for any extent in an output annotation. All axes are zero-based.
 | `x → swapAxes(0, 2)` | Exchange two axes. |
 | `x → sliceAxis(1, 2, 5)` | Share the input storage, keeping columns 2 through 4 on axis 1. |
 | `x → compact` | Copy just the visible elements into independent row-major storage. |
-| `x → sumAxis(1)` | Sum each cell in increasing index order, removing axis 1. On overflow, report the first failing output cell in row-major order and the zero-based logical input index of its failing add. |
+| `x → sumAxis(1)` | Sum along axis 1 and remove it. A sum of whole numbers fails only if the result does not fit in 64 bits, whatever the steps before it. The message names the first such result in row-major order, from 0: `axis sum overflow in result 0`, or `in result [1, 2]` with an index for each axis. F64 and F32 add in increasing index order, and the message names the logical index of the first item whose sum is not finite. |
 | `sum x` | Sum all elements in logical row-major order. |
 | `x → flatten` | Produce a vector in logical row-major order. |
 | `x → reshape([_,3])` | Infer the number of triples; reject an incomplete triple. |
@@ -258,7 +258,8 @@ scalar. Both integer and real arrays support these forms:
 | `einsum[ik,kj→ij](a,b)` | Matrix multiplication, lowered to the same kernel as `@` |
 
 Reduction axes run in first-appearance order from outermost to innermost,
-with increasing indices and a zero initial accumulator. With no reduction
+with increasing indices and a zero initial accumulator. A sum of whole numbers
+from one operand fails only if the result does not fit. With no reduction
 the term is returned directly, preserving signed zero. Empty sums give zero.
 F64 arithmetic uses `f64` with separate multiplication and addition, without
 reassociation. Non-finite inputs and arithmetic results fail. Dense matrix

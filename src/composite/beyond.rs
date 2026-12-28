@@ -52,7 +52,7 @@ pub(crate) mod testing {
         let start = text.find("line ").map_or(0, |line| {
             line + text[line..].find(": ").expect("a line and its message") + 2
         });
-        let end = [" at logical index", " (from "]
+        let end = [" at logical index", " in result ", " (from "]
             .iter()
             .filter_map(|tail| text.find(tail))
             .min()

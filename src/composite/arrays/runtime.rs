@@ -24,6 +24,11 @@ enum TensorFailure {
         reason: &'static str,
         index: usize,
     },
+    /// The first result that does not fit, as [`place`] names it.
+    ArithmeticIn {
+        reason: &'static str,
+        place: String,
+    },
     Bounds(String),
     Precondition(String),
     InputCount {
@@ -36,7 +41,28 @@ enum TensorFailure {
         message: &'static str,
         index: usize,
     },
+    LargeIn {
+        message: &'static str,
+        place: String,
+    },
     View(ViewError),
+}
+
+/// The name of cell `number` of a result: its index along each axis.
+fn place(number: usize, shape: &[usize]) -> String {
+    if shape.len() < 2 {
+        return number.to_string();
+    }
+    let mut rest = number;
+    let mut indices: Vec<_> = (shape.iter().rev())
+        .map(|extent| {
+            let index = rest % extent;
+            rest /= extent;
+            index.to_string()
+        })
+        .collect();
+    indices.reverse();
+    format!("[{}]", indices.join(", "))
 }
 
 impl fmt::Display for TensorFailure {
@@ -50,10 +76,12 @@ impl fmt::Display for TensorFailure {
             Self::ArithmeticAt { reason, index } => {
                 write!(f, "{reason} at logical index {index}")
             }
+            Self::ArithmeticIn { reason, place } => write!(f, "{reason} in result {place}"),
             Self::Large(message) => f.write_str(message),
             Self::LargeAt { message, index } => {
                 write!(f, "{message} at logical index {index}")
             }
+            Self::LargeIn { message, place } => write!(f, "{message} in result {place}"),
             Self::InputCount { observed, expected } => {
                 write!(f, "expected {expected} elements, got {observed}")
             }
@@ -85,6 +113,7 @@ impl TensorFailure {
         match (self, message) {
             (Self::Arithmetic(_), Some(message)) => Self::Large(message),
             (Self::ArithmeticAt { index, .. }, Some(message)) => Self::LargeAt { message, index },
+            (Self::ArithmeticIn { place, .. }, Some(message)) => Self::LargeIn { message, place },
             (failure, _) => failure,
         }
     }
@@ -229,6 +258,11 @@ trait Element: Clone + Default + fmt::Display {
     /// The sum where a step does not fit, if the result can fit all the same.
     fn exact_sum(_: impl Iterator<Item = Self>) -> Option<Self> {
         None
+    }
+    /// The sum of whole numbers, which fails only if it does not fit itself.
+    fn whole_sum<I: Iterator<Item = Self>>(items: impl Fn() -> I) -> Option<Self> {
+        let quick = items().try_fold(Self::default(), Self::checked_add);
+        quick.or_else(|| Self::exact_sum(items()))
     }
     /// Whether a failed sum names no item.
     const WHOLE: bool = false;
@@ -909,12 +943,22 @@ impl<T: Element> Tensor<T> {
                 }),
             );
         }
-        if T::WHOLE && d.is_empty() {
-            let total = T::exact_sum(self.values());
-            let total = total.ok_or_else(|| TensorFailure::arithmetic("axis sum overflow"))?;
-            return Self::new(d, vec![total]);
-        }
         let view = ArrayView::from_owner(self.data.clone(), self.base_offset(), steps, d.clone())?;
+        if T::WHOLE {
+            for (i, v) in out.iter_mut().enumerate() {
+                let base = view.offset(i);
+                let items = || (0..k).map(|j| self.data[base + j * stride].clone());
+                let total = T::whole_sum(items);
+                *v = total.ok_or_else(|| match d.as_slice() {
+                    [] => TensorFailure::arithmetic("axis sum overflow"),
+                    d => TensorFailure::ArithmeticIn {
+                        reason: "axis sum overflow",
+                        place: place(i, d),
+                    },
+                })?;
+            }
+            return Self::new(d, out);
+        }
         for (i, v) in out.iter_mut().enumerate() {
             let base = view.offset(i);
             for j in 0..k {
@@ -1293,6 +1337,7 @@ impl<T: Element> Tensor<T> {
                 advance(&mut coord[..out.len()], shape, &steps, &mut pos);
                 continue;
             }
+            let start = pos;
             for _ in 0..terms {
                 let x = self.data[pos[0]].clone();
                 let term = if let Some(y) = r {
@@ -1301,19 +1346,41 @@ impl<T: Element> Tensor<T> {
                 } else {
                     x
                 };
-                *acc = if red.is_empty() {
-                    term
+                if red.is_empty() {
+                    *acc = term;
+                } else if let Some(sum) = acc.clone().checked_add(term) {
+                    *acc = sum;
+                } else if T::WHOLE && r.is_none() {
+                    // Only the result has to fit. Add all its terms again.
+                    let sum = self.exact_terms(start, red, &steps[out.len()..]);
+                    *acc = sum.ok_or_else(|| TensorFailure::arithmetic("einsum sum overflow"))?;
+                    coord[out.len()..].fill(0);
+                    pos = start;
+                    advance(&mut coord[..out.len()], shape, &steps, &mut pos);
+                    break;
                 } else {
-                    (acc.clone()).checked_add(term)
-                        .ok_or_else(|| TensorFailure::arithmetic("einsum sum overflow"))?
-                };
+                    return Err(TensorFailure::arithmetic("einsum sum overflow"));
+                }
                 advance(&mut coord, &d, &steps, &mut pos);
             }
         }
         Self::new(shape.to_vec(), data)
     }
+
+    /// The exact sum of the terms of one result of `einsum`.
+    #[cold]
+    #[inline(never)]
+    fn exact_terms(&self, mut pos: [usize; 2], d: &[usize], steps: &[[usize; 2]]) -> Option<T> {
+        let mut coord = vec![0; d.len()];
+        T::exact_sum((0..d.iter().product()).map(|_| {
+            let x = self.data[pos[0]].clone();
+            advance(&mut coord, d, steps, &mut pos);
+            x
+        }))
+    }
 }
 // Advance one mixed-radix index without building the outer product.
+#[inline]
 fn advance(coord: &mut [usize], d: &[usize], steps: &[[usize; 2]], pos: &mut [usize; 2]) {
     for i in (0..d.len()).rev() {
         coord[i] += 1;

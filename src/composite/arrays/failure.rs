@@ -2,10 +2,13 @@
 impl TensorFailure {
     fn class(&self) -> FailureClass {
         match self {
-            Self::Overflow | Self::Arithmetic(_) | Self::ArithmeticAt { .. } => {
-                FailureClass::Arithmetic
+            Self::Overflow
+            | Self::Arithmetic(_)
+            | Self::ArithmeticAt { .. }
+            | Self::ArithmeticIn { .. } => FailureClass::Arithmetic,
+            Self::Limit(_) | Self::Large(_) | Self::LargeAt { .. } | Self::LargeIn { .. } => {
+                FailureClass::ResourceLimit
             }
-            Self::Limit(_) | Self::Large(_) | Self::LargeAt { .. } => FailureClass::ResourceLimit,
             Self::Bounds(_) => FailureClass::Bounds,
             Self::Precondition(_) | Self::InputCount { .. } => FailureClass::Precondition,
             Self::View(error) => match error {

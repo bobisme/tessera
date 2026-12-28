@@ -145,7 +145,7 @@ pub(in crate::composite::arrays::native_ssa) fn compile(
         if let Some(site) = sum
             && element == Scalar::I64
         {
-            let total = b.exact_total(len, Math::Add, (site, Some(failed_lane)), |b, lane| {
+            let total = b.exact_total(len, Math::Add, (site, &[failed_lane]), |b, lane| {
                 evaluate_lane(b, lane, &args, dense, &expressions, None)
             })?;
             return b.end(Terminator::Return(vec![total]));

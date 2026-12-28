@@ -166,7 +166,9 @@ impl LoopBuilder<'_, '_> {
                 b.real(frame, Math::Div, operands, Some(small), output)?;
             }
             Vector::Product => {
-                let result = b.whole_total(x, Math::Mul, (site, None))?;
+                let n = b.one(Op::Len(x))?;
+                let none = |_: &mut Self| Ok(vec![]);
+                let result = b.whole_total(n, Math::Mul, site, none, |b, i| b.item(x, i))?;
                 b.scalar(output, result)?;
             }
             Vector::RealSum => {
@@ -623,7 +625,7 @@ impl LoopBuilder<'_, '_> {
             let checked = |b: &mut Self, math, left, right, site| {
                 let (value, failed) = b.attempt(math, left, right)?;
                 if places {
-                    b.guard_pair(failed, site, at)?;
+                    b.guard_lanes(failed, site, &at)?;
                 } else {
                     b.guard(failed, site, None)?;
                 }
@@ -946,25 +948,6 @@ impl LoopBuilder<'_, '_> {
     fn unless(&mut self, failed: ValueId, value: ValueId) -> Result<ValueId, Error> {
         let no = self.one(Op::Const(Constant::Bool(false)))?;
         self.one(Op::Select(failed, no, value))
-    }
-
-    fn guard_pair(
-        &mut self,
-        failed: ValueId,
-        site: SiteId,
-        lanes: [ValueId; 2],
-    ) -> Result<(), Error> {
-        let [bad, next] = [self.block(&[])?, self.block(&[])?];
-        self.end(Terminator::Branch(
-            failed,
-            Edge::new(bad, []),
-            Edge::new(next, []),
-        ))?;
-        self.current = bad;
-        let lanes = lanes.into();
-        self.end(Terminator::FailLanes { site, lanes })?;
-        self.current = next;
-        Ok(())
     }
 
     /// Count keys into rows ordered by first occurrence. `table` maps a

@@ -259,7 +259,7 @@ impl NativeArray<'_> {
                 // at the end of their message; a whole sum has no lane text.
                 let sample = usize::MAX;
                 append_count(&mut bytes, site.0)?;
-                let failure = self.arithmetic_failure(index, stage.kernel, sample, i == 1);
+                let failure = self.arithmetic_failure(index, stage.kernel, sample, i == 1, &[]);
                 let lane = sample.to_string();
                 let marker = if matches!(stage.kernel, Kernel::Matmul)
                     || matches!(stage.kernel, Kernel::Sum) && self.element == ssa::Scalar::I64
@@ -451,7 +451,7 @@ fn kernel(
     if let Kernel::SwapAxes { axes, .. } = stage.kernel {
         bytes.extend(axes.map(|axis| axis as u8));
     }
-    if let Kernel::SumAxis { axis } = stage.kernel {
+    if let Kernel::SumAxis { axis, places: _ } = stage.kernel {
         bytes.push(axis as u8);
     }
     Ok(action)

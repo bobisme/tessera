@@ -164,8 +164,8 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
             exe
         })
         .collect();
-    for (input, expected_index) in [
-        ("9223372036854775807 9223372036854775807 0 1 1 0", Some(4)),
+    for (input, first) in [
+        ("9223372036854775807 9223372036854775807 0 1 1 0", Some(0)),
         ("9223372036854775807 0 0 0 0 0", None),
         ("1 2 3 4 5 6", None),
     ] {
@@ -176,13 +176,13 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
             &case,
             true,
         );
-        if let Some(index) = expected_index {
+        if let Some(result) = first {
             let diagnostic: Value = serde_json::from_slice(&reference.stderr).unwrap();
             assert!(
                 diagnostic["message"]
                     .as_str()
                     .unwrap()
-                    .contains(&format!("logical index {index}"))
+                    .contains(&format!("axis sum overflow in result {result}"))
             );
             assert_eq!(diagnostic["operation"], "sumAxis");
         } else {
@@ -214,7 +214,7 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
         diagnostic["message"]
             .as_str()
             .unwrap()
-            .contains("logical index 1")
+            .contains("axis sum overflow in result 0")
     );
     for backend in backends() {
         let exe = root.join(format!("transposed-{backend}"));

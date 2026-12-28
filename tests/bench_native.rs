@@ -405,5 +405,9 @@ fn a_bench_that_leaves_nothing_to_time_says_so() {
     // A slow or busy machine can need longer for the call.
     let shown = text.lines().nth(1).unwrap().trim();
     let ns: f64 = shown.split(' ').next().unwrap().parse().unwrap();
+    // What is shown as 3.00 may have been a little less.
+    if shown.contains(" ns ") && ns == 3.0 {
+        return;
+    }
     assert_eq!(report(&text), shown.contains(" ns ") && ns < 3.0, "{text}");
 }

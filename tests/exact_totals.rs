@@ -655,3 +655,132 @@ fn random_totals_stop_only_if_the_result_does_not_fit() {
         "{fit} {between} {stop}"
     );
 }
+
+/// Cells in nested brackets, as programs read and print them.
+fn nested(cells: &[i64], shape: &[usize]) -> String {
+    let Some((extent, rest)) = shape.split_first() else {
+        return cells[0].to_string();
+    };
+    let rows = cells.chunks_exact(cells.len() / extent);
+    let rows: Vec<_> = rows.map(|row| nested(row, rest)).collect();
+    format!("[{}]", rows.join(", "))
+}
+
+/// The index of a cell along each axis.
+fn indices(mut cell: usize, shape: &[usize]) -> Vec<usize> {
+    let mut found = vec![0; shape.len()];
+    for (index, extent) in found.iter_mut().zip(shape).rev() {
+        (*index, cell) = (cell % extent, cell / extent);
+    }
+    found
+}
+
+/// `body` adds up all axes of `a` but `kept`, the axes of its result in order.
+/// Checked against sums in 128 bits, in a program of arrays and in one that
+/// also takes a text.
+fn check_axes(shape: &[usize], kept: &[usize], body: &str, axis: bool) {
+    let made: Vec<usize> = kept.iter().map(|&at| shape[at]).collect();
+    let ty = |shape: &[usize]| match shape {
+        [] => "I64".to_string(),
+        [n] => format!("Vec I64 {n}"),
+        shape => format!("Array I64 {shape:?}"),
+    };
+    let (from, to) = (ty(shape), ty(&made));
+    let plain = format!("main(a: {from}) → {to} ← {body}\n");
+    let plain = Program::new(&plain, &["cranelift", "llvm", "rust"]);
+    let mixed = format!("main(a: {from}, s: String) → {to} ← {body}\n");
+    let mixed = Program::new(&mixed, &["cranelift", "llvm"]);
+
+    let edges = [MAX, MIN, MAX - 1, MIN + 1, 1 << 62, -1 << 62];
+    let mut state = 7_u64;
+    let mut below = |n: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % n
+    };
+    // Results that fit though a step does not, and results that do not fit.
+    let (mut between, mut stops, mut late) = (0, 0, 0);
+    for round in 0..80 {
+        // Every other time one large number, and small ones that lead over the
+        // limit and back.
+        let count = shape.iter().product();
+        let cells: Vec<i64> = (0..count)
+            .map(|at| match below(3 + round % 4 * 4) {
+                _ if round % 2 == 1 && at == 0 => [MAX, MIN][below(2) as usize],
+                _ if round % 2 == 1 => [1, -1][below(2) as usize],
+                0 => edges[below(edges.len() as u64) as usize],
+                _ => below(5) as i64 - 2,
+            })
+            .collect();
+        let mut sums = vec![0_i128; made.iter().product()];
+        let mut left = false;
+        for (at, &cell) in cells.iter().enumerate() {
+            let at = indices(at, shape);
+            let to = kept.iter().fold(0, |to, &axis| to * shape[axis] + at[axis]);
+            sums[to] += i128::from(cell);
+            left |= i64::try_from(sums[to]).is_err();
+        }
+        let first = sums.iter().position(|&sum| i64::try_from(sum).is_err());
+        let expected = match first {
+            None => {
+                let sums: Vec<_> = sums.iter().map(|&sum| sum as i64).collect();
+                between += usize::from(left);
+                Ok(format!("⟨result: {}⟩", nested(&sums, &made)))
+            }
+            Some(first) => {
+                stops += 1;
+                late += usize::from(first > 0);
+                let place = match (axis, indices(first, &made).as_slice()) {
+                    (false, _) => "einsum sum overflow".into(),
+                    (true, [at]) => format!("axis sum overflow in result {at}"),
+                    (true, at) => format!("axis sum overflow in result {at:?}"),
+                };
+                Err(place)
+            }
+        };
+        let inputs = [
+            (&plain, words(&cells, " ")),
+            (&mixed, format!("[{},\"é\"]", nested(&cells, shape))),
+        ];
+        for (program, input) in inputs {
+            for target in &program.targets {
+                let found = program.on(target, &input);
+                let context = format!("{} {body} {input}: {found:?}", target.name);
+                match (&found, &expected) {
+                    (Err(found), Err(words)) => assert!(found.ends_with(words), "{context}"),
+                    _ => assert_eq!(found, expected, "{context}"),
+                }
+            }
+        }
+    }
+    assert!(between > 2 && stops > 2, "{body}: {between} {stops}");
+    assert!(made.is_empty() || late > 0, "{body}: {late}");
+}
+
+#[test]
+fn sums_along_an_axis_of_a_matrix() {
+    check_axes(&[3, 2], &[1], "a → sumAxis(0)", true);
+    check_axes(&[2, 3], &[0], "a → sumAxis(1)", true);
+}
+
+#[test]
+fn sums_along_an_axis_of_a_transposed_matrix() {
+    check_axes(&[2, 3], &[0], "transpose(a) → sumAxis(0)", true);
+    check_axes(&[3, 2], &[1], "transpose(a) → sumAxis(1)", true);
+}
+
+#[test]
+fn sums_along_an_axis_of_three() {
+    check_axes(&[3, 2, 2], &[1, 2], "a → sumAxis(0)", true);
+    check_axes(&[2, 3, 2], &[0, 2], "a → sumAxis(1)", true);
+    check_axes(&[2, 2, 3], &[0, 1], "a → sumAxis(2)", true);
+}
+
+#[test]
+fn sums_of_one_operand_of_einsum() {
+    check_axes(&[3, 2], &[1], "einsum[ij→j](a)", false);
+    check_axes(&[2, 3], &[], "einsum[ij→](a)", false);
+    check_axes(&[2, 2, 3], &[1], "einsum[ijk→j](a)", false);
+    check_axes(&[2, 3, 2], &[2, 0], "einsum[ijk→ki](a)", false);
+}

@@ -101,7 +101,8 @@ impl Helper {
 /// How the caller of a plain kernel finds the extents of its result.
 enum Form {
     Number,
-    SumAxis(usize),
+    /// The axis, and whether the kernel also takes the extents of the result.
+    SumAxis(usize, bool),
     Matmul(SiteId),
     Swap([usize; 2]),
     /// The axis, its half-open range, and the site of a range outside of it.
@@ -530,6 +531,15 @@ impl<'a> NativeArray<'a> {
         if let Kernel::Literal(value) = kernel {
             return Ok(Next::Literal(value));
         }
+        let kernel = match kernel {
+            // The message has a hole for each index.
+            Kernel::SumAxis { axis, .. } if self.names_results(kernel) => {
+                let rank = plan.slots[step.src].len() - 1;
+                let places = if rank > 1 { rank } else { 0 };
+                Kernel::SumAxis { axis, places }
+            }
+            _ => kernel,
+        };
         let scalar_sum = matches!(kernel, Kernel::Sum) && plan.slots[step.src].is_empty();
         let stage = self.stage(index, kernel, operands, scalar_sum, "")?;
         let mut indexed = None;
@@ -538,7 +548,7 @@ impl<'a> NativeArray<'a> {
             (stage.sites.accumulation, true),
         ] {
             let Some(site) = site else { continue };
-            let mut failure = self.arithmetic_failure(index, kernel, 0, accumulation);
+            let mut failure = self.arithmetic_failure(index, kernel, 0, accumulation, &[]);
             let first = format!("{AT_INDEX} 0");
             if let Some(message) = failure
                 .message
@@ -547,6 +557,18 @@ impl<'a> NativeArray<'a> {
                 .and_then(|line| line.strip_suffix(&first))
             {
                 failure.message = format!("{message}{AT_INDEX}");
+                indexed = Some(site);
+            }
+            if let Kernel::SumAxis { places, .. } = kernel
+                && self.names_results(kernel)
+            {
+                let message = failure.message.lines().next().unwrap_or_default();
+                let words = message.strip_suffix('0').expect("the first result");
+                let place = match places {
+                    0 => HOLE.to_string(),
+                    rank => format!("[{}]", vec![HOLE.to_string(); rank].join(", ")),
+                };
+                failure.message = format!("{words}{place}");
                 indexed = Some(site);
             }
             self.name_site(known, site, failure);
@@ -571,7 +593,7 @@ impl<'a> NativeArray<'a> {
             Kernel::Exp { .. } | Kernel::Abs { .. } | Kernel::Sign | Kernel::Sqrt { .. } => {
                 Form::Same
             }
-            Kernel::SumAxis { axis } => Form::SumAxis(axis),
+            Kernel::SumAxis { axis, places } => Form::SumAxis(axis, places > 0),
             Kernel::SwapAxes { axes, .. } => Form::Swap(axes),
             Kernel::Slice { axis, range, .. } => {
                 let outside = failure(array_view::ViewError::Slice.into());
@@ -1274,13 +1296,17 @@ impl Body<'_, '_> {
                 let count = self.count(from)?;
                 (from.clone(), vec![count])
             }
-            &Form::SumAxis(axis) => {
+            &Form::SumAxis(axis, places) => {
                 let mut extents = from.clone();
                 // What is left of an array within the limit is within it too.
                 let depth = extents.remove(axis);
                 let count = self.count(&extents)?;
                 let inner = self.count(&from[axis + 1..])?;
-                (extents, vec![count, depth, inner])
+                let mut scalars = vec![count, depth, inner];
+                if places {
+                    scalars.extend(&extents);
+                }
+                (extents, scalars)
             }
             &Form::Matmul(mismatch) => {
                 let right = &operands[1].extents;

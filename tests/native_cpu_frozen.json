@@ -641,6 +641,33 @@
       "stderr": "",
       "stdout": "⟨loss: 0, prediction: [[[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]]⟩\n"
     },
+    "axis-between": {
+      "arguments": [],
+      "input": "9223372036854775807 -9223372036854775808 0 0 -1 1 5 6",
+      "program": "tests/fixtures/backends/axis-place-failure.tes",
+      "status": 0,
+      "stderr": "",
+      "stdout": "⟨result: [[9223372036854775806, -9223372036854775807], [5, 6]]⟩\n"
+    },
+    "axis-first-f64-failure": {
+      "arguments": [],
+      "input": "1.7e308 1.7e308 0 1.7e308 1.7e308 0",
+      "program": "tests/fixtures/backends/real-axis-failure-index.tes",
+      "report": {
+        "class": "arithmetic",
+        "declaration": {
+          "end": 60,
+          "file": "<repo>/tests/fixtures/backends/real-axis-failure-index.tes",
+          "line": 1,
+          "start": 43
+        },
+        "message": "<repo>/tests/fixtures/backends/real-axis-failure-index.tes:line 1: axis sum overflow at logical index 4",
+        "operation": "sumAxis"
+      },
+      "status": 1,
+      "stderr": "<repo>/tests/fixtures/backends/real-axis-failure-index.tes:line 1: axis sum overflow at logical index 4\n",
+      "stdout": ""
+    },
     "axis-first-failure": {
       "arguments": [],
       "input": "9223372036854775807 9223372036854775807 0 1 1 0",
@@ -653,11 +680,30 @@
           "line": 1,
           "start": 43
         },
-        "message": "<repo>/tests/fixtures/backends/axis-failure-index.tes:line 1: axis sum overflow at logical index 4",
+        "message": "<repo>/tests/fixtures/backends/axis-failure-index.tes:line 1: axis sum overflow in result 0",
         "operation": "sumAxis"
       },
       "status": 1,
-      "stderr": "<repo>/tests/fixtures/backends/axis-failure-index.tes:line 1: axis sum overflow at logical index 4\n",
+      "stderr": "<repo>/tests/fixtures/backends/axis-failure-index.tes:line 1: axis sum overflow in result 0\n",
+      "stdout": ""
+    },
+    "axis-place-failure": {
+      "arguments": [],
+      "input": "1 2 9223372036854775807 9223372036854775807 3 4 0 1",
+      "program": "tests/fixtures/backends/axis-place-failure.tes",
+      "report": {
+        "class": "arithmetic",
+        "declaration": {
+          "end": 70,
+          "file": "<repo>/tests/fixtures/backends/axis-place-failure.tes",
+          "line": 1,
+          "start": 53
+        },
+        "message": "<repo>/tests/fixtures/backends/axis-place-failure.tes:line 1: axis sum overflow in result [1, 1]",
+        "operation": "sumAxis"
+      },
+      "status": 1,
+      "stderr": "<repo>/tests/fixtures/backends/axis-place-failure.tes:line 1: axis sum overflow in result [1, 1]\n",
       "stdout": ""
     },
     "byte-chunks": {

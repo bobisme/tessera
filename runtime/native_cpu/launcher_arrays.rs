@@ -1295,7 +1295,7 @@ fn fuse<T: Cell>(
                         .any(|(site, _)| *site as u64 == failure[0])
                 })
                 .ok_or_else(protocol)?;
-            Err(arithmetic_failure(stage, failure, count)?)
+            Err(arithmetic_failure(stage, failure, count, &[])?)
         }
         _ => Err(protocol()),
     }
@@ -1305,6 +1305,8 @@ fn arithmetic_failure(
     stage: &Stage<'static>,
     failure: [u64; 3],
     logical_limit: usize,
+    // The result's, if the lane is the number of a result.
+    shape: &[usize],
 ) -> Result<Failure<'static>, Failure<'static>> {
     let (_, diagnostic) = stage
         .arithmetic
@@ -1318,7 +1320,7 @@ fn arithmetic_failure(
     let lane = if diagnostic.before.is_empty() {
         String::new()
     } else {
-        failure[2].to_string()
+        place(failure[2] as usize, shape)
     };
     Ok(describe(diagnostic, arithmetic(diagnostic), &lane))
 }
@@ -1425,6 +1427,7 @@ fn invoke<T: Cell>(
     let mut coordinates = Vec::new();
     let mut result_shape = Vec::new();
     let mut failure_limit = None;
+    let mut results = Vec::new();
     let logical_limit = match stage.action {
         Action::Pointwise => {
             let [left, right] = operands else {
@@ -1516,7 +1519,11 @@ fn invoke<T: Cell>(
             let count =
                 volume_checked(&result_shape).map_err(|error| tensor_failure(site, error))?;
             coordinates.extend([count, depth, inner].map(|n| n as u64));
-            failure_limit = Some(input.cells.len());
+            if T::integers(&[]).is_some() {
+                results = result_shape.clone();
+            } else {
+                failure_limit = Some(input.cells.len());
+            }
             count
         }
         Action::Filter | Action::Sum | Action::LengthF32 => {
@@ -1597,6 +1604,7 @@ fn invoke<T: Cell>(
                 stage,
                 failure,
                 failure_limit.unwrap_or(logical_limit),
+                &results,
             )?);
         }
         _ => return Err(protocol()),

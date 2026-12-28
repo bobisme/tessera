@@ -14,13 +14,13 @@ fn ordered_axis_reductions_match_interpreter_on_packaged_emitters() {
             "main(x: Matrix I64 m n) → Vec I64 n ← x → sumAxis(0)\n",
             "m=3,n=2",
             &[max, max, 0, 1, 1, 0],
-            "logical index 4",
+            "in result 0",
         ),
         (
             "main(x: Matrix I64 m n) → Vec I64 m ← x → sumAxis(1)\n",
             "m=2,n=3",
-            &[max, 0, 1, max, 1, 0],
-            "logical index 2",
+            &[max, 1, -1, max, 1, 0],
+            "in result 1",
         ),
         (
             "main(x: Matrix Int m n) → Vec Int n ← x → sumAxis(0)\n",
@@ -56,7 +56,7 @@ fn ordered_axis_reductions_match_interpreter_on_packaged_emitters() {
             "main(x: Matrix I64 m n) → Vec I64 n ← x → transpose → sumAxis(1)\n",
             "m=2,n=2",
             &[max, 0, 1, 0],
-            "logical index 1",
+            "in result 0",
         ),
     ];
     for (i, (source, dims, input, failure_text)) in cases.iter().enumerate() {
