@@ -143,7 +143,8 @@ not get in the way of the function `count(...)` or `lines(...)`.
   `pair.0` is the first part of a tuple *(proposed)*.
   Put brackets around a compound argument: `Array (Array I64)`, `Result (Option I64) String`.
 - A whole number written out is an `I64`, `count ← 42`, unless another number is wanted: `share: F64 ← 42`. There is no `Int`.
-  An `I64` that would need more than 64 bits, about 9 × 10¹⁸, stops the program; it never wraps around. Take `BigInt` for larger numbers.
+  An `I64` that would need more than 64 bits, about 9 × 10¹⁸, stops the program; it never wraps around. `BigInt` is for larger numbers;
+  it comes after the first stable version.
   `sum` and `product` stop only if their result does not fit, not because of a step in between; a `fold` stops at the step.
   A `BigInt` calculates with an `I64`: `big × 2 + n`. But an `I64` does not become one by itself, so write `BigInt(a) × b`: `a × b` alone
   would be worked out in 64 bits first. Back it goes with `toI64(big)`, an `Option` *(proposed)*.

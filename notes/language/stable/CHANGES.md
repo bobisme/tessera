@@ -131,7 +131,7 @@ Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 | `check` passes a call that is certain to break a `requires` | refused | `bn-39wcx` | hand |
 | `Int`, of any size in `run` and of 64 bits in executables | `I64`, 64 bits everywhere; `Int` is refused with a hint | `bn-2ejx2` | yes |
 | `sum` and `product` stop at a step that does not fit | only if the result does not fit | `bn-2ejx2` | - |
-| Numbers past 64 bits in `run` | `BigInt`, a type of its own; it only adds and may come later | `bn-2ejx2` | hand |
+| Numbers past 64 bits in `run` | the program stops, until there is `BigInt` (section 5) | `bn-2ejx2` | hand |
 | `run --json` prints the result in Tessera notation; arguments: `{"some": 5}`, `{"ok": 5}`, no cases of one's own | one JSON form for each type, in and out: `5`, `{"Ok": 5}`; extra fields are ignored | `bn-12vip` | hand |
 | About 44 commands, none marked | `run`, `build`, `check`, `test`, `fmt` and `migrate` are promised, with exit codes and `--json`; the others are experimental | `bn-3lbhj` | - |
 | `./tool --args --stdout --fs-root=. --read=a.csv -- a.csv`; `tessera run` with the same flags | `./tool a.csv`, `tessera run tool.tes -- a.csv`: what `main` uses is what it may do; no flags for it | `bn-2lr1w` | hand |
@@ -174,6 +174,7 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Defaults for fields: `top: I64 ← 10`, and `⟨top: 2, ..⟩` to take the rest | `bn-1ldg4` |
 | `x ∈ xs`, `x ∉ xs`, also `x in xs`: the same as `contains(xs, x)` | `bn-2ne5m` |
 | `¬a` for `not a`; `fmt` writes `∧`, `∨` and `¬` for `and`, `or` and `not` | `bn-wxvb0` |
+| `BigInt`, whole numbers of any size: `big × 2 + n`, `BigInt(a) × b` | `bn-2ejx2` |
 | Comparing with a tolerance: `mean = 2.5 ± 0.01` | `bn-3daez` |
 | A pattern in a condition: `x is Some(n) and n > 3` | `bn-307gc` |
 | `a // b` and `floorDiv(a, b)`: division that rounds down | `bn-3pkg2` |
